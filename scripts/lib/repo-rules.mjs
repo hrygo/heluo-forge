@@ -65,7 +65,6 @@ export const ROOT_FILES = new Set([
   '.env.example',
   '.pr_agent.toml',
   '.dsh-version',
-  'start-mock.sh',
 ]);
 
 export const ROOT_DIRS = new Set([

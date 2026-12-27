@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -21,7 +21,9 @@ import {
   parseGatewayUrl,
   parseIamConfigFromDump,
   quitOldAppProcesses,
+  readPreprovisionedMockSecret,
   resolveGatewayPlan,
+  resolveIsolatedDshHome,
   waitForMockReady,
 } from '../scripts/probe/run-installed-mock-iam.mjs';
 
@@ -242,13 +244,99 @@ test('旧 App 进程识别同时匹配主进程与 embedded CLI，不误伤其�
 });
 
 test('命令行参数有明确默认值，不把非法参数原文带入错误', () => {
-  assert.deepEqual(parseCli([]), { app: '/Applications/heluo-forge-enterprise.app', ttlSeconds: 90, quitOldApp: false, check: false, help: false });
-  assert.deepEqual(parseCli(['--app', '/tmp/Test.app', '--ttl-seconds', '30', '--quit-old-app', '--check']), {
-    app: '/tmp/Test.app', ttlSeconds: 30, quitOldApp: true, check: true, help: false,
+  assert.deepEqual(parseCli([]), {
+    app: '/Applications/heluo-forge-enterprise.app',
+    ttlSeconds: 90,
+    isolatedHome: false,
+    refreshProfile: false,
+    quitOldApp: false,
+    check: false,
+    help: false,
   });
+  assert.deepEqual(parseCli(['--app', '/tmp/Test.app', '--ttl-seconds', '30', '--isolated-home', '--refresh-profile', '--quit-old-app', '--check']), {
+    app: '/tmp/Test.app',
+    ttlSeconds: 30,
+    isolatedHome: true,
+    refreshProfile: true,
+    quitOldApp: true,
+    check: true,
+    help: false,
+  });
+  assert.throws(() => parseCli(['--refresh-profile']), /--isolated-home/);
   assert.throws(() => parseCli(['--ttl-seconds', '0']), /正整数/);
   assert.throws(() => parseCli(['--ttl-seconds', '86401']), /86400/);
   assert.throws(() => parseCli(['--client-secret=DO_NOT_ECHO']), (error) => !error.message.includes('DO_NOT_ECHO'));
+});
+
+test('隔离 DSH_HOME 在 --check 下严格只读，正常启动按需复制并检测源 profile 更新与 --refresh-profile', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-isolated-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sourceHome = path.join(root, 'source-dsh');
+  const mockHome = path.join(root, 'mock-dsh');
+  const sourceProfile = path.join(sourceHome, 'profiles', 'heluo-desktop');
+  const mockProfile = path.join(mockHome, 'profiles', 'heluo-desktop');
+  mkdirSync(sourceProfile, { recursive: true });
+  writeFileSync(path.join(sourceProfile, '.heluo-enterprise-config.json'), '{"v":1}');
+  const env = { HELUO_MOCK_SOURCE_DSH_HOME: sourceHome, HELUO_MOCK_DSH_HOME: mockHome };
+
+  const dry = resolveIsolatedDshHome({ env, check: true, homedir: root });
+  assert.equal(dry.effectiveDshHome, sourceHome);
+  assert.equal(dry.willCreateProfile, true);
+  assert.equal(existsSync(mockProfile), false);
+
+  const created = resolveIsolatedDshHome({ env, check: false, homedir: root });
+  assert.equal(created.effectiveDshHome, mockHome);
+  assert.equal(created.createdProfile, true);
+  assert.equal(readFileSync(path.join(mockProfile, '.heluo-enterprise-config.json'), 'utf8'), '{"v":1}');
+
+  writeFileSync(path.join(sourceProfile, '.heluo-enterprise-config.json'), '{"v":2}');
+  const future = new Date(Date.now() + 10_000);
+  utimesSync(path.join(sourceProfile, '.heluo-enterprise-config.json'), future, future);
+  const stale = resolveIsolatedDshHome({ env, check: true, homedir: root });
+  assert.equal(stale.staleWarning, true);
+  assert.equal(readFileSync(path.join(mockProfile, '.heluo-enterprise-config.json'), 'utf8'), '{"v":1}');
+
+  const dryRefresh = resolveIsolatedDshHome({ env, check: true, refreshProfile: true, homedir: root });
+  assert.equal(dryRefresh.willRefreshProfile, true);
+  assert.equal(readFileSync(path.join(mockProfile, '.heluo-enterprise-config.json'), 'utf8'), '{"v":1}');
+
+  const refreshed = resolveIsolatedDshHome({ env, check: false, refreshProfile: true, homedir: root });
+  assert.equal(refreshed.refreshedProfile, true);
+  assert.equal(readFileSync(path.join(mockProfile, '.heluo-enterprise-config.json'), 'utf8'), '{"v":2}');
+});
+
+test('readPreprovisionedMockSecret 只接受绑定回环模拟 IAM 且与生效 IAM 配置匹配的凭据', async () => {
+  const iam = { authMode: 'confidential', clientId: 'DSH', clientSecretRef: 'enterprise-oidc', clientAuthMethod: 'client_secret_post' };
+  const makeBackend = (record) => () => ({
+    iamClientSecretRecords: {
+      pin: async (key) => (key === 'heluo-forge/iam/record/iam-client-secret/enterprise-oidc' ? { value: JSON.stringify(record) } : null),
+    },
+  });
+  const ok = await readPreprovisionedMockSecret({
+    iam,
+    homedir: '/tmp/unused',
+    openBackend: makeBackend({
+      kind: 'grant',
+      payload: { value: 'synthetic-keychain-secret', clientId: 'DSH', method: 'client_secret_post', issuer: 'http://127.0.0.1:15599' },
+    }),
+  });
+  assert.equal(ok, 'synthetic-keychain-secret');
+  await assert.rejects(readPreprovisionedMockSecret({
+    iam,
+    homedir: '/tmp/unused',
+    openBackend: makeBackend({
+      kind: 'grant',
+      payload: { value: 'synthetic-keychain-secret', clientId: 'OTHER', method: 'client_secret_post', issuer: 'http://127.0.0.1:15599' },
+    }),
+  }), /绑定与生效 IAM 配置不一致/);
+  await assert.rejects(readPreprovisionedMockSecret({
+    iam,
+    homedir: '/tmp/unused',
+    openBackend: makeBackend({
+      kind: 'grant',
+      payload: { value: 'synthetic-keychain-secret', clientId: 'DSH', method: 'client_secret_post', issuer: 'https://iam.corp.example' },
+    }),
+  }), /回环模拟 IAM/);
 });
 
 test('等待模拟服务需 Discovery 与 JWKS 都成功且字段完整，并在子进程被信号终止时立即失败', async () => {

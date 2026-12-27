@@ -8,12 +8,13 @@
  * 并在 App 退出或收到信号时停止本轮模拟服务。不会修改 profile 配置、凭据或业务数据。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { createDefaultBackend } from '../../packages/forge-core-credentials-keychain/src/backend-registry.mjs';
 import { readProfileIamConfig } from '../../packages/forge-core-iam/src/enterprise-config-file.mjs';
 
 const PROFILE = 'heluo-desktop';
@@ -22,6 +23,8 @@ const DEFAULT_TTL_SECONDS = 90;
 const MOCK_SCRIPT = fileURLToPath(new URL('./mock-iam-gateway.mjs', import.meta.url));
 const WELL_KNOWN_SUFFIX = '/.well-known/openid-configuration';
 const GATEWAY_PREFIX = /^\/(?:[A-Za-z0-9._~-]+)(?:\/[A-Za-z0-9._~-]+)*$/u;
+const LOOPBACK_ISSUER = /^http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost)(?::\d+)?$/u;
+const PROFILE_WATCH_FILES = ['.heluo-enterprise-config.json', 'cordis.patch.yml', 'package.json'];
 const USAGE = [
   '用法：node scripts/probe/run-installed-mock-iam.mjs [选项]',
   '',
@@ -32,11 +35,13 @@ const USAGE = [
   '选项：',
   '  --app <path>        已安装 .app 路径（默认 /Applications/heluo-forge-enterprise.app）',
   '  --ttl-seconds <n>   模拟访问令牌有效期秒数（默认 90）',
+  '  --isolated-home     使用隔离 DSH_HOME（HELUO_MOCK_DSH_HOME，默认 ~/.dsh-heluo-mock），首次从源 profile 复制',
+  '  --refresh-profile   与 --isolated-home 同用，启动前从源 profile 重新同步隔离副本（--check 下只读不写）',
   '  --quit-old-app      先向仍在运行的旧 App 进程发 SIGTERM 并等待退出',
-  '  --check             只校验配置并打印启动计划，不启动进程、不发信号',
+  '  --check             只校验配置并打印启动计划，不启动进程、不写磁盘、不发信号',
   '  -h, --help          显示本帮助',
   '',
-  '机密客户端须先把与预置时相同的合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET；密钥不得写进命令行参数。',
+  '机密客户端使用 --isolated-home 时默认读取本机凭据库中绑定回环模拟 IAM 的预置合成密钥，也可通过环境变量 MOCK_IAM_CLIENT_SECRET 提供；密钥不得写进命令行参数。',
   '正常结束请按 ⌘Q 退出 App，或在本终端按 Ctrl+C；只关闭窗口不会停止 App 和模拟服务。',
 ].join('\n');
 
@@ -50,6 +55,8 @@ export function parseCli(argv) {
       options: {
         app: { type: 'string' },
         'ttl-seconds': { type: 'string' },
+        'isolated-home': { type: 'boolean' },
+        'refresh-profile': { type: 'boolean' },
         'quit-old-app': { type: 'boolean' },
         check: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
@@ -68,13 +75,127 @@ export function parseCli(argv) {
       throw new Error('--ttl-seconds 必须在 1-86400 之间。');
     }
   }
+  const isolatedHome = values['isolated-home'] === true;
+  const refreshProfile = values['refresh-profile'] === true;
+  if (refreshProfile && !isolatedHome) {
+    throw new Error('--refresh-profile 仅能与 --isolated-home 一起使用。');
+  }
   return {
     app: values.app ?? DEFAULT_APP,
     ttlSeconds,
+    isolatedHome,
+    refreshProfile,
     quitOldApp: values['quit-old-app'] === true,
     check: values.check === true,
     help: values.help === true,
   };
+}
+
+function isProfileStale(sourceProfile, mockProfile) {
+  for (const name of PROFILE_WATCH_FILES) {
+    const sourceFile = path.join(sourceProfile, name);
+    if (!existsSync(sourceFile)) continue;
+    const mockFile = path.join(mockProfile, name);
+    if (!existsSync(mockFile)) return true;
+    try {
+      if (statSync(sourceFile).mtimeMs > statSync(mockFile).mtimeMs) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 解析隔离 DSH_HOME；--check 下严格只读不落盘。 */
+export function resolveIsolatedDshHome({
+  env = process.env,
+  check = false,
+  refreshProfile = false,
+  homedir = os.homedir(),
+} = {}) {
+  const sourceDshHome = env.HELUO_MOCK_SOURCE_DSH_HOME || path.join(homedir, '.dsh');
+  const mockDshHome = env.HELUO_MOCK_DSH_HOME || path.join(homedir, '.dsh-heluo-mock');
+  const sourceProfile = path.join(sourceDshHome, 'profiles', PROFILE);
+  const mockProfile = path.join(mockDshHome, 'profiles', PROFILE);
+  if (!existsSync(sourceProfile)) {
+    throw new Error('未找到已安装小原 Work 的 profile：' + sourceProfile + '（请先安装并启动一次小原 Work）。');
+  }
+  const mockExists = existsSync(mockProfile);
+  if (check) {
+    if (!mockExists) {
+      return { effectiveDshHome: sourceDshHome, mockDshHome, willCreateProfile: true, willRefreshProfile: false, staleWarning: false };
+    }
+    if (refreshProfile) {
+      return { effectiveDshHome: sourceDshHome, mockDshHome, willCreateProfile: false, willRefreshProfile: true, staleWarning: false };
+    }
+    return {
+      effectiveDshHome: mockDshHome,
+      mockDshHome,
+      willCreateProfile: false,
+      willRefreshProfile: false,
+      staleWarning: isProfileStale(sourceProfile, mockProfile),
+    };
+  }
+  if (!mockExists || refreshProfile) {
+    if (mockExists) rmSync(mockProfile, { recursive: true, force: true });
+    mkdirSync(path.join(mockDshHome, 'profiles'), { recursive: true });
+    cpSync(sourceProfile, mockProfile, { recursive: true });
+    return {
+      effectiveDshHome: mockDshHome,
+      mockDshHome,
+      createdProfile: !mockExists,
+      refreshedProfile: mockExists && refreshProfile,
+      staleWarning: false,
+    };
+  }
+  return {
+    effectiveDshHome: mockDshHome,
+    mockDshHome,
+    createdProfile: false,
+    refreshedProfile: false,
+    staleWarning: isProfileStale(sourceProfile, mockProfile),
+  };
+}
+
+/** 从本机凭据库只读读取绑定到回环模拟 IAM 的预置合成客户端密钥。 */
+export async function readPreprovisionedMockSecret({
+  iam,
+  homedir = os.homedir(),
+  openBackend = createDefaultBackend,
+} = {}) {
+  if (typeof iam?.clientSecretRef !== 'string' || !iam.clientSecretRef
+    || typeof iam?.clientId !== 'string' || !iam.clientId
+    || typeof iam?.clientAuthMethod !== 'string' || !iam.clientAuthMethod) {
+    throw new Error('当前有效的 heluo-iam 配置缺少 clientSecretRef、clientId 或 clientAuthMethod。');
+  }
+  const storeDirectory = path.join(homedir, 'Library', 'Application Support', 'HeluoForge');
+  let records;
+  try {
+    ({ iamClientSecretRecords: records } = openBackend({ directory: storeDirectory, readOnly: true }));
+  } catch {
+    throw new Error('无法打开本机凭据库；请先按本地模拟指南预置合成密钥，或通过环境变量 MOCK_IAM_CLIENT_SECRET 提供。');
+  }
+  const pinned = await records?.pin?.(`heluo-forge/iam/record/iam-client-secret/${iam.clientSecretRef}`);
+  if (!pinned) {
+    throw new Error(`凭据库中没有 ${iam.clientSecretRef} 的客户端密钥记录；请按本地模拟指南预置合成密钥，或通过 MOCK_IAM_CLIENT_SECRET 提供。`);
+  }
+  let record;
+  try {
+    record = JSON.parse(pinned.value);
+  } catch {
+    throw new Error('凭据库中的客户端密钥记录不是有效 JSON。');
+  }
+  const payload = record?.payload;
+  if (record?.kind !== 'grant' || typeof payload?.value !== 'string' || payload.value.length === 0) {
+    throw new Error('凭据库中的客户端密钥记录无效。');
+  }
+  if (payload.clientId !== iam.clientId || payload.method !== iam.clientAuthMethod) {
+    throw new Error('凭据库中的客户端密钥绑定与生效 IAM 配置不一致。');
+  }
+  if (!LOOPBACK_ISSUER.test(payload.issuer ?? '')) {
+    throw new Error('凭据库中的客户端密钥未绑定到回环模拟 IAM；请按 mock 验收规范预置。');
+  }
+  return payload.value;
 }
 
 function unquoteYamlScalar(raw) {
@@ -467,6 +588,10 @@ async function stopChild(child) {
 
 function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable = false) {
   const lines = [
+    ...(plan.isolation ? ['隔离 DSH_HOME：' + plan.isolation.mockDshHome] : []),
+    ...(plan.isolation?.willCreateProfile ? ['提示：正式启动时将首次从源 profile 复制到隔离 DSH_HOME（--check 不写入磁盘）。'] : []),
+    ...(plan.isolation?.willRefreshProfile ? ['提示：正式启动时将从源 profile 重新同步隔离副本（--check 不写入磁盘）。'] : []),
+    ...(plan.isolation?.staleWarning ? ['提示：源 profile 配置比隔离副本更新，可加 --refresh-profile 重新同步。'] : []),
     'Discovery：' + plan.discovery.url,
     iamPortInUse
       ? '模拟 IAM 端口：' + plan.discovery.port + ' 已有服务监听；正式启动前需先在原终端停止本轮 mock，不要杀不属于你的进程。'
@@ -478,9 +603,11 @@ function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable =
     '访问令牌有效期：' + plan.ttlSeconds + ' 秒',
   ];
   if (plan.iam.authMode === 'confidential') {
-    lines.push(plan.secretProvided
-      ? '客户端密钥：已从环境变量 MOCK_IAM_CLIENT_SECRET 提供'
-      : '客户端密钥：未提供（仅 --check 可继续；正式启动前须把预置时的同一合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET）');
+    lines.push(plan.secretSource === 'keychain'
+      ? '客户端密钥：已从本机凭据库读取预置合成密钥'
+      : (plan.secretProvided
+        ? '客户端密钥：已从环境变量 MOCK_IAM_CLIENT_SECRET 提供'
+        : '客户端密钥：未提供（仅 --check 可继续；正式启动前须把预置时的同一合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET）'));
   }
   if (plan.gateway.unconfigured) lines.push('提示：profile 未配置 managedModels.baseURL，网关使用默认模拟地址。');
   if (appListUnavailable) lines.push('已有运行中的 App：无法查询当前进程列表（--check 未校验；正式启动前请先确认旧 App 已按 ⌘Q 退出）。');
@@ -488,17 +615,27 @@ function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable =
   process.stdout.write(lines.join('\n') + '\n');
 }
 
-async function createPlan(options, env) {
+async function createPlan(options, env, isolation = null) {
   const iam = await loadEffectiveIam({ env });
   const discovery = parseDiscoveryUrl(iam.discoveryUrl);
   const gateway = await resolveGatewayPlan(iam.managedBaseUrl);
-  const secret = env.MOCK_IAM_CLIENT_SECRET;
+  let secret = env.MOCK_IAM_CLIENT_SECRET;
+  let secretSource = typeof secret === 'string' && secret.length > 0 ? 'env' : null;
+  if (iam.authMode === 'confidential' && !secretSource && options.isolatedHome) {
+    try {
+      secret = await readPreprovisionedMockSecret({ iam });
+      secretSource = 'keychain';
+    } catch (error) {
+      if (!options.check) throw error;
+    }
+  }
   const secretProvided = typeof secret === 'string' && secret.length > 0;
   const mockEnv = buildMockEnv({
     iam, discovery, gateway, ttlSeconds: options.ttlSeconds, secret, env,
     requireSecret: !options.check,
   });
-  return { iam, discovery, gateway, ttlSeconds: options.ttlSeconds, mockEnv, secretProvided };
+  if (options.isolatedHome && !mockEnv.MOCK_SUBJECT) mockEnv.MOCK_SUBJECT = 'E1001';
+  return { iam, discovery, gateway, ttlSeconds: options.ttlSeconds, mockEnv, secretProvided, secretSource, isolation };
 }
 
 export async function main(argv) {
@@ -512,8 +649,15 @@ export async function main(argv) {
     process.stderr.write('此启动器只支持 macOS 已安装桌面测试包。\n');
     return 1;
   }
-  const env = process.env;
-  const plan = await createPlan(options, env);
+  let env = process.env;
+  let isolation = null;
+  if (options.isolatedHome) {
+    isolation = resolveIsolatedDshHome({ env, check: options.check, refreshProfile: options.refreshProfile });
+    if (isolation.createdProfile) process.stdout.write('已创建隔离测试 profile：' + path.join(isolation.mockDshHome, 'profiles', PROFILE) + '\n');
+    if (isolation.refreshedProfile) process.stdout.write('已重新同步隔离测试 profile：' + path.join(isolation.mockDshHome, 'profiles', PROFILE) + '\n');
+    env = { ...env, DSH_HOME: isolation.effectiveDshHome };
+  }
+  const plan = await createPlan(options, env, isolation);
   const executable = resolveAppExecutable(options.app);
   const appState = listRunningAppIdsForCheck(executable, { check: options.check });
   const existingIds = appState.ids;
