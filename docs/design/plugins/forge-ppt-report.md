@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-041 |
 | 文档名称 | Forge PPT 汇报随包技能插件详细设计 |
-| 版本 | V0.7 |
+| 版本 | V0.8 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-27 |
 | 门禁 | 通用插件壳、构建期资产下载与物化、最小快照加载、员工包与单测通过；真实 `v*` tag 构建与四端实机验收待完成 |
 | 模块状态 | 离线实现与合成资产验证完成；真实发布与本机安装待验 |
 
@@ -21,13 +21,15 @@
 >
 > 关联文档：[总体架构](../../architecture/platform-architecture.md)、[逐模块设计索引](../README.md)、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[企业配置声明与读取机制](../../architecture/enterprise-config.md)、[网络区域判定](../../architecture/network-zone.md)。
 
+> **维护归属**：`24.1.1` 是原上游基线；自 `24.1.1.r1` 起由 Heluo 维护分支继续维护，不再接收原上游新版本。之后允许直接修订技能包内容，修订记入包内 `CHANGELOG.md`，不再承诺与 24.1.1 基线逐字节相同。
+
 ## 1. 问题、授权边界与结论
 
 该技能此前以用户级技能形式单独安装在用户技能目录，未随员工包分发。这种形态依赖每位员工自行安装、逐机维护，版本无法随员工包统一升级，停用与卸载也没有受管入口。
 
 原版技能拥有者未授权将该技能上架 Skills 市场，仅授权在小原 Work 内预置使用。该授权边界决定了交付形态：技能只随小原 Work 员工包内置交付，不进入技能市场索引，不作为独立技能商品分发，也不提供运行时按需下载入口。
 
-结论：新增 `@heluo/forge-plugin-ppt-report`，按既有 EGM 预置插件模式作为小原 Work 内置插件交付。本仓库只保存通用插件壳；员工包构建时将原版 `.skill` 归档从独立专用私有 GitHub 仓库的 Release Asset 按原路径、原字节注入 `upstream/`，运行时通过 `ctx.skills.registerProvider('ppt-report')` 提供该技能。升级原版只需替换私有 Release Asset 并更新发布配置指针，插件壳与运行时加载代码不携带原版目录清单或改名规则。
+结论：新增 `@heluo/forge-plugin-ppt-report`，按既有 EGM 预置插件模式作为小原 Work 内置插件交付。本仓库只保存通用插件壳；员工包构建时将原版 `.skill` 归档从独立专用私有 GitHub 仓库的 Release Asset 按原路径、原字节注入 `upstream/`，运行时通过 `ctx.skills.registerProvider('ppt-report')` 提供该技能。维护修订只需替换私有 Release Asset 并更新发布配置指针，插件壳与运行时加载代码不携带原版目录清单或改名规则；不再跟随原上游版本。
 
 ## 2. 目标用户、场景与验收指标
 
@@ -36,7 +38,7 @@
 - 新装或升级小原 Work 的员工：无需命令行、Python 虚拟环境或手工安装，就能直接说“帮我做一份……的汇报 PPT”，或从技能列表显式调用本技能。
 - 使用 Word、Excel、PDF、Markdown、文本或旧 PPT 的员工：由原版技能脚本读取材料、生成初稿和原生可编辑 PPT。
 - 已有同名个人技能的用户：个人技能继续优先于随包版本，可自行保留定制版本。
-- 管理员与维护者：通过产物内的 `source.json` 追溯 Release Asset、版本与归档摘要；原版升级只更新私有 Release Asset 与发布配置。
+- 管理员与维护者：通过产物内的 `source.json` 追溯 Release Asset、版本与归档摘要；维护修订只更新私有 Release Asset 与发布配置。
 - 仓库与制品安全：本仓库源码、测试、文档与通用界面文案不含原组织专属称谓、真实发布仓库坐标、原版品牌素材或原版归档本身；原版内容只在私有 Release Asset 与受控构建产物中存在。
 
 ### 2.2 验收指标（完成判据）
@@ -53,7 +55,7 @@
 
 - 不在运行时读取或改写用户技能目录；旧用户级技能由独立的受管清理动作移除，安装器不直接改动用户目录。
 - 不上架 Skills 市场、不进入技能市场索引、不对外独立分发，也不通过 `@heluo/forge-plugin-skills-manager`、Nacos 或运行时下载逐项提供该技能；授权范围仅限小原 Work 内置随包使用，任何超出该范围的渠道变化须另行取得拥有者授权。
-- 不修改原版技能的正文、版式逻辑或素材，不建立名称映射、脱敏替换或目录改名流程。
+- 原上游不再作为版本来源；维护修订（`24.1.1.r1` 起）记入包内 `CHANGELOG.md`，不建立名称映射、脱敏替换或目录改名流程。
 - 不在运行时运行 `pip install`、创建 `.venv`、探测或安装 LibreOffice、PyMuPDF、`pdftotext` 等可选工具；缺失时按技能规则跳过并如实告知。
 - 不把原版 `.skill` 归档、解包快照、真实品牌素材或真实发布摘要提交进本仓库。
 - 不新增运行时企业配置命名空间、运行时凭据或远端调用；Release Asset 指针只属于构建输入。
@@ -113,7 +115,7 @@ candidate:
 | `common.build.pptReportRepository` | `owner/name` | 承载原版 `.skill` 归档的独立专用私有 GitHub 仓库 |
 | `common.build.pptReportAssetId` | 正十进制字符串 | 该仓库 Release 中保存的 `.skill` 文件 ID |
 | `common.build.pptReportSha256` | 64 位小写十六进制 | 资产字节的 SHA-256 |
-| `common.build.pptReportVersion` | 三段式版本字符串，可带 `-`/`+` 预发布后缀或 `.rN` 维护修订号（如 `24.1.1.r2`） | 必须与归档内 `VERSION` 一致 |
+| `common.build.pptReportVersion` | 三段式版本，可带 `.rN` 维护后缀（如 `24.1.1.r2`） | 必须与归档内 `VERSION` 一致 |
 | `common.build.secrets.pptReportReadToken` | 非空且不含空白的 GitHub 令牌 | 构建专用只读令牌，建议仅授予该私有仓库 `Contents: Read` 的 fine-grained PAT，不随员工包交付 |
 
 - `scripts/lib/ppt-report-upstream.mjs` 的 `parsePptReportRepository` 与 `parsePptReportArchivePointer` 严格校验坐标和指针字段；`fetch-ppt-report-upstream.mjs` 是构建子进程入口。
@@ -139,11 +141,11 @@ candidate:
 3. 员工包构建按 `deploy/build.json` 生成通用插件壳；列出本插件时读取五个构建输入，在子进程中下载并物化原版 `.skill`，追加 `upstream/**` 与 `source.json` 后重新验证员工包。
 4. `scripts/init-enterprise-plugin.mjs` 要求选中本扩展时存在唯一 `heluo-ppt-report-gate` / `heluo-ppt-report-skills` 组合且底座版本精确匹配；未选中或停用后拒绝残留活动行。
 5. 停用或卸载后 provider 撤销，目录不再出现该技能；不触碰用户个人技能目录。重新启用时重新校验并注册。
-6. **原版升级**：在专用私有 GitHub 仓库的 Release 上传新的 `.skill` 资产，把仓库坐标、asset ID、SHA-256 与版本写入 `HELUO_RELEASE_CONFIG` 的四个 `common.build.pptReport*` 键，并确认 `common.build.secrets.pptReportReadToken` 仍可读取该仓库，再打新的 `v*` tag。只要新归档仍满足最小 `SKILL.md`/`VERSION` 契约，插件壳与构建逻辑不需要改动；上游新增或升级的运行依赖由原版归档自带，只有最小契约或运行提示需要调整时才更新插件壳。
+6. **维护修订发布**：在专用私有 GitHub 仓库的 Release 上传 Heluo 维护分支的 `.skill` 资产，把仓库坐标、asset ID、SHA-256 与版本写入 `HELUO_RELEASE_CONFIG` 的四个 `common.build.pptReport*` 键，并确认 `common.build.secrets.pptReportReadToken` 仍可读取该仓库，再打新的 `v*` tag。维护修订保留原三段式版本号并追加 `.rN` 后缀（如 `24.1.1.r1`、`24.1.1.r2`）；`VERSION`、`SKILL.md` 末尾与 `CHANGELOG.md` 版本号保持一致。不再同步原上游版本；只要新归档仍满足最小 `SKILL.md`/`VERSION` 契约，插件壳与构建逻辑不需要改动；运行依赖由维护分支归档自带。
 
 ## 6. 信任边界、风险与缓解
 
-**受信输入**：专用私有 GitHub 仓库 Release 中的原始 `.skill` 归档（含其自带的脚本与运行依赖）、本仓库内受审的通用插件壳、发布管理员维护的 `HELUO_RELEASE_CONFIG` 文档（含仓库坐标、资产指针与构建专用只读令牌）。归档摘要与版本校验证明输入与配置一致，不替代对原版内容的安全审阅。
+**受信输入**：专用私有 GitHub 仓库 Release 中 Heluo 维护分支的 `.skill` 归档（含其自带的脚本与运行依赖）、本仓库内受审的通用插件壳、发布管理员维护的 `HELUO_RELEASE_CONFIG` 文档（含仓库坐标、资产指针与构建专用只读令牌）。归档摘要与版本校验证明输入与配置一致，不替代对技能内容的安全审阅。
 
 **随包文本是指令来源**：注入的 `SKILL.md` 与资源会作为技能内容被模型读取，和普通技能一样只提供流程指令，不能绕过 DSH 工具权限、用户确认与会话边界。
 
@@ -191,8 +193,8 @@ candidate:
 
 | 问题 | 需要谁 | 影响 | 最迟处理（门禁） |
 |---|---|---|---|
-| 维护专用私有仓库中的原版 Release Asset 与 `HELUO_RELEASE_CONFIG` 五个构建输入 | 发布管理员 | 员工包能否构建并注入原版技能 | 每次原版升级或轮换只读令牌前 |
+| 维护专用私有仓库中的维护分支 Release Asset 与 `HELUO_RELEASE_CONFIG` 五个构建输入 | 发布管理员 | 员工包能否构建并注入维护分支技能 | 每次维护修订发布或轮换只读令牌前 |
 | 保持授权边界：仅小原 Work 内置随包使用，不上架 Skills 市场 | 项目负责人与发布管理员 | 超出授权范围的渠道变化可能构成未授权再分发 | 每次改变交付渠道、公开范围或用途前 |
 | 四端真实员工包首启、升级、停用与重启用 | 发布验收负责人 | 能否宣称已在目标终端可用 | 正式 `v*` tag 发布前 |
-| 原版后续升级（新资产、指针更新、依赖或 frontmatter 变化） | 维护者 | 原版能否无壳改动升级 | 每次原版升级前 |
-| 原版归档自带脚本运行依赖核对（如 `fontTools`） | 维护者 | 离线渲染能否继续运行 | 每次原版升级与真实员工包构建前 |
+| 维护修订发布（新资产、指针更新、依赖或 frontmatter 变化） | 维护者 | 维护分支能否无壳改动升级 | 每次维护修订发布前 |
+| 维护分支归档自带脚本运行依赖核对（如 `fontTools`） | 维护者 | 离线渲染能否继续运行 | 每次维护修订发布与真实员工包构建前 |
