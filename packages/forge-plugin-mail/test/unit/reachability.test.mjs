@@ -131,6 +131,7 @@ test('createReachabilityMonitor is lazy, caches by TTL, deduplicates single-flig
 test('Host /availability works without IAM, /bootstrap exposes visibility, and /auth/start blocks when unreachable', async () => {
   let reachable = false;
   let signedIn = false;
+  const connection = { admit: () => ({ peer: { principal: { kind: 'owner' } } }) };
   const ctx = {
     iam: {
       getSession: () => (signedIn
@@ -138,7 +139,11 @@ test('Host /availability works without IAM, /bootstrap exposes visibility, and /
         : { status: 'signed-out', signedIn: false }),
       getIdentityProfile: () => ({ email: ALICE_EMAIL }),
     },
-    inject() {},
+    inject(deps, cb) {
+      if (deps.includes('connection') && deps.includes('connection.authentication')) {
+        cb({ connection, 'connection.authentication': {} });
+      }
+    },
     on() {},
     effect() {},
   };

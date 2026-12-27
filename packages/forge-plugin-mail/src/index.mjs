@@ -7,6 +7,8 @@
  */
 import { join } from 'node:path';
 
+import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connection-admission';
+
 import { createAuthStateController } from './auth-controller.mjs';
 import { validateEnterpriseConfig } from './config.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
@@ -229,12 +231,10 @@ export function apply(ctx, rawConfig = {}) {
     if (typeof u2 === 'function') eventUnsubscribers.push(u2);
   }
 
-  // Connection admission follows the enterprise bundle contract when available.
-  let connectionAdmit = null;
-  const enterpriseBundle = pickService(ctx, 'connection');
-  if (enterpriseBundle && typeof enterpriseBundle.admit === 'function') {
-    connectionAdmit = (req) => enterpriseBundle.admit(req);
-  }
+  // connection.admit is the single admission seam. Declaring connection.authentication
+  // beside connection is part of the contract: the strict Cordis proxy rejects the
+  // nested service read inside admit otherwise.
+  const connectionAdmission = bindConnectionAdmission(ctx);
 
   const handler = createMailApiHandler({
     db,
@@ -245,7 +245,7 @@ export function apply(ctx, rawConfig = {}) {
     reachabilityMonitor,
     authController,
     coordinator,
-    connectionAdmit,
+    getConnection: connectionAdmission.getConnection,
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
@@ -298,6 +298,8 @@ export function apply(ctx, rawConfig = {}) {
       ipcClient = null;
     }
     clearAllContactsCaches();
+    // Teardown stays synchronous for direct callers/tests; ignore async dispose rejections during host shutdown.
+    void connectionAdmission.dispose().catch(() => {});
     if (typeof unregisterRoute === 'function') {
       try {
         unregisterRoute();
