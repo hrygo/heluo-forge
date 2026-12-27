@@ -13,7 +13,7 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-27 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 当前无 `@heluo/forge-plugin-mail` 实现包或实机结果；本文为 Stage 1 待建包设计，不构成验收通过证据。 |
 | 模块状态 | 规划 |
@@ -42,6 +42,20 @@
 | `shell.overlay`（可选） | 仅在宿主确认支持时用于短暂提示 | Stage 1 可不启用 | 承载工作区、设置页或写信主体 |
 
 必需槽位注册失败时，Host 在 `apply` 阶段显式报错并隔离故障，不拖垮其他插件。
+
+### 2.1 Stage 1.5 对话轻交互槽位与快捷键契约（引用 CORP-DSH-PLAN-051）
+
+配合[`dsh-mail` 插件整合吸收与全局统筹规划方案](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`），Stage 1.5 在严格服从冷启动 `/mail/v1/availability`（`visible === true && reachable === true`）fail-closed 零挂载门禁的前提下，增量挂载两个可选对话轻交互槽位，并与主面板、设置页共用单一 `MailSharedStore`：
+
+- **`conversation.input.left`（`order: 25`，可选）**：挂载 `ComposerCapsule`，承载未读/草稿微感知徽标与状态点；样式采用 `.fmail-capsule` 作用域与宿主 `--dsw-*` 语义 Token（禁止裸色值与内联样式）；`⌘+点击` / `Ctrl+点击` 或直达图标经可选注入的 `layout.selectPanel('forge-mail')` 切换至主面板（宿主未提供 `layout` 时降级为轻提示引导点击侧栏入口）。
+- **`shell.overlay`（`order: 80`，可选）**：挂载 Stage 1.5 轻版 `QuickOverlay`（不含 Stage 2–4 假按钮与主对话 Prompt 注入）；样式归属 `src/ui/styles/capsule-overlay.css` 并加入 `src/client.ts` 的 `injectMailStyles()` 拼接数组；Pin 穿透固定态外层容器强制设置 `pointer-events: none`（仅浮窗卡片主体 `pointer-events: auto`），确保不阻断宿主聊天输入；遵循三级视口高度密度断点：`normal`（`>= 680px`，Top 8）、`compact`（`520px–679px`，Top 5）、`minimal`（`< 520px`，Top 3）。
+- **展开态作用域快捷键与宿主/OS 冲突避让**：延续本模块“不注册常驻宿主级全局快捷键”的硬约束——不设常驻全局热键呼出浮窗，仅在 `QuickOverlay` 处于展开态时动态绑定 `keydown` 捕获监听，关闭浮窗或 `legacyConflict.detected === true` 时立即注销；焦点位于宿主聊天输入框等可编辑元素且不在浮窗内时完全放行，严禁劫持宿主 `⌘K` / `Ctrl+K`，且所有按键处理前严格检查 `event.isComposing || event.keyCode === 229` 防 IME 误触：
+  - `Esc`：按“清空检索词 → 折叠展开项 → 关闭浮窗”顺序逐层收口（Pin 态且焦点/悬停在浮窗外且无检索/展开时放行）；
+  - `⌘F` / `Ctrl+F` 或 `/`（仅浮窗展开且非编辑态）：聚焦浮窗内元数据检索框；
+  - `↑` / `↓`：在当前可见焦点邮件列表间移动选中项；`Enter`：定位并跳转至 `forge-mail` 主面板打开选中邮件；
+  - `P`：切换 Pin 穿透固定；`R`：手动刷新摘要；`Tab` / `Shift+Tab`：非 Pin 态（或焦点位于浮窗内）执行浮窗焦点圈定。
+  - （注：数字键 `1`–`5` 快捷指令卡与底部 Dock 视图切换热键属于 Stage 3–4，Stage 1.5 严禁注册。）
+- **运行期旧版冲突全量退让**：当 `GET /mail/v1/bootstrap` 返回 `legacyConflict.detected === true` 时，`ComposerCapsule` 与 `QuickOverlay` 均返回 `null`、立即注销展开态快捷键监听、重置浮窗展开态并暂停 `POST /mail/v1/quick-summary` 轮询，仅保持主面板与设置页正常工作。
 
 ## 3. 容器布局与响应式约束
 

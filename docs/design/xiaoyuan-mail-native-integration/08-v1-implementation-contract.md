@@ -13,14 +13,14 @@
 | 负责 | 小原 Work 桌面壳组 / 邮件插件实施组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-27 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 已落地 `@heluo/forge-plugin-mail` Stage 1 实现包、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 当前内容规则引擎（`content-rules.mjs`、`org-policy.mjs`，作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
 >
-> **合同权威**：本文件是 **Stage 1（V1.0）唯一实施合同**。主设计及模块 1–3、6 中涉及 Stage 1 范围、接口、状态、存储、工程形态或验收项的条文，以本文件为准。Stage 2–4（模块 10、4、5、7）及全阶段数据演进（模块 9）在满足各自前置门禁后，基于本文件核心表与契约执行纯增量扩展。
+> **合同权威**：本文件是 **Stage 1（V1.0）唯一实施合同**。主设计及模块 1–3、6 中涉及 Stage 1 范围、接口、状态、存储、工程形态或验收项的条文，以本文件为准。Stage 1.5 增量端点与字段在不改变 Stage 1 冻结契约的前提下登记于文末[附录 §12](#12-附录stage-15-增量接口契约引用-corp-dsh-plan-051)（锚定[`CORP-DSH-PLAN-051`](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)）；Stage 2–4（模块 10、4、5、7）及全阶段数据演进（模块 9）在满足各自前置门禁后，基于本文件核心表与契约执行纯增量扩展。
 
 ## 1. Stage 1（V1.0）承诺与边界
 
@@ -603,3 +603,14 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `040H-Q2` | 目标企业 Coremail 环境是否支持 `folderRole` 垃圾分类、已发送箱关联查询（`attempt_correlation_id` 或 Saved Sent ID）及 OAB 只读接口 | 邮件运维团队 / 桌面壳组 | M0 / M2 联调前 |
 | `040H-Q3` | Host 侧白名单 HTML 净化库最终选型（`sanitize-html` 或 `DOMPurify` + `linkedom`，须满足零正则解析与许可证合规） | DSH 平台组 | M1 建包前 |
 | `040H-Q4` | M1-P 策略服务公开内容扫描端口（`contentScanInfo`/`scanContent`/`redactExcerpt`）的策略组评审与落地排期 | 策略与审计组 | Stage 1 M1 DLP 开工前 |
+
+## 12. 附录：Stage 1.5 增量接口契约（引用 CORP-DSH-PLAN-051）
+
+本附录登记[`dsh-mail` 插件整合吸收与全局统筹规划方案](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）在 Stage 1 冻结基表（SQLite `v1` 零变更）之上新增的只读端点与响应字段，不修改 §5 已冻结的 29 个 Stage 1 端点语义：
+
+| Method & path | 请求 / 响应关键字段 | 约束与安全红线 |
+| --- | --- | --- |
+| `POST /mail/v1/quick-summary` | Request：`{ q?: string }` → Response：`{ counts: { unreadClean, activeDrafts, pendingConfirmations, activeJobs }, relayBanner: { kind, id, draftId, state, label, cancelBefore } \| null, items: [{ id, folderId, subject, from: { name, email }, receivedAt, isRead }] }` | 逐请求实时校验 IAM 与 `x-heluo-mail: 1`，严禁接受客户端 `accountId`；未登录/无权返回 `401`/`403`（`IAM_DENIED`）。`q` 经 `trim()` 后最大 64 字符（超长、非字符串或非法 JSON 返回 `400 INVALID_INPUT`），服务端转义 SQL `LIKE` 通配符（`%`/`_`/`\\`），仅匹配当前账号 `spam_state === 'clean'` 邮件的 `subject` 与 `from` 元数据且不落入 URL 访问日志。`items` 上限 `8` 条并固定按 `is_read ASC, received_at DESC, id DESC` 排序，**严禁返回 `snippet`、`body_text` 或 `body_html`**。`counts`（`unreadClean` 仅计 `clean`，`activeJobs` 计 `pending_undo \| ready \| sending \| sent_unknown`）与 `relayBanner` 为账号级全局统计，不受 `q` 过滤影响；`relayBanner` 按 `pending_undo > sent_unknown > 其余按更新时间倒序` 取首条只读展示 |
+| `GET /mail/v1/bootstrap`（增量字段） | 既有 `BootstrapSnapshot` 原样保留，增量追加 `legacyConflict: { detected: boolean, pluginId: string \| null }` | Host 逐请求只读调用 `ctx.get('zymail')` 动态探测旧版 `dsh-mail` 冲突（规避延迟注册竞态）；探测到服务且无显式包名时固定回填 `pluginId: 'dsh-mail'` |
+
+- **验收映射**：对应 `CORP-DSH-PLAN-051 §6.2` 的 `ABS-03`（运行期双活防重与动态探测）、`ABS-04`（对话胶囊与轻浮窗合规）与 `ABS-05`（安全、账号隔离、参数校验、通配符转义与垃圾过滤）。
