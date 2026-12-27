@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { projectUserInfo } from '../packages/forge-core-iam/src/userinfo.mjs';
@@ -1393,5 +1394,96 @@ test('desktopTelemetry restarts worker with bounded backoff and preserves pendin
   await new Promise(resolve => setTimeout(resolve, 250));
   // Initial failure + 2 bounded restarts = 3 WORKER errors, then cleanly stops without looping.
   assert.equal(errors.filter(code => code === 'WORKER').length, 3);
+  assert.equal(await shell.stop(), undefined);
+});
+
+test('registerEgmSkills preserves existing valid skills when given empty or invalid input', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  const validRelease = metrics.registerEgmSkills(['egm-review']);
+  metrics.registerSkillInventory(async () => []);
+  // Empty, invalid, or hostile calls must not unregister the active EGM skills.
+  metrics.registerEgmSkills([]);
+  metrics.registerEgmSkills(null);
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  let found = false;
+  for (let i = 0; i < 60; i++) {
+    const rows = messages.flatMap(msg => msg.rows ?? []).filter(row => row.event_type === 'inventory');
+    if (rows.some(row => row.data.skill_name === 'egm-review' && row.data.source === 'egm')) {
+      found = true;
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+    ipc.emit('message', { type: 'poll', channel });
+  }
+  assert.equal(found, true, 'valid EGM skill must remain registered after invalid/empty registerEgmSkills calls');
+  validRelease();
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('mountTelemetry re-syncs state on repeated start and rebinds cleanly when installation key rotates', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  await new Promise(resolve => setImmediate(resolve));
+  const stateCountAfterFirst = messages.filter(m => m.type === 'state').length;
+  assert.equal(stateCountAfterFirst, 1);
+
+  // Same key re-start (e.g. after desktop worker restart) must immediately re-sync state.
+  ipc.emit('message', { type: 'start', channel, key, config });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(messages.filter(m => m.type === 'state').length, 2);
+
+  // Rotated key re-start must rebind collector/assets and emit state + new HMAC private IDs.
+  const rotatedKey = 'e'.repeat(64);
+  ipc.emit('message', { type: 'start', channel, key: rotatedKey, config });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(messages.filter(m => m.type === 'state').length, 3);
+  const exec = { name: 'custom-tool' };
+  fx.emit('tools/pre-execute', exec, () => {});
+  fx.emit('tools/result', exec, { value: {}, isError: false });
+  ipc.emit('message', { type: 'poll', channel });
+  await new Promise(resolve => setImmediate(resolve));
+  const usageRows = messages.flatMap(m => m.rows ?? []).filter(r => r.event_type === 'usage');
+  assert.equal(usageRows.at(-1)?.data.feature_id, privateId(rotatedKey, 'tool', 'custom-tool'));
+  assert.notEqual(usageRows.at(-1)?.data.feature_id, privateId(key, 'tool', 'custom-tool'));
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('desktopTelemetry cleans up and triggers bounded recovery on unexpected worker exit(0)', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const exitScript = join(dir, 'exit-zero.mjs');
+  writeFileSync(exitScript, 'process.exit(0);\n');
+  const errors = [];
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL: pathToFileURL(exitScript).href,
+    appVersion: '1.0.0', electronVersion: '44.7.0', platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    restartBackoffMs: [20, 20], stabilityResetMs: 50,
+    onError(code) { errors.push(code); },
+  });
+  t.after(async () => { await shell.stop(); });
+  shell.verified(dir);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(errors.filter(code => code === 'WORKER').length, 3);
+  assert.equal(existsSync(join(dir, 'telemetry', 'running')), false);
   assert.equal(await shell.stop(), undefined);
 });

@@ -137,19 +137,15 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   function stop() {
     stopped = true;
     clearRestartTimer();
-    clearStabilityTimer();
-    clearMarker();
     pending = [];
-    clearInterval(timer);
     hello = false;
     detachChild();
-    const activeWorker = worker;
-    worker = undefined;
+    const termination = resetWorker(worker);
+    if (termination) return termination;
+    clearInterval(timer);
+    clearStabilityTimer();
+    clearMarker();
     key = undefined;
-    if (activeWorker) {
-      try { activeWorker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
-      return Promise.resolve().then(() => activeWorker.terminate()).catch(() => undefined);
-    }
     return undefined;
   }
   function receive(msg) {
@@ -193,8 +189,8 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
       nextWorker.on('error', () => {
         if (worker === nextWorker && !stopped) recoverWorker(nextWorker, 'WORKER');
       });
-      nextWorker.on('exit', code => {
-        if (worker === nextWorker && !stopped && code !== 0) recoverWorker(nextWorker, 'WORKER');
+      nextWorker.on('exit', () => {
+        if (worker === nextWorker && !stopped) recoverWorker(nextWorker, 'WORKER');
       });
       nextWorker.unref();
       const queued = pending;

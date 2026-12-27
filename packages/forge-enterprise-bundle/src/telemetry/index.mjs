@@ -30,6 +30,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
   const guarded = (code, fn, fallback) => (...args) => {
     try {
       const result = fn(...args);
+      if (result === fallback) return fallback;
       return typeof result === 'function'
         ? (...releaseArgs) => { try { return result(...releaseArgs); } catch { warn(code); } }
         : result;
@@ -50,7 +51,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
   const runStep = (code, fn) => {
     try { return fn?.(); } catch { warn(code); }
   };
-  let assets, reader, sender, egmRelease, collector, busy = false;
+  let assets, reader, sender, activeKey, egmRelease, collector, busy = false;
   const bundledGroups = new Set();
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
   function post(message) {
@@ -77,8 +78,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
     if (signal.aborted || message?.channel !== channel) return;
     if (message.type === 'start') {
       // Never use credentials with an endpoint supplied only by an editable profile.
-      if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
+      if (!isDeepStrictEqual(config, parseTelemetryConfig(message.config))
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
+      if (sender && activeKey === message.key) {
+        poll();
+        return;
+      }
       const options = { currentUser, submit, key: message.key };
       let nextAssets;
       try {
@@ -94,9 +99,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
           readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
         });
         collector?.connect(options);
+        const previousAssets = assets;
         assets = nextAssets;
         read = nextRead;
         sender = nextSender;
+        activeKey = message.key;
+        runStep('DISPOSE', () => previousAssets?.close());
       } catch (error) {
         runStep('DISPOSE', () => nextAssets?.close());
         throw error;
@@ -129,6 +137,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
     reader = undefined;
     read = undefined;
     sender = undefined;
+    activeKey = undefined;
   }
   try {
     ctx.inject?.(['webServer'], host => {

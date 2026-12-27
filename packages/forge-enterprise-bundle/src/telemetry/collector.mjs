@@ -46,7 +46,8 @@ export function collect(ctx, { currentUser, key, submit, refresh, resolveSkill, 
   // The desktop supplies the installation key only after it has verified the
   // package. No counters or in-flight observations cross that boundary.
   function connect(destination) {
-    if (closed || submit) return;
+    if (closed) return;
+    if (submit && key === destination.key && submit === destination.submit) return;
     key = destination.key;
     submit = destination.submit;
     owner = undefined;
