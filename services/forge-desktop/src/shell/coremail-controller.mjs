@@ -4,7 +4,8 @@
  * Isolates lazy asset config reading, lazy `coremail-login.mjs` loading,
  * global/per-account abort epochs, and `coremailChannel` IPC wiring from `shell.mjs`.
  */
-import { COREMAIL_AUTH_CODES } from '../coremail-channel.mjs';
+import { COREMAIL_AUTH_CODES, COREMAIL_HTTP_CODES } from '../coremail-channel.mjs';
+import { executeCoremailHttpRequest } from '../coremail-http-proxy.mjs';
 import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
 
 export function createCoremailController({
@@ -98,6 +99,22 @@ export function createCoremailController({
       abortAccount(accountHash);
       const service = await loadLoginService();
       return service.clearPartition(accountHash);
+    },
+    async httpRequest(request, { signal } = {}) {
+      const cfg = await loadConfigFromAssets();
+      if (signal?.aborted) {
+        return { ok: false, code: COREMAIL_HTTP_CODES.ABORTED };
+      }
+      const allowedOrigin = typeof cfg?.webmailUrl === 'string' ? cfg.webmailUrl : null;
+      if (allowedOrigin === null) {
+        return { ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE };
+      }
+      return executeCoremailHttpRequest(request, {
+        netModule: electron?.net,
+        allowedOrigin,
+        requireAllowedOrigin: true,
+        signal,
+      });
     },
   });
 

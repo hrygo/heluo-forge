@@ -12,6 +12,7 @@
 
 import { pathToFileURL } from 'node:url';
 
+import { createMailProbeFetch } from '../coremail-http-proxy.mjs';
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
 import { archiveIncompatibleProfile, archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
@@ -459,9 +460,11 @@ export function createFirstRunController({ electron, options, context, log, now,
     const canReuseInitVerification = typeof options.runtimePatch === 'string' && options.runtimePatch !== ''
       && options.installerMatchesBundled?.(assets.installerPath) === true;
     lap('prepare');
+    const mailFetchImpl = createMailProbeFetch({ netModule: electron?.net });
     const finishing = initializeProfile({
       assets, installer, env: resolvedEnv, exec, scriptExec: options.scriptExec,
       ...(typeof options.toolExec === 'function' ? { toolExec: options.toolExec } : {}),
+      ...(typeof mailFetchImpl === 'function' ? { mailFetchImpl } : {}),
       profile, profileDir, dsh: embeddedCommand, pnpmStore,
       cliNode: options.cliNode, loginPathVerified: options.loginPathVerified?.(),
       loginPath: options.loginPath?.(),

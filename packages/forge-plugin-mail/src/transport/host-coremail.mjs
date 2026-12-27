@@ -40,7 +40,7 @@ function classifyJsonBody(data) {
 /**
  * Create a parent-process IPC client speaking `heluo-coremail-auth`.
  */
-export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000 } = {}) {
+export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, httpTimeoutMs = 35_000 } = {}) {
   const pending = new Map();
   let attached = false;
 
@@ -50,34 +50,76 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000 } 
     if (!entry) return;
     pending.delete(message.id);
     clearTimeout(entry.timer);
+    entry.cleanup?.();
     entry.resolve(message);
+  };
+
+  const onDisconnect = () => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.cleanup?.();
+      entry.resolve({ ok: false, code: entry.disconnectCode });
+    }
+    pending.clear();
   };
 
   function ensureAttached() {
     if (attached || typeof proc?.on !== 'function') return;
     attached = true;
     proc.on('message', onMessage);
+    proc.on('disconnect', onDisconnect);
   }
 
-  function request(payload) {
+  function request(payload, { reqTimeoutMs = timeoutMs, unavailableCode = 'AUTH_UNAVAILABLE', timeoutCode = 'AUTH_TIMEOUT', abortCode = 'AUTH_CANCELLED', signal } = {}) {
+    if (signal?.aborted) {
+      return Promise.resolve({ ok: false, code: abortCode });
+    }
     if (typeof proc?.send !== 'function' || proc.connected === false) {
-      return Promise.resolve({ ok: false, code: 'AUTH_UNAVAILABLE' });
+      return Promise.resolve({ ok: false, code: unavailableCode });
     }
     ensureAttached();
     const id = `cm_${randomUUID()}`;
     return new Promise((resolve) => {
+      const cleanup = () => {
+        signal?.removeEventListener?.('abort', onAbort);
+      };
+      const onAbort = () => {
+        if (!pending.delete(id)) return;
+        clearTimeout(timer);
+        cleanup();
+        if (payload.type === 'http-request' && typeof proc?.send === 'function' && proc.connected !== false) {
+          try {
+            proc.send({ channel: COREMAIL_CHANNEL, id, type: 'http-abort' });
+          } catch {
+            // Ignore abort send errors on closing IPC.
+          }
+        }
+        resolve({ ok: false, code: abortCode });
+      };
       const timer = setTimeout(() => {
-        pending.delete(id);
-        resolve({ ok: false, code: 'AUTH_TIMEOUT' });
-      }, timeoutMs);
+        if (!pending.delete(id)) return;
+        cleanup();
+        if (payload.type === 'http-request' && typeof proc?.send === 'function' && proc.connected !== false) {
+          try {
+            proc.send({ channel: COREMAIL_CHANNEL, id, type: 'http-abort' });
+          } catch {
+            // Ignore abort send errors on timeout.
+          }
+        }
+        resolve({ ok: false, code: timeoutCode });
+      }, reqTimeoutMs);
       timer.unref?.();
-      pending.set(id, { resolve, timer });
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      pending.set(id, { resolve, timer, cleanup, disconnectCode: unavailableCode });
       try {
         proc.send({ ...payload, channel: COREMAIL_CHANNEL, id });
       } catch {
         clearTimeout(timer);
         pending.delete(id);
-        resolve({ ok: false, code: 'AUTH_UNAVAILABLE' });
+        cleanup();
+        resolve({ ok: false, code: unavailableCode });
       }
     });
   }
@@ -92,17 +134,115 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000 } 
     clearPartition(accountHash) {
       return request({ type: 'clear-partition', accountHash });
     },
+    httpRequest({ kind, method, url, headers, body, timeoutMs: reqTimeout, maxResponseBytes }, { signal } = {}) {
+      const effectiveTimeout = typeof reqTimeout === 'number' && Number.isFinite(reqTimeout) && reqTimeout > 0
+        ? Math.min(Math.trunc(reqTimeout) + 5_000, httpTimeoutMs)
+        : httpTimeoutMs;
+      return request(
+        {
+          type: 'http-request',
+          kind,
+          method,
+          url,
+          ...(headers !== undefined ? { headers } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(reqTimeout !== undefined ? { timeoutMs: reqTimeout } : {}),
+          ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+        },
+        {
+          reqTimeoutMs: effectiveTimeout,
+          unavailableCode: 'HTTP_UNAVAILABLE',
+          timeoutCode: 'HTTP_TIMEOUT',
+          abortCode: 'HTTP_ABORTED',
+          signal,
+        },
+      );
+    },
     dispose() {
       if (attached && typeof proc?.removeListener === 'function') {
         proc.removeListener('message', onMessage);
+        proc.removeListener('disconnect', onDisconnect);
         attached = false;
       }
       for (const entry of pending.values()) {
         clearTimeout(entry.timer);
-        entry.resolve({ ok: false, code: 'AUTH_CANCELLED' });
+        entry.cleanup?.();
+        entry.resolve({ ok: false, code: entry.disconnectCode === 'HTTP_UNAVAILABLE' ? 'HTTP_ABORTED' : 'AUTH_CANCELLED' });
       }
       pending.clear();
     },
+  };
+}
+
+function normalizeInitHeaders(rawHeaders) {
+  if (!rawHeaders) return undefined;
+  const out = {};
+  if (typeof rawHeaders.forEach === 'function') {
+    rawHeaders.forEach((value, key) => {
+      out[String(key).toLowerCase()] = String(value);
+    });
+    return out;
+  }
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        out[String(pair[0]).toLowerCase()] = String(pair[1]);
+      }
+    }
+    return out;
+  }
+  if (typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined) out[String(key).toLowerCase()] = String(value);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+/**
+ * Create a Fetch-compatible adapter that routes Coremail probe and JSON API
+ * requests over `heluo-coremail-auth` IPC to the Electron main process
+ * (`electron.net.request`).
+ */
+export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES } = {}) {
+  return async function coremailIpcFetch(url, init = {}) {
+    const method = String(init?.method ?? 'GET').toUpperCase();
+    const kind = method === 'GET' ? 'probe' : 'api';
+    const headers = kind === 'api' ? normalizeInitHeaders(init?.headers) : undefined;
+    const body = kind === 'api' && typeof init?.body === 'string' ? init.body : undefined;
+    const result = await ipcClient.httpRequest(
+      {
+        kind,
+        method,
+        url: String(url),
+        headers,
+        body,
+        maxResponseBytes,
+      },
+      { signal: init?.signal },
+    );
+    if (!result?.ok) {
+      const code = typeof result?.code === 'string' ? result.code : 'HTTP_UNAVAILABLE';
+      if (code === 'HTTP_TIMEOUT' || code === 'HTTP_ABORTED') {
+        const err = new Error(`Coremail IPC request ${code.toLowerCase()}`);
+        err.name = 'AbortError';
+        err.code = code;
+        throw err;
+      }
+      const err = new Error(`Coremail IPC request failed (${code})`);
+      err.code = code;
+      throw err;
+    }
+    const status = Number.isInteger(result.status) ? result.status : 0;
+    const bodyText = typeof result.bodyText === 'string' ? result.bodyText : '';
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      headers: new Headers(result.headers ?? {}),
+      text: async () => bodyText,
+      body: { cancel: async () => {} },
+    };
   };
 }
 

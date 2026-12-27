@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { createHostCoremailTransport } from '../../src/transport/host-coremail.mjs';
+import { probeWebmailReachability } from '../../src/reachability.mjs';
+import { COREMAIL_CHANNEL, createCoremailIpcClient, createCoremailIpcFetch, createHostCoremailTransport } from '../../src/transport/host-coremail.mjs';
 import { createKeepaliveRunner } from '../../src/transport/keepalive.mjs';
 import { createMailSessionStore, sessionCredentialRef } from '../../src/transport/session-store.mjs';
 
@@ -306,4 +308,104 @@ test('EGM R2 regression: accountId isolation, restoreSession generation race, an
   assert.equal(runOutcome.status, 'stopped');
   assert.equal(inconclusiveCalls, 0);
   assert.equal(scheduledCount, 0);
+});
+
+test('Scheme 1 IPC fetch adapter routes probe, JSON API, AbortSignal, and fail-closed delivery over heluo-coremail-auth', async () => {
+  const proc = new EventEmitter();
+  proc.connected = true;
+  const sent = [];
+  let deliverDisconnect = false;
+
+  proc.send = (msg) => {
+    sent.push(msg);
+    if (msg.channel !== COREMAIL_CHANNEL) return;
+    if (msg.type === 'http-request') {
+      if (msg.kind === 'probe') {
+        queueMicrotask(() => proc.emit('message', {
+          channel: COREMAIL_CHANNEL,
+          type: 'http-request-result',
+          id: msg.id,
+          ok: true,
+          status: 302,
+          headers: { location: `${BASE}/coremail/index.jsp` },
+          bodyText: '',
+        }));
+        return;
+      }
+      if (msg.url.includes('func=slow_abort')) {
+        return;
+      }
+      if (msg.url.includes('func=mbox%3Acompose') && deliverDisconnect) {
+        queueMicrotask(() => {
+          proc.connected = false;
+          proc.emit('disconnect');
+        });
+        return;
+      }
+      const bodyText = msg.url.includes('func=user%3AgetAttrs')
+        ? JSON.stringify({ code: 'S_OK', var: { email: addr('alice') } })
+        : JSON.stringify({ code: 'S_OK', var: [{ id: 1, name: 'Inbox', specialType: 1 }] });
+      queueMicrotask(() => proc.emit('message', {
+        channel: COREMAIL_CHANNEL,
+        type: 'http-request-result',
+        id: msg.id,
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        bodyText,
+      }));
+    } else if (msg.type === 'authenticate') {
+      queueMicrotask(() => proc.emit('message', {
+        channel: COREMAIL_CHANNEL,
+        type: 'authenticate-result',
+        id: msg.id,
+        ok: true,
+        sid: 'sid_ipc_1',
+        cookieString: 'Coremail.sid=sid_ipc_1',
+        auth: 'sid_ipc_1',
+        finalUrl: `${BASE}/XT5/index.jsp?sid=sid_ipc_1`,
+      }));
+    }
+  };
+
+  const ipcClient = createCoremailIpcClient(proc);
+  const ipcFetch = createCoremailIpcFetch(ipcClient);
+
+  const probeRes = await probeWebmailReachability(BASE, { fetchImpl: ipcFetch });
+  assert.deepEqual(probeRes, { reachable: true, reason: 'ok', status: 302 });
+
+  const abortController = new AbortController();
+  const slowPromise = ipcFetch(`${BASE}/coremail/s/json?func=slow_abort`, { method: 'POST', body: '{}', signal: abortController.signal });
+  await new Promise((r) => setTimeout(r, 5));
+  abortController.abort();
+  await assert.rejects(() => slowPromise, (err) => err?.name === 'AbortError' && err?.code === 'HTTP_ABORTED');
+  assert.ok(sent.some((m) => m.type === 'http-abort'));
+
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: ipcFetch,
+  });
+  const auth = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(auth.ok, true);
+  const folders = await transport.syncFolders({ accountId: `acc_${HASH}` });
+  assert.equal(folders.folders.length, 1);
+  const ping = await transport.ping({ accountId: `acc_${HASH}` });
+  assert.equal(ping.status, 'alive');
+
+  deliverDisconnect = true;
+  const composeBefore = sent.filter((m) => m.type === 'http-request' && m.url.includes('mbox%3Acompose')).length;
+  const deliv = await transport.deliver({
+    accountId: `acc_${HASH}`,
+    draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'Hi', text: 'Body' },
+    attemptCorrelationId: 'att_ipc_1',
+  });
+  assert.deepEqual(deliv, { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' });
+  const composeAfter = sent.filter((m) => m.type === 'http-request' && m.url.includes('mbox%3Acompose')).length;
+  assert.equal(composeAfter - composeBefore, 1);
+
+  ipcClient.dispose();
 });

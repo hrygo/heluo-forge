@@ -17,7 +17,7 @@ import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './id
 import { createReachabilityMonitor, probeWebmailReachability } from './reachability.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
 import { closeMailDatabase, openMailDatabase, toIsoUtc } from './store/sqlite.mjs';
-import { createCoremailIpcClient, createHostCoremailTransport } from './transport/host-coremail.mjs';
+import { createCoremailIpcClient, createCoremailIpcFetch, createHostCoremailTransport } from './transport/host-coremail.mjs';
 import { createKeepaliveRunner } from './transport/keepalive.mjs';
 import { createUnavailableTransport } from './transport/port.mjs';
 import { createMailSessionStore } from './transport/session-store.mjs';
@@ -74,13 +74,19 @@ export function apply(ctx, rawConfig = {}) {
 
   const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
 
-  if (!activeTransport && mailConfig && (rawConfig?.ipcClient || typeof process.send === 'function')) {
+  const hasParentIpc = Boolean(rawConfig?.ipcClient || (typeof process.send === 'function' && process.connected !== false));
+  if (mailConfig && hasParentIpc && !activeTransport) {
     ipcClient = rawConfig?.ipcClient ?? createCoremailIpcClient(process);
+  }
+  const effectiveFetchImpl = rawConfig?.fetchImpl
+    ?? (ipcClient && typeof ipcClient.httpRequest === 'function' ? createCoremailIpcFetch(ipcClient) : globalThis.fetch);
+
+  if (!activeTransport && mailConfig && ipcClient) {
     activeTransport = createHostCoremailTransport({
       config: mailConfig,
       sessionStore,
       ipcClient,
-      fetchImpl: rawConfig?.fetchImpl ?? globalThis.fetch,
+      fetchImpl: effectiveFetchImpl,
       clock,
     });
   }
@@ -92,7 +98,7 @@ export function apply(ctx, rawConfig = {}) {
     ? rawConfig.probeReachability
     : (rawConfig?.transport
       ? async (url) => (url ? { reachable: true, reason: 'ok' } : { reachable: false, reason: 'config-missing' })
-      : (url) => probeWebmailReachability(url, { fetchImpl: rawConfig?.fetchImpl ?? globalThis.fetch }));
+      : (url) => probeWebmailReachability(url, { fetchImpl: effectiveFetchImpl }));
 
   const reachabilityMonitor = createReachabilityMonitor({
     getWebmailUrl: () => mailConfig?.webmailUrl ?? null,
