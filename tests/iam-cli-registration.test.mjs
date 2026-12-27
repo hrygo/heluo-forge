@@ -18,7 +18,7 @@ const json = (value) => JSON.stringify(value) + '\n';
 const read = (file) => readFileSync(file, 'utf8');
 const tgz = 'a'.repeat(64);
 
-function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-forge cli/1') {
+function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-forge cli/1', goBuildArgs = []) {
   const home = mkdtempSync(join(tmpdir(), 'forge-cli-registration-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const win = process.platform === 'win32';
@@ -32,7 +32,7 @@ function fixture(t, version = '0.1.0', build = 'initial', cliVersion = 'heluo-fo
   mkdirSync(dirname(binary), { recursive: true });
   if (win) {
     const launcher = fileURLToPath(new URL('../services/forge-cli-launcher', import.meta.url));
-    execFileSync('go', ['build', '-trimpath', '-o', binary, '.'], {
+    execFileSync('go', ['build', '-trimpath', ...goBuildArgs, '-o', binary, '.'], {
       cwd: launcher, env: { ...process.env, GOARCH: 'amd64', CGO_ENABLED: '0' }, timeout: 120_000,
     });
   } else {
@@ -222,6 +222,20 @@ test('same-version repair upgrades the launcher account lookup and restores its 
   writeFileSync(ownerPath, json(oldOwner));
   assert.equal(registerCli({ ...desktop, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
   assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
+});
+
+test('same-version rebuilt launcher replaces the installed binary and resets current status', { skip: !posix }, (t) => {
+  const initial = fixture(t, '0.1.0', 'initial launcher');
+  const rebuilt = fixture(t, '0.1.0', 'rebuilt launcher');
+  const desktop = initial.profile('desktop');
+  const { commandPath } = registerCli(desktop);
+  const ownerPath = join(initial.registry, 'launcher.json');
+  assert.equal(cliRegistrationCurrent(desktop), true);
+  assert.equal(cliRegistrationCurrent({ ...desktop, assetsRoot: rebuilt.assetsRoot }), false);
+  assert.equal(registerCli({ ...desktop, assetsRoot: rebuilt.assetsRoot }).status, 'registered');
+  assert.deepEqual(readFileSync(commandPath), rebuilt.cli);
+  assert.equal(JSON.parse(read(ownerPath)).sha256, hash(rebuilt.cli));
+  assert.equal(cliRegistrationCurrent({ ...desktop, assetsRoot: rebuilt.assetsRoot }), true);
 });
 
 test('unverified desktop login PATH still installs a working absolute command without claiming discovery', { skip: !posix }, (t) => {
@@ -1099,6 +1113,20 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli({ ...desktop, env: oldEnv }).status, 'registered', 'the removed conflict can only affect older terminals');
     unregisterCli(desktop);
     assert.equal(userPath().value ?? '', before);
+
+    const fallbackEnv = { ...desktop.env, HELUO_CLI_PATH_TEST_FALLBACK: '1' };
+    const fallbackDesktop = { ...desktop, env: fallbackEnv };
+    assert.equal(registerCli(fallbackDesktop).status, 'registered', 'registration falls back when native compilation is unavailable');
+    assert.equal(userPath().value.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
+    assert.equal(unregisterCli(fallbackDesktop), true);
+    assert.equal(userPath().value ?? '', before);
+
+    const conflictPath = [before, `%${variable}%`].filter(Boolean).join(';');
+    setUserPath({ value: conflictPath, kind: 'ExpandString' });
+    const staleFallback = { ...fallbackEnv, [variable]: join(f.home, 'old location') };
+    assert.equal(registerCli({ ...desktop, env: staleFallback }).status, 'path-manual');
+    assert.equal(userPath().value, conflictPath, 'the fallback resolves variables from the persisted registry');
+    setUserPath(original);
   } finally {
     try { unregisterCli(desktop); } finally {
       try { setUserPath(original); } finally {
@@ -1182,6 +1210,34 @@ test('Windows last uninstall retries a temporary file lock on its launcher', {
       syncBuiltinESMExports();
     }
   });
+});
+
+test('Windows launcher promotion retries a temporary file lock', {
+  skip: process.platform !== 'win32',
+}, (t) => {
+  const f = fixture(t);
+  // The Windows fixture builds the same launcher source; differing linker flags yield new bytes without changing --version.
+  const upgraded = fixture(t, '0.2.0', 'replacement', 'heluo-forge cli/1', ['-ldflags=-s -w']);
+  const desktop = { ...f.profile('desktop'), editPath: () => 'present' };
+  const { commandPath } = registerCli(desktop);
+  const rename = fs.renameSync;
+  let attempts = 0;
+  const lock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === commandPath && ++attempts <= 2) {
+      throw Object.assign(new Error('temporary sharing violation'), { code: 'EPERM' });
+    }
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(registerCli({ ...desktop, assetsRoot: upgraded.assetsRoot }).status, 'registered');
+    assert.equal(attempts, 3);
+    assert.deepEqual(readFileSync(commandPath), upgraded.cli);
+  } finally {
+    lock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(unregisterCli(desktop), true);
 });
 
 test('Windows launcher owns only its recorded Path segment and recovers an interrupted update', {

@@ -511,9 +511,12 @@ function editShellFile(path, remove, recordOwnership) {
 }
 
 // Use the raw user registry value so existing expandable segments and their order survive.
-// Broadcast the change so Explorer can pass the updated environment to new processes.
+// Broadcast the change so Explorer can pass the updated environment to new processes;
+// hosts that block dynamic compilation still register through persisted registry values.
 const WINDOWS_PATH = `
 $ErrorActionPreference = 'Stop'
+$operation = $env:HELUO_CLI_PATH_OPERATION
+$bin = $env:HELUO_CLI_PATH_BIN
 $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
 try {
   $raw = $key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -523,9 +526,11 @@ try {
   if ($kind -notin @('String','ExpandString')) { throw 'Unexpected Path type' }
   $parts = @()
   if ($present) { $parts = @(([string]$raw).Split(';')) }
-  $bin = $env:HELUO_CLI_PATH_BIN
   $exact = $parts -ccontains $bin
-  if ($env:HELUO_CLI_PATH_OPERATION -eq 'remove' -and -not $exact) { Write-Output 'absent'; exit }
+  if ($operation -eq 'remove' -and -not $exact) { Write-Output 'absent'; exit }
+  $native = $false
+  if ($env:HELUO_CLI_PATH_TEST_FALLBACK -ne '1') {
+    try {
   Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -559,11 +564,47 @@ public static class HeluoCliEnvironment {
   }
 }
 '@
+      $native = $true
+    } catch { $native = $false }
+  }
+  function Read-EnvironmentPath([Microsoft.Win32.RegistryKey]$root, [string]$subKey) {
+    $source = $root.OpenSubKey($subKey)
+    if ($null -eq $source) { return '' }
+    try {
+      $value = $source.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+      if ($null -eq $value) { return '' }
+      return [string]$value
+    } finally { $source.Dispose() }
+  }
+  function Import-EnvironmentValues([Microsoft.Win32.RegistryKey]$root, [string]$subKey) {
+    $source = $root.OpenSubKey($subKey)
+    if ($null -eq $source) { return }
+    try {
+      foreach ($name in $source.GetValueNames()) {
+        if ([string]::IsNullOrEmpty($name) -or $name -ieq 'Path' -or $name -imatch '^HELUO_CLI_PATH_') { continue }
+        $value = [string]$source.GetValue($name, '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        try { [Environment]::SetEnvironmentVariable($name, $value, 'Process') } catch { }
+      }
+    } finally { $source.Dispose() }
+  }
   $effective = $false
-  if ($env:HELUO_CLI_PATH_OPERATION -ne 'remove') {
-    # Use Windows' new-user environment so Path variable expansion also
-    # reflects persisted changes made after the installer process started.
-    foreach ($part in [HeluoCliEnvironment]::ReadUserPath().Split(';')) {
+  if ($operation -ne 'remove') {
+    $effectivePath = ''
+    if ($native) {
+      # Use Windows' new-user environment so Path variable expansion also
+      # reflects persisted changes made after the installer process started.
+      $effectivePath = [HeluoCliEnvironment]::ReadUserPath()
+    } else {
+      try {
+        $machineKey = 'SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'
+        $machinePath = Read-EnvironmentPath ([Microsoft.Win32.Registry]::LocalMachine) $machineKey
+        Import-EnvironmentValues ([Microsoft.Win32.Registry]::LocalMachine) $machineKey
+        Import-EnvironmentValues ([Microsoft.Win32.Registry]::CurrentUser) 'Environment'
+        $userPath = if ($null -ne $raw) { [string]$raw } else { '' }
+        $effectivePath = [Environment]::ExpandEnvironmentVariables(((@($machinePath, $userPath) | Where-Object { $_ -ne '' }) -join ';'))
+      } catch { $effectivePath = '' }
+    }
+    foreach ($part in $effectivePath.Split(';')) {
       $directory = $part.Trim('"').Replace('/', '\\')
       if ($directory.TrimEnd('\\') -ieq $bin.TrimEnd('\\')) { $effective = $true; break }
       if ($directory -notmatch '^(?:[a-z]:\\\\|\\\\\\\\)') { continue }
@@ -572,15 +613,15 @@ public static class HeluoCliEnvironment {
       }
     }
   }
-  if ($env:HELUO_CLI_PATH_OPERATION -eq 'probe') {
+  if ($operation -eq 'probe') {
     if ($exact -and $effective) { Write-Output 'exact' }
     elseif ($exact) { Write-Output 'unavailable' }
     elseif ($effective) { Write-Output 'present' }
     else { Write-Output 'missing' }
     exit
   }
-  if ($env:HELUO_CLI_PATH_OPERATION -eq 'add' -and $effective) { Write-Output 'present'; exit }
-  if ($env:HELUO_CLI_PATH_OPERATION -eq 'add') { $parts += $bin }
+  if ($operation -eq 'add' -and $effective) { Write-Output 'present'; exit }
+  if ($operation -eq 'add') { $parts += $bin }
   else {
     $index = $parts.Length - 1
     while ($index -ge 0 -and $parts[$index] -cne $bin) { $index-- }
@@ -588,8 +629,12 @@ public static class HeluoCliEnvironment {
     $parts = @(for ($i = 0; $i -lt $parts.Length; $i++) { if ($i -ne $index) { $parts[$i] } })
   }
   $key.SetValue('Path', ($parts -join ';'), $kind)
-  $result = [UIntPtr]::Zero
-  [void][HeluoCliEnvironment]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$result)
+  if ($native) {
+    try {
+      $result = [UIntPtr]::Zero
+      [void][HeluoCliEnvironment]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$result)
+    } catch { }
+  }
   Write-Output 'changed'
 } finally { $key.Dispose() }
 `;
@@ -598,10 +643,21 @@ function editWindowsPath(bin, env, operation) {
   const systemRoot = windowsEnv(env, 'SYSTEMROOT');
   if (!isFullyQualifiedWindowsPath(systemRoot)) return null;
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_PATH, 'utf16le').toString('base64')], {
-    env: { ...env, HELUO_CLI_PATH_BIN: bin, HELUO_CLI_PATH_OPERATION: operation },
-    windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+  const command = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_PATH, 'utf16le').toString('base64')];
+  const scriptEnv = { ...env, HELUO_CLI_PATH_BIN: bin, HELUO_CLI_PATH_OPERATION: operation };
+  try {
+    return execFileSync(powershell, command, {
+      env: scriptEnv, windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (error) {
+    // A cold Add-Type compile can miss the deadline on a loaded host; the persisted registry
+    // fallback performs the same probe/add/remove without compiling a helper assembly.
+    if (error?.code !== 'ETIMEDOUT') throw error;
+    return execFileSync(powershell, command, {
+      env: { ...scriptEnv, HELUO_CLI_PATH_TEST_FALLBACK: '1' },
+      windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  }
 }
 
 function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath }) {
@@ -647,21 +703,29 @@ function isPlainWindowsBin(bin) {
   return [dirname(bin), bin].every((path) => statIfPresent(path)?.isDirectory() ?? true);
 }
 
-function removeOwnedLauncher(commandPath, bin, owner, windows) {
+function retryWindowsOperation(operation, windows = process.platform === 'win32') {
   const waits = windows ? [50, 100, 200, 400, 800, undefined] : [undefined];
   for (const wait of waits) {
     try {
-      if ((windows && !isPlainWindowsBin(bin)) || !statIfPresent(commandPath)?.isFile()) return;
-      const bytes = read(commandPath);
-      if (bytes === null || ![owner.sha256, owner.pending?.sha256].includes(digest(bytes))) return;
-      rmSync(commandPath);
-      return;
+      return operation();
     } catch (error) {
-      if (error?.code === 'ENOENT') return;
       if (wait === undefined || !['EACCES', 'EBUSY', 'EPERM'].includes(error?.code)) throw error;
       // Windows can retain an executable briefly after checking its version.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
     }
+  }
+}
+
+function removeOwnedLauncher(commandPath, bin, owner, windows) {
+  try {
+    retryWindowsOperation(() => {
+      if ((windows && !isPlainWindowsBin(bin)) || !statIfPresent(commandPath)?.isFile()) return;
+      const bytes = read(commandPath);
+      if (bytes === null || ![owner.sha256, owner.pending?.sha256].includes(digest(bytes))) return;
+      rmSync(commandPath);
+    }, windows);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
   }
 }
 
@@ -774,8 +838,9 @@ function prepareRegistrationLocked(input, layout) {
       fail('IAM_CLI_TARGET_CONFLICT');
     }
     if (order < 0 && installedHash !== null && installedHash !== previous.sha256) fail('IAM_CLI_TARGET_INCOMPATIBLE');
-    const retained = installedHash === previous?.sha256 && (order < 0
-      || (order === 0 && previous.accountHomeRevision >= ACCOUNT_HOME_REVISION));
+    // Same-version rebuilt launchers replace the installed bytes; only a genuinely
+    // newer installed package keeps its binary against an older package.
+    const retained = installedHash === previous?.sha256 && order < 0;
     const staged = !retained && installedHash !== asset.sha256 ? stageLauncher(commandPath, asset.bytes) : null;
     try {
       if (staged === null) verifyLauncher(commandPath);
@@ -802,7 +867,7 @@ function prepareRegistrationLocked(input, layout) {
       if (staged !== null) {
         // Keep proof for both binaries until the replacement is confirmed.
         publish(ownerPath, json(previous === null ? owner : { ...previous, pending: binary }));
-        renameSync(staged, commandPath);
+        retryWindowsOperation(() => renameSync(staged, commandPath));
       }
       saveOwner();
       return { status: 'prepared', session, commandPath };
@@ -885,7 +950,7 @@ export function cliRegistrationCurrent(input = {}) {
     const bytes = read(commandPath);
     if (bytes === null || digest(bytes) !== ownership.sha256) return false;
     const order = compareVersion(asset.version, ownership.version);
-    const retained = order < 0 || (order === 0 && ownership.accountHomeRevision >= ACCOUNT_HOME_REVISION);
+    const retained = order < 0;
     return ownership.sha256 === asset.sha256 || retained;
   } catch {
     return false;
