@@ -13,88 +13,147 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   let pending = [];
   const marker = join(directory, 'telemetry', 'running');
   let marked = false;
+  function safeError(code) {
+    try { onError(code); } catch { /* optional telemetry error sink */ }
+  }
+  function postWorker(msg) {
+    if (!worker || stopped) return false;
+    try {
+      worker.postMessage(msg);
+      return true;
+    } catch {
+      void stop();
+      safeError('WORKER');
+      return false;
+    }
+  }
   function post(msg) {
     if (child?.connected && hello && key) {
-      try { child.send({ ...msg, channel }, error => { if (error) onError('IPC'); }); }
-      catch { onError('IPC'); }
+      try { child.send({ ...msg, channel }, error => { if (error) safeError('IPC'); }); }
+      catch { safeError('IPC'); }
     }
   }
   function start() {
-    if (!hello || !key) return;
-    worker.postMessage({ type: 'reset' });
+    if (!hello || !key || stopped) return;
+    if (!postWorker({ type: 'reset' })) return;
     post({ type: 'start', config, key });
     clearInterval(timer);
-    timer = setInterval(() => post({ type: 'poll' }), 10000);
+    timer = setInterval(() => {
+      try { post({ type: 'poll' }); } catch { safeError('IPC'); }
+    }, 10000);
     timer.unref();
   }
   function detach() {
     clearInterval(timer);
     hello = false;
     child = null;
-    worker?.postMessage({ type: 'reset' });
+    if (worker) {
+      try { worker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
+    }
   }
   function stop() {
     stopped = true;
     if (marked) {
       marked = false;
-      try { unlinkSync(marker); } catch { onError('MARKER'); }
+      try { unlinkSync(marker); } catch { safeError('MARKER'); }
     }
     pending = [];
-    detach();
-    return worker?.terminate();
+    const activeWorker = worker;
+    worker = undefined;
+    clearInterval(timer);
+    hello = false;
+    child = null;
+    if (activeWorker) {
+      try { activeWorker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
+      return Promise.resolve().then(() => activeWorker.terminate()).catch(() => undefined);
+    }
+    return undefined;
   }
   function receive(msg) {
     if (stopped) return;
-    if (msg.type === 'ready') {
-      // Start tracking only after the worker has checked the directory and consumed any stale marker.
-      try {
-        writeFileSync(marker, appVersion, { flag: 'wx', mode: 0o600 });
-        marked = true;
-      } catch { onError('MARKER'); }
-      key = msg.key;
-      start();
-    } else if (msg.type === 'storage-error') {
-      stop();
-      onError('STORE');
-    } else post(msg);
+    try {
+      if (msg.type === 'ready') {
+        // Start tracking only after the worker has checked the directory and consumed any stale marker.
+        try {
+          writeFileSync(marker, appVersion, { flag: 'wx', mode: 0o600 });
+          marked = true;
+        } catch { safeError('MARKER'); }
+        key = msg.key;
+        start();
+      } else if (msg.type === 'storage-error') {
+        void stop();
+        safeError('STORE');
+      } else post(msg);
+    } catch {
+      void stop();
+      safeError('WORKER');
+    }
   }
 
   return {
     attach(handle) {
-      if (stopped || !handle.connected) return;
-      detach();
-      child = handle;
-      handle.once('disconnect', () => { if (child === handle) detach(); });
-      handle.on('message', msg => {
-        if (child !== handle || msg?.channel !== channel) return;
-        if (msg.type === 'hello') {
-          hello = true;
-          start();
-        } else if (hello && key && ['state', 'events', 'ack'].includes(msg.type)) worker.postMessage(msg);
-      });
+      try {
+        if (stopped || !handle?.connected) return;
+        detach();
+        child = handle;
+        handle.once('disconnect', () => {
+          try { if (child === handle) detach(); } catch { safeError('IPC'); }
+        });
+        handle.on('message', msg => {
+          try {
+            if (stopped || child !== handle || msg?.channel !== channel) return;
+            if (msg.type === 'hello') {
+              hello = true;
+              start();
+            } else if (hello && key && ['state', 'events', 'ack'].includes(msg.type)) postWorker(msg);
+          } catch { safeError('IPC'); }
+        });
+      } catch { safeError('IPC'); }
     },
     // Only a package whose manifest and checksums have passed can enable the collector.
     verified(packageDir) {
       if (worker || stopped) return;
-      config = readEnterpriseConfig(packageDir).value?.config.telemetry;
-      if (!config) return stop();
       try {
-        worker = new Worker(new URL('./worker.mjs', import.meta.url), {
+        config = readEnterpriseConfig(packageDir).value?.config.telemetry;
+        if (!config) return stop();
+        const nextWorker = new Worker(new URL('./worker.mjs', import.meta.url), {
           workerData: { directory: join(directory, 'telemetry'), appVersion, dshVersion, electronVersion, platform, schemaURL },
         });
-        worker.on('message', receive);
-        worker.on('error', () => { stop(); onError('WORKER'); });
-        worker.unref();
-        for (const msg of pending) worker.postMessage(msg);
+        worker = nextWorker;
+        nextWorker.on('message', receive);
+        nextWorker.on('error', () => {
+          if (worker === nextWorker || !stopped) {
+            void stop();
+            safeError('WORKER');
+          }
+        });
+        nextWorker.on('exit', code => {
+          if (worker === nextWorker && !stopped && code !== 0) {
+            void stop();
+            safeError('WORKER');
+          }
+        });
+        nextWorker.unref();
+        const queued = pending;
         pending = [];
-      } catch { stop(); onError('WORKER'); }
+        for (const msg of queued) {
+          if (!postWorker(msg)) break;
+        }
+      } catch {
+        void stop();
+        safeError('WORKER');
+      }
     },
-    desktopAction() { post({ type: 'desktop-action' }); },
+    desktopAction() {
+      try { post({ type: 'desktop-action' }); } catch { safeError('IPC'); }
+    },
     record(data) {
       if (stopped) return;
-      const msg = { type: 'shell', data, timestamp: new Date().toISOString() };
-      if (worker) worker.postMessage(msg);
-      else if (pending.length < 16) pending.push(msg);
+      try {
+        const msg = { type: 'shell', data, timestamp: new Date().toISOString() };
+        if (worker) postWorker(msg);
+        else if (pending.length < 16) pending.push(msg);
+      } catch { safeError('WORKER'); }
     },
     stop,
   };

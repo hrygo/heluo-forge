@@ -82,11 +82,12 @@ function tokenCounts(usage) {
 export function localActivity({ iam, home, now = Date.now, warn }) {
   const turns = new WeakMap();
   let store, closed = false;
-  function observe(session, { type, data, seq }) {
-    if (closed) return;
-    if (type === 'turn/end') return void turns.delete(session);
-    if (type !== 'turn/start' && type !== 'assistant/message' && type !== 'assistant/attempt' && type !== 'llm/retry-started') return;
+  function observe(session, event) {
+    if (closed || !event || typeof event !== 'object') return;
     try {
+      const { type, data, seq } = event;
+      if (type === 'turn/end') return void turns.delete(session);
+      if (type !== 'turn/start' && type !== 'assistant/message' && type !== 'assistant/attempt' && type !== 'llm/retry-started') return;
       const owner = employee(iam);
       const binding = owner && iam.getView().sessionBinding;
       if (!binding) return void turns.delete(session);
@@ -118,7 +119,7 @@ export function localActivity({ iam, home, now = Date.now, warn }) {
     close() {
       if (closed) return;
       closed = true;
-      store?.close();
+      try { store?.close(); } catch { warn('ACTIVITY_CLOSE'); }
     },
   };
 }

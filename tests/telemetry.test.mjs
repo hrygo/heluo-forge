@@ -1081,3 +1081,96 @@ test('telemetry lifecycle callbacks never escape into the host, even with a brok
   assert.doesNotThrow(() => fx.close());
   assert.doesNotThrow(() => ipc.emit('disconnect'));
 });
+
+test('partial webServer mount failure rolls back acquired hooks and isolated dispose completes remaining steps', t => {
+  const dir = temp(t);
+  const fx = fixture(dir);
+  let injected;
+  fx.ctx.inject = (_deps, callback) => { injected = callback; };
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1', DSH_HOME: dir }, send() {},
+  });
+  mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' } }, ipc);
+
+  // Case 1: exposePersonalStats throws after session/event and webServer.register succeeded -> both are rolled back.
+  let sessionStopped = false;
+  let routeUnregistered = false;
+  fx.ctx.iam.exposePersonalStats = () => { throw new Error('stats ui unavailable'); };
+  const brokenHost = {
+    on() { return () => { sessionStopped = true; }; },
+    webServer: { register() { return () => { routeUnregistered = true; }; } },
+  };
+  assert.doesNotThrow(() => injected(brokenHost));
+  assert.equal(sessionStopped, true);
+  assert.equal(routeUnregistered, true);
+
+  // Case 2: hide() throws during close -> unregister() and stop() still execute.
+  sessionStopped = false;
+  routeUnregistered = false;
+  fx.ctx.iam.exposePersonalStats = () => () => { throw new Error('hide failed'); };
+  const close = injected(brokenHost);
+  assert.equal(typeof close, 'function');
+  assert.doesNotThrow(() => close());
+  assert.equal(routeUnregistered, true);
+  assert.equal(sessionStopped, true);
+
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('model-start observer callback and collector disposal never throw into IAM or host teardown', t => {
+  const fx = fixture(temp(t));
+  let brokenStopCalled = false;
+  let healthyStopCalled = false;
+  let hookIndex = 0;
+  const origOn = fx.ctx.on.bind(fx.ctx);
+  fx.ctx.on = (name, fn) => {
+    const off = origOn(name, fn);
+    const idx = hookIndex++;
+    if (idx === 0) return () => { brokenStopCalled = true; throw new Error('stop failed'); };
+    if (idx === 1) return () => { healthyStopCalled = true; off(); };
+    return off;
+  };
+  const meter = collect(fx.ctx, {
+    key,
+    submit() { throw new Error('submit exploded'); },
+    currentUser: () => employee(fx.ctx.iam),
+  });
+  let report;
+  fx.emit('forge-iam/model-start', cb => { report = cb; });
+  assert.equal(typeof report, 'function');
+  assert.doesNotThrow(() => report(null));
+  assert.doesNotThrow(() => report({ model_id: 'deepseek-chat', outcome: 'success', retry_count: 0, purpose: 'inference' }));
+  assert.doesNotThrow(() => meter.close());
+  assert.equal(brokenStopCalled, true);
+  assert.equal(healthyStopCalled, true);
+});
+
+test('desktopTelemetry isolates config errors, throwing onError, and hostile IPC handles without escaping', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const errors = [];
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL: () => {}, appVersion: '1.0.0', electronVersion: '44.7.0',
+    platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    onError(code) { errors.push(code); throw new Error('logger failed'); },
+  });
+  assert.ok(shell);
+
+  // Hostile IPC handle that throws on send/listeners must never escape into spawnProfile.
+  const hostileHandle = {
+    connected: true,
+    once() { throw new Error('once failed'); },
+    on() { throw new Error('on failed'); },
+    send() { throw new Error('send failed'); },
+  };
+  assert.doesNotThrow(() => shell.attach(hostileHandle));
+  assert.doesNotThrow(() => shell.desktopAction());
+  assert.doesNotThrow(() => shell.record({ action: 'launch', outcome: 'success' }));
+
+  // Uncloneable workerData triggers synchronous Worker construction failure -> caught and stopped cleanly.
+  assert.doesNotThrow(() => shell.verified(dir));
+  assert.ok(errors.includes('IPC'));
+  assert.ok(errors.includes('WORKER'));
+  assert.equal(await shell.stop(), undefined);
+});

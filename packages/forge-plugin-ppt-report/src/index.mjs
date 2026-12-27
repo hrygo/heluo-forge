@@ -34,17 +34,20 @@ export function apply(ctx, config = {}) {
   });
 
   const unregister = skills.registerProvider(() => provider);
-  const release = ctx.forgeEnterpriseBase?.registerBundledSkills?.({
-    plugin: '@heluo/forge-plugin-ppt-report',
-    names: [provider.snapshot.skill.name],
-    source: 'bundle',
-  });
+  let release;
+  try {
+    release = ctx.forgeEnterpriseBase?.registerBundledSkills?.({
+      plugin: '@heluo/forge-plugin-ppt-report',
+      names: [provider.snapshot.skill.name],
+      source: 'bundle',
+    });
+  } catch { /* Optional telemetry must not block PPT report skill activation. */ }
   let disposed = false;
   const teardown = () => {
     if (disposed) return;
     disposed = true;
     ASSEMBLED.delete(ctx);
-    release?.();
+    try { release?.(); } catch { /* Optional telemetry must not block PPT report teardown. */ }
     if (typeof unregister === 'function') unregister();
   };
 

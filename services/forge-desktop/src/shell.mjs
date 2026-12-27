@@ -293,7 +293,11 @@ export function startShell(electron, options) {
     locateAssets: options.locateEnterpriseAssetsAsync,
     onVerified: (startedAt, assets) => {
       timing.stage('assetsVerifyMs', startedAt);
-      if (assets && options.telemetry) setImmediate(() => options.telemetry.verified(assets.directory));
+      if (assets && options.telemetry) {
+        setImmediate(() => {
+          try { options.telemetry.verified?.(assets.directory); } catch { /* optional telemetry */ }
+        });
+      }
     },
   });
   // Loaded on demand on first diagnosis or waiting-iam recovery, never on startup path.

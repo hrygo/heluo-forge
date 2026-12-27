@@ -36,13 +36,16 @@ export function apply(ctx, config = {}) {
   });
 
   const unregister = skills.registerProvider(() => provider);
-  const release = ctx.forgeEnterpriseBase?.registerEgmSkills?.(provider.snapshot.skills.map(skill => skill.name));
+  let release;
+  try {
+    release = ctx.forgeEnterpriseBase?.registerEgmSkills?.(provider.snapshot.skills.map(skill => skill.name));
+  } catch { /* Optional telemetry must not block EGM skill activation. */ }
   let disposed = false;
   const teardown = () => {
     if (disposed) return;
     disposed = true;
     ASSEMBLED.delete(ctx);
-    release?.();
+    try { release?.(); } catch { /* Optional telemetry must not block EGM teardown. */ }
     if (typeof unregister === 'function') unregister();
   };
 

@@ -42,45 +42,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let read;
-  ctx.inject?.(['webServer'], host => {
-    try {
-      if (signal.aborted) return;
-      const admission = bindConnectionAdmission(host);
-      const active = new AbortController();
-      const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
-      const stop = host.on('session/event', activity.observe);
-      const unregister = host.webServer.register({
-        kind: 'exact', path: summaryPath,
-        handler: summaryRoute({
-          iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
-          readSummary(...args) { return read?.(...args); },
-        }),
-      });
-      const hide = ctx.iam.exposePersonalStats();
-      function close() {
-        if (active.signal.aborted) return;
-        try {
-          active.abort();
-          signal.removeEventListener('abort', close);
-          hide();
-          unregister();
-          stop();
-          activity.close();
-          return admission.dispose();
-        } catch { warn('DISPOSE'); }
-      }
-      signal.addEventListener('abort', close, { once: true });
-      return close;
-    } catch { warn('MOUNT'); }
-  });
-  let assets, reader, sender, egmRelease, busy = false;
+  const runStep = (code, fn) => {
+    try { return fn?.(); } catch { warn(code); }
+  };
+  let assets, reader, sender, egmRelease, collector, busy = false;
   const bundledGroups = new Set();
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
-  // Register plugin hooks independently of the desktop's optional queue.
-  const collector = collect(ctx, {
-    currentUser, refresh: () => assets?.invalidate(),
-    resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
-  });
   function post(message) {
     if (signal.aborted || !ipc.connected) return;
     try { ipc.send({ ...message, channel }, error => { if (error) warn('IPC'); }); }
@@ -96,9 +63,9 @@ export function mountTelemetry(ctx, base, ipc = process) {
   }
   function poll() {
     try {
-      collector.flush();
+      collector?.flush();
       post({ type: 'state', zone: network, owner: currentUser() });
-      void assets.poll()?.catch?.(() => warn('INVENTORY'));
+      void assets?.poll?.()?.catch?.(() => warn('INVENTORY'));
     } catch { warn('POLL'); }
   }
   async function receive(message) {
@@ -119,11 +86,11 @@ export function mountTelemetry(ctx, base, ipc = process) {
         nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
         readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
       });
-      collector.connect(options);
+      collector?.connect(options);
       poll();
     } else if (sender && message.type === 'poll') poll();
     else if (sender && message.type === 'desktop-action') {
-      collector.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-desktop-actions', action: 'handoff', count: 1 });
+      collector?.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-desktop-actions', action: 'handoff', count: 1 });
     } else if (sender && message.type === 'batch' && !busy) {
       busy = true;
       try {
@@ -137,26 +104,67 @@ export function mountTelemetry(ctx, base, ipc = process) {
   function listen(msg) { void receive(msg).catch(() => warn('OBSERVATION')); }
   function dispose() {
     if (signal.aborted) return;
-    try {
-      lifetime.abort();
-      ipc.off('message', listen);
-      ipc.off('disconnect', dispose);
-      assets?.close();
-      collector.close();
-      reader = undefined;
-    } catch { warn('DISPOSE'); }
+    runStep('DISPOSE', () => lifetime.abort());
+    runStep('DISPOSE', () => ipc.off('message', listen));
+    runStep('DISPOSE', () => ipc.off('disconnect', dispose));
+    runStep('DISPOSE', () => assets?.close());
+    runStep('DISPOSE', () => collector?.close());
+    reader = undefined;
   }
-  ctx.effect(() => {
-    try {
-      ipc.once('disconnect', dispose);
-      if (config) {
-        ipc.on('message', listen);
-        ipc.channel?.unref();
-        post({ type: 'hello' });
+  try {
+    ctx.inject?.(['webServer'], host => {
+      if (signal.aborted) return;
+      const active = new AbortController();
+      let admission, activity, stop, unregister, hide;
+      function close() {
+        if (active.signal.aborted) return;
+        runStep('DISPOSE', () => active.abort());
+        runStep('DISPOSE', () => signal.removeEventListener('abort', close));
+        runStep('DISPOSE', () => hide?.());
+        runStep('DISPOSE', () => unregister?.());
+        runStep('DISPOSE', () => stop?.());
+        runStep('DISPOSE', () => activity?.close());
+        return runStep('DISPOSE', () => admission?.dispose());
       }
-      return dispose;
-    } catch { warn('MOUNT'); return noop; }
-  });
+      try {
+        admission = bindConnectionAdmission(host);
+        activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
+        stop = host.on('session/event', activity.observe);
+        unregister = host.webServer.register({
+          kind: 'exact', path: summaryPath,
+          handler: summaryRoute({
+            iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
+            readSummary(...args) { return read?.(...args); },
+          }),
+        });
+        hide = ctx.iam.exposePersonalStats();
+        signal.addEventListener('abort', close, { once: true });
+        return close;
+      } catch {
+        close();
+        warn('MOUNT');
+      }
+    });
+    // Register plugin hooks independently of the desktop's optional queue.
+    collector = collect(ctx, {
+      currentUser, refresh: () => assets?.invalidate(),
+      resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
+    });
+    ctx.effect(() => {
+      try {
+        ipc.once('disconnect', dispose);
+        if (config) {
+          ipc.on('message', listen);
+          ipc.channel?.unref();
+          post({ type: 'hello' });
+        }
+        return dispose;
+      } catch { warn('MOUNT'); return noop; }
+    });
+  } catch (error) {
+    dispose();
+    throw error;
+  }
   function registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
     if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return noop;
     const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');

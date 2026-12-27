@@ -125,3 +125,36 @@ test('apply registers idempotently per context, cleans up via ctx.effect, and fa
   );
   assert.equal(apply({}), undefined);
 });
+
+test('apply and teardown succeed even when optional telemetry registration or release throws', (t) => {
+  const snapshotDir = writeSyntheticEgmSnapshot(createTempDir(t));
+  let active = false;
+  const ctxThrowingRegister = {
+    forgeEnterpriseBase: { registerEgmSkills() { throw new Error('telemetry broken'); } },
+    skills: {
+      registerProvider() {
+        active = true;
+        return () => { active = false; };
+      },
+    },
+  };
+  const teardown1 = apply(ctxThrowingRegister, { snapshotDir });
+  assert.equal(typeof teardown1, 'function');
+  assert.equal(active, true);
+  assert.doesNotThrow(() => teardown1());
+  assert.equal(active, false);
+
+  const ctxThrowingRelease = {
+    forgeEnterpriseBase: { registerEgmSkills() { return () => { throw new Error('release broken'); }; } },
+    skills: {
+      registerProvider() {
+        active = true;
+        return () => { active = false; };
+      },
+    },
+  };
+  const teardown2 = apply(ctxThrowingRelease, { snapshotDir });
+  assert.equal(active, true);
+  assert.doesNotThrow(() => teardown2());
+  assert.equal(active, false);
+});
