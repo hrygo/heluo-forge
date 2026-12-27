@@ -1009,3 +1009,75 @@ test('registerBundledSkills attributes ppt-report skill inventory and usage to i
   meter.close();
   assets.close();
 });
+
+test('desktop skill registration records both plugins and never throws into their apply or dispose', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  const releasePpt = metrics.registerBundledSkills({
+    plugin: '@heluo/forge-plugin-ppt-report', names: ['ppt-deck-skill', ''], source: 'bundle',
+  });
+  const releaseEgm = metrics.registerEgmSkills(['egm-review']);
+  // Without the skills manager's read port the inventory only attributes usage, never a snapshot.
+  const releaseInventory = metrics.registerSkillInventory(async () => []);
+  assert.equal(typeof releasePpt, 'function');
+  assert.equal(typeof releaseEgm, 'function');
+  assert.equal(typeof releaseInventory, 'function');
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  const rows = [];
+  // Inventory polling reads the profile manifest through the sandbox's file broker;
+  // under a full parallel suite that read can take longer than one event-loop turn.
+  for (let i = 0; i < 100; i++) {
+    rows.push(...messages.flatMap(msg => msg.rows ?? []).filter(row => row.event_type === 'inventory'));
+    if (rows.some(row => row.data.skill_name === 'ppt-deck-skill')) break;
+    rows.length = 0;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    ipc.emit('message', { type: 'poll', channel });
+  }
+  const ppt = rows.find(row => row.data.skill_name === 'ppt-deck-skill');
+  assert.ok(ppt, `the registered bundled skills reach the inventory (messages: ${messages.map(msg => msg.type).join(',')})`);
+  assert.equal(ppt.data.source, 'bundle');
+  assert.equal(ppt.data.scope, 'profile');
+  assert.ok(rows.some(row => row.data.skill_name === 'egm-review' && row.data.source === 'egm'));
+
+  // Hostile input or a failing telemetry internal never escapes into a plugin's apply/dispose.
+  const hostileNames = new Proxy([], {
+    get(target, prop) {
+      if (prop === 'filter') throw new Error('broken input');
+      return Reflect.get(target, prop);
+    },
+  });
+  const releaseBroken = metrics.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names: hostileNames });
+  assert.equal(typeof releaseBroken, 'function');
+  assert.doesNotThrow(() => releaseBroken());
+  assert.doesNotThrow(() => metrics.reportMetric(new Proxy({}, { get() { throw new Error('broken metric'); } })));
+  assert.equal(typeof metrics.registerBundledSkills({ plugin: 'not-a-known-plugin', names: ['x'] }), 'function');
+  assert.equal(typeof metrics.registerSkillInventory(() => []), 'function');
+  const { registerEgmSkills } = metrics;
+  assert.equal(typeof registerEgmSkills(['egm-review']), 'function', 'a detached call must not depend on this');
+  assert.doesNotThrow(() => { releasePpt(); releaseEgm(); releaseInventory(); });
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('telemetry lifecycle callbacks never escape into the host, even with a broken webServer', t => {
+  const fx = fixture(temp(t));
+  let injected;
+  fx.ctx.inject = (_deps, callback) => { injected = callback; };
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send() {},
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' } }, ipc);
+  assert.ok(metrics);
+  assert.equal(typeof injected, 'function');
+  assert.doesNotThrow(() => injected({}));
+  assert.doesNotThrow(() => fx.close());
+  assert.doesNotThrow(() => ipc.emit('disconnect'));
+});

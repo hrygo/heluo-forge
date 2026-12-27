@@ -5,7 +5,7 @@ import { collect, employee } from './collector.mjs';
 import { localActivity } from './activity.mjs';
 import { inventory } from './inventory.mjs';
 import { parseTelemetryConfig } from './config.mjs';
-import { validData, zone } from './schema.mjs';
+import { known, validData, zone } from './schema.mjs';
 import { bindConnectionAdmission } from '../connection-admission.mjs';
 import { summaryPath, summaryRoute } from './routes.mjs';
 import { createSummaryReader } from './reader.mjs';
@@ -23,36 +23,55 @@ export function mountTelemetry(ctx, base, ipc = process) {
     reported.add(code);
     try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
   };
+  const noop = () => {};
+  // Telemetry is optional instrumentation. Nothing it does may escape into a Cordis
+  // lifecycle callback or into a plugin's apply/dispose path; a failed call degrades
+  // to a no-op release instead of failing the dependent entry.
+  const guarded = (code, fn, fallback) => (...args) => {
+    try {
+      const result = fn(...args);
+      return typeof result === 'function'
+        ? (...releaseArgs) => { try { return result(...releaseArgs); } catch { warn(code); } }
+        : result;
+    } catch {
+      warn(code);
+      return fallback;
+    }
+  };
   const config = parseTelemetryConfig(base.telemetry);
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let read;
   ctx.inject?.(['webServer'], host => {
-    if (signal.aborted) return;
-    const admission = bindConnectionAdmission(host);
-    const active = new AbortController();
-    const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
-    const stop = host.on('session/event', activity.observe);
-    const unregister = host.webServer.register({
-      kind: 'exact', path: summaryPath,
-      handler: summaryRoute({
-        iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
-        readSummary(...args) { return read?.(...args); },
-      }),
-    });
-    const hide = ctx.iam.exposePersonalStats();
-    function close() {
-      if (active.signal.aborted) return;
-      active.abort();
-      signal.removeEventListener('abort', close);
-      hide();
-      unregister();
-      stop();
-      activity.close();
-      return admission.dispose();
-    }
-    signal.addEventListener('abort', close, { once: true });
-    return close;
+    try {
+      if (signal.aborted) return;
+      const admission = bindConnectionAdmission(host);
+      const active = new AbortController();
+      const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
+      const stop = host.on('session/event', activity.observe);
+      const unregister = host.webServer.register({
+        kind: 'exact', path: summaryPath,
+        handler: summaryRoute({
+          iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
+          readSummary(...args) { return read?.(...args); },
+        }),
+      });
+      const hide = ctx.iam.exposePersonalStats();
+      function close() {
+        if (active.signal.aborted) return;
+        try {
+          active.abort();
+          signal.removeEventListener('abort', close);
+          hide();
+          unregister();
+          stop();
+          activity.close();
+          return admission.dispose();
+        } catch { warn('DISPOSE'); }
+      }
+      signal.addEventListener('abort', close, { once: true });
+      return close;
+    } catch { warn('MOUNT'); }
   });
   let assets, reader, sender, egmRelease, busy = false;
   const bundledGroups = new Set();
@@ -68,15 +87,19 @@ export function mountTelemetry(ctx, base, ipc = process) {
     catch { warn('IPC'); }
   }
   function submit(rows, digest, urgent) {
-    const owner = currentUser();
-    if (!owner || !rows.every(row => row.user_id === owner && validData(row.event_type, row.data))) return;
-    for (let i = 0; i < rows.length; i += 50) post({ type: 'events', zone: network, digest, rows: rows.slice(i, i + 50) });
-    if (urgent) post({ type: 'state', zone: network, owner });
+    try {
+      const owner = currentUser();
+      if (!owner || !rows.every(row => row.user_id === owner && validData(row.event_type, row.data))) return;
+      for (let i = 0; i < rows.length; i += 50) post({ type: 'events', zone: network, digest, rows: rows.slice(i, i + 50) });
+      if (urgent) post({ type: 'state', zone: network, owner });
+    } catch { warn('SUBMIT'); }
   }
   function poll() {
-    collector.flush();
-    post({ type: 'state', zone: network, owner: currentUser() });
-    void assets.poll();
+    try {
+      collector.flush();
+      post({ type: 'state', zone: network, owner: currentUser() });
+      void assets.poll()?.catch?.(() => warn('INVENTORY'));
+    } catch { warn('POLL'); }
   }
   async function receive(message) {
     if (signal.aborted || message?.channel !== channel) return;
@@ -114,55 +137,62 @@ export function mountTelemetry(ctx, base, ipc = process) {
   function listen(msg) { void receive(msg).catch(() => warn('OBSERVATION')); }
   function dispose() {
     if (signal.aborted) return;
-    lifetime.abort();
-    ipc.off('message', listen);
-    ipc.off('disconnect', dispose);
-    assets?.close();
-    collector.close();
-    reader = undefined;
+    try {
+      lifetime.abort();
+      ipc.off('message', listen);
+      ipc.off('disconnect', dispose);
+      assets?.close();
+      collector.close();
+      reader = undefined;
+    } catch { warn('DISPOSE'); }
   }
   ctx.effect(() => {
-    ipc.once('disconnect', dispose);
-    if (config) {
-      ipc.on('message', listen);
-      ipc.channel?.unref();
-      post({ type: 'hello' });
-    }
-    return dispose;
+    try {
+      ipc.once('disconnect', dispose);
+      if (config) {
+        ipc.on('message', listen);
+        ipc.channel?.unref();
+        post({ type: 'hello' });
+      }
+      return dispose;
+    } catch { warn('MOUNT'); return noop; }
   });
+  function registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
+    if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return noop;
+    const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
+    if (validNames.length === 0) return noop;
+    const entry = { plugin, source, names: validNames };
+    bundledGroups.add(entry);
+    assets?.invalidate();
+    return () => {
+      if (!bundledGroups.delete(entry)) return;
+      assets?.invalidate();
+    };
+  }
+  // Plugins may destructure the method; never rely on `this` or propagate a failure.
+  const safeBundledSkills = guarded('BUNDLED_SKILLS', registerBundledSkills, noop);
+  function registerEgmSkills(names) {
+    egmRelease?.();
+    const release = safeBundledSkills({ plugin: '@heluo/forge-plugin-egm', names, source: 'egm' });
+    egmRelease = release;
+    return () => {
+      if (egmRelease === release) egmRelease = undefined;
+      release();
+    };
+  }
+  function registerSkillInventory(read) {
+    reader = read;
+    assets?.invalidate();
+    return () => {
+      if (reader !== read) return;
+      reader = undefined;
+      assets?.invalidate();
+    };
+  }
   return {
-    reportMetric(row) {
-      try { collector.reportMetric(row); } catch { warn('METRIC'); }
-    },
-    registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
-      if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return () => {};
-      const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
-      if (validNames.length === 0) return () => {};
-      const entry = { plugin, source, names: validNames };
-      bundledGroups.add(entry);
-      assets?.invalidate();
-      return () => {
-        if (!bundledGroups.delete(entry)) return;
-        assets?.invalidate();
-      };
-    },
-    registerEgmSkills(names) {
-      egmRelease?.();
-      const release = this.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names, source: 'egm' });
-      egmRelease = release;
-      return () => {
-        if (egmRelease === release) egmRelease = undefined;
-        release();
-      };
-    },
-    registerSkillInventory(read) {
-      reader = read;
-      assets?.invalidate();
-      return () => {
-        if (reader !== read) return;
-        reader = undefined;
-        assets?.invalidate();
-      };
-    },
+    reportMetric: guarded('METRIC', row => collector.reportMetric(row)),
+    registerBundledSkills: safeBundledSkills,
+    registerEgmSkills: guarded('BUNDLED_SKILLS', registerEgmSkills, noop),
+    registerSkillInventory: guarded('SKILL_INVENTORY', registerSkillInventory, noop),
   };
 }

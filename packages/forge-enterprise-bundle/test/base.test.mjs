@@ -197,3 +197,26 @@ test('base readiness waits for the sibling compaction defaults hook', async () =
   await waitForCompactionDefaults({ loader: { entries: () => [] } });
   await waitForCompactionDefaults({});
 });
+
+test('base admission: a failing telemetry mount never withholds the base from other plugins', (t) => {
+  const { ctx, provided, errors } = selectedProfile(t, { record: RECORD });
+  ctx.profileContext.name = 'heluo-desktop';
+  // The desktop shell's IPC shape is what activates telemetry.
+  const connected = process.connected;
+  const desktop = process.env.HELUO_IAM_DESKTOP;
+  process.connected = true;
+  process.env.HELUO_IAM_DESKTOP = '1';
+  t.after(() => {
+    process.connected = connected;
+    if (desktop === undefined) delete process.env.HELUO_IAM_DESKTOP;
+    else process.env.HELUO_IAM_DESKTOP = desktop;
+  });
+  // Telemetry calls ctx.inject during its mount; a broken host hook must not abort the base.
+  ctx.inject = () => { throw new Error('broken telemetry hook'); };
+  assert.doesNotThrow(() => mountEnterpriseBase(ctx));
+  const base = onlyObject(provided);
+  assert.equal(base.profile, 'heluo-desktop');
+  assert.deepEqual(Object.keys(base), ['contractVersion', 'packageName', 'version', 'profile', 'network', 'deps']);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /TELEMETRY_MOUNT_FAILED/u);
+});
