@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-6] - 2026-12-27
+
+本 alpha 测试版将小原邮件的运行期探针、登录归属校验、业务 API、心跳保活及首启安装期可达性探测统一切换到 Electron 主进程原生 Chromium 网络栈代理，复用系统代理与证书信任链并强化同源与白名单校验；同时优化 macOS 本地 mock 一键启动器，隔离 profile 复制与刷新会保留相对符号链接、改写 pnpm 状态并移除 CLI 归属登记，修复升级时的 IAM_CLI_TARGET_CONFLICT 与 WORKSPACE_FOUNDATION_UNVERIFIED，并支持默认从本机凭据库读取预置合成密钥及通过 --subject <工号> 指定模拟身份。
+
+### Changed
+
+- 小原邮件运行期探针、登录归属校验、业务 API、心跳保活及首启安装期可达性探测统一切换至 Electron 主进程原生 Chromium 网络栈代理（electron.net.request），复用系统代理与证书信任链并强化同源与白名单校验（#1368）。
+
+### Fixed
+
+- 优化 macOS 本地 mock 一键启动器：隔离 profile 复制与刷新保留相对符号链接、改写 pnpm 状态路径并移除 CLI 归属登记，避免升级时出现 IAM_CLI_TARGET_CONFLICT 与 WORKSPACE_FOUNDATION_UNVERIFIED；confidential 模式默认从本机凭据库读取预置合成密钥，新增 --subject <工号> 参数，并在 --check 计划中展示模拟身份（#1364）。
+
 ## [0.3.2-alpha-5] - 2026-12-27
 
 本 alpha 测试版修复 Windows 受控环境下命令行工具未写入用户 Path 与同版本重打启动器不替换旧文件的问题，恢复企业邮箱可达时小原邮件的侧栏入口与邮件面板挂载，并修复左下角账号启动器浮层被裁剪、切换生肖头像时底部重叠与名称重复用字的问题，将工号并入浮层姓名并精简浮层卡片的网关与模型概览信息；同时将 macOS 菜单栏托盘升级为 20pt 原生单色模板图标以适配深浅色菜单栏，并强化本地 PR 预检门禁，在提交前校验 changelog 碎片、PR 正文 Issue 引用与 PR head 一致性。
@@ -464,7 +476,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-5...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-6...HEAD
+[0.3.2-alpha-6]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-5...v0.3.2-alpha-6
 [0.3.2-alpha-5]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-4...v0.3.2-alpha-5
 [0.3.2-alpha-4]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-3...v0.3.2-alpha-4
 [0.3.2-alpha-3]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-2...v0.3.2-alpha-3
