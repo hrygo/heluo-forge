@@ -229,16 +229,14 @@ bash scripts/probe/run-desktop-iam-uat.sh /path/to/mock-desktop-arm64.dmg
 已按[配置来源与运行期覆盖](#配置来源与运行期覆盖)让当前 `heluo-desktop` 的 Discovery 与 `managedModels.baseURL` 指向本轮 mock，且 `dsh --profile heluo-desktop --dump-config` 能看到生效的 `heluo-iam` 行后，在仓库根目录运行 [run-installed-mock-iam.mjs](../../../scripts/probe/run-installed-mock-iam.mjs)。脚本以 `DSH_HOME`（默认 `~/.dsh`）下当前 profile 的统一配置与生效行确定 IAM 端口、客户端 ID 与网关；不改 profile、凭据或业务数据。
 
 ```sh
-# 仅 confidential：无回显输入与预置时相同的合成密钥
-printf 'MOCK_IAM_CLIENT_SECRET: '
-IFS= read -rs MOCK_IAM_CLIENT_SECRET && printf '\n'
-export MOCK_IAM_CLIENT_SECRET
 node scripts/probe/run-installed-mock-iam.mjs
-# 本轮结束后
-unset MOCK_IAM_CLIENT_SECRET
+# 指定模拟工号
+node scripts/probe/run-installed-mock-iam.mjs --subject 001533
 ```
 
-`public` 模式跳过 `printf`、`read`、`export` 三行。默认启动 `/Applications/heluo-forge-enterprise.app`，安装到别处用 `--app <路径>`；默认模拟访问令牌有效期 90 秒，要改时用 `--ttl-seconds <秒>`。`--check` 只校验配置并打印启动计划，不启动任何进程、不发信号；它不要求预先提供 `MOCK_IAM_CLIENT_SECRET`，只注明密钥是否已提供，进程列表不可查询时也仅提示未校验。`MOCK_IAM_CLIENT_SECRET` 只经环境传给本轮 mock，启动的 App 不带该变量；不要把密钥或真实网关 Key 写进命令参数、补丁、日志或对话。
+`public` 模式无需密钥。`confidential` 模式默认从本机凭据库读取与回环模拟 IAM 绑定且与生效配置匹配的预置合成密钥，无需再手工导出；需要临时覆盖时用环境变量 `MOCK_IAM_CLIENT_SECRET`（优先于凭据库），仅经环境传给本轮 mock，启动的 App 不带该变量。不要把密钥或真实网关 Key 写进命令参数、补丁、日志或对话。模拟工号默认 `E1001`，用 `--subject <工号>` 或 `MOCK_SUBJECT` 指定，`--subject` 优先。默认启动 `/Applications/heluo-forge-enterprise.app`，安装到别处用 `--app <路径>`；默认模拟访问令牌有效期 90 秒，要改时用 `--ttl-seconds <秒>`。`--check` 只校验配置并打印启动计划，不启动任何进程、不发信号；它不要求预先提供 `MOCK_IAM_CLIENT_SECRET`，只注明密钥是否已提供，进程列表不可查询时也仅提示未校验。
+
+需要隔离 DSH_HOME 时用 `--isolated-home`（默认 `~/.dsh-heluo-mock`），源 profile 更新后用 `--refresh-profile` 重新同步。隔离只作用于 DSH_HOME；桌面 userData、默认凭据库与 CLI 登记仍共用默认目录。同步隔离 profile 时启动器保留相对符号链接、改写 profile 元数据中的源路径引用，并移除隔离副本的 `.heluo-iam-cli-target.json`，不把默认 profile 的 CLI 登记算作隔离副本自己的，避免后续升级安装报 `IAM_CLI_TARGET_CONFLICT`。
 
 - 分网配置包按安装时写入的区域记录取当前网络的 `managedModels.baseURL`。安装记录必须与包内两处判定入口匹配。显式写在 profile 的回环地址只覆盖本轮测试目标，不改包内的网关和控制台地址。验证分网选址时移除这项本地地址覆盖，使用合成配置。
 - 启动前从生效 `heluo-iam` 行取 `discoveryUrl`，以其主机名、端口启动交互模拟 IAM，并开启逐请求日志（常见端口 15599）。以 `managedModels.baseURL` 决定网关：`127.0.0.1` 的该端口已有服务监听时作为用户网关复用（不监听内置模拟网关）；端口空闲时用内置模拟网关在该主机、端口与路径前缀启动；远端地址原样经 `MOCK_GATEWAY_URL` 交给模拟 IAM，不探测也不管理其凭据。

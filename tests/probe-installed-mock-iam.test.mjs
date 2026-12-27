@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildAppEnv,
   buildMockEnv,
+  createPlan,
   describeMockStartupFailure,
   findAppProcessIds,
   isListeningPort,
@@ -247,6 +248,7 @@ test('命令行参数有明确默认值，不把非法参数原文带入错误',
   assert.deepEqual(parseCli([]), {
     app: '/Applications/heluo-forge-enterprise.app',
     ttlSeconds: 90,
+    subject: undefined,
     isolatedHome: false,
     refreshProfile: false,
     quitOldApp: false,
@@ -256,6 +258,7 @@ test('命令行参数有明确默认值，不把非法参数原文带入错误',
   assert.deepEqual(parseCli(['--app', '/tmp/Test.app', '--ttl-seconds', '30', '--isolated-home', '--refresh-profile', '--quit-old-app', '--check']), {
     app: '/tmp/Test.app',
     ttlSeconds: 30,
+    subject: undefined,
     isolatedHome: true,
     refreshProfile: true,
     quitOldApp: true,
@@ -265,6 +268,10 @@ test('命令行参数有明确默认值，不把非法参数原文带入错误',
   assert.throws(() => parseCli(['--refresh-profile']), /--isolated-home/);
   assert.throws(() => parseCli(['--ttl-seconds', '0']), /正整数/);
   assert.throws(() => parseCli(['--ttl-seconds', '86401']), /86400/);
+  assert.equal(parseCli(['--subject', '001533']).subject, '001533');
+  for (const bad of ['', '   ', '001 533', 'a'.repeat(65)]) {
+    assert.throws(() => parseCli(['--subject', bad]), /--subject/);
+  }
   assert.throws(() => parseCli(['--client-secret=DO_NOT_ECHO']), (error) => !error.message.includes('DO_NOT_ECHO'));
 });
 
@@ -275,8 +282,14 @@ test('隔离 DSH_HOME 在 --check 下严格只读，正常启动按需复制并�
   const mockHome = path.join(root, 'mock-dsh');
   const sourceProfile = path.join(sourceHome, 'profiles', 'heluo-desktop');
   const mockProfile = path.join(mockHome, 'profiles', 'heluo-desktop');
-  mkdirSync(sourceProfile, { recursive: true });
+  mkdirSync(path.join(sourceProfile, 'node_modules', 'plugin-target'), { recursive: true });
   writeFileSync(path.join(sourceProfile, '.heluo-enterprise-config.json'), '{"v":1}');
+  writeFileSync(path.join(sourceProfile, '.heluo-iam-cli-target.json'), JSON.stringify({ profileDir: sourceProfile }));
+  writeFileSync(path.join(sourceProfile, 'node_modules', '.pnpm-workspace-state-v1.json'), JSON.stringify({
+    projects: { [sourceProfile]: { dependencies: ['@heluo/forge-enterprise-bundle'] } },
+  }));
+  writeFileSync(path.join(sourceProfile, 'node_modules', 'plugin-target', 'index.js'), '');
+  symlinkSync('plugin-target', path.join(sourceProfile, 'node_modules', 'plugin-link'));
   const env = { HELUO_MOCK_SOURCE_DSH_HOME: sourceHome, HELUO_MOCK_DSH_HOME: mockHome };
 
   const dry = resolveIsolatedDshHome({ env, check: true, homedir: root });
@@ -288,6 +301,13 @@ test('隔离 DSH_HOME 在 --check 下严格只读，正常启动按需复制并�
   assert.equal(created.effectiveDshHome, mockHome);
   assert.equal(created.createdProfile, true);
   assert.equal(readFileSync(path.join(mockProfile, '.heluo-enterprise-config.json'), 'utf8'), '{"v":1}');
+  assert.equal(readlinkSync(path.join(mockProfile, 'node_modules', 'plugin-link')), 'plugin-target');
+  const state = readFileSync(path.join(mockProfile, 'node_modules', '.pnpm-workspace-state-v1.json'), 'utf8');
+  assert.deepEqual(JSON.parse(state).projects, {
+    [mockProfile]: { dependencies: ['@heluo/forge-enterprise-bundle'] },
+  });
+  assert.equal(existsSync(path.join(mockProfile, '.heluo-iam-cli-target.json')), false);
+  assert.equal(existsSync(path.join(sourceProfile, '.heluo-iam-cli-target.json')), true);
 
   writeFileSync(path.join(sourceProfile, '.heluo-enterprise-config.json'), '{"v":2}');
   const future = new Date(Date.now() + 10_000);
@@ -303,6 +323,40 @@ test('隔离 DSH_HOME 在 --check 下严格只读，正常启动按需复制并�
   const refreshed = resolveIsolatedDshHome({ env, check: false, refreshProfile: true, homedir: root });
   assert.equal(refreshed.refreshedProfile, true);
   assert.equal(readFileSync(path.join(mockProfile, '.heluo-enterprise-config.json'), 'utf8'), '{"v":2}');
+  assert.equal(readlinkSync(path.join(mockProfile, 'node_modules', 'plugin-link')), 'plugin-target');
+  assert.equal(existsSync(path.join(mockProfile, '.heluo-iam-cli-target.json')), false);
+});
+
+test('confidential 计划默认从本机凭据库取合成密钥，--subject 覆盖工号且不把密钥传给 App', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-plan-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const profileDir = path.join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(path.join(profileDir, '.heluo-enterprise-config.json'), JSON.stringify({
+    schema: 'heluo-enterprise-config/1',
+    config: { iam: { authMode: 'confidential', clientId: 'DSH', clientSecretRef: 'enterprise-oidc', clientAuthMethod: 'client_secret_post' } },
+  }));
+  const fakeDsh = path.join(root, 'dump-dsh');
+  const dumpPath = path.join(root, 'dump.yml');
+  writeFileSync(dumpPath, DUMP);
+  writeFileSync(fakeDsh, '#!/bin/sh\ncat "$FAKE_DUMP_FILE"\n');
+  chmodSync(fakeDsh, 0o755);
+  const env = { ...process.env, DSH_HOME: root, DSH_BIN: fakeDsh, FAKE_DUMP_FILE: dumpPath };
+  delete env.MOCK_IAM_CLIENT_SECRET;
+  delete env.MOCK_SUBJECT;
+  let reads = 0;
+  const plan = await createPlan({ ...parseCli(['--subject', '001533']), isolatedHome: false }, env, null, {
+    readSecret: async ({ iam }) => {
+      reads += 1;
+      assert.equal(iam.authMode, 'confidential');
+      return 'synthetic-from-store';
+    },
+  });
+  assert.equal(reads, 1);
+  assert.equal(plan.secretSource, 'keychain');
+  assert.equal(plan.mockEnv.MOCK_IAM_CLIENT_SECRET, 'synthetic-from-store');
+  assert.equal(plan.mockEnv.MOCK_SUBJECT, '001533');
+  assert.equal(Object.hasOwn(buildAppEnv(plan.mockEnv), 'MOCK_IAM_CLIENT_SECRET'), false);
 });
 
 test('readPreprovisionedMockSecret 只接受绑定回环模拟 IAM 且与生效 IAM 配置匹配的凭据', async () => {
@@ -463,6 +517,7 @@ test('启动器端到端：按临时 profile 启动真实 mock、清理继承冲
   chmodSync(fakeApp, 0o755);
   const env = {
     ...process.env,
+    HOME: root,
     DSH_HOME: dshHome,
     DSH_BIN: fakeDsh,
     FAKE_DUMP_FILE: dumpFile,
@@ -517,16 +572,18 @@ test('--check 在 confidential 缺少密钥时只打印计划，不要求密钥�
   chmodSync(fakeApp, 0o755);
   const env = {
     ...process.env,
+    HOME: root,
     DSH_HOME: dshHome,
     DSH_BIN: fakeDsh,
     FAKE_DUMP_FILE: dumpFile,
     FAKE_APP_MARKER: marker,
   };
   delete env.MOCK_IAM_CLIENT_SECRET;
-  const run = spawnSync(process.execPath, [LAUNCHER, '--app', fakeApp, '--check'], { encoding: 'utf8', env, timeout: 20_000 });
+  const run = spawnSync(process.execPath, [LAUNCHER, '--app', fakeApp, '--check', '--subject', '001533'], { encoding: 'utf8', env, timeout: 20_000 });
   assert.equal(run.error, undefined);
   assert.equal(run.status, 0, (run.stderr || '') + (run.stdout || ''));
   assert.match(run.stdout, /Discovery：http:\/\/127\.0\.0\.1:/);
+  assert.match(run.stdout, /模拟身份：001533/);
   assert.match(run.stdout, /客户端密钥：未提供/);
   assert.match(run.stdout, /模拟 IAM 端口：/);
   assert.equal(existsSync(marker), false);
