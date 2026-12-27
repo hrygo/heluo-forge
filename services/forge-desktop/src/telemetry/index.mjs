@@ -6,6 +6,7 @@ import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
 const channel = 'heluo-telemetry/1';
 const MAX_WORKER_RESTARTS = 2;
 const RESTART_BACKOFF_MS = [1000, 5000];
+const STABILITY_RESET_MS = 60_000;
 
 function isCloneError(error) {
   return error?.name === 'DataCloneError' || error?.code === 'ERR_DATA_CLONE';
@@ -13,13 +14,15 @@ function isCloneError(error) {
 
 // A single child at a time. No renderer bridge, log scraping or additional listening socket.
 export function desktopTelemetry({ directory, appVersion, dshVersion, electronVersion, platform,
-  disabled = process.env.DSH_TELEMETRY_DISABLED, schemaURL, onError = () => {} }) {
+  disabled = process.env.DSH_TELEMETRY_DISABLED, schemaURL, onError = () => {},
+  restartBackoffMs = RESTART_BACKOFF_MS, stabilityResetMs = STABILITY_RESET_MS }) {
   if (disabled) return null;
   let worker, child, config, key, hello, timer, stopped;
   let childOnDisconnect, childOnMessage;
   let verifiedDir = null;
   let restartCount = 0;
   let restartTimer = null;
+  let stabilityTimer = null;
   let pending = [];
   const marker = join(directory, 'telemetry', 'running');
   let marked = false;
@@ -32,10 +35,20 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
       restartTimer = null;
     }
   }
+  function clearStabilityTimer() {
+    if (stabilityTimer !== null) {
+      clearTimeout(stabilityTimer);
+      stabilityTimer = null;
+    }
+  }
   function clearMarker() {
     if (!marked) return;
     marked = false;
     try { unlinkSync(marker); } catch { safeError('MARKER'); }
+  }
+  function requeue(items) {
+    if (stopped || !items.length) return;
+    pending = [...items, ...pending].slice(0, 16);
   }
   function detachChild() {
     const activeChild = child;
@@ -56,19 +69,18 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
     worker = undefined;
     key = undefined;
     clearInterval(timer);
+    clearStabilityTimer();
     clearMarker();
     try { targetWorker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
     return Promise.resolve().then(() => targetWorker.terminate()).catch(() => undefined);
   }
-  function recoverWorker(targetWorker, code) {
-    if (stopped || worker !== targetWorker) return;
-    void resetWorker(targetWorker);
+  function scheduleRestart(code) {
     safeError(code);
-    if (!verifiedDir || !config || restartCount >= MAX_WORKER_RESTARTS) {
+    if (stopped || !verifiedDir || !config || restartCount >= MAX_WORKER_RESTARTS) {
       void stop();
-      return;
+      return false;
     }
-    const delay = RESTART_BACKOFF_MS[Math.min(restartCount, RESTART_BACKOFF_MS.length - 1)];
+    const delay = restartBackoffMs[Math.min(restartCount, restartBackoffMs.length - 1)] ?? 1000;
     restartCount += 1;
     clearRestartTimer();
     restartTimer = setTimeout(() => {
@@ -76,20 +88,26 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
       if (!stopped && !worker && verifiedDir && config) spawnWorker();
     }, delay);
     restartTimer.unref?.();
+    return true;
+  }
+  function recoverWorker(targetWorker, code) {
+    if (stopped || worker !== targetWorker) return;
+    void resetWorker(targetWorker);
+    scheduleRestart(code);
   }
   function postWorker(msg) {
     const activeWorker = worker;
-    if (!activeWorker || stopped) return false;
+    if (!activeWorker || stopped) return 'recovering';
     try {
       activeWorker.postMessage(msg);
-      return true;
+      return 'sent';
     } catch (error) {
       if (isCloneError(error)) {
         safeError('WORKER_PAYLOAD');
-        return false;
+        return 'dropped';
       }
       recoverWorker(activeWorker, 'WORKER');
-      return false;
+      return 'recovering';
     }
   }
   function post(msg) {
@@ -100,7 +118,7 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   }
   function start() {
     if (!hello || !key || stopped) return;
-    if (!postWorker({ type: 'reset' })) return;
+    if (postWorker({ type: 'reset' }) !== 'sent') return;
     post({ type: 'start', config, key });
     clearInterval(timer);
     timer = setInterval(() => {
@@ -119,6 +137,7 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   function stop() {
     stopped = true;
     clearRestartTimer();
+    clearStabilityTimer();
     clearMarker();
     pending = [];
     clearInterval(timer);
@@ -143,6 +162,14 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
           marked = true;
         } catch { safeError('MARKER'); }
         key = msg.key;
+        clearStabilityTimer();
+        if (restartCount > 0) {
+          stabilityTimer = setTimeout(() => {
+            stabilityTimer = null;
+            if (!stopped && worker) restartCount = 0;
+          }, stabilityResetMs);
+          stabilityTimer.unref?.();
+        }
         start();
       } else if (msg.type === 'storage-error') {
         void stop();
@@ -172,14 +199,27 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
       nextWorker.unref();
       const queued = pending;
       pending = [];
-      for (const msg of queued) {
-        if (worker !== nextWorker || stopped) break;
-        postWorker(msg);
+      for (let i = 0; i < queued.length; i++) {
+        if (worker !== nextWorker || stopped) {
+          requeue(queued.slice(i));
+          break;
+        }
+        if (postWorker(queued[i]) === 'recovering') {
+          requeue(queued.slice(i));
+          break;
+        }
       }
-    } catch {
-      if (nextWorker && worker === nextWorker) worker = undefined;
-      void stop();
-      safeError('WORKER');
+    } catch (error) {
+      if (nextWorker && worker === nextWorker) {
+        worker = undefined;
+        try { void nextWorker.terminate().catch?.(() => undefined); } catch { /* ignore */ }
+      }
+      if (isCloneError(error)) {
+        void stop();
+        safeError('WORKER');
+      } else {
+        scheduleRestart('WORKER');
+      }
     }
   }
 
@@ -210,7 +250,7 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
     },
     // Only a package whose manifest and checksums have passed can enable the collector.
     verified(packageDir) {
-      if (worker || stopped) return;
+      if (worker || stopped || restartTimer !== null) return;
       let nextConfig;
       try {
         nextConfig = readEnterpriseConfig(packageDir).value?.config.telemetry;
@@ -230,8 +270,11 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
       if (stopped) return;
       try {
         const msg = { type: 'shell', data, timestamp: new Date().toISOString() };
-        if (worker) postWorker(msg);
-        else if (pending.length < 16) pending.push(msg);
+        if (worker) {
+          if (postWorker(msg) === 'recovering') requeue([msg]);
+        } else if (pending.length < 16) {
+          pending.push(msg);
+        }
       } catch { safeError('WORKER'); }
     },
     stop,

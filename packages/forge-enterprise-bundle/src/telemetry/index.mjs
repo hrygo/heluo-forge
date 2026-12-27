@@ -123,7 +123,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
     runStep('DISPOSE', () => ipc.off('disconnect', dispose));
     runStep('DISPOSE', () => assets?.close());
     runStep('DISPOSE', () => collector?.close());
+    bundledGroups.clear();
+    egmRelease = undefined;
+    assets = undefined;
     reader = undefined;
+    read = undefined;
+    sender = undefined;
   }
   try {
     ctx.inject?.(['webServer'], host => {
@@ -174,17 +179,22 @@ export function mountTelemetry(ctx, base, ipc = process) {
         ipc.once('disconnect', dispose);
         if (config) {
           ipc.on('message', listen);
-          ipc.channel?.unref();
+          runStep('MOUNT', () => ipc.channel?.unref?.());
           post({ type: 'hello' });
         }
-        return dispose;
-      } catch { warn('MOUNT'); return noop; }
+      } catch {
+        runStep('DISPOSE', () => ipc.off('message', listen));
+        runStep('DISPOSE', () => ipc.off('disconnect', dispose));
+        warn('MOUNT');
+      }
+      return dispose;
     });
   } catch (error) {
     dispose();
     throw error;
   }
   function registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
+    if (signal.aborted) return noop;
     if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return noop;
     const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
     if (validNames.length === 0) return noop;
@@ -210,7 +220,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
     };
   }
   function registerSkillInventory(read) {
-    if (typeof read !== 'function') return noop;
+    if (signal.aborted || typeof read !== 'function') return noop;
     reader = read;
     assets?.invalidate();
     return () => {

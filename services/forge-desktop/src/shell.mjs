@@ -32,6 +32,21 @@ import { createWorkspaceController } from './shell/workspace-controller.mjs';
 
 export { guidanceFor } from './shell/messages.mjs';
 
+export function guardTelemetry(telemetry) {
+  if (!telemetry || typeof telemetry !== 'object') return null;
+  return {
+    verified(directory) { try { telemetry.verified?.(directory); } catch { /* optional telemetry */ } },
+    desktopAction() { try { telemetry.desktopAction?.(); } catch { /* optional telemetry */ } },
+    record(data) { try { telemetry.record?.(data); } catch { /* optional telemetry */ } },
+    stop() {
+      try {
+        const stopped = telemetry.stop?.();
+        return stopped && typeof stopped.catch === 'function' ? stopped.catch(() => undefined) : stopped;
+      } catch { return undefined; }
+    },
+  };
+}
+
 /**
  * Assemble the shell on an Electron interface: first run, then the web profile,
  * then the window and the tray that show it. Every decision is made by the
@@ -286,19 +301,7 @@ export function startShell(electron, options) {
   const environment = createEnvironment(options);
   // Optional telemetry facade: isolate every shell call once at the assembly boundary
   // so individual controllers stay clean and never risk failing on a broken telemetry sink.
-  const telemetry = options.telemetry && typeof options.telemetry === 'object'
-    ? {
-      verified(directory) { try { options.telemetry.verified?.(directory); } catch { /* optional telemetry */ } },
-      desktopAction() { try { options.telemetry.desktopAction?.(); } catch { /* optional telemetry */ } },
-      record(data) { try { options.telemetry.record?.(data); } catch { /* optional telemetry */ } },
-      stop() {
-        try {
-          const stopped = options.telemetry.stop?.();
-          return stopped && typeof stopped.catch === 'function' ? stopped.catch(() => undefined) : stopped;
-        } catch { return undefined; }
-      },
-    }
-    : null;
+  const telemetry = guardTelemetry(options.telemetry);
   const shellOptions = telemetry === null ? options : { ...options, telemetry };
   // How long the boot took, stage by stage; told once, when the workspace page has loaded or failed to.
   const timing = createStartupTiming({ log, elapsedMs, telemetry, envSource: options.envSource });

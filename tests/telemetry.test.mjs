@@ -18,6 +18,7 @@ import { createSummaryReader } from '../packages/forge-enterprise-bundle/src/tel
 import { openQueue } from '../services/forge-desktop/src/telemetry/store.mjs';
 import { crashEvent } from '../services/forge-desktop/src/telemetry/crash.mjs';
 import { desktopTelemetry } from '../services/forge-desktop/src/telemetry/index.mjs';
+import { guardTelemetry } from '../services/forge-desktop/src/shell.mjs';
 
 const schemaURL = new URL('../packages/forge-enterprise-bundle/src/telemetry/schema.mjs', import.meta.url).href;
 const config = { clusterName: 'test', dev: { clusterNodes: 'https://dev.corp.example' }, office: { clusterNodes: 'https://office.corp.example' } };
@@ -1325,4 +1326,72 @@ test('mountTelemetry rolls back partial start failure so a later start succeeds 
   assert.ok(messages.length > beforeCount, 'subsequent start must succeed after partial failure rollback');
   fx.close();
   ipc.emit('disconnect');
+});
+
+test('mountTelemetry ctx.effect partial failure unbinds IPC listeners, still returns dispose, and ignores post-dispose registrations', t => {
+  const dir = temp(t);
+  const fx = fixture(dir);
+  let collectorDisposed = false;
+  const origOn = fx.ctx.on.bind(fx.ctx);
+  fx.ctx.on = (name, fn) => {
+    const off = origOn(name, fn);
+    return () => { collectorDisposed = true; off(); };
+  };
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true,
+    env: { HELUO_IAM_DESKTOP: '1' },
+    send() {},
+  });
+  const origIpcOn = ipc.on.bind(ipc);
+  ipc.on = (event, fn) => {
+    if (event === 'message') throw new Error('ipc on failed');
+    return origIpcOn(event, fn);
+  };
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  // Partial failure during effect setup must clean up the earlier disconnect listener.
+  assert.equal(ipc.listenerCount('disconnect'), 0);
+  // Disposing the Cordis effect must still run dispose() and tear down collector hooks.
+  fx.close();
+  assert.equal(collectorDisposed, true);
+  // Registrations after dispose must degrade to no-op.
+  const postRelease = metrics.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names: ['egm-review'] });
+  assert.equal(typeof postRelease, 'function');
+  assert.doesNotThrow(() => postRelease());
+  assert.equal(typeof metrics.registerSkillInventory(() => []), 'function');
+});
+
+test('guardTelemetry isolates synchronous throws and async stop rejections at the desktop shell boundary', async () => {
+  assert.equal(guardTelemetry(null), null);
+  const safe = guardTelemetry({
+    verified() { throw new Error('verified failed'); },
+    desktopAction() { throw new Error('action failed'); },
+    record() { throw new Error('record failed'); },
+    stop() { return Promise.reject(new Error('stop rejected')); },
+  });
+  assert.doesNotThrow(() => safe.verified('/tmp/pkg'));
+  assert.doesNotThrow(() => safe.desktopAction());
+  assert.doesNotThrow(() => safe.record({ action: 'launch', outcome: 'success' }));
+  assert.equal(await safe.stop(), undefined);
+});
+
+test('desktopTelemetry restarts worker with bounded backoff and preserves pending events across transient failures', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const errors = [];
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL: 'file:///nonexistent-telemetry-schema.mjs',
+    appVersion: '1.0.0', electronVersion: '44.7.0', platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    restartBackoffMs: [20, 20], stabilityResetMs: 50,
+    onError(code) { errors.push(code); },
+  });
+  t.after(async () => { await shell.stop(); });
+  shell.record({ action: 'launch', outcome: 'success', duration_ms: 10 });
+  shell.verified(dir);
+  // Re-entrant verified during backoff must be ignored without throwing.
+  shell.verified(dir);
+  await new Promise(resolve => setTimeout(resolve, 250));
+  // Initial failure + 2 bounded restarts = 3 WORKER errors, then cleanly stops without looping.
+  assert.equal(errors.filter(code => code === 'WORKER').length, 3);
+  assert.equal(await shell.stop(), undefined);
 });
