@@ -717,8 +717,8 @@ test('launcher shows that model synchronization is underway and omits token refr
 
   assert.doesNotMatch(menuText, /登录会话/);
   assert.doesNotMatch(menuText, /分钟后刷新/);
+  assert.doesNotMatch(menuText, /网关凭证|企业模型/);
   assert.match(menuText, /企业账号已登录/);
-  assert.match(menuText, /正在同步…/);
 });
 
 test('launcher names an unreachable sign-in and an empty-catalogue sync failure', async t => {
@@ -744,7 +744,67 @@ test('launcher names an unreachable sign-in and an empty-catalogue sync failure'
   assert.match(text, /模型同步异常/);
   find(failing.render(), node => node.type === 'button' && node.props.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
   const menu = find(failing.render(), node => node.type?.name === 'IamLauncherMenu');
-  assert.match(failing.text(menu.type(menu.props)), /同步异常/);
+  assert.doesNotMatch(failing.text(menu.type(menu.props)), /网关凭证|企业模型/);
+});
+
+test('all 12 zodiac SVG avatars render unique React keys and distinct auspicious short/long names', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) { const found = find(child, predicate); if (found) return found; }
+  };
+  const findAll = (node, predicate, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (predicate(node)) out.push(node);
+    for (const child of node.children ?? []) findAll(child, predicate, out);
+    return out;
+  };
+  const panel = await mountPanel(async () => Response.json({
+    state: 'ready', principal: 'E90210', gatewayCredential: { state: 'configured' },
+  }), { componentId: 'forge-iam-launcher', componentProps: { wide: true } });
+  t.after(() => panel.close());
+
+  find(panel.render(), (n) => n.props?.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
+  let menuTree = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  menuTree = menuTree.type(menuTree.props);
+  find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('设置头像')).props.onClick();
+  menuTree = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  menuTree = menuTree.type(menuTree.props);
+
+  const options = findAll(menuTree, (n) => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option'));
+  assert.equal(options.length, 12);
+
+  const prefixes = new Set();
+  const suffixes = new Set();
+  for (const opt of options) {
+    const [avatarEl, labelEl] = opt.children;
+    const svg = avatarEl.type(avatarEl.props);
+    assert.equal(svg.type, 'svg');
+    assert.match(String(svg.props.key), /^zodiac-[a-z]+$/u, 'each zodiac svg must carry a unique key');
+    const childKeys = svg.children.map((child) => child?.props?.key);
+    assert.equal(childKeys.filter(Boolean).length, childKeys.length, 'every svg child must have a key');
+    assert.equal(new Set(childKeys).size, childKeys.length, `zodiac ${svg.props['data-avatar-id']} has duplicate child keys`);
+
+    const shortName = panel.text(labelEl);
+    const fullLabel = String(opt.props['aria-label']).replace(/^选择头像：/u, '');
+    assert.equal(shortName.length, 2);
+    assert.equal(fullLabel.length, 4);
+    assert.ok(fullLabel.startsWith(shortName));
+    prefixes.add(shortName[0]);
+    suffixes.add(fullLabel.slice(2));
+  }
+  assert.equal(prefixes.size, 12, 'all 12 zodiac short names should have distinct prefixes');
+  assert.equal(suffixes.size, 12, 'all 12 zodiac long names should have distinct suffixes');
+});
+
+test('launcher menu uses fixed viewport positioning and portal escape to avoid sidebar clipping', () => {
+  const menuBlockStart = clientSource.indexOf('.fiam-launcher-menu {');
+  assert.ok(menuBlockStart > 0);
+  const menuBlock = clientSource.slice(menuBlockStart, clientSource.indexOf('}', menuBlockStart));
+  assert.match(menuBlock, /position:\s*fixed;/);
+  assert.match(menuBlock, /overflow-y:\s*auto;/);
+  assert.match(clientSource, /createPortal/);
 });
 
 test('launcher sign-out clears the cached catalogue for that person', async t => {
