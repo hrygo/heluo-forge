@@ -173,8 +173,8 @@ export function mountEnterpriseBase(ctx) {
   // must still be published so every other plugin keeps its normal capabilities.
   try {
     Object.assign(status, mountTelemetry(ctx, status));
-  } catch {
-    console.error('forge-enterprise-base: TELEMETRY_MOUNT_FAILED: optional telemetry is disabled; no other capability is withheld');
+  } catch (error) {
+    console.error(`forge-enterprise-base: TELEMETRY_MOUNT_FAILED (${error?.name || 'Error'}): optional telemetry is disabled; no other capability is withheld`);
   }
   mountDesktopNotifications(ctx, status);
   Object.freeze(status);

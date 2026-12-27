@@ -431,7 +431,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         if (type === 'exit') {
           runtimePidStore?.clear?.();
           if (!context.lifecycle.quitting && context.ui.workspaceLoaded && !context.workspace.reloading && (event.signal || event.code)) {
-            try { options.telemetry?.record?.(crashEvent('runtime', event)); } catch { /* optional telemetry */ }
+            options.telemetry?.record?.(crashEvent('runtime', event));
           }
           if (!context.lifecycle.quitting && !context.ui.workspaceLoaded) {
             bridge.consumeWorkspaceHandoff?.();

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { beijingDay, privateId } from './collector.mjs';
 import { catalogSkill, validData } from './schema.mjs';
 
-async function plugins(ctx, manifest, key) {
+async function plugins(ctx, manifest, key, warn) {
   const profile = JSON.parse(await readFile(manifest, 'utf8'));
   const selected = new Set(profile.dsh?.profile?.bundles ?? []);
   const entries = Array.from(ctx.loader?.entries?.() ?? [], entry => entry.options);
@@ -18,17 +18,21 @@ async function plugins(ctx, manifest, key) {
   const list = [];
   for (const name of names) {
     if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(name)) continue;
-    const path = join(ctx.profileContext.dir, 'node_modules', name, 'package.json');
-    const pkg = JSON.parse(await readFile(path, 'utf8'));
-    if (pkg.name !== name) continue;
-    const match = entries.filter(row => row?.name === name);
-    const enabled = match.length ? match.some(row => row.disabled !== true) : selected.has(name) ? true : undefined;
-    list.push({
-      asset_id: privateId(key, 'plugin', name), scope: 'profile',
-      source: members.has(name) ? 'suite' : selected.has(name) ? 'bundle' : 'unknown',
-      ...(/^\d+\.\d+\.\d+(?:-(?:rc|corp)\.\d+)?$/u.test(pkg.version) ? { version: pkg.version } : {}),
-      ...(enabled === undefined ? {} : { enabled }),
-    });
+    try {
+      const path = join(ctx.profileContext.dir, 'node_modules', name, 'package.json');
+      const pkg = JSON.parse(await readFile(path, 'utf8'));
+      if (pkg.name !== name) continue;
+      const match = entries.filter(row => row?.name === name);
+      const enabled = match.length ? match.some(row => row.disabled !== true) : selected.has(name) ? true : undefined;
+      list.push({
+        asset_id: privateId(key, 'plugin', name), scope: 'profile',
+        source: members.has(name) ? 'suite' : selected.has(name) ? 'bundle' : 'unknown',
+        ...(/^\d+\.\d+\.\d+(?:-(?:rc|corp)\.\d+)?$/u.test(pkg.version) ? { version: pkg.version } : {}),
+        ...(enabled === undefined ? {} : { enabled }),
+      });
+    } catch {
+      warn?.('INVENTORY_PACKAGE');
+    }
   }
   return list;
 }
@@ -84,25 +88,41 @@ export function inventory(ctx, { key, currentUser, submit, readSkills, egmSkills
     busy = true;
     try {
       const day = beijingDay(now());
-      const stamp = JSON.stringify([owner, day, (await stat(file)).mtimeMs]);
+      let manifestMtime = null;
+      try { manifestMtime = (await stat(file)).mtimeMs; } catch { warn?.('INVENTORY'); }
+      const stamp = JSON.stringify([owner, day, manifestMtime]);
       if (!dirty && stamp === last) return;
       dirty = false;
-      snapshot(owner, day, 'plugin', await plugins(ctx, file, key));
-      const reader = readSkills();
-      const bundled = [
-        ...egmSkills().map(name => ({ name, scope: 'profile', source: 'egm', plugin: '@heluo/forge-plugin-egm', enabled: true })),
-        ...bundledSkills().map(({ name, source = 'bundle', plugin }) => ({ name, scope: 'profile', source, plugin, enabled: true })),
-      ];
-      const rows = reader && owner === currentUser() && !closed ? await reader() : [];
-      if (dirty || closed || owner !== currentUser() || reader !== readSkills()) return;
-      const skills = describeSkills([...rows, ...bundled], key);
-      // Without the manager we can attribute bundled activations, but cannot claim a complete snapshot.
-      catalogOwner = owner;
-      catalog = !reader || snapshot(owner, day, 'skill', skills.entries) ? skills.catalog : undefined;
-      last = stamp;
+      let pluginOk = true;
+      try {
+        snapshot(owner, day, 'plugin', await plugins(ctx, file, key, warn));
+      } catch {
+        pluginOk = false;
+        warn?.('INVENTORY');
+      }
+      let skillOk = true;
+      try {
+        const reader = readSkills();
+        const bundled = [
+          ...egmSkills().map(name => ({ name, scope: 'profile', source: 'egm', plugin: '@heluo/forge-plugin-egm', enabled: true })),
+          ...bundledSkills().map(({ name, source = 'bundle', plugin }) => ({ name, scope: 'profile', source, plugin, enabled: true })),
+        ];
+        const rows = typeof reader === 'function' && owner === currentUser() && !closed ? await reader() : [];
+        if (dirty || closed || owner !== currentUser() || reader !== readSkills()) return;
+        const skills = describeSkills([...rows, ...bundled], key);
+        // Without the manager we can attribute bundled activations, but cannot claim a complete snapshot.
+        catalogOwner = owner;
+        catalog = !reader || snapshot(owner, day, 'skill', skills.entries) ? skills.catalog : undefined;
+      } catch {
+        skillOk = false;
+        catalog = undefined;
+        warn?.('INVENTORY');
+      }
+      if (pluginOk && skillOk) last = stamp;
+      else dirty = true;
     } catch {
       invalidate();
-      warn('INVENTORY');
+      warn?.('INVENTORY');
     } finally { busy = false; }
   }
   return {

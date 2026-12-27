@@ -4,26 +4,91 @@ import { join } from 'node:path';
 import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
 
 const channel = 'heluo-telemetry/1';
+const MAX_WORKER_RESTARTS = 2;
+const RESTART_BACKOFF_MS = [1000, 5000];
+
+function isCloneError(error) {
+  return error?.name === 'DataCloneError' || error?.code === 'ERR_DATA_CLONE';
+}
 
 // A single child at a time. No renderer bridge, log scraping or additional listening socket.
 export function desktopTelemetry({ directory, appVersion, dshVersion, electronVersion, platform,
   disabled = process.env.DSH_TELEMETRY_DISABLED, schemaURL, onError = () => {} }) {
   if (disabled) return null;
   let worker, child, config, key, hello, timer, stopped;
+  let childOnDisconnect, childOnMessage;
+  let verifiedDir = null;
+  let restartCount = 0;
+  let restartTimer = null;
   let pending = [];
   const marker = join(directory, 'telemetry', 'running');
   let marked = false;
   function safeError(code) {
     try { onError(code); } catch { /* optional telemetry error sink */ }
   }
-  function postWorker(msg) {
-    if (!worker || stopped) return false;
-    try {
-      worker.postMessage(msg);
-      return true;
-    } catch {
+  function clearRestartTimer() {
+    if (restartTimer !== null) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  }
+  function clearMarker() {
+    if (!marked) return;
+    marked = false;
+    try { unlinkSync(marker); } catch { safeError('MARKER'); }
+  }
+  function detachChild() {
+    const activeChild = child;
+    const onDisconnect = childOnDisconnect;
+    const onMessage = childOnMessage;
+    child = null;
+    childOnDisconnect = undefined;
+    childOnMessage = undefined;
+    if (!activeChild) return;
+    const off = activeChild.off ?? activeChild.removeListener;
+    if (typeof off === 'function') {
+      if (onDisconnect) try { off.call(activeChild, 'disconnect', onDisconnect); } catch { /* ignore */ }
+      if (onMessage) try { off.call(activeChild, 'message', onMessage); } catch { /* ignore */ }
+    }
+  }
+  function resetWorker(targetWorker = worker) {
+    if (!targetWorker || worker !== targetWorker) return undefined;
+    worker = undefined;
+    key = undefined;
+    clearInterval(timer);
+    clearMarker();
+    try { targetWorker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
+    return Promise.resolve().then(() => targetWorker.terminate()).catch(() => undefined);
+  }
+  function recoverWorker(targetWorker, code) {
+    if (stopped || worker !== targetWorker) return;
+    void resetWorker(targetWorker);
+    safeError(code);
+    if (!verifiedDir || !config || restartCount >= MAX_WORKER_RESTARTS) {
       void stop();
-      safeError('WORKER');
+      return;
+    }
+    const delay = RESTART_BACKOFF_MS[Math.min(restartCount, RESTART_BACKOFF_MS.length - 1)];
+    restartCount += 1;
+    clearRestartTimer();
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!stopped && !worker && verifiedDir && config) spawnWorker();
+    }, delay);
+    restartTimer.unref?.();
+  }
+  function postWorker(msg) {
+    const activeWorker = worker;
+    if (!activeWorker || stopped) return false;
+    try {
+      activeWorker.postMessage(msg);
+      return true;
+    } catch (error) {
+      if (isCloneError(error)) {
+        safeError('WORKER_PAYLOAD');
+        return false;
+      }
+      recoverWorker(activeWorker, 'WORKER');
       return false;
     }
   }
@@ -46,23 +111,22 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
   function detach() {
     clearInterval(timer);
     hello = false;
-    child = null;
+    detachChild();
     if (worker) {
       try { worker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
     }
   }
   function stop() {
     stopped = true;
-    if (marked) {
-      marked = false;
-      try { unlinkSync(marker); } catch { safeError('MARKER'); }
-    }
+    clearRestartTimer();
+    clearMarker();
     pending = [];
-    const activeWorker = worker;
-    worker = undefined;
     clearInterval(timer);
     hello = false;
-    child = null;
+    detachChild();
+    const activeWorker = worker;
+    worker = undefined;
+    key = undefined;
     if (activeWorker) {
       try { activeWorker.postMessage({ type: 'reset' }); } catch { /* worker already closed */ }
       return Promise.resolve().then(() => activeWorker.terminate()).catch(() => undefined);
@@ -70,7 +134,7 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
     return undefined;
   }
   function receive(msg) {
-    if (stopped) return;
+    if (stopped || !msg || typeof msg !== 'object') return;
     try {
       if (msg.type === 'ready') {
         // Start tracking only after the worker has checked the directory and consumed any stale marker.
@@ -85,6 +149,35 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
         safeError('STORE');
       } else post(msg);
     } catch {
+      safeError('WORKER');
+    }
+  }
+  function spawnWorker() {
+    if (worker || stopped) return;
+    let nextWorker;
+    try {
+      nextWorker = new Worker(new URL('./worker.mjs', import.meta.url), {
+        workerData: { directory: join(directory, 'telemetry'), appVersion, dshVersion, electronVersion, platform, schemaURL },
+      });
+      worker = nextWorker;
+      nextWorker.on('message', msg => {
+        if (worker === nextWorker) receive(msg);
+      });
+      nextWorker.on('error', () => {
+        if (worker === nextWorker && !stopped) recoverWorker(nextWorker, 'WORKER');
+      });
+      nextWorker.on('exit', code => {
+        if (worker === nextWorker && !stopped && code !== 0) recoverWorker(nextWorker, 'WORKER');
+      });
+      nextWorker.unref();
+      const queued = pending;
+      pending = [];
+      for (const msg of queued) {
+        if (worker !== nextWorker || stopped) break;
+        postWorker(msg);
+      }
+    } catch {
+      if (nextWorker && worker === nextWorker) worker = undefined;
       void stop();
       safeError('WORKER');
     }
@@ -96,10 +189,10 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
         if (stopped || !handle?.connected) return;
         detach();
         child = handle;
-        handle.once('disconnect', () => {
+        childOnDisconnect = () => {
           try { if (child === handle) detach(); } catch { safeError('IPC'); }
-        });
-        handle.on('message', msg => {
+        };
+        childOnMessage = msg => {
           try {
             if (stopped || child !== handle || msg?.channel !== channel) return;
             if (msg.type === 'hello') {
@@ -107,42 +200,28 @@ export function desktopTelemetry({ directory, appVersion, dshVersion, electronVe
               start();
             } else if (hello && key && ['state', 'events', 'ack'].includes(msg.type)) postWorker(msg);
           } catch { safeError('IPC'); }
-        });
-      } catch { safeError('IPC'); }
+        };
+        handle.once('disconnect', childOnDisconnect);
+        handle.on('message', childOnMessage);
+      } catch {
+        detachChild();
+        safeError('IPC');
+      }
     },
     // Only a package whose manifest and checksums have passed can enable the collector.
     verified(packageDir) {
       if (worker || stopped) return;
+      let nextConfig;
       try {
-        config = readEnterpriseConfig(packageDir).value?.config.telemetry;
-        if (!config) return stop();
-        const nextWorker = new Worker(new URL('./worker.mjs', import.meta.url), {
-          workerData: { directory: join(directory, 'telemetry'), appVersion, dshVersion, electronVersion, platform, schemaURL },
-        });
-        worker = nextWorker;
-        nextWorker.on('message', receive);
-        nextWorker.on('error', () => {
-          if (worker === nextWorker || !stopped) {
-            void stop();
-            safeError('WORKER');
-          }
-        });
-        nextWorker.on('exit', code => {
-          if (worker === nextWorker && !stopped && code !== 0) {
-            void stop();
-            safeError('WORKER');
-          }
-        });
-        nextWorker.unref();
-        const queued = pending;
-        pending = [];
-        for (const msg of queued) {
-          if (!postWorker(msg)) break;
-        }
+        nextConfig = readEnterpriseConfig(packageDir).value?.config.telemetry;
       } catch {
-        void stop();
-        safeError('WORKER');
+        safeError('CONFIG');
+        return;
       }
+      if (!nextConfig) return stop();
+      config = nextConfig;
+      verifiedDir = packageDir;
+      spawnWorker();
     },
     desktopAction() {
       try { post({ type: 'desktop-action' }); } catch { safeError('IPC'); }

@@ -38,7 +38,12 @@ export function mountTelemetry(ctx, base, ipc = process) {
       return fallback;
     }
   };
-  const config = parseTelemetryConfig(base.telemetry);
+  let config;
+  try {
+    config = parseTelemetryConfig(base.telemetry);
+  } catch {
+    warn('CONFIG');
+  }
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let read;
@@ -75,18 +80,27 @@ export function mountTelemetry(ctx, base, ipc = process) {
       if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
       const options = { currentUser, submit, key: message.key };
-      assets = inventory(ctx, {
-        ...options,
-        readSkills: () => reader,
-        bundledSkills: () => [...bundledGroups].flatMap(({ plugin, source, names }) => names.map(name => ({ name, plugin, source }))),
-        warn,
-      });
-      read = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
-      sender = createSender({
-        nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
-        readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
-      });
-      collector?.connect(options);
+      let nextAssets;
+      try {
+        nextAssets = inventory(ctx, {
+          ...options,
+          readSkills: () => reader,
+          bundledSkills: () => [...bundledGroups].flatMap(({ plugin, source, names }) => names.map(name => ({ name, plugin, source }))),
+          warn,
+        });
+        const nextRead = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
+        const nextSender = createSender({
+          nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
+          readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
+        });
+        collector?.connect(options);
+        assets = nextAssets;
+        read = nextRead;
+        sender = nextSender;
+      } catch (error) {
+        runStep('DISPOSE', () => nextAssets?.close());
+        throw error;
+      }
       poll();
     } else if (sender && message.type === 'poll') poll();
     else if (sender && message.type === 'desktop-action') {
@@ -146,10 +160,15 @@ export function mountTelemetry(ctx, base, ipc = process) {
       }
     });
     // Register plugin hooks independently of the desktop's optional queue.
-    collector = collect(ctx, {
-      currentUser, refresh: () => assets?.invalidate(),
-      resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
-    });
+    try {
+      collector = collect(ctx, {
+        currentUser, refresh: () => assets?.invalidate(),
+        resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
+      });
+    } catch {
+      collector = undefined;
+      warn('COLLECTOR_MOUNT');
+    }
     ctx.effect(() => {
       try {
         ipc.once('disconnect', dispose);
@@ -180,15 +199,18 @@ export function mountTelemetry(ctx, base, ipc = process) {
   // Plugins may destructure the method; never rely on `this` or propagate a failure.
   const safeBundledSkills = guarded('BUNDLED_SKILLS', registerBundledSkills, noop);
   function registerEgmSkills(names) {
-    egmRelease?.();
     const release = safeBundledSkills({ plugin: '@heluo/forge-plugin-egm', names, source: 'egm' });
+    if (release === noop) return noop;
+    const previous = egmRelease;
     egmRelease = release;
+    previous?.();
     return () => {
       if (egmRelease === release) egmRelease = undefined;
       release();
     };
   }
   function registerSkillInventory(read) {
+    if (typeof read !== 'function') return noop;
     reader = read;
     assets?.invalidate();
     return () => {
@@ -198,7 +220,7 @@ export function mountTelemetry(ctx, base, ipc = process) {
     };
   }
   return {
-    reportMetric: guarded('METRIC', row => collector.reportMetric(row)),
+    reportMetric: guarded('METRIC', row => collector?.reportMetric?.(row)),
     registerBundledSkills: safeBundledSkills,
     registerEgmSkills: guarded('BUNDLED_SKILLS', registerEgmSkills, noop),
     registerSkillInventory: guarded('SKILL_INVENTORY', registerSkillInventory, noop),
