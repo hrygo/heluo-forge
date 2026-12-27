@@ -8,6 +8,19 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-4] - 2026-12-27
+
+本 alpha 测试版在 0.3.2-alpha-3 基础上将左下角账号入口升级为 12 款可爱十二生肖矢量头像并重构 356px 三段式分层设置卡，优化头像切换、随机抽取、本地图片上传与失败提示；同步将 PPT 汇报技能转入 Heluo 维护分支并支持 .rN 维护版号校验，修复 EGM 与 PPT 汇报插件因遥测模块缺少 known 导入而被判异常的问题，并将 Host、插件与桌面端全链路遥测失败与业务功能隔离，避免遥测异常影响插件激活与日常使用。
+
+### Changed
+
+- 左下角账号入口升级为 12 款寓意吉祥的可爱十二生肖纯矢量 SVG 头像，菜单入口更名为「设置头像」且界面隐藏内部马赛克术语，同时将悬浮设置卡拓宽至 356px 并重构为三段式分层卡片布局，支持预设切换、随机抽取、本地图片上传/拖拽及保存失败显式提示（#1298）。
+- PPT 汇报技能转入 Heluo 维护分支并发布 24.1.1.r2：版本校验支持 .rN 维护后缀，发布配置指针指向含 fontTools 的 builtin 归档；不再跟随原上游版本（#1306）。
+
+### Fixed
+
+- 修复桌面端 EGM 与 PPT 汇报插件因遥测模块缺少 known 导入而被判为异常，并将 Host、插件与桌面端全链路遥测失败与业务功能完全隔离（#1351）。
+
 ## [0.3.2-alpha-3] - 2026-12-27
 
 本 alpha 测试版在 0.3.2-alpha-2 基础上修复员工包草稿终检对 PPT 汇报上游溯源结构的误判，使发布制品可正常完成发布核验；同时承接 0.3.2-alpha-1 的全部能力（IAM 登录浏览器壳交互优化、自定义马赛克头像、小原邮件原生集成第一阶段底座与 PPT 汇报构建加固、DevOps 启动失败修复）及 0.3.2-alpha-2 的 PPT 汇报维护修订版号构建校验修复。
@@ -436,7 +449,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-3...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-4...HEAD
+[0.3.2-alpha-4]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-3...v0.3.2-alpha-4
 [0.3.2-alpha-3]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-2...v0.3.2-alpha-3
 [0.3.2-alpha-2]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-1...v0.3.2-alpha-2
 [0.3.2-alpha-1]: https://github.com/hrygo/heluo-forge/compare/v0.3.1...v0.3.2-alpha-1
