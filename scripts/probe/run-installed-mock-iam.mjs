@@ -8,7 +8,7 @@
  * 并在 App 退出或收到信号时停止本轮模拟服务。不会修改 profile 配置、凭据或业务数据。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,13 +35,15 @@ const USAGE = [
   '选项：',
   '  --app <path>        已安装 .app 路径（默认 /Applications/heluo-forge-enterprise.app）',
   '  --ttl-seconds <n>   模拟访问令牌有效期秒数（默认 90）',
+  '  --subject <工号>    模拟身份工号（默认 E1001；优先于 MOCK_SUBJECT 环境变量）',
   '  --isolated-home     使用隔离 DSH_HOME（HELUO_MOCK_DSH_HOME，默认 ~/.dsh-heluo-mock），首次从源 profile 复制',
   '  --refresh-profile   与 --isolated-home 同用，启动前从源 profile 重新同步隔离副本（--check 下只读不写）',
   '  --quit-old-app      先向仍在运行的旧 App 进程发 SIGTERM 并等待退出',
   '  --check             只校验配置并打印启动计划，不启动进程、不写磁盘、不发信号',
   '  -h, --help          显示本帮助',
   '',
-  '机密客户端使用 --isolated-home 时默认读取本机凭据库中绑定回环模拟 IAM 的预置合成密钥，也可通过环境变量 MOCK_IAM_CLIENT_SECRET 提供；密钥不得写进命令行参数。',
+  '机密客户端默认读取本机凭据库中绑定回环模拟 IAM 的预置合成密钥；也可通过环境变量 MOCK_IAM_CLIENT_SECRET 提供，环境变量优先。密钥不得写进命令行参数。',
+  '--isolated-home 只隔离 DSH_HOME；桌面 userData、凭据库与 CLI 登记仍共用默认目录，隔离副本不携带 CLI 归属登记。',
   '正常结束请按 ⌘Q 退出 App，或在本终端按 Ctrl+C；只关闭窗口不会停止 App 和模拟服务。',
 ].join('\n');
 
@@ -55,6 +57,7 @@ export function parseCli(argv) {
       options: {
         app: { type: 'string' },
         'ttl-seconds': { type: 'string' },
+        subject: { type: 'string' },
         'isolated-home': { type: 'boolean' },
         'refresh-profile': { type: 'boolean' },
         'quit-old-app': { type: 'boolean' },
@@ -75,6 +78,13 @@ export function parseCli(argv) {
       throw new Error('--ttl-seconds 必须在 1-86400 之间。');
     }
   }
+  let subject;
+  if (values.subject !== undefined) {
+    if (!/^[^\s\u0000-\u001f\u007f]{1,64}$/u.test(values.subject)) {
+      throw new Error('--subject 必须是 1-64 位不含空白或控制字符的工号。');
+    }
+    subject = values.subject;
+  }
   const isolatedHome = values['isolated-home'] === true;
   const refreshProfile = values['refresh-profile'] === true;
   if (refreshProfile && !isolatedHome) {
@@ -83,6 +93,7 @@ export function parseCli(argv) {
   return {
     app: values.app ?? DEFAULT_APP,
     ttlSeconds,
+    subject,
     isolatedHome,
     refreshProfile,
     quitOldApp: values['quit-old-app'] === true,
@@ -104,6 +115,54 @@ function isProfileStale(sourceProfile, mockProfile) {
     }
   }
   return false;
+}
+
+/**
+ * Copy a profile for isolated mock use without letting the copy claim another
+ * profile's CLI registration or keep pointing at the source profile.
+ *
+ * `fs.cpSync` resolves relative symlinks by default, which turns profile-local
+ * links into absolute source paths and breaks the installed-tree digest. Keep
+ * verbatim links, retarget any absolute links into the source profile, rewrite
+ * path references in profile metadata, and drop the copied CLI ownership file.
+ * The global CLI registration stays with the real profile; the desktop installer
+ * then treats the isolated copy as not owning a CLI registration instead of
+ * failing its maintenance update with IAM_CLI_TARGET_CONFLICT.
+ */
+export function copyIsolatedProfile(sourceProfile, mockProfile) {
+  const sourceRoot = path.resolve(sourceProfile);
+  const mockRoot = path.resolve(mockProfile);
+  mkdirSync(path.dirname(mockRoot), { recursive: true });
+  cpSync(sourceRoot, mockRoot, { recursive: true, verbatimSymlinks: true });
+  const rewriteLinks = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        const target = readlinkSync(full);
+        if (path.isAbsolute(target) && (target === sourceRoot || target.startsWith(sourceRoot + path.sep))) {
+          unlinkSync(full);
+          symlinkSync(path.join(mockRoot, target.slice(sourceRoot.length)), full);
+        }
+      } else if (entry.isDirectory()) {
+        rewriteLinks(full);
+      }
+    }
+  };
+  const rewritePathReferences = (relative) => {
+    const file = path.join(mockRoot, relative);
+    if (!existsSync(file)) return;
+    const info = statSync(file);
+    if (!info.isFile() || info.size > 1024 * 1024) return;
+    const text = readFileSync(file, 'utf8');
+    if (!text.includes(sourceRoot)) return;
+    writeFileSync(file, text.split(sourceRoot).join(mockRoot));
+  };
+  rewriteLinks(mockRoot);
+  rewritePathReferences(path.join('node_modules', '.pnpm-workspace-state-v1.json'));
+  for (const entry of readdirSync(mockRoot, { withFileTypes: true })) {
+    if (entry.isFile() && /\.(?:json|ya?ml)$/iu.test(entry.name)) rewritePathReferences(entry.name);
+  }
+  rmSync(path.join(mockRoot, '.heluo-iam-cli-target.json'), { force: true });
 }
 
 /** 解析隔离 DSH_HOME；--check 下严格只读不落盘。 */
@@ -138,8 +197,7 @@ export function resolveIsolatedDshHome({
   }
   if (!mockExists || refreshProfile) {
     if (mockExists) rmSync(mockProfile, { recursive: true, force: true });
-    mkdirSync(path.join(mockDshHome, 'profiles'), { recursive: true });
-    cpSync(sourceProfile, mockProfile, { recursive: true });
+    copyIsolatedProfile(sourceProfile, mockProfile);
     return {
       effectiveDshHome: mockDshHome,
       mockDshHome,
@@ -597,6 +655,7 @@ function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable =
       ? '模拟 IAM 端口：' + plan.discovery.port + ' 已有服务监听；正式启动前需先在原终端停止本轮 mock，不要杀不属于你的进程。'
       : '模拟 IAM 端口：' + plan.discovery.port + '（空闲）',
     '客户端认证：' + plan.iam.authMode + '（clientId=' + plan.iam.clientId + '）',
+    '模拟身份：' + (plan.mockEnv.MOCK_SUBJECT ?? 'E1001'),
     plan.gateway.mode === 'builtin'
       ? '模型网关：内置模拟网关 ' + plan.gateway.url + '（端口空闲）'
       : '模型网关：复用已监听网关 ' + plan.gateway.url,
@@ -607,7 +666,7 @@ function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable =
       ? '客户端密钥：已从本机凭据库读取预置合成密钥'
       : (plan.secretProvided
         ? '客户端密钥：已从环境变量 MOCK_IAM_CLIENT_SECRET 提供'
-        : '客户端密钥：未提供（仅 --check 可继续；正式启动前须把预置时的同一合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET）'));
+        : '客户端密钥：未提供（仅 --check 可继续；正式启动前须预置合成密钥或设置 MOCK_IAM_CLIENT_SECRET）'));
   }
   if (plan.gateway.unconfigured) lines.push('提示：profile 未配置 managedModels.baseURL，网关使用默认模拟地址。');
   if (appListUnavailable) lines.push('已有运行中的 App：无法查询当前进程列表（--check 未校验；正式启动前请先确认旧 App 已按 ⌘Q 退出）。');
@@ -615,16 +674,19 @@ function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable =
   process.stdout.write(lines.join('\n') + '\n');
 }
 
-async function createPlan(options, env, isolation = null) {
+export async function createPlan(options, env, isolation = null, { readSecret = readPreprovisionedMockSecret } = {}) {
   const iam = await loadEffectiveIam({ env });
   const discovery = parseDiscoveryUrl(iam.discoveryUrl);
   const gateway = await resolveGatewayPlan(iam.managedBaseUrl);
   let secret = env.MOCK_IAM_CLIENT_SECRET;
   let secretSource = typeof secret === 'string' && secret.length > 0 ? 'env' : null;
-  if (iam.authMode === 'confidential' && !secretSource && options.isolatedHome) {
+  if (iam.authMode === 'confidential' && !secretSource) {
     try {
-      secret = await readPreprovisionedMockSecret({ iam });
-      secretSource = 'keychain';
+      const stored = await readSecret({ iam });
+      if (typeof stored === 'string' && stored.length > 0) {
+        secret = stored;
+        secretSource = 'keychain';
+      }
     } catch (error) {
       if (!options.check) throw error;
     }
@@ -635,6 +697,7 @@ async function createPlan(options, env, isolation = null) {
     requireSecret: !options.check,
   });
   if (options.isolatedHome && !mockEnv.MOCK_SUBJECT) mockEnv.MOCK_SUBJECT = 'E1001';
+  if (options.subject !== undefined) mockEnv.MOCK_SUBJECT = options.subject;
   return { iam, discovery, gateway, ttlSeconds: options.ttlSeconds, mockEnv, secretProvided, secretSource, isolation };
 }
 

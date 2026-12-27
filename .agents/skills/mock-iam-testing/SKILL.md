@@ -22,17 +22,17 @@ description: 在 macOS 上用本机模拟 IAM 与模型网关验收 Heluo Forge 
 5. **一条命令启动**：在仓库根目录执行。启动器从 `dsh --profile heluo-desktop --dump-config` 与统一配置取生效地址、客户端模式与 `clientId`，自动设置端口、交互模式、逐请求日志和默认 90 秒 access TTL，并等待 Discovery 与 JWKS 就绪后启动 App。
 
    ```sh
-   # 仅 confidential：输入预置时同一合成密钥（不回显）
-   printf 'MOCK_IAM_CLIENT_SECRET: '
-   IFS= read -rs MOCK_IAM_CLIENT_SECRET && printf '\n'
-   export MOCK_IAM_CLIENT_SECRET
    node scripts/probe/run-installed-mock-iam.mjs
+   # 指定模拟工号
+   node scripts/probe/run-installed-mock-iam.mjs --subject 001533
    ```
 
-   `public` 模式跳过 `printf`、`read`、`export` 三行。默认使用安装路径 `/Applications/heluo-forge-enterprise.app`；安装到别处用 `--app <路径>`。`--ttl-seconds <秒>` 改有效期；`--check` 只校验并打印计划，不启动或发信号。脚本按有效 `managedModels.baseURL` 自动分流：本机 `127.0.0.1` 端口已监听时作为用户网关复用；端口空闲时用内置模拟网关监听该地址与路径前缀；远端地址只通过 `MOCK_GATEWAY_URL` 交给模拟 IAM，不探测或管理其凭据。
+   `confidential` 模式默认从本机凭据库读取与回环 mock IAM 绑定且与生效配置匹配的预置合成密钥；需要临时覆盖时再以无回显方式设置 `MOCK_IAM_CLIENT_SECRET`，环境变量优先，且只传给 mock 子进程。模拟工号默认 `E1001`，可用 `--subject <工号>` 或 `MOCK_SUBJECT` 指定，`--subject` 优先。默认使用安装路径 `/Applications/heluo-forge-enterprise.app`；安装到别处用 `--app <路径>`。`--ttl-seconds <秒>` 改有效期；`--check` 只校验并打印计划，不启动或发信号。脚本按有效 `managedModels.baseURL` 自动分流：本机 `127.0.0.1` 端口已监听时作为用户网关复用；端口空闲时用内置模拟网关监听该地址与路径前缀；远端地址只通过 `MOCK_GATEWAY_URL` 交给模拟 IAM，不探测或管理其凭据。
+
+   需要隔离 DSH_HOME 时加 `--isolated-home`（默认 `~/.dsh-heluo-mock`），源 profile 更新后用 `--refresh-profile` 重新同步。它只隔离 DSH_HOME；桌面 userData、凭据库与 CLI 登记仍共用默认目录。同步隔离 profile 时启动器保留相对符号链接、改写 profile 内的源路径引用，并移除隔离副本的 CLI 归属登记，避免基础校验失败与 `IAM_CLI_TARGET_CONFLICT`。
 
    已有运行中的 App 或 Discovery 端口被占用时，启动器会拒绝并报 PID / 端口，先按 `⌘Q` 完全退出旧的 App、在原终端停止旧 mock；也可显式传 `--quit-old-app` 让脚本向旧 App 发 `SIGTERM` 并等待退出。它不会杀不属于本轮的进程。模拟 IAM 与 App 同在本终端运行，App 退出即自动停止 mock；`Ctrl+C` 停止两者。**只关闭窗口只会隐藏 App**，不退出进程、不停止 mock，收尾仍用 `⌘Q` 或 `Ctrl+C`。
-6. **逐环验收**：在 App 内用 `mock-user`、`mock-password`、验证码 `123456` 完成登录。用 `auth whoami --json` 核对 `status=ready`、`signedIn=true` 和主体 `E1001`（UI 显示已登录、AI 服务已就绪）。从模型菜单选网关提供的企业模型，发一条不含敏感信息的测试消息；mock 日志应有 `gw POST /v1/chat/completions 200`。无 token 的 `/v1/models` 401 不证明可用。续期看 `logs/forge-iam-session-renewal.jsonl` 的同一 `renewalId` 的 `renewal-fired` 与 `refresh-committed`，确认时间跨过 90 秒有效期；别只凭 UI 状态下结论。
+6. **逐环验收**：在 App 内用 `mock-user`、`mock-password`、验证码 `123456` 完成登录。用 `auth whoami --json` 核对 `status=ready`、`signedIn=true` 和主体与本次模拟工号一致（默认 `E1001`，例如 `--subject 001533` 时为 `001533`；UI 显示已登录、AI 服务已就绪）。从模型菜单选网关提供的企业模型，发一条不含敏感信息的测试消息；mock 日志应有 `gw POST /v1/chat/completions 200`。无 token 的 `/v1/models` 401 不证明可用。续期看 `logs/forge-iam-session-renewal.jsonl` 的同一 `renewalId` 的 `renewal-fired` 与 `refresh-committed`，确认时间跨过 90 秒有效期；别只凭 UI 状态下结论。
 7. **收尾与结论**：按 `⌘Q` 退出 App 或在启动终端按 `Ctrl+C`（启动器会停止本轮 mock）；在需要时执行 `unset MOCK_IAM_CLIENT_SECRET`。再按[停止与清理](../../../packages/forge-core-iam/docs/local-mock-testing.md#停止与清理)恢复补丁 / 首启记录、删除 static hosts 条目与临时目录。证据只留版本、摘要、脱敏时间、状态与错误码。结论写「mock 通过（本机模拟）」，未做真实企业环境就保持待测。模拟 IAM 状态只在内存，重启后旧授权失败需要重新登录。
 
 ## 手动启动与复用用户网关
