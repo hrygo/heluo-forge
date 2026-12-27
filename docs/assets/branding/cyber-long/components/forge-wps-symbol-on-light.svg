@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" role="img" aria-label="forge-wps 云文档">
+  <defs>
+    <linearGradient id="forgeWpsOnLight" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="70%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#0891B2"/>
+    </linearGradient>
+  </defs>
+  <path d="M188 38H86a28 28 0 0 0-28 28v188a28 28 0 0 0 28 28h148a28 28 0 0 0 28-28V112Z" fill="none" stroke="url(#forgeWpsOnLight)" stroke-width="22" stroke-linejoin="round"/>
+  <path d="M188 38v56a18 18 0 0 0 18 18h56" fill="none" stroke="url(#forgeWpsOnLight)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M104 154h112M104 194h112M104 234h68" fill="none" stroke="url(#forgeWpsOnLight)" stroke-width="20" stroke-linecap="round"/>
+</svg>

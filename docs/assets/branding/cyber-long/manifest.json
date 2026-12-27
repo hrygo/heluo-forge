@@ -369,14 +369,19 @@
       "sha256": "347aee990cb04993a7d21baf97cfc569d3969fa0f7b89895330de88ae4f82173"
     },
     {
+      "path": "components/forge-egm-symbol-on-light.svg",
+      "bytes": 1569,
+      "sha256": "f7d9b41326e3685acc7ca092feae9d109444ebca3d7dda7c4a4d466cd521ca20"
+    },
+    {
       "path": "components/forge-egm-symbol.png",
       "bytes": 13264,
       "sha256": "ac92b3a769ba1754941d93b3cbe6456714f04a5bc123f4e36a7e2ff3e4bc8fbd"
     },
     {
       "path": "components/forge-egm-symbol.svg",
-      "bytes": 1003,
-      "sha256": "224dfd77640ed4a3e85ff1d5f2378f13556407625456ceda625646fcaa765f24"
+      "bytes": 1551,
+      "sha256": "66d3176814c29ad0fca93105c9618d9fd602b43791b64f207b96e808d82acc9f"
     },
     {
       "path": "components/forge-engineering-app-icon.png",
@@ -799,9 +804,14 @@
       "sha256": "905784a5678b3036688d80d773201559cd46788425ba3c4bf259d8f826e30b6c"
     },
     {
+      "path": "components/forge-mail-symbol-on-light.svg",
+      "bytes": 695,
+      "sha256": "1165687e0664cfdb7ae03998c6ad0346b3dc44241ef14237d5a6378c38f9bf64"
+    },
+    {
       "path": "components/forge-mail-symbol.svg",
-      "bytes": 309,
-      "sha256": "9ac192ebbbfb096c7cdbf136dfda8cbeb63591ae99aac33a07782a0fe5f5e817"
+      "bytes": 686,
+      "sha256": "602305727cd4277872124493dc30d35438e8dd2c9ebe2f914a041d79e8b43008"
     },
     {
       "path": "components/forge-market-app-icon.png",
@@ -944,9 +954,14 @@
       "sha256": "c5f7b9747278cec31944c8e878074502c80ce39b1596ae4185e5b83c25f3efe5"
     },
     {
+      "path": "components/forge-ppt-report-symbol-on-light.svg",
+      "bytes": 935,
+      "sha256": "30c783b19f36d0e3a36843100575863929b9e56f2e949f1ffcfe9f9f1de12041"
+    },
+    {
       "path": "components/forge-ppt-report-symbol.svg",
-      "bytes": 514,
-      "sha256": "c1331dd7572e5764530ee09842a7e55c6e3c710e80330b9d6dc0706c1aafde81"
+      "bytes": 917,
+      "sha256": "fa06eeff13529fa68d5f1593dff950a7ad1f874111055deb45849720b5bf901c"
     },
     {
       "path": "components/forge-sdd-app-icon.png",
@@ -1089,9 +1104,14 @@
       "sha256": "80408206cd207ff0b5a2d03718e1716c5d410839b53d24dd6e58a0cd08eddabf"
     },
     {
+      "path": "components/forge-wps-symbol-on-light.svg",
+      "bytes": 867,
+      "sha256": "eda514d1caa16966c58188d8d3dd9de5ac9047ab1f30fca4ccabb8a5137a37b8"
+    },
+    {
       "path": "components/forge-wps-symbol.svg",
-      "bytes": 309,
-      "sha256": "0ce079edcb205189386857ddd1b7fa5deb6d93e0cbabaeed338db7d3faf776cd"
+      "bytes": 855,
+      "sha256": "7347c3020a8a21abf79b960480877ad883eb0d942428579175a07c6d2b762289"
     },
     {
       "path": "components/forge-xiaoyuan-app-icon.png",

@@ -1,8 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <title>通用 PPT 汇报</title>
-  <rect width="64" height="64" rx="14" fill="#F4F8FC"/>
-  <rect x="9" y="11" width="46" height="34" rx="6" fill="#0C59A8"/>
-  <path d="M14 19h36" stroke="#5AA9E6" stroke-width="3" stroke-linecap="round"/>
-  <path d="M17 36h6v5h-6zm9-6h6v11h-6zm9-5h6v16h-6zm9 8h6v8h-6z" fill="#FFFFFF"/>
-  <path d="M25 51h14M32 44v7" fill="none" stroke="#0C59A8" stroke-width="4" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" role="img" aria-label="forge-ppt-report 通用 PPT 汇报">
+  <defs>
+    <linearGradient id="forgePptDark" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="70%" stop-color="#00D2FE"/>
+      <stop offset="100%" stop-color="#00F5FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="36" y="48" width="248" height="172" rx="28" fill="none" stroke="url(#forgePptDark)" stroke-width="22" stroke-linejoin="round"/>
+  <rect x="86" y="136" width="30" height="50" rx="8" fill="url(#forgePptDark)"/>
+  <rect x="145" y="100" width="30" height="86" rx="8" fill="url(#forgePptDark)"/>
+  <rect x="204" y="118" width="30" height="68" rx="8" fill="url(#forgePptDark)"/>
+  <path d="M160 220v46M108 266h104" fill="none" stroke="url(#forgePptDark)" stroke-width="22" stroke-linecap="round"/>
 </svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" role="img" aria-label="forge-ppt-report 通用 PPT 汇报">
+  <defs>
+    <linearGradient id="forgePptOnLight" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="70%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#0891B2"/>
+    </linearGradient>
+  </defs>
+  <rect x="36" y="48" width="248" height="172" rx="28" fill="none" stroke="url(#forgePptOnLight)" stroke-width="22" stroke-linejoin="round"/>
+  <rect x="86" y="136" width="30" height="50" rx="8" fill="url(#forgePptOnLight)"/>
+  <rect x="145" y="100" width="30" height="86" rx="8" fill="url(#forgePptOnLight)"/>
+  <rect x="204" y="118" width="30" height="68" rx="8" fill="url(#forgePptOnLight)"/>
+  <path d="M160 220v46M108 266h104" fill="none" stroke="url(#forgePptOnLight)" stroke-width="22" stroke-linecap="round"/>
+</svg>
