@@ -1,1 +1,0 @@
-- 强化本地 PR 预检门禁：本地 `pnpm check:static` 与 `pnpm check` 自动预检 changelog 碎片，新增 `pnpm pr:check` 校验 PR 正文 Issue 引用与 PR head 一致性，避免缺碎片或漏关联 Issue 的改动流到远端 CI（#1159）。
