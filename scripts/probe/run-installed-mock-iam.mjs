@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createDefaultBackend } from '../../packages/forge-core-credentials-keychain/src/backend-registry.mjs';
-import { readProfileIamConfig } from '../../packages/forge-core-iam/src/enterprise-config-file.mjs';
+import { readEnterpriseConfig, readProfileIamConfig } from '../../packages/forge-core-iam/src/enterprise-config-file.mjs';
 
 const PROFILE = 'heluo-desktop';
 const DEFAULT_APP = '/Applications/heluo-forge-enterprise.app';
@@ -36,6 +36,7 @@ const USAGE = [
   '  --app <path>        已安装 .app 路径（默认 /Applications/heluo-forge-enterprise.app）',
   '  --ttl-seconds <n>   模拟访问令牌有效期秒数（默认 90）',
   '  --subject <工号>    模拟身份工号（默认 E1001；优先于 MOCK_SUBJECT 环境变量）',
+  '  --email <邮箱>      模拟 UserInfo 邮箱（优先于 MOCK_EMAIL；缺省时按 profile 的 mail.emailDomain 推导）',
   '  --isolated-home     使用隔离 DSH_HOME（HELUO_MOCK_DSH_HOME，默认 ~/.dsh-heluo-mock），首次从源 profile 复制',
   '  --refresh-profile   与 --isolated-home 同用，启动前从源 profile 重新同步隔离副本（--check 下只读不写）',
   '  --quit-old-app      先向仍在运行的旧 App 进程发 SIGTERM 并等待退出',
@@ -58,6 +59,7 @@ export function parseCli(argv) {
         app: { type: 'string' },
         'ttl-seconds': { type: 'string' },
         subject: { type: 'string' },
+        email: { type: 'string' },
         'isolated-home': { type: 'boolean' },
         'refresh-profile': { type: 'boolean' },
         'quit-old-app': { type: 'boolean' },
@@ -85,6 +87,14 @@ export function parseCli(argv) {
     }
     subject = values.subject;
   }
+  let email;
+  if (values.email !== undefined) {
+    const trimmed = values.email.trim();
+    if (!/^[^\s@\u0000-\u001f\u007f]+@[^\s@\u0000-\u001f\u007f]+$/u.test(trimmed) || trimmed.length > 254) {
+      throw new Error('--email 必须是合法邮箱地址。');
+    }
+    email = trimmed;
+  }
   const isolatedHome = values['isolated-home'] === true;
   const refreshProfile = values['refresh-profile'] === true;
   if (refreshProfile && !isolatedHome) {
@@ -94,6 +104,7 @@ export function parseCli(argv) {
     app: values.app ?? DEFAULT_APP,
     ttlSeconds,
     subject,
+    email,
     isolatedHome,
     refreshProfile,
     quitOldApp: values['quit-old-app'] === true,
@@ -332,8 +343,13 @@ export function parseIamConfigFromDump(text) {
 }
 
 function readUnifiedIam(dshHome) {
-  const { config: iam, issues } = readProfileIamConfig(path.join(dshHome, 'profiles', PROFILE));
+  const profileDir = path.join(dshHome, 'profiles', PROFILE);
+  const { config: iam, issues } = readProfileIamConfig(profileDir);
   if (issues) throw new Error('请检查当前 profile 的统一企业配置和安装网络区域，未启动任何服务。');
+  const enterprise = readEnterpriseConfig(profileDir);
+  const mailEmailDomain = enterprise.status === 'ok' && typeof enterprise.value.config.mail?.emailDomain === 'string'
+    ? enterprise.value.config.mail.emailDomain.trim().toLowerCase()
+    : undefined;
   return {
     authMode: iam.authMode,
     clientId: iam.clientId,
@@ -341,6 +357,8 @@ function readUnifiedIam(dshHome) {
     clientAuthMethod: iam.clientAuthMethod,
     discoveryUrl: iam.discoveryUrl,
     managedBaseUrl: iam.managedModels?.baseURL,
+    profileFields: iam.profileFields,
+    mailEmailDomain: mailEmailDomain || undefined,
   };
 }
 
@@ -371,6 +389,8 @@ export function mergeIamConfig(dump, unified) {
     clientAuthMethod: pick('clientAuthMethod'),
     discoveryUrl,
     managedBaseUrl: pick('managedBaseUrl'),
+    ...(effectiveUnified?.profileFields ? { profileFields: effectiveUnified.profileFields } : {}),
+    ...(effectiveUnified?.mailEmailDomain ? { mailEmailDomain: effectiveUnified.mailEmailDomain } : {}),
   };
 }
 
@@ -656,6 +676,11 @@ function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable =
       : '模拟 IAM 端口：' + plan.discovery.port + '（空闲）',
     '客户端认证：' + plan.iam.authMode + '（clientId=' + plan.iam.clientId + '）',
     '模拟身份：' + (plan.mockEnv.MOCK_SUBJECT ?? 'E1001'),
+    ...(plan.mockEnv.MOCK_EMAIL
+      ? ['模拟邮箱：' + plan.mockEnv.MOCK_EMAIL]
+      : (plan.mockEnv.MOCK_EMAIL_DOMAIN
+        ? ['模拟邮箱：' + (plan.mockEnv.MOCK_SUBJECT ?? 'E1001') + '@' + plan.mockEnv.MOCK_EMAIL_DOMAIN]
+        : [])),
     plan.gateway.mode === 'builtin'
       ? '模型网关：内置模拟网关 ' + plan.gateway.url + '（端口空闲）'
       : '模型网关：复用已监听网关 ' + plan.gateway.url,
@@ -698,6 +723,14 @@ export async function createPlan(options, env, isolation = null, { readSecret = 
   });
   if (options.isolatedHome && !mockEnv.MOCK_SUBJECT) mockEnv.MOCK_SUBJECT = 'E1001';
   if (options.subject !== undefined) mockEnv.MOCK_SUBJECT = options.subject;
+  if (iam.profileFields?.workNo && !mockEnv.MOCK_WORK_NO_CLAIM) mockEnv.MOCK_WORK_NO_CLAIM = iam.profileFields.workNo;
+  if (iam.profileFields?.email && !mockEnv.MOCK_EMAIL_CLAIM) mockEnv.MOCK_EMAIL_CLAIM = iam.profileFields.email;
+  if (options.email !== undefined) {
+    mockEnv.MOCK_EMAIL = options.email;
+    delete mockEnv.MOCK_EMAIL_DOMAIN;
+  } else if (!mockEnv.MOCK_EMAIL && iam.mailEmailDomain && !mockEnv.MOCK_EMAIL_DOMAIN) {
+    mockEnv.MOCK_EMAIL_DOMAIN = iam.mailEmailDomain;
+  }
   return { iam, discovery, gateway, ttlSeconds: options.ttlSeconds, mockEnv, secretProvided, secretSource, isolation };
 }
 

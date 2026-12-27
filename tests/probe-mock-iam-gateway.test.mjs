@@ -422,3 +422,76 @@ test('模拟 IAM 交互登录与 MFA 完成后签发授权码，业务浏览器�
   assert.notEqual(renewedTokens.refresh_token, tokens.refresh_token);
   assert.equal(renewedTokens.expires_in, 90);
 });
+
+test('/userinfo 返回工号与邮箱声明（支持显式 MOCK_EMAIL 与 MOCK_EMAIL_DOMAIN 推导）', { timeout: 15_000 }, async (t) => {
+  const explicitEmail = ['e9001', 'corp.test'].join('@');
+  const { iamPort } = await startMock(t, {
+    MOCK_SUBJECT: 'E9001',
+    MOCK_EMAIL: explicitEmail,
+    MOCK_WORK_NO_CLAIM: 'work_no',
+    MOCK_EMAIL_CLAIM: 'mail',
+  });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  await waitFor(`${issuer}/.well-known/openid-configuration`);
+  const verifier = b64(randomBytes(32));
+  const challenge = b64(createHash('sha256').update(verifier).digest());
+  const authRes = await fetch(`${issuer}/authorize?client_id=${CLIENT}&redirect_uri=${encodeURIComponent(REDIRECT)}&state=s1&code_challenge=${challenge}`, {
+    redirect: 'manual',
+  });
+  assert.equal(authRes.status, 302);
+  const code = new URL(authRes.headers.get('location')).searchParams.get('code');
+  const tokenRes = await fetch(`${issuer}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT,
+      code_verifier: verifier,
+      client_id: CLIENT,
+    }),
+  });
+  assert.equal(tokenRes.status, 200);
+  const { access_token: accessToken } = await tokenRes.json();
+  const userInfoRes = await fetch(`${issuer}/userinfo`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  assert.equal(userInfoRes.status, 200);
+  const userInfo = await userInfoRes.json();
+  assert.deepEqual(userInfo, { sub: 'E9001', work_no: 'E9001', mail: explicitEmail });
+});
+
+test('/userinfo 在仅提供 MOCK_EMAIL_DOMAIN 时自动推导 <sub|workNo>@<domain>', { timeout: 15_000 }, async (t) => {
+  const { iamPort } = await startMock(t, {
+    MOCK_SUBJECT: '001533',
+    MOCK_EMAIL_DOMAIN: 'corp.test',
+  });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  await waitFor(`${issuer}/.well-known/openid-configuration`);
+  const verifier = b64(randomBytes(32));
+  const challenge = b64(createHash('sha256').update(verifier).digest());
+  const authRes = await fetch(`${issuer}/authorize?client_id=${CLIENT}&redirect_uri=${encodeURIComponent(REDIRECT)}&state=s2&code_challenge=${challenge}`, {
+    redirect: 'manual',
+  });
+  const code = new URL(authRes.headers.get('location')).searchParams.get('code');
+  const tokenRes = await fetch(`${issuer}/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT,
+      code_verifier: verifier,
+      client_id: CLIENT,
+    }),
+  });
+  const { access_token: accessToken } = await tokenRes.json();
+  const userInfo = await (await fetch(`${issuer}/userinfo`, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  })).json();
+  assert.deepEqual(userInfo, {
+    sub: '001533',
+    employeeNumber: '001533',
+    email: ['001533', 'corp.test'].join('@'),
+  });
+});

@@ -120,4 +120,44 @@ describe('resolveLiveIamAccount & resolveIamIdentity parity (P0 regression)', ()
     assert.equal(resolved.ok, true);
     assert.equal(resolved.canonicalEmail, TEST_CANONICAL_EMAIL);
   });
+
+  it('derives <workNo>@<emailDomain> when IAM profile has workNo without email, and fails closed on invalid workNo or mismatched explicit email', async () => {
+    const workNoIam = makeIam({ profile: { workNo: ' E1001 ' } });
+    const expectedEmail = ['e1001', TEST_DOMAIN].join('@');
+    const syncAccount = resolveLiveIamAccount({ iam: workNoIam, mailConfig, clock });
+    const asyncAccount = await resolveIamIdentity({
+      getIam: () => workNoIam,
+      getMailConfig: () => mailConfig,
+      clock,
+    });
+
+    assert.ok(syncAccount);
+    assert.equal(syncAccount.canonicalEmail, expectedEmail);
+    assert.deepEqual(syncAccount, asyncAccount);
+
+    const asyncOnly = await resolveIamIdentity({
+      getIam: () => makeIam({ profile: null, asyncProfile: { workNo: 'E1001' } }),
+      getMailConfig: () => mailConfig,
+      clock,
+    });
+    assert.equal(asyncOnly.ok, true);
+    assert.equal(asyncOnly.canonicalEmail, expectedEmail);
+
+    assert.equal(
+      resolveLiveIamAccount({
+        iam: makeIam({ profile: { email: OTHER_EMAIL, workNo: 'E1001' } }),
+        mailConfig,
+        clock,
+      }),
+      null,
+    );
+
+    for (const badWorkNo of ['', '   ', ['E1001', 'other.test'].join('@'), 'bad user', '..bad']) {
+      assert.equal(
+        resolveLiveIamAccount({ iam: makeIam({ profile: { workNo: badWorkNo } }), mailConfig, clock }),
+        null,
+        `expected fail-closed for workNo=${JSON.stringify(badWorkNo)}`,
+      );
+    }
+  });
 });

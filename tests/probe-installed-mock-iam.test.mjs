@@ -249,6 +249,7 @@ test('命令行参数有明确默认值，不把非法参数原文带入错误',
     app: '/Applications/heluo-forge-enterprise.app',
     ttlSeconds: 90,
     subject: undefined,
+    email: undefined,
     isolatedHome: false,
     refreshProfile: false,
     quitOldApp: false,
@@ -589,4 +590,56 @@ test('--check 在 confidential 缺少密钥时只打印计划，不要求密钥�
   assert.equal(existsSync(marker), false);
   assert.equal(run.stdout.includes('模拟 IAM 已就绪'), false);
   assert.equal(await isListeningPort('127.0.0.1', iamPort), false);
+});
+
+test('--check 自动从统一配置读取 mail.emailDomain 与 --email 覆盖并在计划中打印模拟邮箱', { skip: process.platform !== 'darwin' }, async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-mock-iam-email-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dshHome = path.join(root, 'dsh');
+  const profileDir = path.join(dshHome, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  const iamPort = await freePort();
+  const gatewayPort = await freePort();
+  writeFileSync(path.join(profileDir, '.heluo-enterprise-config.json'), JSON.stringify({
+    schema: 'heluo-enterprise-config/1',
+    config: {
+      iam: {
+        authMode: 'public',
+        clientId: 'DSH',
+        profileFields: { workNo: 'employeeNumber', email: 'email' },
+      },
+      mail: {
+        webmailUrl: 'https://mail.corp.test',
+        emailDomain: 'corp.test',
+      },
+    },
+  }));
+  const dumpFile = path.join(root, 'dump.yml');
+  writeFileSync(dumpFile, [
+    '- id: heluo-iam',
+    '  config:',
+    '    configFrom: unified-file',
+    '    discoveryUrl: http://127.0.0.1:' + iamPort + '/.well-known/openid-configuration',
+    '    managedModels:',
+    '      baseURL: http://127.0.0.1:' + gatewayPort + '/v1',
+    '',
+  ].join('\n'));
+  const fakeDsh = path.join(root, 'fake-dsh');
+  writeFileSync(fakeDsh, '#!/bin/sh\ncat "$FAKE_DUMP_FILE"\n');
+  chmodSync(fakeDsh, 0o755);
+  const fakeApp = path.join(root, 'fake-app');
+  writeFileSync(fakeApp, '#!/bin/sh\nexit 0\n');
+  chmodSync(fakeApp, 0o755);
+  const env = { ...process.env, HOME: root, DSH_HOME: dshHome, DSH_BIN: fakeDsh, FAKE_DUMP_FILE: dumpFile };
+  delete env.MOCK_EMAIL;
+  delete env.MOCK_EMAIL_DOMAIN;
+
+  const derived = spawnSync(process.execPath, [LAUNCHER, '--app', fakeApp, '--check', '--subject', '001533'], { encoding: 'utf8', env, timeout: 20_000 });
+  assert.equal(derived.status, 0, (derived.stderr || '') + (derived.stdout || ''));
+  assert.match(derived.stdout, new RegExp('模拟邮箱：' + ['001533', 'corp\\.test'].join('@')));
+
+  const overrideEmail = ['custom', 'corp.test'].join('@');
+  const explicit = spawnSync(process.execPath, [LAUNCHER, '--app', fakeApp, '--check', '--subject', '001533', '--email', overrideEmail], { encoding: 'utf8', env, timeout: 20_000 });
+  assert.equal(explicit.status, 0, (explicit.stderr || '') + (explicit.stdout || ''));
+  assert.equal(explicit.stdout.includes('模拟邮箱：' + overrideEmail), true);
 });

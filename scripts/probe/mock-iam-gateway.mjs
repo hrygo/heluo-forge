@@ -19,6 +19,11 @@
  *                     设置后不启动内置 mock 网关；不能与 MOCK_GATEWAY_HOSTNAME/PORT/PREFIX 同时设置
  *   MOCK_CLIENT_ID    默认 heluo-local-uat
  *   MOCK_SUBJECT      默认 E1001
+ *   MOCK_WORK_NO      可选：/userinfo 返回的工号声明值（默认与 sub 一致）
+ *   MOCK_WORK_NO_CLAIM 可选：/userinfo 工号声明键名（默认 employeeNumber）
+ *   MOCK_EMAIL        可选：/userinfo 返回的完整邮箱声明值
+ *   MOCK_EMAIL_DOMAIN 可选：未设 MOCK_EMAIL 时按 <sub|workNo>@<domain> 推导邮箱
+ *   MOCK_EMAIL_CLAIM  可选：/userinfo 邮箱声明键名（默认 email）
  *   MOCK_IAM_INTERACTIVE        设为 1 时显示合成登录及 MFA 表单
  *   MOCK_IAM_ACCESS_TTL_SECONDS 默认 3600
  *   MOCK_IAM_CLIENT_SECRET      可选合成客户端凭据（Basic / POST）
@@ -45,6 +50,11 @@ let GW_HOSTNAME = '127.0.0.1';
 let GW_PREFIX = '/v1';
 const CLIENT_ID = process.env.MOCK_CLIENT_ID ?? 'heluo-local-uat';
 const SUBJECT = process.env.MOCK_SUBJECT ?? 'E1001';
+const WORK_NO = (process.env.MOCK_WORK_NO ?? '').trim();
+const WORK_NO_CLAIM = (process.env.MOCK_WORK_NO_CLAIM ?? 'employeeNumber').trim() || 'employeeNumber';
+const EMAIL = (process.env.MOCK_EMAIL ?? '').trim();
+const EMAIL_DOMAIN = (process.env.MOCK_EMAIL_DOMAIN ?? '').trim().toLowerCase();
+const EMAIL_CLAIM = (process.env.MOCK_EMAIL_CLAIM ?? 'email').trim() || 'email';
 const INTERACTIVE = process.env.MOCK_IAM_INTERACTIVE === '1';
 const CLIENT_SECRET = process.env.MOCK_IAM_CLIENT_SECRET;
 const ACCESS_TTL_SECONDS = Number(process.env.MOCK_IAM_ACCESS_TTL_SECONDS ?? 3600);
@@ -355,7 +365,12 @@ const iam = createServer(async (req, res) => {
       access.delete(token);
       return send(res, 401, { error: 'invalid_token' });
     }
-    return send(res, 200, { sub: entry.sub });
+    const claims = { sub: entry.sub };
+    const workNo = WORK_NO || entry.sub;
+    if (workNo) claims[WORK_NO_CLAIM] = workNo;
+    const email = EMAIL || (EMAIL_DOMAIN && workNo && !workNo.includes('@') ? `${workNo}@${EMAIL_DOMAIN}` : '');
+    if (email) claims[EMAIL_CLAIM] = email;
+    return send(res, 200, claims);
   }
   if (url.pathname === '/logout') {
     if (INTERACTIVE) clearBrowserSession(req, res);
