@@ -289,7 +289,7 @@ export async function resolveGatewayPlan(managedBaseUrl, { isListening = isListe
   return { mode: 'user', url: normalized };
 }
 
-export function buildMockEnv({ iam, discovery, gateway, ttlSeconds, secret, env = process.env }) {
+export function buildMockEnv({ iam, discovery, gateway, ttlSeconds, secret, env = process.env, requireSecret = true }) {
   const mockEnv = { ...env };
   for (const key of ['ELECTRON_RUN_AS_NODE', 'MOCK_IAM_PRINT_CONFIG', 'MOCK_GATEWAY_URL', 'MOCK_GATEWAY_HOSTNAME',
     'MOCK_GATEWAY_PORT', 'MOCK_GATEWAY_PREFIX', 'MOCK_IAM_CLIENT_SECRET']) delete mockEnv[key];
@@ -301,9 +301,12 @@ export function buildMockEnv({ iam, discovery, gateway, ttlSeconds, secret, env 
   mockEnv.MOCK_CLIENT_ID = iam.clientId;
   if (iam.authMode === 'confidential') {
     if (typeof secret !== 'string' || secret.length === 0) {
-      throw new Error('当前是 confidential 模式；请先在终端把预置时的同一合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET，再重新运行。');
+      if (requireSecret) {
+        throw new Error('当前是 confidential 模式；请先在终端把预置时的同一合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET，再重新运行。');
+      }
+    } else {
+      mockEnv.MOCK_IAM_CLIENT_SECRET = secret;
     }
-    mockEnv.MOCK_IAM_CLIENT_SECRET = secret;
   }
   if (gateway.mode === 'builtin') {
     mockEnv.MOCK_GATEWAY_HOSTNAME = gateway.host;
@@ -350,9 +353,24 @@ export function resolveAppExecutable(appPath) {
 
 function listRunningAppIds(executable) {
   // macOS BSD ps 输出到管道时默认按 80 列截断，必须加 -ww 避免长 .app 路径被截断。
-  const result = spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
-  if (result.error || result.status !== 0) throw new Error('无法查询当前 App 进程；未启动任何服务。');
-  return findAppProcessIds(result.stdout, executable);
+  const psResult = spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  if (!psResult.error && psResult.status === 0) return findAppProcessIds(psResult.stdout, executable);
+  // 部分沙箱禁止执行 ps（EPERM）；pgrep 仍可用时按同样命令匹配规则识别，正式启动同样要求查询成功。
+  const pgrepResult = spawnSync('pgrep', ['-fl', '.'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  if (!pgrepResult.error && (pgrepResult.status === 0 || pgrepResult.status === 1)) {
+    return findAppProcessIds(pgrepResult.stdout, executable);
+  }
+  throw new Error('无法查询当前 App 进程；未启动任何服务。');
+}
+
+/** --check 环境下进程列表可能被沙箱拒绝；此时降级为未校验，正式启动仍必须查询成功。 */
+export function listRunningAppIdsForCheck(executable, { check = false, listIds = listRunningAppIds } = {}) {
+  try {
+    return { ids: listIds(executable), unavailable: false };
+  } catch (error) {
+    if (!check) throw error;
+    return { ids: [], unavailable: true };
+  }
 }
 
 export async function quitOldAppProcesses(executable, existingIds, {
@@ -447,7 +465,7 @@ async function stopChild(child) {
   }
 }
 
-function printPlan(plan, existingIds, iamPortInUse = false) {
+function printPlan(plan, existingIds, iamPortInUse = false, appListUnavailable = false) {
   const lines = [
     'Discovery：' + plan.discovery.url,
     iamPortInUse
@@ -459,9 +477,14 @@ function printPlan(plan, existingIds, iamPortInUse = false) {
       : '模型网关：复用已监听网关 ' + plan.gateway.url,
     '访问令牌有效期：' + plan.ttlSeconds + ' 秒',
   ];
-  if (plan.iam.authMode === 'confidential') lines.push('客户端密钥：已从环境变量 MOCK_IAM_CLIENT_SECRET 提供');
+  if (plan.iam.authMode === 'confidential') {
+    lines.push(plan.secretProvided
+      ? '客户端密钥：已从环境变量 MOCK_IAM_CLIENT_SECRET 提供'
+      : '客户端密钥：未提供（仅 --check 可继续；正式启动前须把预置时的同一合成密钥放入环境变量 MOCK_IAM_CLIENT_SECRET）');
+  }
   if (plan.gateway.unconfigured) lines.push('提示：profile 未配置 managedModels.baseURL，网关使用默认模拟地址。');
-  if (existingIds.length > 0) lines.push('已有运行中的 App：PID ' + existingIds.join(', ') + '；正式启动前需 ⌘Q 或加 --quit-old-app。');
+  if (appListUnavailable) lines.push('已有运行中的 App：无法查询当前进程列表（--check 未校验；正式启动前请先确认旧 App 已按 ⌘Q 退出）。');
+  else if (existingIds.length > 0) lines.push('已有运行中的 App：PID ' + existingIds.join(', ') + '；正式启动前需 ⌘Q 或加 --quit-old-app。');
   process.stdout.write(lines.join('\n') + '\n');
 }
 
@@ -470,8 +493,12 @@ async function createPlan(options, env) {
   const discovery = parseDiscoveryUrl(iam.discoveryUrl);
   const gateway = await resolveGatewayPlan(iam.managedBaseUrl);
   const secret = env.MOCK_IAM_CLIENT_SECRET;
-  const mockEnv = buildMockEnv({ iam, discovery, gateway, ttlSeconds: options.ttlSeconds, secret, env });
-  return { iam, discovery, gateway, ttlSeconds: options.ttlSeconds, mockEnv };
+  const secretProvided = typeof secret === 'string' && secret.length > 0;
+  const mockEnv = buildMockEnv({
+    iam, discovery, gateway, ttlSeconds: options.ttlSeconds, secret, env,
+    requireSecret: !options.check,
+  });
+  return { iam, discovery, gateway, ttlSeconds: options.ttlSeconds, mockEnv, secretProvided };
 }
 
 export async function main(argv) {
@@ -488,10 +515,11 @@ export async function main(argv) {
   const env = process.env;
   const plan = await createPlan(options, env);
   const executable = resolveAppExecutable(options.app);
-  let existingIds = listRunningAppIds(executable);
+  const appState = listRunningAppIdsForCheck(executable, { check: options.check });
+  const existingIds = appState.ids;
   const iamPortInUse = await isListeningPort('127.0.0.1', plan.discovery.port);
   if (options.check) {
-    printPlan(plan, existingIds, iamPortInUse);
+    printPlan(plan, existingIds, iamPortInUse, appState.unavailable);
     return 0;
   }
   if (iamPortInUse) {
