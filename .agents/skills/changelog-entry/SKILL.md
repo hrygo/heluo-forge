@@ -8,7 +8,7 @@ description: 在日常 PR 中记录面向用户或运维可见的变更，向 ch
 ## 红线
 
 - 日常 PR **严禁直接修改根目录 [CHANGELOG.md](../../../CHANGELOG.md)**，且**无需修改 `changelog.d/README.md`**（避免制造新的共享文件冲突点）。
-- **所有非发版 PR 默认必须新增或修改至少一个 `changelog.d/` 碎片文件**；CI 在 `check.yml` 首个阶段即执行门禁拦截并输出可直接复制的修复命令。
+- **所有非发版 PR 默认必须新增或修改至少一个 `changelog.d/` 碎片文件**；本地 `pnpm check:static` 与 `pnpm check` 会执行同一策略预检，CI 在 `check.yml` 首个阶段再次拦截并输出可直接复制的修复命令。
 
 ## 1. 判断写碎片还是走受控豁免
 
@@ -37,4 +37,4 @@ node scripts/changelog.mjs add \
 
 1. 运行 `node --run check:changelog`，确认新碎片通过命名、分类与正文校验。
 2. 运行 `git status --short` 或 `git diff --name-only origin/main`，确认**未修改 `CHANGELOG.md` 与 `changelog.d/README.md`**。
-3. 运行 `pnpm check:pr`（`pnpm check` 已包含）按 `origin/main` 的 merge-base 与当前工作区（含未提交与未跟踪文件）的差异预检；无差异时自动跳过。PR 拥有 `no-changelog` 标签时，本地用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 复现同一豁免。
+3. 运行 `pnpm check:pr`（`pnpm check` 与本地 `pnpm check:static` 已包含）按 `origin/main` 的 merge-base 与当前工作区（含未提交与未跟踪文件）的差异预检；无差异时自动跳过。只跑 `check:repo` 或 `check:docs` 不代表通过本项。PR 拥有 `no-changelog` 标签时，本地用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 复现同一豁免；创建 PR 后再运行 `pnpm pr:check` 校验正文 Issue 引用与 PR head。
