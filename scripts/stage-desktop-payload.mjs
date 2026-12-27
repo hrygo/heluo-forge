@@ -1034,8 +1034,8 @@ function stageSizedPng(brand, byPath, source, size, destination, errorCode) {
   return { source, bytes: entry.bytes, sha256: entry.sha256 };
 }
 
-function stageTrayIcon(brand, byPath, size, destination) {
-  return stageSizedPng(brand, byPath, `sizes/app-icon-${size}.png`, size, destination, 'BRAND_TRAY_SIZE_MISMATCH');
+function stageTrayIcon(brand, byPath, source, size, destination) {
+  return stageSizedPng(brand, byPath, source, size, destination, 'BRAND_TRAY_SIZE_MISMATCH');
 }
 
 function stageStatusMark(brand, byPath, source, destination) {
@@ -1106,10 +1106,16 @@ export function stagePayload({ output, dshTgz, target, brandDir, employeeAssets,
     mkdirSync(dirname(trayPath), { recursive: true });
     const targetOs = PREBUILD_RULES[resolvedTarget]?.os;
     const macTray = targetOs === 'darwin';
-    const tray = stageTrayIcon(brand, byPath, macTray ? 16 : 256, trayPath);
+    const tray = stageTrayIcon(
+      brand,
+      byPath,
+      macTray ? 'sizes/tray-template-20.png' : 'sizes/app-icon-256.png',
+      macTray ? 20 : 256,
+      trayPath,
+    );
     if (macTray) {
-      // Electron finds the adjacent @2x representation and keeps the tray image at 16 pt.
-      tray.retina = stageTrayIcon(brand, byPath, 32, join(resources, ...TRAY_ICON_2X_PARTS));
+      // Electron finds the adjacent @2x representation and renders the monochrome template at 20 pt.
+      tray.retina = stageTrayIcon(brand, byPath, 'sizes/tray-template-40.png', 40, join(resources, ...TRAY_ICON_2X_PARTS));
     }
     let windowIconParts = null;
     if (targetOs === 'win32') {

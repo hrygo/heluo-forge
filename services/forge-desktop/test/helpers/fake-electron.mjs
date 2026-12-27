@@ -514,7 +514,16 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
       },
       isRegistered: (accelerator) => shortcuts.has(accelerator),
     },
-    nativeImage: { createFromPath: (path) => ({ path }) },
+    nativeImage: {
+      createFromPath: (path) => {
+        let templateImage = false;
+        return {
+          path,
+          setTemplateImage(option) { templateImage = Boolean(option); },
+          isTemplateImage() { return templateImage; },
+        };
+      },
+    },
     session,
     shell: {
       openExternal: (url) => {

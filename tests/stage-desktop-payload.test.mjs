@@ -460,15 +460,15 @@ test('暂存布局与 layout.mjs 双向契约：dsh 入口与托盘图标落在 
 });
 
 for (const target of ['mac-arm64', 'mac-x64']) {
-  test(`macOS 菜单栏图标保持 16pt，含 Retina 切图（${target}）`, (t) => {
+  test(`macOS 菜单栏图标使用 20pt 单色模板图，含 Retina 切图（${target}）`, (t) => {
     const root = temp(t);
     const artifact = fixtureTgz(root);
     stageWith(root, artifact, { target });
     const resources = join(root, 'out', 'resources');
-    for (const [parts, size] of [[TRAY_ICON_PARTS, 16], [TRAY_ICON_2X_PARTS, 32]]) {
+    for (const [parts, size] of [[TRAY_ICON_PARTS, 20], [TRAY_ICON_2X_PARTS, 40]]) {
       const bytes = readFileSync(join(resources, ...parts));
       assert.deepEqual(pngSize(bytes), { width: size, height: size });
-      assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, `sizes/app-icon-${size}.png`)));
+      assert.deepEqual(bytes, readFileSync(join(BRAND_DIR, `sizes/tray-template-${size}.png`)));
     }
     for (const [parts, source] of [[STATUS_MARK_PARTS, 'sizes/app-icon-256.png'], [STATUS_MARK_FAILED_PARTS, 'states/xiaoyuan-failed-256.png']]) {
       const bytes = readFileSync(join(resources, ...parts));
@@ -532,9 +532,12 @@ test('macOS 菜单栏 Retina 切图尺寸错误时，保留上次暂存结果', 
   const artifact = fixtureTgz(root);
   const brandDir = join(root, 'brand');
   mkdirSync(join(brandDir, 'sizes'), { recursive: true });
-  const assets = [16, 32, 256].map((size) => {
-    const path = `sizes/app-icon-${size}.png`;
-    const bytes = readFileSync(join(BRAND_DIR, size === 32 ? 'sizes/app-icon-256.png' : path));
+  const assets = [
+    ['sizes/tray-template-20.png', 'sizes/tray-template-20.png'],
+    ['sizes/tray-template-40.png', 'sizes/app-icon-256.png'],
+    ['sizes/app-icon-256.png', 'sizes/app-icon-256.png'],
+  ].map(([path, source]) => {
+    const bytes = readFileSync(join(BRAND_DIR, source));
     writeFileSync(join(brandDir, path), bytes);
     return { path, bytes: bytes.length, sha256: sha256(bytes) };
   });

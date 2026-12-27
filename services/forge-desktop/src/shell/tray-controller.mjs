@@ -324,7 +324,11 @@ export function createTrayController({ electron, options, context, log, bridge }
       && options.trayIcon !== undefined
     ) {
       try {
-        const tray = new electron.Tray(electron.nativeImage.createFromPath(options.trayIcon));
+        const trayImage = electron.nativeImage.createFromPath(options.trayIcon);
+        if (platform === 'darwin' && typeof trayImage?.setTemplateImage === 'function') {
+          trayImage.setTemplateImage(true);
+        }
+        const tray = new electron.Tray(trayImage);
         tray.on('click', () => void dispatchCommand(COMMAND_IDS.WINDOW_REVEAL, { source: 'tray-icon' }));
         context.menu.tray = tray;
         createdTray = true;
