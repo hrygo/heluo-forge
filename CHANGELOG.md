@@ -8,6 +8,21 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-5] - 2026-12-27
+
+本 alpha 测试版修复 Windows 受控环境下命令行工具未写入用户 Path 与同版本重打启动器不替换旧文件的问题，恢复企业邮箱可达时小原邮件的侧栏入口与邮件面板挂载，并修复左下角账号启动器浮层被裁剪、切换生肖头像时底部重叠与名称重复用字的问题，将工号并入浮层姓名并精简浮层卡片的网关与模型概览信息；同时将 macOS 菜单栏托盘升级为 20pt 原生单色模板图标以适配深浅色菜单栏，并强化本地 PR 预检门禁，在提交前校验 changelog 碎片、PR 正文 Issue 引用与 PR head 一致性。
+
+### Changed
+
+- 强化本地 PR 预检门禁：本地 `pnpm check:static` 与 `pnpm check` 自动预检 changelog 碎片，新增 `pnpm pr:check` 校验 PR 正文 Issue 引用与 PR head 一致性，避免缺碎片或漏关联 Issue 的改动流到远端 CI（#1159）。
+
+### Fixed
+
+- 修复 Windows 受控环境下动态编译不可用导致命令行工具未写入用户 Path、同版本重打启动器不替换旧文件，以及替换时遇到临时文件锁失败的问题（#1293）。
+- 修复左下角账号启动器浮层被侧边栏裁剪与切换十二生肖头像时底部重叠残留问题，将工号合并至浮层头部姓名后展示，移除独立工号区与网关凭证/企业模型概览卡，并优化十二生肖短/长名称避免重复用字（#1298）。
+- 修复小原邮件入口因 Connection 准入校验缺少注入而被可用性检查隐藏的问题，企业邮箱可达时侧栏入口与邮件面板可正常挂载（#1311）。
+- 修复 macOS 菜单栏托盘图标偏小且无法适配深浅色菜单栏的问题，改用 20pt 原生单色模板图标并保留 Retina 切图（#1360）。
+
 ## [0.3.2-alpha-4] - 2026-12-27
 
 本 alpha 测试版在 0.3.2-alpha-3 基础上将左下角账号入口升级为 12 款可爱十二生肖矢量头像并重构 356px 三段式分层设置卡，优化头像切换、随机抽取、本地图片上传与失败提示；同步将 PPT 汇报技能转入 Heluo 维护分支并支持 .rN 维护版号校验，修复 EGM 与 PPT 汇报插件因遥测模块缺少 known 导入而被判异常的问题，并将 Host、插件与桌面端全链路遥测失败与业务功能隔离，避免遥测异常影响插件激活与日常使用。
@@ -449,7 +464,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-4...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-5...HEAD
+[0.3.2-alpha-5]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-4...v0.3.2-alpha-5
 [0.3.2-alpha-4]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-3...v0.3.2-alpha-4
 [0.3.2-alpha-3]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-2...v0.3.2-alpha-3
 [0.3.2-alpha-2]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-1...v0.3.2-alpha-2
