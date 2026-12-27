@@ -8,7 +8,7 @@
  * 并在 App 退出或收到信号时停止本轮模拟服务。不会修改 profile 配置、凭据或业务数据。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -825,7 +825,15 @@ export async function main(argv) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+function resolveEntryPath(filePath) {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
+if (process.argv[1] && pathToFileURL(resolveEntryPath(process.argv[1])).href === import.meta.url) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => {
     process.stderr.write('启动失败：' + (error?.message ?? '未知错误') + '\n');
     process.exitCode = 1;
