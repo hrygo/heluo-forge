@@ -8,6 +8,8 @@
  * - Cross-account lookups uniformly return `404 NOT_FOUND`.
  * - No route ever returns `sid`, Cookie, tokens, passwords, or raw upstream errors.
  */
+import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
+
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
@@ -50,7 +52,7 @@ export function createMailApiHandler({
   reachabilityMonitor = null,
   authController,
   coordinator,
-  connectionAdmit = null,
+  getConnection = undefined,
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
@@ -86,11 +88,10 @@ export function createMailApiHandler({
 
   return async function handleMailApi(req, res) {
     try {
-      if (typeof connectionAdmit === 'function') {
-        const admitted = connectionAdmit(req);
-        if (!admitted?.ok) {
-          throw new MailError('IAM_DENIED', { status: admitted?.status ?? 403 });
-        }
+      const rejected = connectionRejection(req, getConnection);
+      if (rejected !== undefined) {
+        if (rejected === 503) throw new MailError('TRANSPORT_UNAVAILABLE');
+        throw new MailError('IAM_DENIED', { status: rejected });
       }
 
       const method = String(req.method ?? 'GET').toUpperCase();

@@ -14,7 +14,13 @@ const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const RULE_VER = `sha256:${createHash('sha256').update('rules-v1').digest('hex')}`;
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
-function createMockCtx({ iamSession, email = addr('alice'), policyState = 'absent' }) {
+function createMockCtx({
+  iamSession,
+  email = addr('alice'),
+  policyState = 'absent',
+  admit = () => ({ peer: { principal: { kind: 'owner' } } }),
+  connectionAvailable = true,
+}) {
   const routes = [];
   const listeners = new Map();
   const policy = {
@@ -43,16 +49,34 @@ function createMockCtx({ iamSession, email = addr('alice'), policyState = 'absen
     getIdentityProfile: () => ({ email }),
     resolveIdentityProfile: async () => ({ email }),
   };
+  let connectionInjected = false;
+  const connection = connectionAvailable
+    ? {
+        admit(request) {
+          if (!connectionInjected) throw new Error('cannot get property "connection.authentication" without inject');
+          return admit(request);
+        },
+      }
+    : undefined;
+  const scope = {
+    iam,
+    policy,
+    credentials: null,
+    ...(connectionAvailable ? { connection, 'connection.authentication': {} } : {}),
+    webServer: { register: (r) => { routes.push(r); return () => {}; } },
+  };
   const ctx = {
     get(key) {
       if (key === 'iam') return iam;
       if (key === 'policy') return policy;
       if (key === 'credentials') return null;
+      if (key === 'connection') return connection;
       return undefined;
     },
     inject(deps, cb) {
-      const scope = { iam, policy, credentials: null, webServer: { register: (r) => { routes.push(r); return () => {}; } } };
-      if (deps.every((d) => scope[d] !== undefined)) cb(scope);
+      if (!deps.every((d) => Object.prototype.hasOwnProperty.call(scope, d))) return;
+      if (deps.includes('connection') && deps.includes('connection.authentication')) connectionInjected = true;
+      cb(scope);
     },
     on(event, fn) {
       listeners.set(event, fn);
@@ -285,6 +309,52 @@ test('V1-M1-01/07 static guards: zero @heluo/forge-core-policy imports, scoped C
     assert.ok(!/\brgba?\(/iu.test(css), `bare rgb/rgba color in ${name}`);
     assert.ok(!/\b100v[wh]\b/iu.test(css), `forbidden viewport unit in ${name}`);
     assert.ok(css.includes('.fmail-root') || css.includes('.fmail-settings'), `unscoped CSS in ${name}`);
+  }
+});
+
+test('mail API admission uses the injected connection owner boundary', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 60_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-admit' },
+    },
+  };
+  const mail = { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' };
+  const mount = (options = {}) => {
+    const { ctx } = createMockCtx({ iamSession, ...options });
+    return apply(ctx, {
+      dbPath: ':memory:',
+      mail,
+      transport: createFakeTransport(),
+      probeReachability: async () => ({ reachable: true, reason: 'ok' }),
+    });
+  };
+
+  const owner = mount();
+  try {
+    const res = await invoke(owner.handler, 'GET', '/availability');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body, { visible: true, reachable: true, reason: 'ok' });
+  } finally {
+    owner.teardown();
+  }
+
+  for (const [label, options, status, code] of [
+    ['missing connection', { connectionAvailable: false }, 503, 'TRANSPORT_UNAVAILABLE'],
+    ['unauthenticated connection', { admit: () => ({ rejection: 401 }) }, 401, 'IAM_DENIED'],
+    ['denied connection', { admit: () => ({ rejection: 403 }) }, 403, 'IAM_DENIED'],
+    ['non-owner peer', { admit: () => ({ peer: { principal: { kind: 'guest' } } }) }, 403, 'IAM_DENIED'],
+  ]) {
+    const mounted = mount(options);
+    try {
+      const res = await invoke(mounted.handler, 'GET', '/availability');
+      assert.equal(res.status, status, label);
+      assert.equal(res.body.error.code, code, label);
+    } finally {
+      mounted.teardown();
+    }
   }
 });
 
