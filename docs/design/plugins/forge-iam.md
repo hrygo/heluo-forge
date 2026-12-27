@@ -248,7 +248,7 @@ flowchart TB
 #### 4.4.1 左下角企业账号启动器（settings.launcher）规格
 
 1. **可爱十二生肖 SVG 头像视觉**：左下角入口不再内嵌盾徽 PNG（`packages/forge-core-iam/icon.svg` 保留为插件列表图标，`ASSISTANT_AVATAR` 仍与品牌 `sizes/app-icon-32.png` 逐字节一致）；改用 12 枚纯矢量 Q 版十二生肖 SVG 头像（展开态容器与头像 `32×32px`、圆角 `9px`，折叠态 `Rail` 按钮 `38×38px`、头像容器与头像 `34×34px`、圆角 `10px`，未登录态降饱和灰度呈现、悬停恢复）。12 套预设均采用寓意吉祥的非颜色命名（`rat` 福鼠纳吉、`ox` 福牛耕春、`tiger` 瑞虎生威、`rabbit` 玉兔呈祥、`dragon` 祥龙献瑞、`snake` 灵蛇启运、`horse` 骏马奔腾、`goat` 喜羊开泰、`monkey` 灵猴献瑞、`rooster` 吉鸡报晓、`dog` 旺犬护福、`pig` 福猪满堂），且所有界面文案不暴露内部 `"马赛克"` 术语；选择器与设置卡外框样式全部由宿主语义令牌驱动，不硬编码 Hex/RGB/HSL；
-2. **账号键、确定性分配与旧值兼容**：账号键按 `subject → principal → identityPrimaryName → 'default'` 顺序选取（均去首尾空白）；未保存覆盖项时以 FNV-1a 哈希对 12 套生肖预设取模，确定性分配默认生肖头像；历史已保存的旧色板 `preset:<颜色>` 通过 `LEGACY_AVATAR_PRESET_MAP` 平滑映射至对应生肖预设；
+2. **账号键与确定性分配**：账号键按 `subject → principal → identityPrimaryName → 'default'` 顺序选取（均去首尾空白）；未保存覆盖项时以 FNV-1a 哈希对 12 套生肖预设取模，确定性分配默认生肖头像；
 3. **复合状态指示点（8px 实心圆点，`2px` `--dsw-alias-bg-layer-1` 描边）**：
    - 🟢 **绿色（`success`）**：已登录且网关凭据与模型目录均就绪；
    - 🟡 **黄色（`warn`）**：正在核验或恢复会话、连接登录受阻，或已登录但网关凭据/模型未完全就绪；

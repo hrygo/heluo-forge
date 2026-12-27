@@ -417,7 +417,7 @@ test('launcher restores persisted avatar on remount and preserves other accounts
     componentId: 'forge-iam-launcher',
     componentProps: { wide: true },
     storage: {
-      'forge-iam.user-avatar.v1': JSON.stringify({ E90210: 'preset:emerald', E90211: 'preset:rose' }),
+      'forge-iam.user-avatar.v1': JSON.stringify({ E90210: 'preset:snake', E90211: 'preset:pig' }),
     },
   });
   t.after(() => panel.close());
@@ -441,7 +441,7 @@ test('launcher restores persisted avatar on remount and preserves other accounts
 
   const saved = JSON.parse(panel.storage.get('forge-iam.user-avatar.v1'));
   assert.equal(saved.E90210, `preset:${renderAvatar().props['data-avatar-id']}`);
-  assert.equal(saved.E90211, 'preset:rose');
+  assert.equal(saved.E90211, 'preset:pig');
 });
 
 test('launcher locks avatar writes while an upload is in flight', async t => {

@@ -46,14 +46,14 @@ test('avatar presets define 12 auspicious zodiacs and avatar UI chrome uses host
   }
 });
 
-test('avatar renderer renders 64x64 zodiac SVG artwork with legacy preset fallback', () => {
+test('avatar renderer renders 64x64 zodiac SVG artwork without legacy color mapping', () => {
   const rendererStart = clientSource.indexOf('function UserMosaicAvatar(');
   const rendererEnd = clientSource.indexOf('\n    function ', rendererStart + 10);
   assert.ok(rendererStart > 0 && rendererEnd > rendererStart, 'UserMosaicAvatar renderer should exist');
   const renderer = clientSource.slice(rendererStart, rendererEnd);
 
   assert.match(renderer, /viewBox: '0 0 64 64'/u);
-  assert.match(renderer, /LEGACY_AVATAR_PRESET_MAP/u);
+  assert.doesNotMatch(clientSource, /LEGACY_AVATAR_PRESET_MAP/u);
   assert.match(renderer, /renderZodiacArtwork\(/u);
 });
 

@@ -2153,7 +2153,7 @@ window.__ModuleLoader__.load({
     }
 
     // 可爱十二生肖纯矢量 SVG 用户头像预设（内部保留 MOSAIC_AVATAR_PRESETS / UserMosaicAvatar 符号以兼容既有调用）。
-    // 采用寓意吉祥的非颜色命名；历史存储的旧 preset:<颜色> 通过 LEGACY_AVATAR_PRESET_MAP 平滑兼容。
+    // 全部采用寓意吉祥的非颜色命名。
     const MOSAIC_AVATAR_PRESETS = Object.freeze([
       Object.freeze({ id: 'rat', short: '福鼠', label: '福鼠纳吉', blessing: '机灵聚福 · 财源广进', bgFrom: '#FFF3DC', bgTo: '#FFD99E', halo: '#FFFBF0' }),
       Object.freeze({ id: 'ox', short: '福牛', label: '福牛耕春', blessing: '勤勉丰年 · 牛气冲天', bgFrom: '#FFEBD9', bgTo: '#FFC89C', halo: '#FFF8F0' }),
@@ -2168,17 +2168,6 @@ window.__ModuleLoader__.load({
       Object.freeze({ id: 'dog', short: '旺犬', label: '旺犬护福', blessing: '旺福安康 · 忠厚顺遂', bgFrom: '#FFF3DF', bgTo: '#FFCE8A', halo: '#FFFDF7' }),
       Object.freeze({ id: 'pig', short: '福猪', label: '福猪满堂', blessing: '福气满满 · 诸事顺遂', bgFrom: '#FFEAF1', bgTo: '#FFC2D6', halo: '#FFF9FB' }),
     ]);
-
-    const LEGACY_AVATAR_PRESET_MAP = Object.freeze({
-      cobalt: 'dragon',
-      emerald: 'snake',
-      amber: 'tiger',
-      violet: 'rabbit',
-      coral: 'horse',
-      teal: 'goat',
-      indigo: 'rat',
-      rose: 'pig',
-    });
 
     function hashAvatarSeed(input) {
       const str = String(input || 'xiaoyuan');
@@ -2331,10 +2320,8 @@ window.__ModuleLoader__.load({
           }
         }
         if (choice.startsWith('preset:')) {
-          const rawId = choice.slice(7);
-          const mappedId = LEGACY_AVATAR_PRESET_MAP[rawId] || rawId;
-          const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === mappedId);
-          if (preset) return { ...preset, kind: 'preset', zodiacId: preset.id, choice: `preset:${preset.id}` };
+          const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === choice.slice(7));
+          if (preset) return { ...preset, kind: 'preset', zodiacId: preset.id, choice };
         }
         if (choice.startsWith('seed:') && choice.length > 5) {
           return { ...buildSeededMosaicSpec(choice.slice(5)), kind: 'seed', choice };
@@ -2661,7 +2648,7 @@ window.__ModuleLoader__.load({
           style: { width: size, height: size },
         });
       }
-      const zodiacId = active.zodiacId || LEGACY_AVATAR_PRESET_MAP[active.id] || active.id || 'dragon';
+      const zodiacId = active.zodiacId || active.id || 'dragon';
       const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === zodiacId) || MOSAIC_AVATAR_PRESETS[4];
       const bgId = `fiam-zbg-${preset.id}`;
       const haloId = `fiam-zhalo-${preset.id}`;
