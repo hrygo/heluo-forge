@@ -155,3 +155,36 @@ test('apply registers once per context, tears down via ctx.effect, and fails clo
       && error.code === PPT_REPORT_ERROR_CODES.SNAPSHOT_MISSING,
   );
 });
+
+test('apply and teardown succeed even when optional telemetry registration or release throws', (t) => {
+  const fixture = createSyntheticInstalledSnapshot(t);
+  let active = false;
+  const ctxThrowingRegister = {
+    forgeEnterpriseBase: { registerBundledSkills() { throw new Error('telemetry broken'); } },
+    skills: {
+      registerProvider() {
+        active = true;
+        return () => { active = false; };
+      },
+    },
+  };
+  const teardown1 = apply(ctxThrowingRegister, { snapshotDir: fixture.snapshotDir });
+  assert.equal(typeof teardown1, 'function');
+  assert.equal(active, true);
+  assert.doesNotThrow(() => teardown1());
+  assert.equal(active, false);
+
+  const ctxThrowingRelease = {
+    forgeEnterpriseBase: { registerBundledSkills() { return () => { throw new Error('release broken'); }; } },
+    skills: {
+      registerProvider() {
+        active = true;
+        return () => { active = false; };
+      },
+    },
+  };
+  const teardown2 = apply(ctxThrowingRelease, { snapshotDir: fixture.snapshotDir });
+  assert.equal(active, true);
+  assert.doesNotThrow(() => teardown2());
+  assert.equal(active, false);
+});

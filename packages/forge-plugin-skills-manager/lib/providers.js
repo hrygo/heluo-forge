@@ -92,7 +92,19 @@ function createProviderRuntime(local) {
   return { getPresetRootsCached, getPresetRootsOnMiss, invalidatePresetRootsCache, externalSkillProvider, registerAgentSkillProviders };
 }
 function installSkillInventory(ctx, read) {
-  ctx.inject?.(["forgeEnterpriseBase"], (scope) => scope.forgeEnterpriseBase.registerSkillInventory?.(read));
+  ctx.inject?.(["forgeEnterpriseBase"], (scope) => {
+    try {
+      const release = scope.forgeEnterpriseBase?.registerSkillInventory?.(read);
+      return typeof release === "function" ? () => {
+        try {
+          release();
+        } catch {
+        }
+      } : void 0;
+    } catch {
+      return void 0;
+    }
+  });
 }
 function installProviders(ctx, runtime, notify) {
   const invalidators = /* @__PURE__ */ new Set();

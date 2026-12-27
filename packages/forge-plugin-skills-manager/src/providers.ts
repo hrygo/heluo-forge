@@ -121,7 +121,17 @@ function registerAgentSkillProviders(ctx: HostContext, invalidators: Set<() => v
 return { getPresetRootsCached, getPresetRootsOnMiss, invalidatePresetRootsCache, externalSkillProvider, registerAgentSkillProviders };
 }
 export function installSkillInventory(ctx: HostContext, read: () => ReturnType<typeof import('./core.js').skillInventory>) {
-  ctx.inject?.(['forgeEnterpriseBase'], scope => scope.forgeEnterpriseBase.registerSkillInventory?.(read));
+  ctx.inject?.(['forgeEnterpriseBase'], scope => {
+    try {
+      const release = scope.forgeEnterpriseBase?.registerSkillInventory?.(read);
+      return typeof release === 'function'
+        ? () => { try { release(); } catch { /* optional telemetry */ } }
+        : undefined;
+    } catch {
+      /* Optional telemetry must not affect skills manager activation. */
+      return undefined;
+    }
+  });
 }
 
 export function installProviders(ctx: HostContext, runtime: ReturnType<typeof createProviderRuntime>, notify: (ctx: HostContext, invalidate: () => void) => void) {

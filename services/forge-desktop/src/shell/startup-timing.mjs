@@ -37,7 +37,7 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
     const { windowReadyMs, envMs, firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs } = timings;
     const source = envSource?.();
     const bootMs = elapsedMs(bootAt);
-    telemetry?.record({ action: 'launch', outcome: outcome === 'loaded' ? 'success' : 'failed', duration_ms: bootMs });
+    telemetry?.record?.({ action: 'launch', outcome: outcome === 'loaded' ? 'success' : 'failed', duration_ms: bootMs });
     log.info('startup.timing', {
       outcome, bootMs, windowReadyMs, envMs,
       ...(source == null ? {} : { envSource: source }),

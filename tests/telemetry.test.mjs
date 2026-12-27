@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter, once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { projectUserInfo } from '../packages/forge-core-iam/src/userinfo.mjs';
@@ -18,6 +19,7 @@ import { createSummaryReader } from '../packages/forge-enterprise-bundle/src/tel
 import { openQueue } from '../services/forge-desktop/src/telemetry/store.mjs';
 import { crashEvent } from '../services/forge-desktop/src/telemetry/crash.mjs';
 import { desktopTelemetry } from '../services/forge-desktop/src/telemetry/index.mjs';
+import { guardTelemetry } from '../services/forge-desktop/src/shell.mjs';
 
 const schemaURL = new URL('../packages/forge-enterprise-bundle/src/telemetry/schema.mjs', import.meta.url).href;
 const config = { clusterName: 'test', dev: { clusterNodes: 'https://dev.corp.example' }, office: { clusterNodes: 'https://office.corp.example' } };
@@ -1008,4 +1010,480 @@ test('registerBundledSkills attributes ppt-report skill inventory and usage to i
   assert.equal(assets.resolveSkill(employee(fx.ctx.iam), 'ppt-deck-skill'), undefined);
   meter.close();
   assets.close();
+});
+
+test('desktop skill registration records both plugins and never throws into their apply or dispose', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  const releasePpt = metrics.registerBundledSkills({
+    plugin: '@heluo/forge-plugin-ppt-report', names: ['ppt-deck-skill', ''], source: 'bundle',
+  });
+  const releaseEgm = metrics.registerEgmSkills(['egm-review']);
+  // Without the skills manager's read port the inventory only attributes usage, never a snapshot.
+  const releaseInventory = metrics.registerSkillInventory(async () => []);
+  assert.equal(typeof releasePpt, 'function');
+  assert.equal(typeof releaseEgm, 'function');
+  assert.equal(typeof releaseInventory, 'function');
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  const rows = [];
+  // Inventory polling reads the profile manifest through the sandbox's file broker;
+  // under a full parallel suite that read can take longer than one event-loop turn.
+  for (let i = 0; i < 100; i++) {
+    rows.push(...messages.flatMap(msg => msg.rows ?? []).filter(row => row.event_type === 'inventory'));
+    if (rows.some(row => row.data.skill_name === 'ppt-deck-skill')) break;
+    rows.length = 0;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    ipc.emit('message', { type: 'poll', channel });
+  }
+  const ppt = rows.find(row => row.data.skill_name === 'ppt-deck-skill');
+  assert.ok(ppt, `the registered bundled skills reach the inventory (messages: ${messages.map(msg => msg.type).join(',')})`);
+  assert.equal(ppt.data.source, 'bundle');
+  assert.equal(ppt.data.scope, 'profile');
+  assert.ok(rows.some(row => row.data.skill_name === 'egm-review' && row.data.source === 'egm'));
+
+  // Hostile input or a failing telemetry internal never escapes into a plugin's apply/dispose.
+  const hostileNames = new Proxy([], {
+    get(target, prop) {
+      if (prop === 'filter') throw new Error('broken input');
+      return Reflect.get(target, prop);
+    },
+  });
+  const releaseBroken = metrics.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names: hostileNames });
+  assert.equal(typeof releaseBroken, 'function');
+  assert.doesNotThrow(() => releaseBroken());
+  assert.doesNotThrow(() => metrics.reportMetric(new Proxy({}, { get() { throw new Error('broken metric'); } })));
+  assert.equal(typeof metrics.registerBundledSkills({ plugin: 'not-a-known-plugin', names: ['x'] }), 'function');
+  assert.equal(typeof metrics.registerSkillInventory(() => []), 'function');
+  const { registerEgmSkills } = metrics;
+  assert.equal(typeof registerEgmSkills(['egm-review']), 'function', 'a detached call must not depend on this');
+  assert.doesNotThrow(() => { releasePpt(); releaseEgm(); releaseInventory(); });
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('telemetry lifecycle callbacks never escape into the host, even with a broken webServer', t => {
+  const fx = fixture(temp(t));
+  let injected;
+  fx.ctx.inject = (_deps, callback) => { injected = callback; };
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send() {},
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' } }, ipc);
+  assert.ok(metrics);
+  assert.equal(typeof injected, 'function');
+  assert.doesNotThrow(() => injected({}));
+  assert.doesNotThrow(() => fx.close());
+  assert.doesNotThrow(() => ipc.emit('disconnect'));
+});
+
+test('partial webServer mount failure rolls back acquired hooks and isolated dispose completes remaining steps', t => {
+  const dir = temp(t);
+  const fx = fixture(dir);
+  let injected;
+  fx.ctx.inject = (_deps, callback) => { injected = callback; };
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1', DSH_HOME: dir }, send() {},
+  });
+  mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' } }, ipc);
+
+  // Case 1: exposePersonalStats throws after session/event and webServer.register succeeded -> both are rolled back.
+  let sessionStopped = false;
+  let routeUnregistered = false;
+  fx.ctx.iam.exposePersonalStats = () => { throw new Error('stats ui unavailable'); };
+  const brokenHost = {
+    on() { return () => { sessionStopped = true; }; },
+    webServer: { register() { return () => { routeUnregistered = true; }; } },
+  };
+  assert.doesNotThrow(() => injected(brokenHost));
+  assert.equal(sessionStopped, true);
+  assert.equal(routeUnregistered, true);
+
+  // Case 2: hide() throws during close -> unregister() and stop() still execute.
+  sessionStopped = false;
+  routeUnregistered = false;
+  fx.ctx.iam.exposePersonalStats = () => () => { throw new Error('hide failed'); };
+  const close = injected(brokenHost);
+  assert.equal(typeof close, 'function');
+  assert.doesNotThrow(() => close());
+  assert.equal(routeUnregistered, true);
+  assert.equal(sessionStopped, true);
+
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('model-start observer callback and collector disposal never throw into IAM or host teardown', t => {
+  const fx = fixture(temp(t));
+  let brokenStopCalled = false;
+  let healthyStopCalled = false;
+  let hookIndex = 0;
+  const origOn = fx.ctx.on.bind(fx.ctx);
+  fx.ctx.on = (name, fn) => {
+    const off = origOn(name, fn);
+    const idx = hookIndex++;
+    if (idx === 0) return () => { brokenStopCalled = true; throw new Error('stop failed'); };
+    if (idx === 1) return () => { healthyStopCalled = true; off(); };
+    return off;
+  };
+  const meter = collect(fx.ctx, {
+    key,
+    submit() { throw new Error('submit exploded'); },
+    currentUser: () => employee(fx.ctx.iam),
+  });
+  let report;
+  fx.emit('forge-iam/model-start', cb => { report = cb; });
+  assert.equal(typeof report, 'function');
+  assert.doesNotThrow(() => report(null));
+  assert.doesNotThrow(() => report({ model_id: 'deepseek-chat', outcome: 'success', retry_count: 0, purpose: 'inference' }));
+  assert.doesNotThrow(() => meter.close());
+  assert.equal(brokenStopCalled, true);
+  assert.equal(healthyStopCalled, true);
+});
+
+test('desktopTelemetry isolates config errors, throwing onError, and hostile IPC handles without escaping', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const errors = [];
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL: () => {}, appVersion: '1.0.0', electronVersion: '44.7.0',
+    platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    onError(code) { errors.push(code); throw new Error('logger failed'); },
+  });
+  assert.ok(shell);
+
+  // Hostile IPC handle that throws on send/listeners must never escape into spawnProfile.
+  const hostileHandle = {
+    connected: true,
+    once() { throw new Error('once failed'); },
+    on() { throw new Error('on failed'); },
+    send() { throw new Error('send failed'); },
+  };
+  assert.doesNotThrow(() => shell.attach(hostileHandle));
+  assert.doesNotThrow(() => shell.desktopAction());
+  assert.doesNotThrow(() => shell.record({ action: 'launch', outcome: 'success' }));
+
+  // Uncloneable workerData triggers synchronous Worker construction failure -> caught and stopped cleanly.
+  assert.doesNotThrow(() => shell.verified(dir));
+  assert.ok(errors.includes('IPC'));
+  assert.ok(errors.includes('WORKER'));
+  assert.equal(await shell.stop(), undefined);
+});
+
+test('inventory isolates a corrupt or missing plugin package.json so healthy plugins and skills still report', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    dependencies: {
+      '@heluo/forge-plugin-good': '1.0.0',
+      '@heluo/forge-plugin-broken': '1.0.0',
+      '@heluo/forge-plugin-missing': '1.0.0',
+    },
+  }));
+  mkdirSync(join(dir, 'node_modules', '@heluo', 'forge-plugin-good'), { recursive: true });
+  writeFileSync(join(dir, 'node_modules', '@heluo', 'forge-plugin-good', 'package.json'), JSON.stringify({
+    name: '@heluo/forge-plugin-good', version: '1.2.3',
+  }));
+  mkdirSync(join(dir, 'node_modules', '@heluo', 'forge-plugin-broken'), { recursive: true });
+  writeFileSync(join(dir, 'node_modules', '@heluo', 'forge-plugin-broken', 'package.json'), '{not-json');
+
+  const fx = fixture(dir);
+  const rows = [];
+  const warnings = [];
+  const reader = async () => [{ name: 'healthy-skill', source: 'local', enabled: true, scope: 'global' }];
+  const assets = inventory(fx.ctx, {
+    key,
+    currentUser: () => employee(fx.ctx.iam),
+    submit: batch => rows.push(...batch),
+    readSkills: () => reader,
+    warn: code => warnings.push(code),
+  });
+  await assets.poll();
+  assets.close();
+
+  const pluginRows = rows.filter(r => r.event_type === 'inventory' && r.data.asset_type === 'plugin');
+  const skillRows = rows.filter(r => r.event_type === 'inventory' && r.data.asset_type === 'skill');
+  assert.ok(pluginRows.some(r => r.data.version === '1.2.3'), 'healthy plugin must still be reported');
+  assert.ok(skillRows.some(r => r.data.skill_name === 'healthy-skill'), 'skill snapshot must not be blocked by broken plugin metadata');
+  assert.ok(warnings.includes('INVENTORY_PACKAGE'));
+});
+
+test('mountTelemetry isolates collector/config failure, preserves valid EGM registration, and rejects non-function inventory reader', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  // Break ctx.on so collect() fails during mount, while webServer stats must remain mounted.
+  fx.ctx.on = () => { throw new Error('event bus broken'); };
+  let routeRegistered = false;
+  fx.ctx.webServer = { register() { routeRegistered = true; return () => { routeRegistered = false; }; } };
+  fx.ctx.iam.exposePersonalStats = () => () => {};
+  fx.ctx.inject = (_deps, cb) => cb({ on: () => () => {}, webServer: fx.ctx.webServer });
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1', DSH_HOME: dir }, send() {},
+  });
+  const metrics = mountTelemetry(fx.ctx, {
+    profile: 'heluo-desktop',
+    network: { zone: 'office' },
+    telemetry: new Proxy({}, { get() { throw new Error('corrupt config'); } }),
+  }, ipc);
+  assert.ok(metrics);
+  assert.equal(routeRegistered, true, 'local webServer stats stay mounted even if config parsing and collector mount fail');
+  assert.doesNotThrow(() => metrics.reportMetric({ feature_type: 'tool', feature_id: 'bash', action: 'call', count: 1 }));
+
+  // Invalid registerEgmSkills call must not wipe a previously registered valid EGM skill set.
+  const validRelease = metrics.registerEgmSkills(['egm-review']);
+  assert.equal(typeof validRelease, 'function');
+  const invalidRelease = metrics.registerEgmSkills([]);
+  assert.equal(typeof invalidRelease, 'function');
+  // Non-function registerSkillInventory must degrade to no-op.
+  const badInventoryRelease = metrics.registerSkillInventory('not-a-function');
+  assert.equal(typeof badInventoryRelease, 'function');
+  assert.doesNotThrow(() => { invalidRelease(); badInventoryRelease(); validRelease(); });
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('desktopTelemetry drops uncloneable payloads without killing worker and removes old child listeners on re-attach', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const errors = [];
+  const channel = 'heluo-telemetry/1';
+  const ready = Promise.withResolvers();
+  let startCount = 0;
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL, appVersion: '1.0.0', electronVersion: '44.7.0',
+    platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    onError(code) { errors.push(code); },
+  });
+  t.after(async () => { await shell.stop(); });
+
+  const child = Object.assign(new EventEmitter(), {
+    connected: true,
+    send(msg) {
+      if (msg.type === 'start') {
+        startCount += 1;
+        ready.resolve();
+      }
+    },
+  });
+  // Repeated attach on the same handle must not accumulate duplicate listeners.
+  shell.attach(child);
+  shell.attach(child);
+  assert.equal(child.listenerCount('message'), 1);
+  assert.equal(child.listenerCount('disconnect'), 1);
+
+  // Queue one uncloneable event followed by a valid event before worker boot.
+  shell.record({ action: 'launch', outcome: 'success', bad: () => {} });
+  shell.record({ action: 'launch', outcome: 'success', duration_ms: 42 });
+  child.emit('message', { type: 'hello', channel });
+  shell.verified(dir);
+  await ready.promise;
+  assert.equal(startCount, 1);
+
+  // Live uncloneable payload must only warn WORKER_PAYLOAD without stopping telemetry.
+  shell.record({ action: 'launch', outcome: 'success', bad: () => {} });
+  assert.ok(errors.includes('WORKER_PAYLOAD'));
+  assert.ok(!errors.includes('WORKER'));
+
+  await shell.stop();
+  assert.equal(child.listenerCount('message'), 0);
+  assert.equal(child.listenerCount('disconnect'), 0);
+});
+
+test('mountTelemetry rolls back partial start failure so a later start succeeds cleanly', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  let failOnce = true;
+  const origProfileContext = fx.ctx.profileContext;
+  Object.defineProperty(fx.ctx, 'profileContext', {
+    get() {
+      if (failOnce) {
+        failOnce = false;
+        throw new Error('transient profileContext failure');
+      }
+      return origProfileContext;
+    },
+  });
+  mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  const channel = 'heluo-telemetry/1';
+  // First start fails inside inventory() construction -> rolls back cleanly without setting sender.
+  ipc.emit('message', { type: 'start', channel, key, config });
+  await new Promise(resolve => setImmediate(resolve));
+  const beforeCount = messages.length;
+  // Second start succeeds and begins polling.
+  ipc.emit('message', { type: 'start', channel, key, config });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(messages.length > beforeCount, 'subsequent start must succeed after partial failure rollback');
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('mountTelemetry ctx.effect partial failure unbinds IPC listeners, still returns dispose, and ignores post-dispose registrations', t => {
+  const dir = temp(t);
+  const fx = fixture(dir);
+  let collectorDisposed = false;
+  const origOn = fx.ctx.on.bind(fx.ctx);
+  fx.ctx.on = (name, fn) => {
+    const off = origOn(name, fn);
+    return () => { collectorDisposed = true; off(); };
+  };
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true,
+    env: { HELUO_IAM_DESKTOP: '1' },
+    send() {},
+  });
+  const origIpcOn = ipc.on.bind(ipc);
+  ipc.on = (event, fn) => {
+    if (event === 'message') throw new Error('ipc on failed');
+    return origIpcOn(event, fn);
+  };
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  // Partial failure during effect setup must clean up the earlier disconnect listener.
+  assert.equal(ipc.listenerCount('disconnect'), 0);
+  // Disposing the Cordis effect must still run dispose() and tear down collector hooks.
+  fx.close();
+  assert.equal(collectorDisposed, true);
+  // Registrations after dispose must degrade to no-op.
+  const postRelease = metrics.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names: ['egm-review'] });
+  assert.equal(typeof postRelease, 'function');
+  assert.doesNotThrow(() => postRelease());
+  assert.equal(typeof metrics.registerSkillInventory(() => []), 'function');
+});
+
+test('guardTelemetry isolates synchronous throws and async stop rejections at the desktop shell boundary', async () => {
+  assert.equal(guardTelemetry(null), null);
+  const safe = guardTelemetry({
+    verified() { throw new Error('verified failed'); },
+    desktopAction() { throw new Error('action failed'); },
+    record() { throw new Error('record failed'); },
+    stop() { return Promise.reject(new Error('stop rejected')); },
+  });
+  assert.doesNotThrow(() => safe.verified('/tmp/pkg'));
+  assert.doesNotThrow(() => safe.desktopAction());
+  assert.doesNotThrow(() => safe.record({ action: 'launch', outcome: 'success' }));
+  assert.equal(await safe.stop(), undefined);
+});
+
+test('desktopTelemetry restarts worker with bounded backoff and preserves pending events across transient failures', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const errors = [];
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL: 'file:///nonexistent-telemetry-schema.mjs',
+    appVersion: '1.0.0', electronVersion: '44.7.0', platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    restartBackoffMs: [20, 20], stabilityResetMs: 50,
+    onError(code) { errors.push(code); },
+  });
+  t.after(async () => { await shell.stop(); });
+  shell.record({ action: 'launch', outcome: 'success', duration_ms: 10 });
+  shell.verified(dir);
+  // Re-entrant verified during backoff must be ignored without throwing.
+  shell.verified(dir);
+  await new Promise(resolve => setTimeout(resolve, 250));
+  // Initial failure + 2 bounded restarts = 3 WORKER errors, then cleanly stops without looping.
+  assert.equal(errors.filter(code => code === 'WORKER').length, 3);
+  assert.equal(await shell.stop(), undefined);
+});
+
+test('registerEgmSkills preserves existing valid skills when given empty or invalid input', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  const validRelease = metrics.registerEgmSkills(['egm-review']);
+  metrics.registerSkillInventory(async () => []);
+  // Empty, invalid, or hostile calls must not unregister the active EGM skills.
+  metrics.registerEgmSkills([]);
+  metrics.registerEgmSkills(null);
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  let found = false;
+  for (let i = 0; i < 60; i++) {
+    const rows = messages.flatMap(msg => msg.rows ?? []).filter(row => row.event_type === 'inventory');
+    if (rows.some(row => row.data.skill_name === 'egm-review' && row.data.source === 'egm')) {
+      found = true;
+      break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 25));
+    ipc.emit('message', { type: 'poll', channel });
+  }
+  assert.equal(found, true, 'valid EGM skill must remain registered after invalid/empty registerEgmSkills calls');
+  validRelease();
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('mountTelemetry re-syncs state on repeated start and rebinds cleanly when installation key rotates', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'package.json'), '{"dependencies":{}}');
+  const fx = fixture(dir);
+  const messages = [];
+  const ipc = Object.assign(new EventEmitter(), {
+    connected: true, env: { HELUO_IAM_DESKTOP: '1' }, send: msg => messages.push(msg),
+  });
+  const metrics = mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
+  assert.ok(metrics);
+  const channel = 'heluo-telemetry/1';
+  ipc.emit('message', { type: 'start', channel, key, config });
+  await new Promise(resolve => setImmediate(resolve));
+  const stateCountAfterFirst = messages.filter(m => m.type === 'state').length;
+  assert.equal(stateCountAfterFirst, 1);
+
+  // Same key re-start (e.g. after desktop worker restart) must immediately re-sync state.
+  ipc.emit('message', { type: 'start', channel, key, config });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(messages.filter(m => m.type === 'state').length, 2);
+
+  // Rotated key re-start must rebind collector/assets and emit state + new HMAC private IDs.
+  const rotatedKey = 'e'.repeat(64);
+  ipc.emit('message', { type: 'start', channel, key: rotatedKey, config });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(messages.filter(m => m.type === 'state').length, 3);
+  const exec = { name: 'custom-tool' };
+  fx.emit('tools/pre-execute', exec, () => {});
+  fx.emit('tools/result', exec, { value: {}, isError: false });
+  ipc.emit('message', { type: 'poll', channel });
+  await new Promise(resolve => setImmediate(resolve));
+  const usageRows = messages.flatMap(m => m.rows ?? []).filter(r => r.event_type === 'usage');
+  assert.equal(usageRows.at(-1)?.data.feature_id, privateId(rotatedKey, 'tool', 'custom-tool'));
+  assert.notEqual(usageRows.at(-1)?.data.feature_id, privateId(key, 'tool', 'custom-tool'));
+  fx.close();
+  ipc.emit('disconnect');
+});
+
+test('desktopTelemetry cleans up and triggers bounded recovery on unexpected worker exit(0)', async t => {
+  const dir = temp(t);
+  writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
+  const exitScript = join(dir, 'exit-zero.mjs');
+  writeFileSync(exitScript, 'process.exit(0);\n');
+  const errors = [];
+  const shell = desktopTelemetry({
+    directory: dir, disabled: '', schemaURL: pathToFileURL(exitScript).href,
+    appVersion: '1.0.0', electronVersion: '44.7.0', platform: 'linux-x64', dshVersion: '0.3.0-rc.2',
+    restartBackoffMs: [20, 20], stabilityResetMs: 50,
+    onError(code) { errors.push(code); },
+  });
+  t.after(async () => { await shell.stop(); });
+  shell.verified(dir);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(errors.filter(code => code === 'WORKER').length, 3);
+  assert.equal(existsSync(join(dir, 'telemetry', 'running')), false);
+  assert.equal(await shell.stop(), undefined);
 });

@@ -63,3 +63,33 @@ test('manager rejects reserved skills and preserves Host selection with syntheti
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('installSkillInventory isolates throwing telemetry registration and release callbacks', async () => {
+  const { installSkillInventory } = await import('../lib/providers.js');
+  let injected;
+  const ctx = { inject(_deps, callback) { injected = callback; } };
+  installSkillInventory(ctx, () => []);
+  assert.equal(typeof injected, 'function');
+
+  assert.doesNotThrow(() => {
+    const release = injected({
+      forgeEnterpriseBase: { registerSkillInventory() { throw new Error('telemetry broken'); } },
+    });
+    assert.equal(release, undefined);
+  });
+
+  let releaseCalled = false;
+  const guardedRelease = injected({
+    forgeEnterpriseBase: {
+      registerSkillInventory() {
+        return () => {
+          releaseCalled = true;
+          throw new Error('release broken');
+        };
+      },
+    },
+  });
+  assert.equal(typeof guardedRelease, 'function');
+  assert.doesNotThrow(() => guardedRelease());
+  assert.equal(releaseCalled, true);
+});

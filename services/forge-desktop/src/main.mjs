@@ -172,7 +172,7 @@ function spawnProfile(env) {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
-    telemetry?.attach(child);
+    try { telemetry?.attach?.(child); } catch { SHELL_LOG.warn('telemetry.unavailable', { code: 'ATTACH' }); }
     iamChannel?.attach(child);
     coremailChannel?.attach(child);
     notifyChannel?.attach(child);
@@ -326,11 +326,16 @@ async function main() {
     const env = requireResolvedEnv();
     return embeddedExec({ command: process.execPath, entry: EMBEDDED_ENTRY, env })(...args);
   };
-  telemetry = desktopTelemetry({
-    directory: USER_DATA, appVersion: electron.app.getVersion(), dshVersion,
-    electronVersion: process.versions.electron, platform: process.platform + '-' + process.arch,
-    onError: code => SHELL_LOG.warn('telemetry.unavailable', { code }),
-  });
+  try {
+    telemetry = desktopTelemetry({
+      directory: USER_DATA, appVersion: electron.app.getVersion(), dshVersion,
+      electronVersion: process.versions.electron, platform: process.platform + '-' + process.arch,
+      onError: code => SHELL_LOG.warn('telemetry.unavailable', { code }),
+    });
+  } catch {
+    telemetry = null;
+    SHELL_LOG.warn('telemetry.unavailable', { code: 'INIT' });
+  }
   electron.app.on('will-quit', () => {
     if (typeof electron.app.isReady !== 'function' || electron.app.isReady()) {
       try {
@@ -339,7 +344,10 @@ async function main() {
         // Electron refuses globalShortcut before app ready; never block teardown.
       }
     }
-    telemetry?.stop();
+    try {
+      const stopped = telemetry?.stop();
+      void Promise.resolve(stopped).catch(() => {});
+    } catch { /* optional telemetry */ }
   });
   // The system file-manager entries that launch this shell with `--heluo-action`.
   // Missing or unchanged entries keep a normal start free of writes; the commands
@@ -418,7 +426,12 @@ async function main() {
     envSource: () => envSource,
     resolveEnv: async () => {
       resolvedEnv = await environmentForChildren();
-      if (resolvedEnv.DSH_TELEMETRY_DISABLED) telemetry?.stop();
+      if (resolvedEnv.DSH_TELEMETRY_DISABLED) {
+        try {
+          const stopped = telemetry?.stop();
+          void Promise.resolve(stopped).catch(() => {});
+        } catch { /* optional telemetry */ }
+      }
       return resolvedEnv;
     },
     refreshEnv,

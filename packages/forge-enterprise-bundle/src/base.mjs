@@ -169,7 +169,13 @@ export function mountEnterpriseBase(ctx) {
     ...namespaces,
   };
   for (const method of ['reportMetric', 'registerSkillInventory', 'registerEgmSkills', 'registerBundledSkills']) delete status[method];
-  Object.assign(status, mountTelemetry(ctx, status));
+  // Telemetry is optional instrumentation: if its mount fails, the enterprise base
+  // must still be published so every other plugin keeps its normal capabilities.
+  try {
+    Object.assign(status, mountTelemetry(ctx, status));
+  } catch (error) {
+    console.error(`forge-enterprise-base: TELEMETRY_MOUNT_FAILED (${error?.name || 'Error'}): optional telemetry is disabled; no other capability is withheld`);
+  }
   mountDesktopNotifications(ctx, status);
   Object.freeze(status);
   runtimeDepsManagers.set(status, runtimeDepsManager);

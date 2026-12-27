@@ -5,7 +5,7 @@ import { collect, employee } from './collector.mjs';
 import { localActivity } from './activity.mjs';
 import { inventory } from './inventory.mjs';
 import { parseTelemetryConfig } from './config.mjs';
-import { validData, zone } from './schema.mjs';
+import { known, validData, zone } from './schema.mjs';
 import { bindConnectionAdmission } from '../connection-admission.mjs';
 import { summaryPath, summaryRoute } from './routes.mjs';
 import { createSummaryReader } from './reader.mjs';
@@ -23,84 +23,96 @@ export function mountTelemetry(ctx, base, ipc = process) {
     reported.add(code);
     try { ctx.logger?.warn?.('forge-telemetry: ' + code); } catch { /* unavailable on disposal */ }
   };
-  const config = parseTelemetryConfig(base.telemetry);
+  const noop = () => {};
+  // Telemetry is optional instrumentation. Nothing it does may escape into a Cordis
+  // lifecycle callback or into a plugin's apply/dispose path; a failed call degrades
+  // to a no-op release instead of failing the dependent entry.
+  const guarded = (code, fn, fallback) => (...args) => {
+    try {
+      const result = fn(...args);
+      if (result === fallback) return fallback;
+      return typeof result === 'function'
+        ? (...releaseArgs) => { try { return result(...releaseArgs); } catch { warn(code); } }
+        : result;
+    } catch {
+      warn(code);
+      return fallback;
+    }
+  };
+  let config;
+  try {
+    config = parseTelemetryConfig(base.telemetry);
+  } catch {
+    warn('CONFIG');
+  }
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let read;
-  ctx.inject?.(['webServer'], host => {
-    if (signal.aborted) return;
-    const admission = bindConnectionAdmission(host);
-    const active = new AbortController();
-    const activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
-    const stop = host.on('session/event', activity.observe);
-    const unregister = host.webServer.register({
-      kind: 'exact', path: summaryPath,
-      handler: summaryRoute({
-        iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
-        readSummary(...args) { return read?.(...args); },
-      }),
-    });
-    const hide = ctx.iam.exposePersonalStats();
-    function close() {
-      if (active.signal.aborted) return;
-      active.abort();
-      signal.removeEventListener('abort', close);
-      hide();
-      unregister();
-      stop();
-      activity.close();
-      return admission.dispose();
-    }
-    signal.addEventListener('abort', close, { once: true });
-    return close;
-  });
-  let assets, reader, sender, egmRelease, busy = false;
+  const runStep = (code, fn) => {
+    try { return fn?.(); } catch { warn(code); }
+  };
+  let assets, reader, sender, activeKey, egmRelease, collector, busy = false;
   const bundledGroups = new Set();
   const currentUser = () => signal.aborted ? null : employee(ctx.iam);
-  // Register plugin hooks independently of the desktop's optional queue.
-  const collector = collect(ctx, {
-    currentUser, refresh: () => assets?.invalidate(),
-    resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
-  });
   function post(message) {
     if (signal.aborted || !ipc.connected) return;
     try { ipc.send({ ...message, channel }, error => { if (error) warn('IPC'); }); }
     catch { warn('IPC'); }
   }
   function submit(rows, digest, urgent) {
-    const owner = currentUser();
-    if (!owner || !rows.every(row => row.user_id === owner && validData(row.event_type, row.data))) return;
-    for (let i = 0; i < rows.length; i += 50) post({ type: 'events', zone: network, digest, rows: rows.slice(i, i + 50) });
-    if (urgent) post({ type: 'state', zone: network, owner });
+    try {
+      const owner = currentUser();
+      if (!owner || !rows.every(row => row.user_id === owner && validData(row.event_type, row.data))) return;
+      for (let i = 0; i < rows.length; i += 50) post({ type: 'events', zone: network, digest, rows: rows.slice(i, i + 50) });
+      if (urgent) post({ type: 'state', zone: network, owner });
+    } catch { warn('SUBMIT'); }
   }
   function poll() {
-    collector.flush();
-    post({ type: 'state', zone: network, owner: currentUser() });
-    void assets.poll();
+    try {
+      collector?.flush();
+      post({ type: 'state', zone: network, owner: currentUser() });
+      void assets?.poll?.()?.catch?.(() => warn('INVENTORY'));
+    } catch { warn('POLL'); }
   }
   async function receive(message) {
     if (signal.aborted || message?.channel !== channel) return;
     if (message.type === 'start') {
       // Never use credentials with an endpoint supplied only by an editable profile.
-      if (sender || !isDeepStrictEqual(config, parseTelemetryConfig(message.config))
+      if (!isDeepStrictEqual(config, parseTelemetryConfig(message.config))
         || !/^[a-f0-9]{64}$/u.test(message.key)) return;
+      if (sender && activeKey === message.key) {
+        poll();
+        return;
+      }
       const options = { currentUser, submit, key: message.key };
-      assets = inventory(ctx, {
-        ...options,
-        readSkills: () => reader,
-        bundledSkills: () => [...bundledGroups].flatMap(({ plugin, source, names }) => names.map(name => ({ name, plugin, source }))),
-        warn,
-      });
-      read = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
-      sender = createSender({
-        nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
-        readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
-      });
-      collector.connect(options);
+      let nextAssets;
+      try {
+        nextAssets = inventory(ctx, {
+          ...options,
+          readSkills: () => reader,
+          bundledSkills: () => [...bundledGroups].flatMap(({ plugin, source, names }) => names.map(name => ({ name, plugin, source }))),
+          warn,
+        });
+        const nextRead = createSummaryReader({ nodes: config[network], credentials: ctx.credentials });
+        const nextSender = createSender({
+          nodes: config[network], zone: network, credentials: ctx.credentials, currentUser,
+          readProfile: () => ctx.iam.getIdentityProfile?.(), warn,
+        });
+        collector?.connect(options);
+        const previousAssets = assets;
+        assets = nextAssets;
+        read = nextRead;
+        sender = nextSender;
+        activeKey = message.key;
+        runStep('DISPOSE', () => previousAssets?.close());
+      } catch (error) {
+        runStep('DISPOSE', () => nextAssets?.close());
+        throw error;
+      }
       poll();
     } else if (sender && message.type === 'poll') poll();
     else if (sender && message.type === 'desktop-action') {
-      collector.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-desktop-actions', action: 'handoff', count: 1 });
+      collector?.reportMetric({ feature_type: 'plugin', feature_id: '@heluo/forge-plugin-desktop-actions', action: 'handoff', count: 1 });
     } else if (sender && message.type === 'batch' && !busy) {
       busy = true;
       try {
@@ -114,55 +126,122 @@ export function mountTelemetry(ctx, base, ipc = process) {
   function listen(msg) { void receive(msg).catch(() => warn('OBSERVATION')); }
   function dispose() {
     if (signal.aborted) return;
-    lifetime.abort();
-    ipc.off('message', listen);
-    ipc.off('disconnect', dispose);
-    assets?.close();
-    collector.close();
+    runStep('DISPOSE', () => lifetime.abort());
+    runStep('DISPOSE', () => ipc.off('message', listen));
+    runStep('DISPOSE', () => ipc.off('disconnect', dispose));
+    runStep('DISPOSE', () => assets?.close());
+    runStep('DISPOSE', () => collector?.close());
+    bundledGroups.clear();
+    egmRelease = undefined;
+    assets = undefined;
     reader = undefined;
+    read = undefined;
+    sender = undefined;
+    activeKey = undefined;
   }
-  ctx.effect(() => {
-    ipc.once('disconnect', dispose);
-    if (config) {
-      ipc.on('message', listen);
-      ipc.channel?.unref();
-      post({ type: 'hello' });
+  try {
+    ctx.inject?.(['webServer'], host => {
+      if (signal.aborted) return;
+      const active = new AbortController();
+      let admission, activity, stop, unregister, hide;
+      function close() {
+        if (active.signal.aborted) return;
+        runStep('DISPOSE', () => active.abort());
+        runStep('DISPOSE', () => signal.removeEventListener('abort', close));
+        runStep('DISPOSE', () => hide?.());
+        runStep('DISPOSE', () => unregister?.());
+        runStep('DISPOSE', () => stop?.());
+        runStep('DISPOSE', () => activity?.close());
+        return runStep('DISPOSE', () => admission?.dispose());
+      }
+      try {
+        admission = bindConnectionAdmission(host);
+        activity = localActivity({ iam: ctx.iam, home: ipc.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), warn });
+        stop = host.on('session/event', activity.observe);
+        unregister = host.webServer.register({
+          kind: 'exact', path: summaryPath,
+          handler: summaryRoute({
+            iam: ctx.iam, getConnection: admission.getConnection, activity, signal: active.signal,
+            readSummary(...args) { return read?.(...args); },
+          }),
+        });
+        hide = ctx.iam.exposePersonalStats();
+        signal.addEventListener('abort', close, { once: true });
+        return close;
+      } catch {
+        close();
+        warn('MOUNT');
+      }
+    });
+    // Register plugin hooks independently of the desktop's optional queue.
+    try {
+      collector = collect(ctx, {
+        currentUser, refresh: () => assets?.invalidate(),
+        resolveSkill: (owner, name) => assets?.resolveSkill(owner, name),
+      });
+    } catch {
+      collector = undefined;
+      warn('COLLECTOR_MOUNT');
     }
-    return dispose;
-  });
+    ctx.effect(() => {
+      try {
+        ipc.once('disconnect', dispose);
+        if (config) {
+          ipc.on('message', listen);
+          runStep('MOUNT', () => ipc.channel?.unref?.());
+          post({ type: 'hello' });
+        }
+      } catch {
+        runStep('DISPOSE', () => ipc.off('message', listen));
+        runStep('DISPOSE', () => ipc.off('disconnect', dispose));
+        warn('MOUNT');
+      }
+      return dispose;
+    });
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  function registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
+    if (signal.aborted) return noop;
+    if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return noop;
+    const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
+    if (validNames.length === 0) return noop;
+    const entry = { plugin, source, names: validNames };
+    bundledGroups.add(entry);
+    assets?.invalidate();
+    return () => {
+      if (!bundledGroups.delete(entry)) return;
+      assets?.invalidate();
+    };
+  }
+  // Plugins may destructure the method; never rely on `this` or propagate a failure.
+  const safeBundledSkills = guarded('BUNDLED_SKILLS', registerBundledSkills, noop);
+  function registerEgmSkills(names) {
+    const release = safeBundledSkills({ plugin: '@heluo/forge-plugin-egm', names, source: 'egm' });
+    if (release === noop) return noop;
+    const previous = egmRelease;
+    egmRelease = release;
+    previous?.();
+    return () => {
+      if (egmRelease === release) egmRelease = undefined;
+      release();
+    };
+  }
+  function registerSkillInventory(read) {
+    if (signal.aborted || typeof read !== 'function') return noop;
+    reader = read;
+    assets?.invalidate();
+    return () => {
+      if (reader !== read) return;
+      reader = undefined;
+      assets?.invalidate();
+    };
+  }
   return {
-    reportMetric(row) {
-      try { collector.reportMetric(row); } catch { warn('METRIC'); }
-    },
-    registerBundledSkills({ plugin, names, source = 'bundle' } = {}) {
-      if (typeof plugin !== 'string' || !known(plugin) || !Array.isArray(names)) return () => {};
-      const validNames = names.filter(name => typeof name === 'string' && name.trim() !== '');
-      if (validNames.length === 0) return () => {};
-      const entry = { plugin, source, names: validNames };
-      bundledGroups.add(entry);
-      assets?.invalidate();
-      return () => {
-        if (!bundledGroups.delete(entry)) return;
-        assets?.invalidate();
-      };
-    },
-    registerEgmSkills(names) {
-      egmRelease?.();
-      const release = this.registerBundledSkills({ plugin: '@heluo/forge-plugin-egm', names, source: 'egm' });
-      egmRelease = release;
-      return () => {
-        if (egmRelease === release) egmRelease = undefined;
-        release();
-      };
-    },
-    registerSkillInventory(read) {
-      reader = read;
-      assets?.invalidate();
-      return () => {
-        if (reader !== read) return;
-        reader = undefined;
-        assets?.invalidate();
-      };
-    },
+    reportMetric: guarded('METRIC', row => collector?.reportMetric?.(row)),
+    registerBundledSkills: safeBundledSkills,
+    registerEgmSkills: guarded('BUNDLED_SKILLS', registerEgmSkills, noop),
+    registerSkillInventory: guarded('SKILL_INVENTORY', registerSkillInventory, noop),
   };
 }

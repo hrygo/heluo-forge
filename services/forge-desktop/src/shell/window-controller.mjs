@@ -830,7 +830,7 @@ export function createWindowController({ electron, options, context, log, now, r
       log.error('renderer.gone', { page: which, reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
       if (context.lifecycle.quitting) return;
       if (details?.reason !== 'clean-exit' && !(which === 'workspace' && crashForReload)) {
-        options.telemetry?.record(crashEvent(which, details));
+        options.telemetry?.record?.(crashEvent(which, details));
       }
       if (which === 'status') handleStatusGone(details);
       else handleWorkspaceGone(details);
