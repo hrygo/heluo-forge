@@ -1,1 +1,0 @@
-- 优化 macOS 本地 mock 一键启动器：隔离 profile 复制与刷新保留相对符号链接、改写 pnpm 状态路径并移除 CLI 归属登记，避免升级时出现 IAM_CLI_TARGET_CONFLICT 与 WORKSPACE_FOUNDATION_UNVERIFIED；confidential 模式默认从本机凭据库读取预置合成密钥，新增 --subject <工号> 参数，并在 --check 计划中展示模拟身份（#1364）。
