@@ -98,30 +98,35 @@ test('全部字段缺失时回退到占位文案，不渲染空的身份明细�
   assert.equal(find(tree, (node) => node.props?.className === 'fiam-launcher-identity-section'), undefined);
 });
 
-test('展开菜单列出已采集字段的明细，去掉与头部重复的姓名行，未采集字段不出现', async (t) => {
+test('展开菜单头部合并展示姓名与工号，明细区去掉姓名与独立工号行，未采集字段不出现', async (t) => {
   const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', email: EMAIL } }));
   const menu = openMenuTree(panel);
   const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
-  assert.match(panel.text(header), /张三/);
+  assert.match(panel.text(header), /张三（A0001）/);
   const section = identitySection(menu);
   assert.ok(section, '有其余画像字段时应渲染明细区');
   const text = panel.text(section);
-  // 姓名已在菜单头部展示，明细区不得重复出现第二遍姓名。
-  assert.doesNotMatch(text, /姓名|张三/);
-  assert.match(text, /工号/);
-  assert.match(text, /A0001/);
+  // 姓名与工号已在菜单头部合并展示，明细区不得出现独立工号行或重复姓名。
+  assert.doesNotMatch(text, /姓名|张三|工号|A0001/);
   assert.match(text, /邮箱/);
   assert.match(text, EMAIL_RE);
   // 没有采集到的字段既不留空行也不显示标签。
   assert.doesNotMatch(text, /部门|OA 账号/);
 });
 
-test('仅有姓名且无其余明细字段时，不渲染空的身份明细区', async (t) => {
-  const panel = await launcher(t, baseView({ identity: { name: '张三' } }));
+test('仅有姓名与工号且无其余明细字段时，头部展示姓名（工号）且不渲染独立身份明细区', async (t) => {
+  const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: '001234' } }));
   const menu = openMenuTree(panel);
   const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
-  assert.match(panel.text(header), /张三/);
+  assert.match(panel.text(header), /张三（001234）/);
   assert.equal(identitySection(menu), undefined);
+
+  const onlyWorkNo = await launcher(t, baseView({ identity: { workNo: 'E1001' } }));
+  const onlyWorkNoMenu = openMenuTree(onlyWorkNo);
+  const onlyWorkNoHeader = find(onlyWorkNoMenu, (node) => node.props?.className === 'fiam-launcher-menu-header');
+  assert.match(onlyWorkNo.text(onlyWorkNoHeader), /E1001/);
+  assert.doesNotMatch(onlyWorkNo.text(onlyWorkNoHeader), /E1001（E1001）/);
+  assert.equal(identitySection(onlyWorkNoMenu), undefined);
 });
 
 test('明细区不再展示部门路径，即使已采集（#1112）', async (t) => {

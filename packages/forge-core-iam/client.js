@@ -1447,12 +1447,15 @@ window.__ModuleLoader__.load({
         transform: rotate(30deg);
       }
       .fiam-launcher-menu {
-        position: absolute;
-        bottom: calc(100% + 10px);
-        left: 0;
+        position: fixed;
+        bottom: 72px;
+        left: 12px;
         right: auto;
         width: 356px;
         max-width: min(364px, calc(100vw - 24px));
+        max-height: calc(100vh - 24px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
         box-sizing: border-box;
         background: var(--dsw-alias-bg-layer-2);
         border: 0.5px solid var(--dsw-alias-border-l3);
@@ -1462,19 +1465,12 @@ window.__ModuleLoader__.load({
         display: flex;
         flex-direction: column;
         gap: 8px;
-        z-index: 950;
+        z-index: 1200;
         font: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
         backdrop-filter: blur(20px);
         transform-origin: bottom left;
         animation: fiam-menu-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
-      }
-      .fiam-launcher-rail .fiam-launcher-menu {
-        left: calc(100% + 10px);
-        right: auto;
-        bottom: 0;
-        width: 356px;
-        max-width: min(364px, calc(100vw - 68px));
       }
       .fiam-launcher-menu-header {
         display: flex;
@@ -2155,17 +2151,17 @@ window.__ModuleLoader__.load({
     // 可爱十二生肖纯矢量 SVG 用户头像预设（内部保留 MOSAIC_AVATAR_PRESETS / UserMosaicAvatar 符号以兼容既有调用）。
     // 全部采用寓意吉祥的非颜色命名。
     const MOSAIC_AVATAR_PRESETS = Object.freeze([
-      Object.freeze({ id: 'rat', short: '福鼠', label: '福鼠纳吉', blessing: '机灵聚福 · 财源广进', bgFrom: '#FFF3DC', bgTo: '#FFD99E', halo: '#FFFBF0' }),
-      Object.freeze({ id: 'ox', short: '福牛', label: '福牛耕春', blessing: '勤勉丰年 · 牛气冲天', bgFrom: '#FFEBD9', bgTo: '#FFC89C', halo: '#FFF8F0' }),
-      Object.freeze({ id: 'tiger', short: '瑞虎', label: '瑞虎生威', blessing: '福运亨通 · 如虎添翼', bgFrom: '#FFF1CE', bgTo: '#FFCA73', halo: '#FFFDF2' }),
-      Object.freeze({ id: 'rabbit', short: '玉兔', label: '玉兔呈祥', blessing: '温润安康 · 前途似锦', bgFrom: '#FFE8F0', bgTo: '#FFC2D9', halo: '#FFF7FA' }),
-      Object.freeze({ id: 'dragon', short: '祥龙', label: '祥龙献瑞', blessing: '鸿运当头 · 龙腾四海', bgFrom: '#DDFBF0', bgTo: '#9BE8CE', halo: '#F2FFF9' }),
-      Object.freeze({ id: 'snake', short: '灵蛇', label: '灵蛇启运', blessing: '睿智顺遂 · 生生不息', bgFrom: '#E3F8F5', bgTo: '#A7E6DF', halo: '#F5FFFE' }),
+      Object.freeze({ id: 'rat', short: '锦鼠', label: '锦鼠纳吉', blessing: '机敏灵动 · 财源广进', bgFrom: '#FFF3DC', bgTo: '#FFD99E', halo: '#FFFBF0' }),
+      Object.freeze({ id: 'ox', short: '勤牛', label: '勤牛耕春', blessing: '笃行致远 · 岁稔年丰', bgFrom: '#FFEBD9', bgTo: '#FFC89C', halo: '#FFF8F0' }),
+      Object.freeze({ id: 'tiger', short: '瑞虎', label: '瑞虎生威', blessing: '气势如虹 · 如虎添翼', bgFrom: '#FFF1CE', bgTo: '#FFCA73', halo: '#FFFDF2' }),
+      Object.freeze({ id: 'rabbit', short: '玉兔', label: '玉兔呈祥', blessing: '温润安康 · 前程似锦', bgFrom: '#FFE8F0', bgTo: '#FFC2D9', halo: '#FFF7FA' }),
+      Object.freeze({ id: 'dragon', short: '祥龙', label: '祥龙腾云', blessing: '鸿运当头 · 龙腾四海', bgFrom: '#DDFBF0', bgTo: '#9BE8CE', halo: '#F2FFF9' }),
+      Object.freeze({ id: 'snake', short: '青蛇', label: '青蛇启运', blessing: '睿智通达 · 生生不息', bgFrom: '#E3F8F5', bgTo: '#A7E6DF', halo: '#F5FFFE' }),
       Object.freeze({ id: 'horse', short: '骏马', label: '骏马奔腾', blessing: '马到成功 · 一马当先', bgFrom: '#FDECD8', bgTo: '#F5C493', halo: '#FFF9F2' }),
       Object.freeze({ id: 'goat', short: '喜羊', label: '喜羊开泰', blessing: '三阳开泰 · 祥和顺意', bgFrom: '#EAF7FF', bgTo: '#BAE2FF', halo: '#F7FCFF' }),
-      Object.freeze({ id: 'monkey', short: '灵猴', label: '灵猴献瑞', blessing: '聪慧敏捷 · 喜乐无忧', bgFrom: '#FFF4D6', bgTo: '#FFD584', halo: '#FFFDF5' }),
-      Object.freeze({ id: 'rooster', short: '吉鸡', label: '吉鸡报晓', blessing: '吉星高照 · 大吉大利', bgFrom: '#FFF0E6', bgTo: '#FFCAA8', halo: '#FFFBF7' }),
-      Object.freeze({ id: 'dog', short: '旺犬', label: '旺犬护福', blessing: '旺福安康 · 忠厚顺遂', bgFrom: '#FFF3DF', bgTo: '#FFCE8A', halo: '#FFFDF7' }),
+      Object.freeze({ id: 'monkey', short: '灵猴', label: '灵猴献桃', blessing: '聪慧敏捷 · 喜乐无忧', bgFrom: '#FFF4D6', bgTo: '#FFD584', halo: '#FFFDF5' }),
+      Object.freeze({ id: 'rooster', short: '金鸡', label: '金鸡报晓', blessing: '朝气蓬勃 · 大吉大利', bgFrom: '#FFF0E6', bgTo: '#FFCAA8', halo: '#FFFBF7' }),
+      Object.freeze({ id: 'dog', short: '旺犬', label: '旺犬守岁', blessing: '忠厚顺遂 · 兴旺安康', bgFrom: '#FFF3DF', bgTo: '#FFCE8A', halo: '#FFFDF7' }),
       Object.freeze({ id: 'pig', short: '福猪', label: '福猪满堂', blessing: '福气满满 · 诸事顺遂', bgFrom: '#FFEAF1', bgTo: '#FFC2D6', halo: '#FFF9FB' }),
     ]);
 
@@ -2343,39 +2339,39 @@ window.__ModuleLoader__.load({
 
     function renderZodiacEyes(lx, rx, y, r = 3.15) {
       return [
-        h('ellipse', { key: 'el', cx: lx, cy: y, rx: r, ry: r * 1.12, fill: '#241714' }),
-        h('ellipse', { key: 'er', cx: rx, cy: y, rx: r, ry: r * 1.12, fill: '#241714' }),
-        h('ellipse', { key: 'rl', cx: lx, cy: y + r * 0.48, rx: r * 0.52, ry: r * 0.24, fill: '#6B4A3E', opacity: 0.55 }),
-        h('ellipse', { key: 'rr', cx: rx, cy: y + r * 0.48, rx: r * 0.52, ry: r * 0.24, fill: '#6B4A3E', opacity: 0.55 }),
-        h('circle', { key: 'hl1', cx: lx - r * 0.34, cy: y - r * 0.36, r: r * 0.42, fill: '#FFFFFF' }),
-        h('circle', { key: 'hr1', cx: rx - r * 0.34, cy: y - r * 0.36, r: r * 0.42, fill: '#FFFFFF' }),
-        h('circle', { key: 'hl2', cx: lx + r * 0.36, cy: y + r * 0.32, r: r * 0.19, fill: '#FFFFFF', opacity: 0.9 }),
-        h('circle', { key: 'hr2', cx: rx + r * 0.36, cy: y + r * 0.32, r: r * 0.19, fill: '#FFFFFF', opacity: 0.9 }),
+        h('ellipse', { key: 'eye-l', cx: lx, cy: y, rx: r, ry: r * 1.12, fill: '#241714' }),
+        h('ellipse', { key: 'eye-r', cx: rx, cy: y, rx: r, ry: r * 1.12, fill: '#241714' }),
+        h('ellipse', { key: 'eye-rl', cx: lx, cy: y + r * 0.48, rx: r * 0.52, ry: r * 0.24, fill: '#6B4A3E', opacity: 0.55 }),
+        h('ellipse', { key: 'eye-rr', cx: rx, cy: y + r * 0.48, rx: r * 0.52, ry: r * 0.24, fill: '#6B4A3E', opacity: 0.55 }),
+        h('circle', { key: 'eye-hl1', cx: lx - r * 0.34, cy: y - r * 0.36, r: r * 0.42, fill: '#FFFFFF' }),
+        h('circle', { key: 'eye-hr1', cx: rx - r * 0.34, cy: y - r * 0.36, r: r * 0.42, fill: '#FFFFFF' }),
+        h('circle', { key: 'eye-hl2', cx: lx + r * 0.36, cy: y + r * 0.32, r: r * 0.19, fill: '#FFFFFF', opacity: 0.9 }),
+        h('circle', { key: 'eye-hr2', cx: rx + r * 0.36, cy: y + r * 0.32, r: r * 0.19, fill: '#FFFFFF', opacity: 0.9 }),
       ];
     }
 
     function renderZodiacCheeks(lx, rx, y, rxR = 4.3, ryR = 2.4, fill = '#FF8FA3', opacity = 0.52) {
       return [
-        h('ellipse', { key: 'cl', cx: lx, cy: y, rx: rxR, ry: ryR, fill, opacity }),
-        h('ellipse', { key: 'cr', cx: rx, cy: y, rx: rxR, ry: ryR, fill, opacity }),
+        h('ellipse', { key: 'cheek-l', cx: lx, cy: y, rx: rxR, ry: ryR, fill, opacity }),
+        h('ellipse', { key: 'cheek-r', cx: rx, cy: y, rx: rxR, ry: ryR, fill, opacity }),
       ];
     }
 
     function renderZodiacBell(cx, cy, goldGradUrl) {
       return [
-        h('path', { key: 'bc', d: `M${cx - 8} ${cy - 2} Q${cx} ${cy + 3.2} ${cx + 8} ${cy - 2}`, fill: 'none', stroke: '#E04848', strokeWidth: 3.4, strokeLinecap: 'round' }),
-        h('circle', { key: 'bb', cx, cy: cy + 3.2, r: 3.4, fill: goldGradUrl, stroke: '#C27D16', strokeWidth: 0.7 }),
-        h('line', { key: 'bl', x1: cx - 2.1, y1: cy + 3.7, x2: cx + 2.1, y2: cy + 3.7, stroke: '#A66510', strokeWidth: 0.8, strokeLinecap: 'round' }),
-        h('circle', { key: 'bd', cx, cy: cy + 4.4, r: 0.8, fill: '#8C510A' }),
-        h('circle', { key: 'bh', cx: cx - 1.1, cy: cy + 1.9, r: 0.9, fill: '#FFF8D6', opacity: 0.9 }),
+        h('path', { key: 'bell-c', d: `M${cx - 8} ${cy - 2} Q${cx} ${cy + 3.2} ${cx + 8} ${cy - 2}`, fill: 'none', stroke: '#E04848', strokeWidth: 3.4, strokeLinecap: 'round' }),
+        h('circle', { key: 'bell-b', cx, cy: cy + 3.2, r: 3.4, fill: goldGradUrl, stroke: '#C27D16', strokeWidth: 0.7 }),
+        h('line', { key: 'bell-l', x1: cx - 2.1, y1: cy + 3.7, x2: cx + 2.1, y2: cy + 3.7, stroke: '#A66510', strokeWidth: 0.8, strokeLinecap: 'round' }),
+        h('circle', { key: 'bell-d', cx, cy: cy + 4.4, r: 0.8, fill: '#8C510A' }),
+        h('circle', { key: 'bell-h', cx: cx - 1.1, cy: cy + 1.9, r: 0.9, fill: '#FFF8D6', opacity: 0.9 }),
       ];
     }
 
     function renderZodiacSparkles(fill = '#FFFFFF') {
       return [
-        h('path', { key: 'sp1', d: 'M11 12l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z', fill, opacity: 0.65 }),
-        h('circle', { key: 'sp2', cx: 53, cy: 14, r: 1.4, fill, opacity: 0.55 }),
-        h('circle', { key: 'sp3', cx: 55.5, cy: 18.5, r: 0.8, fill, opacity: 0.45 }),
+        h('path', { key: 'sparkle-1', d: 'M11 12l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z', fill, opacity: 0.65 }),
+        h('circle', { key: 'sparkle-2', cx: 53, cy: 14, r: 1.4, fill, opacity: 0.55 }),
+        h('circle', { key: 'sparkle-3', cx: 55.5, cy: 18.5, r: 0.8, fill, opacity: 0.45 }),
       ];
     }
 
@@ -2637,6 +2633,7 @@ window.__ModuleLoader__.load({
       const shapeClass = circle ? ' fiam-mosaic-avatar-circle' : '';
       if (active.kind === 'custom' && isValidCustomAvatarDataUrl(active.src)) {
         return h('img', {
+          key: 'custom-avatar',
           src: active.src,
           alt: '',
           width: size,
@@ -2654,6 +2651,7 @@ window.__ModuleLoader__.load({
       const haloId = `fiam-zhalo-${preset.id}`;
       const goldId = `fiam-zgold-${preset.id}`;
       return h('svg', {
+        key: `zodiac-${preset.id}`,
         viewBox: '0 0 64 64',
         width: size,
         height: size,
@@ -2662,7 +2660,7 @@ window.__ModuleLoader__.load({
         'data-avatar-id': active.id || preset.id,
         className: `fiam-mosaic-avatar${shapeClass}${grayscale ? ' fiam-mosaic-avatar-muted' : ''}`,
       },
-        h('defs', null,
+        h('defs', { key: 'defs' },
           h('linearGradient', { id: bgId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
             h('stop', { offset: '0%', stopColor: preset.bgFrom }),
             h('stop', { offset: '100%', stopColor: preset.bgTo }),
@@ -2677,8 +2675,8 @@ window.__ModuleLoader__.load({
             h('stop', { offset: '100%', stopColor: '#D98A1A' }),
           ),
         ),
-        h('rect', { x: 0, y: 0, width: 64, height: 64, fill: `url(#${bgId})` }),
-        h('circle', { cx: 32, cy: 30, r: 28, fill: `url(#${haloId})` }),
+        h('rect', { key: 'bg', x: 0, y: 0, width: 64, height: 64, fill: `url(#${bgId})` }),
+        h('circle', { key: 'halo', cx: 32, cy: 30, r: 28, fill: `url(#${haloId})` }),
         ...renderZodiacArtwork(preset.id, `url(#${goldId})`),
       );
     }
@@ -2791,6 +2789,15 @@ window.__ModuleLoader__.load({
       const subject = typeof view?.subject === 'string' ? view.subject.trim() : '';
       if (subject) return subject;
       return fallback;
+    }
+
+    /** 浮层头部身份展示名：同时有姓名与工号时展示「姓名（工号）」，否则回退主身份名。 */
+    function identityHeaderName(view, fallback = '企业账号') {
+      const fields = identityFields(view);
+      if (fields?.name && fields?.workNo && fields.name !== fields.workNo) {
+        return `${fields.name}（${fields.workNo}）`;
+      }
+      return identityPrimaryName(view, fallback);
     }
 
     /** 菜单信息区明细行：只列已采集到的字段，没有就不渲染这一段。 */
@@ -6847,23 +6854,18 @@ window.__ModuleLoader__.load({
     }
     function IamLauncherMenu(props) {
       const {
-        view, writeState, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose,
+        view, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose,
+        menuRef, menuStyle,
         avatarSpec, avatarPickerOpen, avatarError, avatarUploading, avatarDragging, avatarFileInputRef,
         onToggleAvatarPicker, onSelectAvatar, onRandomAvatar, onUploadAvatarFile,
         onTriggerAvatarUpload, onAvatarDragOver, onAvatarDragLeave, onAvatarDrop,
       } = props;
       const isSignedIn = deriveSessionUi(view).ready;
-      const gatewayUi = deriveGatewayUi(view?.gatewayCredential);
-      const gwState = gatewayUi.state;
-      const models = deriveModelUi(view);
-      const gwConfigured = writeState === 'idle' && gatewayUi.configured;
-      const credentialLabel = writeState === 'pending' ? '正在保存…'
-        : writeState === 'unknown' ? '保存结果待核对'
-            : gwConfigured ? '已就绪' : gatewayLabel(gwState, '状态待核对');
       const principalName = identityPrimaryName(view);
-      // 菜单头部已展示主身份名（通常为姓名），明细区去掉与之重复的「姓名」行。
+      const headerName = identityHeaderName(view);
+      // 菜单头部已直接展示「姓名（工号）」，明细区去掉「姓名」与独立「工号」行。
       const identityRows = identityDetailRows(view).filter(
-        (row) => !(row.key === 'name' && row.value === principalName),
+        (row) => row.key !== 'workNo' && !(row.key === 'name' && row.value === principalName),
       );
 
       // Professional Feather/Lucide-style micro SVGs
@@ -6902,16 +6904,10 @@ window.__ModuleLoader__.load({
         },
       });
 
-      const modelSummaryLabel = !gwConfigured ? '等待凭证就绪'
-        : models.loading ? '正在同步…'
-          : models.models.length > 0
-            ? (models.stale
-              ? `已缓存 ${models.models.length} 个模型（待刷新）`
-              : `已同步 ${models.models.length} 个模型`)
-            : models.failed ? '同步异常' : '暂无可用模型';
-
       return h('div', {
+        ref: menuRef,
         className: 'fiam-launcher-menu forge-iam-ui',
+        style: menuStyle,
         role: 'dialog',
         'aria-label': '企业身份与控制台',
         onClick: (e) => e.stopPropagation(),
@@ -6933,8 +6929,8 @@ window.__ModuleLoader__.load({
             ),
           ) : null,
           h('div', { className: 'fiam-launcher-menu-userinfo' },
-            h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? principalName : '企业账号' },
-              isSignedIn ? principalName : '企业账号'),
+            h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? headerName : '企业账号' },
+              isSignedIn ? headerName : '企业账号'),
             h('div', { className: 'fiam-launcher-menu-subtitle' },
               dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
               h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
@@ -6947,39 +6943,13 @@ window.__ModuleLoader__.load({
             onClick: onToggleAvatarPicker,
           }, avatarSpec.label) : null,
         ),
-        // 已采集到的身份明细；只列实际拿到的字段，未登录或未采集时整段不渲染。
+        // 已采集到的身份明细；只列实际拿到的其余字段（工号已并入头部），未登录或为空时整段不渲染。
         isSignedIn && identityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
           ...identityRows.map((row) => h('div', { className: 'fiam-launcher-menu-row', key: row.key },
             h('span', { className: 'fiam-launcher-menu-label' }, row.label),
             h('span', { className: 'fiam-launcher-identity-value', title: row.value }, row.value),
           )),
         ) : null,
-        // 卡片 2：双栏状态概览卡（网关凭证 / 企业模型 + 授权设备底栏）
-        h('div', { className: 'fiam-launcher-card-section' },
-          h('div', { className: 'fiam-launcher-metrics-grid' },
-            h('div', { className: 'fiam-launcher-metric' },
-              h('span', { className: 'fiam-launcher-metric-label' }, '网关凭证'),
-              h('span', {
-                className: 'fiam-launcher-metric-value',
-                style: {
-                  color: gwConfigured ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)',
-                },
-              }, credentialLabel),
-            ),
-            isSignedIn ? h('div', { className: 'fiam-launcher-metric' },
-              h('span', { className: 'fiam-launcher-metric-label' }, '企业模型'),
-              h('span', {
-                className: 'fiam-launcher-metric-value',
-                style: models.failed ? { color: 'var(--dsw-alias-state-warn-primary)' } : undefined,
-                title: modelSummaryLabel,
-              }, modelSummaryLabel),
-            ) : null,
-          ),
-          view?.gatewayCredential?.deviceLabel ? h('div', { className: 'fiam-launcher-device-row' },
-            h('span', { className: 'fiam-launcher-menu-label' }, '授权设备'),
-            h('span', { className: 'fiam-launcher-menu-value' }, view.gatewayCredential.deviceLabel),
-          ) : null,
-        ),
         // 卡片 3：分组功能菜单卡
         h('div', { className: 'fiam-launcher-menu-actions-card' },
           isSignedIn ? h('button', {
@@ -7154,7 +7124,9 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState(null);
       const [confirmSignOut, setConfirmSignOut] = React.useState(false);
       const [signingOut, setSigningOut] = React.useState(false);
+      const [menuStyle, setMenuStyle] = React.useState(undefined);
       const rootRef = React.useRef(null);
+      const menuRef = React.useRef(null);
       const mainBtnRef = React.useRef(null);
       const noticeTimerRef = React.useRef(null);
       const signingInRef = React.useRef(false);
@@ -7217,8 +7189,30 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!menuOpen) return undefined;
+        const updateMenuPosition = () => {
+          if (typeof window === 'undefined' || !rootRef.current?.getBoundingClientRect) return;
+          const rect = rootRef.current.getBoundingClientRect();
+          const vw = window.innerWidth || 1280;
+          const vh = window.innerHeight || 800;
+          const margin = 12;
+          const menuWidth = Math.min(356, Math.max(240, vw - margin * 2));
+          if (wide) {
+            const left = Math.max(margin, Math.min(rect.left, vw - menuWidth - margin));
+            const bottom = Math.max(margin, vh - rect.top + 10);
+            const maxHeight = Math.max(220, vh - bottom - margin);
+            setMenuStyle({ left, bottom, maxHeight });
+          } else {
+            const left = Math.max(margin, Math.min(rect.right + 10, vw - menuWidth - margin));
+            const bottom = Math.max(margin, vh - rect.bottom);
+            const maxHeight = Math.max(220, vh - bottom - margin);
+            setMenuStyle({ left, bottom, maxHeight });
+          }
+        };
+        updateMenuPosition();
         const onDocClick = (e) => {
-          if (rootRef.current && !rootRef.current.contains(e.target)) {
+          const inRoot = rootRef.current?.contains?.(e.target);
+          const inMenu = menuRef.current?.contains?.(e.target);
+          if (!inRoot && !inMenu) {
             setMenuOpen(false);
             setAvatarPickerOpen(false);
             setConfirmSignOut(false);
@@ -7232,13 +7226,25 @@ window.__ModuleLoader__.load({
             mainBtnRef.current?.focus?.();
           }
         };
-        document.addEventListener('mousedown', onDocClick);
-        document.addEventListener('keydown', onKey);
+        if (typeof document !== 'undefined') {
+          document.addEventListener('mousedown', onDocClick);
+          document.addEventListener('keydown', onKey);
+        }
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', updateMenuPosition);
+          window.addEventListener('scroll', updateMenuPosition, true);
+        }
         return () => {
-          document.removeEventListener('mousedown', onDocClick);
-          document.removeEventListener('keydown', onKey);
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('mousedown', onDocClick);
+            document.removeEventListener('keydown', onKey);
+          }
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('resize', updateMenuPosition);
+            window.removeEventListener('scroll', updateMenuPosition, true);
+          }
         };
-      }, [menuOpen]);
+      }, [menuOpen, wide]);
 
       const status = getLauncherStatus(view, sessionUi, activation);
 
@@ -7440,31 +7446,44 @@ window.__ModuleLoader__.load({
         },
           h(GearIcon, { size: 16 }),
         ) : null,
-        menuOpen && isSignedIn ? h(IamLauncherMenu, {
-          view,
-          writeState,
-          onCopyDiagnostics,
-          onSignOut,
-          confirmSignOut,
-          signingOut,
-          notice,
-          openSettings,
-          avatarSpec,
-          avatarPickerOpen,
-          avatarError,
-          avatarUploading,
-          avatarDragging,
-          avatarFileInputRef,
-          onToggleAvatarPicker: () => { setAvatarError(''); setAvatarDragging(false); setAvatarPickerOpen((open) => !open); },
-          onSelectAvatar,
-          onRandomAvatar,
-          onUploadAvatarFile,
-          onTriggerAvatarUpload,
-          onAvatarDragOver,
-          onAvatarDragLeave,
-          onAvatarDrop,
-          onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); setAvatarError(''); setAvatarDragging(false); },
-        }) : null,
+        (() => {
+          if (!menuOpen || !isSignedIn) return null;
+          const menuEl = h(IamLauncherMenu, {
+            view,
+            menuRef,
+            menuStyle,
+            onCopyDiagnostics,
+            onSignOut,
+            confirmSignOut,
+            signingOut,
+            notice,
+            openSettings,
+            avatarSpec,
+            avatarPickerOpen,
+            avatarError,
+            avatarUploading,
+            avatarDragging,
+            avatarFileInputRef,
+            onToggleAvatarPicker: () => { setAvatarError(''); setAvatarDragging(false); setAvatarPickerOpen((open) => !open); },
+            onSelectAvatar,
+            onRandomAvatar,
+            onUploadAvatarFile,
+            onTriggerAvatarUpload,
+            onAvatarDragOver,
+            onAvatarDragLeave,
+            onAvatarDrop,
+            onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); setAvatarError(''); setAvatarDragging(false); },
+          });
+          if (typeof document !== 'undefined' && document.body) {
+            let portal = null;
+            try { portal = require('react-dom')?.createPortal ?? null; } catch { }
+            if (typeof portal !== 'function' && typeof globalThis !== 'undefined') {
+              portal = globalThis.ReactDOM?.createPortal ?? null;
+            }
+            if (typeof portal === 'function') return portal(menuEl, document.body);
+          }
+          return menuEl;
+        })(),
       );
     }
 
