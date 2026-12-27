@@ -164,7 +164,10 @@ test('coremail-channel retains concurrency slot on http-abort until handler sett
   let releaseFirst;
   const channel = createCoremailChannel({ getEmailDomain: () => 'corp.example', maxInFlightHttp: 1 });
   channel.serve({
-    async httpRequest(_req, { signal }) {
+    async httpRequest(req, { signal }) {
+      if (req.url.includes('func=hold3')) {
+        return { ok: true, status: 200, headers: { 'content-type': 'application/json' }, bodyText: '{"code":"S_OK"}' };
+      }
       await new Promise((resolve) => {
         releaseFirst = resolve;
       });
@@ -187,4 +190,14 @@ test('coremail-channel retains concurrency slot on http-abort until handler sett
 
   releaseFirst();
   await new Promise((r) => setTimeout(r, 10));
+  const firstReply = child.sent.find((m) => m.id === 'h-hold-1');
+  assert.equal(firstReply.ok, false);
+  assert.equal(firstReply.code, COREMAIL_HTTP_CODES.ABORTED);
+
+  // Once settled, the concurrency slot must be released for subsequent requests.
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-hold-3', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=hold3' });
+  await new Promise((r) => setTimeout(r, 10));
+  const thirdReply = child.sent.find((m) => m.id === 'h-hold-3');
+  assert.equal(thirdReply.ok, true);
+  assert.equal(thirdReply.status, 200);
 });

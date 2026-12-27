@@ -298,3 +298,17 @@ test('coremail-http-proxy: preserves timeout, network error, missing allowedOrig
     (err) => err?.name === 'Error' && err?.code === COREMAIL_HTTP_CODES.NETWORK_ERROR,
   );
 });
+test('coremail-http-proxy: createMailProbeFetch maps internal timeout to AbortError with HTTP_TIMEOUT', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timeoutProbeNet = createMockNet(() => {
+    // Never responds; triggers createMailProbeFetch internal 4000ms timeout.
+  });
+  const timeoutProbeFetch = createMailProbeFetch({ netModule: timeoutProbeNet.netModule });
+  const pending = timeoutProbeFetch(`${BASE}/`);
+  t.mock.timers.tick(4_000);
+  await assert.rejects(
+    () => pending,
+    (err) => err?.name === 'AbortError' && err?.code === COREMAIL_HTTP_CODES.TIMEOUT,
+  );
+  assert.equal(timeoutProbeNet.calls[0].req.aborted, true);
+});
