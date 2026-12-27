@@ -98,7 +98,7 @@ test('launcher displays principal in wide mode and distinguishes owner-mismatch 
 });
 
 for (const wide of [true, false]) {
-  test(`the ${wide ? 'wide' : 'collapsed'} account launcher renders a mosaic SVG avatar and omits the menu header avatar`, async t => {
+  test(`the ${wide ? 'wide' : 'collapsed'} account launcher renders a zodiac SVG avatar and layered settings card`, async t => {
     const { mountPanel } = await import('./support/client-panel.mjs');
     const panel = await mountPanel(async () => Response.json({
       state: 'ready', principal: 'E90210', gatewayCredential: { state: 'unconfigured' },
@@ -107,20 +107,22 @@ for (const wide of [true, false]) {
     const main = panel.render().children.find((node) => node?.props?.className === 'fiam-launcher-btn');
     assert.match(main.props['aria-label'], /E90210.*已登录/u);
     const [launcherAvatar] = main.children[0].children;
-    assert.equal(typeof launcherAvatar?.type, 'function', 'the launcher renders a mosaic SVG avatar');
+    assert.equal(typeof launcherAvatar?.type, 'function', 'the launcher renders a zodiac SVG avatar');
     const launcherSvg = launcherAvatar.type(launcherAvatar.props);
     assert.equal(launcherSvg.type, 'svg');
+    assert.equal(launcherSvg.props.viewBox, '0 0 64 64');
     assert.match(launcherSvg.props.className, /\bfiam-mosaic-avatar\b/u);
-    assert.ok(launcherSvg.children.length > 5, 'mosaic SVG renders background and mosaic tile rects');
-    assert.ok(launcherSvg.children.every((child) => child.type === 'rect'));
+    assert.ok(launcherSvg.children.length > 8, 'zodiac SVG renders layered vector artwork');
+    assert.equal(launcherSvg.children[0].type, 'defs');
 
     main.props.onClick({ stopPropagation() {} });
     const menu = panel.render().children.find((node) => node?.type?.name === 'IamLauncherMenu');
     const menuTree = menu.type(menu.props);
     const header = menuTree.children.find((node) => node?.props?.className === 'fiam-launcher-menu-header');
-    assert.equal(header.children.length, 1, 'menu header omits the duplicate avatar block');
-    assert.equal(header.children[0].props.className, 'fiam-launcher-menu-userinfo');
+    assert.ok(header.children.some((child) => child?.props?.className === 'fiam-launcher-menu-userinfo'));
+    assert.ok(header.children.some((child) => child?.props?.className === 'fiam-launcher-header-avatar-btn'));
     assert.match(panel.text(header), /E90210.*企业账号已登录/u);
+    assert.doesNotMatch(panel.text(menuTree), /马赛克/u, 'UI copy must not expose internal mosaic terminology');
   });
 }
 
@@ -158,14 +160,15 @@ test('launcher supports selecting preset mosaic avatars, randomizing, and restor
   find(panel.render(), (n) => n.props?.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
   let menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
   let menuTree = menuEl.type(menuEl.props);
-  const toggleBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('更换用户头像'));
-  assert.ok(toggleBtn, 'menu should include change user avatar button');
+  const toggleBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('设置头像'));
+  assert.ok(toggleBtn, 'menu should include set avatar button');
   toggleBtn.props.onClick();
 
   menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
   menuTree = menuEl.type(menuEl.props);
+  assert.doesNotMatch(panel.text(menuTree), /马赛克/u, 'expanded avatar picker must not expose mosaic text');
   const options = findAll(menuTree, (n) => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option'));
-  assert.equal(options.length, 8, 'avatar picker should render 8 preset mosaic options');
+  assert.equal(options.length, 12, 'avatar picker should render 12 zodiac presets');
 
   // Select a different preset and confirm persistence
   const otherOption = options.find((opt) => !opt.props['aria-pressed']);
@@ -229,7 +232,7 @@ test('launcher supports uploading custom avatar images via file picker and drag-
     main.props.onClick({ stopPropagation() {} });
     let menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
     let menuTree = menuEl.type(menuEl.props);
-    const toggleBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('更换用户头像'));
+    const toggleBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n).includes('设置头像'));
     toggleBtn.props.onClick();
   };
   const getMenuTree = () => {
@@ -336,7 +339,7 @@ test('launcher keeps the previous avatar and reports an error when persistence f
   };
   const openPicker = () => {
     renderMain().props.onClick({ stopPropagation() {} });
-    const toggle = find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('更换用户头像'));
+    const toggle = find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('设置头像'));
     toggle.props.onClick();
   };
 
@@ -414,7 +417,7 @@ test('launcher restores persisted avatar on remount and preserves other accounts
     componentId: 'forge-iam-launcher',
     componentProps: { wide: true },
     storage: {
-      'forge-iam.user-avatar.v1': JSON.stringify({ E90210: 'preset:emerald', E90211: 'preset:rose' }),
+      'forge-iam.user-avatar.v1': JSON.stringify({ E90210: 'preset:snake', E90211: 'preset:pig' }),
     },
   });
   t.after(() => panel.close());
@@ -429,16 +432,16 @@ test('launcher restores persisted avatar on remount and preserves other accounts
     return menuEl.type(menuEl.props);
   };
 
-  assert.equal(renderAvatar().props['data-avatar-id'], 'emerald');
+  assert.equal(renderAvatar().props['data-avatar-id'], 'snake');
   renderMain().props.onClick({ stopPropagation() {} });
-  find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('更换用户头像')).props.onClick();
+  find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('设置头像')).props.onClick();
   const options = findAll(menuTree(), (n) => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option'));
   const target = options.find((option) => !option.props['aria-pressed']);
   target.props.onClick();
 
   const saved = JSON.parse(panel.storage.get('forge-iam.user-avatar.v1'));
   assert.equal(saved.E90210, `preset:${renderAvatar().props['data-avatar-id']}`);
-  assert.equal(saved.E90211, 'preset:rose');
+  assert.equal(saved.E90211, 'preset:pig');
 });
 
 test('launcher locks avatar writes while an upload is in flight', async t => {
@@ -482,7 +485,7 @@ test('launcher locks avatar writes while an upload is in flight', async t => {
   };
 
   renderMain().props.onClick({ stopPropagation() {} });
-  find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('更换用户头像')).props.onClick();
+  find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('设置头像')).props.onClick();
   const input = find(menuTree(), (n) => n.type === 'input' && n.props?.type === 'file');
   input.props.onChange({
     target: { value: 'first.png', files: [{ name: 'first.png', type: 'image/png', size: 1024, __dataUrl: validPngDataUrl }] },
@@ -574,7 +577,7 @@ test('launcher resizes uploaded avatar images through canvas before persisting',
     return menuEl.type(menuEl.props);
   };
   renderMain().props.onClick({ stopPropagation() {} });
-  find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('更换用户头像')).props.onClick();
+  find(menuTree(), (n) => n.type === 'button' && panel.text(n).includes('设置头像')).props.onClick();
   find(menuTree(), (n) => n.type === 'input' && n.props?.type === 'file').props.onChange({
     target: { value: 'photo.png', files: [{ name: 'photo.png', type: 'image/png', size: 2048, __dataUrl: sourcePng }] },
   });

@@ -1343,41 +1343,16 @@ window.__ModuleLoader__.load({
       .fiam-mosaic-avatar {
         display: block;
         border-radius: 26%;
+        flex-shrink: 0;
         transition: filter 220ms ease, opacity 220ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
         box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-border-l2) 45%, transparent);
+      }
+      .fiam-mosaic-avatar-circle {
+        border-radius: 50%;
       }
       .fiam-custom-avatar {
         object-fit: cover;
         background: var(--dsw-alias-bg-layer-2);
-      }
-      .fiam-avatar-tone-cobalt {
-        --fiam-avatar-base: var(--dsw-alias-state-business-primary);
-      }
-      .fiam-avatar-tone-emerald {
-        --fiam-avatar-base: var(--dsw-alias-state-success-primary);
-      }
-      .fiam-avatar-tone-amber {
-        --fiam-avatar-base: var(--dsw-alias-state-warn-primary);
-      }
-      .fiam-avatar-tone-rose {
-        --fiam-avatar-base: var(--dsw-alias-state-error-primary);
-      }
-      .fiam-avatar-tone-violet {
-        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-business-primary) 62%, var(--dsw-alias-state-error-primary));
-      }
-      .fiam-avatar-tone-indigo {
-        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-business-primary) 82%, var(--dsw-alias-state-error-primary));
-      }
-      .fiam-avatar-tone-coral {
-        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-error-primary) 64%, var(--dsw-alias-state-warn-primary));
-      }
-      .fiam-avatar-tone-teal {
-        --fiam-avatar-base: color-mix(in srgb, var(--dsw-alias-state-success-primary) 58%, var(--dsw-alias-state-business-primary));
-      }
-      .fiam-mosaic-avatar:not(.fiam-custom-avatar) {
-        --fiam-avatar-bg: color-mix(in srgb, var(--fiam-avatar-base) 14%, var(--dsw-alias-bg-layer-1));
-        --fiam-avatar-fg: var(--fiam-avatar-base);
-        --fiam-avatar-accent: color-mix(in srgb, var(--fiam-avatar-base) 55%, var(--dsw-alias-label-primary));
       }
       .fiam-mosaic-avatar-muted {
         filter: saturate(0.32) brightness(0.96);
@@ -1475,16 +1450,18 @@ window.__ModuleLoader__.load({
         position: absolute;
         bottom: calc(100% + 10px);
         left: 0;
-        right: 0;
-        width: auto;
-        min-width: 256px;
-        max-width: 100%;
+        right: auto;
+        width: 356px;
+        max-width: min(364px, calc(100vw - 24px));
         box-sizing: border-box;
-        background: var(--dsw-alias-bg-layer-1);
+        background: var(--dsw-alias-bg-layer-2);
         border: 0.5px solid var(--dsw-alias-border-l3);
-        border-radius: var(--dsw-radius-xl, 14px);
-        box-shadow: var(--dsw-elevation-prominent, 0 16px 36px -6px rgba(9, 25, 56, 0.2), 0 4px 12px rgba(9, 25, 56, 0.08));
-        padding: 12px;
+        border-radius: var(--dsw-radius-xl, 18px);
+        box-shadow: var(--dsw-elevation-prominent, 0 18px 44px -10px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent), 0 4px 12px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent));
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
         z-index: 950;
         font: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
@@ -1496,16 +1473,69 @@ window.__ModuleLoader__.load({
         left: calc(100% + 10px);
         right: auto;
         bottom: 0;
-        width: 266px;
-        max-width: 286px;
+        width: 356px;
+        max-width: min(364px, calc(100vw - 68px));
       }
       .fiam-launcher-menu-header {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding-bottom: 10px;
-        margin-bottom: 10px;
-        border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+        gap: 11px;
+        padding: 12px 14px;
+        background: var(--dsw-alias-bg-layer-1);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+        border-radius: var(--dsw-radius-lg, 13px);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+      }
+      .fiam-launcher-header-avatar-btn {
+        position: relative;
+        border: none;
+        padding: 0;
+        background: transparent;
+        cursor: pointer;
+        border-radius: 50%;
+        flex-shrink: 0;
+        display: inline-flex;
+        transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .fiam-launcher-header-avatar-btn:hover {
+        transform: scale(1.04);
+      }
+      .fiam-launcher-header-avatar-btn:focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 2px;
+      }
+      .fiam-launcher-header-edit-dot {
+        position: absolute;
+        right: -2px;
+        bottom: -2px;
+        width: 17px;
+        height: 17px;
+        border-radius: 50%;
+        background: var(--dsw-alias-bg-layer-1);
+        border: 1px solid var(--dsw-alias-border-l3);
+        color: var(--dsw-alias-label-secondary);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 1px 4px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
+        pointer-events: none;
+      }
+      .fiam-launcher-zodiac-pill {
+        border: none;
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+        color: var(--dsw-alias-state-business-primary);
+        font: var(--dsw-font-xxs-12);
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: pointer;
+        transition: background-color 140ms ease;
+      }
+      .fiam-launcher-zodiac-pill:hover {
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
       }
       @keyframes fiam-picker-in {
         from { opacity: 0; transform: translateY(-4px); }
@@ -1523,7 +1553,6 @@ window.__ModuleLoader__.load({
         border: 0;
       }
       .fiam-avatar-toggle-chevron {
-        margin-left: auto;
         color: var(--dsw-alias-label-tertiary);
         flex-shrink: 0;
         transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms ease;
@@ -1533,14 +1562,14 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-state-business-primary);
       }
       .fiam-avatar-picker {
-        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 88%, transparent);
-        border: 0.5px solid var(--dsw-alias-border-l3);
+        background: var(--dsw-alias-bg-layer-2);
+        border: 0.5px solid var(--dsw-alias-border-l4);
         border-radius: var(--dsw-radius-lg, 12px);
-        padding: 10px;
-        margin: 4px 0 6px;
+        padding: 11px;
+        margin: 4px 4px 6px;
         display: flex;
         flex-direction: column;
-        gap: 9px;
+        gap: 10px;
         animation: fiam-picker-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
         transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
       }
@@ -1552,26 +1581,26 @@ window.__ModuleLoader__.load({
       .fiam-avatar-preview-bar {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 7px 8px;
-        border-radius: var(--dsw-radius-md, 9px);
+        gap: 11px;
+        padding: 8px 10px;
+        border-radius: var(--dsw-radius-md, 10px);
         background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l4);
       }
       .fiam-avatar-preview-thumb {
-        width: 40px;
-        height: 40px;
-        border-radius: 11px;
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
         flex-shrink: 0;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
+        box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
       }
       .fiam-avatar-preview-meta {
         display: flex;
         flex-direction: column;
-        gap: 2px;
+        gap: 3px;
         min-width: 0;
         flex: 1;
       }
@@ -1582,8 +1611,8 @@ window.__ModuleLoader__.load({
         min-width: 0;
       }
       .fiam-avatar-preview-title {
-        font-size: 12px;
-        font-weight: 600;
+        font-size: 13px;
+        font-weight: 700;
         color: var(--dsw-alias-label-primary);
         white-space: nowrap;
         overflow: hidden;
@@ -1592,7 +1621,7 @@ window.__ModuleLoader__.load({
       .fiam-avatar-preview-badge {
         display: inline-flex;
         align-items: center;
-        padding: 1px 5px;
+        padding: 1px 6px;
         border-radius: 999px;
         font-size: 10px;
         font-weight: 600;
@@ -1605,6 +1634,9 @@ window.__ModuleLoader__.load({
         font-size: 11px;
         color: var(--dsw-alias-label-secondary);
         line-height: 1.3;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .fiam-avatar-grid {
         display: grid;
@@ -1613,19 +1645,23 @@ window.__ModuleLoader__.load({
       }
       .fiam-avatar-option {
         position: relative;
-        display: inline-flex;
+        display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
-        padding: 4px;
-        border-radius: var(--dsw-radius-md, 9px);
-        border: 1.5px solid var(--dsw-alias-border-l4);
+        gap: 4px;
+        padding: 6px 4px 5px;
+        border-radius: var(--dsw-radius-md, 11px);
+        border: 1.5px solid transparent;
         background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-secondary);
         cursor: pointer;
-        transition: border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background-color 140ms ease;
+        transition: border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background-color 140ms ease, color 140ms ease;
       }
       .fiam-avatar-option:hover:not(:disabled) {
         border-color: var(--dsw-alias-border-l2);
-        transform: translateY(-1px);
+        color: var(--dsw-alias-label-primary);
+        transform: translateY(-1.5px);
         box-shadow: 0 3px 8px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
       }
       .fiam-avatar-option:disabled {
@@ -1638,13 +1674,20 @@ window.__ModuleLoader__.load({
       }
       .fiam-avatar-option.is-active {
         border-color: var(--dsw-alias-state-business-primary);
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 6%, var(--dsw-alias-bg-layer-1));
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
+        color: var(--dsw-alias-state-business-primary);
+      }
+      .fiam-avatar-option-label {
+        font-size: 10.5px;
+        font-weight: 600;
+        line-height: 1.1;
+        letter-spacing: 0.02em;
       }
       .fiam-avatar-option-check {
         position: absolute;
-        top: -4px;
-        right: -4px;
+        top: 3px;
+        right: 3px;
         width: 14px;
         height: 14px;
         border-radius: 50%;
@@ -1658,10 +1701,10 @@ window.__ModuleLoader__.load({
       }
       .fiam-avatar-upload-btn {
         width: 100%;
-        height: 30px;
-        border-radius: var(--dsw-radius-md, 8px);
+        height: 34px;
+        border-radius: var(--dsw-radius-md, 9px);
         border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 46%, var(--dsw-alias-border-l2));
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 7%, var(--dsw-alias-bg-layer-1));
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 6%, var(--dsw-alias-bg-layer-1));
         color: var(--dsw-alias-state-business-primary);
         font: var(--dsw-font-xxs-12);
         font-weight: 600;
@@ -1676,7 +1719,7 @@ window.__ModuleLoader__.load({
       .fiam-avatar-upload-btn:hover:not(:disabled) {
         border-style: solid;
         border-color: var(--dsw-alias-state-business-primary);
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 13%, var(--dsw-alias-bg-layer-1));
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
       }
       .fiam-avatar-upload-btn:focus-visible {
         outline: 2px solid var(--dsw-alias-state-business-primary);
@@ -1689,12 +1732,12 @@ window.__ModuleLoader__.load({
       .fiam-avatar-picker-actions {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
       }
       .fiam-avatar-picker-btn {
         flex: 1;
-        height: 27px;
-        border-radius: var(--dsw-radius-sm, 7px);
+        height: 31px;
+        border-radius: var(--dsw-radius-sm, 8px);
         border: 0.5px solid var(--dsw-alias-border-l3);
         background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-primary);
@@ -1737,11 +1780,11 @@ window.__ModuleLoader__.load({
         flex: 1;
       }
       .fiam-launcher-menu-username {
-        font-size: 14px;
+        font-size: 15px;
         font-weight: 700;
         letter-spacing: -0.01em;
         color: var(--dsw-alias-label-primary);
-        line-height: 1.2;
+        line-height: 1.25;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -1750,16 +1793,16 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        font-size: 11px;
+        font-size: 11.5px;
         color: var(--dsw-alias-label-secondary);
         line-height: 1.2;
       }
       .fiam-launcher-identity-section {
-        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent);
-        border: 0.5px solid var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.06));
-        border-radius: var(--dsw-radius-md, 10px);
-        padding: 9px 11px;
-        margin-bottom: 8px;
+        background: var(--dsw-alias-bg-layer-1);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+        border-radius: var(--dsw-radius-lg, 13px);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+        padding: 10px 14px;
         display: flex;
         flex-direction: column;
         gap: 7px;
@@ -1775,14 +1818,61 @@ window.__ModuleLoader__.load({
         white-space: nowrap;
       }
       .fiam-launcher-card-section {
-        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent);
-        border: 0.5px solid var(--dsw-alias-border-l4, rgba(0, 0, 0, 0.06));
-        border-radius: var(--dsw-radius-md, 10px);
-        padding: 9px 11px;
-        margin-bottom: 8px;
+        background: var(--dsw-alias-bg-layer-1);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+        border-radius: var(--dsw-radius-lg, 13px);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+        padding: 12px 14px;
         display: flex;
         flex-direction: column;
-        gap: 7px;
+        gap: 10px;
+      }
+      .fiam-launcher-metrics-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .fiam-launcher-metric {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+      .fiam-launcher-metric-label {
+        font-size: 11px;
+        color: var(--dsw-alias-label-secondary);
+        line-height: 1.3;
+      }
+      .fiam-launcher-metric-value {
+        font-size: 13.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--dsw-alias-label-primary);
+        line-height: 1.3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .fiam-launcher-device-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 0.5px solid var(--dsw-alias-border-l4);
+        font-size: var(--dsw-font-xxs-12);
+        line-height: 1.35;
+        min-width: 0;
+      }
+      .fiam-launcher-menu-actions-card {
+        background: var(--dsw-alias-bg-layer-1);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+        border-radius: var(--dsw-radius-lg, 13px);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
       }
       .fiam-launcher-menu-row {
         display: flex;
@@ -1810,19 +1900,19 @@ window.__ModuleLoader__.load({
       }
       .fiam-launcher-menu-divider {
         height: 0.5px;
-        margin: 4px 2px;
-        background: var(--dsw-alias-border-l3);
+        margin: 4px 10px;
+        background: var(--dsw-alias-border-l4);
       }
       .fiam-launcher-menu-item {
         display: flex;
         align-items: center;
-        gap: 9px;
+        gap: 10px;
         width: 100%;
         box-sizing: border-box;
-        padding: 8px 10px;
+        padding: 9px 10px;
         border: none;
         background: transparent;
-        border-radius: var(--dsw-radius-md, 8px);
+        border-radius: var(--dsw-radius-md, 9px);
         color: var(--dsw-alias-label-primary);
         font: var(--dsw-font-xs-13);
         font-weight: 500;
@@ -1834,13 +1924,28 @@ window.__ModuleLoader__.load({
         transition: background-color 150ms ease, color 150ms ease;
       }
       .fiam-launcher-menu-item:hover {
-        background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
+        background: var(--dsw-alias-button-floating-hover);
       }
       .fiam-launcher-menu-item.danger {
         color: var(--dsw-alias-state-error-primary);
       }
       .fiam-launcher-menu-item.danger:hover {
         background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+      }
+      .fiam-launcher-item-label {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .fiam-launcher-item-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--dsw-alias-label-tertiary);
+        flex-shrink: 0;
       }
       .fiam-launcher-item-icon {
         display: flex;
@@ -2047,41 +2152,21 @@ window.__ModuleLoader__.load({
       return h('img', { src: ASSISTANT_AVATAR, alt: '', width: size, height: size, 'aria-hidden': 'true' });
     }
 
-    // 默认马赛克风格 SVG 用户头像（5×5 左右对称像素阵，3 列镜像展开为 5 列：0=底色 1=主色 2=点缀色）。
-    // 色板统一由宿主语义 Token 派生，预设只保存图形编号、文案与半幅像素阵。
+    // 可爱十二生肖纯矢量 SVG 用户头像预设（内部保留 MOSAIC_AVATAR_PRESETS / UserMosaicAvatar 符号以兼容既有调用）。
+    // 全部采用寓意吉祥的非颜色命名。
     const MOSAIC_AVATAR_PRESETS = Object.freeze([
-      Object.freeze({
-        id: 'cobalt', label: '科技蓝',
-        half: [0, 1, 1, 1, 2, 1, 1, 1, 2, 0, 1, 1, 1, 0, 2],
-      }),
-      Object.freeze({
-        id: 'emerald', label: '翡翠绿',
-        half: [1, 0, 1, 1, 2, 0, 0, 1, 1, 1, 1, 2, 0, 1, 0],
-      }),
-      Object.freeze({
-        id: 'amber', label: '琥珀金',
-        half: [0, 1, 2, 1, 1, 0, 1, 2, 1, 0, 1, 0, 1, 1, 2],
-      }),
-      Object.freeze({
-        id: 'violet', label: '紫罗兰',
-        half: [1, 1, 0, 0, 2, 1, 1, 1, 1, 1, 0, 2, 0, 1, 1],
-      }),
-      Object.freeze({
-        id: 'coral', label: '珊瑚橙',
-        half: [0, 0, 1, 1, 1, 2, 1, 2, 1, 1, 0, 1, 0, 1, 0],
-      }),
-      Object.freeze({
-        id: 'teal', label: '青碧色',
-        half: [1, 2, 0, 1, 0, 1, 0, 1, 2, 1, 1, 0, 1, 0, 1],
-      }),
-      Object.freeze({
-        id: 'indigo', label: '靛青蓝',
-        half: [0, 1, 0, 1, 1, 1, 2, 0, 1, 1, 2, 1, 0, 1, 2],
-      }),
-      Object.freeze({
-        id: 'rose', label: '玫瑰红',
-        half: [1, 0, 2, 0, 1, 1, 1, 1, 2, 0, 2, 1, 1, 0, 0],
-      }),
+      Object.freeze({ id: 'rat', short: '福鼠', label: '福鼠纳吉', blessing: '机灵聚福 · 财源广进', bgFrom: '#FFF3DC', bgTo: '#FFD99E', halo: '#FFFBF0' }),
+      Object.freeze({ id: 'ox', short: '福牛', label: '福牛耕春', blessing: '勤勉丰年 · 牛气冲天', bgFrom: '#FFEBD9', bgTo: '#FFC89C', halo: '#FFF8F0' }),
+      Object.freeze({ id: 'tiger', short: '瑞虎', label: '瑞虎生威', blessing: '福运亨通 · 如虎添翼', bgFrom: '#FFF1CE', bgTo: '#FFCA73', halo: '#FFFDF2' }),
+      Object.freeze({ id: 'rabbit', short: '玉兔', label: '玉兔呈祥', blessing: '温润安康 · 前途似锦', bgFrom: '#FFE8F0', bgTo: '#FFC2D9', halo: '#FFF7FA' }),
+      Object.freeze({ id: 'dragon', short: '祥龙', label: '祥龙献瑞', blessing: '鸿运当头 · 龙腾四海', bgFrom: '#DDFBF0', bgTo: '#9BE8CE', halo: '#F2FFF9' }),
+      Object.freeze({ id: 'snake', short: '灵蛇', label: '灵蛇启运', blessing: '睿智顺遂 · 生生不息', bgFrom: '#E3F8F5', bgTo: '#A7E6DF', halo: '#F5FFFE' }),
+      Object.freeze({ id: 'horse', short: '骏马', label: '骏马奔腾', blessing: '马到成功 · 一马当先', bgFrom: '#FDECD8', bgTo: '#F5C493', halo: '#FFF9F2' }),
+      Object.freeze({ id: 'goat', short: '喜羊', label: '喜羊开泰', blessing: '三阳开泰 · 祥和顺意', bgFrom: '#EAF7FF', bgTo: '#BAE2FF', halo: '#F7FCFF' }),
+      Object.freeze({ id: 'monkey', short: '灵猴', label: '灵猴献瑞', blessing: '聪慧敏捷 · 喜乐无忧', bgFrom: '#FFF4D6', bgTo: '#FFD584', halo: '#FFFDF5' }),
+      Object.freeze({ id: 'rooster', short: '吉鸡', label: '吉鸡报晓', blessing: '吉星高照 · 大吉大利', bgFrom: '#FFF0E6', bgTo: '#FFCAA8', halo: '#FFFBF7' }),
+      Object.freeze({ id: 'dog', short: '旺犬', label: '旺犬护福', blessing: '旺福安康 · 忠厚顺遂', bgFrom: '#FFF3DF', bgTo: '#FFCE8A', halo: '#FFFDF7' }),
+      Object.freeze({ id: 'pig', short: '福猪', label: '福猪满堂', blessing: '福气满满 · 诸事顺遂', bgFrom: '#FFEAF1', bgTo: '#FFC2D6', halo: '#FFF9FB' }),
     ]);
 
     function hashAvatarSeed(input) {
@@ -2095,21 +2180,9 @@ window.__ModuleLoader__.load({
     }
 
     function buildSeededMosaicSpec(seedText) {
-      let state = hashAvatarSeed(seedText) || 1;
-      const palette = MOSAIC_AVATAR_PRESETS[state % MOSAIC_AVATAR_PRESETS.length];
-      const half = [];
-      let filled = 0;
-      for (let i = 0; i < 15; i += 1) {
-        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-        const bit = (state >>> 28) & 3;
-        const cell = bit === 0 ? 0 : (bit === 3 ? 2 : 1);
-        if (cell !== 0) filled += 1;
-        half.push(cell);
-      }
-      if (filled < 6) {
-        half[1] = 1; half[4] = 2; half[6] = 1; half[7] = 1; half[10] = 2; half[13] = 1;
-      }
-      return { id: `seed:${seedText}`, tone: palette.id, label: '随机马赛克', half };
+      const state = hashAvatarSeed(seedText) || 1;
+      const preset = MOSAIC_AVATAR_PRESETS[state % MOSAIC_AVATAR_PRESETS.length];
+      return { ...preset, id: `seed:${seedText}`, zodiacId: preset.id };
     }
 
     function avatarAccountKey(view) {
@@ -2248,7 +2321,7 @@ window.__ModuleLoader__.load({
         }
         if (choice.startsWith('preset:')) {
           const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === choice.slice(7));
-          if (preset) return { ...preset, kind: 'preset', choice };
+          if (preset) return { ...preset, kind: 'preset', zodiacId: preset.id, choice };
         }
         if (choice.startsWith('seed:') && choice.length > 5) {
           return { ...buildSeededMosaicSpec(choice.slice(5)), kind: 'seed', choice };
@@ -2256,7 +2329,7 @@ window.__ModuleLoader__.load({
       }
       const key = avatarAccountKey(view);
       const preset = MOSAIC_AVATAR_PRESETS[hashAvatarSeed(key) % MOSAIC_AVATAR_PRESETS.length];
-      return { ...preset, kind: 'preset', choice: `preset:${preset.id}`, isDefault: true };
+      return { ...preset, kind: 'preset', zodiacId: preset.id, choice: `preset:${preset.id}`, isDefault: true };
     }
 
     function generateRandomAvatarChoice(currentChoice) {
@@ -2268,8 +2341,300 @@ window.__ModuleLoader__.load({
       return `seed:${Date.now().toString(16)}`;
     }
 
-    function UserMosaicAvatar({ spec, size = 32, grayscale = false }) {
+    function renderZodiacEyes(lx, rx, y, r = 3.15) {
+      return [
+        h('ellipse', { key: 'el', cx: lx, cy: y, rx: r, ry: r * 1.12, fill: '#241714' }),
+        h('ellipse', { key: 'er', cx: rx, cy: y, rx: r, ry: r * 1.12, fill: '#241714' }),
+        h('ellipse', { key: 'rl', cx: lx, cy: y + r * 0.48, rx: r * 0.52, ry: r * 0.24, fill: '#6B4A3E', opacity: 0.55 }),
+        h('ellipse', { key: 'rr', cx: rx, cy: y + r * 0.48, rx: r * 0.52, ry: r * 0.24, fill: '#6B4A3E', opacity: 0.55 }),
+        h('circle', { key: 'hl1', cx: lx - r * 0.34, cy: y - r * 0.36, r: r * 0.42, fill: '#FFFFFF' }),
+        h('circle', { key: 'hr1', cx: rx - r * 0.34, cy: y - r * 0.36, r: r * 0.42, fill: '#FFFFFF' }),
+        h('circle', { key: 'hl2', cx: lx + r * 0.36, cy: y + r * 0.32, r: r * 0.19, fill: '#FFFFFF', opacity: 0.9 }),
+        h('circle', { key: 'hr2', cx: rx + r * 0.36, cy: y + r * 0.32, r: r * 0.19, fill: '#FFFFFF', opacity: 0.9 }),
+      ];
+    }
+
+    function renderZodiacCheeks(lx, rx, y, rxR = 4.3, ryR = 2.4, fill = '#FF8FA3', opacity = 0.52) {
+      return [
+        h('ellipse', { key: 'cl', cx: lx, cy: y, rx: rxR, ry: ryR, fill, opacity }),
+        h('ellipse', { key: 'cr', cx: rx, cy: y, rx: rxR, ry: ryR, fill, opacity }),
+      ];
+    }
+
+    function renderZodiacBell(cx, cy, goldGradUrl) {
+      return [
+        h('path', { key: 'bc', d: `M${cx - 8} ${cy - 2} Q${cx} ${cy + 3.2} ${cx + 8} ${cy - 2}`, fill: 'none', stroke: '#E04848', strokeWidth: 3.4, strokeLinecap: 'round' }),
+        h('circle', { key: 'bb', cx, cy: cy + 3.2, r: 3.4, fill: goldGradUrl, stroke: '#C27D16', strokeWidth: 0.7 }),
+        h('line', { key: 'bl', x1: cx - 2.1, y1: cy + 3.7, x2: cx + 2.1, y2: cy + 3.7, stroke: '#A66510', strokeWidth: 0.8, strokeLinecap: 'round' }),
+        h('circle', { key: 'bd', cx, cy: cy + 4.4, r: 0.8, fill: '#8C510A' }),
+        h('circle', { key: 'bh', cx: cx - 1.1, cy: cy + 1.9, r: 0.9, fill: '#FFF8D6', opacity: 0.9 }),
+      ];
+    }
+
+    function renderZodiacSparkles(fill = '#FFFFFF') {
+      return [
+        h('path', { key: 'sp1', d: 'M11 12l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z', fill, opacity: 0.65 }),
+        h('circle', { key: 'sp2', cx: 53, cy: 14, r: 1.4, fill, opacity: 0.55 }),
+        h('circle', { key: 'sp3', cx: 55.5, cy: 18.5, r: 0.8, fill, opacity: 0.45 }),
+      ];
+    }
+
+    function renderZodiacArtwork(zodiacId, goldGradUrl) {
+      switch (zodiacId) {
+        case 'rat':
+          return [
+            ...renderZodiacSparkles('#FFFDF5'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56, rx: 15, ry: 4, fill: '#C98A3E', opacity: 0.22 }),
+            h('circle', { key: 'el', cx: 17, cy: 20, r: 11, fill: '#A5B4C9', stroke: '#7A8CA6', strokeWidth: 1 }),
+            h('circle', { key: 'er', cx: 47, cy: 20, r: 11, fill: '#A5B4C9', stroke: '#7A8CA6', strokeWidth: 1 }),
+            h('circle', { key: 'eil', cx: 17.6, cy: 20.6, r: 6.8, fill: '#FFB8C4' }),
+            h('circle', { key: 'eir', cx: 46.4, cy: 20.6, r: 6.8, fill: '#FFB8C4' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 36.5, rx: 18.5, ry: 16, fill: '#C4D0E0' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 34.5, rx: 16.5, ry: 13.5, fill: '#DCE5F2' }),
+            h('ellipse', { key: 'h3', cx: 32, cy: 41.5, rx: 13.5, ry: 9.8, fill: '#F8FAFC' }),
+            h('circle', { key: 'fd1', cx: 32, cy: 25, r: 2.2, fill: '#E54D4D' }),
+            h('circle', { key: 'fd2', cx: 32, cy: 25, r: 1, fill: '#FFE082' }),
+            ...renderZodiacEyes(24.5, 39.5, 34.5, 3.1),
+            ...renderZodiacCheeks(18.5, 45.5, 39.5, 4.4, 2.5),
+            h('ellipse', { key: 'n1', cx: 32, cy: 39.5, rx: 2.7, ry: 1.9, fill: '#F47A92' }),
+            h('ellipse', { key: 'n2', cx: 31.3, cy: 38.9, rx: 0.9, ry: 0.5, fill: '#FFD1DC' }),
+            h('path', { key: 'm', d: 'M29 42.3 Q32 45 35 42.3', fill: 'none', stroke: '#6E5252', strokeWidth: 1.35, strokeLinecap: 'round' }),
+            h('path', { key: 'w', d: 'M13 38.5 L18.5 39.5 M13.5 42 L18.5 41.5 M51 38.5 L45.5 39.5 M50.5 42 L45.5 41.5', stroke: '#8A9BB3', strokeWidth: 1.15, strokeLinecap: 'round' }),
+            h('path', { key: 'ing1', d: 'M23 51.5 Q32 56.8 41 51.5 L39 48.5 Q32 51 25 48.5 Z', fill: goldGradUrl, stroke: '#C27D16', strokeWidth: 0.8 }),
+            h('ellipse', { key: 'ing2', cx: 32, cy: 48.8, rx: 4.2, ry: 2.2, fill: '#FFF0A6', stroke: '#C27D16', strokeWidth: 0.7 }),
+          ];
+        case 'ox':
+          return [
+            ...renderZodiacSparkles('#FFF9F0'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56, rx: 16, ry: 4, fill: '#B86B35', opacity: 0.2 }),
+            h('path', { key: 'hl', d: 'M18 22 C11 19 10 10.5 15.5 9 C16 14 19 16.5 23 17.5 Z', fill: '#FFF7E6', stroke: '#D9A76A', strokeWidth: 1 }),
+            h('path', { key: 'hr', d: 'M46 22 C53 19 54 10.5 48.5 9 C48 14 45 16.5 41 17.5 Z', fill: '#FFF7E6', stroke: '#D9A76A', strokeWidth: 1 }),
+            h('ellipse', { key: 'el', cx: 14, cy: 27.5, rx: 6.5, ry: 3.8, transform: 'rotate(-18 14 27.5)', fill: '#B57142' }),
+            h('ellipse', { key: 'eil', cx: 14.5, cy: 27.8, rx: 3.8, ry: 1.9, transform: 'rotate(-18 14.5 27.8)', fill: '#FFB9C4' }),
+            h('ellipse', { key: 'er', cx: 50, cy: 27.5, rx: 6.5, ry: 3.8, transform: 'rotate(18 50 27.5)', fill: '#B57142' }),
+            h('ellipse', { key: 'eir', cx: 49.5, cy: 27.8, rx: 3.8, ry: 1.9, transform: 'rotate(18 49.5 27.8)', fill: '#FFB9C4' }),
+            h('rect', { key: 'h1', x: 14.5, y: 17.5, width: 35, height: 33, rx: 16, fill: '#C9824D' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 29, rx: 15, ry: 10.5, fill: '#DC9864' }),
+            h('path', { key: 'p1', d: 'M28 17.5 Q32 23 36 17.5', fill: '#9E5B2D' }),
+            h('path', { key: 'p2', d: 'M36 18.5 C43 18.5 48 22 47 28 C42 29 37 25 36 18.5 Z', fill: '#9E5B2D', opacity: 0.85 }),
+            ...renderZodiacEyes(24, 40, 31.5, 3.0),
+            ...renderZodiacCheeks(18.5, 45.5, 36.5, 3.8, 2.2),
+            h('ellipse', { key: 'sn1', cx: 32, cy: 42.5, rx: 13.8, ry: 8.5, fill: '#FFD3C9' }),
+            h('ellipse', { key: 'sn2', cx: 32, cy: 40.5, rx: 10, ry: 4.5, fill: '#FFE6E0', opacity: 0.7 }),
+            h('ellipse', { key: 'nl', cx: 27.5, cy: 41.5, rx: 1.7, ry: 2.2, fill: '#B5655C' }),
+            h('ellipse', { key: 'nr', cx: 36.5, cy: 41.5, rx: 1.7, ry: 2.2, fill: '#B5655C' }),
+            h('path', { key: 'm', d: 'M29.2 46 Q32 48.2 34.8 46', fill: 'none', stroke: '#9C5048', strokeWidth: 1.35, strokeLinecap: 'round' }),
+            ...renderZodiacBell(32, 52, goldGradUrl),
+          ];
+        case 'tiger':
+          return [
+            ...renderZodiacSparkles('#FFFDF2'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56, rx: 16, ry: 4, fill: '#C97316', opacity: 0.22 }),
+            h('circle', { key: 'el', cx: 17.5, cy: 19.5, r: 7.5, fill: '#F29132' }),
+            h('circle', { key: 'er', cx: 46.5, cy: 19.5, r: 7.5, fill: '#F29132' }),
+            h('circle', { key: 'eil', cx: 17.8, cy: 19.8, r: 4.2, fill: '#FFE2B3' }),
+            h('circle', { key: 'eir', cx: 46.2, cy: 19.8, r: 4.2, fill: '#FFE2B3' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 35, rx: 19.5, ry: 17, fill: '#F79B3B' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 32.5, rx: 17, ry: 13.5, fill: '#FFAE52' }),
+            h('ellipse', { key: 'ch1', cx: 24, cy: 42.5, rx: 9, ry: 7.2, fill: '#FFF8EB' }),
+            h('ellipse', { key: 'ch2', cx: 40, cy: 42.5, rx: 9, ry: 7.2, fill: '#FFF8EB' }),
+            h('ellipse', { key: 'ch3', cx: 32, cy: 44, rx: 11.5, ry: 7, fill: '#FFF8EB' }),
+            h('path', { key: 'wang', d: 'M27.5 21.8 H36.5 M28.8 24.8 H35.2 M27.5 27.8 H36.5 M32 21.8 V28.2', stroke: '#6B3510', strokeWidth: 1.65, strokeLinecap: 'round' }),
+            h('path', { key: 'st', d: 'M13.5 32.5 L18.5 33.8 M13 36.5 L17.8 37.2 M50.5 32.5 L45.5 33.8 M51 36.5 L46.2 37.2', stroke: '#6B3510', strokeWidth: 1.8, strokeLinecap: 'round' }),
+            ...renderZodiacEyes(23.8, 40.2, 34.5, 3.1),
+            ...renderZodiacCheeks(18, 46, 39.8, 4.1, 2.3),
+            h('path', { key: 'n', d: 'M29.4 38.8 Q32 37.8 34.6 38.8 L32 41.8 Z', fill: '#F27289' }),
+            h('path', { key: 'm', d: 'M32 41.8 V43.4 M28.6 44.2 Q30.3 46.2 32 43.8 Q33.7 46.2 35.4 44.2', fill: 'none', stroke: '#6B3510', strokeWidth: 1.4, strokeLinecap: 'round' }),
+            ...renderZodiacBell(32, 52.5, goldGradUrl),
+          ];
+        case 'rabbit':
+          return [
+            ...renderZodiacSparkles('#FFFFFF'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 15, ry: 3.8, fill: '#D96B93', opacity: 0.2 }),
+            h('ellipse', { key: 'el', cx: 23.5, cy: 17.5, rx: 5.5, ry: 13.5, transform: 'rotate(-10 23.5 17.5)', fill: '#FFFFFF', stroke: '#E8D4DC', strokeWidth: 1 }),
+            h('ellipse', { key: 'eil', cx: 23.7, cy: 18.2, rx: 2.9, ry: 9.2, transform: 'rotate(-10 23.7 18.2)', fill: '#FFB3C9' }),
+            h('ellipse', { key: 'er', cx: 41.5, cy: 18, rx: 5.5, ry: 13.2, transform: 'rotate(14 41.5 18)', fill: '#FFFFFF', stroke: '#E8D4DC', strokeWidth: 1 }),
+            h('ellipse', { key: 'eir', cx: 41.3, cy: 18.7, rx: 2.9, ry: 9, transform: 'rotate(14 41.3 18.7)', fill: '#FFB3C9' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 39, rx: 18.2, ry: 15.2, fill: '#F5EEF2' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 38, rx: 17.2, ry: 14.2, fill: '#FFFFFF' }),
+            h('circle', { key: 'fl1', cx: 32, cy: 29.2, r: 1.5, fill: '#F45D7E' }),
+            h('circle', { key: 'fl2', cx: 30, cy: 30.2, r: 1.1, fill: '#FF9EB5' }),
+            h('circle', { key: 'fl3', cx: 34, cy: 30.2, r: 1.1, fill: '#FF9EB5' }),
+            ...renderZodiacEyes(24.5, 39.5, 37.5, 3.15),
+            ...renderZodiacCheeks(18.5, 45.5, 42, 4.6, 2.7, '#FF8AA8', 0.56),
+            h('ellipse', { key: 'n', cx: 32, cy: 40.8, rx: 2.2, ry: 1.5, fill: '#FF7C9E' }),
+            h('path', { key: 'm', d: 'M29.2 43.4 Q30.6 45.2 32 43.2 Q33.4 45.2 34.8 43.4', fill: 'none', stroke: '#855866', strokeWidth: 1.35, strokeLinecap: 'round' }),
+            h('path', { key: 'bow', d: 'M25.5 52.8 L32 54.5 L25.5 56.5 Z M38.5 52.8 L32 54.5 L38.5 56.5 Z', fill: '#F25A78' }),
+            h('circle', { key: 'bowc', cx: 32, cy: 54.6, r: 2.1, fill: '#FFD166' }),
+          ];
+        case 'dragon':
+          return [
+            ...renderZodiacSparkles('#FFFFFF'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 16, ry: 3.8, fill: '#1D8A6B', opacity: 0.22 }),
+            h('path', { key: 'hl', d: 'M22 21 C18.5 14 19 9.5 23 8.5 C22.5 12 24 14 26 15 M20.5 13 L16.5 12', fill: 'none', stroke: '#E5A22E', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('path', { key: 'hr', d: 'M42 21 C45.5 14 45 9.5 41 8.5 C41.5 12 40 14 38 15 M43.5 13 L47.5 12', fill: 'none', stroke: '#E5A22E', strokeWidth: 2.8, strokeLinecap: 'round', strokeLinejoin: 'round' }),
+            h('path', { key: 'el', d: 'M15 28 C10 25 10.5 34 16 35 Z', fill: '#32B88E' }),
+            h('path', { key: 'er', d: 'M49 28 C54 25 53.5 34 48 35 Z', fill: '#32B88E' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 36.5, rx: 18, ry: 15.8, fill: '#2FB087' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 34.8, rx: 16.4, ry: 13.8, fill: '#46C99E' }),
+            h('ellipse', { key: 'jaw', cx: 32, cy: 43.5, rx: 12.5, ry: 7.6, fill: '#FFF7D9' }),
+            h('path', { key: 'cr', d: 'M29 24.5 L32 20.5 L35 24.5 L32 26.8 Z', fill: goldGradUrl, stroke: '#C98318', strokeWidth: 0.6 }),
+            h('path', { key: 'wh', d: 'M16 41 C11 40.5 10.5 46 15.5 46.5 M48 41 C53 40.5 53.5 46 48.5 46.5', fill: 'none', stroke: '#F0B138', strokeWidth: 2.2, strokeLinecap: 'round' }),
+            ...renderZodiacEyes(24.5, 39.5, 34.5, 3.15),
+            ...renderZodiacCheeks(19, 45, 39.5, 4.1, 2.3, '#FF8FA3', 0.5),
+            h('circle', { key: 'nl', cx: 29.8, cy: 40.2, r: 1.2, fill: '#237D61' }),
+            h('circle', { key: 'nr', cx: 34.2, cy: 40.2, r: 1.2, fill: '#237D61' }),
+            h('path', { key: 'm', d: 'M27.8 44 Q32 47.4 36.2 44', fill: 'none', stroke: '#237D61', strokeWidth: 1.5, strokeLinecap: 'round' }),
+            h('circle', { key: 'pl1', cx: 32, cy: 52.8, r: 3.3, fill: goldGradUrl, stroke: '#C98318', strokeWidth: 0.7 }),
+            h('circle', { key: 'pl2', cx: 30.9, cy: 51.7, r: 1, fill: '#FFFCE0' }),
+          ];
+        case 'snake':
+          return [
+            ...renderZodiacSparkles('#FFFFFF'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 17, ry: 4, fill: '#1F8A82', opacity: 0.2 }),
+            h('ellipse', { key: 'bd1', cx: 32, cy: 49, rx: 18, ry: 8.5, fill: '#3CC2B4' }),
+            h('ellipse', { key: 'bd2', cx: 32, cy: 49.5, rx: 13.5, ry: 5.2, fill: '#FFF6D6' }),
+            h('path', { key: 'bd3', d: 'M20 51.5 Q32 55 44 51.5', fill: 'none', stroke: '#2BA397', strokeWidth: 1.3, opacity: 0.6 }),
+            h('path', { key: 'cr1', d: 'M27 21 C27 16 30 14.5 32 13 C34 14.5 37 16 37 21 Z', fill: goldGradUrl, stroke: '#C98318', strokeWidth: 0.7 }),
+            h('circle', { key: 'cr2', cx: 32, cy: 18, r: 1.4, fill: '#FF6B81' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 33.5, rx: 16.5, ry: 13.8, fill: '#46CFC0' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 31.5, rx: 14.6, ry: 11.4, fill: '#63DFD1' }),
+            h('ellipse', { key: 'jaw', cx: 32, cy: 39.5, rx: 11.2, ry: 6.2, fill: '#FFF8E1' }),
+            ...renderZodiacEyes(25, 39, 32.5, 3.2),
+            ...renderZodiacCheeks(19.5, 44.5, 37, 4.1, 2.3, '#FF8FA3', 0.55),
+            h('path', { key: 'm', d: 'M28.5 39.2 Q32 42.2 35.5 39.2', fill: 'none', stroke: '#1E7870', strokeWidth: 1.45, strokeLinecap: 'round' }),
+            h('path', { key: 'tg', d: 'M32 40.7 V43.6 M32 43.6 L30.7 45 M32 43.6 L33.3 45', fill: 'none', stroke: '#F46682', strokeWidth: 1.3, strokeLinecap: 'round' }),
+          ];
+        case 'horse':
+          return [
+            ...renderZodiacSparkles('#FFFDF8'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 15, ry: 3.8, fill: '#9E5624', opacity: 0.22 }),
+            h('path', { key: 'el', d: 'M18.5 23 L15 11.5 L24.5 17.5 Z', fill: '#B86B3B', stroke: '#8C4B22', strokeWidth: 0.9, strokeLinejoin: 'round' }),
+            h('path', { key: 'eil', d: 'M18.6 20.5 L16.8 14.5 L22 17.8 Z', fill: '#FFB9C4' }),
+            h('path', { key: 'er', d: 'M45.5 23 L49 11.5 L39.5 17.5 Z', fill: '#B86B3B', stroke: '#8C4B22', strokeWidth: 0.9, strokeLinejoin: 'round' }),
+            h('path', { key: 'eir', d: 'M45.4 20.5 L47.2 14.5 L42 17.8 Z', fill: '#FFB9C4' }),
+            h('rect', { key: 'h1', x: 16.5, y: 17.5, width: 31, height: 33.5, rx: 15, fill: '#C97B48' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 28, rx: 13.8, ry: 10, fill: '#DB8E5A' }),
+            h('path', { key: 'mane', d: 'M23 18.5 C26 11.5 35 11 40 16.5 C36 16.5 35 20.5 32 22.5 C29.5 20 26.5 20.5 23 18.5 Z', fill: '#FFE09E', stroke: '#C98732', strokeWidth: 0.8 }),
+            h('path', { key: 'star', d: 'M32 23.5 L34.2 28 L32 30.8 L29.8 28 Z', fill: '#FFF9EE' }),
+            ...renderZodiacEyes(24.2, 39.8, 32, 3.0),
+            ...renderZodiacCheeks(19.2, 44.8, 36.8, 3.6, 2.1),
+            h('ellipse', { key: 'sn', cx: 32, cy: 43.5, rx: 12.2, ry: 8, fill: '#FFE8D4' }),
+            h('circle', { key: 'nl', cx: 28.3, cy: 41.8, r: 1.4, fill: '#8C4B22' }),
+            h('circle', { key: 'nr', cx: 35.7, cy: 41.8, r: 1.4, fill: '#8C4B22' }),
+            h('path', { key: 'm', d: 'M29 46 Q32 48.3 35 46', fill: 'none', stroke: '#8C4B22', strokeWidth: 1.35, strokeLinecap: 'round' }),
+            ...renderZodiacBell(32, 52.5, goldGradUrl),
+          ];
+        case 'goat':
+          return [
+            ...renderZodiacSparkles('#FFFFFF'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 15, ry: 3.8, fill: '#3B82B6', opacity: 0.2 }),
+            h('path', { key: 'hl', d: 'M21 21 C14.5 18.5 14 11 19.5 11.5 C22.5 11.8 22 15.5 19.5 15.8', fill: 'none', stroke: '#E8B254', strokeWidth: 3.4, strokeLinecap: 'round' }),
+            h('path', { key: 'hr', d: 'M43 21 C49.5 18.5 50 11 44.5 11.5 C41.5 11.8 42 15.5 44.5 15.8', fill: 'none', stroke: '#E8B254', strokeWidth: 3.4, strokeLinecap: 'round' }),
+            h('ellipse', { key: 'el', cx: 14.5, cy: 32.5, rx: 6, ry: 3.5, transform: 'rotate(-26 14.5 32.5)', fill: '#FFE6D4' }),
+            h('ellipse', { key: 'eil', cx: 14.8, cy: 32.8, rx: 3.5, ry: 1.8, transform: 'rotate(-26 14.8 32.8)', fill: '#FFB3C1' }),
+            h('ellipse', { key: 'er', cx: 49.5, cy: 32.5, rx: 6, ry: 3.5, transform: 'rotate(26 49.5 32.5)', fill: '#FFE6D4' }),
+            h('ellipse', { key: 'eir', cx: 49.2, cy: 32.8, rx: 3.5, ry: 1.8, transform: 'rotate(26 49.2 32.8)', fill: '#FFB3C1' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 37.5, rx: 16.2, ry: 14.5, fill: '#FFF0E3' }),
+            h('circle', { key: 'w1', cx: 22.5, cy: 24.5, r: 6.2, fill: '#FFFFFF' }),
+            h('circle', { key: 'w2', cx: 32, cy: 21.5, r: 7.4, fill: '#FFFFFF' }),
+            h('circle', { key: 'w3', cx: 41.5, cy: 24.5, r: 6.2, fill: '#FFFFFF' }),
+            h('circle', { key: 'w4', cx: 27, cy: 26.2, r: 5, fill: '#FFFFFF' }),
+            h('circle', { key: 'w5', cx: 37, cy: 26.2, r: 5, fill: '#FFFFFF' }),
+            ...renderZodiacEyes(25.2, 38.8, 36.5, 3.0),
+            ...renderZodiacCheeks(19.5, 44.5, 41.2, 4.1, 2.3),
+            h('path', { key: 'n', d: 'M30 40.5 L34 40.5 L32 42.8 Z', fill: '#F48A9E' }),
+            h('path', { key: 'm', d: 'M29 44.2 Q30.5 46 32 44 Q33.5 46 35 44.2', fill: 'none', stroke: '#8C6258', strokeWidth: 1.35, strokeLinecap: 'round' }),
+            ...renderZodiacBell(32, 52.5, goldGradUrl),
+          ];
+        case 'monkey':
+          return [
+            ...renderZodiacSparkles('#FFFDF5'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 15, ry: 3.8, fill: '#B57526', opacity: 0.22 }),
+            h('circle', { key: 'el', cx: 13.5, cy: 33.5, r: 6.8, fill: '#9E6238' }),
+            h('circle', { key: 'eil', cx: 13.8, cy: 33.8, r: 3.9, fill: '#FFD9BE' }),
+            h('circle', { key: 'er', cx: 50.5, cy: 33.5, r: 6.8, fill: '#9E6238' }),
+            h('circle', { key: 'eir', cx: 50.2, cy: 33.8, r: 3.9, fill: '#FFD9BE' }),
+            h('path', { key: 'tuft', d: 'M31 16 C28.5 11.5 34 10 35.5 13.5 C37.5 11.5 39.5 14 36.5 17 Z', fill: '#9E6238' }),
+            h('circle', { key: 'h1', cx: 32, cy: 34.5, r: 17.8, fill: '#A8693E' }),
+            h('circle', { key: 'f1', cx: 25.5, cy: 32.5, r: 9.2, fill: '#FFE4CC' }),
+            h('circle', { key: 'f2', cx: 38.5, cy: 32.5, r: 9.2, fill: '#FFE4CC' }),
+            h('ellipse', { key: 'f3', cx: 32, cy: 40.5, rx: 14.5, ry: 10.2, fill: '#FFE4CC' }),
+            ...renderZodiacEyes(25, 39, 34, 3.15),
+            ...renderZodiacCheeks(19.2, 44.8, 39, 4.2, 2.3),
+            h('ellipse', { key: 'n', cx: 32, cy: 38.5, rx: 1.9, ry: 1.2, fill: '#8C4E27' }),
+            h('path', { key: 'm', d: 'M27.2 42.2 Q32 46.8 36.8 42.2', fill: 'none', stroke: '#8C4E27', strokeWidth: 1.5, strokeLinecap: 'round' }),
+            h('path', { key: 'pc1', d: 'M27 51.5 C27 47.5 30.5 46.5 32 48.2 C33.5 46.5 37 47.5 37 51.5 C37 54.5 33.5 56 32 56.5 C30.5 56 27 54.5 27 51.5 Z', fill: '#FF92A5' }),
+            h('path', { key: 'pc2', d: 'M29.5 48.5 C31.5 47.5 34.5 48.5 35 51', fill: 'none', stroke: '#FFD6DF', strokeWidth: 1.2, strokeLinecap: 'round' }),
+            h('ellipse', { key: 'lf1', cx: 26.5, cy: 53.5, rx: 2.8, ry: 1.4, transform: 'rotate(-25 26.5 53.5)', fill: '#4CB872' }),
+            h('ellipse', { key: 'lf2', cx: 37.5, cy: 53.5, rx: 2.8, ry: 1.4, transform: 'rotate(25 37.5 53.5)', fill: '#4CB872' }),
+          ];
+        case 'rooster':
+          return [
+            ...renderZodiacSparkles('#FFFFFF'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 15, ry: 3.8, fill: '#C96432', opacity: 0.2 }),
+            h('circle', { key: 'cb1', cx: 26, cy: 17.5, r: 4.8, fill: '#F05252' }),
+            h('circle', { key: 'cb2', cx: 32, cy: 14.5, r: 5.8, fill: '#FA6464' }),
+            h('circle', { key: 'cb3', cx: 38, cy: 17.5, r: 4.8, fill: '#F05252' }),
+            h('ellipse', { key: 'wl', cx: 14.5, cy: 40.5, rx: 5.2, ry: 7.8, transform: 'rotate(18 14.5 40.5)', fill: '#FFD36B' }),
+            h('ellipse', { key: 'wr', cx: 49.5, cy: 40.5, rx: 5.2, ry: 7.8, transform: 'rotate(-18 49.5 40.5)', fill: '#FFD36B' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 37.5, rx: 17.8, ry: 16.2, fill: '#FFE082' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 35.5, rx: 15.8, ry: 13.8, fill: '#FFF0B3' }),
+            h('ellipse', { key: 'h3', cx: 32, cy: 44.5, rx: 11.5, ry: 7.2, fill: '#FFFBE6' }),
+            ...renderZodiacEyes(24.5, 39.5, 34.5, 3.15),
+            ...renderZodiacCheeks(18.8, 45.2, 39.5, 4.3, 2.4),
+            h('path', { key: 'bk1', d: 'M28.2 38.8 Q32 37 35.8 38.8 L32 43.2 Z', fill: '#FF9233' }),
+            h('path', { key: 'bk2', d: 'M29.6 38.8 Q32 37.8 34.4 38.8', fill: 'none', stroke: '#FFD699', strokeWidth: 0.9 }),
+            h('circle', { key: 'wt1', cx: 30.2, cy: 44.5, r: 2.2, fill: '#F05252' }),
+            h('circle', { key: 'wt2', cx: 33.8, cy: 44.5, r: 2.2, fill: '#F05252' }),
+          ];
+        case 'dog':
+          return [
+            ...renderZodiacSparkles('#FFFDF7'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 15.5, ry: 3.8, fill: '#B87028', opacity: 0.22 }),
+            h('path', { key: 'el', d: 'M16.5 25 L14.5 11.5 L26.5 18 Z', fill: '#E39746', stroke: '#BA7227', strokeWidth: 0.9, strokeLinejoin: 'round' }),
+            h('path', { key: 'eil', d: 'M17.5 22 L16.6 14.8 L23.5 18.6 Z', fill: '#FFE3C2' }),
+            h('path', { key: 'er', d: 'M47.5 25 L49.5 11.5 L37.5 18 Z', fill: '#E39746', stroke: '#BA7227', strokeWidth: 0.9, strokeLinejoin: 'round' }),
+            h('path', { key: 'eir', d: 'M46.5 22 L47.4 14.8 L40.5 18.6 Z', fill: '#FFE3C2' }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 36, rx: 18.8, ry: 16, fill: '#E89D4D' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 33.5, rx: 16.5, ry: 13, fill: '#F5AE5E' }),
+            h('path', { key: 'msk', d: 'M16.5 39 C16.5 32.5 24 34 32 37.5 C40 34 47.5 32.5 47.5 39 C47.5 47 41 51.5 32 51.5 C23 51.5 16.5 47 16.5 39 Z', fill: '#FFF8EB' }),
+            h('ellipse', { key: 'bl', cx: 24.5, cy: 28.2, rx: 2.4, ry: 1.4, fill: '#FFF5DF' }),
+            h('ellipse', { key: 'br', cx: 39.5, cy: 28.2, rx: 2.4, ry: 1.4, fill: '#FFF5DF' }),
+            ...renderZodiacEyes(24.2, 39.8, 34, 3.1),
+            ...renderZodiacCheeks(18.5, 45.5, 39.5, 4.3, 2.4),
+            h('ellipse', { key: 'n1', cx: 32, cy: 39, rx: 3.1, ry: 2.2, fill: '#3B241A' }),
+            h('ellipse', { key: 'n2', cx: 31.1, cy: 38.2, rx: 1, ry: 0.55, fill: '#9E7E70' }),
+            h('path', { key: 'm', d: 'M28.5 43 Q30.3 45.2 32 42.6 Q33.7 45.2 35.5 43', fill: 'none', stroke: '#523326', strokeWidth: 1.4, strokeLinecap: 'round' }),
+            h('path', { key: 'tg', d: 'M30.2 44.3 Q32 48.2 33.8 44.3 Z', fill: '#FF7C96' }),
+            ...renderZodiacBell(32, 52.5, goldGradUrl),
+          ];
+        case 'pig':
+        default:
+          return [
+            ...renderZodiacSparkles('#FFFFFF'),
+            h('ellipse', { key: 'sh', cx: 32, cy: 56.5, rx: 16, ry: 3.8, fill: '#CC6082', opacity: 0.2 }),
+            h('path', { key: 'el', d: 'M16 25 C11 18 16 11.5 23.5 16.5 C21.5 21 19 23.5 16 25 Z', fill: '#FFA8BF', stroke: '#E87C9B', strokeWidth: 0.9 }),
+            h('path', { key: 'er', d: 'M48 25 C53 18 48 11.5 40.5 16.5 C42.5 21 45 23.5 48 25 Z', fill: '#FFA8BF', stroke: '#E87C9B', strokeWidth: 0.9 }),
+            h('ellipse', { key: 'h1', cx: 32, cy: 36.5, rx: 19, ry: 16.2, fill: '#FFB5C9' }),
+            h('ellipse', { key: 'h2', cx: 32, cy: 34.5, rx: 17, ry: 13.8, fill: '#FFC9D8' }),
+            h('circle', { key: 'cn1', cx: 32, cy: 24, r: 3, fill: goldGradUrl, stroke: '#C98318', strokeWidth: 0.65 }),
+            h('rect', { key: 'cn2', x: 30.9, y: 22.9, width: 2.2, height: 2.2, rx: 0.3, fill: '#FFF3C4' }),
+            ...renderZodiacEyes(23.5, 40.5, 33.5, 3.05),
+            ...renderZodiacCheeks(17.5, 46.5, 39.2, 4.4, 2.5, '#FF6B93', 0.45),
+            h('ellipse', { key: 'sn1', cx: 32, cy: 40.5, rx: 7.6, ry: 5.2, fill: '#FF92B0', stroke: '#E56F90', strokeWidth: 0.8 }),
+            h('ellipse', { key: 'sn2', cx: 32, cy: 38.8, rx: 4.5, ry: 1.8, fill: '#FFC7D6', opacity: 0.65 }),
+            h('ellipse', { key: 'nl', cx: 29.4, cy: 40.7, rx: 1.45, ry: 2.05, fill: '#A84260' }),
+            h('ellipse', { key: 'nr', cx: 34.6, cy: 40.7, rx: 1.45, ry: 2.05, fill: '#A84260' }),
+            h('path', { key: 'm', d: 'M28.8 47.4 Q32 49.8 35.2 47.4', fill: 'none', stroke: '#A84260', strokeWidth: 1.45, strokeLinecap: 'round' }),
+            ...renderZodiacBell(32, 53, goldGradUrl),
+          ];
+      }
+    }
+
+    function UserMosaicAvatar({ spec, size = 32, grayscale = false, circle = false }) {
       const active = spec || MOSAIC_AVATAR_PRESETS[0];
+      const shapeClass = circle ? ' fiam-mosaic-avatar-circle' : '';
       if (active.kind === 'custom' && isValidCustomAvatarDataUrl(active.src)) {
         return h('img', {
           src: active.src,
@@ -2279,41 +2644,42 @@ window.__ModuleLoader__.load({
           draggable: false,
           'aria-hidden': 'true',
           'data-avatar-id': 'custom',
-          className: grayscale
-            ? 'fiam-mosaic-avatar fiam-custom-avatar fiam-mosaic-avatar-muted'
-            : 'fiam-mosaic-avatar fiam-custom-avatar',
+          className: `fiam-mosaic-avatar fiam-custom-avatar${shapeClass}${grayscale ? ' fiam-mosaic-avatar-muted' : ''}`,
           style: { width: size, height: size },
         });
       }
-      const tiles = [];
-      const toneId = active.tone || active.id;
-      for (let row = 0; row < 5; row += 1) {
-        for (let col = 0; col < 5; col += 1) {
-          const srcCol = col <= 2 ? col : 4 - col;
-          const tone = active.half[row * 3 + srcCol];
-          if (!tone) continue;
-          tiles.push(h('rect', {
-            key: `${row}-${col}`,
-            x: 3.7 + col * 5,
-            y: 3.7 + row * 5,
-            width: 4.6,
-            height: 4.6,
-            rx: 0.9,
-            fill: tone === 2 ? 'var(--fiam-avatar-accent)' : 'var(--fiam-avatar-fg)',
-          }));
-        }
-      }
+      const zodiacId = active.zodiacId || active.id || 'dragon';
+      const preset = MOSAIC_AVATAR_PRESETS.find((item) => item.id === zodiacId) || MOSAIC_AVATAR_PRESETS[4];
+      const bgId = `fiam-zbg-${preset.id}`;
+      const haloId = `fiam-zhalo-${preset.id}`;
+      const goldId = `fiam-zgold-${preset.id}`;
       return h('svg', {
-        viewBox: '0 0 32 32',
+        viewBox: '0 0 64 64',
         width: size,
         height: size,
         role: 'img',
         'aria-hidden': 'true',
-        'data-avatar-id': active.id,
-        className: `fiam-mosaic-avatar fiam-avatar-tone-${toneId}${grayscale ? ' fiam-mosaic-avatar-muted' : ''}`,
+        'data-avatar-id': active.id || preset.id,
+        className: `fiam-mosaic-avatar${shapeClass}${grayscale ? ' fiam-mosaic-avatar-muted' : ''}`,
       },
-        h('rect', { x: 0, y: 0, width: 32, height: 32, rx: 8, fill: 'var(--fiam-avatar-bg)' }),
-        ...tiles,
+        h('defs', null,
+          h('linearGradient', { id: bgId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
+            h('stop', { offset: '0%', stopColor: preset.bgFrom }),
+            h('stop', { offset: '100%', stopColor: preset.bgTo }),
+          ),
+          h('radialGradient', { id: haloId, cx: '50%', cy: '42%', r: '46%' },
+            h('stop', { offset: '0%', stopColor: preset.halo, stopOpacity: 0.9 }),
+            h('stop', { offset: '100%', stopColor: preset.halo, stopOpacity: 0 }),
+          ),
+          h('linearGradient', { id: goldId, x1: '0%', y1: '0%', x2: '100%', y2: '100%' },
+            h('stop', { offset: '0%', stopColor: '#FFE680' }),
+            h('stop', { offset: '55%', stopColor: '#F7B733' }),
+            h('stop', { offset: '100%', stopColor: '#D98A1A' }),
+          ),
+        ),
+        h('rect', { x: 0, y: 0, width: 64, height: 64, fill: `url(#${bgId})` }),
+        h('circle', { cx: 32, cy: 30, r: 28, fill: `url(#${haloId})` }),
+        ...renderZodiacArtwork(preset.id, `url(#${goldId})`),
       );
     }
 
@@ -6536,14 +6902,36 @@ window.__ModuleLoader__.load({
         },
       });
 
+      const modelSummaryLabel = !gwConfigured ? '等待凭证就绪'
+        : models.loading ? '正在同步…'
+          : models.models.length > 0
+            ? (models.stale
+              ? `已缓存 ${models.models.length} 个模型（待刷新）`
+              : `已同步 ${models.models.length} 个模型`)
+            : models.failed ? '同步异常' : '暂无可用模型';
+
       return h('div', {
         className: 'fiam-launcher-menu forge-iam-ui',
         role: 'dialog',
         'aria-label': '企业身份与控制台',
         onClick: (e) => e.stopPropagation(),
       },
-        // 身份卡头（不重复渲染头像图标）
+        // 卡片 1：顶部身份卡（参考 WorkBuddy 分层头部）
         h('div', { className: 'fiam-launcher-menu-header' },
+          isSignedIn ? h('button', {
+            type: 'button',
+            className: 'fiam-launcher-header-avatar-btn',
+            title: '设置头像',
+            'aria-label': '设置头像',
+            onClick: onToggleAvatarPicker,
+          },
+            h(UserMosaicAvatar, { spec: avatarSpec, size: 42, circle: true }),
+            h('span', { className: 'fiam-launcher-header-edit-dot', 'aria-hidden': 'true' },
+              h('svg', { viewBox: '0 0 16 16', width: 9, height: 9, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                h('path', { d: 'M11.2 2.8l2 2L5.8 12.2l-2.6.6.6-2.6z' }),
+              ),
+            ),
+          ) : null,
           h('div', { className: 'fiam-launcher-menu-userinfo' },
             h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? principalName : '企业账号' },
               isSignedIn ? principalName : '企业账号'),
@@ -6552,6 +6940,12 @@ window.__ModuleLoader__.load({
               h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
             ),
           ),
+          isSignedIn && avatarSpec?.label ? h('button', {
+            type: 'button',
+            className: 'fiam-launcher-zodiac-pill',
+            title: '点击展开设置头像',
+            onClick: onToggleAvatarPicker,
+          }, avatarSpec.label) : null,
         ),
         // 已采集到的身份明细；只列实际拿到的字段，未登录或未采集时整段不渲染。
         isSignedIn && identityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
@@ -6560,42 +6954,34 @@ window.__ModuleLoader__.load({
             h('span', { className: 'fiam-launcher-identity-value', title: row.value }, row.value),
           )),
         ) : null,
-        // Grouped State Overview Section
+        // 卡片 2：双栏状态概览卡（网关凭证 / 企业模型 + 授权设备底栏）
         h('div', { className: 'fiam-launcher-card-section' },
-          h('div', { className: 'fiam-launcher-menu-row' },
-            h('span', { className: 'fiam-launcher-menu-label' }, '网关凭证'),
-            h('span', {
-              className: 'fiam-launcher-menu-value',
-              style: {
-                color: gwConfigured ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)',
-                fontWeight: 600,
-              },
-            },
-              credentialLabel
+          h('div', { className: 'fiam-launcher-metrics-grid' },
+            h('div', { className: 'fiam-launcher-metric' },
+              h('span', { className: 'fiam-launcher-metric-label' }, '网关凭证'),
+              h('span', {
+                className: 'fiam-launcher-metric-value',
+                style: {
+                  color: gwConfigured ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-warn-primary)',
+                },
+              }, credentialLabel),
             ),
+            isSignedIn ? h('div', { className: 'fiam-launcher-metric' },
+              h('span', { className: 'fiam-launcher-metric-label' }, '企业模型'),
+              h('span', {
+                className: 'fiam-launcher-metric-value',
+                style: models.failed ? { color: 'var(--dsw-alias-state-warn-primary)' } : undefined,
+                title: modelSummaryLabel,
+              }, modelSummaryLabel),
+            ) : null,
           ),
-          isSignedIn ? h('div', { className: 'fiam-launcher-menu-row' },
-            h('span', { className: 'fiam-launcher-menu-label' }, '企业模型'),
-            h('span', {
-              className: 'fiam-launcher-menu-value',
-              style: models.failed ? { color: 'var(--dsw-alias-state-warn-primary)', fontWeight: 600 } : undefined,
-            },
-              !gwConfigured ? '等待凭证就绪'
-                : models.loading ? '正在同步…'
-                  : models.models.length > 0
-                    ? (models.stale
-                      ? `已缓存 ${models.models.length} 个模型（待刷新）`
-                      : `已同步 ${models.models.length} 个模型`)
-                    : models.failed ? '同步异常' : '暂无可用模型'
-            ),
-          ) : null,
-          view?.gatewayCredential?.deviceLabel ? h('div', { className: 'fiam-launcher-menu-row' },
+          view?.gatewayCredential?.deviceLabel ? h('div', { className: 'fiam-launcher-device-row' },
             h('span', { className: 'fiam-launcher-menu-label' }, '授权设备'),
             h('span', { className: 'fiam-launcher-menu-value' }, view.gatewayCredential.deviceLabel),
           ) : null,
         ),
-        // Action List
-        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 } },
+        // 卡片 3：分组功能菜单卡
+        h('div', { className: 'fiam-launcher-menu-actions-card' },
           isSignedIn ? h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
@@ -6603,18 +6989,21 @@ window.__ModuleLoader__.load({
             onClick: onToggleAvatarPicker,
           },
             avatarGridSvg,
-            h('span', null, '更换用户头像'),
-            h('svg', {
-              viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
-              strokeLinecap: 'round', strokeLinejoin: 'round',
-              className: `fiam-avatar-toggle-chevron${avatarPickerOpen ? ' is-open' : ''}`,
-              'aria-hidden': 'true',
-            }, h('path', { d: 'M4.5 6.5L8 10l3.5-3.5' })),
+            h('span', { className: 'fiam-launcher-item-label' }, '设置头像'),
+            h('span', { className: 'fiam-launcher-item-meta' },
+              h('span', null, avatarSpec?.label || '默认头像'),
+              h('svg', {
+                viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
+                strokeLinecap: 'round', strokeLinejoin: 'round',
+                className: `fiam-avatar-toggle-chevron${avatarPickerOpen ? ' is-open' : ''}`,
+                'aria-hidden': 'true',
+              }, h('path', { d: 'M4.5 6.5L8 10l3.5-3.5' })),
+            ),
           ) : null,
           isSignedIn && avatarPickerOpen ? h('div', {
             className: `fiam-avatar-picker${avatarDragging ? ' is-drag-over' : ''}`,
             role: 'region',
-            'aria-label': '选择或上传用户头像',
+            'aria-label': '设置头像',
             onDragOver: onAvatarDragOver,
             onDragLeave: onAvatarDragLeave,
             onDrop: onAvatarDrop,
@@ -6634,18 +7023,18 @@ window.__ModuleLoader__.load({
             }),
             h('div', { className: 'fiam-avatar-preview-bar' },
               h('div', { className: 'fiam-avatar-preview-thumb', 'aria-hidden': 'true' },
-                h(UserMosaicAvatar, { spec: avatarSpec, size: 40 }),
+                h(UserMosaicAvatar, { spec: avatarSpec, size: 44 }),
               ),
               h('div', { className: 'fiam-avatar-preview-meta' },
                 h('div', { className: 'fiam-avatar-preview-title-row' },
                   h('span', { className: 'fiam-avatar-preview-title' }, avatarSpec?.label || '默认头像'),
-                  avatarSpec?.isDefault ? h('span', { className: 'fiam-avatar-preview-badge' }, '默认')
+                  avatarSpec?.isDefault ? h('span', { className: 'fiam-avatar-preview-badge' }, '默认生肖')
                     : avatarSpec?.kind === 'custom' ? h('span', { className: 'fiam-avatar-preview-badge' }, '自定义')
-                      : avatarSpec?.kind === 'seed' ? h('span', { className: 'fiam-avatar-preview-badge' }, '随机')
-                        : null,
+                      : avatarSpec?.kind === 'seed' ? h('span', { className: 'fiam-avatar-preview-badge' }, '随机生肖')
+                        : h('span', { className: 'fiam-avatar-preview-badge' }, '生肖预设'),
                 ),
                 h('span', { className: 'fiam-avatar-preview-hint' },
-                  avatarDragging ? '松开即可设为当前头像' : '支持预设马赛克、随机或拖入图片'),
+                  avatarDragging ? '松开即可设为当前头像' : '支持生肖头像、随机或拖入图片'),
               ),
             ),
             h('div', { className: 'fiam-avatar-grid' },
@@ -6656,13 +7045,14 @@ window.__ModuleLoader__.load({
                   key: preset.id,
                   type: 'button',
                   className: `fiam-avatar-option${active ? ' is-active' : ''}`,
-                  title: preset.label,
+                  title: `${preset.label} · ${preset.blessing}`,
                   'aria-label': `选择头像：${preset.label}`,
                   'aria-pressed': active,
                   disabled: Boolean(avatarUploading),
                   onClick: () => onSelectAvatar?.(choice),
                 },
-                  h(UserMosaicAvatar, { spec: preset, size: 34 }),
+                  h(UserMosaicAvatar, { spec: preset, size: 38 }),
+                  h('span', { className: 'fiam-avatar-option-label' }, preset.short),
                   active ? h('span', { className: 'fiam-avatar-option-check', 'aria-hidden': 'true' },
                     h('svg', { viewBox: '0 0 12 12', width: 8, height: 8, fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
                       h('path', { d: 'M2.5 6.2L5 8.7L9.5 3.5' }),
@@ -6713,7 +7103,8 @@ window.__ModuleLoader__.load({
           statsAvailable && view?.personalStats && isSignedIn && openSettings ? h('button', {
             type: 'button', className: 'fiam-launcher-menu-item',
             onClick: () => { onClose(); openSettings('forge-my-stats'); },
-          }, h(StatsIcon, { size: 15 }), h('span', null, statsLabel)) : null,
+          }, h(StatsIcon, { size: 15 }), h('span', { className: 'fiam-launcher-item-label' }, statsLabel)) : null,
+          isSignedIn ? h('div', { className: 'fiam-launcher-menu-divider', 'aria-hidden': 'true' }) : null,
           h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
@@ -6721,25 +7112,25 @@ window.__ModuleLoader__.load({
               onClose();
               if (openSettings) openSettings();
             },
-          }, settingsSvg, h('span', null, '进入企业设置')),
+          }, settingsSvg, h('span', { className: 'fiam-launcher-item-label' }, '进入企业设置')),
           h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
             onClick: onCopyDiagnostics,
-          }, copySvg, h('span', null, '复制排障诊断信息')),
+          }, copySvg, h('span', { className: 'fiam-launcher-item-label' }, '复制排障诊断信息')),
           isSignedIn ? h('div', { className: 'fiam-launcher-menu-divider', 'aria-hidden': 'true' }) : null,
           isSignedIn ? h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item danger',
             disabled: signingOut,
             onClick: onSignOut,
-          }, logoutSvg, h('span', null, confirmSignOut ? '确认退出登录？' : '退出当前账号')) : null,
+          }, logoutSvg, h('span', { className: 'fiam-launcher-item-label' }, confirmSignOut ? '确认退出登录？' : '退出当前账号')) : null,
         ),
         notice ? h('div', {
           role: 'status',
           'aria-live': 'polite',
           className: `fiam-notice ${/失败|无法|请/.test(notice) ? 'fiam-notice-warn' : 'fiam-notice-success'}`,
-          style: { marginTop: 8, width: '100%', boxSizing: 'border-box', justifyContent: 'center' },
+          style: { width: '100%', boxSizing: 'border-box', justifyContent: 'center' },
         }, notice) : null,
       );
     }
