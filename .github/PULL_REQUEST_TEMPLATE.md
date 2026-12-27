@@ -22,8 +22,9 @@
 
 ## 检查
 
-- [ ] `pnpm check` 通过
-- [ ] 已在 `changelog.d/` 新增变更碎片（`pnpm changelog:add`）并通过 `pnpm check:changelog`；纯内部改动需添加 `no-changelog` 标签豁免
+- [ ] `pnpm check` 通过（不是仅运行 `check:repo`/`check:docs` 等局部检查）
+- [ ] 已在 `changelog.d/` 新增变更碎片（`pnpm changelog:add`）并通过 `pnpm check:changelog` 与 `pnpm check:pr`；纯内部改动需添加 `no-changelog` 标签豁免
+- [ ] 已运行 `pnpm pr:check`，PR head 与本地 HEAD 一致且正文 Issue 引用有效
 - [ ] 分支更新使用本地 rebase（未使用网页 Update branch / Update with rebase）
 - [ ] 新增或移动的文档已登记，链接与锚点可解析
 - [ ] 未提交凭据、真实地址或个人数据

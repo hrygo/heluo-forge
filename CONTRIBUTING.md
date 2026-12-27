@@ -58,6 +58,7 @@ pnpm check
 4. **修改并保持引用同步**：直接修改事实所在文件；移动或重命名文件使用 `git mv`，并在同一次变更中更新全部受影响的链接与引用。
 5. **本地验证与验签**：
    - 运行 `pnpm check` 与 `git diff --check`，审阅最终 diff（变更涉及企业接口或目标机环境时按对应指南补充实测）。
+   - 禁止以 `check:repo`、`check:docs` 等单项检查替代 `pnpm check`；本地 `pnpm check:static` 也包含 PR changelog 预检，缺失碎片会在本地直接失败。
    - 推送前务必执行验签，确保全部待推提交为 `verified`：
      ```sh
      node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD
@@ -66,6 +67,7 @@ pnpm check
 6. **提交同仓 PR**：
    - 遵循 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)填写变更依据、验证结果、未验项与风险。
    - 正文必须单独一行填写 `Closes #<Issue编号>` 或 `Part of #<Issue编号>`（由 CI 强制校验；Dependabot PR 同样需维护者补填，注意 `@dependabot recreate` 会覆盖正文）。
+   - 创建或更新 PR 后运行 `pnpm pr:check`，校验 PR 正文 Issue 引用与 PR head 是否和本地 HEAD 一致；失败时先修正再宣称就绪。
    - `main` 受分支保护约束，须通过必需检查与 `CODEOWNERS` 审查后合并；合并到 `main` 不自动触发包发布。
 
 ---
@@ -88,7 +90,7 @@ pnpm check
   ```sh
   pnpm changelog:add -- --id <issue或pr编号> --slug <短slug> --type <added|changed|deprecated|removed|fixed|security> --text "<面向用户的中文条目（#编号）。>"
   ```
-  `pnpm check:changelog` 会同时校验 `CHANGELOG.md` 与 `changelog.d/` 内全部碎片的文件名、分类与正文。对于纯内部重构、单测补齐、CI 微调或排版修正等无用户/运维感知的改动，由协作者或评审人在 PR 上添加 `no-changelog` 标签即可受控豁免（贴标后自动重跑放行）；`dependabot[bot]` 依赖升级 PR 在未附带碎片时自动豁免。本地 `pnpm check` 通过 `check:pr` 对 `origin/main` 的 merge-base 至当前工作区（含未提交与未跟踪文件）执行同一碎片规则预检，无差异时跳过；使用 `no-changelog` 豁免的 PR 用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 传入标签。
+  `pnpm check:changelog` 会同时校验 `CHANGELOG.md` 与 `changelog.d/` 内全部碎片的文件名、分类与正文。对于纯内部重构、单测补齐、CI 微调或排版修正等无用户/运维感知的改动，由协作者或评审人在 PR 上添加 `no-changelog` 标签即可受控豁免（贴标后自动重跑放行）；`dependabot[bot]` 依赖升级 PR 在未附带碎片时自动豁免。本地 `pnpm check` 与 `pnpm check:static` 通过 `check:pr`/`check-pr-local.mjs` 对 `origin/main` 的 merge-base 至当前工作区（含未提交与未跟踪文件）执行同一碎片规则预检，无差异时跳过；使用 `no-changelog` 豁免的 PR 用 `CHANGELOG_PR_LABELS=no-changelog pnpm check` 传入标签。GitHub Actions 的静态 lane 跳过该本地预检，由 `classify-and-route` 作业按 PR 标签与作者信息执行权威策略校验。
 - **发版晋升**：在发版分支（`release/*` / `chore/release-*`）或带 `release` 标签的发版 PR 中，审阅 `changelog.d/` 全部碎片并撰写一段面向用户的版本价值摘要，运行 `pnpm changelog:release -- --tag vX.Y.Z --summary "<单段中文价值摘要>"`。脚本会自动聚合全部碎片（及 `Unreleased` 残留条目）为带 ISO 日期的版本章节、更新底部 Compare 链接并删除已消费的碎片文件；提交前须通过 `node scripts/changelog.mjs check --require-empty-fragments`，确保 `changelog.d/` 零残留。tag 缺少对应章节、摘要、分类条目或残留未消费碎片时，预检必须失败，不得使用提交摘要替代。
 - **严格正文**：推送 `v*` 标签触发 `release-bundle.yml` 时，预检先校验 `changelog.d/` 零残留，再从 tag 提交的 `CHANGELOG.md` 提取对应版本正文，计算规范化 SHA-256，并只把这段正文写入 Draft Release。正文不添加 `## 更新说明`、构建溯源、资产表或 Compare 链接；构建来源、员工包摘要和配置键名写入独立的 `heluo-forge-release-manifest.json` 资产。最终人工点击 Publish 时禁止使用 GitHub 页面的 “Generate release notes” 覆盖绑定正文。
 - **Draft-only**：工作流只创建或更新 Draft Release，所有写请求显式保持 `draft:true`，终检要求 `published_at:null`。制品只挂在草稿上，不进入公开下载站或正式 Release；Draft Release 的可见范围由仓库权限控制，仅仓库 `write` 成员可见。
@@ -130,6 +132,7 @@ pnpm check
 | 命令 | 验证范围 |
 |---|---|
 | `pnpm check` | 运行全部静态检查器、本地 changelog PR 预检与 Node 自动发现的单元测试（提交前必跑） |
+| `pnpm pr:check` | PR 创建/更新后本地预检：changelog 碎片、当前 PR head 与本地 HEAD 一致、正文独立行 Issue 引用有效（需 `gh`） |
 | `pnpm check:docs` | 校验文档元数据、编号唯一性、本地链接与锚点、表格及问询序列 |
 | `pnpm docs:catalog` | 只读输出按编号排序的文档清单 |
 | `pnpm check:skills-manager` | 比对技能管理器生成物与源码并执行类型检查 |

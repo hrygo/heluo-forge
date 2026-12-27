@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge Agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.50。最后更新：2026-12-25。
+> 适用范围：仓库根目录及全部子目录。版本：V1.51。最后更新：2026-12-27。
 >
 > 职责：面向 AI Agent 的工程研发与运维执行总纲（命令入口、授权边界、架构不变量、技能路由与验收闭环）。设计细节、契约字段与操作手册留在各自权威正文，本文件采用**渐进式披露**原则，仅保留常驻必需的硬约束与导航指针（文档分工见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。系统、开发者与当前用户指令优先。
 
@@ -10,9 +10,10 @@
 
 | 场景 | 精确命令 | 说明 / 确定性门禁 |
 |---|---|---|
-| 提交前全量验收 | `pnpm check` | `check:static` + `check:pr`（changelog 碎片）+ `test:unit` |
+| 提交前全量验收 | `pnpm check` | `check:static`（含本地 PR changelog 预检）+ `test:unit` |
 | 豁免 changelog 全检 | `CHANGELOG_PR_LABELS=no-changelog pnpm check` | 仅限纯内部改动受控豁免 |
-| 仅跑静态与文档门禁 | `pnpm check:static` | 含 `check:docs`、`check:repo`、`check:skills`、`check:version` 等 |
+| 仅跑静态与文档门禁 | `pnpm check:static` | 含 `check:docs`、`check:repo`、`check:skills`、`check:version` 与本地 `check:pr`；禁止用单个 `check:repo`/`check:docs` 代替 |
+| PR 正文与 head 预检 | `pnpm pr:check` | 创建/更新 PR 后必跑：校验正文独立行 Issue 引用、PR head 与本地 HEAD 一致，并复用 changelog 预检 |
 | 定向单测 | `node --test <测试文件路径>` | 迭代阶段优先跑受影响用例，加快反馈闭环 |
 | 推送前敏感扫描与验签 | `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD` | 校验待推送提交签名与敏感扫描结果 |
 | 发版前日志门禁 | `node scripts/changelog.mjs check --require-empty-fragments` | 打 tag 前必须通过，禁止残留未消费碎片 |
@@ -144,9 +145,9 @@
 ### 7.1 阶梯式验证流程
 
 1. **迭代自检**：先跑覆盖改动的检查器与单测；文档改动优先查编号、链接与锚点，缺陷修复按 [§4.1](#41-缺陷修复与防回归) 证明回归有效（[检查命令](CONTRIBUTING.md#7-检查命令)）。
-2. **提交前全量验收**：运行 `pnpm check`（含静态检查、`check:pr` 本地 changelog 预检与全量单测）；纯内部豁免用 `CHANGELOG_PR_LABELS=no-changelog pnpm check`。同一变更的有效结果可复用（[变更流程](CONTRIBUTING.md#3-变更流程)）。
+2. **提交前全量验收**：运行 `pnpm check`（含静态检查、本地 changelog PR 预检与全量单测）；纯内部豁免用 `CHANGELOG_PR_LABELS=no-changelog pnpm check`。禁止以 `check:repo`、`check:docs` 等局部通过替代全量验收。同一变更的有效结果可复用（[变更流程](CONTRIBUTING.md#3-变更流程)）。
 3. **推送前单独验签**：运行 `node scripts/sensitive-scan/verify.mjs --base origin/main --head HEAD`。
-4. **托管检查**：核对确切 PR head、适用基线与 `gh pr checks <PR号> --required`；按需跑 `ci:macos` 等手动工作流，外部评审触发依 [§2.3](#23-决策授权与审批边界)（[GitHub Actions 入口](CONTRIBUTING.md#71-github-actions)）。
+4. **托管检查**：创建或更新 PR 后运行 `pnpm pr:check`，核对正文 Issue 引用与 PR head；再以 `gh pr checks <PR号> --required` 核对确切 PR head、适用基线与必需检查。按需跑 `ci:macos` 等手动工作流，外部评审触发依 [§2.3](#23-决策授权与审批边界)（[GitHub Actions 入口](CONTRIBUTING.md#71-github-actions)）。
 5. **发版制品与实机验收**：
    - 打 tag 前完成该版本用户价值摘要与分类条目，并通过 `node scripts/changelog.mjs check --require-empty-fragments`（[CHANGELOG 规范](CONTRIBUTING.md#41-changelog-与-release-notes-联动)）；
    - 打正式 `vX.Y.Z` tag 前须核验内置默认启用功能全部满足[开箱即用与 UI 零困扰红线](docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)；
