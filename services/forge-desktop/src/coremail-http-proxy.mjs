@@ -212,13 +212,13 @@ export function executeCoremailHttpRequest(request, {
     };
 
     const onAbort = () => {
-      safeAbort();
       finish({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+      safeAbort();
     };
 
     const timer = setTimeout(() => {
-      safeAbort();
       finish({ ok: false, code: COREMAIL_HTTP_CODES.TIMEOUT });
+      safeAbort();
     }, timeoutMs);
     timer.unref?.();
 
@@ -242,8 +242,8 @@ export function executeCoremailHttpRequest(request, {
       try {
         req.setHeader(key, value);
       } catch {
-        safeAbort();
         finish({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+        safeAbort();
         return;
       }
     }
@@ -254,13 +254,13 @@ export function executeCoremailHttpRequest(request, {
       const headers = typeof redirectUrl === 'string' && redirectUrl !== ''
         ? { location: redirectUrl }
         : {};
-      safeAbort();
       finish({
         ok: true,
         status: Number.isInteger(statusCode) ? statusCode : 302,
         headers,
         bodyText: '',
       });
+      safeAbort();
     });
 
     req.on('response', (response) => {
@@ -274,8 +274,8 @@ export function executeCoremailHttpRequest(request, {
 
       // Reachability probes only inspect HTTP status; abort body transfer immediately.
       if (kind === 'probe') {
-        safeAbort();
         finish({ ok: true, status, headers: outHeaders, bodyText: '' });
+        safeAbort();
         return;
       }
 
@@ -287,8 +287,8 @@ export function executeCoremailHttpRequest(request, {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         totalBytes += buf.length;
         if (totalBytes > maxResponseBytes) {
-          safeAbort();
           finish({ ok: false, code: COREMAIL_HTTP_CODES.RESPONSE_TOO_LARGE });
+          safeAbort();
           return;
         }
         chunks.push(buf);
@@ -352,6 +352,9 @@ export function createMailProbeFetch({ netModule, allowedOrigin = null } = {}) {
     );
     if (!result.ok) {
       const error = new Error(result.code);
+      if (result.code === COREMAIL_HTTP_CODES.TIMEOUT || result.code === COREMAIL_HTTP_CODES.ABORTED) {
+        error.name = 'AbortError';
+      }
       error.code = result.code;
       throw error;
     }

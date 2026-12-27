@@ -160,3 +160,31 @@ test('coremail-channel proxies http-request without accountHash, enforces concur
   await new Promise((r) => setTimeout(r, 10));
   assert.ok(abortedIds.some((u) => u.includes('slow2')));
 });
+test('coremail-channel retains concurrency slot on http-abort until handler settles', async () => {
+  let releaseFirst;
+  const channel = createCoremailChannel({ getEmailDomain: () => 'corp.example', maxInFlightHttp: 1 });
+  channel.serve({
+    async httpRequest(_req, { signal }) {
+      await new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+      return { ok: false, code: signal.aborted ? COREMAIL_HTTP_CODES.ABORTED : COREMAIL_HTTP_CODES.UNAVAILABLE };
+    },
+  });
+
+  const child = makeChildHandle();
+  channel.attach(child);
+
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-hold-1', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=hold' });
+  await new Promise((r) => setTimeout(r, 10));
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-abort', id: 'h-hold-1' });
+  // Handler has not settled yet; a second request must still hit maxInFlightHttp.
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'http-request', id: 'h-hold-2', kind: 'api', method: 'POST', url: 'https://mail.corp.example/coremail/s/json?func=hold2' });
+  await new Promise((r) => setTimeout(r, 10));
+  const blocked = child.sent.find((m) => m.id === 'h-hold-2');
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, COREMAIL_HTTP_CODES.UNAVAILABLE);
+
+  releaseFirst();
+  await new Promise((r) => setTimeout(r, 10));
+});

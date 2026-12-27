@@ -26,7 +26,9 @@ function createMockNet(onRequest) {
         req.written.push(String(chunk));
       };
       req.abort = () => {
+        if (req.aborted) return;
         req.aborted = true;
+        req.emit('abort');
       };
       req.end = () => {
         req.ended = true;
@@ -222,4 +224,77 @@ test('coremail-http-proxy: supports AbortSignal cancellation and createMailProbe
   const response = await mailProbeFetch(`${BASE}/`, { redirect: 'manual' });
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('location'), `${BASE}/coremail/index.jsp`);
+});
+test('coremail-http-proxy: preserves timeout, network error, missing allowedOrigin, and mailProbeFetch error semantics', async () => {
+  // Missing allowedOrigin when requireAllowedOrigin is true -> UNAVAILABLE
+  const noopNet = createMockNet(() => {});
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'probe', method: 'GET', url: `${BASE}/` },
+      { netModule: noopNet.netModule, allowedOrigin: null, requireAllowedOrigin: true },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE },
+  );
+
+  // Request-level error -> NETWORK_ERROR
+  const reqErrNet = createMockNet((req) => {
+    req.emit('error', new Error('ERR_CONNECTION_CLOSED'));
+  });
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?func=x` },
+      { netModule: reqErrNet.netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR },
+  );
+
+  // Response-stream error -> NETWORK_ERROR
+  const resErrNet = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'application/json' };
+    req.emit('response', res);
+    res.emit('error', new Error('ERR_INCOMPLETE_CHUNKED_ENCODING'));
+  });
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'api', method: 'POST', url: `${BASE}/coremail/s/json?func=x` },
+      { netModule: resErrNet.netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR },
+  );
+
+  // Timeout with synchronous abort event must preserve HTTP_TIMEOUT (not HTTP_ABORTED)
+  const slowNet = createMockNet(() => {
+    // Never responds; triggers internal timeoutMs.
+  });
+  assert.deepEqual(
+    await executeCoremailHttpRequest(
+      { kind: 'probe', method: 'GET', url: `${BASE}/`, timeoutMs: 1_000 },
+      { netModule: slowNet.netModule, allowedOrigin: BASE },
+    ),
+    { ok: false, code: COREMAIL_HTTP_CODES.TIMEOUT },
+  );
+  assert.equal(slowNet.calls[0].req.aborted, true);
+
+  // createMailProbeFetch maps abort/timeout to AbortError and network error to plain Error with code
+  const abortProbeNet = createMockNet(() => {});
+  const abortProbeFetch = createMailProbeFetch({ netModule: abortProbeNet.netModule });
+  const ac = new AbortController();
+  const pendingProbe = abortProbeFetch(`${BASE}/`, { signal: ac.signal });
+  await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  await assert.rejects(
+    () => pendingProbe,
+    (err) => err?.name === 'AbortError' && err?.code === COREMAIL_HTTP_CODES.ABORTED,
+  );
+
+  const errProbeNet = createMockNet((req) => {
+    req.emit('error', new Error('ERR_FAILED'));
+  });
+  const errProbeFetch = createMailProbeFetch({ netModule: errProbeNet.netModule });
+  await assert.rejects(
+    () => errProbeFetch(`${BASE}/`),
+    (err) => err?.name === 'Error' && err?.code === COREMAIL_HTTP_CODES.NETWORK_ERROR,
+  );
 });

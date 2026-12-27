@@ -155,7 +155,6 @@ export function createCoremailChannel({
     if (type === 'http-abort') {
       const controller = inFlightHttp.get(id);
       if (controller) {
-        inFlightHttp.delete(id);
         try {
           controller.abort();
         } catch {
