@@ -1,1 +1,0 @@
-- 修复小原邮件桌面壳隔离登录窗无法预填用户名（仅单次注入且吞错、未兼容同源 iframe 与 `input[name="uid"]`、未派发 `input`/`change` 事件）、登录后未按协议级判定自动关闭弹窗与持久化会话（忽略 hash/Cookie `sid` 与 `Path=/coremail` 子路径 Cookie、强依赖顶层 `#mailList`、未调用 `flushStore()` 且缺少脱敏诊断日志）、`host-coremail` `referer` 漏 `/coremail` 前缀，以及 `ctx.credentials` 延迟注入时会话恢复锁死不重试的问题（#1311）。
