@@ -30,6 +30,31 @@ const ALLOWED_API_HEADERS = new Set(['content-type', 'cookie', 'referer']);
 // eslint-disable-next-line no-control-regex
 const HEADER_INJECTION_RE = /[\r\n\u0000]/u;
 
+const ALLOWED_API_PATHS = Object.freeze({
+  JSON_RPC: '/coremail/s/json',
+  READ_MESSAGE_JSP: '/coremail/XT5/jsp/readMessage.jsp',
+  COMPOSE_JSP: '/coremail/common/mbox/compose.jsp',
+});
+
+function isAllowedApiUrl(parsedUrl) {
+  if (parsedUrl.hash !== '') return false;
+  const { pathname, searchParams } = parsedUrl;
+  if (pathname === ALLOWED_API_PATHS.JSON_RPC) {
+    const func = searchParams.get('func');
+    return typeof func === 'string' && func.trim() !== '';
+  }
+  if (pathname === ALLOWED_API_PATHS.READ_MESSAGE_JSP) {
+    const sid = searchParams.get('sid');
+    return typeof sid === 'string' && sid.trim() !== '';
+  }
+  if (pathname === ALLOWED_API_PATHS.COMPOSE_JSP) {
+    const func = searchParams.get('func');
+    const sid = searchParams.get('sid');
+    return func === 'mbox:compose' && typeof sid === 'string' && sid.trim() !== '';
+  }
+  return false;
+}
+
 function parseHttpsOrigin(rawUrl) {
   if (typeof rawUrl !== 'string' || rawUrl.trim() === '') return null;
   try {
@@ -160,7 +185,7 @@ export function executeCoremailHttpRequest(request, {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
     }
   } else {
-    if (parsedUrl.pathname !== '/coremail/s/json' || !parsedUrl.searchParams.has('func') || parsedUrl.hash !== '') {
+    if (!isAllowedApiUrl(parsedUrl)) {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
     }
     if (body !== undefined && body !== null) {

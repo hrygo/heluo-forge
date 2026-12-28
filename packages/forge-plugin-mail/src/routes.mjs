@@ -13,6 +13,7 @@ import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-a
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
+import { extractPlainTextFromHtml, sanitizeEmailHtml } from './domain/html-sanitizer.mjs';
 import { syncOabContacts } from './domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from './domain/protected-recipients.mjs';
 import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinator.mjs';
@@ -280,10 +281,79 @@ export function createMailApiHandler({
       const msgMatch = /^\/messages\/([^/]+)$/u.exec(pathname);
       if (method === 'GET' && msgMatch) {
         const messageId = safeDecodeParam(msgMatch[1]);
-        const row = db.prepare(
+        let row = db.prepare(
           'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
         ).get(accountId, messageId);
         if (!row) throw new MailError('NOT_FOUND');
+
+        if (
+          row.body_html_sanitized === null
+          && row.body_text === null
+          && row.server_mid
+          && transport?.capabilities?.available
+          && typeof transport.readMessage === 'function'
+        ) {
+          const detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
+          if (detail && typeof detail === 'object') {
+            const rawHtml = typeof detail.bodyHtml === 'string' && detail.bodyHtml !== '' ? detail.bodyHtml : null;
+            const sanitizedHtml = rawHtml ? sanitizeEmailHtml(rawHtml) : null;
+            let bodyText = typeof detail.bodyText === 'string' && detail.bodyText !== '' ? detail.bodyText : null;
+            if (bodyText === null && rawHtml !== null) {
+              bodyText = extractPlainTextFromHtml(rawHtml);
+            }
+            const existingTo = safeJsonArray(row.to_json);
+            const existingCc = safeJsonArray(row.cc_json);
+            const existingHeaders = safeJsonObject(row.raw_headers_whitelist_json);
+            const nextTo = existingTo.length === 0 && Array.isArray(detail.to) && detail.to.length > 0
+              ? detail.to
+              : existingTo;
+            const nextCc = existingCc.length === 0 && Array.isArray(detail.cc) && detail.cc.length > 0
+              ? detail.cc
+              : existingCc;
+            const nextHeaders = Object.keys(existingHeaders).length === 0
+              && detail.headersWhitelist && typeof detail.headersWhitelist === 'object'
+              && Object.keys(detail.headersWhitelist).length > 0
+              ? detail.headersWhitelist
+              : existingHeaders;
+            const nextFromName = row.from_name || (typeof detail.fromName === 'string' && detail.fromName !== '' ? detail.fromName : null);
+            const nextFromAddr = row.from_addr || (typeof detail.fromAddr === 'string' && detail.fromAddr !== '' ? detail.fromAddr.trim().toLowerCase() : null);
+            const nextSentAt = row.sent_at || (typeof detail.sentAt === 'string' && detail.sentAt !== '' ? detail.sentAt : null);
+            const hasBody = sanitizedHtml !== null || bodyText !== null;
+            if (hasBody || nextTo !== existingTo || nextCc !== existingCc || nextHeaders !== existingHeaders) {
+              const nowIso = toIsoUtc(clock());
+              db.prepare(
+                `UPDATE mail_message
+                 SET from_name = ?, from_addr = ?, to_json = ?, cc_json = ?, sent_at = ?,
+                     body_text = ?, body_html_sanitized = ?, raw_headers_whitelist_json = ?, updated_at = ?
+                 WHERE account_id = ? AND message_id = ?`,
+              ).run(
+                nextFromName,
+                nextFromAddr,
+                JSON.stringify(nextTo),
+                JSON.stringify(nextCc),
+                nextSentAt,
+                bodyText,
+                sanitizedHtml,
+                JSON.stringify(nextHeaders),
+                nowIso,
+                accountId,
+                messageId,
+              );
+              row = {
+                ...row,
+                from_name: nextFromName,
+                from_addr: nextFromAddr,
+                to_json: JSON.stringify(nextTo),
+                cc_json: JSON.stringify(nextCc),
+                sent_at: nextSentAt,
+                body_text: bodyText,
+                body_html_sanitized: sanitizedHtml,
+                raw_headers_whitelist_json: JSON.stringify(nextHeaders),
+                updated_at: nowIso,
+              };
+            }
+          }
+        }
 
         const bodyView = row.body_html_sanitized
           ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
@@ -316,10 +386,14 @@ export function createMailApiHandler({
       // 9. POST /drafts
       if (method === 'POST' && pathname === '/drafts') {
         const body = await readJsonBody(req);
+        const selfEmails = typeof transport?.getOwnerEmails === 'function'
+          ? transport.getOwnerEmails({ accountId })
+          : null;
         const created = createDraft(db, {
           accountId,
           employeeScope: identity.employeeScope,
           fromEmail: identity.canonicalEmail,
+          selfEmails,
           input: body,
           nowIso: toIsoUtc(clock()),
         });
@@ -467,9 +541,13 @@ export function createMailApiHandler({
         const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 20, min: 1, max: 50, field: 'limit' });
         const contextRaw = rawUrl.searchParams.get('context') ?? '';
         const context = contextRaw ? contextRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+        const selfEmails = typeof transport?.getOwnerEmails === 'function'
+          ? transport.getOwnerEmails({ accountId })
+          : null;
         const result = suggestRecipients(db, {
           accountId,
           selfEmail: identity.canonicalEmail,
+          selfEmails,
           query,
           limit,
           context,

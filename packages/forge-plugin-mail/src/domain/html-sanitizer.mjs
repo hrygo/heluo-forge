@@ -218,6 +218,73 @@ export function sanitizeEmailHtml(rawHtml) {
   return `<!doctype html>${serialize(doc)}`;
 }
 
+const BLOCK_TEXT_TAGS = new Set([
+  'p', 'div', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'hr',
+]);
+const TABLE_CELL_TAGS = new Set(['td', 'th']);
+
+function collectPlainText(nodes, chunks) {
+  for (const node of nodes ?? []) {
+    if (!node) continue;
+    if (node.nodeName === '#text') {
+      if (node.value) chunks.push(String(node.value));
+      continue;
+    }
+    if (node.nodeName.startsWith('#')) continue;
+    const tagName = String(node.tagName ?? node.nodeName ?? '').toLowerCase();
+    if (DROP_SUBTREE_TAGS.has(tagName)) continue;
+    if (tagName === 'br') {
+      chunks.push('\n');
+      continue;
+    }
+    if (tagName === 'hr') {
+      chunks.push('\n---\n');
+      continue;
+    }
+    if (TABLE_CELL_TAGS.has(tagName)) {
+      const prev = chunks.length > 0 ? chunks[chunks.length - 1] : '';
+      if (prev && !prev.endsWith('\n') && !prev.endsWith('\t')) {
+        chunks.push('\t');
+      }
+      collectPlainText(node.childNodes, chunks);
+      continue;
+    }
+    if (BLOCK_TEXT_TAGS.has(tagName)) {
+      const prev = chunks.length > 0 ? chunks[chunks.length - 1] : '';
+      if (prev && !prev.endsWith('\n')) chunks.push('\n');
+      collectPlainText(node.childNodes, chunks);
+      const last = chunks.length > 0 ? chunks[chunks.length - 1] : '';
+      if (last && !last.endsWith('\n')) chunks.push('\n');
+      continue;
+    }
+    collectPlainText(node.childNodes, chunks);
+  }
+}
+
+/**
+ * Extract readable plain text from untrusted email HTML using `parse5` AST traversal.
+ * Zero regex HTML parsing (`040H §1.1`, `PLAN-050`).
+ *
+ * @param {string} rawHtml
+ * @param {{ maxChars?: number }} [options]
+ * @returns {string}
+ */
+export function extractPlainTextFromHtml(rawHtml, { maxChars = 256 * 1024 } = {}) {
+  const input = typeof rawHtml === 'string' ? rawHtml : '';
+  if (input === '') return '';
+  const parsed = parse(input);
+  const chunks = [];
+  collectPlainText(findBodyNodes(parsed), chunks);
+  const normalized = chunks.join('')
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n')
+    .replace(/[ \t]+\n/gu, '\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim();
+  const limit = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : 256 * 1024;
+  return normalized.length > limit ? normalized.slice(0, limit) : normalized;
+}
+
 /**
  * Wrap plain text into an equally sandboxed HTML view if ever needed.
  */

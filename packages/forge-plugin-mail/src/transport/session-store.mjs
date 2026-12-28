@@ -21,6 +21,24 @@ export function sessionCredentialRef(accountHash) {
   return `mail_session_${accountHash}`;
 }
 
+const MAX_OWNER_EMAILS = 16;
+
+function normalizeOwnerEmails(raw) {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_OWNER_EMAILS) return null;
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (typeof item !== 'string') return null;
+    const trimmed = item.trim().toLowerCase();
+    if (!trimmed || !trimmed.includes('@')) return null;
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out.length > 0 ? Object.freeze(out) : null;
+}
+
 function validateSessionRecord(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (value.version !== SESSION_SCHEMA_VERSION) return null;
@@ -29,14 +47,23 @@ function validateSessionRecord(value) {
   if (value.auth !== null && value.auth !== undefined && typeof value.auth !== 'string') return null;
   if (typeof value.canonicalEmail !== 'string' || !value.canonicalEmail.includes('@')) return null;
   if (typeof value.updatedAt !== 'string' || Number.isNaN(Date.parse(value.updatedAt))) return null;
-  return Object.freeze({
+  let ownerEmails;
+  if (value.ownerEmails !== undefined) {
+    ownerEmails = normalizeOwnerEmails(value.ownerEmails);
+    if (!ownerEmails) return null;
+  }
+  const record = {
     version: SESSION_SCHEMA_VERSION,
     sid: value.sid,
     cookieString: value.cookieString,
     auth: value.auth ?? null,
     canonicalEmail: value.canonicalEmail.trim().toLowerCase(),
     updatedAt: value.updatedAt,
-  });
+  };
+  if (ownerEmails !== undefined) {
+    record.ownerEmails = ownerEmails;
+  }
+  return Object.freeze(record);
 }
 
 function readCredentialApi(credentials) {
@@ -105,6 +132,7 @@ export function createMailSessionStore({ getCredentials }) {
         auth: record?.auth ?? null,
         canonicalEmail: record?.canonicalEmail,
         updatedAt: record?.updatedAt ?? new Date().toISOString(),
+        ...(record?.ownerEmails !== undefined ? { ownerEmails: record.ownerEmails } : {}),
       });
       if (!validated) return { ok: false, reason: 'invalid-session' };
       const serialized = JSON.stringify(validated);

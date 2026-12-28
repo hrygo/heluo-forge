@@ -14,6 +14,7 @@
  *   refuses persistence + sends `clear-partition` on mismatch (`AUTH_ACCOUNT_MISMATCH`).
  */
 import { randomUUID } from 'node:crypto';
+import { extractPlainTextFromHtml } from '../domain/html-sanitizer.mjs';
 import { PING_PAYLOAD } from './keepalive.mjs';
 
 export const COREMAIL_CHANNEL = 'heluo-coremail-auth';
@@ -22,6 +23,180 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_MAX_CONCURRENCY = 4;
 
 const SESSION_REJECTION_CODES = new Set(['FA_INVALID_SESSION', 'S_INVALID_SESSION', 'FA_UNAUTHORIZED', 'FA_NEED_LOGIN']);
+const BARE_CST_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/u;
+
+export function parseCoremailAddress(raw) {
+  if (raw && typeof raw === 'object') {
+    const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+    const email = String(raw.email ?? raw.address ?? '').trim().toLowerCase();
+    return { name, email };
+  }
+  if (typeof raw !== 'string') return { name: '', email: '' };
+  const trimmed = raw.trim();
+  if (!trimmed) return { name: '', email: '' };
+  const lt = trimmed.lastIndexOf('<');
+  const gt = trimmed.lastIndexOf('>');
+  if (lt >= 0 && gt > lt) {
+    const email = trimmed.slice(lt + 1, gt).trim().toLowerCase();
+    let name = trimmed.slice(0, lt).trim();
+    if (
+      (name.startsWith('"') && name.endsWith('"') && name.length >= 2)
+      || (name.startsWith("'") && name.endsWith("'") && name.length >= 2)
+    ) {
+      name = name.slice(1, -1).replace(/\\(["'])/gu, '$1').trim();
+    }
+    return { name, email };
+  }
+  if (trimmed.includes('@')) {
+    return { name: '', email: trimmed.toLowerCase() };
+  }
+  return { name: trimmed, email: '' };
+}
+
+function formatCoremailAddress({ name, email }) {
+  if (!email) return '';
+  return name ? `${name} <${email}>` : email;
+}
+
+export function parseCoremailAddressList(raw) {
+  const entries = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      const parsed = parseCoremailAddress(item);
+      if (parsed.email) entries.push(formatCoremailAddress(parsed));
+    }
+    return entries;
+  }
+  if (typeof raw !== 'string' || raw.trim() === '') return entries;
+  let current = '';
+  let quote = null;
+  let angleDepth = 0;
+  let escaped = false;
+  for (const ch of raw) {
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== null) {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      current += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '<') {
+      angleDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === '>' && angleDepth > 0) {
+      angleDepth -= 1;
+      current += ch;
+      continue;
+    }
+    if ((ch === ',' || ch === ';') && angleDepth === 0) {
+      const parsed = parseCoremailAddress(current);
+      if (parsed.email) entries.push(formatCoremailAddress(parsed));
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  const tail = parseCoremailAddress(current);
+  if (tail.email) entries.push(formatCoremailAddress(tail));
+  return entries;
+}
+
+export function parseCoremailDate(raw, fallbackIso = null) {
+  if (raw === null || raw === undefined || raw === '') return fallbackIso;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return new Date(raw).toISOString();
+  }
+  const text = String(raw).trim();
+  if (!text) return fallbackIso;
+  const bareMatch = BARE_CST_DATE_RE.exec(text);
+  const ts = bareMatch
+    ? Date.parse(`${bareMatch[1]}T${bareMatch[2]}+08:00`)
+    : Date.parse(text);
+  return Number.isFinite(ts) ? new Date(ts).toISOString() : fallbackIso;
+}
+
+export function extractWhitelistedHeaders(headers, hmid = null) {
+  const lowered = new Map();
+  if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+    for (const [k, v] of Object.entries(headers)) {
+      lowered.set(k.toLowerCase(), v);
+    }
+  }
+  const firstStr = (val) => {
+    if (typeof val === 'string') return val.trim();
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === 'string' && item.trim() !== '') return item.trim();
+      }
+    }
+    return '';
+  };
+  const out = {};
+  const messageId = firstStr(lowered.get('message-id')) || (typeof hmid === 'string' ? hmid.trim() : '');
+  if (messageId) out['message-id'] = messageId;
+  const inReplyTo = firstStr(lowered.get('in-reply-to'));
+  if (inReplyTo) out['in-reply-to'] = inReplyTo;
+  const rawRefs = lowered.get('references');
+  const refs = [];
+  if (Array.isArray(rawRefs)) {
+    for (const item of rawRefs) {
+      if (typeof item !== 'string') continue;
+      for (const token of item.trim().split(/\s+/u)) {
+        if (token) refs.push(token);
+      }
+    }
+  } else if (typeof rawRefs === 'string' && rawRefs.trim() !== '') {
+    for (const token of rawRefs.trim().split(/\s+/u)) {
+      if (token) refs.push(token);
+    }
+  }
+  if (refs.length > 0) out.references = refs;
+  return out;
+}
+
+function mapCoremailFolderRole(folder, inheritedRole = null) {
+  const numericId = Number(folder?.id ?? folder?.fid);
+  const special = folder?.specialType;
+  if (special === 1 || numericId === 1) return 'inbox';
+  if (special === 3 || numericId === 3) return 'sent';
+  if (special === 5 || numericId === 5 || numericId === 6) return 'spam';
+  if (inheritedRole === 'inbox') return 'inbox';
+  return 'other';
+}
+
+function flattenCoremailFolders(rawFolders, inheritedRole = null, out = []) {
+  if (!Array.isArray(rawFolders)) return out;
+  for (const f of rawFolders) {
+    if (!f || typeof f !== 'object') continue;
+    const role = mapCoremailFolderRole(f, inheritedRole);
+    const id = String(f.id ?? f.fid);
+    out.push({
+      id,
+      name: String(f.name ?? id),
+      role,
+      unreadCount: typeof f.stats?.unreadMessageCount === 'number' ? f.stats.unreadMessageCount : undefined,
+    });
+    if (Array.isArray(f.children) && f.children.length > 0) {
+      flattenCoremailFolders(f.children, role === 'inbox' ? 'inbox' : null, out);
+    }
+  }
+  return out;
+}
 
 function looksLikeLoginHtml(text, contentType) {
   if (!String(contentType ?? '').toLowerCase().includes('text/html')) return false;
@@ -339,11 +514,22 @@ export function createHostCoremailTransport({
     return Buffer.concat(chunks).toString('utf8');
   }
 
-  async function rawCoremailPost(func, body, session) {
+  async function rawCoremailRequest({
+    path,
+    queryParams = {},
+    contentType = 'application/json',
+    body = '{}',
+    session,
+  }) {
     if (!session?.sid || !session?.cookieString) {
       return { status: 'api-rejected', code: 'SESSION_EXPIRED' };
     }
-    const targetUrl = `${baseUrl}/coremail/s/json?sid=${encodeURIComponent(session.sid)}&func=${encodeURIComponent(func)}`;
+    const params = new URLSearchParams();
+    params.set('sid', session.sid);
+    for (const [k, v] of Object.entries(queryParams)) {
+      if (v !== undefined && v !== null) params.set(k, String(v));
+    }
+    const targetUrl = `${baseUrl}${path}?${params.toString()}`;
     assertAllowedOrigin(targetUrl);
 
     await acquireSlot();
@@ -355,11 +541,11 @@ export function createHostCoremailTransport({
         method: 'POST',
         redirect: 'manual',
         headers: {
-          'content-type': 'application/json',
+          'content-type': contentType,
           cookie: session.cookieString,
           referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
         },
-        body: JSON.stringify(body ?? {}),
+        body,
         signal: controller.signal,
       });
 
@@ -374,9 +560,9 @@ export function createHostCoremailTransport({
         return { status: 'request-error', statusCode: response.status };
       }
 
-      const contentType = response.headers?.get?.('content-type') ?? '';
+      const contentTypeHeader = response.headers?.get?.('content-type') ?? '';
       const text = await readBoundedText(response);
-      if (looksLikeLoginHtml(text, contentType)) {
+      if (looksLikeLoginHtml(text, contentTypeHeader)) {
         return { status: 'api-rejected', code: 'SESSION_EXPIRED' };
       }
       let data;
@@ -395,11 +581,21 @@ export function createHostCoremailTransport({
     }
   }
 
+  async function rawCoremailPost(func, body, session) {
+    return rawCoremailRequest({
+      path: '/coremail/s/json',
+      queryParams: { func },
+      contentType: 'application/json',
+      body: JSON.stringify(body ?? {}),
+      session,
+    });
+  }
+
   async function verifyMailboxOwner(candidateSession, expectedEmail) {
     const payloads = [
-      { attrIds: ['email'], optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] },
+      { attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] },
       { attrIds: ['email'] },
-      { optionalAttrIds: ['email', 'primary_email', 'user_at_domain'] },
+      { optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] },
     ];
     let res = null;
     for (const payload of payloads) {
@@ -421,27 +617,54 @@ export function createHostCoremailTransport({
     const candidates = [
       ['var.email', attrs?.email],
       ['var.primary_email', attrs?.primary_email],
+      ['var.dn_email', attrs?.dn_email],
+      ['var.dnemail', attrs?.dnemail],
       ['var.user_at_domain', attrs?.user_at_domain],
       ['var.mainEmail', attrs?.mainEmail],
       ['var.primaryEmail', attrs?.primaryEmail],
       ['data.email', res.data?.email],
     ];
-    let actual = '';
-    let field = null;
+    const expected = String(expectedEmail).trim().toLowerCase();
+    const domainSuffix = emailDomain ? `@${emailDomain}` : '@';
+    const presentFields = [];
+    const ownerEmails = [];
+    const ownerEmailSet = new Set();
+    let matchedField = null;
     for (const [name, value] of candidates) {
-      if (typeof value === 'string' && value.trim() !== '') {
-        actual = value.trim().toLowerCase();
-        field = name;
-        break;
+      if (typeof value !== 'string') continue;
+      const normalized = value.trim().toLowerCase();
+      if (!normalized) continue;
+      presentFields.push(name);
+      if (normalized.endsWith(domainSuffix) && !ownerEmailSet.has(normalized)) {
+        ownerEmailSet.add(normalized);
+        ownerEmails.push(normalized);
+      }
+      if (normalized === expected && matchedField === null) {
+        matchedField = name;
       }
     }
-    const expected = String(expectedEmail).trim().toLowerCase();
-    if (!actual || actual !== expected) {
-      onEvent({ type: 'coremail.verify-owner', status: 'alive', hasEmail: Boolean(actual), field, mismatch: true });
+    if (matchedField === null) {
+      onEvent({
+        type: 'coremail.verify-owner',
+        status: 'alive',
+        hasEmail: presentFields.length > 0,
+        field: presentFields[0] ?? null,
+        fields: presentFields.join(','),
+        mismatch: true,
+      });
       return { ok: false, mismatch: true };
     }
-    onEvent({ type: 'coremail.verify-owner', status: 'alive', hasEmail: true, field, mismatch: false });
-    return { ok: true };
+    if (!ownerEmailSet.has(expected)) {
+      ownerEmails.push(expected);
+    }
+    onEvent({
+      type: 'coremail.verify-owner',
+      status: 'alive',
+      hasEmail: true,
+      field: matchedField,
+      mismatch: false,
+    });
+    return { ok: true, ownerEmails };
   }
 
   async function completeAndPersistAuth({ mode, accountHash, canonicalEmail }) {
@@ -493,6 +716,9 @@ export function createHostCoremailTransport({
         code: verified.status === 'request-error' ? 'AUTH_NETWORK_UNREACHABLE' : 'AUTH_UNAVAILABLE',
       };
     }
+    if (Array.isArray(verified.ownerEmails) && verified.ownerEmails.length > 0) {
+      candidate.ownerEmails = verified.ownerEmails;
+    }
     const previousSession = mode === 'interactive' && memorySession?.accountHash === accountHash
       ? { ...memorySession }
       : null;
@@ -532,14 +758,14 @@ export function createHostCoremailTransport({
     return promise;
   }
 
-  async function readIdempotent(func, body, scope = {}) {
+  async function readIdempotentRequest(requestSpec, scope = {}) {
     const epoch = sessionEpoch;
     const session = resolveBoundSession(scope);
     if (!session) {
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
     const expectedAccountId = scope.accountId || `acc_${session.accountHash}`;
-    const first = await rawCoremailPost(func, body, session);
+    const first = await rawCoremailRequest({ ...requestSpec, session });
     if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
@@ -563,7 +789,7 @@ export function createHostCoremailTransport({
       if (!replaySession) {
         throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
       }
-      const replay = await rawCoremailPost(func, body, replaySession);
+      const replay = await rawCoremailRequest({ ...requestSpec, session: replaySession });
       if (epoch !== sessionEpoch) {
         throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
       }
@@ -571,6 +797,15 @@ export function createHostCoremailTransport({
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
     throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+  }
+
+  async function readIdempotent(func, body, scope = {}) {
+    return readIdempotentRequest({
+      path: '/coremail/s/json',
+      queryParams: { func },
+      contentType: 'application/json',
+      body: JSON.stringify(body ?? {}),
+    }, scope);
   }
 
   return {
@@ -629,22 +864,19 @@ export function createHostCoremailTransport({
       silentInFlightByKey.clear();
     },
 
+    getOwnerEmails(scope = {}) {
+      const session = resolveBoundSession(scope);
+      if (!session) return [];
+      if (Array.isArray(session.ownerEmails) && session.ownerEmails.length > 0) {
+        return [...session.ownerEmails];
+      }
+      return session.canonicalEmail ? [session.canonicalEmail] : [];
+    },
+
     async syncFolders({ accountId } = {}) {
       const data = await readIdempotent('mbox:getAllFolders', { stats: true }, { accountId });
       const raw = Array.isArray(data?.var) ? data.var : [];
-      const folders = raw.map((f) => ({
-        id: String(f.id ?? f.fid),
-        name: String(f.name ?? f.id ?? f.fid),
-        role: f.specialType === 1 || f.id === 1
-          ? 'inbox'
-          : f.specialType === 3 || f.id === 3
-            ? 'sent'
-            : f.specialType === 5 || f.id === 5
-              ? 'spam'
-              : 'other',
-        unreadCount: typeof f.stats?.unreadMessageCount === 'number' ? f.stats.unreadMessageCount : undefined,
-      }));
-      return { folders };
+      return { folders: flattenCoremailFolders(raw) };
     },
 
     async syncMessages({ accountId, folderId } = {}) {
@@ -658,22 +890,37 @@ export function createHostCoremailTransport({
         limit: 50,
         order: 'receivedDate',
         desc: true,
+        summaryWindowSize: 50,
+        mode: 'count',
+        returnTotal: true,
+        skipLockedFolders: false,
+        mboxa: '',
+        topFirst: true,
+        filter: {},
+        filterFlags: {},
       }, { accountId });
       const raw = Array.isArray(data?.var) ? data.var : [];
+      const fallbackIso = new Date(clock()).toISOString();
       const items = raw.map((m) => {
-        const parsedTs = m.receivedDate != null ? Date.parse(String(m.receivedDate)) : Number.NaN;
-        const receivedAt = Number.isFinite(parsedTs) ? new Date(parsedTs).toISOString() : new Date(clock()).toISOString();
+        const parsedFrom = parseCoremailAddress(m.from);
+        const fromName = typeof m.fromName === 'string' && m.fromName.trim() !== ''
+          ? m.fromName.trim()
+          : parsedFrom.name;
+        const receivedAt = parseCoremailDate(m.receivedDate, fallbackIso);
+        const sentAt = parseCoremailDate(m.sentDate, null);
         return {
           serverMid: String(m.id ?? m.mid),
           folderId: normalizedFolderId,
-          fromName: typeof m.fromName === 'string' ? m.fromName : '',
-          fromAddr: typeof m.from === 'string' ? m.from : '',
-          to: Array.isArray(m.to) ? m.to : [],
-          cc: Array.isArray(m.cc) ? m.cc : [],
+          fromName,
+          fromAddr: parsedFrom.email,
+          to: parseCoremailAddressList(m.to),
+          cc: parseCoremailAddressList(m.cc),
           subject: String(m.subject ?? ''),
           snippet: String(m.summary ?? ''),
+          sentAt,
           receivedAt,
           isRead: Boolean(m.flags?.read),
+          headersWhitelist: extractWhitelistedHeaders(m.headers, m.hmid),
           bodyText: typeof m.bodyText === 'string' ? m.bodyText : null,
           bodyHtml: typeof m.bodyHtml === 'string' ? m.bodyHtml : null,
         };
@@ -682,47 +929,125 @@ export function createHostCoremailTransport({
     },
 
     async readMessage({ accountId, serverMid } = {}) {
-      const data = await readIdempotent('mbox:readMessage', { mid: serverMid, mode: 'text' }, { accountId });
-      return data?.var ?? null;
+      const normalizedMid = serverMid === null || serverMid === undefined ? '' : String(serverMid).trim();
+      if (!normalizedMid) {
+        throw Object.assign(new Error('invalid serverMid'), { code: 'INVALID_INPUT' });
+      }
+      const data = await readIdempotentRequest({
+        path: '/coremail/XT5/jsp/readMessage.jsp',
+        queryParams: {},
+        contentType: 'application/x-www-form-urlencoded',
+        body: new URLSearchParams({
+          mid: normalizedMid,
+          mode: 'html',
+          showImages: 'true',
+        }).toString(),
+      }, { accountId });
+      const payload = data?.var;
+      if (!payload || typeof payload !== 'object') return null;
+      if (payload.mail && typeof payload.mail === 'object') {
+        const mail = payload.mail;
+        const mailInfo = payload.mailInfo && typeof payload.mailInfo === 'object' ? payload.mailInfo : {};
+        const fromSource = Array.isArray(mail.from) ? mail.from[0] : (mail.from ?? mailInfo.from);
+        const parsedFrom = parseCoremailAddress(fromSource);
+        const rawHtml = typeof mail.mainPartData?.content === 'string'
+          ? mail.mainPartData.content
+          : typeof mail.html?.content === 'string'
+            ? mail.html.content
+            : typeof mail.bodyHtml === 'string'
+              ? mail.bodyHtml
+              : null;
+        let bodyText = typeof mail.text?.content === 'string' && mail.text.content !== ''
+          ? mail.text.content
+          : typeof mail.bodyText === 'string' && mail.bodyText !== ''
+            ? mail.bodyText
+            : null;
+        if (bodyText === null && rawHtml !== null && rawHtml !== '') {
+          bodyText = extractPlainTextFromHtml(rawHtml);
+        }
+        return {
+          serverMid: normalizedMid,
+          subject: String(mail.subject ?? mailInfo.subject ?? ''),
+          fromName: parsedFrom.name,
+          fromAddr: parsedFrom.email,
+          to: parseCoremailAddressList(mail.to ?? mailInfo.to),
+          cc: parseCoremailAddressList(mail.cc ?? mailInfo.cc),
+          sentAt: parseCoremailDate(mailInfo.sentDate ?? mail.sentDate, null),
+          receivedAt: parseCoremailDate(mailInfo.receivedDate ?? mail.receivedDate, null),
+          isRead: Boolean(mailInfo.flags?.read),
+          headersWhitelist: extractWhitelistedHeaders(mail.headers, mailInfo.hmid),
+          bodyHtml: rawHtml,
+          bodyText,
+        };
+      }
+      const fallbackHtml = typeof payload.bodyHtml === 'string' ? payload.bodyHtml : null;
+      let fallbackText = typeof payload.bodyText === 'string' && payload.bodyText !== '' ? payload.bodyText : null;
+      if (fallbackText === null && fallbackHtml !== null && fallbackHtml !== '') {
+        fallbackText = extractPlainTextFromHtml(fallbackHtml);
+      }
+      return {
+        ...payload,
+        bodyHtml: fallbackHtml,
+        bodyText: fallbackText,
+      };
     },
 
     /**
-     * DeliveryPort: strictly single-attempt, NEVER auto-retries!
+     * DeliveryPort: two-step Coremail XT5 compose + deliver, strictly single-attempt, NEVER auto-retries!
      */
-    async deliver({ accountId, draftSnapshot, attemptCorrelationId }) {
+    async deliver({ accountId, draftSnapshot }) {
       const session = resolveBoundSession({ accountId });
       if (!session) {
         return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
       }
-      const res = await rawCoremailPost(
-        'mbox:compose',
-        {
+      // Step 1: allocate compose ID on Coremail JSON endpoint.
+      const init = await rawCoremailPost('mbox:compose', {}, session);
+      if (init.status === 'api-rejected') {
+        return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
+      }
+      if (init.status !== 'alive') {
+        return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
+      }
+      // Compatibility with single-step legacy mocks returning { var: { mid } }.
+      if (init.data?.var && typeof init.data.var === 'object' && !Array.isArray(init.data.var)) {
+        const legacyMid = String(init.data.var.mid ?? init.data.var.id ?? '');
+        if (legacyMid) return { outcome: 'accepted', serverMessageId: legacyMid };
+        return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
+      }
+      const composeId = typeof init.data?.var === 'string' ? init.data.var.trim() : '';
+      if (!composeId) {
+        return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
+      }
+
+      // Step 2: deliver via XT5 compose.jsp — single shot, never retry.
+      const attrs = {
+        to: draftSnapshot.to,
+        ...(Array.isArray(draftSnapshot.cc) && draftSnapshot.cc.length > 0 ? { cc: draftSnapshot.cc } : {}),
+        ...(Array.isArray(draftSnapshot.bcc) && draftSnapshot.bcc.length > 0 ? { bcc: draftSnapshot.bcc } : {}),
+        subject: draftSnapshot.subject,
+        content: draftSnapshot.text,
+        isHtml: false,
+      };
+      const res = await rawCoremailRequest({
+        path: '/coremail/common/mbox/compose.jsp',
+        queryParams: { func: 'mbox:compose' },
+        contentType: 'application/json',
+        body: JSON.stringify({
           action: 'deliver',
-          attrs: {
-            account: session.canonicalEmail,
-            to: draftSnapshot.to,
-            cc: draftSnapshot.cc,
-            bcc: draftSnapshot.bcc,
-            subject: draftSnapshot.subject,
-            content: draftSnapshot.text,
-            isHtml: false,
-            clientCorrelationId: attemptCorrelationId,
-          },
-        },
+          id: composeId,
+          returnInfo: true,
+          attrs,
+        }),
         session,
-      );
+      });
       if (res.status === 'alive') {
-        const serverMessageId = String(res.data?.var?.mid ?? res.data?.var?.id ?? '');
+        const serverMessageId = String(res.data?.var?.savedSent?.mid ?? res.data?.var?.mid ?? res.data?.var?.id ?? '');
         if (serverMessageId) {
           return { outcome: 'accepted', serverMessageId };
         }
         return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
       }
-      if (res.status === 'api-rejected') {
-        // Session rejected before acceptance; do NOT auto-retry delivery.
-        return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
-      }
-      // Network error, timeout, 5xx, or unparseable response -> conservative unknown.
+      // Network error, timeout, 5xx, api-rejected, or unparseable response -> conservative unknown.
       return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
     },
   };

@@ -172,3 +172,66 @@ test('EGM regression: Level 10 orgOrder comparator maintains strict weak orderin
   assert.deepEqual(res.candidates.map((c) => c.email), [aAddr, cAddr, bAddr]);
   closeMailDatabase(db);
 });
+
+test('multi-address selfEmails excludes all own addresses, matches selfDept on secondary address, parses display-name rows, and invalidates cache', () => {
+  const db = openMailDatabase(':memory:');
+  clearAllContactsCaches();
+  const nowIso = '2026-12-28T08:00:00.000Z';
+  const workNoAddr = addr('100001');
+  const primaryAddr = addr('alice');
+  const peerAddr = addr('bob');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_multi',
+      employeeScope: 'iss:m1',
+      mailboxEmail: workNoAddr,
+      nowIso,
+    });
+    const insertOab = db.prepare(
+      'INSERT INTO mail_oab_contact (account_id, email, name, duty, dept, org_order, oab_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    insertOab.run('acc_multi', primaryAddr, 'Alice', '研发', '研发/平台组', 1, 'o1', nowIso);
+    insertOab.run('acc_multi', peerAddr, 'Bob', '研发', '研发/平台组', 2, 'o2', nowIso);
+
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
+       VALUES ('acc_multi', 'sent', '已发送', 'sent', 0, NULL, ?)`,
+    ).run(nowIso);
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, direction, spam_state,
+         spam_source, spam_rule_version, from_name, from_addr, to_json, cc_json, subject,
+         sent_at, received_at, raw_headers_whitelist_json, updated_at
+       ) VALUES (
+         'acc_multi', 'm1', 1, 'sm1', 'sent', 'outbound', 'clean',
+         'folder_role', 'v1', 'Alice', ?, ?, '[]', 'hi',
+         ?, ?, '{}', ?
+       )`,
+    ).run(workNoAddr, JSON.stringify([`Alice <${primaryAddr}>`, `Bob <${peerAddr}>`]), nowIso, nowIso, nowIso);
+
+    // Single selfEmail leaves primaryAddr visible and misses selfDept.
+    const single = suggestRecipients(db, {
+      accountId: 'acc_multi',
+      selfEmail: workNoAddr,
+      query: '',
+      nowMs: Date.parse(nowIso),
+    });
+    assert.equal(single.selfDept, '');
+    assert.ok(single.candidates.some((c) => c.email === primaryAddr));
+
+    // Passing selfEmails invalidates cache, excludes primaryAddr, and resolves selfDept.
+    const multi = suggestRecipients(db, {
+      accountId: 'acc_multi',
+      selfEmail: workNoAddr,
+      selfEmails: [workNoAddr, primaryAddr],
+      query: '',
+      nowMs: Date.parse(nowIso),
+    });
+    assert.equal(multi.selfDept, '研发/平台组');
+    assert.ok(!multi.candidates.some((c) => c.email === primaryAddr));
+    assert.ok(!multi.candidates.some((c) => c.email === workNoAddr));
+    assert.ok(multi.candidates.some((c) => c.email === peerAddr));
+  } finally {
+    closeMailDatabase(db);
+  }
+});

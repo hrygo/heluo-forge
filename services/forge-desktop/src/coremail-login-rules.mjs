@@ -71,10 +71,39 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
         const single = typeof document.querySelector === 'function' ? document.querySelector(sel) : null;
         return single && isVisible(single) ? single : null;
       };
+      const tickAuthorizeDevice = () => {
+        const trust = typeof document.querySelector === 'function' ? document.querySelector('input.j-authorize-device') : null;
+        if (!trust) return false;
+        const trustInit = trust.dataset ? trust.dataset.heluoTrustInit === '1' : Boolean(trust.__heluoTrustInit);
+        if (!trustInit) {
+          if (trust.dataset) trust.dataset.heluoTrustInit = '1';
+          else trust.__heluoTrustInit = true;
+          if (!trust.checked) {
+            const labelWrap = typeof document.querySelector === 'function' ? document.querySelector('label.authorize-device-wrap') : null;
+            if (labelWrap && typeof labelWrap.click === 'function') labelWrap.click();
+            if (!trust.checked) {
+              const boxIcon = typeof document.querySelector === 'function' ? document.querySelector('.authorize-device-wrap i.checkbox') : null;
+              if (boxIcon && typeof boxIcon.click === 'function') boxIcon.click();
+            }
+            if (!trust.checked && typeof trust.click === 'function') {
+              trust.click();
+            }
+            if (!trust.checked) {
+              trust.checked = true;
+              if (typeof Event === 'function' && typeof trust.dispatchEvent === 'function') {
+                trust.dispatchEvent(new Event('input', { bubbles: true }));
+                trust.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+            }
+          }
+        }
+        return Boolean(trust.checked);
+      };
       const currentHref = String((window.location && window.location.href) || (document.location && document.location.href) || '');
       const twoFactorSelectors = ['.sms-verify-wrap', '#smsCode', 'input[name="smsCode"]', 'input[name="verifyCode"]', '.verify-code-wrap'];
       if (/${TWO_FACTOR_URL_RE.source}/.test(currentHref) || twoFactorSelectors.some((sel) => Boolean(findVisible(sel)))) {
-        return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null, skippedTwoFactor: true, invalidEmail: false, uidMode: null, formHasPassword: false };
+        const trustChecked = tickAuthorizeDevice();
+        return { matched: false, locked: false, valueUpdated: false, trustChecked, passwordFocused: false, selector: null, skippedTwoFactor: true, invalidEmail: false, uidMode: null, formHasPassword: false };
       }
       const formHasPassword = Boolean(findVisible('#fakePassword') || findVisible('input[type="password"]'));
       const primarySelectors = ['#uid', 'input[name="uid"]'];
@@ -268,26 +297,7 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
         }
         locked = true;
       }
-      let trustChecked = false;
-      const trust = document.querySelector('input.j-authorize-device');
-      if (trust) {
-        const trustInit = trust.dataset ? trust.dataset.heluoTrustInit === '1' : Boolean(trust.__heluoTrustInit);
-        if (!trustInit) {
-          if (trust.dataset) trust.dataset.heluoTrustInit = '1';
-          else trust.__heluoTrustInit = true;
-          if (!trust.checked) {
-            if (typeof trust.click === 'function') trust.click();
-            if (!trust.checked) {
-              trust.checked = true;
-              if (typeof Event === 'function') {
-                trust.dispatchEvent(new Event('input', { bubbles: true }));
-                trust.dispatchEvent(new Event('change', { bubbles: true }));
-              }
-            }
-          }
-        }
-        trustChecked = Boolean(trust.checked);
-      }
+      const trustChecked = tickAuthorizeDevice();
       let passwordFocused = false;
       if (newlyLocked) {
         const active = document.activeElement;

@@ -135,10 +135,22 @@ export function getDraft(db, { accountId, draftId }) {
   return formatDraftRow(db, row);
 }
 
+function extractBareEmail(raw) {
+  if (typeof raw !== 'string') return raw;
+  const trimmed = raw.trim();
+  const lt = trimmed.lastIndexOf('<');
+  const gt = trimmed.lastIndexOf('>');
+  if (lt >= 0 && gt > lt) {
+    return trimmed.slice(lt + 1, gt).trim();
+  }
+  return trimmed;
+}
+
 export function createDraft(db, {
   accountId,
   employeeScope,
   fromEmail,
+  selfEmails = null,
   input,
   nowIso = toIsoUtc(),
 }) {
@@ -159,6 +171,13 @@ export function createDraft(db, {
   }
   const from = normalizeEmailAddress(fromEmail);
   if (!from.ok) throw new MailError('MAIL_NOT_BOUND');
+  const selfSet = new Set([from.email]);
+  if (Array.isArray(selfEmails)) {
+    for (const item of selfEmails) {
+      const parsed = normalizeEmailAddress(extractBareEmail(item));
+      if (parsed.ok) selfSet.add(parsed.email);
+    }
+  }
 
   let to = normalizeRecipientList(input.to, 'to');
   let cc = normalizeRecipientList(input.cc, 'cc');
@@ -187,18 +206,18 @@ export function createDraft(db, {
           references: [...existingRefs, ...(messageIdHeader ? [messageIdHeader] : [])],
         };
         if (to.length === 0 && msg.from_addr) {
-          const sender = normalizeEmailAddress(msg.from_addr);
-          if (sender.ok && sender.email !== from.email) to = [sender.email];
+          const sender = normalizeEmailAddress(extractBareEmail(msg.from_addr));
+          if (sender.ok && !selfSet.has(sender.email)) to = [sender.email];
         }
         if (kind === 'reply_all' && cc.length === 0) {
           const pool = [
             ...safeParseJson(msg.to_json, []),
             ...safeParseJson(msg.cc_json, []),
           ];
-          const existingSet = new Set([from.email, ...to, ...bcc]);
+          const existingSet = new Set([...selfSet, ...to, ...bcc]);
           for (const entry of pool) {
-            const addr = typeof entry === 'string' ? entry : entry?.email;
-            const parsed = normalizeEmailAddress(addr);
+            const addr = typeof entry === 'string' ? entry : (entry?.email ?? entry?.address);
+            const parsed = normalizeEmailAddress(extractBareEmail(addr));
             if (parsed.ok && !existingSet.has(parsed.email)) {
               existingSet.add(parsed.email);
               cc.push(parsed.email);

@@ -13,7 +13,10 @@ const SAFE_FUNC_RE = /^[A-Za-z0-9:_-]{1,64}$/u;
 function extractSafeFunc(rawUrl) {
   if (typeof rawUrl !== 'string' || rawUrl === '') return null;
   try {
-    const fn = new URL(rawUrl).searchParams.get('func');
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') return 'jsp:readMessage';
+    if (parsed.pathname === '/coremail/common/mbox/compose.jsp') return 'jsp:compose';
+    const fn = parsed.searchParams.get('func');
     return fn && SAFE_FUNC_RE.test(fn) ? fn : null;
   } catch {
     return null;
@@ -109,12 +112,17 @@ export function createCoremailController({
       }
     },
     async abort(accountHash) {
+      const hasAccount = typeof accountHash === 'string' && accountHash !== '';
+      log?.info?.('coremail.auth.abort', { hasAccount });
       abortAccount(accountHash);
     },
     async clearPartition(accountHash) {
+      const hasAccount = typeof accountHash === 'string' && accountHash !== '';
       abortAccount(accountHash);
       const service = await loadLoginService();
-      return service.clearPartition(accountHash);
+      const result = await service.clearPartition(accountHash);
+      log?.info?.('coremail.partition.clear', { hasAccount });
+      return result;
     },
     async httpRequest(request, { signal } = {}) {
       const startedAt = Date.now();
