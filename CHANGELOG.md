@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-9] - 2026-12-28
+
+本版修复小原邮件完成企业邮箱登录并关闭弹窗后的凭据保存与状态机闭环问题：统一凭据读写接口以正确持久化会话，消除误报网络异常与会话过期状态死锁，补齐设置页首屏初始化、状态轮询与重试按钮复位，并增强核验与代理日志可观测性，让登录后立即可用且状态准确。
+
+### Fixed
+
+- 修复小原邮件完成 Coremail 登录并关闭窗口后因凭据读写接口不匹配导致会话保存失败、误报网络异常及状态机闭环缺口（`SESSION_EXPIRED` 状态同步、设置页首屏初始化与轮询、重试按钮 spinner 复位），并补齐核验与代理日志（#1311）。
+
 ## [0.3.2-alpha-8] - 2026-12-28
 
 本版全面打通小原邮件隔离登录与连接引导体验：修复企业邮箱登录弹窗用户名预填锁定、短信二次验证短路、域名模式自动识别与登录后协议级自动关窗及 Cookie 持久化问题，并优化「连接企业邮箱」引导页的品牌徽标、只读身份槽、双步验证指引与状态反馈，让首次连接和重新登录更加可靠清晰。
@@ -497,7 +505,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-8...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9...HEAD
+[0.3.2-alpha-9]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-8...v0.3.2-alpha-9
 [0.3.2-alpha-8]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-7...v0.3.2-alpha-8
 [0.3.2-alpha-7]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-6...v0.3.2-alpha-7
 [0.3.2-alpha-6]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-5...v0.3.2-alpha-6
