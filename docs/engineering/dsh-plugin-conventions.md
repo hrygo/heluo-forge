@@ -6,18 +6,18 @@
 |---|---|
 | 文档编号 | CORP-DSH-ENG-003 |
 | 文档名称 | DSH 插件高阶规范 |
-| 版本 | V1.0.0 |
+| 版本 | V1.1.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-19 |
+| 最后更新 | 2026-12-29 |
 | 门禁 | 每个新插件准入时对照复核；插件读取企业配置或改动配置来源时对照 P11；扩展要随员工包交付时对照 P1 的登记要求；涉及安装、首启或可选外部依赖时对照 P12 |
 | 确认人 | 项目负责人（当前用户） |
-| 确认日期 | 2026-12-19 |
-| 确认事项 | 将 DSH 插件高阶规范转为正式生效基线；文中待验证项继续按后续插件接入实测核验 |
+| 确认日期 | 2026-12-29 |
+| 确认事项 | 修订 §3.1 P1 为双轨客户端形态（ADR-2）：微型插件允许单文件手写 `client.js`，复合插件统一采用多文件 TSX + `@heluo/forge-ui/build` 确定性打包为单 `lib/client.js` 并配套生成物一致性守卫 |
 | 适用范围 | 本仓库全部 `@heluo/forge-*` DSH 插件 |
 
 > 编制依据：2026-11-06 核对 `packages/forge-core-iam` 的 `client.js`、`src/service.mjs` 与各轴模块、`model-gate.mjs`、`managed-models.mjs`、`README.md`、设计文档 §7.6/§13.1，以及 `test/client-structure.test.mjs`、`test/service-state-structure.test.mjs` 的守卫实现。规则由单一参照实现提炼，未在第二个插件上验证；未实机运行，也未执行远端 CI。2026-12-09 依据 [CI 环境变量与私有配置规范](env-and-private-config-conventions.md)增补复核清单第 11 项，2026-12-10 随[企业配置声明与读取机制](../architecture/enterprise-config.md)把该项的声明位置改为统一声明，2026-12-11 增补 P11 与复核清单第 12 项：依据 IAM 与企业底座在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上的实测，以及 cordis `4.1.0` 与 `dsh-app-boot` 的源码。P11 的宿主行为已实测，按它读取命名空间的第二个插件尚未接入。2026-12-13 依据统一声明里的扩展登记表与统一构建脚本，在 P1 增补随包扩展的登记要求。
@@ -56,16 +56,17 @@
 
 要求：
 
-- 浏览器侧一个包只加载一个 bundle。`client.js` 保持 `window.__ModuleLoader__.load({ id, factory })` 的单文件形态，**不得 `import src/*.mjs`**，也不进 Node 模块图。
-- 单文件内部边界用固定锚点（`// §N`）表达，段与段之间单向依赖：纯函数与常量 ← IO 边界 ← 状态所有权 ← 视图与出口。
-- **不得为"文件更短"引入打包步骤**：新增构建期产物就要有"生成物与源一致"的校验，否则等于用构建复杂度换取评审便利。
+- 浏览器运行态一个包只加载一个 bundle。产物（`client.js` 或 `lib/client.js`）保持 `window.__ModuleLoader__.load({ id, factory })` 的单文件形态，**不得在运行期 `import src/*.mjs`**，也不进 Node 模块图。
+- **双轨源码形态（ADR-2，见 [插件统一 UI 框架 §1.3](../design/plugin-ui-framework.md#13-已裁决架构决策adr-1-至-adr-4)）**：
+  - **微型插件（< 500 行 UI）**：可直接维护手写单文件 `client.js`，内部边界用固定锚点（`// §N`）表达，段与段之间单向依赖（纯函数与常量 ← IO 边界 ← 状态所有权 ← 视图与出口），由符号归属守卫覆盖。
+  - **复合插件（多视图/工作台）**：统一采用多文件 React + TSX + CSS 源码，经 `@heluo/forge-ui/build` 共享 `esbuild` 预设确定性打包为单文件 `lib/client.js`；**必须**同时维护 SHA-256 生成物一致性校验（`check-generated.mjs`）与 `tsc --noEmit` 类型检查，不得各自复制粘贴私有打包脚本，也不得引入运行时传递依赖。
 - 每个独立 Forge 扩展的 Host、Client 与 Skill 行放进声明 `forgeEnterpriseBase` 和 `forgeEnterpriseBase@<精确底座版本>` 的 `cordis:group`。npm peer、bundle 选择、运行时服务与每次动作授权不是同一判据；包已安装却未选择或服务不可用时，不导入下游行。套件和单装共用同一能力组 ID，不复制底座内件、共享策略行或绕过组门重新插入子行。
 - 随员工包交付的扩展先登记再出包。除企业底座外，每个随包交付的扩展都在统一声明 `services/forge-desktop/enterprise-config.mjs` 的扩展登记表里占一个角色，记下实现它的包与能否限定网络；是否随包由仓库构建配置文件 `deploy/build.json` 的 `build.desktopExtensions` 决定，列表按插件在 `packages/` 下的目录名写，随代码评审。没有登记的包不进员工包，也不单独挂到草稿 Release；不为它另开开关、命令行参数或作业。新增角色的步骤见[桌面扩展统一通道实施方案 §6](../plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)。
 - **内置默认启用红线**：拟在正式 `vX.Y.Z` 标签默认启用的插件或功能，须满足[平台化拓展指导纲领 §3 第 3 条](../architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**唯一权威标准，否则严禁默认启用或正式发布。
 
-反例：为拆分把 `client.js` 改成多文件并加 esbuild，随后每次改动都要先想"源还是产物"。
+反例：复合插件未经共享预设私自拷贝 `esbuild` 脚本且缺少源/产物 SHA-256 一致性校验，导致"源与产物漂移"无人发现。
 
-判据：`client.js` 仍是单文件；结构守卫按**符号归属**断言（状态字面量只出现在派生函数、`localStorage` 只出现在存储适配、错误码解包只出现在一个函数），而不是按行号区间。
+判据：运行态仍是单 bundle；手写单文件包由**符号归属守卫**断言（状态字面量只出现在派生函数、`localStorage` 只出现在存储适配、错误码解包只出现在一个函数）；编译型包由生成物 SHA-256 校验与 `tsc --noEmit` 断言源与产物一致。
 
 参照：`packages/forge-core-iam/test/client-structure.test.mjs`。
 

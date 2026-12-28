@@ -6,17 +6,21 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-036 |
 | 文档名称 | 小原 Work 产品 UI 设计规范 |
-| 版本 | V1.1.1 |
-| 文档状态 | 评审稿 |
+| 版本 | V2.0.0 |
+| 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-18 |
-| 门禁 | 新增与存量含前端 UI 的包准入与整改时对照复核，并接入 `test/design-tokens.test.mjs` |
+| 确认人 | 项目负责人（当前用户） |
+| 确认日期 | 2026-12-29 |
+| 确认事项 | 升级产品 UI 设计规范至 V2.0.0，对齐真实 DSH 圆角/控件尺寸/活跃 Token/字重 ≤500 与六类载体，并接入统一 UI 框架（CORP-DSH-DESIGN-043） |
+| 适用范围 | 小原 Work 桌面壳与全部含浏览器侧 UI 的 `@heluo/forge-*` 插件 |
+| 最后更新 | 2026-12-29 |
+| 门禁 | 新增与存量含前端 UI 的包准入与整改时对照复核，并接入 `@heluo/forge-ui/testing` 与 `tests/ui-registry.test.mjs` |
 
-> 编制依据：基于仓库现行代码与设计基线提炼，统一 [产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[企业设置菜单统一与 Token 收敛详细设计](enterprise-menu-and-token-unification.md)（CORP-DSH-DESIGN-018）、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003）以及 `@heluo/forge-plugin-devops`、`@heluo/forge-plugin-gitee`、`@heluo/forge-engineering-bundle`、`@heluo/forge-plugin-devops-workbench`、`@heluo/forge-plugin-skills-manager` 的前端实现与守卫实践。
+> 编制依据：基于仓库现行代码与设计基线提炼，统一 [产品品牌与员工体验规范](../architecture/product-brand-and-employee-experience.md)（CORP-DSH-ARCH-007）、[插件统一 UI 框架与公共组件规范](plugin-ui-framework.md)（CORP-DSH-DESIGN-043）、[企业设置菜单统一与 Token 收敛详细设计](enterprise-menu-and-token-unification.md)（CORP-DSH-DESIGN-018）、[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)（CORP-DSH-ENG-003）以及仓内 13 个带 UI 插件包的实证审计。
 >
 > 关联文档：[文档总览](../README.md)、[逐模块设计索引](README.md)、[品牌视觉手册](../assets/branding/cyber-long/index.html)、[小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)、[桌面壳详细设计](services/desktop-shell.md)。
 
@@ -37,11 +41,13 @@
 
 1. **桌面端唯一交付形态**：覆盖 macOS、Windows、银河麒麟、统信 UOS 上的带壳桌面应用（`services/forge-desktop`）以及运行于 DSH 宿主内的全部前端插件包。
 2. **DSH 宿主零修改红线**：所有插件 UI 必须通过宿主正式 `ctx.slots` 注册挂载，**禁止**扫描、移动或改写宿主组件渲染的 DOM 节点，**禁止**覆写全局宿主布局或隐藏安全提示、审批与审计入口。
-3. **四类 UI 载体分层布局边界**：
-   - **设置分区（Settings Section）**：单列设置卡布局，内容区 `max-width: 720px`，强约束使用宿主 `--dsw-*` Token；
-   - **全幅工作台与融合嵌入式视图**（如 `@heluo/forge-plugin-devops-workbench`、Coremail `dsh-mail` 融合视图）：不适用 `720px` 上限，须兼顾宿主侧栏展开/收起后的可用视口宽度，防止双侧栏挤压并在窄容器下自动折叠次级栏位；
-   - **对话流内嵌卡片**：紧凑排版、零横向溢出，优先自适应单列并遵循宿主气泡/卡片边界；
-   - **独立桌面壳页**（`services/forge-desktop` 启动页、恢复页、独立登录/引导页）：脱离 DSH 宿主运行时无法消费 `--dsw-*`，统一采用 §2.1 品牌双模式自有 CSS 变量；遵守无边框窗口顶部安全区（标题栏拖拽与交通灯/窗口控制按钮）避让与 `960×640` 最小窗口尺寸下限。
+3. **六类 UI 载体分层布局边界**（完整契约见 [插件统一 UI 框架 §3](plugin-ui-framework.md#3-六大原生-ui-载体surface-archetypes)）：
+   - **S1 全幅主工作台**（`sidebar.panellist` + `main`）：`SplitWorkbench` / `CanvasWorkbench` 原型，不适用 `720px` 上限，须声明 `container-type: inline-size`、使用 `height: 100%; min-height: 0`（禁 `100vw`/`100vh`/`100dvh`）并消费 `--dsh-frame-top-clearance` / `--dsh-frame-leading-clearance` 避让平台窗口控制区；
+   - **S2 右侧多页签停靠面板**（`sidebar.right.pane.tab` + `sidebarRightTabs`）：适配窄轨最低 `300px`，复用 `DockKit` 不自建第二条右侧栏；
+   - **S3 设置分区与插件配置**（`settings.section`）：单列设置卡布局，内容区 `max-width: 720px`，强约束使用宿主 `--dsw-*` / `--fui-*` Token，在 `scripts/lib/ui-registry.mjs` 登记唯一 `order` 与配对图标；
+   - **S4 对话轻交互入口**（`conversation.input.*` + `shell.overlay`）：分体胶囊 + 非阻塞 Pin 浮层（三档高度预算、零 DOM 爬虫、预填不自动发送）；
+   - **S5 对话流内嵌卡片**：紧凑单列排版（`R16`）、零横向溢出；
+   - **S6 应用级瞬态层与引导**（`shell.overlay` / `settings.onboarding`）与**独立桌面壳页**（`services/forge-desktop`）：全局 `Toast` 挂于 `shell.overlay` 避免随来源面板卸载消失；脱离宿主运行的桌面壳启动/恢复/登录页统一采用 §2.1 品牌双模式自有 CSS 变量与 `960×640` 最小窗口下限。
 4. **单文件样式隔离与释放**：浏览器侧插件遵循 `CORP-DSH-ENG-003` P1 单 bundle 形态，须使用包级唯一类前缀（如 `.fdv-*`、`.fge-*`、`.dssm-*`、`.heluo-wb-*`）。样式注入支持两种规范方式：（a）向 `<head>` 注入 `<style data-plugin-css="@heluo/<pkg>/client.css">` 并通过 `ctx.effect` 返回显式清理函数在卸载时移除；（b）在 React 根组件内联渲染 `<style>` 随组件卸载自动释放（如 `@heluo/forge-plugin-devops`、`@heluo/forge-engineering-bundle`）。TypeScript 源码包（如 `@heluo/forge-plugin-skills-manager`）须同步维护 `src/` 与构建产物 `lib/client.js`，并配套 `test/build-output.test.mjs` 源码与产物一致性检查（`CORP-DSH-ENG-003` §3.1）。
 5. **一体双定位零耦合**：通用企业底座（`@heluo/forge-enterprise-bundle`）的任何界面、Onboarding 步骤和诊断抽屉中，严禁出现研发工具名词（`DevOps`、`Gitee`、`dop`、`gh`、`CLI`、`Token`）。「使用统计」中的模型用量单位写作 `Token`，该用法不指登录凭据。研发工具仅在加载研发套件（`@heluo/forge-engineering-bundle`）或对应研发插件后出现。
 
@@ -63,8 +69,9 @@
 ### 2.2 插件内强制宿主 Token 映射（零硬编码规则）
 
 所有运行在 DSH 宿主内的插件样式，**禁止硬编码 Hex 色值（`#xxxxxx`）、原始 `rgb()`/`rgba()` 以及废弃/非标变量**：
-- 废弃变量：`--dsw-static-*`、`--dsw-alias-brand-primary`、`--dsw-alias-label-primary-inverted`；
-- 存量拼写漂移或非标变量（纳入整改收敛）：`--dsw-alias-state-warning-primary`（须收敛至 `--dsw-alias-state-warn-primary`）、`--dsw-alias-interactive-bg-hover`（须收敛至 `--dsw-alias-button-floating-hover` 或 `color-mix()`）、`--dsw-alias-border-subtle`（须收敛至 `--dsw-alias-border-l4` 或 `--dsw-alias-settings-card-stroke`）。
+- 废弃/伪造变量：`--dsw-static-*`、`--dsw-alias-brand-primary`、`--dsw-alias-label-primary-inverted`、`--dsw-alias-state-warning-primary`（须收敛至 `--dsw-alias-state-warn-primary`）、`--dsw-alias-border-subtle`（须收敛至 `--dsw-alias-border-l2` / `--dsw-alias-border-l4` 或 `--dsw-alias-settings-card-stroke`），以及 `--dsw-text-*`、`--dsw-bg-*`、`--dsw-accent`、`--dsw-success`、`--dsw-warning` 等不存在的自造名。
+- 已核实活跃宿主 Token 白名单（可直接或经 `@heluo/forge-ui/tokens.css` 的 `--fui-*` 语义层消费）：含 `--dsw-alias-interactive-bg-hover`、`--dsw-alias-interactive-bg-active`、`--dsw-alias-bg-module-platform`、`--dsw-alias-card-fill`、`--dsw-alias-card-fill-hover`、`--dsw-alias-bg-skeleton`、`--dsw-alias-bg-mask-1` 与 `--dsw-elevation-panel|prominent|soft`。
+- 双主题防塌陷与对比度：浅色模式下 `bg-base === layer-1 === layer-2 === #FFFFFF`，禁止直接依赖裸 `layer-1/2` 制造层次或骨架屏；`warn`/`success`/`tertiary` 文字在浅底须经 `color-mix(in srgb, <state>, var(--dsw-alias-label-primary))` 派生以满足 WCAG AA（`≥ 4.5:1`）；暗色投影禁用 `--dsw-alias-border-l4`（防白色晕圈），浮层统一采用 `border: 0` + `--dsw-elevation-*`。
 
 半透明浅底色与弱边框一律通过 `color-mix(in srgb, <token> <pct>%, transparent)` 从语义 Token 派生。
 
@@ -91,11 +98,12 @@
 
 | 层级 | 字号 / 行高 | 字重 | 用途 |
 |---|---|---|---|
-| 分区页标题 | `18px / 26px`（`var(--dsw-font-m-18)`） | `600` | 设置分区顶层标题（嵌入容器时不重复渲染） |
-| 卡片主标题 | `15px–16px / 22px–24px` | `600` | 单张设置卡片或面板标题 |
-| 表单标签 / 正文 | `13px–14px / 20px–21px` | 标签 `500` / 正文 `400` | 输入项标签、主要列表项、描述正文 |
-| 辅助说明 / 状态行 | `12px / 18px` | `400`（状态强调 `500`） | 提示语、状态条、回执、诊断明细 |
-| 状态徽章（Tag） | `11px / 16px` | `500` | 来源标记、状态词、版本号 |
+| 页面主标题 | `20px / 28px`（`var(--dsw-font-l-20)`） | `500` | 全幅工作台主标题 |
+| 分区页标题 | `16px / 28px`（`var(--dsw-font-m-18)`） | `500` | 设置分区顶层标题（嵌入容器时不重复渲染） |
+| 卡片 / 弹窗标题 | `14px–16px / 22px–24px`（`var(--dsw-font-base-strong-16)` / `s-strong-14`） | `500` | 单张设置卡片或面板标题（功能 UI 字重统一 `≤ 500`，仅 Markdown 正文区例外） |
+| 正文 / 列表行 | `13px–14px / 20px–22px`（`var(--dsw-font-xs-13)` / `s-14`） | 标签 `500` / 正文 `400` | 输入项标签、主要列表项、描述正文 |
+| 辅助说明 / 状态行 | `12px / 18px`（`var(--dsw-font-xxs-12)`） | `400`（状态强调 `500`） | 提示语、状态条、回执、诊断明细 |
+| 状态徽章（Tag） | `11px / 14px`（`var(--dsw-font-xxxs-11)`） | `500` | 来源标记、状态词、版本号 |
 
 ### 3.2 布局、间距与圆角规范
 
@@ -103,9 +111,9 @@
 |---|---|---|
 | 设置区内容最大宽度 | `720px` | 仅适用于**设置分区**载体，保持单列高可读性；全幅工作台与融合视图按 §1.2 视口自适应 |
 | 主卡片内边距 / 卡片间距 | `14px 16px` / `12px–14px` | 嵌套子卡片 `10px 12px`，字段上下间距 `12px` |
-| 控件标准高度 | 输入框 `34px`、主/标准按钮 `32px`、内联紧凑按钮 `26px`、状态行 `34px`、标签 `20px` | 同一行中对齐基准一致 |
-| 边框粗细与低 DPI 兜底 | `0.5px`（高 DPI 屏）/ `1x` 屏可读兜底 | 卡片描边、输入框边框与内部分隔线优先 `0.5px`；在 Windows 100% DPI 或 Linux `1x` 屏下须验证边框不虚化/不消失，必要时配合 `@media (max-resolution: 1.5dppx)` 回退至 `1px` 配合更浅边框色（`--dsw-alias-border-l4`） |
-| 圆角阶梯（以宿主 Token 为准） | `--dsw-radius-xs`（回退 `4px`）/ `-sm`（回退 `6px`）/ `-md`（回退 `8px`）/ `-lg`（回退 `12px`）/ `-xl`（回退 `16px`） | 运行时以锁定版 DSH 宿主实际 Token 值为准，统一上述回退值避免各包漂移；标签用 `xs`，小图标/代码块用 `sm`，按钮/输入框/提示条用 `md`，次级面板用 `lg`，主卡片用 `xl` |
+| 控件标准高度 | 标准按钮 `md: 36px`（`R12`）/ 高密度工具栏 `32px`（`R12`）/ 紧凑按钮 `sm: 28px`（`R8`）、输入框 `32px`（`R12`）、状态行 `34px`、标签 `20px` | 对齐 DSH `ui-primitives`，同一行中对齐基准一致 |
+| 边框粗细与低 DPI 兜底 | `0.5px`（高 DPI 屏）/ `1x` 屏可读兜底；浮层 `border: 0` + `--dsw-elevation-*` | 卡片描边、输入框边框与内部分隔线优先 `0.5px`；在 Windows 100% DPI 或 Linux `1x` 屏下配合 `@media (max-resolution: 1.5dppx)` 回退至 `1px` 与 `--dsw-alias-border-l2`；浮层禁止叠中性边框 |
+| 圆角阶梯（以宿主 Token 为准） | `--dsw-radius-xs`（回退 `4px`）/ `-sm`（回退 `8px`）/ `-md`（回退 `12px`）/ `-lg`（回退 `16px`）/ `-xl`（回退 `20px`）/ `-panel`（回退 `28px`） | 对齐 DSH 真实圆角表；所有 `50%`/`999px`/`9999px` 圆形与胶囊必须配对 `corner-shape: round` |
 | 容器响应式与窄屏防溢出 | 根容器声明 `container-type: inline-size` | `@container (max-width: 519px)` 下标签与操作折行；`@container (min-width: 640px)` 下资源卡片列表允许切换为 2 列网格。所有 Flex / Grid 子项默认设置 `min-width: 0`，长路径、命令与 URL 使用 `overflow-wrap: anywhere`，严禁窄容器出现横向溢出 |
 
 ## 4. 信息架构、导航槽位与图标
@@ -122,11 +130,14 @@
 | `10` | `forge-models` | 企业模型 | `@heluo/forge-core-iam`，始终显示 |
 | `15` | `plugins` | 内置插件 | DSH 内置 |
 | `20` | `agent-presets` | Agent 预设 | DSH 内置 |
-| `25` | `skills-manager` / `forge-experts` | 技能管理 / 专家智能体 | 分别由 `@heluo/forge-plugin-skills-manager` 与 `@heluo/forge-plugin-experts` 注册（**注**：当前存在 `order: 25` 撞号，且在途 `@heluo/forge-core-policy` #869 亦拟占 `25/26` 区间；后续合并与整改须按评审统一分配唯一 `order` 消除碰撞） |
+| `25` | `skills-manager` | 技能管理 | `@heluo/forge-plugin-skills-manager` |
+| `26` | `forge-experts` | 专家智能体 | `@heluo/forge-plugin-experts`（配对 `settings.section.icon`） |
 | `29` | `devops-readiness` | 研发环境就绪 | `@heluo/forge-plugin-devops` 无研发容器时的独立回退槽位 |
 | `30` | `forge-engineering` | 企业研发工具 | `@heluo/forge-engineering-bundle`，仅加载研发套件时显示，承载 DevOps（`order: 10`）与 Gitee（`order: 20`）子面板 |
 | `50` | `gitee` | Gitee | `@heluo/forge-plugin-gitee` 无研发容器时的独立回退槽位 |
 | `55` | `xiaoyuan` | 小原AI助手 | `@heluo/forge-plugin-xiaoyuan` |
+| `56` | `forge-docs` | 云文档 | `@heluo/forge-plugin-wps` |
+| `58` | `forge-mail` | 小原邮件 | `@heluo/forge-plugin-mail` |
 | `60` | `devops` | 企业 DevOps | `@heluo/forge-plugin-devops` 无研发容器时的独立回退槽位 |
 
 ### 4.2 全局入口、图标与插件展示层

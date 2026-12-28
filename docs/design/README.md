@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.56.5 |
+| 版本 | V0.57.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-29 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -45,7 +45,8 @@
 | `@heluo/forge-plugin-ppt-report` | Host 插件（PPT 汇报技能随包交付） | [plugins/forge-ppt-report.md](plugins/forge-ppt-report.md) |
 | `@heluo/forge-plugin-desktop-actions` | Client 插件（系统文件管理器右键菜单动作） | [plugins/forge-plugin-desktop-actions.md](plugins/forge-plugin-desktop-actions.md) |
 | `@heluo/forge-plugin-ontology` | Host + Client 插件（项目本体与团队经验层，随包 Skill） | [plugins/forge-ontology.md](plugins/forge-ontology.md) |
-| `@heluo/forge-plugin-mail` | Host + Client 插件（规划中，企业邮件原生集成与四阶段重构蓝图；未建包） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
+| `@heluo/forge-plugin-mail` | Host + Client 插件（企业邮件原生集成，Stage 1 已建包，随员工包按配置禁用交付） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
+| `@heluo/forge-ui` | 构建期静态 UI SDK（`devDependency`，零运行时依赖，规划中） | [plugin-ui-framework.md](plugin-ui-framework.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 
@@ -57,7 +58,9 @@
 
 [小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面应用入口、企业身份与模型启用、异常续接和首项任务验收。
 
-[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（CORP-DSH-DESIGN-036）确立「小原 Work」产品命名唯一真源（豁免根 README）、DSH 宿主零修改与四类 UI 载体边界、双模式品牌色与 `--dsw-*` Design Tokens 强制映射、排版度量、设置侧栏排序矩阵、渐进式披露与无障碍规范，以及全仓前端插件 `design-tokens.test.mjs` 自动化门禁标准（存量整改跟踪 [issue #884](https://github.com/hrygo/heluo-forge/issues/884)）。
+[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（CORP-DSH-DESIGN-036 V2.0.0）确立「小原 Work」产品命名唯一真源（豁免根 README）、DSH 宿主零修改与六类 UI 载体边界、双模式品牌色与 `--dsw-*` / `--fui-*` Design Tokens 映射、排版度量（`font-weight <= 500`）、设置侧栏排序矩阵、渐进式披露与无障碍规范，以及全仓前端插件门禁标准（存量整改跟踪 [issue #884](https://github.com/hrygo/heluo-forge/issues/884)）。
+
+[小原 Work 插件统一 UI 框架与公共组件规范](plugin-ui-framework.md)（CORP-DSH-DESIGN-043，V1.0.0；生效）定义 `@heluo/forge-ui` 构建期静态 SDK 三层零耦合架构与 4 项核心 ADR、`--fui-*` 双主题 WCAG 2.1 AA 衍生层、六类原生 UI 载体（S1–S6）、18 类 DSH 原语与 14 个高阶模式组件契约、全局 Z-Index/IME/焦点契约、静态 UI 注册表 `scripts/lib/ui-registry.mjs` 与 8 项自动化 CI 守卫；配套实施路线见 [统一 UI 框架实施方案](../plans/2026-12-29-plugin-ui-framework-implementation-plan.md)（CORP-DSH-PLAN-054）。
 
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 
