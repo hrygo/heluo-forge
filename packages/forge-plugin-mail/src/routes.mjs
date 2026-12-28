@@ -136,6 +136,111 @@ function sanitizeAttachmentList(raw) {
   return out;
 }
 
+function queryQuickSummary(db, { accountId, q = '', nowIso }) {
+  const unreadRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_message
+     WHERE account_id = ? AND spam_state = 'clean' AND is_read = 0`,
+  ).get(accountId);
+  const unreadClean = Number(unreadRow?.count ?? 0);
+  const activeDrafts = queryActiveDraftCount(db, accountId);
+
+  const confRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_send_confirmation
+     WHERE account_id = ? AND state = 'valid' AND expires_at > ?`,
+  ).get(accountId, nowIso);
+  const pendingConfirmations = Number(confRow?.count ?? 0);
+
+  const jobCountRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_send_job
+     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')`,
+  ).get(accountId);
+  const activeJobs = Number(jobCountRow?.count ?? 0);
+
+  const jobRows = db.prepare(
+    `SELECT job_id AS id, draft_id AS draftId, state, cancel_before AS cancelBefore, updated_at AS updatedAt
+     FROM mail_send_job
+     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
+     ORDER BY
+       CASE state
+         WHEN 'pending_undo' THEN 0
+         WHEN 'sent_unknown' THEN 1
+         ELSE 2
+       END,
+       updated_at DESC
+     LIMIT 1`,
+  ).all(accountId);
+  const confRows = db.prepare(
+    `SELECT confirmation_id AS id, draft_id AS draftId, state, created_at AS updatedAt
+     FROM mail_send_confirmation
+     WHERE account_id = ? AND state = 'valid' AND expires_at > ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+  ).all(accountId, nowIso);
+
+  const topJob = jobRows[0] ?? null;
+  const topConf = confRows[0] ?? null;
+  const JOB_LABELS = {
+    pending_undo: '待发送（可撤销）',
+    ready: '准备投递',
+    sending: '投递中',
+    sent_unknown: '发送结果待确认',
+  };
+  let relayBanner = null;
+  if (topJob && (topJob.state === 'pending_undo' || topJob.state === 'sent_unknown' || !topConf || topJob.updatedAt >= topConf.updatedAt)) {
+    relayBanner = {
+      kind: 'job',
+      id: topJob.id,
+      draftId: topJob.draftId,
+      state: topJob.state,
+      label: JOB_LABELS[topJob.state] ?? '发送处理中',
+      cancelBefore: topJob.cancelBefore ?? null,
+    };
+  } else if (topConf) {
+    relayBanner = {
+      kind: 'confirmation',
+      id: topConf.id,
+      draftId: topConf.draftId,
+      state: topConf.state,
+      label: '待确认发送',
+      cancelBefore: null,
+    };
+  }
+
+  const trimmed = q.trim();
+  const params = [accountId];
+  let where = "account_id = ? AND spam_state = 'clean'";
+  if (trimmed !== '') {
+    const pattern = `%${escapeSqlLike(trimmed)}%`;
+    where += " AND (subject LIKE ? ESCAPE '\\' OR COALESCE(from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(from_addr, '') LIKE ? ESCAPE '\\')";
+    params.push(pattern, pattern, pattern);
+  }
+  const rows = db.prepare(
+    `SELECT message_id AS id, folder_id AS folderId, is_read AS isRead,
+            from_name AS fromName, from_addr AS fromAddr,
+            subject, received_at AS receivedAt
+     FROM mail_message
+     WHERE ${where}
+     ORDER BY is_read ASC, received_at DESC, message_id DESC
+     LIMIT 8`,
+  ).all(...params);
+
+  return {
+    counts: { unreadClean, activeDrafts, pendingConfirmations, activeJobs },
+    relayBanner,
+    items: rows.map((r) => ({
+      id: r.id,
+      folderId: r.folderId,
+      subject: r.subject,
+      from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+      receivedAt: r.receivedAt,
+      isRead: r.isRead === 1,
+    })),
+  };
+}
+
 /**
  * Create the HTTP request handler for `/mail/v1`.
  */
@@ -149,6 +254,7 @@ export function createMailApiHandler({
   authController,
   coordinator,
   getConnection = undefined,
+  detectLegacyConflict = () => ({ detected: false, pluginId: null }),
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
@@ -264,6 +370,16 @@ export function createMailApiHandler({
           sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
           unreadCount: bound && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
           activeDraftCount: bound && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
+          legacyConflict: (() => {
+            try {
+              const info = detectLegacyConflict();
+              return info && info.detected === true
+                ? { detected: true, pluginId: typeof info.pluginId === 'string' && info.pluginId ? info.pluginId : 'dsh-mail' }
+                : { detected: false, pluginId: null };
+            } catch {
+              return { detected: false, pluginId: null };
+            }
+          })(),
         });
       }
 
@@ -302,6 +418,27 @@ export function createMailApiHandler({
 
       // All remaining endpoints require a bound & connected account.
       const accountId = requireBoundAccount(identity);
+
+      // 3b. POST /quick-summary (Stage 1.5 pure metadata summary for conversation overlay)
+      if (method === 'POST' && pathname === '/quick-summary') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['q']));
+        let q = '';
+        if (body.q !== undefined && body.q !== null) {
+          if (typeof body.q !== 'string') {
+            throw new MailError('INVALID_INPUT', { details: { field: 'q' } });
+          }
+          q = body.q.trim();
+          if (q.length > 64) {
+            throw new MailError('INVALID_INPUT', { details: { field: 'q' } });
+          }
+        }
+        return writeJson(res, 200, queryQuickSummary(db, {
+          accountId,
+          q,
+          nowIso: toIsoUtc(clock()),
+        }));
+      }
 
       // 4. POST /sync
       if (method === 'POST' && pathname === '/sync') {

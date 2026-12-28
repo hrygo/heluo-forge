@@ -268,6 +268,14 @@ export function Settings({ store }: SettingsProps) {
   return (
     <div className="fmail-settings" data-fui-scope="">
       <h2 className="fmail-settings-page-title">小原邮件</h2>
+      {snap.bootstrap?.legacyConflict?.detected === true ? (
+        <div className="fmail-legacy-banner" role="status" data-testid="fmail-settings-legacy-conflict">
+          <span>检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+            重新检测
+          </button>
+        </div>
+      ) : null}
 
       <section className="fmail-settings-card" aria-label="邮箱连接">
         <div className="fmail-settings-card-head">

@@ -4,24 +4,29 @@ import fuiTokensCss from '@heluo/forge-ui/tokens.css';
 import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
 import { Compose } from './ui/Compose.tsx';
+import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
 import { MailList } from './ui/MailList.tsx';
+import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
 import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
-import type { BootstrapSnapshot, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
+import type { BootstrapSnapshot, MailPendingNavigation, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
 import listReaderCss from './ui/styles/list-reader.css';
 import composeCss from './ui/styles/compose.css';
 import overlaysCss from './ui/styles/overlays.css';
+import capsuleOverlayCss from './ui/styles/capsule-overlay.css';
 
 export const PLUGIN_ID = '@heluo/forge-plugin-mail';
 export const MAIN_PANEL_KEY = 'forge-mail';
 export const SETTINGS_SECTION_ORDER = 58;
 export const SIDEBAR_ENTRY_ORDER = 30;
+export const COMPOSER_CAPSULE_ORDER = 25;
+export const QUICK_OVERLAY_ORDER = 80;
 export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';
 const REACHABILITY_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
@@ -38,17 +43,19 @@ export function injectMailStyles(): (() => void) | null {
   return injectPluginStyles(
     PLUGIN_ID,
     STYLE_PLUGIN_CSS,
-    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss].join('\n'),
+    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss].join('\n'),
   );
 }
 
-export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
+export function createMailStore(apiBase = API_PREFIX, hooks: { openMailPanel?: () => boolean } = {}): MailSharedStore {
   let snapshot: MailStoreSnapshot = {
     initialized: false,
     iamDenied: false,
     offline: false,
     bootstrap: null,
     statusMessage: '',
+    quickOverlayOpen: false,
+    pendingNavigation: null,
   };
   const listeners = new Set<() => void>();
 
@@ -224,6 +231,24 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
         },
       });
     },
+    setQuickOverlayOpen(open) {
+      const next = Boolean(open);
+      if (Boolean(snapshot.quickOverlayOpen) === next) return;
+      emit({ quickOverlayOpen: next });
+    },
+    requestNavigation(nav: MailPendingNavigation) {
+      emit({ pendingNavigation: nav ?? null });
+    },
+    consumeNavigation() {
+      const current = snapshot.pendingNavigation ?? null;
+      if (current !== null) emit({ pendingNavigation: null });
+      return current;
+    },
+    openMailPanel() {
+      if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) return true;
+      emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
+      return false;
+    },
     apiFetch,
   };
 }
@@ -251,6 +276,7 @@ interface SlotContext {
   layout?: {
     selectPanel?: (panelId: string | null) => void;
   };
+  inject?: (services: string[], callback: (scope: SlotContext) => void | (() => void)) => unknown;
   get?: (name: string) => unknown;
   effect?: (callback: () => void | (() => void)) => unknown;
   on?: (event: string, listener: () => void) => unknown;
@@ -289,8 +315,42 @@ function settingsOpenerFor(ctx: SlotContext): ((sectionId: string) => void) | nu
 export function apply(ctx: SlotContext): void {
   if (typeof ctx?.slots?.register !== 'function' || typeof ctx?.slots?.inject !== 'function') return;
 
-  const store = createMailStore(API_PREFIX);
+  let layoutRef: SlotContext['layout'] | null = null;
+  const openMailPanel = (): boolean => {
+    const candidate = layoutRef ?? (typeof ctx.get === 'function' ? (() => {
+      try {
+        return ctx.get('layout') as SlotContext['layout'] | null;
+      } catch {
+        return null;
+      }
+    })() : null);
+    if (candidate && typeof candidate.selectPanel === 'function') {
+      try {
+        candidate.selectPanel(MAIN_PANEL_KEY);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  const store = createMailStore(API_PREFIX, { openMailPanel });
   const openSettings = settingsOpenerFor(ctx);
+  const cleanupListeners: Array<() => void> = [];
+  if (typeof ctx.inject === 'function') {
+    try {
+      const disposeLayout = ctx.inject(['layout'], (scope) => {
+        layoutRef = scope?.layout ?? null;
+        return () => {
+          if (layoutRef === (scope?.layout ?? null)) layoutRef = null;
+        };
+      });
+      if (typeof disposeLayout === 'function') cleanupListeners.push(disposeLayout as () => void);
+    } catch {
+      // Optional layout service missing: keep graceful fallback.
+    }
+  }
   let mounted = false;
   let disposed = false;
   let checking = false;
@@ -373,6 +433,22 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
+  function CapsuleEntry() {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件' },
+      React.createElement(ComposerCapsule, { store }),
+    );
+  }
+
+  function QuickOverlayEntry() {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件速览加载异常' },
+      React.createElement(QuickOverlay, { store }),
+    );
+  }
+
   function injectSlot(name: string, setup: () => void | (() => void), optional = false): void {
     try {
       const dispose = ctx.slots!.inject(name, setup);
@@ -417,6 +493,23 @@ export function apply(ctx: SlotContext): void {
       name: 'sidebar.panellist.trailing',
       id: MAIN_PANEL_KEY,
     }, SidebarTrailingBadge), true);
+
+    injectSlot('conversation.input.left', () => ctx.slots!.register({
+      name: 'conversation.input.left',
+      id: MAIN_PANEL_KEY,
+      order: COMPOSER_CAPSULE_ORDER,
+      label: '小原邮件',
+    }, CapsuleEntry), true);
+
+    injectSlot('shell.overlay', () => ctx.slots!.register({
+      name: 'shell.overlay',
+      id: MAIN_PANEL_KEY,
+      order: QUICK_OVERLAY_ORDER,
+    }, QuickOverlayEntry), true);
+
+    // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
+    // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
+    void store.refreshBootstrap();
   }
 
   function unmountSlots(): void {
@@ -474,7 +567,6 @@ export function apply(ctx: SlotContext): void {
   // Fail-closed: zero UI slots or styles until webmail reachability is confirmed.
   void refreshAvailability(false);
 
-  const cleanupListeners: Array<() => void> = [];
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     const onOnline = () => {
       clearRetry();
@@ -486,16 +578,24 @@ export function apply(ctx: SlotContext): void {
       store.setOffline(true);
       scheduleRetry();
     };
+    const onFocus = () => {
+      if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocus);
     cleanupListeners.push(() => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocus);
     });
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     const onVisibility = () => {
-      if (!document.hidden) void refreshAvailability(!mounted || store.getSnapshot().offline);
+      if (!document.hidden) {
+        void refreshAvailability(!mounted || store.getSnapshot().offline);
+        if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     cleanupListeners.push(() => {
@@ -531,4 +631,4 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Compose, DraftsPanel, FolderPicker, MailList, Reader, RecipientPicker, SendJobStatus, Settings };
+export { App, Compose, ComposerCapsule, DraftsPanel, FolderPicker, MailList, QuickOverlay, Reader, RecipientPicker, SendJobStatus, Settings };

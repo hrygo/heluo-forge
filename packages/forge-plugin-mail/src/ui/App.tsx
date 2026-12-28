@@ -116,6 +116,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [loadingDrafts, setLoadingDrafts] = React.useState(false);
   const [draftsError, setDraftsError] = React.useState('');
   const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
+  const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
 
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
   const loginButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -662,11 +663,25 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }
 
   const authCopy = authCopyFor(auth, snap.iamDenied);
+  const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
 
   return (
     <div className="fmail-root" data-fui-scope="">
       {snap.statusMessage ? (
         <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
+      ) : null}
+      {showLegacyConflict ? (
+        <div className="fmail-legacy-banner" role="status" data-testid="fmail-legacy-conflict-banner">
+          <span>检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
+          <span className="fmail-topbar-right">
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+              重新检测
+            </button>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLegacyBannerDismissed(true)}>
+              关闭
+            </button>
+          </span>
+        </div>
       ) : null}
 
       <header className="fmail-topbar">

@@ -308,7 +308,7 @@ test('V1-M1-01/07 static guards: zero @heluo/forge-core-policy imports, scoped C
     assert.ok(!/#[0-9a-fA-F]{3,8}\b/u.test(css), `bare hex color in ${name}`);
     assert.ok(!/\brgba?\(/iu.test(css), `bare rgb/rgba color in ${name}`);
     assert.ok(!/\b100v[wh]\b/iu.test(css), `forbidden viewport unit in ${name}`);
-    assert.ok(css.includes('.fmail-root') || css.includes('.fmail-settings'), `unscoped CSS in ${name}`);
+    assert.ok(css.includes('.fmail-root') || css.includes('.fmail-settings') || css.includes('.fmail-capsule'), `unscoped CSS in ${name}`);
   }
 });
 
@@ -1098,6 +1098,134 @@ test('bootstrap activeDraftCount, draft/job summaries exclude Bcc & body, and se
     const settled = await invoke(mounted.handler, 'GET', `/send-jobs/${sent.body.sendJobId}`);
     assert.equal(settled.body.state, 'sent');
     assert.equal(transport.getDeliveryCalls().length, 1);
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('ABS-05: POST /quick-summary enforces IAM, strict q validation, LIKE escaping, metadata-only items, and live legacyConflict', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-qs-1' },
+    },
+  };
+  const conflictState = { detected: false, pluginId: null };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+    detectLegacyConflict: () => conflictState,
+  });
+  try {
+    const boot0 = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.deepEqual(boot0.body.legacyConflict, { detected: false, pluginId: null });
+    conflictState.detected = true;
+    conflictState.pluginId = 'dsh-mail';
+    const bootConflict = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.deepEqual(bootConflict.body.legacyConflict, { detected: true, pluginId: 'dsh-mail' });
+    conflictState.detected = false;
+    conflictState.pluginId = null;
+
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const boot1 = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const accId = boot1.body.account.accountId;
+
+    transport.seedFolders(accId, [
+      { id: 'inbox', name: '收件箱', role: 'inbox', unreadCount: 2 },
+      { id: 'spam', name: '垃圾邮件', role: 'spam', unreadCount: 1 },
+    ]);
+    transport.seedMessages(accId, [
+      {
+        serverMid: 'qs-1',
+        folderId: 'inbox',
+        fromName: 'Bob',
+        fromAddr: addr('bob'),
+        to: [addr('alice')],
+        subject: '100% 进度汇报',
+        snippet: 'SECRET_SNIPPET_MUST_NOT_LEAK',
+        bodyText: 'SECRET_BODY_TEXT',
+        bodyHtml: '<p>SECRET_BODY_HTML</p>',
+        isRead: false,
+        receivedAt: '2026-12-28T08:00:00.000Z',
+      },
+      {
+        serverMid: 'qs-2',
+        folderId: 'inbox',
+        fromName: 'Carol',
+        fromAddr: addr('carol'),
+        to: [addr('alice')],
+        subject: '1000 项目总结',
+        snippet: 'ANOTHER_SECRET',
+        isRead: true,
+        receivedAt: '2026-12-28T07:00:00.000Z',
+      },
+      {
+        serverMid: 'qs-spam',
+        folderId: 'spam',
+        fromName: 'Spammer',
+        fromAddr: addr('spam'),
+        to: [addr('alice')],
+        subject: '100% spam',
+        snippet: 'SPAM_SNIPPET',
+        isRead: false,
+        spamState: 'spam',
+        receivedAt: '2026-12-28T09:00:00.000Z',
+      },
+    ]);
+    await invoke(mounted.handler, 'POST', '/sync', {});
+
+    // Input validation.
+    assert.equal((await invoke(mounted.handler, 'POST', '/quick-summary', { q: 'a'.repeat(65) })).status, 400);
+    assert.equal((await invoke(mounted.handler, 'POST', '/quick-summary', { q: 123 })).status, 400);
+    assert.equal((await invoke(mounted.handler, 'POST', '/quick-summary', { extra: true })).status, 400);
+
+    // SQL LIKE wildcard escaping: '100%' matches only '100% 进度汇报', not '1000 项目总结'.
+    const filtered = await invoke(mounted.handler, 'POST', '/quick-summary', { q: '100%' });
+    assert.equal(filtered.status, 200);
+    assert.equal(filtered.body.items.length, 1);
+    assert.equal(filtered.body.items[0].subject, '100% 进度汇报');
+    const serialized = JSON.stringify(filtered.body);
+    assert.ok(!serialized.includes('SECRET_SNIPPET_MUST_NOT_LEAK'));
+    assert.ok(!serialized.includes('SECRET_BODY_TEXT'));
+    assert.ok(!serialized.includes('SECRET_BODY_HTML'));
+    assert.ok(!serialized.includes('100% spam'));
+    assert.equal(filtered.body.counts.unreadClean, 1);
+    assert.equal('snippet' in filtered.body.items[0], false);
+    assert.equal('body_text' in filtered.body.items[0], false);
+    assert.equal('body_html' in filtered.body.items[0], false);
+
+    // Global relayBanner priority: pending_undo beats confirmation and stays global under q filter.
+    await invoke(mounted.handler, 'PATCH', '/settings', { undoDelayMs: 5_000 });
+    const draft = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob')],
+      subject: 'Urgent',
+      text: 'Hold on',
+    });
+    const sendRes = await invoke(mounted.handler, 'POST', `/drafts/${draft.body.draftId}/send`, {
+      expectedRevision: draft.body.revision,
+      expectedDigest: draft.body.draftDigest,
+      idempotencyKey: 'k_qs_undo_1',
+    });
+    assert.equal(sendRes.status, 202);
+    const withRelay = await invoke(mounted.handler, 'POST', '/quick-summary', { q: 'no-match-xyz' });
+    assert.equal(withRelay.status, 200);
+    assert.equal(withRelay.body.items.length, 0);
+    assert.equal(withRelay.body.counts.activeJobs, 1);
+    assert.equal(withRelay.body.relayBanner?.state, 'pending_undo');
+    await invoke(mounted.handler, 'POST', `/send-jobs/${sendRes.body.sendJobId}/cancel`, {});
+
+    // IAM denied fails closed.
+    iamSession.current = { status: 'signed-out', signedIn: false };
+    assert.equal((await invoke(mounted.handler, 'POST', '/quick-summary', {})).status, 401);
   } finally {
     mounted.teardown();
   }

@@ -301,6 +301,51 @@ test('client slot contract uses slots.inject + register(options, Component), rea
   assert.equal(document.head.length, 0, 'teardown removes the data-plugin-css style tag');
   assert.equal(window.listenerCount('online'), 0);
   assert.equal(window.listenerCount('offline'), 0);
+  assert.equal(window.listenerCount('focus'), 0);
+});
+
+test('optional conversation.input.left and shell.overlay mount when declared and open main panel via layout', async () => {
+  const { exported, runtime, window, document } = loadMailClient();
+  const selectedPanels = [];
+  let layoutDisposed = false;
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('layout')) {
+      const cleanup = cb({ layout: { selectPanel: (id) => selectedPanels.push(id) } });
+      return () => {
+        layoutDisposed = true;
+        if (typeof cleanup === 'function') cleanup();
+      };
+    }
+    return origInject?.(services, cb);
+  };
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of [
+    'sidebar.panellist', 'main', 'settings.section', 'settings.section.icon', 'sidebar.panellist.trailing',
+    'conversation.input.left', 'shell.overlay',
+  ]) {
+    runtime.declare(slot);
+  }
+  const active = () => runtime.registrations.filter((entry) => !entry.released);
+  assert.equal(active().length, 7);
+  assert.equal(active().find((entry) => entry.name === 'conversation.input.left').order, 25);
+  assert.equal(active().find((entry) => entry.name === 'shell.overlay').order, 80);
+
+  const store = exported.createMailStore('/mail/v1', {
+    openMailPanel: () => {
+      selectedPanels.push('forge-mail');
+      return true;
+    },
+  });
+  assert.equal(store.openMailPanel(), true);
+  assert.deepEqual(selectedPanels, ['forge-mail']);
+
+  for (const cleanup of runtime.effects) cleanup();
+  assert.equal(active().length, 0);
+  assert.equal(layoutDisposed, true);
+  assert.equal(document.head.length, 0);
+  assert.equal(window.listenerCount('focus'), 0);
 });
 
 async function actWithoutReact(callback) {

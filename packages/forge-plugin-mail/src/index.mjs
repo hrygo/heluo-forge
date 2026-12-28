@@ -288,6 +288,17 @@ export function apply(ctx, rawConfig = {}) {
     authController,
     coordinator,
     getConnection: connectionAdmission.getConnection,
+    detectLegacyConflict() {
+      if (typeof rawConfig?.detectLegacyConflict === 'function') {
+        return rawConfig.detectLegacyConflict();
+      }
+      const svc = pickService(ctx, 'zymail');
+      if (!svc) return { detected: false, pluginId: null };
+      const pluginId = typeof svc.pluginId === 'string' && svc.pluginId.trim() !== ''
+        ? svc.pluginId.trim()
+        : 'dsh-mail';
+      return { detected: true, pluginId };
+    },
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {

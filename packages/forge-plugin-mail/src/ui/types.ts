@@ -32,6 +32,45 @@ export interface BootstrapSnapshot {
   sync: { inFlight: boolean };
   unreadCount?: number | null;
   activeDraftCount?: number;
+  legacyConflict?: { detected: boolean; pluginId: string | null };
+}
+
+export type MailWorkspaceTab = 'mail' | 'today' | 'todos' | 'knowledge';
+
+export interface MailPendingNavigation {
+  view?: MailWorkspaceTab;
+  messageId?: string;
+  draftId?: string;
+  folderId?: string;
+}
+
+export interface QuickSummaryItem {
+  id: string;
+  folderId: string;
+  subject: string;
+  from: { name: string; email: string };
+  receivedAt: string;
+  isRead: boolean;
+}
+
+export interface RelayBannerSnapshot {
+  kind: 'confirmation' | 'job';
+  id: string;
+  draftId: string;
+  state: string;
+  label: string;
+  cancelBefore: string | null;
+}
+
+export interface QuickSummarySnapshot {
+  counts: {
+    unreadClean: number;
+    activeDrafts: number;
+    pendingConfirmations: number;
+    activeJobs: number;
+  };
+  relayBanner: RelayBannerSnapshot | null;
+  items: QuickSummaryItem[];
 }
 
 export interface MailSettings {
@@ -215,6 +254,8 @@ export interface MailStoreSnapshot {
   offline: boolean;
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
+  quickOverlayOpen?: boolean;
+  pendingNavigation?: MailPendingNavigation | null;
 }
 
 export interface MailSharedStore {
@@ -227,5 +268,9 @@ export interface MailSharedStore {
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
   setActiveDraftCount?(count: number): void;
+  setQuickOverlayOpen?(open: boolean): void;
+  requestNavigation?(nav: MailPendingNavigation): void;
+  consumeNavigation?(): MailPendingNavigation | null;
+  openMailPanel?(): boolean;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }
