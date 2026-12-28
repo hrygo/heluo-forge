@@ -677,17 +677,51 @@ test('浏览器为单 bundle，唯一请求入口和客端状态所有权守卫�
   assert.equal(entry.id, '@heluo/forge-plugin-xiaoyuan');
   const required = [];
   const { apply } = entry.factory((id) => { required.push(id); return {}; });
-  let section;
+  const registrations = [];
   apply({
     effect: (fn) => fn(),
     locale: { bind: () => (key) => key, register: () => () => {} },
     slots: {
-      inject: (slot, fn) => { assert.equal(slot, 'settings.section'); fn(); },
-      register: (registration) => { section = registration; },
+      inject: (slot, fn) => {
+        fn();
+        assert.equal(registrations.at(-1).name, slot);
+      },
+      register: (registration) => { registrations.push(registration); },
     },
   });
-  assert.deepEqual(required, ['react']);
-  assert.equal(section.id, 'xiaoyuan');
+  assert.deepEqual(required, ['react', '@deepseek-ai/dsh-client-ui-primitives']);
+  assert.deepEqual(registrations.map(({ name, id }) => [name, id]), [
+    ['settings.section', 'xiaoyuan'], ['settings.section.icon', 'xiaoyuan'],
+  ]);
+  assert.equal(registrations[0].order, 55);
+});
+
+function findElement(tree, type, label) {
+  if (!tree?.children) return;
+  if (typeof type === 'function' ? type(tree) : tree.type === type && (!label || tree.children.includes(label))) return tree;
+  for (const child of tree.children) {
+    const match = findElement(child, type, label);
+    if (match) return match;
+  }
+}
+
+test('设置页中英文标题和分组一致，等待重启时仅显示连接设置', async () => {
+  const code = await readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const { settings, labels } = clientSettingsViews(code);
+  assert.deepEqual(Object.keys(labels.zh).sort(), Object.keys(labels.en).sort());
+  for (const locale of ['zh', 'en']) {
+    const { title, connection, phone, loading } = labels[locale];
+    const connectionSettings = { environment: 'OA', configured: true };
+    const waiting = settings(undefined, { locale });
+    assert.ok(findElement(waiting, 'h2', title));
+    assert.equal(findElement(waiting, 'div').props['aria-label'], loading);
+    for (const restartRequired of [false, true]) {
+      const tree = settings({ enabled: true, connectionSettings: { ...connectionSettings, restartRequired } }, { locale });
+      assert.ok(findElement(tree, 'h2', title));
+      assert.ok(findElement(tree, 'h3', connection));
+      assert.equal(Boolean(findElement(tree, 'h3', phone)), !restartRequired);
+    }
+  }
 });
 
 function clientSettingsViews(code, options) {
@@ -702,7 +736,8 @@ function clientSettingsViews(code, options) {
   };
   let Settings;
   let labels;
-  loadClientEntry(code, options).factory(() => react).apply({
+  const primitives = { Button: 'button', Input: 'input', Menu: 'menu', StateDot: 'state-dot', IconChevronDownOutlineRegular: 'svg' };
+  loadClientEntry(code, options).factory((id) => id === 'react' ? react : primitives).apply({
     effect: (fn) => fn(),
     locale: {
       bind: () => (key) => key,
@@ -710,19 +745,27 @@ function clientSettingsViews(code, options) {
     },
     slots: {
       inject: (_, fn) => fn(),
-      register: (_, component) => { Settings = component; },
+      register: ({ name }, component) => { if (name === 'settings.section') Settings = component; },
     },
   });
   return {
+    labels,
     settings(view, { locale = 'zh', manualId, busy = false } = {}) {
       states = [view, undefined, busy, manualId];
       setters = [];
       return Settings({ t: (key) => labels[locale][key], getWorkspaceHint: () => undefined });
     },
-    connection(form, checks, { testing = false, setTesting } = {}) {
+    connection(tree, checks, { testing = false, setTesting } = {}) {
+      const form = findElement(tree, (node) => node.props?.settings);
       states = [checks, testing];
       setters = [undefined, setTesting];
       return form.type(form.props);
+    },
+    menu(tree, id) {
+      const choice = findElement(tree, (node) => node.props?.id === id);
+      states = [false];
+      setters = [];
+      return choice?.type(choice.props);
     },
   };
 }
@@ -734,18 +777,23 @@ test('绑定服务探测成功只显示可达，异常响应显示 HTTP 状态�
     configured: true, environment: 'DEV',
   };
   function renderProbeResult(binding, locale = 'zh', pulsar = { ok: true }) {
-    const { children: [form] } = views.settings({ enabled: true, connectionSettings }, { locale });
+    const form = views.settings({ enabled: true, connectionSettings }, { locale });
     const tree = views.connection(form, { environment: 'DEV', binding, pulsar });
     const status = tree.children.find((child) => child?.props?.role === 'status');
-    return status.children[0].children.map(({ children: [service, outcome] }) => [
-      service.children[0], outcome.children.filter(Boolean).join(''),
-    ]);
+    return status.children[0].children.map(({ children: [service, outcome] }) => {
+      const [dot, ...message] = outcome.children;
+      assert.equal(dot.type, 'state-dot');
+      const probe = service.children[0] === views.labels[locale].bindingService ? binding : pulsar;
+      assert.equal(dot.props.state, probe.ok ? 'done' : 'error');
+      return [service.children[0], message.filter(Boolean).join('')];
+    });
   }
 
   assert.deepEqual(renderProbeResult({ ok: true, httpStatus: 400 }), [['绑定服务', '可达'], ['Pulsar TCP 端口', '可达']]);
   assert.deepEqual(renderProbeResult({ ok: true, httpStatus: 400 }, 'en'), [['Binding service', 'Reachable'], ['Pulsar TCP port', 'Reachable']]);
   assert.deepEqual(renderProbeResult({ ok: false, httpStatus: 401 }), [['绑定服务', '响应异常 · HTTP 401'], ['Pulsar TCP 端口', '可达']]);
   assert.deepEqual(renderProbeResult({ ok: false }, 'zh', { ok: false }), [['绑定服务', '不可达'], ['Pulsar TCP 端口', '不可达']]);
+  assert.deepEqual(renderProbeResult({ ok: true }, 'zh', { ok: false }), [['绑定服务', '可达'], ['Pulsar TCP 端口', '不可达']]);
   assert.deepEqual(renderProbeResult({ ok: true, httpStatus: 400 }, 'zh', { ok: true, reachable: 1, total: 2 }),
     [['绑定服务', '可达'], ['Pulsar TCP 端口', '可达 · 1/2']]);
 });
@@ -759,15 +807,16 @@ test('设置页只读展示当前网络并测试当前连接', async () => {
   } });
   for (const [environment, title] of [['DEV', '开发网'], ['OA', '办公网'], [null, '未判定']]) {
     const connectionSettings = { environment, configured: environment !== null };
-    const form = views.settings({ enabled: true, connectionSettings }).children[0];
+    const form = views.settings({ enabled: true, connectionSettings });
     const fields = views.connection(form);
     const [label, controls] = fields.children[0].children;
     assert.equal(label.children[0], '当前网络');
     assert.equal(controls.children[0].children[0], title);
+    assert.equal(views.menu(fields, 'forge-xiaoyuan-environment'), undefined);
     assert.equal(controls.children[1].props.disabled, environment === null);
     assert.doesNotMatch(JSON.stringify(fields), /"type":"(?:input|select)"|绑定服务地址|Pulsar 地址|Pulsar 命名空间|Pulsar Token/u);
   }
-  const form = views.settings({ enabled: true, connectionSettings: { environment: 'OA', configured: true } }).children[0];
+  const form = views.settings({ enabled: true, connectionSettings: { environment: 'OA', configured: true } });
   const testingStates = [];
   const fields = views.connection(form, {
     environment: 'DEV', binding: { ok: true }, pulsar: { ok: true },
@@ -793,21 +842,26 @@ test('区域未判定时设置页可切换环境并测试待生效的连接', as
   } });
   const connectionSettings = { environment: 'OA', configured: true, environments: ['DEV', 'OA'], restartRequired: false };
   const view = { enabled: true, connectionSettings };
-  const fields = views.connection(views.settings(view).children[0]);
-  const [label, controls] = fields.children[0].children;
-  const select = controls.children[0].children[0];
+  const fields = views.connection(views.settings(view));
+  const [label] = fields.children[0].children;
+  const menu = views.menu(fields, 'forge-xiaoyuan-environment');
   assert.equal(label.children[0], '连接环境');
-  assert.equal(label.props.htmlFor, select.props.id);
-  assert.equal(select.type, 'select');
-  assert.equal(select.props.value, 'OA');
-  assert.deepEqual(select.children.map(({ props, children }) => [props.value, children[0]]), [['DEV', '开发网'], ['OA', '办公网']]);
-  select.props.onChange({ target: { value: 'DEV' } });
+  assert.equal(label.props.htmlFor, menu.props.anchor.props.id);
+  assert.equal(menu.type, 'menu');
+  assert.equal(menu.props.selectedId, 'OA');
+  assert.deepEqual(Array.from(menu.props.items, ({ id, label }) => [id, label]), [['DEV', '开发网'], ['OA', '办公网']]);
+  const locked = views.menu(views.connection(views.settings(view), undefined, { testing: true }), label.props.htmlFor);
+  assert.equal(locked.props.anchor.props.disabled, true);
+  locked.props.onSelect('DEV');
+  menu.props.onSelect('OA');
+  assert.deepEqual(requests, []);
+  menu.props.onSelect('DEV');
 
   const pending = views.settings({
     ...view, connectionSettings: { ...connectionSettings, environment: 'DEV', restartRequired: true },
   });
   assert.doesNotMatch(JSON.stringify(pending), /绑定状态/u);
-  const pendingFields = views.connection(pending.children[0], { environment: 'OA', binding: { ok: true }, pulsar: { ok: true } });
+  const pendingFields = views.connection(pending, { environment: 'OA', binding: { ok: true }, pulsar: { ok: true } });
   assert.match(JSON.stringify(pendingFields), /重启 DSH 后切换环境/u);
   assert.doesNotMatch(JSON.stringify(pendingFields), /绑定服务/u);
   const testButton = pendingFields.children[0].children[1].children[1];
@@ -819,6 +873,44 @@ test('区域未判定时设置页可切换环境并测试待生效的连接', as
   ]);
 });
 
+test('工作区菜单保留当前选项，扫码期间只提供取消，在线后提供解绑', async () => {
+  const code = await readFile(new URL('../client.js', import.meta.url), 'utf8');
+  const requests = [];
+  const views = clientSettingsViews(code, { fetchRequest: async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) });
+    return Response.json({ enabled: true });
+  } });
+  const view = {
+    enabled: true, workspaceId: 'a', botName: '企业助手',
+    workspaces: [{ id: 'a', title: '项目工作区' }, { id: 'b', title: '设计工作区' }],
+  };
+  const tree = views.settings(view);
+  const workspace = views.menu(tree, findElement(tree, 'label', '工作区').props.htmlFor);
+  assert.equal(workspace.props.selectedId, 'a');
+  assert.equal(workspace.props.anchor.props.title, '项目工作区');
+  workspace.props.onSelect('b');
+  const connect = findElement(views.settings({ ...view, workspaceId: 'b' }), 'button', '连接手机');
+  assert.equal(connect.props.variant, 'primary');
+  await connect.props.onClick();
+  const pairing = views.settings({ ...view, pairing: { image: 'test-qr' } });
+  assert.equal(findElement(pairing, 'img').props.src, 'test-qr');
+  assert.ok(findElement(pairing, 'span', '等待扫码确认'));
+  assert.equal(findElement(pairing, 'button', '连接手机'), undefined);
+  findElement(pairing, 'button', '取消扫码').props.onClick();
+  assert.deepEqual(requests, [
+    { url: API_PATH + '/workspace', body: { workspaceId: 'b' } },
+    { url: API_PATH + '/bind', body: { workspaceId: 'b' } },
+    { url: API_PATH + '/cancel-pairing', body: {} },
+  ]);
+  const online = views.settings({ ...view, bound: true, online: true });
+  assert.equal(findElement(online, 'state-dot').props.state, 'done');
+  assert.equal(findElement(online, 'button', '解绑').props.variant, 'outline');
+  assert.equal(findElement(online, 'img'), undefined);
+  const blocked = views.settings({ ...view, bound: true, code: 'OUTCOME_UNKNOWN' });
+  assert.equal(findElement(blocked, 'button', '重新连接').props.disabled, true);
+  assert.ok(findElement(blocked, 'button', '核对上次任务'));
+});
+
 test('设置页按 Host 准入结果展示手填工号，填写后才能取码', async () => {
   const code = await readFile(new URL('../client.js', import.meta.url), 'utf8');
   const { settings } = clientSettingsViews(code);
@@ -828,8 +920,8 @@ test('设置页按 Host 准入结果展示手填工号，填写后才能取码',
     workspaceId: 'workspace-a',
   };
   const manual = { ...view, manualUserIdAllowed: true };
-  const field = (tree) => tree.children.find((child) => child?.type === 'label' && child.children[0] === '工号（userId）');
-  const connect = (tree) => tree.children.find((child) => child?.type === 'button' && child.children[0] === '连接手机');
+  const field = (tree) => findElement(tree, 'label', '工号（userId）');
+  const connect = (tree) => findElement(tree, 'button', '连接手机');
 
   assert.equal(field(settings(manual)).children[1].props.value, '');
   assert.equal(connect(settings(manual)).props.disabled, true);
@@ -851,7 +943,7 @@ test('设置页以统一的用户标识标签显示绑定值', async () => {
   for (const identity of identities) {
     for (const [locale, label] of [['zh', '用户标识（userId）'], ['en', 'User ID (userId)']]) {
       const tree = settings({ enabled: true, botId: 'bot', ...identity }, { locale });
-      const fields = tree.children.find((child) => child?.type === 'dl');
+      const fields = findElement(tree, 'dl');
       assert.equal(fields.children[0].children[0], label);
       assert.equal(fields.children[1].children[0].children[0], identity.userId);
     }
@@ -872,7 +964,7 @@ test('设置页只在已绑定时展示解绑，确认后调用同源 Host 接�
       return Response.json({ enabled: true, bound: false });
     },
   });
-  const findUnpair = (tree, label = '解绑') => tree.children.find((child) => child?.type === 'button' && child.children[0] === label);
+  const findUnpair = (tree, label = '解绑') => findElement(tree, 'button', label);
   const bound = { enabled: true, bound: true, online: true };
   assert.equal(findUnpair(settings({ ...bound, bound: false })), undefined);
   assert.ok(findUnpair(settings(bound, { locale: 'en' }), 'Unpair'));
