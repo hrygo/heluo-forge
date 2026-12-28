@@ -21,6 +21,7 @@ export function createAuthStateController({
   db,
   clock,
   onConnected = () => {},
+  onAuthorizing = () => {},
   onSessionExpired = () => {},
   onEvent = () => {},
   onReset,
@@ -115,6 +116,7 @@ export function createAuthStateController({
     revalidatingFromConnected = isRevalidating;
     state = 'authorizing';
     reason = null;
+    onAuthorizing();
 
     const keyAtStart = activeKey;
     const attemptId = ++authAttemptSeq;
@@ -147,6 +149,7 @@ export function createAuthStateController({
           revalidatingFromConnected = false;
           state = 'connected';
           reason = null;
+          onConnected();
           onEvent({ type: 'coremail.auth.state', state, reason, code: res.code });
         } else {
           revalidatingFromConnected = false;
@@ -178,6 +181,7 @@ export function createAuthStateController({
         revalidatingFromConnected = false;
         state = 'connected';
         reason = null;
+        onConnected();
       } else {
         state = 'needs-login';
         reason = 'cancelled';
@@ -248,11 +252,23 @@ export function createAuthStateController({
       onConnected();
     },
     markSessionExpired() {
+      if (state === 'authorizing') return;
       revalidatingFromConnected = false;
       state = 'needs-login';
       reason = 'session-expired';
       clearAllContactsCaches();
       onSessionExpired();
+      onEvent({ type: 'coremail.auth.state', state, reason, code: 'SESSION_EXPIRED' });
+    },
+    markAccountMismatch() {
+      revalidatingFromConnected = false;
+      authAttemptSeq += 1;
+      inFlightPromise = null;
+      state = 'unavailable';
+      reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+      clearAllContactsCaches();
+      onSessionExpired();
+      onEvent({ type: 'coremail.auth.state', state, reason, code: 'AUTH_ACCOUNT_MISMATCH' });
     },
     markVerified(verifiedAt) {
       lastVerifiedAt = verifiedAt;

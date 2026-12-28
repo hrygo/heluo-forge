@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
 | 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
-| 版本 | V1.1.0 |
+| 版本 | V1.1.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -86,7 +86,7 @@ flowchart TD
 ## 3. IAM 身份绑定与账号一致性门禁
 
 1. **独立服务注入**：遵循 `@heluo/forge-plugin-wps` 工程范式，Host 在装配时分别执行 `ctx.inject(['iam'], ...)` 与 `ctx.inject(['credentials'], ...)`（禁止写进同一个注入数组造成互相等待阻塞）。
-2. **主体与邮箱分别取权威来源**：`ctx.iam.getSession()` 的 `principal {issuer, subject}` 是当前员工主体标识，只用于主体隔离和 `accountHash` 组成，**不假定它是工号或邮箱 local-part**。邮箱只能取自 IAM UserInfo 的显式 `email` 映射（`plugin.iam.profileFields` 的 `email` 映射），通过 `ctx.iam.getIdentityProfile()` 读取；缓存没有画像时按 IAM 公开接口 `ctx.iam.resolveIdentityProfile()` 按需读取。两者均须核验 `status === 'ready'`、`signedIn === true` 且未过期；`email` 映射缺失、资料读取失败或返回非法值时应 fail-closed 拒绝登录与所有邮箱访问，绝不回退用户手输地址或 `subject + '@' + emailDomain`。
+2. **主体与邮箱分别取权威来源**：`ctx.iam.getSession()` 的 `principal {issuer, subject}` 是当前员工主体标识，只用于主体隔离和 `accountHash` 组成，**不假定它是工号或邮箱 local-part**。邮箱地址通过 `ctx.iam.getIdentityProfile()`（缓存缺失时按 `ctx.iam.resolveIdentityProfile()` 按需读取）获取：优先使用 `profile.email`；`profile.email` 为空时可由 `profile.workNo` 推导 `<workNo>@<emailDomain>`，且两种来源均须严格通过域名后缀与格式校验。两者均须核验 `status === 'ready'`、`signedIn === true` 且未过期；`email` 与 `workNo` 均缺失、资料读取失败或返回非法值时 fail-closed 拒绝登录与所有邮箱访问，绝不回退用户手输地址或 `subject + '@' + emailDomain`。
 3. **唯一邮箱校验与绑定键**：
    - `canonicalEmail = normalize(identity.email)`（去首尾空白并转小写），且必须为单一合法地址并以 `@${emailDomain}` 结尾；
    - `principal.subject` 缺失、为空或含控制字符，`identity.email` 缺失/格式非法，`emailDomain` 非法，或 `email` 域后缀不符时，一律 fail-closed 拒绝登录与所有邮箱访问；
@@ -102,16 +102,13 @@ flowchart TD
 - **复用 `auth-frame.mjs`**：桌面壳新建 `BrowserWindow` + `WebContentsView`（`contextIsolation: true`、`sandbox: true`、`nodeIntegration: false`、`webSecurity: true`、`devTools: false`），顶栏仅显示「企业邮箱登录」、受信任 Origin、HTTPS 锁与「取消」按钮；硬超时 `300s`。
 - **持久化隔离分区**：常规模式使用 `electron.session.fromPartition('persist:coremail-auth-' + accountHash)` 保留 Coremail 30 天设备信任 Cookie；在 Linux 缺失系统加密后端（`safeStorage.isEncryptionAvailable() === false`）时强制改用非持久化内存分区 `electron.session.fromPartition('coremail-auth-mem-' + accountHash)`，避免 Cookie 落盘。
 - **导航与下载拦截**：复用 `webRequest.onBeforeRequest`、`will-frame-navigate`、`will-redirect`、`setWindowOpenHandler` 与 `will-download`，仅放行已配置 `plugin.mail.webmailUrl` 的精确 Origin。
-- **预填与锁定用户名**：仅在顶层帧注入受控辅助脚本，执行：
-  1. 将 `#uid` 设为 `canonicalEmail` 并设为只读/锁定（防用户手动切换他人账号）；
-  2. 聚焦 `#fakePassword` 密码框，用户直接在官方页面输入密码并在首登时完成短信/动态 2FA；
+- **交互前会话 Cookie 清理**：`mode: 'interactive'` 加载登录页前，仅清除同 Origin（含子路径如 `Path=/coremail`）陈旧的 `Coremail.sid` 与 `sid` 会话 Cookie，保留 30 天设备信任与用户名 Cookie。
+- **预填与锁定用户名**：通过 `framesInSubtree` 严格仅向顶层帧与精确同源（`allowedOrigin`）subframe 注入受控辅助脚本，适配多选择器与 `local-part`/`full-email` 域名模式：
+  1. 写入 `canonicalEmail`（或对应 `local-part`）并设为只读/锁定（防用户手动切换他人账号）；
+  2. 仅在首次锁定时聚焦密码框，用户直接在官方页面输入密码并在首登时完成短信/动态 2FA；
   3. 自动勾选 `input.j-authorize-device`（若页面存在且未勾选），以启用 30 天设备信任 Cookie。
   - **桌面壳与插件绝不读取、监听、记录或存储密码输入框的值**。
-- **确定性完成判定（对齐 Zy-Mail `src/auth/login-state.js`）**：禁止仅靠 URL 含 `sid=` 判定成功（2FA 页面同样带 `sid=`）。必须同时满足：
-  1. 终端 URL 的 Origin 精确等于 `plugin.mail.webmailUrl` 的 Origin；
-  2. URL 含有效 `sid=`；
-  3. `.sms-verify-wrap` 不可见；
-  4. `#mailList`、`.maillist-container` 或 `.main-content` 任一核心容器可见（随后由 Host API 探活二次确认并反核邮箱一致）。
+- **确定性完成判定（对齐 Zy-Mail `src/auth/login-state.js`）**：禁止仅靠 URL 含 `sid=` 判定成功（2FA 页面同样带 `sid=`）。终端 URL 须精确等于 `plugin.mail.webmailUrl` 的 Origin，兼容 query/hash/Cookie `sid`，且非 2FA 页面、非登录表单；命中 `#mailList`/`.maillist-container`/`.main-content` 可见时立即完成，否则在 `readyState === 'complete'` 且存在有效 `sid` 与 Cookie 时执行协议级回退（连续 `2` 轮稳定确认 `needsStability`）。结算前执行有界 `flushStore()` 并复核未被取消/中止。
 
 ### 4.2 隐藏静默续期（`mode: 'silent'`）与单飞队列
 
@@ -126,10 +123,13 @@ flowchart TD
 
 参照既有 `services/forge-desktop/src/iam-channel.mjs` 的安全消息模式，在桌面壳与 Host 子进程之间建立私有 IPC 通道（标签 `heluo-coremail-auth`）：
 
-- **请求（Host → 桌面壳）**：`{ channel: 'heluo-coremail-auth', type: 'authenticate' | 'abort' | 'clear-partition', id, mode?: 'silent' | 'interactive', accountHash, canonicalEmail }`。
+- **请求（Host → 桌面壳）**：
+  - 认证控制：`{ channel: 'heluo-coremail-auth', type: 'authenticate' | 'abort' | 'clear-partition', id, mode?: 'silent' | 'interactive', accountHash, canonicalEmail }`；
+  - 受控 HTTP 代理（经桌面壳 Chromium 网络栈 `electron.net.request` 转发）：`{ channel: 'heluo-coremail-auth', type: 'http-request', id, kind: 'probe' | 'api', method, url, headers?, body?, timeoutMs?, maxResponseBytes? }` 与 `{ channel: 'heluo-coremail-auth', type: 'http-abort', id }`。
 - **响应（桌面壳 → Host）**：
-  - 成功：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: true, sid, cookieString, auth, finalUrl }`；
-  - 失败：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: false, code }`，其中 `code` 闭集为 `AUTH_INTERACTIVE_REQUIRED`、`AUTH_CANCELLED`、`AUTH_TIMEOUT`、`AUTH_ORIGIN_MISMATCH`、`AUTH_NETWORK_UNREACHABLE`、`AUTH_UNAVAILABLE`、`AUTH_INVALID_REQUEST`。
+  - 认证成功：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: true, sid, cookieString, auth, finalUrl }`；
+  - 认证失败：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: false, code }`，其中 `code` 闭集为 `AUTH_INTERACTIVE_REQUIRED`、`AUTH_CANCELLED`、`AUTH_TIMEOUT`、`AUTH_ORIGIN_MISMATCH`、`AUTH_NETWORK_UNREACHABLE`、`AUTH_UNAVAILABLE`、`AUTH_INVALID_REQUEST`；
+  - HTTP 代理响应：`{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: true, status, headers, bodyText }` 或 `{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: false, code }`（仅限 `HTTP_*` 闭集错误码）。
 - **隔离硬约束**：消息仅走父子进程内部 IPC，绝不经由渲染进程、WebUI、回环 HTTP 或 `postMessage`；桌面壳对 `canonicalEmail` 校验域名后缀与 `plugin.mail.emailDomain` 一致，异常直接拒绝。
 
 ### 5.2 Host 会话持久化与受控传输边界
@@ -149,14 +149,14 @@ flowchart TD
 
 为在**零密码留存**前提下最大化延长 `sid` 活跃窗口、减少用户重输密码频次，Host 在 `session-store` 持有有效会话且当前 `ctx.iam` 就绪时启动低频只读保活（`src/transport/keepalive.mjs`），算法参照上游 Zy-Mail `src/auth/keepalive-runner.js` 与 `src/infrastructure/coremail/session-health.js`：
 
-1. **探测请求**：只读调用 `POST /common/mbox/compose.jsp` 同源 Coremail JSON 端点 `mbox:listMessages`（参数 `fid: 1, start: 0, limit: 1, mode: "count", returnTotal: true`），不改变任何邮件已读状态；默认间隔 **`mail.keepalive.intervalSec = 900`（15 分钟）**，允许范围 `300–3600` 秒，并支持在面板停用或 IAM 失效时自动暂停。
+1. **探测请求**：只读调用 `POST /coremail/s/json?sid=...&func=mbox%3AlistMessages`（带 `Referer: <baseUrl>/coremail/XT5/index.jsp?sid=...`，参数 `fid: 1, start: 0, limit: 1, mode: "count", returnTotal: true`），不改变任何邮件已读状态；默认间隔 **`mail.keepalive.intervalSec = 900`（15 分钟）**，允许范围 `300–3600` 秒，在进入 `authorizing`、会话过期、`account-mismatch`、IAM 失效或宿主卸载时自动停止。
 2. **三态严格分诊（防断网弹窗风暴）**：
 
 | `ping` 结果 | 判定条件 | 处置动作 |
 | --- | --- | --- |
 | **存活（`alive`）** | `ok === true` | 保持会话活跃、重置退避计数，等待下一周期 |
 | **不可判 / 网络异常（`request-error` / `health-inconclusive`）** | 离线、DNS 故障、超时、代理/门户页 HTML、非预期响应 | 仅记录脱敏诊断状态并按有界退避等待下轮；**绝不触发静默刷新，绝不弹登录窗** |
-| **明确会话拒绝（`api-rejected`）** | Coremail 返回明确会话失效/拒绝码 | 经单飞锁触发一次 `mode: 'silent'` 隐藏窗刷新；成功则更新 `ctx.credentials` 并恢复；返回 `AUTH_INTERACTIVE_REQUIRED` 则置 `SESSION_EXPIRED`、停止同步与发信，并在 UI 温和提示「登录已过期，点击重新验证」（30 天设备信任期内免 2FA） |
+| **明确会话拒绝（`api-rejected`）** | Coremail 返回明确会话失效/拒绝码 | 经单飞锁触发一次 `mode: 'silent'` 隐藏窗刷新；成功则更新 `ctx.credentials` 并恢复；返回 `AUTH_ACCOUNT_MISMATCH` 则停止保活、清空内存会话并切至 `unavailable(account-mismatch)`；返回 `AUTH_INTERACTIVE_REQUIRED` 则置 `SESSION_EXPIRED`、清空内存会话、停止保活与同步，并在 UI 温和提示「登录已过期，点击重新验证」（30 天设备信任期内免 2FA） |
 
 ## 7. M0 / M2 文件 allowlist、验收矩阵与待确认项
 
@@ -272,6 +272,7 @@ stateDiagram-v2
     Authorizing --> NeedsLogin_Transport : "AUTH_UNAVAILABLE / ORIGIN_MISMATCH / INVALID_REQUEST / 异常"
 
     Connected --> NeedsLogin_Expired : "keepalive 返 AUTH_INTERACTIVE_REQUIRED 或 API 抛 SESSION_EXPIRED -> markSessionExpired"
+    Connected --> Unavail_Mismatch : "静默刷新返 AUTH_ACCOUNT_MISMATCH -> markAccountMismatch"
 
     Authorizing --> NeedsLogin_Initial : "iam/signed-out 或切换主体 (reset + abortAll 关窗)"
     Connected --> NeedsLogin_Initial : "iam/signed-out 或切换主体 (reset + 停 keepalive + 清内存态)"
@@ -302,7 +303,7 @@ flowchart LR
 | `connected` | Host 探活通过、`canonicalEmail` 归属反核通过并已加密落盘 | 直接显示邮箱主界面；无连接遮罩 | 会话过期或业务 API 抛 `SESSION_EXPIRED` → `needs-login(session-expired)` |
 | `unavailable` | 配置缺失、IAM 邮箱未映射、归属不一致或桥不可用 | 页面内说明原因与下一步；`reason` 为 `email-unmapped`/`config-missing`/`transport-unavailable`/`account-mismatch`；仅 `account-mismatch` 提供显式重新登录，其余不显示无法成功的登录按钮 | 条件修复后重新 `GET /bootstrap` 回到 `needs-login` 或 `connected`；`account-mismatch` 可点击「重新登录企业邮箱」重试 |
 
-- **单飞与重启收口**：`POST /auth/start` 从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。`POST /auth/cancel` 只取消当前 `authorizing`，若 `revalidating=true` 则恢复原 `connected` 与 `lastVerifiedAt`，否则回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。
+- **单飞、取消与重启收口**：`POST /auth/start` 从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。进入 `authorizing` 时暂停 `keepalive`，`markSessionExpired()` 在 `authorizing` 期间忽略陈旧请求过期通知。`POST /auth/cancel` 通过按账号递增的 `abortEpoch` 阻断桌面壳关窗后的在途 `verifyMailboxOwner` / `sessionStore.write` 落盘，但不递增全局 `sessionEpoch`，因此 `revalidating=true` 取消后完整保留原 `connected` 会话与 `lastVerifiedAt` 并恢复 `keepalive`；非重验取消回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。
 - **会话过期同步**：任一受保护 `/mail/v1` 路由捕获 `SESSION_EXPIRED` 时，Host 同步调用 `authController.markSessionExpired()` 切回 `needs-login(session-expired)`，避免 Host 停留在 `connected` 阻塞后续无 `revalidate` 的重登。
 - **双入口同源初始化与轮询**：`App` 与 `Settings` 复用共享 `useAuthorizingPolling`（`src/ui/use-authorizing-polling.ts`，仅在 `authorizing` 期间每 `1s` 轮询，上限 `300s`，文档隐藏暂停、切回即补拉）；`Settings` 在 `initialized === false` 挂载时主动调用 `refreshBootstrap()`。
 - **提交态必复位**：`ConnectCard` 监听 `onStartAuth()` Promise 结束（含 `mountedRef` 保护），即使请求失败或 `auth` 状态未发生变更，也复位 `submitting` 并恢复按钮可点击态。
@@ -316,7 +317,7 @@ flowchart LR
 3. **连接成功**：桌面壳判定登录完成后自动关闭并交回 Host；Host 完成归属反核、验活与加密落盘后置 `connected`。Client 在 `authorizing` 期间每 `1s` 拉取 `GET /bootstrap`（最多覆盖 300s 窗口，页面隐藏时暂停，回来可见时立即补拉一次）；看到 `connected` 后直接加载文件夹与收件箱，不要求手动刷新。以 `role="status"` 播报「企业邮箱已连接」并把焦点移到主面板标题。可访问的文件夹/选中邮件只有内存中的非敏感 ID 会被保留用于恢复，否则回落到收件箱。
 4. **再次进入（已连接）**：`GET /bootstrap` 返回前只显示「正在恢复邮箱连接…」骨架，不闪登录页；返回 `connected` 后直接呈现上次文件夹或收件箱。不会自动打开登录窗，也不重复展示首次连接页。
 5. **会话过期与静默续期失败**：任一邮件请求返回 `SESSION_EXPIRED`，或保活遇到 `api-rejected` 而隐藏窗返回 `AUTH_INTERACTIVE_REQUIRED`，Host 置 `needs-login(session-expired)` 并清空内存会话句柄。Client 先清空正文内存视图，再在主面板顶部显示非模态横幅「邮箱连接已过期，重新验证后继续。」及主按钮「重新验证」；不弹全局 toast、系统通知或自动登录窗。当前文件夹/邮件只保留内存中的 ID，重验成功后仍可访问则恢复；本地草稿与设置不丢。
-6. **失败与不可用**：按 §8.4 呈现对应文案，并保留回到连接页的路径。`cancelled`、`timeout`、`network` 可重新发起；`account-mismatch` 提供「重新登录企业邮箱」显式重试入口，`email-unmapped`、`config-missing` 不提供会反复失败的登录按钮，只提示联系管理员或稍后重试；`transport-unavailable` 的「重试」只重取状态，不发起登录。`IAM_DENIED` 由 DSH 全局身份登录处理：邮件面板清空正文并显示「请先登录企业账号」，不显示企业邮箱登录按钮；重新完成 IAM 登录后重新读取 `bootstrap`。
+6. **失败与不可用**：按 §8.4 呈现对应文案，并保留回到连接页的路径。`cancelled`、`timeout`、`network` 与 `needs-login/transport-unavailable` 可点击「重试」重新发起登录（`POST /auth/start`）；`account-mismatch` 提供「重新登录企业邮箱」显式重试入口，`email-unmapped`、`config-missing` 不提供会反复失败的登录按钮，只提示联系管理员或稍后重试；`unavailable/transport-unavailable` 的「重试状态」只重取状态（`GET /bootstrap`），不发起登录。`IAM_DENIED` 由 DSH 全局身份登录处理：邮件面板清空正文并显示「请先登录企业账号」，不显示企业邮箱登录按钮；重新完成 IAM 登录后重新读取 `bootstrap`。
 7. **设置页与可发现性**：`settings.section` 的「邮箱连接」卡片与主面板共享同一状态，展示 `auth.email`、当前状态与 `lastVerifiedAt` 的本地时间；可操作状态只给与主面板相同的一个主按钮，`connected` 时仅提供显式「重新验证」（`POST /auth/start {revalidate:true}`）入口，不提供切换账号或配置密码/域名。连接成功后不新增全局导航入口；仅当宿主支持 `sidebar.panellist.trailing` 时，在需重新验证时显示非交互的「需验证」提示，其余沿用未读计数规则（未知不显示 0）。
 
 ### 8.4 文案与动作映射

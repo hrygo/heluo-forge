@@ -596,3 +596,60 @@ test('SESSION_EXPIRED from protected API transitions Host auth state to needs-lo
     mounted.teardown();
   }
 });
+
+test('AUTH_ACCOUNT_MISMATCH from protected API transitions Host auth state to unavailable/account-mismatch, clears memory session, and allows re-auth', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_mismatch_sync' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  let failSyncMismatch = true;
+  let clearedCount = 0;
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T06:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  transport.clearMemorySession = () => { clearedCount += 1; };
+  const originalSyncFolders = transport.syncFolders.bind(transport);
+  transport.syncFolders = async (args) => {
+    if (failSyncMismatch) {
+      throw Object.assign(new Error('account mismatch'), { code: 'AUTH_ACCOUNT_MISMATCH' });
+    }
+    return originalSyncFolders(args);
+  };
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', {})).status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.auth.state, 'connected');
+
+    const mismatchSync = await invoke(mounted.handler, 'POST', '/sync', {});
+    assert.equal(mismatchSync.status, 409);
+    assert.equal(mismatchSync.body.error.code, 'MAIL_NOT_BOUND');
+    assert.equal(mismatchSync.body.error.details.reason, 'account-mismatch');
+    assert.equal(clearedCount, 1);
+
+    const afterMismatch = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(afterMismatch.body.bound, false);
+    assert.equal(afterMismatch.body.auth.state, 'unavailable');
+    assert.equal(afterMismatch.body.auth.reason, 'account-mismatch');
+
+    failSyncMismatch = false;
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', {})).status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+    const recovered = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(recovered.body.bound, true);
+    assert.equal(recovered.body.auth.state, 'connected');
+  } finally {
+    mounted.teardown();
+  }
+});

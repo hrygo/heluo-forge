@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040H |
 | 文档名称 | 模块 8：Stage 1（V1.0）基础邮件闭环实施合同 |
-| 版本 | V1.0.1 |
+| 版本 | V1.0.2 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -197,7 +197,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 - `state`：`needs-login`（可发起连接）、`authorizing`（桌面壳登录窗已打开，单飞等待）、`connected`、`unavailable`。`checking` 是 Client 首次请求前的本地骨架，不是服务端状态。
 - `reason`：`needs-login` 时为 `initial` / `session-expired` / `cancelled` / `timeout` / `network` / `transport-unavailable`；`unavailable` 时为 `email-unmapped` / `config-missing` / `transport-unavailable` / `account-mismatch`；`connected` 与 `authorizing` 不带 `reason`。它是稳定的无敏感信息分类，不是原始错误文本。
-- `email`：经 `plugin.iam.profileFields` 的 `email` 映射与 `plugin.mail.emailDomain` 校验后的 `canonicalEmail`；没有合法映射时为 `null`，永不来自 Client 输入。
+- `email`：优先取 `profile.email`，缺省时由 `profile.workNo` 推导 `<workNo>@<emailDomain>`，并统一通过 `plugin.mail.emailDomain` 校验后的 `canonicalEmail`；没有合法来源时为 `null`，永不取 `principal.subject` 或 Client 输入。
 - `lastVerifiedAt`：最近一次通过 Coremail 探活并落盘会话的 ISO 8601 时间，未连接为 `null`。
 - 完整状态转移图与前后端闭环不变量唯一以[模块 11 §8.2](11-desktop-auth-and-session-bridge.md#82-状态机与宿主状态)为准：受保护 `/mail/v1` 端点捕获 `SESSION_EXPIRED` 时同步调用 `authController.markSessionExpired()` 切回 `needs-login(session-expired)`；该对象永不包含 `sid`、Cookie、令牌或密码。`POST /auth/start` / `POST /auth/cancel` 的响应 `auth` 与 `GET /bootstrap` 同形；主面板与设置页共享 `useAuthorizingPolling`，仅在 `authorizing` 时按 `1s` 轮询 `GET /bootstrap`（最长 `300s`，页面隐藏暂停、重新可见立即补拉），设置页未初始化时自动补拉 `GET /bootstrap`。`authorizing` 不持久化，桌面壳或 Host 重启后回到 `needs-login`。
 

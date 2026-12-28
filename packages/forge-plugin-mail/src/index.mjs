@@ -156,8 +156,14 @@ export function apply(ctx, rawConfig = {}) {
     onConnected() {
       startKeepalive();
     },
+    onAuthorizing() {
+      stopKeepalive();
+    },
     onSessionExpired() {
       stopKeepalive();
+      if (typeof activeTransport?.clearMemorySession === 'function') {
+        activeTransport.clearMemorySession();
+      }
     },
     onReset() {
       lastIdentityKey = null;
@@ -192,6 +198,9 @@ export function apply(ctx, rawConfig = {}) {
           return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
         }
         return activeTransport.renewSilent(live.accountHash, live.canonicalEmail);
+      },
+      onAccountMismatch: () => {
+        authController.markAccountMismatch();
       },
       onSessionExpired: () => {
         authController.markSessionExpired();
