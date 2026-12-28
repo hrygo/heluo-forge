@@ -567,6 +567,9 @@ export function createMailApiHandler({
 
       throw new MailError('NOT_FOUND');
     } catch (error) {
+      if (error?.code === 'SESSION_EXPIRED') {
+        authController.markSessionExpired();
+      }
       const mapped = toErrorResponse(error);
       return writeJson(res, mapped.status, mapped.body);
     }

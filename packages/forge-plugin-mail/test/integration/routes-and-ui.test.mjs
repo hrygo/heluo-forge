@@ -542,3 +542,57 @@ test('cancelling revalidation restores connected state and preserves lastVerifie
     mounted.teardown();
   }
 });
+
+test('SESSION_EXPIRED from protected API transitions Host auth state to needs-login/session-expired and allows re-auth without revalidate', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_expire_sync' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  let failSyncExpired = true;
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T06:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const originalSyncFolders = transport.syncFolders.bind(transport);
+  transport.syncFolders = async (args) => {
+    if (failSyncExpired) {
+      throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+    }
+    return originalSyncFolders(args);
+  };
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal((await invoke(mounted.handler, 'POST', '/auth/start', {})).status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.auth.state, 'connected');
+
+    const expiredSync = await invoke(mounted.handler, 'POST', '/sync', {});
+    assert.equal(expiredSync.status, 401);
+    assert.equal(expiredSync.body.error.code, 'SESSION_EXPIRED');
+
+    const afterExpire = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(afterExpire.body.bound, false);
+    assert.equal(afterExpire.body.auth.state, 'needs-login');
+    assert.equal(afterExpire.body.auth.reason, 'session-expired');
+
+    failSyncExpired = false;
+    const restart = await invoke(mounted.handler, 'POST', '/auth/start', {});
+    assert.equal(restart.status, 202);
+    await new Promise((r) => setTimeout(r, 20));
+    const recovered = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(recovered.body.bound, true);
+    assert.equal(recovered.body.auth.state, 'connected');
+  } finally {
+    mounted.teardown();
+  }
+});

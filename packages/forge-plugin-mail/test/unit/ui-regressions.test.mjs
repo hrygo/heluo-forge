@@ -828,4 +828,206 @@ test('ConnectCard renders polished skeleton, identity badge, semantic status ton
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status' && n.props['data-tone'] === 'warn').length, 1);
   assert.equal(buttons(renderer).length, 0);
   await act(async () => renderer.unmount());
+
+  // Needs-login transport-unavailable: non-VPN warn callout + retry CTA.
+  const transportCopy = authCopyFor({
+    state: 'needs-login',
+    email,
+    reason: 'transport-unavailable',
+    lastVerifiedAt: null,
+  }, false);
+  assert.equal(transportCopy.mode, 'start');
+  assert.equal(transportCopy.actionLabel, '重试');
+  assert.ok(!transportCopy.text.includes('VPN'));
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        bootstrap: baseBootstrap({ state: 'needs-login', reason: 'transport-unavailable', email, lastVerifiedAt: null }),
+        statusMessage: '',
+      }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status' && n.props['data-tone'] === 'warn').length, 1);
+  assert.ok(buttonByText(renderer, '重试'));
+  await act(async () => renderer.unmount());
+});
+
+test('ConnectCard clears submitting spinner when onStartAuth settles without changing auth state', async () => {
+  const { App } = loadUiClient();
+  const email = addr('alice');
+  let resolveStart;
+  let calls = 0;
+  const snapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: {
+      account: null,
+      bound: false,
+      auth: { state: 'needs-login', reason: 'transport-unavailable', email, lastVerifiedAt: null },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false },
+      settings: null,
+      sync: { inFlight: false },
+    },
+    statusMessage: '',
+  };
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    async refreshBootstrap() { return snapshot.bootstrap; },
+    startAuth() {
+      calls += 1;
+      return new Promise((resolve) => { resolveStart = resolve; });
+    },
+    async cancelAuth() {},
+    announce() {},
+    setOffline() {},
+    apiFetch: async () => ({ ok: false, status: 503, code: 'TRANSPORT_UNAVAILABLE' }),
+  };
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, { store }));
+  });
+  const cta = buttonByText(renderer, '重试');
+  assert.ok(cta);
+  assert.equal(cta.props.disabled, false);
+
+  await act(async () => {
+    cta.props.onClick();
+  });
+  assert.equal(calls, 1);
+  assert.equal(renderer.root.findByType('button').props.disabled, true);
+
+  await act(async () => {
+    resolveStart();
+    await settle();
+  });
+  const recovered = buttonByText(renderer, '重试');
+  assert.ok(recovered, 'CTA must return to Retry label after rejected/unchanged startAuth');
+  assert.equal(recovered.props.disabled, false);
+  await act(async () => renderer.unmount());
+});
+
+test('Settings bootstraps when uninitialized and polls refreshBootstrap while authorizing', async () => {
+  const listeners = new Set();
+  let intervalCb = null;
+  let intervalMs = null;
+  let cleared = false;
+  const documentStub = {
+    hidden: false,
+    body: {},
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  let captured = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval(cb, ms) { intervalCb = cb; intervalMs = ms; return 42; },
+      clearInterval(id) { if (id === 42) cleared = true; },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    document: documentStub,
+    URLSearchParams,
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
+  const { Settings } = captured.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected browser import: ${name}`);
+  });
+
+  const email = addr('alice');
+  let refreshCount = 0;
+  let snapshot = {
+    initialized: false,
+    iamDenied: false,
+    offline: false,
+    bootstrap: null,
+    statusMessage: '',
+  };
+  const emit = (next) => {
+    snapshot = next;
+    for (const listener of listeners) listener();
+  };
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    async refreshBootstrap() {
+      refreshCount += 1;
+      if (refreshCount === 1) {
+        emit({
+          ...snapshot,
+          initialized: true,
+          bootstrap: {
+            account: null,
+            bound: false,
+            auth: { state: 'authorizing', email, lastVerifiedAt: null },
+            transport: { available: true },
+            capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false },
+            settings: null,
+            sync: { inFlight: false },
+          },
+        });
+      }
+      return snapshot.bootstrap;
+    },
+    async startAuth() {},
+    async cancelAuth() {},
+    announce() {},
+    setOffline() {},
+    apiFetch: async (path) => {
+      if (path === '/settings') {
+        return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null } };
+      }
+      if (path === '/contact-bindings') {
+        return { ok: true, status: 200, data: { bindings: [] } };
+      }
+      if (path === '/protected-recipients') {
+        return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      }
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Settings, { store }));
+    await settle();
+  });
+  assert.equal(refreshCount, 1, 'Settings must bootstrap on mount when uninitialized');
+  assert.equal(intervalMs, 1000, 'Settings must poll every 1s while authorizing');
+  assert.ok(intervalCb);
+
+  await act(async () => {
+    intervalCb();
+    await settle();
+  });
+  assert.equal(refreshCount, 2, 'Settings polling tick must call refreshBootstrap');
+
+  await act(async () => {
+    emit({
+      ...snapshot,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: true,
+        auth: { state: 'connected', email, lastVerifiedAt: '2026-12-28T06:00:00.000Z' },
+      },
+    });
+    await settle();
+  });
+  assert.equal(cleared, true, 'Settings must stop polling after leaving authorizing');
+  await act(async () => renderer.unmount());
 });

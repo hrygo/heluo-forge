@@ -95,3 +95,51 @@ test('auth-controller keeps thrown restoreSession errors fail-closed until retry
   assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'needs-login');
   assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'session-expired');
 });
+
+test('auth-controller maps non-network auth failures to transport-unavailable and emits redacted state events', async () => {
+  const events = [];
+  let nextResult = { ok: false, code: 'AUTH_UNAVAILABLE' };
+  let shouldThrow = false;
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      async startInteractiveAuth() {
+        if (shouldThrow) throw new Error('unexpected boom');
+        return nextResult;
+      },
+    }),
+    db: {
+      prepare: () => ({ run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
+    onEvent: (ev) => events.push(ev),
+    onReset() {},
+  });
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  for (const code of ['AUTH_UNAVAILABLE', 'AUTH_ORIGIN_MISMATCH', 'AUTH_INVALID_REQUEST', 'SOME_UNKNOWN_CODE']) {
+    nextResult = { ok: false, code };
+    await controller.startLogin(IDENTITY);
+    await settle();
+    const snap = controller.getAuthSnapshot(IDENTITY);
+    assert.equal(snap.state, 'needs-login');
+    assert.equal(snap.reason, 'transport-unavailable', `${code} must not masquerade as network`);
+  }
+
+  shouldThrow = true;
+  await controller.startLogin(IDENTITY);
+  await settle();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'transport-unavailable');
+
+  shouldThrow = false;
+  nextResult = { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' };
+  await controller.startLogin(IDENTITY);
+  await settle();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'network');
+
+  const dumped = JSON.stringify(events);
+  assert.ok(!dumped.includes(IDENTITY.canonicalEmail));
+  assert.ok(events.some((e) => e.type === 'coremail.auth.state' && e.code === 'AUTH_UNAVAILABLE' && e.reason === 'transport-unavailable'));
+});

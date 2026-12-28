@@ -10,6 +10,9 @@ const AUTH_ERROR_REASON = Object.freeze({
   AUTH_CANCELLED: 'cancelled',
   AUTH_TIMEOUT: 'timeout',
   AUTH_NETWORK_UNREACHABLE: 'network',
+  AUTH_UNAVAILABLE: 'transport-unavailable',
+  AUTH_ORIGIN_MISMATCH: 'transport-unavailable',
+  AUTH_INVALID_REQUEST: 'transport-unavailable',
 });
 
 export function createAuthStateController({
@@ -19,6 +22,7 @@ export function createAuthStateController({
   clock,
   onConnected = () => {},
   onSessionExpired = () => {},
+  onEvent = () => {},
   onReset,
 }) {
   let activeKey = null; // `${issuer}:${subject}:${canonicalEmail}`
@@ -133,25 +137,30 @@ export function createAuthStateController({
             nowIso: lastVerifiedAt,
           });
           onConnected();
+          onEvent({ type: 'coremail.auth.state', state, reason, code: null });
         } else if (res?.code === 'AUTH_ACCOUNT_MISMATCH') {
           revalidatingFromConnected = false;
           state = 'unavailable';
           reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+          onEvent({ type: 'coremail.auth.state', state, reason, code: res.code });
         } else if (res?.code === 'AUTH_CANCELLED' && revalidatingFromConnected) {
           revalidatingFromConnected = false;
           state = 'connected';
           reason = null;
+          onEvent({ type: 'coremail.auth.state', state, reason, code: res.code });
         } else {
           revalidatingFromConnected = false;
           state = 'needs-login';
-          reason = AUTH_ERROR_REASON[res?.code] ?? 'network';
+          reason = AUTH_ERROR_REASON[res?.code] ?? 'transport-unavailable';
+          onEvent({ type: 'coremail.auth.state', state, reason, code: res?.code ?? null });
         }
       })
       .catch(() => {
         if (activeKey !== keyAtStart || attemptId !== authAttemptSeq) return;
         revalidatingFromConnected = false;
         state = 'needs-login';
-        reason = 'network';
+        reason = 'transport-unavailable';
+        onEvent({ type: 'coremail.auth.state', state, reason, code: 'AUTH_UNAVAILABLE' });
       })
       .finally(() => {
         if (activeKey === keyAtStart && attemptId === authAttemptSeq) inFlightPromise = null;

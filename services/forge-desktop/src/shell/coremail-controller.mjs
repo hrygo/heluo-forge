@@ -8,6 +8,18 @@ import { COREMAIL_AUTH_CODES, COREMAIL_HTTP_CODES } from '../coremail-channel.mj
 import { executeCoremailHttpRequest } from '../coremail-http-proxy.mjs';
 import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
 
+const SAFE_FUNC_RE = /^[A-Za-z0-9:_-]{1,64}$/u;
+
+function extractSafeFunc(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl === '') return null;
+  try {
+    const fn = new URL(rawUrl).searchParams.get('func');
+    return fn && SAFE_FUNC_RE.test(fn) ? fn : null;
+  } catch {
+    return null;
+  }
+}
+
 export function createCoremailController({
   electron,
   coremailChannel,
@@ -105,20 +117,37 @@ export function createCoremailController({
       return service.clearPartition(accountHash);
     },
     async httpRequest(request, { signal } = {}) {
+      const startedAt = Date.now();
+      const kind = request?.kind === 'probe' || request?.kind === 'api' ? request.kind : null;
+      const func = kind === 'api' ? extractSafeFunc(request?.url) : null;
+      const logHttp = (result) => {
+        if (kind === 'api' || result?.ok !== true) {
+          log?.info?.('coremail.http', {
+            kind,
+            func,
+            ok: result?.ok === true,
+            status: Number.isInteger(result?.status) ? result.status : null,
+            code: result?.ok === true ? null : (result?.code ?? null),
+            durationMs: Math.max(0, Date.now() - startedAt),
+          });
+        }
+        return result;
+      };
       const cfg = await loadConfigFromAssets();
       if (signal?.aborted) {
-        return { ok: false, code: COREMAIL_HTTP_CODES.ABORTED };
+        return logHttp({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
       }
       const allowedOrigin = typeof cfg?.webmailUrl === 'string' ? cfg.webmailUrl : null;
       if (allowedOrigin === null) {
-        return { ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE };
+        return logHttp({ ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
       }
-      return executeCoremailHttpRequest(request, {
+      const result = await executeCoremailHttpRequest(request, {
         netModule: electron?.net,
         allowedOrigin,
         requireAllowedOrigin: true,
         signal,
       });
+      return logHttp(result);
     },
   });
 

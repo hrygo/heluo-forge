@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { COREMAIL_HTTP_CODES } from '../src/coremail-channel.mjs';
+import { createCoremailController } from '../src/shell/coremail-controller.mjs';
+
+function makeTempAssets(mailConfig) {
+  const dir = mkdtempSync(join(tmpdir(), 'heluo-coremail-ctrl-'));
+  writeFileSync(
+    join(dir, 'enterprise-config.json'),
+    JSON.stringify({
+      schema: 'heluo-enterprise-config/1',
+      config: {
+        mail: mailConfig,
+      },
+    }),
+  );
+  return {
+    dir,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+function makeFakeNet(handler) {
+  return {
+    request(opts) {
+      const req = new EventEmitter();
+      req.headers = {};
+      req.setHeader = (k, v) => { req.headers[String(k).toLowerCase()] = String(v); };
+      req.write = () => {};
+      req.abort = () => { req.emit('abort'); };
+      req.end = () => {
+        queueMicrotask(() => handler(opts, req));
+      };
+      return req;
+    },
+  };
+}
+
+test('coremail-controller logs sanitized coremail.http events without leaking credentials or URLs', async () => {
+  const assets = makeTempAssets({
+    webmailUrl: 'https://mail.corp.example',
+    emailDomain: 'corp.example',
+  });
+  try {
+    let served = null;
+    const logs = [];
+    const secretSid = 'SECRET_SID_VALUE_999';
+    const secretCookie = `Coremail.sid=${secretSid}; session=xyz`;
+    const secretEmail = ['alice', 'corp.example'].join('@');
+
+    createCoremailController({
+      electron: {
+        net: makeFakeNet((_opts, req) => {
+          const resp = new EventEmitter();
+          resp.statusCode = 200;
+          resp.headers = { 'content-type': 'application/json' };
+          req.emit('response', resp);
+          resp.emit('data', Buffer.from(JSON.stringify({ code: 'S_OK', var: { email: secretEmail } })));
+          resp.emit('end');
+        }),
+      },
+      coremailChannel: {
+        serve(svc) { served = svc; },
+      },
+      getVerifiedAssets: () => ({
+        verify: async () => ({ directory: assets.dir }),
+      }),
+      getOwnerWindow: () => null,
+      platform: 'darwin',
+      log: {
+        info(name, detail) { logs.push({ name, detail }); },
+      },
+    });
+
+    assert.ok(served && typeof served.httpRequest === 'function');
+    const apiResult = await served.httpRequest({
+      kind: 'api',
+      method: 'POST',
+      url: `https://mail.corp.example/coremail/s/json?sid=${secretSid}&func=user%3AgetAttrs`,
+      headers: {
+        'content-type': 'application/json',
+        cookie: secretCookie,
+        referer: `https://mail.corp.example/coremail/XT5/index.jsp?sid=${secretSid}`,
+      },
+      body: JSON.stringify({ attrIds: ['email'] }),
+    });
+    assert.equal(apiResult.ok, true);
+    assert.equal(apiResult.status, 200);
+
+    // Successful probe is intentionally silent; aborted probe is logged.
+    const probeOk = await served.httpRequest({
+      kind: 'probe',
+      method: 'GET',
+      url: 'https://mail.corp.example/',
+    });
+    assert.equal(probeOk.ok, true);
+
+    const abortController = new AbortController();
+    abortController.abort();
+    const probeAborted = await served.httpRequest(
+      { kind: 'probe', method: 'GET', url: 'https://mail.corp.example/' },
+      { signal: abortController.signal },
+    );
+    assert.deepEqual(probeAborted, { ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+
+    const httpLogs = logs.filter((l) => l.name === 'coremail.http');
+    assert.equal(httpLogs.length, 2);
+    assert.equal(httpLogs[0].detail.kind, 'api');
+    assert.equal(httpLogs[0].detail.func, 'user:getAttrs');
+    assert.equal(httpLogs[0].detail.ok, true);
+    assert.equal(httpLogs[0].detail.status, 200);
+    assert.equal(httpLogs[0].detail.code, null);
+    assert.equal(typeof httpLogs[0].detail.durationMs, 'number');
+
+    assert.equal(httpLogs[1].detail.kind, 'probe');
+    assert.equal(httpLogs[1].detail.func, null);
+    assert.equal(httpLogs[1].detail.ok, false);
+    assert.equal(httpLogs[1].detail.code, COREMAIL_HTTP_CODES.ABORTED);
+
+    const dumped = JSON.stringify(logs);
+    assert.ok(!dumped.includes(secretSid));
+    assert.ok(!dumped.includes(secretCookie));
+    assert.ok(!dumped.includes(secretEmail));
+    assert.ok(!dumped.includes('mail.corp.example'));
+  } finally {
+    assets.cleanup();
+  }
+});

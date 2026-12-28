@@ -395,14 +395,32 @@ export function createHostCoremailTransport({
   }
 
   async function verifyMailboxOwner(candidateSession, expectedEmail) {
-    const res = await rawCoremailPost('user:getAttrs', { attrIds: ['email', 'mainEmail', 'primaryEmail'] }, candidateSession);
-    if (res.status !== 'alive') {
-      onEvent({ type: 'coremail.verify-owner', status: res.status, code: res.code ?? null, hasEmail: false, mismatch: false });
-      return { ok: false, status: res.status };
+    const payloads = [
+      { attrIds: ['email'], optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] },
+      { attrIds: ['email'] },
+      { optionalAttrIds: ['email', 'primary_email', 'user_at_domain'] },
+    ];
+    let res = null;
+    for (const payload of payloads) {
+      res = await rawCoremailPost('user:getAttrs', payload, candidateSession);
+      if (res.status !== 'health-inconclusive') break;
+    }
+    if (!res || res.status !== 'alive') {
+      onEvent({
+        type: 'coremail.verify-owner',
+        status: res?.status ?? 'health-inconclusive',
+        statusCode: res?.statusCode ?? null,
+        code: res?.code ?? null,
+        hasEmail: false,
+        mismatch: false,
+      });
+      return { ok: false, status: res?.status ?? 'health-inconclusive', code: res?.code ?? null };
     }
     const attrs = res.data?.var ?? res.data?.data ?? {};
     const candidates = [
       ['var.email', attrs?.email],
+      ['var.primary_email', attrs?.primary_email],
+      ['var.user_at_domain', attrs?.user_at_domain],
       ['var.mainEmail', attrs?.mainEmail],
       ['var.primaryEmail', attrs?.primaryEmail],
       ['data.email', res.data?.email],
@@ -466,7 +484,10 @@ export function createHostCoremailTransport({
       return { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' };
     }
     if (!verified.ok) {
-      return { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' };
+      return {
+        ok: false,
+        code: verified.status === 'request-error' ? 'AUTH_NETWORK_UNREACHABLE' : 'AUTH_UNAVAILABLE',
+      };
     }
     const saved = await sessionStore.write(accountHash, candidate);
     if (epoch !== sessionEpoch) {

@@ -41,11 +41,18 @@ function validateSessionRecord(value) {
 
 function readCredentialApi(credentials) {
   if (!credentials) return null;
-  if (typeof credentials.get === 'function' && typeof credentials.set === 'function') {
+  if (typeof credentials.resolve === 'function' && typeof credentials.set === 'function') {
     return {
-      get: (ref) => credentials.get(ref),
+      get: async (ref) => {
+        const resolved = await credentials.resolve(ref);
+        if (resolved === undefined || resolved === null) return undefined;
+        if (typeof resolved === 'object' && !Array.isArray(resolved) && 'value' in resolved) {
+          return resolved.value;
+        }
+        return resolved;
+      },
       set: (ref, value) => credentials.set(ref, value),
-      delete: typeof credentials.delete === 'function' ? (ref) => credentials.delete(ref) : null,
+      delete: typeof credentials.unset === 'function' ? (ref) => credentials.unset(ref) : null,
     };
   }
   return null;
