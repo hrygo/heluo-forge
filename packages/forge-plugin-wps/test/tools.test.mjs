@@ -6,6 +6,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { buildDocsTools, DOCS_TOOLS, safeFileName } from '../src/tools.mjs';
 import { DocsError } from '../src/errors.mjs';
@@ -365,4 +368,113 @@ test('shared: false 跳过 meta 补查、透出未分享标记，且卡片与工
   assert.equal(meta.items[0].shared, true);
   assert.equal(meta.items[1].shared, false);
   assert.equal(meta.items[1].url, '');
+});
+
+/* 跨盘定位回归：默认个人盘 A，部门盘 B。搜索可能混合多个盘，默认投影必须保留已知 driveId。 */
+function crossDriveKso(calls) {
+  return {
+    async listDrives() {
+      calls.drives += 1;
+      return { items: [{ id: 'A', name: '个人盘', alloteeType: 'user' }], nextCursor: '' };
+    },
+    async listChildren({ driveId, parentId }) {
+      calls.list.push({ driveId, parentId });
+      if (driveId === 'B' && parentId === '0') {
+        return { items: [{ id: 'dirB', name: '部门目录', isDir: true }], total: 1 };
+      }
+      if (driveId === 'B' && parentId === 'dirB') {
+        return { items: [{ id: 'F', name: '部门报告.docx', isDir: false }], total: 1 };
+      }
+      return { items: [{ id: 'P', name: '个人笔记.docx', isDir: false, owner: '张三', path: '/个人' }], total: 1 };
+    },
+    async search() {
+      calls.search += 1;
+      return {
+        items: [
+          { id: 'F', name: '部门报告.docx', driveId: 'B', url: 'http://kso.example.com/open/F', shared: true, isDir: false },
+          { id: 'G', name: '未分享.pdf', driveId: 'B', url: '', shared: false, isDir: false },
+        ],
+        total: 2,
+      };
+    },
+    async meta({ driveId, fileId }) {
+      calls.meta.push({ driveId, fileId });
+      return { id: fileId, name: '部门报告.docx', url: 'http://kso.example.com/open/F', revision: '1' };
+    },
+    async download({ driveId, fileId }) {
+      calls.download.push({ driveId, fileId });
+      return { url: 'http://example.invalid/F', name: '部门报告.docx' };
+    },
+    async fetchBytes() {
+      return { bytes: Buffer.from('hello'), sha256: 'abc' };
+    },
+  };
+}
+
+function crossDriveTools(calls) {
+  return buildDocsTools({
+    kso: crossDriveKso(calls),
+    broker: { async status() { return {}; } },
+    config: {},
+  });
+}
+
+test('跨盘搜索默认投影保留部门盘定位，且保留 URL 与未分享边界', async () => {
+  const calls = { drives: 0, search: 0, list: [], meta: [], download: [] };
+  const defs = crossDriveTools(calls);
+  const out = await defs.find((d) => d.name === 'forge_docs_search').execute({ keyword: '报告' });
+  assert.equal(out.items[0].driveId, 'B');
+  assert.equal(out.items[0].url, 'http://kso.example.com/open/F');
+  assert.equal(out.items[1].driveId, 'B');
+  assert.equal(out.items[1].shared, false);
+  assert.equal(out.items[1].url, '', '未分享时不生成分享链接');
+  assert.equal(calls.drives, 0, '结果已带盘 id 且链接齐全，不应回退默认盘 A');
+});
+
+test('跨盘搜索结果接到 meta / download 时使用部门盘 B，不回退默认盘 A', async () => {
+  const calls = { drives: 0, search: 0, list: [], meta: [], download: [] };
+  const defs = crossDriveTools(calls);
+  const found = await defs.find((d) => d.name === 'forge_docs_search').execute({ keyword: '报告' });
+  const { id, driveId } = found.items[0];
+  assert.equal(driveId, 'B');
+
+  const metaOut = await defs.find((d) => d.name === 'forge_docs_meta').execute({ fileId: id, driveId });
+  assert.equal(metaOut.ok, true);
+  assert.deepEqual(calls.meta[0], { driveId: 'B', fileId: 'F' });
+
+  const dir = await mkdtemp(join(tmpdir(), 'wps-cross-drive-'));
+  try {
+    const dlOut = await defs.find((d) => d.name === 'forge_docs_download').execute({
+      fileId: id, driveId, destDir: dir,
+    });
+    assert.equal(dlOut.ok, true);
+    assert.equal(dlOut.driveId, 'B');
+    assert.deepEqual(calls.download, [{ driveId: 'B', fileId: 'F' }]);
+    assert.deepEqual(calls.meta.at(-1), { driveId: 'B', fileId: 'F' }, '下载后的基线补查也必须落在 B 盘');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('显式列部门盘目录再列子目录不丢盘定位，默认盘与字段裁剪回归保持', async () => {
+  const calls = { drives: 0, search: 0, list: [], meta: [], download: [] };
+  const defs = crossDriveTools(calls);
+  const list = defs.find((d) => d.name === 'forge_docs_list');
+
+  const first = await list.execute({ driveId: 'B', parentId: '0' });
+  assert.deepEqual(calls.list[0], { driveId: 'B', parentId: '0' });
+  assert.equal(first.items[0].driveId, 'B', '列 B 盘目录时给每项补齐已知盘 id');
+  const second = await list.execute({ driveId: first.items[0].driveId, parentId: first.items[0].id });
+  assert.deepEqual(calls.list[1], { driveId: 'B', parentId: 'dirB' });
+  assert.equal(second.items[0].driveId, 'B');
+
+  const personal = await list.execute({});
+  assert.deepEqual(calls.list[2], { driveId: 'A', parentId: '0' });
+  assert.equal(personal.items[0].driveId, 'A');
+  assert.equal('owner' in personal.items[0], false, '默认仍不返回长字段');
+
+  const trimmed = await list.execute({ fields: ['path'] });
+  assert.equal(trimmed.items[0].driveId, 'A');
+  assert.equal(trimmed.items[0].path, '/个人', 'opt-in 长字段仍可用');
+  assert.equal('owner' in trimmed.items[0], false);
 });

@@ -250,4 +250,46 @@ describe('resident-context offline golden regression suite (>=15 contracts acros
     assert.match(oa.description, /draft/iu);
     assert.doesNotMatch(kb.description, /\/ekb\/api|\/rdp\/vpgatway|listPageByDocVer/u);
   });
+
+  it('27. Confused pair #9: forge_docs_list vs forge_docs_search keep distinct contracts and share-link boundaries', () => {
+    const list = BY_NAME.get('forge_docs_list');
+    const search = BY_NAME.get('forge_docs_search');
+    assert.ok(list && search);
+    assert.notEqual(list.description, search.description);
+    assert.notDeepEqual(Object.keys(list.parameters.properties).sort(), Object.keys(search.parameters.properties).sort());
+    assert.match(list.parameters.properties.limit.description, /default 30/iu);
+    for (const tool of [list, search]) {
+      assert.match(tool.description, /exact url verbatim/iu);
+      assert.match(tool.description, /never omit links/iu);
+      assert.match(tool.description, /未开启分享/iu);
+      assert.match(tool.description, /never invent a link/iu);
+      assert.match(tool.description, /driveId/iu);
+      assert.equal(tool.parameters.properties.fields.items.type, 'string');
+      assert.deepEqual(tool.parameters.properties.fields.items.enum, ['path', 'driveId', 'owner', 'revision']);
+    }
+  });
+
+  it('28. Confused pair #10: forge_docs_download vs forge_docs_upload preserve negative boundaries', () => {
+    const download = BY_NAME.get('forge_docs_download');
+    const upload = BY_NAME.get('forge_docs_upload');
+    assert.ok(download && upload);
+    assert.match(download.description, /Never overwrites an existing file/iu);
+    assert.match(upload.description, /two calls/iu);
+    assert.match(upload.description, /never writes/iu);
+    assert.match(upload.description, /NEVER pick for them/iu);
+    assert.deepEqual(upload.parameters.properties.resolution.enum, ['create', 'overwrite', 'copy']);
+    assert.equal(upload.parameters.properties.decisionToken.type, 'string');
+    assert.equal(upload.parameters.properties.filePath.type, 'string');
+  });
+
+  it('29. forge-plugin-wps: all 6 tools stay resident/static after context budget trimming', () => {
+    const desc = describeWps();
+    assert.equal(desc.tools.length, 6);
+    for (const tool of desc.tools) {
+      assert.equal(tool.loadingTier, 'resident');
+      assert.equal(tool.registrationMode, 'static');
+      assert.equal(tool.parameters.type, 'object');
+      assert.equal(tool.parameters.additionalProperties, false);
+    }
+  });
 });
