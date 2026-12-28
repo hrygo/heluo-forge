@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { useHostTheme } from './use-host-theme.ts';
 import type { MailDetail } from './types.ts';
 
@@ -47,12 +48,6 @@ function applyPaperMode(sanitizedHtml: string, mode: 'light' | 'dark'): string {
     );
   }
   return sanitizedHtml;
-}
-
-function avatarInitial(from: { name: string; email: string }): string {
-  const label = (from.name || from.email || '?').trim();
-  if (!label) return '?';
-  return [...label][0]?.toUpperCase() ?? '?';
 }
 
 interface RecipientRowProps {
@@ -263,7 +258,7 @@ export function Reader({
         </div>
         <h2 className="fmail-reader-subject">{message.subject || '（无主题）'}</h2>
         <div className="fmail-reader-identity">
-          <span className="fmail-avatar" aria-hidden="true">{avatarInitial(message.from)}</span>
+          <AvatarBadge name={message.from.name} seed={senderEmail || message.from.name} className="fmail-avatar" />
           <div className="fmail-reader-identity-main">
             <div className="fmail-reader-meta">
               <span className="fmail-reader-sender-group">

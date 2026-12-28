@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { CountText } from '@heluo/forge-ui/patterns';
 import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
 import { DraftsPanel } from './DraftsPanel.tsx';
@@ -663,7 +664,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const authCopy = authCopyFor(auth, snap.iamDenied);
 
   return (
-    <div className="fmail-root">
+    <div className="fmail-root" data-fui-scope="">
       {snap.statusMessage ? (
         <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
       ) : null}
@@ -689,7 +690,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           <button type="button" className="fmail-btn" disabled={!isConnected} onClick={showDrafts}>
             <span>本地草稿</span>
             {activeDraftCount > 0 ? (
-              <span className="fmail-btn-count" aria-label={`${activeDraftCount} 份待编辑`}>{activeDraftCount}</span>
+              <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
             ) : null}
           </button>
           <button

@@ -169,7 +169,7 @@ export function ConnectCard({
 
   if (!initialized) {
     return (
-      <div className="fmail-root fmail-auth-stage">
+      <div className="fmail-root fmail-auth-stage" data-fui-scope="">
         <div className="fmail-auth-card fmail-auth-card-skeleton" aria-busy="true">
           <div className="fmail-auth-header">
             <BrandMailMark />
@@ -205,7 +205,7 @@ export function ConnectCard({
   };
 
   return (
-    <div className="fmail-root fmail-auth-stage">
+    <div className="fmail-root fmail-auth-stage" data-fui-scope="">
       <section className="fmail-auth-card" aria-labelledby="fmail-connect-heading">
         <header className="fmail-auth-header">
           <BrandMailMark authorizing={isAuthorizing} />

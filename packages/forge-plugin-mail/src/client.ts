@@ -1,4 +1,7 @@
 import * as React from 'react';
+import { injectPluginStyles, PluginErrorBoundary } from '@heluo/forge-ui/runtime';
+import fuiTokensCss from '@heluo/forge-ui/tokens.css';
+import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
 import { Compose } from './ui/Compose.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
@@ -32,17 +35,11 @@ export const inject = ['slots', 'locale'];
  * not own. The `data-plugin-css` marker is the host-wide stylesheet contract.
  */
 export function injectMailStyles(): (() => void) | null {
-  if (typeof document === 'undefined') return null;
-  const existing = document.querySelector(`style[data-plugin-css="${STYLE_PLUGIN_CSS}"]`);
-  if (existing) return null;
-  const style = document.createElement('style');
-  style.dataset.plugin = PLUGIN_ID;
-  style.dataset.pluginCss = STYLE_PLUGIN_CSS;
-  style.textContent = [tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss].join('\n');
-  document.head.appendChild(style);
-  return () => {
-    style.remove();
-  };
+  return injectPluginStyles(
+    PLUGIN_ID,
+    STYLE_PLUGIN_CSS,
+    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss].join('\n'),
+  );
 }
 
 export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
@@ -357,15 +354,23 @@ export function apply(ctx: SlotContext): void {
     const active = typeof props?.usePanelInfo === 'function'
       ? activePanelId === MAIN_PANEL_KEY
       : true;
-    return React.createElement(App, {
-      store,
-      panelActive: active,
-      onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
-    });
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件界面加载异常，请重试' },
+      React.createElement(App, {
+        store,
+        panelActive: active,
+        onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
+      }),
+    );
   }
 
   function SettingsSection() {
-    return React.createElement(Settings, { store });
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件设置加载异常，请重试' },
+      React.createElement(Settings, { store }),
+    );
   }
 
   function injectSlot(name: string, setup: () => void | (() => void), optional = false): void {

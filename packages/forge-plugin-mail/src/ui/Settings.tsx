@@ -266,7 +266,7 @@ export function Settings({ store }: SettingsProps) {
   }
 
   return (
-    <div className="fmail-settings">
+    <div className="fmail-settings" data-fui-scope="">
       <h2 className="fmail-settings-page-title">小原邮件</h2>
 
       <section className="fmail-settings-card" aria-label="邮箱连接">
