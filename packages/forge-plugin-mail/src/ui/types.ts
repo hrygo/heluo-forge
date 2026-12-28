@@ -392,6 +392,7 @@ export interface MailSharedStore {
   requestNavigation?(nav: MailPendingNavigation): void;
   consumeNavigation?(): MailPendingNavigation | null;
   openMailPanel?(): boolean;
+  openPeerPanel?(panelId: string): boolean;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }

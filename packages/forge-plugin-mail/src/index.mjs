@@ -69,6 +69,8 @@ export function apply(ctx, rawConfig = {}) {
   let iamRef = pickService(ctx, 'iam');
   let credentialsRef = pickService(ctx, 'credentials');
   let policyRef = pickService(ctx, 'policy');
+  let devopsWorkbenchRef = rawConfig?.devopsWorkbench ?? pickService(ctx, 'devopsWorkbench');
+  let giteeAdapterRef = rawConfig?.giteeAdapter ?? pickService(ctx, 'giteeAdapter');
   let ipcClient = null;
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
@@ -250,6 +252,24 @@ export function apply(ctx, rawConfig = {}) {
         }
       };
     });
+    ctx.inject(['devopsWorkbench'], (scope) => {
+      const svc = scope?.devopsWorkbench ?? pickService(scope, 'devopsWorkbench');
+      if (svc) devopsWorkbenchRef = svc;
+      return () => {
+        if (devopsWorkbenchRef === svc && !rawConfig?.devopsWorkbench) {
+          devopsWorkbenchRef = null;
+        }
+      };
+    });
+    ctx.inject(['giteeAdapter'], (scope) => {
+      const svc = scope?.giteeAdapter ?? pickService(scope, 'giteeAdapter');
+      if (svc) giteeAdapterRef = svc;
+      return () => {
+        if (giteeAdapterRef === svc && !rawConfig?.giteeAdapter) {
+          giteeAdapterRef = null;
+        }
+      };
+    });
   }
 
   // Listen to IAM sign-out / principal change events when emitted by the Host.
@@ -296,6 +316,8 @@ export function apply(ctx, rawConfig = {}) {
     db,
     getIam: () => iamRef,
     getPolicy: () => policyRef,
+    getDevopsWorkbench: () => devopsWorkbenchRef,
+    getGiteeAdapter: () => giteeAdapterRef,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     reachabilityMonitor,
@@ -318,6 +340,8 @@ export function apply(ctx, rawConfig = {}) {
     authController,
     resolveIdentity: resolveLiveIamAccount,
     getPolicy: () => policyRef,
+    getDevopsWorkbench: () => devopsWorkbenchRef,
+    getGiteeAdapter: () => giteeAdapterRef,
     getMailConfig: () => mailConfig,
     ensureBinding: (identity) => {
       ensureAccountBinding(db, {

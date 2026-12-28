@@ -28,9 +28,12 @@ const UNDO_PRESETS: Array<{ label: string; ms: number }> = [
 
 function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
   if (!saved) return false;
+  const sameDomains = JSON.stringify(current.internalDomains ?? []) === JSON.stringify(saved.internalDomains ?? []);
   return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec)
     || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec)
-    || Number(current.undoDelayMs) !== Number(saved.undoDelayMs);
+    || Number(current.undoDelayMs) !== Number(saved.undoDelayMs)
+    || String(current.signatureText ?? '') !== String(saved.signatureText ?? '')
+    || !sameDomains;
 }
 
 function settingsSaveError(code: string): string {
@@ -55,8 +58,11 @@ export function Settings({ store }: SettingsProps) {
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
+    signatureText: '',
+    internalDomains: [],
     updatedAt: null,
   });
+  const [domainsText, setDomainsText] = React.useState('');
   const [savedSettings, setSavedSettings] = React.useState<MailSettings | null>(null);
   const [bindings, setBindings] = React.useState<ContactBinding[]>([]);
   const [protectedList, setProtectedList] = React.useState<{
@@ -112,6 +118,7 @@ export function Settings({ store }: SettingsProps) {
       if (sRes.ok) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
+        setDomainsText((sRes.data.internalDomains ?? []).join('\n'));
       }
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
@@ -157,12 +164,15 @@ export function Settings({ store }: SettingsProps) {
           syncIntervalSec: Number(settings.syncIntervalSec),
           oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
           undoDelayMs: Number(settings.undoDelayMs),
+          signatureText: String(settings.signatureText ?? ''),
+          internalDomains: settings.internalDomains ?? [],
         }),
       });
       if (!mountedRef.current) return;
       if (res.ok) {
         setSettings(res.data);
         setSavedSettings(res.data);
+        setDomainsText((res.data.internalDomains ?? []).join('\n'));
         setNotice('已保存邮件设置');
         void store.refreshBootstrap();
       } else {
@@ -407,6 +417,49 @@ export function Settings({ store }: SettingsProps) {
                   max={10000}
                   value={settings.undoDelayMs}
                   onChange={(e) => setSettings((s) => ({ ...s, undoDelayMs: Number(e.target.value) }))}
+                />
+              </div>
+            </div>
+
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <label htmlFor="fmail-signature" className="fmail-settings-label">个人邮件签名</label>
+                <span className="fmail-settings-hint">新建草稿与套用模板时自动附加（纯文本，最多 2000 字）</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <textarea
+                  id="fmail-signature"
+                  className="fmail-input fmail-settings-textarea"
+                  aria-label="个人邮件签名"
+                  maxLength={2000}
+                  placeholder="例如：张三 · 平台研发部"
+                  value={settings.signatureText ?? ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, signatureText: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <label htmlFor="fmail-internal-domains" className="fmail-settings-label">本机内部域名列表</label>
+                <span className="fmail-settings-hint">每行或逗号分隔；仅用于发件人域名范围提示，不构成身份认证</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <textarea
+                  id="fmail-internal-domains"
+                  className="fmail-input fmail-settings-textarea"
+                  aria-label="本机内部域名列表"
+                  placeholder="corp.example"
+                  value={domainsText}
+                  onChange={(e) => {
+                    const nextText = e.target.value;
+                    setDomainsText(nextText);
+                    const parsed = nextText
+                      .split(/[\n,;]+/u)
+                      .map((item) => item.trim().toLowerCase())
+                      .filter(Boolean);
+                    setSettings((s) => ({ ...s, internalDomains: parsed }));
+                  }}
                 />
               </div>
             </div>

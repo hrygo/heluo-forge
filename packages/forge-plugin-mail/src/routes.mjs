@@ -30,6 +30,12 @@ import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { evaluateContextEgress } from './domain/context-egress.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
 import {
+  classifySenderDomain,
+  extractSafeEntities,
+  lookupDopRequirement,
+  lookupGiteeReference,
+} from './domain/entities.mjs';
+import {
   extractPlainTextFromHtml,
   needsSanitizedHtmlUpgrade,
   sanitizeEmailHtml,
@@ -60,6 +66,7 @@ import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinat
 import { cancelConfirmation, confirmSend, submitDraftSend } from './domain/send-gate.mjs';
 import { reconcileSendJob } from './domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from './domain/settings.mjs';
+import { applyOfficeTemplate, listOfficeTemplates } from './domain/templates.mjs';
 import { createTodo, deleteTodo, listTodos, updateTodo } from './domain/todos.mjs';
 import { buildTodaySnapshot, computeRepliedMessageIds } from './domain/today.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from './domain/triage.mjs';
@@ -285,6 +292,8 @@ export function createMailApiHandler({
   db,
   getIam,
   getPolicy,
+  getDevopsWorkbench = () => null,
+  getGiteeAdapter = () => null,
   getMailConfig,
   getTransport,
   reachabilityMonitor = null,
@@ -953,6 +962,7 @@ export function createMailApiHandler({
           employeeScope: identity.employeeScope,
           fromEmail: identity.canonicalEmail,
           selfEmails,
+          signatureText: getSettings(db, accountId).signatureText,
           input: body,
           nowIso: toIsoUtc(clock()),
         });
@@ -1472,6 +1482,82 @@ export function createMailApiHandler({
         assertOnlyKeys(body, new Set(['expectedVersion', 'kind', 'title', 'summary', 'tags']));
         const { expectedVersion, ...patch } = body;
         return writeJson(res, 200, updateKnowledgeCard(db, { accountId, cardId, expectedVersion, patch, clock }));
+      }
+
+      // 36. Templates (pure local plain-text formatting, never sends)
+      if (method === 'GET' && pathname === '/templates') {
+        return writeJson(res, 200, { templates: listOfficeTemplates() });
+      }
+      if (method === 'POST' && pathname === '/templates/apply') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['templateId', 'text', 'includeSignature']));
+        const sig = body.includeSignature === false ? '' : getSettings(db, accountId).signatureText;
+        const formatted = applyOfficeTemplate({
+          templateId: String(body.templateId ?? ''),
+          text: String(body.text ?? ''),
+          signatureText: sig,
+        });
+        if (formatted === null) throw new MailError('INVALID_INPUT', { details: { field: 'templateId' } });
+        return writeJson(res, 200, { templateId: String(body.templateId), text: formatted });
+      }
+
+      // 37. Safe entity shelf & explicit read-only peer lookups (040E)
+      const entitiesMatch = /^\/messages\/([^/]+)\/entities$/u.exec(pathname);
+      if (entitiesMatch && method === 'GET') {
+        const messageId = safeDecodeParam(entitiesMatch[1]);
+        const row = db.prepare(
+          'SELECT message_id, spam_state, from_addr, subject, snippet, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?',
+        ).get(accountId, messageId);
+        if (!row) throw new MailError('NOT_FOUND');
+        const userSettings = getSettings(db, accountId);
+        const senderDomain = classifySenderDomain(row.from_addr, userSettings.internalDomains);
+        if (row.spam_state !== 'clean') {
+          return writeJson(res, 200, {
+            entities: [],
+            truncated: false,
+            senderDomain,
+            peers: { dop: false, gitee: false },
+          });
+        }
+        const plain = [
+          row.subject ?? '',
+          row.body_text || (row.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : row.snippet ?? ''),
+        ].join('\n');
+        const extracted = extractSafeEntities(plain, { spamState: row.spam_state });
+        return writeJson(res, 200, {
+          ...extracted,
+          senderDomain,
+          peers: {
+            dop: Boolean(getDevopsWorkbench?.()),
+            gitee: Boolean(getGiteeAdapter?.()),
+          },
+        });
+      }
+      if (method === 'POST' && pathname === '/entities/dop/lookup') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['messageId', 'reqId']));
+        const msg = db.prepare('SELECT spam_state FROM mail_message WHERE account_id = ? AND message_id = ?')
+          .get(accountId, String(body.messageId ?? ''));
+        if (!msg) throw new MailError('NOT_FOUND');
+        if (msg.spam_state !== 'clean') throw new MailError('INVALID_INPUT', { details: { reason: 'spam-excluded' } });
+        const result = await lookupDopRequirement(getDevopsWorkbench?.(), String(body.reqId ?? ''));
+        appendAuditEvent(db, { at: toIsoUtc(clock()), accountId, actorEvent: 'user', action: 'entity.dop.lookup', outcome: result.found ? 'ok' : 'miss' });
+        return writeJson(res, 200, result);
+      }
+      if (method === 'POST' && pathname === '/entities/gitee/lookup') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['messageId', 'repo', 'number', 'kind']));
+        const msg = db.prepare('SELECT spam_state FROM mail_message WHERE account_id = ? AND message_id = ?')
+          .get(accountId, String(body.messageId ?? ''));
+        if (!msg) throw new MailError('NOT_FOUND');
+        if (msg.spam_state !== 'clean') throw new MailError('INVALID_INPUT', { details: { reason: 'spam-excluded' } });
+        const result = await lookupGiteeReference(getGiteeAdapter?.(), {
+          repo: String(body.repo ?? ''),
+          number: Number(body.number),
+          kind: body.kind ?? 'auto',
+        });
+        appendAuditEvent(db, { at: toIsoUtc(clock()), accountId, actorEvent: 'user', action: 'entity.gitee.lookup', outcome: result.found ? 'ok' : 'miss' });
+        return writeJson(res, 200, result);
       }
 
       throw new MailError('NOT_FOUND');

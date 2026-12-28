@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
+import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { DraftSnapshot, MailSharedStore, SendChallenge, SendJobSnapshot } from './types.ts';
 
@@ -97,6 +98,8 @@ export function Compose({
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'success' | 'error'>('idle');
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
+  const [selectedTemplateId, setSelectedTemplateId] = React.useState('');
+  const [applyingTemplate, setApplyingTemplate] = React.useState(false);
   const toPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const ccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
@@ -390,6 +393,38 @@ export function Compose({
     void handleCancelConfirmation();
   });
 
+  const internalDomains = store.getSnapshot?.().bootstrap?.settings?.internalDomains ?? [];
+  const draftWarnings = evaluateDraftWarnings({
+    to,
+    cc,
+    bcc,
+    subject,
+    text,
+    kind: initialDraft.kind,
+    hasAttachments: false,
+    internalDomains,
+  }).filter((w) => !(attachmentHintDismissed && w.code === 'MISSING_ATTACHMENT'));
+
+  async function handleApplyTemplate(templateId: string) {
+    setSelectedTemplateId('');
+    if (!templateId || applyingTemplate) return;
+    setApplyingTemplate(true);
+    try {
+      const res = await store.apiFetch<{ text: string; templateId: string }>('/templates/apply', {
+        method: 'POST',
+        body: JSON.stringify({ templateId, text, includeSignature: true }),
+      });
+      if (res.ok) {
+        setText(res.data.text);
+        setStatus('已套用办公模板（仅更新正文，不发送邮件）', 'success');
+      } else {
+        setStatus('套用模板失败，请稍后重试', 'error');
+      }
+    } finally {
+      if (mountedRef.current) setApplyingTemplate(false);
+    }
+  }
+
   const contextEmails = [...to, ...cc];
   const footerTone = notice ? noticeTone : (dirty ? 'dirty' : 'idle');
   const statusText = saving
@@ -410,6 +445,19 @@ export function Compose({
           {fromAddress ? <span className="fmail-compose-from">发件人：{fromAddress}</span> : null}
         </div>
         <div className="fmail-topbar-right">
+          <select
+            className="fmail-wb-select"
+            aria-label="套用办公模板"
+            value={selectedTemplateId}
+            disabled={applyingTemplate || saving || submitting || sessionExpired}
+            onChange={(e) => void handleApplyTemplate(e.target.value)}
+          >
+            <option value="">办公模板…</option>
+            <option value="office-standard">日常正式办公</option>
+            <option value="office-notice">通知与提醒</option>
+            <option value="office-minutes">会议纪要与进展</option>
+            <option value="business-formal">正式商务邮件</option>
+          </select>
           <button
             type="button"
             className="fmail-btn fmail-compose-expand-btn"
@@ -426,6 +474,14 @@ export function Compose({
           </button>
         </div>
       </div>
+
+      {draftWarnings.some((w) => w.code !== 'MISSING_ATTACHMENT' && w.code !== 'EMPTY_SUBJECT') ? (
+        <div className="fmail-warning-banner" role="status" data-testid="fmail-compose-presend-warnings">
+          {draftWarnings
+            .filter((w) => w.code !== 'MISSING_ATTACHMENT' && w.code !== 'EMPTY_SUBJECT')
+            .map((w) => <span key={w.code}>• {w.message}</span>)}
+        </div>
+      ) : null}
 
       <div className="fmail-compose-fields">
         <RecipientPicker

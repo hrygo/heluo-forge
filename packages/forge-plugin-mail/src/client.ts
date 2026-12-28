@@ -65,6 +65,7 @@ export function createMailStore(
   apiBase = API_PREFIX,
   hooks: {
     openMailPanel?: () => boolean;
+    openPeerPanel?: (panelId: string) => boolean;
     handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
   } = {},
 ): MailSharedStore {
@@ -269,6 +270,11 @@ export function createMailStore(
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
       return false;
     },
+    openPeerPanel(panelId: string) {
+      if (typeof hooks.openPeerPanel === 'function' && hooks.openPeerPanel(panelId)) return true;
+      emit({ statusMessage: '目标工作台暂未启用或无法跳转' });
+      return false;
+    },
     async handoffToChatDraft(text: string) {
       if (typeof hooks.handoffToChatDraft === 'function') {
         return hooks.handoffToChatDraft(text);
@@ -356,7 +362,7 @@ export function apply(ctx: SlotContext): void {
   let uiConversationReady = false;
   const toolShowsLoginButton = () => !(turnTailReady && uiConversationReady);
 
-  const openMailPanel = (): boolean => {
+  const openPeerPanel = (panelId: string): boolean => {
     const candidate = layoutRef ?? (typeof ctx.get === 'function' ? (() => {
       try {
         return ctx.get('layout') as SlotContext['layout'] | null;
@@ -366,7 +372,7 @@ export function apply(ctx: SlotContext): void {
     })() : null);
     if (candidate && typeof candidate.selectPanel === 'function') {
       try {
-        candidate.selectPanel(MAIN_PANEL_KEY);
+        candidate.selectPanel(panelId);
         return true;
       } catch {
         return false;
@@ -374,6 +380,7 @@ export function apply(ctx: SlotContext): void {
     }
     return false;
   };
+  const openMailPanel = (): boolean => openPeerPanel(MAIN_PANEL_KEY);
 
   // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
   const handoffToChatDraft = async (text: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
@@ -413,7 +420,7 @@ export function apply(ctx: SlotContext): void {
     return 'unavailable';
   };
 
-  const store = createMailStore(API_PREFIX, { openMailPanel, handoffToChatDraft });
+  const store = createMailStore(API_PREFIX, { openMailPanel, openPeerPanel, handoffToChatDraft });
   const openSettings = settingsOpenerFor(ctx);
   const cleanupListeners: Array<() => void> = [];
   if (typeof ctx.inject === 'function') {

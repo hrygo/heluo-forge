@@ -811,6 +811,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.fmail-settings .fmail-settings-textarea {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+}
+
 .fmail-settings-notice {
   font-size: 12px;
   line-height: 18px;

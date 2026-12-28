@@ -18,10 +18,13 @@ import {
   authCopyFor,
   type DraftListItem,
   type DraftSnapshot,
+  type MailBriefingInsight,
   type MailDetail,
   type MailFolder,
   type MailListItem,
   type MailPriority,
+  type MailSafeEntity,
+  type MailSenderDomainScope,
   type MailSharedStore,
   type MailThreadItem,
   type MailTriageState,
@@ -140,6 +143,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [threadItems, setThreadItems] = React.useState<MailThreadItem[]>([]);
   const [handoffBusy, setHandoffBusy] = React.useState(false);
   const [handoffConfirmState, setHandoffConfirmState] = React.useState<{ message: MailDetail; hitCodes: string[] } | null>(null);
+  const [briefingInsight, setBriefingInsight] = React.useState<MailBriefingInsight | null>(null);
+  const [entityShelf, setEntityShelf] = React.useState<{
+    entities: MailSafeEntity[];
+    truncated: boolean;
+    senderDomain: MailSenderDomainScope | null;
+    peers: { dop: boolean; gitee: boolean };
+  }>({
+    entities: [],
+    truncated: false,
+    senderDomain: null,
+    peers: { dop: false, gitee: false },
+  });
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
@@ -753,6 +768,69 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     store.announce(res.ok ? '已生成知识卡片草稿（确认后进入检索）' : '沉淀知识失败，请稍后重试');
   }, [store]);
 
+  React.useEffect(() => {
+    if (!isConnected || !detail?.id || detail.spamState !== 'clean') {
+      setBriefingInsight(null);
+      setEntityShelf({ entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
+      return undefined;
+    }
+    let cancelled = false;
+    const msgId = detail.id;
+    void (async () => {
+      const [insightRes, entRes] = await Promise.all([
+        store.apiFetch<MailBriefingInsight>(`/messages/${encodeURIComponent(msgId)}/briefing-insight`),
+        store.apiFetch<{
+          entities: MailSafeEntity[];
+          truncated: boolean;
+          senderDomain: MailSenderDomainScope | null;
+          peers: { dop: boolean; gitee: boolean };
+        }>(`/messages/${encodeURIComponent(msgId)}/entities`),
+      ]);
+      if (cancelled) return;
+      setBriefingInsight(insightRes.ok ? insightRes.data : null);
+      setEntityShelf(entRes.ok ? entRes.data : { entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.id, detail?.spamState, isConnected, store]);
+
+  const handleLookupEntity = React.useCallback(async (entity: MailSafeEntity): Promise<Record<string, unknown> | null> => {
+    if (!detail?.id) return null;
+    if (entity.kind === 'dop_req') {
+      const res = await store.apiFetch<Record<string, unknown>>('/entities/dop/lookup', {
+        method: 'POST',
+        body: JSON.stringify({ messageId: detail.id, reqId: entity.value }),
+      });
+      return res.ok ? res.data : null;
+    }
+    const res = await store.apiFetch<Record<string, unknown>>('/entities/gitee/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ messageId: detail.id, repo: entity.repo, number: entity.number, kind: 'auto' }),
+    });
+    return res.ok ? res.data : null;
+  }, [detail?.id, store]);
+
+  const handleInsertEntityFactDraft = React.useCallback(async (msg: MailDetail, factText: string) => {
+    const createRes = await store.apiFetch<{ draftId: string }>('/drafts', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'reply',
+        sourceMessageId: msg.id,
+        to: [],
+        cc: [],
+        bcc: [],
+        subject: '',
+        text: `${factText}\n\n`,
+      }),
+    });
+    if (!createRes.ok) {
+      store.announce('创建带入草稿失败，请稍后重试');
+      return;
+    }
+    await openDraftById(createRes.data.draftId);
+  }, [openDraftById, store]);
+
   const handleCreateCommitmentFromMessage = React.useCallback(async (msg: MailDetail) => {
     const res = await store.apiFetch('/commitments', {
       method: 'POST',
@@ -1213,6 +1291,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onCreateTodo={(msg) => void handleCreateTodoFromMessage(msg)}
             onCreateKnowledge={(msg) => void handleCreateKnowledgeFromMessage(msg)}
             onCreateCommitment={(msg) => void handleCreateCommitmentFromMessage(msg)}
+            briefingInsight={briefingInsight}
+            onOpenBriefing={() => setBriefingOpen(true)}
+            senderDomain={entityShelf.senderDomain}
+            entities={entityShelf.entities}
+            entitiesTruncated={entityShelf.truncated}
+            peerAvailability={entityShelf.peers}
+            onLookupEntity={handleLookupEntity}
+            onInsertEntityFactDraft={(msg, text) => void handleInsertEntityFactDraft(msg, text)}
+            onOpenPeerPanel={(panelId) => {
+              store.openPeerPanel?.(panelId);
+            }}
             undoVisible={Boolean(undoState && detail && undoState.messageId === detail.id)}
             undoLabel={undoState?.label}
             onUndoTriage={(msg) => void handleUndoTriage(msg)}
@@ -1243,6 +1332,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         store={store}
         onClose={() => setBriefingOpen(false)}
         onOpenMessage={openMessageFromOtherView}
+        onOpenWaiting={() => {
+          setActiveTab('today');
+          setTodaySubTab('waiting');
+        }}
       />
 
       <GlobalSearchModal

@@ -8,6 +8,7 @@ import { MailError } from '../transport/error-map.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { computeDraftDigest, normalizeBodyText, normalizeSubject } from './digest.mjs';
+import { applySignatureToText } from './templates.mjs';
 
 export const MAX_DRAFT_BYTES = 262_144;
 export const EFFECTIVE_JOB_STATES = Object.freeze([
@@ -179,6 +180,7 @@ export function createDraft(db, {
   employeeScope,
   fromEmail,
   selfEmails = null,
+  signatureText = '',
   input,
   nowIso = toIsoUtc(),
 }) {
@@ -263,6 +265,10 @@ export function createDraft(db, {
           .join('\n');
         text = `\n\n${kind === 'forward' ? '---------- 转发邮件 ----------' : '---------- 原始邮件 ----------'}\n${quoted}`;
       }
+    }
+
+    if (signatureText && String(signatureText).trim() !== '') {
+      text = normalizeBodyText(applySignatureToText(text, signatureText));
     }
 
     assertNoCrossFieldDuplicates(to, cc, bcc);
