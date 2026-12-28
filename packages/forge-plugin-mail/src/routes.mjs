@@ -11,7 +11,13 @@
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
 import { appendAuditEvent } from './domain/audit.mjs';
-import { buildDeterministicBriefing } from './domain/briefing-prep.mjs';
+import {
+  buildDeterministicBriefing,
+  getBriefingByRunId,
+  getMessageBriefingInsight,
+  listBriefings,
+  runAndPersistBriefing,
+} from './domain/briefing-prep.mjs';
 import {
   completeCommitment,
   createCommitment,
@@ -1292,10 +1298,35 @@ export function createMailApiHandler({
         return writeJson(res, 200, buildTodaySnapshot(db, { accountId, nowMs: clock() }));
       }
 
-      // 33. GET /briefing-preview (deterministic zero-LLM daily briefing)
+      // 33. Briefing preview & Stage 2 persisted briefings
       if (method === 'GET' && pathname === '/briefing-preview') {
         const sinceHours = parsePositiveIntParam(rawUrl.searchParams.get('sinceHours'), { fallback: 24, min: 1, max: 168, field: 'sinceHours' });
         return writeJson(res, 200, buildDeterministicBriefing(db, { accountId, sinceHours, nowMs: clock() }));
+      }
+      if (method === 'GET' && pathname === '/briefings') {
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 30, min: 1, max: 100, field: 'limit' });
+        return writeJson(res, 200, { items: listBriefings(db, { accountId, limit }) });
+      }
+      if (method === 'POST' && pathname === '/briefings/run') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['mode', 'sinceHours']));
+        const created = runAndPersistBriefing(db, {
+          accountId,
+          mode: body.mode ?? 'incremental',
+          sinceHours: body.sinceHours ?? 24,
+          clock,
+        });
+        return writeJson(res, 201, created);
+      }
+      const briefingMatch = /^\/briefings\/([^/]+)$/u.exec(pathname);
+      if (briefingMatch && method === 'GET') {
+        const runId = safeDecodeParam(briefingMatch[1]);
+        return writeJson(res, 200, getBriefingByRunId(db, { accountId, runId }));
+      }
+      const insightMatch = /^\/messages\/([^/]+)\/briefing-insight$/u.exec(pathname);
+      if (insightMatch && method === 'GET') {
+        const messageId = safeDecodeParam(insightMatch[1]);
+        return writeJson(res, 200, getMessageBriefingInsight(db, { accountId, messageId }));
       }
 
       // 34. Todos CRUD (supports 3-view lifecycle fields)

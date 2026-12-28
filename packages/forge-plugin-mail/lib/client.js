@@ -331,14 +331,21 @@ function jsx(type, props, key) {
 var jsxs = jsx;
 
 // src/ui/BriefingDrawer.tsx
-function BriefingDrawer({ open, store, onClose, onOpenMessage }) {
+function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting }) {
   const [sinceHours, setSinceHours] = React3.useState(24);
+  const [history, setHistory] = React3.useState([]);
+  const [selectedRunId, setSelectedRunId] = React3.useState("live");
   const [data, setData] = React3.useState(null);
   const [loading, setLoading] = React3.useState(false);
+  const [running, setRunning] = React3.useState(false);
   const [errorText, setErrorText] = React3.useState("");
   const drawerRef = React3.useRef(null);
   const closeRef = React3.useRef(null);
   useModalFocus(open, drawerRef, closeRef, onClose);
+  const loadHistory = React3.useCallback(async () => {
+    const res = await store.apiFetch("/briefings?limit=20");
+    if (res.ok) setHistory(res.data.items ?? []);
+  }, [store]);
   const loadPreview = React3.useCallback(async (hours) => {
     setLoading(true);
     setErrorText("");
@@ -350,10 +357,46 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage }) {
       setLoading(false);
     }
   }, [store]);
+  const loadRun = React3.useCallback(async (runId) => {
+    setLoading(true);
+    setErrorText("");
+    try {
+      const res = await store.apiFetch(`/briefings/${encodeURIComponent(runId)}`);
+      if (res.ok) setData(res.data);
+      else setErrorText("\u52A0\u8F7D\u5386\u53F2\u6668\u62A5\u5931\u8D25");
+    } finally {
+      setLoading(false);
+    }
+  }, [store]);
   React3.useEffect(() => {
-    if (open) void loadPreview(sinceHours);
-  }, [loadPreview, open, sinceHours]);
+    if (!open) return;
+    void loadHistory();
+    if (selectedRunId === "live") void loadPreview(sinceHours);
+    else void loadRun(selectedRunId);
+  }, [loadHistory, loadPreview, loadRun, open, selectedRunId, sinceHours]);
   if (!open) return null;
+  const latestRunId = history[0]?.runId ?? null;
+  const isHistoricalArchive = selectedRunId !== "live" && latestRunId !== null && selectedRunId !== latestRunId;
+  const handleRunPersist = async () => {
+    setRunning(true);
+    setErrorText("");
+    try {
+      const res = await store.apiFetch("/briefings/run", {
+        method: "POST",
+        body: JSON.stringify({ mode: "incremental", sinceHours })
+      });
+      if (res.ok && res.data.runId) {
+        setData(res.data);
+        setSelectedRunId(res.data.runId);
+        await loadHistory();
+        store.announce(res.data.emptyWindow ? "\u672C\u589E\u91CF\u7A97\u53E3\u65E0\u65B0\u589E\u6B63\u5E38\u90AE\u4EF6\uFF0C\u5DF2\u8BB0\u5F55\u7A7A\u7A97\u53E3\u5FEB\u7167" : "\u5DF2\u751F\u6210\u5E76\u5F52\u6863\u65B0\u4E00\u671F\u6668\u62A5");
+      } else {
+        setErrorText("\u5F52\u6863\u65B0\u4E00\u671F\u6668\u62A5\u5931\u8D25");
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
   const handleConvertTodo = async (action) => {
     const res = await store.apiFetch("/todos", {
       method: "POST",
@@ -371,7 +414,7 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage }) {
   const handleSendToChatDraft = async () => {
     if (!data) return;
     const summaryLines = [
-      `\u8BF7\u7ED3\u5408\u4EE5\u4E0B\u5C0F\u539F\u90AE\u4EF6\u6668\u62A5\u6458\u8981\u5E2E\u6211\u68B3\u7406\u4ECA\u65E5\u4F18\u5148\u884C\u52A8\uFF1A`,
+      "\u8BF7\u7ED3\u5408\u4EE5\u4E0B\u5C0F\u539F\u90AE\u4EF6\u6668\u62A5\u6458\u8981\u5E2E\u6211\u68B3\u7406\u4ECA\u65E5\u4F18\u5148\u884C\u52A8\uFF1A",
       data.headline,
       ...data.actions.slice(0, 6).map((a) => `- [${a.level}] ${a.title}${a.deadlineDisplay.deadline ? `\uFF08\u622A\u6B62 ${a.deadlineDisplay.deadline}\uFF09` : ""}`)
     ];
@@ -380,6 +423,7 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage }) {
       outcome === "draft" ? "\u5DF2\u586B\u5165\u4E3B\u5BF9\u8BDD\u8349\u7A3F\u7BB1\uFF0C\u786E\u8BA4\u540E\u53D1\u9001" : outcome === "clipboard" ? "\u5DF2\u590D\u5236\u6668\u62A5\u6458\u8981\u5230\u526A\u8D34\u677F" : "\u8BF7\u624B\u52A8\u590D\u5236\u6458\u8981\u5185\u5BB9\u5230\u5BF9\u8BDD\u4E2D"
     );
   };
+  const commitments = data?.outstandingCommitments ?? [];
   return /* @__PURE__ */ jsx(
     "div",
     {
@@ -399,23 +443,48 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage }) {
           /* @__PURE__ */ jsx("button", { ref: closeRef, type: "button", className: "fmail-btn fmail-btn-compact", onClick: onClose, children: "\u5173\u95ED" })
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
-          [24, 72, 168].map((h) => /* @__PURE__ */ jsxs(
-            "button",
+          /* @__PURE__ */ jsxs(
+            "select",
             {
-              type: "button",
-              className: "fmail-prio-chip",
-              "data-active": sinceHours === h ? "true" : "false",
-              onClick: () => setSinceHours(h),
+              className: "fmail-wb-select",
+              "aria-label": "\u5207\u6362\u5386\u53F2\u6668\u62A5",
+              value: selectedRunId,
+              onChange: (e) => setSelectedRunId(e.target.value),
               children: [
-                "\u8FD1 ",
-                h,
-                " \u5C0F\u65F6"
+                /* @__PURE__ */ jsx("option", { value: "live", children: "\u5B9E\u65F6\u7A97\u53E3\u9884\u89C8" }),
+                history.map((item) => /* @__PURE__ */ jsxs("option", { value: item.runId, children: [
+                  item.reportDate,
+                  item.batchSeq > 1 ? `\uFF08\u7B2C ${item.batchSeq} \u6279\uFF09` : "",
+                  " \xB7 ",
+                  item.status === "empty" ? "\u7A7A\u7A97\u53E3" : `${item.counts.total} \u5C01`
+                ] }, item.runId))
               ]
-            },
-            h
-          )),
+            }
+          ),
+          /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", "data-variant": "accent", disabled: running, onClick: () => void handleRunPersist(), children: running ? "\u751F\u6210\u4E2D\u2026" : "\u751F\u6210\u65B0\u4E00\u671F\u6668\u62A5" }),
           /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: !data || data.emptyWindow, onClick: () => void handleSendToChatDraft(), children: "\u586B\u5165\u5BF9\u8BDD\u8349\u7A3F\u6DF1\u6316" })
         ] }),
+        selectedRunId === "live" ? /* @__PURE__ */ jsx("div", { className: "fmail-batch-actions", children: [24, 72, 168].map((h) => /* @__PURE__ */ jsxs(
+          "button",
+          {
+            type: "button",
+            className: "fmail-prio-chip",
+            "data-active": sinceHours === h ? "true" : "false",
+            onClick: () => setSinceHours(h),
+            children: [
+              "\u8FD1 ",
+              h,
+              " \u5C0F\u65F6"
+            ]
+          },
+          h
+        )) }) : null,
+        isHistoricalArchive ? /* @__PURE__ */ jsxs("div", { className: "fmail-wb-conflict", role: "status", "data-testid": "fmail-briefing-archive-banner", children: [
+          "\u6B63\u5728\u67E5\u770B\u5386\u53F2\u6668\u62A5\u5F52\u6863\uFF08",
+          data?.reportDate,
+          (data?.batchSeq ?? 1) > 1 ? ` \u7B2C ${data?.batchSeq} \u6279` : "",
+          "\uFF09\xB7 \u975E\u4ECA\u65E5\u6700\u65B0\u5FEB\u7167"
+        ] }) : null,
         errorText ? /* @__PURE__ */ jsx("div", { className: "fmail-danger-note", role: "alert", children: errorText }) : null,
         loading && !data ? /* @__PURE__ */ jsx("p", { className: "fmail-wb-item-meta", children: "\u6B63\u5728\u6574\u7406\u6668\u62A5\u2026" }) : data?.emptyWindow ? /* @__PURE__ */ jsx("p", { className: "fmail-wb-item-meta", children: "\u672C\u7A97\u53E3\u65E0\u65B0\u589E\u6B63\u5E38\u90AE\u4EF6\u3002" }) : data ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
           /* @__PURE__ */ jsxs("div", { className: "fmail-wb-card", children: [
@@ -465,6 +534,29 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage }) {
               ] })
             ] }, action.messageId)) })
           ] })
+        ] }) : null,
+        commitments.length > 0 ? /* @__PURE__ */ jsxs("section", { className: "fmail-wb-card", "aria-label": "\u672A\u95ED\u73AF\u5916\u53D1\u6D3E\u5355", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-wb-card-head", children: [
+            /* @__PURE__ */ jsxs("h4", { className: "fmail-wb-card-title", children: [
+              "\u672A\u95ED\u73AF\u5916\u53D1\u6D3E\u5355\uFF08",
+              commitments.length,
+              "\uFF09"
+            ] }),
+            onOpenWaiting ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-inline-link", onClick: () => {
+              onClose();
+              onOpenWaiting();
+            }, children: "\u524D\u5F80\u7B49\u5F85\u4E2D" }) : null
+          ] }),
+          /* @__PURE__ */ jsx("ul", { className: "fmail-wb-list", role: "list", children: commitments.slice(0, 5).map((item) => /* @__PURE__ */ jsx("li", { className: "fmail-wb-item", children: /* @__PURE__ */ jsxs("div", { className: "fmail-wb-item-main", children: [
+            /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-title", children: item.title }),
+            /* @__PURE__ */ jsxs("span", { className: "fmail-wb-item-meta", children: [
+              "\u5DF2\u56DE ",
+              item.counts.confirmed,
+              "/",
+              item.counts.total,
+              item.deadlineDate ? ` \xB7 \u622A\u6B62 ${item.deadlineDate}` : ""
+            ] })
+          ] }) }, item.id)) })
         ] }) : null
       ] })
     }
@@ -2923,6 +3015,15 @@ function Reader({
   onCreateTodo,
   onCreateKnowledge,
   onCreateCommitment,
+  briefingInsight = null,
+  onOpenBriefing,
+  senderDomain = null,
+  entities = [],
+  entitiesTruncated = false,
+  peerAvailability = { dop: false, gitee: false },
+  onLookupEntity,
+  onInsertEntityFactDraft,
+  onOpenPeerPanel,
   undoVisible = false,
   undoLabel = "\u5DF2\u66F4\u65B0\u72B6\u6001",
   onUndoTriage,
@@ -2943,7 +3044,9 @@ function Reader({
   const [ccExpanded, setCcExpanded] = React13.useState(false);
   const [securityExpanded, setSecurityExpanded] = React13.useState(false);
   const [threadExpanded, setThreadExpanded] = React13.useState(false);
+  const [insightExpanded, setInsightExpanded] = React13.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React13.useState(false);
+  const [activeEntity, setActiveEntity] = React13.useState(null);
   const [paperOverride, setPaperOverride] = React13.useState(null);
   const messageId = message?.id ?? null;
   React13.useEffect(() => {
@@ -2951,7 +3054,9 @@ function Reader({
     setCcExpanded(false);
     setSecurityExpanded(false);
     setThreadExpanded(false);
+    setInsightExpanded(false);
     setSnoozeOpen(false);
+    setActiveEntity(null);
   }, [messageId]);
   React13.useEffect(() => {
     if (!snoozeOpen) return void 0;
@@ -3247,6 +3352,129 @@ function Reader({
           ] }) : null
         ] })
       ] }),
+      briefingInsight?.available && !isSpam && !isUnknown ? /* @__PURE__ */ jsxs("div", { className: "fmail-insight-card", "data-testid": "fmail-reader-insight-card", children: [
+        /* @__PURE__ */ jsxs("div", { className: "fmail-wb-item-head", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
+            /* @__PURE__ */ jsx("span", { className: "fmail-prio-badge", "data-prio": briefingInsight.level ?? "P2", children: briefingInsight.level ?? "P2" }),
+            /* @__PURE__ */ jsxs("strong", { children: [
+              "\u6668\u62A5\u7814\u5224\uFF08",
+              briefingInsight.reportDate,
+              (briefingInsight.batchSeq ?? 1) > 1 ? ` \u7B2C ${briefingInsight.batchSeq} \u6279` : "",
+              "\uFF09"
+            ] }),
+            briefingInsight.hasRisk ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", "data-tone": "danger", children: "\u98CE\u9669" }) : null,
+            briefingInsight.hasGap ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", "data-tone": "warn", children: "\u5F85\u8DDF\u8FDB" }) : null
+          ] }),
+          /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-inline-link",
+                "aria-expanded": insightExpanded,
+                onClick: () => setInsightExpanded((prev) => !prev),
+                children: insightExpanded ? "\u6536\u8D77" : "\u5C55\u5F00\u8BE6\u60C5"
+              }
+            ),
+            onOpenBriefing ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-inline-link", onClick: onOpenBriefing, children: "\u67E5\u770B\u5B8C\u6574\u6668\u62A5" }) : null
+          ] })
+        ] }),
+        insightExpanded ? /* @__PURE__ */ jsxs("div", { children: [
+          briefingInsight.summary ? /* @__PURE__ */ jsx("p", { children: briefingInsight.summary }) : null,
+          briefingInsight.risk ? /* @__PURE__ */ jsxs("p", { children: [
+            "\u98CE\u9669\u63D0\u793A\uFF1A",
+            briefingInsight.risk
+          ] }) : null,
+          (briefingInsight.evidenceGaps?.length ?? 0) > 0 ? /* @__PURE__ */ jsxs("p", { children: [
+            "\u7F3A\u53E3\uFF1A",
+            briefingInsight.evidenceGaps?.join("\uFF1B")
+          ] }) : null,
+          (briefingInsight.deadlines?.length ?? 0) > 0 ? /* @__PURE__ */ jsxs("p", { children: [
+            "\u63D0\u53D6\u622A\u6B62\u65E5\uFF1A",
+            briefingInsight.deadlines?.join("\u3001")
+          ] }) : null
+        ] }) : null
+      ] }) : null,
+      !isSpam && !isUnknown && (senderDomain || entities.length > 0) ? /* @__PURE__ */ jsxs("div", { className: "fmail-entity-shelf", "data-testid": "fmail-entity-shelf", children: [
+        /* @__PURE__ */ jsxs("div", { className: "fmail-entity-row", children: [
+          senderDomain ? /* @__PURE__ */ jsxs("span", { className: "fmail-entity-pill", "data-scope": senderDomain.scope, title: senderDomain.label, children: [
+            senderDomain.domain ? `${senderDomain.domain} \xB7 ` : "",
+            senderDomain.label
+          ] }) : null,
+          entities.map((entity) => {
+            const peerReady = entity.kind === "dop_req" ? peerAvailability.dop : peerAvailability.gitee;
+            return /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-entity-pill",
+                disabled: !onLookupEntity || !peerReady,
+                title: peerReady ? "\u70B9\u51FB\u53D1\u8D77\u5355\u6B21\u53EA\u8BFB\u67E5\u8BE2" : "\u5BF9\u5E94\u534F\u540C\u63D2\u4EF6\u672A\u542F\u7528",
+                onClick: async () => {
+                  if (!onLookupEntity) return;
+                  setActiveEntity({ entity, loading: true, data: null });
+                  const data = await onLookupEntity(entity);
+                  setActiveEntity({ entity, loading: false, data });
+                },
+                children: entity.kind === "dop_req" ? `\u67E5\u770B DOP\uFF1A${entity.value}` : `\u67E5\u770B Gitee\uFF1A${entity.value}`
+              },
+              `${entity.kind}:${entity.value}`
+            );
+          }),
+          entitiesTruncated ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: "\u4EC5\u68C0\u67E5\u4E86\u524D\u6BB5\uFF0C\u672A\u5217\u51FA\u5168\u90E8" }) : null
+        ] }),
+        activeEntity ? /* @__PURE__ */ jsxs("div", { className: "fmail-entity-popover", role: "region", "aria-label": "\u534F\u540C\u53EA\u8BFB\u67E5\u8BE2\u7ED3\u679C", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-wb-item-head", children: [
+            /* @__PURE__ */ jsx("strong", { children: activeEntity.entity.value }),
+            /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-inline-link", onClick: () => setActiveEntity(null), children: "\u5173\u95ED" })
+          ] }),
+          activeEntity.loading ? /* @__PURE__ */ jsx("span", { children: "\u67E5\u8BE2\u4E2D\u2026" }) : activeEntity.data ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+            /* @__PURE__ */ jsxs("span", { children: [
+              "\u6807\u9898\uFF1A",
+              String(activeEntity.data.title ?? "\u672A\u63D0\u4F9B")
+            ] }),
+            /* @__PURE__ */ jsxs("span", { children: [
+              "\u72B6\u6001\uFF1A",
+              String(activeEntity.data.status ?? "\u672A\u63D0\u4F9B")
+            ] }),
+            activeEntity.data.owner ? /* @__PURE__ */ jsxs("span", { children: [
+              "\u8D1F\u8D23\u4EBA\uFF1A",
+              String(activeEntity.data.owner)
+            ] }) : null,
+            Array.isArray(activeEntity.data.partialErrors) && activeEntity.data.partialErrors.length > 0 ? /* @__PURE__ */ jsxs("span", { children: [
+              "\u7ED3\u679C\u4E0D\u5B8C\u6574\uFF1A",
+              activeEntity.data.partialErrors.map(String).join("\uFF1B")
+            ] }) : null,
+            /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
+              onInsertEntityFactDraft ? /* @__PURE__ */ jsx(
+                "button",
+                {
+                  type: "button",
+                  className: "fmail-btn fmail-btn-compact",
+                  onClick: () => {
+                    const lines = [
+                      `\u5F15\u7528\u534F\u540C\u5BF9\u8C61\uFF1A${activeEntity.entity.value}`,
+                      `\u6807\u9898\uFF1A${String(activeEntity.data?.title ?? "\u672A\u63D0\u4F9B")}`,
+                      `\u72B6\u6001\uFF1A${String(activeEntity.data?.status ?? "\u672A\u63D0\u4F9B")}`
+                    ];
+                    onInsertEntityFactDraft(message, lines.join("\n"));
+                  },
+                  children: "\u5E26\u5165\u56DE\u590D\u8349\u7A3F"
+                }
+              ) : null,
+              activeEntity.entity.kind === "dop_req" && onOpenPeerPanel ? /* @__PURE__ */ jsx(
+                "button",
+                {
+                  type: "button",
+                  className: "fmail-btn fmail-btn-compact",
+                  onClick: () => onOpenPeerPanel("forge-devops-workbench"),
+                  children: "\u5728 DOP \u5DE5\u4F5C\u53F0\u67E5\u770B"
+                }
+              ) : null
+            ] })
+          ] }) : /* @__PURE__ */ jsx("span", { children: "\u672A\u67E5\u8BE2\u5230\u5339\u914D\u8BB0\u5F55\u6216\u534F\u540C\u670D\u52A1\u6682\u4E0D\u53EF\u7528\u3002" })
+        ] }) : null
+      ] }) : null,
       undoVisible && onUndoTriage ? /* @__PURE__ */ jsxs("div", { className: "fmail-undo-bar", role: "status", "data-testid": "fmail-triage-undo-bar", children: [
         /* @__PURE__ */ jsx("span", { children: undoLabel }),
         /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", onClick: () => onUndoTriage(message), children: "\u64A4\u9500\uFF085 \u79D2\uFF09" })

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useModalFocus } from './use-modal-focus.ts';
-import type { MailSharedStore } from './types.ts';
+import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
 interface BriefingAction {
   messageId: string;
@@ -11,7 +11,20 @@ interface BriefingAction {
   deadlineDisplay: { deadline: string | null; hasConflict: boolean; conflicts: Array<{ dates: string[] }> };
 }
 
+interface BriefingHistoryItem {
+  runId: string;
+  reportDate: string;
+  batchSeq: number;
+  status: 'ready' | 'empty' | 'failed';
+  headline: string;
+  counts: { total: number; p0: number; p1: number; p2: number };
+  createdAt: string;
+}
+
 interface BriefingPreview {
+  runId?: string;
+  reportDate?: string;
+  batchSeq?: number;
   mode: string;
   sinceHours: number;
   emptyWindow: boolean;
@@ -26,6 +39,7 @@ interface BriefingPreview {
   };
   promotedP2Risks: Array<{ id: string; folderId: string; subject: string; risk: string }>;
   actions: BriefingAction[];
+  outstandingCommitments?: MailCommitmentItem[];
 }
 
 export interface BriefingDrawerProps {
@@ -33,17 +47,26 @@ export interface BriefingDrawerProps {
   store: MailSharedStore;
   onClose: () => void;
   onOpenMessage: (folderId: string, messageId: string) => void;
+  onOpenWaiting?: () => void;
 }
 
-export function BriefingDrawer({ open, store, onClose, onOpenMessage }: BriefingDrawerProps) {
+export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting }: BriefingDrawerProps) {
   const [sinceHours, setSinceHours] = React.useState(24);
+  const [history, setHistory] = React.useState<BriefingHistoryItem[]>([]);
+  const [selectedRunId, setSelectedRunId] = React.useState<string>('live');
   const [data, setData] = React.useState<BriefingPreview | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [running, setRunning] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
 
   useModalFocus(open, drawerRef, closeRef, onClose);
+
+  const loadHistory = React.useCallback(async () => {
+    const res = await store.apiFetch<{ items: BriefingHistoryItem[] }>('/briefings?limit=20');
+    if (res.ok) setHistory(res.data.items ?? []);
+  }, [store]);
 
   const loadPreview = React.useCallback(async (hours: number) => {
     setLoading(true);
@@ -57,11 +80,50 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage }: Briefing
     }
   }, [store]);
 
+  const loadRun = React.useCallback(async (runId: string) => {
+    setLoading(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<BriefingPreview>(`/briefings/${encodeURIComponent(runId)}`);
+      if (res.ok) setData(res.data);
+      else setErrorText('加载历史晨报失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [store]);
+
   React.useEffect(() => {
-    if (open) void loadPreview(sinceHours);
-  }, [loadPreview, open, sinceHours]);
+    if (!open) return;
+    void loadHistory();
+    if (selectedRunId === 'live') void loadPreview(sinceHours);
+    else void loadRun(selectedRunId);
+  }, [loadHistory, loadPreview, loadRun, open, selectedRunId, sinceHours]);
 
   if (!open) return null;
+
+  const latestRunId = history[0]?.runId ?? null;
+  const isHistoricalArchive = selectedRunId !== 'live' && latestRunId !== null && selectedRunId !== latestRunId;
+
+  const handleRunPersist = async () => {
+    setRunning(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<BriefingPreview>('/briefings/run', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'incremental', sinceHours }),
+      });
+      if (res.ok && res.data.runId) {
+        setData(res.data);
+        setSelectedRunId(res.data.runId);
+        await loadHistory();
+        store.announce(res.data.emptyWindow ? '本增量窗口无新增正常邮件，已记录空窗口快照' : '已生成并归档新一期晨报');
+      } else {
+        setErrorText('归档新一期晨报失败');
+      }
+    } finally {
+      setRunning(false);
+    }
+  };
 
   const handleConvertTodo = async (action: BriefingAction) => {
     const res = await store.apiFetch('/todos', {
@@ -81,7 +143,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage }: Briefing
   const handleSendToChatDraft = async () => {
     if (!data) return;
     const summaryLines = [
-      `请结合以下小原邮件晨报摘要帮我梳理今日优先行动：`,
+      '请结合以下小原邮件晨报摘要帮我梳理今日优先行动：',
       data.headline,
       ...data.actions.slice(0, 6).map((a) => `- [${a.level}] ${a.title}${a.deadlineDisplay.deadline ? `（截止 ${a.deadlineDisplay.deadline}）` : ''}`),
     ];
@@ -94,6 +156,8 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage }: Briefing
           : '请手动复制摘要内容到对话中',
     );
   };
+
+  const commitments = data?.outstandingCommitments ?? [];
 
   return (
     <div
@@ -115,21 +179,48 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage }: Briefing
         </div>
 
         <div className="fmail-batch-actions">
-          {([24, 72, 168] as const).map((h) => (
-            <button
-              key={h}
-              type="button"
-              className="fmail-prio-chip"
-              data-active={sinceHours === h ? 'true' : 'false'}
-              onClick={() => setSinceHours(h)}
-            >
-              近 {h} 小时
-            </button>
-          ))}
+          <select
+            className="fmail-wb-select"
+            aria-label="切换历史晨报"
+            value={selectedRunId}
+            onChange={(e) => setSelectedRunId(e.target.value)}
+          >
+            <option value="live">实时窗口预览</option>
+            {history.map((item) => (
+              <option key={item.runId} value={item.runId}>
+                {item.reportDate}{item.batchSeq > 1 ? `（第 ${item.batchSeq} 批）` : ''} · {item.status === 'empty' ? '空窗口' : `${item.counts.total} 封`}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={running} onClick={() => void handleRunPersist()}>
+            {running ? '生成中…' : '生成新一期晨报'}
+          </button>
           <button type="button" className="fmail-btn fmail-btn-compact" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
             填入对话草稿深挖
           </button>
         </div>
+
+        {selectedRunId === 'live' ? (
+          <div className="fmail-batch-actions">
+            {([24, 72, 168] as const).map((h) => (
+              <button
+                key={h}
+                type="button"
+                className="fmail-prio-chip"
+                data-active={sinceHours === h ? 'true' : 'false'}
+                onClick={() => setSinceHours(h)}
+              >
+                近 {h} 小时
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {isHistoricalArchive ? (
+          <div className="fmail-wb-conflict" role="status" data-testid="fmail-briefing-archive-banner">
+            正在查看历史晨报归档（{data?.reportDate}{(data?.batchSeq ?? 1) > 1 ? ` 第 ${data?.batchSeq} 批` : ''}）· 非今日最新快照
+          </div>
+        ) : null}
 
         {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
@@ -191,6 +282,31 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage }: Briefing
               )}
             </section>
           </>
+        ) : null}
+
+        {commitments.length > 0 ? (
+          <section className="fmail-wb-card" aria-label="未闭环外发派单">
+            <div className="fmail-wb-card-head">
+              <h4 className="fmail-wb-card-title">未闭环外发派单（{commitments.length}）</h4>
+              {onOpenWaiting ? (
+                <button type="button" className="fmail-inline-link" onClick={() => { onClose(); onOpenWaiting(); }}>
+                  前往等待中
+                </button>
+              ) : null}
+            </div>
+            <ul className="fmail-wb-list" role="list">
+              {commitments.slice(0, 5).map((item) => (
+                <li key={item.id} className="fmail-wb-item">
+                  <div className="fmail-wb-item-main">
+                    <span className="fmail-wb-item-title">{item.title}</span>
+                    <span className="fmail-wb-item-meta">
+                      已回 {item.counts.confirmed}/{item.counts.total}{item.deadlineDate ? ` · 截止 ${item.deadlineDate}` : ''}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
         ) : null}
       </div>
     </div>
