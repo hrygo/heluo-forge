@@ -48,3 +48,50 @@ test('auth-controller retries restoreSession after transient unavailable (creden
   assert.equal(readAttempts, 2);
   assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'connected');
 });
+
+test('auth-controller keeps thrown restoreSession errors fail-closed until retryRestore and ignores retryRestore outside initial state', async () => {
+  let readAttempts = 0;
+  let shouldThrow = true;
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      async restoreSession() {
+        readAttempts += 1;
+        if (shouldThrow) throw new Error('keychain locked');
+        return {
+          status: 'ok',
+          session: { updatedAt: '2026-12-28T03:00:00.000Z' },
+        };
+      },
+    }),
+    db: {
+      prepare: () => ({ run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T03:00:00.000Z'),
+    onReset() {},
+  });
+
+  await controller.ensureRestored(IDENTITY);
+  assert.equal(readAttempts, 1);
+  // Second call stays fail-closed (no unbounded retry loop on thrown error).
+  await controller.ensureRestored(IDENTITY);
+  assert.equal(readAttempts, 1);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'needs-login');
+  assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'initial');
+
+  // Explicit retryRestore() clears the lock and restores once healthy.
+  shouldThrow = false;
+  controller.retryRestore();
+  await controller.ensureRestored(IDENTITY);
+  assert.equal(readAttempts, 2);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'connected');
+
+  // Outside needs-login/initial (e.g. session-expired), retryRestore() does not trigger restore.
+  controller.markSessionExpired();
+  controller.retryRestore();
+  await controller.ensureRestored(IDENTITY);
+  assert.equal(readAttempts, 2);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'needs-login');
+  assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'session-expired');
+});

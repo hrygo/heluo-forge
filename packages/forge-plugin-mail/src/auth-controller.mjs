@@ -218,9 +218,7 @@ export function createAuthStateController({
         }
       })
       .catch(() => {
-        if (restoredAttemptedForKey === keyAtStart) {
-          restoredAttemptedForKey = null;
-        }
+        // Fail closed into needs-login; explicit recovery uses retryRestore().
       })
       .finally(() => {
         if (activeKey === keyAtStart) restoreInFlight = null;

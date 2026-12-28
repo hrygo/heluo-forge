@@ -8,8 +8,10 @@ import {
   buildPrefillLockScript,
   createDesktopCoremailLogin,
   evaluateCoremailCompletion,
+  extractSid,
   partitionNameForAccount,
 } from '../src/coremail-login.mjs';
+import { extractSidFromCookies, formatCookieHeaderFromCookies } from '../src/coremail-login-rules.mjs';
 
 const HASH = 'abcdef0123456789';
 const ORIGIN = 'https://mail.corp.example';
@@ -651,4 +653,141 @@ test('EGM R2 regression: clearPartition validates 16-hex hash and closes connect
 
   const script = buildPrefillLockScript(['alice', 'corp.test'].join('@'));
   assert.equal(script.includes('heluoLocked'), true);
+});
+
+test('regression (EGM PR #1377): cookie specificity, duplicate query sid fail-closed, readyState complete guard, restore re-entrancy, and trust-device opt-out', () => {
+  // 1. Path=/coremail wins over stale Path=/ even when Path=/ appears later; exact host beats parent domain.
+  const cookiesPathOrder = [
+    { name: 'Coremail.sid', value: 'fresh-subpath', domain: 'mail.corp.example', path: '/coremail', secure: true },
+    { name: 'Coremail.sid', value: 'stale-root', domain: 'mail.corp.example', path: '/', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesPathOrder, ORIGIN), 'fresh-subpath');
+  assert.equal(formatCookieHeaderFromCookies(cookiesPathOrder, ORIGIN), 'Coremail.sid=fresh-subpath');
+
+  const cookiesHostOrder = [
+    { name: 'Coremail.sid', value: 'exact-host-sid', domain: 'mail.corp.example', path: '/', secure: true },
+    { name: 'Coremail.sid', value: 'dot-host-sid', domain: '.mail.corp.example', path: '/', secure: true },
+    { name: 'Coremail.sid', value: 'parent-dom-sid', domain: '.corp.example', path: '/', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesHostOrder, ORIGIN), 'exact-host-sid');
+  assert.equal(extractSidFromCookies([...cookiesHostOrder].reverse(), ORIGIN), 'exact-host-sid');
+
+  // Unrelated longer path must never beat /coremail; /coremail/s (API ancestor) beats /coremail and /;
+  // / beats sibling /coremail/XT5 (not sent to /coremail/s/json); /coremail/XT5 beats unrelated paths;
+  // all-slash paths normalize to '/'.
+  const cookiesUnrelatedPath = [
+    { name: 'Coremail.sid', value: 'valid-coremail', domain: 'mail.corp.example', path: '/coremail', secure: true },
+    { name: 'Coremail.sid', value: 'unrelated-long', domain: 'mail.corp.example', path: '/some/unrelated/long/path', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesUnrelatedPath, ORIGIN), 'valid-coremail');
+  assert.equal(extractSidFromCookies([...cookiesUnrelatedPath].reverse(), ORIGIN), 'valid-coremail');
+
+  const cookiesApiSubpath = [
+    { name: 'Coremail.sid', value: 'api-subpath', domain: 'mail.corp.example', path: '/coremail/s', secure: true },
+    { name: 'Coremail.sid', value: 'coremail-root', domain: 'mail.corp.example', path: '/coremail', secure: true },
+    { name: 'Coremail.sid', value: 'site-root', domain: 'mail.corp.example', path: '/', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesApiSubpath, ORIGIN), 'api-subpath');
+  assert.equal(extractSidFromCookies([...cookiesApiSubpath].reverse(), ORIGIN), 'api-subpath');
+
+  const cookiesSiblingSubpath = [
+    { name: 'Coremail.sid', value: 'root-sid', domain: 'mail.corp.example', path: '/', secure: true },
+    { name: 'Coremail.sid', value: 'xt5-sid', domain: 'mail.corp.example', path: '/coremail/XT5', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesSiblingSubpath, ORIGIN), 'root-sid');
+  assert.equal(extractSidFromCookies([...cookiesSiblingSubpath].reverse(), ORIGIN), 'root-sid');
+
+  const cookiesXt5VsUnrelated = [
+    { name: 'Coremail.sid', value: 'xt5-sid', domain: 'mail.corp.example', path: '/coremail/XT5', secure: true },
+    { name: 'Coremail.sid', value: 'unrelated-long', domain: 'mail.corp.example', path: '/some/unrelated/long/path', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesXt5VsUnrelated, ORIGIN), 'xt5-sid');
+  assert.equal(extractSidFromCookies([...cookiesXt5VsUnrelated].reverse(), ORIGIN), 'xt5-sid');
+
+  const cookiesAllSlash = [
+    { name: 'Coremail.sid', value: 'double-slash', domain: 'mail.corp.example', path: '//', secure: true },
+    { name: 'Coremail.sid', value: 'xt5-sid', domain: 'mail.corp.example', path: '/coremail/XT5', secure: true },
+  ];
+  assert.equal(extractSidFromCookies(cookiesAllSlash, ORIGIN), 'double-slash');
+  assert.equal(extractSidFromCookies([...cookiesAllSlash].reverse(), ORIGIN), 'double-slash');
+
+  const futureExp = Math.floor(Date.now() / 1000) + 3600;
+  const cookiesMixedExp = [
+    { name: 'Coremail.sid', value: 'session-sid', domain: 'mail.corp.example', path: '/coremail', secure: true },
+    { name: 'Coremail.sid', value: 'persistent-sid', domain: 'mail.corp.example', path: '/coremail', secure: true, expirationDate: futureExp },
+  ];
+  assert.equal(extractSidFromCookies(cookiesMixedExp, ORIGIN), 'session-sid');
+  assert.equal(extractSidFromCookies([...cookiesMixedExp].reverse(), ORIGIN), 'session-sid');
+
+  // 2. Duplicate query sid fails closed instead of falling through to hash sid.
+  assert.equal(extractSid(`${ORIGIN}/coremail/XT5/index.jsp?sid=a&sid=b#sid=c`), null);
+
+  // 3. Protocol fallback rejects empty readyState.
+  assert.equal(
+    evaluateCoremailCompletion({
+      url: `${ORIGIN}/coremail/XT6/main.jsp`,
+      allowedOrigin: ORIGIN,
+      domState: { hasTwoFactor: false, hasInbox: false, hasLoginForm: false, readyState: '' },
+      cookies: [{ name: 'Coremail.sid', value: 'cookieSid9', domain: 'mail.corp.example', path: '/coremail', secure: true }],
+    }).status,
+    'pending',
+  );
+
+  // 4. restore() re-entrancy guard prevents stack overflow when a page listener mutates uid.value;
+  //    user unchecking j-authorize-device is preserved across subsequent prefill retries.
+  const listeners = new Map();
+  const uid = {
+    id: 'uid',
+    name: 'uid',
+    value: '',
+    dataset: {},
+    attrs: new Map(),
+    getAttribute(k) { return this.attrs.get(k) ?? null; },
+    setAttribute(k, v) { this.attrs.set(k, v); },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of listeners.get(ev.type) ?? []) fn(ev);
+    },
+    getBoundingClientRect() { return { width: 200, height: 32 }; },
+  };
+  // Simulate a Coremail page script that strips @domain on input events.
+  uid.addEventListener('input', () => {
+    if (uid.value.includes('@')) uid.value = uid.value.split('@')[0];
+  });
+  let trustClicks = 0;
+  const trust = {
+    checked: false,
+    dataset: {},
+    click() { trustClicks += 1; this.checked = !this.checked; },
+    dispatchEvent() {},
+  };
+  const ctx = {
+    window: { top: {}, self: {}, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) },
+    document: {
+      activeElement: null,
+      querySelectorAll: (sel) => (sel === '#uid' ? [uid] : []),
+      querySelector: (sel) => (sel === 'input.j-authorize-device' ? trust : null),
+    },
+    Event: class FakeEvent { constructor(type, opts) { this.type = type; this.bubbles = Boolean(opts?.bubbles); } },
+  };
+  const script = buildPrefillLockScript(addr('alice'), { allowSubframe: true });
+  const first = vm.runInNewContext(script, ctx);
+  assert.equal(first.error, undefined);
+  assert.equal(first.trustChecked, true);
+  assert.equal(trustClicks, 1);
+
+  // Trigger capture listener directly while page listener strips @domain; must not throw RangeError and must preserve email.
+  uid.value = 'other';
+  assert.doesNotThrow(() => uid.dispatchEvent(new ctx.Event('input', { bubbles: true })));
+  assert.equal(uid.value, addr('alice'));
+
+  // User explicitly unchecks trust device; subsequent polling prefill must NOT re-check it.
+  trust.checked = false;
+  const second = vm.runInNewContext(script, ctx);
+  assert.equal(second.trustChecked, false);
+  assert.equal(trust.checked, false);
+  assert.equal(trustClicks, 1);
 });

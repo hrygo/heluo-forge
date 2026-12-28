@@ -69,11 +69,14 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
         }
         if (uid && isVisible(uid)) break;
       }
-      const applyValue = (el, val) => {
+      const setNativeValue = (el, val) => {
         const proto = typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null;
         const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
         if (typeof setter === 'function') setter.call(el, val);
         else el.value = val;
+      };
+      const applyValue = (el, val) => {
+        setNativeValue(el, val);
         if (typeof Event === 'function') {
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -93,8 +96,18 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
         if (!wasLocked) {
           uid.dataset.heluoLocked = '1';
           newlyLocked = true;
+          let restoring = false;
           const restore = () => {
-            if (uid.value !== email) applyValue(uid, email);
+            if (restoring) return;
+            if (uid.value !== email) {
+              restoring = true;
+              try {
+                applyValue(uid, email);
+                if (uid.value !== email) setNativeValue(uid, email);
+              } finally {
+                restoring = false;
+              }
+            }
           };
           uid.addEventListener('input', restore, true);
           uid.addEventListener('change', restore, true);
@@ -110,13 +123,18 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
       let trustChecked = false;
       const trust = document.querySelector('input.j-authorize-device');
       if (trust) {
-        if (!trust.checked) {
-          if (typeof trust.click === 'function') trust.click();
+        const trustInit = trust.dataset ? trust.dataset.heluoTrustInit === '1' : Boolean(trust.__heluoTrustInit);
+        if (!trustInit) {
+          if (trust.dataset) trust.dataset.heluoTrustInit = '1';
+          else trust.__heluoTrustInit = true;
           if (!trust.checked) {
-            trust.checked = true;
-            if (typeof Event === 'function') {
-              trust.dispatchEvent(new Event('input', { bubbles: true }));
-              trust.dispatchEvent(new Event('change', { bubbles: true }));
+            if (typeof trust.click === 'function') trust.click();
+            if (!trust.checked) {
+              trust.checked = true;
+              if (typeof Event === 'function') {
+                trust.dispatchEvent(new Event('input', { bubbles: true }));
+                trust.dispatchEvent(new Event('change', { bubbles: true }));
+              }
             }
           }
         }
@@ -180,8 +198,9 @@ function singleValidSidFromParams(params) {
 export function extractSid(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    const fromQuery = singleValidSidFromParams(parsed.searchParams);
-    if (fromQuery) return fromQuery;
+    if (parsed.searchParams.getAll('sid').length > 0) {
+      return singleValidSidFromParams(parsed.searchParams);
+    }
     if (parsed.hash && parsed.hash.length > 1) {
       const frag = parsed.hash.slice(1);
       const qIndex = frag.indexOf('?');
@@ -211,6 +230,43 @@ export function cookieDomainMatches(cookieDomain, targetHost) {
  * Filter cookies to the exact Coremail origin, excluding expired cookies and
  * insecure-transport mismatches, deduplicating by cookie name.
  */
+const COREMAIL_API_PATH = '/coremail/s/json';
+
+function cookiePathRank(cookie) {
+  const p = typeof cookie?.path === 'string' && cookie.path.startsWith('/') ? cookie.path : '/';
+  const normalized = p.replace(/\/+$/u, '') || '/';
+  // Tier 2: RFC 6265 path-match for the Coremail JSON API (`/`, `/coremail`, `/coremail/s`, `/coremail/s/json`).
+  // Tier 1: sibling `/coremail/*` subpaths (e.g. `/coremail/XT5`, not sent to `/coremail/s/json`).
+  // Tier 0: unrelated paths.
+  let tier = 0;
+  if (normalized === '/' || normalized === COREMAIL_API_PATH || COREMAIL_API_PATH.startsWith(`${normalized}/`)) {
+    tier = 2;
+  } else if (normalized.startsWith('/coremail/')) {
+    tier = 1;
+  }
+  return { tier, length: normalized.length };
+}
+
+function isExactHostCookie(cookie, targetHost) {
+  const dom = String(cookie?.domain ?? '').trim().toLowerCase();
+  return dom === targetHost;
+}
+
+function shouldReplaceCookie(existing, candidate, targetHost) {
+  const existPath = cookiePathRank(existing);
+  const candPath = cookiePathRank(candidate);
+  if (candPath.tier !== existPath.tier) return candPath.tier > existPath.tier;
+  if (candPath.length !== existPath.length) return candPath.length > existPath.length;
+  const existExact = isExactHostCookie(existing, targetHost);
+  const candExact = isExactHostCookie(candidate, targetHost);
+  if (candExact !== existExact) return candExact;
+  const existExp = typeof existing?.expirationDate === 'number' && existing.expirationDate > 0 ? existing.expirationDate : null;
+  const candExp = typeof candidate?.expirationDate === 'number' && candidate.expirationDate > 0 ? candidate.expirationDate : null;
+  if (existExp !== null && candExp !== null && candExp !== existExp) return candExp > existExp;
+  if (existExp !== candExp) return candExp === null;
+  return false;
+}
+
 export function filterOriginCookies(
   cookies,
   allowedOrigin,
@@ -239,12 +295,16 @@ export function filterOriginCookies(
     if (c?.secure === true && !isHttps) continue;
     const exp = typeof c?.expirationDate === 'number' ? c.expirationDate : null;
     if (exp !== null && exp > 0 && exp <= nowEpochSecs) continue;
-    byName.set(name, {
+    const normalized = {
       ...c,
       name,
       value,
       domain: rawDomain || targetHost,
-    });
+    };
+    const existing = byName.get(name);
+    if (!existing || shouldReplaceCookie(existing, normalized, targetHost)) {
+      byName.set(name, normalized);
+    }
   }
   return [...byName.values()];
 }
@@ -345,7 +405,7 @@ export function evaluateCoremailCompletion({
     return { status: 'pending' };
   }
   const readyState = typeof domState.readyState === 'string' ? domState.readyState : '';
-  if (readyState !== '' && readyState !== 'complete') {
+  if (readyState !== 'complete') {
     return { status: 'pending' };
   }
   return {

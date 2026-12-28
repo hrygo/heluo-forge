@@ -272,6 +272,7 @@ export function createDesktopCoremailLogin(electron, {
     let onDialogHandler = null;
     let lastPrefillKey = '';
     let lastPollKey = '';
+    let prefillInFlight = false;
     let stableCandidateSid = null;
     let stableCandidateCount = 0;
     const cleanups = [];
@@ -315,48 +316,57 @@ export function createDesktopCoremailLogin(electron, {
     };
 
     const runPrefill = async (pageWc, trigger) => {
-      if (settled || isSilent) return;
-      const frames = collectAllowedFrames(pageWc, allowedOrigin);
-      if (frames.length === 0) return;
-      let matched = false;
-      let locked = false;
-      let valueUpdated = false;
-      let trustChecked = false;
-      let passwordFocused = false;
-      let selector = null;
-      let hadError = false;
-      for (const { frame, isSubframe } of frames) {
-        try {
-          const script = buildPrefillLockScript(canonicalEmail, { allowSubframe: isSubframe });
-          const res = await frame.executeJavaScript(script, true);
-          if (res && typeof res === 'object') {
-            if (res.matched === true) matched = true;
-            if (res.locked === true) locked = true;
-            if (res.valueUpdated === true) valueUpdated = true;
-            if (res.trustChecked === true) trustChecked = true;
-            if (res.passwordFocused === true) passwordFocused = true;
-            if (!selector && typeof res.selector === 'string') selector = res.selector;
-            if (res.error === true) hadError = true;
+      if (settled || isSilent || prefillInFlight) return;
+      prefillInFlight = true;
+      try {
+        const frames = collectAllowedFrames(pageWc, allowedOrigin);
+        if (frames.length === 0) return;
+        let matched = false;
+        let locked = false;
+        let valueUpdated = false;
+        let trustChecked = false;
+        let passwordFocused = false;
+        let selector = null;
+        let hadError = false;
+        for (const { frame, isSubframe } of frames) {
+          if (settled) return;
+          try {
+            const script = buildPrefillLockScript(canonicalEmail, { allowSubframe: isSubframe });
+            const res = await frame.executeJavaScript(script, true);
+            if (settled) return;
+            if (res && typeof res === 'object') {
+              if (res.matched === true) matched = true;
+              if (res.locked === true) locked = true;
+              if (res.valueUpdated === true) valueUpdated = true;
+              if (res.trustChecked === true) trustChecked = true;
+              if (res.passwordFocused === true) passwordFocused = true;
+              if (!selector && typeof res.selector === 'string') selector = res.selector;
+              if (res.error === true) hadError = true;
+            }
+          } catch {
+            if (settled) return;
+            hadError = true;
           }
-        } catch {
-          hadError = true;
         }
-      }
-      const key = `${frames.length}|${matched}|${locked}|${trustChecked}|${selector ?? ''}|${hadError}`;
-      if (key !== lastPrefillKey || valueUpdated || passwordFocused) {
-        lastPrefillKey = key;
-        onEvent({
-          type: 'coremail.auth.prefill',
-          trigger,
-          frameCount: frames.length,
-          matched,
-          locked,
-          valueUpdated,
-          trustChecked,
-          passwordFocused,
-          selector,
-          ...(hadError ? { error: true } : {}),
-        });
+        if (settled) return;
+        const key = `${frames.length}|${matched}|${locked}|${trustChecked}|${selector ?? ''}|${hadError}`;
+        if (key !== lastPrefillKey || valueUpdated || passwordFocused) {
+          lastPrefillKey = key;
+          onEvent({
+            type: 'coremail.auth.prefill',
+            trigger,
+            frameCount: frames.length,
+            matched,
+            locked,
+            valueUpdated,
+            trustChecked,
+            passwordFocused,
+            selector,
+            ...(hadError ? { error: true } : {}),
+          });
+        }
+      } finally {
+        prefillInFlight = false;
       }
     };
 
