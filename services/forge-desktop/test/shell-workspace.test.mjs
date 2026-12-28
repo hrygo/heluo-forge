@@ -154,7 +154,7 @@ test('a service that does not come up is written to the log with what it printed
   assert.equal(entry.includes('企业配置初始化：失败'), false, 'the setup did not fail: the start after it did');
   assert.deepEqual(
     { ...timedOut.windows[0].page.webContents.fileLoads.at(-1).query },
-    { platform: 'linux', state: 'failed', code: 'START_TIMEOUT', action: 'retry-workspace', remedy: guidanceFor('START_TIMEOUT'), log: join(root, 'timeout.log') },
+    { platform: 'linux', state: 'failed', code: 'START_TIMEOUT', action: 'retry-workspace', remedy: guidanceFor('START_TIMEOUT'), log: join(root, 'timeout.log'), resetOption: '1' },
   );
   assert.equal(timedOut.messages.length, 0, 'no dialog: the app stays for a retry');
   assert.equal(timedOut.log.includes('quit'), false);
