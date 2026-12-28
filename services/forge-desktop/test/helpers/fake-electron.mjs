@@ -459,6 +459,7 @@ function fakeElectron({ lock = true, tray = true, notificationsSupported = true,
         log.push('ready');
         return Promise.resolve();
       },
+      relaunch: () => log.push('relaunch'),
       quit: () => log.push('quit'),
       on: (event, handler) => {
         (handlers[event] ??= []).push(handler);

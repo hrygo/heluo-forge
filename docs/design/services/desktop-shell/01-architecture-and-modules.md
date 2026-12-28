@@ -62,7 +62,7 @@
 | `src/shell.mjs` | 装配根：单实例锁、应用事件的接线与启动编排；企业登录与受信打开按需加载并各共用一个实例，登录会话池按员工包设置建立；把共享依赖（Electron 接口、状态、日志、登录服务、环境、耗时记录、员工包校验器）交给 `src/shell/` 下的控制器，并让它们经 `bridge` 彼此可达 | 写入状态、业务判断；会话池本身的建立与释放（`iam-session.mjs`） |
 | `src/shell/asset-verifier.mjs` | 一次启动的员工包校验：按清单摘要识别当前包，单飞复用同一次异步校验，缓存其可选展示与传输策略设置；重置或强制刷新时丢弃已有答案 | 完整性判定（`first-run.mjs`）；安装与首启 |
 | `src/shell/context.mjs` | 壳的状态容器：按唯一写入者分组的初始值 | 任何判定；状态的改写（各控制器只写自己的一组） |
-| `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，中止并有界等待后台工具链对账，最后停 `heluo-desktop` 的本机服务）、`report`、更新交接后的退出；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略 |
+| `src/shell/lifecycle-controller.mjs` | 退出与致命失败：`quit`（先等首启安装、没人读的 profile 核对与命令行修复，中止并有界等待后台工具链对账，最后停 `heluo-desktop` 的本机服务）、`report`、更新交接后的退出；`relaunch`（先向平台登记重新启动，再走 `quit`）；再次启动发现磁盘上的员工包已被覆盖时询问重启（`askRestartAfterReplacement`）；`quitting` 的唯一写入者 | 状态页内的失败呈现、更新策略；员工包是否已被覆盖的判定（`first-run.mjs`） |
 | `src/shell/context-action-controller.mjs` | 系统菜单动作队列：受理冷启动、`second-instance` 解析出的动作，短窗口合并连续文件动作为单个去重请求（上限 16 路径）并按路径去重入队；工作区页面加载并就绪后经 `webContents.executeJavaScript` 调用页面 `window.__heluoDesktopAction` 有界重试投递，超时丢弃并记日志，不记路径 | 动作的工作区匹配、弹窗与草稿写入（由页面客户端插件执行） |
 | `src/shell/first-run-controller.mjs` | 首启与停住后的恢复：员工包校验与安装（在安装器源码与内置副本逐字节一致时传入 `runtimePatch` 并复用其通过门禁的核验结果）、首启标记、命令行工具及研发工具链的后台对账/修复、重试首启、重试工作台与重置桌面配置 | 安装细节（委托安装器）；工作台进程 |
 | `src/shell/workspace-controller.mjs` | 工作台的启动与停止：profile 核对（每次启动一份，与更新答案并行，或复用随包同源安装器带 `runtimePatch` 产出的通过结果）、运行时的创建、停止与有界等待、启动失败后的原地重试、首个工作台页面的加载，以及渲染进程结束后在存活服务上重载页面或重启已退出的服务；受信工作区页面的宿主重启请求先有界停止存活的本机宿主，再原地重试启动并保留窗口 | 更新策略、首启；请求来源与页面注入（窗口控制器）；重启文案与失败状态 |
@@ -70,7 +70,7 @@
 | `src/desktop-commands.mjs` | 桌面端统一命令模型（无 Electron 依赖）：单一事实源声明应用/托盘/帮助菜单命令、显隐与启用谓词、版本号规范化格式化、各界面变更修订键（revision key）及显式版本化工作台设置契约脚本（`window.__heluoDesktopCommand` v1） | 菜单渲染、窗口操作与状态写入 |
 | `src/shell/application-menu.mjs` | macOS 原生中文应用菜单薄适配层：消费 `desktop-commands.mjs` 的解析结果、保留系统原生 `role` 项，按修订键缓存重建并将点击统一转交 `dispatchCommand` | 命令状态判定、业务执行与窗口操作 |
 | `src/shell/tray-controller.mjs` | 统一菜单与托盘控制器：提供单一状态刷新入口（`syncMenus` / `refreshTray`）与统一命令分发器（`dispatchCommand`，含实时二次校验、同步/异步异常捕获与受控日志），按修订键增量更新托盘、macOS 应用菜单及 Windows/Linux 无托盘「帮助」菜单 | 更新判定、窗口内容 |
-| `src/shell/update-controller.mjs` | 更新的状态机：更新器解析、开窗时预取并被工作台启动消费的检查、周期与手动检查、下载（进度报告的转达、取消）与重试、右上角提示、强制更新的状态页与安装交接 | 清单与制品校验（`updater.mjs`）；提示与延后的记录（`update-notice-state.mjs`） |
+| `src/shell/update-controller.mjs` | 更新的状态机：更新器解析、开窗时预取并被工作台启动消费的检查、周期与手动检查、下载（进度报告的转达、取消）与重试、右上角提示、强制更新的状态页与安装交接；DMG 与 deb 交接打开安装包前先问退出，打开后退出 | 清单与制品校验（`updater.mjs`）；提示与延后的记录（`update-notice-state.mjs`） |
 | `src/shell/environment.mjs` | 登录 shell 环境的一次性解析结果与 profile 目录的定位，每次启动的各步共用 | 读取登录 shell（`shell-env.mjs`） |
 | `src/shell/startup-timing.mjs` | 一次启动的分步耗时，`startup.timing` 只报一次 | 决定记哪些事件 |
 | `src/shell/messages.mjs` | 产品名与各失败码的指引文案 | 选哪条指引、在哪里显示 |

@@ -5,7 +5,9 @@
  * run, a profile check nobody will read, the repair of the command-line tool,
  * and last the web profile itself. `report` is the other ending: a failure the
  * shell cannot keep on the status page is told in a dialog, with the way to the
- * logs, and the app leaves.
+ * logs, and the app leaves. `relaunch` leaves the same way and has the platform
+ * start the app again: a launch that finds the package on disk replaced while
+ * this copy ran asks the employee for one.
  *
  * Assembled by `shell.mjs` with the Electron interface, the shell's state
  * (`context.mjs`) and a `bridge` to the other controllers; this controller
@@ -13,10 +15,13 @@
  */
 
 import { failureRecord } from '../diagnostic.mjs';
+import { packageReplacedOnDisk } from '../first-run.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
 
 export function createLifecycleController({ electron, options, context, log, now, record, iamLogin, coremailLogin, iamSession, environment, timing, bridge }) {
   const { app } = electron;
+  // One restart prompt at a time: the icon can be clicked again while it is open.
+  let askingToRestart = false;
 
   async function waitBounded(pending) {
     if (pending === null) return;
@@ -134,5 +139,62 @@ export function createLifecycleController({ electron, options, context, log, now
     app.quit();
   }
 
-  return { report, quit, leaveForUpdate };
+  /**
+   * Start the app again: what `quit` stops is stopped first, and the platform
+   * starts the new copy once this one has left. A restart that could not be
+   * asked for leaves the app as it is — the employee is not left without it.
+   */
+  async function relaunch({ reason = 'system' } = {}) {
+    if (context.lifecycle.quitting || context.update.updateOperation) return false;
+    try {
+      app.relaunch();
+    } catch (error) {
+      log.warn('app.relaunch-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+      return false;
+    }
+    log.info('app.relaunch', { reason });
+    await quit({ reason });
+    return true;
+  }
+
+  /**
+   * A launch found the package on disk replaced while this copy was running:
+   * the files, the profile and the command-line registration in use belong to
+   * the version being replaced, and only a start of the new one moves them on
+   * (issue #1330). The employee is asked, never restarted outright — a restart
+   * ends what is under way — and is asked again on the next launch while they
+   * decline. Nothing is asked before the workspace is up: a setup under way is
+   * already working from the package on disk.
+   */
+  async function askRestartAfterReplacement() {
+    if (askingToRestart || context.lifecycle.quitting || !context.ui.workspaceLoaded) return;
+    if (!packageReplacedOnDisk({ candidates: options.assetsCandidates, markerPath: options.markerPath })) return;
+    askingToRestart = true;
+    log.info('app.package-replaced');
+    let restart = false;
+    try {
+      const { response } = await electron.dialog.showMessageBox(context.ui.window, {
+        type: 'question',
+        title: TITLE,
+        message: '小原 Work 已更新，重新启动后生效',
+        detail: '当前运行的仍是之前的版本。进行中的任务可能中断。',
+        buttons: ['立即重启', '稍后'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      restart = response === 0;
+    } catch {
+      // Nothing can be shown (no display, a dialog that fails): the window stays as it is.
+    }
+    askingToRestart = false;
+    if (!restart) return;
+    try {
+      await relaunch({ reason: 'package-replaced' });
+    } catch (error) {
+      // The way out failed: the app stays, and the log says why.
+      log.warn('app.relaunch-failed', { ...(typeof error?.code === 'string' ? { code: error.code } : {}) });
+    }
+  }
+
+  return { report, quit, leaveForUpdate, relaunch, askRestartAfterReplacement };
 }

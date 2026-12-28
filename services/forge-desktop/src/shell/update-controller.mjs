@@ -37,6 +37,11 @@ const PACKAGE_ACTIONS = {
   'reveal-zip': ['locate-zip', '查看 ZIP'],
 };
 
+/** The actions that hand the package to the system. Once it is open, this copy leaves for the install. */
+const OPENS_PACKAGE = new Set(['open-deb', 'open-dmg', 'retry-open']);
+
+const versionLabel = (version) => (version?.startsWith('v') ? version : `v${version}`);
+
 /** What the feed says of an update: plain text as the updater read it, or nothing. */
 function releaseNotesOf(available) {
   return typeof available?.releaseNotes === 'string' && available.releaseNotes !== '' ? available.releaseNotes : null;
@@ -683,15 +688,21 @@ export function createUpdateController({ electron, options, context, log, now, r
       if (primary === 'install' || primary === 'retry-install') await applyPendingUpdate(model.version);
       else if (primary === 'exit') await bridge.quit({ fromUpdate: true });
       else {
+        if (OPENS_PACKAGE.has(primary) && !(await exitAgreedForPackage(model.version))) {
+          updatePresentation({ focus: fromNotice, allowAutomatic: false });
+          return;
+        }
         const result = await context.update.updater.openUpdatePackage({
           openPath: (target) => electron.shell.openPath(target),
           showInFolder: options.showInFolder ?? ((target) => electron.shell.showItemInFolder(target)),
           reveal: primary === 'locate-package',
         });
-        if (result.action === 'open-dmg' || result.action === 'open-deb') {
-          context.update.updateFeedback = { phase: 'opened' };
-        }
+        const opened = result.action === 'open-dmg' || result.action === 'open-deb';
+        if (opened) context.update.updateFeedback = { phase: 'opened' };
         updatePresentation({ focus: fromNotice, allowAutomatic: false });
+        // The system has the package: this copy leaves for the install. Should it fail to,
+        // the notice already says the package is open and offers the way out.
+        if (opened) await bridge.quit({ fromUpdate: true });
       }
     } catch (error) {
       if (error?.code === 'UPDATE_PACKAGE_CHANGED') {
@@ -716,6 +727,43 @@ export function createUpdateController({ electron, options, context, log, now, r
     await bridge.startWorkspace({ checkedUpdate: { status: 'idle' } });
   }
 
+  /**
+   * The question an install that ends this copy asks first, the way an installer
+   * the app starts itself does: the workspace may be busy. A dialog that cannot
+   * be shown answers no.
+   */
+  async function asksToLeaveFor(version) {
+    try {
+      const { response } = await electron.dialog.showMessageBox(context.ui.window, {
+        type: 'question',
+        title: TITLE,
+        message: `安装 ${versionLabel(version)} 需要退出小原 Work。进行中的任务可能中断。`,
+        buttons: ['退出并安装', '继续工作'],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      return response === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  // Agreed once for a version in this run: a retry after the system handler failed is not asked for again.
+  let exitAgreedFor = null;
+
+  /**
+   * A package the system installs replaces this copy's files, and what runs —
+   * the profile, the command-line registration — belongs to the version being
+   * replaced until the app starts again. The employee agrees to leave for it
+   * before it is opened.
+   */
+  async function exitAgreedForPackage(version) {
+    if (exitAgreedFor === version) return true;
+    if (!(await asksToLeaveFor(version))) return false;
+    exitAgreedFor = version;
+    return true;
+  }
+
   async function applyPendingUpdate(version) {
     const runtime = context.workspace.runtime;
     let stopped = false;
@@ -728,15 +776,7 @@ export function createUpdateController({ electron, options, context, log, now, r
       began = true;
     };
     try {
-      const { response } = await electron.dialog.showMessageBox(context.ui.window, {
-        type: 'question',
-        title: TITLE,
-        message: `安装 ${version?.startsWith('v') ? version : `v${version}`} 需要退出小原 Work。进行中的任务可能中断。`,
-        buttons: ['退出并安装', '继续工作'],
-        defaultId: 1,
-        cancelId: 1,
-      });
-      if (response !== 0 || context.lifecycle.quitting) return;
+      if (!(await asksToLeaveFor(version)) || context.lifecycle.quitting) return;
       confirmed = true;
       log.info('update.apply', { version });
       context.update.updateFeedback = { phase: 'installing' };
