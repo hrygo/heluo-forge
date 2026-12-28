@@ -29,6 +29,7 @@
   max-width: min(440px, calc(100% - 32px));
   padding: 8px 14px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--fmail-hairline) solid var(--fmail-border-strong);
   background: var(--fmail-overlay);
   color: var(--fmail-text);
@@ -128,6 +129,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--fmail-accent-bg);
   border: var(--fmail-hairline) solid var(--fmail-accent-border);
   color: var(--fmail-accent-fg);
@@ -355,6 +357,7 @@
   height: 7px;
   flex-shrink: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--fmail-accent);
   animation: fmail-skeleton-pulse 1200ms var(--fmail-ease) infinite;
 }
@@ -422,6 +425,7 @@
   flex-shrink: 0;
   padding: 2px 8px;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--fmail-surface);
   border: var(--fmail-hairline) solid var(--fmail-border);
   font-size: 11.5px;
@@ -507,6 +511,7 @@
   height: 19px;
   flex-shrink: 0;
   border-radius: 999px;
+  corner-shape: round;
   background: var(--fmail-surface);
   border: var(--fmail-hairline) solid var(--fmail-accent-border);
   color: var(--fmail-accent-fg);
@@ -538,6 +543,7 @@
   width: 14px;
   height: 14px;
   border-radius: 999px;
+  corner-shape: round;
   border: 1.75px solid currentColor;
   border-right-color: transparent;
   animation: fmail-auth-spin 0.75s linear infinite;
@@ -674,6 +680,7 @@
   gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 11px;
   line-height: 16px;
   border: var(--fmail-hairline) solid var(--fmail-border);
@@ -686,6 +693,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: currentColor;
 }
 
@@ -794,9 +802,11 @@
   transition: background-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);
 }
 
-.fmail-preset-btn:hover {
-  background: var(--fmail-hover);
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-preset-btn:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-preset-btn[data-active="true"] {
@@ -837,8 +847,10 @@
   padding: 4px 0;
 }
 
-.fmail-diag-summary:hover {
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-diag-summary:hover {
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-diag-body {
@@ -945,9 +957,11 @@
   padding: 0;
 }
 
-.fmail-btn:hover:not(:disabled) {
-  background: var(--fmail-hover);
-  border-color: var(--fmail-border-strong);
+@media (hover: hover) {
+  .fmail-btn:hover:not(:disabled) {
+    background: var(--fmail-hover);
+    border-color: var(--fmail-border-strong);
+  }
 }
 
 .fmail-btn:active:not(:disabled) {
@@ -960,9 +974,11 @@
   border-color: var(--fmail-button-primary);
 }
 
-.fmail-btn[data-variant="primary"]:hover:not(:disabled) {
-  background: var(--fmail-button-primary-hover);
-  border-color: var(--fmail-button-primary-hover);
+@media (hover: hover) {
+  .fmail-btn[data-variant="primary"]:hover:not(:disabled) {
+    background: var(--fmail-button-primary-hover);
+    border-color: var(--fmail-button-primary-hover);
+  }
 }
 
 .fmail-btn[data-variant="accent"] {
@@ -971,9 +987,11 @@
   border-color: var(--fmail-accent-border);
 }
 
-.fmail-btn[data-variant="accent"]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--fmail-accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--fmail-accent) 42%, transparent);
+@media (hover: hover) {
+  .fmail-btn[data-variant="accent"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--fmail-accent) 16%, transparent);
+    border-color: color-mix(in srgb, var(--fmail-accent) 42%, transparent);
+  }
 }
 
 .fmail-btn[data-variant="danger"] {
@@ -982,8 +1000,10 @@
   border-color: var(--fmail-danger-border);
 }
 
-.fmail-btn[data-variant="danger"]:hover:not(:disabled) {
-  background: var(--fmail-danger-hover-bg);
+@media (hover: hover) {
+  .fmail-btn[data-variant="danger"]:hover:not(:disabled) {
+    background: var(--fmail-danger-hover-bg);
+  }
 }
 
 .fmail-btn[data-variant="ghost"] {
@@ -992,9 +1012,11 @@
   color: var(--fmail-text-muted);
 }
 
-.fmail-btn[data-variant="ghost"]:hover:not(:disabled) {
-  background: var(--fmail-hover);
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-btn[data-variant="ghost"]:hover:not(:disabled) {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-btn:disabled {
@@ -1063,9 +1085,14 @@
   transition: background-color 100ms var(--fmail-ease);
 }
 
-.fmail-folder-option:hover,
 .fmail-folder-option[data-selected="true"] {
   background: var(--fmail-hover);
+}
+
+@media (hover: hover) {
+  .fmail-folder-option:hover {
+    background: var(--fmail-hover);
+  }
 }
 
 .fmail-folder-option-label {
@@ -1148,9 +1175,11 @@
   line-height: 1;
 }
 
-.fmail-search-clear:hover {
-  background: var(--fmail-hover);
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-search-clear:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-filter-pill {
@@ -1160,6 +1189,7 @@
   height: 24px;
   padding: 0 9px;
   border-radius: 999px;
+  corner-shape: round;
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface);
   color: var(--fmail-text-muted);
@@ -1169,9 +1199,11 @@
   transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
 }
 
-.fmail-filter-pill:hover {
-  background: var(--fmail-hover);
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-filter-pill:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-filter-pill[data-active="true"] {

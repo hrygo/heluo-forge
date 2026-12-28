@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { CountText } from '@heluo/forge-ui/patterns';
+import { CountText, UnifiedBannerSlot, type BannerItem } from '@heluo/forge-ui/patterns';
 import { BriefingDrawer } from './BriefingDrawer.tsx';
 import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
@@ -994,24 +994,60 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   const authCopy = authCopyFor(auth, snap.iamDenied);
   const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
+  const banners: BannerItem[] = [];
+  if (!isConnected) {
+    banners.push({
+      id: 'auth-status',
+      level: 'p1',
+      message: authCopy.text,
+      action: auth?.state === 'authorizing' ? (
+        <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
+          取消
+        </button>
+      ) : authCopy.mode === 'start' && authCopy.actionLabel ? (
+        <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
+          {authCopy.actionLabel}
+        </button>
+      ) : authCopy.mode === 'refresh' && authCopy.actionLabel ? (
+        <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
+          {authCopy.actionLabel}
+        </button>
+      ) : undefined,
+    });
+  }
+  if (snap.offline) {
+    banners.push({
+      id: 'offline',
+      level: 'p2',
+      message: '当前网络不可用，正在保留当前编辑内容并自动重连。',
+    });
+  }
+  if (showLegacyConflict) {
+    banners.push({
+      id: 'legacy-conflict',
+      level: 'p3',
+      message: (
+        <span data-testid="fmail-legacy-conflict-banner">
+          检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。
+        </span>
+      ),
+      action: (
+        <>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+            重新检测
+          </button>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLegacyBannerDismissed(true)}>
+            关闭
+          </button>
+        </>
+      ),
+    });
+  }
 
   return (
     <div className="fmail-root" data-fui-scope="">
       {snap.statusMessage ? (
         <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
-      ) : null}
-      {showLegacyConflict ? (
-        <div className="fmail-legacy-banner" role="status" data-testid="fmail-legacy-conflict-banner">
-          <span>检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
-          <span className="fmail-topbar-right">
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
-              重新检测
-            </button>
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLegacyBannerDismissed(true)}>
-              关闭
-            </button>
-          </span>
-        </div>
       ) : null}
 
       <header className="fmail-topbar">
@@ -1099,32 +1135,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         </div>
       </header>
 
-      {!isConnected ? (
-        <div className="fmail-banner" role="status">
-          <span>{authCopy.text}</span>
-          <div className="fmail-topbar-right">
-            {auth?.state === 'authorizing' ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
-                取消
-              </button>
-            ) : authCopy.mode === 'start' && authCopy.actionLabel ? (
-              <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
-                {authCopy.actionLabel}
-              </button>
-            ) : authCopy.mode === 'refresh' && authCopy.actionLabel ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
-                {authCopy.actionLabel}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {snap.offline ? (
-        <div className="fmail-banner fmail-offline-banner" role="status">
-          当前网络不可用，正在保留当前编辑内容并自动重连。
-        </div>
-      ) : null}
+      <UnifiedBannerSlot items={banners} />
 
       <SendJobStatus
         jobs={jobs}

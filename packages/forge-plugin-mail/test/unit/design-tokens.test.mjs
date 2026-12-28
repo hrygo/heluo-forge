@@ -8,7 +8,9 @@ import {
   assertAccessibilityAndIme,
   assertDualThemeWcagContrast,
   assertGeometryAndElevation,
+  assertHoverAndReducedMotion,
   assertLiveDswTokens,
+  assertNoTechnicalJargon,
   assertStyleLifecycleDisposal,
   assertZeroBareColors,
 } from '@heluo/forge-ui/testing';
@@ -79,9 +81,23 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   assertStyleLifecycleDisposal(clientSrc);
   assertAccessibilityAndIme(clientSrc);
 
-  // Geometry & elevation guards on all newly added CSS modules.
-  for (const name of ['capsule-overlay.css', 'workbench.css', 'chat-cards.css']) {
+  // Geometry & elevation guards on ALL CSS modules + hover/motion guard on combined sheet.
+  const cssFiles = readdirSync(CSS_DIR).filter((name) => name.endsWith('.css')).sort();
+  assert.ok(cssFiles.length >= 8, `expected at least 8 CSS modules, got ${cssFiles.length}`);
+  for (const name of cssFiles) {
     assertGeometryAndElevation(readFileSync(join(CSS_DIR, name), 'utf8'));
+  }
+  assertHoverAndReducedMotion(css, { requireHoverMedia: true, requireReducedMotion: true });
+  assert.equal(/::-webkit-scrollbar/u.test(css), false, 'self-drawn ::-webkit-scrollbar rules are forbidden (CORP-DSH-DESIGN-043)');
+  assert.ok(tokensCss.includes('--dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2)'), 'must bind host --dsh-scrollbar-thumb token');
+
+  // Zero internal technical jargon exposed in user-facing UI modules.
+  const uiDir = join(PKG_ROOT, 'src/ui');
+  for (const name of readdirSync(uiDir).filter((f) => f.endsWith('.tsx') || f.endsWith('.ts'))) {
+    const src = readFileSync(join(uiDir, name), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assertNoTechnicalJargon(src);
   }
 });
 

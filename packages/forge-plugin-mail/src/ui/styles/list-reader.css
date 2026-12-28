@@ -20,8 +20,10 @@
   transition: background-color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);
 }
 
-.fmail-root .fmail-list-item:hover {
-  background: var(--fmail-hover);
+@media (hover: hover) {
+  .fmail-root .fmail-list-item:hover {
+    background: var(--fmail-hover);
+  }
 }
 
 .fmail-root .fmail-list-item[data-selected="true"] {
@@ -68,16 +70,21 @@
     border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
 }
 
-.fmail-root .fmail-list-item:hover .fmail-list-read-toggle,
 .fmail-root .fmail-list-item:focus-within .fmail-list-read-toggle,
 .fmail-root .fmail-list-item[data-selected="true"] .fmail-list-read-toggle {
   opacity: 1;
 }
 
-.fmail-root .fmail-list-read-toggle:hover {
-  background: var(--fmail-surface);
-  border-color: var(--fmail-border);
-  color: var(--fmail-accent-fg);
+@media (hover: hover) {
+  .fmail-root .fmail-list-item:hover .fmail-list-read-toggle {
+    opacity: 1;
+  }
+
+  .fmail-root .fmail-list-read-toggle:hover {
+    background: var(--fmail-surface);
+    border-color: var(--fmail-border);
+    color: var(--fmail-accent-fg);
+  }
 }
 
 .fmail-root .fmail-list-row-head {
@@ -114,6 +121,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--fmail-accent);
 }
 
@@ -357,9 +365,11 @@
   transition: background-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
 }
 
-.fmail-root .fmail-copy-btn:hover {
-  background: var(--fmail-hover);
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-root .fmail-copy-btn:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-root .fmail-reader-recipients {
@@ -396,8 +406,10 @@
   transition: background-color 100ms var(--fmail-ease);
 }
 
-.fmail-root .fmail-inline-link:hover {
-  background: var(--fmail-hover);
+@media (hover: hover) {
+  .fmail-root .fmail-inline-link:hover {
+    background: var(--fmail-hover);
+  }
 }
 
 @container fmail-detail (max-width: 680px) {
@@ -461,8 +473,10 @@
   color: var(--fmail-text-muted);
 }
 
-.fmail-root .fmail-paper-toggle:hover {
-  color: var(--fmail-text);
+@media (hover: hover) {
+  .fmail-root .fmail-paper-toggle:hover {
+    color: var(--fmail-text);
+  }
 }
 
 .fmail-root .fmail-security-detail {

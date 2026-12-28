@@ -154,9 +154,11 @@
   transition: border-color 100ms var(--fmail-ease), background-color 100ms var(--fmail-ease);
 }
 
-.fmail-root .fmail-draft-row:hover {
-  border-color: var(--fmail-border-strong);
-  background: var(--fmail-hover);
+@media (hover: hover) {
+  .fmail-root .fmail-draft-row:hover {
+    border-color: var(--fmail-border-strong);
+    background: var(--fmail-hover);
+  }
 }
 
 .fmail-root .fmail-draft-item:disabled {
