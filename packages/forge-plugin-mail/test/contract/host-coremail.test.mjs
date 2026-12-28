@@ -552,7 +552,7 @@ test('host-coremail verifyMailboxOwner sends optionalAttrIds, falls back on FA_I
   assert.equal(okFallback.ok, true);
   assert.deepEqual(seenBodies[0], {
     attrIds: ['email'],
-    optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'],
+    optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'],
   });
   assert.deepEqual(seenBodies[1], { attrIds: ['email'] });
 
@@ -590,6 +590,90 @@ test('host-coremail verifyMailboxOwner sends optionalAttrIds, falls back on FA_I
     { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' },
   );
   assert.equal(seenBodies.length, 1);
+});
+
+test('regression: verifyMailboxOwner matches dn_email/user_at_domain across multi-address Coremail accounts and rejects mismatch or alt_email', async () => {
+  const events = [];
+  const cleared = [];
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_multi_secret',
+        cookieString: 'Coremail.sid=sid_multi_secret',
+        auth: 'sid_multi_secret',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_multi_secret`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition(hash) { cleared.push(hash); },
+  };
+  let responseVar = {};
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    onEvent: (ev) => events.push(ev),
+    fetchImpl: async () => new Response(JSON.stringify({ code: 'S_OK', var: responseVar }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+
+  // 1. Work-number dn_email matches alongside pinyin email/primary_email.
+  events.length = 0;
+  responseVar = { email: addr('alice'), primary_email: addr('alice'), dn_email: addr('100001') };
+  const okDn = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('100001') });
+  assert.equal(okDn.ok, true);
+  assert.equal(typeof okDn.verifiedAt, 'string');
+  const storedDn = await sessionStore.read(HASH);
+  assert.equal(storedDn.status, 'ok');
+  assert.equal(storedDn.session.canonicalEmail, addr('100001'));
+  assert.ok(events.some((e) => e.type === 'coremail.verify-owner' && e.status === 'alive' && e.hasEmail === true && e.field === 'var.dn_email' && e.mismatch === false));
+
+  // 2. Primary email matches on the same multi-address response.
+  events.length = 0;
+  const okPrimary = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(okPrimary.ok, true);
+  assert.ok(events.some((e) => e.type === 'coremail.verify-owner' && e.status === 'alive' && e.hasEmail === true && e.field === 'var.email' && e.mismatch === false));
+
+  // 3. Non-first field match (var.user_at_domain) proves no early break on first non-empty candidate.
+  events.length = 0;
+  responseVar = { email: addr('alice'), user_at_domain: addr('100001') };
+  const okUserAtDomain = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('100001') });
+  assert.equal(okUserAtDomain.ok, true);
+  assert.ok(events.some((e) => e.type === 'coremail.verify-owner' && e.status === 'alive' && e.hasEmail === true && e.field === 'var.user_at_domain' && e.mismatch === false));
+
+  // 4. True mismatch fails closed, clears partition, persists nothing, and leaks no PII/SID.
+  events.length = 0;
+  cleared.length = 0;
+  creds.store.clear();
+  responseVar = { email: addr('bob'), primary_email: addr('bob'), dn_email: addr('100002') };
+  const mismatch = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('100001') });
+  assert.deepEqual(mismatch, { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' });
+  assert.deepEqual(cleared, [HASH]);
+  assert.equal((await sessionStore.read(HASH)).status, 'absent');
+  assert.ok(events.some((e) => (
+    e.type === 'coremail.verify-owner'
+    && e.hasEmail === true
+    && e.mismatch === true
+    && e.fields === 'var.email,var.primary_email,var.dn_email'
+  )));
+  const dumpedMismatch = JSON.stringify(events);
+  assert.ok(!dumpedMismatch.includes('sid_multi_secret'));
+  assert.ok(!dumpedMismatch.includes(addr('bob')));
+  assert.ok(!dumpedMismatch.includes(addr('100002')));
+  assert.ok(!dumpedMismatch.includes(addr('100001')));
+
+  // 5. Non-authoritative alt_email is never trusted.
+  cleared.length = 0;
+  responseVar = { email: addr('bob'), alt_email: addr('100001') };
+  const altMismatch = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('100001') });
+  assert.deepEqual(altMismatch, { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' });
+  assert.deepEqual(cleared, [HASH]);
+  assert.equal((await sessionStore.read(HASH)).status, 'absent');
 });
 
 test('regression: abortAuth cancels post-window verifyMailboxOwner/write without clearing existing valid session', async () => {

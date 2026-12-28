@@ -397,9 +397,9 @@ export function createHostCoremailTransport({
 
   async function verifyMailboxOwner(candidateSession, expectedEmail) {
     const payloads = [
-      { attrIds: ['email'], optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] },
+      { attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] },
       { attrIds: ['email'] },
-      { optionalAttrIds: ['email', 'primary_email', 'user_at_domain'] },
+      { optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] },
     ];
     let res = null;
     for (const payload of payloads) {
@@ -421,26 +421,43 @@ export function createHostCoremailTransport({
     const candidates = [
       ['var.email', attrs?.email],
       ['var.primary_email', attrs?.primary_email],
+      ['var.dn_email', attrs?.dn_email],
+      ['var.dnemail', attrs?.dnemail],
       ['var.user_at_domain', attrs?.user_at_domain],
       ['var.mainEmail', attrs?.mainEmail],
       ['var.primaryEmail', attrs?.primaryEmail],
       ['data.email', res.data?.email],
     ];
-    let actual = '';
-    let field = null;
+    const expected = String(expectedEmail).trim().toLowerCase();
+    const presentFields = [];
+    let matchedField = null;
     for (const [name, value] of candidates) {
-      if (typeof value === 'string' && value.trim() !== '') {
-        actual = value.trim().toLowerCase();
-        field = name;
-        break;
+      if (typeof value !== 'string') continue;
+      const normalized = value.trim().toLowerCase();
+      if (!normalized) continue;
+      presentFields.push(name);
+      if (normalized === expected && matchedField === null) {
+        matchedField = name;
       }
     }
-    const expected = String(expectedEmail).trim().toLowerCase();
-    if (!actual || actual !== expected) {
-      onEvent({ type: 'coremail.verify-owner', status: 'alive', hasEmail: Boolean(actual), field, mismatch: true });
+    if (matchedField === null) {
+      onEvent({
+        type: 'coremail.verify-owner',
+        status: 'alive',
+        hasEmail: presentFields.length > 0,
+        field: presentFields[0] ?? null,
+        fields: presentFields.join(','),
+        mismatch: true,
+      });
       return { ok: false, mismatch: true };
     }
-    onEvent({ type: 'coremail.verify-owner', status: 'alive', hasEmail: true, field, mismatch: false });
+    onEvent({
+      type: 'coremail.verify-owner',
+      status: 'alive',
+      hasEmail: true,
+      field: matchedField,
+      mismatch: false,
+    });
     return { ok: true };
   }
 

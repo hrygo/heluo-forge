@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
 | 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
-| 版本 | V1.1.1 |
+| 版本 | V1.1.2 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -136,7 +136,7 @@ flowchart TD
 
 - **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 对接 DSH 唯一权威凭据接口 `resolve(ref)`、`set(ref, value)` 与 `unset(ref)`，将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下。缺失 `resolve`/`set` 接口、返回非字符串值、缺版本、未知版本、JSON 损坏或解密失败均 fail-closed 视为不可用，不自动清空已存凭据。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
 - **引用名不是访问控制**：`accountHash` 与引用名只做数据分区；同一 Host 进程的同权插件可通过共享 `ctx.credentials` 按引用名读取或覆盖该会话值。本设计保证 Client 渲染层、日志、审计、错误体与工具面不接触 `sid`/Cookie，不宣称对同权 Host 插件隔离；须在威胁模型中接受并复核该残余风险。
-- **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'user_at_domain'] }`。归属地址按 `var.email` → `var.primary_email` → `var.user_at_domain` → `var.mainEmail` → `var.primaryEmail` → `data.email` 顺序读取并严格比对 `canonicalEmail`；缺失或不一致一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
+- **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] }`。归属判定遍历全部权威邮箱属性（`var.email`、`var.primary_email`、`var.dn_email`、`var.dnemail`、`var.user_at_domain`、`var.mainEmail`、`var.primaryEmail`、`data.email`），任意一项规范化后与 `canonicalEmail` 精确相等即通过（支持工号推导的 `canonicalEmail` 命中 Coremail 工号目录邮箱 `dn_email` 并与拼音主邮箱共存），严禁采信 `alt_email` 等非权威外部邮箱属性。全部缺失或均不一致时一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`；脱敏诊断事件仅记录命中的字段名或已返回字段名列表，不记录任何邮箱地址或凭据。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
 - **受控传输层（`src/transport/host-coremail.mjs`）**：
   - 所有 Coremail HTTP 请求统一在此发起，插件领域层、路由层、Client 渲染层、日志、审计与后续工具面严禁接触 `sid` 或 `cookieString`；
   - 强制锁死请求 Origin === `plugin.mail.webmailUrl` Origin；
