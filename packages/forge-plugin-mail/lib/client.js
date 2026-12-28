@@ -50,10 +50,10 @@ __export(client_exports, {
   injectMailStyles: () => injectMailStyles
 });
 module.exports = __toCommonJS(client_exports);
-var React10 = __toESM(require("react"), 1);
+var React11 = __toESM(require("react"), 1);
 
 // src/ui/App.tsx
-var React8 = __toESM(require("react"), 1);
+var React9 = __toESM(require("react"), 1);
 
 // src/ui/Compose.tsx
 var React3 = __toESM(require("react"), 1);
@@ -797,8 +797,289 @@ function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, 
   ] });
 }
 
-// src/ui/DraftsPanel.tsx
+// src/ui/ConnectCard.tsx
 var React4 = __toESM(require("react"), 1);
+
+// src/ui/types.ts
+var SEND_JOB_LABELS = {
+  pending_undo: "\u5F85\u53D1\u9001\uFF08\u53EF\u64A4\u9500\uFF09",
+  ready: "\u51C6\u5907\u6295\u9012",
+  cancelled: "\u5DF2\u53D6\u6D88\u53D1\u9001",
+  expired_unsent: "\u5DF2\u8FC7\u671F\u672A\u53D1\u9001",
+  sending: "\u6295\u9012\u4E2D",
+  failed_known: "\u53D1\u9001\u5931\u8D25\uFF08\u672A\u53D1\u51FA\uFF09",
+  sent: "\u5DF2\u4EA4\u90AE\u4EF6\u670D\u52A1\u5668",
+  sent_unknown: "\u53D1\u9001\u7ED3\u679C\u5F85\u786E\u8BA4"
+};
+function authCopyFor(auth, iamDenied) {
+  if (iamDenied) {
+    return { text: "\u8BF7\u5148\u767B\u5F55\u4F01\u4E1A\u8D26\u53F7\u3002", actionLabel: null, mode: "iam" };
+  }
+  if (!auth) {
+    return { text: "\u6B63\u5728\u68C0\u67E5\u90AE\u7BB1\u8FDE\u63A5\u2026", actionLabel: null, mode: "none" };
+  }
+  if (auth.state === "authorizing") {
+    return { text: "\u5DF2\u6253\u5F00\u767B\u5F55\u7A97\u53E3\uFF0C\u8BF7\u5728\u5B98\u65B9\u9875\u9762\u8F93\u5165\u5BC6\u7801\u5E76\u5B8C\u6210\u9996\u767B\u9A8C\u8BC1\u3002", actionLabel: "\u53D6\u6D88", mode: "none" };
+  }
+  if (auth.state === "connected") {
+    return { text: "\u4F01\u4E1A\u90AE\u7BB1\u5DF2\u8FDE\u63A5\u3002", actionLabel: null, mode: "none" };
+  }
+  if (auth.state === "needs-login") {
+    switch (auth.reason) {
+      case "session-expired":
+        return { text: "\u90AE\u7BB1\u8FDE\u63A5\u5DF2\u8FC7\u671F\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u540E\u7EE7\u7EED\u3002", actionLabel: "\u91CD\u65B0\u9A8C\u8BC1", mode: "start" };
+      case "cancelled":
+        return { text: "\u5DF2\u53D6\u6D88\u767B\u5F55\uFF0C\u53EF\u968F\u65F6\u91CD\u65B0\u8FDE\u63A5\u3002", actionLabel: "\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1", mode: "start" };
+      case "timeout":
+        return { text: "\u767B\u5F55\u7A97\u53E3\u5DF2\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u5C1D\u8BD5\u3002", actionLabel: "\u91CD\u65B0\u767B\u5F55", mode: "start" };
+      case "network":
+        return { text: "\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u8BF7\u68C0\u67E5\u529E\u516C\u7F51\u7EDC\u6216 VPN \u540E\u91CD\u8BD5\u3002", actionLabel: "\u91CD\u8BD5", mode: "start" };
+      default:
+        return { text: "\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u5F00\u59CB\u67E5\u770B\u4F01\u4E1A\u90AE\u4EF6\u3002", actionLabel: "\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1", mode: "start" };
+    }
+  }
+  switch (auth.reason) {
+    case "config-missing":
+      return { text: "\u4F01\u4E1A\u90AE\u7BB1\u8FDE\u63A5\u5C1A\u672A\u914D\u7F6E\u5B8C\u6210\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u3002", actionLabel: null, mode: "none" };
+    case "email-unmapped":
+      return { text: "\u5F53\u524D\u4F01\u4E1A\u8D26\u53F7\u5C1A\u672A\u5173\u8054\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u3002", actionLabel: null, mode: "none" };
+    case "account-mismatch":
+      return {
+        text: "\u5F53\u524D\u8D26\u53F7\u4E0E\u90AE\u7BB1\u5F52\u5C5E\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1\uFF1B\u5982\u4ECD\u65E0\u6CD5\u8FDE\u63A5\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u6838\u5BF9\u3002",
+        actionLabel: "\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1",
+        mode: "start"
+      };
+    default:
+      return { text: "\u90AE\u7BB1\u8FDE\u63A5\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", actionLabel: "\u91CD\u8BD5\u72B6\u6001", mode: "refresh" };
+  }
+}
+
+// src/ui/ConnectCard.tsx
+function resolveStatusTone(auth, iamDenied) {
+  if (iamDenied) return "neutral";
+  if (!auth) return "neutral";
+  if (auth.state === "authorizing") return "info";
+  if (auth.state === "needs-login") {
+    if (auth.reason === "cancelled" || auth.reason === "timeout" || auth.reason === "network" || auth.reason === "session-expired") {
+      return "warn";
+    }
+    return "neutral";
+  }
+  if (auth.reason === "account-mismatch") return "danger";
+  if (auth.reason === "config-missing" || auth.reason === "email-unmapped") return "warn";
+  return "neutral";
+}
+function BrandMailMark({ authorizing = false }) {
+  return /* @__PURE__ */ jsxs("div", { className: "fmail-auth-brand", "data-authorizing": authorizing ? "true" : void 0, "aria-hidden": "true", children: [
+    authorizing ? /* @__PURE__ */ jsx("span", { className: "fmail-auth-brand-pulse" }) : null,
+    /* @__PURE__ */ jsxs(
+      "svg",
+      {
+        xmlns: "http://www.w3.org/2000/svg",
+        width: "30",
+        height: "30",
+        viewBox: "0 0 320 320",
+        fill: "none",
+        className: "fmail-auth-brand-svg",
+        children: [
+          /* @__PURE__ */ jsx("defs", { children: /* @__PURE__ */ jsxs("linearGradient", { id: "fmailConnectBrandGrad", x1: "15%", y1: "10%", x2: "85%", y2: "90%", children: [
+            /* @__PURE__ */ jsx("stop", { offset: "0%", stopColor: "#2563EB" }),
+            /* @__PURE__ */ jsx("stop", { offset: "70%", stopColor: "#0284C7" }),
+            /* @__PURE__ */ jsx("stop", { offset: "100%", stopColor: "#0891B2" })
+          ] }) }),
+          /* @__PURE__ */ jsx(
+            "rect",
+            {
+              x: "34",
+              y: "66",
+              width: "252",
+              height: "188",
+              rx: "30",
+              stroke: "url(#fmailConnectBrandGrad)",
+              strokeWidth: "24",
+              strokeLinejoin: "round"
+            }
+          ),
+          /* @__PURE__ */ jsx(
+            "path",
+            {
+              d: "M44 90L160 176L276 90",
+              stroke: "url(#fmailConnectBrandGrad)",
+              strokeWidth: "24",
+              strokeLinecap: "round",
+              strokeLinejoin: "round"
+            }
+          )
+        ]
+      }
+    )
+  ] });
+}
+function IconMailSmall() {
+  return /* @__PURE__ */ jsxs("svg", { width: "15", height: "15", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx("rect", { x: "1.75", y: "3.25", width: "12.5", height: "9.5", rx: "1.75" }),
+    /* @__PURE__ */ jsx("path", { d: "M2.25 4.25 8 8.4l5.75-4.15" })
+  ] });
+}
+function IconLockSmall() {
+  return /* @__PURE__ */ jsxs("svg", { width: "12", height: "12", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx("rect", { x: "3.25", y: "7.25", width: "9.5", height: "6.5", rx: "1.5" }),
+    /* @__PURE__ */ jsx("path", { d: "M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2" })
+  ] });
+}
+function IconShieldSmall() {
+  return /* @__PURE__ */ jsxs("svg", { width: "14", height: "14", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx("path", { d: "M8 1.75 13 3.6v4.15c0 3.05-2.08 5.42-5 6.5-2.92-1.08-5-3.45-5-6.5V3.6L8 1.75Z" }),
+    /* @__PURE__ */ jsx("path", { d: "m5.8 8.1 1.5 1.5 3-3.2" })
+  ] });
+}
+function IconStatus({ tone }) {
+  if (tone === "info") {
+    return /* @__PURE__ */ jsxs("svg", { width: "14", height: "14", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+      /* @__PURE__ */ jsx("circle", { cx: "8", cy: "8", r: "6" }),
+      /* @__PURE__ */ jsx("path", { d: "M8 7.3v3.2" }),
+      /* @__PURE__ */ jsx("circle", { cx: "8", cy: "5.1", r: "0.6", fill: "currentColor", stroke: "none" })
+    ] });
+  }
+  if (tone === "danger") {
+    return /* @__PURE__ */ jsxs("svg", { width: "14", height: "14", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+      /* @__PURE__ */ jsx("circle", { cx: "8", cy: "8", r: "6" }),
+      /* @__PURE__ */ jsx("path", { d: "m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4" })
+    ] });
+  }
+  return /* @__PURE__ */ jsxs("svg", { width: "14", height: "14", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.5", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx("path", { d: "M8 2.1 14 13H2L8 2.1Z" }),
+    /* @__PURE__ */ jsx("path", { d: "M8 6.4v3" }),
+    /* @__PURE__ */ jsx("circle", { cx: "8", cy: "11.2", r: "0.55", fill: "currentColor", stroke: "none" })
+  ] });
+}
+function IconWifiOff() {
+  return /* @__PURE__ */ jsxs("svg", { width: "13", height: "13", viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+    /* @__PURE__ */ jsx("path", { d: "M2.2 2.2 13.8 13.8" }),
+    /* @__PURE__ */ jsx("path", { d: "M1.8 6.1a9.4 9.4 0 0 1 3.7-2m3.4-.3a9.4 9.4 0 0 1 5.3 2.3" }),
+    /* @__PURE__ */ jsx("path", { d: "M4.2 8.7a5.7 5.7 0 0 1 2.1-1.1m3.3.2a5.7 5.7 0 0 1 2.2 1" }),
+    /* @__PURE__ */ jsx("circle", { cx: "8", cy: "12.2", r: "0.9", fill: "currentColor", stroke: "none" })
+  ] });
+}
+function ConnectCard({
+  initialized,
+  auth,
+  iamDenied,
+  offline,
+  headingRef,
+  loginButtonRef,
+  onStartAuth,
+  onCancelAuth,
+  onRefresh
+}) {
+  const [submitting, setSubmitting] = React4.useState(false);
+  React4.useEffect(() => {
+    setSubmitting(false);
+  }, [auth?.state, auth?.reason, iamDenied]);
+  if (!initialized) {
+    return /* @__PURE__ */ jsx("div", { className: "fmail-root fmail-auth-stage", children: /* @__PURE__ */ jsxs("div", { className: "fmail-auth-card fmail-auth-card-skeleton", "aria-busy": "true", children: [
+      /* @__PURE__ */ jsxs("div", { className: "fmail-auth-header", children: [
+        /* @__PURE__ */ jsx(BrandMailMark, {}),
+        /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-line fmail-skeleton-title" }),
+        /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-line fmail-skeleton-sm" })
+      ] }),
+      /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-block" }),
+      /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-btn" }),
+      /* @__PURE__ */ jsx("span", { role: "status", "aria-live": "polite", className: "fmail-auth-checking-label", children: "\u6B63\u5728\u68C0\u67E5\u90AE\u7BB1\u8FDE\u63A5\u2026" })
+    ] }) });
+  }
+  const copy = authCopyFor(auth, iamDenied);
+  const isInitial = !iamDenied && auth?.state === "needs-login" && (!auth.reason || auth.reason === "initial");
+  const isAuthorizing = !iamDenied && auth?.state === "authorizing";
+  const showStatusCallout = !isInitial && !isAuthorizing;
+  const tone = resolveStatusTone(auth, iamDenied);
+  const showIdentity = Boolean(auth?.email && !iamDenied);
+  const showTrustFooter = !iamDenied && (auth?.state === "needs-login" || auth?.state === "authorizing");
+  const handleStart = () => {
+    if (submitting) return;
+    setSubmitting(true);
+    onStartAuth();
+  };
+  return /* @__PURE__ */ jsx("div", { className: "fmail-root fmail-auth-stage", children: /* @__PURE__ */ jsxs("section", { className: "fmail-auth-card", "aria-labelledby": "fmail-connect-heading", children: [
+    /* @__PURE__ */ jsxs("header", { className: "fmail-auth-header", children: [
+      /* @__PURE__ */ jsx(BrandMailMark, { authorizing: isAuthorizing }),
+      /* @__PURE__ */ jsx("h1", { id: "fmail-connect-heading", className: "fmail-auth-title", ref: headingRef, tabIndex: -1, children: "\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1" }),
+      isAuthorizing ? /* @__PURE__ */ jsxs("p", { role: "status", "aria-live": "polite", className: "fmail-auth-subtitle fmail-auth-subtitle-live", children: [
+        /* @__PURE__ */ jsx("span", { className: "fmail-auth-live-dot", "aria-hidden": "true" }),
+        /* @__PURE__ */ jsx("span", { children: "\u5DF2\u6253\u5F00\u767B\u5F55\u7A97\u53E3\uFF0C\u6B63\u5728\u7B49\u5F85\u9A8C\u8BC1" }),
+        /* @__PURE__ */ jsxs("span", { className: "fmail-sr-only", children: [
+          "\u3002",
+          copy.text
+        ] })
+      ] }) : /* @__PURE__ */ jsx(
+        "p",
+        {
+          role: isInitial ? "status" : void 0,
+          "aria-live": isInitial ? "polite" : void 0,
+          className: "fmail-auth-subtitle",
+          children: "\u4F7F\u7528\u5F53\u524D\u4F01\u4E1A\u8EAB\u4EFD\u5B89\u5168\u63A5\u5165\u4E2A\u4EBA\u5DE5\u4F5C\u90AE\u7BB1\u3002"
+        }
+      )
+    ] }),
+    showIdentity && auth?.email ? /* @__PURE__ */ jsxs("div", { className: "fmail-auth-identity", "aria-label": "\u5DF2\u81EA\u52A8\u5339\u914D\u7684\u4F01\u4E1A\u90AE\u7BB1\u8D26\u53F7", children: [
+      /* @__PURE__ */ jsx("span", { className: "fmail-auth-identity-icon", children: /* @__PURE__ */ jsx(IconMailSmall, {}) }),
+      /* @__PURE__ */ jsx("span", { className: "fmail-auth-identity-email", children: auth.email }),
+      /* @__PURE__ */ jsxs("span", { className: "fmail-auth-identity-tag", children: [
+        /* @__PURE__ */ jsx(IconLockSmall, {}),
+        /* @__PURE__ */ jsx("span", { children: "\u5DF2\u81EA\u52A8\u5339\u914D" })
+      ] })
+    ] }) : null,
+    showStatusCallout ? /* @__PURE__ */ jsxs("div", { className: "fmail-auth-status", "data-tone": tone, role: "status", "aria-live": "polite", children: [
+      /* @__PURE__ */ jsx("span", { className: "fmail-auth-status-icon", children: /* @__PURE__ */ jsx(IconStatus, { tone }) }),
+      /* @__PURE__ */ jsx("span", { className: "fmail-auth-status-text", children: copy.text })
+    ] }) : null,
+    isAuthorizing ? /* @__PURE__ */ jsxs("ol", { className: "fmail-auth-steps", "aria-label": "\u767B\u5F55\u6B65\u9AA4", children: [
+      /* @__PURE__ */ jsxs("li", { className: "fmail-auth-step", children: [
+        /* @__PURE__ */ jsx("span", { className: "fmail-auth-step-dot", children: "1" }),
+        /* @__PURE__ */ jsx("span", { children: "\u5728\u5B98\u65B9\u9875\u9762\u8F93\u5165\u5BC6\u7801\u5E76\u5B8C\u6210\u9996\u767B\u9A8C\u8BC1" })
+      ] }),
+      /* @__PURE__ */ jsxs("li", { className: "fmail-auth-step", children: [
+        /* @__PURE__ */ jsx("span", { className: "fmail-auth-step-dot", children: "2" }),
+        /* @__PURE__ */ jsx("span", { children: "\u5B8C\u6210\u540E\u7A97\u53E3\u81EA\u52A8\u5173\u95ED\u5E76\u8FDB\u5165\u90AE\u7BB1" })
+      ] })
+    ] }) : null,
+    offline ? /* @__PURE__ */ jsxs("p", { role: "status", className: "fmail-offline-note", children: [
+      /* @__PURE__ */ jsx(IconWifiOff, {}),
+      /* @__PURE__ */ jsx("span", { children: "\u5F53\u524D\u7F51\u7EDC\u4E0D\u53EF\u7528\uFF0C\u8FDE\u63A5\u6062\u590D\u540E\u4F1A\u81EA\u52A8\u91CD\u65B0\u68C0\u67E5\u3002" })
+    ] }) : null,
+    /* @__PURE__ */ jsx("div", { className: "fmail-auth-actions", children: isAuthorizing ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-auth-cta", onClick: onCancelAuth, children: "\u53D6\u6D88" }) : copy.mode === "start" && copy.actionLabel ? /* @__PURE__ */ jsx(
+      "button",
+      {
+        ref: loginButtonRef,
+        type: "button",
+        className: "fmail-btn fmail-auth-cta",
+        "data-variant": "primary",
+        disabled: submitting,
+        onClick: handleStart,
+        children: submitting ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+          /* @__PURE__ */ jsx("span", { className: "fmail-btn-spinner", "aria-hidden": "true" }),
+          /* @__PURE__ */ jsx("span", { children: "\u6B63\u5728\u6253\u5F00\u767B\u5F55\u7A97\u53E3\u2026" })
+        ] }) : copy.actionLabel
+      }
+    ) : copy.mode === "refresh" && copy.actionLabel ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-auth-cta", onClick: onRefresh, children: copy.actionLabel }) : !auth && !iamDenied ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-auth-cta", onClick: onRefresh, children: "\u91CD\u8BD5" }) : null }),
+    showTrustFooter && !isAuthorizing ? /* @__PURE__ */ jsxs("footer", { className: "fmail-auth-trust", "aria-label": "\u5B89\u5168\u8BF4\u660E", children: [
+      /* @__PURE__ */ jsxs("div", { className: "fmail-auth-trust-row", children: [
+        /* @__PURE__ */ jsx("span", { className: "fmail-auth-trust-icon", children: /* @__PURE__ */ jsx(IconShieldSmall, {}) }),
+        /* @__PURE__ */ jsx("span", { children: "\u90AE\u7BB1\u8D26\u53F7\u7531\u4F01\u4E1A\u8EAB\u4EFD\u81EA\u52A8\u786E\u5B9A\uFF0C\u767B\u5F55\u53EA\u5728\u5B98\u65B9\u9875\u9762\u8FDB\u884C" })
+      ] }),
+      /* @__PURE__ */ jsxs("div", { className: "fmail-auth-trust-row", children: [
+        /* @__PURE__ */ jsx("span", { className: "fmail-auth-trust-icon", children: /* @__PURE__ */ jsx(IconLockSmall, {}) }),
+        /* @__PURE__ */ jsxs("span", { children: [
+          /* @__PURE__ */ jsx("span", { className: "fmail-nowrap", children: "\u5C0F\u539F Work" }),
+          " \u4E0D\u8BFB\u53D6\u3001\u4E0D\u4F20\u8F93\u4E5F\u4E0D\u4FDD\u5B58\u60A8\u7684\u90AE\u7BB1\u5BC6\u7801"
+        ] })
+      ] })
+    ] }) : null
+  ] }) });
+}
+
+// src/ui/DraftsPanel.tsx
+var React5 = __toESM(require("react"), 1);
 var KIND_LABEL = {
   new: "\u65B0\u90AE\u4EF6",
   reply: "\u56DE\u590D",
@@ -810,8 +1091,8 @@ function formatUpdatedAt(iso) {
   return Number.isNaN(time) ? "" : new Date(time).toLocaleString("zh-CN");
 }
 function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }) {
-  const dialogRef = React4.useRef(null);
-  const closeRef = React4.useRef(null);
+  const dialogRef = React5.useRef(null);
+  const closeRef = React5.useRef(null);
   useModalFocus(true, dialogRef, closeRef, onClose);
   return /* @__PURE__ */ jsx(
     "div",
@@ -862,19 +1143,19 @@ function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }) {
 }
 
 // src/ui/FolderPicker.tsx
-var React5 = __toESM(require("react"), 1);
+var React6 = __toESM(require("react"), 1);
 function folderLabel(folder) {
   return typeof folder.unreadCount === "number" ? `${folder.name} (${folder.unreadCount})` : folder.name;
 }
 function FolderPicker({ folders, activeFolderId, onSelect }) {
-  const [open, setOpen] = React5.useState(false);
-  const rootRef = React5.useRef(null);
-  const triggerRef = React5.useRef(null);
-  const menuRef = React5.useRef(null);
-  const listboxId = React5.useId();
+  const [open, setOpen] = React6.useState(false);
+  const rootRef = React6.useRef(null);
+  const triggerRef = React6.useRef(null);
+  const menuRef = React6.useRef(null);
+  const listboxId = React6.useId();
   const active = folders.find((folder) => folder.id === activeFolderId) ?? folders[0];
   const options = folders;
-  React5.useEffect(() => {
+  React6.useEffect(() => {
     if (!open) return void 0;
     const timer = window.setTimeout(() => {
       const selected = menuRef.current?.querySelector('[role="option"][aria-selected="true"]');
@@ -971,7 +1252,7 @@ function FolderPicker({ folders, activeFolderId, onSelect }) {
 }
 
 // src/ui/MailList.tsx
-var React6 = __toESM(require("react"), 1);
+var React7 = __toESM(require("react"), 1);
 function formatShortTime(iso) {
   if (!iso) return "";
   const date = new Date(iso);
@@ -990,9 +1271,9 @@ function MailList({
   syncing = false,
   connected = true
 }) {
-  const listRef = React6.useRef(null);
-  const prevSelectedIdRef = React6.useRef(null);
-  React6.useEffect(() => {
+  const listRef = React7.useRef(null);
+  const prevSelectedIdRef = React7.useRef(null);
+  React7.useEffect(() => {
     if (!selectedId) {
       prevSelectedIdRef.current = null;
       return;
@@ -1179,63 +1460,7 @@ function Reader({ message, loading, onBack, onReply }) {
 }
 
 // src/ui/SendJobStatus.tsx
-var React7 = __toESM(require("react"), 1);
-
-// src/ui/types.ts
-var SEND_JOB_LABELS = {
-  pending_undo: "\u5F85\u53D1\u9001\uFF08\u53EF\u64A4\u9500\uFF09",
-  ready: "\u51C6\u5907\u6295\u9012",
-  cancelled: "\u5DF2\u53D6\u6D88\u53D1\u9001",
-  expired_unsent: "\u5DF2\u8FC7\u671F\u672A\u53D1\u9001",
-  sending: "\u6295\u9012\u4E2D",
-  failed_known: "\u53D1\u9001\u5931\u8D25\uFF08\u672A\u53D1\u51FA\uFF09",
-  sent: "\u5DF2\u4EA4\u90AE\u4EF6\u670D\u52A1\u5668",
-  sent_unknown: "\u53D1\u9001\u7ED3\u679C\u5F85\u786E\u8BA4"
-};
-function authCopyFor(auth, iamDenied) {
-  if (iamDenied) {
-    return { text: "\u8BF7\u5148\u767B\u5F55\u4F01\u4E1A\u8D26\u53F7\u3002", actionLabel: null, mode: "iam" };
-  }
-  if (!auth) {
-    return { text: "\u6B63\u5728\u68C0\u67E5\u90AE\u7BB1\u8FDE\u63A5\u2026", actionLabel: null, mode: "none" };
-  }
-  if (auth.state === "authorizing") {
-    return { text: "\u5DF2\u6253\u5F00\u767B\u5F55\u7A97\u53E3\uFF0C\u8BF7\u5728\u5B98\u65B9\u9875\u9762\u8F93\u5165\u5BC6\u7801\u5E76\u5B8C\u6210\u9996\u767B\u9A8C\u8BC1\u3002", actionLabel: "\u53D6\u6D88", mode: "none" };
-  }
-  if (auth.state === "connected") {
-    return { text: "\u4F01\u4E1A\u90AE\u7BB1\u5DF2\u8FDE\u63A5\u3002", actionLabel: null, mode: "none" };
-  }
-  if (auth.state === "needs-login") {
-    switch (auth.reason) {
-      case "session-expired":
-        return { text: "\u90AE\u7BB1\u8FDE\u63A5\u5DF2\u8FC7\u671F\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u540E\u7EE7\u7EED\u3002", actionLabel: "\u91CD\u65B0\u9A8C\u8BC1", mode: "start" };
-      case "cancelled":
-        return { text: "\u5DF2\u53D6\u6D88\u767B\u5F55\uFF0C\u53EF\u968F\u65F6\u91CD\u65B0\u8FDE\u63A5\u3002", actionLabel: "\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1", mode: "start" };
-      case "timeout":
-        return { text: "\u767B\u5F55\u7A97\u53E3\u5DF2\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u5C1D\u8BD5\u3002", actionLabel: "\u91CD\u65B0\u767B\u5F55", mode: "start" };
-      case "network":
-        return { text: "\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u8BF7\u68C0\u67E5\u529E\u516C\u7F51\u7EDC\u6216 VPN \u540E\u91CD\u8BD5\u3002", actionLabel: "\u91CD\u8BD5", mode: "start" };
-      default:
-        return { text: "\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u5F00\u59CB\u67E5\u770B\u4F01\u4E1A\u90AE\u4EF6\u3002", actionLabel: "\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1", mode: "start" };
-    }
-  }
-  switch (auth.reason) {
-    case "config-missing":
-      return { text: "\u4F01\u4E1A\u90AE\u7BB1\u8FDE\u63A5\u5C1A\u672A\u914D\u7F6E\u5B8C\u6210\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u3002", actionLabel: null, mode: "none" };
-    case "email-unmapped":
-      return { text: "\u5F53\u524D\u4F01\u4E1A\u8D26\u53F7\u5C1A\u672A\u5173\u8054\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u3002", actionLabel: null, mode: "none" };
-    case "account-mismatch":
-      return {
-        text: "\u5F53\u524D\u8D26\u53F7\u4E0E\u90AE\u7BB1\u5F52\u5C5E\u4E0D\u4E00\u81F4\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1\uFF1B\u5982\u4ECD\u65E0\u6CD5\u8FDE\u63A5\uFF0C\u8BF7\u8054\u7CFB\u7BA1\u7406\u5458\u6838\u5BF9\u3002",
-        actionLabel: "\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1",
-        mode: "start"
-      };
-    default:
-      return { text: "\u90AE\u7BB1\u8FDE\u63A5\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002", actionLabel: "\u91CD\u8BD5\u72B6\u6001", mode: "refresh" };
-  }
-}
-
-// src/ui/SendJobStatus.tsx
+var React8 = __toESM(require("react"), 1);
 var NON_TERMINAL_STATES = /* @__PURE__ */ new Set(["pending_undo", "ready", "sending"]);
 var DISMISSIBLE_STATES = /* @__PURE__ */ new Set(["sent", "cancelled", "failed_known", "expired_unsent"]);
 function jobTone(state) {
@@ -1245,21 +1470,21 @@ function jobTone(state) {
   return "pending";
 }
 function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }) {
-  const [busyId, setBusyId] = React7.useState(null);
-  const [dismissedIds, setDismissedIds] = React7.useState([]);
-  const [now, setNow] = React7.useState(() => Date.now());
-  const jobsRef = React7.useRef(jobs);
+  const [busyId, setBusyId] = React8.useState(null);
+  const [dismissedIds, setDismissedIds] = React8.useState([]);
+  const [now, setNow] = React8.useState(() => Date.now());
+  const jobsRef = React8.useRef(jobs);
   jobsRef.current = jobs;
-  const onJobUpdatedRef = React7.useRef(onJobUpdated);
+  const onJobUpdatedRef = React8.useRef(onJobUpdated);
   onJobUpdatedRef.current = onJobUpdated;
   const nonTerminalIds = jobs.filter((j) => NON_TERMINAL_STATES.has(j.state)).map((j) => j.id).join(",");
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     const hasPending = jobs.some((j) => j.state === "pending_undo");
     if (!hasPending) return;
     const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [jobs]);
-  React7.useEffect(() => {
+  React8.useEffect(() => {
     if (!nonTerminalIds) return;
     let disposed = false;
     let polling = false;
@@ -1380,33 +1605,33 @@ function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }) {
 
 // src/ui/App.tsx
 function App({ store, panelActive = true, onOpenSettings }) {
-  const [snap, setSnap] = React8.useState(() => store.getSnapshot());
-  const [folders, setFolders] = React8.useState([]);
-  const [activeFolderId, setActiveFolderId] = React8.useState("");
-  const [messages, setMessages] = React8.useState([]);
-  const [nextCursor, setNextCursor] = React8.useState(null);
-  const [loadingMore, setLoadingMore] = React8.useState(false);
-  const [selectedId, setSelectedId] = React8.useState(null);
-  const [detail, setDetail] = React8.useState(null);
-  const [loadingList, setLoadingList] = React8.useState(false);
-  const [loadingDetail, setLoadingDetail] = React8.useState(false);
-  const [syncing, setSyncing] = React8.useState(false);
-  const [mobileView, setMobileView] = React8.useState("list");
-  const [composeDraft, setComposeDraft] = React8.useState(null);
-  const [jobs, setJobs] = React8.useState([]);
-  const [draftsOpen, setDraftsOpen] = React8.useState(false);
-  const [drafts, setDrafts] = React8.useState([]);
-  const [loadingDrafts, setLoadingDrafts] = React8.useState(false);
-  const [draftsError, setDraftsError] = React8.useState("");
-  const headingRef = React8.useRef(null);
-  const loginButtonRef = React8.useRef(null);
-  const prevAuthState = React8.useRef(null);
-  const composeDraftRef = React8.useRef(null);
-  React8.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
-  React8.useEffect(() => {
+  const [snap, setSnap] = React9.useState(() => store.getSnapshot());
+  const [folders, setFolders] = React9.useState([]);
+  const [activeFolderId, setActiveFolderId] = React9.useState("");
+  const [messages, setMessages] = React9.useState([]);
+  const [nextCursor, setNextCursor] = React9.useState(null);
+  const [loadingMore, setLoadingMore] = React9.useState(false);
+  const [selectedId, setSelectedId] = React9.useState(null);
+  const [detail, setDetail] = React9.useState(null);
+  const [loadingList, setLoadingList] = React9.useState(false);
+  const [loadingDetail, setLoadingDetail] = React9.useState(false);
+  const [syncing, setSyncing] = React9.useState(false);
+  const [mobileView, setMobileView] = React9.useState("list");
+  const [composeDraft, setComposeDraft] = React9.useState(null);
+  const [jobs, setJobs] = React9.useState([]);
+  const [draftsOpen, setDraftsOpen] = React9.useState(false);
+  const [drafts, setDrafts] = React9.useState([]);
+  const [loadingDrafts, setLoadingDrafts] = React9.useState(false);
+  const [draftsError, setDraftsError] = React9.useState("");
+  const headingRef = React9.useRef(null);
+  const loginButtonRef = React9.useRef(null);
+  const prevAuthState = React9.useRef(null);
+  const composeDraftRef = React9.useRef(null);
+  React9.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React9.useEffect(() => {
     void store.refreshBootstrap();
   }, [store]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (!snap.statusMessage) return void 0;
     const timer = window.setTimeout(() => store.announce(""), 3500);
     return () => window.clearTimeout(timer);
@@ -1415,7 +1640,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const auth = snap.bootstrap?.auth ?? null;
   const isConnected = !snap.iamDenied && auth?.state === "connected";
   const isExpired = !snap.iamDenied && auth?.state === "needs-login" && auth.reason === "session-expired";
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (auth?.state !== "authorizing") return;
     const deadline = Date.now() + 3e5;
     let timer = 0;
@@ -1438,7 +1663,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, [auth?.state, store]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (!isConnected) {
       detailReqIdRef.current += 1;
       listReqIdRef.current += 1;
@@ -1453,7 +1678,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       setComposeDraft(null);
     }
   }, [isConnected, snap.iamDenied]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     const nextState = auth?.state ?? null;
     if (prevAuthState.current === "authorizing" && nextState === "connected") {
       store.announce("\u4F01\u4E1A\u90AE\u7BB1\u5DF2\u8FDE\u63A5");
@@ -1464,16 +1689,16 @@ function App({ store, panelActive = true, onOpenSettings }) {
     }
     prevAuthState.current = nextState;
   }, [auth?.reason, auth?.state, store]);
-  const activeFolderIdRef = React8.useRef(activeFolderId);
+  const activeFolderIdRef = React9.useRef(activeFolderId);
   activeFolderIdRef.current = activeFolderId;
-  const nextCursorRef = React8.useRef(null);
-  const listReqIdRef = React8.useRef(0);
-  const detailReqIdRef = React8.useRef(0);
-  const creatingDraftRef = React8.useRef(false);
-  const syncingRef = React8.useRef(false);
-  const autoSyncRef = React8.useRef(false);
-  const draftsSeqRef = React8.useRef(0);
-  const loadFolderMessages = React8.useCallback(async (folderId, cursor = null, append = false) => {
+  const nextCursorRef = React9.useRef(null);
+  const listReqIdRef = React9.useRef(0);
+  const detailReqIdRef = React9.useRef(0);
+  const creatingDraftRef = React9.useRef(false);
+  const syncingRef = React9.useRef(false);
+  const autoSyncRef = React9.useRef(false);
+  const draftsSeqRef = React9.useRef(0);
+  const loadFolderMessages = React9.useCallback(async (folderId, cursor = null, append = false) => {
     const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
     if (append) setLoadingMore(true);
     else setLoadingList(true);
@@ -1505,7 +1730,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       }
     }
   }, [store]);
-  const loadMailbox = React8.useCallback(async () => {
+  const loadMailbox = React9.useCallback(async () => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch("/folders"),
       store.apiFetch("/send-jobs?limit=5")
@@ -1524,7 +1749,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     store.announce("\u6587\u4EF6\u5939\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     return null;
   }, [loadFolderMessages, store]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (!isConnected) {
       autoSyncRef.current = false;
       return void 0;
@@ -1547,7 +1772,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       cancelled = true;
     };
   }, [isConnected, loadMailbox, store]);
-  const openMessage = React8.useCallback(async (id) => {
+  const openMessage = React9.useCallback(async (id) => {
     const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
     setMobileView("reader");
@@ -1565,7 +1790,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [store]);
-  const handleSync = React8.useCallback(async () => {
+  const handleSync = React9.useCallback(async () => {
     if (syncingRef.current || !isConnected) return;
     syncingRef.current = true;
     setSyncing(true);
@@ -1582,7 +1807,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       setSyncing(false);
     }
   }, [isConnected, loadMailbox, store]);
-  const openDraftById = React8.useCallback(async (draftId) => {
+  const openDraftById = React9.useCallback(async (draftId) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return false;
@@ -1599,7 +1824,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     setComposeDraft(res.data);
     return true;
   }, [store]);
-  const openDraftFor = React8.useCallback(async (kind, sourceMessageId) => {
+  const openDraftFor = React9.useCallback(async (kind, sourceMessageId) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return;
@@ -1630,7 +1855,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       creatingDraftRef.current = false;
     }
   }, [store]);
-  const refreshDrafts = React8.useCallback(async () => {
+  const refreshDrafts = React9.useCallback(async () => {
     const seq = ++draftsSeqRef.current;
     setLoadingDrafts(true);
     setDraftsError("");
@@ -1644,11 +1869,11 @@ function App({ store, panelActive = true, onOpenSettings }) {
     }
     setLoadingDrafts(false);
   }, [store]);
-  const showDrafts = React8.useCallback(() => {
+  const showDrafts = React9.useCallback(() => {
     setDraftsOpen(true);
     void refreshDrafts();
   }, [refreshDrafts]);
-  const changeFolder = React8.useCallback((nextId) => {
+  const changeFolder = React9.useCallback((nextId) => {
     if (nextId === activeFolderIdRef.current) return;
     detailReqIdRef.current += 1;
     activeFolderIdRef.current = nextId;
@@ -1660,12 +1885,12 @@ function App({ store, panelActive = true, onOpenSettings }) {
     setNextCursor(null);
     void loadFolderMessages(nextId);
   }, [loadFolderMessages]);
-  const loadMoreMessages = React8.useCallback(() => {
+  const loadMoreMessages = React9.useCallback(() => {
     const cursor = nextCursorRef.current;
     if (!cursor || loadingMore) return;
     void loadFolderMessages(activeFolderIdRef.current, cursor, true);
   }, [loadFolderMessages, loadingMore]);
-  React8.useEffect(() => {
+  React9.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
     const onKeyDown = (event) => {
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1701,33 +1926,37 @@ function App({ store, panelActive = true, onOpenSettings }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId]);
   if (!snap.initialized) {
-    return /* @__PURE__ */ jsx("div", { className: "fmail-root", children: /* @__PURE__ */ jsxs("div", { className: "fmail-auth-card", "aria-busy": "true", children: [
-      /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-line fmail-skeleton-sm" }),
-      /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-line fmail-skeleton-md" }),
-      /* @__PURE__ */ jsx("span", { role: "status", "aria-live": "polite", className: "fmail-auth-copy", children: "\u6B63\u5728\u68C0\u67E5\u90AE\u7BB1\u8FDE\u63A5\u2026" })
-    ] }) });
+    return /* @__PURE__ */ jsx(
+      ConnectCard,
+      {
+        initialized: false,
+        auth: null,
+        iamDenied: false,
+        offline: false,
+        headingRef,
+        loginButtonRef,
+        onStartAuth: () => void store.startAuth(),
+        onCancelAuth: () => void store.cancelAuth(),
+        onRefresh: () => void store.refreshBootstrap()
+      }
+    );
   }
   const keepWorkspaceForDraft = Boolean(composeDraft);
   if (!isConnected && !isExpired && !keepWorkspaceForDraft) {
-    const copy = authCopyFor(auth, snap.iamDenied);
-    return /* @__PURE__ */ jsx("div", { className: "fmail-root", children: /* @__PURE__ */ jsxs("div", { className: "fmail-auth-card", children: [
-      /* @__PURE__ */ jsx("h1", { className: "fmail-title", ref: headingRef, tabIndex: -1, children: "\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1" }),
-      auth?.email && !snap.iamDenied ? /* @__PURE__ */ jsx("div", { className: "fmail-auth-email", children: auth.email }) : null,
-      /* @__PURE__ */ jsx("p", { role: "status", "aria-live": "polite", className: "fmail-auth-copy", children: copy.text }),
-      snap.offline ? /* @__PURE__ */ jsx("p", { role: "status", className: "fmail-offline-note", children: "\u5F53\u524D\u7F51\u7EDC\u4E0D\u53EF\u7528\uFF0C\u8FDE\u63A5\u6062\u590D\u540E\u4F1A\u81EA\u52A8\u91CD\u65B0\u68C0\u67E5\u3002" }) : null,
-      !snap.iamDenied && auth?.state === "needs-login" ? /* @__PURE__ */ jsx("p", { className: "fmail-auth-hint", children: "\u90AE\u7BB1\u8D26\u53F7\u7531\u5F53\u524D\u4F01\u4E1A\u8EAB\u4EFD\u81EA\u52A8\u786E\u5B9A\u3002\u767B\u5F55\u53EA\u5728\u4F01\u4E1A\u90AE\u7BB1\u5B98\u65B9\u9875\u9762\u8FDB\u884C\uFF0C\u5C0F\u539F Work \u4E0D\u4FDD\u5B58\u90AE\u7BB1\u5BC6\u7801\u3002" }) : null,
-      /* @__PURE__ */ jsx("div", { className: "fmail-topbar-right", children: auth?.state === "authorizing" ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void store.cancelAuth(), children: "\u53D6\u6D88" }) : copy.mode === "start" && copy.actionLabel ? /* @__PURE__ */ jsx(
-        "button",
-        {
-          ref: loginButtonRef,
-          type: "button",
-          className: "fmail-btn",
-          "data-variant": "primary",
-          onClick: () => void store.startAuth(),
-          children: copy.actionLabel
-        }
-      ) : copy.mode === "refresh" && copy.actionLabel ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void store.refreshBootstrap(), children: copy.actionLabel }) : !auth && !snap.iamDenied ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void store.refreshBootstrap(), children: "\u91CD\u8BD5" }) : null })
-    ] }) });
+    return /* @__PURE__ */ jsx(
+      ConnectCard,
+      {
+        initialized: true,
+        auth,
+        iamDenied: snap.iamDenied,
+        offline: snap.offline,
+        headingRef,
+        loginButtonRef,
+        onStartAuth: () => void store.startAuth(),
+        onCancelAuth: () => void store.cancelAuth(),
+        onRefresh: () => void store.refreshBootstrap()
+      }
+    );
   }
   const authCopy = authCopyFor(auth, snap.iamDenied);
   return /* @__PURE__ */ jsxs("div", { className: "fmail-root", children: [
@@ -1824,7 +2053,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
 }
 
 // src/ui/Settings.tsx
-var React9 = __toESM(require("react"), 1);
+var React10 = __toESM(require("react"), 1);
 function settingsDirty(current, saved) {
   if (!saved) return false;
   return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec) || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec) || Number(current.undoDelayMs) !== Number(saved.undoDelayMs);
@@ -1836,36 +2065,36 @@ function settingsSaveError(code) {
   return "\u4FDD\u5B58\u8BBE\u7F6E\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
 }
 function Settings({ store }) {
-  const [snap, setSnap] = React9.useState(() => store.getSnapshot());
-  const [settings, setSettings] = React9.useState({
+  const [snap, setSnap] = React10.useState(() => store.getSnapshot());
+  const [settings, setSettings] = React10.useState({
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
     updatedAt: null
   });
-  const [savedSettings, setSavedSettings] = React9.useState(null);
-  const [bindings, setBindings] = React9.useState([]);
-  const [protectedList, setProtectedList] = React9.useState({
+  const [savedSettings, setSavedSettings] = React10.useState(null);
+  const [bindings, setBindings] = React10.useState([]);
+  const [protectedList, setProtectedList] = React10.useState({
     status: "ready",
     version: 1,
     recipientsText: "",
     available: true
   });
-  const [newName, setNewName] = React9.useState("");
-  const [newEmail, setNewEmail] = React9.useState("");
-  const [busy, setBusy] = React9.useState(false);
-  const [notice, setNotice] = React9.useState("");
-  const mountedRef = React9.useRef(true);
-  React9.useEffect(() => {
+  const [newName, setNewName] = React10.useState("");
+  const [newEmail, setNewEmail] = React10.useState("");
+  const [busy, setBusy] = React10.useState(false);
+  const [notice, setNotice] = React10.useState("");
+  const mountedRef = React10.useRef(true);
+  React10.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
-  React9.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React10.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const auth = snap.bootstrap?.auth ?? null;
   const connected = auth?.state === "connected";
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     if (!connected) return void 0;
     let cancelled = false;
     void (async () => {
@@ -2143,10 +2372,10 @@ function Settings({ store }) {
 }
 
 // src/ui/styles/tokens.css
-var tokens_default = "/* All rules are scoped under .fmail-root / .fmail-settings.\n * Only live DSH semantic tokens (CORP-DSH-DESIGN-036 \xA72.2) feed these aliases.\n * No invented --dsw-* fallback is allowed: a missing token must stay visible in\n * design-tokens.test.mjs instead of silently degrading to an unstyled surface. */\n.fmail-root,\n.fmail-settings {\n  --fmail-bg: var(--dsw-alias-bg-base);\n  --fmail-surface: var(--dsw-alias-bg-layer-1);\n  --fmail-surface-subtle: var(--dsw-alias-bg-layer-2);\n  --fmail-overlay: var(--dsw-alias-bg-overlay);\n  --fmail-backdrop: color-mix(in srgb, var(--dsw-alias-bg-base) 74%, transparent);\n  --fmail-border: var(--dsw-alias-border-l3);\n  --fmail-border-strong: var(--dsw-alias-border-l4);\n  --fmail-card-border: var(--dsw-alias-settings-card-stroke);\n  --fmail-text: var(--dsw-alias-label-primary);\n  --fmail-text-muted: var(--dsw-alias-label-secondary);\n  --fmail-text-tertiary: var(--dsw-alias-label-tertiary);\n  --fmail-accent: var(--dsw-alias-state-business-primary);\n  --fmail-accent-text: var(--dsw-alias-label-primary-foreground);\n  --fmail-button-primary: var(--dsw-alias-button-primary-fill);\n  --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);\n  --fmail-hover: var(--dsw-alias-button-floating-hover);\n  --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);\n  --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);\n  --fmail-warn-text: var(--dsw-alias-state-warn-primary);\n  --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);\n  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);\n  --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);\n  --fmail-danger-text: var(--dsw-alias-state-error-primary);\n  --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);\n  --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);\n  --fmail-success-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 32%, transparent);\n  --fmail-success-text: var(--dsw-alias-state-success-primary);\n  --fmail-focus-width: var(--dsw-focus-ring-width);\n  --fmail-radius-xs: var(--dsw-radius-xs);\n  --fmail-radius-sm: var(--dsw-radius-sm);\n  --fmail-radius-md: var(--dsw-radius-md);\n  --fmail-radius-lg: var(--dsw-radius-lg);\n  --fmail-radius-xl: var(--dsw-radius-xl);\n  --fmail-hairline: 0.5px;\n  --fmail-ease: var(--ds-ease-in-out);\n  --fmail-font: var(--dsw-font-s-14);\n  --fmail-font-strong: var(--dsw-font-s-strong-14);\n  --fmail-font-title: var(--dsw-font-m-18);\n  --fmail-font-mono: var(--ds-font-family-code);\n  --fmail-shadow-sm: 0 1px 2px color-mix(in srgb, var(--dsw-alias-border-l4) 36%, transparent);\n  --fmail-shadow: 0 16px 36px color-mix(in srgb, var(--dsw-alias-border-l4) 42%, transparent),\n    0 2px 8px color-mix(in srgb, var(--dsw-alias-border-l4) 24%, transparent);\n  color: var(--fmail-text);\n  background: var(--fmail-bg);\n  font: var(--fmail-font);\n}\n\n@media (max-resolution: 1.5dppx) {\n  .fmail-root,\n  .fmail-settings {\n    --fmail-hairline: 1px;\n  }\n}\n\n.fmail-root :focus-visible,\n.fmail-settings :focus-visible {\n  outline: var(--fmail-focus-width) solid var(--fmail-accent);\n  outline-offset: 2px;\n}\n\n.fmail-root *::-webkit-scrollbar,\n.fmail-settings *::-webkit-scrollbar {\n  width: 6px;\n  height: 6px;\n}\n\n.fmail-root *::-webkit-scrollbar-track,\n.fmail-settings *::-webkit-scrollbar-track {\n  background: transparent;\n}\n\n.fmail-root *::-webkit-scrollbar-thumb,\n.fmail-settings *::-webkit-scrollbar-thumb {\n  border-radius: 999px;\n  background: color-mix(in srgb, var(--fmail-border-strong) 70%, transparent);\n}\n\n.fmail-root *::-webkit-scrollbar-thumb:hover,\n.fmail-settings *::-webkit-scrollbar-thumb:hover {\n  background: var(--fmail-border-strong);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .fmail-root *,\n  .fmail-root *::before,\n  .fmail-root *::after,\n  .fmail-settings *,\n  .fmail-settings *::before,\n  .fmail-settings *::after {\n    animation-duration: 0.01ms !important;\n    animation-iteration-count: 1 !important;\n    transition-duration: 0.01ms !important;\n    scroll-behavior: auto !important;\n  }\n}\n";
+var tokens_default = "/* All rules are scoped under .fmail-root / .fmail-settings.\n * Only live DSH semantic tokens (CORP-DSH-DESIGN-036 \xA72.2) feed these aliases.\n * No invented --dsw-* fallback is allowed: a missing token must stay visible in\n * design-tokens.test.mjs instead of silently degrading to an unstyled surface. */\n.fmail-root,\n.fmail-settings {\n  --fmail-bg: var(--dsw-alias-bg-base);\n  --fmail-surface: var(--dsw-alias-bg-layer-1);\n  --fmail-surface-subtle: var(--dsw-alias-bg-layer-2);\n  --fmail-overlay: var(--dsw-alias-bg-overlay);\n  --fmail-backdrop: color-mix(in srgb, var(--dsw-alias-bg-base) 74%, transparent);\n  --fmail-border: var(--dsw-alias-border-l3);\n  --fmail-border-strong: var(--dsw-alias-border-l4);\n  --fmail-card-border: var(--dsw-alias-settings-card-stroke);\n  --fmail-text: var(--dsw-alias-label-primary);\n  --fmail-text-muted: var(--dsw-alias-label-secondary);\n  --fmail-text-tertiary: var(--dsw-alias-label-tertiary);\n  --fmail-accent: var(--dsw-alias-state-business-primary);\n  --fmail-accent-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent);\n  --fmail-accent-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);\n  --fmail-accent-glow: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);\n  --fmail-accent-text: var(--dsw-alias-label-primary-foreground);\n  --fmail-button-primary: var(--dsw-alias-button-primary-fill);\n  --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);\n  --fmail-hover: var(--dsw-alias-button-floating-hover);\n  --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);\n  --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);\n  --fmail-warn-text: var(--dsw-alias-state-warn-primary);\n  --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);\n  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);\n  --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);\n  --fmail-danger-text: var(--dsw-alias-state-error-primary);\n  --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);\n  --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);\n  --fmail-success-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 32%, transparent);\n  --fmail-success-text: var(--dsw-alias-state-success-primary);\n  --fmail-focus-width: var(--dsw-focus-ring-width);\n  --fmail-radius-xs: var(--dsw-radius-xs);\n  --fmail-radius-sm: var(--dsw-radius-sm);\n  --fmail-radius-md: var(--dsw-radius-md);\n  --fmail-radius-lg: var(--dsw-radius-lg);\n  --fmail-radius-xl: var(--dsw-radius-xl);\n  --fmail-hairline: 0.5px;\n  --fmail-ease: var(--ds-ease-in-out);\n  --fmail-font: var(--dsw-font-s-14);\n  --fmail-font-strong: var(--dsw-font-s-strong-14);\n  --fmail-font-title: var(--dsw-font-m-18);\n  --fmail-font-mono: var(--ds-font-family-code);\n  --fmail-shadow-sm: 0 1px 2px color-mix(in srgb, var(--dsw-alias-border-l4) 36%, transparent);\n  --fmail-shadow: 0 16px 36px color-mix(in srgb, var(--dsw-alias-border-l4) 42%, transparent),\n    0 2px 8px color-mix(in srgb, var(--dsw-alias-border-l4) 24%, transparent);\n  color: var(--fmail-text);\n  background: var(--fmail-bg);\n  font: var(--fmail-font);\n}\n\n@media (max-resolution: 1.5dppx) {\n  .fmail-root,\n  .fmail-settings {\n    --fmail-hairline: 1px;\n  }\n}\n\n.fmail-root :focus-visible,\n.fmail-settings :focus-visible {\n  outline: var(--fmail-focus-width) solid var(--fmail-accent);\n  outline-offset: 2px;\n}\n\n.fmail-root *::-webkit-scrollbar,\n.fmail-settings *::-webkit-scrollbar {\n  width: 6px;\n  height: 6px;\n}\n\n.fmail-root *::-webkit-scrollbar-track,\n.fmail-settings *::-webkit-scrollbar-track {\n  background: transparent;\n}\n\n.fmail-root *::-webkit-scrollbar-thumb,\n.fmail-settings *::-webkit-scrollbar-thumb {\n  border-radius: 999px;\n  background: color-mix(in srgb, var(--fmail-border-strong) 70%, transparent);\n}\n\n.fmail-root *::-webkit-scrollbar-thumb:hover,\n.fmail-settings *::-webkit-scrollbar-thumb:hover {\n  background: var(--fmail-border-strong);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .fmail-root *,\n  .fmail-root *::before,\n  .fmail-root *::after,\n  .fmail-settings *,\n  .fmail-settings *::before,\n  .fmail-settings *::after {\n    animation-duration: 0.01ms !important;\n    animation-iteration-count: 1 !important;\n    transition-duration: 0.01ms !important;\n    scroll-behavior: auto !important;\n  }\n}\n";
 
 // src/ui/styles/layout.css
-var layout_default = '.fmail-root {\n  container-name: fmail-root;\n  container-type: inline-size;\n  box-sizing: border-box;\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  height: 100%;\n  min-height: 0;\n  width: 100%;\n  padding: 16px;\n  gap: 10px;\n  background: var(--fmail-bg);\n  color: var(--fmail-text);\n  overflow: hidden;\n}\n\n.fmail-root *,\n.fmail-settings * {\n  box-sizing: border-box;\n}\n\n.fmail-toast {\n  position: absolute;\n  left: 50%;\n  bottom: 20px;\n  z-index: 50;\n  transform: translateX(-50%);\n  max-width: min(440px, calc(100% - 32px));\n  padding: 8px 14px;\n  border-radius: 999px;\n  border: var(--fmail-hairline) solid var(--fmail-border-strong);\n  background: var(--fmail-overlay);\n  color: var(--fmail-text);\n  font-size: 12px;\n  line-height: 18px;\n  box-shadow: var(--fmail-shadow);\n  pointer-events: none;\n  animation: fmail-toast-in 160ms var(--fmail-ease);\n}\n\n@keyframes fmail-toast-in {\n  from {\n    opacity: 0;\n    transform: translate(-50%, 6px);\n  }\n  to {\n    opacity: 1;\n    transform: translate(-50%, 0);\n  }\n}\n\n.fmail-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  flex-wrap: wrap;\n  padding-bottom: 8px;\n  border-bottom: var(--fmail-hairline) solid var(--fmail-border);\n}\n\n.fmail-topbar-left,\n.fmail-topbar-right {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n  flex-wrap: wrap;\n}\n\n.fmail-title {\n  margin: 0;\n  font: var(--fmail-font-title);\n  font-weight: 600;\n  white-space: nowrap;\n  color: var(--fmail-text);\n}\n\n.fmail-main-grid {\n  display: flex;\n  flex: 1;\n  min-height: 0;\n  gap: 0;\n  overflow: hidden;\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  border-radius: var(--fmail-radius-lg);\n  background: var(--fmail-surface);\n  box-shadow: var(--fmail-shadow-sm);\n}\n\n.fmail-list-col {\n  width: clamp(276px, 26cqi, 328px);\n  flex-shrink: 0;\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  border-right: var(--fmail-hairline) solid var(--fmail-border);\n  background: transparent;\n  overflow: hidden;\n}\n\n.fmail-reader-col {\n  container-name: fmail-detail;\n  container-type: inline-size;\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  background: transparent;\n  overflow: hidden;\n}\n\n.fmail-back-btn {\n  display: none;\n}\n\n@container fmail-root (max-width: 920px) {\n  .fmail-main-grid[data-mobile-view="list"] .fmail-reader-col {\n    display: none;\n  }\n  .fmail-main-grid[data-mobile-view="list"] .fmail-list-col {\n    width: 100%;\n    flex: 1;\n    border-right: 0;\n  }\n  .fmail-main-grid[data-mobile-view="reader"] .fmail-list-col {\n    display: none;\n  }\n  .fmail-main-grid[data-mobile-view="reader"] .fmail-back-btn {\n    display: inline-flex;\n  }\n}\n\n@container fmail-root (max-width: 720px) {\n  .fmail-root {\n    padding: 10px 12px;\n    gap: 8px;\n  }\n  .fmail-topbar {\n    gap: 8px;\n    padding-bottom: 6px;\n  }\n  .fmail-topbar-left,\n  .fmail-topbar-right {\n    gap: 6px;\n  }\n  .fmail-topbar .fmail-btn {\n    min-height: 30px;\n    padding: 4px 10px;\n    font-size: 12px;\n  }\n}\n\n@container fmail-root (max-width: 519px) {\n  .fmail-topbar-left,\n  .fmail-topbar-right {\n    width: 100%;\n  }\n  .fmail-folder-picker {\n    flex: 1;\n  }\n  .fmail-folder-trigger {\n    width: 100%;\n    max-width: none;\n    justify-content: space-between;\n  }\n  .fmail-auth-card {\n    padding: 18px;\n  }\n}\n\n.fmail-banner {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 8px 12px;\n  padding: 10px 12px;\n  border-radius: var(--fmail-radius-md);\n  border: var(--fmail-hairline) solid var(--fmail-warn-border);\n  background: var(--fmail-warn-bg);\n  color: var(--fmail-warn-text);\n  font-size: 13px;\n}\n\n.fmail-offline-banner {\n  border-color: var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  color: var(--fmail-text-muted);\n}\n\n.fmail-offline-note {\n  margin: 0;\n  font-size: 12px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-auth-card {\n  margin: auto;\n  width: min(460px, 100%);\n  padding: 24px;\n  border: var(--fmail-hairline) solid var(--fmail-card-border);\n  border-radius: var(--fmail-radius-xl);\n  background: var(--fmail-surface);\n  box-shadow: var(--fmail-shadow);\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n}\n\n.fmail-auth-email {\n  padding: 8px 12px;\n  border-radius: var(--fmail-radius-md);\n  background: var(--fmail-surface-subtle);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  font-size: 14px;\n  font-weight: 500;\n  overflow-wrap: anywhere;\n}\n\n.fmail-auth-copy {\n  margin: 0;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--fmail-text);\n}\n\n.fmail-auth-hint {\n  margin: 0;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-skeleton-sm {\n  width: 45%;\n}\n\n.fmail-skeleton-md {\n  width: 65%;\n}\n\n.fmail-sr-only {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  overflow: hidden;\n  clip-path: inset(50%);\n  white-space: nowrap;\n}\n\n.fmail-settings {\n  container-name: fmail-settings;\n  container-type: inline-size;\n  max-width: 720px;\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n  color: var(--fmail-text);\n}\n\n.fmail-settings-card {\n  border: var(--fmail-hairline) solid var(--fmail-card-border);\n  border-radius: var(--fmail-radius-xl);\n  background: var(--dsw-alias-settings-card-fill);\n  padding: 16px 18px;\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  box-shadow: var(--fmail-shadow-sm);\n}\n\n.fmail-settings-meta {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: space-between;\n  gap: 4px 12px;\n  font-size: 12px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-settings-copy {\n  margin: 0;\n  font-size: 13px;\n  line-height: 20px;\n}\n\n.fmail-settings-hint {\n  margin: 0;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-settings-field {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  font-size: 13px;\n}\n\n.fmail-settings-number {\n  max-width: 240px;\n  font-variant-numeric: tabular-nums;\n}\n\n.fmail-settings-notice {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-binding-form {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;\n  align-items: center;\n  gap: 8px;\n}\n\n.fmail-binding-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  padding-top: 8px;\n  border-top: var(--fmail-hairline) solid var(--fmail-border);\n  font-size: 13px;\n}\n\n.fmail-binding-label {\n  min-width: 0;\n  overflow-wrap: anywhere;\n  color: var(--fmail-text);\n}\n\n.fmail-inline-action {\n  margin-left: 8px;\n}\n\n@container fmail-settings (max-width: 519px) {\n  .fmail-settings-meta {\n    flex-direction: column;\n  }\n  .fmail-settings-number {\n    max-width: none;\n  }\n  .fmail-binding-form {\n    grid-template-columns: minmax(0, 1fr);\n  }\n  .fmail-binding-form .fmail-btn {\n    justify-self: start;\n  }\n  .fmail-binding-row {\n    flex-wrap: wrap;\n  }\n}\n\n.fmail-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  min-height: 32px;\n  padding: 5px 12px;\n  border-radius: var(--fmail-radius-md);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  background: var(--fmail-surface);\n  color: var(--fmail-text);\n  font: var(--fmail-font);\n  font-size: 13px;\n  cursor: pointer;\n  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease),\n    box-shadow 100ms var(--fmail-ease), transform 80ms var(--fmail-ease);\n}\n\n.fmail-btn:hover:not(:disabled) {\n  background: var(--fmail-hover);\n  border-color: var(--fmail-border-strong);\n}\n\n.fmail-btn:active:not(:disabled) {\n  transform: translateY(0.5px);\n}\n\n.fmail-btn[data-variant="primary"] {\n  background: var(--fmail-button-primary);\n  color: var(--fmail-accent-text);\n  border-color: var(--fmail-button-primary);\n}\n\n.fmail-btn[data-variant="primary"]:hover:not(:disabled) {\n  background: var(--fmail-button-primary-hover);\n  border-color: var(--fmail-button-primary-hover);\n}\n\n.fmail-btn[data-variant="danger"] {\n  background: var(--fmail-danger-bg);\n  color: var(--fmail-danger-text);\n  border-color: var(--fmail-danger-border);\n}\n\n.fmail-btn[data-variant="danger"]:hover:not(:disabled) {\n  background: var(--fmail-danger-hover-bg);\n}\n\n.fmail-btn[data-variant="ghost"] {\n  background: transparent;\n  border-color: transparent;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-btn[data-variant="ghost"]:hover:not(:disabled) {\n  background: var(--fmail-hover);\n  color: var(--fmail-text);\n}\n\n.fmail-btn:disabled {\n  opacity: 0.55;\n  cursor: not-allowed;\n}\n\n.fmail-folder-picker {\n  position: relative;\n  min-width: 0;\n}\n\n.fmail-folder-trigger {\n  max-width: 240px;\n}\n\n.fmail-folder-trigger > span {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.fmail-folder-menu {\n  position: absolute;\n  top: calc(100% + 4px);\n  left: 0;\n  z-index: 15;\n  min-width: 210px;\n  max-width: min(320px, 70cqi);\n  max-height: 280px;\n  overflow: auto;\n  padding: 4px;\n  border: var(--fmail-hairline) solid var(--fmail-border-strong);\n  border-radius: var(--fmail-radius-md);\n  background: var(--fmail-overlay);\n  box-shadow: var(--fmail-shadow);\n}\n\n.fmail-folder-option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  width: 100%;\n  min-height: 30px;\n  padding: 5px 8px;\n  border: 0;\n  border-radius: var(--fmail-radius-sm);\n  background: transparent;\n  color: var(--fmail-text);\n  font: var(--fmail-font);\n  font-size: 13px;\n  text-align: left;\n  cursor: pointer;\n  transition: background-color 100ms var(--fmail-ease);\n}\n\n.fmail-folder-option:hover,\n.fmail-folder-option[data-selected="true"] {\n  background: var(--fmail-hover);\n}\n\n.fmail-count {\n  color: var(--fmail-text-tertiary);\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n}\n';
+var layout_default = '.fmail-root {\n  container-name: fmail-root;\n  container-type: inline-size;\n  box-sizing: border-box;\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  height: 100%;\n  min-height: 0;\n  width: 100%;\n  padding: 16px;\n  gap: 10px;\n  background: var(--fmail-bg);\n  color: var(--fmail-text);\n  overflow: hidden;\n}\n\n.fmail-root *,\n.fmail-settings * {\n  box-sizing: border-box;\n}\n\n.fmail-toast {\n  position: absolute;\n  left: 50%;\n  bottom: 20px;\n  z-index: 50;\n  transform: translateX(-50%);\n  max-width: min(440px, calc(100% - 32px));\n  padding: 8px 14px;\n  border-radius: 999px;\n  border: var(--fmail-hairline) solid var(--fmail-border-strong);\n  background: var(--fmail-overlay);\n  color: var(--fmail-text);\n  font-size: 12px;\n  line-height: 18px;\n  box-shadow: var(--fmail-shadow);\n  pointer-events: none;\n  animation: fmail-toast-in 160ms var(--fmail-ease);\n}\n\n@keyframes fmail-toast-in {\n  from {\n    opacity: 0;\n    transform: translate(-50%, 6px);\n  }\n  to {\n    opacity: 1;\n    transform: translate(-50%, 0);\n  }\n}\n\n.fmail-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  flex-wrap: wrap;\n  padding-bottom: 8px;\n  border-bottom: var(--fmail-hairline) solid var(--fmail-border);\n}\n\n.fmail-topbar-left,\n.fmail-topbar-right {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n  flex-wrap: wrap;\n}\n\n.fmail-title {\n  margin: 0;\n  font: var(--fmail-font-title);\n  font-weight: 600;\n  white-space: nowrap;\n  color: var(--fmail-text);\n}\n\n.fmail-main-grid {\n  display: flex;\n  flex: 1;\n  min-height: 0;\n  gap: 0;\n  overflow: hidden;\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  border-radius: var(--fmail-radius-lg);\n  background: var(--fmail-surface);\n  box-shadow: var(--fmail-shadow-sm);\n}\n\n.fmail-list-col {\n  width: clamp(276px, 26cqi, 328px);\n  flex-shrink: 0;\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  border-right: var(--fmail-hairline) solid var(--fmail-border);\n  background: transparent;\n  overflow: hidden;\n}\n\n.fmail-reader-col {\n  container-name: fmail-detail;\n  container-type: inline-size;\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  background: transparent;\n  overflow: hidden;\n}\n\n.fmail-back-btn {\n  display: none;\n}\n\n@container fmail-root (max-width: 920px) {\n  .fmail-main-grid[data-mobile-view="list"] .fmail-reader-col {\n    display: none;\n  }\n  .fmail-main-grid[data-mobile-view="list"] .fmail-list-col {\n    width: 100%;\n    flex: 1;\n    border-right: 0;\n  }\n  .fmail-main-grid[data-mobile-view="reader"] .fmail-list-col {\n    display: none;\n  }\n  .fmail-main-grid[data-mobile-view="reader"] .fmail-back-btn {\n    display: inline-flex;\n  }\n}\n\n@container fmail-root (max-width: 720px) {\n  .fmail-root {\n    padding: 10px 12px;\n    gap: 8px;\n  }\n  .fmail-topbar {\n    gap: 8px;\n    padding-bottom: 6px;\n  }\n  .fmail-topbar-left,\n  .fmail-topbar-right {\n    gap: 6px;\n  }\n  .fmail-topbar .fmail-btn {\n    min-height: 30px;\n    padding: 4px 10px;\n    font-size: 12px;\n  }\n}\n\n@container fmail-root (max-width: 519px) {\n  .fmail-topbar-left,\n  .fmail-topbar-right {\n    width: 100%;\n  }\n  .fmail-folder-picker {\n    flex: 1;\n  }\n  .fmail-folder-trigger {\n    width: 100%;\n    max-width: none;\n    justify-content: space-between;\n  }\n  .fmail-auth-card {\n    padding: 24px 20px 20px;\n    gap: 16px;\n  }\n  .fmail-auth-identity {\n    flex-wrap: wrap;\n    padding: 10px 12px;\n  }\n  .fmail-auth-identity-tag {\n    margin-left: 26px;\n  }\n}\n\n.fmail-banner {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 8px 12px;\n  padding: 10px 12px;\n  border-radius: var(--fmail-radius-md);\n  border: var(--fmail-hairline) solid var(--fmail-warn-border);\n  background: var(--fmail-warn-bg);\n  color: var(--fmail-warn-text);\n  font-size: 13px;\n}\n\n.fmail-offline-banner {\n  border-color: var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  color: var(--fmail-text-muted);\n}\n\n.fmail-offline-note {\n  margin: 0;\n  display: flex;\n  align-items: center;\n  gap: 7px;\n  padding: 8px 12px;\n  border-radius: var(--fmail-radius-md);\n  background: var(--fmail-surface-subtle);\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-auth-stage {\n  background:\n    radial-gradient(640px 280px at 50% 18%, var(--fmail-accent-glow), transparent 72%),\n    var(--fmail-bg);\n  overflow: auto;\n}\n\n.fmail-auth-card {\n  margin: auto;\n  width: min(432px, 100%);\n  padding: 30px 30px 24px;\n  border: var(--fmail-hairline) solid var(--fmail-card-border);\n  border-radius: var(--fmail-radius-xl);\n  background: var(--fmail-surface);\n  box-shadow: var(--fmail-shadow), inset 0 1px 0 color-mix(in srgb, var(--fmail-surface) 80%, transparent);\n  display: flex;\n  flex-direction: column;\n  gap: 16px;\n}\n\n.fmail-auth-card-skeleton {\n  align-items: stretch;\n  gap: 16px;\n}\n\n.fmail-auth-header {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  text-align: center;\n  gap: 8px;\n}\n\n.fmail-auth-brand {\n  position: relative;\n  width: 56px;\n  height: 56px;\n  margin-bottom: 6px;\n  display: grid;\n  place-items: center;\n  border-radius: 16px;\n  background: linear-gradient(145deg, var(--fmail-accent-bg), var(--fmail-surface-subtle));\n  border: var(--fmail-hairline) solid var(--fmail-accent-border);\n  box-shadow: 0 6px 18px color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);\n}\n\n.fmail-auth-brand-svg {\n  display: block;\n}\n\n.fmail-auth-brand-pulse {\n  position: absolute;\n  inset: -1px;\n  border-radius: 17px;\n  border: 1.5px solid var(--fmail-accent);\n  pointer-events: none;\n  animation: fmail-auth-pulse 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;\n}\n\n@keyframes fmail-auth-pulse {\n  0% {\n    transform: scale(1);\n    opacity: 0.6;\n  }\n  100% {\n    transform: scale(1.3);\n    opacity: 0;\n  }\n}\n\n@keyframes fmail-auth-spin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n\n.fmail-auth-subtitle-live {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 7px;\n  color: var(--fmail-accent);\n  font-weight: 500;\n}\n\n.fmail-auth-live-dot {\n  width: 7px;\n  height: 7px;\n  flex-shrink: 0;\n  border-radius: 999px;\n  background: var(--fmail-accent);\n  animation: fmail-skeleton-pulse 1200ms var(--fmail-ease) infinite;\n}\n\n.fmail-auth-title {\n  margin: 0;\n  font: var(--fmail-font-title);\n  font-size: 20px;\n  line-height: 28px;\n  font-weight: 600;\n  letter-spacing: -0.015em;\n  color: var(--fmail-text);\n}\n\n.fmail-auth-subtitle {\n  margin: 0;\n  max-width: 34ch;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-auth-identity {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  min-width: 0;\n  padding: 11px 14px;\n  border-radius: var(--fmail-radius-lg);\n  background: var(--fmail-surface-subtle);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  cursor: default;\n  user-select: text;\n}\n\n.fmail-auth-identity-icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  flex-shrink: 0;\n  border-radius: var(--fmail-radius-sm);\n  background: var(--fmail-surface);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  color: var(--fmail-accent);\n}\n\n.fmail-auth-identity-email {\n  flex: 1;\n  min-width: 0;\n  font-size: 13.5px;\n  font-weight: 500;\n  line-height: 20px;\n  letter-spacing: -0.005em;\n  font-variant-numeric: tabular-nums;\n  color: var(--fmail-text);\n  overflow-wrap: anywhere;\n}\n\n.fmail-auth-identity-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  flex-shrink: 0;\n  padding: 2px 8px;\n  border-radius: 999px;\n  background: var(--fmail-surface);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  font-size: 11.5px;\n  line-height: 16px;\n  font-weight: 500;\n  color: var(--fmail-text-muted);\n  white-space: nowrap;\n}\n\n.fmail-auth-status {\n  display: flex;\n  align-items: flex-start;\n  gap: 9px;\n  padding: 10px 13px;\n  border-radius: var(--fmail-radius-md);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  color: var(--fmail-text-muted);\n  font-size: 13px;\n  line-height: 19px;\n}\n\n.fmail-auth-status[data-tone="info"] {\n  border-color: var(--fmail-accent-border);\n  background: var(--fmail-accent-bg);\n  color: var(--fmail-text);\n}\n\n.fmail-auth-status[data-tone="info"] .fmail-auth-status-icon {\n  color: var(--fmail-accent);\n}\n\n.fmail-auth-status[data-tone="warn"] {\n  border-color: var(--fmail-warn-border);\n  background: var(--fmail-warn-bg);\n  color: var(--fmail-warn-text);\n}\n\n.fmail-auth-status[data-tone="danger"] {\n  border-color: var(--fmail-danger-border);\n  background: var(--fmail-danger-bg);\n  color: var(--fmail-danger-text);\n}\n\n.fmail-auth-status-icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n  height: 19px;\n}\n\n.fmail-auth-status-text {\n  min-width: 0;\n}\n\n.fmail-auth-steps {\n  margin: 0;\n  padding: 12px 14px;\n  list-style: none;\n  display: flex;\n  flex-direction: column;\n  gap: 9px;\n  border-radius: var(--fmail-radius-md);\n  background: var(--fmail-accent-bg);\n  border: var(--fmail-hairline) solid var(--fmail-accent-border);\n}\n\n.fmail-auth-step {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  font-size: 12.5px;\n  line-height: 18px;\n  color: var(--fmail-text);\n}\n\n.fmail-auth-step-dot {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 19px;\n  height: 19px;\n  flex-shrink: 0;\n  border-radius: 999px;\n  background: var(--fmail-surface);\n  border: var(--fmail-hairline) solid var(--fmail-accent-border);\n  color: var(--fmail-accent);\n  font-size: 11px;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n}\n\n.fmail-auth-actions {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  margin-top: 2px;\n}\n\n.fmail-auth-actions:empty {\n  display: none;\n}\n\n.fmail-auth-cta {\n  width: 100%;\n  min-height: 40px;\n  padding: 8px 16px;\n  font-size: 14px;\n  font-weight: 500;\n  border-radius: var(--fmail-radius-md);\n}\n\n.fmail-btn-spinner {\n  width: 14px;\n  height: 14px;\n  border-radius: 999px;\n  border: 1.75px solid currentColor;\n  border-right-color: transparent;\n  animation: fmail-auth-spin 0.75s linear infinite;\n}\n\n.fmail-auth-trust {\n  display: flex;\n  flex-direction: column;\n  gap: 7px;\n  padding-top: 14px;\n  border-top: var(--fmail-hairline) solid var(--fmail-border);\n}\n\n.fmail-auth-trust-row {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-tertiary);\n}\n\n.fmail-auth-trust-icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n  height: 18px;\n  color: var(--fmail-text-tertiary);\n}\n\n.fmail-nowrap {\n  white-space: nowrap;\n}\n\n.fmail-auth-checking-label {\n  text-align: center;\n  font-size: 12.5px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-auth-copy {\n  margin: 0;\n  font-size: 13px;\n  line-height: 20px;\n  color: var(--fmail-text);\n}\n\n.fmail-skeleton-title {\n  width: 42%;\n  height: 20px;\n  margin-top: 2px;\n}\n\n.fmail-skeleton-sm {\n  width: 62%;\n}\n\n.fmail-skeleton-md {\n  width: 65%;\n}\n\n.fmail-skeleton-block {\n  height: 50px;\n  border-radius: var(--fmail-radius-lg);\n  background: var(--fmail-surface-subtle);\n  animation: fmail-skeleton-pulse 1200ms var(--fmail-ease) infinite;\n}\n\n.fmail-skeleton-btn {\n  height: 40px;\n  border-radius: var(--fmail-radius-md);\n  background: var(--fmail-surface-subtle);\n  animation: fmail-skeleton-pulse 1200ms var(--fmail-ease) infinite;\n}\n\n.fmail-sr-only {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  overflow: hidden;\n  clip-path: inset(50%);\n  white-space: nowrap;\n}\n\n.fmail-settings {\n  container-name: fmail-settings;\n  container-type: inline-size;\n  max-width: 720px;\n  display: flex;\n  flex-direction: column;\n  gap: 14px;\n  color: var(--fmail-text);\n}\n\n.fmail-settings-card {\n  border: var(--fmail-hairline) solid var(--fmail-card-border);\n  border-radius: var(--fmail-radius-xl);\n  background: var(--dsw-alias-settings-card-fill);\n  padding: 16px 18px;\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  box-shadow: var(--fmail-shadow-sm);\n}\n\n.fmail-settings-meta {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: space-between;\n  gap: 4px 12px;\n  font-size: 12px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-settings-copy {\n  margin: 0;\n  font-size: 13px;\n  line-height: 20px;\n}\n\n.fmail-settings-hint {\n  margin: 0;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-settings-field {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  font-size: 13px;\n}\n\n.fmail-settings-number {\n  max-width: 240px;\n  font-variant-numeric: tabular-nums;\n}\n\n.fmail-settings-notice {\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-binding-form {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto;\n  align-items: center;\n  gap: 8px;\n}\n\n.fmail-binding-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  padding-top: 8px;\n  border-top: var(--fmail-hairline) solid var(--fmail-border);\n  font-size: 13px;\n}\n\n.fmail-binding-label {\n  min-width: 0;\n  overflow-wrap: anywhere;\n  color: var(--fmail-text);\n}\n\n.fmail-inline-action {\n  margin-left: 8px;\n}\n\n@container fmail-settings (max-width: 519px) {\n  .fmail-settings-meta {\n    flex-direction: column;\n  }\n  .fmail-settings-number {\n    max-width: none;\n  }\n  .fmail-binding-form {\n    grid-template-columns: minmax(0, 1fr);\n  }\n  .fmail-binding-form .fmail-btn {\n    justify-self: start;\n  }\n  .fmail-binding-row {\n    flex-wrap: wrap;\n  }\n}\n\n.fmail-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  min-height: 32px;\n  padding: 5px 12px;\n  border-radius: var(--fmail-radius-md);\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  background: var(--fmail-surface);\n  color: var(--fmail-text);\n  font: var(--fmail-font);\n  font-size: 13px;\n  cursor: pointer;\n  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease),\n    box-shadow 100ms var(--fmail-ease), transform 80ms var(--fmail-ease);\n}\n\n.fmail-btn:hover:not(:disabled) {\n  background: var(--fmail-hover);\n  border-color: var(--fmail-border-strong);\n}\n\n.fmail-btn:active:not(:disabled) {\n  transform: translateY(0.5px);\n}\n\n.fmail-btn[data-variant="primary"] {\n  background: var(--fmail-button-primary);\n  color: var(--fmail-accent-text);\n  border-color: var(--fmail-button-primary);\n}\n\n.fmail-btn[data-variant="primary"]:hover:not(:disabled) {\n  background: var(--fmail-button-primary-hover);\n  border-color: var(--fmail-button-primary-hover);\n}\n\n.fmail-btn[data-variant="danger"] {\n  background: var(--fmail-danger-bg);\n  color: var(--fmail-danger-text);\n  border-color: var(--fmail-danger-border);\n}\n\n.fmail-btn[data-variant="danger"]:hover:not(:disabled) {\n  background: var(--fmail-danger-hover-bg);\n}\n\n.fmail-btn[data-variant="ghost"] {\n  background: transparent;\n  border-color: transparent;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-btn[data-variant="ghost"]:hover:not(:disabled) {\n  background: var(--fmail-hover);\n  color: var(--fmail-text);\n}\n\n.fmail-btn:disabled {\n  opacity: 0.55;\n  cursor: not-allowed;\n}\n\n.fmail-folder-picker {\n  position: relative;\n  min-width: 0;\n}\n\n.fmail-folder-trigger {\n  max-width: 240px;\n}\n\n.fmail-folder-trigger > span {\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.fmail-folder-menu {\n  position: absolute;\n  top: calc(100% + 4px);\n  left: 0;\n  z-index: 15;\n  min-width: 210px;\n  max-width: min(320px, 70cqi);\n  max-height: 280px;\n  overflow: auto;\n  padding: 4px;\n  border: var(--fmail-hairline) solid var(--fmail-border-strong);\n  border-radius: var(--fmail-radius-md);\n  background: var(--fmail-overlay);\n  box-shadow: var(--fmail-shadow);\n}\n\n.fmail-folder-option {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  width: 100%;\n  min-height: 30px;\n  padding: 5px 8px;\n  border: 0;\n  border-radius: var(--fmail-radius-sm);\n  background: transparent;\n  color: var(--fmail-text);\n  font: var(--fmail-font);\n  font-size: 13px;\n  text-align: left;\n  cursor: pointer;\n  transition: background-color 100ms var(--fmail-ease);\n}\n\n.fmail-folder-option:hover,\n.fmail-folder-option[data-selected="true"] {\n  background: var(--fmail-hover);\n}\n\n.fmail-count {\n  color: var(--fmail-text-tertiary);\n  font-size: 12px;\n  font-variant-numeric: tabular-nums;\n}\n';
 
 // src/ui/styles/list-reader.css
 var list_reader_default = '.fmail-root .fmail-list-scroll {\n  flex: 1;\n  min-height: 0;\n  overflow: auto;\n  scrollbar-width: thin;\n  scrollbar-color: var(--fmail-border-strong) transparent;\n}\n\n.fmail-root .fmail-message-list {\n  list-style: none;\n  margin: 0;\n  padding: 0;\n}\n\n.fmail-root .fmail-message-list > li {\n  margin: 0;\n}\n\n.fmail-root .fmail-list-row {\n  display: flex;\n  flex-direction: column;\n  width: 100%;\n  text-align: left;\n  padding: 10px 12px;\n  gap: 4px;\n  border: 0;\n  border-bottom: var(--fmail-hairline) solid var(--fmail-border);\n  background: transparent;\n  color: var(--fmail-text);\n  font: var(--fmail-font);\n  cursor: pointer;\n  transition: background-color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);\n}\n\n.fmail-root .fmail-list-row:hover {\n  background: var(--fmail-hover);\n}\n\n.fmail-root .fmail-list-row[data-selected="true"] {\n  background: color-mix(in srgb, var(--fmail-accent) 10%, transparent);\n  box-shadow: inset 3px 0 0 var(--fmail-accent);\n}\n\n.fmail-root .fmail-list-row-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  min-width: 0;\n  font-size: 12px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-root .fmail-list-sender {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--fmail-text);\n  font-size: 13px;\n  font-weight: 500;\n}\n\n.fmail-root .fmail-list-row[data-unread="true"] .fmail-list-sender {\n  font-weight: 600;\n}\n\n.fmail-root .fmail-unread-dot {\n  display: inline-block;\n  flex: 0 0 auto;\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  background: var(--fmail-accent);\n}\n\n.fmail-root .fmail-list-time {\n  flex: 0 0 auto;\n  color: var(--fmail-text-tertiary);\n  font-size: 11px;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n}\n\n.fmail-root .fmail-list-subject {\n  font-size: 13px;\n  font-weight: 500;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.fmail-root .fmail-list-row[data-unread="true"] .fmail-list-subject {\n  font-weight: 600;\n}\n\n.fmail-root .fmail-list-snippet {\n  min-width: 0;\n  font-size: 12px;\n  color: var(--fmail-text-muted);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.fmail-root .fmail-badge {\n  display: inline-flex;\n  align-items: center;\n  flex: 0 0 auto;\n  padding: 1px 6px;\n  border-radius: var(--fmail-radius-xs);\n  font-size: 11px;\n  border: var(--fmail-hairline) solid var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  color: var(--fmail-text-muted);\n  white-space: nowrap;\n}\n\n.fmail-root .fmail-list-more {\n  display: flex;\n  justify-content: center;\n  padding: 12px;\n  border-top: var(--fmail-hairline) solid var(--fmail-border);\n}\n\n.fmail-root .fmail-list-skeleton-row {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 12px;\n  border-bottom: var(--fmail-hairline) solid var(--fmail-border);\n}\n\n.fmail-root .fmail-list-skeleton-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n}\n\n.fmail-root .fmail-list-skeleton-head .fmail-skeleton-line {\n  width: 38%;\n}\n\n.fmail-root .fmail-list-skeleton-head .fmail-skeleton-time {\n  width: 18%;\n}\n\n.fmail-root .fmail-skeleton-subject {\n  width: 72%;\n}\n\n.fmail-root .fmail-skeleton-snippet {\n  width: 90%;\n}\n\n.fmail-root .fmail-reader-head {\n  position: relative;\n  padding: 14px 18px 12px;\n  border-bottom: var(--fmail-hairline) solid var(--fmail-border);\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n\n.fmail-root .fmail-reader-loading-bar {\n  position: absolute;\n  left: 0;\n  right: 0;\n  top: 0;\n  height: 2px;\n  background: var(--fmail-accent);\n  animation: fmail-skeleton-pulse 900ms var(--fmail-ease) infinite;\n}\n\n.fmail-root .fmail-reader-subject {\n  margin: 0;\n  font: var(--fmail-font-title);\n  font-weight: 600;\n  line-height: 1.38;\n  color: var(--fmail-text);\n  overflow-wrap: anywhere;\n}\n\n.fmail-root .fmail-reader-meta {\n  display: flex;\n  align-items: baseline;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 4px 12px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-root .fmail-reader-sender {\n  min-width: 0;\n  overflow-wrap: anywhere;\n  color: var(--fmail-text);\n  font-weight: 500;\n}\n\n.fmail-root .fmail-reader-recipients {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n  overflow-wrap: anywhere;\n}\n\n.fmail-root .fmail-reader-actions {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n\n@container fmail-detail (max-width: 680px) {\n  .fmail-root .fmail-reader-head {\n    padding: 12px 14px 10px;\n  }\n  .fmail-root .fmail-reader-actions .fmail-btn {\n    padding: 4px 8px;\n    font-size: 12px;\n  }\n}\n\n.fmail-root .fmail-reader-body {\n  flex: 1;\n  min-height: 0;\n  overflow: auto;\n  display: flex;\n  flex-direction: column;\n  scrollbar-width: thin;\n  scrollbar-color: var(--fmail-border-strong) transparent;\n}\n\n.fmail-root .fmail-reader-skeleton {\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  padding: 18px;\n}\n\n.fmail-root .fmail-security-note {\n  flex: 0 0 auto;\n  margin: 0;\n  padding: 8px 18px;\n  border-bottom: var(--fmail-hairline) solid var(--fmail-border);\n  background: var(--fmail-surface-subtle);\n  color: var(--fmail-text-muted);\n  font-size: 12px;\n  line-height: 18px;\n}\n\n.fmail-root .fmail-reader-iframe {\n  width: 100%;\n  flex: 1;\n  min-height: 320px;\n  border: none;\n  background: var(--fmail-surface);\n}\n\n.fmail-root .fmail-reader-text {\n  margin: 0;\n  padding: 18px;\n  font: var(--fmail-font);\n  font-size: 13px;\n  line-height: 1.65;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n\n.fmail-root .fmail-empty {\n  margin: auto;\n  padding: 24px;\n  color: var(--fmail-text-muted);\n  font-size: 13px;\n  text-align: center;\n}\n\n.fmail-root .fmail-empty-reader {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 8px;\n  color: var(--fmail-text-muted);\n}\n\n.fmail-root .fmail-empty-icon {\n  color: var(--fmail-text-tertiary);\n  opacity: 0.7;\n}\n\n.fmail-root .fmail-shortcut-hint {\n  margin: 0;\n  font-size: 12px;\n  color: var(--fmail-text-tertiary);\n}\n\n.fmail-root .fmail-empty-state {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 8px;\n  margin: 16px;\n  width: calc(100% - 32px);\n  border: var(--fmail-hairline) dashed var(--fmail-border-strong);\n  border-radius: var(--fmail-radius-lg);\n  background: var(--fmail-surface-subtle);\n}\n\n.fmail-root .fmail-empty-title {\n  color: var(--fmail-text);\n  font-size: 14px;\n}\n\n.fmail-root .fmail-empty-copy {\n  margin: 0;\n  font-size: 12px;\n  line-height: 18px;\n  color: var(--fmail-text-muted);\n}\n';
@@ -2324,7 +2553,7 @@ function apply(ctx) {
   let styleDisposer = null;
   const slotDisposers = [];
   function MailIcon({ size = 16 }) {
-    return React10.createElement(
+    return React11.createElement(
       "svg",
       {
         xmlns: "http://www.w3.org/2000/svg",
@@ -2338,30 +2567,30 @@ function apply(ctx) {
         strokeLinejoin: "round",
         "aria-hidden": true
       },
-      React10.createElement("rect", { key: "body", x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
-      React10.createElement("path", { key: "flap", d: "M2.5 4.25 8 8.5l5.5-4.25" })
+      React11.createElement("rect", { key: "body", x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
+      React11.createElement("path", { key: "flap", d: "M2.5 4.25 8 8.5l5.5-4.25" })
     );
   }
   function SidebarExpiredBadge() {
-    const [snap, setSnap] = React10.useState(() => store.getSnapshot());
-    React10.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const [snap, setSnap] = React11.useState(() => store.getSnapshot());
+    React11.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
     const auth = snap.bootstrap?.auth;
     if (auth?.state === "needs-login" && auth.reason === "session-expired") {
-      return React10.createElement("span", { className: "fmail-badge" }, "\u9700\u9A8C\u8BC1");
+      return React11.createElement("span", { className: "fmail-badge" }, "\u9700\u9A8C\u8BC1");
     }
     return null;
   }
   function MailMain(props) {
     const activePanelId = typeof props?.usePanelInfo === "function" ? props.usePanelInfo((info) => info.activePanelId) : null;
     const active = typeof props?.usePanelInfo === "function" ? activePanelId === MAIN_PANEL_KEY : true;
-    return React10.createElement(App, {
+    return React11.createElement(App, {
       store,
       panelActive: active,
       onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : void 0
     });
   }
   function SettingsSection() {
-    return React10.createElement(Settings, { store });
+    return React11.createElement(Settings, { store });
   }
   function injectSlot(name, setup, optional = false) {
     try {

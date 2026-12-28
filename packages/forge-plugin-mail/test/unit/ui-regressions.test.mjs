@@ -712,3 +712,120 @@ test('Compose collapses empty Cc/Bcc until requested and SendJobStatus can dismi
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-job-bar').length, 0);
   await act(async () => renderer.unmount());
 });
+
+test('ConnectCard renders polished skeleton, identity badge, semantic status tones, authorizing steps, and disables invalid login actions', async () => {
+  const { App } = loadUiClient();
+  const makeStateStore = (snapshot) => ({
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    async refreshBootstrap() { return snapshot.bootstrap; },
+    async startAuth() {},
+    async cancelAuth() {},
+    announce() {},
+    setOffline() {},
+    async apiFetch() { return { ok: true, status: 200, data: {} }; },
+  });
+  const baseBootstrap = (auth) => ({
+    account: null,
+    bound: false,
+    auth,
+    transport: { available: true },
+    capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false },
+    settings: null,
+    sync: { inFlight: false },
+  });
+  const email = addr('001533');
+
+  // Skeleton state.
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({ initialized: false, iamDenied: false, offline: false, bootstrap: null, statusMessage: '' }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props['aria-busy'] === 'true').length, 1);
+  await act(async () => renderer.unmount());
+
+  // Initial needs-login: no status callout, readonly identity tag, primary CTA, trust footer.
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        bootstrap: baseBootstrap({ state: 'needs-login', reason: 'initial', email, lastVerifiedAt: null }),
+        statusMessage: '',
+      }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status').length, 0);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-identity-tag').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-trust').length, 1);
+  assert.ok(buttonByText(renderer, '登录企业邮箱'));
+  await act(async () => renderer.unmount());
+
+  // Cancelled: warn callout + CTA.
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        bootstrap: baseBootstrap({ state: 'needs-login', reason: 'cancelled', email, lastVerifiedAt: null }),
+        statusMessage: '',
+      }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status' && n.props['data-tone'] === 'warn').length, 1);
+  await act(async () => renderer.unmount());
+
+  // Authorizing: live dot subtitle + 2-step guide + cancel button + compact footer omitted.
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        bootstrap: baseBootstrap({ state: 'authorizing', email, lastVerifiedAt: null }),
+        statusMessage: '',
+      }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-brand-pulse').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-step').length, 2);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-trust').length, 0);
+  assert.ok(buttonByText(renderer, '取消'));
+  await act(async () => renderer.unmount());
+
+  // Account mismatch: danger callout + explicit retry button.
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        bootstrap: baseBootstrap({ state: 'unavailable', reason: 'account-mismatch', email, lastVerifiedAt: null }),
+        statusMessage: '',
+      }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status' && n.props['data-tone'] === 'danger').length, 1);
+  assert.ok(buttonByText(renderer, '重新登录企业邮箱'));
+  await act(async () => renderer.unmount());
+
+  // Config missing: warn callout + no login CTA.
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, {
+      store: makeStateStore({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        bootstrap: baseBootstrap({ state: 'unavailable', reason: 'config-missing', email: null, lastVerifiedAt: null }),
+        statusMessage: '',
+      }),
+    }));
+  });
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status' && n.props['data-tone'] === 'warn').length, 1);
+  assert.equal(buttons(renderer).length, 0);
+  await act(async () => renderer.unmount());
+});
