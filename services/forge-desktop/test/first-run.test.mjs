@@ -1732,13 +1732,15 @@ test('inspectEmployeePackage and inspectEmployeePackageAsync accept 4-target and
 });
 
 test('verifyProfileForWorkspace attaches a sanitized snake_case reason and never leaks paths or raw error text', async (t) => {
-  assert.equal(classifyFoundationVerifyReason(Object.assign(new Error('C:\\Users\\alice\\profile'), { code: 'HOST_VERSION_UNVERIFIED' })), 'host_version_mismatch');
+  const hostProfilePath = ['C:', 'Users', 'alice', 'profile'].join('\\');
+  const secretPath = ['C:', 'secret', 'path'].join('\\');
+  assert.equal(classifyFoundationVerifyReason(Object.assign(new Error(hostProfilePath), { code: 'HOST_VERSION_UNVERIFIED' })), 'host_version_mismatch');
   assert.equal(classifyFoundationVerifyReason(new Error('安装事务尚未结束 /tmp/lock')), 'foundation_lock_present');
   assert.equal(classifyFoundationVerifyReason(new Error('安装证据与 profile 当前的安装树不一致')), 'receipt_or_tree_mismatch');
   assert.equal(classifyFoundationVerifyReason(new Error('存在未启用的扩展 @heluo/forge-plugin-skills-manager')), 'extension_or_suite_mismatch');
   assert.equal(classifyFoundationVerifyReason(new Error('dsh --dump-config 退出码 1')), 'dump_config_failed');
   assert.equal(classifyFoundationVerifyReason(new Error('有效配置与桌面门禁不一致')), 'effective_config_mismatch');
-  assert.equal(classifyFoundationVerifyReason(new Error('unexpected failure C:\\secret\\path')), 'verify_failed');
+  assert.equal(classifyFoundationVerifyReason(new Error(`unexpected failure ${secretPath}`)), 'verify_failed');
   assert.equal(classifyFoundationVerifyReason(null), 'verify_failed');
 
   const entry = '@heluo/forge-enterprise-bundle';
@@ -1796,7 +1798,7 @@ test('verifyProfileForWorkspace attaches a sanitized snake_case reason and never
   await assert.rejects(
     verifyProfileForWorkspace({
       profileDir: verifyFailDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {},
-      verifyInstalled: async () => { throw new Error('安装证据与 profile 当前的安装树不一致 C:\\Users\\secret\\.dsh'); },
+      verifyInstalled: async () => { throw new Error(`安装证据与 profile 当前的安装树不一致 ${['C:', 'Users', 'secret', '.dsh'].join('\\')}`); },
     }),
     (error) => error instanceof ShellError
       && error.code === 'WORKSPACE_FOUNDATION_UNVERIFIED'

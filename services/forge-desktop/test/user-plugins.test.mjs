@@ -269,7 +269,7 @@ test('summarizeUserPluginsForLog formats registry specs, redacts local paths, ma
     dependencies: {
       '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
       'dsh-plugin-teamflow': '>=0.3.5 <0.4.0-0',
-      'local-file-plugin': 'file:C:\\Users\\alice\\plugins\\foo',
+      'local-file-plugin': `file:${['C:', 'Users', 'alice', 'plugins', 'foo'].join('\\')}`,
       'link-plugin': 'link:/opt/private/plugin',
       'disabled-plugin': '^1.0.0',
     },

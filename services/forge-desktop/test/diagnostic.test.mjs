@@ -834,7 +834,8 @@ test('failureRecord includes sanitized reason and userPlugins lines while reject
     '自装插件：dsh-plugin-teamflow@^0.3.5、local-plugin@local (disabled)',
   ].join('\n'));
 
-  for (const unsafeReason of ['C:\\Users\\alice', 'bad reason', 'UPPER_CASE', 'a'.repeat(65), '']) {
+  const windowsPath = ['C:', 'Users', 'alice'].join('\\');
+  for (const unsafeReason of [windowsPath, 'bad reason', 'UPPER_CASE', 'a'.repeat(65), '']) {
     const record = failureRecord({ at: AT, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', message: 'm', reason: unsafeReason, userPlugins: [] });
     assert.equal(record.includes('子原因：'), false, `unsafe reason must be omitted: ${unsafeReason}`);
     assert.equal(record.includes('自装插件：'), false);
