@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-8] - 2026-12-28
+
+本版全面打通小原邮件隔离登录与连接引导体验：修复企业邮箱登录弹窗用户名预填锁定、短信二次验证短路、域名模式自动识别与登录后协议级自动关窗及 Cookie 持久化问题，并优化「连接企业邮箱」引导页的品牌徽标、只读身份槽、双步验证指引与状态反馈，让首次连接和重新登录更加可靠清晰。
+
+### Changed
+
+- 优化小原邮件「连接企业邮箱」引导页的视觉与交互体验：新增小原邮件品牌渐变徽标与克制的顶部环境光，将邮箱地址重构为只读自动匹配身份槽以区别于输入框，为取消/超时/过期/归属不一致等状态提供语义化提示条与等待验证双步指引，补齐加载骨架屏与主按钮点击即时反馈，并修复品牌名「小原 Work」断行（#1311）。
+
+### Fixed
+
+- 修复小原邮件桌面壳隔离登录窗无法预填用户名（仅单次注入且吞错、未兼容同源 iframe 与 `input[name="uid"]`、未派发 `input`/`change` 事件）、登录后未按协议级判定自动关闭弹窗与持久化会话（忽略 hash/Cookie `sid` 与 `Path=/coremail` 子路径 Cookie、强依赖顶层 `#mailList`、未调用 `flushStore()` 且缺少脱敏诊断日志）、`host-coremail` `referer` 漏 `/coremail` 前缀，以及 `ctx.credentials` 延迟注入时会话恢复锁死不重试的问题（#1311）。
+
 ## [0.3.2-alpha-7] - 2026-12-28
 
 本 alpha 测试版修复小原邮件在 IAM UserInfo 未显式返回 email 声明时仅凭工号无法解析企业邮箱，以及桌面壳 Coremail 通道冷启动未加载 emailDomain 导致首次鉴权死锁返回 AUTH_UNAVAILABLE 的问题，并补齐本地模拟 IAM 的工号与邮箱声明返回、--email 参数及 macOS 软链路径启动判断；同时统一小原邮件、PPT 汇报、云文档与 EGM 插件图标的品牌色 token，确保浅底与深底展示的视觉一致性。
@@ -485,7 +497,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-7...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-8...HEAD
+[0.3.2-alpha-8]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-7...v0.3.2-alpha-8
 [0.3.2-alpha-7]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-6...v0.3.2-alpha-7
 [0.3.2-alpha-6]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-5...v0.3.2-alpha-6
 [0.3.2-alpha-5]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-4...v0.3.2-alpha-5
