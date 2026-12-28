@@ -5,7 +5,15 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { ACCOUNT_PURGE_ORDER, ensureFtsTable, migrateV1ToV2, migrateV2ToV3, SCHEMA_V1_DDL, SCHEMA_VERSION } from './migrations.mjs';
+import {
+  ACCOUNT_PURGE_ORDER,
+  ensureFtsTable,
+  migrateV1ToV2,
+  migrateV2ToV3,
+  migrateV3ToV4,
+  SCHEMA_V1_DDL,
+  SCHEMA_VERSION,
+} from './migrations.mjs';
 
 export class MailStoreError extends Error {
   constructor(code, message) {
@@ -130,15 +138,17 @@ export function migrateDatabase(db) {
       db.exec(SCHEMA_V1_DDL);
       migrateV1ToV2(db);
       migrateV2ToV3(db);
+      migrateV3ToV4(db);
       ensureFtsTable(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
     } else {
-      // Ensure idempotency even if called on an already migrated v3 DB.
+      // Ensure idempotency even if called on an already migrated v4 DB.
       db.exec(SCHEMA_V1_DDL);
       migrateV1ToV2(db);
       migrateV2ToV3(db);
+      migrateV3ToV4(db);
       ensureFtsTable(db);
     }
 

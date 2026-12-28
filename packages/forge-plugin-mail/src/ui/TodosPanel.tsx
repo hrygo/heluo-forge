@@ -10,6 +10,9 @@ interface TodoItem {
   status: 'open' | 'done' | 'dismissed';
   priority: 'high' | 'normal' | 'low';
   dueDate: string | null;
+  lifecycleBucket: 'active' | 'waiting';
+  waitingOn: string;
+  plannedFor: string | null;
   version: number;
 }
 
@@ -20,10 +23,11 @@ export interface TodosPanelProps {
 
 export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
   const [items, setItems] = React.useState<TodoItem[]>([]);
-  const [statusFilter, setStatusFilter] = React.useState<'open' | 'done' | 'all'>('open');
+  const [statusFilter, setStatusFilter] = React.useState<'open' | 'waiting' | 'done' | 'all'>('open');
   const [title, setTitle] = React.useState('');
   const [priority, setPriority] = React.useState<'high' | 'normal' | 'low'>('normal');
   const [dueDate, setDueDate] = React.useState('');
+  const [waitingOn, setWaitingOn] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
 
@@ -38,8 +42,7 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
     void loadTodos();
   }, [loadTodos]);
 
-  const handleCreate = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitCreate = async () => {
     if (!title.trim()) {
       setErrorText('请输入待办标题');
       return;
@@ -47,17 +50,20 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
     setBusy(true);
     setErrorText('');
     try {
+      const cleanWaiting = waitingOn.trim();
       const res = await store.apiFetch<TodoItem>('/todos', {
         method: 'POST',
         body: JSON.stringify({
           title: title.trim(),
           priority,
           ...(dueDate.trim() ? { dueDate: dueDate.trim() } : {}),
+          ...(cleanWaiting ? { lifecycleBucket: 'waiting', waitingOn: cleanWaiting } : {}),
         }),
       });
       if (res.ok) {
         setTitle('');
         setDueDate('');
+        setWaitingOn('');
         await loadTodos();
         store.announce('已创建待办');
       } else {
@@ -65,6 +71,17 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCreate = (event: React.FormEvent) => {
+    event.preventDefault();
+    void submitCreate();
+  };
+
+  const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+      event.preventDefault();
     }
   };
 
@@ -80,6 +97,25 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
       });
       if (res.ok) await loadTodos();
       else setErrorText('更新待办失败，请刷新重试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleWaiting = async (todo: TodoItem) => {
+    setBusy(true);
+    try {
+      const toWaiting = todo.lifecycleBucket !== 'waiting';
+      const res = await store.apiFetch<TodoItem>(`/todos/${encodeURIComponent(todo.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          expectedVersion: todo.version,
+          lifecycleBucket: toWaiting ? 'waiting' : 'active',
+          waitingOn: toWaiting ? (todo.waitingOn || '相关同事') : '',
+        }),
+      });
+      if (res.ok) await loadTodos();
+      else setErrorText('更新待办状态失败');
     } finally {
       setBusy(false);
     }
@@ -101,7 +137,12 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
         <div className="fmail-wb-card-head">
           <h3 className="fmail-wb-card-title">邮件待办</h3>
           <div className="fmail-batch-actions">
-            {(['open', 'done', 'all'] as const).map((st) => (
+            {([
+              ['open', '待办'],
+              ['waiting', '等待中'],
+              ['done', '已完成'],
+              ['all', '全部'],
+            ] as const).map(([st, label]) => (
               <button
                 key={st}
                 type="button"
@@ -109,18 +150,19 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
                 data-active={statusFilter === st ? 'true' : 'false'}
                 onClick={() => setStatusFilter(st)}
               >
-                {st === 'open' ? '待办' : st === 'done' ? '已完成' : '全部'}
+                {label}
               </button>
             ))}
           </div>
         </div>
 
-        <form className="fmail-wb-form" onSubmit={(e) => void handleCreate(e)}>
+        <form className="fmail-wb-form" onSubmit={handleCreate}>
           <input
             className="fmail-wb-input"
             placeholder="新增待办事项…"
             aria-label="新增待办事项"
             value={title}
+            onKeyDown={handleInputKeyDown}
             onChange={(e) => setTitle(e.target.value)}
           />
           <select
@@ -140,6 +182,14 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
             value={dueDate}
             onChange={(e) => setDueDate(e.target.value)}
           />
+          <input
+            className="fmail-wb-input"
+            placeholder="等待对象（可选）"
+            aria-label="等待对象"
+            value={waitingOn}
+            onKeyDown={handleInputKeyDown}
+            onChange={(e) => setWaitingOn(e.target.value)}
+          />
           <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
             添加
           </button>
@@ -154,11 +204,15 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
             {items.map((todo) => (
               <li key={todo.id} className="fmail-wb-item">
                 <div className="fmail-wb-item-main">
-                  <span className="fmail-wb-item-title">{todo.title}</span>
+                  <span className="fmail-wb-item-title">
+                    {todo.title}{' '}
+                    {todo.lifecycleBucket === 'waiting' ? <span className="fmail-badge" data-tone="warn">等待中</span> : null}
+                  </span>
                   <span className="fmail-wb-item-meta">
                     {[
                       todo.priority === 'high' ? '高优' : todo.priority === 'low' ? '低优' : '普通',
                       todo.dueDate ? `截止 ${todo.dueDate}` : '',
+                      todo.waitingOn ? `等待：${todo.waitingOn}` : '',
                       todo.messageSubject ? `关联：${todo.messageSubject}` : '',
                     ].filter(Boolean).join(' · ')}
                   </span>
@@ -167,6 +221,11 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
                   {todo.messageId && todo.messageFolderId && onOpenMessage ? (
                     <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
                       原邮件
+                    </button>
+                  ) : null}
+                  {todo.status === 'open' ? (
+                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
+                      {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
                     </button>
                   ) : null}
                   <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>

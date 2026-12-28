@@ -1,13 +1,35 @@
 import * as React from 'react';
-import type { MailSharedStore } from './types.ts';
+import type { MailCommitmentItem, MailSharedStore } from './types.ts';
+
+interface TodoItem {
+  id: string;
+  messageId: string | null;
+  messageSubject: string | null;
+  messageFolderId: string | null;
+  title: string;
+  status: 'open' | 'done' | 'dismissed';
+  priority: 'high' | 'normal' | 'low';
+  dueDate: string | null;
+  lifecycleBucket: 'active' | 'waiting';
+  waitingOn: string;
+  waitingSince: string | null;
+  plannedFor: string | null;
+  snoozedUntil: string | null;
+  version: number;
+}
 
 interface TodaySnapshot {
   generatedAt: string;
+  todayDate: string;
   counts: {
     unreadClean: number;
     snoozedCount: number;
     openTodoCount: number;
+    waitingTodoCount: number;
+    followingTodoCount: number;
+    todayTodoCount: number;
     pendingSends: number;
+    outstandingCommitments: number;
   };
   focusMessages: Array<{
     id: string;
@@ -18,29 +40,90 @@ interface TodaySnapshot {
     receivedAt: string;
     isRead: boolean;
     priority: 'P0' | 'P1' | 'P2';
+    replied?: boolean;
   }>;
-  dueTodos: Array<{
-    id: string;
-    title: string;
-    priority: string;
-    dueDate: string | null;
-    messageId: string | null;
+  pendingConfirmations: Array<{
+    confirmationId: string;
+    draftId: string;
+    expiresAt: string;
+    challengeCount: number;
   }>;
+  outstandingCommitments: MailCommitmentItem[];
+  views: {
+    today: {
+      focusMessages: TodaySnapshot['focusMessages'];
+      todos: TodoItem[];
+      urgentCommitments: MailCommitmentItem[];
+      pendingConfirmations: TodaySnapshot['pendingConfirmations'];
+    };
+    waiting: {
+      todos: TodoItem[];
+      commitments: MailCommitmentItem[];
+    };
+    following: {
+      todos: TodoItem[];
+    };
+  };
   latestRecalcReceipt: { evaluatedCount: number; changedCount: number; appliedAt: string } | null;
   briefingSummary: { headline: string; emptyWindow: boolean };
 }
 
 export interface TodayWorkbenchProps {
   store: MailSharedStore;
+  initialSubTab?: 'today' | 'waiting' | 'following';
   onOpenMessage: (folderId: string, messageId: string) => void;
+  onOpenDraft?: (draftId: string) => void;
   onOpenBriefing: () => void;
   onOpenTodos: () => void;
 }
 
-export function TodayWorkbench({ store, onOpenMessage, onOpenBriefing, onOpenTodos }: TodayWorkbenchProps) {
+const TIER_LABEL: Record<MailCommitmentItem['reminderTier'], string> = {
+  overdue: '已逾期',
+  due_today: '今天到期',
+  d1: '剩 1 天',
+  d3: '近 3 天',
+  d7: '近 7 天',
+  scheduled: '远期',
+  none: '无截止',
+};
+
+const RECEIPT_LABEL: Record<'pending' | 'pending_confirmation' | 'confirmed' | 'waived', string> = {
+  pending: '未回',
+  pending_confirmation: '待确权',
+  confirmed: '已回',
+  waived: '免回',
+};
+
+function formatUpdatedAt(iso: string | undefined): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function waitingDaysLabel(sinceIso: string | null): string {
+  if (!sinceIso) return '等待中';
+  const diffDays = Math.max(0, Math.floor((Date.now() - Date.parse(sinceIso)) / 86_400_000));
+  return diffDays === 0 ? '今日开始等待' : `已等待 ${diffDays} 天`;
+}
+
+export function TodayWorkbench({
+  store,
+  initialSubTab = 'today',
+  onOpenMessage,
+  onOpenDraft,
+  onOpenBriefing,
+  onOpenTodos,
+}: TodayWorkbenchProps) {
+  const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState('');
+
+  React.useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   const loadToday = React.useCallback(async () => {
     setLoading(true);
@@ -58,15 +141,221 @@ export function TodayWorkbench({ store, onOpenMessage, onOpenBriefing, onOpenTod
     void loadToday();
   }, [loadToday]);
 
+  const handleMarkMailDone = async (messageId: string) => {
+    setBusyId(messageId);
+    try {
+      const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}/triage`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: 'done' }),
+      });
+      if (res.ok) {
+        store.announce('已标为处理完成');
+        await loadToday();
+      } else {
+        setErrorText('更新邮件状态失败');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTodoPatch = async (todo: TodoItem, patch: Record<string, unknown>, message: string) => {
+    setBusyId(todo.id);
+    try {
+      const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ expectedVersion: todo.version, ...patch }),
+      });
+      if (res.ok) {
+        store.announce(message);
+        await loadToday();
+      } else {
+        setErrorText('更新待办失败，请刷新重试');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReceiptUpdate = async (commitmentId: string, receiptId: string, status: 'confirmed' | 'waived' | 'pending') => {
+    setBusyId(receiptId);
+    try {
+      const res = await store.apiFetch(`/commitments/${encodeURIComponent(commitmentId)}/receipts/${encodeURIComponent(receiptId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      if (res.ok) {
+        store.announce('已更新回执状态');
+        await loadToday();
+      } else {
+        setErrorText('更新回执状态失败');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCompleteCommitment = async (item: MailCommitmentItem) => {
+    setBusyId(item.id);
+    try {
+      const res = await store.apiFetch(`/commitments/${encodeURIComponent(item.id)}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: item.version }),
+      });
+      if (res.ok) {
+        store.announce('派单已结案');
+        await loadToday();
+      } else {
+        setErrorText(res.code === 'INVALID_INPUT' ? '尚有未确认回执，无法结案' : '结案失败，请刷新重试');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDraftFollowUp = async (item: MailCommitmentItem) => {
+    const pendingEmails = item.receipts
+      .filter((r) => r.status === 'pending' || r.status === 'pending_confirmation')
+      .map((r) => r.recipientEmail);
+    if (pendingEmails.length === 0) return;
+    setBusyId(`follow_${item.id}`);
+    try {
+      const res = await store.apiFetch<{ draftId: string }>('/drafts', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'new',
+          to: pendingEmails,
+          subject: `提醒：${item.title}`,
+          text: `各位好，\n\n关于「${item.title}」${item.deadlineDate ? `（截止日期：${item.deadlineDate}）` : ''}，请尚未确认回执的同事抽空反馈进展，感谢配合。\n`,
+        }),
+      });
+      if (res.ok) {
+        store.announce('已生成催办草稿（需在发信前人工确认）');
+        onOpenDraft?.(res.data.draftId);
+      } else {
+        setErrorText('生成催办草稿失败');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const renderCommitmentsList = (list: MailCommitmentItem[], heading: string) => (
+    <section className="fmail-wb-card" aria-label={heading}>
+      <div className="fmail-wb-card-head">
+        <h4 className="fmail-wb-card-title">{heading}（{list.length}）</h4>
+      </div>
+      {list.length === 0 ? (
+        <p className="fmail-wb-item-meta">当前无待追踪的外发派单。</p>
+      ) : (
+        <ul className="fmail-wb-list" role="list">
+          {list.map((item) => (
+            <li key={item.id} className="fmail-wb-commitment">
+              <div className="fmail-wb-item-head">
+                <div className="fmail-wb-item-main">
+                  <span className="fmail-wb-item-title">
+                    <span className="fmail-tier-badge" data-tier={item.reminderTier}>{TIER_LABEL[item.reminderTier]}</span>{' '}
+                    {item.title}
+                  </span>
+                  <span className="fmail-wb-item-meta">
+                    {[
+                      item.deadlineDate ? `截止 ${item.deadlineDate}` : '未设截止',
+                      `已回 ${item.counts.confirmed}/${item.counts.total}`,
+                      item.counts.pendingConfirmation > 0 ? `待确权 ${item.counts.pendingConfirmation}` : '',
+                    ].filter(Boolean).join(' · ')}
+                  </span>
+                </div>
+                <div className="fmail-batch-actions">
+                  {item.sourceMessageId && item.sourceFolderId ? (
+                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(item.sourceFolderId!, item.sourceMessageId!)}>
+                      原信
+                    </button>
+                  ) : null}
+                  {!item.canComplete ? (
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      disabled={busyId === `follow_${item.id}`}
+                      onClick={() => void handleDraftFollowUp(item)}
+                    >
+                      催办草稿
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant={item.canComplete ? 'accent' : undefined}
+                    disabled={!item.canComplete || busyId === item.id}
+                    title={item.canComplete ? '所有回执已闭环，可结案' : '须全部收件人回执确认或免回后方可结案'}
+                    onClick={() => void handleCompleteCommitment(item)}
+                  >
+                    结案
+                  </button>
+                </div>
+              </div>
+              {item.receipts.length > 0 ? (
+                <div className="fmail-receipt-chips">
+                  {item.receipts.map((rc) => (
+                    <span key={rc.id} className="fmail-receipt-chip" data-status={rc.status}>
+                      <span>{rc.recipientName || rc.recipientEmail} · {RECEIPT_LABEL[rc.status]}</span>
+                      {rc.status !== 'confirmed' ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          disabled={busyId === rc.id}
+                          onClick={() => void handleReceiptUpdate(item.id, rc.id, 'confirmed')}
+                        >
+                          确认
+                        </button>
+                      ) : null}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+
+  const todayTodos = data?.views?.today.todos ?? [];
+  const waitingTodos = data?.views?.waiting.todos ?? [];
+  const followingTodos = data?.views?.following.todos ?? [];
+  const urgentCommitments = data?.views?.today.urgentCommitments ?? [];
+  const allCommitments = data?.views?.waiting.commitments ?? data?.outstandingCommitments ?? [];
+
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-today-workbench">
       <div className="fmail-wb-card-head">
         <div>
           <h3 className="fmail-wb-card-title">今日聚焦</h3>
-          <p className="fmail-wb-item-meta">{data?.briefingSummary.headline ?? '汇总重点来信、待办与待处理发送任务'}</p>
+          <p className="fmail-wb-item-meta">
+            {data?.briefingSummary.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
+            {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
+          </p>
         </div>
         <div className="fmail-batch-actions">
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>查看晨报摘要</button>
+          <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
+            {([
+              ['today', `今天 ${todayTodos.length + (data?.focusMessages.length ?? 0)}`],
+              ['waiting', `等待中 ${waitingTodos.length + allCommitments.length}`],
+              ['following', `持续跟踪 ${followingTodos.length}`],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={subTab === key}
+                className="fmail-workspace-tab"
+                data-active={subTab === key ? 'true' : 'false'}
+                onClick={() => setSubTab(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>晨报</button>
           <button type="button" className="fmail-btn fmail-btn-compact" disabled={loading} onClick={() => void loadToday()}>
             {loading ? '刷新中…' : '刷新'}
           </button>
@@ -81,8 +370,8 @@ export function TodayWorkbench({ store, onOpenMessage, onOpenBriefing, onOpenTod
           <span className="fmail-wb-stat-value">{data?.counts.unreadClean ?? 0}</span>
         </div>
         <div className="fmail-wb-stat">
-          <span className="fmail-wb-stat-label">已延后</span>
-          <span className="fmail-wb-stat-value">{data?.counts.snoozedCount ?? 0}</span>
+          <span className="fmail-wb-stat-label">等待回执派单</span>
+          <span className="fmail-wb-stat-value">{data?.counts.outstandingCommitments ?? 0}</span>
         </div>
         <div className="fmail-wb-stat">
           <span className="fmail-wb-stat-label">活跃待办</span>
@@ -94,53 +383,152 @@ export function TodayWorkbench({ store, onOpenMessage, onOpenBriefing, onOpenTod
         </div>
       </div>
 
-      <section className="fmail-wb-card" aria-label="重点来信">
-        <div className="fmail-wb-card-head">
-          <h4 className="fmail-wb-card-title">P0 / P1 重点待处理</h4>
-        </div>
-        {(data?.focusMessages ?? []).length === 0 ? (
-          <p className="fmail-wb-item-meta">当前没有待处理的 P0 / P1 重点邮件。</p>
-        ) : (
-          <ul className="fmail-wb-list" role="list">
-            {(data?.focusMessages ?? []).map((msg) => (
-              <li key={msg.id} className="fmail-wb-item">
-                <div className="fmail-wb-item-main">
-                  <span className="fmail-wb-item-title">
-                    <span className="fmail-prio-badge" data-prio={msg.priority}>{msg.priority}</span>{' '}
-                    {msg.subject || '（无主题）'}
-                  </span>
-                  <span className="fmail-wb-item-meta">{msg.from.name || msg.from.email || '未知发件人'}</span>
-                </div>
-                <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
-                  阅读
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {subTab === 'today' ? (
+        <>
+          <section className="fmail-wb-card" aria-label="重点来信">
+            <div className="fmail-wb-card-head">
+              <h4 className="fmail-wb-card-title">P0 / P1 重点待处理</h4>
+            </div>
+            {(data?.focusMessages ?? []).length === 0 ? (
+              <p className="fmail-wb-item-meta">当前没有待处理的 P0 / P1 重点邮件。</p>
+            ) : (
+              <ul className="fmail-wb-list" role="list">
+                {(data?.focusMessages ?? []).map((msg) => (
+                  <li key={msg.id} className="fmail-wb-item">
+                    <div className="fmail-wb-item-main">
+                      <span className="fmail-wb-item-title">
+                        <span className="fmail-prio-badge" data-prio={msg.priority}>{msg.priority}</span>{' '}
+                        {msg.subject || '（无主题）'}{' '}
+                        {msg.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
+                      </span>
+                      <span className="fmail-wb-item-meta">{msg.from.name || msg.from.email || '未知发件人'}</span>
+                    </div>
+                    <div className="fmail-batch-actions">
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
+                        阅读
+                      </button>
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busyId === msg.id}
+                        onClick={() => void handleMarkMailDone(msg.id)}
+                      >
+                        已处理
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-      <section className="fmail-wb-card" aria-label="活跃待办">
-        <div className="fmail-wb-card-head">
-          <h4 className="fmail-wb-card-title">待办事项</h4>
-          <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>全部待办</button>
-        </div>
-        {(data?.dueTodos ?? []).length === 0 ? (
-          <p className="fmail-wb-item-meta">暂无未完成待办。</p>
-        ) : (
-          <ul className="fmail-wb-list" role="list">
-            {(data?.dueTodos ?? []).map((todo) => (
-              <li key={todo.id} className="fmail-wb-item">
-                <div className="fmail-wb-item-main">
-                  <span className="fmail-wb-item-title">{todo.title}</span>
-                  <span className="fmail-wb-item-meta">{todo.dueDate ? `截止：${todo.dueDate}` : '未设截止日'}</span>
-                </div>
-                <span className="fmail-badge">{todo.priority}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+          {urgentCommitments.length > 0 ? renderCommitmentsList(urgentCommitments, '临期外发派单提醒') : null}
+
+          <section className="fmail-wb-card" aria-label="到期待办">
+            <div className="fmail-wb-card-head">
+              <h4 className="fmail-wb-card-title">今日与逾期待办</h4>
+              <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>全部待办</button>
+            </div>
+            {todayTodos.length === 0 ? (
+              <p className="fmail-wb-item-meta">今日暂无到期或已安排的待办。</p>
+            ) : (
+              <ul className="fmail-wb-list" role="list">
+                {todayTodos.map((todo) => (
+                  <li key={todo.id} className="fmail-wb-item">
+                    <div className="fmail-wb-item-main">
+                      <span className="fmail-wb-item-title">{todo.title}</span>
+                      <span className="fmail-wb-item-meta">
+                        {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : ''].filter(Boolean).join(' · ') || '已到期'}
+                      </span>
+                    </div>
+                    <div className="fmail-batch-actions">
+                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                        完成
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      ) : null}
+
+      {subTab === 'waiting' ? (
+        <>
+          {renderCommitmentsList(allCommitments, '外发派单与回执追踪')}
+          <section className="fmail-wb-card" aria-label="等待中的待办">
+            <div className="fmail-wb-card-head">
+              <h4 className="fmail-wb-card-title">等待他人反馈的待办（{waitingTodos.length}）</h4>
+            </div>
+            {waitingTodos.length === 0 ? (
+              <p className="fmail-wb-item-meta">暂无处于等待状态的待办。</p>
+            ) : (
+              <ul className="fmail-wb-list" role="list">
+                {waitingTodos.map((todo) => (
+                  <li key={todo.id} className="fmail-wb-item">
+                    <div className="fmail-wb-item-main">
+                      <span className="fmail-wb-item-title">{todo.title}</span>
+                      <span className="fmail-wb-item-meta">
+                        {[todo.waitingOn ? `等待：${todo.waitingOn}` : '', waitingDaysLabel(todo.waitingSince)].filter(Boolean).join(' · ')}
+                      </span>
+                    </div>
+                    <div className="fmail-batch-actions">
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busyId === todo.id}
+                        onClick={() => void handleTodoPatch(todo, { lifecycleBucket: 'active', waitingOn: '' }, '已转为处理中')}
+                      >
+                        转为处理中
+                      </button>
+                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                        完成
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      ) : null}
+
+      {subTab === 'following' ? (
+        <section className="fmail-wb-card" aria-label="持续跟踪待办">
+          <div className="fmail-wb-card-head">
+            <h4 className="fmail-wb-card-title">持续跟踪（{followingTodos.length}）</h4>
+            <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>管理待办</button>
+          </div>
+          {followingTodos.length === 0 ? (
+            <p className="fmail-wb-item-meta">暂无远期或未排期跟踪项。</p>
+          ) : (
+            <ul className="fmail-wb-list" role="list">
+              {followingTodos.map((todo) => (
+                <li key={todo.id} className="fmail-wb-item">
+                  <div className="fmail-wb-item-main">
+                    <span className="fmail-wb-item-title">{todo.title}</span>
+                    <span className="fmail-wb-item-meta">{todo.dueDate ? `截止 ${todo.dueDate}` : '未设截止日'}</span>
+                  </div>
+                  <div className="fmail-batch-actions">
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      disabled={busyId === todo.id || !data?.todayDate}
+                      onClick={() => void handleTodoPatch(todo, { plannedFor: data?.todayDate }, '已安排到今天')}
+                    >
+                      安排今天
+                    </button>
+                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                      完成
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

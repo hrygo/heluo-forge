@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -39,8 +39,19 @@ export const STAGE3_TABLES = Object.freeze([
   'mail_priority_history_receipt',
 ]);
 
+export const STAGE2_4_TABLES = Object.freeze([
+  'mail_daily_report',
+  'mail_daily_report_email',
+  'mail_commitment',
+  'mail_commitment_receipt',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
+  'mail_commitment_receipt',
+  'mail_commitment',
+  'mail_daily_report_email',
+  'mail_daily_report',
   'mail_triage',
   'mail_todo',
   'mail_knowledge_card',
@@ -405,6 +416,113 @@ CREATE INDEX IF NOT EXISTS idx_mail_priority_rule_acct_ord ON mail_priority_rule
  */
 export function migrateV2ToV3(db) {
   db.exec(SCHEMA_V3_DDL);
+}
+
+export const SCHEMA_V4_DDL = `
+CREATE TABLE IF NOT EXISTS mail_daily_report (
+  run_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  report_date TEXT NOT NULL,
+  batch_seq INTEGER NOT NULL CHECK(batch_seq >= 1),
+  status TEXT NOT NULL CHECK(status IN ('ready', 'empty', 'failed')),
+  cursor_start_seq INTEGER CHECK(cursor_start_seq IS NULL OR cursor_start_seq >= 0),
+  cursor_end_seq INTEGER CHECK(cursor_end_seq IS NULL OR cursor_end_seq >= 0),
+  report_hash TEXT NOT NULL,
+  headline TEXT NOT NULL DEFAULT '',
+  counts_json TEXT NOT NULL CHECK(json_valid(counts_json) = 1),
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json) = 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, run_id),
+  UNIQUE(account_id, report_date, batch_seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_daily_report_email (
+  run_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  level TEXT NOT NULL CHECK(level IN ('P0', 'P1', 'P2')),
+  has_risk INTEGER NOT NULL DEFAULT 0 CHECK(has_risk IN (0, 1)),
+  has_gap INTEGER NOT NULL DEFAULT 0 CHECK(has_gap IN (0, 1)),
+  summary_json TEXT NOT NULL CHECK(json_valid(summary_json) = 1),
+  PRIMARY KEY(account_id, run_id, message_id),
+  FOREIGN KEY(account_id, run_id) REFERENCES mail_daily_report(account_id, run_id) ON DELETE RESTRICT,
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_commitment (
+  commitment_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  source_message_id TEXT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('active', 'waiting', 'completed', 'cancelled')),
+  deadline_date TEXT,
+  next_follow_up_at TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, commitment_id),
+  FOREIGN KEY(account_id, source_message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_commitment_receipt (
+  receipt_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  commitment_id TEXT NOT NULL,
+  recipient_email TEXT NOT NULL,
+  recipient_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'pending_confirmation', 'confirmed', 'waived')),
+  receipt_message_id TEXT,
+  matched_by TEXT NOT NULL DEFAULT 'manual' CHECK(matched_by IN ('manual', 'direct_reply', 'delegate_cc', 'references_thread')),
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, commitment_id, recipient_email),
+  FOREIGN KEY(account_id, commitment_id) REFERENCES mail_commitment(account_id, commitment_id) ON DELETE RESTRICT,
+  FOREIGN KEY(account_id, receipt_message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_daily_report_acct_date ON mail_daily_report(account_id, report_date DESC, batch_seq DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_daily_report_email_msg ON mail_daily_report_email(account_id, message_id);
+CREATE INDEX IF NOT EXISTS idx_mail_commitment_acct_status_due ON mail_commitment(account_id, status, deadline_date);
+CREATE INDEX IF NOT EXISTS idx_mail_commitment_receipt_commit ON mail_commitment_receipt(account_id, commitment_id, status);
+`;
+
+/**
+ * Forward idempotent migration v3 -> v4: adds Stage 2/4 STRICT tables for
+ * persisted daily briefings and outbound commitment receipt tracking, plus
+ * additive columns on `mail_settings` (signature, local internal domains) and
+ * `mail_todo` (3-view lifecycle bucket, waiting_on, planned_for, snoozed_until).
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV3ToV4(db) {
+  db.exec(SCHEMA_V4_DDL);
+
+  const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => c.name));
+  if (!settingsCols.has('signature_text')) {
+    db.exec("ALTER TABLE mail_settings ADD COLUMN signature_text TEXT NOT NULL DEFAULT ''");
+  }
+  if (!settingsCols.has('internal_domains_json')) {
+    db.exec("ALTER TABLE mail_settings ADD COLUMN internal_domains_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(internal_domains_json) = 1)");
+  }
+
+  const todoCols = new Set(db.prepare('PRAGMA table_info(mail_todo)').all().map((c) => c.name));
+  if (!todoCols.has('lifecycle_bucket')) {
+    db.exec("ALTER TABLE mail_todo ADD COLUMN lifecycle_bucket TEXT NOT NULL DEFAULT 'active' CHECK(lifecycle_bucket IN ('active', 'waiting'))");
+  }
+  if (!todoCols.has('waiting_on')) {
+    db.exec("ALTER TABLE mail_todo ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''");
+  }
+  if (!todoCols.has('waiting_since')) {
+    db.exec('ALTER TABLE mail_todo ADD COLUMN waiting_since TEXT');
+  }
+  if (!todoCols.has('planned_for')) {
+    db.exec('ALTER TABLE mail_todo ADD COLUMN planned_for TEXT');
+  }
+  if (!todoCols.has('snoozed_until')) {
+    db.exec('ALTER TABLE mail_todo ADD COLUMN snoozed_until TEXT');
+  }
 }
 
 /**

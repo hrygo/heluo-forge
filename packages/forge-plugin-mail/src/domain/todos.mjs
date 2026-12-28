@@ -9,6 +9,8 @@ import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
 const VALID_STATUSES = new Set(['open', 'done', 'dismissed']);
+const VALID_LIST_FILTERS = new Set(['open', 'waiting', 'done', 'dismissed', 'all']);
+const VALID_LIFECYCLE_BUCKETS = new Set(['active', 'waiting']);
 const VALID_PRIORITIES = new Set(['high', 'normal', 'low']);
 const VALID_PROVENANCES = new Set(['manual', 'ai_assisted', 'briefing']);
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
@@ -23,12 +25,26 @@ function isRealCalendarDate(str) {
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
 }
 
-function normalizeDueDate(raw) {
+function normalizeOptionalDate(raw, fieldName) {
   if (raw === null || raw === undefined || raw === '') return null;
-  if (typeof raw !== 'string') throw new MailError('INVALID_INPUT', { details: { field: 'dueDate' } });
+  if (typeof raw !== 'string') throw new MailError('INVALID_INPUT', { details: { field: fieldName } });
   const trimmed = raw.trim();
-  if (!isRealCalendarDate(trimmed)) throw new MailError('INVALID_INPUT', { details: { field: 'dueDate' } });
+  if (!isRealCalendarDate(trimmed)) throw new MailError('INVALID_INPUT', { details: { field: fieldName } });
   return trimmed;
+}
+
+function normalizeSnoozedUntil(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'string' || Number.isNaN(Date.parse(raw))) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'snoozedUntil' } });
+  }
+  return new Date(Date.parse(raw)).toISOString();
+}
+
+function normalizeWaitingOn(raw) {
+  if (raw === null || raw === undefined) return '';
+  if (typeof raw !== 'string') throw new MailError('INVALID_INPUT', { details: { field: 'waitingOn' } });
+  return raw.trim().slice(0, 120);
 }
 
 function mapTodoRow(row) {
@@ -41,6 +57,11 @@ function mapTodoRow(row) {
     status: row.status,
     priority: row.priority,
     dueDate: row.due_date ?? null,
+    lifecycleBucket: row.lifecycle_bucket === 'waiting' ? 'waiting' : 'active',
+    waitingOn: row.waiting_on ?? '',
+    waitingSince: row.waiting_since ?? null,
+    plannedFor: row.planned_for ?? null,
+    snoozedUntil: row.snoozed_until ?? null,
     provenance: row.provenance,
     version: Number(row.version),
     createdAt: row.created_at,
@@ -53,9 +74,13 @@ export function listTodos(db, { accountId, status = null, limit = 100 } = {}) {
   const params = [accountId];
   let where = 't.account_id = ?';
   if (status && status !== 'all') {
-    if (!VALID_STATUSES.has(status)) throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
-    where += ' AND t.status = ?';
-    params.push(status);
+    if (!VALID_LIST_FILTERS.has(status)) throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
+    if (status === 'waiting') {
+      where += " AND t.status = 'open' AND t.lifecycle_bucket = 'waiting'";
+    } else {
+      where += ' AND t.status = ?';
+      params.push(status);
+    }
   }
   params.push(safeLimit);
   const rows = db.prepare(
@@ -80,6 +105,10 @@ export function createTodo(db, {
   messageId = null,
   priority = 'normal',
   dueDate = null,
+  lifecycleBucket = undefined,
+  waitingOn = '',
+  plannedFor = null,
+  snoozedUntil = null,
   provenance = 'manual',
   clock = () => Date.now(),
 }) {
@@ -87,9 +116,19 @@ export function createTodo(db, {
   if (!cleanTitle || cleanTitle.length > 200) throw new MailError('INVALID_INPUT', { details: { field: 'title' } });
   if (!VALID_PRIORITIES.has(priority)) throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
   if (!VALID_PROVENANCES.has(provenance)) throw new MailError('INVALID_INPUT', { details: { field: 'provenance' } });
-  const normalizedDue = normalizeDueDate(dueDate);
+  const normalizedDue = normalizeOptionalDate(dueDate, 'dueDate');
+  const normalizedPlanned = normalizeOptionalDate(plannedFor, 'plannedFor');
+  const normalizedSnoozed = normalizeSnoozedUntil(snoozedUntil);
+  const cleanWaitingOn = normalizeWaitingOn(waitingOn);
+  const bucket = lifecycleBucket !== undefined
+    ? lifecycleBucket
+    : (cleanWaitingOn ? 'waiting' : 'active');
+  if (!VALID_LIFECYCLE_BUCKETS.has(bucket)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'lifecycleBucket' } });
+  }
   const normalizedMsgId = messageId ? String(messageId).trim() : null;
   const nowIso = toIsoUtc(clock());
+  const waitingSince = bucket === 'waiting' ? nowIso : null;
   const todoId = `todo_${randomUUID().slice(0, 12)}`;
 
   return withImmediateTransaction(db, () => {
@@ -102,9 +141,15 @@ export function createTodo(db, {
     }
     db.prepare(
       `INSERT INTO mail_todo (
-         todo_id, account_id, message_id, title, status, priority, due_date, provenance, version, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, 1, ?, ?)`,
-    ).run(todoId, accountId, normalizedMsgId, cleanTitle, priority, normalizedDue, provenance, nowIso, nowIso);
+         todo_id, account_id, message_id, title, status, priority, due_date,
+         lifecycle_bucket, waiting_on, waiting_since, planned_for, snoozed_until,
+         provenance, version, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    ).run(
+      todoId, accountId, normalizedMsgId, cleanTitle, priority, normalizedDue,
+      bucket, cleanWaitingOn, waitingSince, normalizedPlanned, normalizedSnoozed,
+      provenance, nowIso, nowIso,
+    );
 
     appendAuditEvent(db, {
       at: nowIso,
@@ -145,14 +190,35 @@ export function updateTodo(db, { accountId, todoId, expectedVersion, patch, cloc
     if (!VALID_STATUSES.has(status)) throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
     const priority = patch.priority !== undefined ? patch.priority : existing.priority;
     if (!VALID_PRIORITIES.has(priority)) throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
-    const dueDate = patch.dueDate !== undefined ? normalizeDueDate(patch.dueDate) : existing.due_date;
+    const dueDate = patch.dueDate !== undefined ? normalizeOptionalDate(patch.dueDate, 'dueDate') : existing.due_date;
+    const plannedFor = patch.plannedFor !== undefined ? normalizeOptionalDate(patch.plannedFor, 'plannedFor') : (existing.planned_for ?? null);
+    const snoozedUntil = patch.snoozedUntil !== undefined ? normalizeSnoozedUntil(patch.snoozedUntil) : (existing.snoozed_until ?? null);
+    const waitingOn = patch.waitingOn !== undefined ? normalizeWaitingOn(patch.waitingOn) : (existing.waiting_on ?? '');
+    let lifecycleBucket = patch.lifecycleBucket !== undefined
+      ? patch.lifecycleBucket
+      : (patch.waitingOn !== undefined && waitingOn !== '' ? 'waiting' : (existing.lifecycle_bucket === 'waiting' ? 'waiting' : 'active'));
+    if (!VALID_LIFECYCLE_BUCKETS.has(lifecycleBucket)) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'lifecycleBucket' } });
+    }
+    if (status === 'done' || status === 'dismissed') {
+      lifecycleBucket = existing.lifecycle_bucket === 'waiting' ? 'waiting' : 'active';
+    }
+    const waitingSince = lifecycleBucket === 'waiting'
+      ? (existing.waiting_since ?? nowIso)
+      : null;
 
     const nextVersion = Number(existing.version) + 1;
     db.prepare(
       `UPDATE mail_todo
-       SET title = ?, status = ?, priority = ?, due_date = ?, version = ?, updated_at = ?
+       SET title = ?, status = ?, priority = ?, due_date = ?,
+           lifecycle_bucket = ?, waiting_on = ?, waiting_since = ?, planned_for = ?, snoozed_until = ?,
+           version = ?, updated_at = ?
        WHERE account_id = ? AND todo_id = ?`,
-    ).run(title, status, priority, dueDate, nextVersion, nowIso, accountId, todoId);
+    ).run(
+      title, status, priority, dueDate,
+      lifecycleBucket, waitingOn, waitingSince, plannedFor, snoozedUntil,
+      nextVersion, nowIso, accountId, todoId,
+    );
 
     appendAuditEvent(db, {
       at: nowIso,

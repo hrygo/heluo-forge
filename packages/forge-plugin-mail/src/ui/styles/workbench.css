@@ -388,3 +388,195 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Slice 5–7 additions: snooze popover, commitment receipt chips, briefing insight card, entity shelf. */
+.fmail-root .fmail-snooze-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.fmail-root .fmail-snooze-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 560;
+  min-width: 132px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: var(--fmail-overlay);
+  box-shadow: var(--dsw-elevation-panel);
+}
+
+.fmail-root .fmail-snooze-option {
+  border: 0;
+  background: transparent;
+  color: var(--fmail-text);
+  font: var(--dsw-font-xxs-12);
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-wb-commitment {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 0.5px solid var(--fmail-border);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--fmail-surface-subtle);
+}
+
+.fmail-root .fmail-wb-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fmail-root .fmail-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  background: var(--fmail-surface-recessed);
+  color: var(--fmail-text-secondary);
+}
+
+.fmail-root .fmail-tier-badge[data-tier="overdue"],
+.fmail-root .fmail-tier-badge[data-tier="due_today"] {
+  background: var(--fmail-danger-bg);
+  color: var(--fmail-danger-text);
+}
+
+.fmail-root .fmail-tier-badge[data-tier="d1"],
+.fmail-root .fmail-tier-badge[data-tier="d3"] {
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+}
+
+.fmail-root .fmail-receipt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fmail-root .fmail-receipt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  font: var(--dsw-font-xxxs-strong-11);
+  background: var(--fmail-surface);
+  color: var(--fmail-text-secondary);
+}
+
+.fmail-root .fmail-receipt-chip[data-status="confirmed"] {
+  background: var(--fmail-success-bg);
+  color: var(--fmail-success-text);
+}
+
+.fmail-root .fmail-receipt-chip[data-status="pending_confirmation"] {
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+}
+
+.fmail-root .fmail-wb-edit-form {
+  width: 100%;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.fmail-root .fmail-insight-card,
+.fmail-root .fmail-entity-shelf {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--fmail-border);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--fmail-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--fmail-text-secondary);
+}
+
+.fmail-root .fmail-entity-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fmail-root .fmail-entity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0.5px solid var(--fmail-border-strong);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-surface);
+  color: var(--fmail-text);
+  font: var(--dsw-font-xxxs-strong-11);
+  cursor: pointer;
+}
+
+.fmail-root .fmail-entity-pill[data-scope="external"] {
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+  border-color: color-mix(in srgb, var(--fmail-warn-text) 28%, transparent);
+}
+
+.fmail-root .fmail-entity-popover {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--fmail-overlay);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--fmail-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fmail-root .fmail-warning-banner {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+  font: var(--dsw-font-xxs-12);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-resolution: 1.5dppx) {
+  .fmail-root .fmail-wb-commitment,
+  .fmail-root .fmail-insight-card,
+  .fmail-root .fmail-entity-shelf,
+  .fmail-root .fmail-entity-pill {
+    border-width: 1px;
+  }
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-snooze-option:hover,
+  .fmail-root .fmail-entity-pill:hover {
+    background: var(--dsw-alias-button-floating-hover);
+  }
+}

@@ -23,6 +23,10 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
   const [summary, setSummary] = React.useState('');
   const [kind, setKind] = React.useState<KnowledgeCard['kind']>('summary');
   const [tagsRaw, setTagsRaw] = React.useState('');
+  const [editingCard, setEditingCard] = React.useState<KnowledgeCard | null>(null);
+  const [editTitle, setEditTitle] = React.useState('');
+  const [editSummary, setEditSummary] = React.useState('');
+  const [editTagsRaw, setEditTagsRaw] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
 
@@ -69,6 +73,38 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
     }
   };
 
+  const handleSaveEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingCard) return;
+    if (!editTitle.trim() || !editSummary.trim()) {
+      setErrorText('请填写标题与摘要内容');
+      return;
+    }
+    setBusy(true);
+    setErrorText('');
+    try {
+      const wasConfirmed = editingCard.status === 'confirmed';
+      const res = await store.apiFetch<KnowledgeCard>(`/knowledge/${encodeURIComponent(editingCard.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          expectedVersion: editingCard.version,
+          title: editTitle.trim(),
+          summary: editSummary.trim(),
+          tags: editTagsRaw.split(/[,，]/u).map((t) => t.trim()).filter(Boolean),
+        }),
+      });
+      if (res.ok) {
+        setEditingCard(null);
+        await loadCards();
+        store.announce(wasConfirmed ? '已保存修改并退回草稿，重新确认后进入检索' : '已保存卡片修改');
+      } else {
+        setErrorText(res.code === 'STALE_REVISION' ? '卡片已在别处更新，请刷新重试' : '保存修改失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleTransition = async (card: KnowledgeCard, action: 'confirm' | 'archive') => {
     setBusy(true);
     try {
@@ -81,6 +117,14 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const beginEdit = (card: KnowledgeCard) => {
+    setEditingCard(card);
+    setEditTitle(card.title);
+    setEditSummary(card.summary);
+    setEditTagsRaw(card.tags.join(', '));
+    setErrorText('');
   };
 
   return (
@@ -115,7 +159,7 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
           <div className="fmail-wb-card-head">
             <div>
               <h3 className="fmail-wb-card-title">邮件知识卡片</h3>
-              <p className="fmail-wb-item-meta">草稿确认（confirmed）后方可被对话检索工具引用。</p>
+              <p className="fmail-wb-item-meta">草稿确认（confirmed）后方可被对话检索引用；编辑已确认卡片将自动退回草稿。</p>
             </div>
           </div>
 
@@ -141,32 +185,54 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
             <ul className="fmail-wb-list" role="list">
               {cards.map((card) => (
                 <li key={card.id} className="fmail-wb-item">
-                  <div className="fmail-wb-item-main">
-                    <span className="fmail-wb-item-title">
-                      {card.title}{' '}
-                      <span className="fmail-badge" data-tone={card.status === 'confirmed' ? 'ok' : undefined}>
-                        {card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿'}
-                      </span>
-                    </span>
-                    <span className="fmail-wb-item-meta">{card.summary}</span>
-                    {card.tags.length > 0 ? (
-                      <div className="fmail-wb-tags">
-                        {card.tags.map((tag) => <span key={tag} className="fmail-wb-tag">{tag}</span>)}
+                  {editingCard?.id === card.id ? (
+                    <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveEdit(e)}>
+                      <input className="fmail-wb-input" aria-label="编辑标题" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
+                      <input className="fmail-wb-input" aria-label="编辑标签" value={editTagsRaw} onChange={(e) => setEditTagsRaw(e.target.value)} />
+                      <textarea className="fmail-wb-textarea" aria-label="编辑摘要" value={editSummary} onChange={(e) => setEditSummary(e.target.value)} />
+                      {card.status === 'confirmed' ? (
+                        <span className="fmail-wb-item-meta">修改已确认卡片将退回草稿，重新确认后生效。</span>
+                      ) : null}
+                      <div className="fmail-batch-actions">
+                        <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>保存</button>
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setEditingCard(null)}>取消</button>
                       </div>
-                    ) : null}
-                  </div>
-                  <div className="fmail-batch-actions">
-                    {card.status === 'draft' ? (
-                      <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy} onClick={() => void handleTransition(card, 'confirm')}>
-                        确认
-                      </button>
-                    ) : null}
-                    {card.status !== 'archived' ? (
-                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleTransition(card, 'archive')}>
-                        归档
-                      </button>
-                    ) : null}
-                  </div>
+                    </form>
+                  ) : (
+                    <>
+                      <div className="fmail-wb-item-main">
+                        <span className="fmail-wb-item-title">
+                          {card.title}{' '}
+                          <span className="fmail-badge" data-tone={card.status === 'confirmed' ? 'ok' : undefined}>
+                            {card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿'}
+                          </span>
+                        </span>
+                        <span className="fmail-wb-item-meta">{card.summary}</span>
+                        {card.tags.length > 0 ? (
+                          <div className="fmail-wb-tags">
+                            {card.tags.map((tag) => <span key={tag} className="fmail-wb-tag">{tag}</span>)}
+                          </div>
+                        ) : null}
+                      </div>
+                      <div className="fmail-batch-actions">
+                        {card.status !== 'archived' ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(card)}>
+                            编辑
+                          </button>
+                        ) : null}
+                        {card.status === 'draft' ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy} onClick={() => void handleTransition(card, 'confirm')}>
+                            确认
+                          </button>
+                        ) : null}
+                        {card.status !== 'archived' ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleTransition(card, 'archive')}>
+                            归档
+                          </button>
+                        ) : null}
+                      </div>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

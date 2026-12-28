@@ -149,17 +149,18 @@ export function updateKnowledgeCard(db, { accountId, cardId, expectedVersion, pa
     if (!summary || summary.length > 4000) throw new MailError('INVALID_INPUT', { details: { field: 'summary' } });
     const tagsJson = patch.tags !== undefined ? JSON.stringify(normalizeTags(patch.tags)) : existing.tags_json;
 
+    const nextStatus = existing.status === 'confirmed' ? 'draft' : existing.status;
     db.prepare(
       `UPDATE mail_knowledge_card
-       SET kind = ?, title = ?, summary = ?, tags_json = ?, version = ?, updated_at = ?
+       SET kind = ?, title = ?, summary = ?, tags_json = ?, status = ?, version = ?, updated_at = ?
        WHERE account_id = ? AND card_id = ?`,
-    ).run(kind, title, summary, tagsJson, Number(existing.version) + 1, nowIso, accountId, cardId);
+    ).run(kind, title, summary, tagsJson, nextStatus, Number(existing.version) + 1, nowIso, accountId, cardId);
 
     appendAuditEvent(db, {
       at: nowIso,
       accountId,
       actorEvent: 'user',
-      action: 'knowledge.update',
+      action: existing.status === 'confirmed' ? 'knowledge.update_demote_draft' : 'knowledge.update',
       outcome: 'ok',
     });
     return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));

@@ -38,7 +38,8 @@ export interface AppProps {
 const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
   { keys: 'j / ↓', desc: '下一封邮件' },
   { keys: 'k / ↑', desc: '上一封邮件' },
-  { keys: '/', desc: '聚焦搜索框筛选邮件' },
+  { keys: '/', desc: '收发箱聚焦搜索框，其他页打开全局检索' },
+  { keys: '⇧⌘F / Ctrl+Shift+F', desc: '打开全局检索（邮件 · 待办 · 知识）' },
   { keys: 'u', desc: '切换当前邮件已读 / 未读' },
   { keys: 'c', desc: '写新邮件' },
   { keys: 'r / a / f', desc: '回复 / 全部回复 / 转发' },
@@ -127,6 +128,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
   const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
   const [activeTab, setActiveTab] = React.useState<MailWorkspaceTab>('mail');
+  const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [briefingOpen, setBriefingOpen] = React.useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
   const [priorityFilter, setPriorityFilter] = React.useState<MailPriority | ''>('');
@@ -730,13 +732,78 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     void loadFolderMessages(activeFolderIdRef.current, cursor, true);
   }, [loadFolderMessages, loadingMore]);
 
-  // Panel-scoped keyboard shortcuts (040A §5.2).
+  const handleCreateTodoFromMessage = React.useCallback(async (msg: MailDetail) => {
+    const res = await store.apiFetch('/todos', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: (msg.subject || '跟进邮件事项').slice(0, 180),
+        messageId: msg.id,
+        priority: msg.priority === 'P0' ? 'high' : msg.priority === 'P1' ? 'normal' : 'low',
+        provenance: 'manual',
+      }),
+    });
+    store.announce(res.ok ? '已转为邮件待办' : '转为待办失败，请稍后重试');
+  }, [store]);
+
+  const handleCreateKnowledgeFromMessage = React.useCallback(async (msg: MailDetail) => {
+    const res = await store.apiFetch('/knowledge/from-message', {
+      method: 'POST',
+      body: JSON.stringify({ messageId: msg.id, kind: 'summary' }),
+    });
+    store.announce(res.ok ? '已生成知识卡片草稿（确认后进入检索）' : '沉淀知识失败，请稍后重试');
+  }, [store]);
+
+  const handleCreateCommitmentFromMessage = React.useCallback(async (msg: MailDetail) => {
+    const res = await store.apiFetch('/commitments', {
+      method: 'POST',
+      body: JSON.stringify({
+        sourceMessageId: msg.id,
+        title: (msg.subject || '外发派单回执追踪').slice(0, 180),
+      }),
+    });
+    if (res.ok) {
+      store.announce('已加入外发派单追踪（可在今日聚焦 → 等待中查看）');
+    } else {
+      store.announce('创建回执追踪失败，请确认邮件为正常已发邮件');
+    }
+  }, [store]);
+
+  const handleSnoozeWithPreset = React.useCallback(async (msg: MailDetail, snoozeUntilIso: string) => {
+    setTriageBusy(true);
+    try {
+      const res = await store.apiFetch(`/messages/${encodeURIComponent(msg.id)}/triage`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: 'snoozed', snoozeUntil: snoozeUntilIso }),
+      });
+      if (res.ok) {
+        setDetail((prev) => (prev && prev.id === msg.id ? { ...prev, triageState: 'snoozed', snoozeUntil: snoozeUntilIso } : prev));
+        setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, triageState: 'snoozed' } : m)));
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        setUndoState({ messageId: msg.id, label: '已延后提醒' });
+        undoTimerRef.current = setTimeout(() => setUndoState(null), 5000);
+        store.announce('已延后提醒（5 秒内可撤销）');
+      } else {
+        store.announce('延后提醒失败，请稍后重试');
+      }
+    } finally {
+      setTriageBusy(false);
+    }
+  }, [store]);
+
+  // Panel-scoped keyboard shortcuts (040A §5.2 & 040D §5: never hijack host Cmd/Ctrl+K).
   // One-shot navigation consumer from capsule / quick overlay / chat cards.
   React.useEffect(() => {
     if (!isConnected || !snap.pendingNavigation) return;
     const nav = store.consumeNavigation?.() ?? null;
     if (!nav) return;
     if (nav.view) setActiveTab(nav.view);
+    if (nav.todaySubTab) setTodaySubTab(nav.todaySubTab);
+    if (nav.openBriefing) setBriefingOpen(true);
+    if (nav.composeReplyMessageId) {
+      setActiveTab('mail');
+      void openDraftFor('reply', nav.composeReplyMessageId);
+      return;
+    }
     if (nav.draftId) {
       setActiveTab('mail');
       void openDraftById(nav.draftId);
@@ -745,13 +812,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     if (nav.messageId) {
       openMessageFromOtherView(nav.folderId ?? '', nav.messageId);
     }
-  }, [isConnected, openDraftById, openMessageFromOtherView, snap.pendingNavigation, store]);
+  }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, snap.pendingNavigation, store]);
 
   React.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         setGlobalSearchOpen((prev) => !prev);
         return;
@@ -770,7 +837,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
       if (event.key === '/') {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        if (activeTab === 'mail' && searchInputRef.current) {
+          searchInputRef.current.focus();
+        } else {
+          setGlobalSearchOpen(true);
+        }
         return;
       }
 
@@ -804,7 +875,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId, shortcutsOpen, supportsReadState, toggleReadState]);
+  }, [activeTab, composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId, shortcutsOpen, supportsReadState, toggleReadState]);
 
   // Local skeleton before first GET /bootstrap returns (never flashes login screen).
   if (!snap.initialized) {
@@ -992,7 +1063,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       {activeTab === 'today' && isConnected ? (
         <TodayWorkbench
           store={store}
+          initialSubTab={todaySubTab}
           onOpenMessage={openMessageFromOtherView}
+          onOpenDraft={(draftId) => {
+            setActiveTab('mail');
+            void openDraftById(draftId);
+          }}
           onOpenBriefing={() => setBriefingOpen(true)}
           onOpenTodos={() => setActiveTab('todos')}
         />
@@ -1133,6 +1209,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onToggleRead={(msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)}
             triageBusy={triageBusy}
             onUpdateTriage={(msg, state) => void handleUpdateTriage(msg, state)}
+            onSnoozePreset={(msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso)}
+            onCreateTodo={(msg) => void handleCreateTodoFromMessage(msg)}
+            onCreateKnowledge={(msg) => void handleCreateKnowledgeFromMessage(msg)}
+            onCreateCommitment={(msg) => void handleCreateCommitmentFromMessage(msg)}
             undoVisible={Boolean(undoState && detail && undoState.messageId === detail.id)}
             undoLabel={undoState?.label}
             onUndoTriage={(msg) => void handleUndoTriage(msg)}

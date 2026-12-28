@@ -303,6 +303,7 @@ export function MailList({
                   <span className="fmail-list-snippet">
                     {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
                   </span>
+                  {item.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
                   {item.spamState === 'spam' ? <span className="fmail-badge" data-tone="danger">垃圾邮件</span> : null}
                   {item.spamState === 'unknown' ? <span className="fmail-badge" data-tone="warn">未判级</span> : null}
                 </div>

@@ -12,6 +12,10 @@ export interface ReaderProps {
   onToggleRead?: (message: MailDetail, nextIsRead: boolean) => void;
   triageBusy?: boolean;
   onUpdateTriage?: (message: MailDetail, state: MailTriageState) => void;
+  onSnoozePreset?: (message: MailDetail, snoozeUntilIso: string) => void;
+  onCreateTodo?: (message: MailDetail) => void;
+  onCreateKnowledge?: (message: MailDetail) => void;
+  onCreateCommitment?: (message: MailDetail) => void;
   undoVisible?: boolean;
   undoLabel?: string;
   onUndoTriage?: (message: MailDetail) => void;
@@ -26,6 +30,32 @@ export interface ReaderProps {
   onCopyEmail?: (email: string) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
+}
+
+function buildSnoozePresets(nowMs = Date.now()): Array<{ key: string; label: string; iso: string }> {
+  const CST_MS = 8 * 3_600_000;
+  const cstNow = new Date(nowMs + CST_MS);
+  const y = cstNow.getUTCFullYear();
+  const m = cstNow.getUTCMonth();
+  const d = cstNow.getUTCDate();
+  const dow = cstNow.getUTCDay();
+  const toUtcIsoFromCst = (year: number, month: number, day: number, hour: number, minute: number) =>
+    new Date(Date.UTC(year, month, day, hour, minute) - CST_MS).toISOString();
+  const today18 = toUtcIsoFromCst(y, m, d, 18, 0);
+  const tomorrow9 = toUtcIsoFromCst(y, m, d + 1, 9, 0);
+  const daysToMon = dow === 0 ? 1 : 8 - dow;
+  const nextMon9 = toUtcIsoFromCst(y, m, d + daysToMon, 9, 0);
+  const presets = [
+    { key: '2h', label: '2 小时后', iso: new Date(nowMs + 2 * 3_600_000).toISOString() },
+  ];
+  if (Date.parse(today18) > nowMs + 15 * 60_000) {
+    presets.push({ key: 'today18', label: '今天 18:00', iso: today18 });
+  }
+  presets.push(
+    { key: 'tomorrow9', label: '明天 09:00', iso: tomorrow9 },
+    { key: 'nextmon9', label: '下周一 09:00', iso: nextMon9 },
+  );
+  return presets;
 }
 
 function formatByteSize(bytes: number): string {
@@ -99,6 +129,10 @@ export function Reader({
   onToggleRead,
   triageBusy = false,
   onUpdateTriage,
+  onSnoozePreset,
+  onCreateTodo,
+  onCreateKnowledge,
+  onCreateCommitment,
   undoVisible = false,
   undoLabel = '已更新状态',
   onUndoTriage,
@@ -119,6 +153,7 @@ export function Reader({
   const [ccExpanded, setCcExpanded] = React.useState(false);
   const [securityExpanded, setSecurityExpanded] = React.useState(false);
   const [threadExpanded, setThreadExpanded] = React.useState(false);
+  const [snoozeOpen, setSnoozeOpen] = React.useState(false);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const messageId = message?.id ?? null;
 
@@ -127,7 +162,17 @@ export function Reader({
     setCcExpanded(false);
     setSecurityExpanded(false);
     setThreadExpanded(false);
+    setSnoozeOpen(false);
   }, [messageId]);
+
+  React.useEffect(() => {
+    if (!snoozeOpen) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSnoozeOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [snoozeOpen]);
 
   if (loading && !message) {
     return (
@@ -254,14 +299,38 @@ export function Reader({
                 >
                   {message.triageState === 'done' ? '重新打开' : '已完成'}
                 </button>
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-compact"
-                  disabled={triageBusy}
-                  onClick={() => onUpdateTriage(message, 'snoozed')}
-                >
-                  延后
-                </button>
+                <div className="fmail-snooze-wrap">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={triageBusy}
+                    aria-expanded={snoozeOpen}
+                    onClick={() => {
+                      if (onSnoozePreset) setSnoozeOpen((prev) => !prev);
+                      else onUpdateTriage(message, 'snoozed');
+                    }}
+                  >
+                    延后
+                  </button>
+                  {snoozeOpen && onSnoozePreset ? (
+                    <div className="fmail-snooze-popover" role="menu" aria-label="选择延后时间">
+                      {buildSnoozePresets().map((preset) => (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          role="menuitem"
+                          className="fmail-snooze-option"
+                          onClick={() => {
+                            setSnoozeOpen(false);
+                            onSnoozePreset(message, preset.iso);
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
@@ -271,6 +340,33 @@ export function Reader({
                   归档
                 </button>
               </>
+            ) : null}
+            {!isSpam && !isUnknown && onCreateTodo ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                onClick={() => onCreateTodo(message)}
+              >
+                转待办
+              </button>
+            ) : null}
+            {!isSpam && !isUnknown && onCreateKnowledge ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                onClick={() => onCreateKnowledge(message)}
+              >
+                沉淀知识
+              </button>
+            ) : null}
+            {!isSpam && !isUnknown && message.direction === 'outbound' && onCreateCommitment ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                onClick={() => onCreateCommitment(message)}
+              >
+                追踪回执
+              </button>
             ) : null}
             {onHandoffToChat && !isSpam && !isUnknown ? (
               <button
@@ -314,7 +410,15 @@ export function Reader({
             </div>
           ) : null}
         </div>
-        <h2 className="fmail-reader-subject">{message.subject || '（无主题）'}</h2>
+        <h2 className="fmail-reader-subject">
+          {message.subject || '（无主题）'}
+          {message.replied ? (
+            <>
+              {' '}
+              <span className="fmail-badge" data-tone="ok">已回复</span>
+            </>
+          ) : null}
+        </h2>
         <div className="fmail-reader-identity">
           <AvatarBadge name={message.from.name} seed={senderEmail || message.from.name} className="fmail-avatar" />
           <div className="fmail-reader-identity-main">

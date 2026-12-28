@@ -12,6 +12,13 @@ import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-a
 
 import { appendAuditEvent } from './domain/audit.mjs';
 import { buildDeterministicBriefing } from './domain/briefing-prep.mjs';
+import {
+  completeCommitment,
+  createCommitment,
+  listCommitments,
+  reconcileCommitmentReceipts,
+  updateCommitmentReceipt,
+} from './domain/commitments.mjs';
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { evaluateContextEgress } from './domain/context-egress.mjs';
@@ -48,7 +55,7 @@ import { cancelConfirmation, confirmSend, submitDraftSend } from './domain/send-
 import { reconcileSendJob } from './domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from './domain/settings.mjs';
 import { createTodo, deleteTodo, listTodos, updateTodo } from './domain/todos.mjs';
-import { buildTodaySnapshot } from './domain/today.mjs';
+import { buildTodaySnapshot, computeRepliedMessageIds } from './domain/today.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from './domain/triage.mjs';
 import {
   assertOnlyKeys,
@@ -587,6 +594,7 @@ export function createMailApiHandler({
         ).all(...params, limit + 1, offset);
         const hasMore = rows.length > limit;
         const page = hasMore ? rows.slice(0, limit) : rows;
+        const repliedIds = computeRepliedMessageIds(db, accountId, page);
         return writeJson(res, 200, {
           items: page.map((r) => ({
             id: r.id,
@@ -605,6 +613,7 @@ export function createMailApiHandler({
             triageState: r.triageState,
             threadId: r.threadId ?? null,
             threadCount: Number(r.threadCount ?? 1),
+            replied: repliedIds.has(r.id),
           })),
           nextCursor: hasMore ? String(offset + limit) : null,
         });
@@ -884,6 +893,12 @@ export function createMailApiHandler({
           'SELECT priority, priority_source AS prioritySource, triage_state AS triageState, snooze_until AS snoozeUntil, undo_expires_at AS undoExpiresAt FROM mail_triage WHERE account_id = ? AND message_id = ?',
         ).get(accountId, messageId);
 
+        const repliedIds = computeRepliedMessageIds(db, accountId, [{
+          id: row.message_id,
+          threadId: row.thread_id,
+          direction: row.direction,
+          receivedAt: row.received_at,
+        }]);
         const bodyView = row.body_html_sanitized
           ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
           : { kind: 'text', text: row.body_text ?? '' };
@@ -891,6 +906,7 @@ export function createMailApiHandler({
           id: row.message_id,
           folderId: row.folder_id,
           spamState: row.spam_state,
+          direction: row.direction ?? 'inbound',
           isRead: row.is_read === 1,
           headersWhitelist: safeJsonObject(row.raw_headers_whitelist_json),
           from: { name: row.from_name ?? '', email: row.from_addr ?? '' },
@@ -907,6 +923,7 @@ export function createMailApiHandler({
           snoozeUntil: triageRow?.snoozeUntil ?? null,
           undoExpiresAt: triageRow?.undoExpiresAt ?? null,
           threadId: row.thread_id ?? null,
+          replied: repliedIds.has(row.message_id),
         });
       }
 
@@ -1281,7 +1298,7 @@ export function createMailApiHandler({
         return writeJson(res, 200, buildDeterministicBriefing(db, { accountId, sinceHours, nowMs: clock() }));
       }
 
-      // 34. Todos CRUD
+      // 34. Todos CRUD (supports 3-view lifecycle fields)
       if (method === 'GET' && pathname === '/todos') {
         const status = rawUrl.searchParams.get('status') ?? 'all';
         const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 100, min: 1, max: 200, field: 'limit' });
@@ -1289,13 +1306,17 @@ export function createMailApiHandler({
       }
       if (method === 'POST' && pathname === '/todos') {
         const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'provenance']));
+        assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'provenance']));
         const created = createTodo(db, {
           accountId,
           title: body.title,
           messageId: body.messageId ?? null,
           priority: body.priority ?? 'normal',
           dueDate: body.dueDate ?? null,
+          lifecycleBucket: body.lifecycleBucket,
+          waitingOn: body.waitingOn ?? '',
+          plannedFor: body.plannedFor ?? null,
+          snoozedUntil: body.snoozedUntil ?? null,
           provenance: body.provenance ?? 'manual',
           clock,
         });
@@ -1305,13 +1326,58 @@ export function createMailApiHandler({
       if (todoMatch && method === 'PATCH') {
         const todoId = safeDecodeParam(todoMatch[1]);
         const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate']));
+        assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil']));
         const { expectedVersion, ...patch } = body;
         return writeJson(res, 200, updateTodo(db, { accountId, todoId, expectedVersion, patch, clock }));
       }
       if (todoMatch && method === 'DELETE') {
         const todoId = safeDecodeParam(todoMatch[1]);
         return writeJson(res, 200, deleteTodo(db, { accountId, todoId, clock }));
+      }
+
+      // 34b. Outbound Commitments & Receipt Tracking
+      if (method === 'GET' && pathname === '/commitments') {
+        const status = rawUrl.searchParams.get('status') ?? 'outstanding';
+        return writeJson(res, 200, { items: listCommitments(db, { accountId, status, nowMs: clock() }) });
+      }
+      if (method === 'POST' && pathname === '/commitments') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['sourceMessageId', 'title', 'recipients', 'deadlineDate', 'nextFollowUpAt', 'notes']));
+        const created = createCommitment(db, {
+          accountId,
+          sourceMessageId: body.sourceMessageId ?? null,
+          title: body.title,
+          recipients: body.recipients,
+          deadlineDate: body.deadlineDate ?? null,
+          nextFollowUpAt: body.nextFollowUpAt ?? null,
+          notes: body.notes ?? '',
+          clock,
+        });
+        return writeJson(res, 201, created);
+      }
+      const cmReconcileMatch = /^\/commitments\/([^/]+)\/reconcile$/u.exec(pathname);
+      if (cmReconcileMatch && method === 'POST') {
+        const commitmentId = safeDecodeParam(cmReconcileMatch[1]);
+        return writeJson(res, 200, reconcileCommitmentReceipts(db, { accountId, commitmentId, clock }));
+      }
+      const cmReceiptMatch = /^\/commitments\/([^/]+)\/receipts\/([^/]+)$/u.exec(pathname);
+      if (cmReceiptMatch && method === 'PATCH') {
+        const commitmentId = safeDecodeParam(cmReceiptMatch[1]);
+        const receiptId = safeDecodeParam(cmReceiptMatch[2]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['status', 'note']));
+        return writeJson(res, 200, updateCommitmentReceipt(db, {
+          accountId, commitmentId, receiptId, status: body.status, note: body.note, clock,
+        }));
+      }
+      const cmCompleteMatch = /^\/commitments\/([^/]+)\/complete$/u.exec(pathname);
+      if (cmCompleteMatch && method === 'POST') {
+        const commitmentId = safeDecodeParam(cmCompleteMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['expectedVersion']));
+        return writeJson(res, 200, completeCommitment(db, {
+          accountId, commitmentId, expectedVersion: body.expectedVersion, clock,
+        }));
       }
 
       // 35. Knowledge cards CRUD & lifecycle transitions

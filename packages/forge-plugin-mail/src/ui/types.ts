@@ -42,6 +42,9 @@ export interface MailPendingNavigation {
   messageId?: string;
   draftId?: string;
   folderId?: string;
+  todaySubTab?: 'today' | 'waiting' | 'following';
+  openBriefing?: boolean;
+  composeReplyMessageId?: string;
 }
 
 export interface QuickSummaryItem {
@@ -77,6 +80,8 @@ export interface MailSettings {
   syncIntervalSec: number;
   oabSyncIntervalSec: number;
   undoDelayMs: number;
+  signatureText?: string;
+  internalDomains?: string[];
   updatedAt: string | null;
 }
 
@@ -148,12 +153,14 @@ export interface MailListItem {
   triageState?: MailTriageState;
   threadId?: string | null;
   threadCount?: number;
+  replied?: boolean;
 }
 
 export interface MailDetail {
   id: string;
   folderId: string;
   spamState: 'clean' | 'spam' | 'unknown';
+  direction?: 'inbound' | 'outbound';
   isRead: boolean;
   from: { name: string; email: string };
   to: unknown[];
@@ -169,6 +176,74 @@ export interface MailDetail {
   snoozeUntil?: string | null;
   undoExpiresAt?: string | null;
   threadId?: string | null;
+  replied?: boolean;
+}
+
+export interface MailCommitmentReceipt {
+  id: string;
+  commitmentId: string;
+  recipientEmail: string;
+  recipientName: string;
+  status: 'pending' | 'pending_confirmation' | 'confirmed' | 'waived';
+  receiptMessageId: string | null;
+  receiptSubject: string | null;
+  receiptReceivedAt: string | null;
+  matchedBy: 'manual' | 'direct_reply' | 'delegate_cc' | 'references_thread';
+  note: string;
+  updatedAt: string;
+}
+
+export interface MailCommitmentItem {
+  id: string;
+  sourceMessageId: string | null;
+  sourceSubject: string | null;
+  sourceFolderId: string | null;
+  title: string;
+  status: 'active' | 'waiting' | 'completed' | 'cancelled';
+  deadlineDate: string | null;
+  nextFollowUpAt: string | null;
+  notes: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  reminderTier: 'overdue' | 'due_today' | 'd1' | 'd3' | 'd7' | 'scheduled' | 'none';
+  receipts: MailCommitmentReceipt[];
+  counts: {
+    total: number;
+    confirmed: number;
+    pendingConfirmation: number;
+    pending: number;
+    waived: number;
+  };
+  canComplete: boolean;
+}
+
+export interface MailBriefingInsight {
+  available: boolean;
+  runId?: string;
+  reportDate?: string;
+  batchSeq?: number;
+  level?: MailPriority;
+  hasRisk?: boolean;
+  hasGap?: boolean;
+  summary?: string;
+  risk?: string;
+  evidenceGaps?: string[];
+  deadlines?: string[];
+}
+
+export interface MailSafeEntity {
+  kind: 'dop_req' | 'gitee_ref';
+  value: string;
+  label: string;
+  repo?: string;
+  number?: number;
+}
+
+export interface MailSenderDomainScope {
+  scope: 'internal' | 'external' | 'unconfigured';
+  domain: string;
+  label: string;
 }
 
 export interface SuggestCandidate {
