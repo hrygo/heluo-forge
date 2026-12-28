@@ -165,31 +165,309 @@ function renderPortalPage({ title, badge, rows = [], bodyHtml = '', backTitle = 
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>${escapeHtml(title)} - ${escapeHtml(backTitle)}</title>
 <style>
-  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f4f6fb;color:#1f2328}
-  .notice{background:#fef3c7;color:#92400e;border-bottom:1px solid #fcd34d;padding:10px 24px;font-size:13px;font-weight:600}
-  .wrap{max-width:860px;margin:24px auto;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:22px 26px;box-shadow:0 4px 16px rgba(15,23,42,.06)}
-  .hdr{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #e5e7eb;padding-bottom:12px;margin-bottom:16px}
-  h1{margin:0;font-size:19px}
-  .badge{padding:3px 10px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:12px;font-weight:600}
-  table{width:100%;border-collapse:collapse;margin-bottom:16px}
-  th,td{padding:8px 10px;border:1px solid #e5e7eb;font-size:13px;text-align:left;vertical-align:top}
-  th{width:150px;background:#f8fafc;color:#4b5563;font-weight:600}
-  .section-box{background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.6}
+  :root {
+    --bg-light: #F4F8FC;
+    --bg-dark: #090E1A;
+    --surface-light: #FFFFFF;
+    --surface-dark: #111827;
+    --sub-bg-light: #F8FAFC;
+    --sub-bg-dark: #0B1222;
+    --ink-light: #0E2A52;
+    --ink-dark: #F1F5F9;
+    --muted-light: #48607E;
+    --muted-dark: #94A3B8;
+    --border-light: #D7E3F0;
+    --border-dark: rgba(148, 163, 184, 0.22);
+    --accent-light: #2563EB;
+    --accent-dark: #3B82F6;
+    --cyan-light: #003584;
+    --cyan-dark: #38BDF8;
+    --pill-bg-light: #EFF5FB;
+    --pill-bg-dark: rgba(37, 99, 235, 0.16);
+    --pill-border-light: #C0D6EC;
+    --pill-border-dark: rgba(56, 189, 248, 0.30);
+    --warn-bg-light: #FFFBEB;
+    --warn-bg-dark: rgba(245, 158, 11, 0.14);
+    --warn-border-light: #FDE68A;
+    --warn-border-dark: rgba(251, 191, 36, 0.32);
+    --warn-ink-light: #92400E;
+    --warn-ink-dark: #FCD34D;
+    --shadow-light: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
+    --shadow-dark: 0 20px 48px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.10);
+
+    --bg: var(--bg-light);
+    --surface: var(--surface-light);
+    --sub-bg: var(--sub-bg-light);
+    --ink: var(--ink-light);
+    --muted: var(--muted-light);
+    --border: var(--border-light);
+    --accent: var(--accent-light);
+    --cyan: var(--cyan-light);
+    --pill-bg: var(--pill-bg-light);
+    --pill-border: var(--pill-border-light);
+    --warn-bg: var(--warn-bg-light);
+    --warn-border: var(--warn-border-light);
+    --warn-ink: var(--warn-ink-light);
+    --shadow: var(--shadow-light);
+
+    color-scheme: light dark;
+    accent-color: var(--accent);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: var(--bg-dark);
+      --surface: var(--surface-dark);
+      --sub-bg: var(--sub-bg-dark);
+      --ink: var(--ink-dark);
+      --muted: var(--muted-dark);
+      --border: var(--border-dark);
+      --accent: var(--accent-dark);
+      --cyan: var(--cyan-dark);
+      --pill-bg: var(--pill-bg-dark);
+      --pill-border: var(--pill-border-dark);
+      --warn-bg: var(--warn-bg-dark);
+      --warn-border: var(--warn-border-dark);
+      --warn-ink: var(--warn-ink-dark);
+      --shadow: var(--shadow-dark);
+    }
+  }
+  @supports (color: light-dark(white, black)) {
+    :root {
+      --bg: light-dark(var(--bg-light), var(--bg-dark));
+      --surface: light-dark(var(--surface-light), var(--surface-dark));
+      --sub-bg: light-dark(var(--sub-bg-light), var(--sub-bg-dark));
+      --ink: light-dark(var(--ink-light), var(--ink-dark));
+      --muted: light-dark(var(--muted-light), var(--muted-dark));
+      --border: light-dark(var(--border-light), var(--border-dark));
+      --accent: light-dark(var(--accent-light), var(--accent-dark));
+      --cyan: light-dark(var(--cyan-light), var(--cyan-dark));
+      --pill-bg: light-dark(var(--pill-bg-light), var(--pill-bg-dark));
+      --pill-border: light-dark(var(--pill-border-light), var(--pill-border-dark));
+      --warn-bg: light-dark(var(--warn-bg-light), var(--warn-bg-dark));
+      --warn-border: light-dark(var(--warn-border-light), var(--warn-border-dark));
+      --warn-ink: light-dark(var(--warn-ink-light), var(--warn-ink-dark));
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .notice {
+    background: var(--warn-bg);
+    color: var(--warn-ink);
+    border-bottom: 1px solid var(--warn-border);
+    padding: 10px 16px;
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .notice-inner {
+    max-width: 880px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.45;
+  }
+  .notice-inner svg { flex-shrink: 0; }
+  .shell {
+    max-width: 880px;
+    margin: 28px auto 40px;
+    padding: 0 16px;
+  }
+  .wrap {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 26px 28px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .wrap::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--cyan));
+  }
+  .hdr {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 16px;
+    margin-bottom: 20px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.35;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    flex: 1 1 260px;
+    word-break: break-word;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 11px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    border: 1px solid var(--pill-border);
+    color: var(--cyan);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .table-wrap {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 18px;
+  }
+  table.meta {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0;
+  }
+  table.meta th,
+  table.meta td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+    text-align: left;
+    vertical-align: top;
+    word-break: break-word;
+  }
+  table.meta tr:last-child th,
+  table.meta tr:last-child td {
+    border-bottom: 0;
+  }
+  table.meta th {
+    width: 164px;
+    background: var(--sub-bg);
+    color: var(--muted);
+    font-weight: 600;
+  }
+  table.meta td {
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .section-box {
+    background: var(--sub-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: var(--ink);
+    overflow-wrap: break-word;
+  }
+  .section-box > strong {
+    display: block;
+    margin: 14px 0 6px;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--muted);
+  }
+  .section-box > strong:first-child { margin-top: 0; }
+  .section-box p { margin: 6px 0; }
+  .section-box ul,
+  .section-box ol {
+    margin: 6px 0;
+    padding-left: 20px;
+  }
+  .section-box li { margin: 4px 0; }
+  .section-box a { color: var(--accent); text-underline-offset: 2px; }
+  .section-box code,
+  .section-box pre {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--ink);
+  }
+  .section-box code { padding: 1px 5px; }
+  .section-box pre { padding: 10px 12px; overflow-x: auto; }
+  .section-box table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0;
+    background: var(--surface);
+  }
+  .section-box table th,
+  .section-box table td {
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    font-size: 13px;
+    text-align: left;
+  }
+  .section-box table th {
+    background: var(--pill-bg);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  @media (max-width: 600px) {
+    .shell { margin: 16px auto 28px; }
+    .wrap { padding: 20px 18px; border-radius: 14px; }
+    h1 { font-size: 18px; }
+    table.meta, table.meta tbody, table.meta tr, table.meta th, table.meta td {
+      display: block;
+      width: 100%;
+    }
+    table.meta th {
+      border-bottom: 0;
+      padding: 10px 12px 4px;
+      font-size: 12px;
+    }
+    table.meta td {
+      padding: 2px 12px 10px;
+    }
+  }
+  @media (forced-colors: active) {
+    .wrap { box-shadow: none; border-color: CanvasText; }
+    .wrap::before { display: none; }
+    .notice { border-bottom-color: CanvasText; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
 </style>
 </head>
 <body>
-  <div class="notice">外网独立挡板示意页（mock-dop-server）：真实页面样式与 URL 对齐内网实测路径；内网环境配置 DOP 服务地址后直接跳转企业 DOP 平台。</div>
-  <div class="wrap">
-    <div class="hdr">
-      <h1>${escapeHtml(title)}</h1>
-      <span class="badge">${escapeHtml(badge)}</span>
+  <div class="notice" role="note">
+    <div class="notice-inner">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 10v6M12 7.2h.01"/></svg>
+      <span>外网独立挡板示意页（mock-dop-server）：真实页面样式与 URL 对齐内网实测路径；内网环境配置 DOP 服务地址后直接跳转企业 DOP 平台。</span>
     </div>
-    <table>${rowsHtml}</table>
-    ${bodyHtml ? `<div class="section-box">${bodyHtml}</div>` : ''}
+  </div>
+  <div class="shell">
+    <main class="wrap">
+      <header class="hdr">
+        <h1>${escapeHtml(title)}</h1>
+        <span class="badge">${escapeHtml(badge)}</span>
+      </header>
+      <div class="table-wrap">
+        <table class="meta"><tbody>${rowsHtml}</tbody></table>
+      </div>
+      ${bodyHtml ? `<section class="section-box">${bodyHtml}</section>` : ''}
+    </main>
   </div>
 </body>
 </html>`;
