@@ -1,1 +1,0 @@
-- 修复小原邮件在 IAM UserInfo 未显式返回 email 声明时仅凭工号无法解析企业邮箱的问题，修复桌面壳 Coremail 通道冷启动未加载 emailDomain 导致首次鉴权死锁返回 AUTH_UNAVAILABLE 的问题，并补齐本地模拟 IAM 的 /userinfo 工号与邮箱声明返回、--email 参数及 macOS 软链路径启动判断（#1311）。

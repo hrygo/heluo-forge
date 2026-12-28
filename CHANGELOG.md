@@ -8,6 +8,15 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-7] - 2026-12-28
+
+本 alpha 测试版修复小原邮件在 IAM UserInfo 未显式返回 email 声明时仅凭工号无法解析企业邮箱，以及桌面壳 Coremail 通道冷启动未加载 emailDomain 导致首次鉴权死锁返回 AUTH_UNAVAILABLE 的问题，并补齐本地模拟 IAM 的工号与邮箱声明返回、--email 参数及 macOS 软链路径启动判断；同时统一小原邮件、PPT 汇报、云文档与 EGM 插件图标的品牌色 token，确保浅底与深底展示的视觉一致性。
+
+### Fixed
+
+- 修复小原邮件在 IAM UserInfo 未显式返回 email 声明时仅凭工号无法解析企业邮箱的问题，修复桌面壳 Coremail 通道冷启动未加载 emailDomain 导致首次鉴权死锁返回 AUTH_UNAVAILABLE 的问题，并补齐本地模拟 IAM 的 /userinfo 工号与邮箱声明返回、--email 参数及 macOS 软链路径启动判断（#1311）。
+- 统一小原邮件、PPT 汇报、云文档与 EGM 插件图标的品牌色 token（浅底/插件图标 #2563EB → #0284C7 → #0891B2，深底展示 #2563EB → #00D2FE → #00F5FF），移除 PPT 浅底方块与邮件/云文档 currentColor 描边并保留各插件语义图形与 EGM 原始几何，同步更新 cyber-long/manifest.json（#1311）。
+
 ## [0.3.2-alpha-6] - 2026-12-27
 
 本 alpha 测试版将小原邮件的运行期探针、登录归属校验、业务 API、心跳保活及首启安装期可达性探测统一切换到 Electron 主进程原生 Chromium 网络栈代理，复用系统代理与证书信任链并强化同源与白名单校验；同时优化 macOS 本地 mock 一键启动器，隔离 profile 复制与刷新会保留相对符号链接、改写 pnpm 状态并移除 CLI 归属登记，修复升级时的 IAM_CLI_TARGET_CONFLICT 与 WORKSPACE_FOUNDATION_UNVERIFIED，并支持默认从本机凭据库读取预置合成密钥及通过 --subject <工号> 指定模拟身份。
@@ -476,7 +485,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-6...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-7...HEAD
+[0.3.2-alpha-7]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-6...v0.3.2-alpha-7
 [0.3.2-alpha-6]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-5...v0.3.2-alpha-6
 [0.3.2-alpha-5]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-4...v0.3.2-alpha-5
 [0.3.2-alpha-4]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-3...v0.3.2-alpha-4
