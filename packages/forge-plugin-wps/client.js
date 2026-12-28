@@ -996,7 +996,7 @@ window.__ModuleLoader__.load({
         () => ctx.slots.inject(SLOT_SETTINGS, () => ctx.slots.register({
           name: SLOT_SETTINGS,
           id: 'forge-docs',
-          order: 60,
+          order: 56,
           label: () => t('nav'),
           locale: NS,
           inject: () => ({ t }),

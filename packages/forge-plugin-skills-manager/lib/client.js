@@ -19416,12 +19416,20 @@ button.dssm-qentry-skill:focus-visible{outline:2px solid var(--dsw-alias-border-
 .dssm-qup-footer-actions{flex-shrink:0;display:flex;align-items:center;gap:8px;margin-left:auto}
 `;
 function ensureQueryRowStyle() {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(QUERY_ROW_STYLE_ID) !== null) return;
+  if (typeof document === "undefined") return () => {
+  };
+  if (document.getElementById(QUERY_ROW_STYLE_ID) !== null) return () => {
+  };
   const style = document.createElement("style");
   style.id = QUERY_ROW_STYLE_ID;
   style.textContent = queryRowCss;
   (document.head ?? document.documentElement).appendChild(style);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    style.remove?.();
+  };
 }
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var text7 = (value) => typeof value === "string" ? value : "";
@@ -19915,8 +19923,7 @@ function EnterpriseUpgradeConfirmCard({ matched, t, Button: Button2 = NativeButt
   );
 }
 function setupQueryToolViews(ctx, options) {
-  ensureQueryRowStyle();
-  const disposers = [];
+  const disposers = [ensureQueryRowStyle()];
   let released = false;
   const release = () => {
     released = true;
@@ -20072,12 +20079,20 @@ function isSidebarNavButton(button) {
   return false;
 }
 function ensureNavIconStyle() {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(NAV_ICON_STYLE_ID) !== null) return;
+  if (typeof document === "undefined") return () => {
+  };
+  if (document.getElementById(NAV_ICON_STYLE_ID) !== null) return () => {
+  };
   const style = document.createElement("style");
   style.id = NAV_ICON_STYLE_ID;
   style.textContent = NAV_ICON_CSS;
   (document.head ?? document.documentElement).appendChild(style);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    style.remove?.();
+  };
 }
 function applySettingsNavIcon(button, wantedLabel) {
   if (isSidebarNavButton(button)) {
@@ -20118,8 +20133,8 @@ function restoreSettingsNavIcon(button) {
 }
 function installSettingsNavIcon(ctx, resolveLabel) {
   if (typeof document === "undefined") return;
-  ensureNavIconStyle();
   ctx.effect(() => {
+    const disposeStyle = ensureNavIconStyle();
     let disposed = false;
     let scheduled = false;
     const sync = () => {
@@ -20143,6 +20158,7 @@ function installSettingsNavIcon(ctx, resolveLabel) {
       for (const row of document.querySelectorAll(`[${NAV_ICON_MARKER}]`)) {
         restoreSettingsNavIcon(row);
       }
+      disposeStyle();
     };
   }, "skills-manager: settings nav icon");
 }
@@ -20184,12 +20200,20 @@ var sidebarEntryCss = `
 .dssm-bundle-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 `;
 function ensureSidebarEntryStyle() {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(SIDEBAR_ENTRY_STYLE_ID) !== null) return;
+  if (typeof document === "undefined") return () => {
+  };
+  if (document.getElementById(SIDEBAR_ENTRY_STYLE_ID) !== null) return () => {
+  };
   const style = document.createElement("style");
   style.id = SIDEBAR_ENTRY_STYLE_ID;
   style.textContent = sidebarEntryCss;
   (document.head ?? document.documentElement).appendChild(style);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    style.remove?.();
+  };
 }
 function SkillSidebarIcon(props) {
   const size = props && typeof props.size === "number" ? props.size : 16;
@@ -20286,7 +20310,7 @@ function SkillBundleConfigCardWrapper(props) {
   } }, props.t("mutation.check")) : null);
 }
 function setupSidebarEntry(ctx, options) {
-  ensureSidebarEntryStyle();
+  const disposeStyle = ensureSidebarEntryStyle();
   if (!ctx.locale) {
     return {
       getLocation: () => "settings",
@@ -20300,6 +20324,7 @@ function setupSidebarEntry(ctx, options) {
       subscribe: () => () => {
       },
       destroy: () => {
+        disposeStyle();
       }
     };
   }
@@ -20494,6 +20519,7 @@ function setupSidebarEntry(ctx, options) {
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      disposeStyle();
       epoch++;
       layoutService = void 0;
       if (offRow) {

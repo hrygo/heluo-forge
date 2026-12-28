@@ -1663,13 +1663,39 @@ window.__ModuleLoader__.load({
 
     // §4 状态派生
     function ensureForgeExpertsStyles() {
-      if (typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') return;
-      if (typeof document.getElementById === 'function' && document.getElementById(FORGE_EXPERTS_STYLE_ID)) return;
+      if (typeof document === 'undefined' || !document.head || typeof document.createElement !== 'function') return () => {};
+      if (typeof document.getElementById === 'function' && document.getElementById(FORGE_EXPERTS_STYLE_ID)) return () => {};
       const styleEl = document.createElement('style');
       styleEl.id = FORGE_EXPERTS_STYLE_ID;
       styleEl.setAttribute?.('data-forge-experts-style', '1');
       styleEl.textContent = FORGE_EXPERTS_CSS;
       document.head.appendChild?.(styleEl);
+      let removed = false;
+      return () => {
+        if (removed) return;
+        removed = true;
+        styleEl.remove?.();
+      };
+    }
+
+    function ExpertsNavIcon({ size = 16 } = {}) {
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        focusable: 'false',
+      },
+        h('circle', { cx: 6, cy: 5, r: 2.4 }),
+        h('path', { d: 'M1.8 13.2a4.4 4.4 0 0 1 8.4 0' }),
+        h('circle', { cx: 11.4, cy: 5.6, r: 1.9 }),
+        h('path', { d: 'M11 10.1a3.4 3.4 0 0 1 3.2 3.1' }),
+      );
     }
 
     function computePortalMenuPosition(triggerRect, viewport, menuWidth = 340) {
@@ -5637,6 +5663,7 @@ window.__ModuleLoader__.load({
       ExpertsManagementPanel,
       apply(ctx, options = {}) {
         const disposers = [];
+        disposers.push(ensureForgeExpertsStyles());
         const streamState = { ready: false };
         if (ctx && typeof ctx === 'object') ctxStreamStates.set(ctx, streamState);
         let layoutRef = null;
@@ -5857,10 +5884,15 @@ window.__ModuleLoader__.load({
           const disposeSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
             name: 'settings.section',
             id: 'forge-experts',
-            order: 25,
+            order: 26,
             label: () => '专家智能体',
           }, BoundManagementPanel));
           if (typeof disposeSection === 'function') disposers.push(disposeSection);
+          const disposeSectionIcon = ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+            name: 'settings.section.icon',
+            id: 'forge-experts',
+          }, ExpertsNavIcon));
+          if (typeof disposeSectionIcon === 'function') disposers.push(disposeSectionIcon);
 
           if (!layoutRef || typeof layoutRef.selectPanel !== 'function') {
             mountFallbackDirectory();

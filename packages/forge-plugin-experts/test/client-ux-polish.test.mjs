@@ -543,7 +543,7 @@ function createPanelHarness({ fetchImpl, documentImpl } = {}) {
     slots: {
       inject(_slot, fn) { return fn(); },
       register(meta, comp) {
-        if (meta.id === 'forge-experts') Panel = comp;
+        if (meta.name === 'settings.section' && meta.id === 'forge-experts') Panel = comp;
         return () => {};
       },
     },

@@ -163,13 +163,19 @@ button.dssm-qentry-skill:focus-visible{outline:2px solid var(--dsw-alias-border-
 .dssm-qup-footer-actions{flex-shrink:0;display:flex;align-items:center;gap:8px;margin-left:auto}
 `;
 
-export function ensureQueryRowStyle(): void {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(QUERY_ROW_STYLE_ID) !== null) return;
+export function ensureQueryRowStyle(): () => void {
+  if (typeof document === "undefined") return () => {};
+  if (document.getElementById(QUERY_ROW_STYLE_ID) !== null) return () => {};
   const style = document.createElement("style");
   style.id = QUERY_ROW_STYLE_ID;
   style.textContent = queryRowCss;
   (document.head ?? document.documentElement).appendChild(style);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    style.remove?.();
+  };
 }
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -832,8 +838,7 @@ export interface SetupQueryToolViewsOptions {
  * 宿主声明相应槽位后各注册一次；返回的函数撤销全部注册。
  */
 export function setupQueryToolViews(ctx: ClientContext, options: SetupQueryToolViewsOptions): () => void {
-  ensureQueryRowStyle();
-  const disposers: Array<() => void> = [];
+  const disposers: Array<() => void> = [ensureQueryRowStyle()];
   let released = false;
   const release = () => {
     released = true;

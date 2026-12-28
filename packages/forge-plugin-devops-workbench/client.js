@@ -1012,13 +1012,19 @@ ${CFG_CSS}`;
 `;
 
     function ensureDeliverableStyle() {
-      if (typeof document === 'undefined' || !document?.head) return;
-      if (typeof document.getElementById === 'function' && document.getElementById(DLV_STYLE_ID)) return;
-      if (typeof document.createElement !== 'function') return;
+      if (typeof document === 'undefined' || !document?.head) return () => {};
+      if (typeof document.getElementById === 'function' && document.getElementById(DLV_STYLE_ID)) return () => {};
+      if (typeof document.createElement !== 'function') return () => {};
       const el = document.createElement('style');
       el.id = DLV_STYLE_ID;
       el.textContent = DELIVERABLE_CARD_CSS;
       document.head.appendChild(el);
+      let removed = false;
+      return () => {
+        if (removed) return;
+        removed = true;
+        el.remove?.();
+      };
     }
 
     // §2 Locales & Icons
@@ -12589,6 +12595,7 @@ ${CFG_CSS}`;
         });
       }
 
+      ctx.effect?.(() => ensureDeliverableStyle(), 'forge-devops-workbench: dlv-style');
       ctx.effect?.(() => () => {
         if (pendingOpenCleanup) {
           pendingOpenCleanup();

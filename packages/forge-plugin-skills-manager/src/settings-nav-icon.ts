@@ -106,14 +106,20 @@ export function isSidebarNavButton(button: Element | null | undefined): boolean 
   return false;
 }
 
-/** 注入导航图标的样式；重复安装时复用同一个 style 元素 */
-function ensureNavIconStyle(): void {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(NAV_ICON_STYLE_ID) !== null) return;
+/** 注入导航图标的样式；重复安装时复用同一个 style 元素，卸载时仅回收自身创建的节点 */
+function ensureNavIconStyle(): () => void {
+  if (typeof document === "undefined") return () => {};
+  if (document.getElementById(NAV_ICON_STYLE_ID) !== null) return () => {};
   const style = document.createElement("style");
   style.id = NAV_ICON_STYLE_ID;
   style.textContent = NAV_ICON_CSS;
   (document.head ?? document.documentElement).appendChild(style);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    style.remove?.();
+  };
 }
 
 /**
@@ -166,9 +172,9 @@ export interface NavIconContext {
 
 export function installSettingsNavIcon(ctx: NavIconContext, resolveLabel: () => string): void {
   if (typeof document === "undefined") return;
-  ensureNavIconStyle();
 
   ctx.effect(() => {
+    const disposeStyle = ensureNavIconStyle();
     let disposed = false;
     let scheduled = false;
 
@@ -196,6 +202,7 @@ export function installSettingsNavIcon(ctx: NavIconContext, resolveLabel: () => 
       for (const row of document.querySelectorAll(`[${NAV_ICON_MARKER}]`)) {
         restoreSettingsNavIcon(row);
       }
+      disposeStyle();
     };
   }, "skills-manager: settings nav icon");
 }
