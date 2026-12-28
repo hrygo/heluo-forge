@@ -348,9 +348,13 @@ export function createWindowController({ electron, options, context, log, now, r
     const diagnosisTarget = action === 'retry-setup' && verdict?.code === 'IAM_DISCOVERY_FAILED'
       ? readDiagnosisTarget({ reason: verdict.reason })
       : null;
+    const offerSecondaryReset = action === 'retry-workspace'
+      && context.firstRun.pendingProfileReset
+      && (code === 'WORKSPACE_FOUNDATION_UNVERIFIED' || code === 'START_TIMEOUT');
     showStatus({
       ...statusQuery({ state: 'failed', code, verdict, fallback, log: options.diagnosticLog, action }),
       ...(code === 'PROFILE_INCOMPATIBLE' ? { retryable: '0' } : {}),
+      ...(offerSecondaryReset ? { resetOption: '1' } : {}),
     }, diagnosisTarget);
     return code;
   }
@@ -515,7 +519,7 @@ export function createWindowController({ electron, options, context, log, now, r
         void bridge.selectNetworkZoneAndRetry('office');
       } else if (parsed.hash === '#heluo-network-zone-dev' && context.ui.statusAction === 'select-network-zone' && context.firstRun.pendingNetworkZone) {
         void bridge.selectNetworkZoneAndRetry('dev');
-      } else if (parsed.hash === '#heluo-reset-retry' && context.ui.statusAction === 'reset-setup' && context.firstRun.pendingProfileReset) {
+      } else if (parsed.hash === '#heluo-reset-retry' && (context.ui.statusAction === 'reset-setup' || context.ui.statusAction === 'retry-workspace') && context.firstRun.pendingProfileReset) {
         void bridge.resetAndRetryProfile();
       } else if (parsed.hash === '#heluo-apply-update' && context.ui.statusAction === 'apply-update' && currentUpdatePage
         && context.update.updateRequiredPhase !== 'opened') {

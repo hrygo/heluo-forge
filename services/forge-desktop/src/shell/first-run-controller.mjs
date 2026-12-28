@@ -306,6 +306,36 @@ export function createFirstRunController({ electron, options, context, log, now,
         failed: outcome.failed.length,
         pending: outcome.pending.length,
       });
+      if (outcome.restored.length > 0 && typeof bridge.checkedProfile === 'function') {
+        bridge.dropWorkspaceVerification?.();
+        try {
+          const verified = await bridge.checkedProfile();
+          if (controller.signal.aborted || context.lifecycle.quitting || verified === undefined) return;
+          if (verified?.foundation === false) {
+            log.warn('user-plugins.foundation-unverified', {
+              ok: false,
+              reason: 'FOUNDATION_UNVERIFIED',
+              restored: outcome.restored.length,
+            });
+            record(`=== ${now().toISOString()} 用户插件恢复后底座核验未通过 (FOUNDATION_UNVERIFIED) ===`);
+          } else {
+            log.info('user-plugins.foundation-checked', { ok: true, restored: outcome.restored.length });
+          }
+        } catch (verifyError) {
+          if (controller.signal.aborted || context.lifecycle.quitting || verifyError?.code === 'ABORT_ERR') return;
+          const reason = typeof verifyError?.code === 'string' && /^[A-Z0-9_]{1,64}$/u.test(verifyError.code)
+            ? verifyError.code
+            : 'FOUNDATION_UNVERIFIED';
+          log.warn('user-plugins.foundation-unverified', {
+            ok: false,
+            reason,
+            restored: outcome.restored.length,
+          });
+          record(`=== ${now().toISOString()} 用户插件恢复后底座核验未通过 (${reason}) ===`);
+        } finally {
+          bridge.dropWorkspaceVerification?.();
+        }
+      }
     }).catch((error) => {
       if (controller.signal.aborted || context.lifecycle.quitting || error?.code === 'ABORT_ERR') return;
       log.warn('user-plugins.restore-failed', {
@@ -684,8 +714,8 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   /** A workspace start failed: the desktop profile is reset when it is incompatible, the workspace is retried otherwise. */
-  function offerWorkspaceRecovery(profileReset) {
-    context.firstRun.pendingProfileReset = profileReset;
+  function offerWorkspaceRecovery(profileReset, { allowReset = false } = {}) {
+    context.firstRun.pendingProfileReset = profileReset || allowReset;
     context.firstRun.pendingWorkspaceRetry = !profileReset;
   }
 

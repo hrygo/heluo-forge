@@ -929,3 +929,131 @@ test('dshVersion upgrade automatically snapshots and restores user-installed plu
     'background restore to reinstall user-installed plugin after workspace loads');
   assert.equal(existsSync(`${profileDir}.user-plugins.json`), false);
 });
+
+test('reconcileUserPlugins runs post-restore Foundation check and logs sanitized verdict', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  const digest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath, {
+    profile: 'heluo-desktop',
+    manifestDigest: digest,
+    dshVersion: '0.3.0-rc.1',
+  });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-heluo-desktop',
+    private: true,
+    dependencies: {
+      '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
+      '@community/dsh-plugin-user-b': '^1.0.0',
+    },
+    dsh: {
+      profile: {
+        bundles: ['@heluo/forge-enterprise-bundle', '@community/dsh-plugin-user-b'],
+      },
+    },
+  }, null, 2));
+
+  let verifyCalls = 0;
+  let restored = false;
+  const log = recordingLog();
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.3.0-rc.2',
+    log,
+    verifyWorkspace: async () => {
+      verifyCalls += 1;
+      if (restored) {
+        const err = new Error('sensitive internal detail must not be logged');
+        err.code = 'WORKSPACE_FOUNDATION_UNVERIFIED';
+        throw err;
+      }
+      return { foundation: true };
+    },
+    exec: async () => {
+      restored = true;
+      return { code: 0, stdout: 'ok', stderr: '' };
+    },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        mkdirSync(profileDir, { recursive: true });
+        writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+          name: 'dsh-profile-heluo-desktop',
+          private: true,
+          dependencies: {
+            '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
+          },
+          dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle'] } },
+        }, null, 2));
+        return { code: 0, lines: ['ok'], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+
+  const outcome = await fx.shell.outcome;
+  assert.equal(outcome.started, true);
+  await until(() => log.entries.some(([, event]) => event === 'user-plugins.foundation-unverified'),
+    'post-restore Foundation verification to report sanitized warning');
+  assert.equal(verifyCalls >= 2, true);
+  const entry = log.entries.find(([, event]) => event === 'user-plugins.foundation-unverified');
+  assert.equal(entry[0], 'warn');
+  assert.equal(entry[2].ok, false);
+  assert.equal(entry[2].reason, 'WORKSPACE_FOUNDATION_UNVERIFIED');
+  assert.equal(JSON.stringify(entry).includes('sensitive internal detail'), false);
+});
+
+test('WORKSPACE_FOUNDATION_UNVERIFIED offers secondary resetOption and recovers via #heluo-reset-retry', async (t) => {
+  const root = temp(t);
+  const markerPath = join(root, 'userData', 'first-run.json');
+  const profileDir = join(root, '.dsh', 'profiles', 'heluo-desktop');
+  const pkg = employeePackage(join(root, 'assets'), { version: '1.0.0' });
+  const digest = identifyEmployeePackage({ candidates: [pkg.directory] }).manifestDigest;
+  writeFirstRunMarker(markerPath, { profile: 'heluo-desktop', manifestDigest: digest, dshVersion: '0.3.0-rc.2' });
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({ dependencies: {} }));
+
+  let verifyCalls = 0;
+  let installerCalls = 0;
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    dshVersion: '0.3.0-rc.2',
+    verifyWorkspace: async () => {
+      verifyCalls += 1;
+      if (verifyCalls === 1) {
+        const err = new Error('the installed enterprise profile did not pass the pinned Foundation check');
+        err.code = 'WORKSPACE_FOUNDATION_UNVERIFIED';
+        throw err;
+      }
+      return { foundation: true };
+    },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['pnpm-from-host'],
+      runInit: async () => {
+        installerCalls += 1;
+        mkdirSync(profileDir, { recursive: true });
+        return { code: 0, lines: ['ok'], warnings: [], result: { ok: true, status: 'installed' } };
+      },
+    }),
+  });
+
+  const outcome = await fx.shell.outcome;
+  assert.deepEqual(outcome, { started: false, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', retryable: true });
+  const page = fx.views[0].webContents;
+  assert.equal(page.fileLoads.at(-1).query.action, 'retry-workspace');
+  assert.equal(page.fileLoads.at(-1).query.resetOption, '1');
+
+  const loadsBefore = page.fileLoads.length;
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-reset-retry`, true);
+  await until(() => installerCalls === 1 && fx.processes.length === 1 && page.fileLoads.length > loadsBefore,
+    'secondary reset button to rebuild profile and start workspace');
+  assert.equal(readdirSync(dirname(profileDir)).some((name) => name.startsWith('heluo-desktop.bak-')), true);
+});

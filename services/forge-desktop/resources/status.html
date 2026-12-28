@@ -352,6 +352,7 @@
       <button id="zone-office-btn" class="btn btn-primary" type="button" hidden>我在办公网</button>
       <button id="zone-dev-btn" class="btn btn-secondary" type="button" hidden>我在开发测试网</button>
       <button id="retry-btn" class="btn btn-primary" type="button" hidden></button>
+      <button id="reset-btn" class="btn btn-secondary" type="button" hidden>备份并重置桌面配置</button>
       <button id="locate-update" class="btn" type="button" hidden>查看安装包</button>
       <button id="diagnose-btn" class="btn btn-secondary" type="button" hidden>一键诊断</button>
       <button id="copy-diag-btn" class="btn btn-text" type="button">复制诊断信息</button>
@@ -1229,6 +1230,7 @@
     const updatePackageVersion = versionLabel('updatePackageVersion');
     const canDiagnose = query.get('diagnose') === '1';
     const hasTray = query.get('tray') !== '0';
+    const offerSecondaryReset = action === 'retry-workspace' && query.get('resetOption') === '1';
 
     const retrySummary = '请点「重试」。如果还是打不开，请把诊断信息发给管理员。';
     const setupProblem = waitingForIam
@@ -1289,8 +1291,12 @@
         label: '重试',
         title: '工作台没能打开',
         summary: code === 'WORKSPACE_FOUNDATION_UNVERIFIED'
-          ? '请把诊断信息发给管理员。管理员修好后，再点「重试」。'
-          : retrySummary,
+          ? (offerSecondaryReset
+            ? '可先点「重试」，或点「备份并重置桌面配置」自动备份旧配置并重建环境；若仍失败，请把诊断信息发给管理员。'
+            : '请把诊断信息发给管理员。管理员修好后，再点「重试」。')
+          : (offerSecondaryReset
+            ? '请先点「重试」；若多次启动超时，可点「备份并重置桌面配置」自动备份旧配置并重建环境。'
+            : retrySummary),
       }],
       ['reload-workspace', {
         label: '重新加载工作台',
@@ -1380,6 +1386,11 @@
         : (action === 'reset-setup' ? '#heluo-reset-retry'
           : action === 'reload-workspace' ? '#heluo-reload-workspace' : '#heluo-retry');
       retryBtn.addEventListener('click', () => triggerShellSignal(targetHash));
+    }
+    if (offerSecondaryReset) {
+      const resetBtn = document.getElementById('reset-btn');
+      resetBtn.hidden = false;
+      resetBtn.addEventListener('click', () => triggerShellSignal('#heluo-reset-retry'));
     }
     const reopenUpdate = query.get('updateReopen') === '1';
     if (action === 'apply-update' && (reopenUpdate || query.get('updateLocate') === '1')) {
