@@ -493,8 +493,18 @@ export function createHostCoremailTransport({
         code: verified.status === 'request-error' ? 'AUTH_NETWORK_UNREACHABLE' : 'AUTH_UNAVAILABLE',
       };
     }
+    const previousSession = mode === 'interactive' && memorySession?.accountHash === accountHash
+      ? { ...memorySession }
+      : null;
     const saved = await sessionStore.write(accountHash, candidate);
     if (isCancelled()) {
+      if (saved.ok && epoch === sessionEpoch) {
+        if (previousSession) {
+          await sessionStore.write(accountHash, previousSession);
+        } else {
+          await sessionStore.remove?.(accountHash);
+        }
+      }
       return { ok: false, code: 'AUTH_CANCELLED' };
     }
     if (!saved.ok) {

@@ -187,6 +187,7 @@ export function createAuthStateController({
         reason = 'cancelled';
       }
       inFlightPromise = null;
+      onEvent({ type: 'coremail.auth.state', state, reason, code: 'AUTH_CANCELLED' });
       if (identity.ok && typeof transport?.abortAuth === 'function') {
         try {
           await transport.abortAuth({ accountHash: identity.accountHash });
@@ -252,7 +253,10 @@ export function createAuthStateController({
       onConnected();
     },
     markSessionExpired() {
-      if (state === 'authorizing') return;
+      if (state === 'authorizing') {
+        revalidatingFromConnected = false;
+        return;
+      }
       revalidatingFromConnected = false;
       state = 'needs-login';
       reason = 'session-expired';

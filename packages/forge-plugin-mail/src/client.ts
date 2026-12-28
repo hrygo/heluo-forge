@@ -92,7 +92,7 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
       }
     }
     if (!response.ok) {
-      const errObj = parsed.error as { code?: string } | undefined;
+      const errObj = parsed.error as { code?: string; details?: { reason?: unknown } } | undefined;
       const code = typeof errObj?.code === 'string' ? errObj.code : 'TRANSPORT_UNAVAILABLE';
       if (code === 'IAM_DENIED') {
         emit({ iamDenied: true });
@@ -108,6 +108,45 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
             },
           },
         });
+      } else if (code === 'MAIL_NOT_BOUND' && snapshot.bootstrap) {
+        const reason = typeof errObj?.details?.reason === 'string' ? errObj.details.reason : null;
+        if (
+          reason === 'account-mismatch'
+          || reason === 'email-unmapped'
+          || reason === 'config-missing'
+          || reason === 'transport-unavailable'
+        ) {
+          emit({
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              auth: {
+                ...snapshot.bootstrap.auth,
+                state: 'unavailable',
+                reason,
+                lastVerifiedAt: null,
+              },
+            },
+          });
+        } else if (
+          reason === 'initial'
+          || reason === 'session-expired'
+          || reason === 'cancelled'
+          || reason === 'timeout'
+          || reason === 'network'
+        ) {
+          emit({
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              auth: {
+                ...snapshot.bootstrap.auth,
+                state: 'needs-login',
+                reason,
+              },
+            },
+          });
+        }
       }
       return { ok: false, status: response.status, code };
     }

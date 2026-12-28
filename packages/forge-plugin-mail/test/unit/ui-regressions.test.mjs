@@ -1031,3 +1031,115 @@ test('Settings bootstraps when uninitialized and polls refreshBootstrap while au
   assert.equal(cleared, true, 'Settings must stop polling after leaving authorizing');
   await act(async () => renderer.unmount());
 });
+
+test('createMailStore apiFetch syncs unavailable(account-mismatch) on MAIL_NOT_BOUND and ConnectCard survives rejecting startAuth', async () => {
+  const email = addr('alice');
+  let nextFetchResponse = null;
+  let captured = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      setInterval: globalThis.setInterval.bind(globalThis),
+      clearInterval: globalThis.clearInterval.bind(globalThis),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    document: {
+      hidden: false,
+      body: {},
+      activeElement: null,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    fetch: async () => nextFetchResponse,
+    URLSearchParams,
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
+  const { createMailStore, App } = captured.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected browser import: ${name}`);
+  });
+
+  const store = createMailStore('/mail/v1');
+  nextFetchResponse = {
+    ok: true,
+    status: 200,
+    async text() {
+      return JSON.stringify({
+        account: { accountId: 'acc_1', email },
+        bound: true,
+        auth: { state: 'connected', email, lastVerifiedAt: '2026-12-28T06:00:00.000Z' },
+        transport: { available: true },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+        settings: null,
+        sync: { inFlight: false },
+      });
+    },
+  };
+  await store.refreshBootstrap();
+  assert.equal(store.getSnapshot().bootstrap.auth.state, 'connected');
+
+  nextFetchResponse = {
+    ok: false,
+    status: 409,
+    async text() {
+      return JSON.stringify({
+        error: {
+          code: 'MAIL_NOT_BOUND',
+          message: '当前企业邮箱尚未连接',
+          details: { reason: 'account-mismatch' },
+        },
+      });
+    },
+  };
+  const res = await store.apiFetch('/folders');
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'MAIL_NOT_BOUND');
+  const snap = store.getSnapshot();
+  assert.equal(snap.bootstrap.bound, false);
+  assert.equal(snap.bootstrap.auth.state, 'unavailable');
+  assert.equal(snap.bootstrap.auth.reason, 'account-mismatch');
+  assert.equal(snap.bootstrap.auth.lastVerifiedAt, null);
+
+  // ConnectCard must recover from a rejecting startAuth without leaving submitting stuck.
+  const rejectSnapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: {
+      account: null,
+      bound: false,
+      auth: { state: 'needs-login', reason: 'transport-unavailable', email, lastVerifiedAt: null },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false },
+      settings: null,
+      sync: { inFlight: false },
+    },
+    statusMessage: '',
+  };
+  const rejectingStore = {
+    getSnapshot: () => rejectSnapshot,
+    subscribe: () => () => {},
+    async refreshBootstrap() { return rejectSnapshot.bootstrap; },
+    startAuth: () => Promise.reject(new Error('network boom')),
+    async cancelAuth() {},
+    announce() {},
+    setOffline() {},
+    apiFetch: async () => ({ ok: false, status: 503, code: 'TRANSPORT_UNAVAILABLE' }),
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(App, { store: rejectingStore }));
+  });
+  await act(async () => {
+    buttonByText(renderer, '重试').props.onClick();
+    await settle();
+  });
+  const recovered = buttonByText(renderer, '重试');
+  assert.ok(recovered);
+  assert.equal(recovered.props.disabled, false);
+  await act(async () => renderer.unmount());
+});

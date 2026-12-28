@@ -197,4 +197,41 @@ test('auth-controller pauses keepalive on authorizing, resumes on cancelled reva
   assert.equal(mismatchSnap.reason, 'account-mismatch');
   assert.equal(lifecycle.at(-1), 'expired');
   assert.ok(events.some((e) => e.code === 'AUTH_ACCOUNT_MISMATCH' && e.reason === 'account-mismatch'));
+  assert.ok(events.some((e) => e.code === 'AUTH_CANCELLED' && e.state === 'connected'));
+});
+
+test('auth-controller clears revalidatingFromConnected on markSessionExpired during authorizing so cancel does not restore dead connected state', async () => {
+  const events = [];
+  let releaseAuth = null;
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      startInteractiveAuth: () => new Promise((resolve) => { releaseAuth = resolve; }),
+      abortAuth: async () => ({ ok: true }),
+    }),
+    db: {
+      exec() {},
+      prepare: () => ({ get: () => undefined, run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
+    onEvent: (ev) => events.push(ev),
+    onReset() {},
+  });
+
+  // Establish connected state, then start revalidate.
+  controller.markConnected('2026-12-28T06:00:00.000Z');
+  await controller.startLogin(IDENTITY, { revalidate: true });
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+
+  // An in-flight API call reports SESSION_EXPIRED while revalidating -> stays authorizing, but cancels to needs-login(cancelled).
+  controller.markSessionExpired();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+
+  await controller.cancelLogin(IDENTITY);
+  const afterCancel = controller.getAuthSnapshot(IDENTITY);
+  assert.equal(afterCancel.state, 'needs-login');
+  assert.equal(afterCancel.reason, 'cancelled');
+  assert.ok(events.some((e) => e.code === 'AUTH_CANCELLED' && e.state === 'needs-login' && e.reason === 'cancelled'));
+  releaseAuth?.({ ok: false, code: 'AUTH_CANCELLED' });
 });

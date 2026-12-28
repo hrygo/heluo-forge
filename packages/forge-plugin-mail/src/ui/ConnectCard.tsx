@@ -197,9 +197,11 @@ export function ConnectCard({
   const handleStart = () => {
     if (submitting) return;
     setSubmitting(true);
-    void Promise.resolve(onStartAuth()).finally(() => {
-      if (mountedRef.current) setSubmitting(false);
-    });
+    void Promise.resolve(onStartAuth())
+      .catch(() => {})
+      .finally(() => {
+        if (mountedRef.current) setSubmitting(false);
+      });
   };
 
   return (

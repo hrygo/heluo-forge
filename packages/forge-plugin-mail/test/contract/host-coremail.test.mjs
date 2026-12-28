@@ -720,3 +720,81 @@ test('regression: readIdempotent propagates AUTH_ACCOUNT_MISMATCH on silent rene
   assert.equal(expiredCalls, 0);
   assert.equal(runner.isStopped(), true);
 });
+
+test('regression: abortAuth mid-write rolls back fresh login credential and restores prior session on revalidate', async () => {
+  const creds = makeMemoryCredentials();
+  const baseStore = createMailSessionStore({ getCredentials: () => creds });
+  let blockNextWrite = false;
+  let releaseWrite = null;
+  let writeStarted = null;
+  const sessionStore = {
+    read: (hash) => baseStore.read(hash),
+    remove: (hash) => baseStore.remove(hash),
+    async write(hash, record) {
+      if (blockNextWrite) {
+        blockNextWrite = false;
+        const written = await baseStore.write(hash, record);
+        writeStarted?.();
+        await new Promise((resolve) => { releaseWrite = resolve; });
+        return written;
+      }
+      return baseStore.write(hash, record);
+    },
+  };
+
+  let sidCounter = 0;
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient: {
+      async authenticate() {
+        sidCounter += 1;
+        return {
+          ok: true,
+          sid: `sid_midwrite_${sidCounter}`,
+          cookieString: `Coremail.sid=sid_midwrite_${sidCounter}`,
+          auth: `sid_midwrite_${sidCounter}`,
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_midwrite_${sidCounter}`,
+        };
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition() {},
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes('func=user%3AgetAttrs')) {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('alice') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  // 1. Fresh login cancelled mid-write must remove the committed credential so restart cannot restore it.
+  blockNextWrite = true;
+  let startedPromise = new Promise((resolve) => { writeStarted = resolve; });
+  const freshInflight = transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  await startedPromise;
+  await transport.abortAuth({ accountHash: HASH });
+  releaseWrite?.();
+  assert.deepEqual(await freshInflight, { ok: false, code: 'AUTH_CANCELLED' });
+  assert.equal((await baseStore.read(HASH)).status, 'absent');
+
+  // 2. Establish a valid session (sid_midwrite_2), then cancel a revalidate mid-write -> must restore sid_midwrite_2.
+  assert.equal((await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') })).ok, true);
+  assert.equal((await baseStore.read(HASH)).session.sid, 'sid_midwrite_2');
+
+  blockNextWrite = true;
+  startedPromise = new Promise((resolve) => { writeStarted = resolve; });
+  const revalInflight = transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  await startedPromise;
+  await transport.abortAuth({ accountHash: HASH });
+  releaseWrite?.();
+  assert.deepEqual(await revalInflight, { ok: false, code: 'AUTH_CANCELLED' });
+  assert.equal((await baseStore.read(HASH)).session.sid, 'sid_midwrite_2');
+  assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
+});
