@@ -1035,3 +1035,70 @@ test('P1-B regression: Sent toSummary, attachment metadata hydration, wildcard-s
     mounted.teardown();
   }
 });
+
+test('bootstrap activeDraftCount, draft/job summaries exclude Bcc & body, and send routes auto-dispatch/cancel', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-sched' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('alice') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    await invoke(mounted.handler, 'PATCH', '/settings', { undoDelayMs: 60 });
+
+    const created = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob'), addr('carol')],
+      bcc: [addr('hidden-bcc')],
+      subject: 'Quarter Plan',
+      text: '---------- 原始邮件 ----------\nLine one summary for draft list',
+    });
+    assert.equal(created.status, 201);
+
+    const boot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(boot.body.activeDraftCount, 1);
+
+    const list = await invoke(mounted.handler, 'GET', '/drafts?state=active');
+    assert.equal(list.body.items[0].toSummary, `${addr('bob')} 等 2 人`);
+    assert.equal(list.body.items[0].snippet, 'Line one summary for draft list');
+    assert.ok(!JSON.stringify(list.body).includes(addr('hidden-bcc')), 'draft summary must never expose bcc');
+
+    const sent = await invoke(mounted.handler, 'POST', `/drafts/${created.body.draftId}/send`, {
+      expectedRevision: created.body.revision,
+      expectedDigest: created.body.draftDigest,
+      idempotencyKey: 'k_http_sched_1',
+    });
+    assert.equal(sent.status, 202);
+    assert.equal(sent.body.state, 'pending_undo');
+
+    const bootLocked = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootLocked.body.activeDraftCount, 0);
+
+    const jobsNow = await invoke(mounted.handler, 'GET', '/send-jobs?limit=5');
+    assert.equal(jobsNow.body.items[0].subject, 'Quarter Plan');
+    assert.equal(jobsNow.body.items[0].recipientCount, 3);
+    assert.ok(!JSON.stringify(jobsNow.body).includes(addr('hidden-bcc')), 'send-job summary must never expose addresses');
+    assert.ok(!JSON.stringify(jobsNow.body).includes('Line one summary'), 'send-job summary must never expose body');
+
+    await new Promise((r) => setTimeout(r, 150));
+    const settled = await invoke(mounted.handler, 'GET', `/send-jobs/${sent.body.sendJobId}`);
+    assert.equal(settled.body.state, 'sent');
+    assert.equal(transport.getDeliveryCalls().length, 1);
+  } finally {
+    mounted.teardown();
+  }
+});

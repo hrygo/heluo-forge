@@ -95,6 +95,32 @@ function formatDraftRow(db, row) {
   };
 }
 
+function formatDraftToSummary(toJson) {
+  const list = safeParseJson(toJson, []);
+  if (!Array.isArray(list) || list.length === 0) return '';
+  const first = String(list[0] ?? '').trim();
+  const lt = first.lastIndexOf('<');
+  const gt = first.lastIndexOf('>');
+  let label = first;
+  if (lt > 0 && gt > lt) {
+    label = first.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || first.slice(lt + 1, gt).trim();
+  } else if (lt === 0 && gt > lt) {
+    label = first.slice(1, gt).trim();
+  }
+  return list.length > 1 ? `${label} 等 ${list.length} 人` : label;
+}
+
+function formatDraftSnippet(textBody) {
+  if (typeof textBody !== 'string' || textBody === '') return '';
+  for (const rawLine of textBody.split(/\r?\n/u)) {
+    const line = rawLine.replace(/\s+/gu, ' ').trim();
+    if (!line) continue;
+    if (/^[-_=*]{3,}$/u.test(line) || /^-{3,}\s*(?:原始邮件|转发邮件)\s*-{3,}$/u.test(line)) continue;
+    return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+  }
+  return '';
+}
+
 export function listDrafts(db, { accountId, state = null, limit = 50, cursor = null }) {
   const safeLimit = Math.max(1, Math.min(100, Number.isSafeInteger(Number(limit)) ? Number(limit) : 50));
   const offset = cursor ? Math.max(0, Number.parseInt(String(cursor), 10) || 0) : 0;
@@ -105,7 +131,7 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
     params.push(state);
   }
   const rows = db.prepare(
-    `SELECT draft_id, account_id, kind, revision, state, subject, updated_at
+    `SELECT draft_id, account_id, kind, revision, state, subject, to_json, text_body, updated_at
      FROM mail_draft
      WHERE ${where}
      ORDER BY updated_at DESC, draft_id ASC
@@ -121,6 +147,8 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
       state: row.state,
       lockedByJobId: getLockingJobId(db, row.account_id, row.draft_id),
       subject: row.subject,
+      toSummary: formatDraftToSummary(row.to_json),
+      snippet: formatDraftSnippet(row.text_body),
       updatedAt: row.updated_at,
     })),
     nextCursor: hasMore ? String(offset + safeLimit) : null,

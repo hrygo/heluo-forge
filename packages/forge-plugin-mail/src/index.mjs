@@ -340,6 +340,7 @@ export function apply(ctx, rawConfig = {}) {
       ipcClient = null;
     }
     clearAllContactsCaches();
+    coordinator.dispose?.();
     // Teardown stays synchronous for direct callers/tests; ignore async dispose rejections during host shutdown.
     void connectionAdmission.dispose().catch(() => {});
     if (typeof unregisterRoute === 'function') {

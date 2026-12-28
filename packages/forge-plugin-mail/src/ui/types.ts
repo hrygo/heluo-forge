@@ -31,6 +31,7 @@ export interface BootstrapSnapshot {
   settings: MailSettings | null;
   sync: { inFlight: boolean };
   unreadCount?: number | null;
+  activeDraftCount?: number;
 }
 
 export interface MailSettings {
@@ -114,6 +115,8 @@ export interface SendJobSnapshot {
   draftId: string;
   revision: number;
   errorCode: string | null;
+  subject?: string;
+  recipientCount?: number;
 }
 
 export interface DraftSnapshot {
@@ -121,6 +124,7 @@ export interface DraftSnapshot {
   kind: 'new' | 'reply' | 'reply_all' | 'forward';
   revision: number;
   state: 'active' | 'cancelled';
+  from?: string;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -137,6 +141,8 @@ export interface DraftListItem {
   state: 'active' | 'cancelled';
   lockedByJobId?: string | null;
   subject: string;
+  toSummary?: string;
+  snippet?: string;
   updatedAt: string;
 }
 
@@ -220,5 +226,6 @@ export interface MailSharedStore {
   announce(message: string): void;
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
+  setActiveDraftCount?(count: number): void;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }

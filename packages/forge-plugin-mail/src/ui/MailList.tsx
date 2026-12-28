@@ -5,7 +5,11 @@ export interface MailListProps {
   items: MailListItem[];
   selectedId: string | null;
   activeFolderRole?: string;
+  searchQuery?: string;
   onSelect: (id: string) => void;
+  supportsReadState?: boolean;
+  togglingRead?: boolean;
+  onToggleRead?: (item: MailListItem, nextIsRead: boolean) => void;
   loading: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -41,11 +45,35 @@ function formatShortTime(iso: string): string {
   return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function highlightMatch(text: string, query: string): React.ReactNode {
+  const needle = query.trim();
+  if (!needle || !text) return text;
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerNeedle, cursor);
+    if (idx < 0) {
+      parts.push(text.slice(cursor));
+      break;
+    }
+    if (idx > cursor) parts.push(text.slice(cursor, idx));
+    parts.push(<mark key={idx} className="fmail-match-mark">{text.slice(idx, idx + needle.length)}</mark>);
+    cursor = idx + needle.length;
+  }
+  return parts;
+}
+
 export function MailList({
   items,
   selectedId,
   activeFolderRole,
+  searchQuery = '',
   onSelect,
+  supportsReadState = false,
+  togglingRead = false,
+  onToggleRead,
   loading,
   hasMore = false,
   loadingMore = false,
@@ -126,6 +154,7 @@ export function MailList({
   }
 
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
+  const showReadToggle = supportsReadState && typeof onToggleRead === 'function';
 
   return (
     <div className="fmail-list-scroll" ref={listRef}>
@@ -136,8 +165,15 @@ export function MailList({
           const sender = isSentFolder && item.toSummary
             ? `致：${item.toSummary}`
             : (item.from.name || item.from.email || '未知发件人');
+          const readActionLabel = item.isRead ? '标为未读' : '标为已读';
           return (
-            <li key={item.id}>
+            <li
+              key={item.id}
+              className="fmail-list-item"
+              data-selected={selected ? 'true' : 'false'}
+              data-unread={item.isRead ? 'false' : 'true'}
+              data-has-read-toggle={showReadToggle ? 'true' : 'false'}
+            >
               <button
                 type="button"
                 className="fmail-list-row"
@@ -151,7 +187,7 @@ export function MailList({
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
-                    {sender}
+                    {highlightMatch(sender, searchQuery)}
                   </span>
                   <span className="fmail-list-meta-right">
                     {item.hasAttachment ? (
@@ -174,30 +210,58 @@ export function MailList({
                     <span className="fmail-list-time">{formatShortTime(item.receivedAt)}</span>
                   </span>
                 </div>
-                <div className="fmail-list-subject">{item.subject || '（无主题）'}</div>
+                <div className="fmail-list-subject">
+                  {highlightMatch(item.subject || '（无主题）', searchQuery)}
+                </div>
                 <div className="fmail-list-row-head">
-                  <span className="fmail-list-snippet">{item.snippet || ' '}</span>
-                  {item.spamState === 'spam' ? <span className="fmail-badge">垃圾邮件</span> : null}
-                  {item.spamState === 'unknown' ? <span className="fmail-badge">未判级</span> : null}
+                  <span className="fmail-list-snippet">
+                    {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
+                  </span>
+                  {item.spamState === 'spam' ? <span className="fmail-badge" data-tone="danger">垃圾邮件</span> : null}
+                  {item.spamState === 'unknown' ? <span className="fmail-badge" data-tone="warn">未判级</span> : null}
                 </div>
               </button>
+              {showReadToggle ? (
+                <button
+                  type="button"
+                  className="fmail-list-read-toggle"
+                  aria-label={`${readActionLabel}：${item.subject || '（无主题）'}`}
+                  title={readActionLabel}
+                  disabled={togglingRead}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleRead?.(item, !item.isRead);
+                  }}
+                >
+                  {item.isRead ? (
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
+                      <path d="m2.5 4.5 5.5 4 5.5-4" />
+                    </svg>
+                  ) : (
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m2 6.5 6-4 6 4v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-6Z" />
+                      <path d="m2.5 6.8 5.5 3.7 5.5-3.7" />
+                    </svg>
+                  )}
+                </button>
+              ) : null}
             </li>
           );
         })}
       </ul>
-      {hasMore && onLoadMore ? (
-        <div className="fmail-list-more">
+      <div className="fmail-list-more">
+        <span className="fmail-list-more-meta">已加载 {items.length} 封</span>
+        {hasMore && onLoadMore ? (
           <button type="button" className="fmail-btn" disabled={loadingMore} onClick={onLoadMore}>
             {loadingMore ? '加载中…' : '加载更多'}
           </button>
-        </div>
-      ) : canLoadOlder && onLoadOlder ? (
-        <div className="fmail-list-more">
+        ) : canLoadOlder && onLoadOlder ? (
           <button type="button" className="fmail-btn" disabled={loadingOlder} onClick={onLoadOlder}>
             {loadingOlder ? '正在拉取…' : '加载更早邮件'}
           </button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@ export interface RecipientPickerProps {
   label: string;
   values: string[];
   contextEmails: string[];
+  otherFieldRecipients?: Array<{ email: string; label: string }>;
   supportsOab?: boolean;
   onChange: (next: string[]) => void;
   store: MailSharedStore;
@@ -51,6 +52,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   label,
   values,
   contextEmails,
+  otherFieldRecipients = [],
   supportsOab,
   onChange,
   store,
@@ -80,12 +82,31 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
   }, []);
 
+  const otherFieldMap = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of otherFieldRecipients) {
+      const normalized = normalizeRecipientAddress(entry.email);
+      if (normalized && !map.has(normalized)) map.set(normalized, entry.label);
+    }
+    return map;
+  }, [otherFieldRecipients]);
+
   const commitText = React.useCallback((raw: string, showError: boolean) => {
     const parsed = parseRecipientInput(raw);
-    const nextValues = parsed.valid.length > 0
-      ? mergeRecipientValues(values, parsed.valid)
+    const duplicatesOther: Array<{ email: string; label: string }> = [];
+    const accepted: string[] = [];
+    for (const email of parsed.valid) {
+      const otherLabel = otherFieldMap.get(email);
+      if (otherLabel) {
+        duplicatesOther.push({ email, label: otherLabel });
+      } else {
+        accepted.push(email);
+      }
+    }
+    const nextValues = accepted.length > 0
+      ? mergeRecipientValues(values, accepted)
       : values;
-    if (parsed.valid.length > 0) onChange(nextValues);
+    if (accepted.length > 0) onChange(nextValues);
     const remainingInvalid = parsed.invalid.join(' ');
     setQuery(remainingInvalid);
     queryRef.current = remainingInvalid;
@@ -94,12 +115,16 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
         setError(`邮箱格式不正确：${parsed.invalid[0]}`);
         inputRef.current?.focus();
       }
+    } else if (duplicatesOther.length > 0) {
+      const first = duplicatesOther[0];
+      setError(`该地址已在${first.label}中，无需重复添加`);
+      setOpen(false);
     } else {
       setError('');
       setOpen(false);
     }
     return { values: nextValues, invalid: parsed.invalid };
-  }, [onChange, values]);
+  }, [onChange, otherFieldMap, values]);
 
   React.useImperativeHandle(ref, () => ({
     commitPending() {
@@ -141,6 +166,12 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     const email = normalizeRecipientAddress(raw);
     if (!email) {
       setError('请选择建议收件人或输入完整邮箱地址');
+      return;
+    }
+    const otherLabel = otherFieldMap.get(email);
+    if (otherLabel) {
+      setError(`该地址已在${otherLabel}中，无需重复添加`);
+      setOpen(false);
       return;
     }
     if (!values.includes(email)) onChange([...values, email]);
@@ -313,7 +344,11 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
                     {cand.name ? renderHighlighted(cand.name, cand.highlightRanges.name) : cand.email}
                   </strong>
                   <span>
-                    {cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ')}
+                    {otherFieldMap.has(cand.email.toLowerCase()) ? (
+                      <span className="fmail-suggest-tag-existing">已在{otherFieldMap.get(cand.email.toLowerCase())}</span>
+                    ) : (
+                      cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ')
+                    )}
                   </span>
                 </div>
                 <div className="fmail-list-row-head">

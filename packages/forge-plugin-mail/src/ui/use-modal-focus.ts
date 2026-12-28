@@ -24,7 +24,9 @@ export function useModalFocus(
 
   React.useEffect(() => {
     if (!active || typeof document === 'undefined') return undefined;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previous = typeof HTMLElement === 'function' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
     const initial = initialFocusRef.current ?? containerRef.current;
     initial?.focus();
 

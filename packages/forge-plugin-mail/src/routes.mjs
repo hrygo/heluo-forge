@@ -100,6 +100,22 @@ function queryInboxUnreadCount(db, accountId) {
   return row && Number(row.known ?? 0) > 0 ? Number(row.total ?? 0) : null;
 }
 
+function queryActiveDraftCount(db, accountId) {
+  const row = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_draft d
+     WHERE d.account_id = ?
+       AND d.state = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM mail_send_job j
+         WHERE j.account_id = d.account_id
+           AND j.draft_id = d.draft_id
+           AND j.state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown')
+       )`,
+  ).get(accountId);
+  return Number(row?.count ?? 0);
+}
+
 const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
 
 function sanitizeAttachmentList(raw) {
@@ -247,6 +263,7 @@ export function createMailApiHandler({
           settings,
           sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
           unreadCount: bound && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
+          activeDraftCount: bound && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
         });
       }
 
@@ -677,6 +694,13 @@ export function createMailApiHandler({
           policy: typeof getPolicy === 'function' ? getPolicy() : null,
           nowMs: clock(),
         });
+        if (result.kind === 'job') {
+          coordinator?.scheduleJob?.({
+            accountId,
+            jobId: result.sendJobId,
+            cancelBefore: result.cancelBefore,
+          });
+        }
         return writeJson(res, result.kind === 'confirmation' ? 200 : 202, result);
       }
 
@@ -693,6 +717,11 @@ export function createMailApiHandler({
           idempotencyKey: body.idempotencyKey,
           policy: typeof getPolicy === 'function' ? getPolicy() : null,
           nowMs: clock(),
+        });
+        coordinator?.scheduleJob?.({
+          accountId,
+          jobId: job.sendJobId,
+          cancelBefore: job.cancelBefore,
         });
         return writeJson(res, 202, job);
       }
@@ -728,6 +757,13 @@ export function createMailApiHandler({
       if (method === 'GET' && jobMatch) {
         const jobId = safeDecodeParam(jobMatch[1]);
         const snapshot = getSendJob(db, { accountId, jobId });
+        if (snapshot.state === 'pending_undo' || snapshot.state === 'ready') {
+          coordinator?.scheduleJob?.({
+            accountId,
+            jobId,
+            cancelBefore: snapshot.cancelBefore,
+          });
+        }
         return writeJson(res, snapshot.state === 'sent_unknown' ? 202 : 200, snapshot);
       }
 
@@ -737,7 +773,9 @@ export function createMailApiHandler({
         const jobId = safeDecodeParam(jobCancelMatch[1]);
         const body = await readJsonBody(req);
         assertOnlyKeys(body, new Set());
-        return writeJson(res, 200, cancelSendJob(db, { accountId, jobId, clock }));
+        const cancelled = cancelSendJob(db, { accountId, jobId, clock });
+        coordinator?.cancelScheduledJob?.(jobId);
+        return writeJson(res, 200, cancelled);
       }
 
       // 19. POST /send-jobs/:id/reconcile

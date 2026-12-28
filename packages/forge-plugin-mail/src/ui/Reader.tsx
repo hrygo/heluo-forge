@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useHostTheme } from './use-host-theme.ts';
 import type { MailDetail } from './types.ts';
 
 export interface ReaderProps {
@@ -8,6 +9,11 @@ export interface ReaderProps {
   supportsReadState?: boolean;
   togglingRead?: boolean;
   onToggleRead?: (message: MailDetail, nextIsRead: boolean) => void;
+  hasPrev?: boolean;
+  hasNext?: boolean;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onCopyEmail?: (email: string) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
 }
@@ -33,13 +39,20 @@ function formatReceivedAt(iso: string): string {
   });
 }
 
-function applyPaperMode(sanitizedHtml: string, mode: 'auto' | 'light' | 'dark'): string {
-  if (mode === 'auto') return sanitizedHtml;
-  const attr = mode === 'light' ? 'light' : 'dark';
-  return sanitizedHtml.replace(
-    /<html(?:\s+lang="zh-CN")?>/iu,
-    `<html lang="zh-CN" data-fmail-paper="${attr}">`,
-  );
+function applyPaperMode(sanitizedHtml: string, mode: 'light' | 'dark'): string {
+  if (/<html(?:\s+[^>]*?)?>/iu.test(sanitizedHtml)) {
+    return sanitizedHtml.replace(
+      /<html(?:\s+[^>]*?)?>/iu,
+      `<html lang="zh-CN" data-fmail-paper="${mode}">`,
+    );
+  }
+  return sanitizedHtml;
+}
+
+function avatarInitial(from: { name: string; email: string }): string {
+  const label = (from.name || from.email || '?').trim();
+  if (!label) return '?';
+  return [...label][0]?.toUpperCase() ?? '?';
 }
 
 interface RecipientRowProps {
@@ -80,13 +93,19 @@ export function Reader({
   supportsReadState = false,
   togglingRead = false,
   onToggleRead,
+  hasPrev = false,
+  hasNext = false,
+  onPrev,
+  onNext,
+  onCopyEmail,
   onBack,
   onReply,
 }: ReaderProps) {
+  const hostTheme = useHostTheme();
   const [toExpanded, setToExpanded] = React.useState(false);
   const [ccExpanded, setCcExpanded] = React.useState(false);
   const [securityExpanded, setSecurityExpanded] = React.useState(false);
-  const [paperMode, setPaperMode] = React.useState<'auto' | 'light'>('auto');
+  const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const messageId = message?.id ?? null;
 
   React.useEffect(() => {
@@ -143,84 +162,169 @@ export function Reader({
   const receivedLabel = formatReceivedAt(message.receivedAt);
   const toList = Array.isArray(message.to) ? message.to.map(String).filter(Boolean) : [];
   const ccList = Array.isArray(message.cc) ? message.cc.map(String).filter(Boolean) : [];
+  const attachments = message.attachments ?? [];
+  const effectivePaper = paperOverride ?? hostTheme;
+  const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
+  const paperToggleLabel = paperOverride
+    ? '跟随主题'
+    : (hostTheme === 'dark' ? '浅色纸面' : '深色纸面');
+  const htmlBody = message.bodyView.kind === 'html' ? message.bodyView.sanitizedHtml : '';
+  const hasBlockedAssets = htmlBody.includes('data-fmail-blocked-img="1"')
+    || htmlBody.includes('data-fmail-blocked-link="1"');
+  const senderEmail = message.from.email || '';
+
+  const handleCopySender = () => {
+    if (!senderEmail) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(senderEmail).catch(() => {});
+    }
+    onCopyEmail?.(senderEmail);
+  };
 
   return (
     <>
       <div className="fmail-reader-head">
         {loading ? <div className="fmail-reader-loading-bar" aria-hidden="true" /> : null}
-        <div className="fmail-reader-actions">
-          <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
-            返回列表
-          </button>
-          <button
-            type="button"
-            className="fmail-btn"
-            disabled={isSpam}
-            onClick={() => onReply('reply', message)}
-          >
-            回复
-          </button>
-          <button
-            type="button"
-            className="fmail-btn"
-            disabled={isSpam}
-            onClick={() => onReply('reply_all', message)}
-          >
-            全部回复
-          </button>
-          <button
-            type="button"
-            className="fmail-btn"
-            disabled={isSpam}
-            onClick={() => onReply('forward', message)}
-          >
-            转发
-          </button>
-          {supportsReadState && onToggleRead ? (
+        <div className="fmail-reader-toolbar">
+          <div className="fmail-reader-actions">
+            <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
+              返回列表
+            </button>
             <button
               type="button"
-              className="fmail-btn"
-              disabled={togglingRead}
-              onClick={() => onToggleRead(message, !message.isRead)}
+              className="fmail-btn fmail-btn-compact"
+              data-variant="accent"
+              disabled={isSpam}
+              onClick={() => onReply('reply', message)}
             >
-              {message.isRead ? '标为未读' : '标为已读'}
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M6 4 2 8l4 4" />
+                <path d="M2.5 8H10a4 4 0 0 1 4 4v1" />
+              </svg>
+              回复
             </button>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              disabled={isSpam}
+              onClick={() => onReply('reply_all', message)}
+            >
+              全部回复
+            </button>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              disabled={isSpam}
+              onClick={() => onReply('forward', message)}
+            >
+              转发
+            </button>
+            {supportsReadState && onToggleRead ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                disabled={togglingRead}
+                onClick={() => onToggleRead(message, !message.isRead)}
+              >
+                {message.isRead ? '标为未读' : '标为已读'}
+              </button>
+            ) : null}
+          </div>
+          {(onPrev || onNext) ? (
+            <div className="fmail-reader-nav" aria-label="邮件步进">
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-icon"
+                data-variant="ghost"
+                aria-label="上一封"
+                title="上一封（k）"
+                disabled={!hasPrev}
+                onClick={onPrev}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m4 10 4-4 4 4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-icon"
+                data-variant="ghost"
+                aria-label="下一封"
+                title="下一封（j）"
+                disabled={!hasNext}
+                onClick={onNext}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </button>
+            </div>
           ) : null}
         </div>
         <h2 className="fmail-reader-subject">{message.subject || '（无主题）'}</h2>
-        <div className="fmail-reader-meta">
-          <span className="fmail-reader-sender">
-            发件人：{message.from.name ? `${message.from.name} <${message.from.email}>` : message.from.email}
-          </span>
-          <span className="fmail-list-time">{receivedLabel}</span>
-        </div>
-        {toList.length > 0 || ccList.length > 0 ? (
-          <div className="fmail-reader-recipients">
-            <RecipientRow
-              label="收件人"
-              items={toList}
-              expanded={toExpanded}
-              onToggle={() => setToExpanded((prev) => !prev)}
-            />
-            <RecipientRow
-              label="抄送"
-              items={ccList}
-              expanded={ccExpanded}
-              onToggle={() => setCcExpanded((prev) => !prev)}
-            />
+        <div className="fmail-reader-identity">
+          <span className="fmail-avatar" aria-hidden="true">{avatarInitial(message.from)}</span>
+          <div className="fmail-reader-identity-main">
+            <div className="fmail-reader-meta">
+              <span className="fmail-reader-sender-group">
+                <span className="fmail-reader-sender">
+                  {message.from.name || senderEmail || '未知发件人'}
+                </span>
+                {message.from.name && senderEmail ? (
+                  <span className="fmail-reader-sender-email">&lt;{senderEmail}&gt;</span>
+                ) : null}
+                {senderEmail ? (
+                  <button
+                    type="button"
+                    className="fmail-copy-btn"
+                    aria-label="复制发件人邮箱"
+                    title="复制发件人邮箱"
+                    onClick={handleCopySender}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                      <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+                    </svg>
+                  </button>
+                ) : null}
+              </span>
+              <span className="fmail-list-time">{receivedLabel}</span>
+            </div>
+            {toList.length > 0 || ccList.length > 0 ? (
+              <div className="fmail-reader-recipients">
+                <RecipientRow
+                  label="收件人"
+                  items={toList}
+                  expanded={toExpanded}
+                  onToggle={() => setToExpanded((prev) => !prev)}
+                />
+                <RecipientRow
+                  label="抄送"
+                  items={ccList}
+                  expanded={ccExpanded}
+                  onToggle={() => setCcExpanded((prev) => !prev)}
+                />
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        </div>
         {isSpam ? (
           <div className="fmail-danger-note">此邮件位于垃圾邮件夹，已禁用回复与转发。</div>
         ) : null}
         {isUnknown ? (
           <div className="fmail-banner">此邮件尚未完成垃圾邮件判级，请谨慎确认发件人后再回复或转发。</div>
         ) : null}
-        {(message.attachments && message.attachments.length > 0) || message.hasAttachment ? (
+        {attachments.length > 0 || message.hasAttachment ? (
           <div className="fmail-attachments-bar" aria-label="附件列表">
+            <div className="fmail-attachments-head">
+              <span className="fmail-attachments-title">
+                {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
+              </span>
+              <span className="fmail-attachment-hint">附件下载与原图查看请前往企业邮箱网页版</span>
+            </div>
             <div className="fmail-attachments-list">
-              {(message.attachments ?? []).length > 0 ? (
-                (message.attachments ?? []).map((att) => {
+              {attachments.length > 0 ? (
+                attachments.map((att) => {
                   const sizeLabel = formatByteSize(att.byteSize);
                   return (
                     <span key={att.id} className="fmail-attachment-chip" title={att.fileName}>
@@ -248,7 +352,6 @@ export function Reader({
                 <span className="fmail-attachment-meta">此邮件包含附件</span>
               )}
             </div>
-            <span className="fmail-attachment-hint">附件下载与原图查看请前往企业邮箱网页版</span>
           </div>
         ) : null}
       </div>
@@ -258,7 +361,12 @@ export function Reader({
           <>
             <div className="fmail-security-bar">
               <div className="fmail-security-bar-main">
-                <span className="fmail-security-summary">已拦截外部图片与链接</span>
+                <svg className="fmail-security-shield" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8 1.75 13 3.6v4.15c0 3.05-2.08 5.42-5 6.5-2.92-1.08-5-3.45-5-6.5V3.6L8 1.75Z" />
+                </svg>
+                <span className="fmail-security-summary">
+                  {hasBlockedAssets ? '已拦截外部图片与链接' : '安全沙箱视图'}
+                </span>
                 <button
                   type="button"
                   className="fmail-inline-link"
@@ -271,9 +379,9 @@ export function Reader({
               <button
                 type="button"
                 className="fmail-inline-link fmail-paper-toggle"
-                onClick={() => setPaperMode((prev) => (prev === 'auto' ? 'light' : 'auto'))}
+                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
               >
-                {paperMode === 'auto' ? '浅色纸面' : '跟随主题'}
+                {paperToggleLabel}
               </button>
             </div>
             {securityExpanded ? (
@@ -285,7 +393,7 @@ export function Reader({
               className="fmail-reader-iframe"
               title={message.subject || '邮件正文'}
               sandbox=""
-              srcDoc={applyPaperMode(message.bodyView.sanitizedHtml, paperMode)}
+              srcDoc={applyPaperMode(htmlBody, effectivePaper)}
               referrerPolicy="no-referrer"
             />
           </>

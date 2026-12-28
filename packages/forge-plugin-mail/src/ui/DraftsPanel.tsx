@@ -6,7 +6,10 @@ export interface DraftsPanelProps {
   items: DraftListItem[];
   loading: boolean;
   error: string;
+  discardingId?: string | null;
   onOpen: (draftId: string) => void;
+  onDiscard?: (draft: DraftListItem) => void;
+  onNewDraft?: () => void;
   onClose: () => void;
   onRetry: () => void;
 }
@@ -23,7 +26,17 @@ function formatUpdatedAt(iso: string): string {
   return Number.isNaN(time) ? '' : new Date(time).toLocaleString('zh-CN');
 }
 
-export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }: DraftsPanelProps) {
+export function DraftsPanel({
+  items,
+  loading,
+  error,
+  discardingId = null,
+  onOpen,
+  onDiscard,
+  onNewDraft,
+  onClose,
+  onRetry,
+}: DraftsPanelProps) {
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
   useModalFocus(true, dialogRef, closeRef, onClose);
@@ -59,28 +72,50 @@ export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }:
             </button>
           </div>
         ) : items.length === 0 ? (
-          <div className="fmail-empty fmail-empty-state">还没有可继续编辑的本地草稿。</div>
+          <div className="fmail-empty fmail-empty-state">
+            <span>还没有可继续编辑的本地草稿。</span>
+            {onNewDraft ? (
+              <button type="button" className="fmail-btn" data-variant="primary" onClick={onNewDraft}>
+                写新邮件
+              </button>
+            ) : null}
+          </div>
         ) : (
           <ul className="fmail-drafts-list" role="list">
             {items.map((item) => {
               const locked = Boolean(item.lockedByJobId);
+              const busyDiscard = discardingId === item.draftId;
               return (
-                <li key={item.draftId}>
+                <li key={item.draftId} className="fmail-draft-row">
                   <button
                     type="button"
                     className="fmail-draft-item"
-                    disabled={locked}
+                    disabled={locked || busyDiscard}
                     onClick={() => onOpen(item.draftId)}
                   >
                     <span className="fmail-draft-item-head">
                       <strong>{item.subject || '（无主题）'}</strong>
                       <span className="fmail-draft-time">{formatUpdatedAt(item.updatedAt)}</span>
                     </span>
+                    {item.snippet ? <span className="fmail-draft-snippet">{item.snippet}</span> : null}
                     <span className="fmail-draft-meta">
                       {KIND_LABEL[item.kind] ?? item.kind}
+                      {item.toSummary ? ` · 致：${item.toSummary}` : ''}
                       {locked ? ' · 发送处理中，暂不可编辑' : ' · 点击继续编辑'}
                     </span>
                   </button>
+                  {!locked && onDiscard ? (
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="ghost"
+                      disabled={busyDiscard}
+                      aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
+                      onClick={() => onDiscard(item)}
+                    >
+                      {busyDiscard ? '舍弃中…' : '舍弃'}
+                    </button>
+                  ) : null}
                 </li>
               );
             })}

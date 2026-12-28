@@ -21,7 +21,13 @@ interface ComposeFields {
 }
 
 const AUTOSAVE_IDLE_MS = 1000;
+const MAX_DRAFT_BYTES = 262_144;
 const ATTACHMENT_HINT_RE = /附件|附上|请查收|\battached\b|\battachment\b/iu;
+
+function estimateUtf8Bytes(input: string): number {
+  if (typeof TextEncoder === 'function') return new TextEncoder().encode(input).length;
+  return input.length * 3;
+}
 
 const COMPOSE_TITLE: Record<DraftSnapshot['kind'], string> = {
   new: '写邮件',
@@ -108,6 +114,11 @@ export function Compose({
   const fields: ComposeFields = { to, cc, bcc, subject, text };
   const dirty = !sameFields(fields, savedFields);
   const hasAttachmentKeyword = ATTACHMENT_HINT_RE.test(subject) || ATTACHMENT_HINT_RE.test(text);
+  const bodyBytes = estimateUtf8Bytes(subject) + estimateUtf8Bytes(text);
+  const overCapacity = bodyBytes > MAX_DRAFT_BYTES;
+  const nearCapacity = bodyBytes > MAX_DRAFT_BYTES * 0.8;
+  const fromAddress = initialDraft.from || store.getSnapshot?.().bootstrap?.auth?.email || '';
+  const totalRecipients = to.length + cc.length + bcc.length;
 
   function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
     setNotice(message);
@@ -234,6 +245,10 @@ export function Compose({
       setStatus('请至少填写一个收件人', 'error');
       return;
     }
+    if (estimateUtf8Bytes(fieldsToSend.subject) + estimateUtf8Bytes(fieldsToSend.text) > MAX_DRAFT_BYTES) {
+      setStatus('正文超过 256 KB 上限，请精简后再发送。', 'error');
+      return;
+    }
     setTo(fieldsToSend.to);
     setCc(fieldsToSend.cc);
     setBcc(fieldsToSend.bcc);
@@ -274,6 +289,8 @@ export function Compose({
           draftId,
           revision: saved.revision,
           errorCode: null,
+          subject: fieldsToSend.subject,
+          recipientCount: fieldsToSend.to.length + fieldsToSend.cc.length + fieldsToSend.bcc.length,
         });
         onClose();
       }
@@ -303,6 +320,8 @@ export function Compose({
           draftId,
           revision,
           errorCode: null,
+          subject,
+          recipientCount: totalRecipients,
         });
         onClose();
       } else {
@@ -386,7 +405,10 @@ export function Compose({
       onKeyDown={handlePanelKeyDown}
     >
       <div className="fmail-compose-head">
-        <h2 className="fmail-title">{composeTitle}</h2>
+        <div className="fmail-compose-title-group">
+          <h2 className="fmail-title">{composeTitle}</h2>
+          {fromAddress ? <span className="fmail-compose-from">发件人：{fromAddress}</span> : null}
+        </div>
         <div className="fmail-topbar-right">
           <button
             type="button"
@@ -412,6 +434,10 @@ export function Compose({
           inputId="fmail-to"
           values={to}
           contextEmails={contextEmails}
+          otherFieldRecipients={[
+            ...cc.map((email) => ({ email, label: '抄送' })),
+            ...bcc.map((email) => ({ email, label: '密送' })),
+          ]}
           supportsOab={supportsOab}
           onChange={setTo}
           store={store}
@@ -423,6 +449,10 @@ export function Compose({
             inputId="fmail-cc"
             values={cc}
             contextEmails={contextEmails}
+            otherFieldRecipients={[
+              ...to.map((email) => ({ email, label: '收件人' })),
+              ...bcc.map((email) => ({ email, label: '密送' })),
+            ]}
             supportsOab={supportsOab}
             onChange={setCc}
             store={store}
@@ -435,6 +465,10 @@ export function Compose({
             inputId="fmail-bcc"
             values={bcc}
             contextEmails={contextEmails}
+            otherFieldRecipients={[
+              ...to.map((email) => ({ email, label: '收件人' })),
+              ...cc.map((email) => ({ email, label: '抄送' })),
+            ]}
             supportsOab={supportsOab}
             onChange={setBcc}
             store={store}
@@ -491,8 +525,14 @@ export function Compose({
       <div className="fmail-compose-foot">
         <div className="fmail-compose-status-group">
           <span role="status" aria-live="polite" className="fmail-compose-status" data-tone={footerTone}>
+            <span className="fmail-compose-status-dot" aria-hidden="true" />
             {statusText}
           </span>
+          {nearCapacity ? (
+            <span className="fmail-compose-capacity" data-tone={overCapacity ? 'danger' : 'warn'}>
+              {Math.ceil(bodyBytes / 1024)} / 256 KB
+            </span>
+          ) : null}
           <span className="fmail-compose-shortcut-note">⌘Enter 保存草稿</span>
         </div>
         <div className="fmail-topbar-right">
@@ -503,7 +543,7 @@ export function Compose({
             type="button"
             className="fmail-btn"
             data-variant="primary"
-            disabled={saving || submitting || sessionExpired}
+            disabled={saving || submitting || sessionExpired || overCapacity}
             onClick={() => void handleSend()}
           >
             发送
@@ -515,6 +555,10 @@ export function Compose({
         <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="发送前确认">
           <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
             <h3 className="fmail-title">发送前请确认</h3>
+            <div className="fmail-confirm-summary">
+              <span>主题：<strong>{subject || '（无主题）'}</strong></span>
+              <span>收件人：共 {totalRecipients} 位（收件 {to.length}{cc.length > 0 ? ` · 抄送 ${cc.length}` : ''}{bcc.length > 0 ? ` · 密送 ${bcc.length}` : ''}）</span>
+            </div>
             {confirmation.challenges.map((ch, idx) => (
               <div key={`${ch.kind}-${idx}`} className="fmail-banner fmail-confirm-challenge">
                 {ch.kind === 'protected_recipients' ? (

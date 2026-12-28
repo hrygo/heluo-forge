@@ -72,8 +72,15 @@ function buttons(renderer) {
   return renderer.root.findAllByType('button');
 }
 
+function buttonText(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(buttonText).join('');
+  return buttonText(node.props?.children);
+}
+
 function buttonByText(renderer, text) {
-  return buttons(renderer).find((button) => button.props.children === text);
+  return buttons(renderer).find((button) => button.props.children === text || buttonText(button.props.children).trim() === text);
 }
 
 async function settle() {
@@ -265,66 +272,69 @@ test('App keeps an open dirty Compose mounted across an authorizing re-authentic
   };
 
   let renderer;
-  await act(async () => {
-    renderer = TestRenderer.create(React.createElement(App, { store }));
-    await settle();
-  });
-  const writeButton = buttonByText(renderer, '写邮件');
-  assert.ok(writeButton);
-  await act(async () => {
-    writeButton.props.onClick();
-    await settle();
-  });
-  const textarea = renderer.root.findByType('textarea');
-  await act(async () => {
-    textarea.props.onChange({ target: { value: 'kept across reauth' } });
-  });
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(App, { store }));
+      await settle();
+    });
+    const writeButton = buttonByText(renderer, '写邮件');
+    assert.ok(writeButton);
+    await act(async () => {
+      writeButton.props.onClick();
+      await settle();
+    });
+    const textarea = renderer.root.findByType('textarea');
+    await act(async () => {
+      textarea.props.onChange({ target: { value: 'kept across reauth' } });
+    });
 
-  await act(async () => {
-    snapshot = {
-      ...snapshot,
-      bootstrap: {
-        ...snapshot.bootstrap,
-        bound: false,
-        auth: { ...snapshot.bootstrap.auth, state: 'needs-login', reason: 'session-expired' },
-      },
-    };
-    emit();
-  });
-  const revalidate = buttonByText(renderer, '重新验证');
-  assert.ok(revalidate);
-  await act(async () => {
-    revalidate.props.onClick();
-    await settle();
-    snapshot = {
-      ...snapshot,
-      bootstrap: {
-        ...snapshot.bootstrap,
-        bound: false,
-        auth: { ...snapshot.bootstrap.auth, state: 'authorizing' },
-      },
-    };
-    emit();
-  });
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          auth: { ...snapshot.bootstrap.auth, state: 'needs-login', reason: 'session-expired' },
+        },
+      };
+      emit();
+    });
+    const revalidate = buttonByText(renderer, '重新验证');
+    assert.ok(revalidate);
+    await act(async () => {
+      revalidate.props.onClick();
+      await settle();
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          auth: { ...snapshot.bootstrap.auth, state: 'authorizing' },
+        },
+      };
+      emit();
+    });
 
-  assert.equal(startAuthCalls, 1);
-  const keptTextarea = renderer.root.findByType('textarea');
-  assert.equal(keptTextarea.props.value, 'kept across reauth');
-  assert.ok(buttonByText(renderer, '取消'), 'authorizing state is visible while the draft stays mounted');
+    assert.equal(startAuthCalls, 1);
+    const keptTextarea = renderer.root.findByType('textarea');
+    assert.equal(keptTextarea.props.value, 'kept across reauth');
+    assert.ok(buttonByText(renderer, '取消'), 'authorizing state is visible while the draft stays mounted');
 
-  await act(async () => {
-    snapshot = {
-      ...snapshot,
-      bootstrap: {
-        ...snapshot.bootstrap,
-        bound: true,
-        auth: { ...snapshot.bootstrap.auth, state: 'connected' },
-      },
-    };
-    emit();
-  });
-  assert.equal(renderer.root.findByType('textarea').props.value, 'kept across reauth');
-  await act(async () => renderer.unmount());
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: true,
+          auth: { ...snapshot.bootstrap.auth, state: 'connected' },
+        },
+      };
+      emit();
+    });
+    assert.equal(renderer.root.findByType('textarea').props.value, 'kept across reauth');
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
 });
 
 test('App keeps the server nextCursor and appends the next message page', async () => {
@@ -805,7 +815,14 @@ test('D-01 & D-09 regression: Cmd/Ctrl+Enter only saves draft, floating compose 
 });
 
 test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long recipients & switches paper mode, Settings hides OAB when unsupported and guards protected Save', async () => {
-  const { FolderPicker, Reader, Settings } = loadUiClient();
+  const darkDoc = {
+    body: { hasAttribute: (name) => name === 'data-ds-dark-theme' },
+    documentElement: { dataset: { dsThemeSource: 'dark' } },
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+  };
+  const { FolderPicker, Reader, Settings } = loadUiClient(darkDoc);
 
   // FolderPicker hides (0).
   let r;
@@ -1470,4 +1487,232 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
     badgeRenderer.unmount();
   });
   cleanup?.();
+});
+
+test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft discard, and sent-job loop', async () => {
+  const textOf = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return (node.children ?? []).map(textOf).join('');
+  };
+
+  // 1. Live MutationObserver updates Reader iframe paper mode when body[data-ds-dark-theme] toggles.
+  let isDark = false;
+  let observerCb = null;
+  class FakeMutationObserver {
+    constructor(cb) { observerCb = cb; }
+    observe() {}
+    disconnect() { observerCb = null; }
+  }
+  const themeDoc = {
+    body: { hasAttribute: (name) => name === 'data-ds-dark-theme' && isDark },
+    documentElement: { dataset: { dsThemeSource: 'system' } },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => null,
+  };
+  const { Reader, MailList, Compose, DraftsPanel, SendJobStatus } = loadUiClient(themeDoc, {
+    MutationObserver: FakeMutationObserver,
+  });
+
+  let readerRenderer;
+  try {
+    await act(async () => {
+      readerRenderer = TestRenderer.create(React.createElement(Reader, {
+        message: {
+          id: 'm_theme',
+          folderId: '1',
+          spamState: 'clean',
+          isRead: true,
+          from: { name: 'Alice', email: addr('alice') },
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Theme Check',
+          receivedAt: '2026-12-28T08:00:00.000Z',
+          bodyView: { kind: 'html', sanitizedHtml: '<!doctype html><html lang="zh-CN"><head></head><body>Hello</body></html>' },
+        },
+        loading: false,
+        hasPrev: true,
+        hasNext: false,
+        onPrev: () => {},
+        onNext: () => {},
+        onBack: () => {},
+        onReply: () => {},
+      }));
+    });
+    assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
+    assert.ok(buttonByText(readerRenderer, '深色纸面'));
+    assert.ok(textOf(readerRenderer.toJSON()).includes('安全沙箱视图'), 'quiet bar when no blocked assets');
+
+    await act(async () => {
+      isDark = true;
+      observerCb?.();
+    });
+    assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="dark"'));
+    assert.ok(buttonByText(readerRenderer, '浅色纸面'));
+    assert.equal(readerRenderer.root.findByProps({ 'aria-label': '上一封' }).props.disabled, false);
+    assert.equal(readerRenderer.root.findByProps({ 'aria-label': '下一封' }).props.disabled, true);
+  } finally {
+    if (readerRenderer) await act(async () => readerRenderer.unmount());
+  }
+
+  // 2. MailList renders sibling quick read toggle (never nested inside row button) and highlights search query.
+  const readToggled = [];
+  let listRenderer;
+  try {
+    await act(async () => {
+      listRenderer = TestRenderer.create(React.createElement(MailList, {
+        items: [{
+          id: 'm_hl',
+          folderId: '1',
+          spamState: 'clean',
+          isRead: false,
+          from: { name: 'Alice', email: addr('alice') },
+          subject: 'Budget Review Q4',
+          snippet: 'Please review budget numbers',
+          receivedAt: '2026-12-28T08:00:00.000Z',
+          hasHtml: false,
+        }],
+        selectedId: null,
+        searchQuery: 'budget',
+        supportsReadState: true,
+        onToggleRead: (item, next) => readToggled.push([item.id, next]),
+        onSelect: () => {},
+        loading: false,
+      }));
+    });
+    const marks = listRenderer.root.findAllByType('mark');
+    assert.equal(marks.length, 2, 'subject and snippet should highlight search term');
+    const toggleBtn = listRenderer.root.findByProps({ className: 'fmail-list-read-toggle' });
+    await act(async () => {
+      toggleBtn.props.onClick({ stopPropagation() {} });
+    });
+    assert.deepEqual(readToggled, [['m_hl', true]]);
+  } finally {
+    if (listRenderer) await act(async () => listRenderer.unmount());
+  }
+
+  // 3. Compose displays read-only sender header and rejects cross-field duplicate recipient.
+  const mockStore = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      statusMessage: '',
+      bootstrap: {
+        account: { accountId: 'acc_1', email: addr('owner') },
+        bound: true,
+        auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: null },
+        transport: { available: true },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false, supportsReadState: true },
+        settings: null,
+        sync: { inFlight: false },
+      },
+    }),
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce() {},
+    setOffline() {},
+    apiFetch: async () => ({ ok: true, status: 200, data: { candidates: [] } }),
+  };
+  let composeRenderer;
+  try {
+    await act(async () => {
+      composeRenderer = TestRenderer.create(React.createElement(Compose, {
+        draft: {
+          draftId: 'dr_dup',
+          kind: 'reply_all',
+          revision: 1,
+          state: 'active',
+          from: addr('owner'),
+          to: [addr('alice')],
+          cc: [addr('bob')],
+          bcc: [],
+          subject: 'Re: Hi',
+          text: 'Hello',
+          draftDigest: 'sha256:abc',
+        },
+        store: mockStore,
+        onClose: () => {},
+        onJobCreated: () => {},
+      }));
+    });
+    assert.ok(textOf(composeRenderer.toJSON()).includes(`发件人：${addr('owner')}`));
+    const ccInput = composeRenderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-cc');
+    await act(async () => {
+      ccInput.props.onChange({ target: { value: addr('alice') } });
+    });
+    await act(async () => {
+      ccInput.props.onKeyDown({ key: 'Enter', preventDefault() {}, nativeEvent: { isComposing: false } });
+    });
+    assert.ok(textOf(composeRenderer.toJSON()).includes('该地址已在收件人中'));
+  } finally {
+    if (composeRenderer) await act(async () => composeRenderer.unmount());
+  }
+
+  // 4. DraftsPanel renders toSummary, snippet, and supports discard; SendJobStatus shows subject + sent link.
+  const discarded = [];
+  let draftsRenderer;
+  try {
+    await act(async () => {
+      draftsRenderer = TestRenderer.create(React.createElement(DraftsPanel, {
+        items: [{
+          draftId: 'dr_list_1',
+          kind: 'new',
+          revision: 2,
+          state: 'active',
+          subject: 'Draft Topic',
+          toSummary: 'Bob',
+          snippet: 'Quick preview line',
+          updatedAt: '2026-12-28T08:00:00.000Z',
+        }],
+        loading: false,
+        error: '',
+        onOpen: () => {},
+        onDiscard: (d) => discarded.push(d.draftId),
+        onClose: () => {},
+        onRetry: () => {},
+      }));
+    });
+    const draftsText = textOf(draftsRenderer.toJSON());
+    assert.ok(draftsText.includes('Quick preview line'));
+    assert.ok(draftsText.includes('致：Bob'));
+    await act(async () => {
+      buttonByText(draftsRenderer, '舍弃').props.onClick();
+    });
+    assert.deepEqual(discarded, ['dr_list_1']);
+  } finally {
+    if (draftsRenderer) await act(async () => draftsRenderer.unmount());
+  }
+
+  let openedSent = 0;
+  let reopened = '';
+  let jobRenderer;
+  try {
+    await act(async () => {
+      jobRenderer = TestRenderer.create(React.createElement(SendJobStatus, {
+        jobs: [
+          { id: 'sj_sent', state: 'sent', cancelBefore: null, draftId: 'dr_a', revision: 1, errorCode: null, subject: 'Final PDF' },
+          { id: 'sj_fail', state: 'cancelled', cancelBefore: null, draftId: 'dr_b', revision: 1, errorCode: null, subject: 'Draft B' },
+        ],
+        store: mockStore,
+        onJobUpdated: () => {},
+        onDraftReopen: (id) => { reopened = id; return true; },
+        onOpenSentFolder: () => { openedSent += 1; },
+      }));
+    });
+    assert.ok(textOf(jobRenderer.toJSON()).includes('Final PDF'));
+    await act(async () => {
+      buttonByText(jobRenderer, '查看已发送').props.onClick();
+      buttonByText(jobRenderer, '重新编辑').props.onClick();
+    });
+    assert.equal(openedSent, 1);
+    assert.equal(reopened, 'dr_b');
+  } finally {
+    if (jobRenderer) await act(async () => jobRenderer.unmount());
+  }
 });

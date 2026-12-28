@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { App } from './ui/App.tsx';
 import { Compose } from './ui/Compose.tsx';
+import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { Reader } from './ui/Reader.tsx';
@@ -212,6 +213,17 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
         bootstrap: {
           ...snapshot.bootstrap,
           unreadCount: count,
+        },
+      });
+    },
+    setActiveDraftCount(count) {
+      if (!snapshot.bootstrap) return;
+      const safeCount = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
+      if (snapshot.bootstrap.activeDraftCount === safeCount) return;
+      emit({
+        bootstrap: {
+          ...snapshot.bootstrap,
+          activeDraftCount: safeCount,
         },
       });
     },
@@ -514,4 +526,4 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Compose, FolderPicker, MailList, Reader, RecipientPicker, SendJobStatus, Settings };
+export { App, Compose, DraftsPanel, FolderPicker, MailList, Reader, RecipientPicker, SendJobStatus, Settings };
