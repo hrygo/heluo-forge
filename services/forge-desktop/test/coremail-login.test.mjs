@@ -791,3 +791,421 @@ test('regression (EGM PR #1377): cookie specificity, duplicate query sid fail-cl
   assert.equal(trust.checked, false);
   assert.equal(trustClicks, 1);
 });
+
+test('regression (prefill audit): fallback selectors require visible password, 2FA short-circuits, local-part vs full-email detection, invalid email, autocomplete OTP, keydown/submit, and redacted errorName', () => {
+  const makeEl = ({ id = '', name = '', tagName = 'INPUT', value = '', attrs = {}, visible = true, textContent = '', parentElement = null, children = [], childNodes = [], options = null, form = null } = {}) => {
+    const attrMap = new Map(Object.entries(attrs));
+    const listeners = new Map();
+    const dispatched = [];
+    const el = {
+      id,
+      name,
+      tagName,
+      value,
+      textContent,
+      parentElement,
+      children,
+      childNodes,
+      options,
+      form,
+      dataset: {},
+      __visible: visible,
+      __listeners: listeners,
+      __dispatched: dispatched,
+      getAttribute(k) { return attrMap.get(k) ?? null; },
+      setAttribute(k, v) { attrMap.set(k, v); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        dispatched.push(ev.type);
+        for (const fn of listeners.get(ev.type) ?? []) fn(ev);
+      },
+      getBoundingClientRect() {
+        return this.__visible ? { width: 180, height: 32 } : { width: 0, height: 0 };
+      },
+      contains(target) {
+        return this === target || this.children.some((c) => typeof c.contains === 'function' && c.contains(target));
+      },
+      querySelectorAll() { return []; },
+    };
+    return el;
+  };
+  const makeCtx = ({ href = `${ORIGIN}/coremail/index.jsp`, bySelector = {}, singleBySelector = {} } = {}) => ({
+    window: {
+      top: {},
+      self: {},
+      location: { href },
+      getComputedStyle: (el) => (el?.__visible === false
+        ? { display: 'none', visibility: 'hidden', opacity: '0' }
+        : { display: 'block', visibility: 'visible', opacity: '1' }),
+    },
+    document: {
+      activeElement: null,
+      location: { href },
+      querySelectorAll: (sel) => bySelector[sel] ?? [],
+      querySelector: (sel) => singleBySelector[sel] ?? (bySelector[sel]?.[0] ?? null),
+    },
+    Event: class FakeEvent {
+      constructor(type, opts) {
+        this.type = type;
+        this.bubbles = Boolean(opts?.bubbles);
+        this.defaultPrevented = false;
+      }
+      preventDefault() { this.defaultPrevented = true; }
+    },
+  });
+
+  // 1. Invalid emails return invalidEmail: true without touching/locking empty input.
+  for (const bad of ['', '   ', 'alice', '@corp.example', 'alice@', 'a@b@c']) {
+    const uid = makeEl({ id: 'uid', name: 'uid' });
+    const res = vm.runInNewContext(
+      buildPrefillLockScript(bad, { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [uid] } }),
+    );
+    assert.equal(res.invalidEmail, true, `expected invalidEmail for ${JSON.stringify(bad)}`);
+    assert.equal(res.matched, false);
+    assert.equal(res.locked, false);
+    assert.equal(uid.getAttribute('readonly'), null);
+  }
+
+  // 2. Fallback selectors disabled without visible password input; enabled with visible password input.
+  {
+    const emailInput = makeEl({ name: 'email' });
+    const hiddenPwd = makeEl({ id: 'fakePassword', attrs: { type: 'password' }, visible: false });
+    const resNoPwd = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { 'input[name="email"]': [emailInput], '#fakePassword': [hiddenPwd] } }),
+    );
+    assert.equal(resNoPwd.matched, false);
+    assert.equal(resNoPwd.formHasPassword, false);
+    assert.equal(emailInput.value, '');
+
+    const visiblePwd = makeEl({ attrs: { type: 'password' }, visible: true });
+    const resWithPwd = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { 'input[name="email"]': [emailInput], 'input[type="password"]': [visiblePwd] } }),
+    );
+    assert.equal(resWithPwd.matched, true);
+    assert.equal(resWithPwd.formHasPassword, true);
+    assert.equal(resWithPwd.selector, 'input[name="email"]');
+    assert.equal(resWithPwd.uidMode, 'full-email');
+    assert.equal(emailInput.value, addr('alice'));
+  }
+
+  // 3. 2FA URL or visible 2FA widget short-circuits immediately; hidden 2FA container does not.
+  {
+    const uid = makeEl({ id: 'uid', name: 'uid' });
+    const trust = makeEl({ tagName: 'INPUT', attrs: { type: 'checkbox' } });
+    trust.checked = false;
+    trust.click = () => { trust.checked = true; };
+    const resUrl = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ href: `${ORIGIN}/coremail/XT5/index.jsp#verify?t=1`, bySelector: { '#uid': [uid] }, singleBySelector: { 'input.j-authorize-device': trust } }),
+    );
+    assert.equal(resUrl.skippedTwoFactor, true);
+    assert.equal(resUrl.matched, false);
+    assert.equal(uid.value, '');
+    assert.equal(trust.checked, false);
+
+    const visibleSms = makeEl({ tagName: 'DIV', visible: true });
+    const resDom = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [uid], '.sms-verify-wrap': [visibleSms] } }),
+    );
+    assert.equal(resDom.skippedTwoFactor, true);
+    assert.equal(uid.value, '');
+
+    const hiddenSms = makeEl({ tagName: 'DIV', visible: false });
+    const resHidden = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [uid], '.sms-verify-wrap': [hiddenSms] } }),
+    );
+    assert.equal(resHidden.skippedTwoFactor, false);
+    assert.equal(resHidden.matched, true);
+    assert.equal(uid.value, addr('alice'));
+  }
+
+  // 4. Hidden input[name="domain"] or hidden select never switches to local-part;
+  //    visible select matching domain switches to local-part and aligns selected domain;
+  //    non-matching select stays full-email.
+  {
+    const uid = makeEl({ id: 'uid', name: 'uid' });
+    const hiddenInputDomain = makeEl({ tagName: 'INPUT', name: 'domain', value: 'corp.example', attrs: { type: 'hidden' }, visible: false });
+    const hiddenSelectDomain = makeEl({
+      tagName: 'SELECT',
+      name: 'domain',
+      value: 'corp.example',
+      visible: false,
+      options: [{ value: 'corp.example', textContent: 'corp.example' }],
+    });
+    const resHidden = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [uid], 'input[name="domain"]': [hiddenInputDomain], 'select[name="domain"]': [hiddenSelectDomain] } }),
+    );
+    assert.equal(resHidden.uidMode, 'full-email');
+    assert.equal(uid.value, addr('alice'));
+
+    const uidOther = makeEl({ id: 'uid', name: 'uid' });
+    const otherSelect = makeEl({
+      tagName: 'SELECT',
+      name: 'domain',
+      value: 'other.example',
+      visible: true,
+      options: [{ value: 'other.example', textContent: 'other.example' }],
+    });
+    const resOther = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [uidOther], 'select[name="domain"]': [otherSelect] } }),
+    );
+    assert.equal(resOther.uidMode, 'full-email');
+    assert.equal(uidOther.value, addr('alice'));
+
+    const uidMatch = makeEl({ id: 'uid', name: 'uid' });
+    const matchingSelect = makeEl({
+      tagName: 'SELECT',
+      name: 'domain',
+      value: 'other.example',
+      visible: true,
+      options: [
+        { value: 'other.example', textContent: 'other.example' },
+        { value: 'corp.example', textContent: '@corp.example' },
+      ],
+    });
+    const resMatch = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [uidMatch], 'select[name="domain"]': [matchingSelect] } }),
+    );
+    assert.equal(resMatch.uidMode, 'local-part');
+    assert.equal(uidMatch.value, 'alice');
+    assert.equal(matchingSelect.value, 'corp.example');
+    assert.deepEqual(matchingSelect.__dispatched, ['input', 'change']);
+  }
+
+  // 5. Visible @domain suffix triggers local-part (and escapes regex dot); delayed suffix updates restore target;
+  //    instruction prose containing example email does NOT trigger local-part; submit binds once and restores.
+  {
+    const form = makeEl({ tagName: 'FORM' });
+    const wrapper = makeEl({ tagName: 'DIV', parentElement: form });
+    const suffix = makeEl({ tagName: 'SPAN', textContent: '@corpxexample', visible: true });
+    const prose = makeEl({ tagName: 'SPAN', textContent: `example: ${addr('hint')}`, visible: true });
+    const uid = makeEl({ id: 'uid', name: 'uid', parentElement: wrapper, form });
+    wrapper.children = [uid, suffix, prose];
+    wrapper.querySelectorAll = () => [suffix, prose];
+
+    const ctx = makeCtx({ bySelector: { '#uid': [uid] } });
+    const script = buildPrefillLockScript(addr('alice'), { allowSubframe: true });
+    const first = vm.runInNewContext(script, ctx);
+    assert.equal(first.uidMode, 'full-email', 'dot in domain must be escaped and prose ignored');
+    assert.equal(uid.value, addr('alice'));
+
+    // Now delayed visible @corp.example suffix mounts inside immediate parent; rerun updates value & restore target.
+    suffix.textContent = ' @corp.example ';
+    const second = vm.runInNewContext(script, ctx);
+    assert.equal(second.uidMode, 'local-part');
+    assert.equal(second.valueUpdated, true);
+    assert.equal(uid.value, 'alice');
+    assert.equal(form.__listeners.get('submit')?.length, 1, 'submit listener must bind idempotently');
+
+    uid.value = 'tampered';
+    form.dispatchEvent(new ctx.Event('submit'));
+    assert.equal(uid.value, 'alice', 'submit restore must use updated local-part target');
+
+    // Verify direct <form> parent containing suffix span also works.
+    const directForm = makeEl({ tagName: 'FORM' });
+    const directSuffix = makeEl({ tagName: 'SPAN', textContent: '@corp.example', visible: true });
+    const directUid = makeEl({ id: 'uid', name: 'uid', parentElement: directForm, form: directForm });
+    directForm.children = [directUid, directSuffix];
+    directForm.querySelectorAll = () => [directSuffix];
+    const directRes = vm.runInNewContext(script, makeCtx({ bySelector: { '#uid': [directUid] } }));
+    assert.equal(directRes.uidMode, 'local-part');
+    assert.equal(directUid.value, 'alice');
+  }
+
+  // 6. Keydown allows navigation + Ctrl/Cmd+C/A, blocks typing + Ctrl/Cmd+V/X + Alt+Ctrl+C + cut.
+  {
+    const uid = makeEl({ id: 'uid', name: 'uid' });
+    const ctx = makeCtx({ bySelector: { '#uid': [uid] } });
+    vm.runInNewContext(buildPrefillLockScript(addr('alice'), { allowSubframe: true }), ctx);
+    const keyListener = uid.__listeners.get('keydown')[0];
+    const sendKey = (opts) => {
+      const ev = { ...opts, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      keyListener(ev);
+      return ev.defaultPrevented;
+    };
+    for (const key of ['Enter', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Tab', 'Escape']) {
+      assert.equal(sendKey({ key }), false, `${key} must be allowed`);
+    }
+    assert.equal(sendKey({ key: 'c', ctrlKey: true }), false);
+    assert.equal(sendKey({ key: 'a', metaKey: true }), false);
+    assert.equal(sendKey({ key: 'v', ctrlKey: true }), true);
+    assert.equal(sendKey({ key: 'x', metaKey: true }), true);
+    assert.equal(sendKey({ key: 'c', ctrlKey: true, altKey: true }), true);
+    assert.equal(sendKey({ key: 'a' }), true);
+    assert.equal(sendKey({ key: 'Backspace' }), true);
+
+    uid.value = 'cut-tampered';
+    const cutEv = new ctx.Event('cut');
+    uid.dispatchEvent(cutEv);
+    assert.equal(cutEv.defaultPrevented, true);
+    assert.equal(uid.value, addr('alice'));
+  }
+
+  // 7. autocomplete="one-time-code" excluded; script errors report sanitized errorName without message.
+  {
+    const otpInput = makeEl({ id: 'uid', name: 'uid', attrs: { autocomplete: 'one-time-code' } });
+    const otpRes = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({ bySelector: { '#uid': [otpInput] } }),
+    );
+    assert.equal(otpRes.matched, false);
+
+    const boomCtx = makeCtx();
+    boomCtx.document.querySelectorAll = () => {
+      const e = new TypeError(`secret leaked ${addr('alice')}`);
+      throw e;
+    };
+    const errRes = vm.runInNewContext(buildPrefillLockScript(addr('alice'), { allowSubframe: true }), boomCtx);
+    assert.equal(errRes.error, true);
+    assert.equal(errRes.errorName, 'TypeError');
+    assert.ok(!JSON.stringify(errRes).includes(addr('alice')));
+  }
+});
+
+test('regression (prefill audit): collectAllowedFrames accepts same-origin about:srcdoc only, poll skips prefill on 2FA/inbox/null DOM, and events carry redacted diagnostics', async () => {
+  const events = [];
+  const srcdocInjected = [];
+  const foreignSrcdocInjected = [];
+  let domStep = 0;
+  const currentUrl = `${ORIGIN}/coremail/index.jsp`;
+  const mainFrame = {
+    url: currentUrl,
+    origin: ORIGIN,
+    async executeJavaScript(script) {
+      if (script.includes('hasTwoFactor')) {
+        domStep += 1;
+        if (domStep === 1) return null;
+        if (domStep === 2) return { hasTwoFactor: true, hasInbox: false, hasLoginForm: false, readyState: 'complete' };
+        return { hasTwoFactor: false, hasInbox: true, hasLoginForm: false, readyState: 'complete' };
+      }
+      return {
+        matched: false,
+        locked: false,
+        valueUpdated: false,
+        trustChecked: false,
+        passwordFocused: false,
+        selector: null,
+        skippedTwoFactor: domStep === 2,
+        invalidEmail: false,
+        uidMode: null,
+        formHasPassword: false,
+      };
+    },
+    get framesInSubtree() {
+      return [
+        mainFrame,
+        {
+          url: 'about:srcdoc',
+          origin: ORIGIN,
+          async executeJavaScript(script) {
+            if (script.includes('hasTwoFactor')) {
+              return domStep === 1 ? null : { hasTwoFactor: false, hasInbox: false, hasLoginForm: false, readyState: 'complete' };
+            }
+            srcdocInjected.push(script);
+            return {
+              matched: true,
+              locked: true,
+              valueUpdated: true,
+              trustChecked: false,
+              passwordFocused: true,
+              selector: '#uid',
+              skippedTwoFactor: false,
+              invalidEmail: false,
+              uidMode: 'local-part',
+              formHasPassword: true,
+            };
+          },
+        },
+        {
+          url: 'about:srcdoc',
+          origin: 'null',
+          async executeJavaScript(script) {
+            foreignSrcdocInjected.push(script);
+            throw new Error('must never inject opaque about:srcdoc');
+          },
+        },
+        {
+          url: 'about:srcdoc',
+          origin: 'https://evil.example',
+          async executeJavaScript(script) {
+            foreignSrcdocInjected.push(script);
+            throw new Error('must never inject cross-origin about:srcdoc');
+          },
+        },
+      ];
+    },
+  };
+  const part = Object.assign(new EventEmitter(), {
+    webRequest: { onBeforeRequest() {} },
+    cookies: {
+      async get() { return [{ name: 'Coremail.sid', value: 'sid-srcdoc', domain: 'mail.corp.example', path: '/coremail', secure: true }]; },
+      async remove() {},
+      async flushStore() {},
+    },
+    async clearStorageData() {},
+  });
+  class FakeWin extends EventEmitter {
+    constructor() { super(); this.destroyed = false; this.contentView = { addChildView() {}, removeChildView() {} }; }
+    getContentSize() { return [1080, 760]; }
+    show() {}
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  class FakeView {
+    constructor() {
+      const wc = Object.assign(new EventEmitter(), {
+        mainFrame,
+        getURL: () => currentUrl,
+        setWindowOpenHandler() {},
+        async loadURL() { wc.emit('did-finish-load'); },
+        async executeJavaScript(s) { return mainFrame.executeJavaScript(s); },
+        setBounds() {},
+      });
+      this.webContents = wc;
+    }
+    setBounds() {}
+  }
+
+  const login = createDesktopCoremailLogin(
+    {
+      BrowserWindow: FakeWin,
+      WebContentsView: FakeView,
+      safeStorage: { isEncryptionAvailable: () => true },
+      nativeTheme: { shouldUseDarkColors: false },
+      session: { fromPartition: () => part },
+    },
+    {
+      getConfig: () => ({ webmailUrl: ORIGIN, emailDomain: 'corp.example' }),
+      onEvent: (ev) => events.push(ev),
+      pollIntervalMs: 15,
+      interactiveTimeoutMs: 1000,
+    },
+  );
+  const res = await login.authenticate({ mode: 'interactive', accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(res.ok, true);
+  assert.equal(res.sid, 'sid-srcdoc');
+  assert.ok(srcdocInjected.length >= 1, 'same-origin about:srcdoc must be allowed');
+  assert.equal(foreignSrcdocInjected.length, 0, 'opaque/cross-origin about:srcdoc must be rejected');
+
+  const prefillEvents = events.filter((e) => e.type === 'coremail.auth.prefill');
+  assert.ok(prefillEvents.length >= 1);
+  assert.ok(prefillEvents.every((e) => e.trigger !== 'poll'), 'poll must skip prefill retry when DOM is null, 2FA, or inbox');
+  const firstPrefill = prefillEvents[0];
+  assert.equal(firstPrefill.uidMode, 'local-part');
+  assert.equal(firstPrefill.formHasPassword, true);
+  assert.equal(firstPrefill.skippedTwoFactor, false);
+  assert.equal(firstPrefill.errorName, null);
+  assert.ok(!JSON.stringify(events).includes('sid-srcdoc'));
+  assert.ok(!JSON.stringify(events).includes(addr('alice')));
+});

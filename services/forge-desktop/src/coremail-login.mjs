@@ -42,6 +42,10 @@ function safeUrlPathOnly(rawUrl) {
   }
 }
 
+function sanitizeErrorName(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_]{1,48}$/u.test(value) ? value : 'Error';
+}
+
 function collectAllowedFrames(pageWc, allowedOrigin) {
   const frames = pageWc?.mainFrame?.framesInSubtree;
   if (Array.isArray(frames) && frames.length > 0) {
@@ -49,7 +53,8 @@ function collectAllowedFrames(pageWc, allowedOrigin) {
     for (const frame of frames) {
       if (!frame || typeof frame.executeJavaScript !== 'function') continue;
       const frameUrl = typeof frame.url === 'string' && frame.url !== '' ? frame.url : '';
-      if (isAllowedRequestUrl(frameUrl, allowedOrigin)) {
+      const frameOrigin = typeof frame.origin === 'string' ? frame.origin : '';
+      if (isAllowedRequestUrl(frameUrl, allowedOrigin) || (frameUrl === 'about:srcdoc' && frameOrigin === allowedOrigin)) {
         allowed.push({ frame, isSubframe: frame !== pageWc.mainFrame });
       }
     }
@@ -327,7 +332,12 @@ export function createDesktopCoremailLogin(electron, {
         let trustChecked = false;
         let passwordFocused = false;
         let selector = null;
+        let uidMode = null;
+        let formHasPassword = false;
+        let skippedTwoFactor = false;
+        let invalidEmail = false;
         let hadError = false;
+        let errorName = null;
         for (const { frame, isSubframe } of frames) {
           if (settled) return;
           try {
@@ -341,15 +351,23 @@ export function createDesktopCoremailLogin(electron, {
               if (res.trustChecked === true) trustChecked = true;
               if (res.passwordFocused === true) passwordFocused = true;
               if (!selector && typeof res.selector === 'string') selector = res.selector;
-              if (res.error === true) hadError = true;
+              if (!uidMode && (res.uidMode === 'local-part' || res.uidMode === 'full-email')) uidMode = res.uidMode;
+              if (res.formHasPassword === true) formHasPassword = true;
+              if (res.skippedTwoFactor === true) skippedTwoFactor = true;
+              if (res.invalidEmail === true) invalidEmail = true;
+              if (res.error === true) {
+                hadError = true;
+                if (!errorName) errorName = sanitizeErrorName(res.errorName);
+              }
             }
-          } catch {
+          } catch (err) {
             if (settled) return;
             hadError = true;
+            if (!errorName) errorName = sanitizeErrorName(err?.name);
           }
         }
         if (settled) return;
-        const key = `${frames.length}|${matched}|${locked}|${trustChecked}|${selector ?? ''}|${hadError}`;
+        const key = `${frames.length}|${matched}|${locked}|${trustChecked}|${selector ?? ''}|${uidMode ?? ''}|${formHasPassword}|${skippedTwoFactor}|${invalidEmail}|${hadError}|${errorName ?? ''}`;
         if (key !== lastPrefillKey || valueUpdated || passwordFocused) {
           lastPrefillKey = key;
           onEvent({
@@ -362,7 +380,12 @@ export function createDesktopCoremailLogin(electron, {
             trustChecked,
             passwordFocused,
             selector,
+            uidMode,
+            formHasPassword,
+            skippedTwoFactor,
+            ...(invalidEmail ? { invalidEmail: true } : {}),
             ...(hadError ? { error: true } : {}),
+            errorName,
           });
         }
       } finally {
@@ -629,8 +652,14 @@ export function createDesktopCoremailLogin(electron, {
             return;
           }
 
-          // Retry prefill idempotently while login form is visible (or pending before leaving login).
-          if (!isSilent && (evaluated.status === 'login_form' || evaluated.status === 'pending')) {
+          // Retry prefill idempotently only while DOM is known, outside 2FA/inbox, and still on login/pending.
+          if (
+            !isSilent &&
+            domState !== null &&
+            domState.hasTwoFactor !== true &&
+            domState.hasInbox !== true &&
+            (evaluated.status === 'login_form' || evaluated.status === 'pending')
+          ) {
             void runPrefill(pageWc, 'poll');
           }
 

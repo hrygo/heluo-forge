@@ -29,15 +29,25 @@ export function partitionNameForAccount(electron, accountHash, platform = proces
  */
 export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false } = {}) {
   const encodedEmail = JSON.stringify(String(canonicalEmail ?? '').trim().toLowerCase());
-  const topGuard = allowSubframe ? '' : 'if (window.top !== window.self) return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null };';
+  const topGuard = allowSubframe
+    ? ''
+    : "if (window.top !== window.self) return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null, skippedTwoFactor: false, invalidEmail: false, uidMode: null, formHasPassword: false };";
   return `(() => {
     try {
       ${topGuard}
       const email = ${encodedEmail};
-      const selectors = ['#uid', 'input[name="uid"]', 'input[name="email"]', 'input#userName', 'input[name="userName"]'];
+      const atIndex = email.indexOf('@');
+      if (!email || atIndex <= 0 || atIndex !== email.lastIndexOf('@') || atIndex >= email.length - 1) {
+        return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null, skippedTwoFactor: false, invalidEmail: true, uidMode: null, formHasPassword: false };
+      }
+      const localPart = email.slice(0, atIndex);
+      const domainLower = email.slice(atIndex + 1).toLowerCase();
+      const getAttr = (el, name) => (el && typeof el.getAttribute === 'function' ? String(el.getAttribute(name) || '').toLowerCase() : '');
       const isExcluded = (el) => {
-        const type = String(el.getAttribute('type') || '').toLowerCase();
+        const type = getAttr(el, 'type');
         if (type === 'password' || type === 'hidden' || type === 'checkbox' || type === 'radio' || type === 'submit' || type === 'button') return true;
+        const autocomplete = getAttr(el, 'autocomplete');
+        if (autocomplete === 'one-time-code' || /\\bone-time-code\\b/.test(autocomplete)) return true;
         const token = (String(el.id || '') + ' ' + String(el.name || '')).toLowerCase();
         return /sms|verify|captcha|otp/.test(token);
       };
@@ -51,10 +61,29 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
         }
         return true;
       };
+      const findVisible = (sel) => {
+        if (typeof document.querySelectorAll === 'function') {
+          const list = document.querySelectorAll(sel) || [];
+          for (const el of list) {
+            if (isVisible(el)) return el;
+          }
+        }
+        const single = typeof document.querySelector === 'function' ? document.querySelector(sel) : null;
+        return single && isVisible(single) ? single : null;
+      };
+      const currentHref = String((window.location && window.location.href) || (document.location && document.location.href) || '');
+      const twoFactorSelectors = ['.sms-verify-wrap', '#smsCode', 'input[name="smsCode"]', 'input[name="verifyCode"]', '.verify-code-wrap'];
+      if (/${TWO_FACTOR_URL_RE.source}/.test(currentHref) || twoFactorSelectors.some((sel) => Boolean(findVisible(sel)))) {
+        return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null, skippedTwoFactor: true, invalidEmail: false, uidMode: null, formHasPassword: false };
+      }
+      const formHasPassword = Boolean(findVisible('#fakePassword') || findVisible('input[type="password"]'));
+      const primarySelectors = ['#uid', 'input[name="uid"]'];
+      const fallbackSelectors = ['input[name="email"]', 'input#userName', 'input[name="userName"]'];
+      const selectors = formHasPassword ? primarySelectors.concat(fallbackSelectors) : primarySelectors;
       let uid = null;
       let matchedSelector = null;
       for (const sel of selectors) {
-        const candidates = document.querySelectorAll(sel);
+        const candidates = typeof document.querySelectorAll === 'function' ? document.querySelectorAll(sel) || [] : [];
         for (const el of candidates) {
           if (isExcluded(el)) continue;
           if (!uid) {
@@ -69,6 +98,91 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
         }
         if (uid && isVisible(uid)) break;
       }
+      const escapeRegExp = (s) => s.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&');
+      const detectUidMode = (inputEl) => {
+        const atDomainRe = new RegExp('^@' + escapeRegExp(domainLower) + '$', 'i');
+        const normDomain = (v) => String(v || '').trim().replace(/^@+/, '').toLowerCase();
+        const matchesDomainSelect = (sel) => {
+          const candidates = typeof document.querySelectorAll === 'function' ? document.querySelectorAll(sel) || [] : [];
+          const list = candidates.length > 0
+            ? candidates
+            : (typeof document.querySelector === 'function' && document.querySelector(sel) ? [document.querySelector(sel)] : []);
+          for (const el of list) {
+            if (!el || !isVisible(el)) continue;
+            const tag = String(el.tagName || '').toUpperCase();
+            if (tag && tag !== 'SELECT') continue;
+            const options = el.options && typeof el.options.length === 'number'
+              ? el.options
+              : (typeof el.querySelectorAll === 'function' ? el.querySelectorAll('option') || [] : []);
+            for (let i = 0; i < options.length; i += 1) {
+              const opt = options[i];
+              if (!opt) continue;
+              const optVal = normDomain(opt.value);
+              const optText = normDomain(opt.textContent || opt.text);
+              if (optVal === domainLower || optText === domainLower) {
+                const currentVal = normDomain(el.value);
+                if (currentVal !== domainLower) {
+                  let changed = false;
+                  if (optVal === domainLower && typeof opt.value === 'string') {
+                    el.value = opt.value;
+                    changed = true;
+                  } else if (typeof el.selectedIndex === 'number') {
+                    el.selectedIndex = i;
+                    changed = true;
+                  } else if ('selected' in opt) {
+                    opt.selected = true;
+                    changed = true;
+                  }
+                  if (changed && typeof Event === 'function' && typeof el.dispatchEvent === 'function') {
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                  }
+                }
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+        if (matchesDomainSelect('select[name="domain"]') || matchesDomainSelect('select#domain')) {
+          return 'local-part';
+        }
+        const hasVisibleSuffixInScope = (scope) => {
+          if (!scope || !isVisible(scope)) return false;
+          const childNodes = scope.childNodes;
+          if (childNodes && typeof childNodes.length === 'number') {
+            for (const node of childNodes) {
+              if (node && node.nodeType === 3 && atDomainRe.test(String(node.nodeValue || '').trim())) {
+                return true;
+              }
+            }
+          }
+          if (typeof scope.querySelectorAll === 'function') {
+            const labelNodes = scope.querySelectorAll('span, label, em, i, b, small, div, td') || [];
+            for (const node of labelNodes) {
+              if (!node || node === inputEl || !isVisible(node)) continue;
+              if (typeof node.contains === 'function' && node.contains(inputEl)) continue;
+              if (atDomainRe.test(String(node.textContent || '').trim())) return true;
+            }
+          } else if (scope.children && typeof scope.children.length === 'number') {
+            for (const node of scope.children) {
+              if (!node || node === inputEl || !isVisible(node)) continue;
+              if (typeof node.contains === 'function' && node.contains(inputEl)) continue;
+              if (atDomainRe.test(String(node.textContent || '').trim())) return true;
+            }
+          }
+          return false;
+        };
+        let scope = inputEl ? inputEl.parentElement : null;
+        for (let depth = 0; depth < 2 && scope; depth += 1) {
+          const tag = String(scope.tagName || '').toUpperCase();
+          if (tag === 'BODY' || tag === 'HTML') break;
+          if (hasVisibleSuffixInScope(scope)) return 'local-part';
+          if (tag === 'FORM') break;
+          scope = scope.parentElement || null;
+        }
+        return 'full-email';
+      };
       const setNativeValue = (el, val) => {
         const proto = typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null;
         const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
@@ -85,38 +199,72 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
       let locked = false;
       let valueUpdated = false;
       let newlyLocked = false;
+      let uidMode = null;
       if (uid) {
-        const wasLocked = uid.dataset.heluoLocked === '1';
-        if (uid.value !== email) {
-          applyValue(uid, email);
+        uidMode = detectUidMode(uid);
+        const targetValue = uidMode === 'local-part' ? localPart : email;
+        if (uid.dataset) uid.dataset.heluoTargetValue = targetValue;
+        else uid.__heluoTargetValue = targetValue;
+        const getTargetValue = () => {
+          if (uid.dataset && typeof uid.dataset.heluoTargetValue === 'string') return uid.dataset.heluoTargetValue;
+          if (typeof uid.__heluoTargetValue === 'string') return uid.__heluoTargetValue;
+          return targetValue;
+        };
+        let restoring = false;
+        const restore = () => {
+          if (restoring) return;
+          const expected = getTargetValue();
+          if (uid.value !== expected) {
+            restoring = true;
+            try {
+              applyValue(uid, expected);
+              if (uid.value !== expected) setNativeValue(uid, expected);
+            } finally {
+              restoring = false;
+            }
+          }
+        };
+        const wasLocked = uid.dataset ? uid.dataset.heluoLocked === '1' : Boolean(uid.__heluoLocked);
+        if (uid.value !== targetValue) {
+          applyValue(uid, targetValue);
           valueUpdated = true;
         }
         uid.setAttribute('readonly', 'readonly');
         uid.setAttribute('aria-readonly', 'true');
         if (!wasLocked) {
-          uid.dataset.heluoLocked = '1';
+          if (uid.dataset) uid.dataset.heluoLocked = '1';
+          else uid.__heluoLocked = true;
           newlyLocked = true;
-          let restoring = false;
-          const restore = () => {
-            if (restoring) return;
-            if (uid.value !== email) {
-              restoring = true;
-              try {
-                applyValue(uid, email);
-                if (uid.value !== email) setNativeValue(uid, email);
-              } finally {
-                restoring = false;
-              }
-            }
-          };
           uid.addEventListener('input', restore, true);
           uid.addEventListener('change', restore, true);
           uid.addEventListener('paste', (e) => { e.preventDefault(); restore(); }, true);
           uid.addEventListener('drop', (e) => { e.preventDefault(); restore(); }, true);
+          uid.addEventListener('cut', (e) => { e.preventDefault(); restore(); }, true);
           uid.addEventListener('keydown', (e) => {
-            if (e.key === 'Tab' || e.key === 'Escape' || e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+            const key = typeof e.key === 'string' ? e.key : '';
+            const keyLower = key.toLowerCase();
+            if (
+              key === 'Tab' || key === 'Escape' || key === 'Enter' ||
+              key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown' ||
+              key === 'Home' || key === 'End' ||
+              key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta'
+            ) {
+              return;
+            }
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && (keyLower === 'c' || keyLower === 'a')) {
+              return;
+            }
             e.preventDefault();
           }, true);
+        }
+        const form = uid.form;
+        if (form && typeof form.addEventListener === 'function') {
+          const formBound = form.dataset ? form.dataset.heluoSubmitBound === '1' : Boolean(form.__heluoSubmitBound);
+          if (!formBound) {
+            if (form.dataset) form.dataset.heluoSubmitBound = '1';
+            else form.__heluoSubmitBound = true;
+            form.addEventListener('submit', restore, true);
+          }
         }
         locked = true;
       }
@@ -144,7 +292,7 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
       if (newlyLocked) {
         const active = document.activeElement;
         const activeToken = active ? (String(active.id || '') + ' ' + String(active.name || '')).toLowerCase() : '';
-        const activeType = active && typeof active.getAttribute === 'function' ? String(active.getAttribute('type') || '').toLowerCase() : '';
+        const activeType = getAttr(active, 'type');
         const alreadyTypingSecret = activeType === 'password' || /sms|verify|captcha|otp/.test(activeToken);
         if (!alreadyTypingSecret) {
           const pwd = document.querySelector('#fakePassword') || document.querySelector('input[type="password"]');
@@ -154,9 +302,11 @@ export function buildPrefillLockScript(canonicalEmail, { allowSubframe = false }
           }
         }
       }
-      return { matched: Boolean(uid), locked, valueUpdated, trustChecked, passwordFocused, selector: matchedSelector };
-    } catch {
-      return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null, error: true };
+      return { matched: Boolean(uid), locked, valueUpdated, trustChecked, passwordFocused, selector: matchedSelector, skippedTwoFactor: false, invalidEmail: false, uidMode, formHasPassword };
+    } catch (err) {
+      const rawName = err && typeof err.name === 'string' ? err.name : 'Error';
+      const errorName = /^[A-Za-z0-9_]{1,48}$/.test(rawName) ? rawName : 'Error';
+      return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null, skippedTwoFactor: false, invalidEmail: false, uidMode: null, formHasPassword: false, error: true, errorName };
     }
   })();`;
 }
