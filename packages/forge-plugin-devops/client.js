@@ -59,6 +59,17 @@ window.__ModuleLoader__.load({
     const PICKER_CHEVRON_PATH = 'M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6';
     /** 与宿主 `.heroWorkspaceRow` 的工具栏行 gap 一致：贴到模式选择器右侧时留同样 2px。 */
     const PICKER_ROW_GAP = 2;
+    /** 条目数超过该阈值时才展示本地关键词筛选框（<= 6 保持简洁，不增加视觉噪声）。 */
+    const PICKER_FILTER_THRESHOLD = 6;
+    /** 变更选择器浮层尺寸与视口防裁切边界常量（Portal 定位计算与样式共用）。 */
+    const PICKER_PANEL_WIDTH = 320;
+    const PICKER_PANEL_MIN_WIDTH = 220;
+    const PICKER_PANEL_MAX_HEIGHT = 320;
+    const PICKER_PANEL_MIN_HEIGHT = 160;
+    const PICKER_PANEL_OFFSET = 8;
+    const PICKER_PANEL_VIEWPORT_MARGIN = 8;
+    const PICKER_PANEL_Z_INDEX = 9999;
+    const PICKER_LISTBOX_ID = 'fdv-picker-listbox';
     /**
      * 提示词模板：产品口径**逐字固定**（用例逐字比对），只把 `{code}` 换成变更号。
      * 换号用 `split/join`：变更平台里的字符可能包含 `$&`、`$1`，交给 `replace` 会被当成替换模式。
@@ -441,15 +452,20 @@ window.__ModuleLoader__.load({
 .fdv-picker-trigger:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
 .fdv-picker-label{font-weight:${METRICS.titleWeight}}
 .fdv-picker-chevron{flex:none;opacity:0.7}
-.fdv-picker-panel{position:absolute;top:calc(100% + 8px);right:0;z-index:60;box-sizing:border-box;display:flex;flex-direction:column;width:320px;max-height:320px;padding:6px;border-radius:${METRICS.radiusLg};background:var(--dsw-alias-bg-layer-1);border:${METRICS.separator}px solid var(--dsw-alias-border-l3);box-shadow:0 12px 32px color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent)}
+.fdv-picker-panel{position:absolute;top:calc(100% + 8px);right:0;z-index:60;box-sizing:border-box;display:flex;flex-direction:column;width:${PICKER_PANEL_WIDTH}px;max-height:${PICKER_PANEL_MAX_HEIGHT}px;padding:6px;border-radius:${METRICS.radiusLg};background:var(--dsw-alias-bg-layer-1);border:${METRICS.separator}px solid var(--dsw-alias-border-l3);box-shadow:0 12px 32px color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent)}
+.fdv-picker-panel:focus{outline:none}
 .fdv-picker-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 6px 8px}
 .fdv-picker-head-title{font-size:${METRICS.hintSize}px;font-weight:${METRICS.labelWeight};color:var(--dsw-alias-label-primary)}
 .fdv-picker-refresh{box-sizing:border-box;display:inline-flex;align-items:center;height:${METRICS.compactButtonHeight}px;padding:0 8px;border:0;border-radius:${METRICS.radiusSm};background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;font-family:inherit;font-size:${METRICS.hintSize}px;line-height:1;white-space:nowrap}
 .fdv-picker-refresh:hover:not(:disabled){background:var(--dsw-alias-button-floating-hover);color:var(--dsw-alias-label-primary)}
 .fdv-picker-refresh:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
+.fdv-picker-search-wrap{padding:0 4px 6px}
+.fdv-picker-search{box-sizing:border-box;width:100%;height:${METRICS.compactButtonHeight}px;padding:0 8px;border:${METRICS.separator}px solid var(--dsw-alias-border-l3);border-radius:${METRICS.radiusSm};background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px}
+.fdv-picker-search::placeholder{color:var(--dsw-alias-label-tertiary)}
+.fdv-picker-search:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:-1px}
 .fdv-picker-list{display:flex;flex-direction:column;gap:2px;min-height:0;overflow-y:auto}
 .fdv-picker-item{box-sizing:border-box;display:flex;align-items:baseline;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:${METRICS.radiusSm};background:transparent;color:var(--dsw-alias-label-primary);text-align:left;cursor:pointer;font-family:inherit;font-size:${METRICS.hintSize}px;line-height:${METRICS.hintLine}px}
-.fdv-picker-item:hover{background:var(--dsw-alias-button-floating-hover)}
+.fdv-picker-item:hover,.fdv-picker-item-active{background:var(--dsw-alias-button-floating-hover)}
 .fdv-picker-item:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:-2px}
 .fdv-picker-code{flex:none;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .fdv-picker-summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -492,6 +508,9 @@ window.__ModuleLoader__.load({
       'picker.refresh': '刷新',
       'picker.loading': '正在读取变更…',
       'picker.empty': '没有可选的变更',
+      'picker.search.placeholder': '按变更号或概要筛选…',
+      'picker.search.label': '筛选变更',
+      'picker.emptyFiltered': '没有匹配的变更',
       'picker.failed': '变更清单读取失败',
       'picker.iamRequired': '请在「设置 → 企业账号」登录，再查询我的变更。',
       'picker.unavailable': '服务尚未就绪，暂不能读取变更',
@@ -759,6 +778,9 @@ window.__ModuleLoader__.load({
       'picker.refresh': 'Refresh',
       'picker.loading': 'Loading changes…',
       'picker.empty': 'No change to pick',
+      'picker.search.placeholder': 'Filter by change ID or summary…',
+      'picker.search.label': 'Filter changes',
+      'picker.emptyFiltered': 'No matching changes',
       'picker.failed': 'Could not load the change list',
       'picker.iamRequired': 'Sign in in Settings → Enterprise account to see your changes.',
       'picker.unavailable': 'Service not ready, cannot list changes yet',
@@ -3500,13 +3522,115 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 本地关键词筛选：按变更号 `id` 与概要 `summary` 做大小写不敏感子串匹配。
+     * 纯函数，方便离线单测；空关键词原样返回原列表引用。
+     */
+    function filterChangeItems(items, query) {
+      if (!Array.isArray(items) || items.length === 0) return [];
+      const needle = typeof query === 'string' ? query.trim().toLowerCase() : '';
+      if (needle === '') return items;
+      return items.filter((item) => {
+        if (item === null || typeof item !== 'object') return false;
+        const id = typeof item.id === 'string' ? item.id.toLowerCase() : '';
+        const summary = typeof item.summary === 'string' ? item.summary.toLowerCase() : '';
+        return id.includes(needle) || summary.includes(needle);
+      });
+    }
+
+    /**
+     * 计算变更选择器浮层的视口防裁切定位（对齐 forge-plugin-experts Portal 方案）。
+     *
+     * 纵向默认向下展开；下方空间不足预估高度且上方空间更充足时向上翻转并锚定在触发器上方。
+     * 横向以触发器右缘对齐为基准，按视口左右留白钳制，窄视口下同步收缩宽度防止溢出。
+     */
+    function computePickerPanelPosition(triggerRect, viewport, options = {}) {
+      if (!triggerRect || !viewport) return null;
+      const vw = Number.isFinite(viewport.width) && viewport.width > 0 ? viewport.width : 1024;
+      const vh = Number.isFinite(viewport.height) && viewport.height > 0 ? viewport.height : 768;
+      const margin = Number.isFinite(options.margin) && options.margin >= 0 ? options.margin : PICKER_PANEL_VIEWPORT_MARGIN;
+      const offset = Number.isFinite(options.offset) && options.offset >= 0 ? options.offset : PICKER_PANEL_OFFSET;
+      const targetWidth = Number.isFinite(options.panelWidth) && options.panelWidth > 0 ? options.panelWidth : PICKER_PANEL_WIDTH;
+      const targetMaxHeight = Number.isFinite(options.maxHeight) && options.maxHeight > 0 ? options.maxHeight : PICKER_PANEL_MAX_HEIGHT;
+      const estimatedHeight = Number.isFinite(options.estimatedHeight) && options.estimatedHeight > 0 ? options.estimatedHeight : targetMaxHeight;
+
+      const rectTop = Number.isFinite(triggerRect.top) ? triggerRect.top : margin;
+      const rectBottom = Number.isFinite(triggerRect.bottom) ? triggerRect.bottom : rectTop + METRICS.compactButtonHeight;
+      const rectLeft = Number.isFinite(triggerRect.left) ? triggerRect.left : margin;
+      const rectRight = Number.isFinite(triggerRect.right) ? triggerRect.right : rectLeft + 80;
+
+      const availableWidth = Math.max(Math.min(PICKER_PANEL_MIN_WIDTH, Math.max(120, vw - margin * 2)), vw - margin * 2);
+      const width = Math.min(targetWidth, availableWidth);
+      const rawLeft = rectRight - width;
+      const maxLeft = Math.max(margin, vw - width - margin);
+      const left = Math.max(margin, Math.min(rawLeft, maxLeft));
+
+      const spaceBelow = vh - rectBottom - offset - margin;
+      const spaceAbove = rectTop - offset - margin;
+      const flipUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+
+      if (flipUp) {
+        const bottom = Math.max(margin, vh - rectTop + offset);
+        const computedMaxHeight = Math.max(
+          Math.min(PICKER_PANEL_MIN_HEIGHT, Math.max(80, spaceAbove)),
+          Math.min(targetMaxHeight, Math.max(0, spaceAbove)),
+        );
+        return {
+          placement: 'top',
+          style: {
+            position: 'fixed',
+            left: `${Math.round(left)}px`,
+            top: 'auto',
+            right: 'auto',
+            bottom: `${Math.round(bottom)}px`,
+            width: `${Math.round(width)}px`,
+            maxHeight: `${Math.round(computedMaxHeight)}px`,
+            zIndex: PICKER_PANEL_Z_INDEX,
+          },
+        };
+      }
+
+      const computedMaxHeight = Math.max(
+        Math.min(PICKER_PANEL_MIN_HEIGHT, Math.max(80, spaceBelow)),
+        Math.min(targetMaxHeight, Math.max(0, spaceBelow)),
+      );
+      const topPos = Math.max(margin, Math.min(rectBottom + offset, Math.max(margin, vh - margin - computedMaxHeight)));
+      return {
+        placement: 'bottom',
+        style: {
+          position: 'fixed',
+          left: `${Math.round(left)}px`,
+          top: `${Math.round(topPos)}px`,
+          right: 'auto',
+          bottom: 'auto',
+          width: `${Math.round(width)}px`,
+          maxHeight: `${Math.round(computedMaxHeight)}px`,
+          zIndex: PICKER_PANEL_Z_INDEX,
+        },
+      };
+    }
+
+    /** 复用宿主全局 ReactDOM.createPortal 挂到 document.body，缺席时安全回落就地渲染。 */
+    function renderPickerPortal(panel, portalFn) {
+      if (typeof portalFn === 'function') return portalFn(panel);
+      if (typeof document !== 'undefined' && document.body && typeof globalThis !== 'undefined' && typeof globalThis.ReactDOM?.createPortal === 'function') {
+        return globalThis.ReactDOM.createPortal(panel, document.body);
+      }
+      return panel;
+    }
+
+    function pickerOptionId(index) {
+      return `fdv-picker-opt-${index}`;
+    }
+
+    /**
      * 新会话工具栏行上的变更选择器（r19）。
      *
      * 行为契约：首次打开才读清单（新会话页不为一个可能不用的下拉多打一次 CLI）；同一时刻
      * 只允许一笔在途请求；选中即用模板**整体替换**当前草稿并收起（连续切换不叠加）；
      * 写入失败只提示，不动草稿。
-     * 键盘：Tab 进入条目、Escape 收起，`mousedown` 落在外面收起（宿主无 portal，面板是
-     * 本组件的绝对定位子节点）。
+     * 交互与定位：条目数 > 6 时自适应展示本地关键词筛选框（<= 6 保持简洁）；任意条目数下
+     * 支持 `ArrowUp`、`ArrowDown`、`Home`、`End`、`Enter` 导航选择与 Escape 关闭归还触发器焦点；浮层优先
+     * 经 Portal 渲染并基于视口边界自动翻转与横向钳制，外部点击同时排除触发器与面板子树。
      */
     function ChangePicker(props) {
       const t = props.t;
@@ -3517,9 +3641,17 @@ window.__ModuleLoader__.load({
       const [truncated, setTruncated] = React.useState(false);
       const [failed, setFailed] = React.useState('');
       const [notice, setNotice] = React.useState('');
+      const [query, setQuery] = React.useState('');
+      const [activeIndex, setActiveIndex] = React.useState(0);
+      const [panelPos, setPanelPos] = React.useState(null);
       const mounted = React.useRef(true);
       const inFlight = React.useRef(false);
       const wrap = React.useRef(null);
+      const triggerRef = React.useRef(null);
+      const panelRef = React.useRef(null);
+      const searchInputRef = React.useRef(null);
+      const refreshBtnRef = React.useRef(null);
+      const optionRefs = React.useRef([]);
       // 服务端下发过模板就用它；没下发（离线/端点未装配）用内置默认值，选择器照常工作。
       const templateRef = React.useRef(DEFAULT_PROMPT_TEMPLATE);
       const [shift, setShift] = React.useState(0);
@@ -3531,6 +3663,18 @@ window.__ModuleLoader__.load({
           mounted.current = false;
         };
       }, []);
+
+      const showSearch = phase === 'ready' && items.length > PICKER_FILTER_THRESHOLD;
+      const filtered = phase === 'ready' ? filterChangeItems(items, showSearch ? query : '') : [];
+      const boundedActiveIndex = filtered.length > 0 ? Math.max(0, Math.min(activeIndex, filtered.length - 1)) : -1;
+      const activeDescendantId = boundedActiveIndex >= 0 ? pickerOptionId(boundedActiveIndex) : undefined;
+
+      const close = (restoreFocus = false) => {
+        setOpen(false);
+        if (restoreFocus) {
+          triggerRef.current?.focus?.();
+        }
+      };
 
       const load = () => {
         if (inFlight.current) return;
@@ -3549,6 +3693,7 @@ window.__ModuleLoader__.load({
           if (result.ok) {
             setItems(result.items);
             setTruncated(result.truncated);
+            setActiveIndex(0);
             setPhase('ready');
             return;
           }
@@ -3565,9 +3710,11 @@ window.__ModuleLoader__.load({
 
       const toggle = () => {
         if (open) {
-          setOpen(false);
+          close(true);
           return;
         }
+        setQuery('');
+        setActiveIndex(0);
         setOpen(true);
         setNotice('');
         // 每次展开都取一份新清单（企业侧可能刚建变更），在飞请求由 `inFlight` 串行化。
@@ -3620,24 +3767,74 @@ window.__ModuleLoader__.load({
       }, []);
 
       React.useEffect(() => {
-        if (!open || typeof document === 'undefined') return undefined;
+        if (!open) {
+          setPanelPos(null);
+          return undefined;
+        }
+        const updatePosition = () => {
+          const anchor = triggerRef.current ?? wrap.current;
+          if (!anchor || typeof anchor.getBoundingClientRect !== 'function' || typeof window === 'undefined') return;
+          const nextPos = computePickerPanelPosition(anchor.getBoundingClientRect(), {
+            width: window.innerWidth,
+            height: window.innerHeight,
+          });
+          setPanelPos(nextPos);
+        };
+        updatePosition();
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', updatePosition);
+          window.addEventListener('scroll', updatePosition, true);
+        }
         const onPointerDown = (event) => {
-          const node = wrap.current;
-          if (node !== null && node !== undefined && typeof node.contains === 'function' && node.contains(event.target)) {
-            return;
-          }
-          setOpen(false);
+          const target = event?.target;
+          const inWrap = wrap.current !== null && wrap.current !== undefined && typeof wrap.current.contains === 'function' && wrap.current.contains(target);
+          const inPanel = panelRef.current !== null && panelRef.current !== undefined && typeof panelRef.current.contains === 'function' && panelRef.current.contains(target);
+          if (inWrap || inPanel) return;
+          close(false);
         };
         const onKeyDown = (event) => {
-          if (event && event.key === 'Escape') setOpen(false);
+          if (event?.isComposing || event?.keyCode === 229) return;
+          if (event && event.key === 'Escape') {
+            event.preventDefault?.();
+            close(true);
+          }
         };
-        document.addEventListener('mousedown', onPointerDown);
-        document.addEventListener('keydown', onKeyDown);
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('pointerdown', onPointerDown);
+          document.addEventListener('mousedown', onPointerDown);
+          document.addEventListener('keydown', onKeyDown);
+        }
         return () => {
-          document.removeEventListener('mousedown', onPointerDown);
-          document.removeEventListener('keydown', onKeyDown);
+          if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+            window.removeEventListener('resize', updatePosition);
+            window.removeEventListener('scroll', updatePosition, true);
+          }
+          if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('pointerdown', onPointerDown);
+            document.removeEventListener('mousedown', onPointerDown);
+            document.removeEventListener('keydown', onKeyDown);
+          }
         };
-      }, [open]);
+      }, [open, shift]);
+
+      // 打开且列表就绪时自动聚焦：> 6 条聚焦筛选框，1..6 条聚焦面板容器（保证方向键立即可用）；
+      // 空列表与错误态不抢占焦点。
+      React.useEffect(() => {
+        if (!open || phase !== 'ready') return;
+        if (showSearch) {
+          searchInputRef.current?.focus?.();
+        } else if (items.length > 0) {
+          panelRef.current?.focus?.();
+        }
+      }, [open, phase, showSearch, items.length]);
+
+      React.useEffect(() => {
+        if (!open || boundedActiveIndex < 0) return;
+        const activeEl = optionRefs.current[boundedActiveIndex];
+        if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+          activeEl.scrollIntoView({ block: 'nearest' });
+        }
+      }, [open, boundedActiveIndex, filtered.length]);
 
       const pick = (code) => {
         const result = insertPrompt(actions, buildChangePrompt(code, templateRef.current));
@@ -3649,6 +3846,55 @@ window.__ModuleLoader__.load({
         setNotice(result.reason === 'no-composer' ? t('picker.insert.blocked') : t('picker.insert.failed'));
       };
 
+      const handlePanelKeyDown = (event) => {
+        if (event?.isComposing || event?.keyCode === 229) return;
+        const key = event?.key;
+        if (!key) return;
+        if (key === 'Escape') {
+          event.preventDefault?.();
+          event.stopPropagation?.();
+          close(true);
+          return;
+        }
+        if (filtered.length === 0) return;
+        if (key === 'ArrowDown') {
+          event.preventDefault?.();
+          setActiveIndex((prev) => {
+            const base = prev >= 0 && prev < filtered.length ? prev : -1;
+            return (base + 1) % filtered.length;
+          });
+          return;
+        }
+        if (key === 'ArrowUp') {
+          event.preventDefault?.();
+          setActiveIndex((prev) => {
+            const base = prev >= 0 && prev < filtered.length ? prev : 0;
+            return (base - 1 + filtered.length) % filtered.length;
+          });
+          return;
+        }
+        if (key === 'Home') {
+          if (searchInputRef.current && event?.target === searchInputRef.current && query.length > 0) return;
+          event.preventDefault?.();
+          setActiveIndex(0);
+          return;
+        }
+        if (key === 'End') {
+          if (searchInputRef.current && event?.target === searchInputRef.current && query.length > 0) return;
+          event.preventDefault?.();
+          setActiveIndex(filtered.length - 1);
+          return;
+        }
+        if (key === 'Enter') {
+          if (refreshBtnRef.current && event?.target === refreshBtnRef.current) return;
+          const target = filtered[boundedActiveIndex];
+          if (!target) return;
+          event.preventDefault?.();
+          pick(target.id);
+        }
+      };
+
+      optionRefs.current.length = filtered.length;
       const rows = [];
       if (phase === 'loading' || phase === 'idle') {
         rows.push(h('div', { key: 'loading', className: 'fdv-picker-empty' }, t('picker.loading')));
@@ -3656,17 +3902,29 @@ window.__ModuleLoader__.load({
         rows.push(h('div', { key: 'error', className: 'fdv-picker-empty fdv-picker-note-error' }, pickerFailureText(failed, t)));
       } else if (items.length === 0) {
         rows.push(h('div', { key: 'empty', className: 'fdv-picker-empty' }, t('picker.empty')));
+      } else if (filtered.length === 0) {
+        rows.push(h('div', { key: 'empty-filtered', className: 'fdv-picker-empty', 'data-testid': 'fdv-picker-empty-filtered' }, t('picker.emptyFiltered')));
       } else {
-        for (const item of items) {
+        for (let idx = 0; idx < filtered.length; idx += 1) {
+          const item = filtered[idx];
+          const active = idx === boundedActiveIndex;
           rows.push(
             h(
               'button',
               {
                 key: item.id,
+                id: pickerOptionId(idx),
+                ref: (el) => {
+                  optionRefs.current[idx] = el;
+                },
                 type: 'button',
                 role: 'option',
-                className: 'fdv-picker-item',
+                'aria-selected': active,
+                'data-active-option': active ? 'true' : 'false',
+                className: active ? 'fdv-picker-item fdv-picker-item-active' : 'fdv-picker-item',
                 title: `${item.id} ${item.summary}`,
+                onMouseEnter: () => setActiveIndex(idx),
+                onFocus: () => setActiveIndex(idx),
                 onClick: () => pick(item.id),
               },
               h('span', { className: 'fdv-picker-code' }, item.id),
@@ -3674,11 +3932,69 @@ window.__ModuleLoader__.load({
             ),
           );
         }
-        if (truncated) {
+        if (truncated && (!showSearch || query.trim() === '')) {
           rows.push(h('div', { key: 'truncated', className: 'fdv-picker-note' }, t('picker.truncated', { n: items.length })));
         }
       }
       if (notice !== '') rows.push(h('div', { key: 'notice', className: 'fdv-picker-note fdv-picker-note-error' }, notice));
+
+      const panelNode = open
+        ? renderPickerPortal(
+            h(
+              'div',
+              {
+                ref: panelRef,
+                className: 'fdv-picker-panel',
+                tabIndex: -1,
+                style: panelPos ? panelPos.style : undefined,
+                'data-placement': panelPos ? panelPos.placement : 'bottom',
+                'aria-activedescendant': !showSearch ? activeDescendantId : undefined,
+                onKeyDown: handlePanelKeyDown,
+              },
+              h(
+                'div',
+                { className: 'fdv-picker-head' },
+                h('span', { className: 'fdv-picker-head-title' }, t('picker.title')),
+                h(
+                  'button',
+                  {
+                    ref: refreshBtnRef,
+                    type: 'button',
+                    className: 'fdv-picker-refresh',
+                    disabled: phase === 'loading',
+                    onClick: load,
+                  },
+                  t('picker.refresh'),
+                ),
+              ),
+              showSearch
+                ? h(
+                    'div',
+                    { className: 'fdv-picker-search-wrap' },
+                    h('input', {
+                      ref: searchInputRef,
+                      type: 'search',
+                      role: 'combobox',
+                      className: 'fdv-picker-search',
+                      value: query,
+                      placeholder: t('picker.search.placeholder'),
+                      'aria-label': t('picker.search.label'),
+                      'aria-expanded': open,
+                      'aria-autocomplete': 'list',
+                      'aria-controls': PICKER_LISTBOX_ID,
+                      'aria-activedescendant': activeDescendantId,
+                      onChange: (event) => {
+                        setQuery(event?.target?.value ?? '');
+                        setActiveIndex(0);
+                      },
+                    }),
+                  )
+                : null,
+              h('div', { id: PICKER_LISTBOX_ID, className: 'fdv-picker-list', role: 'listbox' }, rows),
+            ),
+            props.renderPortal,
+          )
+        : null;
 
       return h(
         'div',
@@ -3686,10 +4002,12 @@ window.__ModuleLoader__.load({
         h(
           'button',
           {
+            ref: triggerRef,
             type: 'button',
             className: 'fdv-picker-trigger',
             'aria-haspopup': 'listbox',
             'aria-expanded': open,
+            'aria-controls': open ? PICKER_LISTBOX_ID : undefined,
             title: t('picker.title'),
             onClick: toggle,
           },
@@ -3708,23 +4026,7 @@ window.__ModuleLoader__.load({
             h('path', { d: PICKER_CHEVRON_PATH, stroke: 'currentColor' }),
           ),
         ),
-        open
-          ? h(
-              'div',
-              { className: 'fdv-picker-panel' },
-              h(
-                'div',
-                { className: 'fdv-picker-head' },
-                h('span', { className: 'fdv-picker-head-title' }, t('picker.title')),
-                h(
-                  'button',
-                  { type: 'button', className: 'fdv-picker-refresh', disabled: phase === 'loading', onClick: load },
-                  t('picker.refresh'),
-                ),
-              ),
-              h('div', { className: 'fdv-picker-list', role: 'listbox' }, rows),
-            )
-          : null,
+        panelNode,
       );
     }
 
@@ -3853,6 +4155,6 @@ window.__ModuleLoader__.load({
 
     const inject = ['slots', 'locale'];
 
-    return { apply, inject, DevopsSection, ReadinessSection, DevopsEngineeringTab, DevopsCredentialItem, CliEntryField, StatusLine, CandidateList, ChangePicker, buildChangePrompt, insertPrompt, fetchChangeList, fetchPromptTemplate, DEFAULT_PROMPT_TEMPLATE, pickerRowShift, elementBox, hostEdgeRight, anchorHolder, PICKER_CHEVRON_PATH };
+    return { apply, inject, DevopsSection, ReadinessSection, DevopsEngineeringTab, DevopsCredentialItem, CliEntryField, StatusLine, CandidateList, ChangePicker, buildChangePrompt, insertPrompt, fetchChangeList, fetchPromptTemplate, DEFAULT_PROMPT_TEMPLATE, pickerRowShift, elementBox, hostEdgeRight, anchorHolder, PICKER_CHEVRON_PATH, PICKER_FILTER_THRESHOLD, filterChangeItems, computePickerPanelPosition };
   },
 });
