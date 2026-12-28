@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { App } from './ui/App.tsx';
 import { Compose } from './ui/Compose.tsx';
+import { FolderPicker } from './ui/FolderPicker.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { Reader } from './ui/Reader.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
@@ -204,6 +205,16 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
     setOffline(offline) {
       if (snapshot.offline !== offline) emit({ offline });
     },
+    setUnreadCount(count) {
+      if (!snapshot.bootstrap) return;
+      if (snapshot.bootstrap.unreadCount === count) return;
+      emit({
+        bootstrap: {
+          ...snapshot.bootstrap,
+          unreadCount: count,
+        },
+      });
+    },
     apiFetch,
   };
 }
@@ -299,12 +310,28 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
-  function SidebarExpiredBadge() {
+  function SidebarTrailingBadge() {
     const [snap, setSnap] = React.useState(() => store.getSnapshot());
     React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
     const auth = snap.bootstrap?.auth;
     if (auth?.state === 'needs-login' && auth.reason === 'session-expired') {
-      return React.createElement('span', { className: 'fmail-badge' }, '需验证');
+      return React.createElement(
+        'span',
+        { className: 'fmail-sidebar-badge', 'data-tone': 'warn' },
+        '需验证',
+      );
+    }
+    const unread = snap.bootstrap?.unreadCount;
+    if (auth?.state === 'connected' && typeof unread === 'number' && unread > 0) {
+      return React.createElement(
+        'span',
+        {
+          className: 'fmail-sidebar-badge',
+          'data-tone': 'unread',
+          'aria-label': `${unread} 封未读`,
+        },
+        unread > 99 ? '99+' : String(unread),
+      );
     }
     return null;
   }
@@ -372,7 +399,7 @@ export function apply(ctx: SlotContext): void {
     injectSlot('sidebar.panellist.trailing', () => ctx.slots!.register({
       name: 'sidebar.panellist.trailing',
       id: MAIN_PANEL_KEY,
-    }, SidebarExpiredBadge), true);
+    }, SidebarTrailingBadge), true);
   }
 
   function unmountSlots(): void {
@@ -487,4 +514,4 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Compose, MailList, Reader, RecipientPicker, SendJobStatus, Settings };
+export { App, Compose, FolderPicker, MailList, Reader, RecipientPicker, SendJobStatus, Settings };

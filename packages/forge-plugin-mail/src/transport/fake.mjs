@@ -10,6 +10,7 @@ export function createFakeTransport(options = {}) {
     supportsFolderRole: options.supportsFolderRole ?? true,
     supportsSentLookup: options.supportsSentLookup ?? true,
     supportsOab: options.supportsOab ?? true,
+    supportsReadState: options.supportsReadState ?? true,
     ...(options.reason ? { reason: options.reason } : {}),
   };
 
@@ -19,6 +20,7 @@ export function createFakeTransport(options = {}) {
   const sentByCorrelation = new Map();
   const deliveryCalls = [];
   const lookupCalls = [];
+  const readStateCalls = [];
 
   let deliverFault = options.deliverFault ?? null;
   let syncFault = options.syncFault ?? null;
@@ -71,6 +73,9 @@ export function createFakeTransport(options = {}) {
     getLookupCalls() {
       return [...lookupCalls];
     },
+    getReadStateCalls() {
+      return [...readStateCalls];
+    },
 
     async syncFolders({ accountId }) {
       if (!capabilities.available) throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
@@ -78,18 +83,44 @@ export function createFakeTransport(options = {}) {
       return { folders: ensureList(folders, accountId).map((f) => ({ ...f })) };
     },
 
-    async syncMessages({ accountId, folderId }) {
+    async syncMessages({ accountId, folderId, cursor = null, limit = 50 }) {
       if (!capabilities.available) throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
       if (syncFault) throw syncFault;
-      const items = ensureList(messages, accountId).filter((m) => !folderId || m.folderId === folderId);
-      return { items: items.map((m) => ({ ...m })), nextCursor: null };
+      const all = ensureList(messages, accountId).filter((m) => !folderId || m.folderId === folderId);
+      const parsedStart = cursor ? Number.parseInt(String(cursor), 10) : 0;
+      const start = Number.isSafeInteger(parsedStart) && parsedStart >= 0 ? parsedStart : 0;
+      const pageLimit = Math.min(100, Math.max(1, Number.isSafeInteger(limit) ? limit : 50));
+      const items = all.slice(start, start + pageLimit).map((m) => ({
+        ...m,
+        hasAttachment: Boolean(m.hasAttachment || (Array.isArray(m.attachments) && m.attachments.length > 0)),
+      }));
+      const nextCursor = start + items.length < all.length && items.length > 0
+        ? String(start + items.length)
+        : null;
+      return { items, nextCursor, total: all.length };
     },
 
     async readMessage({ accountId, serverMid }) {
       if (!capabilities.available) throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
       const msg = ensureList(messages, accountId).find((m) => m.serverMid === serverMid);
       if (!msg) return null;
-      return { ...msg };
+      const attachments = Array.isArray(msg.attachments) ? msg.attachments.map((a) => ({ ...a })) : [];
+      return {
+        ...msg,
+        hasAttachment: Boolean(msg.hasAttachment || attachments.length > 0),
+        attachments,
+      };
+    },
+
+    async updateReadState({ accountId, serverMid, isRead }) {
+      if (!capabilities.available || !capabilities.supportsReadState) {
+        throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      readStateCalls.push({ accountId, serverMid, isRead: Boolean(isRead) });
+      const list = ensureList(messages, accountId);
+      const target = list.find((m) => m.serverMid === serverMid);
+      if (target) target.isRead = Boolean(isRead);
+      return { ok: true };
     },
 
     async listDirectoryContacts({ accountId, cursor }) {

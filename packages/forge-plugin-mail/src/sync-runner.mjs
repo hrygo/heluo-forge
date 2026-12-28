@@ -15,54 +15,118 @@ const VALID_FOLDER_ROLES = new Set(['inbox', 'sent', 'archive', 'spam', 'other',
 export function createSyncRunner({ db, getTransport, clock = () => Date.now() }) {
   const syncInFlightByAccount = new Set();
 
-  async function syncAccountMailbox({ accountId, folderId = null }) {
+  async function syncAccountMailbox({ accountId, folderId = null, cursor = null }) {
     const transport = getTransport();
     if (!transport?.capabilities?.available) {
       throw new MailError('TRANSPORT_UNAVAILABLE');
+    }
+    if (cursor !== null && cursor !== undefined && cursor !== '' && !folderId) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'folderId' } });
     }
     if (syncInFlightByAccount.has(accountId)) {
       throw new MailError('RATE_LIMITED');
     }
     syncInFlightByAccount.add(accountId);
     const nowIso = toIsoUtc(clock());
+    const normalizedCursor = typeof cursor === 'string' && cursor.trim() !== '' ? cursor.trim() : null;
     try {
-      const folderRes = await transport.syncFolders({ accountId });
-      const fetchedFolders = Array.isArray(folderRes?.folders) ? folderRes.folders : [];
+      let fetchedFolders = [];
+      let targetFolders = [];
+      const folderCursorById = new Map();
+      const folderTotalById = new Map();
+      const isPagingSingleFolder = Boolean(folderId && normalizedCursor);
+
+      if (isPagingSingleFolder) {
+        const existingFolder = db.prepare(
+          'SELECT folder_id AS id, display_name AS name, role FROM mail_folder WHERE account_id = ? AND folder_id = ?',
+        ).get(accountId, folderId);
+        if (existingFolder) {
+          targetFolders = [existingFolder];
+        } else {
+          const folderRes = await transport.syncFolders({ accountId });
+          fetchedFolders = Array.isArray(folderRes?.folders) ? folderRes.folders : [];
+          targetFolders = fetchedFolders.filter((f) => f.id === folderId);
+        }
+      } else {
+        const folderRes = await transport.syncFolders({ accountId });
+        fetchedFolders = Array.isArray(folderRes?.folders) ? folderRes.folders : [];
+        targetFolders = folderId
+          ? fetchedFolders.filter((f) => f.id === folderId)
+          : fetchedFolders;
+      }
 
       const syncedMessages = [];
-      const targetFolders = folderId
-        ? fetchedFolders.filter((f) => f.id === folderId)
-        : fetchedFolders;
       for (const folder of targetFolders) {
-        const msgRes = await transport.syncMessages({ accountId, folderId: folder.id, cursor: null });
+        const msgRes = await transport.syncMessages({
+          accountId,
+          folderId: folder.id,
+          cursor: isPagingSingleFolder ? normalizedCursor : null,
+        });
         const items = Array.isArray(msgRes?.items) ? msgRes.items : [];
         for (const msg of items) {
           syncedMessages.push({ folder, msg });
         }
+        folderCursorById.set(String(folder.id), typeof msgRes?.nextCursor === 'string' && msgRes.nextCursor !== '' ? msgRes.nextCursor : null);
+        if (typeof msgRes?.total === 'number' && Number.isFinite(msgRes.total)) {
+          folderTotalById.set(String(folder.id), Math.trunc(msgRes.total));
+        }
       }
 
       return withImmediateTransaction(db, () => {
-        const upsertFolder = db.prepare(
-          `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(account_id, folder_id) DO UPDATE SET
-             display_name = excluded.display_name,
-             role = excluded.role,
-             unread_count = excluded.unread_count,
-             sync_cursor = excluded.sync_cursor,
-             updated_at = excluded.updated_at`,
-        );
-        for (const folder of fetchedFolders) {
-          const validRole = VALID_FOLDER_ROLES.has(folder.role) ? folder.role : 'unknown';
-          upsertFolder.run(
-            accountId,
-            String(folder.id),
-            String(folder.name ?? folder.id),
-            validRole,
-            typeof folder.unreadCount === 'number' && folder.unreadCount >= 0 ? Math.trunc(folder.unreadCount) : null,
-            folder.syncCursor ? String(folder.syncCursor) : null,
-            nowIso,
+        if (fetchedFolders.length > 0) {
+          const existingCursorStmt = db.prepare(
+            'SELECT sync_cursor AS syncCursor FROM mail_folder WHERE account_id = ? AND folder_id = ?',
           );
+          const upsertFolder = db.prepare(
+            `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(account_id, folder_id) DO UPDATE SET
+               display_name = excluded.display_name,
+               role = excluded.role,
+               unread_count = excluded.unread_count,
+               sync_cursor = excluded.sync_cursor,
+               updated_at = excluded.updated_at`,
+          );
+          for (const folder of fetchedFolders) {
+            const fid = String(folder.id);
+            const validRole = VALID_FOLDER_ROLES.has(folder.role) ? folder.role : 'unknown';
+            const existingRow = existingCursorStmt.get(accountId, fid);
+            let nextSyncCursor = existingRow?.syncCursor ?? null;
+            if (folderCursorById.has(fid)) {
+              const incoming = folderCursorById.get(fid);
+              const total = folderTotalById.get(fid);
+              const existingNum = existingRow?.syncCursor ? Number.parseInt(String(existingRow.syncCursor), 10) : NaN;
+              const incomingNum = incoming ? Number.parseInt(String(incoming), 10) : NaN;
+              if (
+                !isPagingSingleFolder
+                && Number.isSafeInteger(existingNum)
+                && Number.isSafeInteger(incomingNum)
+                && existingNum > incomingNum
+                && typeof total === 'number'
+                && existingNum < total
+              ) {
+                nextSyncCursor = String(existingNum);
+              } else {
+                nextSyncCursor = incoming;
+              }
+            } else if (folder.syncCursor) {
+              nextSyncCursor = String(folder.syncCursor);
+            }
+            upsertFolder.run(
+              accountId,
+              fid,
+              String(folder.name ?? folder.id),
+              validRole,
+              typeof folder.unreadCount === 'number' && folder.unreadCount >= 0 ? Math.trunc(folder.unreadCount) : null,
+              nextSyncCursor,
+              nowIso,
+            );
+          }
+        } else if (isPagingSingleFolder) {
+          const nextSyncCursor = folderCursorById.get(String(folderId)) ?? null;
+          db.prepare(
+            'UPDATE mail_folder SET sync_cursor = ?, updated_at = ? WHERE account_id = ? AND folder_id = ?',
+          ).run(nextSyncCursor, nowIso, accountId, String(folderId));
         }
 
         const maxSeqRow = db.prepare(
@@ -75,8 +139,9 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
              account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
              direction, is_read, spam_state, spam_source, spam_rule_version,
              from_name, from_addr, to_json, cc_json, subject, sent_at, received_at,
-             snippet, body_text, body_html_sanitized, raw_headers_whitelist_json, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             snippet, body_text, body_html_sanitized, raw_headers_whitelist_json,
+             has_attachment, attachments_json, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(account_id, server_mid) DO UPDATE SET
              folder_id = excluded.folder_id,
              is_read = excluded.is_read,
@@ -85,8 +150,18 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
              spam_rule_version = excluded.spam_rule_version,
              from_name = COALESCE(NULLIF(excluded.from_name, ''), mail_message.from_name),
              from_addr = COALESCE(NULLIF(excluded.from_addr, ''), mail_message.from_addr),
-             to_json = CASE WHEN mail_message.to_json IN ('', '[]') OR excluded.to_json NOT IN ('', '[]') THEN excluded.to_json ELSE mail_message.to_json END,
-             cc_json = CASE WHEN mail_message.cc_json IN ('', '[]') OR excluded.cc_json NOT IN ('', '[]') THEN excluded.cc_json ELSE mail_message.cc_json END,
+             to_json = CASE
+               WHEN mail_message.to_json IN ('', '[]') THEN excluded.to_json
+               WHEN mail_message.body_html_sanitized IS NOT NULL OR mail_message.body_text IS NOT NULL THEN mail_message.to_json
+               WHEN excluded.to_json NOT IN ('', '[]') THEN excluded.to_json
+               ELSE mail_message.to_json
+             END,
+             cc_json = CASE
+               WHEN mail_message.cc_json IN ('', '[]') THEN excluded.cc_json
+               WHEN mail_message.body_html_sanitized IS NOT NULL OR mail_message.body_text IS NOT NULL THEN mail_message.cc_json
+               WHEN excluded.cc_json NOT IN ('', '[]') THEN excluded.cc_json
+               ELSE mail_message.cc_json
+             END,
              subject = excluded.subject,
              sent_at = COALESCE(excluded.sent_at, mail_message.sent_at),
              received_at = excluded.received_at,
@@ -94,6 +169,8 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
              body_text = COALESCE(excluded.body_text, mail_message.body_text),
              body_html_sanitized = COALESCE(excluded.body_html_sanitized, mail_message.body_html_sanitized),
              raw_headers_whitelist_json = CASE WHEN mail_message.raw_headers_whitelist_json IN ('', '{}') OR excluded.raw_headers_whitelist_json NOT IN ('', '{}') THEN excluded.raw_headers_whitelist_json ELSE mail_message.raw_headers_whitelist_json END,
+             has_attachment = MAX(mail_message.has_attachment, excluded.has_attachment),
+             attachments_json = CASE WHEN excluded.attachments_json NOT IN ('', '[]') THEN excluded.attachments_json ELSE mail_message.attachments_json END,
              updated_at = excluded.updated_at`,
         );
 
@@ -111,6 +188,8 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
           const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
             ? sanitizeEmailHtml(msg.bodyHtml)
             : null;
+          const attachmentsArr = Array.isArray(msg.attachments) ? msg.attachments : [];
+          const hasAttachment = msg.hasAttachment || attachmentsArr.length > 0 ? 1 : 0;
           upsertMsg.run(
             accountId,
             messageId,
@@ -134,6 +213,8 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
             typeof msg.bodyText === 'string' ? msg.bodyText : null,
             sanitizedHtml,
             JSON.stringify(msg.headersWhitelist && typeof msg.headersWhitelist === 'object' ? msg.headersWhitelist : {}),
+            hasAttachment,
+            JSON.stringify(attachmentsArr),
             nowIso,
           );
         }
@@ -150,8 +231,9 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
         return {
           started: true,
           syncToken: `sync_${randomUUID().slice(0, 8)}`,
-          folderCount: fetchedFolders.length,
+          folderCount: fetchedFolders.length || targetFolders.length,
           messageCount: syncedMessages.length,
+          nextCursor: folderId ? (folderCursorById.get(String(folderId)) ?? null) : null,
           updatedAt: nowIso,
         };
       });

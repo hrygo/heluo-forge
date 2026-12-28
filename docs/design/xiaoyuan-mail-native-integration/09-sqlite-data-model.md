@@ -6,14 +6,14 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040I |
 | 文档名称 | 模块 9：全阶段统一 SQLite 数据架构与增量演进规划 |
-| 版本 | V0.3.0 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-28 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：Stage 1 核心基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准，Stage 2–4 增量表须在对应阶段前置门禁通过且完成 `node:sqlite`/FTS5 运行态核验后随迁移版本逐步引入。 |
 | 模块状态 | 规划 |
@@ -45,7 +45,7 @@
 
 ## 3. Stage 1 核心基表（引用模块 8，不重复定义）
 
-Stage 1（`schema_version = 1`）的 16 张核心 `STRICT` 表完整 DDL 与索引唯一定义在[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)，并已为后续阶段预留以下演进锚点：
+Stage 1（`schema_version = 1`，Stage 1.x 经前向迁移 `schema_version = 2` 在 `mail_message` 追加 `has_attachment` 与 `attachments_json` 两列只读附件元数据，维持 16 张 `STRICT` 基表与 9 条索引）的完整 DDL 与索引唯一定义在[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)，并已为后续阶段预留以下演进锚点：
 
 - `mail_folder`：`unread_count`、`sync_cursor`（支撑 Stage 3 增量同步与未读聚合）。
 - `mail_message`：`ingest_seq`（单调递增入库序号，支撑 Stage 2 晨报增量游标）、`thread_id`（支撑 Stage 2/3 线索聚合）、`is_read`（支撑 Stage 3 已读态与分诊投影）。
@@ -53,7 +53,7 @@ Stage 1（`schema_version = 1`）的 16 张核心 `STRICT` 表完整 DDL 与索�
 
 ## 4. Stage 2 增量表（每日晨报，引用模块 10）
 
-Stage 2（`schema_version = 2`）在 Stage 1 基表上纯增量追加 3 张 `STRICT` 表（完整 DDL 见[模块 10 §5.2](10-native-daily-briefing.md#52-sqlite-stage-2-增量表strict追加至统一业务库)）：
+Stage 2（`schema_version = 3`）在 Stage 1.x 基表上纯增量追加 3 张 `STRICT` 表（完整 DDL 见[模块 10 §5.2](10-native-daily-briefing.md#52-sqlite-stage-2-增量表strict追加至统一业务库)）：
 
 - `mail_daily_report`：按 `(account_id, report_date, batch_seq)` 唯一约束，记录 `cursor_start_seq`/`cursor_end_seq`（关联 `mail_message.ingest_seq`）。
 - `mail_daily_report_email`：复合外键关联 `mail_daily_report` 与 `mail_message(account_id, message_id)`，支撑读信页内嵌研判卡。
@@ -61,7 +61,7 @@ Stage 2（`schema_version = 2`）在 Stage 1 基表上纯增量追加 3 张 `STR
 
 ## 5. Stage 3 增量表（工作台、附件、FTS5 与确定性规则）
 
-Stage 3（`schema_version = 3`）在 Stage 1 基表上纯增量追加 8 张 `STRICT` 业务表与 1 张 `FTS5` 虚拟表，全部复用 `account_id`、`(account_id, message_id)` 与 `spam_state = 'clean'` 隔离口径：
+Stage 3（`schema_version = 4`）在 Stage 1.x 基表上纯增量追加 8 张 `STRICT` 业务表与 1 张 `FTS5` 虚拟表，全部复用 `account_id`、`(account_id, message_id)` 与 `spam_state = 'clean'` 隔离口径：
 
 ```sql
 CREATE TABLE mail_sync_failure (
@@ -202,7 +202,7 @@ CREATE INDEX idx_mail_rules_ordinal ON mail_priority_rule(account_id, enabled, o
 
 ## 6. Stage 4 增量表（发后撤回确认与模板库）
 
-Stage 4（`schema_version = 4`）在 Stage 1/3 基表上增量追加 2 张 `STRICT` 表，并对 `mail_draft` 增量追加来源标记列（`ALTER TABLE mail_draft ADD COLUMN provenance TEXT NOT NULL DEFAULT 'human' CHECK(provenance IN ('human', 'ai_assisted'))`）：
+Stage 4（`schema_version = 5`）在 Stage 1.x/3 基表上增量追加 2 张 `STRICT` 表，并对 `mail_draft` 增量追加来源标记列（`ALTER TABLE mail_draft ADD COLUMN provenance TEXT NOT NULL DEFAULT 'human' CHECK(provenance IN ('human', 'ai_assisted'))`）：
 
 ```sql
 CREATE TABLE mail_recall_confirmation (

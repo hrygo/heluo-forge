@@ -82,6 +82,16 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   assert.deepEqual([...usedAliases].filter((token) => !definedAliases.has(token)), []);
   assert.ok(css.includes('@media (max-resolution: 1.5dppx)'), '1x border fallback is required');
   assert.ok(css.includes('color-mix(in srgb'), 'translucent warning/danger surfaces must derive from live tokens');
+
+  // D-10: --fmail-overlay must use elevated surface layer token, never backdrop dim overlay.
+  const tokensCss = readFileSync(join(CSS_DIR, 'tokens.css'), 'utf8');
+  assert.ok(!/--fmail-overlay:\s*var\(--dsw-alias-bg-overlay\)/u.test(tokensCss), '--fmail-overlay must not bind --dsw-alias-bg-overlay');
+
+  // D-07: .fmail-btn.fmail-back-btn { display: none; } must appear after .fmail-btn so desktop hides the back button.
+  const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
+  const btnPos = layoutCss.indexOf('\n.fmail-btn {');
+  const backHidePos = layoutCss.indexOf('.fmail-btn.fmail-back-btn {\n  display: none;');
+  assert.ok(btnPos >= 0 && backHidePos > btnPos, '.fmail-btn.fmail-back-btn hide rule must come after .fmail-btn');
 });
 
 test('dev preview mirrors live token names and supports the same dark scheme as the host', () => {

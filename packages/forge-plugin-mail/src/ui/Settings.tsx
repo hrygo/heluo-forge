@@ -11,6 +11,21 @@ export interface SettingsProps {
   store: MailSharedStore;
 }
 
+const SYNC_PRESETS: Array<{ label: string; sec: number }> = [
+  { label: '1 分钟', sec: 60 },
+  { label: '3 分钟', sec: 180 },
+  { label: '5 分钟', sec: 300 },
+  { label: '15 分钟', sec: 900 },
+];
+
+const UNDO_PRESETS: Array<{ label: string; ms: number }> = [
+  { label: '关闭', ms: 0 },
+  { label: '3 秒', ms: 3000 },
+  { label: '4.5 秒', ms: 4500 },
+  { label: '5 秒', ms: 5000 },
+  { label: '10 秒', ms: 10000 },
+];
+
 function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
   if (!saved) return false;
   return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec)
@@ -25,6 +40,15 @@ function settingsSaveError(code: string): string {
   return '保存设置失败，请稍后重试。';
 }
 
+function connectionPill(authState: string | undefined, iamDenied: boolean): { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' } {
+  if (iamDenied) return { label: '需登录账号', tone: 'warn' };
+  if (authState === 'connected') return { label: '已连接', tone: 'ok' };
+  if (authState === 'authorizing') return { label: '验证中', tone: 'warn' };
+  if (authState === 'needs-login') return { label: '待连接', tone: 'warn' };
+  if (authState === 'unavailable') return { label: '暂不可用', tone: 'error' };
+  return { label: '检查中', tone: 'idle' };
+}
+
 export function Settings({ store }: SettingsProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [settings, setSettings] = React.useState<MailSettings>({
@@ -35,10 +59,17 @@ export function Settings({ store }: SettingsProps) {
   });
   const [savedSettings, setSavedSettings] = React.useState<MailSettings | null>(null);
   const [bindings, setBindings] = React.useState<ContactBinding[]>([]);
-  const [protectedList, setProtectedList] = React.useState<{ status: string; version: number | null; recipientsText: string; available: boolean }>({
+  const [protectedList, setProtectedList] = React.useState<{
+    status: string;
+    version: number | null;
+    recipientsText: string;
+    savedRecipientsText: string;
+    available: boolean;
+  }>({
     status: 'ready',
     version: 1,
     recipientsText: '',
+    savedRecipientsText: '',
     available: true,
   });
   const [newName, setNewName] = React.useState('');
@@ -62,6 +93,9 @@ export function Settings({ store }: SettingsProps) {
 
   const auth = snap.bootstrap?.auth ?? null;
   const connected = auth?.state === 'connected';
+  const supportsOab = snap.bootstrap?.capabilities?.supportsOab !== false;
+  const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
+  const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -81,10 +115,12 @@ export function Settings({ store }: SettingsProps) {
       }
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
+        const text = (pRes.data.recipients ?? []).join('\n');
         setProtectedList({
           status: pRes.data.status,
           version: pRes.data.version,
-          recipientsText: (pRes.data.recipients ?? []).join('\n'),
+          recipientsText: text,
+          savedRecipientsText: text,
           available: pRes.data.available,
         });
       }
@@ -95,9 +131,11 @@ export function Settings({ store }: SettingsProps) {
   }, [connected, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
+  const pill = connectionPill(auth?.state, snap.iamDenied);
   const dirty = settingsDirty(settings, savedSettings);
+  const protectedDirty = protectedList.recipientsText !== protectedList.savedRecipientsText;
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt))
-    ? new Date(auth.lastVerifiedAt).toLocaleString('zh-CN')
+    ? new Date(auth.lastVerifiedAt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
     : '尚未验证';
 
   async function runMutation(task: () => Promise<void>) {
@@ -126,6 +164,7 @@ export function Settings({ store }: SettingsProps) {
         setSettings(res.data);
         setSavedSettings(res.data);
         setNotice('已保存邮件设置');
+        void store.refreshBootstrap();
       } else {
         setNotice(settingsSaveError(res.code));
       }
@@ -168,7 +207,7 @@ export function Settings({ store }: SettingsProps) {
   }
 
   function saveProtected() {
-    if (!protectedList.available) return;
+    if (!protectedList.available || !protectedDirty) return;
     if (protectedList.version === null) {
       setNotice('受保护名单当前不可用，请先重置或刷新后重试');
       return;
@@ -184,7 +223,15 @@ export function Settings({ store }: SettingsProps) {
       });
       if (!mountedRef.current) return;
       if (res.ok) {
-        setProtectedList((prev) => ({ ...prev, version: res.data.version, status: res.data.status, available: true }));
+        const normalizedText = recipients.join('\n');
+        setProtectedList((prev) => ({
+          ...prev,
+          version: res.data.version,
+          status: res.data.status,
+          recipientsText: normalizedText,
+          savedRecipientsText: normalizedText,
+          available: true,
+        }));
         setNotice('已保存受保护收件人名单');
       } else if (res.code === 'INVALID_INPUT') {
         setNotice('保存失败，请确认邮箱格式或刷新后重试');
@@ -204,7 +251,13 @@ export function Settings({ store }: SettingsProps) {
       });
       if (!mountedRef.current) return;
       if (res.ok) {
-        setProtectedList({ status: res.data.status, version: res.data.version, recipientsText: '', available: true });
+        setProtectedList({
+          status: res.data.status,
+          version: res.data.version,
+          recipientsText: '',
+          savedRecipientsText: '',
+          available: true,
+        });
         setNotice('已重置受保护收件人名单');
       } else {
         setNotice('重置受保护收件人名单失败，请稍后重试');
@@ -214,78 +267,143 @@ export function Settings({ store }: SettingsProps) {
 
   return (
     <div className="fmail-settings">
+      <h2 className="fmail-settings-page-title">小原邮件</h2>
+
       <section className="fmail-settings-card" aria-label="邮箱连接">
-        <h3 className="fmail-title">邮箱连接</h3>
-        <div className="fmail-settings-meta">
-          <span>企业邮箱：{auth?.email ?? '未关联'}</span>
-          <span>最近验证：{lastVerifiedLabel}</span>
+        <div className="fmail-settings-card-head">
+          <h3 className="fmail-settings-card-title">邮箱连接</h3>
+          <span className="fmail-status-pill" data-tone={pill.tone}>
+            <span className="fmail-status-dot" aria-hidden="true" />
+            {pill.label}
+          </span>
         </div>
-        <p role="status" aria-live="polite" className="fmail-settings-copy">{copy.text}</p>
-        {auth?.state === 'authorizing' ? (
-          <div>
+        <div className="fmail-settings-row">
+          <div className="fmail-settings-meta">
+            <span>企业邮箱：{auth?.email ?? '未关联'}</span>
+            <span>最近验证：{lastVerifiedLabel}</span>
+          </div>
+          <p role="status" aria-live="polite" className="fmail-settings-copy">{copy.text}</p>
+        </div>
+        <div className="fmail-settings-actions">
+          {auth?.state === 'authorizing' ? (
             <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
               取消
             </button>
-          </div>
-        ) : copy.mode === 'start' && copy.actionLabel ? (
-          <div>
+          ) : copy.mode === 'start' && copy.actionLabel ? (
             <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
               {copy.actionLabel}
             </button>
-          </div>
-        ) : copy.mode === 'refresh' && copy.actionLabel ? (
-          <div>
+          ) : copy.mode === 'refresh' && copy.actionLabel ? (
             <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
               {copy.actionLabel}
             </button>
-          </div>
-        ) : connected ? (
-          <div>
+          ) : connected ? (
             <button type="button" className="fmail-btn" onClick={() => void store.startAuth(true)}>
               重新验证
             </button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </section>
 
       {connected ? (
         <>
           <section className="fmail-settings-card" aria-label="同步与发送窗口">
-            <h3 className="fmail-title">同步与发送窗口</h3>
-            <label className="fmail-settings-field">
-              后台同步间隔（15–3600 秒）
-              <input
-                type="number"
-                className="fmail-input fmail-settings-number"
-                min={15}
-                max={3600}
-                value={settings.syncIntervalSec}
-                onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
-              />
-            </label>
-            <label className="fmail-settings-field">
-              通讯录刷新间隔（3600–86400 秒）
-              <input
-                type="number"
-                className="fmail-input fmail-settings-number"
-                min={3600}
-                max={86400}
-                value={settings.oabSyncIntervalSec}
-                onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
-              />
-            </label>
-            <label className="fmail-settings-field">
-              发送撤销窗口（0–10000 毫秒）
-              <input
-                type="number"
-                className="fmail-input fmail-settings-number"
-                min={0}
-                max={10000}
-                value={settings.undoDelayMs}
-                onChange={(e) => setSettings((s) => ({ ...s, undoDelayMs: Number(e.target.value) }))}
-              />
-            </label>
-            <div>
+            <h3 className="fmail-settings-card-title">同步与发送窗口</h3>
+
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <label htmlFor="fmail-sync-interval" className="fmail-settings-label">后台同步间隔</label>
+                <span className="fmail-settings-hint">面板打开且无编辑草稿时静默刷新（15–3600 秒）</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <div className="fmail-preset-group" role="group" aria-label="后台同步间隔预设">
+                  {SYNC_PRESETS.map((preset) => (
+                    <button
+                      key={preset.sec}
+                      type="button"
+                      className="fmail-preset-btn"
+                      data-active={Number(settings.syncIntervalSec) === preset.sec ? 'true' : 'false'}
+                      onClick={() => setSettings((s) => ({ ...s, syncIntervalSec: preset.sec }))}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="fmail-sync-interval"
+                  type="number"
+                  className="fmail-input fmail-settings-number"
+                  aria-label="后台同步间隔（15–3600 秒）"
+                  min={15}
+                  max={3600}
+                  value={settings.syncIntervalSec}
+                  onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
+                />
+              </div>
+            </div>
+
+            {supportsOab ? (
+              <div className="fmail-settings-control-row">
+                <div className="fmail-settings-label-col">
+                  <label htmlFor="fmail-oab-interval" className="fmail-settings-label">通讯录刷新间隔</label>
+                  <span className="fmail-settings-hint">企业通讯录低频刷新周期（3600–86400 秒）</span>
+                </div>
+                <div className="fmail-settings-control-col">
+                  <input
+                    id="fmail-oab-interval"
+                    type="number"
+                    className="fmail-input fmail-settings-number"
+                    aria-label="通讯录刷新间隔（3600–86400 秒）"
+                    min={3600}
+                    max={86400}
+                    value={settings.oabSyncIntervalSec}
+                    onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="fmail-settings-control-row">
+                <div className="fmail-settings-label-col">
+                  <span className="fmail-settings-label">企业通讯录</span>
+                  <span className="fmail-settings-hint">当前环境暂未接入企业通讯录，仅基于最近协作邮件联想。</span>
+                </div>
+                <span className="fmail-status-pill" data-tone="idle">未启用</span>
+              </div>
+            )}
+
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <label htmlFor="fmail-undo-delay" className="fmail-settings-label">发送撤销窗口</label>
+                <span className="fmail-settings-hint">点击发送后允许本地撤销的等待时间（0–10000 毫秒）</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <div className="fmail-preset-group" role="group" aria-label="发送撤销窗口预设">
+                  {UNDO_PRESETS.map((preset) => (
+                    <button
+                      key={preset.ms}
+                      type="button"
+                      className="fmail-preset-btn"
+                      data-active={Number(settings.undoDelayMs) === preset.ms ? 'true' : 'false'}
+                      onClick={() => setSettings((s) => ({ ...s, undoDelayMs: preset.ms }))}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  id="fmail-undo-delay"
+                  type="number"
+                  className="fmail-input fmail-settings-number"
+                  aria-label="发送撤销窗口（0–10000 毫秒）"
+                  min={0}
+                  max={10000}
+                  value={settings.undoDelayMs}
+                  onChange={(e) => setSettings((s) => ({ ...s, undoDelayMs: Number(e.target.value) }))}
+                />
+              </div>
+            </div>
+
+            <div className="fmail-settings-actions">
               <button
                 type="button"
                 className="fmail-btn"
@@ -299,7 +417,7 @@ export function Settings({ store }: SettingsProps) {
           </section>
 
           <section className="fmail-settings-card" aria-label="受保护收件人">
-            <h3 className="fmail-title">受保护收件人</h3>
+            <h3 className="fmail-settings-card-title">受保护收件人</h3>
             <p className="fmail-settings-hint">每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
             {!protectedList.available ? (
               <div className="fmail-danger-note">
@@ -317,11 +435,12 @@ export function Settings({ store }: SettingsProps) {
               disabled={!protectedList.available}
               onChange={(e) => setProtectedList((p) => ({ ...p, recipientsText: e.target.value }))}
             />
-            <div>
+            <div className="fmail-settings-actions">
               <button
                 type="button"
                 className="fmail-btn"
-                disabled={busy || !protectedList.available}
+                data-variant="primary"
+                disabled={busy || !protectedList.available || !protectedDirty}
                 onClick={() => void saveProtected()}
               >
                 保存名单
@@ -330,7 +449,10 @@ export function Settings({ store }: SettingsProps) {
           </section>
 
           <section className="fmail-settings-card" aria-label="联系人绑定">
-            <h3 className="fmail-title">联系人绑定</h3>
+            <div className="fmail-settings-label-col">
+              <h3 className="fmail-settings-card-title">联系人绑定</h3>
+              <span className="fmail-settings-hint">将常用称呼固定映射到指定邮箱，收件人联想时优先推荐。</span>
+            </div>
             <div className="fmail-binding-form">
               <input
                 type="text"
@@ -352,7 +474,9 @@ export function Settings({ store }: SettingsProps) {
                 添加
               </button>
             </div>
-            {bindings.map((b) => (
+            {bindings.length === 0 ? (
+              <p className="fmail-settings-hint">暂无绑定记录。</p>
+            ) : bindings.map((b) => (
               <div key={b.normalizedName} className="fmail-binding-row">
                 <span className="fmail-binding-label">{b.displayName} → {b.email}</span>
                 <button type="button" className="fmail-btn" disabled={busy} onClick={() => void removeBinding(b.normalizedName)}>
@@ -363,6 +487,36 @@ export function Settings({ store }: SettingsProps) {
           </section>
         </>
       ) : null}
+
+      <details className="fmail-diag-drawer">
+        <summary className="fmail-diag-summary">环境诊断</summary>
+        <div className="fmail-diag-body">
+          <div className="fmail-diag-row">
+            <span>连接状态</span>
+            <span>{pill.label}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>邮件服务</span>
+            <span>{snap.bootstrap?.transport?.available ? '可用' : '不可用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>文件夹角色识别</span>
+            <span>{supportsFolderRole ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>已发送箱核对</span>
+            <span>{supportsSentLookup ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>企业通讯录</span>
+            <span>{supportsOab ? '已启用' : '未接入'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>同步 / 撤销参数</span>
+            <span>{settings.syncIntervalSec} 秒 / {settings.undoDelayMs} 毫秒</span>
+          </div>
+        </div>
+      </details>
 
       {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice">{notice}</div> : null}
     </div>

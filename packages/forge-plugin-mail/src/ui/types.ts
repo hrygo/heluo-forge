@@ -26,9 +26,11 @@ export interface BootstrapSnapshot {
     supportsFolderRole: boolean;
     supportsSentLookup: boolean;
     supportsOab: boolean;
+    supportsReadState?: boolean;
   };
   settings: MailSettings | null;
   sync: { inFlight: boolean };
+  unreadCount?: number | null;
 }
 
 export interface MailSettings {
@@ -43,6 +45,16 @@ export interface MailFolder {
   name: string;
   role: string;
   unreadCount?: number;
+  syncCursor?: string | null;
+}
+
+export interface MailAttachmentMeta {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  isInline: boolean;
+  kind: 'attachment' | 'inline' | 'trs';
 }
 
 export interface MailListItem {
@@ -51,6 +63,8 @@ export interface MailListItem {
   spamState: 'clean' | 'spam' | 'unknown';
   isRead: boolean;
   from: { name: string; email: string };
+  toSummary?: string;
+  hasAttachment?: boolean;
   subject: string;
   snippet: string;
   receivedAt: string;
@@ -68,6 +82,8 @@ export interface MailDetail {
   subject: string;
   receivedAt: string;
   bodyView: { kind: 'html'; sanitizedHtml: string } | { kind: 'text'; text: string };
+  hasAttachment?: boolean;
+  attachments?: MailAttachmentMeta[];
 }
 
 export interface SuggestCandidate {
@@ -203,5 +219,6 @@ export interface MailSharedStore {
   cancelAuth(): Promise<void>;
   announce(message: string): void;
   setOffline(offline: boolean): void;
+  setUnreadCount?(count: number | null): void;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }

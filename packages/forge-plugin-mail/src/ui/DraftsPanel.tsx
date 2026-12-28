@@ -33,14 +33,17 @@ export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }:
       className="fmail-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="草稿列表"
+      aria-label="本地草稿列表"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div className="fmail-modal fmail-drafts-modal" ref={dialogRef} tabIndex={-1}>
         <div className="fmail-drafts-head">
-          <h3 className="fmail-title">草稿</h3>
+          <div>
+            <h3 className="fmail-title">本地草稿</h3>
+            <p className="fmail-drafts-subtitle">暂存于本机的未发送草稿，独立于企业邮箱“草稿箱”。</p>
+          </div>
           <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
         </div>
         {loading ? (
@@ -56,7 +59,7 @@ export function DraftsPanel({ items, loading, error, onOpen, onClose, onRetry }:
             </button>
           </div>
         ) : items.length === 0 ? (
-          <div className="fmail-empty fmail-empty-state">还没有可继续编辑的草稿。</div>
+          <div className="fmail-empty fmail-empty-state">还没有可继续编辑的本地草稿。</div>
         ) : (
           <ul className="fmail-drafts-list" role="list">
             {items.map((item) => {

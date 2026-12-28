@@ -179,6 +179,74 @@ function mapCoremailFolderRole(folder, inheritedRole = null) {
   return 'other';
 }
 
+const INLINE_EXT_BY_MIME = Object.freeze({
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+  'image/svg+xml': 'svg',
+  'image/webp': 'webp',
+  'image/x-icon': 'ico',
+});
+
+/**
+ * Normalize Coremail XT5 attachment metadata from `attachments`, `inlineAttachments`,
+ * and `trsAttachments` collections (read-only metadata only; zero binary download).
+ */
+export function normalizeCoremailAttachments(mail) {
+  if (!mail || typeof mail !== 'object') return [];
+  const out = [];
+  const seenIds = new Set();
+  const push = (entry) => {
+    if (!entry) return;
+    if (entry.id && seenIds.has(entry.id)) return;
+    if (entry.id) seenIds.add(entry.id);
+    out.push(entry);
+  };
+  for (const a of (Array.isArray(mail.attachments) ? mail.attachments : [])) {
+    if (!a || typeof a !== 'object') continue;
+    const id = a.id !== undefined && a.id !== null ? String(a.id) : '';
+    push({
+      id: id || `att_${out.length}`,
+      fileName: String(a.filename || a.name || '未命名附件'),
+      mimeType: String(a.contentType || 'application/octet-stream'),
+      byteSize: Math.max(0, Number(a.contentLength ?? a.estimateSize ?? a.size ?? 0) || 0),
+      isInline: false,
+      kind: 'attachment',
+    });
+  }
+  for (const a of (Array.isArray(mail.inlineAttachments) ? mail.inlineAttachments : [])) {
+    if (!a || typeof a !== 'object') continue;
+    const id = a.id !== undefined && a.id !== null ? String(a.id) : '';
+    const mimeType = String(a.contentType || 'application/octet-stream');
+    const ext = INLINE_EXT_BY_MIME[mimeType.toLowerCase()] ?? '';
+    const fallbackName = id ? `inline-${id}${ext ? `.${ext}` : ''}` : `inline-${out.length}`;
+    push({
+      id: id || `inl_${out.length}`,
+      fileName: String(a.filename || a.name || fallbackName),
+      mimeType,
+      byteSize: Math.max(0, Number(a.contentLength ?? a.estimateSize ?? a.size ?? 0) || 0),
+      isInline: true,
+      kind: 'inline',
+    });
+  }
+  for (const a of (Array.isArray(mail.trsAttachments) ? mail.trsAttachments : [])) {
+    if (!a || typeof a !== 'object') continue;
+    const key = typeof a.key === 'string' ? a.key : '';
+    const code = typeof a.code === 'string' ? a.code : '';
+    const id = key ? `trs:key=${encodeURIComponent(key)}&code=${encodeURIComponent(code)}` : `trs_${out.length}`;
+    push({
+      id,
+      fileName: String(a.name || a.filename || '超大附件'),
+      mimeType: 'application/octet-stream',
+      byteSize: Math.max(0, Number(a.size ?? a.contentLength ?? 0) || 0),
+      isInline: false,
+      kind: 'trs',
+    });
+  }
+  return out;
+}
+
 function flattenCoremailFolders(rawFolders, inheritedRole = null, out = []) {
   if (!Array.isArray(rawFolders)) return out;
   for (const f of rawFolders) {
@@ -435,6 +503,7 @@ export function createHostCoremailTransport({
   supportsFolderRole = true,
   supportsSentLookup = false,
   supportsOab = false,
+  supportsReadState = true,
   onEvent = () => {},
   clock = () => Date.now(),
 }) {
@@ -815,6 +884,7 @@ export function createHostCoremailTransport({
         supportsFolderRole,
         supportsSentLookup,
         supportsOab,
+        supportsReadState,
       });
     },
 
@@ -879,18 +949,23 @@ export function createHostCoremailTransport({
       return { folders: flattenCoremailFolders(raw) };
     },
 
-    async syncMessages({ accountId, folderId } = {}) {
+    async syncMessages({ accountId, folderId, cursor = null, limit = 50 } = {}) {
       const normalizedFolderId = folderId === null || folderId === undefined ? '' : String(folderId).trim();
       if (!normalizedFolderId) {
         throw Object.assign(new Error('invalid folderId'), { code: 'INVALID_INPUT' });
       }
+      const parsedStart = cursor === null || cursor === undefined || cursor === ''
+        ? 0
+        : Number.parseInt(String(cursor), 10);
+      const start = Number.isSafeInteger(parsedStart) && parsedStart >= 0 ? parsedStart : 0;
+      const pageLimit = Math.min(100, Math.max(1, Number.isSafeInteger(limit) ? limit : 50));
       const data = await readIdempotent('mbox:listMessages', {
         fid: /^\d+$/u.test(normalizedFolderId) ? Number(normalizedFolderId) : normalizedFolderId,
-        start: 0,
-        limit: 50,
+        start,
+        limit: pageLimit,
         order: 'receivedDate',
         desc: true,
-        summaryWindowSize: 50,
+        summaryWindowSize: pageLimit,
         mode: 'count',
         returnTotal: true,
         skipLockedFolders: false,
@@ -900,6 +975,9 @@ export function createHostCoremailTransport({
         filterFlags: {},
       }, { accountId });
       const raw = Array.isArray(data?.var) ? data.var : [];
+      const total = typeof data?.total === 'number' && Number.isFinite(data.total) && data.total >= 0
+        ? Math.trunc(data.total)
+        : null;
       const fallbackIso = new Date(clock()).toISOString();
       const items = raw.map((m) => {
         const parsedFrom = parseCoremailAddress(m.from);
@@ -920,12 +998,18 @@ export function createHostCoremailTransport({
           sentAt,
           receivedAt,
           isRead: Boolean(m.flags?.read),
+          hasAttachment: Boolean(m.flags?.attached || m.flags?.linkAttached || m.flags?.inlineAttached),
           headersWhitelist: extractWhitelistedHeaders(m.headers, m.hmid),
           bodyText: typeof m.bodyText === 'string' ? m.bodyText : null,
           bodyHtml: typeof m.bodyHtml === 'string' ? m.bodyHtml : null,
         };
       });
-      return { items, nextCursor: null };
+      const nextCursor = raw.length === 0
+        ? null
+        : total !== null
+          ? (start + raw.length < total ? String(start + raw.length) : null)
+          : (raw.length >= pageLimit ? String(start + raw.length) : null);
+      return { items, nextCursor, total };
     },
 
     async readMessage({ accountId, serverMid } = {}) {
@@ -965,6 +1049,7 @@ export function createHostCoremailTransport({
         if (bodyText === null && rawHtml !== null && rawHtml !== '') {
           bodyText = extractPlainTextFromHtml(rawHtml);
         }
+        const attachments = normalizeCoremailAttachments(mail);
         return {
           serverMid: normalizedMid,
           subject: String(mail.subject ?? mailInfo.subject ?? ''),
@@ -975,6 +1060,13 @@ export function createHostCoremailTransport({
           sentAt: parseCoremailDate(mailInfo.sentDate ?? mail.sentDate, null),
           receivedAt: parseCoremailDate(mailInfo.receivedDate ?? mail.receivedDate, null),
           isRead: Boolean(mailInfo.flags?.read),
+          hasAttachment: Boolean(
+            mailInfo.flags?.attached
+            || mailInfo.flags?.linkAttached
+            || mailInfo.flags?.inlineAttached
+            || attachments.length > 0,
+          ),
+          attachments,
           headersWhitelist: extractWhitelistedHeaders(mail.headers, mailInfo.hmid),
           bodyHtml: rawHtml,
           bodyText,
@@ -985,11 +1077,26 @@ export function createHostCoremailTransport({
       if (fallbackText === null && fallbackHtml !== null && fallbackHtml !== '') {
         fallbackText = extractPlainTextFromHtml(fallbackHtml);
       }
+      const fallbackAttachments = Array.isArray(payload.attachments) ? payload.attachments : [];
       return {
         ...payload,
+        hasAttachment: Boolean(payload.hasAttachment || fallbackAttachments.length > 0),
+        attachments: fallbackAttachments,
         bodyHtml: fallbackHtml,
         bodyText: fallbackText,
       };
+    },
+
+    async updateReadState({ accountId, serverMid, isRead } = {}) {
+      const normalizedMid = serverMid === null || serverMid === undefined ? '' : String(serverMid).trim();
+      if (!normalizedMid || typeof isRead !== 'boolean') {
+        throw Object.assign(new Error('invalid read-state input'), { code: 'INVALID_INPUT' });
+      }
+      await readIdempotent('mbox:updateMessageInfos', {
+        mids: [normalizedMid],
+        flags: { read: isRead },
+      }, { accountId });
+      return { ok: true };
     },
 
     /**

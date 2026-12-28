@@ -9,6 +9,7 @@ import {
   createCoremailIpcFetch,
   createHostCoremailTransport,
   extractWhitelistedHeaders,
+  normalizeCoremailAttachments,
   parseCoremailAddress,
   parseCoremailAddressList,
   parseCoremailDate,
@@ -1120,4 +1121,119 @@ test('XT5 protocol: session-store ownerEmails validation, recursive folders, sum
   });
   assert.deepEqual(timeoutSend, { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' });
   assert.equal(calls.filter((c) => c.path === '/coremail/common/mbox/compose.jsp').length - beforeCalls, 1);
+});
+
+test('Stage 1.x XT5: pagination cursor, attachment normalization (regular/inline/trs), and updateReadState', async () => {
+  const normalized = normalizeCoremailAttachments({
+    attachments: [{ id: 'a1', filename: 'report.pdf', contentType: 'application/pdf', contentLength: 2048 }],
+    inlineAttachments: [{ id: 'i1', contentType: 'image/png', estimateSize: 512 }],
+    trsAttachments: [{ key: 'k1', code: 'c1', name: 'archive.zip', size: 102400 }],
+  });
+  assert.deepEqual(normalized, [
+    { id: 'a1', fileName: 'report.pdf', mimeType: 'application/pdf', byteSize: 2048, isInline: false, kind: 'attachment' },
+    { id: 'i1', fileName: 'inline-i1.png', mimeType: 'image/png', byteSize: 512, isInline: true, kind: 'inline' },
+    { id: 'trs:key=k1&code=c1', fileName: 'archive.zip', mimeType: 'application/octet-stream', byteSize: 102400, isInline: false, kind: 'trs' },
+  ]);
+
+  const seenBodies = [];
+  let updateRejectOnce = true;
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_p1b',
+        cookieString: 'Coremail.sid=sid_p1b',
+        auth: 'auth_p1b',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_p1b`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(String(url));
+    const func = parsed.searchParams.get('func');
+    if (func === 'user:getAttrs') {
+      return new Response(JSON.stringify({ code: 'S_OK', var: { mainEmail: addr('owner'), email: addr('owner') } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (func === 'mbox:listMessages') {
+      const body = JSON.parse(String(init.body));
+      seenBodies.push({ func, start: body.start, limit: body.limit });
+      return new Response(JSON.stringify({
+        code: 'S_OK',
+        total: 120,
+        var: [{
+          id: `mid_${body.start}`,
+          from: `Alice <${addr('alice')}>`,
+          to: addr('owner'),
+          subject: 'Has attachment',
+          summary: 'Summary',
+          receivedDate: '2026-12-28 08:00:00',
+          flags: { read: false, attached: true },
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') {
+      return new Response(JSON.stringify({
+        code: 'S_OK',
+        var: {
+          mailInfo: { flags: { read: false, inlineAttached: true } },
+          mail: {
+            subject: 'Has attachment',
+            from: [`Alice <${addr('alice')}>`],
+            to: [addr('owner')],
+            mainPartData: { content: '<p>See attached</p>' },
+            attachments: [{ id: 'a1', filename: 'spec.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', contentLength: 4096 }],
+            inlineAttachments: [{ id: 'i1', contentType: 'image/jpeg', contentLength: 1024 }],
+          },
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (func === 'mbox:updateMessageInfos') {
+      const body = JSON.parse(String(init.body));
+      seenBodies.push({ func, mids: body.mids, flags: body.flags });
+      if (updateRejectOnce) {
+        updateRejectOnce = false;
+        return new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: {} }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl,
+  });
+  assert.equal(transport.capabilities.supportsReadState, true);
+  await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+  const page1 = await transport.syncMessages({ accountId: `acc_${HASH}`, folderId: '1', cursor: '50', limit: 50 });
+  assert.equal(page1.nextCursor, '51');
+  assert.equal(page1.total, 120);
+  assert.equal(page1.items[0].hasAttachment, true);
+  assert.deepEqual(seenBodies[0], { func: 'mbox:listMessages', start: 50, limit: 50 });
+
+  const detail = await transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'mid_50' });
+  assert.equal(detail.hasAttachment, true);
+  assert.equal(detail.attachments.length, 2);
+  assert.equal(detail.attachments[0].fileName, 'spec.docx');
+  assert.equal(detail.attachments[1].kind, 'inline');
+
+  const res = await transport.updateReadState({ accountId: `acc_${HASH}`, serverMid: 'mid_50', isRead: true });
+  assert.deepEqual(res, { ok: true });
+  assert.equal(seenBodies.filter((x) => x.func === 'mbox:updateMessageInfos').length, 2);
 });

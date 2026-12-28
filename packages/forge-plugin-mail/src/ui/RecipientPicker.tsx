@@ -6,6 +6,7 @@ export interface RecipientPickerProps {
   label: string;
   values: string[];
   contextEmails: string[];
+  supportsOab?: boolean;
   onChange: (next: string[]) => void;
   store: MailSharedStore;
   inputId: string;
@@ -30,6 +31,9 @@ const ORG_LABEL: Record<string, string> = {
   none: '',
 };
 
+const CHIP_COLLAPSE_THRESHOLD = 4;
+const CHIP_PREVIEW_COUNT = 3;
+
 function renderHighlighted(text: string, ranges: Array<[number, number]>) {
   if (!ranges || ranges.length === 0) return text;
   const parts: React.ReactNode[] = [];
@@ -47,6 +51,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   label,
   values,
   contextEmails,
+  supportsOab,
   onChange,
   store,
   inputId,
@@ -54,6 +59,8 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const [query, setQuery] = React.useState('');
   const [open, setOpen] = React.useState(false);
   const [composing, setComposing] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const [chipsExpanded, setChipsExpanded] = React.useState(false);
   const [candidates, setCandidates] = React.useState<SuggestCandidate[]>([]);
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [error, setError] = React.useState('');
@@ -105,15 +112,20 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
 
   const loadSuggestions = React.useCallback(async (q: string) => {
     const seq = ++requestSeqRef.current;
-    const params = new URLSearchParams();
-    if (q.trim()) params.set('query', q.trim());
-    params.set('limit', '20');
-    if (contextEmails.length > 0) params.set('context', contextEmails.slice(0, 20).join(','));
-    const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
-    if (seq !== requestSeqRef.current) return;
-    if (res.ok) {
-      setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
-      setActiveIndex(0);
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (q.trim()) params.set('query', q.trim());
+      params.set('limit', '20');
+      if (contextEmails.length > 0) params.set('context', contextEmails.slice(0, 20).join(','));
+      const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
+      if (seq !== requestSeqRef.current) return;
+      if (res.ok) {
+        setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
+        setActiveIndex(0);
+      }
+    } finally {
+      if (seq === requestSeqRef.current) setLoading(false);
     }
   }, [contextEmails, store, values]);
 
@@ -182,6 +194,10 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const listboxId = `${inputId}-listbox`;
   const errorId = `${inputId}-error`;
   const activeCandidate = open && candidates[activeIndex] ? candidates[activeIndex] : null;
+  const showEmptyHint = open && query.trim() !== '' && !loading && candidates.length === 0;
+  const shouldCollapseChips = values.length > CHIP_COLLAPSE_THRESHOLD && !chipsExpanded && !open;
+  const visibleValues = shouldCollapseChips ? values.slice(0, CHIP_PREVIEW_COUNT) : values;
+  const hiddenCount = values.length - visibleValues.length;
 
   return (
     <div className="fmail-field-row">
@@ -193,7 +209,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             if (event.target === event.currentTarget) inputRef.current?.focus();
           }}
         >
-          {values.map((email) => (
+          {visibleValues.map((email) => (
             <span key={email} className="fmail-chip">
               <span className="fmail-chip-text" title={email}>{email}</span>
               <button
@@ -209,13 +225,30 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
               </button>
             </span>
           ))}
+          {hiddenCount > 0 ? (
+            <button
+              type="button"
+              className="fmail-chip-more"
+              onClick={() => setChipsExpanded(true)}
+            >
+              +{hiddenCount} 人 · 展开
+            </button>
+          ) : values.length > CHIP_COLLAPSE_THRESHOLD && chipsExpanded ? (
+            <button
+              type="button"
+              className="fmail-chip-more"
+              onClick={() => setChipsExpanded(false)}
+            >
+              收起
+            </button>
+          ) : null}
           <input
             ref={inputRef}
             id={inputId}
             type="text"
             className="fmail-chip-input"
             value={query}
-            placeholder="输入姓名、拼音或邮箱"
+            placeholder={supportsOab === false ? '输入邮箱或协作联系人' : '输入姓名、拼音或邮箱'}
             autoComplete="off"
             role="combobox"
             aria-haspopup="listbox"
@@ -230,6 +263,10 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
               if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
               blurTimerRef.current = window.setTimeout(() => {
                 blurTimerRef.current = null;
+                // Keep suggestions open when the user briefly switches to another app window.
+                if (typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus()) {
+                  return;
+                }
                 const parsed = parseRecipientInput(queryRef.current);
                 if (parsed.valid.length > 0 && parsed.invalid.length === 0) {
                   commitText(queryRef.current, false);
@@ -289,6 +326,11 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
                 </div>
               </div>
             ))}
+          </div>
+        ) : showEmptyHint ? (
+          <div className="fmail-suggest-menu fmail-suggest-empty" role="status">
+            未找到匹配联系人，可直接输入完整邮箱后回车
+            {supportsOab === false ? '（当前仅联想最近协作联系人）' : ''}
           </div>
         ) : null}
         {error ? <div className="fmail-field-error" id={errorId} role="alert">{error}</div> : null}

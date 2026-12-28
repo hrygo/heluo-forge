@@ -1,13 +1,100 @@
+import * as React from 'react';
 import type { MailDetail } from './types.ts';
 
 export interface ReaderProps {
   message: MailDetail | null;
   loading: boolean;
+  folderEmpty?: boolean;
+  supportsReadState?: boolean;
+  togglingRead?: boolean;
+  onToggleRead?: (message: MailDetail, nextIsRead: boolean) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
 }
 
-export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const RECIPIENT_COLLAPSE_THRESHOLD = 3;
+
+function formatReceivedAt(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function applyPaperMode(sanitizedHtml: string, mode: 'auto' | 'light' | 'dark'): string {
+  if (mode === 'auto') return sanitizedHtml;
+  const attr = mode === 'light' ? 'light' : 'dark';
+  return sanitizedHtml.replace(
+    /<html(?:\s+lang="zh-CN")?>/iu,
+    `<html lang="zh-CN" data-fmail-paper="${attr}">`,
+  );
+}
+
+interface RecipientRowProps {
+  label: string;
+  items: string[];
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+function RecipientRow({ label, items, expanded, onToggle }: RecipientRowProps) {
+  if (items.length === 0) return null;
+  const shouldCollapse = items.length > RECIPIENT_COLLAPSE_THRESHOLD;
+  const visible = shouldCollapse && !expanded ? items.slice(0, RECIPIENT_COLLAPSE_THRESHOLD) : items;
+  return (
+    <div className="fmail-recipient-line">
+      <span className="fmail-recipient-text">
+        {label}：{visible.join('、')}
+        {shouldCollapse && !expanded ? ` 等 ${items.length} 人` : ''}
+      </span>
+      {shouldCollapse ? (
+        <button
+          type="button"
+          className="fmail-inline-link"
+          aria-expanded={expanded}
+          onClick={onToggle}
+        >
+          {expanded ? '收起' : `展开全部 ${items.length} 人`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function Reader({
+  message,
+  loading,
+  folderEmpty = false,
+  supportsReadState = false,
+  togglingRead = false,
+  onToggleRead,
+  onBack,
+  onReply,
+}: ReaderProps) {
+  const [toExpanded, setToExpanded] = React.useState(false);
+  const [ccExpanded, setCcExpanded] = React.useState(false);
+  const [securityExpanded, setSecurityExpanded] = React.useState(false);
+  const [paperMode, setPaperMode] = React.useState<'auto' | 'light'>('auto');
+  const messageId = message?.id ?? null;
+
+  React.useEffect(() => {
+    setToExpanded(false);
+    setCcExpanded(false);
+    setSecurityExpanded(false);
+  }, [messageId]);
+
   if (loading && !message) {
     return (
       <div className="fmail-reader-body" aria-busy="true" aria-label="正在加载邮件正文">
@@ -23,6 +110,9 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
   }
 
   if (!message) {
+    if (folderEmpty) {
+      return <div className="fmail-reader-body" aria-hidden="true" />;
+    }
     return (
       <div className="fmail-reader-body">
         <div className="fmail-empty fmail-empty-reader">
@@ -42,7 +132,7 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
             <path d="M2.5 4.25 8 8.5l5.5-4.25" />
           </svg>
           <span>选择一封邮件查看内容</span>
-          <p className="fmail-shortcut-hint">j / k 切换邮件 · c 写新邮件</p>
+          <p className="fmail-shortcut-hint">j / k 切换 · / 搜索 · u 已读 · c 写信 · r / a / f 回复转发 · ? 全部快捷键</p>
         </div>
       </div>
     );
@@ -50,11 +140,9 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
 
   const isSpam = message.spamState === 'spam';
   const isUnknown = message.spamState === 'unknown';
-  const receivedLabel = Number.isNaN(Date.parse(message.receivedAt))
-    ? ''
-    : new Date(message.receivedAt).toLocaleString('zh-CN');
-  const toList = Array.isArray(message.to) ? message.to.filter(Boolean) : [];
-  const ccList = Array.isArray(message.cc) ? message.cc.filter(Boolean) : [];
+  const receivedLabel = formatReceivedAt(message.receivedAt);
+  const toList = Array.isArray(message.to) ? message.to.map(String).filter(Boolean) : [];
+  const ccList = Array.isArray(message.cc) ? message.cc.map(String).filter(Boolean) : [];
 
   return (
     <>
@@ -88,6 +176,16 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
           >
             转发
           </button>
+          {supportsReadState && onToggleRead ? (
+            <button
+              type="button"
+              className="fmail-btn"
+              disabled={togglingRead}
+              onClick={() => onToggleRead(message, !message.isRead)}
+            >
+              {message.isRead ? '标为未读' : '标为已读'}
+            </button>
+          ) : null}
         </div>
         <h2 className="fmail-reader-subject">{message.subject || '（无主题）'}</h2>
         <div className="fmail-reader-meta">
@@ -98,8 +196,18 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
         </div>
         {toList.length > 0 || ccList.length > 0 ? (
           <div className="fmail-reader-recipients">
-            {toList.length > 0 ? <span>收件人：{toList.join('、')}</span> : null}
-            {ccList.length > 0 ? <span>抄送：{ccList.join('、')}</span> : null}
+            <RecipientRow
+              label="收件人"
+              items={toList}
+              expanded={toExpanded}
+              onToggle={() => setToExpanded((prev) => !prev)}
+            />
+            <RecipientRow
+              label="抄送"
+              items={ccList}
+              expanded={ccExpanded}
+              onToggle={() => setCcExpanded((prev) => !prev)}
+            />
           </div>
         ) : null}
         {isSpam ? (
@@ -108,19 +216,76 @@ export function Reader({ message, loading, onBack, onReply }: ReaderProps) {
         {isUnknown ? (
           <div className="fmail-banner">此邮件尚未完成垃圾邮件判级，请谨慎确认发件人后再回复或转发。</div>
         ) : null}
+        {(message.attachments && message.attachments.length > 0) || message.hasAttachment ? (
+          <div className="fmail-attachments-bar" aria-label="附件列表">
+            <div className="fmail-attachments-list">
+              {(message.attachments ?? []).length > 0 ? (
+                (message.attachments ?? []).map((att) => {
+                  const sizeLabel = formatByteSize(att.byteSize);
+                  return (
+                    <span key={att.id} className="fmail-attachment-chip" title={att.fileName}>
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10.5 4.5 5.4 9.6a1.8 1.8 0 0 0 2.5 2.5l5.3-5.3a3.1 3.1 0 0 0-4.4-4.4L3.5 7.7a4.4 4.4 0 0 0 6.2 6.2L13 10.6" />
+                      </svg>
+                      <span className="fmail-attachment-name">{att.fileName}</span>
+                      {sizeLabel ? <span className="fmail-attachment-meta">{sizeLabel}</span> : null}
+                      {att.kind === 'inline' ? <span className="fmail-badge">内联</span> : null}
+                      {att.kind === 'trs' ? <span className="fmail-badge">超大</span> : null}
+                    </span>
+                  );
+                })
+              ) : (
+                <span className="fmail-attachment-meta">此邮件包含附件</span>
+              )}
+            </div>
+            <span className="fmail-attachment-hint">附件下载与原图查看请前往企业邮箱网页版</span>
+          </div>
+        ) : null}
       </div>
 
       <div className="fmail-reader-body">
         {message.bodyView.kind === 'html' ? (
           <>
-            <p className="fmail-security-note">
-              为保护邮箱安全，邮件中的外部链接和图片已禁用，仅显示安全文本与表格内容。
-            </p>
+            <div className="fmail-security-bar">
+              <div className="fmail-security-bar-main">
+                <span className="fmail-security-summary">已拦截外部图片与链接</span>
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  aria-expanded={securityExpanded}
+                  onClick={() => setSecurityExpanded((prev) => !prev)}
+                >
+                  {securityExpanded ? '收起说明' : '说明'}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="fmail-inline-link fmail-paper-toggle"
+                onClick={() => setPaperMode((prev) => (prev === 'auto' ? 'light' : 'auto'))}
+              >
+                {paperMode === 'auto' ? '浅色纸面' : '跟随主题'}
+              </button>
+            </div>
+            {securityExpanded ? (
+              <p className="fmail-security-detail">
+                为保护邮箱安全，外部链接点击与远程/内联图片加载已禁用，仅展示安全文本、表格及图片占位；如需查看原图或附件，请前往企业邮箱网页版。
+              </p>
+            ) : null}
             <iframe
               className="fmail-reader-iframe"
               title={message.subject || '邮件正文'}
               sandbox=""
-              srcDoc={message.bodyView.sanitizedHtml}
+              srcDoc={applyPaperMode(message.bodyView.sanitizedHtml, paperMode)}
               referrerPolicy="no-referrer"
             />
           </>

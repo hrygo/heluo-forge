@@ -5,7 +5,13 @@ import test from 'node:test';
 import { appendAuditEvent } from '../../src/domain/audit.mjs';
 import { canonicalizeJcs, computeDraftDigest } from '../../src/domain/digest.mjs';
 import { evaluateDraftDlp } from '../../src/domain/dlp.mjs';
-import { extractPlainTextFromHtml, SANDBOX_CSP, sanitizeEmailHtml } from '../../src/domain/html-sanitizer.mjs';
+import {
+  extractPlainTextFromHtml,
+  needsSanitizedHtmlUpgrade,
+  SANDBOX_CSP,
+  sanitizeEmailHtml,
+  upgradeSanitizedEmailHtml,
+} from '../../src/domain/html-sanitizer.mjs';
 import { classifySpamState, SPAM_RULE_VERSION } from '../../src/domain/spam-authority.mjs';
 import { closeMailDatabase, openMailDatabase } from '../../src/store/sqlite.mjs';
 
@@ -166,21 +172,47 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(!clean.includes('url('));
   assert.ok(!clean.includes('refresh'));
   assert.ok(clean.includes('data-fmail-blocked-link="1"'));
-  assert.ok(clean.includes('data-fmail-blocked-img="1"'));
+  assert.ok(clean.includes('<span data-fmail-blocked-img="1" title="Logo">[外部图片已拦截：Logo]</span>'));
+  assert.ok(!clean.includes('<img'), 'blocked remote images must become non-replaced placeholder spans');
   assert.ok(clean.includes('color: #111'));
   assert.ok(clean.includes('font-size: 14px'));
   assert.ok(clean.includes('name="color-scheme"'));
   assert.match(clean, /color-scheme:\s*light dark/u);
   assert.ok(clean.includes('@media (prefers-color-scheme: dark)'));
+  assert.ok(clean.includes(':root[data-fmail-paper="light"]'));
+  assert.ok(clean.includes(':root[data-fmail-paper="dark"]'));
+  assert.ok(clean.includes('#1c1c1e'), 'dark paper palette must use neutral charcoal');
+  assert.ok(!clean.includes('#111827'), 'must not hardcode cold navy #111827');
   assert.ok(clean.includes('background:var(--fmail-paper-bg)'));
   assert.ok(!clean.includes('background: #ffffff'));
   assert.ok(clean.includes('mark{background:var(--fmail-paper-mark)'));
+
+  const bareImgClean = sanitizeEmailHtml('<p>Before <img src="cid:chart1" /> After</p>');
+  assert.ok(bareImgClean.includes('<span data-fmail-blocked-img="1">[外部图片已拦截]</span>'));
+  assert.ok(!bareImgClean.includes('<img'));
 
   // extractPlainTextFromHtml drops dangerous subtrees, formats blocks/tables, collapses blank lines, and caps maxChars.
   const html = '<html><head><title>Ignored</title><style>.x{color:red}</style></head><body><script>evil()</script><h1>Title</h1><p>Line 1<br>Line 2</p><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><p></p><p></p><p></p><p>Tail</p></body></html>';
   assert.equal(extractPlainTextFromHtml(html), 'Title\nLine 1\nLine 2\nA\tB\nC\tD\nTail');
   assert.equal(extractPlainTextFromHtml('<p>abcdef</p>', { maxChars: 3 }), 'abc');
   assert.equal(extractPlainTextFromHtml(''), '');
+
+  // Legacy cached HTML upgrade continuity (D-03 + D-10) without enabling marker spoofing on raw input.
+  const legacyCached = '<!doctype html><html lang="zh-CN"><head><style>:root{--fmail-paper-bg:#111827;}</style></head><body><img alt="报表" data-fmail-blocked-img="1"><a data-fmail-blocked-link="1">链接</a></body></html>';
+  assert.equal(needsSanitizedHtmlUpgrade(legacyCached), true);
+  assert.equal(needsSanitizedHtmlUpgrade(clean), false);
+  const upgraded = upgradeSanitizedEmailHtml(legacyCached);
+  assert.ok(upgraded.includes('<span data-fmail-blocked-img="1" title="报表">[外部图片已拦截：报表]</span>'));
+  assert.ok(!upgraded.includes('<img'));
+  assert.ok(upgraded.includes('data-fmail-blocked-link="1"'));
+  assert.ok(upgraded.includes('#1c1c1e'));
+  assert.ok(!upgraded.includes('#111827'));
+  assert.ok(upgraded.includes(':root[data-fmail-paper="light"]'));
+  assert.equal(needsSanitizedHtmlUpgrade(upgraded), false);
+
+  const spoofedRaw = sanitizeEmailHtml('<span data-fmail-blocked-img="1">spoof</span>');
+  assert.ok(!spoofedRaw.includes('data-fmail-blocked-img="1"'), 'raw HTML must never spoof internal blocked markers');
+  assert.ok(spoofedRaw.includes('<span>spoof</span>'));
 });
 
 test('SpamAuthority enforces deterministic role/classifier rules with zero Bayes', () => {

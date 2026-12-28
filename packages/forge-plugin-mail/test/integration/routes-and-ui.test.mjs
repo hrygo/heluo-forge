@@ -770,3 +770,268 @@ test('lazy message hydration caches sanitized body, sync repairs metadata withou
     mounted.teardown();
   }
 });
+
+test('D-02 & D-11 regression: truncated recipients repaired by readMessage survive resync, re-hydrate legacy rows, and folders sort cleanly', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_d02_d11' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+
+  const fullTo = [addr('user1'), addr('user2'), addr('user3')];
+  const fullCc = [addr('cc1'), addr('cc2')];
+  const truncatedTo = [addr('user1'), 'trunc@c'];
+  let readCalls = 0;
+
+  transport.syncFolders = async () => ({
+    folders: [
+      { id: '6', name: '病毒文件夹', role: 'spam', unreadCount: 0 },
+      { id: '5', name: '垃圾邮件', role: 'spam', unreadCount: 0 },
+      { id: '4', name: '已删除', role: 'other', unreadCount: 0 },
+      { id: '99', name: '重要文件', role: 'other', unreadCount: 0 },
+      { id: '3', name: '已发送', role: 'sent', unreadCount: 0 },
+      { id: '2', name: '草稿箱', role: 'other', unreadCount: 0 },
+      { id: '1', name: '收件箱', role: 'inbox', unreadCount: 4 },
+    ],
+  });
+  transport.syncMessages = async ({ folderId }) => ({
+    items: folderId === '1'
+      ? [{
+        serverMid: 'sm_trunc_1',
+        folderId: '1',
+        fromName: 'Sender',
+        fromAddr: addr('sender'),
+        to: truncatedTo,
+        cc: [],
+        subject: 'Truncated list summary',
+        snippet: 'Hello',
+        sentAt: '2026-12-28T07:55:00.000Z',
+        receivedAt: '2026-12-28T08:00:00.000Z',
+        isRead: true,
+        headersWhitelist: {},
+        bodyText: null,
+        bodyHtml: null,
+      }]
+      : [],
+    nextCursor: null,
+  });
+  transport.readMessage = async () => {
+    readCalls += 1;
+    return {
+      fromName: 'Sender',
+      fromAddr: addr('sender'),
+      to: fullTo,
+      cc: fullCc,
+      sentAt: '2026-12-28T07:55:00.000Z',
+      headersWhitelist: { 'message-id': `<${addr('m_trunc')}>` },
+      bodyHtml: '<p>Full detail body</p>',
+      bodyText: null,
+    };
+  };
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+
+    // D-11: folder order must follow user mental model.
+    const foldersRes = await invoke(mounted.handler, 'GET', '/folders');
+    assert.deepEqual(
+      foldersRes.body.folders.map((f) => f.name),
+      ['收件箱', '草稿箱', '已发送', '重要文件', '已删除', '垃圾邮件', '病毒文件夹'],
+    );
+
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const messageId = list.body.items[0].id;
+
+    // First read replaces truncated list summary with complete detail To/Cc.
+    const firstRead = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(readCalls, 1);
+    assert.deepEqual(firstRead.body.to, fullTo);
+    assert.deepEqual(firstRead.body.cc, fullCc);
+
+    // Subsequent sync MUST NOT overwrite hydrated full To/Cc with truncated list summary.
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', { folderId: '1' })).status, 200);
+    const afterResync = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(readCalls, 1);
+    assert.deepEqual(afterResync.body.to, fullTo);
+    assert.deepEqual(afterResync.body.cc, fullCc);
+
+    // Simulate legacy already-hydrated row stuck with truncated addresses; reading repairs it.
+    mounted.db.prepare(
+      'UPDATE mail_message SET to_json = ?, cc_json = ?, raw_headers_whitelist_json = ? WHERE message_id = ?',
+    ).run(JSON.stringify(truncatedTo), '[]', '{}', messageId);
+    const repaired = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(readCalls, 2);
+    assert.deepEqual(repaired.body.to, fullTo);
+    assert.deepEqual(repaired.body.cc, fullCc);
+    assert.ok(repaired.body.bodyView.sanitizedHtml.includes('Full detail body'));
+
+    // D-03 & D-10 upgrade continuity: legacy cached body_html_sanitized upgrades in place without re-fetching.
+    const legacyCachedHtml = '<!doctype html><html lang="zh-CN"><head><style>:root{--fmail-paper-bg:#111827;}</style></head><body><img alt="报表" data-fmail-blocked-img="1"><a data-fmail-blocked-link="1">链接</a></body></html>';
+    mounted.db.prepare(
+      'UPDATE mail_message SET body_html_sanitized = ? WHERE message_id = ?',
+    ).run(legacyCachedHtml, messageId);
+    const upgradedRes = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(readCalls, 2);
+    const upgradedHtml = upgradedRes.body.bodyView.sanitizedHtml;
+    assert.ok(upgradedHtml.includes('<span data-fmail-blocked-img="1" title="报表">[外部图片已拦截：报表]</span>'));
+    assert.ok(!upgradedHtml.includes('<img'));
+    assert.ok(upgradedHtml.includes(':root[data-fmail-paper="light"]'));
+    assert.ok(upgradedHtml.includes('data-fmail-blocked-link="1"'));
+    const persistedRow = mounted.db.prepare(
+      'SELECT body_html_sanitized FROM mail_message WHERE message_id = ?',
+    ).get(messageId);
+    assert.equal(persistedRow.body_html_sanitized, upgradedHtml);
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('P1-B regression: Sent toSummary, attachment metadata hydration, wildcard-safe search/filters, remote cursor sync, read-state writeback, and unreadCount', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_p1b' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const connectedBoot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const fullAccountId = connectedBoot.body.account.accountId;
+
+    const inboxBatch = Array.from({ length: 52 }, (_, i) => ({
+      serverMid: `in_${i}`,
+      folderId: '1',
+      fromName: i === 0 ? 'Percent_User' : `Sender ${i}`,
+      fromAddr: addr(`s${i}`),
+      to: [addr('owner')],
+      cc: [],
+      subject: i === 0 ? '100%_match Report' : `Daily Note ${i}`,
+      snippet: `Snippet ${i}`,
+      receivedAt: new Date(Date.UTC(2026, 11, 28, 8, 0, 59 - i)).toISOString(),
+      isRead: i >= 2,
+      hasAttachment: i === 0,
+      attachments: i === 0
+        ? [{ id: 'att_1', fileName: 'Q4.pdf', mimeType: 'application/pdf', byteSize: 4096, isInline: false, kind: 'attachment' }]
+        : [],
+      bodyHtml: `<p>Body ${i}</p>`,
+      bodyText: null,
+    }));
+    const sentBatch = [{
+      serverMid: 'out_1',
+      folderId: '3',
+      fromName: 'Owner',
+      fromAddr: addr('owner'),
+      to: [`Alice <${addr('alice')}>`, `Bob <${addr('bob')}>`],
+      cc: [],
+      subject: 'Sent update',
+      snippet: 'Hello team',
+      receivedAt: '2026-12-28T09:00:00.000Z',
+      isRead: true,
+      hasAttachment: false,
+      bodyHtml: '<p>Sent body</p>',
+      bodyText: null,
+    }];
+    transport.seedFolders(fullAccountId, [
+      { id: '1', name: '收件箱', role: 'inbox', unreadCount: 2 },
+      { id: '3', name: '已发送', role: 'sent', unreadCount: 0 },
+    ]);
+    transport.seedMessages(fullAccountId, [...inboxBatch, ...sentBatch]);
+
+    // Initial sync pulls first 50 of inbox + exposes syncCursor='50'.
+    const sync1 = await invoke(mounted.handler, 'POST', '/sync', {});
+    assert.equal(sync1.status, 200);
+    const bootstrap = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootstrap.body.capabilities.supportsReadState, true);
+    assert.equal(bootstrap.body.unreadCount, 2);
+
+    const folders1 = await invoke(mounted.handler, 'GET', '/folders');
+    const inboxFolder = folders1.body.folders.find((f) => f.id === '1');
+    assert.equal(inboxFolder.syncCursor, '50');
+
+    // Remote cursor without folderId must return 400.
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', { cursor: '50' })).status, 400);
+
+    // Paging older messages pulls remaining 2 inbox messages and clears syncCursor.
+    const sync2 = await invoke(mounted.handler, 'POST', '/sync', { folderId: '1', cursor: '50' });
+    assert.equal(sync2.status, 200);
+    assert.equal(sync2.body.messageCount, 2);
+    assert.equal(sync2.body.nextCursor, null);
+    const folders2 = await invoke(mounted.handler, 'GET', '/folders');
+    assert.equal(folders2.body.folders.find((f) => f.id === '1').syncCursor, undefined);
+
+    // Sent folder exposes toSummary.
+    const sentList = await invoke(mounted.handler, 'GET', '/messages?folder=3');
+    assert.equal(sentList.body.items[0].toSummary, 'Alice 等 2 人');
+
+    // Wildcard-safe search (`100%_match`) only matches literal string.
+    const searchRes = await invoke(mounted.handler, 'GET', '/messages?folder=1&q=100%25_match');
+    assert.equal(searchRes.body.items.length, 1);
+    assert.equal(searchRes.body.items[0].hasAttachment, true);
+    assert.equal((await invoke(mounted.handler, 'GET', `/messages?folder=1&q=${'a'.repeat(65)}`)).status, 400);
+
+    // Unread & attachment filters.
+    const unreadRes = await invoke(mounted.handler, 'GET', '/messages?folder=1&unreadOnly=1');
+    assert.equal(unreadRes.body.items.length, 2);
+    const attRes = await invoke(mounted.handler, 'GET', '/messages?folder=1&hasAttachment=1');
+    assert.equal(attRes.body.items.length, 1);
+
+    // Legacy row with has_attachment=1 & attachments_json='[]' re-hydrates attachments on GET /messages/:id.
+    const targetId = attRes.body.items[0].id;
+    mounted.db.prepare("UPDATE mail_message SET attachments_json = '[]' WHERE message_id = ?").run(targetId);
+    const detail = await invoke(mounted.handler, 'GET', `/messages/${targetId}`);
+    assert.equal(detail.body.hasAttachment, true);
+    assert.equal(detail.body.attachments.length, 1);
+    assert.equal(detail.body.attachments[0].fileName, 'Q4.pdf');
+
+    // Read-state writeback updates message, folder unread_count, inboxUnreadCount, and audit log.
+    const markRead = await invoke(mounted.handler, 'POST', `/messages/${targetId}/read-state`, { isRead: true });
+    assert.equal(markRead.status, 200);
+    assert.equal(markRead.body.isRead, true);
+    assert.equal(markRead.body.folderUnreadCount, 1);
+    assert.equal(markRead.body.inboxUnreadCount, 1);
+    assert.equal(transport.getReadStateCalls().length, 1);
+    assert.equal(
+      mounted.db.prepare("SELECT COUNT(*) AS c FROM mail_audit_event WHERE action = 'message.read_state'").get().c,
+      1,
+    );
+
+    // Fail closed when transport does not support read-state.
+    transport.setCapabilities({ supportsReadState: false });
+    const denied = await invoke(mounted.handler, 'POST', `/messages/${targetId}/read-state`, { isRead: false });
+    assert.equal(denied.status, 503);
+    assert.equal(denied.body.error.code, 'TRANSPORT_UNAVAILABLE');
+  } finally {
+    mounted.teardown();
+  }
+});

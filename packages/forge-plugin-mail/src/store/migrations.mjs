@@ -8,7 +8,9 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
 export const STAGE1_TABLES = Object.freeze([
   'mail_meta',
@@ -285,3 +287,21 @@ CREATE INDEX IF NOT EXISTS idx_mail_send_job_acct_state ON mail_send_job(account
 CREATE INDEX IF NOT EXISTS idx_mail_contact_binding_email ON mail_contact_binding(account_id, email);
 CREATE INDEX IF NOT EXISTS idx_mail_audit_acct_at ON mail_audit_event(account_id, at DESC);
 `;
+
+/**
+ * Forward idempotent migration v1 -> v2: adds read-only attachment metadata
+ * columns to `mail_message` without recreating any of the 16 STRICT tables.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV1ToV2(db) {
+  const existingCols = new Set(
+    db.prepare('PRAGMA table_info(mail_message)').all().map((row) => String(row.name)),
+  );
+  if (!existingCols.has('has_attachment')) {
+    db.exec('ALTER TABLE mail_message ADD COLUMN has_attachment INTEGER NOT NULL DEFAULT 0 CHECK(has_attachment IN (0, 1))');
+  }
+  if (!existingCols.has('attachments_json')) {
+    db.exec("ALTER TABLE mail_message ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(attachments_json) = 1)");
+  }
+}
