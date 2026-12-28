@@ -97,6 +97,40 @@ export interface MailAttachmentMeta {
   kind: 'attachment' | 'inline' | 'trs';
 }
 
+export type MailPriority = 'P0' | 'P1' | 'P2';
+export type MailTriageState = 'open' | 'done' | 'snoozed' | 'archived';
+
+export interface MailPriorityRule {
+  id: string;
+  mode: 'fixed' | 'watch';
+  targetPriority: MailPriority;
+  ordinal: number;
+  enabled: boolean;
+  match: {
+    fromDomains: string[];
+    fromEmails: string[];
+    subjectKeywords: string[];
+    toOnly: boolean;
+  };
+  label: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailThreadItem {
+  id: string;
+  folderId: string;
+  from: { name: string; email: string };
+  subject: string;
+  snippet: string;
+  receivedAt: string;
+  isRead: boolean;
+  spamState: 'clean' | 'spam' | 'unknown';
+  direction: 'inbound' | 'outbound';
+  priority: MailPriority;
+  triageState: MailTriageState;
+}
+
 export interface MailListItem {
   id: string;
   folderId: string;
@@ -109,6 +143,11 @@ export interface MailListItem {
   snippet: string;
   receivedAt: string;
   hasHtml: boolean;
+  priority?: MailPriority;
+  prioritySource?: string;
+  triageState?: MailTriageState;
+  threadId?: string | null;
+  threadCount?: number;
 }
 
 export interface MailDetail {
@@ -124,6 +163,12 @@ export interface MailDetail {
   bodyView: { kind: 'html'; sanitizedHtml: string } | { kind: 'text'; text: string };
   hasAttachment?: boolean;
   attachments?: MailAttachmentMeta[];
+  priority?: MailPriority;
+  prioritySource?: string;
+  triageState?: MailTriageState;
+  snoozeUntil?: string | null;
+  undoExpiresAt?: string | null;
+  threadId?: string | null;
 }
 
 export interface SuggestCandidate {
@@ -272,5 +317,6 @@ export interface MailSharedStore {
   requestNavigation?(nav: MailPendingNavigation): void;
   consumeNavigation?(): MailPendingNavigation | null;
   openMailPanel?(): boolean;
+  handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }

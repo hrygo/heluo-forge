@@ -1,5 +1,5 @@
 import * as React from 'react';
-import type { MailListItem } from './types.ts';
+import type { MailListItem, MailPriority, MailTriageState } from './types.ts';
 
 export interface MailListProps {
   items: MailListItem[];
@@ -10,6 +10,15 @@ export interface MailListProps {
   supportsReadState?: boolean;
   togglingRead?: boolean;
   onToggleRead?: (item: MailListItem, nextIsRead: boolean) => void;
+  priorityFilter?: MailPriority | '';
+  onPriorityFilterChange?: (value: MailPriority | '') => void;
+  triageFilter?: MailTriageState | '';
+  onTriageFilterChange?: (value: MailTriageState | '') => void;
+  selectedBatchIds?: string[];
+  onToggleBatchId?: (id: string) => void;
+  onClearBatch?: () => void;
+  onBatchAction?: (action: 'mark_read' | 'mark_unread' | 'triage_done' | 'triage_archive') => void;
+  batchBusy?: boolean;
   loading: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -74,6 +83,15 @@ export function MailList({
   supportsReadState = false,
   togglingRead = false,
   onToggleRead,
+  priorityFilter = '',
+  onPriorityFilterChange,
+  triageFilter = '',
+  onTriageFilterChange,
+  selectedBatchIds = [],
+  onToggleBatchId,
+  onClearBatch,
+  onBatchAction,
+  batchBusy = false,
   loading,
   hasMore = false,
   loadingMore = false,
@@ -155,9 +173,64 @@ export function MailList({
 
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
   const showReadToggle = supportsReadState && typeof onToggleRead === 'function';
+  const showFilters = typeof onPriorityFilterChange === 'function' || typeof onTriageFilterChange === 'function';
+  const batchSet = new Set(selectedBatchIds);
+  const showBatchCheck = typeof onToggleBatchId === 'function';
 
   return (
     <div className="fmail-list-scroll" ref={listRef}>
+      {showFilters ? (
+        <div className="fmail-prio-filters" role="group" aria-label="优先级与状态筛选">
+          {(['', 'P0', 'P1', 'P2'] as const).map((prio) => (
+            <button
+              key={prio || 'all'}
+              type="button"
+              className="fmail-prio-chip"
+              data-active={priorityFilter === prio && !triageFilter ? 'true' : 'false'}
+              onClick={() => {
+                onTriageFilterChange?.('');
+                onPriorityFilterChange?.(prio);
+              }}
+            >
+              {prio || '全部'}
+            </button>
+          ))}
+          {onTriageFilterChange ? (
+            <>
+              <button
+                type="button"
+                className="fmail-prio-chip"
+                data-active={triageFilter === 'open' ? 'true' : 'false'}
+                onClick={() => onTriageFilterChange(triageFilter === 'open' ? '' : 'open')}
+              >
+                待处理
+              </button>
+              <button
+                type="button"
+                className="fmail-prio-chip"
+                data-active={triageFilter === 'snoozed' ? 'true' : 'false'}
+                onClick={() => onTriageFilterChange(triageFilter === 'snoozed' ? '' : 'snoozed')}
+              >
+                延后
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {selectedBatchIds.length > 0 && onBatchAction ? (
+        <div className="fmail-batch-bar" role="status" data-testid="fmail-batch-bar">
+          <span>已选 {selectedBatchIds.length} 封</span>
+          <div className="fmail-batch-actions">
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_done')}>已完成</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_archive')}>归档</button>
+            {onClearBatch ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <ul className="fmail-message-list" role="list" aria-label="邮件列表">
         {items.map((item) => {
           const selected = item.id === selectedId;
@@ -186,7 +259,20 @@ export function MailList({
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
+                    {showBatchCheck ? (
+                      <input
+                        type="checkbox"
+                        className="fmail-list-check"
+                        aria-label={`选择邮件：${item.subject || '（无主题）'}`}
+                        checked={batchSet.has(item.id)}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={() => onToggleBatchId?.(item.id)}
+                      />
+                    ) : null}
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
+                    {item.priority === 'P0' || item.priority === 'P1' ? (
+                      <span className="fmail-prio-badge" data-prio={item.priority}>{item.priority}</span>
+                    ) : null}
                     {highlightMatch(sender, searchQuery)}
                   </span>
                   <span className="fmail-list-meta-right">

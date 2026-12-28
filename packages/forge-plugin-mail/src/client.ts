@@ -20,6 +20,7 @@ import listReaderCss from './ui/styles/list-reader.css';
 import composeCss from './ui/styles/compose.css';
 import overlaysCss from './ui/styles/overlays.css';
 import capsuleOverlayCss from './ui/styles/capsule-overlay.css';
+import workbenchCss from './ui/styles/workbench.css';
 
 export const PLUGIN_ID = '@heluo/forge-plugin-mail';
 export const MAIN_PANEL_KEY = 'forge-mail';
@@ -43,7 +44,7 @@ export function injectMailStyles(): (() => void) | null {
   return injectPluginStyles(
     PLUGIN_ID,
     STYLE_PLUGIN_CSS,
-    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss].join('\n'),
+    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss, workbenchCss].join('\n'),
   );
 }
 

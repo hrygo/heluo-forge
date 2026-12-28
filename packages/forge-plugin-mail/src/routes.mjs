@@ -13,6 +13,7 @@ import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-a
 import { appendAuditEvent } from './domain/audit.mjs';
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
+import { evaluateContextEgress } from './domain/context-egress.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
 import {
   extractPlainTextFromHtml,
@@ -21,11 +22,23 @@ import {
   upgradeSanitizedEmailHtml,
 } from './domain/html-sanitizer.mjs';
 import { syncOabContacts } from './domain/oab-sync.mjs';
+import {
+  applyPriorityRecalculation,
+  createPriorityRule,
+  deletePriorityRule,
+  getLatestRecalcReceipt,
+  listPriorityRules,
+  previewPriorityRecalculation,
+  reorderPriorityRules,
+  updatePriorityRule,
+} from './domain/priority-rules.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from './domain/protected-recipients.mjs';
+import { syncMessageFtsRow, unifiedSearch } from './domain/search.mjs';
 import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinator.mjs';
 import { cancelConfirmation, confirmSend, submitDraftSend } from './domain/send-gate.mjs';
 import { reconcileSendJob } from './domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from './domain/settings.mjs';
+import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from './domain/triage.mjs';
 import {
   assertOnlyKeys,
   CSRF_HEADER,
@@ -507,33 +520,58 @@ export function createMailApiHandler({
         const unreadOnly = unreadOnlyParam === '1' || unreadOnlyParam === 'true';
         const hasAttachmentParam = rawUrl.searchParams.get('hasAttachment');
         const hasAttachmentOnly = hasAttachmentParam === '1' || hasAttachmentParam === 'true';
+        const priorityFilter = (rawUrl.searchParams.get('priority') ?? '').trim();
+        if (priorityFilter !== '' && !new Set(['P0', 'P1', 'P2']).has(priorityFilter)) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
+        }
+        const triageFilter = (rawUrl.searchParams.get('triageState') ?? '').trim();
+        if (triageFilter !== '' && !new Set(['open', 'done', 'snoozed', 'archived']).has(triageFilter)) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'triageState' } });
+        }
 
         const params = [accountId];
-        let where = 'account_id = ?';
+        let where = 'm.account_id = ?';
         if (folder !== '') {
-          where += ' AND folder_id = ?';
+          where += ' AND m.folder_id = ?';
           params.push(folder);
         }
         if (q !== '') {
           const pattern = `%${escapeSqlLike(q)}%`;
-          where += " AND (subject LIKE ? ESCAPE '\\' OR COALESCE(from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(from_addr, '') LIKE ? ESCAPE '\\' OR to_json LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\')";
+          where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\' OR m.to_json LIKE ? ESCAPE '\\' OR m.snippet LIKE ? ESCAPE '\\')";
           params.push(pattern, pattern, pattern, pattern, pattern);
         }
         if (unreadOnly) {
-          where += ' AND is_read = 0';
+          where += ' AND m.is_read = 0';
         }
         if (hasAttachmentOnly) {
-          where += ' AND has_attachment = 1';
+          where += ' AND m.has_attachment = 1';
+        }
+        if (priorityFilter !== '') {
+          where += " AND COALESCE(t.priority, 'P2') = ?";
+          params.push(priorityFilter);
+        }
+        if (triageFilter !== '') {
+          where += " AND COALESCE(t.triage_state, 'open') = ?";
+          params.push(triageFilter);
         }
         const rows = db.prepare(
-          `SELECT message_id AS id, folder_id AS folderId, spam_state AS spamState,
-                  is_read AS isRead, from_name AS fromName, from_addr AS fromAddr,
-                  to_json AS toJson, has_attachment AS hasAttachment,
-                  subject, snippet, received_at AS receivedAt,
-                  (body_html_sanitized IS NOT NULL) AS hasHtml
-           FROM mail_message
+          `SELECT m.message_id AS id, m.folder_id AS folderId, m.spam_state AS spamState,
+                  m.is_read AS isRead, m.from_name AS fromName, m.from_addr AS fromAddr,
+                  m.to_json AS toJson, m.has_attachment AS hasAttachment,
+                  m.thread_id AS threadId,
+                  m.subject, m.snippet, m.received_at AS receivedAt,
+                  (m.body_html_sanitized IS NOT NULL) AS hasHtml,
+                  COALESCE(t.priority, 'P2') AS priority,
+                  COALESCE(t.priority_source, 'system_default') AS prioritySource,
+                  COALESCE(t.triage_state, 'open') AS triageState,
+                  CASE
+                    WHEN m.thread_id IS NULL OR m.thread_id = '' THEN 1
+                    ELSE (SELECT COUNT(*) FROM mail_message m2 WHERE m2.account_id = m.account_id AND m2.thread_id = m.thread_id)
+                  END AS threadCount
+           FROM mail_message m
+           LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
            WHERE ${where}
-           ORDER BY received_at DESC, message_id ASC
+           ORDER BY m.received_at DESC, m.message_id ASC
            LIMIT ? OFFSET ?`,
         ).all(...params, limit + 1, offset);
         const hasMore = rows.length > limit;
@@ -551,8 +589,109 @@ export function createMailApiHandler({
             snippet: r.snippet,
             receivedAt: r.receivedAt,
             hasHtml: r.hasHtml === 1,
+            priority: r.priority,
+            prioritySource: r.prioritySource,
+            triageState: r.triageState,
+            threadId: r.threadId ?? null,
+            threadCount: Number(r.threadCount ?? 1),
           })),
           nextCursor: hasMore ? String(offset + limit) : null,
+        });
+      }
+
+      // 6a. POST /messages/batch (bounded <= 50)
+      if (method === 'POST' && pathname === '/messages/batch') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['messageIds', 'action', 'snoozeUntil']));
+        const result = await batchOperateMessages(db, {
+          accountId,
+          messageIds: body.messageIds,
+          action: body.action,
+          snoozeUntil: body.snoozeUntil ?? null,
+          transport,
+          clock,
+        });
+        return writeJson(res, 200, result);
+      }
+
+      // 6c. PATCH /messages/:id/triage
+      const triageMatch = /^\/messages\/([^/]+)\/triage$/u.exec(pathname);
+      if (method === 'PATCH' && triageMatch) {
+        const messageId = safeDecodeParam(triageMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['state', 'snoozeUntil']));
+        return writeJson(res, 200, updateMessageTriage(db, {
+          accountId,
+          messageId,
+          state: body.state,
+          snoozeUntil: body.snoozeUntil ?? null,
+          clock,
+        }));
+      }
+
+      // 6d. POST /messages/:id/triage/undo
+      const triageUndoMatch = /^\/messages\/([^/]+)\/triage\/undo$/u.exec(pathname);
+      if (method === 'POST' && triageUndoMatch) {
+        const messageId = safeDecodeParam(triageUndoMatch[1]);
+        await readJsonBody(req);
+        return writeJson(res, 200, undoMessageTriage(db, { accountId, messageId, clock }));
+      }
+
+      // 6e. GET /messages/:id/thread (strict thread_id)
+      const threadMatch = /^\/messages\/([^/]+)\/thread$/u.exec(pathname);
+      if (method === 'GET' && threadMatch) {
+        const messageId = safeDecodeParam(threadMatch[1]);
+        return writeJson(res, 200, getMessageThread(db, { accountId, messageId }));
+      }
+
+      // 6f. POST /messages/:id/handoff-draft (ContextEgressGate-guarded chat draft prompt)
+      const handoffMatch = /^\/messages\/([^/]+)\/handoff-draft$/u.exec(pathname);
+      if (method === 'POST' && handoffMatch) {
+        const messageId = safeDecodeParam(handoffMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['confirmDlp', 'intent']));
+        const row = db.prepare(
+          'SELECT message_id, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?',
+        ).get(accountId, messageId);
+        if (!row) throw new MailError('NOT_FOUND');
+        const plainBody = row.body_text || (row.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : row.snippet);
+        const egress = evaluateContextEgress({
+          policy: typeof getPolicy === 'function' ? getPolicy() : null,
+          entries: [{
+            id: row.message_id,
+            spamState: row.spam_state,
+            subject: row.subject,
+            from: row.from_name ? `${row.from_name} <${row.from_addr ?? ''}>` : (row.from_addr ?? ''),
+            receivedAt: row.received_at,
+            text: plainBody ?? '',
+          }],
+          confirmDlp: body.confirmDlp === true,
+        });
+        if (!egress.allowed) {
+          throw new MailError(egress.code, {
+            details: {
+              reason: egress.reason ?? null,
+              hitCodes: egress.hitCodes,
+              confirmFindings: egress.confirmFindings,
+            },
+          });
+        }
+        const intent = typeof body.intent === 'string' && body.intent.trim() !== ''
+          ? body.intent.trim().slice(0, 160)
+          : '请帮我总结这封邮件的关键信息、风险点与建议回复要点。';
+        const prompt = `${intent}\n\n${egress.text}${egress.truncated ? '\n\n（正文已按安全预算截断）' : ''}`;
+        appendAuditEvent(db, {
+          at: toIsoUtc(clock()),
+          accountId,
+          actorEvent: 'user',
+          action: 'message.handoff_draft',
+          outcome: egress.confirmApplied ? 'confirmed' : 'ok',
+          ruleSetVersion: egress.ruleSetVersion ?? null,
+        });
+        return writeJson(res, 200, {
+          prompt,
+          truncated: egress.truncated,
+          ruleSetVersion: egress.ruleSetVersion,
         });
       }
 
@@ -714,6 +853,7 @@ export function createMailApiHandler({
                 attachments_json: JSON.stringify(nextAttachments),
                 updated_at: nowIso,
               };
+              syncMessageFtsRow(db, row);
             }
           }
         }
@@ -728,6 +868,10 @@ export function createMailApiHandler({
           ).run(upgraded, nowIso, accountId, messageId);
           row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
         }
+
+        const triageRow = db.prepare(
+          'SELECT priority, priority_source AS prioritySource, triage_state AS triageState, snooze_until AS snoozeUntil, undo_expires_at AS undoExpiresAt FROM mail_triage WHERE account_id = ? AND message_id = ?',
+        ).get(accountId, messageId);
 
         const bodyView = row.body_html_sanitized
           ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
@@ -746,6 +890,12 @@ export function createMailApiHandler({
           bodyView,
           hasAttachment: Number(row.has_attachment ?? 0) === 1,
           attachments: sanitizeAttachmentList(safeJsonArray(row.attachments_json)),
+          priority: triageRow?.priority ?? 'P2',
+          prioritySource: triageRow?.prioritySource ?? (row.spam_state === 'spam' ? 'spam' : 'system_default'),
+          triageState: triageRow?.triageState ?? 'open',
+          snoozeUntil: triageRow?.snoozeUntil ?? null,
+          undoExpiresAt: triageRow?.undoExpiresAt ?? null,
+          threadId: row.thread_id ?? null,
         });
       }
 
@@ -1036,6 +1186,76 @@ export function createMailApiHandler({
           accountId,
           patch: body,
           nowIso: toIsoUtc(clock()),
+        }));
+      }
+
+      // 30. Priority rules CRUD, reorder & dry-run/apply recalculation
+      if (method === 'GET' && pathname === '/priority-rules') {
+        return writeJson(res, 200, {
+          rules: listPriorityRules(db, accountId),
+          latestReceipt: getLatestRecalcReceipt(db, accountId),
+        });
+      }
+      if (method === 'POST' && pathname === '/priority-rules') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['mode', 'targetPriority', 'enabled', 'match', 'label']));
+        const created = createPriorityRule(db, {
+          accountId,
+          mode: body.mode,
+          targetPriority: body.targetPriority,
+          enabled: body.enabled ?? true,
+          match: body.match,
+          label: body.label,
+          clock,
+        });
+        return writeJson(res, 201, created);
+      }
+      if (method === 'POST' && pathname === '/priority-rules/reorder') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['mode', 'orderedIds']));
+        return writeJson(res, 200, {
+          rules: reorderPriorityRules(db, {
+            accountId,
+            mode: body.mode,
+            orderedIds: body.orderedIds,
+            clock,
+          }),
+        });
+      }
+      if (method === 'POST' && pathname === '/priority-rules/recalculate') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['dryRun']));
+        const bindingRow = db.prepare('SELECT mailbox_email FROM account_binding WHERE account_id = ?').get(accountId);
+        const selfEmails = bindingRow?.mailbox_email ? [String(bindingRow.mailbox_email).toLowerCase()] : [];
+        if (body.dryRun === true) {
+          return writeJson(res, 200, previewPriorityRecalculation(db, accountId, selfEmails));
+        }
+        return writeJson(res, 200, applyPriorityRecalculation(db, accountId, selfEmails, clock));
+      }
+      const ruleMatch = /^\/priority-rules\/([^/]+)$/u.exec(pathname);
+      if (ruleMatch && method === 'PATCH') {
+        const ruleId = safeDecodeParam(ruleMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['mode', 'targetPriority', 'enabled', 'match', 'label']));
+        return writeJson(res, 200, updatePriorityRule(db, { accountId, ruleId, patch: body, clock }));
+      }
+      if (ruleMatch && method === 'DELETE') {
+        const ruleId = safeDecodeParam(ruleMatch[1]);
+        return writeJson(res, 200, deletePriorityRule(db, { accountId, ruleId, clock }));
+      }
+
+      // 31. GET /search (unified FTS5 trigram + bounded LIKE fallback)
+      if (method === 'GET' && pathname === '/search') {
+        const q = rawUrl.searchParams.get('q') ?? '';
+        const scope = rawUrl.searchParams.get('scope') ?? 'all';
+        const priority = rawUrl.searchParams.get('priority') ?? null;
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 20, min: 1, max: 50, field: 'limit' });
+        return writeJson(res, 200, unifiedSearch(db, {
+          accountId,
+          q,
+          scope,
+          priority,
+          limit,
         }));
       }
 

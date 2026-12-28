@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { useHostTheme } from './use-host-theme.ts';
-import type { MailDetail } from './types.ts';
+import type { MailDetail, MailThreadItem, MailTriageState } from './types.ts';
 
 export interface ReaderProps {
   message: MailDetail | null;
@@ -10,6 +10,15 @@ export interface ReaderProps {
   supportsReadState?: boolean;
   togglingRead?: boolean;
   onToggleRead?: (message: MailDetail, nextIsRead: boolean) => void;
+  triageBusy?: boolean;
+  onUpdateTriage?: (message: MailDetail, state: MailTriageState) => void;
+  undoVisible?: boolean;
+  undoLabel?: string;
+  onUndoTriage?: (message: MailDetail) => void;
+  threadItems?: MailThreadItem[];
+  onSelectThreadMessage?: (messageId: string) => void;
+  handoffBusy?: boolean;
+  onHandoffToChat?: (message: MailDetail) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
   onPrev?: () => void;
@@ -88,6 +97,15 @@ export function Reader({
   supportsReadState = false,
   togglingRead = false,
   onToggleRead,
+  triageBusy = false,
+  onUpdateTriage,
+  undoVisible = false,
+  undoLabel = '已更新状态',
+  onUndoTriage,
+  threadItems = [],
+  onSelectThreadMessage,
+  handoffBusy = false,
+  onHandoffToChat,
   hasPrev = false,
   hasNext = false,
   onPrev,
@@ -100,6 +118,7 @@ export function Reader({
   const [toExpanded, setToExpanded] = React.useState(false);
   const [ccExpanded, setCcExpanded] = React.useState(false);
   const [securityExpanded, setSecurityExpanded] = React.useState(false);
+  const [threadExpanded, setThreadExpanded] = React.useState(false);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const messageId = message?.id ?? null;
 
@@ -107,6 +126,7 @@ export function Reader({
     setToExpanded(false);
     setCcExpanded(false);
     setSecurityExpanded(false);
+    setThreadExpanded(false);
   }, [messageId]);
 
   if (loading && !message) {
@@ -224,6 +244,44 @@ export function Reader({
                 {message.isRead ? '标为未读' : '标为已读'}
               </button>
             ) : null}
+            {onUpdateTriage ? (
+              <>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={triageBusy}
+                  onClick={() => onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done')}
+                >
+                  {message.triageState === 'done' ? '重新打开' : '已完成'}
+                </button>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={triageBusy}
+                  onClick={() => onUpdateTriage(message, 'snoozed')}
+                >
+                  延后
+                </button>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={triageBusy}
+                  onClick={() => onUpdateTriage(message, 'archived')}
+                >
+                  归档
+                </button>
+              </>
+            ) : null}
+            {onHandoffToChat && !isSpam && !isUnknown ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                disabled={handoffBusy}
+                onClick={() => onHandoffToChat(message)}
+              >
+                {handoffBusy ? '检查中…' : '交给小原分析'}
+              </button>
+            ) : null}
           </div>
           {(onPrev || onNext) ? (
             <div className="fmail-reader-nav" aria-label="邮件步进">
@@ -303,6 +361,43 @@ export function Reader({
             ) : null}
           </div>
         </div>
+        {undoVisible && onUndoTriage ? (
+          <div className="fmail-undo-bar" role="status" data-testid="fmail-triage-undo-bar">
+            <span>{undoLabel}</span>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onUndoTriage(message)}>
+              撤销（5 秒）
+            </button>
+          </div>
+        ) : null}
+        {threadItems.length > 1 && onSelectThreadMessage ? (
+          <div className="fmail-thread-panel">
+            <button
+              type="button"
+              className="fmail-inline-link"
+              aria-expanded={threadExpanded}
+              onClick={() => setThreadExpanded((prev) => !prev)}
+            >
+              {threadExpanded ? '收起往来线索' : `查看往来线索（${threadItems.length} 封）`}
+            </button>
+            {threadExpanded ? (
+              <ul className="fmail-thread-list" role="list">
+                {threadItems.map((entry) => (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      className="fmail-thread-row"
+                      data-active={entry.id === message.id ? 'true' : 'false'}
+                      onClick={() => onSelectThreadMessage(entry.id)}
+                    >
+                      <span>{entry.from.name || entry.from.email || '未知发件人'}：{entry.subject || '（无主题）'}</span>
+                      <span>{formatReceivedAt(entry.receivedAt)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : null}
         {isSpam ? (
           <div className="fmail-danger-note">此邮件位于垃圾邮件夹，已禁用回复与转发。</div>
         ) : null}

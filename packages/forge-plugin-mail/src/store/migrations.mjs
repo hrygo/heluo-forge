@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -31,8 +31,21 @@ export const STAGE1_TABLES = Object.freeze([
   'mail_audit_event',
 ]);
 
+export const STAGE3_TABLES = Object.freeze([
+  'mail_triage',
+  'mail_todo',
+  'mail_knowledge_card',
+  'mail_priority_rule',
+  'mail_priority_history_receipt',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
+  'mail_triage',
+  'mail_todo',
+  'mail_knowledge_card',
+  'mail_priority_rule',
+  'mail_priority_history_receipt',
   'mail_sent_evidence',
   'mail_send_attempt',
   'mail_send_job',
@@ -303,5 +316,120 @@ export function migrateV1ToV2(db) {
   }
   if (!existingCols.has('attachments_json')) {
     db.exec("ALTER TABLE mail_message ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(attachments_json) = 1)");
+  }
+}
+
+export const SCHEMA_V3_DDL = `
+CREATE TABLE IF NOT EXISTS mail_triage (
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK(priority IN ('P0', 'P1', 'P2')),
+  priority_source TEXT NOT NULL DEFAULT 'system_default',
+  priority_rule_id TEXT,
+  triage_state TEXT NOT NULL DEFAULT 'open' CHECK(triage_state IN ('open', 'done', 'snoozed', 'archived')),
+  previous_state TEXT CHECK(previous_state IS NULL OR previous_state IN ('open', 'done', 'snoozed', 'archived')),
+  snooze_until TEXT,
+  undo_expires_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, message_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_todo (
+  todo_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  message_id TEXT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'done', 'dismissed')),
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high', 'normal', 'low')),
+  due_date TEXT,
+  provenance TEXT NOT NULL DEFAULT 'manual' CHECK(provenance IN ('manual', 'ai_assisted', 'briefing')),
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, todo_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_knowledge_card (
+  card_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK(kind IN ('fact', 'decision', 'contact_note', 'process', 'summary')),
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags_json) = 1),
+  source_message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'confirmed', 'archived')),
+  provenance TEXT NOT NULL DEFAULT 'manual' CHECK(provenance IN ('manual', 'ai_assisted')),
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, card_id),
+  FOREIGN KEY(account_id, source_message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_priority_rule (
+  rule_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  mode TEXT NOT NULL CHECK(mode IN ('fixed', 'watch')),
+  target_priority TEXT NOT NULL CHECK(target_priority IN ('P0', 'P1', 'P2')),
+  ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+  match_json TEXT NOT NULL CHECK(json_valid(match_json) = 1),
+  label TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, rule_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_priority_history_receipt (
+  receipt_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  evaluated_count INTEGER NOT NULL CHECK(evaluated_count >= 0),
+  changed_count INTEGER NOT NULL CHECK(changed_count >= 0),
+  rule_snapshot_hash TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_triage_acct_state_prio ON mail_triage(account_id, triage_state, priority);
+CREATE INDEX IF NOT EXISTS idx_mail_todo_acct_status_due ON mail_todo(account_id, status, due_date);
+CREATE INDEX IF NOT EXISTS idx_mail_knowledge_acct_status ON mail_knowledge_card(account_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_priority_rule_acct_ord ON mail_priority_rule(account_id, mode, ordinal ASC);
+`;
+
+/**
+ * Forward idempotent migration v2 -> v3: adds Stage 3 STRICT tables for triage,
+ * todos, knowledge cards, priority rules, and recalculation receipts.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV2ToV3(db) {
+  db.exec(SCHEMA_V3_DDL);
+}
+
+/**
+ * Lazily ensure optional FTS5 trigram virtual table. Falls back cleanly when
+ * the SQLite build lacks FTS5 or the trigram tokenizer.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {{ available: boolean }}
+ */
+export function ensureFtsTable(db) {
+  try {
+    db.exec(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS mail_message_fts USING fts5(
+         account_id UNINDEXED,
+         message_id UNINDEXED,
+         subject,
+         from_name,
+         from_addr,
+         snippet,
+         body_text,
+         tokenize = 'trigram'
+       )`,
+    );
+    return { available: true };
+  } catch {
+    return { available: false };
   }
 }

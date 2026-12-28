@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { ACCOUNT_PURGE_ORDER, migrateV1ToV2, SCHEMA_V1_DDL, SCHEMA_VERSION } from './migrations.mjs';
+import { ACCOUNT_PURGE_ORDER, ensureFtsTable, migrateV1ToV2, migrateV2ToV3, SCHEMA_V1_DDL, SCHEMA_VERSION } from './migrations.mjs';
 
 export class MailStoreError extends Error {
   constructor(code, message) {
@@ -126,22 +126,20 @@ export function migrateDatabase(db) {
       );
     }
 
-    if (currentVersion < 1) {
+    if (currentVersion < SCHEMA_VERSION) {
       db.exec(SCHEMA_V1_DDL);
       migrateV1ToV2(db);
-      db.prepare(
-        "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      ).run(String(SCHEMA_VERSION));
-    } else if (currentVersion < 2) {
-      db.exec(SCHEMA_V1_DDL);
-      migrateV1ToV2(db);
+      migrateV2ToV3(db);
+      ensureFtsTable(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
     } else {
-      // Ensure idempotency even if called on an already migrated v2 DB.
+      // Ensure idempotency even if called on an already migrated v3 DB.
       db.exec(SCHEMA_V1_DDL);
       migrateV1ToV2(db);
+      migrateV2ToV3(db);
+      ensureFtsTable(db);
     }
 
     return SCHEMA_VERSION;
@@ -208,6 +206,17 @@ export function purgeAccountData(db, accountId, { deleteAudit = false } = {}) {
     for (const table of ACCOUNT_PURGE_ORDER) {
       const res = db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(accountId);
       deleted[table] = Number(res.changes ?? 0);
+    }
+    try {
+      const ftsExists = db.prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_message_fts'",
+      ).get();
+      if (ftsExists) {
+        const res = db.prepare('DELETE FROM mail_message_fts WHERE account_id = ?').run(accountId);
+        deleted.mail_message_fts = Number(res.changes ?? 0);
+      }
+    } catch {
+      // Optional FTS table may be unavailable.
     }
     if (deleteAudit) {
       const res = db.prepare('DELETE FROM mail_audit_event WHERE account_id = ?').run(accountId);
