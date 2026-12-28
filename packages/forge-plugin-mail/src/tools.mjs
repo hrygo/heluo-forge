@@ -23,12 +23,14 @@ import { classifySenderDomain, extractSafeEntities } from './domain/entities.mjs
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
 import { listPriorityRules } from './domain/priority-rules.mjs';
+import { getLatestRecallForMessage } from './domain/recall.mjs';
 import { unifiedSearch } from './domain/search.mjs';
 import { getSettings } from './domain/settings.mjs';
-import { listOfficeTemplates } from './domain/templates.mjs';
+import { listAllTemplates } from './domain/templates.mjs';
 import { buildTodaySnapshot, computeRepliedMessageIds } from './domain/today.mjs';
 import { listTodos } from './domain/todos.mjs';
 import { getMessageThread } from './domain/triage.mjs';
+import { safeJsonArray, sanitizeAttachmentList } from './routes/helpers.mjs';
 
 export const MAIL_TOOL_NAMES = Object.freeze([
   'forge_mail_status',
@@ -263,14 +265,18 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_search',
-      description: 'Search clean mail metadata/snippets, todos, and confirmed knowledge cards (spam excluded). Read-only; renders login card if signed out.',
+      description: 'Search clean mail, todos, and confirmed knowledge (spam excluded). Read-only.',
       parameters: {
         type: 'object',
         properties: {
-          q: { type: 'string', description: 'Keyword (<=100 chars).' },
+          q: { type: 'string' },
           scope: { type: 'string', enum: ['all', 'mail', 'todo', 'knowledge'] },
           priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
-          limit: { type: 'integer', description: 'Max items (1-20, default 10).' },
+          direction: { type: 'string', enum: ['inbound', 'outbound'] },
+          hasAttachment: { type: 'boolean' },
+          unreadOnly: { type: 'boolean' },
+          sender: { type: 'string' },
+          limit: { type: 'integer' },
         },
         additionalProperties: false,
       },
@@ -302,6 +308,10 @@ export function buildMailTools({
           q: typeof args?.q === 'string' ? args.q : '',
           scope: args?.scope ?? 'all',
           priority: args?.priority ?? null,
+          direction: args?.direction ?? null,
+          hasAttachment: args?.hasAttachment === true ? true : undefined,
+          unreadOnly: typeof args?.unreadOnly === 'boolean' ? args.unreadOnly : undefined,
+          sender: typeof args?.sender === 'string' ? args.sender : null,
           confirmedKnowledgeOnly: true,
           limit: Math.min(20, Math.max(1, Number(args?.limit) || 10)),
         });
@@ -310,12 +320,12 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_read_context',
-      description: 'Read DLP-checked plain text, replied flag, safe entities (REQ-*/ns/repo#N), senderDomain, and briefingInsight for one clean message/thread. No HTML or attachments.',
+      description: 'Read DLP-checked clean message/thread text, attachments metadata, recallStatus, entities, senderDomain, and insight.',
       parameters: {
         type: 'object',
         properties: {
-          messageId: { type: 'string', description: 'Message ID.' },
-          includeThread: { type: 'boolean', description: 'Include same thread_id.' },
+          messageId: { type: 'string' },
+          includeThread: { type: 'boolean' },
         },
         required: ['messageId'],
         additionalProperties: false,
@@ -330,6 +340,9 @@ export function buildMailTools({
           messageCount: Number(value.messageCount ?? 1),
           truncated: value.truncated === true,
           replied: value.replied === true,
+          attachmentCount: Array.isArray(value.attachments) ? value.attachments.length : 0,
+          senderDomain: value.senderDomain ?? null,
+          recallStatus: value.recallStatus ?? null,
           entities: Array.isArray(value.entities) ? value.entities.slice(0, PREVIEW_LIMIT) : [],
         },
       },
@@ -344,7 +357,7 @@ export function buildMailTools({
         let anchorRow = null;
         try {
           anchorRow = db.prepare(
-            'SELECT message_id, thread_id, direction, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?',
+            'SELECT message_id, thread_id, direction, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
           ).get(access.accountId, messageId);
           if (!anchorRow) return { ok: false, status: 'blocked', code: 'NOT_FOUND', message: '未找到指定邮件。' };
           if (args?.includeThread === true) {
@@ -407,6 +420,10 @@ export function buildMailTools({
         const userSettings = getSettings(db, access.accountId);
         const senderDomain = classifySenderDomain(anchorRow.from_addr, userSettings.internalDomains);
         const briefingInsight = getMessageBriefingInsight(db, { accountId: access.accountId, messageId });
+        const attachments = sanitizeAttachmentList(safeJsonArray(anchorRow.attachments_json));
+        const recall = anchorRow.direction === 'outbound'
+          ? getLatestRecallForMessage(db, { accountId: access.accountId, messageId })
+          : null;
         return {
           ok: true,
           messageId,
@@ -414,6 +431,8 @@ export function buildMailTools({
           messageCount: entries.length,
           truncated: egress.truncated,
           replied,
+          attachments,
+          recallStatus: recall?.state ?? null,
           entities,
           senderDomain,
           briefingInsight,
@@ -559,7 +578,8 @@ export function buildMailTools({
         }));
         const result = { ok: true, cards, rules };
         if (args?.includeTemplates === true) {
-          result.templates = listOfficeTemplates();
+          const allTpl = listAllTemplates(db, access.accountId);
+          result.templates = [...allTpl.builtin, ...allTpl.custom];
         }
         return result;
       },

@@ -107,6 +107,26 @@ function waitingDaysLabel(sinceIso: string | null): string {
   return diffDays === 0 ? '今日开始等待' : `已等待 ${diffDays} 天`;
 }
 
+function buildTodaySnoozePresets(nowMs = Date.now()): Array<{ key: string; label: string; iso: string }> {
+  const CST_MS = 8 * 3_600_000;
+  const cstNow = new Date(nowMs + CST_MS);
+  const y = cstNow.getUTCFullYear();
+  const m = cstNow.getUTCMonth();
+  const d = cstNow.getUTCDate();
+  const dow = cstNow.getUTCDay();
+  const toUtcIso = (year: number, month: number, day: number, hour: number, minute: number) =>
+    new Date(Date.UTC(year, month, day, hour, minute) - CST_MS).toISOString();
+  const today18 = toUtcIso(y, m, d, 18, 0);
+  const presets = [{ key: '2h', label: '2 小时后', iso: new Date(nowMs + 2 * 3_600_000).toISOString() }];
+  if (Date.parse(today18) > nowMs + 15 * 60_000) presets.push({ key: 'today18', label: '今天 18:00', iso: today18 });
+  const daysToMon = dow === 0 ? 1 : 8 - dow;
+  presets.push(
+    { key: 'tomorrow9', label: '明天 09:00', iso: toUtcIso(y, m, d + 1, 9, 0) },
+    { key: 'nextmon9', label: '下周一 09:00', iso: toUtcIso(y, m, d + daysToMon, 9, 0) },
+  );
+  return presets;
+}
+
 export function TodayWorkbench({
   store,
   initialSubTab = 'today',
@@ -120,6 +140,12 @@ export function TodayWorkbench({
   const [loading, setLoading] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState('');
+  const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
+  const [newCmOpen, setNewCmOpen] = React.useState(false);
+  const [cmTitle, setCmTitle] = React.useState('');
+  const [cmRecipients, setCmRecipients] = React.useState('');
+  const [cmDeadline, setCmDeadline] = React.useState('');
+  const [cmNotes, setCmNotes] = React.useState('');
 
   React.useEffect(() => {
     setSubTab(initialSubTab);
@@ -240,11 +266,134 @@ export function TodayWorkbench({
     }
   };
 
+  const handleSnoozeFocusMessage = async (messageId: string, snoozeUntil: string) => {
+    setBusyId(messageId);
+    setSnoozeOpenMsgId(null);
+    try {
+      const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}/triage`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: 'snoozed', snoozeUntil }),
+      });
+      if (res.ok) {
+        store.announce('已延后提醒');
+        await loadToday();
+      } else {
+        setErrorText('延后提醒失败');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReconcileCommitment = async (commitmentId: string) => {
+    setBusyId(`rec_${commitmentId}`);
+    try {
+      const res = await store.apiFetch<{ matched?: number; updated?: number }>(
+        `/commitments/${encodeURIComponent(commitmentId)}/reconcile`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      if (res.ok) {
+        store.announce('已完成回执自动核对');
+        await loadToday();
+      } else {
+        setErrorText('自动核对回执失败');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateCommitment = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const recipients = cmRecipients
+      .split(/[,，;\n\s]+/u)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!cmTitle.trim() || recipients.length === 0) {
+      setErrorText('请填写派单标题与至少一位收件人邮箱');
+      return;
+    }
+    setBusyId('create_cm');
+    setErrorText('');
+    try {
+      const res = await store.apiFetch('/commitments', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: cmTitle.trim(),
+          recipients: recipients.map((email) => ({ email })),
+          deadlineDate: cmDeadline || null,
+          notes: cmNotes.trim(),
+        }),
+      });
+      if (res.ok) {
+        setCmTitle('');
+        setCmRecipients('');
+        setCmDeadline('');
+        setCmNotes('');
+        setNewCmOpen(false);
+        store.announce('已创建派单追踪');
+        await loadToday();
+      } else {
+        setErrorText('创建派单失败，请检查邮箱格式');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const renderCommitmentsList = (list: MailCommitmentItem[], heading: string) => (
     <section className="fmail-wb-card" aria-label={heading}>
       <div className="fmail-wb-card-head">
         <h4 className="fmail-wb-card-title">{heading}（{list.length}）</h4>
+        {heading === '外发派单与回执追踪' ? (
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-compact"
+            onClick={() => setNewCmOpen((v) => !v)}
+          >
+            {newCmOpen ? '收起表单' : '新建派单追踪'}
+          </button>
+        ) : null}
       </div>
+      {heading === '外发派单与回执追踪' && newCmOpen ? (
+        <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleCreateCommitment(e)} data-testid="fmail-new-commitment-form">
+          <div className="fmail-wb-form">
+            <input
+              className="fmail-wb-input"
+              aria-label="派单标题"
+              placeholder="派单标题"
+              value={cmTitle}
+              onChange={(e) => setCmTitle(e.target.value)}
+            />
+            <input
+              className="fmail-wb-input"
+              aria-label="追踪收件人邮箱"
+              placeholder="收件人邮箱（逗号或空格分隔）"
+              value={cmRecipients}
+              onChange={(e) => setCmRecipients(e.target.value)}
+            />
+            <input
+              type="date"
+              className="fmail-wb-input"
+              aria-label="截止日期"
+              value={cmDeadline}
+              onChange={(e) => setCmDeadline(e.target.value)}
+            />
+          </div>
+          <input
+            className="fmail-wb-input"
+            aria-label="派单备注"
+            placeholder="可选备注"
+            value={cmNotes}
+            onChange={(e) => setCmNotes(e.target.value)}
+          />
+          <div className="fmail-batch-actions">
+            <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busyId === 'create_cm'}>
+              创建追踪
+            </button>
+          </div>
+        </form>
+      ) : null}
       {list.length === 0 ? (
         <p className="fmail-wb-item-meta">当前无待追踪的外发派单。</p>
       ) : (
@@ -271,6 +420,14 @@ export function TodayWorkbench({
                       原信
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busyId === `rec_${item.id}`}
+                    onClick={() => void handleReconcileCommitment(item.id)}
+                  >
+                    自动核对回执
+                  </button>
                   {!item.canComplete ? (
                     <button
                       type="button"
@@ -308,6 +465,16 @@ export function TodayWorkbench({
                           确认
                         </button>
                       ) : null}
+                      {rc.status !== 'waived' && rc.status !== 'confirmed' ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          disabled={busyId === rc.id}
+                          onClick={() => void handleReceiptUpdate(item.id, rc.id, 'waived')}
+                        >
+                          免回
+                        </button>
+                      ) : null}
                     </span>
                   ))}
                 </div>
@@ -324,6 +491,8 @@ export function TodayWorkbench({
   const followingTodos = data?.views?.following.todos ?? [];
   const urgentCommitments = data?.views?.today.urgentCommitments ?? [];
   const allCommitments = data?.views?.waiting.commitments ?? data?.outstandingCommitments ?? [];
+  const pendingConfirmations = data?.pendingConfirmations ?? [];
+  const plannedTodayCount = todayTodos.filter((t) => t.plannedFor === data?.todayDate).length;
 
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-today-workbench">
@@ -363,6 +532,37 @@ export function TodayWorkbench({
       </div>
 
       {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+      {data?.latestRecalcReceipt ? (
+        <p className="fmail-wb-item-meta" data-testid="fmail-today-recalc-receipt">
+          最近规则重算：评估 {data.latestRecalcReceipt.evaluatedCount} 封 · 变更 {data.latestRecalcReceipt.changedCount} 封 · {formatUpdatedAt(data.latestRecalcReceipt.appliedAt)}
+        </p>
+      ) : null}
+
+      {subTab === 'today' && pendingConfirmations.length > 0 ? (
+        <section className="fmail-wb-card fmail-warning-banner" role="alert" data-testid="fmail-today-pending-confirmations">
+          <div className="fmail-wb-card-head">
+            <h4 className="fmail-wb-card-title">待人工确认发送（{pendingConfirmations.length}）</h4>
+          </div>
+          <ul className="fmail-wb-list" role="list">
+            {pendingConfirmations.map((c) => (
+              <li key={c.confirmationId} className="fmail-wb-item">
+                <span className="fmail-wb-item-meta">
+                  草稿待确认（{c.challengeCount} 项风险提示 · 有效期至 {formatUpdatedAt(c.expiresAt)}）
+                </span>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  data-variant="accent"
+                  onClick={() => onOpenDraft?.(c.draftId)}
+                >
+                  前往确认
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="fmail-wb-grid">
         <div className="fmail-wb-stat">
@@ -407,6 +607,32 @@ export function TodayWorkbench({
                       <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
                         阅读
                       </button>
+                      <div className="fmail-snooze-wrap">
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={busyId === msg.id}
+                          aria-expanded={snoozeOpenMsgId === msg.id}
+                          onClick={() => setSnoozeOpenMsgId((prev) => (prev === msg.id ? null : msg.id))}
+                        >
+                          延后
+                        </button>
+                        {snoozeOpenMsgId === msg.id ? (
+                          <div className="fmail-snooze-popover" role="menu" aria-label="选择延后时间">
+                            {buildTodaySnoozePresets().map((preset) => (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                role="menuitem"
+                                className="fmail-snooze-option"
+                                onClick={() => void handleSnoozeFocusMessage(msg.id, preset.iso)}
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
@@ -426,7 +652,12 @@ export function TodayWorkbench({
 
           <section className="fmail-wb-card" aria-label="到期待办">
             <div className="fmail-wb-card-head">
-              <h4 className="fmail-wb-card-title">今日与逾期待办</h4>
+              <div className="fmail-batch-actions">
+                <h4 className="fmail-wb-card-title">今日与逾期待办</h4>
+                <span className="fmail-badge" data-tone={plannedTodayCount >= 5 ? 'warn' : undefined}>
+                  今日已排期 {plannedTodayCount} / 5
+                </span>
+              </div>
               <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>全部待办</button>
             </div>
             {todayTodos.length === 0 ? (

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
+import { TemplatesPanel } from './TemplatesPanel.tsx';
 import type { MailSharedStore } from './types.ts';
 
 interface KnowledgeCard {
@@ -8,17 +9,21 @@ interface KnowledgeCard {
   title: string;
   summary: string;
   tags: string[];
+  sourceMessageId?: string | null;
   status: 'draft' | 'confirmed' | 'archived';
   version: number;
 }
 
 export interface KnowledgeWorkbenchProps {
   store: MailSharedStore;
+  onOpenMessage?: (folderId: string, messageId: string) => void;
 }
 
-export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
-  const [subTab, setSubTab] = React.useState<'cards' | 'rules'>('cards');
+export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchProps) {
+  const [subTab, setSubTab] = React.useState<'cards' | 'rules' | 'templates'>('cards');
   const [cards, setCards] = React.useState<KnowledgeCard[]>([]);
+  const [statusFilter, setStatusFilter] = React.useState<'all' | KnowledgeCard['status']>('all');
+  const [kindFilter, setKindFilter] = React.useState<'all' | KnowledgeCard['kind']>('all');
   const [title, setTitle] = React.useState('');
   const [summary, setSummary] = React.useState('');
   const [kind, setKind] = React.useState<KnowledgeCard['kind']>('summary');
@@ -150,16 +155,54 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
         >
           优先级规则
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'templates'}
+          className="fmail-workspace-tab"
+          data-active={subTab === 'templates' ? 'true' : 'false'}
+          onClick={() => setSubTab('templates')}
+        >
+          办公模板
+        </button>
       </div>
 
       {subTab === 'rules' ? (
         <PriorityRulesPanel store={store} />
+      ) : subTab === 'templates' ? (
+        <TemplatesPanel store={store} />
       ) : (
         <section className="fmail-wb-card">
           <div className="fmail-wb-card-head">
             <div>
               <h3 className="fmail-wb-card-title">邮件知识卡片</h3>
               <p className="fmail-wb-item-meta">草稿确认（confirmed）后方可被对话检索引用；编辑已确认卡片将自动退回草稿。</p>
+            </div>
+            <div className="fmail-batch-actions">
+              <select
+                className="fmail-wb-select"
+                aria-label="筛选知识状态"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | KnowledgeCard['status'])}
+              >
+                <option value="all">全部状态</option>
+                <option value="draft">草稿</option>
+                <option value="confirmed">已确认</option>
+                <option value="archived">已归档</option>
+              </select>
+              <select
+                className="fmail-wb-select"
+                aria-label="筛选知识类型"
+                value={kindFilter}
+                onChange={(e) => setKindFilter(e.target.value as 'all' | KnowledgeCard['kind'])}
+              >
+                <option value="all">全部类型</option>
+                <option value="summary">摘要</option>
+                <option value="decision">决策</option>
+                <option value="fact">事实</option>
+                <option value="process">流程</option>
+                <option value="contact_note">联系人备注</option>
+              </select>
             </div>
           </div>
 
@@ -179,11 +222,17 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
 
           {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-          {cards.length === 0 ? (
-            <p className="fmail-wb-item-meta">尚未沉淀知识卡片。</p>
-          ) : (
+          {(() => {
+            const visibleCards = cards.filter((c) => (
+              (statusFilter === 'all' || c.status === statusFilter)
+              && (kindFilter === 'all' || c.kind === kindFilter)
+            ));
+            if (visibleCards.length === 0) {
+              return <p className="fmail-wb-item-meta">{cards.length === 0 ? '尚未沉淀知识卡片。' : '当前筛选条件下无匹配卡片。'}</p>;
+            }
+            return (
             <ul className="fmail-wb-list" role="list">
-              {cards.map((card) => (
+              {visibleCards.map((card) => (
                 <li key={card.id} className="fmail-wb-item">
                   {editingCard?.id === card.id ? (
                     <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveEdit(e)}>
@@ -215,6 +264,15 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
                         ) : null}
                       </div>
                       <div className="fmail-batch-actions">
+                        {card.sourceMessageId && onOpenMessage ? (
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            onClick={() => onOpenMessage('', card.sourceMessageId!)}
+                          >
+                            查看来源邮件
+                          </button>
+                        ) : null}
                         {card.status !== 'archived' ? (
                           <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(card)}>
                             编辑
@@ -236,7 +294,8 @@ export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
                 </li>
               ))}
             </ul>
-          )}
+            );
+          })()}
         </section>
       )}
     </div>

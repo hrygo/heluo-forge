@@ -18,19 +18,19 @@ description: 在对话中查询、汇总、研判小原邮件（今日聚焦、�
 - 了解连接状态 / 未读 / 待回执概况 → `forge_mail_status`
 - 查看今日聚焦三视图（今天 / 等待中 / 持续跟踪）、P0/P1 来信与临期派单 → `forge_mail_today`
 - 读取最新已归档晨报或实时确定性晨报摘要 → `forge_mail_briefing`
-- 按关键词或优先级查找邮件 / 待办 / 已确认知识 → `forge_mail_search`
-- 阅读单封邮件或同线索正文上下文（附带 `replied`、安全实体与研判） → 先拿 `messageId`，再调 `forge_mail_read_context`
+- 按关键词、优先级、方向（`inbound`/`outbound`）、附件或未读查找邮件 / 待办 / 已确认知识 → `forge_mail_search`
+- 阅读单封邮件或同线索正文上下文（含 `replied`、附件元数据、`recallStatus`、安全实体、`senderDomain` 与研判） → 先拿 `messageId`，再调 `forge_mail_read_context`
 - 查看待办（含 `waiting` 等待桶） → `forge_mail_todos`
-- 查看已确认知识卡片、优先级规则与可选办公模板 → `forge_mail_knowledge`
+- 查看已确认知识卡片、优先级规则与可选办公模板（内置 + 自定义） → `forge_mail_knowledge`
 
 ## 3. 安全与写入边界
 
-- 全部邮件工具均为**只读**，严禁声称已发送、已回复、已删除或已修改邮件/待办/回执。
-- 用户要求写信、回复、发送审批、调整优先级规则、确认回执或套用模板时，引导其使用卡片按钮或左侧「小原邮件」工作台完成人工确认。
+- 全部邮件工具均为**只读**，严禁声称已发送、已回复、已撤回、已删除或已修改邮件/待办/回执/模板。
+- 用户要求写信、回复、附件预览下载、发后撤回、发送审批、调整优先级规则、确认/免回回执或维护自定义模板时，引导其使用对话卡片、三区快捷浮窗或左侧「小原邮件」工作台完成人工确认。
 - 若 `forge_mail_read_context` 返回 `DLP_CONFIRM_REQUIRED`、`DLP_BLOCKED` 或 `SAFETY_UNAVAILABLE`，如实转达安全阻断原因，不得要求用户贴出凭据或绕过策略。
 
 ## 4. 按需参考（冷层文档）
 
-- 查询、三视图与协同实体说明：`references/query-and-triage.md`
-- 确定性晨报与外发回执追踪：`references/briefing-and-commitments.md`
-- 安全边界、登录引导与办公模板：`references/security-and-drafting.md`
+- 查询、结构化筛选、三视图与协同实体说明：`references/query-and-triage.md`
+- 确定性晨报、今日驾驶舱与外发回执追踪：`references/briefing-and-commitments.md`
+- 安全边界、发后撤回、附件下载与办公模板：`references/security-and-drafting.md`

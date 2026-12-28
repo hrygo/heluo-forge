@@ -417,6 +417,8 @@ export interface MailStoreSnapshot {
   statusMessage: string;
   quickOverlayOpen?: boolean;
   pendingNavigation?: MailPendingNavigation | null;
+  priorityUnreadCount?: number;
+  outstandingCommitmentsCount?: number;
 }
 
 export interface MailSharedStore {

@@ -308,9 +308,20 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
         {items.length > 0 ? (
           <ul className="fmail-chat-list" role="list">
             {items.map((item, idx) => (
-              <li key={String(item.id ?? idx)} className="fmail-chat-row-btn">
-                <span className="fmail-chat-row-title">{String(item.title ?? '')}</span>
-                <span>{String(item.dueDate ?? item.priority ?? '')}</span>
+              <li key={String(item.id ?? idx)} className="fmail-chat-row-item">
+                <div className="fmail-chat-row-btn">
+                  <span className="fmail-chat-row-title">{String(item.title ?? '')}</span>
+                  <span>{String(item.dueDate ?? item.priority ?? '')}</span>
+                </div>
+                {item.messageId ? (
+                  <button
+                    type="button"
+                    className="fmail-chat-btn"
+                    onClick={() => navigateMail(item as { messageId?: string; messageFolderId?: string })}
+                  >
+                    原信
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -327,7 +338,19 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
           <h4 className="fmail-chat-card-title">知识卡片（{Number(meta.cardCount ?? cards.length)}）</h4>
-          <span className="fmail-chat-card-meta">规则 {Number(meta.ruleCount ?? 0)} 条</span>
+          <div className="fmail-chat-card-actions">
+            <span className="fmail-chat-card-meta">规则 {Number(meta.ruleCount ?? 0)} 条</span>
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              onClick={() => {
+                store.requestNavigation?.({ view: 'knowledge' });
+                store.openMailPanel?.();
+              }}
+            >
+              打开知识库
+            </button>
+          </div>
         </div>
         {cards.length > 0 ? (
           <ul className="fmail-chat-list" role="list">
@@ -376,10 +399,20 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
         <p className="fmail-chat-card-meta">
           共 {Number(meta.messageCount ?? 1)} 封
           {meta.replied === true ? ' · 已回复' : ''}
+          {Number(meta.attachmentCount ?? 0) > 0 ? ` · 附件 ${Number(meta.attachmentCount)}` : ''}
+          {meta.recallStatus ? ` · 撤回状态 ${String(meta.recallStatus)}` : ''}
           {meta.truncated ? ' · 正文已按安全预算截断' : ''}
         </p>
-        {entities.length > 0 ? (
+        {(meta.senderDomain && typeof meta.senderDomain === 'object') || entities.length > 0 ? (
           <div className="fmail-chat-card-actions">
+            {meta.senderDomain && typeof meta.senderDomain === 'object' ? (
+              <span
+                className="fmail-auth-pill"
+                data-tone={(meta.senderDomain as { scope?: string }).scope === 'external' ? 'warn' : undefined}
+              >
+                {String((meta.senderDomain as { label?: string }).label ?? '')}
+              </span>
+            ) : null}
             {entities.map((ent, idx) => (
               <span key={`${String(ent.kind ?? 'ent')}:${idx}`} className="fmail-auth-pill">
                 {String(ent.value ?? ent.label ?? '')}

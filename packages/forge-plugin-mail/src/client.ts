@@ -9,6 +9,7 @@ import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
 import { GlobalSearchModal } from './ui/GlobalSearchModal.tsx';
+import { KnowledgeWorkbench } from './ui/KnowledgeWorkbench.tsx';
 import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
 import { MAIL_AUTH_TURN_KEY, MailAuthTurnCard, mailAuthTurnDefinition, MailToolViewCard } from './ui/MailChatCards.tsx';
 import { MailList } from './ui/MailList.tsx';
@@ -18,6 +19,8 @@ import { RecallModal } from './ui/RecallModal.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
 import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
+import { TemplatesPanel } from './ui/TemplatesPanel.tsx';
+import { TodayWorkbench } from './ui/TodayWorkbench.tsx';
 import type { BootstrapSnapshot, MailPendingNavigation, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
@@ -797,6 +800,7 @@ export {
   DraftsPanel,
   FolderPicker,
   GlobalSearchModal,
+  KnowledgeWorkbench,
   MailAuthOnboardingCard,
   MailAuthTurnCard,
   MailList,
@@ -807,5 +811,7 @@ export {
   RecipientPicker,
   SendJobStatus,
   Settings,
+  TemplatesPanel,
+  TodayWorkbench,
   mailAuthTurnDefinition,
 };

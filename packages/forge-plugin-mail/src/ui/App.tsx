@@ -1189,7 +1189,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       ) : activeTab === 'todos' && isConnected ? (
         <TodosPanel store={store} onOpenMessage={openMessageFromOtherView} />
       ) : activeTab === 'knowledge' && isConnected ? (
-        <KnowledgeWorkbench store={store} />
+        <KnowledgeWorkbench store={store} onOpenMessage={openMessageFromOtherView} />
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>
         <section className="fmail-list-col" aria-label="邮件列表栏">
