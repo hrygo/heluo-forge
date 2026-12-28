@@ -1,0 +1,1 @@
+- 统一小原邮件、PPT 汇报、云文档与 EGM 插件图标的品牌色 token（浅底/插件图标 #2563EB → #0284C7 → #0891B2，深底展示 #2563EB → #00D2FE → #00F5FF），移除 PPT 浅底方块与邮件/云文档 currentColor 描边并保留各插件语义图形与 EGM 原始几何，同步更新 cyber-long/manifest.json（#1311）。
