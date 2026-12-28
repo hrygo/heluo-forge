@@ -5,6 +5,7 @@ import {
   type MailSettings,
   type MailSharedStore,
 } from './types.ts';
+import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 
 export interface SettingsProps {
   store: MailSharedStore;
@@ -55,8 +56,14 @@ export function Settings({ store }: SettingsProps) {
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
+  React.useEffect(() => {
+    if (!snap.initialized) void store.refreshBootstrap();
+  }, [snap.initialized, store]);
+
   const auth = snap.bootstrap?.auth ?? null;
   const connected = auth?.state === 'connected';
+
+  useAuthorizingPolling(auth?.state, store);
 
   React.useEffect(() => {
     if (!connected) return undefined;

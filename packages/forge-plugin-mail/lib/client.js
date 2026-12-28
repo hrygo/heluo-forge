@@ -50,10 +50,10 @@ __export(client_exports, {
   injectMailStyles: () => injectMailStyles
 });
 module.exports = __toCommonJS(client_exports);
-var React11 = __toESM(require("react"), 1);
+var React12 = __toESM(require("react"), 1);
 
 // src/ui/App.tsx
-var React9 = __toESM(require("react"), 1);
+var React10 = __toESM(require("react"), 1);
 
 // src/ui/Compose.tsx
 var React3 = __toESM(require("react"), 1);
@@ -834,6 +834,8 @@ function authCopyFor(auth, iamDenied) {
         return { text: "\u767B\u5F55\u7A97\u53E3\u5DF2\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u5C1D\u8BD5\u3002", actionLabel: "\u91CD\u65B0\u767B\u5F55", mode: "start" };
       case "network":
         return { text: "\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u8BF7\u68C0\u67E5\u529E\u516C\u7F51\u7EDC\u6216 VPN \u540E\u91CD\u8BD5\u3002", actionLabel: "\u91CD\u8BD5", mode: "start" };
+      case "transport-unavailable":
+        return { text: "\u90AE\u7BB1\u8FDE\u63A5\u6821\u9A8C\u6216\u672C\u5730\u4F1A\u8BDD\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5\uFF1B\u5982\u6301\u7EED\u5931\u8D25\u8BF7\u91CD\u542F\u5E94\u7528\u3002", actionLabel: "\u91CD\u8BD5", mode: "start" };
       default:
         return { text: "\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\uFF0C\u5F00\u59CB\u67E5\u770B\u4F01\u4E1A\u90AE\u4EF6\u3002", actionLabel: "\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1", mode: "start" };
     }
@@ -860,7 +862,7 @@ function resolveStatusTone(auth, iamDenied) {
   if (!auth) return "neutral";
   if (auth.state === "authorizing") return "info";
   if (auth.state === "needs-login") {
-    if (auth.reason === "cancelled" || auth.reason === "timeout" || auth.reason === "network" || auth.reason === "session-expired") {
+    if (auth.reason === "cancelled" || auth.reason === "timeout" || auth.reason === "network" || auth.reason === "session-expired" || auth.reason === "transport-unavailable") {
       return "warn";
     }
     return "neutral";
@@ -973,6 +975,13 @@ function ConnectCard({
   onRefresh
 }) {
   const [submitting, setSubmitting] = React4.useState(false);
+  const mountedRef = React4.useRef(true);
+  React4.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   React4.useEffect(() => {
     setSubmitting(false);
   }, [auth?.state, auth?.reason, iamDenied]);
@@ -998,7 +1007,10 @@ function ConnectCard({
   const handleStart = () => {
     if (submitting) return;
     setSubmitting(true);
-    onStartAuth();
+    void Promise.resolve(onStartAuth()).catch(() => {
+    }).finally(() => {
+      if (mountedRef.current) setSubmitting(false);
+    });
   };
   return /* @__PURE__ */ jsx("div", { className: "fmail-root fmail-auth-stage", children: /* @__PURE__ */ jsxs("section", { className: "fmail-auth-card", "aria-labelledby": "fmail-connect-heading", children: [
     /* @__PURE__ */ jsxs("header", { className: "fmail-auth-header", children: [
@@ -1603,45 +1615,11 @@ function SendJobStatus({ jobs, store, onJobUpdated, onDraftReopen }) {
   }) });
 }
 
-// src/ui/App.tsx
-function App({ store, panelActive = true, onOpenSettings }) {
-  const [snap, setSnap] = React9.useState(() => store.getSnapshot());
-  const [folders, setFolders] = React9.useState([]);
-  const [activeFolderId, setActiveFolderId] = React9.useState("");
-  const [messages, setMessages] = React9.useState([]);
-  const [nextCursor, setNextCursor] = React9.useState(null);
-  const [loadingMore, setLoadingMore] = React9.useState(false);
-  const [selectedId, setSelectedId] = React9.useState(null);
-  const [detail, setDetail] = React9.useState(null);
-  const [loadingList, setLoadingList] = React9.useState(false);
-  const [loadingDetail, setLoadingDetail] = React9.useState(false);
-  const [syncing, setSyncing] = React9.useState(false);
-  const [mobileView, setMobileView] = React9.useState("list");
-  const [composeDraft, setComposeDraft] = React9.useState(null);
-  const [jobs, setJobs] = React9.useState([]);
-  const [draftsOpen, setDraftsOpen] = React9.useState(false);
-  const [drafts, setDrafts] = React9.useState([]);
-  const [loadingDrafts, setLoadingDrafts] = React9.useState(false);
-  const [draftsError, setDraftsError] = React9.useState("");
-  const headingRef = React9.useRef(null);
-  const loginButtonRef = React9.useRef(null);
-  const prevAuthState = React9.useRef(null);
-  const composeDraftRef = React9.useRef(null);
-  React9.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+// src/ui/use-authorizing-polling.ts
+var React9 = __toESM(require("react"), 1);
+function useAuthorizingPolling(authState, store) {
   React9.useEffect(() => {
-    void store.refreshBootstrap();
-  }, [store]);
-  React9.useEffect(() => {
-    if (!snap.statusMessage) return void 0;
-    const timer = window.setTimeout(() => store.announce(""), 3500);
-    return () => window.clearTimeout(timer);
-  }, [snap.statusMessage, store]);
-  composeDraftRef.current = composeDraft;
-  const auth = snap.bootstrap?.auth ?? null;
-  const isConnected = !snap.iamDenied && auth?.state === "connected";
-  const isExpired = !snap.iamDenied && auth?.state === "needs-login" && auth.reason === "session-expired";
-  React9.useEffect(() => {
-    if (auth?.state !== "authorizing") return;
+    if (authState !== "authorizing") return void 0;
     const deadline = Date.now() + 3e5;
     let timer = 0;
     const onVis = () => {
@@ -1662,8 +1640,48 @@ function App({ store, panelActive = true, onOpenSettings }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [auth?.state, store]);
-  React9.useEffect(() => {
+  }, [authState, store]);
+}
+
+// src/ui/App.tsx
+function App({ store, panelActive = true, onOpenSettings }) {
+  const [snap, setSnap] = React10.useState(() => store.getSnapshot());
+  const [folders, setFolders] = React10.useState([]);
+  const [activeFolderId, setActiveFolderId] = React10.useState("");
+  const [messages, setMessages] = React10.useState([]);
+  const [nextCursor, setNextCursor] = React10.useState(null);
+  const [loadingMore, setLoadingMore] = React10.useState(false);
+  const [selectedId, setSelectedId] = React10.useState(null);
+  const [detail, setDetail] = React10.useState(null);
+  const [loadingList, setLoadingList] = React10.useState(false);
+  const [loadingDetail, setLoadingDetail] = React10.useState(false);
+  const [syncing, setSyncing] = React10.useState(false);
+  const [mobileView, setMobileView] = React10.useState("list");
+  const [composeDraft, setComposeDraft] = React10.useState(null);
+  const [jobs, setJobs] = React10.useState([]);
+  const [draftsOpen, setDraftsOpen] = React10.useState(false);
+  const [drafts, setDrafts] = React10.useState([]);
+  const [loadingDrafts, setLoadingDrafts] = React10.useState(false);
+  const [draftsError, setDraftsError] = React10.useState("");
+  const headingRef = React10.useRef(null);
+  const loginButtonRef = React10.useRef(null);
+  const prevAuthState = React10.useRef(null);
+  const composeDraftRef = React10.useRef(null);
+  React10.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React10.useEffect(() => {
+    void store.refreshBootstrap();
+  }, [store]);
+  React10.useEffect(() => {
+    if (!snap.statusMessage) return void 0;
+    const timer = window.setTimeout(() => store.announce(""), 3500);
+    return () => window.clearTimeout(timer);
+  }, [snap.statusMessage, store]);
+  composeDraftRef.current = composeDraft;
+  const auth = snap.bootstrap?.auth ?? null;
+  const isConnected = !snap.iamDenied && auth?.state === "connected";
+  const isExpired = !snap.iamDenied && auth?.state === "needs-login" && auth.reason === "session-expired";
+  useAuthorizingPolling(auth?.state, store);
+  React10.useEffect(() => {
     if (!isConnected) {
       detailReqIdRef.current += 1;
       listReqIdRef.current += 1;
@@ -1678,7 +1696,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       setComposeDraft(null);
     }
   }, [isConnected, snap.iamDenied]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     const nextState = auth?.state ?? null;
     if (prevAuthState.current === "authorizing" && nextState === "connected") {
       store.announce("\u4F01\u4E1A\u90AE\u7BB1\u5DF2\u8FDE\u63A5");
@@ -1689,16 +1707,16 @@ function App({ store, panelActive = true, onOpenSettings }) {
     }
     prevAuthState.current = nextState;
   }, [auth?.reason, auth?.state, store]);
-  const activeFolderIdRef = React9.useRef(activeFolderId);
+  const activeFolderIdRef = React10.useRef(activeFolderId);
   activeFolderIdRef.current = activeFolderId;
-  const nextCursorRef = React9.useRef(null);
-  const listReqIdRef = React9.useRef(0);
-  const detailReqIdRef = React9.useRef(0);
-  const creatingDraftRef = React9.useRef(false);
-  const syncingRef = React9.useRef(false);
-  const autoSyncRef = React9.useRef(false);
-  const draftsSeqRef = React9.useRef(0);
-  const loadFolderMessages = React9.useCallback(async (folderId, cursor = null, append = false) => {
+  const nextCursorRef = React10.useRef(null);
+  const listReqIdRef = React10.useRef(0);
+  const detailReqIdRef = React10.useRef(0);
+  const creatingDraftRef = React10.useRef(false);
+  const syncingRef = React10.useRef(false);
+  const autoSyncRef = React10.useRef(false);
+  const draftsSeqRef = React10.useRef(0);
+  const loadFolderMessages = React10.useCallback(async (folderId, cursor = null, append = false) => {
     const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
     if (append) setLoadingMore(true);
     else setLoadingList(true);
@@ -1730,7 +1748,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       }
     }
   }, [store]);
-  const loadMailbox = React9.useCallback(async () => {
+  const loadMailbox = React10.useCallback(async () => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch("/folders"),
       store.apiFetch("/send-jobs?limit=5")
@@ -1749,7 +1767,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     store.announce("\u6587\u4EF6\u5939\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     return null;
   }, [loadFolderMessages, store]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     if (!isConnected) {
       autoSyncRef.current = false;
       return void 0;
@@ -1772,7 +1790,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       cancelled = true;
     };
   }, [isConnected, loadMailbox, store]);
-  const openMessage = React9.useCallback(async (id) => {
+  const openMessage = React10.useCallback(async (id) => {
     const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
     setMobileView("reader");
@@ -1790,7 +1808,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [store]);
-  const handleSync = React9.useCallback(async () => {
+  const handleSync = React10.useCallback(async () => {
     if (syncingRef.current || !isConnected) return;
     syncingRef.current = true;
     setSyncing(true);
@@ -1807,7 +1825,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       setSyncing(false);
     }
   }, [isConnected, loadMailbox, store]);
-  const openDraftById = React9.useCallback(async (draftId) => {
+  const openDraftById = React10.useCallback(async (draftId) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return false;
@@ -1824,7 +1842,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     setComposeDraft(res.data);
     return true;
   }, [store]);
-  const openDraftFor = React9.useCallback(async (kind, sourceMessageId) => {
+  const openDraftFor = React10.useCallback(async (kind, sourceMessageId) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return;
@@ -1855,7 +1873,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       creatingDraftRef.current = false;
     }
   }, [store]);
-  const refreshDrafts = React9.useCallback(async () => {
+  const refreshDrafts = React10.useCallback(async () => {
     const seq = ++draftsSeqRef.current;
     setLoadingDrafts(true);
     setDraftsError("");
@@ -1869,11 +1887,11 @@ function App({ store, panelActive = true, onOpenSettings }) {
     }
     setLoadingDrafts(false);
   }, [store]);
-  const showDrafts = React9.useCallback(() => {
+  const showDrafts = React10.useCallback(() => {
     setDraftsOpen(true);
     void refreshDrafts();
   }, [refreshDrafts]);
-  const changeFolder = React9.useCallback((nextId) => {
+  const changeFolder = React10.useCallback((nextId) => {
     if (nextId === activeFolderIdRef.current) return;
     detailReqIdRef.current += 1;
     activeFolderIdRef.current = nextId;
@@ -1885,12 +1903,12 @@ function App({ store, panelActive = true, onOpenSettings }) {
     setNextCursor(null);
     void loadFolderMessages(nextId);
   }, [loadFolderMessages]);
-  const loadMoreMessages = React9.useCallback(() => {
+  const loadMoreMessages = React10.useCallback(() => {
     const cursor = nextCursorRef.current;
     if (!cursor || loadingMore) return;
     void loadFolderMessages(activeFolderIdRef.current, cursor, true);
   }, [loadFolderMessages, loadingMore]);
-  React9.useEffect(() => {
+  React10.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
     const onKeyDown = (event) => {
       if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1935,7 +1953,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
         offline: false,
         headingRef,
         loginButtonRef,
-        onStartAuth: () => void store.startAuth(),
+        onStartAuth: () => store.startAuth(),
         onCancelAuth: () => void store.cancelAuth(),
         onRefresh: () => void store.refreshBootstrap()
       }
@@ -1952,7 +1970,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
         offline: snap.offline,
         headingRef,
         loginButtonRef,
-        onStartAuth: () => void store.startAuth(),
+        onStartAuth: () => store.startAuth(),
         onCancelAuth: () => void store.cancelAuth(),
         onRefresh: () => void store.refreshBootstrap()
       }
@@ -2053,7 +2071,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
 }
 
 // src/ui/Settings.tsx
-var React10 = __toESM(require("react"), 1);
+var React11 = __toESM(require("react"), 1);
 function settingsDirty(current, saved) {
   if (!saved) return false;
   return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec) || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec) || Number(current.undoDelayMs) !== Number(saved.undoDelayMs);
@@ -2065,36 +2083,40 @@ function settingsSaveError(code) {
   return "\u4FDD\u5B58\u8BBE\u7F6E\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
 }
 function Settings({ store }) {
-  const [snap, setSnap] = React10.useState(() => store.getSnapshot());
-  const [settings, setSettings] = React10.useState({
+  const [snap, setSnap] = React11.useState(() => store.getSnapshot());
+  const [settings, setSettings] = React11.useState({
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
     updatedAt: null
   });
-  const [savedSettings, setSavedSettings] = React10.useState(null);
-  const [bindings, setBindings] = React10.useState([]);
-  const [protectedList, setProtectedList] = React10.useState({
+  const [savedSettings, setSavedSettings] = React11.useState(null);
+  const [bindings, setBindings] = React11.useState([]);
+  const [protectedList, setProtectedList] = React11.useState({
     status: "ready",
     version: 1,
     recipientsText: "",
     available: true
   });
-  const [newName, setNewName] = React10.useState("");
-  const [newEmail, setNewEmail] = React10.useState("");
-  const [busy, setBusy] = React10.useState(false);
-  const [notice, setNotice] = React10.useState("");
-  const mountedRef = React10.useRef(true);
-  React10.useEffect(() => {
+  const [newName, setNewName] = React11.useState("");
+  const [newEmail, setNewEmail] = React11.useState("");
+  const [busy, setBusy] = React11.useState(false);
+  const [notice, setNotice] = React11.useState("");
+  const mountedRef = React11.useRef(true);
+  React11.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
-  React10.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React11.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React11.useEffect(() => {
+    if (!snap.initialized) void store.refreshBootstrap();
+  }, [snap.initialized, store]);
   const auth = snap.bootstrap?.auth ?? null;
   const connected = auth?.state === "connected";
-  React10.useEffect(() => {
+  useAuthorizingPolling(auth?.state, store);
+  React11.useEffect(() => {
     if (!connected) return void 0;
     let cancelled = false;
     void (async () => {
@@ -2468,6 +2490,34 @@ function createMailStore(apiBase = API_PREFIX) {
             }
           }
         });
+      } else if (code === "MAIL_NOT_BOUND" && snapshot.bootstrap) {
+        const reason = typeof errObj?.details?.reason === "string" ? errObj.details.reason : null;
+        if (reason === "account-mismatch" || reason === "email-unmapped" || reason === "config-missing" || reason === "transport-unavailable") {
+          emit({
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              auth: {
+                ...snapshot.bootstrap.auth,
+                state: "unavailable",
+                reason,
+                lastVerifiedAt: null
+              }
+            }
+          });
+        } else if (reason === "initial" || reason === "session-expired" || reason === "cancelled" || reason === "timeout" || reason === "network") {
+          emit({
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              auth: {
+                ...snapshot.bootstrap.auth,
+                state: "needs-login",
+                reason
+              }
+            }
+          });
+        }
       }
       return { ok: false, status: response.status, code };
     }
@@ -2553,7 +2603,7 @@ function apply(ctx) {
   let styleDisposer = null;
   const slotDisposers = [];
   function MailIcon({ size = 16 }) {
-    return React11.createElement(
+    return React12.createElement(
       "svg",
       {
         xmlns: "http://www.w3.org/2000/svg",
@@ -2567,30 +2617,30 @@ function apply(ctx) {
         strokeLinejoin: "round",
         "aria-hidden": true
       },
-      React11.createElement("rect", { key: "body", x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
-      React11.createElement("path", { key: "flap", d: "M2.5 4.25 8 8.5l5.5-4.25" })
+      React12.createElement("rect", { key: "body", x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
+      React12.createElement("path", { key: "flap", d: "M2.5 4.25 8 8.5l5.5-4.25" })
     );
   }
   function SidebarExpiredBadge() {
-    const [snap, setSnap] = React11.useState(() => store.getSnapshot());
-    React11.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const [snap, setSnap] = React12.useState(() => store.getSnapshot());
+    React12.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
     const auth = snap.bootstrap?.auth;
     if (auth?.state === "needs-login" && auth.reason === "session-expired") {
-      return React11.createElement("span", { className: "fmail-badge" }, "\u9700\u9A8C\u8BC1");
+      return React12.createElement("span", { className: "fmail-badge" }, "\u9700\u9A8C\u8BC1");
     }
     return null;
   }
   function MailMain(props) {
     const activePanelId = typeof props?.usePanelInfo === "function" ? props.usePanelInfo((info) => info.activePanelId) : null;
     const active = typeof props?.usePanelInfo === "function" ? activePanelId === MAIN_PANEL_KEY : true;
-    return React11.createElement(App, {
+    return React12.createElement(App, {
       store,
       panelActive: active,
       onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : void 0
     });
   }
   function SettingsSection() {
-    return React11.createElement(Settings, { store });
+    return React12.createElement(Settings, { store });
   }
   function injectSlot(name, setup, optional = false) {
     try {

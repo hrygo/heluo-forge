@@ -37,6 +37,7 @@ export function createKeepaliveRunner({
   onAlive = () => {},
   onInconclusive = () => {},
   onApiRejected,
+  onAccountMismatch = () => {},
   onSessionExpired = () => {},
   isActive = () => true,
   setTimer = (fn, ms) => {
@@ -92,6 +93,11 @@ export function createKeepaliveRunner({
           onAlive(renewed);
           scheduleNext(1);
           return { status: 'renewed' };
+        }
+        if (renewed?.code === 'AUTH_ACCOUNT_MISMATCH') {
+          stop();
+          onAccountMismatch();
+          return { status: 'account-mismatch' };
         }
         if (renewed?.code === 'AUTH_INTERACTIVE_REQUIRED') {
           stop();

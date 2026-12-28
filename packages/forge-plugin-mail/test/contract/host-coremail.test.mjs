@@ -15,14 +15,14 @@ function makeMemoryCredentials() {
   const store = new Map();
   return {
     store,
-    async get(key) {
-      return store.has(key) ? store.get(key) : null;
+    async resolve(key) {
+      return store.has(key) ? { value: store.get(key), source: 'memory' } : undefined;
     },
     async set(key, value) {
       if (typeof value !== 'string' || value.length === 0) throw new Error('non-empty string required');
       store.set(key, value);
     },
-    async delete(key) {
+    async unset(key) {
       store.delete(key);
     },
   };
@@ -60,6 +60,37 @@ test('M2-A1: session-store persists single versioned JSON string under mail_sess
   const corrupt = await store.read(HASH);
   assert.equal(corrupt.status, 'unavailable');
   assert.ok(creds.store.has(ref));
+
+  // Non-string resolved.value -> fail-closed as corrupted.
+  const nonStringStore = createMailSessionStore({
+    getCredentials: () => ({
+      async resolve() { return { value: 12345, source: 'memory' }; },
+      async set() {},
+      async unset() {},
+    }),
+  });
+  assert.deepEqual(await nonStringStore.read(HASH), { status: 'unavailable', reason: 'corrupted', session: null });
+
+  // remove() calls unset().
+  assert.equal(await store.remove(HASH), true);
+  assert.equal(creds.store.has(ref), false);
+
+  // Legacy { get, set, delete } without resolve() is rejected (single authoritative contract).
+  const legacyCreds = {
+    async get() { return null; },
+    async set() {},
+    async delete() {},
+  };
+  const legacyStore = createMailSessionStore({ getCredentials: () => legacyCreds });
+  assert.deepEqual(await legacyStore.write(HASH, {
+    sid: 'sid_legacy',
+    cookieString: 'Coremail.sid=sid_legacy',
+    auth: null,
+    canonicalEmail: addr('alice'),
+    updatedAt: '2026-12-26T08:00:00.000Z',
+  }), { ok: false, reason: 'credentials-missing' });
+  assert.deepEqual(await legacyStore.read(HASH), { status: 'unavailable', reason: 'credentials-missing', session: null });
+  assert.equal(await legacyStore.remove(HASH), false);
 });
 
 test('M2-A2: keepalive 3-state triage never refreshes on network/inconclusive and expires on AUTH_INTERACTIVE_REQUIRED', async () => {
@@ -201,9 +232,9 @@ test('EGM regression: reset() invalidates stale in-flight auth via sessionEpoch 
   const aliceMixed = ['Alice', 'Corp.Test'].join('@');
   const sessionStore = createMailSessionStore({
     getCredentials: () => ({
-      get: async (k) => creds.get(k) ?? null,
+      resolve: async (k) => (creds.has(k) ? { value: creds.get(k), source: 'memory' } : undefined),
       set: async (k, v) => { creds.set(k, v); },
-      delete: async (k) => { creds.delete(k); },
+      unset: async (k) => { creds.delete(k); },
     }),
   });
   const transport = createHostCoremailTransport({
@@ -448,4 +479,322 @@ test('host-coremail supports var.mainEmail/primaryEmail owner fields and emits r
   const dumped = JSON.stringify(events);
   assert.ok(!dumped.includes('sid_secret_xyz'));
   assert.ok(!dumped.includes(addr('alice')));
+});
+
+test('host-coremail verifyMailboxOwner sends optionalAttrIds, falls back on FA_INVALID_PARAMETERS, supports primary_email/user_at_domain, and separates network vs unavailable errors', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_verify_1',
+        cookieString: 'Coremail.sid=sid_verify_1',
+        auth: 'sid_verify_1',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_verify_1`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+
+  // 1. Primary payload includes optionalAttrIds; FA_INVALID_PARAMETERS triggers fallback to { attrIds: ['email'] }.
+  const seenBodies = [];
+  let mode = 'fallback-email';
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: async (_url, init) => {
+      const parsed = JSON.parse(String(init?.body ?? '{}'));
+      seenBodies.push(parsed);
+      if (mode === 'fallback-email') {
+        if (parsed.optionalAttrIds) {
+          return new Response(JSON.stringify({ code: 'FA_INVALID_PARAMETERS' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('alice') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (mode === 'primary-email-field') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { primary_email: addr('alice') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (mode === 'user-at-domain-field') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { user_at_domain: addr('alice') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (mode === 'api-rejected') {
+        return new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (mode === 'inconclusive') {
+        return new Response(JSON.stringify({ code: 'FA_UNKNOWN' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error('ECONNRESET');
+    },
+  });
+
+  const okFallback = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(okFallback.ok, true);
+  assert.deepEqual(seenBodies[0], {
+    attrIds: ['email'],
+    optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'],
+  });
+  assert.deepEqual(seenBodies[1], { attrIds: ['email'] });
+
+  // End-to-end restoreSession parity with { resolve, set, unset } provider shape.
+  transport.reset();
+  const restored = await transport.restoreSession(HASH);
+  assert.equal(restored.status, 'ok');
+  assert.equal(restored.session.sid, 'sid_verify_1');
+
+  // 2. Recognizes var.primary_email and var.user_at_domain.
+  mode = 'primary-email-field';
+  assert.equal((await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') })).ok, true);
+  mode = 'user-at-domain-field';
+  assert.equal((await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') })).ok, true);
+
+  // 3. api-rejected and health-inconclusive map to AUTH_UNAVAILABLE (not AUTH_NETWORK_UNREACHABLE).
+  mode = 'api-rejected';
+  assert.deepEqual(
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') }),
+    { ok: false, code: 'AUTH_UNAVAILABLE' },
+  );
+  seenBodies.length = 0;
+  mode = 'inconclusive';
+  assert.deepEqual(
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') }),
+    { ok: false, code: 'AUTH_UNAVAILABLE' },
+  );
+  assert.equal(seenBodies.length, 3);
+
+  // 4. Network error still maps to AUTH_NETWORK_UNREACHABLE without retrying.
+  seenBodies.length = 0;
+  mode = 'network-error';
+  assert.deepEqual(
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') }),
+    { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' },
+  );
+  assert.equal(seenBodies.length, 1);
+});
+
+test('regression: abortAuth cancels post-window verifyMailboxOwner/write without clearing existing valid session', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  let releaseVerify = null;
+  let verifyCalls = 0;
+  let sidCounter = 0;
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient: {
+      async authenticate() {
+        sidCounter += 1;
+        return {
+          ok: true,
+          sid: `sid_abort_${sidCounter}`,
+          cookieString: `Coremail.sid=sid_abort_${sidCounter}`,
+          auth: `sid_abort_${sidCounter}`,
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_abort_${sidCounter}`,
+        };
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition() {},
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes('func=user%3AgetAttrs')) {
+        verifyCalls += 1;
+        if (verifyCalls === 2) {
+          await new Promise((resolve) => { releaseVerify = resolve; });
+        }
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('alice') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  // First login succeeds and persists sid_abort_1.
+  assert.equal((await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') })).ok, true);
+  assert.equal((await sessionStore.read(HASH)).session.sid, 'sid_abort_1');
+
+  // Second login (revalidate) passes desktop window and blocks in verifyMailboxOwner.
+  const inflight = transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  await new Promise((r) => setTimeout(r, 10));
+  await transport.abortAuth({ accountHash: HASH });
+  releaseVerify?.();
+
+  const res = await inflight;
+  assert.deepEqual(res, { ok: false, code: 'AUTH_CANCELLED' });
+  // Must not persist sid_abort_2, and must preserve sid_abort_1 in store and memory.
+  assert.equal((await sessionStore.read(HASH)).session.sid, 'sid_abort_1');
+  assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
+});
+
+test('regression: readIdempotent propagates AUTH_ACCOUNT_MISMATCH on silent renewal and keepalive stops with onAccountMismatch', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const cleared = [];
+  let ownerEmail = addr('alice');
+  let folderStatus = 200;
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient: {
+      async authenticate() {
+        return {
+          ok: true,
+          sid: 'sid_mismatch_1',
+          cookieString: 'Coremail.sid=sid_mismatch_1',
+          auth: 'sid_mismatch_1',
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_mismatch_1`,
+        };
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition(h) { cleared.push(h); },
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes('func=user%3AgetAttrs')) {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: ownerEmail } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (folderStatus === 401) {
+        return new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  assert.equal((await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') })).ok, true);
+  folderStatus = 401;
+  ownerEmail = addr('wrong');
+  await assert.rejects(
+    () => transport.syncFolders({ accountId: `acc_${HASH}` }),
+    (err) => err?.code === 'AUTH_ACCOUNT_MISMATCH',
+  );
+  assert.deepEqual(cleared, [HASH]);
+  assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'api-rejected');
+
+  let mismatchCalls = 0;
+  let expiredCalls = 0;
+  const runner = createKeepaliveRunner({
+    intervalSec: 900,
+    ping: async () => ({ status: 'api-rejected' }),
+    onApiRejected: async () => ({ ok: false, code: 'AUTH_ACCOUNT_MISMATCH' }),
+    onAccountMismatch: () => { mismatchCalls += 1; },
+    onSessionExpired: () => { expiredCalls += 1; },
+    setTimer: () => ({ unref() {} }),
+    clearTimer: () => {},
+  });
+  assert.equal((await runner.runOnce()).status, 'account-mismatch');
+  assert.equal(mismatchCalls, 1);
+  assert.equal(expiredCalls, 0);
+  assert.equal(runner.isStopped(), true);
+});
+
+test('regression: abortAuth mid-write rolls back fresh login credential and restores prior session on revalidate', async () => {
+  const creds = makeMemoryCredentials();
+  const baseStore = createMailSessionStore({ getCredentials: () => creds });
+  let blockNextWrite = false;
+  let releaseWrite = null;
+  let writeStarted = null;
+  const sessionStore = {
+    read: (hash) => baseStore.read(hash),
+    remove: (hash) => baseStore.remove(hash),
+    async write(hash, record) {
+      if (blockNextWrite) {
+        blockNextWrite = false;
+        const written = await baseStore.write(hash, record);
+        writeStarted?.();
+        await new Promise((resolve) => { releaseWrite = resolve; });
+        return written;
+      }
+      return baseStore.write(hash, record);
+    },
+  };
+
+  let sidCounter = 0;
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient: {
+      async authenticate() {
+        sidCounter += 1;
+        return {
+          ok: true,
+          sid: `sid_midwrite_${sidCounter}`,
+          cookieString: `Coremail.sid=sid_midwrite_${sidCounter}`,
+          auth: `sid_midwrite_${sidCounter}`,
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_midwrite_${sidCounter}`,
+        };
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition() {},
+    },
+    fetchImpl: async (url) => {
+      if (String(url).includes('func=user%3AgetAttrs')) {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('alice') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    },
+  });
+
+  // 1. Fresh login cancelled mid-write must remove the committed credential so restart cannot restore it.
+  blockNextWrite = true;
+  let startedPromise = new Promise((resolve) => { writeStarted = resolve; });
+  const freshInflight = transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  await startedPromise;
+  await transport.abortAuth({ accountHash: HASH });
+  releaseWrite?.();
+  assert.deepEqual(await freshInflight, { ok: false, code: 'AUTH_CANCELLED' });
+  assert.equal((await baseStore.read(HASH)).status, 'absent');
+
+  // 2. Establish a valid session (sid_midwrite_2), then cancel a revalidate mid-write -> must restore sid_midwrite_2.
+  assert.equal((await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') })).ok, true);
+  assert.equal((await baseStore.read(HASH)).session.sid, 'sid_midwrite_2');
+
+  blockNextWrite = true;
+  startedPromise = new Promise((resolve) => { writeStarted = resolve; });
+  const revalInflight = transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  await startedPromise;
+  await transport.abortAuth({ accountHash: HASH });
+  releaseWrite?.();
+  assert.deepEqual(await revalInflight, { ok: false, code: 'AUTH_CANCELLED' });
+  assert.equal((await baseStore.read(HASH)).session.sid, 'sid_midwrite_2');
+  assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
 });

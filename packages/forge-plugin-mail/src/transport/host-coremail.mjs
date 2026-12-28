@@ -270,6 +270,7 @@ export function createHostCoremailTransport({
   let memorySession = null;
   let sessionEpoch = 0; // Incremented on reset() to invalidate in-flight auth/reads.
   let sessionVersion = 0; // Incremented on every memorySession mutation to prevent stale restoreSession overwrites.
+  const abortEpochByAccount = new Map();
   const silentInFlightByKey = new Map();
 
   function resolveBoundSession({ accountId, accountHash } = {}) {
@@ -395,14 +396,32 @@ export function createHostCoremailTransport({
   }
 
   async function verifyMailboxOwner(candidateSession, expectedEmail) {
-    const res = await rawCoremailPost('user:getAttrs', { attrIds: ['email', 'mainEmail', 'primaryEmail'] }, candidateSession);
-    if (res.status !== 'alive') {
-      onEvent({ type: 'coremail.verify-owner', status: res.status, code: res.code ?? null, hasEmail: false, mismatch: false });
-      return { ok: false, status: res.status };
+    const payloads = [
+      { attrIds: ['email'], optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] },
+      { attrIds: ['email'] },
+      { optionalAttrIds: ['email', 'primary_email', 'user_at_domain'] },
+    ];
+    let res = null;
+    for (const payload of payloads) {
+      res = await rawCoremailPost('user:getAttrs', payload, candidateSession);
+      if (res.status !== 'health-inconclusive') break;
+    }
+    if (!res || res.status !== 'alive') {
+      onEvent({
+        type: 'coremail.verify-owner',
+        status: res?.status ?? 'health-inconclusive',
+        statusCode: res?.statusCode ?? null,
+        code: res?.code ?? null,
+        hasEmail: false,
+        mismatch: false,
+      });
+      return { ok: false, status: res?.status ?? 'health-inconclusive', code: res?.code ?? null };
     }
     const attrs = res.data?.var ?? res.data?.data ?? {};
     const candidates = [
       ['var.email', attrs?.email],
+      ['var.primary_email', attrs?.primary_email],
+      ['var.user_at_domain', attrs?.user_at_domain],
       ['var.mainEmail', attrs?.mainEmail],
       ['var.primaryEmail', attrs?.primaryEmail],
       ['data.email', res.data?.email],
@@ -427,12 +446,15 @@ export function createHostCoremailTransport({
 
   async function completeAndPersistAuth({ mode, accountHash, canonicalEmail }) {
     const epoch = sessionEpoch;
+    const abortEpoch = mode === 'interactive' ? (abortEpochByAccount.get(accountHash) ?? 0) : 0;
+    const isCancelled = () => epoch !== sessionEpoch
+      || (mode === 'interactive' && (abortEpochByAccount.get(accountHash) ?? 0) !== abortEpoch);
     const normalizedEmail = String(canonicalEmail ?? '').trim().toLowerCase();
     if (!normalizedEmail.endsWith(`@${emailDomain}`)) {
       return { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' };
     }
     const ticket = await ipcClient.authenticate({ mode, accountHash, canonicalEmail: normalizedEmail });
-    if (epoch !== sessionEpoch) {
+    if (isCancelled()) {
       return { ok: false, code: 'AUTH_CANCELLED' };
     }
     if (!ticket?.ok) {
@@ -458,7 +480,7 @@ export function createHostCoremailTransport({
       updatedAt: new Date(clock()).toISOString(),
     };
     const verified = await verifyMailboxOwner(candidate, candidate.canonicalEmail);
-    if (epoch !== sessionEpoch) {
+    if (isCancelled()) {
       return { ok: false, code: 'AUTH_CANCELLED' };
     }
     if (verified.mismatch) {
@@ -466,10 +488,23 @@ export function createHostCoremailTransport({
       return { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' };
     }
     if (!verified.ok) {
-      return { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' };
+      return {
+        ok: false,
+        code: verified.status === 'request-error' ? 'AUTH_NETWORK_UNREACHABLE' : 'AUTH_UNAVAILABLE',
+      };
     }
+    const previousSession = mode === 'interactive' && memorySession?.accountHash === accountHash
+      ? { ...memorySession }
+      : null;
     const saved = await sessionStore.write(accountHash, candidate);
-    if (epoch !== sessionEpoch) {
+    if (isCancelled()) {
+      if (saved.ok && epoch === sessionEpoch) {
+        if (previousSession) {
+          await sessionStore.write(accountHash, previousSession);
+        } else {
+          await sessionStore.remove?.(accountHash);
+        }
+      }
       return { ok: false, code: 'AUTH_CANCELLED' };
     }
     if (!saved.ok) {
@@ -519,6 +554,9 @@ export function createHostCoremailTransport({
           sessionVersion += 1;
           memorySession = null;
         }
+        if (renewed.code === 'AUTH_ACCOUNT_MISMATCH') {
+          throw Object.assign(new Error('account mismatch'), { code: 'AUTH_ACCOUNT_MISMATCH' });
+        }
         throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
       }
       const replaySession = resolveBoundSession({ accountId: expectedAccountId });
@@ -564,6 +602,7 @@ export function createHostCoremailTransport({
     },
 
     async abortAuth({ accountHash }) {
+      abortEpochByAccount.set(accountHash, (abortEpochByAccount.get(accountHash) ?? 0) + 1);
       return ipcClient.abort(accountHash);
     },
 
@@ -577,10 +616,16 @@ export function createHostCoremailTransport({
       return rawCoremailPost('mbox:listMessages', PING_PAYLOAD, session);
     },
 
+    clearMemorySession() {
+      sessionVersion += 1;
+      memorySession = null;
+    },
+
     reset() {
       sessionEpoch += 1;
       sessionVersion += 1;
       memorySession = null;
+      abortEpochByAccount.clear();
       silentInFlightByKey.clear();
     },
 

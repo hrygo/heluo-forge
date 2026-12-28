@@ -567,6 +567,14 @@ export function createMailApiHandler({
 
       throw new MailError('NOT_FOUND');
     } catch (error) {
+      if (error?.code === 'AUTH_ACCOUNT_MISMATCH') {
+        authController.markAccountMismatch();
+        const mapped = toErrorResponse(new MailError('MAIL_NOT_BOUND', { details: { reason: 'account-mismatch' } }));
+        return writeJson(res, mapped.status, mapped.body);
+      }
+      if (error?.code === 'SESSION_EXPIRED') {
+        authController.markSessionExpired();
+      }
       const mapped = toErrorResponse(error);
       return writeJson(res, mapped.status, mapped.body);
     }

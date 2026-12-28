@@ -8,7 +8,7 @@ export interface ConnectCardProps {
   offline: boolean;
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
   loginButtonRef?: React.RefObject<HTMLButtonElement | null>;
-  onStartAuth: () => void;
+  onStartAuth: () => void | Promise<void>;
   onCancelAuth: () => void;
   onRefresh: () => void;
 }
@@ -20,7 +20,13 @@ function resolveStatusTone(auth: AuthSnapshot | null, iamDenied: boolean): Statu
   if (!auth) return 'neutral';
   if (auth.state === 'authorizing') return 'info';
   if (auth.state === 'needs-login') {
-    if (auth.reason === 'cancelled' || auth.reason === 'timeout' || auth.reason === 'network' || auth.reason === 'session-expired') {
+    if (
+      auth.reason === 'cancelled'
+      || auth.reason === 'timeout'
+      || auth.reason === 'network'
+      || auth.reason === 'session-expired'
+      || auth.reason === 'transport-unavailable'
+    ) {
       return 'warn';
     }
     return 'neutral';
@@ -148,6 +154,14 @@ export function ConnectCard({
   onRefresh,
 }: ConnectCardProps) {
   const [submitting, setSubmitting] = React.useState(false);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     setSubmitting(false);
@@ -183,7 +197,11 @@ export function ConnectCard({
   const handleStart = () => {
     if (submitting) return;
     setSubmitting(true);
-    onStartAuth();
+    void Promise.resolve(onStartAuth())
+      .catch(() => {})
+      .finally(() => {
+        if (mountedRef.current) setSubmitting(false);
+      });
   };
 
   return (

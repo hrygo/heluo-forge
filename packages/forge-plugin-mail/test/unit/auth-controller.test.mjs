@@ -95,3 +95,143 @@ test('auth-controller keeps thrown restoreSession errors fail-closed until retry
   assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'needs-login');
   assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'session-expired');
 });
+
+test('auth-controller maps non-network auth failures to transport-unavailable and emits redacted state events', async () => {
+  const events = [];
+  let nextResult = { ok: false, code: 'AUTH_UNAVAILABLE' };
+  let shouldThrow = false;
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      async startInteractiveAuth() {
+        if (shouldThrow) throw new Error('unexpected boom');
+        return nextResult;
+      },
+    }),
+    db: {
+      prepare: () => ({ run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
+    onEvent: (ev) => events.push(ev),
+    onReset() {},
+  });
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  for (const code of ['AUTH_UNAVAILABLE', 'AUTH_ORIGIN_MISMATCH', 'AUTH_INVALID_REQUEST', 'SOME_UNKNOWN_CODE']) {
+    nextResult = { ok: false, code };
+    await controller.startLogin(IDENTITY);
+    await settle();
+    const snap = controller.getAuthSnapshot(IDENTITY);
+    assert.equal(snap.state, 'needs-login');
+    assert.equal(snap.reason, 'transport-unavailable', `${code} must not masquerade as network`);
+  }
+
+  shouldThrow = true;
+  await controller.startLogin(IDENTITY);
+  await settle();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'transport-unavailable');
+
+  shouldThrow = false;
+  nextResult = { ok: false, code: 'AUTH_NETWORK_UNREACHABLE' };
+  await controller.startLogin(IDENTITY);
+  await settle();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).reason, 'network');
+
+  const dumped = JSON.stringify(events);
+  assert.ok(!dumped.includes(IDENTITY.canonicalEmail));
+  assert.ok(events.some((e) => e.type === 'coremail.auth.state' && e.code === 'AUTH_UNAVAILABLE' && e.reason === 'transport-unavailable'));
+});
+
+test('auth-controller pauses keepalive on authorizing, resumes on cancelled revalidate, ignores stale expiry during authorizing, and handles markAccountMismatch', async () => {
+  const lifecycle = [];
+  const events = [];
+  let releaseAuth = null;
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      startInteractiveAuth: () => new Promise((resolve) => { releaseAuth = resolve; }),
+      abortAuth: async () => ({ ok: true }),
+    }),
+    db: {
+      exec() {},
+      prepare: () => ({ get: () => undefined, run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
+    onConnected: () => lifecycle.push('connected'),
+    onAuthorizing: () => lifecycle.push('authorizing'),
+    onSessionExpired: () => lifecycle.push('expired'),
+    onEvent: (ev) => events.push(ev),
+    onReset: () => lifecycle.push('reset'),
+  });
+
+  // Start initial login -> onAuthorizing called.
+  await controller.startLogin(IDENTITY);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+  assert.deepEqual(lifecycle, ['authorizing']);
+
+  // Stale markSessionExpired while authorizing must be ignored.
+  controller.markSessionExpired();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+  assert.deepEqual(lifecycle, ['authorizing']);
+
+  // Complete login -> connected.
+  releaseAuth({ ok: true, verifiedAt: '2026-12-28T06:00:01.000Z' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'connected');
+  assert.deepEqual(lifecycle, ['authorizing', 'connected']);
+
+  // Start revalidate -> onAuthorizing pauses keepalive; cancelLogin restores connected and calls onConnected.
+  await controller.startLogin(IDENTITY, { revalidate: true });
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+  await controller.cancelLogin(IDENTITY);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'connected');
+  assert.deepEqual(lifecycle, ['authorizing', 'connected', 'authorizing', 'connected']);
+
+  // markAccountMismatch transitions to unavailable(account-mismatch) and calls onSessionExpired.
+  controller.markAccountMismatch();
+  const mismatchSnap = controller.getAuthSnapshot(IDENTITY);
+  assert.equal(mismatchSnap.state, 'unavailable');
+  assert.equal(mismatchSnap.reason, 'account-mismatch');
+  assert.equal(lifecycle.at(-1), 'expired');
+  assert.ok(events.some((e) => e.code === 'AUTH_ACCOUNT_MISMATCH' && e.reason === 'account-mismatch'));
+  assert.ok(events.some((e) => e.code === 'AUTH_CANCELLED' && e.state === 'connected'));
+});
+
+test('auth-controller clears revalidatingFromConnected on markSessionExpired during authorizing so cancel does not restore dead connected state', async () => {
+  const events = [];
+  let releaseAuth = null;
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      startInteractiveAuth: () => new Promise((resolve) => { releaseAuth = resolve; }),
+      abortAuth: async () => ({ ok: true }),
+    }),
+    db: {
+      exec() {},
+      prepare: () => ({ get: () => undefined, run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
+    onEvent: (ev) => events.push(ev),
+    onReset() {},
+  });
+
+  // Establish connected state, then start revalidate.
+  controller.markConnected('2026-12-28T06:00:00.000Z');
+  await controller.startLogin(IDENTITY, { revalidate: true });
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+
+  // An in-flight API call reports SESSION_EXPIRED while revalidating -> stays authorizing, but cancels to needs-login(cancelled).
+  controller.markSessionExpired();
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'authorizing');
+
+  await controller.cancelLogin(IDENTITY);
+  const afterCancel = controller.getAuthSnapshot(IDENTITY);
+  assert.equal(afterCancel.state, 'needs-login');
+  assert.equal(afterCancel.reason, 'cancelled');
+  assert.ok(events.some((e) => e.code === 'AUTH_CANCELLED' && e.state === 'needs-login' && e.reason === 'cancelled'));
+  releaseAuth?.({ ok: false, code: 'AUTH_CANCELLED' });
+});

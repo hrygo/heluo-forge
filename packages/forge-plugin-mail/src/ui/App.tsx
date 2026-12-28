@@ -6,6 +6,7 @@ import { FolderPicker } from './FolderPicker.tsx';
 import { MailList } from './MailList.tsx';
 import { Reader } from './Reader.tsx';
 import { SendJobStatus } from './SendJobStatus.tsx';
+import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 import {
   authCopyFor,
   type DraftListItem,
@@ -66,30 +67,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const isConnected = !snap.iamDenied && auth?.state === 'connected';
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
 
-  // Poll GET /bootstrap every 1s ONLY while `authorizing` (max 300s, pause on hidden).
-  React.useEffect(() => {
-    if (auth?.state !== 'authorizing') return;
-    const deadline = Date.now() + 300_000;
-    let timer = 0;
-    const onVis = () => {
-      if (!document.hidden) void store.refreshBootstrap();
-    };
-    const tick = () => {
-      if (Date.now() > deadline) {
-        window.clearInterval(timer);
-        document.removeEventListener('visibilitychange', onVis);
-        return;
-      }
-      if (document.hidden) return;
-      void store.refreshBootstrap();
-    };
-    timer = window.setInterval(tick, 1000);
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [auth?.state, store]);
+  useAuthorizingPolling(auth?.state, store);
 
   // Clear in-memory message body & workspace lists when session expires or IAM is denied.
   React.useEffect(() => {
@@ -388,7 +366,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         offline={false}
         headingRef={headingRef}
         loginButtonRef={loginButtonRef}
-        onStartAuth={() => void store.startAuth()}
+        onStartAuth={() => store.startAuth()}
         onCancelAuth={() => void store.cancelAuth()}
         onRefresh={() => void store.refreshBootstrap()}
       />
@@ -408,7 +386,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         offline={snap.offline}
         headingRef={headingRef}
         loginButtonRef={loginButtonRef}
-        onStartAuth={() => void store.startAuth()}
+        onStartAuth={() => store.startAuth()}
         onCancelAuth={() => void store.cancelAuth()}
         onRefresh={() => void store.refreshBootstrap()}
       />

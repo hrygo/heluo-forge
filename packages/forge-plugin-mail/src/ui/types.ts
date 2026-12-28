@@ -165,6 +165,8 @@ export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { te
         return { text: '登录窗口已超时，请重新尝试。', actionLabel: '重新登录', mode: 'start' };
       case 'network':
         return { text: '暂时无法连接企业邮箱，请检查办公网络或 VPN 后重试。', actionLabel: '重试', mode: 'start' };
+      case 'transport-unavailable':
+        return { text: '邮箱连接校验或本地会话保存失败，请重试；如持续失败请重启应用。', actionLabel: '重试', mode: 'start' };
       default:
         return { text: '连接企业邮箱，开始查看企业邮件。', actionLabel: '登录企业邮箱', mode: 'start' };
     }

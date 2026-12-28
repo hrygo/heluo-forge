@@ -74,6 +74,30 @@ export function apply(ctx, rawConfig = {}) {
 
   const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
 
+  const emitMailLog = (event) => {
+    try {
+      if (!event || typeof event !== 'object') return;
+      const logger = pickService(ctx, 'logger') ?? ctx?.logger;
+      if (!logger) return;
+      const isFailure = (event.type === 'coremail.session-save' && event.ok === false)
+        || (event.type === 'coremail.verify-owner' && (event.status !== 'alive' || event.mismatch === true))
+        || (event.type === 'coremail.auth.state' && event.state !== 'connected');
+      const level = isFailure ? 'warn' : 'info';
+      const detail = {};
+      for (const [k, v] of Object.entries(event)) {
+        if (k === 'type') continue;
+        if (v === null || typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string') {
+          detail[k] = v;
+        }
+      }
+      if (typeof logger[level] === 'function') {
+        logger[level](`forge-mail: ${event.type} ${JSON.stringify(detail)}`);
+      }
+    } catch {
+      // Diagnostics must never disrupt mail auth or transport.
+    }
+  };
+
   const hasParentIpc = Boolean(rawConfig?.ipcClient || (typeof process.send === 'function' && process.connected !== false));
   if (mailConfig && hasParentIpc && !activeTransport) {
     ipcClient = rawConfig?.ipcClient ?? createCoremailIpcClient(process);
@@ -87,6 +111,7 @@ export function apply(ctx, rawConfig = {}) {
       sessionStore,
       ipcClient,
       fetchImpl: effectiveFetchImpl,
+      onEvent: emitMailLog,
       clock,
     });
   }
@@ -127,11 +152,18 @@ export function apply(ctx, rawConfig = {}) {
     getTransport: () => activeTransport,
     db,
     clock,
+    onEvent: emitMailLog,
     onConnected() {
       startKeepalive();
     },
+    onAuthorizing() {
+      stopKeepalive();
+    },
     onSessionExpired() {
       stopKeepalive();
+      if (typeof activeTransport?.clearMemorySession === 'function') {
+        activeTransport.clearMemorySession();
+      }
     },
     onReset() {
       lastIdentityKey = null;
@@ -166,6 +198,9 @@ export function apply(ctx, rawConfig = {}) {
           return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
         }
         return activeTransport.renewSilent(live.accountHash, live.canonicalEmail);
+      },
+      onAccountMismatch: () => {
+        authController.markAccountMismatch();
       },
       onSessionExpired: () => {
         authController.markSessionExpired();
