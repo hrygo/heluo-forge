@@ -58,9 +58,38 @@ function buildBoundIdentity({ issuer, subject, employeeScope, canonicalEmail }) 
 }
 
 /**
+ * Resolve canonical enterprise email from an IAM identity profile:
+ * 1. When `profile.email` is non-empty, validate it strictly against `emailDomain`
+ *    (a mismatched explicit email fails closed rather than falling back).
+ * 2. Otherwise, derive `<workNo>@<emailDomain>` from `profile.workNo` and apply
+ *    the same canonical email syntax + domain validation.
+ */
+function resolveProfileEmail(profile, emailDomain) {
+  if (typeof profile?.email === 'string' && profile.email.trim() !== '') {
+    return normalizeCanonicalEmail(profile.email, emailDomain);
+  }
+  if (typeof profile?.workNo === 'string') {
+    const workNo = profile.workNo.trim();
+    if (workNo !== '' && !workNo.includes('@') && typeof emailDomain === 'string' && emailDomain.trim() !== '') {
+      return normalizeCanonicalEmail(`${workNo}@${emailDomain.trim()}`, emailDomain);
+    }
+  }
+  return normalizeCanonicalEmail(null, emailDomain);
+}
+
+function hasIdentityEmailSource(profile) {
+  return Boolean(
+    profile && (
+      (typeof profile.email === 'string' && profile.email.trim() !== '')
+      || (typeof profile.workNo === 'string' && profile.workNo.trim() !== '')
+    ),
+  );
+}
+
+/**
  * Synchronous live IAM account resolver for keepalive and `iam/session-changed`.
  * Returns `null` whenever IAM session is absent/expired, mail config is missing,
- * or the user's email is unmapped.
+ * or neither a valid `email` nor a valid `workNo` is available.
  */
 export function resolveLiveIamAccount({ iam, mailConfig, clock = () => Date.now() }) {
   const principal = readLivePrincipal(iam, clock);
@@ -75,7 +104,7 @@ export function resolveLiveIamAccount({ iam, mailConfig, clock = () => Date.now(
       profile = null;
     }
   }
-  const emailCheck = normalizeCanonicalEmail(profile?.email, mailConfig.emailDomain);
+  const emailCheck = resolveProfileEmail(profile, mailConfig.emailDomain);
   if (!emailCheck.ok) return null;
   return buildBoundIdentity({ ...principal, canonicalEmail: emailCheck.email });
 }
@@ -111,7 +140,7 @@ export async function resolveIamIdentity({ getIam, getMailConfig, clock = () => 
       profile = null;
     }
   }
-  if ((!profile || !profile.email) && typeof iam.resolveIdentityProfile === 'function') {
+  if (!hasIdentityEmailSource(profile) && typeof iam.resolveIdentityProfile === 'function') {
     try {
       profile = await iam.resolveIdentityProfile();
     } catch {
@@ -119,7 +148,7 @@ export async function resolveIamIdentity({ getIam, getMailConfig, clock = () => 
     }
   }
 
-  const emailCheck = normalizeCanonicalEmail(profile?.email, mailConfig.emailDomain);
+  const emailCheck = resolveProfileEmail(profile, mailConfig.emailDomain);
   if (!emailCheck.ok) {
     return {
       ok: false,

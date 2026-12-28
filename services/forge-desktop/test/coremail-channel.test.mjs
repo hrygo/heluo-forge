@@ -201,3 +201,77 @@ test('coremail-channel retains concurrency slot on http-abort until handler sett
   assert.equal(thirdReply.ok, true);
   assert.equal(thirdReply.status, 200);
 });
+
+test('coremail-channel resolves emailDomain lazily via handler.getEmailDomain on cold start and reports missing domain', async () => {
+  const events = [];
+  let cachedDomain = null;
+  let loaded = 0;
+  const channel = createCoremailChannel({
+    getEmailDomain: () => cachedDomain,
+    onEvent: (event) => events.push(event),
+  });
+  channel.serve({
+    async getEmailDomain() {
+      loaded += 1;
+      cachedDomain = 'corp.example';
+      return cachedDomain;
+    },
+    async authenticate({ canonicalEmail }) {
+      return {
+        ok: true,
+        sid: 'sid-cold',
+        cookieString: 'Coremail.sid=sid-cold',
+        auth: 'sid-cold',
+        finalUrl: `https://mail.corp.example/XT5/index.jsp?user=${encodeURIComponent(canonicalEmail)}`,
+      };
+    },
+  });
+
+  const child = makeChildHandle();
+  channel.attach(child);
+
+  child.emit('message', {
+    channel: COREMAIL_CHANNEL,
+    type: 'authenticate',
+    id: 'cold-1',
+    mode: 'silent',
+    accountHash: HASH,
+    canonicalEmail: addr('alice'),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(loaded, 1);
+  assert.equal(child.sent.length, 1);
+  assert.equal(child.sent[0].ok, true);
+  assert.equal(child.sent[0].sid, 'sid-cold');
+  assert.equal(events.length, 0);
+
+  // Missing domain emits channel-error instead of failing silently
+  const missingEvents = [];
+  const missingChannel = createCoremailChannel({
+    getEmailDomain: () => null,
+    onEvent: (event) => missingEvents.push(event),
+  });
+  missingChannel.serve({
+    async getEmailDomain() {
+      return null;
+    },
+    async authenticate() {
+      throw new Error('should not run without domain');
+    },
+  });
+  const child2 = makeChildHandle();
+  missingChannel.attach(child2);
+  child2.emit('message', {
+    channel: COREMAIL_CHANNEL,
+    type: 'authenticate',
+    id: 'miss-1',
+    mode: 'silent',
+    accountHash: HASH,
+    canonicalEmail: addr('alice'),
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(child2.sent.length, 1);
+  assert.equal(child2.sent[0].ok, false);
+  assert.equal(child2.sent[0].code, COREMAIL_AUTH_CODES.UNAVAILABLE);
+  assert.deepEqual(missingEvents, [{ type: 'channel-error', code: 'EMAIL_DOMAIN_UNAVAILABLE' }]);
+});

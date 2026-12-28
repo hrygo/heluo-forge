@@ -73,6 +73,10 @@ export function createCoremailController({
   }
 
   coremailChannel?.serve({
+    async getEmailDomain() {
+      const cfg = await loadConfigFromAssets();
+      return typeof cfg?.emailDomain === 'string' ? cfg.emailDomain : null;
+    },
     async authenticate(request) {
       const epoch = coremailEpoch;
       const acctHash = request?.accountHash;

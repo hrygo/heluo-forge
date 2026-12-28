@@ -207,13 +207,23 @@ export function createCoremailChannel({
       send(handle, { type: replyType, id, ok: false, code: COREMAIL_AUTH_CODES.INVALID_REQUEST });
       return;
     }
-    const emailDomain = getEmailDomain();
+    let emailDomain = null;
+    try {
+      emailDomain = await getEmailDomain();
+      if (!emailDomain && typeof handler.getEmailDomain === 'function') {
+        emailDomain = await handler.getEmailDomain();
+      }
+    } catch {
+      emailDomain = null;
+    }
     if (!emailDomain) {
+      onEvent({ type: 'channel-error', code: 'EMAIL_DOMAIN_UNAVAILABLE' });
       send(handle, { type: replyType, id, ok: false, code: COREMAIL_AUTH_CODES.UNAVAILABLE });
       return;
     }
     const canonicalEmail = normalizeEmailForDomain(message.canonicalEmail, emailDomain);
     if (!canonicalEmail) {
+      onEvent({ type: 'channel-error', code: 'INVALID_EMAIL' });
       send(handle, { type: replyType, id, ok: false, code: COREMAIL_AUTH_CODES.INVALID_REQUEST });
       return;
     }
