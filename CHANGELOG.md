@@ -8,6 +8,18 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-9.1] - 2026-12-28
+
+本 alpha 测试版打通小原邮件在企业邮箱登录后从归属校验、目录同步、正文查看到回复发信的完整使用链路：支持工号邮箱与主邮箱自动识别归属、2FA 页面自动勾选 30 天设备信任、多地址账号在全部回复与联系人建议中自动排除本人邮箱，并修复邮件摘要、北京时间解析、正文按需加载及投递协议兼容问题；同时优化小原 AI 助手设置页的分组布局与扫码交互，在窄窗口下也能清晰查看连接状态与完整设备编号。
+
+### Changed
+
+- 小原 AI 助手设置页按「连接设置」和「手机绑定」分组，连接状态与操作并排显示，扫码时二维码居中，窄窗口下可换行查看完整编号（#884）。
+
+### Fixed
+
+- 修复小原邮件 Coremail XT5 登录后归属反核未识别工号目录邮箱（`dn_email`）、2FA 页面未自动勾选 30 天设备信任、多地址本人邮箱在全部回复与联系人建议中未排除，以及邮件目录递归、摘要与 CST 时间解析、`readMessage.jsp` 正文懒加载与两步投递（`compose.jsp`）协议不兼容的问题（#1311）。
+
 ## [0.3.2-alpha-9] - 2026-12-28
 
 本版修复小原邮件完成企业邮箱登录并关闭弹窗后的凭据保存与状态机闭环问题：统一凭据读写接口以正确持久化会话，消除误报网络异常与会话过期状态死锁，补齐设置页首屏初始化、状态轮询与重试按钮复位，并增强核验与代理日志可观测性，让登录后立即可用且状态准确。
@@ -505,7 +517,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.1...HEAD
+[0.3.2-alpha-9.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9...v0.3.2-alpha-9.1
 [0.3.2-alpha-9]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-8...v0.3.2-alpha-9
 [0.3.2-alpha-8]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-7...v0.3.2-alpha-8
 [0.3.2-alpha-7]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-6...v0.3.2-alpha-7
