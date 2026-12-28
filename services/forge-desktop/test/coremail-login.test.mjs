@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
+import vm from 'node:vm';
 
 import { COREMAIL_AUTH_CODES } from '../src/coremail-channel.mjs';
 import {
@@ -156,9 +157,78 @@ test('buildPrefillLockScript locks #uid, checks device trust, focuses password, 
   assert.ok(script.includes("setAttribute('readonly', 'readonly')"));
   assert.ok(script.includes('j-authorize-device'));
   assert.ok(script.includes('#fakePassword'));
-  assert.ok(!script.includes('.value = ') || !script.includes('pwd.value'));
   assert.ok(!script.includes('pwd.value'));
   assert.ok(!script.includes('fetch('));
+});
+
+test('regression: buildPrefillLockScript supports allowSubframe, name="uid" fallback, input/change events, and preserves focus once locked', () => {
+  const script = buildPrefillLockScript(addr('Alice', 'Corp.Example'), { allowSubframe: true });
+  assert.ok(!script.includes('window.top !== window.self'));
+  assert.ok(script.includes('input[name="uid"]'));
+  assert.ok(script.includes("new Event('input'"));
+  assert.ok(script.includes("new Event('change'"));
+  assert.ok(script.includes('HTMLInputElement.prototype'));
+  assert.ok(script.includes('matched'));
+  assert.ok(script.includes('passwordFocused'));
+  assert.ok(!script.includes('pwd.value'));
+  assert.ok(!script.includes('fetch('));
+});
+
+test('regression: evaluateCoremailCompletion handles hash sid, cookie sid, #verify 2FA, iframe-only inbox via protocol fallback, and rejects null domState', () => {
+  // Fragment sid (#/mail?sid=...) with inbox visible.
+  const hashOk = evaluateCoremailCompletion({
+    url: `${ORIGIN}/coremail/XT5/index.jsp#/mail?sid=hashSid1`,
+    allowedOrigin: ORIGIN,
+    domState: { hasTwoFactor: false, hasInbox: true, hasLoginForm: false, readyState: 'complete' },
+    cookies: [{ name: 'Coremail.sid', value: 'hashSid1', domain: 'mail.corp.example', secure: true }],
+  });
+  assert.equal(hashOk.status, 'authenticated');
+  assert.equal(hashOk.sid, 'hashSid1');
+
+  // #verify fragment carrying sid MUST be treated as two_factor.
+  assert.equal(
+    evaluateCoremailCompletion({
+      url: `${ORIGIN}/coremail/XT5/index.jsp?sid=sid2fa#verify`,
+      allowedOrigin: ORIGIN,
+      domState: { hasTwoFactor: false, hasInbox: false, hasLoginForm: false, readyState: 'complete' },
+      cookies: [{ name: 'Coremail.sid', value: 'sid2fa', domain: 'mail.corp.example', secure: true }],
+    }).status,
+    'two_factor',
+  );
+
+  // Protocol-level fallback when inbox container is inside an unknown class or iframe (hasInbox=false),
+  // page is complete, not on login/2FA, and has valid Coremail.sid cookie.
+  const fallbackOk = evaluateCoremailCompletion({
+    url: `${ORIGIN}/coremail/XT6/main.jsp`,
+    allowedOrigin: ORIGIN,
+    domState: { hasTwoFactor: false, hasInbox: false, hasLoginForm: false, readyState: 'complete' },
+    cookies: [{ name: 'Coremail.sid', value: 'cookieSid9', domain: '.corp.example', secure: true }],
+  });
+  assert.equal(fallbackOk.status, 'authenticated');
+  assert.equal(fallbackOk.sid, 'cookieSid9');
+  assert.equal(fallbackOk.needsStability, true);
+
+  // Login form carrying stale cookie MUST NOT authenticate.
+  assert.equal(
+    evaluateCoremailCompletion({
+      url: `${ORIGIN}/coremail/index.jsp`,
+      allowedOrigin: ORIGIN,
+      domState: { hasTwoFactor: false, hasInbox: false, hasLoginForm: true, readyState: 'complete' },
+      cookies: [{ name: 'Coremail.sid', value: 'staleSid', domain: 'mail.corp.example', secure: true }],
+    }).status,
+    'login_form',
+  );
+
+  // Null domState during navigation MUST stay pending rather than risking 2FA bypass.
+  assert.equal(
+    evaluateCoremailCompletion({
+      url: `${ORIGIN}/coremail/XT5/index.jsp?sid=navSid`,
+      allowedOrigin: ORIGIN,
+      domState: null,
+      cookies: [{ name: 'Coremail.sid', value: 'navSid', domain: 'mail.corp.example', secure: true }],
+    }).status,
+    'pending',
+  );
 });
 
 test('evaluateCoremailCompletion rejects 2FA pages carrying sid= and requires all 4 conditions', () => {
@@ -275,6 +345,283 @@ test('abortAll closes active login windows on IAM sign-out (M0-A6)', async () =>
   const res = await pending;
   assert.deepEqual(res, { ok: false, code: COREMAIL_AUTH_CODES.CANCELLED });
   assert.equal(fake.createdWindows[0].destroyed, true);
+});
+
+test('regression: interactive login retries prefill on poll/frames, clears stale sid cookies while keeping trust cookies, completes via protocol fallback after stability, and flushes cookie store', async () => {
+  const removedCookies = [];
+  let flushed = 0;
+  const events = [];
+  let currentUrl = `${ORIGIN}/coremail/index.jsp`;
+  let pollStep = 0;
+  const cookieJar = [
+    { name: 'Coremail.sid', value: 'stale-old-sid', domain: 'mail.corp.example', path: '/', secure: true },
+    { name: 'uid', value: 'alice%40corp.example', domain: 'mail.corp.example', path: '/', secure: true },
+    { name: 'saveUsername', value: 'true', domain: 'mail.corp.example', path: '/', secure: true },
+  ];
+  const prefillRuns = [];
+  const mainFrame = {
+    url: currentUrl,
+    async executeJavaScript(script) {
+      if (script.includes('hasTwoFactor')) {
+        pollStep += 1;
+        if (pollStep === 1) {
+          // Still on async login form; prefill should be retried here!
+          return { hasTwoFactor: false, hasInbox: false, hasLoginForm: true, readyState: 'complete' };
+        }
+        if (pollStep === 2) {
+          // Simulated login + 2FA completed into SPA/iframe without #mailList in top frame.
+          currentUrl = `${ORIGIN}/coremail/XT6/main.jsp`;
+          mainFrame.url = currentUrl;
+          cookieJar.push({ name: 'Coremail.sid', value: 'fresh-sid-77', domain: 'mail.corp.example', path: '/', secure: true });
+          return { hasTwoFactor: false, hasInbox: false, hasLoginForm: false, readyState: 'complete' };
+        }
+        return { hasTwoFactor: false, hasInbox: false, hasLoginForm: false, readyState: 'complete' };
+      }
+      prefillRuns.push(script);
+      return { matched: pollStep >= 1, locked: pollStep >= 1, valueUpdated: true, trustChecked: true, passwordFocused: true, selector: 'input[name="uid"]' };
+    },
+    get framesInSubtree() {
+      return [
+        mainFrame,
+        {
+          url: 'https://evil.example/tracker',
+          async executeJavaScript() {
+            throw new Error('must never inject into cross-origin iframe');
+          },
+        },
+      ];
+    },
+  };
+  const part = Object.assign(new EventEmitter(), {
+    webRequest: { onBeforeRequest() {} },
+    cookies: {
+      async get() { return [...cookieJar]; },
+      async remove(url, name) {
+        removedCookies.push({ url, name });
+        const idx = cookieJar.findIndex((c) => c.name === name);
+        if (idx >= 0) cookieJar.splice(idx, 1);
+      },
+      async flushStore() { flushed += 1; },
+    },
+    async clearStorageData() {},
+  });
+  class FakeWin extends EventEmitter {
+    constructor() {
+      super();
+      this.destroyed = false;
+      this.contentView = { addChildView() {}, removeChildView() {} };
+    }
+    getContentSize() { return [1080, 760]; }
+    show() {}
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  class FakeView {
+    constructor() {
+      const wc = Object.assign(new EventEmitter(), {
+        mainFrame,
+        getURL: () => currentUrl,
+        setWindowOpenHandler() {},
+        async loadURL() {
+          mainFrame.url = currentUrl;
+          wc.emit('did-finish-load');
+        },
+        async executeJavaScript(s) { return mainFrame.executeJavaScript(s); },
+        setBounds() {},
+      });
+      this.webContents = wc;
+    }
+    setBounds() {}
+  }
+
+  const login = createDesktopCoremailLogin(
+    {
+      BrowserWindow: FakeWin,
+      WebContentsView: FakeView,
+      safeStorage: { isEncryptionAvailable: () => true },
+      nativeTheme: { shouldUseDarkColors: false },
+      session: { fromPartition: () => part },
+    },
+    {
+      getConfig: () => ({ webmailUrl: ORIGIN, emailDomain: 'corp.example' }),
+      onEvent: (ev) => events.push(ev),
+      pollIntervalMs: 10,
+      interactiveTimeoutMs: 1000,
+      stabilityPolls: 2,
+    },
+  );
+
+  const res = await login.authenticate({ mode: 'interactive', accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(res.ok, true);
+  assert.equal(res.sid, 'fresh-sid-77');
+  assert.match(res.cookieString, /Coremail\.sid=fresh-sid-77/);
+  assert.deepEqual(removedCookies, [{ url: 'https://mail.corp.example/', name: 'Coremail.sid' }]);
+  assert.ok(cookieJar.some((c) => c.name === 'uid'), 'must preserve device/username cookies');
+  assert.ok(prefillRuns.length >= 2, 'must retry prefill during poll while login form is visible');
+  assert.equal(flushed, 1, 'must flush cookie store before closing window on success');
+  assert.ok(events.some((e) => e.type === 'coremail.auth.prefill'));
+  assert.ok(events.some((e) => e.type === 'coremail.auth.poll'));
+  const serializedEvents = JSON.stringify(events);
+  assert.ok(!serializedEvents.includes('fresh-sid-77'), 'events must never leak sid');
+  assert.ok(!serializedEvents.includes(addr('alice')), 'events must never leak email');
+});
+
+test('regression: buildPrefillLockScript executes cleanly in sandbox, triggers input/change, locks readonly, checks trust device, and avoids stealing password focus on retry', () => {
+  const listeners = new Map();
+  const dispatched = [];
+  let focusCalls = 0;
+  let trustClicked = 0;
+  const uid = {
+    id: 'uid',
+    name: 'uid',
+    value: '',
+    dataset: {},
+    attrs: new Map(),
+    getAttribute(k) { return this.attrs.get(k) ?? null; },
+    setAttribute(k, v) { this.attrs.set(k, v); },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) { dispatched.push(ev.type); },
+    getBoundingClientRect() { return { width: 200, height: 32 }; },
+  };
+  const trust = {
+    checked: false,
+    click() { trustClicked += 1; this.checked = true; },
+    dispatchEvent() {},
+  };
+  const pwd = {
+    id: 'fakePassword',
+    focus() { focusCalls += 1; },
+  };
+  const doc = {
+    activeElement: null,
+    querySelectorAll(sel) {
+      if (sel === 'input[name="uid"]') return [uid];
+      return [];
+    },
+    querySelector(sel) {
+      if (sel === 'input.j-authorize-device') return trust;
+      if (sel === '#fakePassword') return pwd;
+      return null;
+    },
+  };
+  const ctx = {
+    window: { top: {}, self: {}, getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }) },
+    document: doc,
+    Event: class FakeEvent { constructor(type, opts) { this.type = type; this.bubbles = Boolean(opts?.bubbles); } },
+  };
+  const script = buildPrefillLockScript(addr('Alice', 'Corp.Example'), { allowSubframe: true });
+  const first = vm.runInNewContext(script, ctx);
+  assert.equal(first.matched, true);
+  assert.equal(first.locked, true);
+  assert.equal(first.valueUpdated, true);
+  assert.equal(first.trustChecked, true);
+  assert.equal(first.passwordFocused, true);
+  assert.equal(first.selector, 'input[name="uid"]');
+  assert.equal(uid.value, addr('alice'));
+  assert.equal(uid.getAttribute('readonly'), 'readonly');
+  assert.deepEqual(dispatched, ['input', 'change']);
+  assert.equal(trustClicked, 1);
+  assert.equal(focusCalls, 1);
+
+  // Second run restores tampered value without stealing focus or re-clicking trust checkbox.
+  uid.value = 'tampered';
+  const second = vm.runInNewContext(script, ctx);
+  assert.equal(second.valueUpdated, true);
+  assert.equal(second.passwordFocused, false);
+  assert.equal(uid.value, addr('alice'));
+  assert.equal(trustClicked, 1);
+  assert.equal(focusCalls, 1);
+});
+
+test('regression: readOriginCookies captures Path=/coremail sid cookies even when Path=/ cookies exist, and abort during flushStore returns CANCELLED', async () => {
+  const removed = [];
+  let resolveFlush;
+  const cookieJar = [
+    { name: 'uid', value: 'u', domain: 'mail.corp.example', path: '/', secure: true },
+    { name: 'Coremail.sid', value: 'stale-root', domain: 'mail.corp.example', path: '/', secure: true },
+    { name: 'Coremail.sid', value: 'stale-sub', domain: 'mail.corp.example', path: '/coremail', secure: true },
+  ];
+  let currentUrl = `${ORIGIN}/coremail/index.jsp`;
+  let pollStep = 0;
+  const part = Object.assign(new EventEmitter(), {
+    webRequest: { onBeforeRequest() {} },
+    cookies: {
+      async get(filter) {
+        if (filter?.domain) return cookieJar.filter((c) => c.domain.includes(filter.domain));
+        if (filter?.url) return cookieJar.filter((c) => c.path === '/');
+        return [...cookieJar];
+      },
+      async remove(url, name) {
+        removed.push({ url, name });
+        const path = new URL(url).pathname;
+        const idx = cookieJar.findIndex((c) => c.name === name && c.path === path);
+        if (idx >= 0) cookieJar.splice(idx, 1);
+      },
+      flushStore() {
+        return new Promise((r) => { resolveFlush = r; });
+      },
+    },
+    async clearStorageData() {},
+  });
+  class FakeWin extends EventEmitter {
+    constructor() { super(); this.destroyed = false; this.contentView = { addChildView() {}, removeChildView() {} }; }
+    getContentSize() { return [1080, 760]; }
+    show() {}
+    isDestroyed() { return this.destroyed; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+  }
+  class FakeView {
+    constructor() {
+      const wc = Object.assign(new EventEmitter(), {
+        getURL: () => currentUrl,
+        setWindowOpenHandler() {},
+        async loadURL() { wc.emit('did-finish-load'); },
+        async executeJavaScript(s) {
+          if (s.includes('hasTwoFactor')) {
+            pollStep += 1;
+            if (pollStep === 1) {
+              cookieJar.push({ name: 'Coremail.sid', value: 'fresh-subpath', domain: 'mail.corp.example', path: '/coremail', secure: true });
+              return { hasTwoFactor: false, hasInbox: true, hasLoginForm: false, readyState: 'complete' };
+            }
+            return { hasTwoFactor: false, hasInbox: true, hasLoginForm: false, readyState: 'complete' };
+          }
+          return { matched: false, locked: false, valueUpdated: false, trustChecked: false, passwordFocused: false, selector: null };
+        },
+        setBounds() {},
+      });
+      this.webContents = wc;
+    }
+    setBounds() {}
+  }
+  const login = createDesktopCoremailLogin(
+    {
+      BrowserWindow: FakeWin,
+      WebContentsView: FakeView,
+      safeStorage: { isEncryptionAvailable: () => true },
+      nativeTheme: { shouldUseDarkColors: false },
+      session: { fromPartition: () => part },
+    },
+    {
+      getConfig: () => ({ webmailUrl: ORIGIN, emailDomain: 'corp.example' }),
+      pollIntervalMs: 10,
+      interactiveTimeoutMs: 1000,
+    },
+  );
+  const pending = login.authenticate({ mode: 'interactive', accountHash: HASH, canonicalEmail: addr('alice') });
+  while (!resolveFlush) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.deepEqual(removed, [
+    { url: 'https://mail.corp.example/', name: 'Coremail.sid' },
+    { url: 'https://mail.corp.example/coremail', name: 'Coremail.sid' },
+  ]);
+  login.abort(HASH);
+  resolveFlush();
+  const res = await pending;
+  assert.deepEqual(res, { ok: false, code: COREMAIL_AUTH_CODES.CANCELLED });
 });
 
 test('EGM R2 regression: clearPartition validates 16-hex hash and closes connections + clears cache; prefill lock is idempotent', async () => {

@@ -198,6 +198,12 @@ export function createAuthStateController({
       .then(() => transport.restoreSession(identity.accountHash))
       .then((loaded) => {
         if (activeKey !== keyAtStart) return;
+        if (loaded?.status === 'unavailable') {
+          if (restoredAttemptedForKey === keyAtStart) {
+            restoredAttemptedForKey = null;
+          }
+          return;
+        }
         if (loaded?.status === 'ok' && loaded.session) {
           state = 'connected';
           reason = null;
@@ -212,7 +218,9 @@ export function createAuthStateController({
         }
       })
       .catch(() => {
-        // Fail closed into needs-login.
+        if (restoredAttemptedForKey === keyAtStart) {
+          restoredAttemptedForKey = null;
+        }
       })
       .finally(() => {
         if (activeKey === keyAtStart) restoreInFlight = null;
@@ -241,6 +249,11 @@ export function createAuthStateController({
     },
     markVerified(verifiedAt) {
       lastVerifiedAt = verifiedAt;
+    },
+    retryRestore() {
+      if (state === 'needs-login' && reason === 'initial') {
+        restoredAttemptedForKey = null;
+      }
     },
     reset,
   };

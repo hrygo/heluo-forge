@@ -260,6 +260,7 @@ export function createHostCoremailTransport({
   supportsFolderRole = true,
   supportsSentLookup = false,
   supportsOab = false,
+  onEvent = () => {},
   clock = () => Date.now(),
 }) {
   const baseUrl = String(config?.webmailUrl ?? '').replace(/\/+$/u, '');
@@ -355,7 +356,7 @@ export function createHostCoremailTransport({
         headers: {
           'content-type': 'application/json',
           cookie: session.cookieString,
-          referer: `${baseUrl}/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+          referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
         },
         body: JSON.stringify(body ?? {}),
         signal: controller.signal,
@@ -394,15 +395,33 @@ export function createHostCoremailTransport({
   }
 
   async function verifyMailboxOwner(candidateSession, expectedEmail) {
-    const res = await rawCoremailPost('user:getAttrs', { attrIds: ['email'] }, candidateSession);
-    if (res.status !== 'alive') return { ok: false, status: res.status };
+    const res = await rawCoremailPost('user:getAttrs', { attrIds: ['email', 'mainEmail', 'primaryEmail'] }, candidateSession);
+    if (res.status !== 'alive') {
+      onEvent({ type: 'coremail.verify-owner', status: res.status, code: res.code ?? null, hasEmail: false, mismatch: false });
+      return { ok: false, status: res.status };
+    }
     const attrs = res.data?.var ?? res.data?.data ?? {};
-    const actualRaw = typeof attrs.email === 'string' ? attrs.email : (typeof res.data?.email === 'string' ? res.data.email : '');
-    const actual = actualRaw.trim().toLowerCase();
+    const candidates = [
+      ['var.email', attrs?.email],
+      ['var.mainEmail', attrs?.mainEmail],
+      ['var.primaryEmail', attrs?.primaryEmail],
+      ['data.email', res.data?.email],
+    ];
+    let actual = '';
+    let field = null;
+    for (const [name, value] of candidates) {
+      if (typeof value === 'string' && value.trim() !== '') {
+        actual = value.trim().toLowerCase();
+        field = name;
+        break;
+      }
+    }
     const expected = String(expectedEmail).trim().toLowerCase();
     if (!actual || actual !== expected) {
+      onEvent({ type: 'coremail.verify-owner', status: 'alive', hasEmail: Boolean(actual), field, mismatch: true });
       return { ok: false, mismatch: true };
     }
+    onEvent({ type: 'coremail.verify-owner', status: 'alive', hasEmail: true, field, mismatch: false });
     return { ok: true };
   }
 
@@ -454,8 +473,10 @@ export function createHostCoremailTransport({
       return { ok: false, code: 'AUTH_CANCELLED' };
     }
     if (!saved.ok) {
+      onEvent({ type: 'coremail.session-save', ok: false, reason: saved.reason ?? null });
       return { ok: false, code: 'AUTH_UNAVAILABLE' };
     }
+    onEvent({ type: 'coremail.session-save', ok: true, reason: null });
     sessionVersion += 1;
     memorySession = { ...candidate };
     return { ok: true, verifiedAt: candidate.updatedAt };

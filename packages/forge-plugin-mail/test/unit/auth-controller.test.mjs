@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { createAuthStateController } from '../../src/auth-controller.mjs';
+
+const IDENTITY = Object.freeze({
+  ok: true,
+  issuer: 'https://iam.corp.example',
+  subject: '001234',
+  employeeScope: 'emp_scope',
+  accountId: 'acc_0123456789abcdef',
+  accountHash: '0123456789abcdef',
+  canonicalEmail: ['alice', 'corp.example'].join('@'),
+});
+
+test('auth-controller retries restoreSession after transient unavailable (credentials-missing)', async () => {
+  let readAttempts = 0;
+  let storeStatus = 'unavailable';
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      async restoreSession() {
+        readAttempts += 1;
+        if (storeStatus === 'unavailable') {
+          return { status: 'unavailable', reason: 'credentials-missing', session: null };
+        }
+        return {
+          status: 'ok',
+          session: { updatedAt: '2026-12-28T03:00:00.000Z' },
+        };
+      },
+    }),
+    db: {
+      prepare: () => ({ run() {} }),
+    },
+    clock: () => Date.parse('2026-12-28T03:00:00.000Z'),
+    onReset() {},
+  });
+
+  await controller.ensureRestored(IDENTITY);
+  assert.equal(readAttempts, 1);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'needs-login');
+
+  storeStatus = 'ok';
+  controller.retryRestore();
+  await controller.ensureRestored(IDENTITY);
+  assert.equal(readAttempts, 2);
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'connected');
+});
