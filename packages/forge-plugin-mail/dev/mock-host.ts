@@ -5,9 +5,9 @@
 const addr = (local: string, domain = 'corp.example') => [local, domain].join('@');
 const DEMO_EMAIL = addr('alice');
 
-// Valid 1x1 blue PNG bytes (decoded once for inline attachment lightbox previews).
+// Valid 480x260 architecture-diagram PNG bytes for authentic AttachmentLightbox preview.
 const SAMPLE_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkWPjfDwAEfQHz9m32NwAAAABJRU5ErkJggg==';
+  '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';
 
 function decodeBase64(b64: string): Uint8Array {
   const bin = globalThis.atob(b64);
@@ -847,12 +847,18 @@ export function installPreviewFetchMock(): void {
     if (method === 'GET' && path === '/today') return jsonRes(buildToday());
     if (method === 'GET' && path === '/briefing-preview') {
       return jsonRes({
+        mode: 'incremental',
+        sinceHours: Number(url.searchParams.get('sinceHours') ?? 24),
         headline: '今日 1 封 P0、2 封 P1 待处理，1 项派单等待回执确认。',
         emptyWindow: false,
-        counts: { totalClean: 6, p0: 1, p1: 2, p2: 3 },
-        signals: { deadlineConflicts: 0, riskItems: 1 },
-        actions: [{ messageId: 'm_101', folderId: 'inbox', title: '反馈预算审批与架构风险', level: 'P0', deadlineDisplay: { deadline: '2026-12-29', hasConflict: false } }],
-        promotedP2Risks: [],
+        counts: { total: 6, p0: 1, p1: 2, p2: 3 },
+        signals: { risk_count: 1, action_create_count: 2, action_relate_count: 1, action_suggest_count: 1, gap_count: 1 },
+        actions: [
+          { messageId: 'm_101', folderId: 'inbox', title: '反馈预算审批与架构风险', level: 'P0', priority: 'P0', deadlineDisplay: { deadline: '2026-12-29', hasConflict: false, conflicts: [] } },
+          { messageId: 'm_103', folderId: 'inbox', title: '完成数据脱敏与审计规则自查回执', level: 'P1', priority: 'P1', deadlineDisplay: { deadline: '2026-12-31', hasConflict: true, conflicts: [{ dates: ['2026-12-30', '2026-12-31'] }] } },
+        ],
+        promotedP2Risks: [{ id: 'm_104', folderId: 'inbox', subject: '合同续签补充条款沟通记录', risk: '外部域合同条款待法务复核' }],
+        outstandingCommitments: commitments,
       });
     }
     if (method === 'GET' && path === '/briefings') return jsonRes({ items: [] });
@@ -921,8 +927,8 @@ export function installPreviewFetchMock(): void {
       return jsonRes({
         engine: q.length >= 3 ? 'fts5_trigram' : 'like',
         mail: hitMail,
-        todos: q ? todos.filter((t) => t.title.toLowerCase().includes(q)) : [],
-        knowledge: q ? knowledgeCards.filter((k) => k.title.toLowerCase().includes(q)) : [],
+        todos: q ? todos.filter((t) => `${t.title} ${t.messageSubject ?? ''}`.toLowerCase().includes(q)) : todos.slice(0, 1),
+        knowledge: q ? knowledgeCards.filter((k) => `${k.title} ${k.summary}`.toLowerCase().includes(q)) : knowledgeCards.slice(0, 1),
       });
     }
 
@@ -942,7 +948,14 @@ export function installPreviewFetchMock(): void {
       Object.assign(settings, parseBody(), { updatedAt: new Date().toISOString() });
       return jsonRes(settings);
     }
-    if (method === 'GET' && path === '/protected-recipients') return jsonRes({ items: [] });
+    if (method === 'GET' && path === '/contact-bindings') {
+      return jsonRes({
+        bindings: [{ normalizedName: '王总', displayName: '王总', email: addr('wang'), updatedAt: '2026-12-28T00:00:00.000Z' }],
+      });
+    }
+    if (method === 'GET' && path === '/protected-recipients') {
+      return jsonRes({ status: 'ready', version: 1, recipients: [addr('wang')], available: true });
+    }
 
     return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
   };

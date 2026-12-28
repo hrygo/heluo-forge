@@ -16,7 +16,7 @@ const MAX_ITEMS_BY_TIER: Record<'normal' | 'compact' | 'minimal', number> = {
 
 const QUICK_PROMPTS: Array<{ key: string; label: string; prompt: string; kind: 'prompt' | 'handoff_selected' }> = [
   { key: '1', label: '梳理今日重点与待处理邮件', prompt: '请梳理我今天小原邮件的重点 P0/P1 来信和待处理事项。', kind: 'prompt' },
-  { key: '2', label: '生成最近 24 小时未读晨报', prompt: '请读取小原邮件最近 24 小时的确定性晨报摘要并归纳风险与截止日。', kind: 'prompt' },
+  { key: '2', label: '生成最近 24 小时未读晨报', prompt: '请读取小原邮件最近 24 小时的邮件晨报摘要并归纳风险与截止日。', kind: 'prompt' },
   { key: '3', label: '核对外发派单回执进度', prompt: '请核对我小原邮件中等待他人回复的外发派单回执进度。', kind: 'prompt' },
   { key: '4', label: '检索 P0 / P1 高优邮件', prompt: '请检索我小原邮件中的 P0 和 P1 高优先级未处理邮件。', kind: 'prompt' },
   { key: '5', label: '将选中邮件安全交接起草回复', prompt: '', kind: 'handoff_selected' },

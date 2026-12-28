@@ -15,6 +15,13 @@ export function isPreviewableAttachment(att: MailAttachmentMeta): boolean {
   return PREVIEWABLE_ATTACHMENT_MIMES.has(mime);
 }
 
+function formatPreviewByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export interface AttachmentLightboxProps {
   messageId: string;
   attachment: MailAttachmentMeta | null;
@@ -96,6 +103,7 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
 
   const mime = String(attachment.mimeType ?? '').toLowerCase().split(';')[0].trim();
   const isImage = mime.startsWith('image/');
+  const sizeLabel = formatPreviewByteSize(attachment.byteSize);
   const downloadHref = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
 
   return (
@@ -115,7 +123,7 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
             <h3 className="fmail-title fmail-lightbox-title" title={attachment.fileName}>
               {attachment.fileName}
             </h3>
-            <span className="fmail-attachment-meta">{mime || '未知类型'}</span>
+            <span className="fmail-attachment-meta">{[mime || '未知类型', sizeLabel].filter(Boolean).join(' · ')}</span>
           </div>
           <div className="fmail-topbar-right">
             {isImage ? (
@@ -164,6 +172,7 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
           ) : isImage && blobUrl ? (
             <img
               className="fmail-lightbox-img"
+              data-zoom={zoom}
               src={blobUrl}
               alt={attachment.fileName}
               style={{ width: `${zoom}%` }}

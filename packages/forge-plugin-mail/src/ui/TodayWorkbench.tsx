@@ -137,7 +137,7 @@ export function TodayWorkbench({
 }: TodayWorkbenchProps) {
   const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState('');
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
@@ -357,9 +357,9 @@ export function TodayWorkbench({
       </div>
       {heading === '外发派单与回执追踪' && newCmOpen ? (
         <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleCreateCommitment(e)} data-testid="fmail-new-commitment-form">
-          <div className="fmail-wb-form">
+          <div className="fmail-form-grid">
             <input
-              className="fmail-wb-input"
+              className="fmail-wb-input fmail-form-span-2"
               aria-label="派单标题"
               placeholder="派单标题"
               value={cmTitle}
@@ -379,14 +379,14 @@ export function TodayWorkbench({
               value={cmDeadline}
               onChange={(e) => setCmDeadline(e.target.value)}
             />
+            <input
+              className="fmail-wb-input fmail-form-span-2"
+              aria-label="派单备注"
+              placeholder="可选备注"
+              value={cmNotes}
+              onChange={(e) => setCmNotes(e.target.value)}
+            />
           </div>
-          <input
-            className="fmail-wb-input"
-            aria-label="派单备注"
-            placeholder="可选备注"
-            value={cmNotes}
-            onChange={(e) => setCmNotes(e.target.value)}
-          />
           <div className="fmail-batch-actions">
             <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busyId === 'create_cm'}>
               创建追踪
@@ -417,7 +417,7 @@ export function TodayWorkbench({
                 <div className="fmail-batch-actions">
                   {item.sourceMessageId && item.sourceFolderId ? (
                     <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(item.sourceFolderId!, item.sourceMessageId!)}>
-                      原信
+                      查看原邮件
                     </button>
                   ) : null}
                   <button
@@ -494,94 +494,102 @@ export function TodayWorkbench({
   const pendingConfirmations = data?.pendingConfirmations ?? [];
   const plannedTodayCount = todayTodos.filter((t) => t.plannedFor === data?.todayDate).length;
 
+  const unreadCleanCount = data?.counts.unreadClean ?? 0;
+  const outstandingCount = data?.counts.outstandingCommitments ?? 0;
+  const openTodoCount = data?.counts.openTodoCount ?? 0;
+  const pendingSendsCount = data?.counts.pendingSends ?? 0;
+
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-today-workbench">
-      <div className="fmail-wb-card-head">
-        <div>
-          <h3 className="fmail-wb-card-title">今日聚焦</h3>
-          <p className="fmail-wb-item-meta">
-            {data?.briefingSummary.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
-            {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
-          </p>
-        </div>
-        <div className="fmail-batch-actions">
-          <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
-            {([
-              ['today', `今天 ${todayTodos.length + (data?.focusMessages.length ?? 0)}`],
-              ['waiting', `等待中 ${waitingTodos.length + allCommitments.length}`],
-              ['following', `持续跟踪 ${followingTodos.length}`],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={subTab === key}
-                className="fmail-workspace-tab"
-                data-active={subTab === key ? 'true' : 'false'}
-                onClick={() => setSubTab(key)}
-              >
-                {label}
-              </button>
-            ))}
+      <div className="fmail-wb-inner">
+        <div className="fmail-wb-card-head">
+          <div>
+            <h3 className="fmail-wb-card-title">今日聚焦</h3>
+            <p className="fmail-wb-item-meta">
+              {data?.briefingSummary.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
+              {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
+            </p>
           </div>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>晨报</button>
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={loading} onClick={() => void loadToday()}>
-            {loading ? '刷新中…' : '刷新'}
-          </button>
-        </div>
-      </div>
-
-      {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
-
-      {data?.latestRecalcReceipt ? (
-        <p className="fmail-wb-item-meta" data-testid="fmail-today-recalc-receipt">
-          最近规则重算：评估 {data.latestRecalcReceipt.evaluatedCount} 封 · 变更 {data.latestRecalcReceipt.changedCount} 封 · {formatUpdatedAt(data.latestRecalcReceipt.appliedAt)}
-        </p>
-      ) : null}
-
-      {subTab === 'today' && pendingConfirmations.length > 0 ? (
-        <section className="fmail-wb-card fmail-warning-banner" role="alert" data-testid="fmail-today-pending-confirmations">
-          <div className="fmail-wb-card-head">
-            <h4 className="fmail-wb-card-title">待人工确认发送（{pendingConfirmations.length}）</h4>
-          </div>
-          <ul className="fmail-wb-list" role="list">
-            {pendingConfirmations.map((c) => (
-              <li key={c.confirmationId} className="fmail-wb-item">
-                <span className="fmail-wb-item-meta">
-                  草稿待确认（{c.challengeCount} 项风险提示 · 有效期至 {formatUpdatedAt(c.expiresAt)}）
-                </span>
+          <div className="fmail-batch-actions">
+            <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
+              {([
+                ['today', `今天 ${todayTodos.length + (data?.focusMessages.length ?? 0)}`],
+                ['waiting', `等待中 ${waitingTodos.length + allCommitments.length}`],
+                ['following', `持续跟踪 ${followingTodos.length}`],
+              ] as const).map(([key, label]) => (
                 <button
+                  key={key}
                   type="button"
-                  className="fmail-btn fmail-btn-compact"
-                  data-variant="accent"
-                  onClick={() => onOpenDraft?.(c.draftId)}
+                  role="tab"
+                  aria-selected={subTab === key}
+                  className="fmail-workspace-tab"
+                  data-active={subTab === key ? 'true' : 'false'}
+                  onClick={() => setSubTab(key)}
                 >
-                  前往确认
+                  {label}
                 </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+              ))}
+            </div>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>晨报</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={loading} onClick={() => void loadToday()}>
+              {loading ? '刷新中…' : '刷新'}
+            </button>
+          </div>
+        </div>
 
-      <div className="fmail-wb-grid">
-        <div className="fmail-wb-stat">
-          <span className="fmail-wb-stat-label">未读正常邮件</span>
-          <span className="fmail-wb-stat-value">{data?.counts.unreadClean ?? 0}</span>
+        {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+        {!data && loading ? (
+          <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载今日聚焦">
+            <div className="fmail-skeleton-line fmail-skeleton-md" />
+            <div className="fmail-skeleton-line" />
+            <div className="fmail-skeleton-line fmail-skeleton-sm" />
+          </div>
+        ) : null}
+
+        {subTab === 'today' && pendingConfirmations.length > 0 ? (
+          <section className="fmail-wb-card fmail-warning-banner" role="alert" data-testid="fmail-today-pending-confirmations">
+            <div className="fmail-wb-card-head">
+              <h4 className="fmail-wb-card-title">待人工确认发送（{pendingConfirmations.length}）</h4>
+            </div>
+            <ul className="fmail-wb-list" role="list">
+              {pendingConfirmations.map((c) => (
+                <li key={c.confirmationId} className="fmail-wb-item">
+                  <span className="fmail-wb-item-meta">
+                    草稿待确认（{c.challengeCount} 项风险提示 · 有效期至 {formatUpdatedAt(c.expiresAt)}）
+                  </span>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="accent"
+                    onClick={() => onOpenDraft?.(c.draftId)}
+                  >
+                    前往确认
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        <div className="fmail-wb-grid">
+          <div className="fmail-wb-stat">
+            <span className="fmail-wb-stat-label">未读正常邮件</span>
+            <span className="fmail-wb-stat-value" data-tone={unreadCleanCount > 0 ? 'accent' : undefined}>{unreadCleanCount}</span>
+          </div>
+          <div className="fmail-wb-stat">
+            <span className="fmail-wb-stat-label">等待回执派单</span>
+            <span className="fmail-wb-stat-value" data-tone={outstandingCount > 0 ? 'warn' : undefined}>{outstandingCount}</span>
+          </div>
+          <div className="fmail-wb-stat">
+            <span className="fmail-wb-stat-label">活跃待办</span>
+            <span className="fmail-wb-stat-value" data-tone={openTodoCount > 0 ? 'accent' : undefined}>{openTodoCount}</span>
+          </div>
+          <div className="fmail-wb-stat">
+            <span className="fmail-wb-stat-label">待处理发送</span>
+            <span className="fmail-wb-stat-value" data-tone={pendingSendsCount > 0 ? 'danger' : undefined}>{pendingSendsCount}</span>
+          </div>
         </div>
-        <div className="fmail-wb-stat">
-          <span className="fmail-wb-stat-label">等待回执派单</span>
-          <span className="fmail-wb-stat-value">{data?.counts.outstandingCommitments ?? 0}</span>
-        </div>
-        <div className="fmail-wb-stat">
-          <span className="fmail-wb-stat-label">活跃待办</span>
-          <span className="fmail-wb-stat-value">{data?.counts.openTodoCount ?? 0}</span>
-        </div>
-        <div className="fmail-wb-stat">
-          <span className="fmail-wb-stat-label">待处理发送</span>
-          <span className="fmail-wb-stat-value">{data?.counts.pendingSends ?? 0}</span>
-        </div>
-      </div>
 
       {subTab === 'today' ? (
         <>
@@ -760,6 +768,13 @@ export function TodayWorkbench({
           )}
         </section>
       ) : null}
+
+        {data?.latestRecalcReceipt ? (
+          <footer className="fmail-wb-footer-meta" data-testid="fmail-today-recalc-receipt">
+            最近规则重算：评估 {data.latestRecalcReceipt.evaluatedCount} 封 · 变更 {data.latestRecalcReceipt.changedCount} 封 · {formatUpdatedAt(data.latestRecalcReceipt.appliedAt)}
+          </footer>
+        ) : null}
+      </div>
     </div>
   );
 }

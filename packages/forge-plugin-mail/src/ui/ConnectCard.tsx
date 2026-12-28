@@ -318,7 +318,7 @@ export function ConnectCard({
                 <IconLockSmall />
               </span>
               <span>
-                <span className="fmail-nowrap">小原 Work</span> 不读取、不传输也不保存您的邮箱密码
+                <span className="fmail-nowrap">小原 Work</span> 不读取、不传输也不保存你的邮箱密码
               </span>
             </div>
           </footer>

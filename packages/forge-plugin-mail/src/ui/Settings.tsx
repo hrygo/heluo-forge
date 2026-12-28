@@ -82,7 +82,13 @@ export function Settings({ store }: SettingsProps) {
   const [newEmail, setNewEmail] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
+  const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
   const mountedRef = React.useRef(true);
+
+  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle') => {
+    setNotice(message);
+    setNoticeTone(tone);
+  }, []);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -102,6 +108,8 @@ export function Settings({ store }: SettingsProps) {
   const supportsOab = snap.bootstrap?.capabilities?.supportsOab !== false;
   const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
   const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
+  const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -173,10 +181,10 @@ export function Settings({ store }: SettingsProps) {
         setSettings(res.data);
         setSavedSettings(res.data);
         setDomainsText((res.data.internalDomains ?? []).join('\n'));
-        setNotice('已保存邮件设置');
+        showNotice('已保存邮件设置', 'ok');
         void store.refreshBootstrap();
       } else {
-        setNotice(settingsSaveError(res.code));
+        showNotice(settingsSaveError(res.code), 'error');
       }
     });
   }
@@ -194,9 +202,9 @@ export function Settings({ store }: SettingsProps) {
         const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
         if (!mountedRef.current) return;
         if (refreshed.ok) setBindings(refreshed.data.bindings);
-        setNotice('已保存联系人绑定');
+        showNotice('已保存联系人绑定', 'ok');
       } else {
-        setNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试');
+        showNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试', 'error');
       }
     });
   }
@@ -206,20 +214,20 @@ export function Settings({ store }: SettingsProps) {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
       if (!mountedRef.current) return;
       if (!res.ok) {
-        setNotice('移除联系人绑定失败，请稍后重试');
+        showNotice('移除联系人绑定失败，请稍后重试', 'error');
         return;
       }
       const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
       if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
-      setNotice('已移除联系人绑定');
+      showNotice('已移除联系人绑定', 'ok');
     });
   }
 
   function saveProtected() {
     if (!protectedList.available || !protectedDirty) return;
     if (protectedList.version === null) {
-      setNotice('受保护名单当前不可用，请先重置或刷新后重试');
+      showNotice('受保护名单当前不可用，请先重置或刷新后重试', 'error');
       return;
     }
     return runMutation(async () => {
@@ -242,13 +250,13 @@ export function Settings({ store }: SettingsProps) {
           savedRecipientsText: normalizedText,
           available: true,
         }));
-        setNotice('已保存受保护收件人名单');
+        showNotice('已保存受保护收件人名单', 'ok');
       } else if (res.code === 'INVALID_INPUT') {
-        setNotice('保存失败，请确认邮箱格式或刷新后重试');
+        showNotice('保存失败，请确认邮箱格式或刷新后重试', 'error');
       } else if (res.code === 'STALE_REVISION') {
-        setNotice('名单已被更新，请刷新后重试');
+        showNotice('名单已被更新，请刷新后重试', 'error');
       } else {
-        setNotice('保存受保护收件人名单失败，请稍后重试');
+        showNotice('保存受保护收件人名单失败，请稍后重试', 'error');
       }
     });
   }
@@ -268,9 +276,9 @@ export function Settings({ store }: SettingsProps) {
           savedRecipientsText: '',
           available: true,
         });
-        setNotice('已重置受保护收件人名单');
+        showNotice('已重置受保护收件人名单', 'ok');
       } else {
-        setNotice('重置受保护收件人名单失败，请稍后重试');
+        showNotice('重置受保护收件人名单失败，请稍后重试', 'error');
       }
     });
   }
@@ -421,7 +429,7 @@ export function Settings({ store }: SettingsProps) {
               </div>
             </div>
 
-            <div className="fmail-settings-control-row">
+            <div className="fmail-settings-control-row fmail-settings-row-stacked">
               <div className="fmail-settings-label-col">
                 <label htmlFor="fmail-signature" className="fmail-settings-label">个人邮件签名</label>
                 <span className="fmail-settings-hint">新建草稿与套用模板时自动附加（纯文本，最多 2000 字）</span>
@@ -439,7 +447,7 @@ export function Settings({ store }: SettingsProps) {
               </div>
             </div>
 
-            <div className="fmail-settings-control-row">
+            <div className="fmail-settings-control-row fmail-settings-row-stacked">
               <div className="fmail-settings-label-col">
                 <label htmlFor="fmail-internal-domains" className="fmail-settings-label">本机内部域名列表</label>
                 <span className="fmail-settings-hint">每行或逗号分隔；仅用于发件人域名范围提示，不构成身份认证</span>
@@ -573,13 +581,21 @@ export function Settings({ store }: SettingsProps) {
             <span>{supportsOab ? '已启用' : '未接入'}</span>
           </div>
           <div className="fmail-diag-row">
+            <span>附件安全下载</span>
+            <span>{supportsAttachmentDownload ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>发后撤回</span>
+            <span>{supportsRecall ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
             <span>同步 / 撤销参数</span>
             <span>{settings.syncIntervalSec} 秒 / {settings.undoDelayMs} 毫秒</span>
           </div>
         </div>
       </details>
 
-      {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice">{notice}</div> : null}
+      {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice" data-tone={noticeTone}>{notice}</div> : null}
     </div>
   );
 }

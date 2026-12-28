@@ -164,16 +164,16 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
       className="fmail-wb-drawer-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="确定性邮件晨报摘要"
+      aria-label="邮件晨报"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="fmail-wb-drawer" ref={drawerRef} tabIndex={-1} data-testid="fmail-briefing-drawer">
-        <div className="fmail-wb-card-head">
+        <div className="fmail-wb-card-head fmail-wb-head-top">
           <div>
-            <h3 className="fmail-wb-card-title">邮件晨报摘要（确定性）</h3>
-            <p className="fmail-wb-item-meta">零额外模型调用 · 严格排除垃圾邮件与未判级邮件</p>
+            <h3 className="fmail-wb-card-title">邮件晨报</h3>
+            <p className="fmail-wb-item-meta">本地即时汇总，不消耗模型额度 · 自动排除垃圾与未判级邮件</p>
           </div>
           <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
         </div>
@@ -232,9 +232,13 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
           <>
             <div className="fmail-wb-card">
               <strong>{data.headline}</strong>
-              <span className="fmail-wb-item-meta">
-                P0 {data.counts.p0} · P1 {data.counts.p1} · P2 {data.counts.p2} · 风险 {data.signals.risk_count} · 缺口 {data.signals.gap_count}
-              </span>
+              <div className="fmail-briefing-kpis" aria-label="晨报分级统计">
+                <span className="fmail-briefing-kpi" data-tone={data.counts.p0 > 0 ? 'danger' : undefined}>P0 {data.counts.p0}</span>
+                <span className="fmail-briefing-kpi" data-tone={data.counts.p1 > 0 ? 'warn' : undefined}>P1 {data.counts.p1}</span>
+                <span className="fmail-briefing-kpi">P2 {data.counts.p2}</span>
+                <span className="fmail-briefing-kpi" data-tone={data.signals.risk_count > 0 ? 'danger' : undefined}>风险 {data.signals.risk_count}</span>
+                <span className="fmail-briefing-kpi" data-tone={data.signals.gap_count > 0 ? 'warn' : undefined}>缺口 {data.signals.gap_count}</span>
+              </div>
             </div>
 
             {data.promotedP2Risks.length > 0 ? (
@@ -244,7 +248,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
                   {data.promotedP2Risks.map((item) => (
                     <li key={item.id} className="fmail-wb-item">
                       <span className="fmail-wb-item-title">{item.subject || '（无主题）'}：{item.risk}</span>
-                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(item.folderId, item.id)}>查看</button>
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(item.folderId, item.id)}>查看原邮件</button>
                     </li>
                   ))}
                 </ul>
@@ -273,7 +277,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
                         </span>
                       </div>
                       <div className="fmail-batch-actions">
-                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(action.folderId, action.messageId)}>原邮件</button>
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(action.folderId, action.messageId)}>查看原邮件</button>
                         <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void handleConvertTodo(action)}>转待办</button>
                       </div>
                     </li>

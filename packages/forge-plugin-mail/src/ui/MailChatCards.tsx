@@ -2,6 +2,29 @@ import { MailAuthOnboardingCard, type MailAuthOnboardingMeta } from './MailAuthO
 import type { MailSharedStore } from './types.ts';
 
 export const MAIL_AUTH_TURN_KEY = 'forge-mail-auth';
+
+const CARD_KIND_LABEL: Record<string, string> = {
+  summary: '摘要',
+  decision: '决策',
+  fact: '事实',
+  process: '流程',
+  contact_note: '联系人备注',
+};
+
+const TODO_PRIORITY_LABEL: Record<string, string> = {
+  high: '高优',
+  normal: '普通',
+  low: '低优',
+};
+
+const RECALL_STATUS_LABEL: Record<string, string> = {
+  recalled: '已撤回',
+  recall_unverified: '撤回待核验',
+  failed: '撤回失败',
+  pending_approval: '撤回待确认',
+  submitting: '撤回中',
+  cancelled: '已取消撤回',
+};
 export const MAIL_AUTH_CODES = new Set([
   'MAIL_NOT_LOGGED_IN',
   'SESSION_EXPIRED',
@@ -254,7 +277,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
         <div className="fmail-chat-card-head">
           <h4 className="fmail-chat-card-title">邮件晨报摘要</h4>
           <div className="fmail-chat-card-actions">
-            <span className="fmail-auth-pill">零额外模型调用</span>
+            <span className="fmail-auth-pill">本地即时汇总</span>
             <button
               type="button"
               className="fmail-chat-btn"
@@ -311,7 +334,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
               <li key={String(item.id ?? idx)} className="fmail-chat-row-item">
                 <div className="fmail-chat-row-btn">
                   <span className="fmail-chat-row-title">{String(item.title ?? '')}</span>
-                  <span>{String(item.dueDate ?? item.priority ?? '')}</span>
+                  <span>{String(item.dueDate ?? TODO_PRIORITY_LABEL[String(item.priority ?? '')] ?? '')}</span>
                 </div>
                 {item.messageId ? (
                   <button
@@ -319,7 +342,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                     className="fmail-chat-btn"
                     onClick={() => navigateMail(item as { messageId?: string; messageFolderId?: string })}
                   >
-                    原信
+                    查看原邮件
                   </button>
                 ) : null}
               </li>
@@ -357,7 +380,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
             {cards.map((card, idx) => (
               <li key={String(card.id ?? idx)} className="fmail-chat-row-btn">
                 <span className="fmail-chat-row-title">{String(card.title ?? '')}</span>
-                <span>{String(card.kind ?? '')}</span>
+                <span>{CARD_KIND_LABEL[String(card.kind ?? '')] ?? String(card.kind ?? '')}</span>
               </li>
             ))}
           </ul>
@@ -392,7 +415,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
               className="fmail-chat-btn"
               onClick={() => navigateMail({ messageId: String(meta.messageId ?? '') })}
             >
-              查看原文
+              查看原邮件
             </button>
           </div>
         </div>
@@ -400,7 +423,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
           共 {Number(meta.messageCount ?? 1)} 封
           {meta.replied === true ? ' · 已回复' : ''}
           {Number(meta.attachmentCount ?? 0) > 0 ? ` · 附件 ${Number(meta.attachmentCount)}` : ''}
-          {meta.recallStatus ? ` · 撤回状态 ${String(meta.recallStatus)}` : ''}
+          {meta.recallStatus ? ` · ${RECALL_STATUS_LABEL[String(meta.recallStatus)] ?? '撤回处理中'}` : ''}
           {meta.truncated ? ' · 正文已按安全预算截断' : ''}
         </p>
         {(meta.senderDomain && typeof meta.senderDomain === 'object') || entities.length > 0 ? (

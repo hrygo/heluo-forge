@@ -180,7 +180,7 @@ export function GlobalSearchModal({
           ref={inputRef}
           type="search"
           className="fmail-wb-input"
-          placeholder="输入关键词或语法（from: has:attachment is:unread p:p0 dir:in|out after: before:）…"
+          placeholder="搜索邮件、待办或知识（支持 from: / has:attachment / p:p0）…"
           aria-label="全局检索关键词"
           value={query}
           maxLength={100}
@@ -218,6 +218,24 @@ export function GlobalSearchModal({
             <button type="button" className="fmail-inline-link" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
               {showAdvanced ? '收起高级' : '高级筛选'}
             </button>
+            {(hasFilters || query.trim() !== '') ? (
+              <button
+                type="button"
+                className="fmail-inline-link"
+                onClick={() => {
+                  setQuery('');
+                  setUnreadOnly(false);
+                  setHasAttachment(false);
+                  setPriority('');
+                  setDirection('');
+                  setSender('');
+                  setSince('');
+                  setUntil('');
+                }}
+              >
+                清空筛选
+              </button>
+            ) : null}
           </div>
         </div>
 
@@ -261,9 +279,9 @@ export function GlobalSearchModal({
 
         {loading ? <p className="fmail-wb-item-meta">检索中…</p> : null}
         {result ? (
-          <div className="fmail-wb-scroll">
+          <div className="fmail-wb-scroll fmail-search-results">
             <div className="fmail-wb-item-meta">
-              检索引擎：{result.engine === 'fts5_trigram' ? 'FTS5 三元索引' : '受控 LIKE 回退'} · ↑↓ 选择 · Enter 打开
+              本地全文检索 · ↑↓ 选择 · Enter 打开
             </div>
             {result.mail.length > 0 ? (
               <ul className="fmail-wb-list" role="list">
@@ -294,11 +312,21 @@ export function GlobalSearchModal({
                   <strong className="fmail-wb-item-meta">匹配待办（{result.todos.length}）</strong>
                   <button type="button" className="fmail-inline-link" onClick={() => { onOpenTodos(); onClose(); }}>查看全部</button>
                 </div>
-                {result.todos.map((t, idx) => (
-                  <div key={t.id} className="fmail-wb-item-meta" data-active={activeIndex === todoOffset + idx ? 'true' : 'false'}>
-                    • {t.title}
-                  </div>
-                ))}
+                <ul className="fmail-wb-list" role="list">
+                  {result.todos.map((t, idx) => (
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        className="fmail-wb-item fmail-wb-item-clickable"
+                        data-active={activeIndex === todoOffset + idx ? 'true' : 'false'}
+                        onClick={() => { onOpenTodos(); onClose(); }}
+                      >
+                        <span className="fmail-wb-item-title">{t.title}</span>
+                        {t.dueDate ? <span className="fmail-wb-item-meta">截止 {t.dueDate}</span> : null}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
             {result.knowledge.length > 0 ? (
@@ -307,11 +335,20 @@ export function GlobalSearchModal({
                   <strong className="fmail-wb-item-meta">匹配知识（{result.knowledge.length}）</strong>
                   <button type="button" className="fmail-inline-link" onClick={() => { onOpenKnowledge(); onClose(); }}>查看全部</button>
                 </div>
-                {result.knowledge.map((k, idx) => (
-                  <div key={k.id} className="fmail-wb-item-meta" data-active={activeIndex === knowledgeOffset + idx ? 'true' : 'false'}>
-                    • {k.title}
-                  </div>
-                ))}
+                <ul className="fmail-wb-list" role="list">
+                  {result.knowledge.map((k, idx) => (
+                    <li key={k.id}>
+                      <button
+                        type="button"
+                        className="fmail-wb-item fmail-wb-item-clickable"
+                        data-active={activeIndex === knowledgeOffset + idx ? 'true' : 'false'}
+                        onClick={() => { onOpenKnowledge(); onClose(); }}
+                      >
+                        <span className="fmail-wb-item-title">{k.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
             {result.mail.length === 0 && result.todos.length === 0 && result.knowledge.length === 0 ? (
@@ -320,7 +357,7 @@ export function GlobalSearchModal({
           </div>
         ) : (
           <p className="fmail-wb-item-meta">
-            支持语法：from:发件人 has:attachment is:unread p:p0 dir:in|out after:YYYY-MM-DD before:YYYY-MM-DD（仅搜索已判定正常邮件、待办与知识卡片）。
+            支持语法：from:发件人 · has:attachment · is:unread · p:p0 · dir:in|out · after: / before:YYYY-MM-DD（仅检索正常邮件、待办与知识卡片）。
           </p>
         )}
       </div>

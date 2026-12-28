@@ -307,7 +307,7 @@ test('TemplatesPanel supports CRUD with inline delete confirm and KnowledgeWorkb
   });
   await act(async () => { await Promise.resolve(); });
 
-  const srcBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '查看来源邮件');
+  const srcBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '查看原邮件');
   await act(async () => { srcBtn.props.onClick(); });
   assert.deepEqual(openedMsgs, [['', 'm_src1']]);
 
@@ -328,4 +328,143 @@ test('TemplatesPanel supports CRUD with inline delete confirm and KnowledgeWorkb
   await act(async () => { confirmDelBtn.props.onClick(); });
   assert.ok(calls.some((c) => c.path === '/templates/tpl_1' && c.method === 'DELETE'));
   await act(async () => { renderer.unmount(); });
+});
+
+test('craftsmanship regression guards: Chinese chat card labels, inline delete confirms, rule bounds, Settings diagnostics, and single All chip', async () => {
+  const { exports } = loadClient();
+  const apiCalls = [];
+  const store = makeStore(async (path, init) => {
+    apiCalls.push({ path, method: init?.method });
+    if (path === '/knowledge') return { ok: true, status: 200, data: { items: [] } };
+    if (path === '/folders') return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox', unreadCount: 0 }] } };
+    if (path.startsWith('/send-jobs')) return { ok: true, status: 200, data: { items: [] } };
+    if (path.startsWith('/messages')) return { ok: true, status: 200, data: { items: [], nextCursor: null } };
+    if (path.startsWith('/todos')) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          items: [{ id: 'td_del', messageId: 'm_1', messageSubject: '主题', messageFolderId: 'inbox', title: '待删除任务', status: 'open', priority: 'high', dueDate: null, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 }],
+        },
+      };
+    }
+    if (path === '/priority-rules') {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          rules: [
+            { id: 'r1', label: '规则一', mode: 'watch', targetPriority: 'P1', enabled: true, ordinal: 1, match: { fromDomains: ['corp.example'], fromEmails: [], subjectKeywords: [], toOnly: true } },
+            { id: 'r2', label: '规则二', mode: 'watch', targetPriority: 'P1', enabled: true, ordinal: 2, match: { fromDomains: [], fromEmails: [], subjectKeywords: ['周报'], toOnly: false } },
+          ],
+          latestReceipt: null,
+        },
+      };
+    }
+    if (path === '/settings') {
+      return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, signatureText: '', internalDomains: ['corp.example'], updatedAt: null } };
+    }
+    if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+    if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+    return { ok: true, status: 200, data: { deleted: true } };
+  }, {
+    bootstrap: {
+      account: { accountId: 'acc_craft', email: addr('alice') },
+      bound: true,
+      auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: '2026-12-29T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: false, supportsReadState: true, supportsAttachmentDownload: true, supportsRecall: true },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: '2026-12-29T00:00:00.000Z' },
+      sync: { inFlight: false },
+      unreadCount: 1,
+      activeDraftCount: 0,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+  });
+
+  // 1. MailChatCards maps raw enums to natural Chinese labels.
+  let cardRenderer;
+  await act(async () => {
+    cardRenderer = TestRenderer.create(React.createElement(React.Fragment, null,
+      React.createElement(exports.MailToolViewCard, { store, block: { meta: { kind: 'mail-knowledge', cardCount: 1, ruleCount: 2, cards: [{ id: 'k1', title: '决议', kind: 'contact_note' }] } } }),
+      React.createElement(exports.MailToolViewCard, { store, block: { meta: { kind: 'mail-todos', total: 1, items: [{ id: 't1', title: '核查', priority: 'high' }] } } }),
+      React.createElement(exports.MailToolViewCard, { store, block: { meta: { kind: 'mail-context', messageId: 'm1', subject: '已发', messageCount: 1, recallStatus: 'recall_unverified' } } }),
+    ));
+  });
+  const cardText = collectText(cardRenderer.toJSON());
+  assert.ok(cardText.includes('联系人备注') && !cardText.includes('contact_note'));
+  assert.ok(cardText.includes('高优') && !cardText.includes('high'));
+  assert.ok(cardText.includes('撤回待核验') && !cardText.includes('recall_unverified'));
+  await act(async () => { cardRenderer.unmount(); });
+
+  // 2. TodosPanel inline two-step delete confirm (via App 待办 tab).
+  let todoRenderer;
+  await act(async () => {
+    todoRenderer = TestRenderer.create(React.createElement(exports.App, { store }));
+    await Promise.resolve();
+  });
+  await act(async () => {
+    todoRenderer.root.findAllByType('button').find((b) => collectText(b) === '待办').props.onClick();
+    await Promise.resolve();
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => {
+    todoRenderer.root.findAllByType('button').find((b) => collectText(b) === '删除').props.onClick();
+  });
+  assert.equal(apiCalls.some((c) => c.method === 'DELETE'), false);
+  await act(async () => {
+    todoRenderer.root.findAllByType('button').find((b) => collectText(b) === '确认删除').props.onClick();
+  });
+  assert.ok(apiCalls.some((c) => c.path === '/todos/td_del' && c.method === 'DELETE'));
+  await act(async () => { todoRenderer.unmount(); });
+
+  // 3. PriorityRulesPanel disables first 上移 and last 下移, uses inline two-step delete (via KnowledgeWorkbench tab).
+  let rulesRenderer;
+  await act(async () => { rulesRenderer = TestRenderer.create(React.createElement(exports.KnowledgeWorkbench, { store })); });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => {
+    rulesRenderer.root.findAllByType('button').find((b) => collectText(b) === '优先级规则').props.onClick();
+    await Promise.resolve();
+  });
+  await act(async () => { await Promise.resolve(); });
+  const moveUps = rulesRenderer.root.findAllByType('button').filter((b) => collectText(b) === '上移');
+  const moveDowns = rulesRenderer.root.findAllByType('button').filter((b) => collectText(b) === '下移');
+  assert.equal(moveUps[0].props.disabled, true);
+  assert.equal(moveUps[1].props.disabled, false);
+  assert.equal(moveDowns[0].props.disabled, false);
+  assert.equal(moveDowns[1].props.disabled, true);
+  await act(async () => {
+    rulesRenderer.root.findAllByType('button').find((b) => collectText(b) === '删除').props.onClick();
+  });
+  assert.ok(rulesRenderer.root.findAllByType('button').some((b) => collectText(b) === '确认删除'));
+  await act(async () => { rulesRenderer.unmount(); });
+
+  // 4. Settings diagnostics exposes attachment download & recall capability rows.
+  let settingsRenderer;
+  await act(async () => { settingsRenderer = TestRenderer.create(React.createElement(exports.Settings, { store })); });
+  await act(async () => { await Promise.resolve(); });
+  const settingsText = collectText(settingsRenderer.toJSON());
+  assert.ok(settingsText.includes('附件安全下载'));
+  assert.ok(settingsText.includes('发后撤回'));
+  await act(async () => { settingsRenderer.unmount(); });
+
+  // 5. MailList removes duplicate 全部 pill while keeping toggleable P0/P1/P2.
+  let listRenderer;
+  const prioChanges = [];
+  await act(async () => {
+    listRenderer = TestRenderer.create(React.createElement(exports.MailList, {
+      items: [{ id: 'm1', folderId: 'inbox', spamState: 'clean', isRead: false, from: { name: 'A', email: addr('a') }, subject: 'S', snippet: '', receivedAt: '2026-12-29T00:00:00.000Z', hasHtml: false }],
+      selectedId: null,
+      priorityFilter: 'P0',
+      onPriorityFilterChange: (v) => prioChanges.push(v),
+      onSelect() {},
+      loading: false,
+    }));
+  });
+  assert.equal(collectText(listRenderer.toJSON()).includes('全部'), false);
+  await act(async () => {
+    listRenderer.root.findAllByType('button').find((b) => collectText(b) === 'P0').props.onClick();
+  });
+  assert.deepEqual(prioChanges, ['']);
+  await act(async () => { listRenderer.unmount(); });
 });

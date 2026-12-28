@@ -185,7 +185,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
   const activeDraftCount = Number(snap.bootstrap?.activeDraftCount ?? 0);
-  const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly;
+  const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
   const selectedIndex = selectedId ? messages.findIndex((m) => m.id === selectedId) : -1;
   const hasPrevMessage = selectedIndex > 0;
@@ -748,6 +748,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setTriageFilter('');
     }
     setActiveFolderId(nextId);
+    setMobileView('list');
     setSelectedId(null);
     setDetail(null);
     setMessages([]);
@@ -1098,9 +1099,6 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               ))}
             </nav>
           ) : null}
-          {activeTab === 'mail' && folders.length > 0 ? (
-            <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
-          ) : null}
         </div>
         <div className="fmail-topbar-right">
           {lastSyncedLabel ? (
@@ -1193,6 +1191,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>
         <section className="fmail-list-col" aria-label="邮件列表栏">
+          {activeTab === 'mail' && folders.length > 0 ? (
+            <div className="fmail-list-header">
+              <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
+              {messages.length > 0 ? (
+                <span className="fmail-list-count-meta">{messages.length} 封</span>
+              ) : null}
+            </div>
+          ) : null}
           {isConnected ? (
             <div className="fmail-list-toolbar" role="search" aria-label="邮件筛选">
               <div className="fmail-search-box">
@@ -1277,7 +1283,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                     有附件
                   </button>
                 </div>
-                {messages.length > 0 ? (
+                {folders.length === 0 && messages.length > 0 ? (
                   <span className="fmail-list-count-meta">{messages.length} 封</span>
                 ) : null}
               </div>

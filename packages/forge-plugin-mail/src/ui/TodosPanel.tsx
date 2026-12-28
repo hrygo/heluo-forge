@@ -28,14 +28,21 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
   const [priority, setPriority] = React.useState<'high' | 'normal' | 'low'>('normal');
   const [dueDate, setDueDate] = React.useState('');
   const [waitingOn, setWaitingOn] = React.useState('');
+  const [loading, setLoading] = React.useState(true);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
 
   const loadTodos = React.useCallback(async () => {
+    setLoading(true);
     setErrorText('');
-    const res = await store.apiFetch<{ items: TodoItem[] }>(`/todos?status=${encodeURIComponent(statusFilter)}`);
-    if (res.ok) setItems(res.data.items);
-    else setErrorText('加载待办列表失败');
+    try {
+      const res = await store.apiFetch<{ items: TodoItem[] }>(`/todos?status=${encodeURIComponent(statusFilter)}`);
+      if (res.ok) setItems(res.data.items);
+      else setErrorText('加载待办列表失败');
+    } finally {
+      setLoading(false);
+    }
   }, [statusFilter, store]);
 
   React.useEffect(() => {
@@ -125,7 +132,13 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
     setBusy(true);
     try {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, { method: 'DELETE' });
-      if (res.ok) await loadTodos();
+      if (res.ok) {
+        setPendingDeleteId(null);
+        await loadTodos();
+        store.announce('已删除待办');
+      } else {
+        setErrorText('删除待办失败，请稍后重试');
+      }
     } finally {
       setBusy(false);
     }
@@ -133,113 +146,144 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
 
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-todos-panel">
-      <section className="fmail-wb-card">
-        <div className="fmail-wb-card-head">
-          <h3 className="fmail-wb-card-title">邮件待办</h3>
-          <div className="fmail-batch-actions">
-            {([
-              ['open', '待办'],
-              ['waiting', '等待中'],
-              ['done', '已完成'],
-              ['all', '全部'],
-            ] as const).map(([st, label]) => (
-              <button
-                key={st}
-                type="button"
-                className="fmail-prio-chip"
-                data-active={statusFilter === st ? 'true' : 'false'}
-                onClick={() => setStatusFilter(st)}
-              >
-                {label}
-              </button>
-            ))}
+      <div className="fmail-wb-inner">
+        <section className="fmail-wb-card">
+          <div className="fmail-wb-card-head">
+            <h3 className="fmail-wb-card-title">邮件待办</h3>
+            <div className="fmail-batch-actions">
+              {([
+                ['open', '待办'],
+                ['waiting', '等待中'],
+                ['done', '已完成'],
+                ['all', '全部'],
+              ] as const).map(([st, label]) => (
+                <button
+                  key={st}
+                  type="button"
+                  className="fmail-prio-chip"
+                  data-active={statusFilter === st ? 'true' : 'false'}
+                  onClick={() => {
+                    setPendingDeleteId(null);
+                    setStatusFilter(st);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
 
-        <form className="fmail-wb-form" onSubmit={handleCreate}>
-          <input
-            className="fmail-wb-input"
-            placeholder="新增待办事项…"
-            aria-label="新增待办事项"
-            value={title}
-            onKeyDown={handleInputKeyDown}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <select
-            className="fmail-wb-select"
-            aria-label="优先级"
-            value={priority}
-            onChange={(e) => setPriority(e.target.value as 'high' | 'normal' | 'low')}
-          >
-            <option value="high">高优</option>
-            <option value="normal">普通</option>
-            <option value="low">低优</option>
-          </select>
-          <input
-            type="date"
-            className="fmail-wb-input"
-            aria-label="截止日期"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-          />
-          <input
-            className="fmail-wb-input"
-            placeholder="等待对象（可选）"
-            aria-label="等待对象"
-            value={waitingOn}
-            onKeyDown={handleInputKeyDown}
-            onChange={(e) => setWaitingOn(e.target.value)}
-          />
-          <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
-            添加
-          </button>
-        </form>
+          <form className="fmail-form-row-stretch" onSubmit={handleCreate}>
+            <input
+              className="fmail-wb-input fmail-wb-grow"
+              placeholder="新增待办事项…"
+              aria-label="新增待办事项"
+              value={title}
+              onKeyDown={handleInputKeyDown}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <select
+              className="fmail-wb-select"
+              aria-label="优先级"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as 'high' | 'normal' | 'low')}
+            >
+              <option value="high">高优</option>
+              <option value="normal">普通</option>
+              <option value="low">低优</option>
+            </select>
+            <input
+              type="date"
+              className="fmail-wb-input"
+              aria-label="截止日期"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+            />
+            <input
+              className="fmail-wb-input"
+              placeholder="等待对象（可选）"
+              aria-label="等待对象"
+              value={waitingOn}
+              onKeyDown={handleInputKeyDown}
+              onChange={(e) => setWaitingOn(e.target.value)}
+            />
+            <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
+              添加
+            </button>
+          </form>
 
-        {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+          {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-        {items.length === 0 ? (
-          <p className="fmail-wb-item-meta">暂无符合条件的待办事项。</p>
-        ) : (
-          <ul className="fmail-wb-list" role="list">
-            {items.map((todo) => (
-              <li key={todo.id} className="fmail-wb-item">
-                <div className="fmail-wb-item-main">
-                  <span className="fmail-wb-item-title">
-                    {todo.title}{' '}
-                    {todo.lifecycleBucket === 'waiting' ? <span className="fmail-badge" data-tone="warn">等待中</span> : null}
-                  </span>
-                  <span className="fmail-wb-item-meta">
-                    {[
-                      todo.priority === 'high' ? '高优' : todo.priority === 'low' ? '低优' : '普通',
-                      todo.dueDate ? `截止 ${todo.dueDate}` : '',
-                      todo.waitingOn ? `等待：${todo.waitingOn}` : '',
-                      todo.messageSubject ? `关联：${todo.messageSubject}` : '',
-                    ].filter(Boolean).join(' · ')}
-                  </span>
-                </div>
-                <div className="fmail-batch-actions">
-                  {todo.messageId && todo.messageFolderId && onOpenMessage ? (
-                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
-                      原邮件
+          {loading && items.length === 0 ? (
+            <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载待办">
+              <div className="fmail-skeleton-line fmail-skeleton-md" />
+              <div className="fmail-skeleton-line fmail-skeleton-sm" />
+            </div>
+          ) : items.length === 0 ? (
+            <p className="fmail-wb-item-meta">暂无符合条件的待办事项。</p>
+          ) : (
+            <ul className="fmail-wb-list" role="list">
+              {items.map((todo) => (
+                <li key={todo.id} className="fmail-wb-item">
+                  <div className="fmail-wb-item-main">
+                    <span className="fmail-wb-item-title">
+                      {todo.title}{' '}
+                      {todo.lifecycleBucket === 'waiting' ? <span className="fmail-badge" data-tone="warn">等待中</span> : null}
+                    </span>
+                    <span className="fmail-wb-item-meta">
+                      {[
+                        todo.priority === 'high' ? '高优' : todo.priority === 'low' ? '低优' : '普通',
+                        todo.dueDate ? `截止 ${todo.dueDate}` : '',
+                        todo.waitingOn ? `等待：${todo.waitingOn}` : '',
+                        todo.messageSubject ? `关联：${todo.messageSubject}` : '',
+                      ].filter(Boolean).join(' · ')}
+                    </span>
+                  </div>
+                  <div className="fmail-batch-actions">
+                    {todo.messageId && todo.messageFolderId && onOpenMessage ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                        查看原邮件
+                      </button>
+                    ) : null}
+                    {todo.status === 'open' ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
+                        {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
+                      </button>
+                    ) : null}
+                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>
+                      {todo.status === 'done' ? '恢复' : '完成'}
                     </button>
-                  ) : null}
-                  {todo.status === 'open' ? (
-                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
-                      {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
-                    </button>
-                  ) : null}
-                  <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(todo)}>
-                    {todo.status === 'done' ? '恢复' : '完成'}
-                  </button>
-                  <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleDelete(todo)}>
-                    删除
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+                    {pendingDeleteId === todo.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="danger"
+                          disabled={busy}
+                          onClick={() => void handleDelete(todo)}
+                        >
+                          确认删除
+                        </button>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          onClick={() => setPendingDeleteId(null)}
+                        >
+                          取消
+                        </button>
+                      </>
+                    ) : (
+                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(todo.id)}>
+                        删除
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -206,7 +206,13 @@ export function Reader({
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
+  const [copiedSender, setCopiedSender] = React.useState(false);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const messageId = message?.id ?? null;
+
+  React.useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   React.useEffect(() => {
     setToExpanded(false);
@@ -218,6 +224,7 @@ export function Reader({
     setActiveEntity(null);
     setLightboxAttachment(null);
     setRecallOpen(false);
+    setCopiedSender(false);
   }, [messageId]);
 
   React.useEffect(() => {
@@ -293,6 +300,9 @@ export function Reader({
     if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       void navigator.clipboard.writeText(senderEmail).catch(() => {});
     }
+    setCopiedSender(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedSender(false), 1500);
     onCopyEmail?.(senderEmail);
   };
 
@@ -334,6 +344,9 @@ export function Reader({
             >
               转发
             </button>
+            {(supportsReadState && onToggleRead) || onUpdateTriage || (!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || onHandoffToChat)) ? (
+              <span className="fmail-toolbar-divider" aria-hidden="true" />
+            ) : null}
             {supportsReadState && onToggleRead ? (
               <button
                 type="button"
@@ -520,14 +533,21 @@ export function Reader({
                   <button
                     type="button"
                     className="fmail-copy-btn"
-                    aria-label="复制发件人邮箱"
-                    title="复制发件人邮箱"
+                    data-copied={copiedSender ? 'true' : 'false'}
+                    aria-label={copiedSender ? '已复制发件人邮箱' : '复制发件人邮箱'}
+                    title={copiedSender ? '已复制' : '复制发件人邮箱'}
                     onClick={handleCopySender}
                   >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-                      <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
-                    </svg>
+                    {copiedSender ? (
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m3.5 8.5 3 3 6-6.5" />
+                      </svg>
+                    ) : (
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                        <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+                      </svg>
+                    )}
                   </button>
                 ) : null}
               </span>

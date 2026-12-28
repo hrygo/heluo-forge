@@ -184,6 +184,12 @@
   white-space: nowrap;
 }
 
+.fmail-root .fmail-badge[data-tone="ok"] {
+  border-color: var(--fmail-success-border);
+  background: var(--fmail-success-bg);
+  color: var(--fmail-success-text);
+}
+
 .fmail-root .fmail-badge[data-tone="danger"] {
   border-color: var(--fmail-danger-border);
   background: var(--fmail-danger-bg);
@@ -242,14 +248,42 @@
   width: 90%;
 }
 
+.fmail-root .fmail-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-recessed);
+  flex-shrink: 0;
+}
+
+.fmail-root .fmail-list-header .fmail-folder-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.fmail-root .fmail-list-header .fmail-folder-trigger {
+  width: 100%;
+  max-width: none;
+  justify-content: space-between;
+  height: 30px;
+  min-height: 30px;
+}
+
 .fmail-root .fmail-reader-head {
   position: relative;
-  padding: 12px 20px 14px;
+  padding: 10px 18px 10px;
+  max-height: 62%;
+  overflow-y: auto;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-surface);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--fmail-border-strong) transparent;
 }
 
 .fmail-root .fmail-reader-loading-bar {
@@ -264,10 +298,10 @@
 
 .fmail-root .fmail-reader-toolbar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  flex-wrap: nowrap;
 }
 
 .fmail-root .fmail-reader-actions {
@@ -275,6 +309,17 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fmail-root .fmail-toolbar-divider {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--fmail-border-strong);
+  flex-shrink: 0;
 }
 
 .fmail-root .fmail-reader-nav {
@@ -370,6 +415,11 @@
   color: var(--fmail-text-tertiary);
   cursor: pointer;
   transition: background-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
+}
+
+.fmail-root .fmail-copy-btn[data-copied="true"] {
+  color: var(--fmail-success-text);
+  background: var(--fmail-success-bg);
 }
 
 @media (hover: hover) {
@@ -682,6 +732,12 @@
   max-width: none;
   height: auto;
   border-radius: var(--fmail-radius-sm);
+}
+
+.fmail-root .fmail-lightbox-img[data-zoom="100"] {
+  max-width: min(100%, 720px);
+  max-height: 100%;
+  object-fit: contain;
 }
 
 .fmail-root .fmail-lightbox-text {

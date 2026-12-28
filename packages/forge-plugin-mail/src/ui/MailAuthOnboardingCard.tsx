@@ -118,7 +118,7 @@ export function MailAuthOnboardingCard({
   const isHardUnavailable = authState === 'unavailable' && !isMismatch && meta?.canStartAuth === false;
   const actionLabel = isExpired || isMismatch ? '重新登录企业邮箱' : '一键登录企业邮箱';
   const description = isAuthorizing
-    ? '已打开企业邮箱登录窗，请在官方页面完成密码与验证；完成后这里会自动更新。'
+    ? '已打开企业邮箱登录窗口，请在官方页面完成密码与验证；完成后这里会自动更新。'
     : isMismatch
       ? '当前企业账号与已登录邮箱归属不一致，请重新登录核对。'
       : isExpired
@@ -175,12 +175,12 @@ export function MailAuthOnboardingCard({
               disabled={submitting || snap.iamDenied}
               onClick={() => void handleStart()}
             >
-              {submitting ? '正在打开登录窗…' : actionLabel}
+              {submitting ? '正在打开登录窗口…' : actionLabel}
             </button>
           ) : null}
           {!compact ? (
             <button type="button" className="fmail-chat-btn" onClick={() => store.openMailPanel?.()}>
-              打开小原邮件面板
+              打开小原邮件工作台
             </button>
           ) : null}
         </div>

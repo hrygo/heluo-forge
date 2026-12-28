@@ -40,6 +40,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   const [toOnly, setToOnly] = React.useState(false);
 
   const [preview, setPreview] = React.useState<RecalcPreview | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   const loadRules = React.useCallback(async () => {
@@ -129,8 +130,12 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
     try {
       const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
       if (res.ok) {
+        setPendingDeleteId(null);
         setPreview(null);
         await loadRules();
+        store.announce('已删除优先级规则');
+      } else {
+        setErrorText('删除规则失败，请稍后重试');
       }
     } finally {
       setBusy(false);
@@ -185,9 +190,9 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
     <div className="fmail-wb-card" data-testid="fmail-priority-rules-panel">
       <div className="fmail-wb-card-head">
         <div>
-          <h3 className="fmail-wb-card-title">确定性优先级规则</h3>
+          <h3 className="fmail-wb-card-title">优先级规则</h3>
           <p className="fmail-wb-item-meta">
-            固定规则优先（P0 仅在本人位于收件人 To 时生效）；关注规则仅把 P2 提至 P1。
+            固定规则优先（P0 仅在主送本人（To）时生效）；关注规则仅将 P2 提至 P1。
           </p>
         </div>
         <div className="fmail-batch-actions">
@@ -230,100 +235,135 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
 
       {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-      <form className="fmail-wb-form" onSubmit={(e) => void handleCreate(e)}>
-        <input
-          className="fmail-wb-input"
-          placeholder="规则名称"
-          aria-label="规则名称"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-        <select
-          className="fmail-wb-select"
-          aria-label="规则模式"
-          value={mode}
-          onChange={(e) => {
-            const next = e.target.value === 'fixed' ? 'fixed' : 'watch';
-            setMode(next);
-            if (next === 'watch') setTargetPriority('P1');
-          }}
-        >
-          <option value="watch">关注提级（P2→P1）</option>
-          <option value="fixed">固定优先级</option>
-        </select>
-        {mode === 'fixed' ? (
+      <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleCreate(e)}>
+        <div className="fmail-form-row-stretch">
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="规则名称"
+            aria-label="规则名称"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
           <select
             className="fmail-wb-select"
-            aria-label="目标优先级"
-            value={targetPriority}
-            onChange={(e) => setTargetPriority(e.target.value as MailPriority)}
+            aria-label="规则模式"
+            value={mode}
+            onChange={(e) => {
+              const next = e.target.value === 'fixed' ? 'fixed' : 'watch';
+              setMode(next);
+              if (next === 'watch') setTargetPriority('P1');
+            }}
           >
-            <option value="P0">P0（需本人 To）</option>
-            <option value="P1">P1</option>
-            <option value="P2">P2</option>
+            <option value="watch">关注提级（P2→P1）</option>
+            <option value="fixed">固定优先级</option>
           </select>
-        ) : null}
-        <input
-          className="fmail-wb-input"
-          placeholder="域名（逗号分隔）"
-          aria-label="发件域名"
-          value={fromDomains}
-          onChange={(e) => setFromDomains(e.target.value)}
-        />
-        <input
-          className="fmail-wb-input"
-          placeholder="发件人邮箱"
-          aria-label="发件人邮箱"
-          value={fromEmails}
-          onChange={(e) => setFromEmails(e.target.value)}
-        />
-        <input
-          className="fmail-wb-input"
-          placeholder="主题关键词"
-          aria-label="主题关键词"
-          value={subjectKeywords}
-          onChange={(e) => setSubjectKeywords(e.target.value)}
-        />
-        <label className="fmail-wb-item-meta">
-          <input type="checkbox" checked={toOnly} onChange={(e) => setToOnly(e.target.checked)} /> 仅直发 To
-        </label>
-        <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
-          添加规则
-        </button>
+          {mode === 'fixed' ? (
+            <select
+              className="fmail-wb-select"
+              aria-label="目标优先级"
+              value={targetPriority}
+              onChange={(e) => setTargetPriority(e.target.value as MailPriority)}
+            >
+              <option value="P0">P0（需主送本人）</option>
+              <option value="P1">P1</option>
+              <option value="P2">P2</option>
+            </select>
+          ) : null}
+          <label className="fmail-wb-item-meta fmail-compose-sig-toggle">
+            <input type="checkbox" checked={toOnly} onChange={(e) => setToOnly(e.target.checked)} /> 仅主送本人（To）
+          </label>
+        </div>
+        <div className="fmail-form-row-stretch">
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="发件域名（逗号分隔）"
+            aria-label="发件域名"
+            value={fromDomains}
+            onChange={(e) => setFromDomains(e.target.value)}
+          />
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="发件人邮箱"
+            aria-label="发件人邮箱"
+            value={fromEmails}
+            onChange={(e) => setFromEmails(e.target.value)}
+          />
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="主题关键词"
+            aria-label="主题关键词"
+            value={subjectKeywords}
+            onChange={(e) => setSubjectKeywords(e.target.value)}
+          />
+          <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
+            添加规则
+          </button>
+        </div>
       </form>
 
       {loading && rules.length === 0 ? (
-        <div className="fmail-wb-item-meta">正在加载规则…</div>
+        <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载规则">
+          <div className="fmail-skeleton-line fmail-skeleton-md" />
+          <div className="fmail-skeleton-line fmail-skeleton-sm" />
+        </div>
       ) : rules.length === 0 ? (
-        <div className="fmail-wb-item-meta">尚未配置自定义规则，当前使用内置确定性规则。</div>
+        <div className="fmail-wb-item-meta">尚未配置自定义规则，当前使用系统默认优先级规则。</div>
       ) : (
         <ul className="fmail-wb-list" role="list">
-          {rules.map((rule) => (
+          {rules.map((rule) => {
+            const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
+            const pos = group.findIndex((r) => r.id === rule.id);
+            const isFirst = pos <= 0;
+            const isLast = pos < 0 || pos >= group.length - 1;
+            return (
             <li key={rule.id} className="fmail-wb-item">
               <div className="fmail-wb-item-main">
                 <span className="fmail-wb-item-title">
                   <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{rule.targetPriority}</span>{' '}
                   {rule.label}（{rule.mode === 'fixed' ? '固定' : '关注'}）
+                  {!rule.enabled ? <> <span className="fmail-badge">已停用</span></> : null}
                 </span>
                 <span className="fmail-wb-item-meta">
                   {[
                     rule.match.fromDomains.length ? `域名：${rule.match.fromDomains.join(',')}` : '',
                     rule.match.fromEmails.length ? `发件人：${rule.match.fromEmails.join(',')}` : '',
                     rule.match.subjectKeywords.length ? `主题：${rule.match.subjectKeywords.join(',')}` : '',
-                    rule.match.toOnly ? '仅 To' : '',
+                    rule.match.toOnly ? '仅主送本人' : '',
                   ].filter(Boolean).join(' · ')}
                 </span>
               </div>
               <div className="fmail-batch-actions">
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleMove(rule, -1)}>上移</button>
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleMove(rule, 1)}>下移</button>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isFirst} onClick={() => void handleMove(rule, -1)}>上移</button>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isLast} onClick={() => void handleMove(rule, 1)}>下移</button>
                 <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(rule)}>
                   {rule.enabled ? '停用' : '启用'}
                 </button>
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleDelete(rule)}>删除</button>
+                {pendingDeleteId === rule.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="danger"
+                      disabled={busy}
+                      onClick={() => void handleDelete(rule)}
+                    >
+                      确认删除
+                    </button>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      onClick={() => setPendingDeleteId(null)}
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(rule.id)}>删除</button>
+                )}
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

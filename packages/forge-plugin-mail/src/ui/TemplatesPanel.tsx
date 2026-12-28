@@ -15,6 +15,7 @@ function previewPlaceholders(raw: string, senderEmail: string): string {
 export function TemplatesPanel({ store }: TemplatesPanelProps) {
   const [builtin, setBuiltin] = React.useState<MailTemplateItem[]>([]);
   const [custom, setCustom] = React.useState<MailTemplateItem[]>([]);
+  const [loading, setLoading] = React.useState(true);
   const [name, setName] = React.useState('');
   const [description, setDescription] = React.useState('');
   const [subjectPrefix, setSubjectPrefix] = React.useState('');
@@ -27,17 +28,22 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
   const senderEmail = store.getSnapshot?.().bootstrap?.auth?.email ?? '';
 
   const loadTemplates = React.useCallback(async () => {
+    setLoading(true);
     setErrorText('');
-    const res = await store.apiFetch<{
-      templates?: Array<{ id: string; name: string; description: string }>;
-      builtin?: MailTemplateItem[];
-      custom?: MailTemplateItem[];
-    }>('/templates');
-    if (res.ok) {
-      setBuiltin(res.data.builtin ?? (res.data.templates ?? []).map((t) => ({ ...t, source: 'builtin' as const })));
-      setCustom(res.data.custom ?? []);
-    } else {
-      setErrorText('加载模板列表失败');
+    try {
+      const res = await store.apiFetch<{
+        templates?: Array<{ id: string; name: string; description: string }>;
+        builtin?: MailTemplateItem[];
+        custom?: MailTemplateItem[];
+      }>('/templates');
+      if (res.ok) {
+        setBuiltin(res.data.builtin ?? (res.data.templates ?? []).map((t) => ({ ...t, source: 'builtin' as const })));
+        setCustom(res.data.custom ?? []);
+      } else {
+        setErrorText('加载模板列表失败');
+      }
+    } finally {
+      setLoading(false);
     }
   }, [store]);
 
@@ -169,87 +175,96 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
 
       {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-      <div className="fmail-wb-card">
-        <h4 className="fmail-wb-card-title">自定义模板（{custom.length}）</h4>
-        {custom.length === 0 ? (
-          <p className="fmail-wb-item-meta">尚未创建自定义模板。</p>
-        ) : (
-          <ul className="fmail-wb-list" role="list">
-            {custom.map((tpl) => (
-              <li key={tpl.id} className="fmail-wb-item">
-                <div className="fmail-wb-item-main">
-                  <span className="fmail-wb-item-title">
-                    {tpl.name}{' '}
-                    {tpl.subjectPrefix ? <span className="fmail-badge">{tpl.subjectPrefix}</span> : null}
-                  </span>
-                  <span className="fmail-wb-item-meta">{tpl.description || (tpl.bodyTemplate ?? '').slice(0, 80)}</span>
-                </div>
-                <div className="fmail-batch-actions">
-                  <button
-                    type="button"
-                    className="fmail-btn fmail-btn-compact"
-                    disabled={busy}
-                    onClick={() => {
-                      setEditing(tpl);
-                      setName(tpl.name);
-                      setDescription(tpl.description ?? '');
-                      setSubjectPrefix(tpl.subjectPrefix ?? '');
-                      setBodyTemplate(tpl.bodyTemplate ?? '');
-                      setPendingDeleteId(null);
-                    }}
-                  >
-                    编辑
-                  </button>
-                  {pendingDeleteId === tpl.id ? (
-                    <>
+      {loading && builtin.length === 0 && custom.length === 0 ? (
+        <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载模板">
+          <div className="fmail-skeleton-line fmail-skeleton-md" />
+          <div className="fmail-skeleton-line fmail-skeleton-sm" />
+        </div>
+      ) : (
+        <>
+          <div className="fmail-wb-section">
+            <h4 className="fmail-wb-card-title">自定义模板（{custom.length}）</h4>
+            {custom.length === 0 ? (
+              <p className="fmail-wb-item-meta">尚未创建自定义模板。</p>
+            ) : (
+              <ul className="fmail-wb-list" role="list">
+                {custom.map((tpl) => (
+                  <li key={tpl.id} className="fmail-wb-item">
+                    <div className="fmail-wb-item-main">
+                      <span className="fmail-wb-item-title">
+                        {tpl.name}{' '}
+                        {tpl.subjectPrefix ? <span className="fmail-badge">{tpl.subjectPrefix}</span> : null}
+                      </span>
+                      <span className="fmail-wb-item-meta">{tpl.description || (tpl.bodyTemplate ?? '').slice(0, 80)}</span>
+                    </div>
+                    <div className="fmail-batch-actions">
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
-                        data-variant="danger"
                         disabled={busy}
-                        onClick={() => void handleDelete(tpl.id)}
+                        onClick={() => {
+                          setEditing(tpl);
+                          setName(tpl.name);
+                          setDescription(tpl.description ?? '');
+                          setSubjectPrefix(tpl.subjectPrefix ?? '');
+                          setBodyTemplate(tpl.bodyTemplate ?? '');
+                          setPendingDeleteId(null);
+                        }}
                       >
-                        确认删除
+                        编辑
                       </button>
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        onClick={() => setPendingDeleteId(null)}
-                      >
-                        取消
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      disabled={busy}
-                      onClick={() => setPendingDeleteId(tpl.id)}
-                    >
-                      删除
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+                      {pendingDeleteId === tpl.id ? (
+                        <>
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            data-variant="danger"
+                            disabled={busy}
+                            onClick={() => void handleDelete(tpl.id)}
+                          >
+                            确认删除
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            onClick={() => setPendingDeleteId(null)}
+                          >
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={busy}
+                          onClick={() => setPendingDeleteId(tpl.id)}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
-      <div className="fmail-wb-card">
-        <h4 className="fmail-wb-card-title">内置模板（只读 · {builtin.length}）</h4>
-        <ul className="fmail-wb-list" role="list">
-          {builtin.map((tpl) => (
-            <li key={tpl.id} className="fmail-wb-item">
-              <div className="fmail-wb-item-main">
-                <span className="fmail-wb-item-title">{tpl.name}</span>
-                <span className="fmail-wb-item-meta">{tpl.description}</span>
-              </div>
-              <span className="fmail-badge">内置</span>
-            </li>
-          ))}
-        </ul>
-      </div>
+          <div className="fmail-wb-section">
+            <h4 className="fmail-wb-card-title">内置模板（只读 · {builtin.length}）</h4>
+            <ul className="fmail-wb-list" role="list">
+              {builtin.map((tpl) => (
+                <li key={tpl.id} className="fmail-wb-item">
+                  <div className="fmail-wb-item-main">
+                    <span className="fmail-wb-item-title">{tpl.name}</span>
+                    <span className="fmail-wb-item-meta">{tpl.description}</span>
+                  </div>
+                  <span className="fmail-badge">内置</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
     </section>
   );
 }

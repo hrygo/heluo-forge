@@ -181,18 +181,18 @@ export function MailList({
     <div className="fmail-list-scroll" ref={listRef}>
       {showFilters ? (
         <div className="fmail-prio-filters" role="group" aria-label="优先级与状态筛选">
-          {(['', 'P0', 'P1', 'P2'] as const).map((prio) => (
+          {(['P0', 'P1', 'P2'] as const).map((prio) => (
             <button
-              key={prio || 'all'}
+              key={prio}
               type="button"
               className="fmail-prio-chip"
-              data-active={priorityFilter === prio && !triageFilter ? 'true' : 'false'}
+              aria-pressed={priorityFilter === prio}
+              data-active={priorityFilter === prio ? 'true' : 'false'}
               onClick={() => {
-                onTriageFilterChange?.('');
-                onPriorityFilterChange?.(prio);
+                onPriorityFilterChange?.(priorityFilter === prio ? '' : prio);
               }}
             >
-              {prio || '全部'}
+              {prio}
             </button>
           ))}
           {onTriageFilterChange && activeFolderRole !== 'sent' ? (

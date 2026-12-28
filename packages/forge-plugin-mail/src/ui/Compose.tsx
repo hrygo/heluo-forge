@@ -588,7 +588,6 @@ export function Compose({
       <div className="fmail-compose-head">
         <div className="fmail-compose-title-group">
           <h2 className="fmail-title">{composeTitle}</h2>
-          {fromAddress ? <span className="fmail-compose-from">发件人：{fromAddress}</span> : null}
         </div>
         <div className="fmail-topbar-right">
           <select
@@ -621,16 +620,16 @@ export function Compose({
           </select>
           <button
             type="button"
-            className="fmail-btn fmail-compose-expand-btn"
+            className="fmail-btn fmail-btn-compact fmail-compose-expand-btn"
             aria-pressed={fullscreen}
             onClick={() => setFullscreen((prev) => !prev)}
           >
             {fullscreen ? '退出全屏' : '全屏'}
           </button>
-          <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
+          <button type="button" className="fmail-btn fmail-btn-compact" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
             {saving ? '保存中…' : '保存草稿'}
           </button>
-          <button type="button" className="fmail-btn" disabled={saving || submitting} onClick={() => void handleCollapse()}>
+          <button type="button" className="fmail-btn fmail-btn-compact" disabled={saving || submitting} onClick={() => void handleCollapse()}>
             收起
           </button>
         </div>
@@ -677,6 +676,11 @@ export function Compose({
       ) : null}
 
       <div className="fmail-compose-fields">
+        {fromAddress ? (
+          <div className="fmail-compose-from-row">
+            <span className="fmail-compose-from">发件人：{fromAddress}</span>
+          </div>
+        ) : null}
         <RecipientPicker
           ref={toPickerRef}
           label="收件人"
@@ -773,16 +777,19 @@ export function Compose({
             预览
           </button>
         </div>
-        {signatureText ? (
-          <label className="fmail-compose-sig-toggle">
-            <input
-              type="checkbox"
-              checked={includeSignature}
-              onChange={(e) => handleToggleSignature(e.target.checked)}
-            />
-            附带签名
-          </label>
-        ) : null}
+        <div className="fmail-compose-mode-right">
+          <span className="fmail-compose-char-count" aria-label="正文字数">{text.length} 字</span>
+          {signatureText ? (
+            <label className="fmail-compose-sig-toggle">
+              <input
+                type="checkbox"
+                checked={includeSignature}
+                onChange={(e) => handleToggleSignature(e.target.checked)}
+              />
+              附带签名
+            </label>
+          ) : null}
+        </div>
       </div>
 
       {viewMode === 'write' ? (
