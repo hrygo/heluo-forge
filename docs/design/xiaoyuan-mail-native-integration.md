@@ -6,17 +6,17 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040 |
 | 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案 |
-| 版本 | V3.0.0 |
+| 版本 | V3.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-27 |
+| 最后更新 | 2026-12-29 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前仓库尚未建立 `@heluo/forge-plugin-mail` 包，也无宿主 Coremail 认证适配、插件测试或实机记录。本方案为分阶段完整重构规划蓝图，不代表已实现或门禁通过；Stage 1（V1.0）实施合同与准出标准唯一以[模块 8](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)为准。 |
-| 模块状态 | 规划 |
+| 门禁 | 仓库已建立 `@heluo/forge-plugin-mail` 并完成 Stage 1 收发闭环、Stage 1.5 对话胶囊/速览浮窗与安装期冲突治理、零前置对话登录引导卡（`mail-auth-required` + `conversation.chat.turnTail` + 7 个 `tool.call.toolview`）、7 个只读原生工具与随包 `xiaoyuan-mail` Skill、SQLite v3（21 张 `STRICT` 表 + 13 索引 + 可选 FTS5 trigram）、确定性优先级规则/分诊与 5 秒撤销/批量操作/严格 `thread_id` 线索/`ContextEgressGate` 主对话草稿交接，以及今日聚焦/待办/知识卡片/确定性晨报摘要的离线单测与静态门禁验证。真实企业 IAM + Coremail M2 实机联调、M0-B 宿主定时调度/后台推送/LLM 探针，以及桌面端亮暗双模式与对话卡片目视验收仍待完成。 |
+| 模块状态 | 离线实现与单测通过（企业实机与桌面端目视验收待验） |
 
 > **编制依据**：[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）、`@heluo/forge-core-policy` 当前内容规则引擎（作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端构建范式，以及上游 Zy-Mail `v2.0.11` 能力与架构盘点。
 >
