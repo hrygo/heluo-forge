@@ -2,7 +2,9 @@
 
 状态：可用（管理包 Stage 3A-1/3A-2 本地单测与独立制品构建已通过；目标 DSH 实机与真实 Delegra 联调待验收，见[实现与验证记录](../../docs/design/verification/forge-experts.md)）。
 
-> 河洛（Heluo Forge）面向 DeepSeek Harness 的专家智能体扩展：独立打包，须与精确匹配的[企业底座](../forge-enterprise-bundle/README.md)安装并选择在同一 profile，底座未就绪时不挂载，且所有业务开关默认关闭（fail-closed）。
+> 专家插件独立打包，须与版本精确匹配的[企业底座](../forge-enterprise-bundle/README.md)安装并启用在同一 profile。底座未就绪时插件不会挂载。
+
+使用员工换票时，在插件配置中设置 `employeeLogin: true` 和 `delegraBaseUrl`（服务根地址，不含路径或末尾斜杠，推荐 HTTPS）。企业由服务端返回，选填的 `delegraOrgId` 仅用于校验。客户端只提交授权类型和 IAM 访问令牌，服务端负责核验员工身份。
 
 ## 定位与当前范围
 

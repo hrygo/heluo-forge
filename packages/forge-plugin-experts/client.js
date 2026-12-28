@@ -5604,14 +5604,12 @@ window.__ModuleLoader__.load({
 
     function BackgroundWaitNotice({ timedOutAt }) {
       // Tool results are replayed when reopening a conversation.
-      const [expires] = React.useState(() => {
-        const now = Date.now();
-        return (Number.isFinite(timedOutAt) ? Math.min(now, timedOutAt) : now) + 6000;
-      });
+      const [expires] = React.useState(() => Math.min(Date.now(), timedOutAt) + 6000);
       const [closed, setClosed] = React.useState(false);
       React.useEffect(() => {
         const remaining = expires - Date.now();
-        if (closed || remaining <= 0) return;
+        if (closed) return;
+        if (remaining <= 0) { setClosed(true); return; }
         const timer = setTimeout(() => setClosed(true), remaining);
         return () => clearTimeout(timer);
       }, [closed, expires]);
@@ -5642,6 +5640,8 @@ window.__ModuleLoader__.load({
           return h(WaitNotice, { state: result.status });
         }
         if (result.waitTimedOut && !['completed', 'succeeded'].includes(result.status)) {
+          // Older Host versions did not timestamp timeouts. Never replay them as new.
+          if (!Number.isFinite(result.waitTimedOutAt)) return null;
           return h(BackgroundWaitNotice, {
             key: JSON.stringify([result.taskId, result.runGeneration, result.waitTimedOutAt]),
             timedOutAt: result.waitTimedOutAt,

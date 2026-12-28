@@ -442,8 +442,10 @@ test('native task presentation registers supported keyed tool views and reads ac
     assert.equal(view.component({ phase: 'running', block: { isError: false, content: [] } }), null);
     assert.equal(view.component({ phase: 'call', block: { isError: false, content: [] } }), null);
     const wait = harness.registered.find(({ meta }) => meta.key === 'forge_experts_wait_result');
-    for (const state of ['failed', 'waiting_user', 'timeout']) {
-      const result = { taskId: 'task-1', status: state === 'timeout' ? 'running' : state, waitTimedOut: state === 'timeout' };
+    const legacy = { taskId: 'task-1', status: 'running', waitTimedOut: true };
+    assert.equal(wait.component({ phase: 'result', block: { content: [{ type: 'text', text: JSON.stringify(legacy) }] } }), null);
+    for (const state of ['failed', 'waiting_user', 'cancelled']) {
+      const result = { taskId: 'task-1', status: state };
       const notice = wait.component({ phase: 'result', block: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       assert.equal(notice.type(notice.props).props.role, 'status');
     }
