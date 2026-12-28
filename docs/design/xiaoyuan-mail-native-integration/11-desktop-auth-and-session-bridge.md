@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
 | 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
-| 版本 | V1.0.0 |
+| 版本 | V1.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -17,7 +17,7 @@
 | 确认日期 | 2026-12-25 |
 | 确认事项 | 确定采用随员工包交付（`HELUO_RELEASE_CONFIG` 存固定 `webmailUrl` 与 `emailDomain`）、`auth-frame` 壳内隔离登录窗（预填锁定用户名 + 官方页输密码与首登 2FA）、零密码留存 + 低频定期只读 `ping` 保活，以及方案 P2（壳取票 + Host 受控层经 `ctx.credentials` 持会话与发请求）；邮箱绑定取自 IAM UserInfo 的 `email` 映射，`principal.subject` 仅作主体标识（不假定其等于工号或邮箱 local-part） |
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳登录桥、企业配置契约与 M2 实网会话层 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-28 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 已实现 `services/forge-desktop` Coremail 隔离登录窗（`coremail-login.mjs`）、`heluo-coremail-auth` IPC 通道（`coremail-channel.mjs`）、`plugin.mail.*` 配置声明及 M2 方案 P2 `session-store`/`keepalive`/`host-coremail`；假 Electron 与模拟契约测试已通过，真实企业 IAM（`040K-Q3`）与 Coremail 实机保活（`040K-Q2`）待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
@@ -134,14 +134,16 @@ flowchart TD
 
 ### 5.2 Host 会话持久化与受控传输边界
 
-- **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下。写入前校验 JSON 可解析、字段类型与长度上限；缺版本、未知版本、损坏或解密失败时视为不可用并拒绝写入/使用，不自动清空。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
+- **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 对接 DSH 唯一权威凭据接口 `resolve(ref)`、`set(ref, value)` 与 `unset(ref)`，将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下。缺失 `resolve`/`set` 接口、返回非字符串值、缺版本、未知版本、JSON 损坏或解密失败均 fail-closed 视为不可用，不自动清空已存凭据。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
 - **引用名不是访问控制**：`accountHash` 与引用名只做数据分区；同一 Host 进程的同权插件可通过共享 `ctx.credentials` 按引用名读取或覆盖该会话值。本设计保证 Client 渲染层、日志、审计、错误体与工具面不接触 `sid`/Cookie，不宣称对同权 Host 插件隔离；须在威胁模型中接受并复核该残余风险。
+- **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'user_at_domain'] }`。归属地址按 `var.email` → `var.primary_email` → `var.user_at_domain` → `var.mainEmail` → `var.primaryEmail` → `data.email` 顺序读取并严格比对 `canonicalEmail`；缺失或不一致一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
 - **受控传输层（`src/transport/host-coremail.mjs`）**：
   - 所有 Coremail HTTP 请求统一在此发起，插件领域层、路由层、Client 渲染层、日志、审计与后续工具面严禁接触 `sid` 或 `cookieString`；
   - 强制锁死请求 Origin === `plugin.mail.webmailUrl` Origin；
   - 严格禁止跟随跨域 `3xx` 重定向（遇登录页 HTML 或跨域跳转归类为 `SESSION_EXPIRED`）；
   - 强制配置并发上限、请求超时与响应体字节上限；
   - 遇明确 `api-rejected` 时经单飞锁触发一次 `mode: 'silent'` 刷新，刷新成功则**仅对幂等只读请求**重放一次；**投递类请求（`DeliveryPort`）遇超时/断连/会话异常一律落 `sent_unknown`，绝不自动重投**。
+- **脱敏结构化诊断**：Host 经 `ctx.logger` 记录 `coremail.verify-owner`、`coremail.session-save` 与 `coremail.auth.state` 脱敏事件；桌面壳 `coremail-controller.mjs` 在 `httpRequest` 出口记录 `coremail.http`（仅含 `kind`、`func`、`ok`、`status`、`code`、`durationMs`，严禁记录 URL、请求头、Cookie、`sid`、邮箱地址或响应正文）。
 
 ## 6. 低频定期只读 `ping` 保活机制
 
@@ -215,14 +217,97 @@ flowchart TD
 
 `auth` 是连接的唯一权威状态：`state ∈ needs-login | authorizing | connected | unavailable`。`checking` 只是 Client 首次 `GET /bootstrap` 尚未返回时的本地骨架，不写回 API。`bound` 保留且等价于 `auth.state === 'connected'`。
 
+#### 8.2.1 主状态机（Host `auth-controller` + `host-coremail` + `keepalive` + `routes`）
+
+```mermaid
+stateDiagram-v2
+    [*] --> NeedsLogin_Initial : "启动 / reset"
+
+    state "前置准入门禁 (getAuthSnapshot 实时优先)" as PreGate {
+        IAMDenied : "401 IAM_DENIED (未登录企业账号)"
+        Unavail_Cfg : "unavailable (config-missing / email-unmapped / transport-unavailable)"
+    }
+
+    state "needs-login (可发起登录)" as NeedsLogin {
+        NeedsLogin_Initial : "initial (首次连接)"
+        NeedsLogin_Expired : "session-expired (会话过期)"
+        NeedsLogin_Cancelled : "cancelled (已取消)"
+        NeedsLogin_Timeout : "timeout (登录超时)"
+        NeedsLogin_Network : "network (网络/VPN 异常)"
+        NeedsLogin_Transport : "transport-unavailable (校验或凭据保存失败)"
+    }
+
+    state "authorizing (登录/核验中)" as Authorizing {
+        DesktopWindow : "1. 桌面隔离窗登录 (预填锁定 + 轮询 + flushStore)"
+        VerifyOwner : "2. Host verifyMailboxOwner (user:getAttrs + 有界回退)"
+        SaveSession : "3. Host sessionStore.write (ctx.credentials.set)"
+        DesktopWindow --> VerifyOwner : "ok + sid/cookie"
+        VerifyOwner --> SaveSession : "邮箱归属匹配"
+    }
+
+    state "connected (已连接 · keepalive 运行)" as Connected {
+        Active : "会话活跃 (lastVerifiedAt 持续更新)"
+        SilentRenew : "静默刷新 (单飞 renewSilent)"
+        Active --> SilentRenew : "ping 或只读 API 返回 api-rejected"
+        SilentRenew --> Active : "刷新成功 (写回凭据库)"
+    }
+
+    state "unavailable (归属不一致)" as Unavail_Mismatch {
+        Mismatch : "account-mismatch (已 clearPartition, 允许重登)"
+    }
+
+    NeedsLogin_Initial --> Connected : "GET /bootstrap -> ensureRestored (credentials.resolve 命中有效会话)"
+    NeedsLogin_Initial --> NeedsLogin_Initial : "credentials 延迟注入 (unavailable) -> retryRestore"
+
+    NeedsLogin --> Authorizing : "POST /auth/start (revalidating=false)"
+    Unavail_Mismatch --> Authorizing : "POST /auth/start (允许重试)"
+    Connected --> Authorizing : "POST /auth/start revalidate=true (revalidating=true)"
+
+    Authorizing --> Connected : "保存成功 (写 account_binding + 启 keepalive)"
+    Authorizing --> Connected : "取消且 revalidating=true (保留原 lastVerifiedAt)"
+    Authorizing --> Unavail_Mismatch : "AUTH_ACCOUNT_MISMATCH (先 clearPartition, 拒写凭据)"
+    Authorizing --> NeedsLogin_Cancelled : "POST /auth/cancel 或关窗 (revalidating=false)"
+    Authorizing --> NeedsLogin_Timeout : "AUTH_TIMEOUT (300s)"
+    Authorizing --> NeedsLogin_Network : "AUTH_NETWORK_UNREACHABLE (仅真实网络/加载失败)"
+    Authorizing --> NeedsLogin_Transport : "AUTH_UNAVAILABLE / ORIGIN_MISMATCH / INVALID_REQUEST / 异常"
+
+    Connected --> NeedsLogin_Expired : "keepalive 返 AUTH_INTERACTIVE_REQUIRED 或 API 抛 SESSION_EXPIRED -> markSessionExpired"
+
+    Authorizing --> NeedsLogin_Initial : "iam/signed-out 或切换主体 (reset + abortAll 关窗)"
+    Connected --> NeedsLogin_Initial : "iam/signed-out 或切换主体 (reset + 停 keepalive + 清内存态)"
+    Unavail_Mismatch --> NeedsLogin_Initial : "iam/signed-out 或切换主体"
+```
+
+#### 8.2.2 Client–Host 协同闭环（UI 驱动层）
+
+```mermaid
+flowchart LR
+    U["用户点击 CTA (ConnectCard / Settings / Banner)"] -->|"POST /auth/start"| R["routes.mjs 返回 202 authorizing"]
+    R -->|"Promise.finally + mountedRef 复位 submitting"| U
+    R --> P["useAuthorizingPolling (App 与 Settings 共享, 1s/300s/切回即查)"]
+    P -->|"GET /bootstrap"| H["Host authController 返回最新 state / reason"]
+    S["Settings 首屏未初始化"] -->|"GET /bootstrap"| H
+    H -->|"connected"| M["进入邮箱工作台 (空库自动触发 POST /sync)"]
+    H -->|"needs-login / unavailable"| C["展示对应语义文案与重试 CTA"]
+    M -->|"401 SESSION_EXPIRED"| E["routes.mjs 调 markSessionExpired(), Client 展示过期横幅"]
+    E -->|"点击重新验证"| U
+```
+
+#### 8.2.3 状态语义与闭环不变量
+
 | 状态 | 触发条件 | 用户可见状态 | 下一步 |
 | --- | --- | --- | --- |
-| `needs-login` | 无有效会话，或一次尝试被取消、超时、网络失败 | 连接引导或非模态提示；`reason` 为 `initial`/`session-expired`/`cancelled`/`timeout`/`network` | 点击唯一主操作 → `POST /auth/start` 进入 `authorizing` |
-| `authorizing` | `POST /auth/start` 已触发桌面壳开窗（按 `accountHash` 单飞） | 「已打开登录窗口，请完成企业邮箱验证」；只保留「取消」/重试线索，不重复开窗 | 成功 → `connected`；取消/超时/网络失败 → `needs-login` 对应 reason |
-| `connected` | Host 探活通过、`canonicalEmail` 归属反核通过并已加密落盘 | 直接显示邮箱主界面；无连接遮罩 | 会话过期且交互续期失败 → `needs-login(session-expired)` |
+| `needs-login` | 无有效会话，或一次尝试被取消、超时、网络失败、校验/凭据保存失败 | 连接引导或非模态提示；`reason` 为 `initial`/`session-expired`/`cancelled`/`timeout`/`network`/`transport-unavailable` | 点击唯一主操作 → `POST /auth/start` 进入 `authorizing` |
+| `authorizing` | `POST /auth/start` 已触发桌面壳开窗（按 `accountHash` 单飞） | 「已打开登录窗口，请完成企业邮箱验证」；只保留「取消」/重试线索，不重复开窗 | 成功 → `connected`；取消/超时/网络/校验保存失败 → `needs-login` 对应 `reason` |
+| `connected` | Host 探活通过、`canonicalEmail` 归属反核通过并已加密落盘 | 直接显示邮箱主界面；无连接遮罩 | 会话过期或业务 API 抛 `SESSION_EXPIRED` → `needs-login(session-expired)` |
 | `unavailable` | 配置缺失、IAM 邮箱未映射、归属不一致或桥不可用 | 页面内说明原因与下一步；`reason` 为 `email-unmapped`/`config-missing`/`transport-unavailable`/`account-mismatch`；仅 `account-mismatch` 提供显式重新登录，其余不显示无法成功的登录按钮 | 条件修复后重新 `GET /bootstrap` 回到 `needs-login` 或 `connected`；`account-mismatch` 可点击「重新登录企业邮箱」重试 |
 
-`POST /auth/start` 从 `needs-login` 或 `unavailable(account-mismatch)` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。`POST /auth/cancel` 只取消当前 `authorizing`，成功后回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。原始 HTTP/IPC 错误码只用于 Host 诊断，不直接展示给用户。
+- **单飞与重启收口**：`POST /auth/start` 从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起；重复点击或已有 `authorizing` 时复用同一 attempt，不叠第二个窗口。`POST /auth/cancel` 只取消当前 `authorizing`，若 `revalidating=true` 则恢复原 `connected` 与 `lastVerifiedAt`，否则回到 `needs-login(cancelled)`。`authorizing` 是进程内状态，桌面壳或 Host 重启后由 `GET /bootstrap` 回到 `needs-login`。
+- **会话过期同步**：任一受保护 `/mail/v1` 路由捕获 `SESSION_EXPIRED` 时，Host 同步调用 `authController.markSessionExpired()` 切回 `needs-login(session-expired)`，避免 Host 停留在 `connected` 阻塞后续无 `revalidate` 的重登。
+- **双入口同源初始化与轮询**：`App` 与 `Settings` 复用共享 `useAuthorizingPolling`（`src/ui/use-authorizing-polling.ts`，仅在 `authorizing` 期间每 `1s` 轮询，上限 `300s`，文档隐藏暂停、切回即补拉）；`Settings` 在 `initialized === false` 挂载时主动调用 `refreshBootstrap()`。
+- **提交态必复位**：`ConnectCard` 监听 `onStartAuth()` Promise 结束（含 `mountedRef` 保护），即使请求失败或 `auth` 状态未发生变更，也复位 `submitting` 并恢复按钮可点击态。
+- **凭据延迟注入恢复**：`ensureRestored` 遇 `ctx.credentials` 尚未就绪（`unavailable`）时允许后续重试，并在 `ctx.inject(['credentials'])` 回调内触发 `retryRestore()`。
+- **诊断边界**：原始 HTTP/IPC 错误码只用于 Host 与桌面壳脱敏诊断日志，不直接展示给用户。
 
 ### 8.3 用户旅程
 
@@ -243,6 +328,7 @@ flowchart TD
 | 取消登录 | `needs-login` / `cancelled` | 「已取消登录，可随时重新连接。」 | 登录企业邮箱 |
 | 登录超时 | `needs-login` / `timeout` | 「登录窗口已超时，请重新尝试。」 | 重新登录 |
 | 网络失败 | `needs-login` / `network` | 「暂时无法连接企业邮箱，请检查办公网络或 VPN 后重试。」 | 重试 |
+| 校验或会话保存失败 | `needs-login` / `transport-unavailable` | 「邮箱连接校验或本地会话保存失败，请重试；如持续失败请重启应用。」 | 重试 |
 | 配置未就绪 | `unavailable` / `config-missing` | 「企业邮箱连接尚未配置完成，请联系管理员。」 | 无 |
 | 邮箱未映射 | `unavailable` / `email-unmapped` | 「当前企业账号尚未关联企业邮箱，请联系管理员。」 | 无 |
 | 归属不一致 | `unavailable` / `account-mismatch` | 「当前账号与邮箱归属不一致，请重新登录企业邮箱；如仍无法连接，请联系管理员核对。」 | 重新登录企业邮箱 |
