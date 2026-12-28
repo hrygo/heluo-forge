@@ -449,6 +449,11 @@
   color: var(--fmail-text);
 }
 
+.fmail-root .fmail-compose-head .fmail-wb-select {
+  height: 32px;
+  max-width: 176px;
+}
+
 .fmail-root .fmail-compose-mode-bar {
   display: flex;
   align-items: center;

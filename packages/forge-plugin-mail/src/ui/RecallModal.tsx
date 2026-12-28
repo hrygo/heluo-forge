@@ -125,7 +125,13 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
 
         {result && stateMeta ? (
           <div
-            className={result.state === 'failed' ? 'fmail-danger-note' : 'fmail-banner fmail-confirm-challenge'}
+            className={
+              result.state === 'failed'
+                ? 'fmail-danger-note'
+                : result.state === 'recalled'
+                  ? 'fmail-confirm-summary'
+                  : 'fmail-banner fmail-confirm-challenge'
+            }
             role="status"
             data-testid="fmail-recall-result"
           >

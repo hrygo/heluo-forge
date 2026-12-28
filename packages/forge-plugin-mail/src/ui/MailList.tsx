@@ -273,7 +273,7 @@ export function MailList({
                     {item.priority === 'P0' || item.priority === 'P1' ? (
                       <span className="fmail-prio-badge" data-prio={item.priority}>{item.priority}</span>
                     ) : null}
-                    {highlightMatch(sender, searchQuery)}
+                    <span className="fmail-list-sender-text">{highlightMatch(sender, searchQuery)}</span>
                   </span>
                   <span className="fmail-list-meta-right">
                     {item.hasAttachment ? (

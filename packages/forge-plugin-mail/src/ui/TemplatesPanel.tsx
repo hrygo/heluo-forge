@@ -120,7 +120,7 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
       <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSubmit(e)}>
         <div className="fmail-wb-form">
           <input
-            className="fmail-wb-input"
+            className="fmail-wb-input fmail-tpl-input"
             aria-label="模板名称"
             placeholder="模板名称（如：项目周报）"
             maxLength={60}
@@ -128,17 +128,17 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
             onChange={(e) => setName(e.target.value)}
           />
           <input
-            className="fmail-wb-input"
+            className="fmail-wb-input fmail-tpl-input"
             aria-label="主题前缀"
-            placeholder="可选主题前缀（如：[周报] ）"
+            placeholder="主题前缀（可选）"
             maxLength={40}
             value={subjectPrefix}
             onChange={(e) => setSubjectPrefix(e.target.value)}
           />
           <input
-            className="fmail-wb-input"
+            className="fmail-wb-input fmail-tpl-input"
             aria-label="模板说明"
-            placeholder="可选说明"
+            placeholder="模板说明（可选）"
             maxLength={160}
             value={description}
             onChange={(e) => setDescription(e.target.value)}

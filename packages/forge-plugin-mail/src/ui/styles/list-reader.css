@@ -101,13 +101,20 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fmail-text-muted);
   font: var(--fmail-font-ui);
   font-weight: 500;
+}
+
+.fmail-root .fmail-list-sender-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fmail-root .fmail-list-row[data-unread="true"] .fmail-list-sender {

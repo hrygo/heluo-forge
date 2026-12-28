@@ -286,6 +286,11 @@
   padding: 6px 10px;
 }
 
+.fmail-root .fmail-tpl-input {
+  flex: 1;
+  min-width: 180px;
+}
+
 .fmail-root .fmail-wb-textarea {
   width: 100%;
   min-height: 72px;
