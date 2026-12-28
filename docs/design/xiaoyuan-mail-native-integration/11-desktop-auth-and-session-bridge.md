@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
 | 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
-| 版本 | V1.1.2 |
+| 版本 | V1.1.3 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -106,7 +106,7 @@ flowchart TD
 - **预填与锁定用户名**：通过 `framesInSubtree` 严格仅向顶层帧与精确同源（`allowedOrigin`）subframe 注入受控辅助脚本，适配多选择器与 `local-part`/`full-email` 域名模式：
   1. 写入 `canonicalEmail`（或对应 `local-part`）并设为只读/锁定（防用户手动切换他人账号）；
   2. 仅在首次锁定时聚焦密码框，用户直接在官方页面输入密码并在首登时完成短信/动态 2FA；
-  3. 自动勾选 `input.j-authorize-device`（若页面存在且未勾选），以启用 30 天设备信任 Cookie。
+  3. 在登录页与 2FA 页（`#verify` / `.sms-verify-wrap`）均执行一次性的 `input.j-authorize-device` 自动勾选（优先点击 JoyUI 包裹 `label.authorize-device-wrap` / `.authorize-device-wrap i.checkbox`，保留用户手动取消选择；2FA 页仍跳过 `#uid` 预填锁定与密码框聚焦），以启用 30 天设备信任 Cookie。
   - **桌面壳与插件绝不读取、监听、记录或存储密码输入框的值**。
 - **确定性完成判定（对齐 Zy-Mail `src/auth/login-state.js`）**：禁止仅靠 URL 含 `sid=` 判定成功（2FA 页面同样带 `sid=`）。终端 URL 须精确等于 `plugin.mail.webmailUrl` 的 Origin，兼容 query/hash/Cookie `sid`，且非 2FA 页面、非登录表单；命中 `#mailList`/`.maillist-container`/`.main-content` 可见时立即完成，否则在 `readyState === 'complete'` 且存在有效 `sid` 与 Cookie 时执行协议级回退（连续 `2` 轮稳定确认 `needsStability`）。结算前执行有界 `flushStore()` 并复核未被取消/中止。
 
@@ -134,16 +134,19 @@ flowchart TD
 
 ### 5.2 Host 会话持久化与受控传输边界
 
-- **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 对接 DSH 唯一权威凭据接口 `resolve(ref)`、`set(ref, value)` 与 `unset(ref)`，将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下。缺失 `resolve`/`set` 接口、返回非字符串值、缺版本、未知版本、JSON 损坏或解密失败均 fail-closed 视为不可用，不自动清空已存凭据。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
+- **受控 HTTP 代理白名单（`services/forge-desktop/src/coremail-http-proxy.mjs`）**：`kind: 'api'` 仅放行精确 HTTPS 同源、无片段的三条 Coremail XT5 `POST` 端点：`/coremail/s/json`（须带非空 `func`）、`/coremail/XT5/jsp/readMessage.jsp`（须带非空 `sid`）与 `/coremail/common/mbox/compose.jsp`（须带非空 `sid` 且 `func=mbox:compose`）；其余一律返回 `HTTP_INVALID_REQUEST`。
+- **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 对接 DSH 唯一权威凭据接口 `resolve(ref)`、`set(ref, value)` 与 `unset(ref)`，将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt, ownerEmails? }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下；可选 `ownerEmails` 为 `1..16` 个规范化去重邮箱数组，缺失时保持向后兼容，非法值按 `schema-invalid` fail-closed 处理。缺失 `resolve`/`set` 接口、返回非字符串值、缺版本、未知版本、JSON 损坏或解密失败均 fail-closed 视为不可用，不自动清空已存凭据。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
 - **引用名不是访问控制**：`accountHash` 与引用名只做数据分区；同一 Host 进程的同权插件可通过共享 `ctx.credentials` 按引用名读取或覆盖该会话值。本设计保证 Client 渲染层、日志、审计、错误体与工具面不接触 `sid`/Cookie，不宣称对同权 Host 插件隔离；须在威胁模型中接受并复核该残余风险。
-- **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] }`。归属判定遍历全部权威邮箱属性（`var.email`、`var.primary_email`、`var.dn_email`、`var.dnemail`、`var.user_at_domain`、`var.mainEmail`、`var.primaryEmail`、`data.email`），任意一项规范化后与 `canonicalEmail` 精确相等即通过（支持工号推导的 `canonicalEmail` 命中 Coremail 工号目录邮箱 `dn_email` 并与拼音主邮箱共存），严禁采信 `alt_email` 等非权威外部邮箱属性。全部缺失或均不一致时一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`；脱敏诊断事件仅记录命中的字段名或已返回字段名列表，不记录任何邮箱地址或凭据。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
-- **受控传输层（`src/transport/host-coremail.mjs`）**：
+- **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] }`。归属判定遍历全部权威邮箱属性（`var.email`、`var.primary_email`、`var.dn_email`、`var.dnemail`、`var.user_at_domain`、`var.mainEmail`、`var.primaryEmail`、`data.email`），任意一项规范化后与 `canonicalEmail` 精确相等即通过（支持工号推导的 `canonicalEmail` 命中 Coremail 工号目录邮箱 `dn_email` 并与拼音主邮箱共存），并收集全部同域权威地址为 `ownerEmails` 供 `reply_all` 与联系人排序排除本人多地址及匹配部门，严禁采信 `alt_email` 等非权威外部邮箱属性。全部缺失或均不一致时一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`；脱敏诊断事件仅记录命中的字段名或已返回字段名列表，不记录任何邮箱地址或凭据。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
+- **受控传输层与 XT5 协议适配（`src/transport/host-coremail.mjs`）**：
   - 所有 Coremail HTTP 请求统一在此发起，插件领域层、路由层、Client 渲染层、日志、审计与后续工具面严禁接触 `sid` 或 `cookieString`；
   - 强制锁死请求 Origin === `plugin.mail.webmailUrl` Origin；
   - 严格禁止跟随跨域 `3xx` 重定向（遇登录页 HTML 或跨域跳转归类为 `SESSION_EXPIRED`）；
   - 强制配置并发上限、请求超时与响应体字节上限；
-  - 遇明确 `api-rejected` 时经单飞锁触发一次 `mode: 'silent'` 刷新，刷新成功则**仅对幂等只读请求**重放一次；**投递类请求（`DeliveryPort`）遇超时/断连/会话异常一律落 `sent_unknown`，绝不自动重投**。
-- **脱敏结构化诊断**：Host 经 `ctx.logger` 记录 `coremail.verify-owner`、`coremail.session-save` 与 `coremail.auth.state` 脱敏事件；桌面壳 `coremail-controller.mjs` 在 `httpRequest` 出口记录 `coremail.http`（仅含 `kind`、`func`、`ok`、`status`、`code`、`durationMs`，严禁记录 URL、请求头、Cookie、`sid`、邮箱地址或响应正文）。
+  - 遇明确 `api-rejected` 时经单飞锁触发一次 `mode: 'silent'` 刷新，刷新成功则**仅对幂等只读请求**（含 `readMessage.jsp`）重放一次；
+  - **目录、列表与正文协议**：`syncFolders` 递归展开 `children`（收件箱子夹继承 `inbox` 角色）并将病毒文件夹 `id: 6` 归类为 `spam`；`syncMessages` 传入 `summaryWindowSize: 50` 与完整查询字段，规范化解析 `"Name <email>"` 地址列表、裸 CST 时间戳（`+08:00` → ISO UTC）与白名单头；`readMessage` 走 `POST /coremail/XT5/jsp/readMessage.jsp` 表单协议，`GET /messages/:id` 对空缓存行懒加载并经 `parse5` 清洗 HTML、`extractPlainTextFromHtml` 提取纯文本后落库缓存；`sync-runner` 冲突更新补齐发件人/时间/地址/头字段而不覆盖已缓存正文；
+  - **两步投递（`DeliveryPort`）**：先 `POST /coremail/s/json?func=mbox:compose` 分配 `composeId`，再单次 `POST /coremail/common/mbox/compose.jsp?func=mbox:compose` 提交 `action: 'deliver'`；遇超时/断连/会话异常一律落 `sent_unknown`，绝不自动重投。
+- **脱敏结构化诊断**：Host 经 `ctx.logger` 记录 `coremail.verify-owner`、`coremail.session-save` 与 `coremail.auth.state` 脱敏事件；桌面壳 `coremail-controller.mjs` 在 `httpRequest` 出口记录 `coremail.http`（仅含 `kind`、`func`——JSP 端点归一化为 `jsp:readMessage` / `jsp:compose`、`ok`、`status`、`code`、`durationMs`），并在中止/清分区出口记录 `coremail.auth.abort` 与 `coremail.partition.clear`（仅含布尔 `hasAccount`，严禁记录 `accountHash`、URL、请求头、Cookie、`sid`、邮箱地址或响应正文）。
 
 ## 6. 低频定期只读 `ping` 保活机制
 

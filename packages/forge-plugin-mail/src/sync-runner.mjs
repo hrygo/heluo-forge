@@ -83,10 +83,17 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
              spam_state = excluded.spam_state,
              spam_source = excluded.spam_source,
              spam_rule_version = excluded.spam_rule_version,
+             from_name = COALESCE(NULLIF(excluded.from_name, ''), mail_message.from_name),
+             from_addr = COALESCE(NULLIF(excluded.from_addr, ''), mail_message.from_addr),
+             to_json = CASE WHEN mail_message.to_json IN ('', '[]') OR excluded.to_json NOT IN ('', '[]') THEN excluded.to_json ELSE mail_message.to_json END,
+             cc_json = CASE WHEN mail_message.cc_json IN ('', '[]') OR excluded.cc_json NOT IN ('', '[]') THEN excluded.cc_json ELSE mail_message.cc_json END,
              subject = excluded.subject,
+             sent_at = COALESCE(excluded.sent_at, mail_message.sent_at),
+             received_at = excluded.received_at,
              snippet = excluded.snippet,
              body_text = COALESCE(excluded.body_text, mail_message.body_text),
              body_html_sanitized = COALESCE(excluded.body_html_sanitized, mail_message.body_html_sanitized),
+             raw_headers_whitelist_json = CASE WHEN mail_message.raw_headers_whitelist_json IN ('', '{}') OR excluded.raw_headers_whitelist_json NOT IN ('', '{}') THEN excluded.raw_headers_whitelist_json ELSE mail_message.raw_headers_whitelist_json END,
              updated_at = excluded.updated_at`,
         );
 

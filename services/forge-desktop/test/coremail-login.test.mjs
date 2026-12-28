@@ -894,20 +894,64 @@ test('regression (prefill audit): fallback selectors require visible password, 2
     assert.equal(emailInput.value, addr('alice'));
   }
 
-  // 3. 2FA URL or visible 2FA widget short-circuits immediately; hidden 2FA container does not.
+  // 3. 2FA URL or visible 2FA widget skips #uid prefill/lock and password focus,
+  //    but ticks `input.j-authorize-device` once (preferring JoyUI label wrapper);
+  //    hidden 2FA container does not short-circuit.
   {
     const uid = makeEl({ id: 'uid', name: 'uid' });
     const trust = makeEl({ tagName: 'INPUT', attrs: { type: 'checkbox' } });
     trust.checked = false;
     trust.click = () => { trust.checked = true; };
+    const ctxUrl = makeCtx({
+      href: `${ORIGIN}/coremail/XT5/index.jsp#verify?t=1`,
+      bySelector: { '#uid': [uid] },
+      singleBySelector: { 'input.j-authorize-device': trust },
+    });
     const resUrl = vm.runInNewContext(
       buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
-      makeCtx({ href: `${ORIGIN}/coremail/XT5/index.jsp#verify?t=1`, bySelector: { '#uid': [uid] }, singleBySelector: { 'input.j-authorize-device': trust } }),
+      ctxUrl,
     );
     assert.equal(resUrl.skippedTwoFactor, true);
     assert.equal(resUrl.matched, false);
+    assert.equal(resUrl.locked, false);
+    assert.equal(resUrl.passwordFocused, false);
+    assert.equal(resUrl.trustChecked, true);
     assert.equal(uid.value, '');
+    assert.equal(trust.checked, true);
+
+    // User unchecks device-trust manually; subsequent poll must respect their choice.
+    trust.checked = false;
+    const resUrlSecond = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      ctxUrl,
+    );
+    assert.equal(resUrlSecond.skippedTwoFactor, true);
+    assert.equal(resUrlSecond.trustChecked, false);
     assert.equal(trust.checked, false);
+
+    // JoyUI wrapper click fallback on 2FA page.
+    const trustWrap = makeEl({ tagName: 'INPUT', attrs: { type: 'checkbox' } });
+    trustWrap.checked = false;
+    let labelClicks = 0;
+    const labelWrap = makeEl({ tagName: 'LABEL' });
+    labelWrap.click = () => {
+      labelClicks += 1;
+      trustWrap.checked = true;
+    };
+    const resWrap = vm.runInNewContext(
+      buildPrefillLockScript(addr('alice'), { allowSubframe: true }),
+      makeCtx({
+        href: `${ORIGIN}/coremail/XT5/index.jsp#verify?t=2`,
+        bySelector: { '#uid': [uid] },
+        singleBySelector: {
+          'input.j-authorize-device': trustWrap,
+          'label.authorize-device-wrap': labelWrap,
+        },
+      }),
+    );
+    assert.equal(resWrap.skippedTwoFactor, true);
+    assert.equal(resWrap.trustChecked, true);
+    assert.equal(labelClicks, 1);
 
     const visibleSms = makeEl({ tagName: 'DIV', visible: true });
     const resDom = vm.runInNewContext(
@@ -915,6 +959,7 @@ test('regression (prefill audit): fallback selectors require visible password, 2
       makeCtx({ bySelector: { '#uid': [uid], '.sms-verify-wrap': [visibleSms] } }),
     );
     assert.equal(resDom.skippedTwoFactor, true);
+    assert.equal(resDom.trustChecked, false);
     assert.equal(uid.value, '');
 
     const hiddenSms = makeEl({ tagName: 'DIV', visible: false });
@@ -1073,11 +1118,13 @@ test('regression (prefill audit): fallback selectors require visible password, 2
   }
 });
 
-test('regression (prefill audit): collectAllowedFrames accepts same-origin about:srcdoc only, poll skips prefill on 2FA/inbox/null DOM, and events carry redacted diagnostics', async () => {
+test('regression (prefill audit): collectAllowedFrames accepts same-origin about:srcdoc only, poll retries on 2FA (for device trust) while skipping inbox/null DOM, and events carry redacted diagnostics', async () => {
   const events = [];
   const srcdocInjected = [];
   const foreignSrcdocInjected = [];
+  const pollInjectedSteps = [];
   let domStep = 0;
+  let finishLoadDone = false;
   const currentUrl = `${ORIGIN}/coremail/index.jsp`;
   const mainFrame = {
     url: currentUrl,
@@ -1089,11 +1136,12 @@ test('regression (prefill audit): collectAllowedFrames accepts same-origin about
         if (domStep === 2) return { hasTwoFactor: true, hasInbox: false, hasLoginForm: false, readyState: 'complete' };
         return { hasTwoFactor: false, hasInbox: true, hasLoginForm: false, readyState: 'complete' };
       }
+      if (finishLoadDone) pollInjectedSteps.push(domStep);
       return {
         matched: false,
         locked: false,
         valueUpdated: false,
-        trustChecked: false,
+        trustChecked: domStep === 2,
         passwordFocused: false,
         selector: null,
         skippedTwoFactor: domStep === 2,
@@ -1168,7 +1216,11 @@ test('regression (prefill audit): collectAllowedFrames accepts same-origin about
         mainFrame,
         getURL: () => currentUrl,
         setWindowOpenHandler() {},
-        async loadURL() { wc.emit('did-finish-load'); },
+        async loadURL() {
+          wc.emit('did-finish-load');
+          await new Promise((r) => setTimeout(r, 5));
+          finishLoadDone = true;
+        },
         async executeJavaScript(s) { return mainFrame.executeJavaScript(s); },
         setBounds() {},
       });
@@ -1200,7 +1252,8 @@ test('regression (prefill audit): collectAllowedFrames accepts same-origin about
 
   const prefillEvents = events.filter((e) => e.type === 'coremail.auth.prefill');
   assert.ok(prefillEvents.length >= 1);
-  assert.ok(prefillEvents.every((e) => e.trigger !== 'poll'), 'poll must skip prefill retry when DOM is null, 2FA, or inbox');
+  assert.deepEqual(pollInjectedSteps, [2], 'poll must run prefill only on 2FA step (for device trust), skipping null DOM and inbox');
+  assert.ok(prefillEvents.some((e) => e.trigger === 'poll' && e.skippedTwoFactor === true && e.trustChecked === true));
   const firstPrefill = prefillEvents[0];
   assert.equal(firstPrefill.uidMode, 'local-part');
   assert.equal(firstPrefill.formHasPassword, true);

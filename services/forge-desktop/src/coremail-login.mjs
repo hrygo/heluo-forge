@@ -652,13 +652,12 @@ export function createDesktopCoremailLogin(electron, {
             return;
           }
 
-          // Retry prefill idempotently only while DOM is known, outside 2FA/inbox, and still on login/pending.
+          // Retry prefill idempotently while DOM is known and outside inbox (including 2FA so device-trust ticks once).
           if (
             !isSilent &&
             domState !== null &&
-            domState.hasTwoFactor !== true &&
             domState.hasInbox !== true &&
-            (evaluated.status === 'login_form' || evaluated.status === 'pending')
+            (evaluated.status === 'login_form' || evaluated.status === 'pending' || evaluated.status === 'two_factor')
           ) {
             void runPrefill(pageWc, 'poll');
           }

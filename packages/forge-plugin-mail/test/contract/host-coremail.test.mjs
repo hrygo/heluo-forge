@@ -3,7 +3,16 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import { probeWebmailReachability } from '../../src/reachability.mjs';
-import { COREMAIL_CHANNEL, createCoremailIpcClient, createCoremailIpcFetch, createHostCoremailTransport } from '../../src/transport/host-coremail.mjs';
+import {
+  COREMAIL_CHANNEL,
+  createCoremailIpcClient,
+  createCoremailIpcFetch,
+  createHostCoremailTransport,
+  extractWhitelistedHeaders,
+  parseCoremailAddress,
+  parseCoremailAddressList,
+  parseCoremailDate,
+} from '../../src/transport/host-coremail.mjs';
 import { createKeepaliveRunner } from '../../src/transport/keepalive.mjs';
 import { createMailSessionStore, sessionCredentialRef } from '../../src/transport/session-store.mjs';
 
@@ -881,4 +890,234 @@ test('regression: abortAuth mid-write rolls back fresh login credential and rest
   assert.deepEqual(await revalInflight, { ok: false, code: 'AUTH_CANCELLED' });
   assert.equal((await baseStore.read(HASH)).session.sid, 'sid_midwrite_2');
   assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
+});
+
+test('XT5 helpers parse Coremail addresses (quoted commas), CST bare dates, and whitelisted headers', () => {
+  const msgId = (id, domain = 'corp.example') => `<${addr(id, domain)}>`;
+  assert.deepEqual(parseCoremailAddress(`"Zhang, San" <${addr('ZS', 'Corp.Example')}>`), { name: 'Zhang, San', email: addr('zs') });
+  assert.deepEqual(parseCoremailAddress(addr('Alice')), { name: '', email: addr('alice') });
+  assert.deepEqual(parseCoremailAddress({ name: 'Bob', address: addr('Bob', 'Corp.Example') }), { name: 'Bob', email: addr('bob') });
+  assert.deepEqual(
+    parseCoremailAddressList(`"Zhang, San" <${addr('zs')}>, Bob <${addr('bob')}>; ${addr('carol')}`),
+    [`Zhang, San <${addr('zs')}>`, `Bob <${addr('bob')}>`, addr('carol')],
+  );
+  assert.equal(parseCoremailDate('2026-12-28 08:30:00'), '2026-12-28T00:30:00.000Z');
+  assert.equal(parseCoremailDate('2026-12-28 00:15:00'), '2026-12-27T16:15:00.000Z');
+  assert.equal(parseCoremailDate('not-a-date', 'fallback'), 'fallback');
+  assert.deepEqual(
+    extractWhitelistedHeaders({ 'In-Reply-To': msgId('r1'), References: `${msgId('r0')} ${msgId('r1')}` }, msgId('hmid-1')),
+    {
+      'message-id': msgId('hmid-1'),
+      'in-reply-to': msgId('r1'),
+      references: [msgId('r0'), msgId('r1')],
+    },
+  );
+});
+
+test('XT5 protocol: session-store ownerEmails validation, recursive folders, summaryWindowSize sync, readMessage.jsp renewal, and two-step deliver', async () => {
+  const msgId = (id, domain = 'corp.example') => `<${addr(id, domain)}>`;
+  // 1. session-store optional ownerEmails validation.
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ref = sessionCredentialRef(HASH);
+  const okWithOwners = await sessionStore.write(HASH, {
+    sid: 'sid_o1',
+    cookieString: 'Coremail.sid=sid_o1',
+    auth: 'sid_o1',
+    canonicalEmail: addr('100001'),
+    ownerEmails: [` ${addr('Alice')} `, addr('100001'), addr('alice')],
+    updatedAt: '2026-12-28T08:00:00.000Z',
+  });
+  assert.equal(okWithOwners.ok, true);
+  assert.deepEqual(okWithOwners.session.ownerEmails, [addr('alice'), addr('100001')]);
+  assert.equal(Object.isFrozen(okWithOwners.session.ownerEmails), true);
+
+  for (const badOwnerEmails of [[], ['no-at'], [123], Array.from({ length: 17 }, (_, i) => addr(`u${i}`))]) {
+    creds.store.set(ref, JSON.stringify({
+      version: 1,
+      sid: 'sid_o1',
+      cookieString: 'Coremail.sid=sid_o1',
+      canonicalEmail: addr('100001'),
+      ownerEmails: badOwnerEmails,
+      updatedAt: '2026-12-28T08:00:00.000Z',
+    }));
+    const readBad = await sessionStore.read(HASH);
+    assert.deepEqual(readBad, { status: 'unavailable', reason: 'schema-invalid', session: null });
+  }
+  creds.store.clear();
+
+  // 2. Full XT5 transport flow.
+  const calls = [];
+  let readCalls = 0;
+  let deliverStep2Mode = 'ok';
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_xt5',
+        cookieString: 'Coremail.sid=sid_xt5',
+        auth: 'sid_xt5',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_xt5`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: async (url, init) => {
+      const parsed = new URL(String(url));
+      calls.push({ path: parsed.pathname, func: parsed.searchParams.get('func'), contentType: init?.headers?.['content-type'], body: String(init?.body ?? '') });
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'user:getAttrs') {
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: {
+            email: addr('alice'),
+            primary_email: addr('alice'),
+            dn_email: addr('100001'),
+            alt_email: addr('personal', 'external.example'),
+          },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:getAllFolders') {
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: [
+            {
+              id: 1,
+              name: '收件箱',
+              stats: { unreadMessageCount: 3 },
+              children: [{ id: 101, name: '通知', stats: { unreadMessageCount: 1 } }],
+            },
+            { id: 6, name: '病毒文件夹', stats: { unreadMessageCount: 0 } },
+          ],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:listMessages') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        assert.equal(body.summaryWindowSize, 50);
+        assert.equal(body.returnTotal, true);
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: [{
+            id: 'mid_1',
+            hmid: msgId('hmid-1'),
+            from: `"Bob, Li" <${addr('bob')}>`,
+            to: `Alice <${addr('alice')}>, ${addr('100001')}`,
+            cc: addr('carol'),
+            subject: 'XT5 Subject',
+            summary: 'XT5 snippet',
+            sentDate: '2026-12-28 08:00:00',
+            receivedDate: '2026-12-28 08:05:00',
+            flags: { read: true },
+          }],
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') {
+        readCalls += 1;
+        assert.equal(init?.headers?.['content-type'], 'application/x-www-form-urlencoded');
+        assert.match(String(init?.body ?? ''), /mid=mid_1&mode=html&showImages=true/u);
+        if (readCalls === 1) {
+          return new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+            status: 200,
+            headers: { 'content-type': 'text/x-json;charset=UTF-8' },
+          });
+        }
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: {
+            mail: {
+              from: [`Bob <${addr('bob')}>`],
+              to: [`Alice <${addr('alice')}>`],
+              cc: [],
+              subject: 'XT5 Subject',
+              headers: { 'In-Reply-To': msgId('prev') },
+              mainPartData: { content: '<div><p>Hello XT5</p><script>bad()</script><p>Line 2</p></div>' },
+            },
+            mailInfo: {
+              hmid: msgId('hmid-1'),
+              sentDate: '2026-12-28 08:00:00',
+              receivedDate: '2026-12-28 08:05:00',
+              flags: { read: true },
+            },
+          },
+        }), { status: 200, headers: { 'content-type': 'text/x-json;charset=UTF-8' } });
+      }
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:compose') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: 'compose_abc' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (parsed.pathname === '/coremail/common/mbox/compose.jsp') {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        assert.equal(body.action, 'deliver');
+        assert.equal(body.id, 'compose_abc');
+        assert.equal(body.returnInfo, true);
+        if (deliverStep2Mode === 'timeout') {
+          throw new Error('timeout');
+        }
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: { savedSent: { mid: 'sent_mid_99' } },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      throw new Error(`unexpected ${parsed.href}`);
+    },
+  });
+
+  const auth = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('100001') });
+  assert.equal(auth.ok, true);
+  assert.deepEqual(transport.getOwnerEmails({ accountId: `acc_${HASH}` }), [addr('alice'), addr('100001')]);
+
+  const { folders } = await transport.syncFolders({ accountId: `acc_${HASH}` });
+  assert.deepEqual(
+    folders.map((f) => ({ id: f.id, role: f.role, unreadCount: f.unreadCount })),
+    [
+      { id: '1', role: 'inbox', unreadCount: 3 },
+      { id: '101', role: 'inbox', unreadCount: 1 },
+      { id: '6', role: 'spam', unreadCount: 0 },
+    ],
+  );
+
+  const { items } = await transport.syncMessages({ accountId: `acc_${HASH}`, folderId: '1' });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].fromName, 'Bob, Li');
+  assert.equal(items[0].fromAddr, addr('bob'));
+  assert.deepEqual(items[0].to, [`Alice <${addr('alice')}>`, addr('100001')]);
+  assert.deepEqual(items[0].cc, [addr('carol')]);
+  assert.equal(items[0].sentAt, '2026-12-28T00:00:00.000Z');
+  assert.equal(items[0].receivedAt, '2026-12-28T00:05:00.000Z');
+  assert.deepEqual(items[0].headersWhitelist, { 'message-id': msgId('hmid-1') });
+
+  // readMessage triggers silent renewal once on api-rejected, then extracts bodyText from HTML.
+  const detail = await transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'mid_1' });
+  assert.equal(readCalls, 2);
+  assert.equal(detail.bodyText, 'Hello XT5\nLine 2');
+  assert.deepEqual(detail.headersWhitelist, {
+    'message-id': msgId('hmid-1'),
+    'in-reply-to': msgId('prev'),
+  });
+
+  // Two-step deliver success.
+  const okSend = await transport.deliver({
+    accountId: `acc_${HASH}`,
+    draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'S', text: 'Body' },
+    attemptCorrelationId: 'att_ok',
+  });
+  assert.deepEqual(okSend, { outcome: 'accepted', serverMessageId: 'sent_mid_99' });
+
+  // Two-step deliver timeout on Step 2 -> SENT_UNKNOWN, zero retry.
+  deliverStep2Mode = 'timeout';
+  const beforeCalls = calls.filter((c) => c.path === '/coremail/common/mbox/compose.jsp').length;
+  const timeoutSend = await transport.deliver({
+    accountId: `acc_${HASH}`,
+    draftSnapshot: { to: [addr('bob')], cc: [addr('carol')], bcc: [], subject: 'S', text: 'Body' },
+    attemptCorrelationId: 'att_timeout',
+  });
+  assert.deepEqual(timeoutSend, { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' });
+  assert.equal(calls.filter((c) => c.path === '/coremail/common/mbox/compose.jsp').length - beforeCalls, 1);
 });

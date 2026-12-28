@@ -5,7 +5,7 @@ import test from 'node:test';
 import { appendAuditEvent } from '../../src/domain/audit.mjs';
 import { canonicalizeJcs, computeDraftDigest } from '../../src/domain/digest.mjs';
 import { evaluateDraftDlp } from '../../src/domain/dlp.mjs';
-import { SANDBOX_CSP, sanitizeEmailHtml } from '../../src/domain/html-sanitizer.mjs';
+import { extractPlainTextFromHtml, SANDBOX_CSP, sanitizeEmailHtml } from '../../src/domain/html-sanitizer.mjs';
 import { classifySpamState, SPAM_RULE_VERSION } from '../../src/domain/spam-authority.mjs';
 import { closeMailDatabase, openMailDatabase } from '../../src/store/sqlite.mjs';
 
@@ -175,6 +175,12 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(clean.includes('background:var(--fmail-paper-bg)'));
   assert.ok(!clean.includes('background: #ffffff'));
   assert.ok(clean.includes('mark{background:var(--fmail-paper-mark)'));
+
+  // extractPlainTextFromHtml drops dangerous subtrees, formats blocks/tables, collapses blank lines, and caps maxChars.
+  const html = '<html><head><title>Ignored</title><style>.x{color:red}</style></head><body><script>evil()</script><h1>Title</h1><p>Line 1<br>Line 2</p><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><p></p><p></p><p></p><p>Tail</p></body></html>';
+  assert.equal(extractPlainTextFromHtml(html), 'Title\nLine 1\nLine 2\nA\tB\nC\tD\nTail');
+  assert.equal(extractPlainTextFromHtml('<p>abcdef</p>', { maxChars: 3 }), 'abc');
+  assert.equal(extractPlainTextFromHtml(''), '');
 });
 
 test('SpamAuthority enforces deterministic role/classifier rules with zero Bayes', () => {

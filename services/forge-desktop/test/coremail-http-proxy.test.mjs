@@ -201,6 +201,66 @@ test('coremail-http-proxy: enforces origin lock, path/method/header whitelist, a
     ),
     { ok: false, code: COREMAIL_HTTP_CODES.RESPONSE_TOO_LARGE },
   );
+
+  // Empty func, missing sid on JSP endpoints, wrong func on compose.jsp, and hash fragment are rejected.
+  for (const rejectedUrl of [
+    `${BASE}/coremail/s/json?func=`,
+    `${BASE}/coremail/XT5/jsp/readMessage.jsp`,
+    `${BASE}/coremail/XT5/jsp/readMessage.jsp?sid=`,
+    `${BASE}/coremail/XT5/jsp/readMessage.jsp?sid=abc#frag`,
+    `${BASE}/coremail/common/mbox/compose.jsp?sid=abc`,
+    `${BASE}/coremail/common/mbox/compose.jsp?sid=abc&func=mbox%3Adelete`,
+    `${BASE}/coremail/common/mbox/compose.jsp?func=mbox%3Acompose`,
+    `${BASE}/coremail/XT5/jsp/other.jsp?sid=abc`,
+  ]) {
+    assert.deepEqual(
+      await executeCoremailHttpRequest(
+        { kind: 'api', method: 'POST', url: rejectedUrl },
+        { netModule, allowedOrigin: BASE },
+      ),
+      { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST },
+      `expected INVALID_REQUEST for ${rejectedUrl}`,
+    );
+  }
+});
+
+test('coremail-http-proxy: allows XT5 readMessage.jsp and compose.jsp POST endpoints with required params', async () => {
+  const { netModule, calls } = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'text/x-json;charset=UTF-8' };
+    req.emit('response', res);
+    res.emit('data', Buffer.from('{"code":"S_OK"}'));
+    res.emit('end');
+  });
+
+  const readRes = await executeCoremailHttpRequest(
+    {
+      kind: 'api',
+      method: 'POST',
+      url: `${BASE}/coremail/XT5/jsp/readMessage.jsp?sid=abc`,
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: 'Coremail.sid=abc' },
+      body: 'mid=123&mode=html&showImages=true',
+    },
+    { netModule, allowedOrigin: BASE },
+  );
+  assert.equal(readRes.ok, true);
+  assert.equal(readRes.status, 200);
+  assert.equal(calls[0].req.written[0], 'mid=123&mode=html&showImages=true');
+
+  const composeRes = await executeCoremailHttpRequest(
+    {
+      kind: 'api',
+      method: 'POST',
+      url: `${BASE}/coremail/common/mbox/compose.jsp?sid=abc&func=mbox%3Acompose`,
+      headers: { 'content-type': 'application/json', cookie: 'Coremail.sid=abc' },
+      body: JSON.stringify({ action: 'deliver', id: 'cid-1', attrs: { to: [['a', 'corp.example'].join('@')] } }),
+    },
+    { netModule, allowedOrigin: BASE },
+  );
+  assert.equal(composeRes.ok, true);
+  assert.equal(composeRes.status, 200);
+  assert.equal(calls.length, 2);
 });
 
 test('coremail-http-proxy: supports AbortSignal cancellation and createMailProbeFetch adapter', async () => {

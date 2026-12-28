@@ -66,13 +66,28 @@ function safeJsonArray(raw) {
 }
 
 function extractAddr(entry) {
-  if (typeof entry === 'string') return entry.trim().toLowerCase();
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim();
+    const lt = trimmed.lastIndexOf('<');
+    const gt = trimmed.lastIndexOf('>');
+    if (lt >= 0 && gt > lt) return trimmed.slice(lt + 1, gt).trim().toLowerCase();
+    return trimmed.toLowerCase();
+  }
   if (entry && typeof entry === 'object' && typeof entry.email === 'string') return entry.email.trim().toLowerCase();
   if (entry && typeof entry === 'object' && typeof entry.address === 'string') return entry.address.trim().toLowerCase();
   return '';
 }
 
 function extractName(entry) {
+  if (typeof entry === 'string') {
+    const trimmed = entry.trim();
+    const lt = trimmed.lastIndexOf('<');
+    const gt = trimmed.lastIndexOf('>');
+    if (lt > 0 && gt > lt) {
+      return trimmed.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim();
+    }
+    return '';
+  }
   if (entry && typeof entry === 'object' && typeof entry.name === 'string') return entry.name.trim();
   return '';
 }
@@ -142,18 +157,32 @@ function computeFingerprint(db, accountId) {
   return tables.map((r) => `${r.c}:${r.m}`).join('|');
 }
 
-function loadAccountIndex(db, accountId, selfEmail, nowMs) {
-  const fingerprint = computeFingerprint(db, accountId);
+function buildSelfEmailSet(selfEmail, selfEmails) {
+  const out = new Set();
+  const primary = String(selfEmail ?? '').trim().toLowerCase();
+  if (primary) out.add(primary);
+  if (Array.isArray(selfEmails)) {
+    for (const item of selfEmails) {
+      const norm = String(item ?? '').trim().toLowerCase();
+      if (norm) out.add(norm);
+    }
+  }
+  return out;
+}
+
+function loadAccountIndex(db, accountId, selfEmail, selfEmails, nowMs) {
+  const selfSet = buildSelfEmailSet(selfEmail, selfEmails);
+  const selfKey = [...selfSet].sort().join(',');
+  const fingerprint = `${computeFingerprint(db, accountId)}|self:${selfKey}`;
   const cached = cacheByAccount.get(accountId);
   if (cached && cached.fingerprint === fingerprint && nowMs - cached.createdAt < CACHE_TTL_MS) {
     return cached.data;
   }
 
-  const normalizedSelf = String(selfEmail ?? '').trim().toLowerCase();
   const candidates = new Map();
   const ensure = (email) => {
     const norm = String(email ?? '').trim().toLowerCase();
-    if (!norm || !norm.includes('@') || norm === normalizedSelf) return null;
+    if (!norm || !norm.includes('@') || selfSet.has(norm)) return null;
     let rec = candidates.get(norm);
     if (!rec) {
       rec = {
@@ -179,8 +208,8 @@ function loadAccountIndex(db, accountId, selfEmail, nowMs) {
   let selfDept = '';
   for (const row of oabRows) {
     const email = String(row.email ?? '').trim().toLowerCase();
-    if (email === normalizedSelf) {
-      selfDept = String(row.dept ?? '');
+    if (selfSet.has(email)) {
+      if (!selfDept && row.dept) selfDept = String(row.dept);
       continue;
     }
     const rec = ensure(email);
@@ -226,15 +255,15 @@ function loadAccountIndex(db, accountId, selfEmail, nowMs) {
     const recipients = [];
     for (const addr of toList) {
       const email = extractAddr(addr);
-      if (email && email !== normalizedSelf) recipients.push({ email, name: extractName(addr), weight: ROLE_WEIGHT.to, coEligible: true });
+      if (email && !selfSet.has(email)) recipients.push({ email, name: extractName(addr), weight: ROLE_WEIGHT.to, coEligible: true });
     }
     for (const addr of ccList) {
       const email = extractAddr(addr);
-      if (email && email !== normalizedSelf) recipients.push({ email, name: extractName(addr), weight: ROLE_WEIGHT.cc, coEligible: true });
+      if (email && !selfSet.has(email)) recipients.push({ email, name: extractName(addr), weight: ROLE_WEIGHT.cc, coEligible: true });
     }
     for (const addr of bccList) {
       const email = extractAddr(addr);
-      if (email && email !== normalizedSelf) recipients.push({ email, name: extractName(addr), weight: ROLE_WEIGHT.bcc, coEligible: false });
+      if (email && !selfSet.has(email)) recipients.push({ email, name: extractName(addr), weight: ROLE_WEIGHT.bcc, coEligible: false });
     }
     if (recipients.length === 0) return;
 
@@ -356,6 +385,7 @@ function compareCandidates(a, b) {
 export function suggestRecipients(db, {
   accountId,
   selfEmail,
+  selfEmails = null,
   query = '',
   limit = 20,
   context = [],
@@ -373,7 +403,7 @@ export function suggestRecipients(db, {
   )];
   const contextSet = new Set(contextEmails);
 
-  const { selfDept, items } = loadAccountIndex(db, accountId, selfEmail, nowMs);
+  const { selfDept, items } = loadAccountIndex(db, accountId, selfEmail, selfEmails, nowMs);
 
   const matched = [];
   for (const item of items) {

@@ -653,3 +653,120 @@ test('AUTH_ACCOUNT_MISMATCH from protected API transitions Host auth state to un
     mounted.teardown();
   }
 });
+
+test('lazy message hydration caches sanitized body, sync repairs metadata without clobbering body, and reply_all/suggest exclude multi-address selfEmails', async () => {
+  const workNoAddr = addr('100001');
+  const primaryAddr = addr('alice');
+  const bobAddr = addr('bob');
+  const carolAddr = addr('carol');
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_lazy_multi' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: workNoAddr });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T08:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  transport.getOwnerEmails = () => [primaryAddr, workNoAddr];
+
+  let readCount = 0;
+  let syncPass = 1;
+  transport.syncFolders = async () => ({
+    folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 1 }],
+  });
+  transport.syncMessages = async () => ({
+    items: [{
+      serverMid: 'sm_lazy_1',
+      folderId: '1',
+      fromName: syncPass === 1 ? '' : 'Bob Li',
+      fromAddr: syncPass === 1 ? '' : bobAddr,
+      to: syncPass === 1 ? [] : [`Alice <${primaryAddr}>`, `Work <${workNoAddr}>`],
+      cc: syncPass === 1 ? [] : [`Carol <${carolAddr}>`],
+      subject: 'Multi-addr thread',
+      snippet: 'Hello lazy',
+      sentAt: syncPass === 1 ? null : '2026-12-28T07:55:00.000Z',
+      receivedAt: '2026-12-28T08:00:00.000Z',
+      isRead: true,
+      headersWhitelist: syncPass === 1 ? {} : { 'message-id': `<${addr('m1')}>` },
+      bodyText: null,
+      bodyHtml: null,
+    }],
+    nextCursor: null,
+  });
+  transport.readMessage = async ({ serverMid }) => {
+    readCount += 1;
+    assert.equal(serverMid, 'sm_lazy_1');
+    return {
+      fromName: 'Bob Li',
+      fromAddr: bobAddr,
+      to: [`Alice <${primaryAddr}>`, `Work <${workNoAddr}>`],
+      cc: [`Carol <${carolAddr}>`],
+      sentAt: '2026-12-28T07:55:00.000Z',
+      headersWhitelist: { 'message-id': `<${addr('m1')}>` },
+      bodyHtml: '<div><p>Lazy body</p><script>alert(1)</script></div>',
+      bodyText: null,
+    };
+  };
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', { folderId: '1' })).status, 200);
+
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const messageId = list.body.items[0].id;
+
+    // First read lazy-hydrates and sanitizes body.
+    const firstRead = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(firstRead.status, 200);
+    assert.equal(readCount, 1);
+    assert.equal(firstRead.body.bodyView.kind, 'html');
+    assert.ok(firstRead.body.bodyView.sanitizedHtml.includes('Lazy body'));
+    assert.ok(!firstRead.body.bodyView.sanitizedHtml.includes('<script'));
+    assert.ok(firstRead.body.bodyView.sanitizedHtml.includes('Content-Security-Policy'));
+    assert.deepEqual(firstRead.body.to, [`Alice <${primaryAddr}>`, `Work <${workNoAddr}>`]);
+    assert.deepEqual(firstRead.body.cc, [`Carol <${carolAddr}>`]);
+
+    // Second read hits SQLite cache without calling readMessage again.
+    const secondRead = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(secondRead.status, 200);
+    assert.equal(readCount, 1);
+
+    // Second sync repairs metadata without clobbering hydrated body.
+    syncPass = 2;
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', { folderId: '1' })).status, 200);
+    const afterResync = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
+    assert.equal(readCount, 1);
+    assert.equal(afterResync.body.from.name, 'Bob Li');
+    assert.equal(afterResync.body.bodyView.kind, 'html');
+    assert.ok(afterResync.body.bodyView.sanitizedHtml.includes('Lazy body'));
+
+    // reply_all excludes BOTH own emails and parses "Name <addr>" rows.
+    const draftRes = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'reply_all',
+      sourceMessageId: messageId,
+    });
+    assert.equal(draftRes.status, 201);
+    const draftDetail = await invoke(mounted.handler, 'GET', `/drafts/${draftRes.body.draftId}`);
+    assert.deepEqual(draftDetail.body.to, [bobAddr]);
+    assert.deepEqual(draftDetail.body.cc, [carolAddr]);
+
+    // contacts/suggest excludes both own addresses.
+    const suggestRes = await invoke(mounted.handler, 'GET', '/contacts/suggest?query=alice');
+    assert.equal(suggestRes.status, 200);
+    assert.ok(!suggestRes.body.candidates.some((c) => c.email === primaryAddr || c.email === workNoAddr));
+  } finally {
+    mounted.teardown();
+  }
+});

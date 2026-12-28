@@ -108,8 +108,34 @@ test('coremail-controller logs sanitized coremail.http events without leaking cr
     );
     assert.deepEqual(probeAborted, { ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
 
+    const readJspResult = await served.httpRequest({
+      kind: 'api',
+      method: 'POST',
+      url: `https://mail.corp.example/coremail/XT5/jsp/readMessage.jsp?sid=${secretSid}`,
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: secretCookie,
+      },
+      body: 'mid=123&mode=html&showImages=true',
+    });
+    assert.equal(readJspResult.ok, true);
+
+    const composeJspResult = await served.httpRequest({
+      kind: 'api',
+      method: 'POST',
+      url: `https://mail.corp.example/coremail/common/mbox/compose.jsp?sid=${secretSid}&func=mbox%3Acompose`,
+      headers: {
+        'content-type': 'application/json',
+        cookie: secretCookie,
+      },
+      body: '{}',
+    });
+    assert.equal(composeJspResult.ok, true);
+
+    await served.abort('0123456789abcdef');
+
     const httpLogs = logs.filter((l) => l.name === 'coremail.http');
-    assert.equal(httpLogs.length, 2);
+    assert.equal(httpLogs.length, 4);
     assert.equal(httpLogs[0].detail.kind, 'api');
     assert.equal(httpLogs[0].detail.func, 'user:getAttrs');
     assert.equal(httpLogs[0].detail.ok, true);
@@ -122,11 +148,19 @@ test('coremail-controller logs sanitized coremail.http events without leaking cr
     assert.equal(httpLogs[1].detail.ok, false);
     assert.equal(httpLogs[1].detail.code, COREMAIL_HTTP_CODES.ABORTED);
 
+    assert.equal(httpLogs[2].detail.func, 'jsp:readMessage');
+    assert.equal(httpLogs[3].detail.func, 'jsp:compose');
+
+    const abortLogs = logs.filter((l) => l.name === 'coremail.auth.abort');
+    assert.equal(abortLogs.length, 1);
+    assert.deepEqual(abortLogs[0].detail, { hasAccount: true });
+
     const dumped = JSON.stringify(logs);
     assert.ok(!dumped.includes(secretSid));
     assert.ok(!dumped.includes(secretCookie));
     assert.ok(!dumped.includes(secretEmail));
     assert.ok(!dumped.includes('mail.corp.example'));
+    assert.ok(!dumped.includes('0123456789abcdef'));
   } finally {
     assets.cleanup();
   }
