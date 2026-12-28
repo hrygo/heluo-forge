@@ -495,3 +495,59 @@ test('/userinfo 在仅提供 MOCK_EMAIL_DOMAIN 时自动推导 <sub|workNo>@<dom
     email: ['001533', 'corp.test'].join('@'),
   });
 });
+
+test('模拟 IAM 交互页面支持深浅色主题、预填默认凭据并安全回显错误态', { timeout: 15_000 }, async (t) => {
+  const { iamPort } = await startMock(t, { MOCK_IAM_INTERACTIVE: '1' });
+  const issuer = `http://127.0.0.1:${iamPort}`;
+  await waitFor(`${issuer}/.well-known/openid-configuration`);
+  const post = (path, params, headers) => fetch(new URL(path, issuer), {
+    method: 'POST', body: new URLSearchParams(params), headers, redirect: 'manual',
+  });
+
+  const loginRes = await fetch(`${issuer}/mock/business`);
+  assert.equal(loginRes.status, 200);
+  assert.equal(loginRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(loginRes.headers.get('cache-control'), 'no-store');
+  const loginHtml = await loginRes.text();
+  assert.match(loginHtml, /<meta name="color-scheme" content="light dark">/u);
+  assert.match(loginHtml, /color-scheme:\s*light dark;/u);
+  assert.match(loginHtml, /@media \(prefers-color-scheme: dark\)/u);
+  assert.match(loginHtml, /light-dark\(/u);
+  assert.match(loginHtml, /name="username" value="mock-user"/u);
+  assert.match(loginHtml, /name="password" value="mock-password"/u);
+  assert.match(loginHtml, /id="toggle-password"[^>]*aria-pressed="false"/u);
+  assert.match(loginHtml, /id="fill-defaults"/u);
+  const flow = loginHtml.match(/name="flow" value="([\w-]+)"/u)?.[1];
+  assert.ok(flow);
+
+  const xssUser = '<script>alert(1)</script>';
+  const badLogin = await post('/mock/interaction', { flow, username: xssUser, password: 'wrong' });
+  assert.equal(badLogin.status, 401);
+  const badLoginHtml = await badLogin.text();
+  assert.match(badLoginHtml, /role="alert"/u);
+  assert.match(badLoginHtml, /aria-invalid="true"/u);
+  assert.match(badLoginHtml, /value="&lt;script&gt;alert\(1\)&lt;\/script&gt;"/u);
+  assert.doesNotMatch(badLoginHtml, /<script>alert\(1\)<\/script>/u);
+  assert.match(badLoginHtml, /name="password" value=""/u);
+
+  const mfaRes = await post('/mock/interaction', { flow, username: 'mock-user', password: 'mock-password' });
+  assert.equal(mfaRes.status, 200);
+  const mfaHtml = await mfaRes.text();
+  assert.match(mfaHtml, /模拟 IAM 多因素验证/u);
+  assert.match(mfaHtml, /name="otp" value="123456"/u);
+  assert.match(mfaHtml, /autocomplete="one-time-code"/u);
+
+  const badMfa = await post('/mock/interaction', { flow, otp: '000000' });
+  assert.equal(badMfa.status, 401);
+  const badMfaHtml = await badMfa.text();
+  assert.match(badMfaHtml, /role="alert"/u);
+  assert.match(badMfaHtml, /name="otp" value=""/u);
+
+  const done = await post('/mock/interaction', { flow, otp: '123456' });
+  assert.equal(done.status, 302);
+  const cookie = done.headers.get('set-cookie').split(';')[0];
+  const businessHtml = await (await fetch(`${issuer}/mock/business`, { headers: { cookie } })).text();
+  assert.match(businessHtml, /<meta name="color-scheme" content="light dark">/u);
+  assert.match(businessHtml, /业务浏览器已登录，身份 E9001/u);
+  assert.match(businessHtml, /退出业务会话/u);
+});

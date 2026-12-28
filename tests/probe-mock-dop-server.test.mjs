@@ -295,8 +295,14 @@ test('mock-dop-server 完整仿真 DOP 双轨鉴权、7 路待办、三大进展
     const htmlRes = await fetch(`${base}${pagePath}`);
     assert.equal(htmlRes.status, 200, `${pagePath} 应返回 200`);
     assert.match(htmlRes.headers.get('content-type') ?? '', /text\/html/u);
+    assert.equal(htmlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(htmlRes.headers.get('cache-control'), 'no-store');
     const bodyText = await htmlRes.text();
     assert.ok(bodyText.includes('外网独立挡板示意页'), `${pagePath} 应含挡板提示`);
+    assert.match(bodyText, /<meta name="color-scheme" content="light dark">/u, `${pagePath} 应声明深浅色 meta`);
+    assert.match(bodyText, /color-scheme:\s*light dark;/u, `${pagePath} 应声明 color-scheme`);
+    assert.match(bodyText, /@media \(prefers-color-scheme: dark\)/u, `${pagePath} 应含暗色媒体查询回退`);
+    assert.match(bodyText, /light-dark\(/u, `${pagePath} 应含 light-dark() 映射`);
   }
 
   const rmpViewDocRes = await fetch(

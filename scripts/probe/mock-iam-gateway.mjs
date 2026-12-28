@@ -142,6 +142,16 @@ const refresh = new Map();
 const interactions = new Map();
 const browserSessions = new Set();
 const cookieName = 'mock_iam_session';
+const DEFAULT_MOCK_USERNAME = 'mock-user';
+const DEFAULT_MOCK_PASSWORD = 'mock-password';
+const DEFAULT_MOCK_OTP = '123456';
+const escapeHtml = (value) => String(value ?? '')
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&#39;');
+const ISSUER_HOST = new URL(ISSUER).host;
 
 function signJwt(payload) {
   const header = { alg: 'RS256', kid: jwk.kid, typ: 'JWT' };
@@ -219,23 +229,637 @@ function browserSession(req) {
   return cookies.find((cookie) => cookie.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
 }
 
-function html(res, status, title, content) {
+function html(res, status, title, content, { subtitle = '', eyebrow = '本地模拟环境', icon = 'shield', script = '' } = {}) {
   res.setHeader('cache-control', 'no-store');
-  return send(res, status, `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
-<style>body{font:1rem system-ui,sans-serif;max-width:24rem;margin:3rem auto;padding:0 1rem}label{display:block;margin-bottom:1rem}input{display:block;font:inherit;padding:.4rem}button{font:inherit;padding:.4rem .85rem}</style>
-<main><h1>${title}</h1>${content}</main></html>`, 'text/html; charset=utf-8');
+  res.setHeader('x-content-type-options', 'nosniff');
+  const iconSvg = icon === 'check'
+    ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.5 2.4 2.4 4.8-5.1"/></svg>'
+    : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/><path d="m9.5 12 1.8 1.8 3.4-3.6"/></svg>';
+  const iconClass = icon === 'check' ? 'brand-mark is-success' : 'brand-mark';
+  const safeTitle = escapeHtml(title);
+  const safeHost = escapeHtml(ISSUER_HOST);
+  const subtitleHtml = subtitle ? `<p class="lead">${escapeHtml(subtitle)}</p>` : '';
+  const scriptHtml = script ? `<script>${script}</script>` : '';
+  return send(res, status, `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>${safeTitle}</title>
+<style>
+  :root {
+    --bg-light: #F4F8FC;
+    --bg-dark: #090E1A;
+    --surface-light: #FFFFFF;
+    --surface-dark: #111827;
+    --field-bg-light: #F8FAFC;
+    --field-bg-dark: #0B1222;
+    --ink-light: #0E2A52;
+    --ink-dark: #F1F5F9;
+    --muted-light: #48607E;
+    --muted-dark: #94A3B8;
+    --border-light: #D7E3F0;
+    --border-dark: rgba(148, 163, 184, 0.22);
+    --field-border-light: #94A3B8;
+    --field-border-dark: rgba(148, 163, 184, 0.36);
+    --accent-light: #2563EB;
+    --accent-dark: #3B82F6;
+    --accent-hover-light: #1D4ED8;
+    --accent-hover-dark: #2563EB;
+    --cyan-light: #003584;
+    --cyan-dark: #38BDF8;
+    --pill-bg-light: #EFF5FB;
+    --pill-bg-dark: rgba(37, 99, 235, 0.16);
+    --pill-border-light: #C0D6EC;
+    --pill-border-dark: rgba(56, 189, 248, 0.30);
+    --btn-sec-bg-light: #F8FAFC;
+    --btn-sec-bg-dark: rgba(30, 41, 59, 0.72);
+    --btn-sec-hover-light: #EEF4FA;
+    --btn-sec-hover-dark: rgba(51, 65, 85, 0.88);
+    --danger-light: #B91C1C;
+    --danger-dark: #FCA5A5;
+    --danger-bg-light: #FEF2F2;
+    --danger-bg-dark: rgba(239, 68, 68, 0.14);
+    --danger-border-light: #FECACA;
+    --danger-border-dark: rgba(248, 113, 113, 0.38);
+    --success-light: #047857;
+    --success-dark: #34D399;
+    --success-bg-light: #ECFDF5;
+    --success-bg-dark: rgba(16, 185, 129, 0.15);
+    --success-border-light: #A7F3D0;
+    --success-border-dark: rgba(52, 211, 153, 0.38);
+    --shadow-light: 0 16px 40px -12px rgba(14, 42, 82, 0.12), 0 4px 12px rgba(14, 42, 82, 0.05);
+    --shadow-dark: 0 20px 48px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(148, 163, 184, 0.10);
+
+    --bg: var(--bg-light);
+    --surface: var(--surface-light);
+    --field-bg: var(--field-bg-light);
+    --ink: var(--ink-light);
+    --muted: var(--muted-light);
+    --border: var(--border-light);
+    --field-border: var(--field-border-light);
+    --accent: var(--accent-light);
+    --accent-hover: var(--accent-hover-light);
+    --cyan: var(--cyan-light);
+    --pill-bg: var(--pill-bg-light);
+    --pill-border: var(--pill-border-light);
+    --btn-sec-bg: var(--btn-sec-bg-light);
+    --btn-sec-hover: var(--btn-sec-hover-light);
+    --danger: var(--danger-light);
+    --danger-bg: var(--danger-bg-light);
+    --danger-border: var(--danger-border-light);
+    --success: var(--success-light);
+    --success-bg: var(--success-bg-light);
+    --success-border: var(--success-border-light);
+    --shadow: var(--shadow-light);
+
+    color-scheme: light dark;
+    accent-color: var(--accent);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: var(--bg-dark);
+      --surface: var(--surface-dark);
+      --field-bg: var(--field-bg-dark);
+      --ink: var(--ink-dark);
+      --muted: var(--muted-dark);
+      --border: var(--border-dark);
+      --field-border: var(--field-border-dark);
+      --accent: var(--accent-dark);
+      --accent-hover: var(--accent-hover-dark);
+      --cyan: var(--cyan-dark);
+      --pill-bg: var(--pill-bg-dark);
+      --pill-border: var(--pill-border-dark);
+      --btn-sec-bg: var(--btn-sec-bg-dark);
+      --btn-sec-hover: var(--btn-sec-hover-dark);
+      --danger: var(--danger-dark);
+      --danger-bg: var(--danger-bg-dark);
+      --danger-border: var(--danger-border-dark);
+      --success: var(--success-dark);
+      --success-bg: var(--success-bg-dark);
+      --success-border: var(--success-border-dark);
+      --shadow: var(--shadow-dark);
+    }
+  }
+  @supports (color: light-dark(white, black)) {
+    :root {
+      --bg: light-dark(var(--bg-light), var(--bg-dark));
+      --surface: light-dark(var(--surface-light), var(--surface-dark));
+      --field-bg: light-dark(var(--field-bg-light), var(--field-bg-dark));
+      --ink: light-dark(var(--ink-light), var(--ink-dark));
+      --muted: light-dark(var(--muted-light), var(--muted-dark));
+      --border: light-dark(var(--border-light), var(--border-dark));
+      --field-border: light-dark(var(--field-border-light), var(--field-border-dark));
+      --accent: light-dark(var(--accent-light), var(--accent-dark));
+      --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+      --cyan: light-dark(var(--cyan-light), var(--cyan-dark));
+      --pill-bg: light-dark(var(--pill-bg-light), var(--pill-bg-dark));
+      --pill-border: light-dark(var(--pill-border-light), var(--pill-border-dark));
+      --btn-sec-bg: light-dark(var(--btn-sec-bg-light), var(--btn-sec-bg-dark));
+      --btn-sec-hover: light-dark(var(--btn-sec-hover-light), var(--btn-sec-hover-dark));
+      --danger: light-dark(var(--danger-light), var(--danger-dark));
+      --danger-bg: light-dark(var(--danger-bg-light), var(--danger-bg-dark));
+      --danger-border: light-dark(var(--danger-border-light), var(--danger-border-dark));
+      --success: light-dark(var(--success-light), var(--success-dark));
+      --success-bg: light-dark(var(--success-bg-light), var(--success-bg-dark));
+      --success-border: light-dark(var(--success-border-light), var(--success-border-dark));
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    padding: 24px 16px;
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    position: relative;
+    width: min(100%, 420px);
+    margin: auto;
+    padding: 28px 26px 22px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--cyan));
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .brand-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--pill-bg);
+    border: 1px solid var(--pill-border);
+    color: var(--accent);
+  }
+  .brand-mark.is-success {
+    background: var(--success-bg);
+    border-color: var(--success-border);
+    color: var(--success);
+  }
+  .env-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    border: 1px solid var(--pill-border);
+    color: var(--cyan);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .host-pill {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--field-bg);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 170px;
+    font-variant-numeric: tabular-nums;
+  }
+  h1 {
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.35;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .lead {
+    margin: 6px 0 0;
+    font-size: 13.5px;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+  .steps {
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .step {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--field-bg);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  .step-num {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    border: 1px solid var(--field-border);
+    color: var(--muted);
+  }
+  .step.is-active {
+    border-color: var(--accent);
+    background: var(--pill-bg);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .step.is-active .step-num {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #FFFFFF;
+  }
+  .step.is-done {
+    border-color: var(--success-border);
+    background: var(--success-bg);
+    color: var(--success);
+  }
+  .step.is-done .step-num {
+    background: var(--success);
+    border-color: var(--success);
+    color: #FFFFFF;
+  }
+  .alert {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 16px 0 0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--danger-border);
+    background: var(--danger-bg);
+    color: var(--danger);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .alert svg { flex-shrink: 0; margin-top: 2px; }
+  form { margin-top: 18px; }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .field-hint {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  input[type="text"],
+  input[type="password"] {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--field-border);
+    background: var(--field-bg);
+    color: var(--ink);
+    font: inherit;
+    font-size: max(1rem, 15px);
+    line-height: 1.4;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .input-wrap input { padding-right: 44px; }
+  input[type="text"]:hover,
+  input[type="password"]:hover {
+    border-color: var(--accent);
+  }
+  input[type="text"]:focus-visible,
+  input[type="password"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-color: var(--accent);
+  }
+  input[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+  input[aria-invalid="true"]:focus-visible {
+    outline-color: var(--danger);
+    border-color: var(--danger);
+  }
+  input.otp-input {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.25rem;
+    letter-spacing: 0.3em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .icon-btn {
+    position: absolute;
+    right: 4px;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+  .icon-btn:hover { background: var(--btn-sec-hover); color: var(--ink); }
+  .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .icon-btn .eye-off { display: none; }
+  .icon-btn[aria-pressed="true"] .eye-on { display: none; }
+  .icon-btn[aria-pressed="true"] .eye-off { display: block; }
+  .btn {
+    width: 100%;
+    min-height: 44px;
+    margin-top: 6px;
+    padding: 10px 16px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+  }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .btn:disabled { opacity: 0.68; cursor: wait; }
+  .btn-primary {
+    background: var(--accent);
+    color: #FFFFFF;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn-secondary {
+    background: var(--btn-sec-bg);
+    color: var(--ink);
+    border-color: var(--border);
+  }
+  .btn-secondary:hover:not(:disabled) { background: var(--btn-sec-hover); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--field-bg);
+    border: 1px solid var(--border);
+    color: var(--ink);
+  }
+  .helper-bar {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .helper-values {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .btn-link {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    padding: 4px 6px;
+    margin: -4px -6px;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--accent);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-link:hover { text-decoration: underline; }
+  .btn-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .facts {
+    margin: 18px 0 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--field-bg);
+    display: grid;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .fact-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .fact-row dt { color: var(--muted); }
+  .fact-row dd {
+    margin: 0;
+    font-weight: 600;
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--success-border);
+    background: var(--success-bg);
+    color: var(--success);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  @media (pointer: coarse) {
+    input[type="text"], input[type="password"], .btn { min-height: 48px; }
+  }
+  @media (max-width: 440px) {
+    .card { padding: 24px 18px 18px; border-radius: 14px; }
+    .steps { grid-template-columns: 1fr; }
+  }
+  @media (forced-colors: active) {
+    .card { box-shadow: none; border-color: CanvasText; }
+    .card::before { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    input[type="text"], input[type="password"], .btn, .icon-btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="card">
+  <header class="card-head">
+    <div class="brand-row">
+      <span class="${iconClass}">${iconSvg}</span>
+      <span class="env-badge">${escapeHtml(eyebrow)}</span>
+    </div>
+    <span class="host-pill" title="${escapeHtml(ISSUER)}">${safeHost}</span>
+  </header>
+  <h1>${safeTitle}</h1>
+  ${subtitleHtml}
+  ${content}
+</main>
+${scriptHtml}
+</body>
+</html>`, 'text/html; charset=utf-8');
 }
 
-function interactionForm(res, flow, step, status = 200) {
+function interactionForm(res, flow, step, status = 200, { username = DEFAULT_MOCK_USERNAME } = {}) {
   const login = step === 'login';
+  const failed = status === 401;
+  const safeFlow = escapeHtml(flow);
+  const safeUser = escapeHtml(username || DEFAULT_MOCK_USERNAME);
+  const steps = `<nav aria-label="登录步骤"><ol class="steps">
+    <li class="step ${login ? 'is-active" aria-current="step' : 'is-done'}"><span class="step-num" aria-hidden="true">${login ? '1' : '✓'}</span><span>账号密码</span></li>
+    <li class="step ${login ? '' : 'is-active" aria-current="step'}"><span class="step-num" aria-hidden="true">2</span><span>多因素验证</span></li>
+  </ol></nav>`;
+  const errorIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
+  const error = failed
+    ? `<div class="alert" role="alert" id="form-error">${errorIcon}<span>${login
+      ? '账号或密码不正确，请重试或点击“恢复默认”。'
+      : `验证码不正确，请输入 6 位默认模拟验证码 ${DEFAULT_MOCK_OTP}。`}</span></div>`
+    : '';
+  const invalidAttrs = failed ? ' aria-invalid="true" aria-describedby="form-error"' : '';
+  const otpDescribedBy = failed ? 'otp-hint form-error' : 'otp-hint';
+  const eyeSvg = '<svg class="eye-on" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5"/><path d="M9.9 5.8A9.8 9.8 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.1 3.9"/><path d="M6.4 6.6A17 17 0 0 0 2.5 12s3.5 6.5 9.5 6.5c1.1 0 2.1-.2 3-.5"/></svg>';
   const fields = login
-    ? '<label>账号<input name="username" autocomplete="username" required></label><label>密码<input type="password" name="password" autocomplete="current-password" required></label>'
-    : '<label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" required></label>';
-  const error = status === 401 ? `<p role="alert">${login ? '账号或密码不正确' : '验证码不正确'}</p>` : '';
-  return html(res, status, login ? '模拟 IAM 登录' : '模拟 IAM 多因素验证', `${error}
-<form method="post" action="/mock/interaction"><input type="hidden" name="flow" value="${flow}">
-${fields}<button type="submit">${login ? '登录' : '验证'}</button></form>`);
+    ? `<div class="field">
+      <label for="username">账号</label>
+      <input id="username" type="text" name="username" value="${safeUser}" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required${invalidAttrs}>
+    </div>
+    <div class="field">
+      <label for="password">密码</label>
+      <div class="input-wrap">
+        <input id="password" type="password" name="password" value="${failed ? '' : DEFAULT_MOCK_PASSWORD}" autocomplete="current-password" enterkeyhint="done" required${failed ? ' autofocus' : ''}${invalidAttrs}>
+        <button id="toggle-password" class="icon-btn" type="button" aria-pressed="false" aria-label="显示密码" title="显示或隐藏密码">${eyeSvg}</button>
+      </div>
+    </div>`
+    : `<div class="field">
+      <label for="otp">验证码</label>
+      <p id="otp-hint" class="field-hint">默认本地模拟验证码：<code>${DEFAULT_MOCK_OTP}</code>（6 位数字）</p>
+      <input id="otp" class="otp-input" type="text" name="otp" value="${failed ? '' : DEFAULT_MOCK_OTP}" inputmode="numeric" autocomplete="one-time-code" pattern="\\d{6}" maxlength="6" spellcheck="false" enterkeyhint="done" aria-describedby="${otpDescribedBy}" required${failed ? ' autofocus' : ''}${failed ? ' aria-invalid="true"' : ''}>
+    </div>`;
+  const helper = login
+    ? `<div class="helper-bar">
+      <span class="helper-values"><span>默认测试凭据</span><code>${DEFAULT_MOCK_USERNAME}</code><span>/</span><code>${DEFAULT_MOCK_PASSWORD}</code></span>
+      <button id="fill-defaults" class="btn-link" type="button">恢复默认</button>
+    </div>`
+    : `<div class="helper-bar">
+      <span class="helper-values"><span>默认验证码</span><code>${DEFAULT_MOCK_OTP}</code></span>
+      <button id="fill-defaults" class="btn-link" type="button">填入默认</button>
+    </div>`;
+  const script = `(() => {
+    const form = document.getElementById('mock-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const defaultLabel = submitBtn ? submitBtn.textContent : '';
+    const toggle = document.getElementById('toggle-password');
+    const pwd = document.getElementById('password');
+    if (toggle && pwd) {
+      toggle.addEventListener('click', () => {
+        const show = pwd.type === 'password';
+        pwd.type = show ? 'text' : 'password';
+        toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+        toggle.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+      });
+    }
+    const fill = document.getElementById('fill-defaults');
+    if (fill) {
+      fill.addEventListener('click', () => {
+        const user = document.getElementById('username');
+        const otp = document.getElementById('otp');
+        if (user) { user.value = ${JSON.stringify(DEFAULT_MOCK_USERNAME)}; user.removeAttribute('aria-invalid'); }
+        if (pwd) { pwd.value = ${JSON.stringify(DEFAULT_MOCK_PASSWORD)}; pwd.removeAttribute('aria-invalid'); }
+        if (otp) { otp.value = ${JSON.stringify(DEFAULT_MOCK_OTP)}; otp.removeAttribute('aria-invalid'); }
+        const err = document.getElementById('form-error');
+        if (err) err.hidden = true;
+        submitBtn?.focus();
+      });
+    }
+    for (const el of document.querySelectorAll('input[aria-invalid="true"]')) {
+      el.addEventListener('input', () => el.removeAttribute('aria-invalid'), { once: true });
+    }
+    if (form && submitBtn) {
+      form.addEventListener('submit', () => {
+        if (form.checkValidity()) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = ${JSON.stringify(login ? '正在登录…' : '正在验证…')};
+        }
+      });
+      window.addEventListener('pageshow', () => {
+        submitBtn.disabled = false;
+        submitBtn.textContent = defaultLabel;
+      });
+    }
+  })();`;
+  return html(
+    res,
+    status,
+    login ? '模拟 IAM 登录' : '模拟 IAM 多因素验证',
+    `${steps}${error}
+<form id="mock-form" method="post" action="/mock/interaction"><input type="hidden" name="flow" value="${safeFlow}">
+${fields}<button id="submit-btn" class="btn btn-primary" type="submit"${failed ? '' : ' autofocus'}>${login ? '登录' : '验证'}</button></form>${helper}`,
+    {
+      subtitle: login
+        ? '用于本机联调验证，已预填默认测试凭据，可直接登录。'
+        : '第二步身份确认，已预填默认模拟验证码，可直接完成验证。',
+      script,
+    },
+  );
 }
 
 function startInteraction(res, authorization) {
@@ -257,13 +881,14 @@ async function advanceInteraction(req, res) {
     return send(res, 400, { error: 'invalid_request' });
   }
   if (entry.step === 'login') {
-    if (form.get('username') !== 'mock-user' || form.get('password') !== 'mock-password') {
-      return interactionForm(res, flow, 'login', 401);
+    const submittedUser = form.get('username') ?? '';
+    if (submittedUser !== DEFAULT_MOCK_USERNAME || form.get('password') !== DEFAULT_MOCK_PASSWORD) {
+      return interactionForm(res, flow, 'login', 401, { username: submittedUser });
     }
     entry.step = 'mfa';
     return interactionForm(res, flow, 'mfa');
   }
-  if (form.get('otp') !== '123456') return interactionForm(res, flow, 'mfa', 401);
+  if (form.get('otp') !== DEFAULT_MOCK_OTP) return interactionForm(res, flow, 'mfa', 401);
   interactions.delete(flow);
   const session = b64(randomBytes(16));
   browserSessions.delete(browserSession(req));
@@ -317,9 +942,22 @@ const iam = createServer(async (req, res) => {
   if (INTERACTIVE && url.pathname === '/mock/interaction' && req.method === 'POST') return advanceInteraction(req, res);
   if (INTERACTIVE && url.pathname === '/mock/business' && req.method === 'GET') {
     if (!browserSessions.has(browserSession(req))) return startInteraction(res);
-    const subject = SUBJECT.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    return html(res, 200, `业务浏览器已登录，身份 ${subject}`,
-      '<form method="post" action="/mock/business/logout"><button type="submit">退出业务会话</button></form>');
+    const subject = escapeHtml(SUBJECT);
+    return html(
+      res,
+      200,
+      `业务浏览器已登录，身份 ${SUBJECT}`,
+      `<span class="status-pill">本地模拟会话有效</span>
+<dl class="facts">
+  <div class="fact-row"><dt>模拟主体</dt><dd>${subject}</dd></div>
+  <div class="fact-row"><dt>认证发行者</dt><dd>${escapeHtml(ISSUER_HOST)}</dd></div>
+</dl>
+<form method="post" action="/mock/business/logout"><button class="btn btn-secondary" type="submit">退出业务会话</button></form>`,
+      {
+        subtitle: '此会话独立于桌面端授权，退出后仅清除当前浏览器会话。',
+        icon: 'check',
+      },
+    );
   }
   if (INTERACTIVE && url.pathname === '/mock/business/logout' && req.method === 'POST') {
     clearBrowserSession(req, res);
