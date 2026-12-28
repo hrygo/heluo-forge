@@ -292,11 +292,11 @@ try {
   assert.equal(keptToggle.props.role, "switch", "技能启停使用 switch 角色");
   assert.equal(keptToggle.props["aria-checked"], true, "已启用的技能开关 aria 状态为 true");
   const css = nodes().filter((node) => node.type === "style").map((node) => node.children.join("")).join("");
-  assert.match(css, /\.dssm-enable-switch\[aria-checked=true\]\{background:var\(--dsw-alias-brand-primary/, "开启使用宿主品牌色");
+  assert.match(css, /\.dssm-enable-switch\[aria-checked=true\]\{background:var\(--dsw-alias-state-business-primary/, "开启使用宿主品牌色");
   assert.match(css, /\.dssm-skill-row\{[^}]*padding:11px 13px/, "技能行留白对齐仓库行");
   assert.match(css, /\.dssm-skill-desc\{[^}]*--dsw-alias-label-tertiary/, "描述用次级文字色");
   assert.match(css, /\.dssm-icon-action\{[^}]*background:transparent[^}]*border-color:var\(--dsw-alias-border-l2/, "Icon buttons use host border tokens and transparent backgrounds");
-  assert.match(css, /\.dssm-icon-action:not\(:disabled\):not\(\.dssm-icon-danger\):hover\{[^}]*color:var\(--dsw-alias-link/, "普通图标悬停优先使用宿主链接色，危险按钮排除");
+  assert.match(css, /\.dssm-icon-action:not\(:disabled\):not\(\.dssm-icon-danger\):hover\{[^}]*color:var\(--dsw-alias-state-business-primary/, "普通图标悬停优先使用宿主链接色，危险按钮排除");
   assert.doesNotMatch(css, /ant-btn|ant-select|ant-collapse|dssm-antd-select|dssm-icon-btn/, "样式不再保留 ant 选择器或旧图标按钮类");
   assert.doesNotMatch(css, /#1677ff\b|rgba?\(\s*22\s*[, ]\s*119\s*[, ]\s*255\b/i, "禁止重新引入 antd 默认蓝色");
   assert.ok(find(node => node.props.className === "dssm-overview"), "统计与 token 摘要位于同一概览区");

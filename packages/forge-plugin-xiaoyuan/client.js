@@ -229,6 +229,48 @@ window.__ModuleLoader__.load({
         border-radius: var(--dsw-radius-xl);
         background: var(--dsw-alias-bg-skeleton);
       }
+      .forge-xiaoyuan-settings .xiaoyuan-modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        background: var(--dsw-alias-bg-mask-1);
+      }
+      .forge-xiaoyuan-settings .xiaoyuan-modal {
+        width: min(400px, 100%);
+        padding: 20px;
+        border: 0;
+        border-radius: var(--dsw-radius-xl);
+        background: var(--dsw-alias-bg-layer-2);
+        box-shadow: var(--dsw-elevation-prominent);
+        color: var(--dsw-alias-label-primary);
+      }
+      .forge-xiaoyuan-settings .xiaoyuan-modal h4 {
+        margin: 0 0 8px;
+        font: var(--dsw-font-s-strong-14);
+        font-weight: 500;
+      }
+      .forge-xiaoyuan-settings .xiaoyuan-modal p {
+        margin: 0 0 16px;
+        font: var(--dsw-font-xs-13);
+        color: var(--dsw-alias-label-secondary);
+      }
+      @media (max-resolution: 1.5dppx) {
+        .forge-xiaoyuan-settings .xiaoyuan-card { border-width: 1px; }
+        .forge-xiaoyuan-settings .xiaoyuan-card > * + * { border-top-width: 1px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .forge-xiaoyuan-settings *,
+        .forge-xiaoyuan-settings *::before,
+        .forge-xiaoyuan-settings *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
       @container (max-width: 519px) {
         .forge-xiaoyuan-settings .xiaoyuan-field {
           flex-direction: column;
@@ -420,6 +462,45 @@ window.__ModuleLoader__.load({
       const { view, busy, failure, act } = useChannel();
       const [manualId, setManualId] = useState();
       const [workspaceDraft, setWorkspaceDraft] = useState();
+      const [confirmRevoke, setConfirmRevoke] = useState(false);
+      const confirmDialogRef = useRef(null);
+      const confirmCancelRef = useRef(null);
+      useEffect(() => {
+        if (!confirmRevoke || typeof document === 'undefined') return undefined;
+        const previous = typeof HTMLElement === 'function' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+        (confirmCancelRef.current ?? confirmDialogRef.current)?.focus?.();
+        const onKeyDown = (event) => {
+          if (event.isComposing || event.keyCode === 229) return;
+          if (event.key === 'Escape') {
+            if (busy) return;
+            event.preventDefault();
+            setConfirmRevoke(false);
+            return;
+          }
+          if (event.key !== 'Tab' || !confirmDialogRef.current) return;
+          const focusable = Array.from(
+            confirmDialogRef.current.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+          );
+          if (focusable.length === 0) return;
+          const first = focusable[0];
+          const last = focusable[focusable.length - 1];
+          const inside = confirmDialogRef.current.contains(document.activeElement);
+          if (event.shiftKey && (!inside || document.activeElement === first || document.activeElement === confirmDialogRef.current)) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && (!inside || document.activeElement === last)) {
+            event.preventDefault();
+            first.focus();
+          }
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => {
+          document.removeEventListener('keydown', onKeyDown, true);
+          if (previous?.isConnected) previous.focus();
+        };
+      }, [confirmRevoke, busy]);
       if (!view) return settingsPage(t,
         h('div', { className: 'xiaoyuan-loading', role: 'status', 'aria-label': t('loading') }),
       );
@@ -493,10 +574,35 @@ window.__ModuleLoader__.load({
               }, t(view.bound ? 'reconnect' : 'connect')),
               view.bound && h(Button, {
                 variant: 'outline', disabled: busy,
-                onClick: async () => {
-                  if (window.confirm(t('revokeConfirm'))) await act('/revoke');
-                },
+                onClick: () => setConfirmRevoke(true),
               }, t('revoke')),
+            ),
+          ),
+          confirmRevoke && h('div', {
+            className: 'xiaoyuan-modal-backdrop',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('revoke'),
+            onClick: (event) => {
+              if (event.target === event.currentTarget && !busy) setConfirmRevoke(false);
+            },
+          },
+            h('div', { ref: confirmDialogRef, className: 'xiaoyuan-modal', tabIndex: -1 },
+              h('h4', null, t('revoke')),
+              h('p', null, t('revokeConfirm')),
+              h('div', { className: 'xiaoyuan-controls' },
+                h(Button, {
+                  ref: confirmCancelRef, variant: 'outline', disabled: busy,
+                  onClick: () => setConfirmRevoke(false),
+                }, t('cancel')),
+                h(Button, {
+                  variant: 'primary', disabled: busy,
+                  onClick: async () => {
+                    await act('/revoke');
+                    setConfirmRevoke(false);
+                  },
+                }, t('revoke')),
+              ),
             ),
           ),
           code && h('div', { className: 'xiaoyuan-row' },

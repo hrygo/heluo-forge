@@ -28,4 +28,8 @@ test('设置页按设置面板宽度排版并保留键盘焦点', () => {
   assert.match(css, /container-type:\s*inline-size/u);
   assert.match(css, /@container\s*\(max-width:\s*519px\)/u);
   assert.match(css, /:focus-visible/u);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/u);
+  assert.match(css, /@media\s*\(max-resolution:\s*1\.5dppx\)/u);
+  assert.doesNotMatch(source, /\bwindow\.confirm\s*\(/u, '禁止使用原生 window.confirm 阻塞对话框');
+  assert.match(source, /role:\s*'dialog'/u, '解绑确认应使用无障碍页面内对话框');
 });

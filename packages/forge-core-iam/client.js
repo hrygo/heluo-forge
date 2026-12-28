@@ -36,18 +36,18 @@ window.__ModuleLoader__.load({
     // §2 样式表（全部 CSS 走 interactionStyles）
     const interactionStyles = `
       .forge-iam-ui {
-        --fiam-primary: var(--dsw-alias-state-business-primary, #2563eb);
-        --fiam-success: var(--dsw-alias-state-success-primary, #10b981);
-        --fiam-warn: var(--dsw-alias-state-warn-primary, #f59e0b);
-        --fiam-error: var(--dsw-alias-state-error-primary, #ef4444);
+        --fiam-primary: var(--dsw-alias-state-business-primary);
+        --fiam-success: var(--dsw-alias-state-success-primary);
+        --fiam-warn: var(--dsw-alias-state-warn-primary);
+        --fiam-error: var(--dsw-alias-state-error-primary);
       }
       .forge-iam-ui button:not(:disabled), .forge-iam-ui a {
         cursor: pointer;
         transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.08s ease, box-shadow 0.14s ease, opacity 0.14s ease;
       }
       .forge-iam-ui button:not(:disabled):hover {
-        background-color: var(--dsw-alias-button-floating-hover, rgba(255, 255, 255, 0.08));
-        border-color: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.24));
+        background-color: var(--dsw-alias-button-floating-hover, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 8%, transparent));
+        border-color: var(--dsw-alias-border-l2, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 24%, transparent));
       }
       .forge-iam-ui button.forge-iam-primary:not(:disabled):hover { background-color: var(--dsw-alias-button-primary-hover); opacity: 0.94; }
       .forge-iam-ui button:not(:disabled):active { filter: brightness(.9); transform: translateY(1px) scale(0.985); }
@@ -105,7 +105,7 @@ window.__ModuleLoader__.load({
         line-height: 22px;
       }
       .fiam-card-subtitle {
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         color: var(--dsw-alias-label-tertiary);
         line-height: 18px;
         margin-top: 1px;
@@ -116,7 +116,7 @@ window.__ModuleLoader__.load({
         gap: 5px;
         padding: 1px 8px;
         border-radius: var(--dsw-radius-xs, 4px);
-        font-size: var(--dsw-font-xxs-11);
+        font: var(--dsw-font-xxxs-11);
         font-weight: 500;
         line-height: 16px;
         white-space: nowrap;
@@ -126,7 +126,7 @@ window.__ModuleLoader__.load({
       .fiam-badge-dot {
         width: 6px;
         height: 6px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         flex-shrink: 0;
       }
       .fiam-badge-success {
@@ -136,11 +136,11 @@ window.__ModuleLoader__.load({
       }
       .fiam-badge-success .fiam-badge-dot { background: var(--dsw-alias-state-success-primary); }
       .fiam-badge-idle {
-        background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,0.04));
+        background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 8%, transparent));
         color: var(--dsw-alias-label-secondary);
         border-color: var(--dsw-alias-border-l4);
       }
-      .fiam-badge-idle .fiam-badge-dot { background: var(--dsw-alias-label-tertiary, #9ca3af); }
+      .fiam-badge-idle .fiam-badge-dot { background: var(--dsw-alias-label-tertiary); }
       .fiam-badge-authenticating {
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
         color: var(--dsw-alias-state-business-primary);
@@ -169,7 +169,7 @@ window.__ModuleLoader__.load({
       .fiam-avatar {
         width: 34px;
         height: 34px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
         color: var(--dsw-alias-state-business-primary);
         display: flex;
@@ -182,10 +182,10 @@ window.__ModuleLoader__.load({
         align-items: flex-start;
         gap: 8px;
         padding: 10px 12px;
-        background: var(--dsw-alias-interactive-bg-hover, rgba(0,0,0,0.03));
+        background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 6%, transparent));
         border-radius: var(--dsw-radius-sm);
         color: var(--dsw-alias-label-secondary);
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 18px;
         margin-top: 10px;
       }
@@ -200,7 +200,7 @@ window.__ModuleLoader__.load({
         gap: 6px;
         padding: 6px 12px;
         border-radius: var(--dsw-radius-sm);
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 18px;
         margin-top: 10px;
       }
@@ -228,7 +228,7 @@ window.__ModuleLoader__.load({
         height: 20px;
         border: 2px solid var(--dsw-alias-border-l3);
         border-top-color: var(--dsw-alias-state-business-primary);
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         animation: fiam-spin 0.8s linear infinite;
       }
       .fiam-spin {
@@ -252,7 +252,7 @@ window.__ModuleLoader__.load({
         padding-bottom: 8px;
         margin-top: 0;
         margin-bottom: 6px;
-        box-shadow: 0 1px 0 var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.06));
+        box-shadow: 0 1px 0 var(--dsw-alias-border-l3, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 12%, transparent));
       }
       .fiam-model-search {
         flex: 1 1 200px;
@@ -290,7 +290,7 @@ window.__ModuleLoader__.load({
       .fiam-model-filters .fiam-chip {
         padding: 3px 10px;
         border-radius: var(--dsw-radius-sm);
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 18px;
         border: none;
         background: transparent;
@@ -309,7 +309,7 @@ window.__ModuleLoader__.load({
         background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-primary);
         font-weight: 500;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 16%, transparent);
       }
       .fiam-batch-btn {
         border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 30%, var(--dsw-alias-border-l3)) !important;
@@ -328,8 +328,8 @@ window.__ModuleLoader__.load({
         padding: 8px 12px;
         margin: 4px 0 8px 0;
         border-radius: var(--dsw-radius-md, 8px);
-        background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #e6a23c) 10%, var(--dsw-alias-bg-layer-1));
-        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warning-primary, #e6a23c) 35%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, var(--dsw-alias-bg-layer-1));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);
       }
       .fiam-model-list {
         display: flex;
@@ -363,7 +363,7 @@ window.__ModuleLoader__.load({
         margin-top: 6px;
         margin-bottom: 14px;
         border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 24%, var(--dsw-alias-border-l3));
-        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+        box-shadow: 0 1px 4px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 24%, transparent);
         border-radius: var(--dsw-radius-lg, 8px);
       }
       .fiam-model-item.fiam-model-item-expanded > .fiam-model-row {
@@ -395,7 +395,7 @@ window.__ModuleLoader__.load({
       .fiam-model-dot {
         width: 7px;
         height: 7px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         flex-shrink: 0;
         display: inline-block;
       }
@@ -404,7 +404,7 @@ window.__ModuleLoader__.load({
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-success-primary) 18%, transparent);
       }
       .fiam-model-dot-disabled {
-        background: var(--dsw-alias-label-dimmed, var(--dsw-alias-border-l3));
+        background: var(--dsw-alias-label-tertiary, var(--dsw-alias-border-l3));
       }
       .fiam-model-name {
         font-weight: 600;
@@ -443,7 +443,7 @@ window.__ModuleLoader__.load({
         flex-shrink: 0;
       }
       .fiam-model-meta-sep {
-        color: var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.18));
+        color: var(--dsw-alias-border-l3, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 36%, transparent));
         font-size: 10px;
         line-height: 1;
         user-select: none;
@@ -506,10 +506,10 @@ window.__ModuleLoader__.load({
         justify-content: center;
         width: 15px;
         height: 15px;
-        border-radius: 50%;
-        border: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.15));
-        background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.04));
-        color: var(--dsw-alias-label-tertiary, #888);
+        border-radius:50%;corner-shape:round;
+        border: 1px solid var(--dsw-alias-border-l3, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 30%, transparent));
+        background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 8%, transparent));
+        color: var(--dsw-alias-label-tertiary);
         font-size: 10px;
         font-weight: 600;
         line-height: 1;
@@ -522,8 +522,8 @@ window.__ModuleLoader__.load({
       }
       .fiam-help-btn:hover,
       .fiam-help-btn:focus-visible {
-        color: var(--dsw-alias-state-business-primary, #1890ff);
-        border-color: var(--dsw-alias-state-business-primary, #1890ff);
+        color: var(--dsw-alias-state-business-primary);
+        border-color: var(--dsw-alias-state-business-primary);
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
         outline: none;
       }
@@ -535,13 +535,13 @@ window.__ModuleLoader__.load({
         max-width: 260px;
         padding: 6px 10px;
         border-radius: var(--dsw-radius-sm, 6px);
-        background: var(--dsw-alias-bg-layer-1, #24292f);
-        color: var(--dsw-alias-label-primary, #fff);
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
         font-size: 11px;
         font-weight: 400;
         line-height: 1.45;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
-        border: 0.5px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.15));
+        box-shadow: 0 4px 14px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 32%, transparent);
+        border: 0.5px solid var(--dsw-alias-border-l2, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 15%, transparent));
         pointer-events: none;
         opacity: 0;
         visibility: hidden;
@@ -557,7 +557,7 @@ window.__ModuleLoader__.load({
         left: 12px;
         border-width: 4px;
         border-style: solid;
-        border-color: var(--dsw-alias-bg-layer-1, #24292f) transparent transparent transparent;
+        border-color: var(--dsw-alias-bg-layer-1) transparent transparent transparent;
       }
       .fiam-help-wrap:hover .fiam-help-popover,
       .fiam-help-wrap:focus-within .fiam-help-popover {
@@ -576,7 +576,7 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        font-size: var(--dsw-font-xs-13);
+        font: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
         cursor: pointer;
       }
@@ -596,7 +596,7 @@ window.__ModuleLoader__.load({
       .fiam-chip {
         padding: 3px 10px;
         border-radius: var(--dsw-radius-sm, 6px);
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 18px;
         border: 0.5px solid var(--dsw-alias-border-l3);
         background: var(--dsw-alias-bg-layer-1);
@@ -647,7 +647,7 @@ window.__ModuleLoader__.load({
         border-radius: var(--dsw-radius-lg, 12px);
         background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l3);
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 4%, transparent);
       }
       .fiam-journey-step {
         position: relative;
@@ -666,8 +666,8 @@ window.__ModuleLoader__.load({
         cursor: pointer;
       }
       .fiam-journey-step-clickable:hover {
-        border-color: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.2));
-        background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.06)) 85%, transparent);
+        border-color: var(--dsw-alias-border-l2, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 20%, transparent));
+        background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 6%, transparent)) 85%, transparent);
       }
       .fiam-journey-step-clickable:active {
         transform: translateY(1px) scale(0.985);
@@ -704,29 +704,29 @@ window.__ModuleLoader__.load({
         justify-content: center;
         width: 26px;
         height: 26px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         flex-shrink: 0;
         font-size: 11px;
         font-weight: 700;
         transition: all 0.2s ease;
       }
       .fiam-journey-icon-done {
-        background: var(--dsw-alias-state-success-primary);
-        color: #fff;
-        box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-state-success-primary) 35%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, var(--dsw-alias-bg-layer-1));
+        color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
       }
       .fiam-journey-icon-active {
-        background: var(--dsw-alias-state-business-primary);
-        color: #fff;
-        box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-state-business-primary) 35%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, var(--dsw-alias-bg-layer-1));
+        color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 68%, var(--dsw-alias-label-primary));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 34%, transparent);
       }
       .fiam-journey-icon-warn {
-        background: var(--dsw-alias-state-warn-primary);
-        color: #fff;
-        box-shadow: 0 2px 6px color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, var(--dsw-alias-bg-layer-1));
+        color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
+        border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
       }
       .fiam-journey-icon-idle {
-        background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.05));
+        background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 10%, transparent));
         color: var(--dsw-alias-label-tertiary);
         border: 0.5px solid var(--dsw-alias-border-l3);
       }
@@ -749,7 +749,7 @@ window.__ModuleLoader__.load({
         font-size: 11px;
         font-weight: 500;
         padding: 2px 8px;
-        border-radius: 9999px;
+        border-radius:9999px;corner-shape:round;
         line-height: 1.3;
         white-space: nowrap;
         flex-shrink: 0;
@@ -785,7 +785,7 @@ window.__ModuleLoader__.load({
         align-items: center;
         gap: 8px 16px;
         padding: 10px 14px;
-        background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.02)));
+        background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 4%, transparent)));
         border: 0.5px solid var(--dsw-alias-border-l4);
         border-radius: var(--dsw-radius-md, 8px);
       }
@@ -793,7 +793,7 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         color: var(--dsw-alias-label-secondary);
         line-height: 18px;
         min-width: 0;
@@ -808,7 +808,7 @@ window.__ModuleLoader__.load({
         border-radius: var(--dsw-radius-md, 8px);
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-1));
         border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         color: var(--dsw-alias-label-primary);
       }
       .fiam-search-wrap {
@@ -828,7 +828,7 @@ window.__ModuleLoader__.load({
         width: 20px;
         height: 20px;
         border: none;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         background: transparent;
         color: var(--dsw-alias-label-tertiary);
         font-size: 13px;
@@ -859,7 +859,7 @@ window.__ModuleLoader__.load({
         width: max-content;
         max-width: calc(100vw - 24px);
         padding: 6px 14px;
-        border-radius: 999px;
+        border-radius:999px;corner-shape:round;
         background: var(--dsw-alias-bg-layer-1);
         border: 1px solid var(--dsw-alias-border-l2);
         color: var(--dsw-alias-label-primary);
@@ -1008,7 +1008,7 @@ window.__ModuleLoader__.load({
         text-decoration: none;
       }
       .fiam-onboarding-guide-link:hover {
-        background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
+        background: var(--dsw-alias-button-floating-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 10%, transparent));
         border-color: var(--dsw-alias-border-l2);
         text-decoration: none;
       }
@@ -1064,7 +1064,7 @@ window.__ModuleLoader__.load({
         padding: 8px 12px;
         border-radius: var(--dsw-radius-md, 8px);
         border: 0.5px solid var(--dsw-alias-border-l3);
-        background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.02));
+        background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 4%, transparent));
         color: var(--dsw-alias-label-primary);
         font: inherit;
         font-size: 12px;
@@ -1080,7 +1080,7 @@ window.__ModuleLoader__.load({
       }
       .fiam-onboarding-step-bar {
         height: 4px;
-        border-radius: 999px;
+        border-radius:999px;corner-shape:round;
         background: var(--dsw-alias-border-l3);
         transition: background-color 0.2s ease;
       }
@@ -1094,7 +1094,7 @@ window.__ModuleLoader__.load({
         display: flex;
         align-items: center;
         gap: 4px;
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         color: var(--dsw-alias-label-tertiary);
         white-space: nowrap;
         overflow: hidden;
@@ -1115,21 +1115,21 @@ window.__ModuleLoader__.load({
         margin-top: 16px;
         padding: 12px 14px;
         border-radius: var(--dsw-radius-md, 8px);
-        background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.02));
+        background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 4%, transparent));
         border: 0.5px solid var(--dsw-alias-border-l3);
       }
       .fiam-onboarding-preview-row {
         display: flex;
         align-items: center;
         gap: 10px;
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         color: var(--dsw-alias-label-secondary);
         line-height: 18px;
       }
       .fiam-onboarding-preview-num {
         width: 20px;
         height: 20px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
         color: var(--dsw-alias-state-business-primary);
         font-size: 11px;
@@ -1146,7 +1146,7 @@ window.__ModuleLoader__.load({
         margin-top: 16px;
         padding: 12px 14px;
         border-radius: var(--dsw-radius-md, 8px);
-        background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.02));
+        background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 4%, transparent));
         border: 0.5px solid var(--dsw-alias-border-l3);
       }
       .fiam-onboarding-summary-row {
@@ -1154,7 +1154,7 @@ window.__ModuleLoader__.load({
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 18px;
       }
       .fiam-model-row-actions {
@@ -1270,7 +1270,7 @@ window.__ModuleLoader__.load({
       .fiam-launcher-root[data-menu-open='true'] {
         background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, var(--dsw-alias-state-business-primary) 4%);
         border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 30%, var(--dsw-alias-border-l2));
-        box-shadow: 0 4px 14px rgba(15, 46, 116, 0.08);
+        box-shadow: 0 4px 14px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 16%, transparent);
       }
       .fiam-launcher-btn {
         display: flex;
@@ -1289,7 +1289,7 @@ window.__ModuleLoader__.load({
         transition: background-color 160ms ease;
       }
       .fiam-launcher-btn:hover {
-        background-color: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.04));
+        background-color: var(--dsw-alias-button-floating-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 8%, transparent));
       }
       .fiam-launcher-btn:focus-visible,
       .fiam-launcher-gear:focus-visible,
@@ -1348,7 +1348,7 @@ window.__ModuleLoader__.load({
         box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--dsw-alias-border-l2) 45%, transparent);
       }
       .fiam-mosaic-avatar-circle {
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
       }
       .fiam-custom-avatar {
         object-fit: cover;
@@ -1368,25 +1368,25 @@ window.__ModuleLoader__.load({
         right: -2px;
         width: 8px;
         height: 8px;
-        border-radius: 50%;
-        border: 2px solid var(--dsw-alias-bg-layer-1, #fff);
+        border-radius:50%;corner-shape:round;
+        border: 2px solid var(--dsw-alias-bg-layer-1);
         box-sizing: border-box;
       }
       .fiam-launcher-dot.idle {
-        background: var(--dsw-alias-label-tertiary, #9ca3af);
+        background: var(--dsw-alias-label-tertiary);
       }
       .fiam-launcher-dot.success {
-        background: var(--dsw-alias-state-success-primary, #10b981);
+        background: var(--dsw-alias-state-success-primary);
         box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-success-primary) 28%, transparent);
       }
       .fiam-launcher-dot.warn {
-        background: var(--dsw-alias-state-warn-primary, #f59e0b);
+        background: var(--dsw-alias-state-warn-primary);
       }
       .fiam-launcher-dot.error {
-        background: var(--dsw-alias-state-error-primary, #ef4444);
+        background: var(--dsw-alias-state-error-primary);
       }
       .fiam-launcher-dot.authenticating {
-        background: var(--dsw-alias-state-business-primary, #2563eb);
+        background: var(--dsw-alias-state-business-primary);
         animation: fiam-pulse 1.4s ease-in-out infinite;
       }
       .fiam-launcher-details {
@@ -1399,7 +1399,7 @@ window.__ModuleLoader__.load({
       }
       .fiam-launcher-title {
         font-weight: 600;
-        font-size: var(--dsw-font-xs-13);
+        font: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
         letter-spacing: -0.01em;
         white-space: nowrap;
@@ -1410,7 +1410,7 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        font-size: var(--dsw-font-xxs-11, 11px);
+        font: var(--dsw-font-xxxs-11);
         color: var(--dsw-alias-label-secondary);
         white-space: nowrap;
         overflow: hidden;
@@ -1440,7 +1440,7 @@ window.__ModuleLoader__.load({
         transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       .fiam-launcher-gear:hover {
-        background: var(--dsw-alias-button-floating-hover, rgba(0, 0, 0, 0.05));
+        background: var(--dsw-alias-button-floating-hover, color-mix(in srgb, var(--dsw-alias-bg-mask-1) 10%, transparent));
         color: var(--dsw-alias-label-primary);
       }
       .fiam-launcher-gear:hover svg {
@@ -1488,7 +1488,7 @@ window.__ModuleLoader__.load({
         padding: 0;
         background: transparent;
         cursor: pointer;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         flex-shrink: 0;
         display: inline-flex;
         transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1506,7 +1506,7 @@ window.__ModuleLoader__.load({
         bottom: -2px;
         width: 17px;
         height: 17px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         background: var(--dsw-alias-bg-layer-1);
         border: 1px solid var(--dsw-alias-border-l3);
         color: var(--dsw-alias-label-secondary);
@@ -1524,7 +1524,7 @@ window.__ModuleLoader__.load({
         font-size: 11px;
         font-weight: 600;
         padding: 3px 9px;
-        border-radius: 999px;
+        border-radius:999px;corner-shape:round;
         white-space: nowrap;
         flex-shrink: 0;
         cursor: pointer;
@@ -1618,7 +1618,7 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         padding: 1px 6px;
-        border-radius: 999px;
+        border-radius:999px;corner-shape:round;
         font-size: 10px;
         font-weight: 600;
         line-height: 1.3;
@@ -1686,7 +1686,7 @@ window.__ModuleLoader__.load({
         right: 3px;
         width: 14px;
         height: 14px;
-        border-radius: 50%;
+        border-radius:50%;corner-shape:round;
         background: var(--dsw-alias-state-business-primary);
         color: var(--dsw-alias-bg-layer-1);
         display: inline-flex;
@@ -1856,7 +1856,7 @@ window.__ModuleLoader__.load({
         gap: 8px;
         padding-top: 8px;
         border-top: 0.5px solid var(--dsw-alias-border-l4);
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 1.35;
         min-width: 0;
       }
@@ -1875,7 +1875,7 @@ window.__ModuleLoader__.load({
         justify-content: space-between;
         align-items: center;
         gap: 8px;
-        font-size: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxs-12);
         line-height: 1.4;
         min-width: 0;
       }
@@ -8258,6 +8258,9 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!state.open) return undefined;
+        const previous = typeof HTMLElement === 'function' && document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
         const node = dialogRef.current;
         const focusTarget = state.step === 1
           ? (node?.querySelector?.('[data-fiam-credential-key]:not(:disabled)') ?? node)
@@ -8265,6 +8268,7 @@ window.__ModuleLoader__.load({
         focusTarget?.focus?.();
         const onKey = (event) => {
           if (event.key === 'Escape') {
+            if (event.isComposing || event.keyCode === 229) return;
             // 前两步（IAM 登录、网关 Key）强制不可通过 Esc 关闭跳过。
             if (state.step < 2) return;
             event.preventDefault();
@@ -8287,16 +8291,20 @@ window.__ModuleLoader__.load({
           if (focusable.length === 0) return;
           const first = focusable[0];
           const last = focusable[focusable.length - 1];
-          if (event.shiftKey && (document.activeElement === first || document.activeElement === node)) {
+          const inside = typeof node.contains === 'function' ? node.contains(document.activeElement) : true;
+          if (event.shiftKey && (!inside || document.activeElement === first || document.activeElement === node)) {
             event.preventDefault();
             last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
+          } else if (!event.shiftKey && (!inside || document.activeElement === last)) {
             event.preventDefault();
             first.focus();
           }
         };
         window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        return () => {
+          window.removeEventListener('keydown', onKey);
+          if (previous?.isConnected) previous.focus();
+        };
       }, [state.open, state.step, deriveSessionUi(state.view).state]);
 
       React.useEffect(() => {

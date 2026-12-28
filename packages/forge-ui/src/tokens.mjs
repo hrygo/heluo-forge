@@ -32,6 +32,7 @@ export const LIVE_DSW_TOKENS = new Set([
   '--dsw-alias-button-floating-hover',
   '--dsw-alias-scrollbar-bg-l2',
   '--dsw-focus-ring-width',
+  '--dsw-focus-ring-color',
   '--dsw-radius-xs',
   '--dsw-radius-sm',
   '--dsw-radius-md',

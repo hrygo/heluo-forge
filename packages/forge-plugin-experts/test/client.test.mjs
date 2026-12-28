@@ -5699,7 +5699,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
   assert.doesNotMatch(clientSource, /--dsw-success-(?:soft|border)/u, 'legacy --dsw-success-soft/border tokens must not precede DSH alias tokens');
   assert.match(clientSource, /--dsw-alias-label-primary/u);
   assert.match(clientSource, /--dsw-radius-xl/u);
-  assert.match(clientSource, /--dsw-elevation-card/u);
+  assert.match(clientSource, /--dsw-elevation-soft/u);
   assert.doesNotMatch(clientSource, /专家 @ 候选投影/u, 'EXPERT_MENTIONS_DISABLED copy must align with V1.1.0');
 
   const eventSources = [];
