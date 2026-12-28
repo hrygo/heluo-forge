@@ -77,6 +77,8 @@ export function MailAuthOnboardingCard({
   };
 
   if (isConnected) {
+    const unread = typeof snap.bootstrap?.unreadCount === 'number' ? snap.bootstrap.unreadCount : null;
+    const pendingDrafts = typeof snap.bootstrap?.activeDraftCount === 'number' ? snap.bootstrap.activeDraftCount : null;
     return (
       <div className="fmail-auth-card" data-compact={compact ? 'true' : 'false'} data-state="connected" data-testid="fmail-auth-onboarding-card">
         <div className="fmail-auth-card-head">
@@ -89,7 +91,11 @@ export function MailAuthOnboardingCard({
             </span>
             <div>
               <h4 className="fmail-auth-card-title">小原邮件已连接</h4>
-              <p className="fmail-auth-card-desc">{email || '企业邮箱已就绪'}</p>
+              <p className="fmail-auth-card-desc">
+                {email || '企业邮箱已就绪'}
+                {unread !== null ? ` · 未读 ${unread}` : ''}
+                {pendingDrafts !== null ? ` · 草稿 ${pendingDrafts}` : ''}
+              </p>
             </div>
           </div>
           <span className="fmail-auth-pill">已连接</span>

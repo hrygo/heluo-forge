@@ -4,21 +4,30 @@
  * Security & UX invariants:
  *   1. Strictly read-only: zero send, draft-write, approve, recall, delete, or OAB bulk-export tools.
  *   2. Live IAM verification precedes every call (fail-closed `IAM_DENIED`).
- *   3. Zero-prerequisite onboarding: when the user mentions mail before logging in,
- *      tools immediately return `{ ok: false, status: 'needs_user_action', ... }` and a
- *      replay-safe `presentationMeta` (`kind: 'mail-auth-required'`) so the chat UI renders
- *      a one-click login card pre-bound to the IAM-matched corporate email.
+ *   3. Zero-prerequisite onboarding: unauthenticated calls return `needs_user_action` +
+ *      `mail-auth-required` `presentationMeta` for the chat login onboarding card.
  *   4. `forge_mail_read_context` enforces `ContextEgressGate` (`spam_state === 'clean'`,
  *      Bidi stripping, 16384 UTF-16 budget, `ctx.policy.scanContent` fail-closed).
+ *   5. Cold-hot description discipline (`CORP-DSH-ENG-006`): keeps total resident-context
+ *      tokens strictly under the `1000` ceiling without weakening safety boundaries.
  */
-import { buildDeterministicBriefing } from './domain/briefing-prep.mjs';
+import {
+  buildDeterministicBriefing,
+  getBriefingByRunId,
+  getMessageBriefingInsight,
+  listBriefings,
+} from './domain/briefing-prep.mjs';
+import { listCommitments } from './domain/commitments.mjs';
 import { evaluateContextEgress } from './domain/context-egress.mjs';
+import { classifySenderDomain, extractSafeEntities } from './domain/entities.mjs';
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
 import { listPriorityRules } from './domain/priority-rules.mjs';
 import { unifiedSearch } from './domain/search.mjs';
+import { getSettings } from './domain/settings.mjs';
+import { listOfficeTemplates } from './domain/templates.mjs';
+import { buildTodaySnapshot, computeRepliedMessageIds } from './domain/today.mjs';
 import { listTodos } from './domain/todos.mjs';
-import { buildTodaySnapshot } from './domain/today.mjs';
 import { getMessageThread } from './domain/triage.mjs';
 
 export const MAIL_TOOL_NAMES = Object.freeze([
@@ -105,7 +114,7 @@ function authMetaOf(value) {
   };
 }
 
-function queryQuickCounts(db, accountId, nowIso) {
+function queryQuickCounts(db, accountId, nowIso, nowMs) {
   const unreadClean = Number(db.prepare(
     "SELECT COUNT(*) AS c FROM mail_message WHERE account_id = ? AND spam_state = 'clean' AND is_read = 0",
   ).get(accountId)?.c ?? 0);
@@ -123,7 +132,8 @@ function queryQuickCounts(db, accountId, nowIso) {
   ).get(accountId)?.c ?? 0) + Number(db.prepare(
     "SELECT COUNT(*) AS c FROM mail_send_confirmation WHERE account_id = ? AND state = 'valid' AND expires_at > ?",
   ).get(accountId, nowIso)?.c ?? 0);
-  return { unreadClean, activeDrafts, pendingSends };
+  const outstandingCommitments = listCommitments(db, { accountId, status: 'outstanding', nowMs }).length;
+  return { unreadClean, activeDrafts, pendingSends, outstandingCommitments };
 }
 
 /**
@@ -134,6 +144,8 @@ export function buildMailTools({
   authController,
   resolveIdentity,
   getPolicy,
+  getDevopsWorkbench = () => null,
+  getGiteeAdapter = () => null,
   getMailConfig,
   ensureBinding,
   clock = () => Date.now(),
@@ -166,7 +178,7 @@ export function buildMailTools({
   return [
     {
       name: 'forge_mail_status',
-      description: 'Read XiaoYuan Mail connection state, IAM-matched enterprise email, unread count, draft count, and pending send count. Call this directly whenever the user asks about mail connection or before handling mail requests if status is unknown; if not signed in, the UI displays a one-click login onboarding card.',
+      description: 'Read XiaoYuan Mail connection state, unread/draft/pending-send/commitment counts, and peer status. Call directly; renders login card if signed out.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
         schema: OUTPUT_SCHEMA,
@@ -179,24 +191,33 @@ export function buildMailTools({
           unreadClean: Number(value.counts?.unreadClean ?? 0),
           activeDrafts: Number(value.counts?.activeDrafts ?? 0),
           pendingSends: Number(value.counts?.pendingSends ?? 0),
+          outstandingCommitments: Number(value.counts?.outstandingCommitments ?? 0),
+          hasSignature: value.hasSignature === true,
         },
       },
       async execute() {
         const access = gateAccess();
         if (!access.ok) return access.envelope;
-        const counts = queryQuickCounts(db, access.accountId, new Date(clock()).toISOString());
+        const nowMs = clock();
+        const counts = queryQuickCounts(db, access.accountId, new Date(nowMs).toISOString(), nowMs);
+        const settings = getSettings(db, access.accountId);
         return {
           ok: true,
           connected: true,
           email: access.identity.canonicalEmail,
           webmailHost: access.webmailHost,
           counts,
+          hasSignature: Boolean(settings.signatureText),
+          peers: {
+            dop: Boolean(getDevopsWorkbench?.()),
+            gitee: Boolean(getGiteeAdapter?.()),
+          },
         };
       },
     },
     {
       name: 'forge_mail_today',
-      description: 'Read the Today Focus summary for XiaoYuan Mail: unread/snoozed/todo/pending-send counts, top P0/P1 clean messages (metadata only), top open todos, and deterministic briefing headline. If the mailbox is not signed in, returns a login onboarding signal automatically.',
+      description: 'Read Today Focus 3-view counts (today/waiting/following), top P0/P1 messages with replied flags, and top outbound commitments. Read-only.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
         schema: OUTPUT_SCHEMA,
@@ -212,6 +233,7 @@ export function buildMailTools({
             sender: m.from?.name || m.from?.email || '',
             priority: m.priority,
             receivedAt: m.receivedAt,
+            replied: m.replied === true,
           })),
         },
       },
@@ -219,19 +241,36 @@ export function buildMailTools({
         const access = gateAccess();
         if (!access.ok) return access.envelope;
         const snap = buildTodaySnapshot(db, { accountId: access.accountId, nowMs: clock() });
-        return { ok: true, ...snap };
+        const topCommitments = snap.outstandingCommitments.slice(0, PREVIEW_LIMIT).map((c) => ({
+          id: c.id,
+          title: c.title,
+          deadlineDate: c.deadlineDate,
+          reminderTier: c.reminderTier,
+          counts: c.counts,
+          canComplete: c.canComplete,
+        }));
+        return {
+          ok: true,
+          ...snap,
+          viewCounts: {
+            today: snap.views.today.todos.length + snap.focusMessages.length,
+            waiting: snap.views.waiting.todos.length + snap.outstandingCommitments.length,
+            following: snap.views.following.todos.length,
+          },
+          outstandingCommitments: topCommitments,
+        };
       },
     },
     {
       name: 'forge_mail_search',
-      description: 'Search XiaoYuan Mail clean messages (metadata and short snippet only), todos, and confirmed knowledge cards using FTS5 trigram / bounded LIKE fallback. Spam and unknown messages are always excluded. If not signed in, returns a login onboarding card automatically.',
+      description: 'Search clean mail metadata/snippets, todos, and confirmed knowledge cards (spam excluded). Read-only; renders login card if signed out.',
       parameters: {
         type: 'object',
         properties: {
-          q: { type: 'string', description: 'Search keyword (up to 100 chars).' },
+          q: { type: 'string', description: 'Keyword (<=100 chars).' },
           scope: { type: 'string', enum: ['all', 'mail', 'todo', 'knowledge'] },
           priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
-          limit: { type: 'integer', description: 'Max results to return (clamped to 1-20, default 10).' },
+          limit: { type: 'integer', description: 'Max items (1-20, default 10).' },
         },
         additionalProperties: false,
       },
@@ -271,12 +310,12 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_read_context',
-      description: 'Read sanitized plain-text context for one clean message or its strict thread_id timeline. Enforces ContextEgressGate (spam excluded, Bidi controls stripped, 16384 UTF-16 budget, policy DLP fail-closed). Never returns attachments or raw HTML.',
+      description: 'Read DLP-checked plain text, replied flag, safe entities (REQ-*/ns/repo#N), senderDomain, and briefingInsight for one clean message/thread. No HTML or attachments.',
       parameters: {
         type: 'object',
         properties: {
-          messageId: { type: 'string', description: 'Message ID obtained from search/today/briefing.' },
-          includeThread: { type: 'boolean', description: 'Include same thread_id peer messages.' },
+          messageId: { type: 'string', description: 'Message ID.' },
+          includeThread: { type: 'boolean', description: 'Include same thread_id.' },
         },
         required: ['messageId'],
         additionalProperties: false,
@@ -290,6 +329,8 @@ export function buildMailTools({
           subject: String(value.subject ?? ''),
           messageCount: Number(value.messageCount ?? 1),
           truncated: value.truncated === true,
+          replied: value.replied === true,
+          entities: Array.isArray(value.entities) ? value.entities.slice(0, PREVIEW_LIMIT) : [],
         },
       },
       async execute(args) {
@@ -300,7 +341,12 @@ export function buildMailTools({
           return { ok: false, status: 'blocked', code: 'INVALID_INPUT', message: '缺少 messageId。' };
         }
         let entries = [];
+        let anchorRow = null;
         try {
+          anchorRow = db.prepare(
+            'SELECT message_id, thread_id, direction, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?',
+          ).get(access.accountId, messageId);
+          if (!anchorRow) return { ok: false, status: 'blocked', code: 'NOT_FOUND', message: '未找到指定邮件。' };
           if (args?.includeThread === true) {
             const thread = getMessageThread(db, { accountId: access.accountId, messageId });
             entries = thread.items
@@ -319,17 +365,13 @@ export function buildMailTools({
                 };
               });
           } else {
-            const row = db.prepare(
-              'SELECT message_id, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?',
-            ).get(access.accountId, messageId);
-            if (!row) return { ok: false, status: 'blocked', code: 'NOT_FOUND', message: '未找到指定邮件。' };
             entries = [{
-              id: row.message_id,
-              spamState: row.spam_state,
-              subject: row.subject,
-              from: row.from_name ? `${row.from_name} <${row.from_addr ?? ''}>` : (row.from_addr ?? ''),
-              receivedAt: row.received_at,
-              text: row.body_text || (row.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : row.snippet ?? ''),
+              id: anchorRow.message_id,
+              spamState: anchorRow.spam_state,
+              subject: anchorRow.subject,
+              from: anchorRow.from_name ? `${anchorRow.from_name} <${anchorRow.from_addr ?? ''}>` : (anchorRow.from_addr ?? ''),
+              receivedAt: anchorRow.received_at,
+              text: anchorRow.body_text || (anchorRow.body_html_sanitized ? extractPlainTextFromHtml(anchorRow.body_html_sanitized) : anchorRow.snippet ?? ''),
             }];
           }
         } catch (err) {
@@ -355,23 +397,37 @@ export function buildMailTools({
                   : '仅允许读取已判定正常的邮件内容。',
           };
         }
+        const replied = computeRepliedMessageIds(db, access.accountId, [{
+          id: anchorRow.message_id,
+          threadId: anchorRow.thread_id,
+          direction: anchorRow.direction,
+          receivedAt: anchorRow.received_at,
+        }]).has(anchorRow.message_id);
+        const { entities } = extractSafeEntities(`${anchorRow.subject ?? ''}\n${egress.text}`, { spamState: anchorRow.spam_state });
+        const userSettings = getSettings(db, access.accountId);
+        const senderDomain = classifySenderDomain(anchorRow.from_addr, userSettings.internalDomains);
+        const briefingInsight = getMessageBriefingInsight(db, { accountId: access.accountId, messageId });
         return {
           ok: true,
           messageId,
           subject: entries[0]?.subject ?? '',
           messageCount: entries.length,
           truncated: egress.truncated,
+          replied,
+          entities,
+          senderDomain,
+          briefingInsight,
           text: egress.text,
         };
       },
     },
     {
       name: 'forge_mail_briefing',
-      description: 'Generate a deterministic daily mail briefing (zero extra LLM calls) with inverted-pyramid signals, promoted P2 risks, 6-level sorted action items, and deadline conflict flags. Only clean inbound messages are included. If not signed in, returns a login onboarding card automatically.',
+      description: 'Read deterministic daily mail briefing (latest persisted batch if available or live preview, zero LLM calls) plus outstanding commitments.',
       parameters: {
         type: 'object',
         properties: {
-          sinceHours: { type: 'integer', description: 'Lookback window in hours (clamped to 1-168, default 24).' },
+          sinceHours: { type: 'integer', description: 'Hours (1-168, default 24).' },
         },
         additionalProperties: false,
       },
@@ -382,6 +438,8 @@ export function buildMailTools({
           kind: 'mail-briefing',
           headline: String(value.headline ?? ''),
           emptyWindow: value.emptyWindow === true,
+          persistedRunId: value.persistedRunId ? String(value.persistedRunId) : null,
+          batchSeq: value.batchSeq ? Number(value.batchSeq) : null,
           counts: value.counts,
           signals: value.signals,
           promotedRiskCount: (value.promotedP2Risks ?? []).length,
@@ -398,22 +456,33 @@ export function buildMailTools({
       async execute(args) {
         const access = gateAccess();
         if (!access.ok) return access.envelope;
+        const latest = listBriefings(db, { accountId: access.accountId, limit: 1 })[0] ?? null;
+        if (latest) {
+          const persisted = getBriefingByRunId(db, { accountId: access.accountId, runId: latest.runId });
+          return {
+            ok: true,
+            persistedRunId: latest.runId,
+            reportDate: latest.reportDate,
+            batchSeq: latest.batchSeq,
+            ...persisted,
+          };
+        }
         const briefing = buildDeterministicBriefing(db, {
           accountId: access.accountId,
           sinceHours: args?.sinceHours ?? 24,
           nowMs: clock(),
         });
-        return { ok: true, ...briefing };
+        return { ok: true, persistedRunId: null, batchSeq: null, ...briefing };
       },
     },
     {
       name: 'forge_mail_todos',
-      description: 'List mail-linked todos for the current user account (read-only). Mutating todos stays inside the XiaoYuan Mail workbench.',
+      description: 'List mail-linked todos including waiting-bucket fields (read-only; mutate in workbench).',
       parameters: {
         type: 'object',
         properties: {
-          status: { type: 'string', enum: ['all', 'open', 'done', 'dismissed'] },
-          limit: { type: 'integer', description: 'Max todos to return (clamped to 1-50, default 20).' },
+          status: { type: 'string', enum: ['all', 'open', 'waiting', 'done', 'dismissed'] },
+          limit: { type: 'integer', description: 'Max items (1-50, default 20).' },
         },
         additionalProperties: false,
       },
@@ -429,6 +498,8 @@ export function buildMailTools({
             status: t.status,
             priority: t.priority,
             dueDate: t.dueDate,
+            lifecycleBucket: t.lifecycleBucket,
+            waitingOn: t.waitingOn,
             messageId: t.messageId,
             messageFolderId: t.messageFolderId,
           })),
@@ -447,11 +518,12 @@ export function buildMailTools({
     },
     {
       name: 'forge_mail_knowledge',
-      description: 'List confirmed knowledge cards and active priority rule summaries for the current user account (read-only).',
+      description: 'List confirmed knowledge cards, priority rules, and optional office templates (read-only).',
       parameters: {
         type: 'object',
         properties: {
-          limit: { type: 'integer', description: 'Max knowledge cards to return (clamped to 1-50, default 20).' },
+          limit: { type: 'integer', description: 'Max cards (1-50, default 20).' },
+          includeTemplates: { type: 'boolean', description: 'Include built-in templates.' },
         },
         additionalProperties: false,
       },
@@ -485,7 +557,11 @@ export function buildMailTools({
           targetPriority: r.targetPriority,
           enabled: r.enabled,
         }));
-        return { ok: true, cards, rules };
+        const result = { ok: true, cards, rules };
+        if (args?.includeTemplates === true) {
+          result.templates = listOfficeTemplates();
+        }
+        return result;
       },
     },
   ];

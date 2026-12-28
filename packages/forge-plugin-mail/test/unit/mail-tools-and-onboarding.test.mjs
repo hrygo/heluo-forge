@@ -354,3 +354,73 @@ test('chat-cards.css satisfies live DSH token, bare color, and geometry/elevatio
   assertZeroBareColors(css);
   assertGeometryAndElevation(css);
 });
+
+test('enriched tools return commitments, replied flags, entities, senderDomain, briefingInsight, waiting todos, and optional templates', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-enrich-1' },
+    },
+  };
+  const harness = createHostHarness({ iamSession });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-29T00:00:00.000Z' });
+  const mounted = apply(harness.ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+    devopsWorkbench: { async getRequirements() { return { items: [] }; } },
+  });
+  try {
+    const identity = resolveLiveIamAccount({
+      iam: harness.ctx.get('iam'),
+      mailConfig: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    });
+    await mounted.authController.startLogin(identity);
+    await new Promise((r) => setTimeout(r, 20));
+    const status0 = await harness.registeredTools.get('forge_mail_status').execute({});
+    assert.equal(status0.ok, true);
+    assert.equal(status0.peers.dop, true);
+    assert.equal(status0.peers.gitee, false);
+    assert.equal(status0.counts.outstandingCommitments, 0);
+
+    const acct = identity.accountId;
+    mounted.db.prepare(
+      `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES (?, 'inbox', '收件箱', 'inbox', 1, '2026-12-29T00:00:00.000Z')`,
+    ).run(acct);
+    mounted.db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, direction, thread_id,
+         spam_state, spam_source, spam_rule_version, from_addr, from_name, to_json, cc_json,
+         subject, snippet, body_text, received_at, is_read, raw_headers_whitelist_json, updated_at
+       ) VALUES (?, 'm_ctx', 1, 'sm_ctx', 'inbox', 'inbound', 'th_ctx', 'clean', 'folder_role', 'v1', ?, 'Boss', '[]', '[]', '需求 REQ-2026-7777', 'snippet', '参考 team/demo#12', '2026-12-29T00:00:00.000Z', 0, '{}', '2026-12-29T00:00:00.000Z')`,
+    ).run(acct, addr('boss'));
+
+    const ctxRes = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_ctx' });
+    assert.equal(ctxRes.ok, true);
+    assert.equal(ctxRes.replied, false);
+    assert.equal(ctxRes.entities.length, 2);
+    assert.equal(ctxRes.senderDomain.scope, 'unconfigured');
+
+    const todayRes = await harness.registeredTools.get('forge_mail_today').execute({});
+    assert.equal(todayRes.ok, true);
+    assert.equal(typeof todayRes.viewCounts.today, 'number');
+
+    const briefRes = await harness.registeredTools.get('forge_mail_briefing').execute({});
+    assert.equal(briefRes.ok, true);
+    assert.equal(briefRes.persistedRunId, null);
+
+    const todosRes = await harness.registeredTools.get('forge_mail_todos').execute({ status: 'waiting' });
+    assert.equal(todosRes.ok, true);
+    assert.deepEqual(todosRes.items, []);
+
+    const knowRes = await harness.registeredTools.get('forge_mail_knowledge').execute({ includeTemplates: true });
+    assert.equal(knowRes.ok, true);
+    assert.equal(knowRes.templates.length, 4);
+  } finally {
+    mounted.teardown();
+  }
+});

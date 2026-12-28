@@ -5,7 +5,7 @@ description: 在对话中查询、汇总、研判小原邮件（今日聚焦、�
 
 # 小原邮件对话助手指南
 
-当用户在对话中提到邮件、收件箱、未读消息、领导邮件、邮件待办、邮件晨报、往来线索或要求总结某封邮件时，遵循以下规则：
+当用户在对话中提到邮件、收件箱、未读消息、领导邮件、邮件待办、外发回执、邮件晨报、往来线索或要求总结某封邮件时，遵循以下规则：
 
 ## 1. 零前置引导原则
 
@@ -15,16 +15,22 @@ description: 在对话中查询、汇总、研判小原邮件（今日聚焦、�
 
 ## 2. 工具选择顺序
 
-- 了解连接状态 / 未读概况 → `forge_mail_status`
-- 查看今日重点 / P0 邮件 → `forge_mail_today`
-- 汇总最近 24 小时或指定小时数邮件晨报 → `forge_mail_briefing`
-- 按关键词或优先级查找邮件 / 待办 / 知识 → `forge_mail_search`
-- 阅读单封邮件或同线索正文上下文 → 先拿 `messageId`，再调 `forge_mail_read_context`
-- 查看邮件待办 → `forge_mail_todos`
-- 查看已确认知识卡片与优先级规则 → `forge_mail_knowledge`
+- 了解连接状态 / 未读 / 待回执概况 → `forge_mail_status`
+- 查看今日聚焦三视图（今天 / 等待中 / 持续跟踪）、P0/P1 来信与临期派单 → `forge_mail_today`
+- 读取最新已归档晨报或实时确定性晨报摘要 → `forge_mail_briefing`
+- 按关键词或优先级查找邮件 / 待办 / 已确认知识 → `forge_mail_search`
+- 阅读单封邮件或同线索正文上下文（附带 `replied`、安全实体与研判） → 先拿 `messageId`，再调 `forge_mail_read_context`
+- 查看待办（含 `waiting` 等待桶） → `forge_mail_todos`
+- 查看已确认知识卡片、优先级规则与可选办公模板 → `forge_mail_knowledge`
 
 ## 3. 安全与写入边界
 
-- 全部邮件工具均为**只读**，严禁声称已发送、已回复、已删除或已修改邮件/待办。
-- 用户要求写信、回复、发送审批、调整优先级规则或确认敏感内容时，引导其前往左侧「小原邮件」工作台完成人工确认。
+- 全部邮件工具均为**只读**，严禁声称已发送、已回复、已删除或已修改邮件/待办/回执。
+- 用户要求写信、回复、发送审批、调整优先级规则、确认回执或套用模板时，引导其使用卡片按钮或左侧「小原邮件」工作台完成人工确认。
 - 若 `forge_mail_read_context` 返回 `DLP_CONFIRM_REQUIRED`、`DLP_BLOCKED` 或 `SAFETY_UNAVAILABLE`，如实转达安全阻断原因，不得要求用户贴出凭据或绕过策略。
+
+## 4. 按需参考（冷层文档）
+
+- 查询、三视图与协同实体说明：`references/query-and-triage.md`
+- 确定性晨报与外发回执追踪：`references/briefing-and-commitments.md`
+- 安全边界、登录引导与办公模板：`references/security-and-drafting.md`

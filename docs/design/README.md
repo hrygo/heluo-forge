@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.57.2 |
+| 版本 | V0.57.3 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
@@ -45,7 +45,7 @@
 | `@heluo/forge-plugin-ppt-report` | Host 插件（PPT 汇报技能随包交付） | [plugins/forge-ppt-report.md](plugins/forge-ppt-report.md) |
 | `@heluo/forge-plugin-desktop-actions` | Client 插件（系统文件管理器右键菜单动作） | [plugins/forge-plugin-desktop-actions.md](plugins/forge-plugin-desktop-actions.md) |
 | `@heluo/forge-plugin-ontology` | Host + Client 插件（项目本体与团队经验层，随包 Skill） | [plugins/forge-ontology.md](plugins/forge-ontology.md) |
-| `@heluo/forge-plugin-mail` | Host + Client 插件（企业邮件原生集成：Stage 1、Stage 1.5 胶囊浮窗与冲突治理、零前置对话登录引导卡、7 只读工具与 Skill、SQLite v3 规则/分诊/FTS5/今日/待办/知识/确定性晨报均已离线验证，随员工包按配置禁用交付，企业实机待验） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
+| `@heluo/forge-plugin-mail` | Host + Client 插件（企业邮件原生集成：Stage 1、Stage 1.5 胶囊浮窗与冲突治理、零前置对话登录引导卡、7 只读工具与冷热分层 Skill、SQLite v4 今日三视图/外发回执追踪/已回复信号/持久化多批晨报/读信研判卡/办公模板/发前预警/`040E` 协同只读货架均已离线验证，随员工包按配置禁用交付，企业实机待验） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
 | `@heluo/forge-ui` | 构建期静态 UI SDK（`devDependency`，零运行时依赖，可用） | [plugin-ui-framework.md](plugin-ui-framework.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |

@@ -185,10 +185,42 @@
 .fmail-chat-card-stats {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   font: var(--dsw-font-xxs-strong-12);
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-primary);
+}
+
+.fmail-chat-row-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fmail-chat-row-item .fmail-chat-row-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.fmail-chat-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fmail-chat-pill-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
 }
 
 @media (max-resolution: 1.5dppx) {

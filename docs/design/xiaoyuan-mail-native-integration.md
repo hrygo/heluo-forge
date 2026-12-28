@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040 |
 | 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案 |
-| 版本 | V3.1.0 |
+| 版本 | V3.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-29 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 仓库已建立 `@heluo/forge-plugin-mail` 并完成 Stage 1 收发闭环、Stage 1.5 对话胶囊/速览浮窗与安装期冲突治理、零前置对话登录引导卡（`mail-auth-required` + `conversation.chat.turnTail` + 7 个 `tool.call.toolview`）、7 个只读原生工具与随包 `xiaoyuan-mail` Skill、SQLite v3（21 张 `STRICT` 表 + 13 索引 + 可选 FTS5 trigram）、确定性优先级规则/分诊与 5 秒撤销/批量操作/严格 `thread_id` 线索/`ContextEgressGate` 主对话草稿交接，以及今日聚焦/待办/知识卡片/确定性晨报摘要的离线单测与静态门禁验证。真实企业 IAM + Coremail M2 实机联调、M0-B 宿主定时调度/后台推送/LLM 探针，以及桌面端亮暗双模式与对话卡片目视验收仍待完成。 |
+| 门禁 | 仓库已建立 `@heluo/forge-plugin-mail` 并完成 Stage 1 收发闭环、Stage 1.5 对话胶囊/速览浮窗与安装期冲突治理、零前置对话登录引导卡（`mail-auth-required` + `conversation.chat.turnTail` + 7 个 `tool.call.toolview`）、7 个只读原生工具（常驻上下文 <= 1000 tokens）与冷热分层 `xiaoyuan-mail` Skill、SQLite v4（25 张 `STRICT` 表 + 17 索引 + 可选 FTS5 trigram）、确定性优先级规则/分诊与 5 秒撤销/延后预设/批量操作/严格 `thread_id` 线索/已回复信号、今日三视图与外发派单回执追踪（直回/代回待确权/跨线程 `References` + 结案门禁）、持久化多批晨报与读信研判卡、多口径截止日冲突识别、企业中性办公模板与个人签名、发前智能预警，以及 `040E` 安全实体货架与可选 `devopsWorkbench`/`giteeAdapter` 只读联动的离线单测与静态门禁验证。真实企业 IAM + Coremail M2 实机联调、M0-B 宿主定时调度/后台推送/LLM 探针，以及桌面端亮暗双模式与对话卡片目视验收仍待完成。 |
 | 模块状态 | 离线实现与单测通过（企业实机与桌面端目视验收待验） |
 
 > **编制依据**：[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）、`@heluo/forge-core-policy` 当前内容规则引擎（作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端构建范式，以及上游 Zy-Mail `v2.0.11` 能力与架构盘点。

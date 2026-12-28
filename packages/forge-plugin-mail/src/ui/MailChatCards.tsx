@@ -159,6 +159,18 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
           <span>未读 {Number(meta.unreadClean ?? 0)}</span>
           <span>草稿 {Number(meta.activeDrafts ?? 0)}</span>
           <span>待发 {Number(meta.pendingSends ?? 0)}</span>
+          {Number(meta.outstandingCommitments ?? 0) > 0 ? (
+            <button
+              type="button"
+              className="fmail-chat-pill-btn"
+              onClick={() => {
+                store.requestNavigation?.({ view: 'today', todaySubTab: 'waiting' });
+                store.openMailPanel?.();
+              }}
+            >
+              等待回执 {Number(meta.outstandingCommitments)}
+            </button>
+          ) : null}
         </div>
       </div>
     );
@@ -167,34 +179,64 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   if (meta.kind === 'mail-today' || meta.kind === 'mail-search') {
     const items = Array.isArray(meta.items) ? meta.items as Array<Record<string, unknown>> : [];
     const title = meta.kind === 'mail-today' ? '今日聚焦邮件' : `邮件检索（${String(meta.q ?? '全部')}）`;
+    const outstandingCount = Number((meta.counts as Record<string, unknown> | undefined)?.outstandingCommitments ?? 0);
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
           <h4 className="fmail-chat-card-title">{title}</h4>
-          <button
-            type="button"
-            className="fmail-chat-btn"
-            onClick={() => {
-              store.requestNavigation?.({ view: meta.kind === 'mail-today' ? 'today' : 'mail' });
-              store.openMailPanel?.();
-            }}
-          >
-            打开工作台
-          </button>
+          <div className="fmail-chat-card-actions">
+            {meta.kind === 'mail-today' && outstandingCount > 0 ? (
+              <button
+                type="button"
+                className="fmail-chat-pill-btn"
+                onClick={() => {
+                  store.requestNavigation?.({ view: 'today', todaySubTab: 'waiting' });
+                  store.openMailPanel?.();
+                }}
+              >
+                等待回执 {outstandingCount}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              onClick={() => {
+                store.requestNavigation?.({ view: meta.kind === 'mail-today' ? 'today' : 'mail' });
+                store.openMailPanel?.();
+              }}
+            >
+              打开工作台
+            </button>
+          </div>
         </div>
         {meta.headline ? <p className="fmail-chat-card-meta">{String(meta.headline)}</p> : null}
         {items.length > 0 ? (
           <ul className="fmail-chat-list" role="list">
             {items.map((item, idx) => (
-              <li key={String(item.id ?? idx)}>
+              <li key={String(item.id ?? idx)} className="fmail-chat-row-item">
                 <button
                   type="button"
                   className="fmail-chat-row-btn"
                   onClick={() => navigateMail(item as { id?: string; folderId?: string })}
                 >
-                  <span className="fmail-chat-row-title">{String(item.subject ?? '（无主题）')}</span>
+                  <span className="fmail-chat-row-title">
+                    {String(item.subject ?? '（无主题）')}
+                    {item.replied === true ? ' · 已回复' : ''}
+                  </span>
                   <span>{String(item.priority ?? '')}</span>
                 </button>
+                {item.id ? (
+                  <button
+                    type="button"
+                    className="fmail-chat-btn"
+                    onClick={() => {
+                      store.requestNavigation?.({ view: 'mail', composeReplyMessageId: String(item.id) });
+                      store.openMailPanel?.();
+                    }}
+                  >
+                    起草回复
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -211,7 +253,19 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
           <h4 className="fmail-chat-card-title">邮件晨报摘要</h4>
-          <span className="fmail-auth-pill">零额外模型调用</span>
+          <div className="fmail-chat-card-actions">
+            <span className="fmail-auth-pill">零额外模型调用</span>
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              onClick={() => {
+                store.requestNavigation?.({ view: 'today', openBriefing: true });
+                store.openMailPanel?.();
+              }}
+            >
+              打开晨报抽屉
+            </button>
+          </div>
         </div>
         <p className="fmail-chat-card-meta">{String(meta.headline ?? '')}</p>
         {topActions.length > 0 ? (
@@ -292,21 +346,47 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   }
 
   if (meta.kind === 'mail-context') {
+    const entities = Array.isArray(meta.entities) ? meta.entities as Array<Record<string, unknown>> : [];
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
           <h4 className="fmail-chat-card-title">{String(meta.subject || '邮件上下文')}</h4>
-          <button
-            type="button"
-            className="fmail-chat-btn"
-            onClick={() => navigateMail({ messageId: String(meta.messageId ?? '') })}
-          >
-            查看原文
-          </button>
+          <div className="fmail-chat-card-actions">
+            {meta.messageId ? (
+              <button
+                type="button"
+                className="fmail-chat-btn"
+                onClick={() => {
+                  store.requestNavigation?.({ view: 'mail', composeReplyMessageId: String(meta.messageId) });
+                  store.openMailPanel?.();
+                }}
+              >
+                起草回复
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              onClick={() => navigateMail({ messageId: String(meta.messageId ?? '') })}
+            >
+              查看原文
+            </button>
+          </div>
         </div>
         <p className="fmail-chat-card-meta">
-          共 {Number(meta.messageCount ?? 1)} 封{meta.truncated ? ' · 正文已按安全预算截断' : ''}
+          共 {Number(meta.messageCount ?? 1)} 封
+          {meta.replied === true ? ' · 已回复' : ''}
+          {meta.truncated ? ' · 正文已按安全预算截断' : ''}
         </p>
+        {entities.length > 0 ? (
+          <div className="fmail-chat-card-actions">
+            {entities.map((ent, idx) => (
+              <span key={`${String(ent.kind ?? 'ent')}:${idx}`} className="fmail-auth-pill">
+                {String(ent.value ?? ent.label ?? '')}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
     );
   }
