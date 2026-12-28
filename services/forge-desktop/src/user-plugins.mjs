@@ -117,6 +117,40 @@ export function extractUserPlugins(profileDir, { managedPackages = [] } = {}) {
   return items;
 }
 
+const LOG_SPEC_MAX_LENGTH = 48;
+const LOG_PLUGINS_MAX_ITEMS = 20;
+
+function sanitizeSpecForLog(spec) {
+  const cleaned = String(spec ?? '').replace(/\s+/gu, ' ').trim();
+  if (cleaned === '') return 'unknown';
+  if (isDirectInstallSpec(cleaned) || cleaned.includes('\\') || /^[a-zA-Z]:/u.test(cleaned)) {
+    return 'local';
+  }
+  return cleaned.length > LOG_SPEC_MAX_LENGTH ? `${cleaned.slice(0, LOG_SPEC_MAX_LENGTH - 1)}…` : cleaned;
+}
+
+/**
+ * Summarize non-enterprise user-installed plugins for startup failure logs.
+ * Local paths and direct URLs are redacted to `local` so filesystem paths or
+ * credentials never enter desktop logs.
+ *
+ * @param {string} profileDir
+ * @param {{ managedPackages?: Iterable<string>, maxItems?: number }} [options]
+ * @returns {string[]}
+ */
+export function summarizeUserPluginsForLog(profileDir, { managedPackages = [], maxItems = LOG_PLUGINS_MAX_ITEMS } = {}) {
+  const items = extractUserPlugins(profileDir, { managedPackages });
+  if (items.length === 0) return [];
+  const limit = Number.isInteger(maxItems) && maxItems > 0 ? maxItems : LOG_PLUGINS_MAX_ITEMS;
+  const shown = items.slice(0, limit).map((item) => {
+    const name = String(item.name ?? '').replace(/\s+/gu, '').trim();
+    const spec = sanitizeSpecForLog(item.spec);
+    return `${name}@${spec}${item.enabled ? '' : ' (disabled)'}`;
+  }).filter((entry) => !entry.startsWith('@'));
+  if (items.length > limit) shown.push(`+${items.length - limit} more`);
+  return shown;
+}
+
 export function readUserPluginsState(profileDir) {
   if (typeof profileDir !== 'string' || profileDir === '') return null;
   let contents;

@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -1292,4 +1292,51 @@ test('crash telemetry separates renderer reasons and runtime signals without rep
     assert.deepEqual(crashes, reason ? [{ action: 'crash', outcome: 'failed', crash_source: 'runtime',
       crash_reason: reason, ...(code === null ? {} : { exit_code: code }) }] : []);
   }
+});
+
+test('WORKSPACE_FOUNDATION_UNVERIFIED emits sanitized reason into shell.failure and first-run.log', async (t) => {
+  const root = temp(t);
+  const diagnosticLog = join(root, 'foundation-fail.log');
+  const fx = world(t, {
+    diagnosticLog,
+    makeRuntime: () => ({
+      start: async () => {
+        throw new ShellError('WORKSPACE_FOUNDATION_UNVERIFIED', 'managed profile check failed', { reason: 'receipt_or_tree_mismatch' });
+      },
+      stop: async () => {},
+      snapshot: () => ({ phase: 'failed', origin: null, failure: null, exit: null, output: { stdout: '', stderr: '' } }),
+    }),
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', retryable: true });
+  assert.deepEqual(toldOf(fx, 'shell.failure'), [
+    'error shell.failure {"code":"WORKSPACE_FOUNDATION_UNVERIFIED","stage":"workspace","reason":"receipt_or_tree_mismatch","message":"managed profile check failed"}',
+  ]);
+  const entry = readFileSync(diagnosticLog, 'utf8');
+  assert.match(entry, /错误码：WORKSPACE_FOUNDATION_UNVERIFIED\n说明：managed profile check failed\n子原因：receipt_or_tree_mismatch\n/u);
+});
+
+test('START_TIMEOUT records sanitized user-installed plugins in shell.failure and first-run.log', async (t) => {
+  const root = temp(t);
+  const diagnosticLog = join(root, 'timeout-plugins.log');
+  const profileDir = join(root, 'profile');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    dependencies: {
+      '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
+      'dsh-plugin-teamflow': '^0.3.5',
+    },
+    dsh: { profile: { bundles: ['@heluo/forge-enterprise-bundle', 'dsh-plugin-teamflow'] } },
+  }));
+  const stuck = stuckProfile({ stderr: ['still starting\n'] });
+  const fx = world(t, {
+    diagnosticLog,
+    profileDir,
+    runtimeOptions: { startTimeoutMs: 30 },
+    spawnProfile: () => stuck.handle,
+  });
+  assert.deepEqual(await fx.shell.outcome, { started: false, code: 'START_TIMEOUT', retryable: true });
+  const failureLine = toldOf(fx, 'shell.failure')[0] ?? '';
+  assert.match(failureLine, /"userPlugins":\["dsh-plugin-teamflow@\^0\.3\.5"\]/u);
+  const entry = readFileSync(diagnosticLog, 'utf8');
+  assert.match(entry, /自装插件：dsh-plugin-teamflow@\^0\.3\.5/u);
 });

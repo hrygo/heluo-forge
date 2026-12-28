@@ -757,3 +757,19 @@ test('early exit whose stderr reports incompatible dsh plugins yields PROFILE_IN
   fxWarnOnly.fake.exit({ code: 1, signal: null });
   await rejectsCode(startingWarnOnly, 'EXITED_BEFORE_READY');
 });
+
+test('workspace preflight refusal preserves ShellError details on the rejected promise', async () => {
+  const refused = createRuntime({
+    beforeStart: async () => {
+      throw new ShellError('WORKSPACE_FOUNDATION_UNVERIFIED', 'managed profile check failed', { reason: 'receipt_or_tree_mismatch' });
+    },
+    spawn: () => assert.fail('a refused start must not spawn'),
+  });
+  await assert.rejects(refused.start(), (error) => {
+    assert.ok(error instanceof ShellError);
+    assert.equal(error.code, 'WORKSPACE_FOUNDATION_UNVERIFIED');
+    assert.deepEqual(error.details, { reason: 'receipt_or_tree_mismatch' });
+    return true;
+  });
+  assert.equal(refused.snapshot().phase, 'failed');
+});

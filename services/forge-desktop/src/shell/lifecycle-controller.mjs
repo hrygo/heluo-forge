@@ -30,9 +30,16 @@ export function createLifecycleController({ electron, options, context, log, now
 
   async function report(error) {
     const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
+    const reason = typeof error?.details?.reason === 'string' && /^[a-z0-9_]{1,64}$/u.test(error.details.reason)
+      ? error.details.reason
+      : undefined;
     // With the service's record when there is one: how it ended and what it printed.
-    record(failureRecord({ at: now(), code, message: error?.message, service: context.workspace.runtime?.snapshot() }));
-    log.error('app.fatal', { code, ...(error?.message === undefined ? {} : { message: error.message }) });
+    record(failureRecord({ at: now(), code, message: error?.message, reason, service: context.workspace.runtime?.snapshot() }));
+    log.error('app.fatal', {
+      code,
+      ...(reason === undefined ? {} : { reason }),
+      ...(error?.message === undefined ? {} : { message: error.message }),
+    });
     context.lifecycle.quitting = true;
     bridge.clearConfirmationNotifications?.();
     bridge.stopNativeUx?.();
@@ -48,6 +55,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    iamSession?.detachHostWatch?.();
     iamSession?.stopCoremailWatch?.();
     coremailLogin?.abortAll();
     await iamLogin.cancel();
@@ -101,6 +109,7 @@ export function createLifecycleController({ electron, options, context, log, now
     context.lifecycle.powerMonitor?.dispose();
     context.lifecycle.powerMonitor = null;
     environment.stopLoginEnvRefresh();
+    iamSession?.detachHostWatch?.();
     iamSession?.stopCoremailWatch?.();
     coremailLogin?.abortAll();
     await iamLogin.cancel();
