@@ -9,7 +9,10 @@ import {
   evaluateCoremailCompletion,
   extractAuthHint,
   extractSid,
+  extractSidFromCookies,
+  formatCookieHeaderFromCookies,
   isAllowedRequestUrl,
+  isSessionCookieName,
   LOGIN_STATE_PROBE_SCRIPT,
   partitionNameForAccount,
 } from './coremail-login-rules.mjs';
@@ -27,15 +30,194 @@ const TITLE = '企业邮箱登录';
 const INTERACTIVE_TIMEOUT_MS = 300_000;
 const SILENT_TIMEOUT_MS = 30_000;
 const POLL_INTERVAL_MS = 300;
+const DEFAULT_STABILITY_POLLS = 2;
+const FLUSH_STORE_TIMEOUT_MS = 1_500;
 
-async function formatCookieHeader(partitionSession, allowedOrigin) {
-  const cookies = typeof partitionSession?.cookies?.get === 'function'
-    ? await partitionSession.cookies.get({ url: allowedOrigin })
-    : [];
-  const pairs = (Array.isArray(cookies) ? cookies : [])
-    .filter((c) => typeof c?.name === 'string' && typeof c?.value === 'string' && c.name !== '')
-    .map((c) => `${c.name}=${c.value}`);
-  return pairs.join('; ');
+function safeUrlPathOnly(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl ?? ''));
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return 'invalid';
+  }
+}
+
+function sanitizeErrorName(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_]{1,48}$/u.test(value) ? value : 'Error';
+}
+
+function collectAllowedFrames(pageWc, allowedOrigin) {
+  const frames = pageWc?.mainFrame?.framesInSubtree;
+  if (Array.isArray(frames) && frames.length > 0) {
+    const allowed = [];
+    for (const frame of frames) {
+      if (!frame || typeof frame.executeJavaScript !== 'function') continue;
+      const frameUrl = typeof frame.url === 'string' && frame.url !== '' ? frame.url : '';
+      const frameOrigin = typeof frame.origin === 'string' ? frame.origin : '';
+      if (isAllowedRequestUrl(frameUrl, allowedOrigin) || (frameUrl === 'about:srcdoc' && frameOrigin === allowedOrigin)) {
+        allowed.push({ frame, isSubframe: frame !== pageWc.mainFrame });
+      }
+    }
+    if (allowed.length > 0) return allowed;
+  }
+  const topUrl = typeof pageWc?.getURL === 'function' ? pageWc.getURL() : '';
+  if (typeof pageWc?.executeJavaScript === 'function' && isAllowedRequestUrl(topUrl, allowedOrigin)) {
+    return [{ frame: pageWc, isSubframe: false }];
+  }
+  return [];
+}
+
+async function readOriginCookies(partitionSession, allowedOrigin, currentUrl = allowedOrigin) {
+  if (typeof partitionSession?.cookies?.get !== 'function') {
+    return { cookies: [], fallbackDomain: null };
+  }
+  let targetHost = '';
+  try {
+    targetHost = new URL(allowedOrigin).hostname.toLowerCase();
+  } catch {
+    return { cookies: [], fallbackDomain: null };
+  }
+  const merged = [];
+  const seen = new Set();
+  let fallbackDomain = null;
+  const pushAll = (list, defaultDomain) => {
+    if (!Array.isArray(list)) return;
+    for (const c of list) {
+      if (!c || typeof c !== 'object') continue;
+      const dom = typeof c.domain === 'string' && c.domain.trim() !== '' ? c.domain : (defaultDomain ?? '');
+      const key = `${c.name ?? ''}|${dom}|${c.path ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(dom && !c.domain ? { ...c, domain: dom } : c);
+    }
+  };
+  // Query by domain first so cookies scoped to sub-paths (e.g. Path=/coremail) are never missed
+  // even when Path=/ cookies (uid/saveUsername/face) are already present.
+  const byDomain = await partitionSession.cookies.get({ domain: targetHost });
+  pushAll(byDomain, null);
+  const queryUrls = new Set([allowedOrigin]);
+  if (typeof currentUrl === 'string' && isAllowedRequestUrl(currentUrl, allowedOrigin) && currentUrl !== 'about:blank') {
+    queryUrls.add(currentUrl);
+  }
+  for (const url of queryUrls) {
+    const byUrl = await partitionSession.cookies.get({ url });
+    if (Array.isArray(byUrl) && byUrl.length > 0) {
+      fallbackDomain = targetHost;
+      pushAll(byUrl, targetHost);
+    }
+  }
+  return { cookies: merged, fallbackDomain };
+}
+
+function cookieRemovalUrl(cookie, allowedOrigin) {
+  let fallback;
+  try {
+    fallback = new URL(allowedOrigin);
+  } catch {
+    return null;
+  }
+  const scheme = cookie?.secure === false ? 'http:' : fallback.protocol;
+  const host = typeof cookie?.domain === 'string' && cookie.domain.trim() !== ''
+    ? cookie.domain.trim().replace(/^\.+/u, '')
+    : fallback.hostname;
+  const path = typeof cookie?.path === 'string' && cookie.path.startsWith('/')
+    ? cookie.path
+    : '/';
+  return `${scheme}//${host}${path}`;
+}
+
+async function clearStaleSessionCookies(partitionSession, allowedOrigin) {
+  if (typeof partitionSession?.cookies?.remove !== 'function') return { cleared: 0, errors: 0 };
+  const { cookies, fallbackDomain } = await readOriginCookies(partitionSession, allowedOrigin);
+  const nowEpochSecs = Math.floor(Date.now() / 1000);
+  let targetHost = '';
+  let isHttps = false;
+  try {
+    const parsed = new URL(allowedOrigin);
+    targetHost = parsed.hostname.toLowerCase();
+    isHttps = parsed.protocol === 'https:';
+  } catch {
+    return { cleared: 0, errors: 0 };
+  }
+  let cleared = 0;
+  let errors = 0;
+  const removedKeys = new Set();
+  for (const cookie of cookies) {
+    const name = typeof cookie?.name === 'string' ? cookie.name.trim() : '';
+    if (!isSessionCookieName(name)) continue;
+    const rawDomain = typeof cookie?.domain === 'string' && cookie.domain.trim() !== ''
+      ? cookie.domain
+      : (fallbackDomain ?? '');
+    if (!rawDomain) continue;
+    const normalizedDom = rawDomain.trim().replace(/^\.+/u, '').toLowerCase();
+    if (targetHost !== normalizedDom && !targetHost.endsWith(`.${normalizedDom}`)) continue;
+    if (cookie?.secure === true && !isHttps) continue;
+    const exp = typeof cookie?.expirationDate === 'number' ? cookie.expirationDate : null;
+    if (exp !== null && exp > 0 && exp <= nowEpochSecs) continue;
+    const removalUrl = cookieRemovalUrl(cookie, allowedOrigin);
+    if (!removalUrl) continue;
+    const key = `${removalUrl}|${name}`;
+    if (removedKeys.has(key)) continue;
+    removedKeys.add(key);
+    try {
+      await partitionSession.cookies.remove(removalUrl, name);
+      cleared += 1;
+    } catch {
+      errors += 1;
+    }
+  }
+  return { cleared, errors };
+}
+
+async function flushCookieStore(partitionSession) {
+  if (typeof partitionSession?.cookies?.flushStore !== 'function') return null;
+  let timer = null;
+  try {
+    const timed = new Promise((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), FLUSH_STORE_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const res = await Promise.race([
+      Promise.resolve(partitionSession.cookies.flushStore()).then(() => 'ok'),
+      timed,
+    ]);
+    return res === 'ok';
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function probeDomAcrossFrames(pageWc, allowedOrigin) {
+  const frames = collectAllowedFrames(pageWc, allowedOrigin);
+  if (frames.length === 0) return { domState: null, frameCount: 0 };
+  let anyOk = false;
+  let hasTwoFactor = false;
+  let hasInbox = false;
+  let hasLoginForm = false;
+  let readyState = '';
+  for (let i = 0; i < frames.length; i += 1) {
+    const { frame, isSubframe } = frames[i];
+    try {
+      const state = await frame.executeJavaScript(LOGIN_STATE_PROBE_SCRIPT, true);
+      if (!state || typeof state !== 'object') continue;
+      anyOk = true;
+      if (state.hasTwoFactor === true) hasTwoFactor = true;
+      if (state.hasInbox === true) hasInbox = true;
+      if (state.hasLoginForm === true) hasLoginForm = true;
+      if (!isSubframe && typeof state.readyState === 'string') {
+        readyState = state.readyState;
+      }
+    } catch {
+      // Ignore transient frame detach during navigation.
+    }
+  }
+  if (!anyOk) return { domState: null, frameCount: frames.length };
+  return {
+    domState: { hasTwoFactor, hasInbox, hasLoginForm, readyState },
+    frameCount: frames.length,
+  };
 }
 
 /**
@@ -50,8 +232,12 @@ export function createDesktopCoremailLogin(electron, {
   interactiveTimeoutMs = INTERACTIVE_TIMEOUT_MS,
   silentTimeoutMs = SILENT_TIMEOUT_MS,
   pollIntervalMs = POLL_INTERVAL_MS,
+  stabilityPolls = DEFAULT_STABILITY_POLLS,
 } = {}) {
   const activeByAccount = new Map(); // accountHash -> { mode, promise, abort }
+  const requiredStabilityPolls = Number.isInteger(stabilityPolls) && stabilityPolls > 0
+    ? stabilityPolls
+    : DEFAULT_STABILITY_POLLS;
 
   function resolveConfig() {
     const cfg = typeof getConfig === 'function' ? getConfig() : null;
@@ -89,9 +275,14 @@ export function createDesktopCoremailLogin(electron, {
     let timeoutTimer = null;
     let cdpAttached = false;
     let onDialogHandler = null;
+    let lastPrefillKey = '';
+    let lastPollKey = '';
+    let prefillInFlight = false;
+    let stableCandidateSid = null;
+    let stableCandidateCount = 0;
     const cleanups = [];
 
-    const finish = (result) => {
+    const finish = (result, meta = {}) => {
       if (settled) return;
       settled = true;
       if (pollTimer) clearInterval(pollTimer);
@@ -118,9 +309,91 @@ export function createDesktopCoremailLogin(electron, {
       } catch {
         // Ignore.
       }
-      onEvent({ type: 'coremail.auth.done', mode, ok: result.ok === true, code: result.code ?? null });
+      onEvent({
+        type: 'coremail.auth.done',
+        mode,
+        ok: result.ok === true,
+        code: result.code ?? null,
+        ...(meta.flushOk !== undefined ? { flushOk: meta.flushOk } : {}),
+        ...(meta.source ? { source: meta.source } : {}),
+      });
       resolveOutcome(result);
     };
+
+    const runPrefill = async (pageWc, trigger) => {
+      if (settled || isSilent || prefillInFlight) return;
+      prefillInFlight = true;
+      try {
+        const frames = collectAllowedFrames(pageWc, allowedOrigin);
+        if (frames.length === 0) return;
+        let matched = false;
+        let locked = false;
+        let valueUpdated = false;
+        let trustChecked = false;
+        let passwordFocused = false;
+        let selector = null;
+        let uidMode = null;
+        let formHasPassword = false;
+        let skippedTwoFactor = false;
+        let invalidEmail = false;
+        let hadError = false;
+        let errorName = null;
+        for (const { frame, isSubframe } of frames) {
+          if (settled) return;
+          try {
+            const script = buildPrefillLockScript(canonicalEmail, { allowSubframe: isSubframe });
+            const res = await frame.executeJavaScript(script, true);
+            if (settled) return;
+            if (res && typeof res === 'object') {
+              if (res.matched === true) matched = true;
+              if (res.locked === true) locked = true;
+              if (res.valueUpdated === true) valueUpdated = true;
+              if (res.trustChecked === true) trustChecked = true;
+              if (res.passwordFocused === true) passwordFocused = true;
+              if (!selector && typeof res.selector === 'string') selector = res.selector;
+              if (!uidMode && (res.uidMode === 'local-part' || res.uidMode === 'full-email')) uidMode = res.uidMode;
+              if (res.formHasPassword === true) formHasPassword = true;
+              if (res.skippedTwoFactor === true) skippedTwoFactor = true;
+              if (res.invalidEmail === true) invalidEmail = true;
+              if (res.error === true) {
+                hadError = true;
+                if (!errorName) errorName = sanitizeErrorName(res.errorName);
+              }
+            }
+          } catch (err) {
+            if (settled) return;
+            hadError = true;
+            if (!errorName) errorName = sanitizeErrorName(err?.name);
+          }
+        }
+        if (settled) return;
+        const key = `${frames.length}|${matched}|${locked}|${trustChecked}|${selector ?? ''}|${uidMode ?? ''}|${formHasPassword}|${skippedTwoFactor}|${invalidEmail}|${hadError}|${errorName ?? ''}`;
+        if (key !== lastPrefillKey || valueUpdated || passwordFocused) {
+          lastPrefillKey = key;
+          onEvent({
+            type: 'coremail.auth.prefill',
+            trigger,
+            frameCount: frames.length,
+            matched,
+            locked,
+            valueUpdated,
+            trustChecked,
+            passwordFocused,
+            selector,
+            uidMode,
+            formHasPassword,
+            skippedTwoFactor,
+            ...(invalidEmail ? { invalidEmail: true } : {}),
+            ...(hadError ? { error: true } : {}),
+            errorName,
+          });
+        }
+      } finally {
+        prefillInFlight = false;
+      }
+    };
+
+    onEvent({ type: 'coremail.auth.start', mode });
 
     try {
       // Request-level Origin lock.
@@ -273,24 +546,31 @@ export function createDesktopCoremailLogin(electron, {
       };
       win.on?.('closed', onWinClosed);
 
+      const onDomReady = () => {
+        void runPrefill(pageWc, 'dom-ready');
+      };
       const onDidFinishLoad = () => {
-        if (settled || isSilent) return;
-        const currentUrl = typeof pageWc.getURL === 'function' ? pageWc.getURL() : '';
-        if (!isAllowedRequestUrl(currentUrl, allowedOrigin)) return;
-        void Promise.resolve(pageWc.executeJavaScript?.(buildPrefillLockScript(canonicalEmail), true)).catch(() => {});
+        void runPrefill(pageWc, 'did-finish-load');
+      };
+      const onDidNavigateInPage = () => {
+        void runPrefill(pageWc, 'did-navigate-in-page');
       };
       const onDidFailLoad = (_event, errorCode, _desc, _url, isMainFrame) => {
         if (isMainFrame !== false && errorCode !== -3) {
           finish({ ok: false, code: COREMAIL_AUTH_CODES.NETWORK_UNREACHABLE });
         }
       };
+      pageWc?.on?.('dom-ready', onDomReady);
       pageWc?.on?.('did-finish-load', onDidFinishLoad);
+      pageWc?.on?.('did-navigate-in-page', onDidNavigateInPage);
       pageWc?.on?.('did-fail-load', onDidFailLoad);
       cleanups.push(() => {
         pageWc?.removeListener?.('select-client-certificate', onSelectClientCert);
         pageWc?.removeListener?.('login', onHttpLogin);
         pageWc?.removeListener?.('certificate-error', onCertError);
+        pageWc?.removeListener?.('dom-ready', onDomReady);
         pageWc?.removeListener?.('did-finish-load', onDidFinishLoad);
+        pageWc?.removeListener?.('did-navigate-in-page', onDidNavigateInPage);
         pageWc?.removeListener?.('did-fail-load', onDidFailLoad);
         win?.removeListener?.('closed', onWinClosed);
       });
@@ -300,40 +580,127 @@ export function createDesktopCoremailLogin(electron, {
         if (settled || polling) return;
         polling = true;
         try {
-        const currentUrl = typeof pageWc?.getURL === 'function' ? pageWc.getURL() : '';
-        if (!currentUrl || currentUrl === 'about:blank') return;
-        let domState = null;
-        try {
-          domState = await pageWc.executeJavaScript(LOGIN_STATE_PROBE_SCRIPT, true);
-        } catch {
-          domState = null;
-        }
-        if (settled) return;
-        const evaluated = evaluateCoremailCompletion({ url: currentUrl, allowedOrigin, domState });
-        if (evaluated.status === 'origin_mismatch') {
-          finish({ ok: false, code: COREMAIL_AUTH_CODES.ORIGIN_MISMATCH });
-          return;
-        }
-        if (isSilent && (evaluated.status === 'login_form' || evaluated.status === 'two_factor')) {
-          finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
-          return;
-        }
-        if (evaluated.status === 'authenticated') {
-          let cookieString = '';
+          const currentUrl = typeof pageWc?.getURL === 'function' ? pageWc.getURL() : '';
+          if (!currentUrl || currentUrl === 'about:blank') return;
+
+          const { domState, frameCount } = await probeDomAcrossFrames(pageWc, allowedOrigin);
+          if (settled) return;
+
+          const nowEpochSecs = Math.floor(Date.now() / 1000);
+          let cookieRead = { cookies: [], fallbackDomain: null };
           try {
-            cookieString = await formatCookieHeader(partitionSession, allowedOrigin);
+            cookieRead = await readOriginCookies(partitionSession, allowedOrigin, currentUrl);
           } catch {
+            cookieRead = { cookies: [], fallbackDomain: null };
+          }
+          if (settled) return;
+
+          const cookieOptions = { fallbackDomain: cookieRead.fallbackDomain };
+          const evaluated = evaluateCoremailCompletion({
+            url: currentUrl,
+            allowedOrigin,
+            domState,
+            cookies: cookieRead.cookies,
+            nowEpochSecs,
+            cookieOptions,
+          });
+
+          const hasUrlSid = Boolean(extractSid(currentUrl));
+          const hasCookieSid = Boolean(extractSidFromCookies(cookieRead.cookies, allowedOrigin, nowEpochSecs, cookieOptions));
+          const originOk = evaluated.status !== 'origin_mismatch';
+          const path = safeUrlPathOnly(currentUrl);
+          const pollKey = [
+            path,
+            evaluated.status,
+            originOk,
+            hasUrlSid,
+            hasCookieSid,
+            cookieRead.cookies.length,
+            Boolean(domState),
+            domState?.hasTwoFactor === true,
+            domState?.hasInbox === true,
+            domState?.hasLoginForm === true,
+            domState?.readyState ?? '',
+            frameCount,
+          ].join('|');
+          if (pollKey !== lastPollKey) {
+            lastPollKey = pollKey;
+            onEvent({
+              type: 'coremail.auth.poll',
+              mode,
+              path,
+              status: evaluated.status,
+              originOk,
+              hasUrlSid,
+              hasCookieSid,
+              cookieCount: cookieRead.cookies.length,
+              domOk: Boolean(domState),
+              hasTwoFactor: domState?.hasTwoFactor === true,
+              hasInbox: domState?.hasInbox === true,
+              hasLoginForm: domState?.hasLoginForm === true,
+              readyState: domState?.readyState ?? '',
+              frameCount,
+            });
+          }
+
+          if (evaluated.status === 'origin_mismatch') {
+            finish({ ok: false, code: COREMAIL_AUTH_CODES.ORIGIN_MISMATCH });
             return;
           }
-          if (settled || !cookieString) return;
-          finish({
-            ok: true,
-            sid: evaluated.sid,
-            cookieString,
-            auth: extractAuthHint(cookieString),
-            finalUrl: evaluated.finalUrl,
-          });
-        }
+          if (isSilent && (evaluated.status === 'login_form' || evaluated.status === 'two_factor')) {
+            finish({ ok: false, code: COREMAIL_AUTH_CODES.INTERACTIVE_REQUIRED });
+            return;
+          }
+
+          // Retry prefill idempotently only while DOM is known, outside 2FA/inbox, and still on login/pending.
+          if (
+            !isSilent &&
+            domState !== null &&
+            domState.hasTwoFactor !== true &&
+            domState.hasInbox !== true &&
+            (evaluated.status === 'login_form' || evaluated.status === 'pending')
+          ) {
+            void runPrefill(pageWc, 'poll');
+          }
+
+          if (evaluated.status === 'authenticated') {
+            if (evaluated.needsStability) {
+              if (stableCandidateSid === evaluated.sid) {
+                stableCandidateCount += 1;
+              } else {
+                stableCandidateSid = evaluated.sid;
+                stableCandidateCount = 1;
+              }
+              if (stableCandidateCount < requiredStabilityPolls) {
+                return;
+              }
+            } else {
+              stableCandidateSid = null;
+              stableCandidateCount = 0;
+            }
+            const cookieString = formatCookieHeaderFromCookies(
+              cookieRead.cookies,
+              allowedOrigin,
+              nowEpochSecs,
+              cookieOptions,
+            );
+            if (!cookieString) return;
+            const flushOk = await flushCookieStore(partitionSession);
+            if (settled) return;
+            finish(
+              {
+                ok: true,
+                sid: evaluated.sid,
+                cookieString,
+                auth: extractAuthHint(cookieString),
+                finalUrl: evaluated.finalUrl,
+              },
+              { flushOk, source: evaluated.source },
+            );
+          } else {
+            stableCandidateSid = null;
+            stableCandidateCount = 0;
+          }
         } finally {
           polling = false;
         }
@@ -357,7 +724,14 @@ export function createDesktopCoremailLogin(electron, {
         win.show?.();
       }
       Promise.resolve()
-        .then(() => {
+        .then(async () => {
+          if (settled) return undefined;
+          if (!isSilent) {
+            const { cleared, errors } = await clearStaleSessionCookies(partitionSession, allowedOrigin);
+            if (cleared > 0 || errors > 0) {
+              onEvent({ type: 'coremail.auth.cookies-cleared', mode, cleared, errors });
+            }
+          }
           if (settled) return undefined;
           return pageWc?.loadURL?.(webmailUrl);
         })

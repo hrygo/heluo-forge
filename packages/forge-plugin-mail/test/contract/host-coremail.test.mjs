@@ -127,9 +127,10 @@ test('host-coremail verifies mailbox owner (clear-partition on mismatch), blocks
   };
 
   const fetchImpl = async (url, init) => {
-    fetchCalls.push({ url, redirect: init?.redirect });
+    fetchCalls.push({ url, redirect: init?.redirect, headers: init?.headers });
     assert.equal(new URL(url).origin, BASE);
     assert.equal(init?.redirect, 'manual');
+    assert.equal(init?.headers?.referer, `${BASE}/coremail/XT5/index.jsp?sid=sid_1`);
 
     if (url.includes('user%3AgetAttrs')) {
       return new Response(JSON.stringify({ code: 'S_OK', var: { email: ownerEmail } }), {
@@ -408,4 +409,43 @@ test('Scheme 1 IPC fetch adapter routes probe, JSON API, AbortSignal, and fail-c
   assert.equal(composeAfter - composeBefore, 1);
 
   ipcClient.dispose();
+});
+
+test('host-coremail supports var.mainEmail/primaryEmail owner fields and emits redacted diagnostics', async () => {
+  const events = [];
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_secret_xyz',
+        cookieString: 'Coremail.sid=sid_secret_xyz',
+        auth: 'sid_secret_xyz',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_secret_xyz`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+  let ownerPayload = { code: 'S_OK', var: { mainEmail: addr('alice') } };
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    onEvent: (ev) => events.push(ev),
+    fetchImpl: async () => new Response(JSON.stringify(ownerPayload), { status: 200, headers: { 'content-type': 'application/json' } }),
+  });
+
+  const ok = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.equal(ok.ok, true);
+  assert.ok(events.some((e) => e.type === 'coremail.verify-owner' && e.field === 'var.mainEmail' && e.mismatch === false));
+  assert.ok(events.some((e) => e.type === 'coremail.session-save' && e.ok === true));
+
+  ownerPayload = { code: 'S_OK', var: {} };
+  const missing = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('alice') });
+  assert.deepEqual(missing, { ok: false, code: 'AUTH_ACCOUNT_MISMATCH' });
+  const dumped = JSON.stringify(events);
+  assert.ok(!dumped.includes('sid_secret_xyz'));
+  assert.ok(!dumped.includes(addr('alice')));
 });

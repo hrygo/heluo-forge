@@ -198,6 +198,7 @@ export function apply(ctx, rawConfig = {}) {
     });
     ctx.inject(['credentials'], (scope) => {
       credentialsRef = scope?.credentials ?? pickService(scope, 'credentials');
+      authController.retryRestore();
       return () => {
         if (credentialsRef === scope?.credentials) {
           credentialsRef = null;
