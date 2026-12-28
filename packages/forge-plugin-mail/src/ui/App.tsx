@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Compose } from './Compose.tsx';
+import { ConnectCard } from './ConnectCard.tsx';
 import { DraftsPanel } from './DraftsPanel.tsx';
 import { FolderPicker } from './FolderPicker.tsx';
 import { MailList } from './MailList.tsx';
@@ -380,15 +381,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // Local skeleton before first GET /bootstrap returns (never flashes login screen).
   if (!snap.initialized) {
     return (
-      <div className="fmail-root">
-        <div className="fmail-auth-card" aria-busy="true">
-          <div className="fmail-skeleton-line fmail-skeleton-sm" />
-          <div className="fmail-skeleton-line fmail-skeleton-md" />
-          <span role="status" aria-live="polite" className="fmail-auth-copy">
-            正在检查邮箱连接…
-          </span>
-        </div>
-      </div>
+      <ConnectCard
+        initialized={false}
+        auth={null}
+        iamDenied={false}
+        offline={false}
+        headingRef={headingRef}
+        loginButtonRef={loginButtonRef}
+        onStartAuth={() => void store.startAuth()}
+        onCancelAuth={() => void store.cancelAuth()}
+        onRefresh={() => void store.refreshBootstrap()}
+      />
     );
   }
 
@@ -397,50 +400,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // authorizing transition can never discard unsaved text.
   const keepWorkspaceForDraft = Boolean(composeDraft);
   if (!isConnected && !isExpired && !keepWorkspaceForDraft) {
-    const copy = authCopyFor(auth, snap.iamDenied);
     return (
-      <div className="fmail-root">
-        <div className="fmail-auth-card">
-          <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>连接企业邮箱</h1>
-          {auth?.email && !snap.iamDenied ? (
-            <div className="fmail-auth-email">{auth.email}</div>
-          ) : null}
-          <p role="status" aria-live="polite" className="fmail-auth-copy">{copy.text}</p>
-          {snap.offline ? (
-            <p role="status" className="fmail-offline-note">当前网络不可用，连接恢复后会自动重新检查。</p>
-          ) : null}
-          {!snap.iamDenied && auth?.state === 'needs-login' ? (
-            <p className="fmail-auth-hint">
-              邮箱账号由当前企业身份自动确定。登录只在企业邮箱官方页面进行，小原 Work 不保存邮箱密码。
-            </p>
-          ) : null}
-          <div className="fmail-topbar-right">
-            {auth?.state === 'authorizing' ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
-                取消
-              </button>
-            ) : copy.mode === 'start' && copy.actionLabel ? (
-              <button
-                ref={loginButtonRef}
-                type="button"
-                className="fmail-btn"
-                data-variant="primary"
-                onClick={() => void store.startAuth()}
-              >
-                {copy.actionLabel}
-              </button>
-            ) : copy.mode === 'refresh' && copy.actionLabel ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
-                {copy.actionLabel}
-              </button>
-            ) : !auth && !snap.iamDenied ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
-                重试
-              </button>
-            ) : null}
-          </div>
-        </div>
-      </div>
+      <ConnectCard
+        initialized
+        auth={auth}
+        iamDenied={snap.iamDenied}
+        offline={snap.offline}
+        headingRef={headingRef}
+        loginButtonRef={loginButtonRef}
+        onStartAuth={() => void store.startAuth()}
+        onCancelAuth={() => void store.cancelAuth()}
+        onRefresh={() => void store.refreshBootstrap()}
+      />
     );
   }
 

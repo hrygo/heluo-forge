@@ -16,6 +16,9 @@
   --fmail-text-muted: var(--dsw-alias-label-secondary);
   --fmail-text-tertiary: var(--dsw-alias-label-tertiary);
   --fmail-accent: var(--dsw-alias-state-business-primary);
+  --fmail-accent-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent);
+  --fmail-accent-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);
+  --fmail-accent-glow: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);
   --fmail-accent-text: var(--dsw-alias-label-primary-foreground);
   --fmail-button-primary: var(--dsw-alias-button-primary-fill);
   --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);
