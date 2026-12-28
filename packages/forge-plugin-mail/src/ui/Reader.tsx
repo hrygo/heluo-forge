@@ -1,22 +1,31 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
+import { AttachmentLightbox, isPreviewableAttachment } from './AttachmentLightbox.tsx';
+import { RecallModal } from './RecallModal.tsx';
 import { useHostTheme } from './use-host-theme.ts';
 import type {
+  MailAttachmentMeta,
   MailBriefingInsight,
   MailDetail,
+  MailRecallRequest,
   MailSafeEntity,
   MailSenderDomainScope,
+  MailSharedStore,
   MailThreadItem,
   MailTriageState,
 } from './types.ts';
 
 export interface ReaderProps {
+  store?: MailSharedStore;
   message: MailDetail | null;
   loading: boolean;
   folderEmpty?: boolean;
   supportsReadState?: boolean;
+  supportsAttachmentDownload?: boolean;
+  supportsRecall?: boolean;
   togglingRead?: boolean;
   onToggleRead?: (message: MailDetail, nextIsRead: boolean) => void;
+  onRecallUpdated?: (recall: MailRecallRequest) => void;
   triageBusy?: boolean;
   onUpdateTriage?: (message: MailDetail, state: MailTriageState) => void;
   onSnoozePreset?: (message: MailDetail, snoozeUntilIso: string) => void;
@@ -136,13 +145,26 @@ function RecipientRow({ label, items, expanded, onToggle }: RecipientRowProps) {
   );
 }
 
+const RECALL_BADGE_MAP: Record<MailRecallRequest['state'], { label: string; tone?: 'ok' | 'warn' | 'danger' }> = {
+  pending_approval: { label: '撤回待确认', tone: 'warn' },
+  submitting: { label: '撤回中…', tone: 'warn' },
+  recalled: { label: '已撤回', tone: 'ok' },
+  failed: { label: '撤回失败', tone: 'danger' },
+  recall_unverified: { label: '撤回待核验', tone: 'warn' },
+  cancelled: { label: '已取消撤回' },
+};
+
 export function Reader({
+  store,
   message,
   loading,
   folderEmpty = false,
   supportsReadState = false,
+  supportsAttachmentDownload = false,
+  supportsRecall = false,
   togglingRead = false,
   onToggleRead,
+  onRecallUpdated,
   triageBusy = false,
   onUpdateTriage,
   onSnoozePreset,
@@ -182,6 +204,8 @@ export function Reader({
   const [snoozeOpen, setSnoozeOpen] = React.useState(false);
   const [activeEntity, setActiveEntity] = React.useState<{ entity: MailSafeEntity; loading: boolean; data: Record<string, unknown> | null } | null>(null);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
+  const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
+  const [recallOpen, setRecallOpen] = React.useState(false);
   const messageId = message?.id ?? null;
 
   React.useEffect(() => {
@@ -192,6 +216,8 @@ export function Reader({
     setInsightExpanded(false);
     setSnoozeOpen(false);
     setActiveEntity(null);
+    setLightboxAttachment(null);
+    setRecallOpen(false);
   }, [messageId]);
 
   React.useEffect(() => {
@@ -397,6 +423,17 @@ export function Reader({
                 追踪回执
               </button>
             ) : null}
+            {!isSpam && !isUnknown && message.direction === 'outbound' && supportsRecall && store ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-variant={message.recall?.state === 'recalled' ? undefined : 'danger'}
+                disabled={message.recall?.state === 'recalled' || message.recall?.state === 'recall_unverified'}
+                onClick={() => setRecallOpen(true)}
+              >
+                撤回邮件
+              </button>
+            ) : null}
             {onHandoffToChat && !isSpam && !isUnknown ? (
               <button
                 type="button"
@@ -445,6 +482,26 @@ export function Reader({
             <>
               {' '}
               <span className="fmail-badge" data-tone="ok">已回复</span>
+            </>
+          ) : null}
+          {message.triageState === 'snoozed' && message.snoozeUntil ? (
+            <>
+              {' '}
+              <span className="fmail-badge" data-tone="warn" data-testid="fmail-reader-snooze-badge">
+                已延后至 {formatReceivedAt(message.snoozeUntil)}
+              </span>
+            </>
+          ) : null}
+          {message.recall && RECALL_BADGE_MAP[message.recall.state] ? (
+            <>
+              {' '}
+              <span
+                className="fmail-badge"
+                data-tone={RECALL_BADGE_MAP[message.recall.state].tone}
+                data-testid="fmail-reader-recall-badge"
+              >
+                {RECALL_BADGE_MAP[message.recall.state].label}
+              </span>
             </>
           ) : null}
         </h2>
@@ -638,12 +695,32 @@ export function Reader({
                   <li key={entry.id}>
                     <button
                       type="button"
-                      className="fmail-thread-row"
+                      className="fmail-thread-row fmail-thread-row-rich"
                       data-active={entry.id === message.id ? 'true' : 'false'}
                       onClick={() => onSelectThreadMessage(entry.id)}
                     >
-                      <span>{entry.from.name || entry.from.email || '未知发件人'}：{entry.subject || '（无主题）'}</span>
-                      <span>{formatReceivedAt(entry.receivedAt)}</span>
+                      <AvatarBadge
+                        name={entry.from.name || entry.from.email}
+                        seed={entry.from.email || entry.from.name}
+                        className="fmail-thread-avatar"
+                        size={26}
+                      />
+                      <div className="fmail-thread-main">
+                        <div className="fmail-thread-head">
+                          <span className="fmail-thread-sender">
+                            <span className="fmail-badge">{entry.direction === 'outbound' ? '发件' : '来信'}</span>{' '}
+                            {entry.priority === 'P0' || entry.priority === 'P1' ? (
+                              <>
+                                <span className="fmail-prio-badge" data-prio={entry.priority}>{entry.priority}</span>{' '}
+                              </>
+                            ) : null}
+                            {entry.from.name || entry.from.email || '未知发件人'}
+                          </span>
+                          <span className="fmail-list-time">{formatReceivedAt(entry.receivedAt)}</span>
+                        </div>
+                        <span className="fmail-thread-subject">{entry.subject || '（无主题）'}</span>
+                        {entry.snippet ? <span className="fmail-thread-snippet">{entry.snippet}</span> : null}
+                      </div>
                     </button>
                   </li>
                 ))}
@@ -663,12 +740,19 @@ export function Reader({
               <span className="fmail-attachments-title">
                 {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
               </span>
-              <span className="fmail-attachment-hint">附件下载与原图查看请前往企业邮箱网页版</span>
+              {!supportsAttachmentDownload || isSpam || isUnknown ? (
+                <span className="fmail-attachment-hint">附件下载与原图查看请前往企业邮箱网页版</span>
+              ) : (
+                <span className="fmail-attachment-hint">点击预览或下载安全附件（受当前企业会话保护）</span>
+              )}
             </div>
             <div className="fmail-attachments-list">
               {attachments.length > 0 ? (
                 attachments.map((att) => {
                   const sizeLabel = formatByteSize(att.byteSize);
+                  const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown;
+                  const canPreview = canDownload && isPreviewableAttachment(att);
+                  const downloadHref = `/mail/v1/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`;
                   return (
                     <span key={att.id} className="fmail-attachment-chip" title={att.fileName}>
                       <svg
@@ -688,6 +772,24 @@ export function Reader({
                       {sizeLabel ? <span className="fmail-attachment-meta">{sizeLabel}</span> : null}
                       {att.kind === 'inline' ? <span className="fmail-badge">内联</span> : null}
                       {att.kind === 'trs' ? <span className="fmail-badge">超大</span> : null}
+                      {canPreview ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => setLightboxAttachment(att)}
+                        >
+                          预览
+                        </button>
+                      ) : null}
+                      {canDownload ? (
+                        <a
+                          className="fmail-inline-link"
+                          href={downloadHref}
+                          download={att.fileName}
+                        >
+                          下载
+                        </a>
+                      ) : null}
                     </span>
                   );
                 })
@@ -744,6 +846,24 @@ export function Reader({
           <pre className="fmail-reader-text">{message.bodyView.text}</pre>
         )}
       </div>
+
+      {supportsAttachmentDownload && lightboxAttachment ? (
+        <AttachmentLightbox
+          messageId={message.id}
+          attachment={lightboxAttachment}
+          onClose={() => setLightboxAttachment(null)}
+        />
+      ) : null}
+
+      {supportsRecall && store && onRecallUpdated ? (
+        <RecallModal
+          open={recallOpen}
+          message={message}
+          store={store}
+          onClose={() => setRecallOpen(false)}
+          onRecallUpdated={(recall) => onRecallUpdated(recall)}
+        />
+      ) : null}
     </>
   );
 }

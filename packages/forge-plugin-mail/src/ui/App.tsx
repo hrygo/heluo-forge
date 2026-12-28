@@ -5,7 +5,7 @@ import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
 import { DraftsPanel } from './DraftsPanel.tsx';
 import { FolderPicker } from './FolderPicker.tsx';
-import { GlobalSearchModal } from './GlobalSearchModal.tsx';
+import { GlobalSearchModal, clearRecentGlobalSearches } from './GlobalSearchModal.tsx';
 import { KnowledgeWorkbench } from './KnowledgeWorkbench.tsx';
 import { MailList } from './MailList.tsx';
 import { Reader } from './Reader.tsx';
@@ -182,6 +182,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const isConnected = !snap.iamDenied && auth?.state === 'connected';
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
+  const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
   const activeDraftCount = Number(snap.bootstrap?.activeDraftCount ?? 0);
   const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly;
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
@@ -206,9 +208,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setThreadItems([]);
       setUndoState(null);
       setHandoffConfirmState(null);
+      clearRecentGlobalSearches();
     }
     if (snap.iamDenied) {
       setComposeDraft(null);
+      clearRecentGlobalSearches();
     }
   }, [isConnected, snap.iamDenied]);
 
@@ -227,6 +231,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   const activeFolderIdRef = React.useRef(activeFolderId);
   activeFolderIdRef.current = activeFolderId;
+  const foldersRef = React.useRef<MailFolder[]>(folders);
+  foldersRef.current = folders;
   const nextCursorRef = React.useRef<string | null>(null);
   const listReqIdRef = React.useRef(0);
   const detailReqIdRef = React.useRef(0);
@@ -270,10 +276,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (cursor) params.set('cursor', cursor);
       const q = queryRef.current.trim();
       if (q) params.set('q', q);
-      if (unreadOnlyRef.current) params.set('unreadOnly', '1');
+      const isSentTarget = foldersRef.current.find((f) => f.id === folderId)?.role === 'sent';
+      if (!isSentTarget && unreadOnlyRef.current) params.set('unreadOnly', '1');
       if (hasAttachmentOnlyRef.current) params.set('hasAttachment', '1');
       if (priorityFilterRef.current) params.set('priority', priorityFilterRef.current);
-      if (triageFilterRef.current) params.set('triageState', triageFilterRef.current);
+      if (!isSentTarget && triageFilterRef.current) params.set('triageState', triageFilterRef.current);
       const res = await store.apiFetch<{ items: MailListItem[]; nextCursor?: string | null }>(
         `/messages?${params.toString()}`,
       );
@@ -316,6 +323,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5'),
     ]);
     if (fRes.ok) {
+      foldersRef.current = fRes.data.folders;
       setFolders(fRes.data.folders);
       store.setUnreadCount?.(computeInboxUnreadCount(fRes.data.folders));
       const currentFolderId = activeFolderIdRef.current;
@@ -732,6 +740,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     if (nextId === activeFolderIdRef.current) return;
     detailReqIdRef.current += 1;
     activeFolderIdRef.current = nextId;
+    const isSent = foldersRef.current.find((f) => f.id === nextId)?.role === 'sent';
+    if (isSent) {
+      unreadOnlyRef.current = false;
+      triageFilterRef.current = '';
+      setUnreadOnly(false);
+      setTriageFilter('');
+    }
     setActiveFolderId(nextId);
     setSelectedId(null);
     setDetail(null);
@@ -877,6 +892,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     if (nav.view) setActiveTab(nav.view);
     if (nav.todaySubTab) setTodaySubTab(nav.todaySubTab);
     if (nav.openBriefing) setBriefingOpen(true);
+    if (nav.openComposeNew) {
+      setActiveTab('mail');
+      void openDraftFor('new');
+      return;
+    }
+    if (nav.openDrafts) {
+      setActiveTab('mail');
+      showDrafts();
+      return;
+    }
     if (nav.composeReplyMessageId) {
       setActiveTab('mail');
       void openDraftFor('reply', nav.composeReplyMessageId);
@@ -890,7 +915,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     if (nav.messageId) {
       openMessageFromOtherView(nav.folderId ?? '', nav.messageId);
     }
-  }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, snap.pendingNavigation, store]);
+  }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
 
   React.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
@@ -1231,15 +1256,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                   >
                     全部
                   </button>
-                  <button
-                    type="button"
-                    className="fmail-filter-pill"
-                    aria-pressed={unreadOnly}
-                    data-active={unreadOnly ? 'true' : 'false'}
-                    onClick={() => setUnreadOnly((prev) => !prev)}
-                  >
-                    未读
-                  </button>
+                  {activeFolder?.role !== 'sent' ? (
+                    <button
+                      type="button"
+                      className="fmail-filter-pill"
+                      aria-pressed={unreadOnly}
+                      data-active={unreadOnly ? 'true' : 'false'}
+                      onClick={() => setUnreadOnly((prev) => !prev)}
+                    >
+                      未读
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="fmail-filter-pill"
@@ -1290,12 +1317,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         </section>
         <section className="fmail-reader-col" aria-label="邮件阅读区">
           <Reader
+            store={store}
             message={detail}
             loading={loadingDetail}
             folderEmpty={!loadingList && messages.length === 0}
             supportsReadState={supportsReadState}
+            supportsAttachmentDownload={supportsAttachmentDownload}
+            supportsRecall={supportsRecall}
             togglingRead={togglingRead}
             onToggleRead={(msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)}
+            onRecallUpdated={(recall) => {
+              setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
+            }}
             triageBusy={triageBusy}
             onUpdateTriage={(msg, state) => void handleUpdateTriage(msg, state)}
             onSnoozePreset={(msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso)}

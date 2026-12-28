@@ -195,7 +195,7 @@ export function MailList({
               {prio || '全部'}
             </button>
           ))}
-          {onTriageFilterChange ? (
+          {onTriageFilterChange && activeFolderRole !== 'sent' ? (
             <>
               <button
                 type="button"

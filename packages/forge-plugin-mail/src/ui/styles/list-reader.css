@@ -631,3 +631,64 @@
   font: var(--fmail-font-caption);
   color: var(--fmail-text-tertiary);
 }
+
+.fmail-root .fmail-lightbox-modal {
+  width: min(840px, 100%);
+  max-height: 88%;
+  border: 0;
+  box-shadow: var(--dsw-elevation-panel);
+}
+
+.fmail-root .fmail-lightbox-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fmail-root .fmail-lightbox-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-lightbox-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fmail-root .fmail-lightbox-body {
+  flex: 1;
+  min-height: 220px;
+  max-height: 620px;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12px;
+  border-radius: var(--fmail-radius-md);
+  background: var(--fmail-surface-recessed);
+}
+
+.fmail-root .fmail-lightbox-img {
+  max-width: none;
+  height: auto;
+  border-radius: var(--fmail-radius-sm);
+}
+
+.fmail-root .fmail-lightbox-text {
+  width: 100%;
+  margin: 0;
+  font: var(--fmail-font-meta);
+  font-family: var(--fmail-font-mono);
+  color: var(--fmail-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-recall-recipients {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

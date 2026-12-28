@@ -3,15 +3,18 @@ import { injectPluginStyles, PluginErrorBoundary } from '@heluo/forge-ui/runtime
 import fuiTokensCss from '@heluo/forge-ui/tokens.css';
 import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
+import { AttachmentLightbox } from './ui/AttachmentLightbox.tsx';
 import { Compose } from './ui/Compose.tsx';
 import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
+import { GlobalSearchModal } from './ui/GlobalSearchModal.tsx';
 import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
 import { MAIL_AUTH_TURN_KEY, MailAuthTurnCard, mailAuthTurnDefinition, MailToolViewCard } from './ui/MailChatCards.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
+import { RecallModal } from './ui/RecallModal.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
 import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
@@ -788,16 +791,19 @@ export function apply(ctx: SlotContext): void {
 
 export {
   App,
+  AttachmentLightbox,
   Compose,
   ComposerCapsule,
   DraftsPanel,
   FolderPicker,
+  GlobalSearchModal,
   MailAuthOnboardingCard,
   MailAuthTurnCard,
   MailList,
   MailToolViewCard,
   QuickOverlay,
   Reader,
+  RecallModal,
   RecipientPicker,
   SendJobStatus,
   Settings,

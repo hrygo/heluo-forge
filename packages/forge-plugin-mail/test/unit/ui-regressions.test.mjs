@@ -775,7 +775,12 @@ test('D-01 & D-09 regression: Cmd/Ctrl+Enter only saves draft, floating compose 
   assert.ok(renderer.root.find((n) => n.type === 'h2').props.children === '全部回复');
   assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 0, 'reply_all with Cc must not auto-expand empty Bcc');
   assert.ok(renderer.root.findAll((n) => typeof n.props.children === 'string' && n.props.children.includes('修订')).length === 0);
-  assert.ok(renderer.root.findAll((n) => n.props.className === 'fmail-compose-hint-bar').length === 1, 'attachment keyword hint shown');
+  const warnBanner = renderer.root.findByProps({ 'data-testid': 'fmail-compose-presend-warnings' });
+  assert.ok(warnBanner, 'unified pre-send warning banner shown');
+  assert.ok(
+    warnBanner.findAll((n) => (Array.isArray(n.props?.children) ? n.props.children.join('') : String(n.props?.children ?? '')).includes('附件')).length > 0,
+    'attachment keyword hint shown',
+  );
 
   // Large Cc list collapses behind +2 人 · 展开 button.
   const expandCcChips = buttons(renderer).find((b) => Array.isArray(b.props.children) && b.props.children.join('').includes('+2 人'));

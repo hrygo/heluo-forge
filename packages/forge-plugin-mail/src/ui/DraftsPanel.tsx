@@ -37,6 +37,7 @@ export function DraftsPanel({
   onClose,
   onRetry,
 }: DraftsPanelProps) {
+  const [expandedRecipients, setExpandedRecipients] = React.useState<Record<string, boolean>>({});
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
   useModalFocus(true, dialogRef, closeRef, onClose);
@@ -85,6 +86,8 @@ export function DraftsPanel({
             {items.map((item) => {
               const locked = Boolean(item.lockedByJobId);
               const busyDiscard = discardingId === item.draftId;
+              const multiRecipients = Boolean(item.toSummary && /\s等\s\d+\s人/u.test(item.toSummary));
+              const recipientsOpen = Boolean(expandedRecipients[item.draftId]);
               return (
                 <li key={item.draftId} className="fmail-draft-row">
                   <button
@@ -99,23 +102,36 @@ export function DraftsPanel({
                     </span>
                     {item.snippet ? <span className="fmail-draft-snippet">{item.snippet}</span> : null}
                     <span className="fmail-draft-meta">
-                      {KIND_LABEL[item.kind] ?? item.kind}
-                      {item.toSummary ? ` · 致：${item.toSummary}` : ''}
-                      {locked ? ' · 发送处理中，暂不可编辑' : ' · 点击继续编辑'}
+                      <span className="fmail-badge">{KIND_LABEL[item.kind] ?? item.kind}</span>{' '}
+                      {locked ? <span className="fmail-badge" data-tone="warn">发送处理中</span> : null}
+                      {item.toSummary && (!multiRecipients || recipientsOpen) ? ` 致：${item.toSummary}` : ''}
+                      {locked ? ' · 暂不可编辑' : ' · 点击继续编辑'}
                     </span>
                   </button>
-                  {!locked && onDiscard ? (
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      data-variant="ghost"
-                      disabled={busyDiscard}
-                      aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
-                      onClick={() => onDiscard(item)}
-                    >
-                      {busyDiscard ? '舍弃中…' : '舍弃'}
-                    </button>
-                  ) : null}
+                  <div className="fmail-batch-actions">
+                    {multiRecipients ? (
+                      <button
+                        type="button"
+                        className="fmail-inline-link"
+                        aria-expanded={recipientsOpen}
+                        onClick={() => setExpandedRecipients((prev) => ({ ...prev, [item.draftId]: !prev[item.draftId] }))}
+                      >
+                        {recipientsOpen ? '收起收件人' : item.toSummary?.match(/等\s\d+\s人/u)?.[0] ?? '收件人'}
+                      </button>
+                    ) : null}
+                    {!locked && onDiscard ? (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="ghost"
+                        disabled={busyDiscard}
+                        aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
+                        onClick={() => onDiscard(item)}
+                      >
+                        {busyDiscard ? '舍弃中…' : '舍弃'}
+                      </button>
+                    ) : null}
+                  </div>
                 </li>
               );
             })}

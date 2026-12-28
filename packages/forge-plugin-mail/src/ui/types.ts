@@ -27,6 +27,8 @@ export interface BootstrapSnapshot {
     supportsSentLookup: boolean;
     supportsOab: boolean;
     supportsReadState?: boolean;
+    supportsAttachmentDownload?: boolean;
+    supportsRecall?: boolean;
   };
   settings: MailSettings | null;
   sync: { inFlight: boolean };
@@ -45,6 +47,8 @@ export interface MailPendingNavigation {
   todaySubTab?: 'today' | 'waiting' | 'following';
   openBriefing?: boolean;
   composeReplyMessageId?: string;
+  openComposeNew?: boolean;
+  openDrafts?: boolean;
 }
 
 export interface QuickSummaryItem {
@@ -54,6 +58,10 @@ export interface QuickSummaryItem {
   from: { name: string; email: string };
   receivedAt: string;
   isRead: boolean;
+  priority?: MailPriority;
+  hasAttachment?: boolean;
+  replied?: boolean;
+  direction?: 'inbound' | 'outbound';
 }
 
 export interface RelayBannerSnapshot {
@@ -68,10 +76,13 @@ export interface RelayBannerSnapshot {
 export interface QuickSummarySnapshot {
   counts: {
     unreadClean: number;
+    priorityUnread?: number;
     activeDrafts: number;
     pendingConfirmations: number;
     activeJobs: number;
+    outstandingCommitments?: number;
   };
+  briefingHeadline?: string;
   relayBanner: RelayBannerSnapshot | null;
   items: QuickSummaryItem[];
 }
@@ -136,10 +147,39 @@ export interface MailThreadItem {
   triageState: MailTriageState;
 }
 
+export interface MailRecallRecipientResult {
+  emailAddress: string;
+  status: number;
+  label?: string;
+}
+
+export interface MailRecallRequest {
+  id: string;
+  messageId: string;
+  state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'recall_unverified' | 'cancelled';
+  recipientsResult: MailRecallRecipientResult[];
+  errorCode: string | null;
+  requestedAt: string;
+  updatedAt: string;
+}
+
+export interface MailTemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  category?: string;
+  subjectPrefix?: string;
+  bodyTemplate?: string;
+  version?: number;
+  source: 'builtin' | 'custom';
+  updatedAt?: string;
+}
+
 export interface MailListItem {
   id: string;
   folderId: string;
   spamState: 'clean' | 'spam' | 'unknown';
+  direction?: 'inbound' | 'outbound';
   isRead: boolean;
   from: { name: string; email: string };
   toSummary?: string;
@@ -177,6 +217,7 @@ export interface MailDetail {
   undoExpiresAt?: string | null;
   threadId?: string | null;
   replied?: boolean;
+  recall?: MailRecallRequest | null;
 }
 
 export interface MailCommitmentReceipt {

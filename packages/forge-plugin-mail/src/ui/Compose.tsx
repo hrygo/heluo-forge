@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
+import { applySignatureToText, SIGNATURE_DELIMITER, stripSignatureFromText } from '../domain/signature.mjs';
 import { useModalFocus } from './use-modal-focus.ts';
-import type { DraftSnapshot, MailSharedStore, SendChallenge, SendJobSnapshot } from './types.ts';
+import type { DraftSnapshot, MailSharedStore, MailTemplateItem, SendChallenge, SendJobSnapshot } from './types.ts';
 
 export interface ComposeProps {
   draft: DraftSnapshot;
@@ -23,7 +24,82 @@ interface ComposeFields {
 
 const AUTOSAVE_IDLE_MS = 1000;
 const MAX_DRAFT_BYTES = 262_144;
-const ATTACHMENT_HINT_RE = /附件|附上|请查收|\battached\b|\battachment\b/iu;
+const DRAFT_BACKUP_PREFIX = 'fmail_draft_backup:';
+
+interface DraftBackupPayload extends ComposeFields {
+  savedAt: string;
+}
+
+function readDraftBackup(draftId: string): DraftBackupPayload | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(`${DRAFT_BACKUP_PREFIX}${draftId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DraftBackupPayload>;
+    if (!Array.isArray(parsed.to) || !Array.isArray(parsed.cc) || !Array.isArray(parsed.bcc)) return null;
+    return {
+      to: parsed.to.map(String),
+      cc: parsed.cc.map(String),
+      bcc: parsed.bcc.map(String),
+      subject: String(parsed.subject ?? ''),
+      text: String(parsed.text ?? ''),
+      savedAt: String(parsed.savedAt ?? ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeDraftBackup(draftId: string, fields: ComposeFields): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    const payload: DraftBackupPayload = { ...fields, savedAt: new Date().toISOString() };
+    sessionStorage.setItem(`${DRAFT_BACKUP_PREFIX}${draftId}`, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or restricted test environments.
+  }
+}
+
+function clearDraftBackup(draftId: string): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(`${DRAFT_BACKUP_PREFIX}${draftId}`);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function renderSafePlainPreview(rawText: string): React.ReactNode {
+  const normalized = rawText.replace(/\r\n/gu, '\n');
+  const quoteIdx = normalized.indexOf('\n\n---------- ');
+  const mainPart = quoteIdx >= 0 ? normalized.slice(0, quoteIdx) : normalized;
+  const quotePart = quoteIdx >= 0 ? normalized.slice(quoteIdx + 2) : '';
+  const sigIdx = mainPart.indexOf(SIGNATURE_DELIMITER);
+  const bodyPart = sigIdx >= 0 ? mainPart.slice(0, sigIdx) : mainPart;
+  const sigPart = sigIdx >= 0 ? mainPart.slice(sigIdx + SIGNATURE_DELIMITER.length) : '';
+  const paragraphs = bodyPart.split(/\n{2,}/u).filter((p) => p.length > 0);
+
+  return (
+    <div className="fmail-compose-preview" data-testid="fmail-compose-preview">
+      {paragraphs.length > 0 ? (
+        paragraphs.map((para, idx) => (
+          <p key={idx} className="fmail-compose-preview-para">{para}</p>
+        ))
+      ) : (
+        <p className="fmail-compose-preview-empty">暂无正文内容</p>
+      )}
+      {sigPart ? (
+        <div className="fmail-compose-preview-sig">
+          <div className="fmail-compose-preview-divider" aria-hidden="true" />
+          <pre className="fmail-compose-preview-pre">{sigPart}</pre>
+        </div>
+      ) : null}
+      {quotePart ? (
+        <blockquote className="fmail-compose-preview-quote">{quotePart}</blockquote>
+      ) : null}
+    </div>
+  );
+}
 
 function estimateUtf8Bytes(input: string): number {
   if (typeof TextEncoder === 'function') return new TextEncoder().encode(input).length;
@@ -100,6 +176,16 @@ export function Compose({
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = React.useState('');
   const [applyingTemplate, setApplyingTemplate] = React.useState(false);
+  const [viewMode, setViewMode] = React.useState<'write' | 'preview'>('write');
+  const [includeSignature, setIncludeSignature] = React.useState(() => initialDraft.text.includes(SIGNATURE_DELIMITER));
+  const [builtinTemplates, setBuiltinTemplates] = React.useState<MailTemplateItem[]>([]);
+  const [customTemplates, setCustomTemplates] = React.useState<MailTemplateItem[]>([]);
+  const templatesLoadedRef = React.useRef(false);
+  const [pendingBackup, setPendingBackup] = React.useState<DraftBackupPayload | null>(() => {
+    const existing = readDraftBackup(initialDraft.draftId);
+    if (!existing) return null;
+    return sameFields(existing, fieldsOf(initialDraft)) ? null : existing;
+  });
   const toPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const ccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
@@ -116,12 +202,44 @@ export function Compose({
 
   const fields: ComposeFields = { to, cc, bcc, subject, text };
   const dirty = !sameFields(fields, savedFields);
-  const hasAttachmentKeyword = ATTACHMENT_HINT_RE.test(subject) || ATTACHMENT_HINT_RE.test(text);
   const bodyBytes = estimateUtf8Bytes(subject) + estimateUtf8Bytes(text);
   const overCapacity = bodyBytes > MAX_DRAFT_BYTES;
   const nearCapacity = bodyBytes > MAX_DRAFT_BYTES * 0.8;
   const fromAddress = initialDraft.from || store.getSnapshot?.().bootstrap?.auth?.email || '';
+  const signatureText = (store.getSnapshot?.().bootstrap?.settings?.signatureText ?? '').trim();
   const totalRecipients = to.length + cc.length + bcc.length;
+
+  const ensureTemplatesLoaded = React.useCallback(() => {
+    if (templatesLoadedRef.current) return;
+    templatesLoadedRef.current = true;
+    void store.apiFetch<{
+      templates?: Array<{ id: string; name: string; description: string }>;
+      builtin?: MailTemplateItem[];
+      custom?: MailTemplateItem[];
+    }>('/templates').then((res) => {
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        templatesLoadedRef.current = false;
+        return;
+      }
+      const builtins = res.data.builtin ?? (res.data.templates ?? []).map((t) => ({ ...t, source: 'builtin' as const }));
+      setBuiltinTemplates(builtins);
+      setCustomTemplates(res.data.custom ?? []);
+    }).catch(() => {
+      templatesLoadedRef.current = false;
+    });
+  }, [store]);
+
+  React.useEffect(() => {
+    if (sessionExpired) {
+      clearDraftBackup(draftId);
+      setPendingBackup(null);
+      return;
+    }
+    if (dirty && !pendingBackup) {
+      writeDraftBackup(draftId, { to, cc, bcc, subject, text });
+    }
+  }, [bcc, cc, dirty, draftId, pendingBackup, sessionExpired, subject, text, to]);
 
   function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
     setNotice(message);
@@ -157,6 +275,8 @@ export function Compose({
         });
         setLastSavedLabel(formatSavedTime(Date.now()));
         setAutoSavePaused(false);
+        clearDraftBackup(draftId);
+        setPendingBackup(null);
         setStatus(silent ? '' : '已保存草稿', silent ? 'idle' : 'success');
         return { ok: true as const, revision: res.data.revision, digest: res.data.draftDigest };
       }
@@ -285,6 +405,7 @@ export function Compose({
           digest: saved.digest,
         });
       } else {
+        clearDraftBackup(draftId);
         onJobCreated({
           id: res.data.sendJobId,
           state: res.data.state,
@@ -315,6 +436,7 @@ export function Compose({
         },
       );
       if (res.ok) {
+        clearDraftBackup(draftId);
         setConfirmation(null);
         onJobCreated({
           id: res.data.sendJobId,
@@ -366,6 +488,7 @@ export function Compose({
         setStatus('舍弃草稿失败，请稍后重试。', 'error');
         return;
       }
+      clearDraftBackup(draftId);
       onClose();
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -410,12 +533,15 @@ export function Compose({
     if (!templateId || applyingTemplate) return;
     setApplyingTemplate(true);
     try {
-      const res = await store.apiFetch<{ text: string; templateId: string }>('/templates/apply', {
+      const res = await store.apiFetch<{ text: string; templateId: string; subjectPrefix?: string }>('/templates/apply', {
         method: 'POST',
-        body: JSON.stringify({ templateId, text, includeSignature: true }),
+        body: JSON.stringify({ templateId, text, includeSignature }),
       });
       if (res.ok) {
         setText(res.data.text);
+        if (res.data.subjectPrefix && !subject.startsWith(res.data.subjectPrefix)) {
+          setSubject(`${res.data.subjectPrefix}${subject}`);
+        }
         setStatus('已套用办公模板（仅更新正文，不发送邮件）', 'success');
       } else {
         setStatus('套用模板失败，请稍后重试', 'error');
@@ -423,6 +549,26 @@ export function Compose({
     } finally {
       if (mountedRef.current) setApplyingTemplate(false);
     }
+  }
+
+  function handleToggleSignature(nextChecked: boolean) {
+    setIncludeSignature(nextChecked);
+    if (!signatureText) return;
+    setText((prev) => (nextChecked ? applySignatureToText(prev, signatureText) : stripSignatureFromText(prev)));
+  }
+
+  function handleRestoreBackup() {
+    if (!pendingBackup) return;
+    setTo(pendingBackup.to);
+    setCc(pendingBackup.cc);
+    setBcc(pendingBackup.bcc);
+    if (pendingBackup.cc.length > 0) setShowCc(true);
+    if (pendingBackup.bcc.length > 0) setShowBcc(true);
+    setSubject(pendingBackup.subject);
+    setText(pendingBackup.text);
+    setIncludeSignature(pendingBackup.text.includes(SIGNATURE_DELIMITER));
+    setPendingBackup(null);
+    setStatus('已恢复本地暂存内容', 'success');
   }
 
   const contextEmails = [...to, ...cc];
@@ -450,13 +596,28 @@ export function Compose({
             aria-label="套用办公模板"
             value={selectedTemplateId}
             disabled={applyingTemplate || saving || submitting || sessionExpired}
+            onFocus={ensureTemplatesLoaded}
+            onPointerDown={ensureTemplatesLoaded}
             onChange={(e) => void handleApplyTemplate(e.target.value)}
           >
             <option value="">办公模板…</option>
-            <option value="office-standard">日常正式办公</option>
-            <option value="office-notice">通知与提醒</option>
-            <option value="office-minutes">会议纪要与进展</option>
-            <option value="business-formal">正式商务邮件</option>
+            <optgroup label="内置模板">
+              {(builtinTemplates.length > 0 ? builtinTemplates : [
+                { id: 'office-standard', name: '日常正式办公' },
+                { id: 'office-notice', name: '通知与提醒' },
+                { id: 'office-minutes', name: '会议纪要与进展' },
+                { id: 'business-formal', name: '正式商务邮件' },
+              ]).map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+              ))}
+            </optgroup>
+            {customTemplates.length > 0 ? (
+              <optgroup label="自定义模板">
+                {customTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
+                ))}
+              </optgroup>
+            ) : null}
           </select>
           <button
             type="button"
@@ -475,11 +636,43 @@ export function Compose({
         </div>
       </div>
 
-      {draftWarnings.some((w) => w.code !== 'MISSING_ATTACHMENT' && w.code !== 'EMPTY_SUBJECT') ? (
+      {pendingBackup ? (
+        <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-compose-restore-banner">
+          <span>检测到未同步的本地暂存草稿，是否恢复？</span>
+          <span className="fmail-batch-actions">
+            <button type="button" className="fmail-inline-link" onClick={handleRestoreBackup}>
+              恢复本地暂存
+            </button>
+            <button
+              type="button"
+              className="fmail-inline-link"
+              onClick={() => {
+                clearDraftBackup(draftId);
+                setPendingBackup(null);
+              }}
+            >
+              忽略
+            </button>
+          </span>
+        </div>
+      ) : null}
+
+      {draftWarnings.length > 0 ? (
         <div className="fmail-warning-banner" role="status" data-testid="fmail-compose-presend-warnings">
-          {draftWarnings
-            .filter((w) => w.code !== 'MISSING_ATTACHMENT' && w.code !== 'EMPTY_SUBJECT')
-            .map((w) => <span key={w.code}>• {w.message}</span>)}
+          {draftWarnings.map((w) => (
+            <div key={w.code} className="fmail-wb-item-head">
+              <span>• {w.message}</span>
+              {w.code === 'MISSING_ATTACHMENT' ? (
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  onClick={() => setAttachmentHintDismissed(true)}
+                >
+                  知道了
+                </button>
+              ) : null}
+            </div>
+          ))}
         </div>
       ) : null}
 
@@ -557,26 +750,50 @@ export function Compose({
         </div>
       </div>
 
-      {hasAttachmentKeyword && !attachmentHintDismissed ? (
-        <div className="fmail-compose-hint-bar" role="status">
-          <span>当前版本暂不支持附件，请核对正文后继续发送。</span>
+      <div className="fmail-compose-mode-bar">
+        <div className="fmail-workspace-tabs" role="tablist" aria-label="正文编辑模式">
           <button
             type="button"
-            className="fmail-inline-link"
-            onClick={() => setAttachmentHintDismissed(true)}
+            role="tab"
+            aria-selected={viewMode === 'write'}
+            className="fmail-workspace-tab"
+            data-active={viewMode === 'write' ? 'true' : 'false'}
+            onClick={() => setViewMode('write')}
           >
-            知道了
+            编辑
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === 'preview'}
+            className="fmail-workspace-tab"
+            data-active={viewMode === 'preview' ? 'true' : 'false'}
+            onClick={() => setViewMode('preview')}
+          >
+            预览
           </button>
         </div>
-      ) : null}
+        {signatureText ? (
+          <label className="fmail-compose-sig-toggle">
+            <input
+              type="checkbox"
+              checked={includeSignature}
+              onChange={(e) => handleToggleSignature(e.target.checked)}
+            />
+            附带签名
+          </label>
+        ) : null}
+      </div>
 
-      <textarea
-        className="fmail-compose-textarea"
-        aria-label="邮件正文"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        placeholder="输入纯文本正文…"
-      />
+      {viewMode === 'write' ? (
+        <textarea
+          className="fmail-compose-textarea"
+          aria-label="邮件正文"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="输入纯文本正文…"
+        />
+      ) : renderSafePlainPreview(text)}
 
       <div className="fmail-compose-foot">
         <div className="fmail-compose-status-group">
@@ -600,6 +817,7 @@ export function Compose({
             className="fmail-btn"
             data-variant="primary"
             disabled={saving || submitting || sessionExpired || overCapacity}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => void handleSend()}
           >
             发送
