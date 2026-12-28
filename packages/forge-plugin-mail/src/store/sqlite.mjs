@@ -5,7 +5,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { ACCOUNT_PURGE_ORDER, SCHEMA_V1_DDL, SCHEMA_VERSION } from './migrations.mjs';
+import { ACCOUNT_PURGE_ORDER, migrateV1ToV2, SCHEMA_V1_DDL, SCHEMA_VERSION } from './migrations.mjs';
 
 export class MailStoreError extends Error {
   constructor(code, message) {
@@ -128,12 +128,20 @@ export function migrateDatabase(db) {
 
     if (currentVersion < 1) {
       db.exec(SCHEMA_V1_DDL);
+      migrateV1ToV2(db);
+      db.prepare(
+        "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      ).run(String(SCHEMA_VERSION));
+    } else if (currentVersion < 2) {
+      db.exec(SCHEMA_V1_DDL);
+      migrateV1ToV2(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
     } else {
-      // Ensure idempotency even if called on an already migrated v1 DB.
+      // Ensure idempotency even if called on an already migrated v2 DB.
       db.exec(SCHEMA_V1_DDL);
+      migrateV1ToV2(db);
     }
 
     return SCHEMA_VERSION;

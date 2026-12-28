@@ -16,6 +16,7 @@ export const UNAVAILABLE_CAPABILITIES = Object.freeze({
   supportsFolderRole: false,
   supportsSentLookup: false,
   supportsOab: false,
+  supportsReadState: false,
   reason: 'transport-unavailable',
 });
 
@@ -26,6 +27,7 @@ export function createUnavailableTransport(reason = 'transport-unavailable') {
       supportsFolderRole: false,
       supportsSentLookup: false,
       supportsOab: false,
+      supportsReadState: false,
       reason,
     }),
     async syncFolders() {
@@ -39,6 +41,11 @@ export function createUnavailableTransport(reason = 'transport-unavailable') {
       throw err;
     },
     async readMessage() {
+      const err = new Error('transport unavailable');
+      err.code = 'TRANSPORT_UNAVAILABLE';
+      throw err;
+    },
+    async updateReadState() {
       const err = new Error('transport unavailable');
       err.code = 'TRANSPORT_UNAVAILABLE';
       throw err;

@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040H |
 | 文档名称 | 模块 8：Stage 1（V1.0）基础邮件闭环实施合同 |
-| 版本 | V1.0.2 |
+| 版本 | V1.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -154,13 +154,14 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 | Method & path | 请求 / 响应关键字段 | 约束 |
 | --- | --- | --- |
-| `GET /bootstrap` | → `{account,bound,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities,settings,sync}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`auth.state` 为 `needs-login`/`authorizing`/`connected`/`unavailable`，不含任何凭据；Client 首次响应前只在本地渲染 `checking` 骨架 |
+| `GET /bootstrap` | → `{account,bound,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities:{supportsFolderRole,supportsSentLookup,supportsOab,supportsReadState},settings,sync,unreadCount}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`auth.state` 为 `needs-login`/`authorizing`/`connected`/`unavailable`，不含任何凭据；`unreadCount` 为当前已连接账号收件箱未读合计数（未知或未连接时为 `null`）；Client 首次响应前只在本地渲染 `checking` 骨架 |
 | `POST /auth/start` | `{revalidate?: boolean}` → `202 {auth}`（`state:'authorizing'`）；已连接默认返回 `200 {auth}`，`revalidate: true` 时重新进入 `authorizing` | 仅 IAM 主体当前唯一账号；从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；其他 `unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对其提供登录按钮 |
 | `POST /auth/cancel` | `{}` → `200 {auth}` | 幂等取消当前 `authorizing` attempt；仅影响当前 IAM 主体的连接，不改变 `needs-login`/`connected` 的已落盘会话 |
-| `POST /sync` | `{folderId?}` → `{started,syncToken}` 或同步结果摘要 | 每账号单在途；不替代读取授权 |
-| `GET /folders` | → `{folders:[{id,name,role,unreadCount?}]}` | 只返回当前 account |
-| `GET /messages?folder=&cursor=&limit=` | → `{items:[{id,folderId,spamState,isRead,from,subject,snippet,receivedAt,hasHtml}],nextCursor}` | `limit` 默认 50 最大 100；`spamState` 仅受控枚举 |
-| `GET /messages/:id` | → `{id,spamState,isRead,headersWhitelist,subject,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},attachments:[]}` | HTML 由 Host 净化并注入白名单 CSP `<meta>` 供 `srcdoc` 渲染（或凭短时一次性 `viewToken` 读取 `/messages/:id/view`）；V1 无附件正文 |
+| `POST /sync` | `{folderId?,cursor?}` → `{started,syncToken,folderCount,messageCount,nextCursor?,updatedAt}` | 每账号单在途；传入 `cursor` 时必须同时提供 `folderId`，用于增量翻页拉取服务端更早邮件并更新 `mail_folder.sync_cursor`；不替代读取授权 |
+| `GET /folders` | → `{folders:[{id,name,role,unreadCount?,syncCursor?}]}` | 只返回当前 account，按用户心智顺序（收件箱 → 草稿箱 → 已发送 → 归档/自定义 → 已删除 → 垃圾/病毒）排序；`syncCursor` 非空表示服务端仍有更早分页 |
+| `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=` | → `{items:[{id,folderId,spamState,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml}],nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符，仅匹配当前账号 `subject`/`from`/`to`/`snippet`；`unreadOnly`/`hasAttachment` 为受控布尔筛选；`toSummary` 供已发送文件夹展示收件人摘要；`spamState` 仅受控枚举 |
+| `GET /messages/:id` | → `{id,spamState,isRead,headersWhitelist,subject,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind}]}` | HTML 由 Host 净化并注入白名单 CSP `<meta>` 供 `srcdoc` 渲染（旧缓存自动就地升级）；返回只读附件元数据（`kind: "attachment\|inline\|trs"`），Stage 1.x 不下载附件二进制正文 |
+| `POST /messages/:id/read-state` | `{isRead:boolean}` → `{id,isRead,folderId,folderUnreadCount,inboxUnreadCount}` | 同源 + CSRF；经传输端口写回服务端已读状态并原子更新本地 `mail_message.is_read` 与 `mail_folder.unread_count`、记零正文审计；传输不支持时返回 `503 TRANSPORT_UNAVAILABLE` |
 | `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,subject,updatedAt}],nextCursor}` | 列出当前账号草稿，供恢复未发草稿与状态展示 |
 | `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text}` → `{draftId,revision,draftDigest}` | 纯文本；支持 `reply_all`；地址规范化且重复拒绝；来源为 `spam` 拒绝 |
 | `GET /drafts/:id` | → Host 快照含 `revision`、`draftDigest`、`lockedByJobId?` 与可编辑字段 | 仅当前账号草稿 |
@@ -290,6 +291,8 @@ CREATE TABLE mail_message (
   body_text TEXT,
   body_html_sanitized TEXT,
   raw_headers_whitelist_json TEXT NOT NULL CHECK(json_valid(raw_headers_whitelist_json) = 1),
+  has_attachment INTEGER NOT NULL DEFAULT 0 CHECK(has_attachment IN (0, 1)),
+  attachments_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(attachments_json) = 1),
   updated_at TEXT NOT NULL,
   PRIMARY KEY(account_id, message_id),
   UNIQUE(account_id, ingest_seq),

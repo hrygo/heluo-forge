@@ -10,10 +10,16 @@
  */
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
+import { appendAuditEvent } from './domain/audit.mjs';
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
-import { extractPlainTextFromHtml, sanitizeEmailHtml } from './domain/html-sanitizer.mjs';
+import {
+  extractPlainTextFromHtml,
+  needsSanitizedHtmlUpgrade,
+  sanitizeEmailHtml,
+  upgradeSanitizedEmailHtml,
+} from './domain/html-sanitizer.mjs';
 import { syncOabContacts } from './domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from './domain/protected-recipients.mjs';
 import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinator.mjs';
@@ -35,11 +41,84 @@ import {
   writeJson,
 } from './http-utils.mjs';
 import { resolveIamIdentity } from './identity.mjs';
-import { ensureAccountBinding, toIsoUtc } from './store/sqlite.mjs';
+import { ensureAccountBinding, toIsoUtc, withImmediateTransaction } from './store/sqlite.mjs';
 import { createSyncRunner } from './sync-runner.mjs';
 import { MailError, toErrorResponse } from './transport/error-map.mjs';
 
 export { CSRF_HEADER, MAIL_API_PREFIX, MAX_REQUEST_BODY_BYTES };
+
+const COMPLETE_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-zA-Z]{2,}$/u;
+
+function extractAddrToken(entry) {
+  if (typeof entry !== 'string') return '';
+  const trimmed = entry.trim();
+  const lt = trimmed.lastIndexOf('<');
+  const gt = trimmed.lastIndexOf('>');
+  if (lt >= 0 && gt > lt) return trimmed.slice(lt + 1, gt).trim();
+  return trimmed;
+}
+
+/**
+ * Detect Coremail list-summary address arrays truncated mid-address or at the
+ * ~240-byte summary ceiling before detail hydration supplied authoritative headers.
+ */
+function looksTruncatedAddressList(list, headers) {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  for (const entry of list) {
+    const addr = extractAddrToken(entry);
+    if (!COMPLETE_EMAIL_RE.test(addr)) return true;
+  }
+  const hasHeaders = headers && typeof headers === 'object' && Object.keys(headers).length > 0;
+  return !hasHeaders && JSON.stringify(list).length >= 230;
+}
+
+function escapeSqlLike(term) {
+  return String(term).replace(/[\\%_]/gu, (ch) => `\\${ch}`);
+}
+
+function formatToSummary(toJson) {
+  const list = safeJsonArray(toJson);
+  if (list.length === 0) return '';
+  const first = String(list[0] ?? '').trim();
+  const lt = first.lastIndexOf('<');
+  const gt = first.lastIndexOf('>');
+  let label = first;
+  if (lt > 0 && gt > lt) {
+    label = first.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || first.slice(lt + 1, gt).trim();
+  } else if (lt === 0 && gt > lt) {
+    label = first.slice(1, gt).trim();
+  }
+  return list.length > 1 ? `${label} 等 ${list.length} 人` : label;
+}
+
+function queryInboxUnreadCount(db, accountId) {
+  const row = db.prepare(
+    `SELECT SUM(unread_count) AS total, COUNT(unread_count) AS known
+     FROM mail_folder
+     WHERE account_id = ? AND role = 'inbox'`,
+  ).get(accountId);
+  return row && Number(row.known ?? 0) > 0 ? Number(row.total ?? 0) : null;
+}
+
+const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
+
+function sanitizeAttachmentList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const kind = VALID_ATTACHMENT_KINDS.has(item.kind) ? item.kind : (item.isInline ? 'inline' : 'attachment');
+    out.push({
+      id: typeof item.id === 'string' && item.id !== '' ? item.id.slice(0, 256) : `att_${out.length}`,
+      fileName: typeof item.fileName === 'string' && item.fileName !== '' ? item.fileName.slice(0, 256) : '未命名附件',
+      mimeType: typeof item.mimeType === 'string' && item.mimeType !== '' ? item.mimeType.slice(0, 128) : 'application/octet-stream',
+      byteSize: Math.max(0, Number(item.byteSize ?? 0) || 0),
+      isInline: kind === 'inline' || item.isInline === true,
+      kind,
+    });
+  }
+  return out;
+}
 
 /**
  * Create the HTTP request handler for `/mail/v1`.
@@ -163,9 +242,11 @@ export function createMailApiHandler({
             supportsFolderRole: Boolean(transport?.capabilities?.supportsFolderRole),
             supportsSentLookup: Boolean(transport?.capabilities?.supportsSentLookup),
             supportsOab: Boolean(transport?.capabilities?.supportsOab),
+            supportsReadState: Boolean(transport?.capabilities?.supportsReadState),
           },
           settings,
           sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
+          unreadCount: bound && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
         });
       }
 
@@ -208,13 +289,22 @@ export function createMailApiHandler({
       // 4. POST /sync
       if (method === 'POST' && pathname === '/sync') {
         const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['folderId']));
+        assertOnlyKeys(body, new Set(['folderId', 'cursor']));
         if (body.folderId !== undefined && body.folderId !== null && (typeof body.folderId !== 'string' || body.folderId.trim() === '')) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'folderId' } });
+        }
+        if (body.cursor !== undefined && body.cursor !== null && (typeof body.cursor !== 'string' || body.cursor.trim() === '' || body.cursor.trim().length > 64)) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'cursor' } });
+        }
+        const folderId = typeof body.folderId === 'string' ? body.folderId.trim() : null;
+        const cursor = typeof body.cursor === 'string' ? body.cursor.trim() : null;
+        if (cursor && !folderId) {
           throw new MailError('INVALID_INPUT', { details: { field: 'folderId' } });
         }
         const result = await syncAccountMailbox({
           accountId,
-          folderId: typeof body.folderId === 'string' ? body.folderId.trim() : null,
+          folderId,
+          cursor,
         });
         return writeJson(res, 200, result);
       }
@@ -222,10 +312,21 @@ export function createMailApiHandler({
       // 5. GET /folders
       if (method === 'GET' && pathname === '/folders') {
         const rows = db.prepare(
-          `SELECT folder_id AS id, display_name AS name, role, unread_count AS unreadCount
+          `SELECT folder_id AS id, display_name AS name, role, unread_count AS unreadCount, sync_cursor AS syncCursor
            FROM mail_folder
            WHERE account_id = ?
-           ORDER BY CASE role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 WHEN 'archive' THEN 2 WHEN 'spam' THEN 3 ELSE 4 END, display_name ASC`,
+           ORDER BY
+             CASE
+               WHEN role = 'inbox' THEN 0
+               WHEN folder_id = '2' OR display_name = '草稿箱' THEN 1
+               WHEN role = 'sent' THEN 2
+               WHEN role = 'archive' THEN 3
+               WHEN folder_id = '4' OR display_name = '已删除' THEN 5
+               WHEN role = 'spam' THEN
+                 CASE WHEN folder_id = '6' OR display_name LIKE '%病毒%' THEN 7 ELSE 6 END
+               ELSE 4
+             END,
+             display_name ASC`,
         ).all(accountId);
         return writeJson(res, 200, {
           folders: rows.map((r) => ({
@@ -233,6 +334,7 @@ export function createMailApiHandler({
             name: r.name,
             role: r.role,
             ...(r.unreadCount !== null && r.unreadCount !== undefined ? { unreadCount: Number(r.unreadCount) } : {}),
+            ...(r.syncCursor ? { syncCursor: String(r.syncCursor) } : {}),
           })),
         });
       }
@@ -242,6 +344,15 @@ export function createMailApiHandler({
         const folder = rawUrl.searchParams.get('folder') ?? '';
         const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
         const offset = parseNonNegativeIntParam(rawUrl.searchParams.get('cursor'), { fallback: 0, field: 'cursor' });
+        const rawQ = rawUrl.searchParams.get('q') ?? '';
+        const q = rawQ.trim();
+        if (q.length > 64) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'q' } });
+        }
+        const unreadOnlyParam = rawUrl.searchParams.get('unreadOnly');
+        const unreadOnly = unreadOnlyParam === '1' || unreadOnlyParam === 'true';
+        const hasAttachmentParam = rawUrl.searchParams.get('hasAttachment');
+        const hasAttachmentOnly = hasAttachmentParam === '1' || hasAttachmentParam === 'true';
 
         const params = [accountId];
         let where = 'account_id = ?';
@@ -249,9 +360,21 @@ export function createMailApiHandler({
           where += ' AND folder_id = ?';
           params.push(folder);
         }
+        if (q !== '') {
+          const pattern = `%${escapeSqlLike(q)}%`;
+          where += " AND (subject LIKE ? ESCAPE '\\' OR COALESCE(from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(from_addr, '') LIKE ? ESCAPE '\\' OR to_json LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\')";
+          params.push(pattern, pattern, pattern, pattern, pattern);
+        }
+        if (unreadOnly) {
+          where += ' AND is_read = 0';
+        }
+        if (hasAttachmentOnly) {
+          where += ' AND has_attachment = 1';
+        }
         const rows = db.prepare(
           `SELECT message_id AS id, folder_id AS folderId, spam_state AS spamState,
                   is_read AS isRead, from_name AS fromName, from_addr AS fromAddr,
+                  to_json AS toJson, has_attachment AS hasAttachment,
                   subject, snippet, received_at AS receivedAt,
                   (body_html_sanitized IS NOT NULL) AS hasHtml
            FROM mail_message
@@ -268,6 +391,8 @@ export function createMailApiHandler({
             spamState: r.spamState,
             isRead: r.isRead === 1,
             from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+            toSummary: formatToSummary(r.toJson),
+            hasAttachment: r.hasAttachment === 1,
             subject: r.subject,
             snippet: r.snippet,
             receivedAt: r.receivedAt,
@@ -275,6 +400,72 @@ export function createMailApiHandler({
           })),
           nextCursor: hasMore ? String(offset + limit) : null,
         });
+      }
+
+      // 6b. POST /messages/:id/read-state
+      const readStateMatch = /^\/messages\/([^/]+)\/read-state$/u.exec(pathname);
+      if (method === 'POST' && readStateMatch) {
+        const messageId = safeDecodeParam(readStateMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['isRead']));
+        if (typeof body.isRead !== 'boolean') {
+          throw new MailError('INVALID_INPUT', { details: { field: 'isRead' } });
+        }
+        const row = db.prepare(
+          'SELECT message_id, folder_id, server_mid, is_read FROM mail_message WHERE account_id = ? AND message_id = ?',
+        ).get(accountId, messageId);
+        if (!row) throw new MailError('NOT_FOUND');
+        if (
+          !transport?.capabilities?.available
+          || !transport.capabilities.supportsReadState
+          || typeof transport.updateReadState !== 'function'
+        ) {
+          throw new MailError('TRANSPORT_UNAVAILABLE');
+        }
+        const changed = (row.is_read === 1) !== body.isRead;
+        if (changed) {
+          await transport.updateReadState({
+            accountId,
+            serverMid: row.server_mid,
+            isRead: body.isRead,
+          });
+        }
+        const nowIso = toIsoUtc(clock());
+        const result = withImmediateTransaction(db, () => {
+          db.prepare(
+            'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ?',
+          ).run(body.isRead ? 1 : 0, nowIso, accountId, messageId);
+          if (changed) {
+            const delta = body.isRead ? -1 : 1;
+            db.prepare(
+              `UPDATE mail_folder
+               SET unread_count = CASE WHEN unread_count IS NULL THEN NULL ELSE MAX(0, unread_count + ?) END,
+                   updated_at = ?
+               WHERE account_id = ? AND folder_id = ?`,
+            ).run(delta, nowIso, accountId, row.folder_id);
+          }
+          appendAuditEvent(db, {
+            at: nowIso,
+            accountId,
+            actorEvent: 'user',
+            action: 'message.read_state',
+            outcome: 'ok',
+            count: body.isRead ? 1 : 0,
+          });
+          const folderRow = db.prepare(
+            'SELECT unread_count AS unreadCount FROM mail_folder WHERE account_id = ? AND folder_id = ?',
+          ).get(accountId, row.folder_id);
+          return {
+            id: messageId,
+            isRead: body.isRead,
+            folderId: row.folder_id,
+            folderUnreadCount: folderRow?.unreadCount !== null && folderRow?.unreadCount !== undefined
+              ? Number(folderRow.unreadCount)
+              : null,
+            inboxUnreadCount: queryInboxUnreadCount(db, accountId),
+          };
+        });
+        return writeJson(res, 200, result);
       }
 
       // 7. GET /messages/:id
@@ -286,9 +477,16 @@ export function createMailApiHandler({
         ).get(accountId, messageId);
         if (!row) throw new MailError('NOT_FOUND');
 
+        const existingTo = safeJsonArray(row.to_json);
+        const existingCc = safeJsonArray(row.cc_json);
+        const existingHeaders = safeJsonObject(row.raw_headers_whitelist_json);
+        const existingAttachments = safeJsonArray(row.attachments_json);
+        const needsBody = row.body_html_sanitized === null && row.body_text === null;
+        const needsAddressRepair = looksTruncatedAddressList(existingTo, existingHeaders)
+          || looksTruncatedAddressList(existingCc, existingHeaders);
+        const needsAttachments = Number(row.has_attachment ?? 0) === 1 && existingAttachments.length === 0;
         if (
-          row.body_html_sanitized === null
-          && row.body_text === null
+          (needsBody || needsAddressRepair || needsAttachments)
           && row.server_mid
           && transport?.capabilities?.available
           && typeof transport.readMessage === 'function'
@@ -296,35 +494,42 @@ export function createMailApiHandler({
           const detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
           if (detail && typeof detail === 'object') {
             const rawHtml = typeof detail.bodyHtml === 'string' && detail.bodyHtml !== '' ? detail.bodyHtml : null;
-            const sanitizedHtml = rawHtml ? sanitizeEmailHtml(rawHtml) : null;
+            const sanitizedHtml = rawHtml ? sanitizeEmailHtml(rawHtml) : row.body_html_sanitized;
             let bodyText = typeof detail.bodyText === 'string' && detail.bodyText !== '' ? detail.bodyText : null;
             if (bodyText === null && rawHtml !== null) {
               bodyText = extractPlainTextFromHtml(rawHtml);
             }
-            const existingTo = safeJsonArray(row.to_json);
-            const existingCc = safeJsonArray(row.cc_json);
-            const existingHeaders = safeJsonObject(row.raw_headers_whitelist_json);
-            const nextTo = existingTo.length === 0 && Array.isArray(detail.to) && detail.to.length > 0
+            if (bodyText === null) bodyText = row.body_text;
+            const nextTo = Array.isArray(detail.to) && detail.to.length > 0
               ? detail.to
               : existingTo;
-            const nextCc = existingCc.length === 0 && Array.isArray(detail.cc) && detail.cc.length > 0
+            const nextCc = Array.isArray(detail.cc) && detail.cc.length > 0
               ? detail.cc
               : existingCc;
-            const nextHeaders = Object.keys(existingHeaders).length === 0
-              && detail.headersWhitelist && typeof detail.headersWhitelist === 'object'
+            const nextHeaders = detail.headersWhitelist && typeof detail.headersWhitelist === 'object'
               && Object.keys(detail.headersWhitelist).length > 0
               ? detail.headersWhitelist
               : existingHeaders;
+            const nextAttachments = Array.isArray(detail.attachments)
+              ? sanitizeAttachmentList(detail.attachments)
+              : existingAttachments;
+            const nextHasAttachment = (detail.hasAttachment || nextAttachments.length > 0 || Number(row.has_attachment ?? 0) === 1) ? 1 : 0;
             const nextFromName = row.from_name || (typeof detail.fromName === 'string' && detail.fromName !== '' ? detail.fromName : null);
             const nextFromAddr = row.from_addr || (typeof detail.fromAddr === 'string' && detail.fromAddr !== '' ? detail.fromAddr.trim().toLowerCase() : null);
             const nextSentAt = row.sent_at || (typeof detail.sentAt === 'string' && detail.sentAt !== '' ? detail.sentAt : null);
-            const hasBody = sanitizedHtml !== null || bodyText !== null;
-            if (hasBody || nextTo !== existingTo || nextCc !== existingCc || nextHeaders !== existingHeaders) {
+            const bodyChanged = sanitizedHtml !== row.body_html_sanitized || bodyText !== row.body_text;
+            const toChanged = JSON.stringify(nextTo) !== JSON.stringify(existingTo);
+            const ccChanged = JSON.stringify(nextCc) !== JSON.stringify(existingCc);
+            const headersChanged = JSON.stringify(nextHeaders) !== JSON.stringify(existingHeaders);
+            const attachmentsChanged = JSON.stringify(nextAttachments) !== JSON.stringify(existingAttachments)
+              || nextHasAttachment !== Number(row.has_attachment ?? 0);
+            if (bodyChanged || toChanged || ccChanged || headersChanged || attachmentsChanged) {
               const nowIso = toIsoUtc(clock());
               db.prepare(
                 `UPDATE mail_message
                  SET from_name = ?, from_addr = ?, to_json = ?, cc_json = ?, sent_at = ?,
-                     body_text = ?, body_html_sanitized = ?, raw_headers_whitelist_json = ?, updated_at = ?
+                     body_text = ?, body_html_sanitized = ?, raw_headers_whitelist_json = ?,
+                     has_attachment = ?, attachments_json = ?, updated_at = ?
                  WHERE account_id = ? AND message_id = ?`,
               ).run(
                 nextFromName,
@@ -335,6 +540,8 @@ export function createMailApiHandler({
                 bodyText,
                 sanitizedHtml,
                 JSON.stringify(nextHeaders),
+                nextHasAttachment,
+                JSON.stringify(nextAttachments),
                 nowIso,
                 accountId,
                 messageId,
@@ -349,10 +556,23 @@ export function createMailApiHandler({
                 body_text: bodyText,
                 body_html_sanitized: sanitizedHtml,
                 raw_headers_whitelist_json: JSON.stringify(nextHeaders),
+                has_attachment: nextHasAttachment,
+                attachments_json: JSON.stringify(nextAttachments),
                 updated_at: nowIso,
               };
             }
           }
+        }
+
+        if (row.body_html_sanitized && needsSanitizedHtmlUpgrade(row.body_html_sanitized)) {
+          const upgraded = upgradeSanitizedEmailHtml(row.body_html_sanitized);
+          const nowIso = toIsoUtc(clock());
+          db.prepare(
+            `UPDATE mail_message
+             SET body_html_sanitized = ?, updated_at = ?
+             WHERE account_id = ? AND message_id = ?`,
+          ).run(upgraded, nowIso, accountId, messageId);
+          row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
         }
 
         const bodyView = row.body_html_sanitized
@@ -370,7 +590,8 @@ export function createMailApiHandler({
           subject: row.subject,
           receivedAt: row.received_at,
           bodyView,
-          attachments: [],
+          hasAttachment: Number(row.has_attachment ?? 0) === 1,
+          attachments: sanitizeAttachmentList(safeJsonArray(row.attachments_json)),
         });
       }
 

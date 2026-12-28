@@ -7,6 +7,7 @@ import { MailList } from './MailList.tsx';
 import { Reader } from './Reader.tsx';
 import { SendJobStatus } from './SendJobStatus.tsx';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
+import { useModalFocus } from './use-modal-focus.ts';
 import {
   authCopyFor,
   type DraftListItem,
@@ -24,6 +25,68 @@ export interface AppProps {
   onOpenSettings?: () => void;
 }
 
+const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
+  { keys: 'j / ↓', desc: '下一封邮件' },
+  { keys: 'k / ↑', desc: '上一封邮件' },
+  { keys: '/', desc: '聚焦搜索框筛选邮件' },
+  { keys: 'u', desc: '切换当前邮件已读 / 未读' },
+  { keys: 'c', desc: '写新邮件' },
+  { keys: 'r / a / f', desc: '回复 / 全部回复 / 转发' },
+  { keys: '⌘Enter / Ctrl+Enter', desc: '写信区内仅保存草稿（不发送）' },
+  { keys: '⌘S / Ctrl+S', desc: '手动保存草稿' },
+  { keys: 'Esc', desc: '依次关闭弹窗 / 退出全屏 / 收起写信' },
+  { keys: '?', desc: '打开或关闭快捷键说明' },
+];
+
+function computeInboxUnreadCount(folders: MailFolder[]): number | null {
+  let known = 0;
+  let total = 0;
+  for (const folder of folders) {
+    if (folder.role !== 'inbox') continue;
+    if (typeof folder.unreadCount === 'number' && Number.isFinite(folder.unreadCount)) {
+      known += 1;
+      total += Math.max(0, Math.trunc(folder.unreadCount));
+    }
+  }
+  return known > 0 ? total : null;
+}
+
+function formatUpdatedClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  useModalFocus(true, dialogRef, closeRef, onClose);
+  return (
+    <div
+      className="fmail-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="快捷键说明"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="fmail-modal fmail-shortcuts-modal" ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-drafts-head">
+          <h3 className="fmail-title">快捷键</h3>
+          <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
+        </div>
+        <dl className="fmail-shortcuts-list">
+          {SHORTCUT_ITEMS.map((item) => (
+            <div key={item.keys} className="fmail-shortcuts-row">
+              <dt><kbd className="fmail-kbd">{item.keys}</kbd></dt>
+              <dd>{item.desc}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}
+
 export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [folders, setFolders] = React.useState<MailFolder[]>([]);
@@ -36,18 +99,28 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [loadingList, setLoadingList] = React.useState(false);
   const [loadingDetail, setLoadingDetail] = React.useState(false);
   const [syncing, setSyncing] = React.useState(false);
+  const [loadingOlder, setLoadingOlder] = React.useState(false);
+  const [togglingRead, setTogglingRead] = React.useState(false);
+  const [searchInput, setSearchInput] = React.useState('');
+  const [debouncedQuery, setDebouncedQuery] = React.useState('');
+  const [unreadOnly, setUnreadOnly] = React.useState(false);
+  const [hasAttachmentOnly, setHasAttachmentOnly] = React.useState(false);
+  const [lastSyncedLabel, setLastSyncedLabel] = React.useState('');
   const [mobileView, setMobileView] = React.useState<'list' | 'reader'>('list');
   const [composeDraft, setComposeDraft] = React.useState<DraftSnapshot | null>(null);
   const [jobs, setJobs] = React.useState<SendJobSnapshot[]>([]);
   const [draftsOpen, setDraftsOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [drafts, setDrafts] = React.useState<DraftListItem[]>([]);
   const [loadingDrafts, setLoadingDrafts] = React.useState(false);
   const [draftsError, setDraftsError] = React.useState('');
 
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
   const loginButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const prevAuthState = React.useRef<string | null>(null);
   const composeDraftRef = React.useRef<DraftSnapshot | null>(null);
+  const filterMountedRef = React.useRef(false);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
@@ -66,6 +139,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const auth = snap.bootstrap?.auth ?? null;
   const isConnected = !snap.iamDenied && auth?.state === 'connected';
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
+  const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
+  const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly;
+  const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -109,6 +185,23 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const autoSyncRef = React.useRef(false);
   const draftsSeqRef = React.useRef(0);
 
+  React.useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === '') {
+      setDebouncedQuery('');
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const queryRef = React.useRef(debouncedQuery);
+  queryRef.current = debouncedQuery;
+  const unreadOnlyRef = React.useRef(unreadOnly);
+  unreadOnlyRef.current = unreadOnly;
+  const hasAttachmentOnlyRef = React.useRef(hasAttachmentOnly);
+  hasAttachmentOnlyRef.current = hasAttachmentOnly;
+
   const loadFolderMessages = React.useCallback(async (
     folderId: string,
     cursor: string | null = null,
@@ -121,6 +214,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       const params = new URLSearchParams({ limit: '50' });
       if (folderId) params.set('folder', folderId);
       if (cursor) params.set('cursor', cursor);
+      const q = queryRef.current.trim();
+      if (q) params.set('q', q);
+      if (unreadOnlyRef.current) params.set('unreadOnly', '1');
+      if (hasAttachmentOnlyRef.current) params.set('hasAttachment', '1');
       const res = await store.apiFetch<{ items: MailListItem[]; nextCursor?: string | null }>(
         `/messages?${params.toString()}`,
       );
@@ -146,6 +243,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     }
   }, [store]);
 
+  React.useEffect(() => {
+    if (!filterMountedRef.current) {
+      filterMountedRef.current = true;
+      return;
+    }
+    if (!isConnected) return;
+    nextCursorRef.current = null;
+    setNextCursor(null);
+    void loadFolderMessages(activeFolderIdRef.current);
+  }, [debouncedQuery, hasAttachmentOnly, isConnected, loadFolderMessages, unreadOnly]);
+
   const loadMailbox = React.useCallback(async (): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch<{ folders: MailFolder[] }>('/folders'),
@@ -153,6 +261,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     ]);
     if (fRes.ok) {
       setFolders(fRes.data.folders);
+      store.setUnreadCount?.(computeInboxUnreadCount(fRes.data.folders));
       const currentFolderId = activeFolderIdRef.current;
       const preferred = fRes.data.folders.find((f) => f.id === currentFolderId)
         ?? fRes.data.folders.find((f) => f.role === 'inbox')
@@ -185,12 +294,47 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         return;
       }
       await loadMailbox();
-      if (!cancelled) store.announce('邮箱同步完成');
+      if (!cancelled) {
+        setLastSyncedLabel(formatUpdatedClock(Date.now()));
+        store.announce('邮箱同步完成');
+      }
     })();
     return () => {
       cancelled = true;
     };
   }, [isConnected, loadMailbox, store]);
+
+  const toggleReadState = React.useCallback(async (id: string, nextIsRead: boolean, silent = false) => {
+    if (!supportsReadState || !isConnected) return;
+    if (!silent) setTogglingRead(true);
+    try {
+      const res = await store.apiFetch<{
+        id: string;
+        isRead: boolean;
+        folderId: string;
+        folderUnreadCount: number | null;
+        inboxUnreadCount: number | null;
+      }>(`/messages/${encodeURIComponent(id)}/read-state`, {
+        method: 'POST',
+        body: JSON.stringify({ isRead: nextIsRead }),
+      });
+      if (res.ok) {
+        setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, isRead: res.data.isRead } : m)));
+        setDetail((prev) => (prev && prev.id === id ? { ...prev, isRead: res.data.isRead } : prev));
+        setFolders((prev) => prev.map((f) => (
+          f.id === res.data.folderId && res.data.folderUnreadCount !== null
+            ? { ...f, unreadCount: res.data.folderUnreadCount }
+            : f
+        )));
+        store.setUnreadCount?.(res.data.inboxUnreadCount);
+        if (!silent) store.announce(nextIsRead ? '已标为已读' : '已标为未读');
+      } else if (!silent) {
+        store.announce('更新已读状态失败，请稍后重试');
+      }
+    } finally {
+      if (!silent) setTogglingRead(false);
+    }
+  }, [isConnected, store, supportsReadState]);
 
   const openMessage = React.useCallback(async (id: string) => {
     const reqId = ++detailReqIdRef.current;
@@ -202,6 +346,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (reqId !== detailReqIdRef.current) return;
       if (res.ok) {
         setDetail(res.data);
+        if (supportsReadState && !res.data.isRead && res.data.spamState !== 'spam') {
+          void toggleReadState(id, true, true);
+        }
       } else {
         setDetail(null);
         store.announce(res.code === 'NOT_FOUND' ? '邮件不存在或已不可访问' : '打开邮件失败，请稍后重试');
@@ -209,25 +356,69 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     } finally {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
-  }, [store]);
+  }, [store, supportsReadState, toggleReadState]);
 
-  const handleSync = React.useCallback(async () => {
+  const loadOlderMessages = React.useCallback(async () => {
+    const folder = folders.find((f) => f.id === activeFolderIdRef.current);
+    const cursor = folder?.syncCursor;
+    if (!folder || !cursor || loadingOlder || syncingRef.current || !isConnected) return;
+    setLoadingOlder(true);
+    syncingRef.current = true;
+    try {
+      const res = await store.apiFetch('/sync', {
+        method: 'POST',
+        body: JSON.stringify({ folderId: folder.id, cursor }),
+      });
+      if (res.ok) {
+        await loadMailbox();
+        store.announce('已加载更早邮件');
+      } else {
+        store.announce('加载更早邮件失败，请稍后重试');
+      }
+    } finally {
+      syncingRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [folders, isConnected, loadMailbox, loadingOlder, store]);
+
+  const clearFilters = React.useCallback(() => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setUnreadOnly(false);
+    setHasAttachmentOnly(false);
+  }, []);
+
+  const handleSync = React.useCallback(async (silent = false) => {
     if (syncingRef.current || !isConnected) return;
     syncingRef.current = true;
-    setSyncing(true);
+    if (!silent) setSyncing(true);
     try {
       const res = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (res.ok) {
         await loadMailbox();
-        store.announce('同步完成');
-      } else {
+        setLastSyncedLabel(formatUpdatedClock(Date.now()));
+        if (!silent) store.announce('同步完成');
+      } else if (!silent) {
         store.announce('同步失败，请检查网络后重试');
       }
     } finally {
       syncingRef.current = false;
-      setSyncing(false);
+      if (!silent) setSyncing(false);
     }
   }, [isConnected, loadMailbox, store]);
+
+  // Background auto-sync honoring user's syncIntervalSec setting (D-06).
+  const syncIntervalSec = snap.bootstrap?.settings?.syncIntervalSec ?? 60;
+  React.useEffect(() => {
+    if (!isConnected || !panelActive) return undefined;
+    const clampedSec = Math.min(3600, Math.max(15, Number.isFinite(syncIntervalSec) ? syncIntervalSec : 60));
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (composeDraftRef.current || syncingRef.current) return;
+      void handleSync(true);
+    }, clampedSec * 1000);
+    return () => window.clearInterval(timer);
+  }, [handleSync, isConnected, panelActive, syncIntervalSec]);
 
   const openDraftById = React.useCallback(async (draftId: string): Promise<boolean> => {
     if (composeDraftRef.current) {
@@ -322,10 +513,23 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   React.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+
+      if (event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+      if (shortcutsOpen) return;
+
+      if (event.key === '/') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
 
       const key = event.key.toLowerCase();
       if ((key === 'j' || key === 'arrowdown') && messages.length > 0) {
@@ -338,6 +542,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         const idx = messages.findIndex((m) => m.id === selectedId);
         const next = messages[Math.max(0, (idx < 0 ? 1 : idx) - 1)];
         if (next) void openMessage(next.id);
+      } else if (key === 'u' && detail && supportsReadState) {
+        event.preventDefault();
+        void toggleReadState(detail.id, !detail.isRead, false);
       } else if (key === 'c') {
         event.preventDefault();
         void openDraftFor('new');
@@ -354,7 +561,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId]);
+  }, [composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId, shortcutsOpen, supportsReadState, toggleReadState]);
 
   // Local skeleton before first GET /bootstrap returns (never flashes login screen).
   if (!snap.initialized) {
@@ -407,13 +614,98 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           {folders.length > 0 ? (
             <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
           ) : null}
+          {isConnected ? (
+            <div className="fmail-filter-bar" role="search" aria-label="邮件筛选">
+              <div className="fmail-search-box">
+                <svg
+                  className="fmail-search-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="7" cy="7" r="4.75" />
+                  <path d="M10.5 10.5 14 14" />
+                </svg>
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  className="fmail-search-input"
+                  aria-label="搜索邮件"
+                  placeholder="搜索主题、发件人… (/)"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      event.preventDefault();
+                      if (searchInput) {
+                        setSearchInput('');
+                        setDebouncedQuery('');
+                      } else {
+                        event.currentTarget.blur();
+                      }
+                    }
+                  }}
+                />
+                {searchInput ? (
+                  <button
+                    type="button"
+                    className="fmail-search-clear"
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      setSearchInput('');
+                      setDebouncedQuery('');
+                    }}
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="fmail-filter-pill"
+                aria-pressed={unreadOnly}
+                data-active={unreadOnly ? 'true' : 'false'}
+                onClick={() => setUnreadOnly((prev) => !prev)}
+              >
+                未读
+              </button>
+              <button
+                type="button"
+                className="fmail-filter-pill"
+                aria-pressed={hasAttachmentOnly}
+                data-active={hasAttachmentOnly ? 'true' : 'false'}
+                onClick={() => setHasAttachmentOnly((prev) => !prev)}
+              >
+                有附件
+              </button>
+            </div>
+          ) : null}
         </div>
         <div className="fmail-topbar-right">
-          <button type="button" className="fmail-btn" disabled={syncing || !isConnected} onClick={() => void handleSync()}>
+          {lastSyncedLabel ? (
+            <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
+          ) : null}
+          <button type="button" className="fmail-btn" disabled={syncing || !isConnected} onClick={() => void handleSync(false)}>
             {syncing ? '同步中…' : '刷新同步'}
           </button>
           <button type="button" className="fmail-btn" disabled={!isConnected} onClick={showDrafts}>
-            草稿
+            本地草稿
+          </button>
+          <button
+            type="button"
+            className="fmail-btn"
+            aria-label="快捷键说明"
+            title="快捷键说明（?）"
+            disabled={!isConnected}
+            onClick={() => setShortcutsOpen(true)}
+          >
+            ?
           </button>
           <button
             type="button"
@@ -471,11 +763,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           <MailList
             items={messages}
             selectedId={selectedId}
+            activeFolderRole={activeFolder?.role}
             onSelect={(id) => void openMessage(id)}
             loading={loadingList}
             hasMore={Boolean(nextCursor)}
             loadingMore={loadingMore}
             onLoadMore={loadMoreMessages}
+            canLoadOlder={Boolean(activeFolder?.syncCursor) && !hasActiveFilter}
+            loadingOlder={loadingOlder}
+            onLoadOlder={() => void loadOlderMessages()}
+            hasActiveFilter={hasActiveFilter}
+            onClearFilters={clearFilters}
             onSync={() => void handleSync()}
             syncing={syncing}
             connected={isConnected}
@@ -485,6 +783,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           <Reader
             message={detail}
             loading={loadingDetail}
+            folderEmpty={!loadingList && messages.length === 0}
+            supportsReadState={supportsReadState}
+            togglingRead={togglingRead}
+            onToggleRead={(msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)}
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
           />
@@ -497,6 +799,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           draft={composeDraft}
           store={store}
           sessionExpired={!isConnected}
+          supportsOab={snap.bootstrap?.capabilities?.supportsOab}
           onClose={() => setComposeDraft(null)}
           onJobCreated={(job) => setJobs((prev) => [job, ...prev])}
         />
@@ -515,6 +818,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           onClose={() => setDraftsOpen(false)}
           onRetry={() => void refreshDrafts()}
         />
+      ) : null}
+
+      {shortcutsOpen ? (
+        <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
       ) : null}
     </div>
   );

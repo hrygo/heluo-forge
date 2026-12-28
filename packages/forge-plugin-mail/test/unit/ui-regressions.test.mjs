@@ -29,7 +29,7 @@ const draft = {
   lockedByJobId: null,
 };
 
-function loadUiClient(documentStubOverride = null) {
+function loadUiClient(documentStubOverride = null, sandboxOverrides = {}) {
   let captured = null;
   const documentStub = documentStubOverride ?? {
     hidden: false,
@@ -37,6 +37,9 @@ function loadUiClient(documentStubOverride = null) {
     activeElement: null,
     addEventListener() {},
     removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    head: { appendChild() {} },
   };
   const sandbox = {
     window: {
@@ -50,7 +53,12 @@ function loadUiClient(documentStubOverride = null) {
     },
     document: documentStub,
     URLSearchParams,
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
     console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    ...sandboxOverrides,
   };
   vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
   assert.ok(captured, 'client module must register with the host loader');
@@ -662,9 +670,10 @@ test('Reader wraps long subjects, displays To/Cc recipients, and shows loading f
   });
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-subject').length, 1);
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-loading-bar').length, 1);
-  const recipientText = renderer.root.find((n) => n.props.className === 'fmail-reader-recipients').children
-    .map((child) => (typeof child === 'string' ? child : child.props.children))
-    .flat()
+  const recipientText = renderer.root
+    .find((n) => n.props.className === 'fmail-reader-recipients')
+    .findAllByType('span')
+    .map((span) => (Array.isArray(span.children) ? span.children.join('') : String(span.children ?? '')))
     .join(' ');
   assert.ok(recipientText.includes(addr('alice')));
   assert.ok(recipientText.includes(addr('carol')));
@@ -687,12 +696,19 @@ test('Compose collapses empty Cc/Bcc until requested and SendJobStatus can dismi
     }));
   });
   assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-cc').length, 0);
-  const toggleBtn = buttonByText(renderer, '添加抄送 / 密送');
-  assert.ok(toggleBtn);
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 0);
+  const ccBtn = buttonByText(renderer, '添加抄送');
+  const bccBtn = buttonByText(renderer, '添加密送');
+  assert.ok(ccBtn);
+  assert.ok(bccBtn);
   await act(async () => {
-    toggleBtn.props.onClick();
+    ccBtn.props.onClick();
   });
   assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-cc').length, 1);
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 0);
+  await act(async () => {
+    bccBtn.props.onClick();
+  });
   assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 1);
   await act(async () => renderer.unmount());
 
@@ -711,6 +727,174 @@ test('Compose collapses empty Cc/Bcc until requested and SendJobStatus can dismi
   });
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-job-bar').length, 0);
   await act(async () => renderer.unmount());
+});
+
+test('D-01 & D-09 regression: Cmd/Ctrl+Enter only saves draft, floating compose toggles fullscreen, reply_all keeps Bcc collapsed, attachment hint & autosave fire', async () => {
+  const { Compose } = loadUiClient();
+  const calls = [];
+  const store = {
+    apiFetch: async (path, init = {}) => {
+      calls.push({ path, method: init.method ?? 'GET' });
+      if (init.method === 'PATCH') return { ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:new' } };
+      throw new Error(`unexpected request ${init.method ?? 'GET'} ${path}`);
+    },
+    announce: () => {},
+  };
+  const replyAllDraft = {
+    ...draft,
+    kind: 'reply_all',
+    to: [addr('sender')],
+    cc: [addr('c1'), addr('c2'), addr('c3'), addr('c4'), addr('c5')],
+    bcc: [],
+    subject: 'Weekly report',
+    text: '详情请查收',
+  };
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(Compose, {
+      draft: replyAllDraft,
+      store,
+      supportsOab: false,
+      onClose: () => {},
+      onJobCreated: () => {},
+    }));
+  });
+
+  const panel = renderer.root.find((n) => n.props.className === 'fmail-compose-panel');
+  assert.equal(panel.props['data-fullscreen'], 'false');
+  assert.ok(renderer.root.find((n) => n.type === 'h2').props.children === '全部回复');
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 0, 'reply_all with Cc must not auto-expand empty Bcc');
+  assert.ok(renderer.root.findAll((n) => typeof n.props.children === 'string' && n.props.children.includes('修订')).length === 0);
+  assert.ok(renderer.root.findAll((n) => n.props.className === 'fmail-compose-hint-bar').length === 1, 'attachment keyword hint shown');
+
+  // Large Cc list collapses behind +2 人 · 展开 button.
+  const expandCcChips = buttons(renderer).find((b) => Array.isArray(b.props.children) && b.props.children.join('').includes('+2 人'));
+  assert.ok(expandCcChips);
+
+  // Fullscreen toggle.
+  await act(async () => {
+    buttonByText(renderer, '全屏').props.onClick();
+  });
+  assert.equal(renderer.root.find((n) => n.props.className === 'fmail-compose-panel').props['data-fullscreen'], 'true');
+
+  // Cmd+Enter and Ctrl+Enter MUST only PATCH draft, never POST /send.
+  await act(async () => {
+    panel.props.onKeyDown({ metaKey: true, key: 'Enter', preventDefault() {}, nativeEvent: { isComposing: false } });
+    await settle();
+  });
+  assert.deepEqual(calls, [{ path: '/drafts/dr_1', method: 'PATCH' }]);
+
+  await act(async () => {
+    panel.props.onKeyDown({ ctrlKey: true, key: 'Enter', preventDefault() {}, nativeEvent: { isComposing: true } });
+    await settle();
+  });
+  assert.equal(calls.length, 1, 'IME composing Cmd/Ctrl+Enter must be ignored');
+
+  // 1000ms idle auto-save after edit.
+  await act(async () => {
+    renderer.root.findByType('textarea').props.onChange({ target: { value: 'auto saved text' } });
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 1150));
+    await settle();
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].method, 'PATCH');
+  assert.ok(calls.every((c) => !c.path.endsWith('/send')));
+  await act(async () => renderer.unmount());
+});
+
+test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long recipients & switches paper mode, Settings hides OAB when unsupported and guards protected Save', async () => {
+  const { FolderPicker, Reader, Settings } = loadUiClient();
+
+  // FolderPicker hides (0).
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(FolderPicker, {
+      folders: [
+        { id: '1', name: '收件箱', role: 'inbox', unreadCount: 3 },
+        { id: '3', name: '已发送', role: 'sent', unreadCount: 0 },
+      ],
+      activeFolderId: '3',
+      onSelect: () => {},
+    }));
+  });
+  const triggerText = r.root.findByType('button').findByType('span').props.children;
+  assert.equal(triggerText, '已发送');
+  await act(async () => r.unmount());
+
+  // Reader collapses >3 recipients, toggles paper mode, and stays quiet when folderEmpty=true.
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(Reader, {
+      message: null,
+      loading: false,
+      folderEmpty: true,
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.equal(r.root.findAll((n) => n.props.className === 'fmail-empty-reader').length, 0);
+  await act(async () => {
+    r.update(React.createElement(Reader, {
+      message: {
+        id: 'm_big',
+        folderId: '1',
+        spamState: 'clean',
+        isRead: true,
+        headersWhitelist: {},
+        from: { name: 'Bob', email: addr('bob') },
+        to: [addr('u1'), addr('u2'), addr('u3'), addr('u4'), addr('u5')],
+        cc: [],
+        subject: 'Big list',
+        receivedAt: '2026-12-28T08:00:00.000Z',
+        bodyView: { kind: 'html', sanitizedHtml: '<!doctype html><html lang="zh-CN"><head></head><body>Hi</body></html>' },
+      },
+      loading: false,
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.ok(buttonByText(r, '展开全部 5 人'));
+  await act(async () => {
+    buttonByText(r, '浅色纸面').props.onClick();
+  });
+  assert.ok(r.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
+  await act(async () => r.unmount());
+
+  // Settings hides OAB input when supportsOab=false, disables 保存名单 until dirty, and renders 诊断 drawer.
+  const store = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      statusMessage: '',
+      bootstrap: {
+        account: { accountId: 'acc_1', email: addr('alice') },
+        bound: true,
+        auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: null },
+        transport: { available: true },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false },
+        settings: null,
+        sync: { inFlight: false },
+      },
+    }),
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    apiFetch: async (path) => {
+      if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null } };
+      if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+      if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      throw new Error(`unexpected GET ${path}`);
+    },
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(Settings, { store }));
+    await settle();
+  });
+  assert.equal(r.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-oab-interval').length, 0);
+  assert.equal(buttonByText(r, '保存名单').props.disabled, true);
+  assert.equal(r.root.findAllByType('details').length, 1);
+  await act(async () => r.unmount());
 });
 
 test('ConnectCard renders polished skeleton, identity badge, semantic status tones, authorizing steps, and disables invalid login actions', async () => {
@@ -1142,4 +1326,148 @@ test('createMailStore apiFetch syncs unavailable(account-mismatch) on MAIL_NOT_B
   assert.ok(recovered);
   assert.equal(recovered.props.disabled, false);
   await act(async () => renderer.unmount());
+});
+
+test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-state toggle, search/filters, load older, and sidebar unread badge', async () => {
+  const { MailList, Reader, apply: applyClient } = loadUiClient();
+  const textOf = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return (node.children ?? []).map(textOf).join('');
+  };
+
+  // MailList on Sent folder displays 致：<toSummary> and paperclip icon; shows 加载更早邮件 when remote cursor exists.
+  let loadOlderClicked = 0;
+  let listRenderer;
+  await act(async () => {
+    listRenderer = TestRenderer.create(React.createElement(MailList, {
+      items: [{
+        id: 'm_out_1',
+        folderId: '3',
+        spamState: 'clean',
+        isRead: true,
+        from: { name: 'Owner', email: addr('owner') },
+        toSummary: 'Alice 等 2 人',
+        hasAttachment: true,
+        subject: 'Proposal',
+        snippet: 'See file',
+        receivedAt: '2026-12-28T08:00:00.000Z',
+        hasHtml: true,
+      }],
+      selectedId: null,
+      activeFolderRole: 'sent',
+      canLoadOlder: true,
+      onLoadOlder: () => { loadOlderClicked += 1; },
+      onSelect: () => {},
+      loading: false,
+    }));
+  });
+  const listText = textOf(listRenderer.toJSON());
+  assert.ok(listText.includes('致：Alice 等 2 人'));
+  assert.ok(listRenderer.root.findAllByProps({ 'aria-label': '含附件' }).length === 1);
+  await act(async () => {
+    buttonByText(listRenderer, '加载更早邮件').props.onClick();
+  });
+  assert.equal(loadOlderClicked, 1);
+  await act(async () => listRenderer.unmount());
+
+  // Reader renders attachment metadata strip and read-state toggle button.
+  const toggled = [];
+  let readerRenderer;
+  await act(async () => {
+    readerRenderer = TestRenderer.create(React.createElement(Reader, {
+      message: {
+        id: 'm_att_1',
+        folderId: '1',
+        spamState: 'clean',
+        isRead: true,
+        from: { name: 'Alice', email: addr('alice') },
+        to: [addr('owner')],
+        cc: [],
+        subject: 'Report',
+        receivedAt: '2026-12-28T08:00:00.000Z',
+        hasAttachment: true,
+        attachments: [
+          { id: 'a1', fileName: 'Q4.pdf', mimeType: 'application/pdf', byteSize: 4096, isInline: false, kind: 'attachment' },
+          { id: 'i1', fileName: 'inline-1.png', mimeType: 'image/png', byteSize: 512, isInline: true, kind: 'inline' },
+        ],
+        bodyView: { kind: 'text', text: 'Attached' },
+      },
+      loading: false,
+      supportsReadState: true,
+      onToggleRead: (msg, next) => toggled.push([msg.id, next]),
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  const readerText = textOf(readerRenderer.toJSON());
+  assert.ok(readerText.includes('Q4.pdf'));
+  assert.ok(readerText.includes('4.0 KB'));
+  assert.ok(readerText.includes('内联'));
+  assert.ok(readerText.includes('附件下载与原图查看请前往企业邮箱网页版'));
+  await act(async () => {
+    buttonByText(readerRenderer, '标为未读').props.onClick();
+  });
+  assert.deepEqual(toggled, [['m_att_1', false]]);
+  await act(async () => readerRenderer.unmount());
+
+  // App topbar search & filters emit expected query params and SidebarTrailingBadge displays 99+.
+  const seenUrls = [];
+  const bootstrapData = {
+    account: { accountId: 'acc_ui_p1b', email: addr('owner') },
+    bound: true,
+    auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-28T08:00:00.000Z' },
+    transport: { available: true },
+    capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false, supportsReadState: true },
+    settings: { syncIntervalSec: 3600, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null },
+    sync: { inFlight: false },
+    unreadCount: 120,
+  };
+  const mockFetch = async (url) => {
+    const u = String(url);
+    seenUrls.push(u);
+    if (u.endsWith('/availability')) return new Response(JSON.stringify({ visible: true, reachable: true, reason: 'ok' }), { status: 200 });
+    if (u.endsWith('/bootstrap')) return new Response(JSON.stringify(bootstrapData), { status: 200 });
+    if (u.endsWith('/folders')) return new Response(JSON.stringify({ folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 120 }] }), { status: 200 });
+    if (u.includes('/send-jobs')) return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
+  };
+  const { apply: applyWithFetch } = loadUiClient(null, { fetch: mockFetch });
+  const registrations = [];
+  let cleanup = null;
+  const mockCtx = {
+    slots: {
+      inject: (_name, cb) => cb(),
+      register: (opts, Comp) => { registrations.push({ opts, Comp }); return () => {}; },
+    },
+    effect: (fn) => { cleanup = fn(); },
+  };
+  applyWithFetch(mockCtx);
+  await settle();
+  await settle();
+  const trailing = registrations.find((r) => r.opts.name === 'sidebar.panellist.trailing');
+  const main = registrations.find((r) => r.opts.name === 'main');
+  assert.ok(trailing && main, 'expected main and sidebar.panellist.trailing slots');
+  let mainRenderer;
+  let badgeRenderer;
+  await act(async () => {
+    mainRenderer = TestRenderer.create(React.createElement(main.Comp, {}));
+    badgeRenderer = TestRenderer.create(React.createElement(trailing.Comp, {}));
+    await settle();
+  });
+  assert.equal(textOf(badgeRenderer.toJSON()), '99+');
+
+  await act(async () => {
+    buttonByText(mainRenderer, '未读').props.onClick();
+    buttonByText(mainRenderer, '有附件').props.onClick();
+    await settle();
+  });
+  assert.ok(seenUrls.some((u) => u.includes('unreadOnly=1') && u.includes('hasAttachment=1')));
+
+  await act(async () => {
+    mainRenderer.unmount();
+    badgeRenderer.unmount();
+  });
+  cleanup?.();
 });

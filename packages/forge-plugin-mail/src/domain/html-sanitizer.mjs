@@ -77,15 +77,30 @@ function escapeHtmlText(text) {
     .replaceAll('>', '&gt;');
 }
 
-function sanitizeAttrs(tagName, attrs = []) {
+function sanitizeAttrs(tagName, attrs = [], preserveBlockedMarkers = false) {
   const out = [];
   const tagAllowed = ALLOWED_TAG_ATTRS[tagName];
   let hadHref = false;
   let hadImgSrc = false;
+  let hadSpanBlockedImg = false;
 
   for (const attr of attrs) {
     const name = String(attr.name ?? '').toLowerCase();
     if (name.startsWith('on')) continue;
+    if (preserveBlockedMarkers) {
+      if (tagName === 'a' && name === 'data-fmail-blocked-link') {
+        hadHref = true;
+        continue;
+      }
+      if (tagName === 'img' && name === 'data-fmail-blocked-img') {
+        hadImgSrc = true;
+        continue;
+      }
+      if (tagName === 'span' && name === 'data-fmail-blocked-img') {
+        hadSpanBlockedImg = true;
+        continue;
+      }
+    }
     if (tagName === 'a' && (name === 'href' || name === 'target' || name === 'ping' || name === 'rel')) {
       if (name === 'href') hadHref = true;
       continue;
@@ -109,6 +124,9 @@ function sanitizeAttrs(tagName, attrs = []) {
   if (tagName === 'img' && hadImgSrc) {
     out.push({ name: 'data-fmail-blocked-img', value: '1' });
   }
+  if (tagName === 'span' && hadSpanBlockedImg) {
+    out.push({ name: 'data-fmail-blocked-img', value: '1' });
+  }
   return out;
 }
 
@@ -129,7 +147,7 @@ function makeText(value) {
   return { nodeName: '#text', value, parentNode: null };
 }
 
-function sanitizeNodeList(nodes) {
+function sanitizeNodeList(nodes, preserveBlockedMarkers = false) {
   const out = [];
   for (const node of nodes ?? []) {
     if (node.nodeName === '#text') {
@@ -143,14 +161,30 @@ function sanitizeNodeList(nodes) {
 
     if (!ALLOWED_TAGS.has(tagName)) {
       // Unwrap unknown safe container tags (e.g. font/center/body/html) while sanitizing children.
-      out.push(...sanitizeNodeList(node.childNodes));
+      out.push(...sanitizeNodeList(node.childNodes, preserveBlockedMarkers));
       continue;
     }
 
-    const attrs = sanitizeAttrs(tagName, node.attrs);
-    const children = tagName === 'br' || tagName === 'hr' || tagName === 'img' || tagName === 'col'
+    const attrs = sanitizeAttrs(tagName, node.attrs, preserveBlockedMarkers);
+    if (tagName === 'img') {
+      const blocked = attrs.some((a) => a.name === 'data-fmail-blocked-img');
+      if (blocked) {
+        const alt = attrs.find((a) => a.name === 'alt')?.value?.trim() ?? '';
+        const title = attrs.find((a) => a.name === 'title')?.value?.trim() ?? alt;
+        const label = alt ? `[外部图片已拦截：${alt.slice(0, 60)}]` : '[外部图片已拦截]';
+        const spanAttrs = [
+          { name: 'data-fmail-blocked-img', value: '1' },
+          ...(title ? [{ name: 'title', value: title.slice(0, 120) }] : []),
+        ];
+        out.push(makeElement('span', spanAttrs, [makeText(label)]));
+        continue;
+      }
+      out.push(makeElement(tagName, attrs, []));
+      continue;
+    }
+    const children = tagName === 'br' || tagName === 'hr' || tagName === 'col'
       ? []
-      : sanitizeNodeList(node.childNodes);
+      : sanitizeNodeList(node.childNodes, preserveBlockedMarkers);
     out.push(makeElement(tagName, attrs, children));
   }
   return out;
@@ -172,10 +206,10 @@ function findBodyNodes(doc) {
  * @param {string} rawHtml
  * @returns {string}
  */
-export function sanitizeEmailHtml(rawHtml) {
+function sanitizeEmailHtmlInternal(rawHtml, preserveBlockedMarkers) {
   const input = typeof rawHtml === 'string' ? rawHtml : '';
   const parsed = parse(input);
-  const safeBodyChildren = sanitizeNodeList(findBodyNodes(parsed));
+  const safeBodyChildren = sanitizeNodeList(findBodyNodes(parsed), preserveBlockedMarkers);
 
   const bodyNode = makeElement(
     'body',
@@ -198,12 +232,14 @@ export function sanitizeEmailHtml(rawHtml) {
     ]),
     makeElement('style', [], [
       makeText(
-        ':root{color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#1f2329;--fmail-paper-muted:#475569;--fmail-paper-border:#cbd5e1;--fmail-paper-code-bg:#f8fafc;--fmail-paper-mark:#fef3c7;}'
-        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#111827;--fmail-paper-text:#e5e7eb;--fmail-paper-muted:#a8b3c4;--fmail-paper-border:#475569;--fmail-paper-code-bg:#0b1220;--fmail-paper-mark:#5a4318;}}'
+        ':root{color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#1f2329;--fmail-paper-muted:#52525b;--fmail-paper-border:#d4d4d8;--fmail-paper-code-bg:#f4f4f5;--fmail-paper-mark:#fef3c7;}'
+        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#1c1c1e;--fmail-paper-text:#e5e5e7;--fmail-paper-muted:#a1a1aa;--fmail-paper-border:#3f3f46;--fmail-paper-code-bg:#141416;--fmail-paper-mark:#5a4318;}}'
+        + ':root[data-fmail-paper="light"]{color-scheme:light;--fmail-paper-bg:#ffffff;--fmail-paper-text:#1f2329;--fmail-paper-muted:#52525b;--fmail-paper-border:#d4d4d8;--fmail-paper-code-bg:#f4f4f5;--fmail-paper-mark:#fef3c7;}'
+        + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#1c1c1e;--fmail-paper-text:#e5e5e7;--fmail-paper-muted:#a1a1aa;--fmail-paper-border:#3f3f46;--fmail-paper-code-bg:#141416;--fmail-paper-mark:#5a4318;}'
         + 'html{background:var(--fmail-paper-bg);}'
         + 'body{background:var(--fmail-paper-bg);color:var(--fmail-paper-text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;}'
         + 'a[data-fmail-blocked-link]{color:var(--fmail-paper-muted);text-decoration:underline dotted;cursor:not-allowed;}'
-        + 'img[data-fmail-blocked-img]{display:inline-block;padding:2px 6px;border:1px dashed var(--fmail-paper-border);font-size:12px;color:var(--fmail-paper-muted);}'
+        + 'span[data-fmail-blocked-img],img[data-fmail-blocked-img]{display:inline-flex;align-items:center;margin:2px 0;padding:2px 8px;border:1px dashed var(--fmail-paper-border);border-radius:4px;background:var(--fmail-paper-code-bg);font-size:12px;line-height:1.4;color:var(--fmail-paper-muted);}'
         + 'blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid var(--fmail-paper-border);color:var(--fmail-paper-muted);}'
         + 'pre{overflow:auto;padding:8px;background:var(--fmail-paper-code-bg);border-radius:4px;}'
         + 'mark{background:var(--fmail-paper-mark);color:inherit;}'
@@ -216,6 +252,39 @@ export function sanitizeEmailHtml(rawHtml) {
   const doc = { nodeName: '#document', mode: 'no-quirks', childNodes: [htmlNode] };
   htmlNode.parentNode = doc;
   return `<!doctype html>${serialize(doc)}`;
+}
+
+/**
+ * Sanitize untrusted email HTML into a self-contained sandboxed HTML document.
+ * Untrusted input may never preserve pre-existing `data-fmail-blocked-*` markers.
+ *
+ * @param {string} rawHtml
+ * @returns {string}
+ */
+export function sanitizeEmailHtml(rawHtml) {
+  return sanitizeEmailHtmlInternal(rawHtml, false);
+}
+
+/**
+ * Detect cached `body_html_sanitized` documents generated before paper-mode
+ * selectors and non-replaced blocked-image placeholder spans were introduced.
+ *
+ * @param {string | null | undefined} html
+ * @returns {boolean}
+ */
+export function needsSanitizedHtmlUpgrade(html) {
+  return typeof html === 'string' && html !== '' && !html.includes(':root[data-fmail-paper="light"]');
+}
+
+/**
+ * Re-sanitize an already-sanitized cached HTML row while preserving internal
+ * `data-fmail-blocked-*` markers emitted by an earlier sanitizer version.
+ *
+ * @param {string} cachedHtml
+ * @returns {string}
+ */
+export function upgradeSanitizedEmailHtml(cachedHtml) {
+  return sanitizeEmailHtmlInternal(cachedHtml, true);
 }
 
 const BLOCK_TEXT_TAGS = new Set([

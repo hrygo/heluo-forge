@@ -1,6 +1,9 @@
 .fmail-root .fmail-compose-panel {
   position: absolute;
-  inset: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: min(620px, calc(100% - 32px));
+  height: min(620px, calc(100% - 76px));
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -10,6 +13,23 @@
   box-shadow: var(--fmail-shadow);
   overflow: hidden;
   animation: fmail-modal-in 140ms var(--fmail-ease);
+}
+
+.fmail-root .fmail-compose-panel[data-fullscreen="true"] {
+  inset: 16px;
+  width: auto;
+  height: auto;
+}
+
+@container fmail-root (max-width: 920px) {
+  .fmail-root .fmail-compose-panel {
+    inset: 10px;
+    width: auto;
+    height: auto;
+  }
+  .fmail-root .fmail-compose-expand-btn {
+    display: none;
+  }
 }
 
 .fmail-root .fmail-compose-head {
@@ -51,7 +71,21 @@
 .fmail-root .fmail-cc-toggle-row {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: -2px;
+}
+
+.fmail-root .fmail-compose-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-warn-border);
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .fmail-root .fmail-link-btn {
@@ -149,10 +183,25 @@
   border-top: var(--fmail-hairline) solid var(--fmail-border);
 }
 
+.fmail-root .fmail-compose-status-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
 .fmail-root .fmail-compose-status {
   font-size: 12px;
   line-height: 18px;
   color: var(--fmail-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-compose-shortcut-note {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--fmail-text-tertiary);
 }
 
 .fmail-root .fmail-compose-status[data-tone="error"] {
@@ -288,6 +337,32 @@
 .fmail-root .fmail-suggest-item[data-active="true"],
 .fmail-root .fmail-suggest-item:hover {
   background: var(--fmail-hover);
+}
+
+.fmail-root .fmail-chip-more {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--fmail-radius-sm);
+  border: var(--fmail-hairline) dashed var(--fmail-border-strong);
+  background: transparent;
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
+}
+
+.fmail-root .fmail-chip-more:hover {
+  background: var(--fmail-hover);
+  color: var(--fmail-text);
+}
+
+.fmail-root .fmail-suggest-empty {
+  padding: 10px 12px;
+  color: var(--fmail-text-muted);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .fmail-root .fmail-suggest-item mark {

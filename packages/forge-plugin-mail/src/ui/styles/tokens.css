@@ -7,7 +7,7 @@
   --fmail-bg: var(--dsw-alias-bg-base);
   --fmail-surface: var(--dsw-alias-bg-layer-1);
   --fmail-surface-subtle: var(--dsw-alias-bg-layer-2);
-  --fmail-overlay: var(--dsw-alias-bg-overlay);
+  --fmail-overlay: var(--dsw-alias-bg-layer-2);
   --fmail-backdrop: color-mix(in srgb, var(--dsw-alias-bg-base) 74%, transparent);
   --fmail-border: var(--dsw-alias-border-l3);
   --fmail-border-strong: var(--dsw-alias-border-l4);

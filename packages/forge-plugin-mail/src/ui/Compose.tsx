@@ -7,6 +7,7 @@ export interface ComposeProps {
   draft: DraftSnapshot;
   store: MailSharedStore;
   sessionExpired?: boolean;
+  supportsOab?: boolean;
   onClose: () => void;
   onJobCreated: (job: SendJobSnapshot) => void;
 }
@@ -18,6 +19,16 @@ interface ComposeFields {
   subject: string;
   text: string;
 }
+
+const AUTOSAVE_IDLE_MS = 1000;
+const ATTACHMENT_HINT_RE = /附件|附上|请查收|\battached\b|\battachment\b/iu;
+
+const COMPOSE_TITLE: Record<DraftSnapshot['kind'], string> = {
+  new: '写邮件',
+  reply: '回复邮件',
+  reply_all: '全部回复',
+  forward: '转发邮件',
+};
 
 function fieldsOf(draft: DraftSnapshot): ComposeFields {
   return {
@@ -42,6 +53,10 @@ function nextIdempotencyKey(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function formatSavedTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 function saveErrorNotice(code: string): string {
   if (code === 'INVALID_INPUT') return '保存草稿失败，请检查收件人地址或内容长度';
   if (code === 'STALE_REVISION') return '草稿已在别处变更，请重新打开后再编辑';
@@ -49,18 +64,30 @@ function saveErrorNotice(code: string): string {
   return '保存草稿失败，请稍后重试';
 }
 
-export function Compose({ draft: initialDraft, store, sessionExpired = false, onClose, onJobCreated }: ComposeProps) {
+export function Compose({
+  draft: initialDraft,
+  store,
+  sessionExpired = false,
+  supportsOab,
+  onClose,
+  onJobCreated,
+}: ComposeProps) {
   const [draftId] = React.useState(initialDraft.draftId);
   const [revision, setRevision] = React.useState(initialDraft.revision);
   const [to, setTo] = React.useState<string[]>(initialDraft.to);
   const [cc, setCc] = React.useState<string[]>(initialDraft.cc);
   const [bcc, setBcc] = React.useState<string[]>(initialDraft.bcc);
-  const [showCcBcc, setShowCcBcc] = React.useState(initialDraft.cc.length > 0 || initialDraft.bcc.length > 0);
+  const [showCc, setShowCc] = React.useState(initialDraft.cc.length > 0);
+  const [showBcc, setShowBcc] = React.useState(initialDraft.bcc.length > 0);
+  const [fullscreen, setFullscreen] = React.useState(false);
   const [subject, setSubject] = React.useState(initialDraft.subject);
   const [text, setText] = React.useState(initialDraft.text);
   const [savedFields, setSavedFields] = React.useState<ComposeFields>(() => fieldsOf(initialDraft));
+  const [lastSavedLabel, setLastSavedLabel] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
+  const [autoSavePaused, setAutoSavePaused] = React.useState(false);
+  const [attachmentHintDismissed, setAttachmentHintDismissed] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'success' | 'error'>('idle');
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
@@ -69,16 +96,25 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
   const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const fields: ComposeFields = { to, cc, bcc, subject, text };
   const dirty = !sameFields(fields, savedFields);
+  const hasAttachmentKeyword = ATTACHMENT_HINT_RE.test(subject) || ATTACHMENT_HINT_RE.test(text);
 
   function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
     setNotice(message);
     setNoticeTone(tone);
   }
 
-  async function saveDraft(fieldsToSave: ComposeFields = fields) {
+  const saveDraft = React.useCallback(async (fieldsToSave: ComposeFields, silent = false) => {
     if (saving) return { ok: false as const, code: 'BUSY' };
     setSaving(true);
     try {
@@ -95,6 +131,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
           },
         }),
       });
+      if (!mountedRef.current) return { ok: false as const, code: 'UNMOUNTED' };
       if (res.ok) {
         setRevision(res.data.revision);
         setSavedFields({
@@ -104,15 +141,34 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
           subject: fieldsToSave.subject,
           text: fieldsToSave.text,
         });
-        setStatus('已保存草稿', 'success');
+        setLastSavedLabel(formatSavedTime(Date.now()));
+        setAutoSavePaused(false);
+        setStatus(silent ? '' : '已保存草稿', silent ? 'idle' : 'success');
         return { ok: true as const, revision: res.data.revision, digest: res.data.draftDigest };
       }
+      setAutoSavePaused(true);
       setStatus(saveErrorNotice(res.code), 'error');
       return { ok: false as const, code: res.code };
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
-  }
+  }, [draftId, revision, saving, store]);
+
+  // Reset autosave backoff when the user edits any field.
+  React.useEffect(() => {
+    if (autoSavePaused) setAutoSavePaused(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [to, cc, bcc, subject, text]);
+
+  // 1000ms idle auto-save (040C §2.1).
+  React.useEffect(() => {
+    if (!dirty || saving || submitting || sessionExpired || confirmation || autoSavePaused) return undefined;
+    const snapshot: ComposeFields = { to: [...to], cc: [...cc], bcc: [...bcc], subject, text };
+    const timer = window.setTimeout(() => {
+      void saveDraft(snapshot, true);
+    }, AUTOSAVE_IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [autoSavePaused, bcc, cc, confirmation, dirty, saveDraft, saving, sessionExpired, subject, submitting, text, to]);
 
   function invalidRecipientMessage(invalid: string[]): string {
     const first = invalid[0] ?? '';
@@ -146,7 +202,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
     setTo(collected.fieldsToUse.to);
     setCc(collected.fieldsToUse.cc);
     setBcc(collected.fieldsToUse.bcc);
-    await saveDraft(collected.fieldsToUse);
+    await saveDraft(collected.fieldsToUse, false);
   }
 
   async function handleCollapse() {
@@ -160,7 +216,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
     setCc(collected.fieldsToUse.cc);
     setBcc(collected.fieldsToUse.bcc);
     if (!sameFields(collected.fieldsToUse, savedFields)) {
-      const saved = await saveDraft(collected.fieldsToUse);
+      const saved = await saveDraft(collected.fieldsToUse, false);
       if (!saved.ok) return;
     }
     onClose();
@@ -184,7 +240,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
     setSubmitting(true);
     setStatus('', 'idle');
     try {
-      const saved = await saveDraft(fieldsToSend);
+      const saved = await saveDraft(fieldsToSend, false);
       if (!saved.ok) return;
       const idempotencyKey = nextIdempotencyKey('idk');
       const res = await store.apiFetch<
@@ -222,7 +278,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
         onClose();
       }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
@@ -254,7 +310,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
         setStatus('发送确认已失效，请重新发起。', 'error');
       }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
@@ -272,7 +328,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
       }
       setConfirmation(null);
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
@@ -290,21 +346,24 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
       }
       onClose();
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
   function handlePanelKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (confirmation) return;
+    if ((event.nativeEvent as KeyboardEvent | undefined)?.isComposing || event.keyCode === 229) return;
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      // 040A §5.2 & 040C §1: Cmd/Ctrl+Enter MUST only save draft, never send.
       event.preventDefault();
-      void handleSend();
+      void handleSaveDraft();
     } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       void handleSaveDraft();
     } else if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
-      void handleCollapse();
+      if (fullscreen) setFullscreen(false);
+      else void handleCollapse();
     }
   }
 
@@ -314,14 +373,29 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
 
   const contextEmails = [...to, ...cc];
   const footerTone = notice ? noticeTone : (dirty ? 'dirty' : 'idle');
+  const statusText = saving
+    ? '正在保存…'
+    : notice || (dirty ? '有未保存更改' : (lastSavedLabel ? `已保存 · ${lastSavedLabel}` : '草稿已就绪'));
+  const composeTitle = COMPOSE_TITLE[initialDraft.kind] ?? '写邮件';
 
   return (
-    <section className="fmail-compose-panel" aria-label="写邮件" onKeyDown={handlePanelKeyDown}>
+    <section
+      className="fmail-compose-panel"
+      data-fullscreen={fullscreen ? 'true' : 'false'}
+      aria-label={composeTitle}
+      onKeyDown={handlePanelKeyDown}
+    >
       <div className="fmail-compose-head">
-        <h2 className="fmail-title">
-          {initialDraft.kind === 'forward' ? '转发邮件' : initialDraft.kind === 'new' ? '写邮件' : '回复邮件'}
-        </h2>
+        <h2 className="fmail-title">{composeTitle}</h2>
         <div className="fmail-topbar-right">
+          <button
+            type="button"
+            className="fmail-btn fmail-compose-expand-btn"
+            aria-pressed={fullscreen}
+            onClick={() => setFullscreen((prev) => !prev)}
+          >
+            {fullscreen ? '退出全屏' : '全屏'}
+          </button>
           <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
             {saving ? '保存中…' : '保存草稿'}
           </button>
@@ -332,19 +406,54 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
       </div>
 
       <div className="fmail-compose-fields">
-        <RecipientPicker ref={toPickerRef} label="收件人" inputId="fmail-to" values={to} contextEmails={contextEmails} onChange={setTo} store={store} />
-        {showCcBcc ? (
-          <>
-            <RecipientPicker ref={ccPickerRef} label="抄送" inputId="fmail-cc" values={cc} contextEmails={contextEmails} onChange={setCc} store={store} />
-            <RecipientPicker ref={bccPickerRef} label="密送" inputId="fmail-bcc" values={bcc} contextEmails={contextEmails} onChange={setBcc} store={store} />
-          </>
-        ) : (
+        <RecipientPicker
+          ref={toPickerRef}
+          label="收件人"
+          inputId="fmail-to"
+          values={to}
+          contextEmails={contextEmails}
+          supportsOab={supportsOab}
+          onChange={setTo}
+          store={store}
+        />
+        {showCc ? (
+          <RecipientPicker
+            ref={ccPickerRef}
+            label="抄送"
+            inputId="fmail-cc"
+            values={cc}
+            contextEmails={contextEmails}
+            supportsOab={supportsOab}
+            onChange={setCc}
+            store={store}
+          />
+        ) : null}
+        {showBcc ? (
+          <RecipientPicker
+            ref={bccPickerRef}
+            label="密送"
+            inputId="fmail-bcc"
+            values={bcc}
+            contextEmails={contextEmails}
+            supportsOab={supportsOab}
+            onChange={setBcc}
+            store={store}
+          />
+        ) : null}
+        {!showCc || !showBcc ? (
           <div className="fmail-cc-toggle-row">
-            <button type="button" className="fmail-link-btn" onClick={() => setShowCcBcc(true)}>
-              添加抄送 / 密送
-            </button>
+            {!showCc ? (
+              <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>
+                添加抄送
+              </button>
+            ) : null}
+            {!showBcc ? (
+              <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>
+                添加密送
+              </button>
+            ) : null}
           </div>
-        )}
+        ) : null}
         <div className="fmail-field-row">
           <label className="fmail-field-label" htmlFor="fmail-subject">主题</label>
           <input
@@ -358,6 +467,19 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
         </div>
       </div>
 
+      {hasAttachmentKeyword && !attachmentHintDismissed ? (
+        <div className="fmail-compose-hint-bar" role="status">
+          <span>当前版本暂不支持附件，请核对正文后继续发送。</span>
+          <button
+            type="button"
+            className="fmail-inline-link"
+            onClick={() => setAttachmentHintDismissed(true)}
+          >
+            知道了
+          </button>
+        </div>
+      ) : null}
+
       <textarea
         className="fmail-compose-textarea"
         aria-label="邮件正文"
@@ -367,9 +489,12 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
       />
 
       <div className="fmail-compose-foot">
-        <span role="status" aria-live="polite" className="fmail-compose-status" data-tone={footerTone}>
-          {notice || (dirty ? '有未保存更改' : `修订 ${revision}`)}
-        </span>
+        <div className="fmail-compose-status-group">
+          <span role="status" aria-live="polite" className="fmail-compose-status" data-tone={footerTone}>
+            {statusText}
+          </span>
+          <span className="fmail-compose-shortcut-note">⌘Enter 保存草稿</span>
+        </div>
         <div className="fmail-topbar-right">
           <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleDiscardDraft()}>
             舍弃草稿
@@ -378,7 +503,7 @@ export function Compose({ draft: initialDraft, store, sessionExpired = false, on
             type="button"
             className="fmail-btn"
             data-variant="primary"
-            disabled={submitting || sessionExpired}
+            disabled={saving || submitting || sessionExpired}
             onClick={() => void handleSend()}
           >
             发送
