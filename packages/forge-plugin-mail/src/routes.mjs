@@ -11,6 +11,7 @@
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
 import { appendAuditEvent } from './domain/audit.mjs';
+import { buildDeterministicBriefing } from './domain/briefing-prep.mjs';
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
 import { suggestRecipients } from './domain/contacts-ranking.mjs';
 import { evaluateContextEgress } from './domain/context-egress.mjs';
@@ -21,6 +22,14 @@ import {
   sanitizeEmailHtml,
   upgradeSanitizedEmailHtml,
 } from './domain/html-sanitizer.mjs';
+import {
+  createCardFromMessage,
+  createKnowledgeCard,
+  getKnowledgeCard,
+  listKnowledgeCards,
+  transitionKnowledgeCardStatus,
+  updateKnowledgeCard,
+} from './domain/knowledge.mjs';
 import { syncOabContacts } from './domain/oab-sync.mjs';
 import {
   applyPriorityRecalculation,
@@ -38,6 +47,8 @@ import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinat
 import { cancelConfirmation, confirmSend, submitDraftSend } from './domain/send-gate.mjs';
 import { reconcileSendJob } from './domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from './domain/settings.mjs';
+import { createTodo, deleteTodo, listTodos, updateTodo } from './domain/todos.mjs';
+import { buildTodaySnapshot } from './domain/today.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from './domain/triage.mjs';
 import {
   assertOnlyKeys,
@@ -1257,6 +1268,113 @@ export function createMailApiHandler({
           priority,
           limit,
         }));
+      }
+
+      // 32. GET /today (Today Focus aggregated view)
+      if (method === 'GET' && pathname === '/today') {
+        return writeJson(res, 200, buildTodaySnapshot(db, { accountId, nowMs: clock() }));
+      }
+
+      // 33. GET /briefing-preview (deterministic zero-LLM daily briefing)
+      if (method === 'GET' && pathname === '/briefing-preview') {
+        const sinceHours = parsePositiveIntParam(rawUrl.searchParams.get('sinceHours'), { fallback: 24, min: 1, max: 168, field: 'sinceHours' });
+        return writeJson(res, 200, buildDeterministicBriefing(db, { accountId, sinceHours, nowMs: clock() }));
+      }
+
+      // 34. Todos CRUD
+      if (method === 'GET' && pathname === '/todos') {
+        const status = rawUrl.searchParams.get('status') ?? 'all';
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 100, min: 1, max: 200, field: 'limit' });
+        return writeJson(res, 200, { items: listTodos(db, { accountId, status, limit }) });
+      }
+      if (method === 'POST' && pathname === '/todos') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'provenance']));
+        const created = createTodo(db, {
+          accountId,
+          title: body.title,
+          messageId: body.messageId ?? null,
+          priority: body.priority ?? 'normal',
+          dueDate: body.dueDate ?? null,
+          provenance: body.provenance ?? 'manual',
+          clock,
+        });
+        return writeJson(res, 201, created);
+      }
+      const todoMatch = /^\/todos\/([^/]+)$/u.exec(pathname);
+      if (todoMatch && method === 'PATCH') {
+        const todoId = safeDecodeParam(todoMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate']));
+        const { expectedVersion, ...patch } = body;
+        return writeJson(res, 200, updateTodo(db, { accountId, todoId, expectedVersion, patch, clock }));
+      }
+      if (todoMatch && method === 'DELETE') {
+        const todoId = safeDecodeParam(todoMatch[1]);
+        return writeJson(res, 200, deleteTodo(db, { accountId, todoId, clock }));
+      }
+
+      // 35. Knowledge cards CRUD & lifecycle transitions
+      if (method === 'POST' && pathname === '/knowledge/from-message') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['messageId', 'kind']));
+        const created = createCardFromMessage(db, {
+          accountId,
+          messageId: body.messageId,
+          kind: body.kind ?? 'summary',
+          clock,
+        });
+        return writeJson(res, 201, created);
+      }
+      if (method === 'GET' && pathname === '/knowledge') {
+        const status = rawUrl.searchParams.get('status') ?? 'all';
+        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 100, min: 1, max: 200, field: 'limit' });
+        return writeJson(res, 200, { items: listKnowledgeCards(db, { accountId, status, limit }) });
+      }
+      if (method === 'POST' && pathname === '/knowledge') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['kind', 'title', 'summary', 'tags', 'sourceMessageId', 'provenance']));
+        const created = createKnowledgeCard(db, {
+          accountId,
+          kind: body.kind ?? 'summary',
+          title: body.title,
+          summary: body.summary,
+          tags: body.tags ?? [],
+          sourceMessageId: body.sourceMessageId ?? null,
+          provenance: body.provenance ?? 'manual',
+          clock,
+        });
+        return writeJson(res, 201, created);
+      }
+      const kcConfirmMatch = /^\/knowledge\/([^/]+)\/confirm$/u.exec(pathname);
+      if (kcConfirmMatch && method === 'POST') {
+        const cardId = safeDecodeParam(kcConfirmMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['expectedVersion']));
+        return writeJson(res, 200, transitionKnowledgeCardStatus(db, {
+          accountId, cardId, expectedVersion: body.expectedVersion, targetStatus: 'confirmed', clock,
+        }));
+      }
+      const kcArchiveMatch = /^\/knowledge\/([^/]+)\/archive$/u.exec(pathname);
+      if (kcArchiveMatch && method === 'POST') {
+        const cardId = safeDecodeParam(kcArchiveMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['expectedVersion']));
+        return writeJson(res, 200, transitionKnowledgeCardStatus(db, {
+          accountId, cardId, expectedVersion: body.expectedVersion, targetStatus: 'archived', clock,
+        }));
+      }
+      const kcMatch = /^\/knowledge\/([^/]+)$/u.exec(pathname);
+      if (kcMatch && method === 'GET') {
+        const cardId = safeDecodeParam(kcMatch[1]);
+        return writeJson(res, 200, getKnowledgeCard(db, { accountId, cardId }));
+      }
+      if (kcMatch && method === 'PATCH') {
+        const cardId = safeDecodeParam(kcMatch[1]);
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['expectedVersion', 'kind', 'title', 'summary', 'tags']));
+        const { expectedVersion, ...patch } = body;
+        return writeJson(res, 200, updateKnowledgeCard(db, { accountId, cardId, expectedVersion, patch, clock }));
       }
 
       throw new MailError('NOT_FOUND');

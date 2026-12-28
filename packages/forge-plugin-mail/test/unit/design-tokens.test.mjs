@@ -7,6 +7,7 @@ import { DSH_PALETTES, LIVE_DSW_TOKENS } from '@heluo/forge-ui/tokens';
 import {
   assertAccessibilityAndIme,
   assertDualThemeWcagContrast,
+  assertGeometryAndElevation,
   assertLiveDswTokens,
   assertStyleLifecycleDisposal,
   assertZeroBareColors,
@@ -77,6 +78,11 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   const clientSrc = readFileSync(join(PKG_ROOT, 'src/client.ts'), 'utf8');
   assertStyleLifecycleDisposal(clientSrc);
   assertAccessibilityAndIme(clientSrc);
+
+  // Geometry & elevation guards on all newly added CSS modules.
+  for (const name of ['capsule-overlay.css', 'workbench.css', 'chat-cards.css']) {
+    assertGeometryAndElevation(readFileSync(join(CSS_DIR, name), 'utf8'));
+  }
 });
 
 test('dual-theme WCAG 2.1 AA contrast and surface separation hold across real DSH light and dark palettes', () => {

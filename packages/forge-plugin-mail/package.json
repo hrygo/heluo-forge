@@ -21,6 +21,7 @@
   "files": [
     "lib",
     "src",
+    "skills",
     "locale",
     "icon.svg",
     "cordis.patch.yml",

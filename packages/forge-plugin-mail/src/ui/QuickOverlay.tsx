@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { resolveQuickOverlayLayout } from '@heluo/forge-ui/patterns';
-import { authCopyFor, type MailSharedStore, type QuickSummaryItem, type QuickSummarySnapshot } from './types.ts';
+import { MailAuthOnboardingCard } from './MailAuthOnboardingCard.tsx';
+import { type MailSharedStore, type QuickSummaryItem, type QuickSummarySnapshot } from './types.ts';
 
 export interface QuickOverlayProps {
   store: MailSharedStore;
@@ -187,9 +188,6 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
 
   if (!visible) return null;
 
-  const auth = snap.bootstrap?.auth ?? null;
-  const authCopy = authCopyFor(auth, snap.iamDenied);
-
   return (
     <div
       className="fmail-quick-overlay-layer"
@@ -244,12 +242,17 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
 
         {!isConnected ? (
           <div className="fmail-quick-empty">
-            <p>{authCopy.text}</p>
-            {authCopy.mode === 'start' && authCopy.actionLabel ? (
-              <button type="button" className="fmail-quick-btn" onClick={() => void store.startAuth()}>
-                {authCopy.actionLabel}
-              </button>
-            ) : null}
+            <MailAuthOnboardingCard
+              store={store}
+              compact
+              meta={{
+                reason: snap.bootstrap?.auth.reason,
+                email: snap.bootstrap?.auth.email ?? null,
+              }}
+              onConnectedContinue={() => {
+                if (!pinned) store.setQuickOverlayOpen?.(false);
+              }}
+            />
           </div>
         ) : (
           <>

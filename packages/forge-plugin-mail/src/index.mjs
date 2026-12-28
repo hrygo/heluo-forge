@@ -16,7 +16,9 @@ import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinat
 import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
 import { createReachabilityMonitor, probeWebmailReachability } from './reachability.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
-import { closeMailDatabase, openMailDatabase, toIsoUtc } from './store/sqlite.mjs';
+import { registerMailSkill } from './skill.mjs';
+import { closeMailDatabase, ensureAccountBinding, openMailDatabase, toIsoUtc } from './store/sqlite.mjs';
+import { buildMailTools } from './tools.mjs';
 import { createCoremailIpcClient, createCoremailIpcFetch, createHostCoremailTransport } from './transport/host-coremail.mjs';
 import { createKeepaliveRunner } from './transport/keepalive.mjs';
 import { createUnavailableTransport } from './transport/port.mjs';
@@ -278,6 +280,18 @@ export function apply(ctx, rawConfig = {}) {
   // nested service read inside admit otherwise.
   const connectionAdmission = bindConnectionAdmission(ctx);
 
+  const resolveLegacyConflict = () => {
+    if (typeof rawConfig?.detectLegacyConflict === 'function') {
+      return rawConfig.detectLegacyConflict();
+    }
+    const svc = pickService(ctx, 'zymail');
+    if (!svc) return { detected: false, pluginId: null };
+    const pluginId = typeof svc.pluginId === 'string' && svc.pluginId.trim() !== ''
+      ? svc.pluginId.trim()
+      : 'dsh-mail';
+    return { detected: true, pluginId };
+  };
+
   const handler = createMailApiHandler({
     db,
     getIam: () => iamRef,
@@ -288,17 +302,7 @@ export function apply(ctx, rawConfig = {}) {
     authController,
     coordinator,
     getConnection: connectionAdmission.getConnection,
-    detectLegacyConflict() {
-      if (typeof rawConfig?.detectLegacyConflict === 'function') {
-        return rawConfig.detectLegacyConflict();
-      }
-      const svc = pickService(ctx, 'zymail');
-      if (!svc) return { detected: false, pluginId: null };
-      const pluginId = typeof svc.pluginId === 'string' && svc.pluginId.trim() !== ''
-        ? svc.pluginId.trim()
-        : 'dsh-mail';
-      return { detected: true, pluginId };
-    },
+    detectLegacyConflict: resolveLegacyConflict,
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
@@ -308,6 +312,62 @@ export function apply(ctx, rawConfig = {}) {
     },
     clock,
   });
+
+  const mailTools = buildMailTools({
+    db,
+    authController,
+    resolveIdentity: resolveLiveIamAccount,
+    getPolicy: () => policyRef,
+    getMailConfig: () => mailConfig,
+    ensureBinding: (identity) => {
+      ensureAccountBinding(db, {
+        accountId: identity.accountId,
+        employeeScope: identity.employeeScope,
+        mailboxEmail: identity.canonicalEmail,
+        nowIso: toIsoUtc(clock()),
+      });
+      return identity.accountId;
+    },
+    clock,
+  });
+
+  const disposeToolHandles = [];
+  const mountTools = (toolsSvc) => {
+    if (!toolsSvc || typeof toolsSvc.register !== 'function') return () => {};
+    if (!mailConfig || resolveLegacyConflict().detected) return () => {};
+    const disposers = [];
+    for (const def of mailTools) {
+      try {
+        const d = toolsSvc.register(def);
+        if (typeof d === 'function') disposers.push(d);
+      } catch {
+        // One tool failing registration must not break the mailbox plugin.
+      }
+    }
+    const disposeAll = () => {
+      for (const d of disposers.splice(0).reverse()) {
+        try { d(); } catch { /* ignore */ }
+      }
+    };
+    disposeToolHandles.push(disposeAll);
+    return disposeAll;
+  };
+
+  const mountSkill = (skillsSvc) => {
+    if (!mailConfig || resolveLegacyConflict().detected) return () => {};
+    try {
+      const handle = registerMailSkill(skillsSvc);
+      disposeToolHandles.push(handle.dispose);
+      return handle.dispose;
+    } catch {
+      return () => {};
+    }
+  };
+
+  if (typeof ctx?.inject === 'function') {
+    ctx.inject(['tools'], (scope) => mountTools(scope?.tools ?? pickService(scope, 'tools')));
+    ctx.inject(['skills'], (scope) => mountSkill(scope?.skills ?? pickService(scope, 'skills')));
+  }
 
   let unregisterRoute = null;
   if (typeof ctx?.inject === 'function') {
@@ -338,6 +398,13 @@ export function apply(ctx, rawConfig = {}) {
     for (const unsub of eventUnsubscribers.splice(0)) {
       try {
         unsub();
+      } catch {
+        // Ignore.
+      }
+    }
+    for (const disposeFn of disposeToolHandles.splice(0).reverse()) {
+      try {
+        disposeFn();
       } catch {
         // Ignore.
       }

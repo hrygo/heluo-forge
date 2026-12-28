@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import {
+  assertGeometryAndElevation,
+  assertLiveDswTokens,
+  assertZeroBareColors,
+} from '@heluo/forge-ui/testing';
+
+import { apply } from '../../src/index.mjs';
+import { resolveLiveIamAccount } from '../../src/identity.mjs';
+import { registerMailSkill } from '../../src/skill.mjs';
+import { MAIL_TOOL_NAMES } from '../../src/tools.mjs';
+import { createFakeTransport } from '../../src/transport/fake.mjs';
+
+const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const CLIENT_FILE = join(PKG_ROOT, 'lib/client.js');
+const RULE_VER = `sha256:${createHash('sha256').update('tool-rules').digest('hex')}`;
+const addr = (local) => `${local}@corp.example`;
+
+const ALLOWED_SCHEMA_KEYS = new Set([
+  'type', 'oneOf', 'properties', 'required', 'additionalProperties',
+  'items', 'enum', 'const', 'description', 'title', 'default', 'examples',
+]);
+
+function assertSubsetSchema(node, label) {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return;
+  for (const key of Object.keys(node)) {
+    assert.ok(ALLOWED_SCHEMA_KEYS.has(key), `${label} uses unsupported schema keyword "${key}"`);
+  }
+  if (node.properties && typeof node.properties === 'object') {
+    for (const [prop, child] of Object.entries(node.properties)) {
+      assertSubsetSchema(child, `${label}.properties.${prop}`);
+    }
+  }
+  if (node.items) assertSubsetSchema(node.items, `${label}.items`);
+}
+
+function createHostHarness({ iamSession, email = addr('alice'), policyState = 'verified', hardRule = false, confirmRule = false } = {}) {
+  const registeredTools = new Map();
+  let toolDisposed = 0;
+  let skillRegistered = 0;
+  let skillDisposed = 0;
+  const iam = {
+    getSession: () => iamSession.current,
+    getIdentityProfile: () => ({ email }),
+    resolveIdentityProfile: async () => ({ email }),
+  };
+  const policy = policyState === 'unavailable' ? null : {
+    contentScanInfo: () => ({
+      schema: 'heluo.policy.content-scan.v1',
+      state: policyState,
+      ruleSetVersion: RULE_VER,
+      maxPayloadBytes: 262144,
+    }),
+    scanContent: () => ({
+      schema: 'heluo.policy.content-scan.v1',
+      state: policyState,
+      ruleSetVersion: RULE_VER,
+      maxPayloadBytes: 262144,
+      findings: [],
+      hard: hardRule ? [{ ruleId: 'secret-hard' }] : [],
+      confirm: confirmRule ? [{ ruleId: 'pii-confirm', excerpt: '138****' }] : [],
+      soft: [],
+      skipped: [],
+      truncated: false,
+    }),
+  };
+  const tools = {
+    register(def) {
+      registeredTools.set(def.name, def);
+      return () => {
+        toolDisposed += 1;
+        registeredTools.delete(def.name);
+      };
+    },
+  };
+  const skills = {
+    registerProvider(factory) {
+      skillRegistered += 1;
+      factory();
+      return () => { skillDisposed += 1; };
+    },
+  };
+  const scope = { iam, policy, tools, skills };
+  const ctx = {
+    get: (name) => scope[name],
+    inject(deps, cb) {
+      if (!deps.every((d) => scope[d])) return;
+      const cleanup = cb(scope);
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    },
+    on() { return () => {}; },
+    effect(fn) {
+      const c = fn();
+      if (typeof c === 'function') cleanups.push(c);
+    },
+  };
+  const cleanups = [];
+  return {
+    ctx,
+    registeredTools,
+    stats: () => ({ toolDisposed, skillRegistered, skillDisposed }),
+    cleanup: () => { for (const c of cleanups.splice(0).reverse()) c(); },
+  };
+}
+
+test('registers exact 7 read-only tools with strict DSH JSON schema subset and bundled skill lifecycle', () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-tool-1' },
+    },
+  };
+  const harness = createHostHarness({ iamSession });
+  const mounted = apply(harness.ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport: createFakeTransport(),
+  });
+  try {
+    assert.equal(harness.registeredTools.size, 7);
+    assert.deepEqual([...harness.registeredTools.keys()].sort(), [...MAIL_TOOL_NAMES].sort());
+    for (const forbidden of ['send', 'delete', 'recall', 'approve', 'write', 'draft']) {
+      assert.ok(![...harness.registeredTools.keys()].some((n) => n.includes(forbidden)), `unexpected mutating tool containing ${forbidden}`);
+    }
+    for (const def of harness.registeredTools.values()) {
+      assert.equal(typeof def.output?.render, 'function');
+      assert.equal(typeof def.output?.presentationMeta, 'function');
+      assertSubsetSchema(def.parameters, `${def.name}.parameters`);
+      assertSubsetSchema(def.output.schema, `${def.name}.output.schema`);
+    }
+    assert.equal(harness.stats().skillRegistered, 1);
+
+    // Idempotent skill registration on same service instance.
+    const h1 = registerMailSkill(harness.ctx.get('skills'));
+    const h2 = registerMailSkill(harness.ctx.get('skills'));
+    assert.equal(h1, h2);
+    h1.dispose();
+  } finally {
+    mounted.teardown();
+  }
+  assert.equal(harness.registeredTools.size, 0);
+  assert.ok(harness.stats().toolDisposed >= 7);
+});
+
+test('zero-prerequisite chat onboarding: unauthenticated tool calls emit mail-auth-required with IAM-matched email', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-onboard-1' },
+    },
+  };
+  const harness = createHostHarness({ iamSession });
+  const transport = createFakeTransport();
+  const mounted = apply(harness.ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    for (const toolName of ['forge_mail_status', 'forge_mail_today', 'forge_mail_search']) {
+      const def = harness.registeredTools.get(toolName);
+      const val = await def.execute({});
+      assert.equal(val.ok, false);
+      assert.equal(val.status, 'needs_user_action');
+      assert.equal(val.code, 'MAIL_NOT_LOGGED_IN');
+      assert.equal(val.email, addr('alice'));
+      assert.equal(val.canStartAuth, true);
+      const meta = def.output.presentationMeta({}, val);
+      assert.equal(meta.kind, 'mail-auth-required');
+      assert.equal(meta.code, 'MAIL_NOT_LOGGED_IN');
+      assert.equal(meta.email, addr('alice'));
+      assert.equal(meta.webmailHost, 'mail.corp.example');
+      assert.equal(meta.canStartAuth, true);
+    }
+
+    // Session expired maps precisely.
+    mounted.authController.markSessionExpired();
+    const expiredVal = await harness.registeredTools.get('forge_mail_status').execute({});
+    assert.equal(expiredVal.code, 'SESSION_EXPIRED');
+    assert.equal(harness.registeredTools.get('forge_mail_status').output.presentationMeta({}, expiredVal).code, 'SESSION_EXPIRED');
+
+    // Account mismatch maps precisely.
+    mounted.authController.markAccountMismatch();
+    const mismatchVal = await harness.registeredTools.get('forge_mail_status').execute({});
+    assert.equal(mismatchVal.code, 'MAIL_ACCOUNT_MISMATCH');
+
+    // IAM signed out fails closed.
+    iamSession.current = { status: 'signed-out', signedIn: false };
+    const deniedVal = await harness.registeredTools.get('forge_mail_status').execute({});
+    assert.equal(deniedVal.ok, false);
+    assert.equal(deniedVal.code, 'IAM_DENIED');
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DLP hard/confirm, and unavailable policy', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-egress-1' },
+    },
+  };
+  for (const [label, opts, spamState, expectedCode] of [
+    ['spam message', {}, 'spam', 'INVALID_INPUT'],
+    ['unknown message', {}, 'unknown', 'INVALID_INPUT'],
+    ['hard DLP', { hardRule: true }, 'clean', 'DLP_BLOCKED'],
+    ['confirm DLP', { confirmRule: true }, 'clean', 'DLP_CONFIRM_REQUIRED'],
+    ['policy unavailable', { policyState: 'unavailable' }, 'clean', 'SAFETY_UNAVAILABLE'],
+  ]) {
+    const harness = createHostHarness({ iamSession, ...opts });
+    const transport = createFakeTransport();
+    transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-28T08:00:00.000Z' });
+    const mounted = apply(harness.ctx, {
+      dbPath: ':memory:',
+      mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+      transport,
+    });
+    try {
+      const identity = resolveLiveIamAccount({
+        iam: harness.ctx.get('iam'),
+        mailConfig: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+      });
+      await mounted.authController.startLogin(identity);
+      await new Promise((r) => setTimeout(r, 20));
+      await harness.registeredTools.get('forge_mail_status').execute({});
+      const targetAcctId = identity.accountId;
+      mounted.db.prepare(
+        `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+         VALUES (?, 'inbox', '收件箱', 'inbox', 0, '2026-12-28T08:00:00.000Z')`,
+      ).run(targetAcctId);
+      mounted.db.prepare(
+        `INSERT INTO mail_message (
+           account_id, message_id, ingest_seq, server_mid, folder_id, spam_state, spam_source,
+           spam_rule_version, to_json, cc_json, subject, received_at, body_text, raw_headers_whitelist_json, updated_at
+         ) VALUES (?, 'm_eg', 1, 'sm_eg', 'inbox', ?, 'folder_role', 'v1', '[]', '[]', 'Sub', '2026-12-28T08:00:00.000Z', 'Sensitive text', '{}', '2026-12-28T08:00:00.000Z')`,
+      ).run(targetAcctId, spamState);
+      const res = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_eg' });
+      assert.equal(res.ok, false, label);
+      assert.equal(res.code, expectedCode, label);
+    } finally {
+      mounted.teardown();
+    }
+  }
+});
+
+test('MailAuthOnboardingCard renders zero network requests, supports one-click login and draft-only continuation, and MailChatCards aggregate cleanly', async () => {
+  let startAuthCalls = 0;
+  let handoffCalls = [];
+  let fetchCalls = 0;
+  let snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: {
+      bound: false,
+      auth: { state: 'needs-login', email: addr('alice'), reason: 'initial', lastVerifiedAt: null },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: false },
+      settings: null,
+      sync: { inFlight: false },
+    },
+    statusMessage: '',
+  };
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    startAuth: async () => { startAuthCalls += 1; },
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    openMailPanel: () => true,
+    requestNavigation: () => {},
+    handoffToChatDraft: async (text) => { handoffCalls.push(text); return 'draft'; },
+    apiFetch: async () => { fetchCalls += 1; return { ok: false, status: 500, code: 'ERR' }; },
+  };
+
+  let captured = null;
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    forwardRef: (r) => r,
+    useState: (i) => [typeof i === 'function' ? i() : i, () => {}],
+    useRef: (i) => ({ current: i }),
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useCallback: (f) => f,
+    useMemo: (f) => f(),
+    useId: () => 'fmail-onb-id',
+  };
+  const sandbox = {
+    window: { setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {}, addEventListener() {}, removeEventListener() {}, __ModuleLoader__: { load(d) { captured = d; } } },
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
+  const exported = captured.factory((n) => {
+    if (n === 'react') return react;
+    throw new Error(`unexpected import: ${n}`);
+  });
+
+  // 1) Turn aggregator only consumes mail-auth-required meta.
+  const turnDef = exported.mailAuthTurnDefinition;
+  const startState = turnDef.start({}, {
+    event: {
+      type: 'tool/result',
+      data: { turn: 3, meta: { kind: 'mail-auth-required', code: 'MAIL_NOT_LOGGED_IN', reason: 'initial', email: addr('alice'), webmailHost: 'mail.corp.example', canStartAuth: true } },
+    },
+  });
+  const ignoredState = turnDef.update({ state: startState }, {
+    event: { type: 'tool/result', data: { turn: 3, meta: { kind: 'other', code: 'MAIL_NOT_LOGGED_IN' } } },
+  });
+  assert.equal(ignoredState.auth.code, 'MAIL_NOT_LOGGED_IN');
+  const loc = turnDef.buildLocationData({ state: ignoredState }, 'turn', null);
+  assert.equal(loc.key, 'forge-mail-auth');
+  assert.equal(loc.value.auth.email, addr('alice'));
+
+  // 2) Render onboarding card: zero apiFetch calls; click triggers startAuth.
+  const unauthCard = exported.MailAuthOnboardingCard({ store, meta: loc.value.auth, showActionButton: true });
+  assert.equal(fetchCalls, 0);
+  const actionsDiv = unauthCard.children.find((c) => c?.props?.className === 'fmail-auth-actions');
+  await actionsDiv.children[0].props.onClick();
+  assert.equal(startAuthCalls, 1);
+
+  // 3) Connected state offers draft-only continuation button.
+  snap = { ...snap, bootstrap: { ...snap.bootstrap, bound: true, auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: '2026-12-28T08:00:00.000Z' } } };
+  const connCard = exported.MailAuthOnboardingCard({ store, meta: loc.value.auth, showActionButton: true });
+  const connActions = connCard.children.find((c) => c?.props?.className === 'fmail-auth-actions');
+  await connActions.children[0].props.onClick();
+  assert.equal(handoffCalls.length, 1);
+  assert.ok(handoffCalls[0].includes('继续刚才的邮件查询'));
+
+  // 4) MailToolViewCard respects showLoginButton=false when turnTail already owns the button.
+  const inlineDedup = exported.MailToolViewCard({ store, phase: 'result', block: { meta: loc.value.auth }, showLoginButton: false });
+  assert.equal(inlineDedup.props.showActionButton, false);
+});
+
+test('chat-cards.css satisfies live DSH token, bare color, and geometry/elevation guards', () => {
+  const css = readFileSync(join(PKG_ROOT, 'src/ui/styles/chat-cards.css'), 'utf8');
+  assertLiveDswTokens(css);
+  assertZeroBareColors(css);
+  assertGeometryAndElevation(css);
+});

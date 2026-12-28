@@ -1,0 +1,220 @@
+/* Native DSH chat cards & zero-prerequisite mail login onboarding card.
+ * Scoped under .fmail-chat-card / .fmail-auth-card; strictly live DSH tokens,
+ * zero bare colors, zero viewport units, corner-shape: round on pills/dots,
+ * border: 0 on elevated cards, :hover inside @media (hover: hover). */
+.fmail-chat-card,
+.fmail-auth-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  line-height: 1.5;
+}
+
+.fmail-auth-card[data-compact="true"] {
+  border: 0;
+  background: transparent;
+  padding: 6px 4px;
+}
+
+.fmail-auth-card-head,
+.fmail-chat-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fmail-auth-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fmail-auth-card-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--dsw-radius-md);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.fmail-auth-card-title,
+.fmail-chat-card-title {
+  margin: 0;
+  font: var(--dsw-font-s-strong-14);
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.fmail-auth-card-desc,
+.fmail-chat-card-meta {
+  margin: 0;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fmail-auth-email-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.fmail-auth-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 62%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.fmail-auth-pill[data-tone="warn"] {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+}
+
+.fmail-auth-pill[data-tone="danger"] {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 54%, var(--dsw-alias-label-primary));
+}
+
+.fmail-auth-actions,
+.fmail-chat-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fmail-chat-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fmail-chat-btn[data-variant="primary"] {
+  border-color: transparent;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.fmail-chat-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fmail-chat-btn:focus-visible,
+.fmail-chat-row-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.fmail-chat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fmail-chat-row-btn {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fmail-chat-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.fmail-chat-card-note {
+  font: var(--dsw-font-xxs-12);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+}
+
+.fmail-chat-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font: var(--dsw-font-xxs-strong-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+
+@media (max-resolution: 1.5dppx) {
+  .fmail-chat-card,
+  .fmail-auth-card,
+  .fmail-auth-email-row,
+  .fmail-chat-btn,
+  .fmail-chat-row-btn {
+    border-width: 1px;
+  }
+}
+
+@media (hover: hover) {
+  .fmail-chat-btn:hover:not(:disabled):not([data-variant="primary"]),
+  .fmail-chat-row-btn:hover {
+    background: var(--dsw-alias-button-floating-hover);
+  }
+  .fmail-chat-btn[data-variant="primary"]:hover:not(:disabled) {
+    background: var(--dsw-alias-button-primary-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fmail-chat-card *,
+  .fmail-auth-card * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

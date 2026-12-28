@@ -7,6 +7,8 @@ import { Compose } from './ui/Compose.tsx';
 import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
+import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
+import { MAIL_AUTH_TURN_KEY, MailAuthTurnCard, mailAuthTurnDefinition, MailToolViewCard } from './ui/MailChatCards.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
@@ -21,6 +23,7 @@ import composeCss from './ui/styles/compose.css';
 import overlaysCss from './ui/styles/overlays.css';
 import capsuleOverlayCss from './ui/styles/capsule-overlay.css';
 import workbenchCss from './ui/styles/workbench.css';
+import chatCardsCss from './ui/styles/chat-cards.css';
 
 export const PLUGIN_ID = '@heluo/forge-plugin-mail';
 export const MAIN_PANEL_KEY = 'forge-mail';
@@ -28,6 +31,16 @@ export const SETTINGS_SECTION_ORDER = 58;
 export const SIDEBAR_ENTRY_ORDER = 30;
 export const COMPOSER_CAPSULE_ORDER = 25;
 export const QUICK_OVERLAY_ORDER = 80;
+export const MAIL_AUTH_TURN_TAIL_ORDER = 42;
+export const MAIL_TOOL_NAMES = [
+  'forge_mail_status',
+  'forge_mail_today',
+  'forge_mail_search',
+  'forge_mail_read_context',
+  'forge_mail_briefing',
+  'forge_mail_todos',
+  'forge_mail_knowledge',
+] as const;
 export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';
 const REACHABILITY_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
@@ -44,11 +57,17 @@ export function injectMailStyles(): (() => void) | null {
   return injectPluginStyles(
     PLUGIN_ID,
     STYLE_PLUGIN_CSS,
-    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss, workbenchCss].join('\n'),
+    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss, workbenchCss, chatCardsCss].join('\n'),
   );
 }
 
-export function createMailStore(apiBase = API_PREFIX, hooks: { openMailPanel?: () => boolean } = {}): MailSharedStore {
+export function createMailStore(
+  apiBase = API_PREFIX,
+  hooks: {
+    openMailPanel?: () => boolean;
+    handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
+  } = {},
+): MailSharedStore {
   let snapshot: MailStoreSnapshot = {
     initialized: false,
     iamDenied: false,
@@ -250,6 +269,20 @@ export function createMailStore(apiBase = API_PREFIX, hooks: { openMailPanel?: (
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
       return false;
     },
+    async handoffToChatDraft(text: string) {
+      if (typeof hooks.handoffToChatDraft === 'function') {
+        return hooks.handoffToChatDraft(text);
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          return 'clipboard';
+        } catch {
+          return 'unavailable';
+        }
+      }
+      return 'unavailable';
+    },
     apiFetch,
   };
 }
@@ -317,6 +350,12 @@ export function apply(ctx: SlotContext): void {
   if (typeof ctx?.slots?.register !== 'function' || typeof ctx?.slots?.inject !== 'function') return;
 
   let layoutRef: SlotContext['layout'] | null = null;
+  let conversationRef: { input?: { for?: (sid: string) => unknown; requestDraftInitialization?: (binding: unknown, payload: { prompt: string }) => unknown; setDraft?: (text: string) => unknown } } | null = null;
+  let sessionsRef: { getActiveSessionId?: () => string | null; activeSessionId?: string | null } | null = null;
+  let turnTailReady = false;
+  let uiConversationReady = false;
+  const toolShowsLoginButton = () => !(turnTailReady && uiConversationReady);
+
   const openMailPanel = (): boolean => {
     const candidate = layoutRef ?? (typeof ctx.get === 'function' ? (() => {
       try {
@@ -336,7 +375,45 @@ export function apply(ctx: SlotContext): void {
     return false;
   };
 
-  const store = createMailStore(API_PREFIX, { openMailPanel });
+  // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
+  const handoffToChatDraft = async (text: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+    const payload = String(text ?? '');
+    if (!payload) return 'unavailable';
+    try {
+      const inputSvc = conversationRef?.input;
+      const activeSid = typeof sessionsRef?.getActiveSessionId === 'function'
+        ? sessionsRef.getActiveSessionId()
+        : (sessionsRef?.activeSessionId ?? null);
+      if (inputSvc && activeSid && typeof inputSvc.for === 'function') {
+        const target = inputSvc.for(activeSid) as { setDraft?: (t: string) => unknown; requestDraftInitialization?: (p: { prompt: string }) => unknown } | null;
+        if (target && typeof target.setDraft === 'function') {
+          target.setDraft(payload);
+          return 'draft';
+        }
+        if (target && typeof target.requestDraftInitialization === 'function') {
+          target.requestDraftInitialization({ prompt: payload });
+          return 'draft';
+        }
+      }
+      if (inputSvc && typeof inputSvc.setDraft === 'function') {
+        inputSvc.setDraft(payload);
+        return 'draft';
+      }
+    } catch {
+      // Fall through to clipboard fallback.
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(payload);
+        return 'clipboard';
+      } catch {
+        return 'unavailable';
+      }
+    }
+    return 'unavailable';
+  };
+
+  const store = createMailStore(API_PREFIX, { openMailPanel, handoffToChatDraft });
   const openSettings = settingsOpenerFor(ctx);
   const cleanupListeners: Array<() => void> = [];
   if (typeof ctx.inject === 'function') {
@@ -350,6 +427,35 @@ export function apply(ctx: SlotContext): void {
       if (typeof disposeLayout === 'function') cleanupListeners.push(disposeLayout as () => void);
     } catch {
       // Optional layout service missing: keep graceful fallback.
+    }
+    try {
+      const disposeConv = ctx.inject(['conversation', 'sessions'], (scope) => {
+        const s = scope as unknown as { conversation?: typeof conversationRef; sessions?: typeof sessionsRef };
+        conversationRef = s?.conversation ?? null;
+        sessionsRef = s?.sessions ?? null;
+        return () => {
+          if (conversationRef === (s?.conversation ?? null)) conversationRef = null;
+          if (sessionsRef === (s?.sessions ?? null)) sessionsRef = null;
+        };
+      });
+      if (typeof disposeConv === 'function') cleanupListeners.push(disposeConv as () => void);
+    } catch {
+      // Optional conversation draft bridge unavailable.
+    }
+    try {
+      const disposeUiConv = ctx.inject(['uiConversation'], (scope) => {
+        const events = (scope as unknown as { uiConversation?: { events?: { register?: (def: unknown) => unknown } } })?.uiConversation?.events;
+        if (!events || typeof events.register !== 'function') return undefined;
+        const disposeNode = events.register(mailAuthTurnDefinition);
+        uiConversationReady = true;
+        return () => {
+          uiConversationReady = false;
+          if (typeof disposeNode === 'function') (disposeNode as () => void)();
+        };
+      });
+      if (typeof disposeUiConv === 'function') cleanupListeners.push(disposeUiConv as () => void);
+    } catch {
+      // Optional uiConversation service unavailable.
     }
   }
   let mounted = false;
@@ -450,6 +556,27 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
+  function AuthTurnTailEntry(props: { turn?: { data?: { get?: (key: string) => unknown } } }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件登录引导加载异常' },
+      React.createElement(MailAuthTurnCard, { store, turn: props?.turn }),
+    );
+  }
+
+  function ToolViewEntry(props: { block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> }; phase?: string }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件卡片加载异常' },
+      React.createElement(MailToolViewCard, {
+        store,
+        block: props?.block,
+        phase: props?.phase,
+        showLoginButton: toolShowsLoginButton(),
+      }),
+    );
+  }
+
   function injectSlot(name: string, setup: () => void | (() => void), optional = false): void {
     try {
       const dispose = ctx.slots!.inject(name, setup);
@@ -507,6 +634,26 @@ export function apply(ctx: SlotContext): void {
       id: MAIN_PANEL_KEY,
       order: QUICK_OVERLAY_ORDER,
     }, QuickOverlayEntry), true);
+
+    injectSlot('conversation.chat.turnTail', () => {
+      const dispose = ctx.slots!.register({
+        name: 'conversation.chat.turnTail',
+        id: MAIL_AUTH_TURN_KEY,
+        order: MAIL_AUTH_TURN_TAIL_ORDER,
+      }, AuthTurnTailEntry);
+      turnTailReady = true;
+      return () => {
+        turnTailReady = false;
+        if (typeof dispose === 'function') dispose();
+      };
+    }, true);
+
+    for (const toolName of MAIL_TOOL_NAMES) {
+      injectSlot('tool.call.toolview', () => ctx.slots!.register({
+        name: 'tool.call.toolview',
+        key: toolName,
+      }, ToolViewEntry), true);
+    }
 
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
@@ -632,4 +779,20 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Compose, ComposerCapsule, DraftsPanel, FolderPicker, MailList, QuickOverlay, Reader, RecipientPicker, SendJobStatus, Settings };
+export {
+  App,
+  Compose,
+  ComposerCapsule,
+  DraftsPanel,
+  FolderPicker,
+  MailAuthOnboardingCard,
+  MailAuthTurnCard,
+  MailList,
+  MailToolViewCard,
+  QuickOverlay,
+  Reader,
+  RecipientPicker,
+  SendJobStatus,
+  Settings,
+  mailAuthTurnDefinition,
+};

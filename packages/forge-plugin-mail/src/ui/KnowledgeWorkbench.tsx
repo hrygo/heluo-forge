@@ -1,0 +1,178 @@
+import * as React from 'react';
+import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
+import type { MailSharedStore } from './types.ts';
+
+interface KnowledgeCard {
+  id: string;
+  kind: 'fact' | 'decision' | 'contact_note' | 'process' | 'summary';
+  title: string;
+  summary: string;
+  tags: string[];
+  status: 'draft' | 'confirmed' | 'archived';
+  version: number;
+}
+
+export interface KnowledgeWorkbenchProps {
+  store: MailSharedStore;
+}
+
+export function KnowledgeWorkbench({ store }: KnowledgeWorkbenchProps) {
+  const [subTab, setSubTab] = React.useState<'cards' | 'rules'>('cards');
+  const [cards, setCards] = React.useState<KnowledgeCard[]>([]);
+  const [title, setTitle] = React.useState('');
+  const [summary, setSummary] = React.useState('');
+  const [kind, setKind] = React.useState<KnowledgeCard['kind']>('summary');
+  const [tagsRaw, setTagsRaw] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [errorText, setErrorText] = React.useState('');
+
+  const loadCards = React.useCallback(async () => {
+    setErrorText('');
+    const res = await store.apiFetch<{ items: KnowledgeCard[] }>('/knowledge');
+    if (res.ok) setCards(res.data.items);
+    else setErrorText('加载知识卡片失败');
+  }, [store]);
+
+  React.useEffect(() => {
+    if (subTab === 'cards') void loadCards();
+  }, [loadCards, subTab]);
+
+  const handleCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!title.trim() || !summary.trim()) {
+      setErrorText('请填写标题与摘要内容');
+      return;
+    }
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<KnowledgeCard>('/knowledge', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind,
+          title: title.trim(),
+          summary: summary.trim(),
+          tags: tagsRaw.split(/[,，]/u).map((t) => t.trim()).filter(Boolean),
+        }),
+      });
+      if (res.ok) {
+        setTitle('');
+        setSummary('');
+        setTagsRaw('');
+        await loadCards();
+        store.announce('已新建知识卡片草稿');
+      } else {
+        setErrorText('创建知识卡片失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTransition = async (card: KnowledgeCard, action: 'confirm' | 'archive') => {
+    setBusy(true);
+    try {
+      const res = await store.apiFetch(`/knowledge/${encodeURIComponent(card.id)}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: card.version }),
+      });
+      if (res.ok) await loadCards();
+      else setErrorText('更新知识状态失败，请刷新重试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fmail-wb-scroll" data-testid="fmail-knowledge-workbench">
+      <div className="fmail-workspace-tabs" role="tablist" aria-label="知识与规则切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'cards'}
+          className="fmail-workspace-tab"
+          data-active={subTab === 'cards' ? 'true' : 'false'}
+          onClick={() => setSubTab('cards')}
+        >
+          知识卡片
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'rules'}
+          className="fmail-workspace-tab"
+          data-active={subTab === 'rules' ? 'true' : 'false'}
+          onClick={() => setSubTab('rules')}
+        >
+          优先级规则
+        </button>
+      </div>
+
+      {subTab === 'rules' ? (
+        <PriorityRulesPanel store={store} />
+      ) : (
+        <section className="fmail-wb-card">
+          <div className="fmail-wb-card-head">
+            <div>
+              <h3 className="fmail-wb-card-title">邮件知识卡片</h3>
+              <p className="fmail-wb-item-meta">草稿确认（confirmed）后方可被对话检索工具引用。</p>
+            </div>
+          </div>
+
+          <form className="fmail-wb-form" onSubmit={(e) => void handleCreate(e)}>
+            <select className="fmail-wb-select" aria-label="知识类型" value={kind} onChange={(e) => setKind(e.target.value as KnowledgeCard['kind'])}>
+              <option value="summary">摘要</option>
+              <option value="decision">决策</option>
+              <option value="fact">事实</option>
+              <option value="process">流程</option>
+              <option value="contact_note">联系人备注</option>
+            </select>
+            <input className="fmail-wb-input" placeholder="卡片标题" aria-label="卡片标题" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input className="fmail-wb-input" placeholder="标签（逗号分隔）" aria-label="标签" value={tagsRaw} onChange={(e) => setTagsRaw(e.target.value)} />
+            <textarea className="fmail-wb-textarea" placeholder="核心结论或背景摘要…" aria-label="核心摘要" value={summary} onChange={(e) => setSummary(e.target.value)} />
+            <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>新建草稿</button>
+          </form>
+
+          {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+          {cards.length === 0 ? (
+            <p className="fmail-wb-item-meta">尚未沉淀知识卡片。</p>
+          ) : (
+            <ul className="fmail-wb-list" role="list">
+              {cards.map((card) => (
+                <li key={card.id} className="fmail-wb-item">
+                  <div className="fmail-wb-item-main">
+                    <span className="fmail-wb-item-title">
+                      {card.title}{' '}
+                      <span className="fmail-badge" data-tone={card.status === 'confirmed' ? 'ok' : undefined}>
+                        {card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿'}
+                      </span>
+                    </span>
+                    <span className="fmail-wb-item-meta">{card.summary}</span>
+                    {card.tags.length > 0 ? (
+                      <div className="fmail-wb-tags">
+                        {card.tags.map((tag) => <span key={tag} className="fmail-wb-tag">{tag}</span>)}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="fmail-batch-actions">
+                    {card.status === 'draft' ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy} onClick={() => void handleTransition(card, 'confirm')}>
+                        确认
+                      </button>
+                    ) : null}
+                    {card.status !== 'archived' ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleTransition(card, 'archive')}>
+                        归档
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
