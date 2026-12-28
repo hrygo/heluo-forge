@@ -20,7 +20,10 @@ import { PING_PAYLOAD } from './keepalive.mjs';
 export const COREMAIL_CHANNEL = 'heluo-coremail-auth';
 export const DEFAULT_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_MAX_CONCURRENCY = 4;
+
+const utf8OnlyIpcFetches = new WeakSet();
 
 const SESSION_REJECTION_CODES = new Set(['FA_INVALID_SESSION', 'S_INVALID_SESSION', 'FA_UNAUTHORIZED', 'FA_NEED_LOGIN']);
 const BARE_CST_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/u;
@@ -449,7 +452,7 @@ function normalizeInitHeaders(rawHeaders) {
  * (`electron.net.request`).
  */
 export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES } = {}) {
-  return async function coremailIpcFetch(url, init = {}) {
+  const coremailIpcFetch = async function coremailIpcFetch(url, init = {}) {
     const method = String(init?.method ?? 'GET').toUpperCase();
     const kind = method === 'GET' ? 'probe' : 'api';
     const headers = kind === 'api' ? normalizeInitHeaders(init?.headers) : undefined;
@@ -487,6 +490,8 @@ export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_M
       body: { cancel: async () => {} },
     };
   };
+  utf8OnlyIpcFetches.add(coremailIpcFetch);
+  return coremailIpcFetch;
 }
 
 /**
@@ -504,9 +509,14 @@ export function createHostCoremailTransport({
   supportsSentLookup = false,
   supportsOab = false,
   supportsReadState = true,
+  supportsAttachmentDownload = undefined,
+  supportsRecall = true,
   onEvent = () => {},
   clock = () => Date.now(),
 }) {
+  const effectiveSupportsAttachmentDownload = typeof supportsAttachmentDownload === 'boolean'
+    ? supportsAttachmentDownload
+    : !utf8OnlyIpcFetches.has(fetchImpl);
   const baseUrl = String(config?.webmailUrl ?? '').replace(/\/+$/u, '');
   const allowedOrigin = new URL(baseUrl).origin;
   const emailDomain = String(config?.emailDomain ?? '').trim().toLowerCase();
@@ -885,6 +895,8 @@ export function createHostCoremailTransport({
         supportsSentLookup,
         supportsOab,
         supportsReadState,
+        supportsAttachmentDownload: effectiveSupportsAttachmentDownload,
+        supportsRecall: Boolean(supportsRecall),
       });
     },
 
@@ -1097,6 +1109,180 @@ export function createHostCoremailTransport({
         flags: { read: isRead },
       }, { accountId });
       return { ok: true };
+    },
+
+    /**
+     * Bounded, origin-pinned binary attachment download supporting both regular/inline
+     * XT5 parts (`/coremail/mbox-data`) and TRS large attachments (`viewDownloadFile.jsp`
+     * -> `downloadFile.jsp`). Fails closed on non-binary IPC adapters or >25 MB payloads.
+     */
+    async downloadAttachment({ accountId, serverMid, attachmentId } = {}) {
+      if (!effectiveSupportsAttachmentDownload) {
+        throw Object.assign(new Error('attachment download unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      const normalizedMid = typeof serverMid === 'string' ? serverMid.trim() : '';
+      const normalizedAtt = typeof attachmentId === 'string' ? attachmentId.trim() : '';
+      if (!normalizedMid || !normalizedAtt) {
+        throw Object.assign(new Error('invalid attachment input'), { code: 'INVALID_INPUT' });
+      }
+
+      const readBoundedBinary = async (response) => {
+        const reader = response.body?.getReader?.();
+        if (reader) {
+          const chunks = [];
+          let total = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+            total += buf.byteLength;
+            if (total > MAX_ATTACHMENT_BYTES) {
+              await reader.cancel?.();
+              throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
+            }
+            chunks.push(buf);
+          }
+          return Buffer.concat(chunks, total);
+        }
+        if (typeof response.arrayBuffer !== 'function') {
+          throw Object.assign(new Error('binary transport unsupported'), { code: 'TRANSPORT_UNAVAILABLE' });
+        }
+        const ab = await response.arrayBuffer();
+        if (ab.byteLength > MAX_ATTACHMENT_BYTES) {
+          throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
+        }
+        return Buffer.from(ab);
+      };
+
+      const runOnce = async (session) => {
+        if (normalizedAtt.startsWith('trs:')) {
+          const params = new URLSearchParams(normalizedAtt.slice(4));
+          const key = params.get('key') ?? '';
+          const code = params.get('code') ?? '';
+          if (!key || !code) {
+            throw Object.assign(new Error('invalid trs attachment id'), { code: 'INVALID_INPUT' });
+          }
+          const viewUrl = `${baseUrl}/coremail/viewDownloadFile.jsp?sid=${encodeURIComponent(session.sid)}&key=${encodeURIComponent(key)}&code=${encodeURIComponent(code)}&locale=zh_CN`;
+          assertAllowedOrigin(viewUrl);
+          const viewResp = await fetchImpl(viewUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            headers: {
+              cookie: session.cookieString,
+              referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+            },
+          });
+          if (viewResp.status >= 300 && viewResp.status < 400) return { status: 'api-rejected' };
+          if (viewResp.status === 401 || viewResp.status === 403) return { status: 'api-rejected' };
+          if (!viewResp.ok) return { status: 'request-error' };
+          const viewText = await viewResp.text();
+          if (looksLikeLoginHtml(viewText, viewResp.headers?.get?.('content-type') ?? '')) {
+            return { status: 'api-rejected' };
+          }
+          const setCookies = typeof viewResp.headers?.getSetCookie === 'function'
+            ? viewResp.headers.getSetCookie()
+            : [viewResp.headers?.get?.('set-cookie')].filter(Boolean);
+          let combinedCookies = session.cookieString;
+          for (const rawCookie of setCookies) {
+            const pair = String(rawCookie).split(';')[0].trim();
+            if (pair) combinedCookies += `; ${pair}`;
+          }
+          const dlUrl = `${baseUrl}/coremail/downloadFile.jsp?code=${encodeURIComponent(code)}&key=${encodeURIComponent(key)}&drct=`;
+          assertAllowedOrigin(dlUrl);
+          const dlResp = await fetchImpl(dlUrl, {
+            method: 'GET',
+            redirect: 'manual',
+            headers: {
+              cookie: combinedCookies,
+              referer: viewUrl,
+            },
+          });
+          if (dlResp.status >= 300 && dlResp.status < 400) return { status: 'api-rejected' };
+          if (dlResp.status === 401 || dlResp.status === 403) return { status: 'api-rejected' };
+          if (!dlResp.ok) return { status: 'request-error' };
+          const ct = String(dlResp.headers?.get?.('content-type') ?? 'application/octet-stream');
+          if (ct.toLowerCase().includes('text/html')) {
+            return { status: 'request-error' };
+          }
+          const buffer = await readBoundedBinary(dlResp);
+          return { status: 'ok', buffer, contentType: ct, byteSize: buffer.byteLength };
+        }
+
+        const targetUrl = `${baseUrl}/coremail/mbox-data?sid=${encodeURIComponent(session.sid)}&mid=${encodeURIComponent(normalizedMid)}&part=${encodeURIComponent(normalizedAtt)}`;
+        assertAllowedOrigin(targetUrl);
+        const resp = await fetchImpl(targetUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            cookie: session.cookieString,
+            referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+          },
+        });
+        if (resp.status >= 300 && resp.status < 400) return { status: 'api-rejected' };
+        if (resp.status === 401 || resp.status === 403) return { status: 'api-rejected' };
+        if (!resp.ok) return { status: 'request-error' };
+        const ct = String(resp.headers?.get?.('content-type') ?? 'application/octet-stream');
+        if (ct.toLowerCase().includes('text/html')) {
+          return { status: 'api-rejected' };
+        }
+        const buffer = await readBoundedBinary(resp);
+        return { status: 'ok', buffer, contentType: ct, byteSize: buffer.byteLength };
+      };
+
+      const epoch = sessionEpoch;
+      const session = resolveBoundSession({ accountId });
+      if (!session) throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+
+      await acquireSlot();
+      try {
+        const first = await runOnce(session);
+        if (first.status === 'ok') return { buffer: first.buffer, contentType: first.contentType, byteSize: first.byteSize };
+        if (first.status === 'api-rejected') {
+          const renewed = await renewSilentSingleFlight(session.accountHash, session.canonicalEmail);
+          if (epoch !== sessionEpoch || !renewed.ok) {
+            throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+          }
+          const replaySession = resolveBoundSession({ accountId });
+          if (!replaySession) throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+          const second = await runOnce(replaySession);
+          if (second.status === 'ok') return { buffer: second.buffer, contentType: second.contentType, byteSize: second.byteSize };
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      } finally {
+        releaseSlot();
+      }
+    },
+
+    /**
+     * Single-shot post-send recall using Coremail XT5 `mbox:recallMessage2`.
+     * NEVER auto-retries; any ambiguous failure returns `outcome: 'unknown'`.
+     */
+    async recallMessage({ accountId, serverMid } = {}) {
+      if (!supportsRecall) {
+        return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
+      }
+      const session = resolveBoundSession({ accountId });
+      if (!session) {
+        return { outcome: 'rejected_known', errorCode: 'SESSION_EXPIRED' };
+      }
+      const rawMid = typeof serverMid === 'string' ? serverMid.trim() : '';
+      if (!rawMid) {
+        return { outcome: 'rejected_known', errorCode: 'INVALID_INPUT' };
+      }
+      const normalizedMid = rawMid.startsWith('1:') ? rawMid.slice(2) : rawMid;
+      const res = await rawCoremailPost('mbox:recallMessage2', { mid: normalizedMid, mboxa: '' }, session);
+      if (res.status === 'alive') {
+        const resultMap = res.data?.var && typeof res.data.var === 'object' && !Array.isArray(res.data.var)
+          ? res.data.var
+          : {};
+        const recipients = Object.entries(resultMap).map(([emailAddress, status]) => ({
+          emailAddress,
+          status,
+        }));
+        return { outcome: 'recalled', recipients };
+      }
+      return { outcome: 'unknown', errorCode: 'RECALL_UNVERIFIED' };
     },
 
     /**

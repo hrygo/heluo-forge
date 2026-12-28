@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -46,8 +46,15 @@ export const STAGE2_4_TABLES = Object.freeze([
   'mail_commitment_receipt',
 ]);
 
+export const STAGE5_TABLES = Object.freeze([
+  'mail_recall_request',
+  'mail_template',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
+  'mail_recall_request',
+  'mail_template',
   'mail_commitment_receipt',
   'mail_commitment',
   'mail_daily_report_email',
@@ -523,6 +530,49 @@ export function migrateV3ToV4(db) {
   if (!todoCols.has('snoozed_until')) {
     db.exec('ALTER TABLE mail_todo ADD COLUMN snoozed_until TEXT');
   }
+}
+
+/**
+ * Forward idempotent migration v4 -> v5: adds STRICT tables for post-send
+ * recall approval requests and user-defined plain-text templates.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export const SCHEMA_V5_DDL = `
+CREATE TABLE IF NOT EXISTS mail_recall_request (
+  recall_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  message_id TEXT NOT NULL,
+  server_mid TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending_approval', 'cancelled', 'recalled', 'failed_known', 'recall_unverified')),
+  recipients_result_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipients_result_json) = 1),
+  error_code TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, recall_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_template (
+  template_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'custom' CHECK(category IN ('office', 'notice', 'minutes', 'business', 'custom')),
+  subject_prefix TEXT NOT NULL DEFAULT '',
+  body_template TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, template_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_recall_acct_msg ON mail_recall_request(account_id, message_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_template_acct_updated ON mail_template(account_id, updated_at DESC);
+`;
+
+export function migrateV4ToV5(db) {
+  db.exec(SCHEMA_V5_DDL);
 }
 
 /**

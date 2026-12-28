@@ -11,6 +11,8 @@ export function createFakeTransport(options = {}) {
     supportsSentLookup: options.supportsSentLookup ?? true,
     supportsOab: options.supportsOab ?? true,
     supportsReadState: options.supportsReadState ?? true,
+    supportsAttachmentDownload: options.supportsAttachmentDownload ?? true,
+    supportsRecall: options.supportsRecall ?? true,
     ...(options.reason ? { reason: options.reason } : {}),
   };
 
@@ -18,14 +20,18 @@ export function createFakeTransport(options = {}) {
   const messages = new Map();
   const oabContacts = new Map();
   const sentByCorrelation = new Map();
+  const attachmentBytes = new Map();
+  const recallResults = new Map();
   const deliveryCalls = [];
   const lookupCalls = [];
   const readStateCalls = [];
+  const recallCalls = [];
 
   let deliverFault = options.deliverFault ?? null;
   let syncFault = options.syncFault ?? null;
   let oabFault = options.oabFault ?? null;
   let lookupFault = options.lookupFault ?? null;
+  let recallFault = options.recallFault ?? null;
 
   function ensureList(map, key) {
     let arr = map.get(key);
@@ -67,6 +73,19 @@ export function createFakeTransport(options = {}) {
     seedSentCorrelation(attemptCorrelationId, serverMessageId) {
       sentByCorrelation.set(attemptCorrelationId, serverMessageId);
     },
+    seedAttachmentBytes(accountId, serverMid, attachmentId, { buffer, contentType = 'application/octet-stream', fileName = 'attachment' }) {
+      attachmentBytes.set(`${accountId}::${serverMid}::${attachmentId}`, {
+        buffer: Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer),
+        contentType,
+        fileName,
+      });
+    },
+    setRecallFault(fault) {
+      recallFault = fault;
+    },
+    setRecallResult(serverMid, recipients) {
+      recallResults.set(String(serverMid), recipients);
+    },
     getDeliveryCalls() {
       return [...deliveryCalls];
     },
@@ -75,6 +94,9 @@ export function createFakeTransport(options = {}) {
     },
     getReadStateCalls() {
       return [...readStateCalls];
+    },
+    getRecallCalls() {
+      return [...recallCalls];
     },
 
     async syncFolders({ accountId }) {
@@ -121,6 +143,42 @@ export function createFakeTransport(options = {}) {
       const target = list.find((m) => m.serverMid === serverMid);
       if (target) target.isRead = Boolean(isRead);
       return { ok: true };
+    },
+
+    async downloadAttachment({ accountId, serverMid, attachmentId }) {
+      if (!capabilities.available || !capabilities.supportsAttachmentDownload) {
+        throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      const entry = attachmentBytes.get(`${accountId}::${serverMid}::${attachmentId}`);
+      if (!entry) {
+        throw Object.assign(new Error('attachment not found'), { code: 'NOT_FOUND' });
+      }
+      return {
+        buffer: Buffer.from(entry.buffer),
+        contentType: entry.contentType,
+        byteSize: entry.buffer.byteLength,
+      };
+    },
+
+    async recallMessage({ accountId, serverMid }) {
+      recallCalls.push({ accountId, serverMid });
+      if (!capabilities.available || !capabilities.supportsRecall) {
+        return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
+      }
+      if (typeof recallFault === 'function') {
+        return await recallFault({ accountId, serverMid });
+      }
+      if (recallFault === 'timeout' || recallFault === 'disconnect') {
+        throw new Error(`simulated recall ${recallFault}`);
+      }
+      if (recallFault === 'rejected_known') {
+        return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
+      }
+      const custom = recallResults.get(String(serverMid));
+      return {
+        outcome: 'recalled',
+        recipients: Array.isArray(custom) ? custom : [{ emailAddress: ['recipient', 'corp.example'].join('@'), status: 0 }],
+      };
     },
 
     async listDirectoryContacts({ accountId, cursor }) {

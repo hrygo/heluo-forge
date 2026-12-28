@@ -1,15 +1,81 @@
 /**
  * Unified local search across clean mail messages (FTS5 trigram with bounded LIKE
  * fallback), todos, and confirmed knowledge cards. Strictly scoped by `account_id`.
+ *
+ * Supports NFKC normalization and safe inline search operators:
+ * `from:<val>`, `has:attachment`, `is:unread`, `is:read`, `p:p0|p1|p2`,
+ * `dir:in|out`, `after:YYYY-MM-DD`, `before:YYYY-MM-DD`.
  */
 import { ensureFtsTable } from '../store/migrations.mjs';
 import { MailError } from '../transport/error-map.mjs';
+import { isValidCalendarDate } from './daily-view-model.mjs';
+import { computeRepliedMessageIds } from './today.mjs';
 
 const VALID_SCOPES = new Set(['all', 'mail', 'todo', 'knowledge']);
 const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2']);
+const VALID_DIRECTIONS = new Set(['inbound', 'outbound']);
+const VALID_TRIAGE = new Set(['open', 'done', 'snoozed', 'archived']);
+const OPERATOR_TOKEN_RE = /\b(from|has|is|p|dir|after|before):([^\s]+)/giu;
 
 export function escapeSqlLike(value) {
   return String(value ?? '').replace(/[\\%_]/gu, '\\$&');
+}
+
+/**
+ * Normalize fullwidth characters/punctuation via NFKC and collapse redundant spaces.
+ */
+export function normalizeSearchText(raw) {
+  return String(raw ?? '')
+    .normalize('NFKC')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+/**
+ * Parse inline structured search operators safely without losing free-text terms.
+ */
+export function parseSearchOperators(rawQuery) {
+  const normalized = normalizeSearchText(rawQuery);
+  const ops = {};
+  const residual = normalized.replace(OPERATOR_TOKEN_RE, (full, rawKey, rawVal) => {
+    const key = rawKey.toLowerCase();
+    const val = rawVal.trim();
+    if (key === 'from' && val) {
+      ops.sender = val.toLowerCase();
+      return ' ';
+    }
+    if (key === 'has' && val.toLowerCase() === 'attachment') {
+      ops.hasAttachment = true;
+      return ' ';
+    }
+    if (key === 'is') {
+      const lower = val.toLowerCase();
+      if (lower === 'unread') { ops.unreadOnly = true; return ' '; }
+      if (lower === 'read') { ops.unreadOnly = false; return ' '; }
+    }
+    if (key === 'p') {
+      const upper = val.toUpperCase();
+      if (VALID_PRIORITIES.has(upper)) { ops.priority = upper; return ' '; }
+    }
+    if (key === 'dir') {
+      const lower = val.toLowerCase();
+      if (lower === 'in' || lower === 'inbound') { ops.direction = 'inbound'; return ' '; }
+      if (lower === 'out' || lower === 'outbound') { ops.direction = 'outbound'; return ' '; }
+    }
+    if (key === 'after' && isValidCalendarDate(val)) {
+      ops.since = val;
+      return ' ';
+    }
+    if (key === 'before' && isValidCalendarDate(val)) {
+      ops.until = val;
+      return ' ';
+    }
+    return full;
+  });
+  return {
+    freeText: residual.replace(/\s+/gu, ' ').trim(),
+    operators: ops,
+  };
 }
 
 function hasFtsTable(db) {
@@ -87,23 +153,64 @@ export function rebuildAccountFts(db, accountId) {
   return { available: true, indexed: rows.length };
 }
 
-function searchMail(db, { accountId, q, priority, limit }) {
-  const trimmed = q.trim();
+function buildMailFilterClauses(filters) {
+  const clauses = [];
+  const params = [];
+  if (filters.priority) {
+    clauses.push("COALESCE(t.priority, 'P2') = ?");
+    params.push(filters.priority);
+  }
+  if (filters.direction) {
+    clauses.push('m.direction = ?');
+    params.push(filters.direction);
+  }
+  if (filters.unreadOnly === true) {
+    clauses.push('m.is_read = 0');
+  } else if (filters.unreadOnly === false) {
+    clauses.push('m.is_read = 1');
+  }
+  if (filters.hasAttachment === true) {
+    clauses.push('m.has_attachment = 1');
+  }
+  if (filters.triageState) {
+    clauses.push("COALESCE(t.triage_state, 'open') = ?");
+    params.push(filters.triageState);
+  }
+  if (filters.sender) {
+    const pattern = `%${escapeSqlLike(filters.sender)}%`;
+    clauses.push("(COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')");
+    params.push(pattern, pattern);
+  }
+  if (filters.since) {
+    clauses.push('m.received_at >= ?');
+    params.push(`${filters.since}T00:00:00.000Z`);
+  }
+  if (filters.until) {
+    clauses.push('m.received_at <= ?');
+    params.push(`${filters.until}T23:59:59.999Z`);
+  }
+  return { clauses, params };
+}
+
+function searchMail(db, { accountId, freeText, filters, limit }) {
+  const trimmed = freeText.trim();
   const useFts = trimmed.length >= 3 && hasFtsTable(db);
   let rows = [];
   let engine = 'like';
+  const extra = buildMailFilterClauses(filters);
 
   if (useFts) {
     try {
-      const params = [accountId, toFtsPhrase(trimmed)];
-      let prioClause = '';
-      if (priority) {
-        prioClause = "AND COALESCE(t.priority, 'P2') = ?";
-        params.push(priority);
-      }
-      params.push(limit);
+      const sqlClauses = [
+        'f.account_id = ?',
+        "m.spam_state = 'clean'",
+        'mail_message_fts MATCH ?',
+        ...extra.clauses,
+      ];
+      const params = [accountId, toFtsPhrase(trimmed), ...extra.params, limit];
       rows = db.prepare(
-        `SELECT m.message_id AS id, m.folder_id AS folderId, m.subject,
+        `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
+                m.direction, m.has_attachment AS hasAttachment, m.subject,
                 m.from_name AS fromName, m.from_addr AS fromAddr,
                 m.snippet, m.received_at AS receivedAt, m.is_read AS isRead,
                 COALESCE(t.priority, 'P2') AS priority,
@@ -111,10 +218,7 @@ function searchMail(db, { accountId, q, priority, limit }) {
          FROM mail_message_fts f
          JOIN mail_message m ON m.account_id = f.account_id AND m.message_id = f.message_id
          LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
-         WHERE f.account_id = ?
-           AND m.spam_state = 'clean'
-           AND mail_message_fts MATCH ?
-           ${prioClause}
+         WHERE ${sqlClauses.join(' AND ')}
          ORDER BY m.received_at DESC, m.message_id DESC
          LIMIT ?`,
       ).all(...params);
@@ -126,32 +230,31 @@ function searchMail(db, { accountId, q, priority, limit }) {
   }
 
   if (engine === 'like') {
+    const sqlClauses = ['m.account_id = ?', "m.spam_state = 'clean'"];
     const params = [accountId];
-    let where = "m.account_id = ? AND m.spam_state = 'clean'";
     if (trimmed !== '') {
       const pattern = `%${escapeSqlLike(trimmed)}%`;
-      where += ` AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\' OR COALESCE(m.snippet, '') LIKE ? ESCAPE '\\' OR COALESCE(m.body_text, '') LIKE ? ESCAPE '\\')`;
+      sqlClauses.push("(m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\' OR COALESCE(m.snippet, '') LIKE ? ESCAPE '\\' OR COALESCE(m.body_text, '') LIKE ? ESCAPE '\\')");
       params.push(pattern, pattern, pattern, pattern, pattern);
     }
-    if (priority) {
-      where += " AND COALESCE(t.priority, 'P2') = ?";
-      params.push(priority);
-    }
-    params.push(limit);
+    sqlClauses.push(...extra.clauses);
+    params.push(...extra.params, limit);
     rows = db.prepare(
-      `SELECT m.message_id AS id, m.folder_id AS folderId, m.subject,
+      `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
+              m.direction, m.has_attachment AS hasAttachment, m.subject,
               m.from_name AS fromName, m.from_addr AS fromAddr,
               m.snippet, m.received_at AS receivedAt, m.is_read AS isRead,
               COALESCE(t.priority, 'P2') AS priority,
               COALESCE(t.triage_state, 'open') AS triageState
        FROM mail_message m
        LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
-       WHERE ${where}
+       WHERE ${sqlClauses.join(' AND ')}
        ORDER BY m.received_at DESC, m.message_id DESC
        LIMIT ?`,
     ).all(...params);
   }
 
+  const repliedIds = computeRepliedMessageIds(db, accountId, rows);
   return {
     engine,
     items: rows.map((r) => ({
@@ -162,8 +265,11 @@ function searchMail(db, { accountId, q, priority, limit }) {
       snippet: r.snippet ?? '',
       receivedAt: r.receivedAt,
       isRead: r.isRead === 1,
+      hasAttachment: r.hasAttachment === 1,
+      direction: r.direction ?? 'inbound',
       priority: r.priority,
       triageState: r.triageState,
+      replied: repliedIds.has(r.id),
     })),
   };
 }
@@ -231,6 +337,13 @@ export function unifiedSearch(db, {
   q = '',
   scope = 'all',
   priority = null,
+  direction = null,
+  unreadOnly = undefined,
+  hasAttachment = undefined,
+  triageState = null,
+  sender = null,
+  since = null,
+  until = null,
   confirmedKnowledgeOnly = false,
   limit = 20,
 }) {
@@ -238,26 +351,52 @@ export function unifiedSearch(db, {
   if (priority !== null && priority !== undefined && priority !== '' && !VALID_PRIORITIES.has(priority)) {
     throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
   }
+  if (direction !== null && direction !== undefined && direction !== '' && !VALID_DIRECTIONS.has(direction)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'direction' } });
+  }
+  if (triageState !== null && triageState !== undefined && triageState !== '' && !VALID_TRIAGE.has(triageState)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'triageState' } });
+  }
+  if (since !== null && since !== undefined && since !== '' && !isValidCalendarDate(since)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'since' } });
+  }
+  if (until !== null && until !== undefined && until !== '' && !isValidCalendarDate(until)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'until' } });
+  }
   if (typeof q !== 'string' || q.trim().length > 100) {
     throw new MailError('INVALID_INPUT', { details: { field: 'q' } });
   }
   const safeLimit = Math.min(50, Math.max(1, Math.trunc(Number(limit) || 20)));
-  const normalizedPriority = priority && VALID_PRIORITIES.has(priority) ? priority : null;
+  const { freeText, operators } = parseSearchOperators(q);
+
+  const appliedFilters = {
+    priority: (priority && VALID_PRIORITIES.has(priority)) ? priority : (operators.priority ?? null),
+    direction: (direction && VALID_DIRECTIONS.has(direction)) ? direction : (operators.direction ?? null),
+    unreadOnly: typeof unreadOnly === 'boolean' ? unreadOnly : operators.unreadOnly,
+    hasAttachment: hasAttachment === true ? true : (operators.hasAttachment === true ? true : undefined),
+    triageState: (triageState && VALID_TRIAGE.has(triageState)) ? triageState : null,
+    sender: (typeof sender === 'string' && sender.trim() !== '')
+      ? normalizeSearchText(sender).toLowerCase()
+      : (operators.sender ?? null),
+    since: (since && isValidCalendarDate(since)) ? since : (operators.since ?? null),
+    until: (until && isValidCalendarDate(until)) ? until : (operators.until ?? null),
+  };
 
   const mailRes = (scope === 'all' || scope === 'mail')
-    ? searchMail(db, { accountId, q, priority: normalizedPriority, limit: safeLimit })
+    ? searchMail(db, { accountId, freeText, filters: appliedFilters, limit: safeLimit })
     : { engine: 'skipped', items: [] };
   const todos = (scope === 'all' || scope === 'todo')
-    ? searchTodos(db, { accountId, q, limit: safeLimit })
+    ? searchTodos(db, { accountId, q: freeText, limit: safeLimit })
     : [];
   const knowledge = (scope === 'all' || scope === 'knowledge')
-    ? searchKnowledge(db, { accountId, q, confirmedOnly: confirmedKnowledgeOnly, limit: safeLimit })
+    ? searchKnowledge(db, { accountId, q: freeText, confirmedOnly: confirmedKnowledgeOnly, limit: safeLimit })
     : [];
 
   return {
     q: q.trim(),
     scope,
-    priority: normalizedPriority,
+    priority: appliedFilters.priority,
+    appliedFilters,
     engine: mailRes.engine,
     mail: mailRes.items,
     todos,

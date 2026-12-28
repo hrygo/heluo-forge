@@ -1,10 +1,21 @@
 /**
- * Enterprise-neutral office email templates and idempotent personal signature helpers.
+ * Enterprise-neutral office email templates, per-account custom templates CRUD,
+ * and idempotent personal signature helpers.
  * Compatible with Stage 1 plain-text transport (`SendGate` + `MailDlp`).
  * Repeated application strips prior template markers and never duplicates signatures.
  */
+import { randomUUID } from 'node:crypto';
+
+import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
+import { MailError } from '../transport/error-map.mjs';
+import { appendAuditEvent } from './audit.mjs';
 
 export const SIGNATURE_DELIMITER = '\n\n-- \n';
+export const MAX_CUSTOM_TEMPLATES = 50;
+export const MAX_TEMPLATE_NAME_CHARS = 60;
+export const MAX_TEMPLATE_BODY_CHARS = 16_384;
+const VALID_CATEGORIES = new Set(['office', 'notice', 'minutes', 'business', 'custom']);
+const CST_OFFSET_MS = 8 * 3_600_000;
 const GREETING_RE = /^.{1,40}[：:]$/u;
 const CLOSING_RE = /^(谢谢|感谢|此致|敬礼|顺颂|祝好|盼复|如蒙|烦请|Regards|Best|Thanks)/iu;
 const TEMPLATE_BANNER_RE = /^【(?:日常正式办公|通知与提醒|会议纪要与项目进展|正式商务邮件)】\n+/u;
@@ -120,4 +131,219 @@ export function applyOfficeTemplate({ templateId, text = '', signatureText = '' 
 
   const withQuote = `${assembled}${quotedTail}`;
   return applySignatureToText(withQuote, signatureText);
+}
+
+function formatCstDate(ms = Date.now()) {
+  const shifted = new Date(ms + CST_OFFSET_MS);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function expandTemplatePlaceholders(body, context = {}, nowMs = Date.now()) {
+  const dateStr = typeof context?.date === 'string' && context.date.trim() !== ''
+    ? context.date.trim()
+    : formatCstDate(nowMs);
+  const senderStr = typeof context?.sender === 'string' ? context.sender.trim().slice(0, 80) : '';
+  return String(body ?? '')
+    .replaceAll('{{date}}', dateStr)
+    .replaceAll('{{sender}}', senderStr);
+}
+
+function formatCustomTemplateRow(row) {
+  return {
+    id: row.template_id,
+    source: 'custom',
+    name: row.name,
+    description: row.description ?? '',
+    category: row.category,
+    subjectPrefix: row.subject_prefix ?? '',
+    bodyTemplate: row.body_template,
+    version: Number(row.version),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listAllTemplates(db, accountId) {
+  const builtin = OFFICE_TEMPLATES.map((t) => ({
+    id: t.id,
+    source: 'builtin',
+    name: t.name,
+    description: t.description,
+    category: t.id.startsWith('business') ? 'business' : t.id.replace(/^office-/u, ''),
+    subjectPrefix: '',
+    bodyTemplate: [t.defaultGreeting, ...(t.sectionHeading ? [t.sectionHeading] : []), '（在此填写正文内容）', t.defaultClosing].join('\n\n'),
+  }));
+  const rows = db.prepare(
+    `SELECT * FROM mail_template
+     WHERE account_id = ?
+     ORDER BY updated_at DESC, template_id DESC`,
+  ).all(accountId);
+  return {
+    builtin,
+    custom: rows.map(formatCustomTemplateRow),
+  };
+}
+
+export function createCustomTemplate(db, {
+  accountId,
+  name,
+  description = '',
+  category = 'custom',
+  subjectPrefix = '',
+  bodyTemplate,
+  clock = () => Date.now(),
+}) {
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  if (!cleanName || cleanName.length > MAX_TEMPLATE_NAME_CHARS) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'name' } });
+  }
+  const cleanBody = typeof bodyTemplate === 'string' ? bodyTemplate.replace(/\r\n/gu, '\n') : '';
+  if (!cleanBody.trim() || cleanBody.length > MAX_TEMPLATE_BODY_CHARS) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'bodyTemplate' } });
+  }
+  const cleanCategory = VALID_CATEGORIES.has(category) ? category : 'custom';
+  const cleanDesc = typeof description === 'string' ? description.trim().slice(0, 160) : '';
+  const cleanPrefix = typeof subjectPrefix === 'string' ? subjectPrefix.trim().slice(0, 40) : '';
+  const nowIso = toIsoUtc(clock());
+
+  return withImmediateTransaction(db, () => {
+    const count = Number(db.prepare(
+      'SELECT COUNT(*) AS c FROM mail_template WHERE account_id = ?',
+    ).get(accountId)?.c ?? 0);
+    if (count >= MAX_CUSTOM_TEMPLATES) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'templates', reason: 'limit-reached' } });
+    }
+    const templateId = `tpl_${randomUUID().slice(0, 12)}`;
+    db.prepare(
+      `INSERT INTO mail_template (
+         template_id, account_id, name, description, category,
+         subject_prefix, body_template, version, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    ).run(templateId, accountId, cleanName, cleanDesc, cleanCategory, cleanPrefix, cleanBody, nowIso, nowIso);
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'template.create',
+      outcome: 'ok',
+    });
+    const row = db.prepare('SELECT * FROM mail_template WHERE account_id = ? AND template_id = ?').get(accountId, templateId);
+    return formatCustomTemplateRow(row);
+  });
+}
+
+export function updateCustomTemplate(db, {
+  accountId,
+  templateId,
+  expectedVersion,
+  patch,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'patch' } });
+  }
+  const nowIso = toIsoUtc(clock());
+
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_template WHERE account_id = ? AND template_id = ?',
+    ).get(accountId, String(templateId ?? ''));
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+
+    const nextName = Object.hasOwn(patch, 'name') ? String(patch.name ?? '').trim() : existing.name;
+    if (!nextName || nextName.length > MAX_TEMPLATE_NAME_CHARS) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'name' } });
+    }
+    const nextBody = Object.hasOwn(patch, 'bodyTemplate')
+      ? String(patch.bodyTemplate ?? '').replace(/\r\n/gu, '\n')
+      : existing.body_template;
+    if (!nextBody.trim() || nextBody.length > MAX_TEMPLATE_BODY_CHARS) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'bodyTemplate' } });
+    }
+    const nextDesc = Object.hasOwn(patch, 'description')
+      ? String(patch.description ?? '').trim().slice(0, 160)
+      : existing.description;
+    const nextCategory = Object.hasOwn(patch, 'category') && VALID_CATEGORIES.has(patch.category)
+      ? patch.category
+      : existing.category;
+    const nextPrefix = Object.hasOwn(patch, 'subjectPrefix')
+      ? String(patch.subjectPrefix ?? '').trim().slice(0, 40)
+      : existing.subject_prefix;
+
+    const nextVersion = expectedVersion + 1;
+    db.prepare(
+      `UPDATE mail_template
+       SET name = ?, description = ?, category = ?, subject_prefix = ?, body_template = ?,
+           version = ?, updated_at = ?
+       WHERE account_id = ? AND template_id = ? AND version = ?`,
+    ).run(nextName, nextDesc, nextCategory, nextPrefix, nextBody, nextVersion, nowIso, accountId, existing.template_id, expectedVersion);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'template.update',
+      outcome: 'ok',
+    });
+
+    const row = db.prepare('SELECT * FROM mail_template WHERE account_id = ? AND template_id = ?').get(accountId, existing.template_id);
+    return formatCustomTemplateRow(row);
+  });
+}
+
+export function deleteCustomTemplate(db, { accountId, templateId, clock = () => Date.now() }) {
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT template_id FROM mail_template WHERE account_id = ? AND template_id = ?',
+    ).get(accountId, String(templateId ?? ''));
+    if (!existing) throw new MailError('NOT_FOUND');
+    db.prepare('DELETE FROM mail_template WHERE account_id = ? AND template_id = ?').run(accountId, existing.template_id);
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'template.delete',
+      outcome: 'ok',
+    });
+    return { deleted: true, id: existing.template_id };
+  });
+}
+
+export function applyTemplateById(db, {
+  accountId,
+  templateId,
+  text = '',
+  signatureText = '',
+  context = {},
+  clock = () => Date.now(),
+}) {
+  const id = String(templateId ?? '');
+  const builtin = applyOfficeTemplate({ templateId: id, text, signatureText });
+  if (builtin !== null) {
+    return { templateId: id, source: 'builtin', subjectPrefix: '', text: builtin };
+  }
+  const row = db.prepare(
+    'SELECT * FROM mail_template WHERE account_id = ? AND template_id = ?',
+  ).get(accountId, id);
+  if (!row) return null;
+
+  const withoutSig = stripSignatureFromText(String(text ?? ''));
+  const quoteIdx = withoutSig.indexOf('\n\n---------- ');
+  const quotedTail = quoteIdx >= 0 ? withoutSig.slice(quoteIdx) : '';
+  const expanded = expandTemplatePlaceholders(row.body_template, context, clock()).trimEnd();
+  const formatted = applySignatureToText(`${expanded}${quotedTail}`, signatureText);
+  return {
+    templateId: row.template_id,
+    source: 'custom',
+    subjectPrefix: row.subject_prefix ?? '',
+    text: formatted,
+  };
 }

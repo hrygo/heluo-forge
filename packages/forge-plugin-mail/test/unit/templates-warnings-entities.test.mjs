@@ -12,8 +12,13 @@ import { getSettings, updateSettings } from '../../src/domain/settings.mjs';
 import {
   applyOfficeTemplate,
   applySignatureToText,
+  applyTemplateById,
+  createCustomTemplate,
+  deleteCustomTemplate,
+  listAllTemplates,
   listOfficeTemplates,
   SIGNATURE_DELIMITER,
+  updateCustomTemplate,
 } from '../../src/domain/templates.mjs';
 import { closeMailDatabase, ensureAccountBinding, openMailDatabase } from '../../src/store/sqlite.mjs';
 
@@ -152,6 +157,72 @@ test('settings persists signatureText and validated internalDomains and rejects 
       accountId: 'acc_cfg',
       patch: { internalDomains: ['not a domain'] },
     }), (err) => err?.code === 'INVALID_INPUT');
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('custom templates support CRUD, CAS updates, account isolation, safe placeholder expansion, and signature idempotency', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, { accountId: 'acc_t1', employeeScope: 'iss:t1', mailboxEmail: addr('t1') });
+    ensureAccountBinding(db, { accountId: 'acc_t2', employeeScope: 'iss:t2', mailboxEmail: addr('t2') });
+
+    const created = createCustomTemplate(db, {
+      accountId: 'acc_t1',
+      name: '周报汇总',
+      description: '周五发送团队周报',
+      category: 'office',
+      subjectPrefix: '[周报] ',
+      bodyTemplate: '各位好：\n\n以下是 {{date}} 进展（整理人：{{sender}}）。',
+      clock: () => Date.parse('2026-12-29T01:00:00.000Z'),
+    });
+    assert.ok(created.id.startsWith('tpl_'));
+    assert.equal(created.version, 1);
+
+    const all1 = listAllTemplates(db, 'acc_t1');
+    assert.equal(all1.builtin.length, 4);
+    assert.equal(all1.custom.length, 1);
+    assert.equal(listAllTemplates(db, 'acc_t2').custom.length, 0);
+
+    // CAS stale version rejected.
+    assert.throws(() => updateCustomTemplate(db, {
+      accountId: 'acc_t1',
+      templateId: created.id,
+      expectedVersion: 99,
+      patch: { name: '冲突' },
+    }), (err) => err?.code === 'STALE_REVISION');
+
+    const updated = updateCustomTemplate(db, {
+      accountId: 'acc_t1',
+      templateId: created.id,
+      expectedVersion: 1,
+      patch: { name: '项目周报' },
+    });
+    assert.equal(updated.version, 2);
+    assert.equal(updated.name, '项目周报');
+
+    const applied = applyTemplateById(db, {
+      accountId: 'acc_t1',
+      templateId: created.id,
+      text: '草稿旧文\n\n---------- 原始邮件 ----------\n> quoted',
+      signatureText: '王工',
+      context: { sender: '王工' },
+      clock: () => Date.parse('2026-12-29T01:00:00.000Z'),
+    });
+    assert.equal(applied.source, 'custom');
+    assert.equal(applied.subjectPrefix, '[周报]');
+    assert.ok(applied.text.includes('2026-12-29'));
+    assert.ok(applied.text.includes('整理人：王工'));
+    assert.ok(applied.text.includes('---------- 原始邮件 ----------'));
+    assert.equal(applied.text.split(SIGNATURE_DELIMITER).length, 2);
+
+    // Cross-account apply/delete fail closed.
+    assert.equal(applyTemplateById(db, { accountId: 'acc_t2', templateId: created.id, text: '' }), null);
+    assert.throws(() => deleteCustomTemplate(db, { accountId: 'acc_t2', templateId: created.id }), (err) => err?.code === 'NOT_FOUND');
+
+    assert.deepEqual(deleteCustomTemplate(db, { accountId: 'acc_t1', templateId: created.id }), { deleted: true, id: created.id });
+    assert.equal(listAllTemplates(db, 'acc_t1').custom.length, 0);
   } finally {
     closeMailDatabase(db);
   }
