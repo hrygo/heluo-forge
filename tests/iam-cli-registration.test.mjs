@@ -9,7 +9,7 @@ import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareCliBinding } from '../packages/forge-core-credentials-keychain/src/cli-binding.mjs';
-import { beginCliUpdate, cliLayout, cliRegistrationCurrent, epochMsOfTicks, exposeCliRegistration, prepareCliRegistration, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
+import { beginCliUpdate, cliLayout, cliRegistrationCurrent, epochMsOfTicks, exposeCliRegistration, exposeStartupPath, prepareCliRegistration, registerCli, unregisterCli } from '../scripts/lib/cli-registration.mjs';
 import { parseArgs, runInit } from '../scripts/init-enterprise-plugin.mjs';
 
 const posix = ['darwin', 'linux'].includes(process.platform);
@@ -1025,7 +1025,7 @@ test('Windows launcher and Path use a sibling of the default credential root', (
 
 test('Windows CI registers and restores the actual user Path', {
   skip: process.platform !== 'win32' || process.env.GITHUB_ACTIONS !== 'true',
-}, (t) => {
+}, async (t) => {
   const f = fixture(t);
   // Use the runner's PowerShell 7 for the fixture's registry snapshots and cleanup.
   // Registration exercises the Windows adapter, including Add-Type.
@@ -1079,13 +1079,22 @@ test('Windows CI registers and restores the actual user Path', {
   const variable = 'HELUO_CLI_TEST_TOOLS_DIRECTORY';
   const oldVariable = readUserEnvironment(variable);
   try {
-    const result = registerCli(desktop);
+    const prepared = prepareCliRegistration(desktop);
+    assert.equal(prepared.status, 'prepared');
+    assert.equal(userPath().value ?? '', before);
+    const publishing = exposeStartupPath(desktop);
+    assert.equal(existsSync(join(f.registry, '.desktop.lock')), true);
+    assert.equal(existsSync(join(f.registry, '.launcher.lock')), true);
+    const result = await publishing;
+    assert.equal(existsSync(join(f.registry, '.desktop.lock')), false);
+    assert.equal(existsSync(join(f.registry, '.launcher.lock')), false);
     assert.equal(result.status, 'registered');
     const after = userPath().value;
     assert.equal(after.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
     assert.equal(after.split(';').slice(0, -1).join(';'), before, 'existing user entries and order are preserved');
     assert.equal(execFileSync('heluo-forge', ['--version'], { env: freshEnv(), encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
     registerCli(desktop);
+    assert.equal((await exposeStartupPath(desktop)).status, 'registered');
     assert.equal(userPath().value, after, 'retry does not duplicate the new directory');
     unregisterCli(desktop);
     assert.equal(userPath().value ?? '', before);
@@ -1100,6 +1109,7 @@ test('Windows CI registers and restores the actual user Path', {
     setUserPath({ value: shadowedPath, kind: original.kind ?? 'ExpandString' });
     assert.equal(execFileSync(process.env.ComSpec, ['/d', '/c', 'heluo-forge'], { cwd: f.home, env: freshEnv(), encoding: 'utf8' }).trim(), 'other tool');
     assert.equal(registerCli(desktop).status, 'path-manual');
+    assert.equal((await exposeStartupPath(desktop)).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
     assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
     writeUserEnvironment(variable, { value: other, kind: 'String' });
@@ -1117,6 +1127,7 @@ test('Windows CI registers and restores the actual user Path', {
     const fallbackEnv = { ...desktop.env, HELUO_CLI_PATH_TEST_FALLBACK: '1' };
     const fallbackDesktop = { ...desktop, env: fallbackEnv };
     assert.equal(registerCli(fallbackDesktop).status, 'registered', 'registration falls back when native compilation is unavailable');
+    assert.equal((await exposeStartupPath(fallbackDesktop)).status, 'registered');
     assert.equal(userPath().value.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
     assert.equal(unregisterCli(fallbackDesktop), true);
     assert.equal(userPath().value ?? '', before);

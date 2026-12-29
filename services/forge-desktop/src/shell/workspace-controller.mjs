@@ -59,7 +59,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       const controller = new AbortController();
       const verifyStart = performance.now();
       const promise = Promise.resolve()
-        .then(() => verifyWorkspace(controller.signal))
+        .then(() => verifyWorkspace(controller.signal, timing.verificationStage))
         .then(
           (value) => ({ ok: true, value }),
           (error) => ({ ok: false, error }),
@@ -304,6 +304,7 @@ export function createWorkspaceController({ electron, options, context, log, now
 
   async function reclaimLeaseOrphan() {
     if (orphanReclaim === null) return;
+    const started = performance.now();
     const outcome = await Promise.resolve()
       .then(() => orphanReclaim.reclaimFromLease())
       .catch((error) => {
@@ -313,6 +314,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         });
         return null;
       });
+    timing.stage('orphanReclaimMs', started);
     reportOrphanOutcome(outcome);
   }
 
@@ -389,6 +391,9 @@ export function createWorkspaceController({ electron, options, context, log, now
     await reclaimLeaseOrphan();
     if (context.lifecycle.quitting) return { started: false, code: 'STOPPED' };
     const runtimeStart = performance.now();
+    let spawnedAt;
+    let installation;
+    let host;
     context.workspace.runtime = createRuntime({
       ...options.runtimeOptions,
       beforeStart: async (signal) => {
@@ -397,14 +402,17 @@ export function createWorkspaceController({ electron, options, context, log, now
         if (signal.aborted) abort();
         else signal.addEventListener('abort', abort, { once: true });
         let outcome;
+        const waitStart = performance.now();
         try {
           outcome = check === null ? undefined : await check.promise;
         } finally {
+          timing.stage('verifyWaitMs', waitStart);
           signal.removeEventListener('abort', abort);
         }
         if (outcome !== undefined && !outcome.ok) throw outcome.error;
         signal.throwIfAborted();
         const verified = outcome?.value;
+        installation = verified?.installation;
         if (Array.isArray(verified?.inactiveStandalone) && verified.inactiveStandalone.length > 0) {
           log.warn('workspace.standalone-inactive', { extensions: verified.inactiveStandalone });
           record(`以下可选扩展与当前企业底座版本不匹配，本次未启用：${verified.inactiveStandalone.join('、')}。请升级到匹配版本后重试。`);
@@ -419,7 +427,11 @@ export function createWorkspaceController({ electron, options, context, log, now
         return verified;
       },
       spawn: (foundation) => {
-        const handle = spawnProfile(foundation);
+        const spawnStart = performance.now();
+        const handle = spawnProfile(foundation, timing.hostLoaded);
+        host = handle;
+        spawnedAt = performance.now();
+        timing.stage('hostSpawnMs', spawnStart);
         writeRuntimeLease(handle);
         return handle;
       },
@@ -452,11 +464,13 @@ export function createWorkspaceController({ electron, options, context, log, now
       if (retry?.launch !== undefined) launch = retry.launch;
       else if (retry?.failure !== undefined) startFailure = retry.failure;
     }
+    if (spawnedAt !== undefined) timing.stage('hostReadyMs', spawnedAt);
     if (launch === undefined) {
       timing.stage('runtimeMs', runtimeStart);
       return handleWorkspaceStartFailure(startFailure);
     }
     timing.stage('runtimeMs', runtimeStart);
+    const servingAt = performance.now();
     log.info('workspace.serving', { origin: launch.origin });
     if (context.lifecycle.quitting) {
       await stopRuntimeBounded();
@@ -477,9 +491,12 @@ export function createWorkspaceController({ electron, options, context, log, now
         context.ui.window.setTitleBarOverlay?.(titleBarOverlayOptions({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }));
       }
       bridge.refreshTray();
+      timing.stage('handoffMs', servingAt);
       loadWorkspacePage(launch, () => {
         bridge.confirmProfileStart();
         bridge.workspacePageLoaded();
+        host?.workspaceLoaded?.();
+        bridge.exposePendingCli(installation);
         iamSession?.attachHostWatch(context.ui.content.webContents.session, launch.origin);
         if (context.ui.trustedOpen?.sessionReuse !== true) {
           iamSession?.clearIfDisabled();

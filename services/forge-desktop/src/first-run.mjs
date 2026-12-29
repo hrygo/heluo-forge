@@ -912,6 +912,7 @@ export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, p
       : [];
     return {
       foundation: !allowLegacy,
+      ...(!allowLegacy && verified?.installation ? { installation: verified.installation } : {}),
       ...(verified?.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}),
       ...(inactiveStandalone.length === 0 ? {} : { inactiveStandalone }),
     };
@@ -1357,6 +1358,13 @@ export async function repairProfileCli({ assets, installer, env, cliNode, profil
     env,
     ...enterpriseTarballDigest(assets),
   });
+}
+
+/** New installers separate binding publication from the post-load PATH operation. */
+export function prepareProfileCli({ assets, installer, env, cliNode, profileDir, loginPathVerified, loginPath }) {
+  const cli = desktopCliOptions({ assets, installer, cliNode, loginPathVerified, loginPath });
+  if (!cli || !installerCapabilities(installer).has('startup-cli') || typeof installer.prepareStartupCli !== 'function') return null;
+  return installer.prepareStartupCli({ ...cli, profileDir, env, ...enterpriseTarballDigest(assets) });
 }
 
 export function installerMatchesBundled(installerPath, bundledPath) {

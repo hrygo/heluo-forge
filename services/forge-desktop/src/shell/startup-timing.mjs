@@ -1,7 +1,7 @@
 /**
  * How long a boot took, stage by stage, told once the workspace page has
  * loaded or failed to. The line is what tells a slow start from a broken one;
- * it carries durations only. A boot that measured nothing says nothing.
+ * it carries durations and cache enablement. A boot that measured nothing says nothing.
  *
  * One recorder per boot, made by `shell.mjs`: every stage that measures itself
  * reports its duration here, and nothing else holds it.
@@ -25,6 +25,17 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
     timings[name] = elapsedMs(startedAt);
   }
 
+  function verificationStage(name, ms) {
+    if (['treeHashMs', 'hostVersionMs', 'dumpConfigMs'].includes(name) && Number.isSafeInteger(ms) && ms >= 0) {
+      timings[name] = ms;
+    }
+  }
+
+  function hostLoaded({ hostModuleLoadMs, compileCacheEnabled }) {
+    timings.hostModuleLoadMs = hostModuleLoadMs;
+    timings.compileCacheEnabled = compileCacheEnabled;
+  }
+
   /** First time the window was shown, measured from process start. */
   function windowReady() {
     timings.windowReadyMs ??= Math.round(performance.now());
@@ -42,8 +53,14 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
       outcome, bootMs, windowReadyMs, envMs,
       ...(source == null ? {} : { envSource: source }),
       firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs,
+      cliPrepareMs: timings.cliPrepareMs, treeHashMs: timings.treeHashMs,
+      hostVersionMs: timings.hostVersionMs, dumpConfigMs: timings.dumpConfigMs,
+      orphanReclaimMs: timings.orphanReclaimMs, hostModuleLoadMs: timings.hostModuleLoadMs,
+      compileCacheEnabled: timings.compileCacheEnabled,
+      verifyWaitMs: timings.verifyWaitMs, hostSpawnMs: timings.hostSpawnMs,
+      hostReadyMs: timings.hostReadyMs, handoffMs: timings.handoffMs,
     });
   }
 
-  return { begin, stage, windowReady, tell };
+  return { begin, stage, verificationStage, hostLoaded, windowReady, tell };
 }

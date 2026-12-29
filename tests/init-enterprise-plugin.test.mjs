@@ -4,6 +4,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -936,7 +938,7 @@ test('parseArgs：--pnpm-store 接受绝对目录、拒绝相对与缺值；能�
   assert.ok(USAGE.includes('--pnpm-store'), '用法说明须列出该参数');
   // The capability list the shell probes names the arguments the parser really accepts.
   // 桌面专用项不是命令行参数：CLI 登记、登录 PATH 判定、等待 IAM 的首启、延后登记与分步计时。
-  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress', 'toolchain-exec']);
+  const desktopOptions = new Set(['iam-cli-registration', 'login-path', 'defer-iam-discovery', 'separate-archive-storage', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'progress', 'toolchain-exec', 'startup-cli']);
   const flags = CAPABILITIES.filter((capability) => !desktopOptions.has(capability));
   assert.ok(CAPABILITIES.includes('iam-cli-registration'), 'the shell can request user CLI registration');
   assert.deepEqual(flags, ['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'network-zone']);
@@ -2953,7 +2955,7 @@ test('the installer registers the desktop CLI after a successful managed first i
   assert.equal(record.installRecordSha256, sha256File(join(fx.profileDir, '.heluo-enterprise-install.json')));
 });
 
-test('a CLI registration the first run defers is completed by the repair as if the installer had done it', { skip: process.platform === 'win32' }, async (t) => {
+async function registeredDesktop(t) {
   const fx = foundationFixture(t);
   const assetsRoot = join(fx.root, 'employee-assets');
   await copyEmployeeInstaller(assetsRoot);
@@ -2981,6 +2983,51 @@ test('a CLI registration the first run defers is completed by the repair as if t
   assert.deepEqual(fx.cliRecords.map(existsSync), [true, true], 'the installer publishes registration before returning deferred');
   assert.deepEqual(readFileSync(fx.cliRecords[0]), readFileSync(fx.cliRecords[1]));
   const published = readFileSync(fx.cliRecords[0]);
+  const input = { assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env,
+    home: fx.home, expectedTarballSha256: release.metadata.tarball.sha256 };
+  return { fx, installer, assetsRoot, published, input };
+}
+
+test('current startup binding shares one tree scan with the trusted verifier and never reuses a changed receipt', { skip: process.platform === 'win32' }, async (t) => {
+  const { fx, installer, published, input } = await registeredDesktop(t);
+  const root = join(fx.profileDir, 'node_modules', ENTRY_PACKAGE);
+  const receiptPath = join(fx.profileDir, '.heluo-enterprise-install.json');
+  const original = readFileSync(receiptPath);
+  let scans = 0;
+  const readDirectory = fs.readdirSync;
+  const mock = t.mock.method(fs, 'readdirSync', (path, ...options) => {
+    if (path === root) scans++;
+    return readDirectory(path, ...options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const expose = await installer.prepareStartupCli(input);
+  assert.equal(scans, 0, 'a read-only CLI match cannot publish a new registration');
+  const { installation } = await verifyInstalledFoundation({
+    profile: 'heluo-desktop', dsh: writeDsh(fx.root), env: fx.env, pairedProbe: true,
+    exec: async () => ({ code: 0, stdout: DEFAULT_HOST_VERSION + '\nheluo-version-ms=1\n' + foundationDump() }),
+  });
+  assert.equal((await expose(installation)).status, 'registered');
+  assert.equal(scans, 1);
+  assert.deepEqual(readFileSync(fx.cliRecords[0]), published);
+  await assert.rejects(expose(installation), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  const stale = await installer.prepareStartupCli(input);
+  writeFileSync(receiptPath, JSON.stringify({ ...installation, installedTreeSha256: HEX('f') }));
+  await assert.rejects(stale(installation), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  writeFileSync(receiptPath, original);
+  rmSync(fx.cliRecords[1]);
+  const afterRepair = await installer.prepareStartupCli(input);
+  assert.equal(existsSync(fx.cliRecords[1]), true);
+  assert.equal(scans, 2, 'a repair needs a fresh full scan before publication');
+  assert.equal((await afterRepair(installation)).status, 'registered');
+  rmSync(fx.cliRecords[1]);
+  writeFileSync(join(root, 'changed.mjs'), 'changed');
+  await assert.rejects(installer.prepareStartupCli(input), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  assert.equal(existsSync(fx.cliRecords[1]), false);
+});
+
+test('a CLI registration the first run defers is completed by the repair as if the installer had done it', { skip: process.platform === 'win32' }, async (t) => {
+  const { fx, installer, assetsRoot, published } = await registeredDesktop(t);
   assert.equal(await installer.cliRegistrationCurrent({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home }), true);
   // What the shell does while the workspace starts: expose PATH without rewriting the published registration.
   const registered = await installer.exposeCli({ assetsRoot, node: process.execPath, session: 'desktop', profileDir: fx.profileDir, env: fx.env, home: fx.home });
@@ -5381,6 +5428,55 @@ test('Discovery 预取：在写包期间并行发出且只请求一次；演练�
   assert.equal(pending.code, 0, JSON.stringify(pending.result));
   assert.equal(pending.result.clientSecret, 'pending-discovery');
   assert.equal(deferredFetches, 1);
+});
+
+test('paired verification preserves an early nonzero exit without exposing the configuration', async (t) => {
+  const fx = foundationFixture(t);
+  assert.equal((await fx.run(writeFoundationRelease(fx.root))).code, 0);
+  const verify = (code) => verifyInstalledFoundation({
+    profile: 'heluo-desktop', env: fx.env, dsh: writeDsh(fx.root), pairedProbe: true,
+    exec: async () => ({ code, stdout: 'partial configuration', stderr: 'host unavailable' }),
+  });
+  await assert.rejects(verify(19), (error) => {
+    assert.equal(error.code, 'VERIFY_FAILED');
+    assert.match(error.message, /退出码 19/u);
+    assert.equal(error.reason, 'host unavailable');
+    assert.doesNotMatch(error.message, /partial configuration|host unavailable/u);
+    return true;
+  });
+  await assert.rejects(verify(0), { code: 'HOST_VERSION_UNVERIFIED' });
+});
+
+test('desktop verification uses one paired process and still rejects mismatches, incomplete dumps and changed trees', async (t) => {
+  const fx = foundationFixture(t);
+  assert.equal((await fx.run(writeFoundationRelease(fx.root))).code, 0);
+  const calls = [];
+  const timings = {};
+  const verify = (stdout, code = 0) => verifyInstalledFoundation({
+    profile: 'heluo-desktop', env: fx.env, dsh: writeDsh(fx.root), pairedProbe: true,
+    onTiming: (name, ms) => { timings[name] = ms; },
+    exec: async (_bin, args) => {
+      calls.push(args);
+      return { code, stdout, stderr: '' };
+    },
+  });
+  const header = DEFAULT_HOST_VERSION + '\nheluo-version-ms=2\n';
+  await verify(header + foundationDump() + '\nheluo-dump-ms=137\n');
+  assert.deepEqual(calls, [['--heluo-verify', '--profile', 'heluo-desktop', '--dump-config']]);
+  assert.equal(timings.hostVersionMs, 2);
+  assert.ok(Number.isInteger(timings.treeHashMs));
+  assert.equal(timings.dumpConfigMs, 137, 'dump timing comes from the child even when the parent completes immediately');
+  delete timings.dumpConfigMs;
+  await verify(header + foundationDump());
+  assert.equal(timings.dumpConfigMs, undefined, 'do not synthesize missing timing from another clock');
+  await assert.rejects(verify('0.0.1\nheluo-version-ms=2\n' + foundationDump()), { code: 'HOST_VERSION_UNVERIFIED' });
+  await assert.rejects(verify(DEFAULT_HOST_VERSION + '\n' + foundationDump()), { code: 'HOST_VERSION_UNVERIFIED' });
+  await assert.rejects(verify(header + '[]'), { code: 'VERIFY_FAILED' });
+  await assert.rejects(verify(header + foundationDump(), 1), { code: 'VERIFY_FAILED' });
+  const before = calls.length;
+  writeFileSync(join(fx.profileDir, 'node_modules', ENTRY_PACKAGE, 'added.mjs'), 'changed');
+  await assert.rejects(verify(header + foundationDump()), { code: 'VERIFY_FAILED' });
+  assert.equal(calls.length, before);
 });
 
 test('verifyInstalledFoundation 并行执行宿主版本与有效配置检查，两边均落定后再按宿主优先裁定', async (t) => {

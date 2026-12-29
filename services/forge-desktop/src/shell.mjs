@@ -436,7 +436,7 @@ export function startShell(electron, options) {
     // What the app needs in order to exist at all, before anything is touched.
     options.preflight?.();
     assertBindHost(bindHost);
-    bridge.initializeNativeUx?.();
+    if (platform !== 'win32') bridge.initializeNativeUx();
     let needed = bridge.requiresFirstRun();
     if (needed) bridge.clearStartHidden?.();
     // The interface exists from the first moment; a bare default profile must
@@ -447,6 +447,16 @@ export function startShell(electron, options) {
     if (context.menu.tray === null) bridge.clearStartHidden?.();
     mountPowerMonitor();
     bridge.showStatus(needed ? { state: 'initializing', step: '1' } : { state: 'starting' });
+    // Windows login-item registration can synchronously touch the registry.
+    // Let the status-page handler present the window first, including on load error.
+    if (platform === 'win32') {
+      const initialize = () => {
+        if (context.lifecycle.quitting) return;
+        bridge.initializeNativeUx();
+        bridge.refreshTray();
+      };
+      void Promise.resolve(context.ui.statusLoad).then(initialize, initialize);
+    }
     // The machine facts that explain how long the installation took run once
     // the window exists, after the first run and workspace start have finished,
     // so the PowerShell/WMI probe does not compete with the critical path and

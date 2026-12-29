@@ -105,7 +105,7 @@ export function profileProblems(main) {
   }
   if (!/const guard = foundation \? \['--patch', FOUNDATION_WEB_PATCH\] : \[\]/u.test(main)
     || !/runtimePatch: FOUNDATION_WEB_PATCH/u.test(main)
-    || !/spawnProfile: \(foundation\) => spawnProfile\(requireResolvedEnv\(\)\)\(foundation\)/u.test(main)) {
+    || !/spawnProfile: \(foundation, onHostLoaded\) => spawnProfile\(requireResolvedEnv\(\)\)\(foundation, onHostLoaded\)/u.test(main)) {
     problems.push('the verified desktop Foundation must use the same launch-only patch before the Web flags');
   }
   return problems;
@@ -134,16 +134,17 @@ export function portProblem(value) {
 }
 
 const pairedVerifier = (main) => /await import\('\.\/init-enterprise-plugin\.mjs'\)/u.test(main)
-  && /\bverifyInstalledFoundation\(input\)/u.test(main);
+  && /\bverifyInstalledFoundation\(\{ \.\.\.input, pairedProbe: true, signal, onTiming \}\)/u.test(main);
 
 test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async () => {
   const main = await readFile(join(PKG_ROOT, 'src', 'main.mjs'), 'utf8');
   assert.equal(pairedVerifier(main), true);
   assert.equal(pairedVerifier(main.replaceAll("'./init-enterprise-plugin.mjs'", 'assets.installerPath')), false);
+  assert.equal(pairedVerifier(main.replace('pairedProbe: true', 'pairedProbe: false')), false);
 });
 
 /** Loaded where each is first used — a sign-in or a trusted open asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
-export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs'];
+export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs', 'embedded-cli.mjs', 'office-engine.mjs', 'physical-paths.mjs'];
 
 /** The modules a source imports as it is evaluated — `import … from`, `export … from`, a bare `import '…'` — and never `import(…)`. */
 export function staticImports(source) {
@@ -195,7 +196,7 @@ export function entryProblems(main, cli, layout) {
   if (!/\{ APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primaryRuntimeNodeParts \} from '\.\/layout\.mjs'/u.test(cli)) problems.push('embedded-cli.mjs must read both entries from layout.mjs');
   if (/from 'electron'|import\('electron'\)/u.test(cli)) problems.push('embedded-cli.mjs runs as Node and must not import electron');
   // main.mjs starts the entry for the profile and for the installer, never dsh's own file.
-  if (!/\{ EMBEDDED_ENTRY \} from '\.\/embedded-cli\.mjs'/u.test(main)) problems.push("main.mjs must import EMBEDDED_ENTRY from './embedded-cli.mjs'");
+  if (!/export const EMBEDDED_ENTRY = fileURLToPath\(new URL\('\.\/embedded-cli\.mjs', import\.meta\.url\)\)/u.test(layout)) problems.push('layout.mjs must identify the shell child entry');
   if (!/spawn\(process\.execPath, \[EMBEDDED_ENTRY, /u.test(main)) problems.push('the shell profile must be started through EMBEDDED_ENTRY');
   if (!/embeddedExec\(\{ command: process\.execPath, entry: EMBEDDED_ENTRY, env \}\)/u.test(main)) problems.push('the installer executor must start EMBEDDED_ENTRY');
   if (/\[DSH_ENTRY,/u.test(main)) problems.push('dsh entry must not be started directly: it would look for pnpm on PATH');
@@ -203,7 +204,7 @@ export function entryProblems(main, cli, layout) {
   if (!/dshEntry: join\(resources, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\)/u.test(cli)) problems.push('the embedded runtime entry must be looked for inside the archive');
   if (!/const DSH_ENTRY = join\(process\.resourcesPath, \.\.\.APP_ARCHIVE_PARTS, \.\.\.DSH_ENTRY_PARTS\);/u.test(main)) problems.push('main.mjs must look for the embedded runtime entry inside the archive');
   // The entries' paths are the layout's, never spelled out here.
-  if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts \} from '\.\/layout\.mjs'/u.test(main)) {
+  if (!/\{ APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, EMBEDDED_ENTRY, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts \} from '\.\/layout\.mjs'/u.test(main)) {
     problems.push('main.mjs must read the resource paths from layout.mjs');
   }
   if (/'pnpm', 'bin'|'node_modules', '@deepseek-ai'|'primary-runtime', 'dependencies'/u.test(`${main}\n${cli}`)) problems.push('resource paths must come from layout.mjs, not be inlined');
@@ -246,6 +247,7 @@ test('入口契约：dsh 只经壳的入口启动（载荷 pnpm 由此交给 dsh
 test('入口契约反向：绕过壳的入口、内联路径、入口内引用 electron 各自被拒（变异证明）', async () => {
   const [main, cli, layout] = await Promise.all(['main.mjs', 'embedded-cli.mjs', 'layout.mjs'].map((name) => readFile(join(PKG_ROOT, 'src', name), 'utf8')));
   const variants = [
+    [main, cli, layout.replace("new URL('./embedded-cli.mjs'", "new URL('./wrong.mjs'"), /must identify the shell child entry/],
     [main.replace('spawn(process.execPath, [EMBEDDED_ENTRY, ', 'spawn(process.execPath, [DSH_ENTRY, '), cli, layout, /must be started through EMBEDDED_ENTRY|\[DSH_ENTRY,/],
     [main.replace('entry: EMBEDDED_ENTRY, env', 'entry: DSH_ENTRY, env'), cli, layout, /must start EMBEDDED_ENTRY/],
     [main.replace(', PRIMARY_RUNTIME_PNPM_PARTS', ''), cli, layout, /must read the resource paths from layout\.mjs/],
@@ -313,7 +315,7 @@ test('profile 契约反向：共用 web、占用 desktop、不声明 profile、�
     [main.replace("'--host', BIND_HOST, '--port', PORT, '--no-open'", "'--host', BIND_HOST, '--no-open'"), /--host BIND_HOST, --port PORT/],
     [main.replace("['--patch', FOUNDATION_WEB_PATCH]", '[]'), /must use the same launch-only patch/u],
     [main.replaceAll('runtimePatch: FOUNDATION_WEB_PATCH', 'runtimePatch: undefined'), /must use the same launch-only patch/u],
-    [main.replace('spawnProfile(requireResolvedEnv())(foundation)', 'spawnProfile(requireResolvedEnv())()'), /must use the same launch-only patch/u],
+    [main.replace('spawnProfile(requireResolvedEnv())(foundation, onHostLoaded)', 'spawnProfile(requireResolvedEnv())(false, onHostLoaded)'), /must use the same launch-only patch/u],
   ];
   for (const [variant, pattern] of variants) {
     const problems = profileProblems(variant);

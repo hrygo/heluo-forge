@@ -15,13 +15,13 @@ import { pathToFileURL } from 'node:url';
 import { createMailProbeFetch } from '../coremail-http-proxy.mjs';
 import { firstRunDone, installerTimings, installerVerdict, readDiagnosisTarget, statusQuery } from '../diagnostic.mjs';
 import { fail } from '../errors.mjs';
-import { archiveIncompatibleProfile, archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
+import { archiveIncompatibleProfile, archiveProfileForRebuild, confirmProfileBackup, employeePackageHasCli, exposeProfileCli, firstRunNeeded, hasRetiredEnterpriseProfile, identifyEmployeePackage, initializeProfile, inspectFoundationLock, invalidatePreviousFirstRunMarker, prepareProfileCli, profileCliRegistrationCurrent, profileExistsForReset, readFirstRunMarker, reconcileProfileToolchain, repairProfileCli, writeFirstRunMarker } from '../first-run.mjs';
 import { hasPendingUserPlugins, restoreUserPlugins } from '../user-plugins.mjs';
 import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
 
-export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, probeIam, bridge }) {
+export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, probeIam, bridge, timing, elapsedMs }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
   const setTimer = options.setTimer ?? setTimeout;
   const clearTimer = options.clearTimer ?? clearTimeout;
@@ -29,6 +29,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     ? options.iamWatchBackoffMs
     : DEFAULT_IAM_WATCH_BACKOFF_MS;
   const resolveProbeIam = probeIam ?? options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
+  let pendingPath = null;
 
   function requiresFirstRun() {
     return firstRunNeeded({
@@ -112,8 +113,9 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   function repairCli({ notify = false, freshEnv = notify } = {}) {
-    if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return;
+    if (context.lifecycle.quitting || context.update.updateOperation || context.firstRun.firstRunInstall !== null) return;
     if (context.cli.cliRepair !== null) return context.cli.cliRepair;
+    pendingPath = null;
     context.firstRun.deferredCliRepair = false;
     const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
     if (candidate === null || !employeePackageHasCli(candidate.directory)) {
@@ -166,25 +168,54 @@ export function createFirstRunController({ electron, options, context, log, now,
     return repair;
   }
 
-  /**
-   * Startup CLI reconciliation. The published registration must be in place
-   * before the Host starts; PATH exposure may continue beside the workspace.
-   * Returns the publish gate and the whole pass when there is work to do.
-   */
+  /** PATH changes only run after a successful workspace load. Keep quit, manual
+   * repair and the deferred toolchain coordinated with the same ownership slot. */
+  function exposePendingCli(installation) {
+    if (!pendingPath || context.lifecycle.quitting || context.cli.cliRepair !== null
+      || context.update.updateFeedback?.phase === 'installing') return;
+    const expose = pendingPath;
+    pendingPath = null;
+    const start = performance.now();
+    const work = Promise.resolve().then(() => expose(installation))
+      .then((outcome) => reportCliOutcome(outcome, { notify: false }))
+      .catch((error) => reportCliOutcome({ code: error?.code }, { notify: false, note: error?.details?.note ?? '' }))
+      .finally(() => {
+        log.info('cli.path', { cliPathMs: elapsedMs(start), status: context.cli.cliOutcome?.status });
+        context.cli.cliRepair = null;
+        bridge.refreshTray();
+        if (context.ui.workspaceLoaded) void reconcileDeferredToolchain();
+      });
+    context.cli.cliRepair = work;
+    bridge.refreshTray();
+  }
+
+  /** Publish the CLI binding before the Host starts. Older installers can only
+   * split an existing registration, or perform a full repair before startup. */
   function beginCliStartup() {
     if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return null;
     if (context.cli.cliRepair !== null) {
       const running = context.cli.cliRepair;
       return { ready: running.then(() => {}), finish: running };
     }
+    pendingPath = null;
     const candidate = identifyEmployeePackage({ candidates: assetsCandidates });
     if (candidate === null || !employeePackageHasCli(candidate.directory)) return null;
+    const startedAt = performance.now();
     const readyGate = Promise.withResolvers();
     const work = (async () => {
       try {
         const input = await cliRepairContext(candidate, { notify: false, freshEnv: false });
         if (input === null) return;
+        const startup = prepareProfileCli(input);
+        if (startup !== null) {
+          pendingPath = await startup;
+          return;
+        }
         if (await profileCliRegistrationCurrent(input)) {
+          if (platform === 'win32' && typeof input.installer.exposeCli === 'function') {
+            pendingPath = () => exposeProfileCli(input);
+            return;
+          }
           // Registration and launcher already match this installation: only expose
           // PATH beside the workspace without rewriting or reverifying the target.
           readyGate.resolve();
@@ -199,6 +230,7 @@ export function createFirstRunController({ electron, options, context, log, now,
       } catch (error) {
         reportCliOutcome({ code: error?.code }, { notify: false, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
       } finally {
+        timing.stage('cliPrepareMs', startedAt);
         readyGate.resolve();
       }
     })().finally(() => {
@@ -456,6 +488,7 @@ export function createFirstRunController({ electron, options, context, log, now,
       }
     }
     // The installer is about to change the profile: any check made before it is spent.
+    pendingPath = null;
     bridge.dropWorkspaceVerification();
     const canReuseInitVerification = typeof options.runtimePatch === 'string' && options.runtimePatch !== ''
       && options.installerMatchesBundled?.(assets.installerPath) === true;
@@ -696,7 +729,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   return {
-    requiresFirstRun, performFirstRun, repairCli, beginCliStartup, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, reconcileUserPlugins, abortUserPluginsRestore, stopIamWatch, confirmProfileStart,
+    requiresFirstRun, performFirstRun, repairCli, beginCliStartup, exposePendingCli, reconcileDeferredCli, reconcileDeferredToolchain, abortToolchainReconcile, reconcileUserPlugins, abortUserPluginsRestore, stopIamWatch, confirmProfileStart,
     firstRunFailureAction, retryFirstRun, selectNetworkZoneAndRetry, retryWorkspaceStart, resetAndRetryProfile, offerSetupRecovery,
     offerWorkspaceRecovery, withdrawWorkspaceRecovery,
   };

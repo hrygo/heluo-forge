@@ -1,8 +1,72 @@
 import { readdir, rm } from 'node:fs/promises';
+import { flushCompileCache, getCompileCacheDir } from 'node:module';
 import { join, posix, win32 } from 'node:path';
 
 export const COMPILE_CACHE_VARIABLE = 'NODE_COMPILE_CACHE';
 export const DISABLE_COMPILE_CACHE_VARIABLE = 'HELUO_DESKTOP_DISABLE_COMPILE_CACHE';
+const CACHE_CHANNEL = 'heluo-compile-cache/1';
+
+// Startup diagnostics never hold up navigation or shutdown. Neither side
+// transmits a cache path, source, configuration or error message.
+function send(peer, fields) {
+  if (!peer.connected) return;
+  try {
+    peer.send({ channel: CACHE_CHANNEL, ...fields }, () => {});
+  } catch { /* The other process may already have closed its IPC channel. */ }
+}
+
+export function reportHostStartup(ipc, hostModuleLoadUs) {
+  const compileCacheEnabled = Boolean(getCompileCacheDir());
+  send(ipc, { type: 'module-loaded', compileCacheEnabled, hostModuleLoadUs });
+  return compileCacheEnabled;
+}
+
+export function observeHostStartup(child, onLoaded, onFlush) {
+  function detach() {
+    child.off('message', receive);
+    child.off('disconnect', detach);
+  }
+  function receive(message) {
+    if (message?.channel !== CACHE_CHANNEL) return;
+    const { type, compileCacheEnabled, hostModuleLoadUs, status, cacheFlushMs } = message;
+    if (type === 'module-loaded' && onLoaded && typeof compileCacheEnabled === 'boolean'
+        && Number.isSafeInteger(hostModuleLoadUs) && hostModuleLoadUs >= 0) {
+      onLoaded({ compileCacheEnabled, hostModuleLoadMs: hostModuleLoadUs / 1000 });
+      onLoaded = null;
+      if (!compileCacheEnabled) onFlush = null;
+    } else if (type === 'cache-flushed' && onFlush && (status === 'ok' || status === 'failed')
+        && Number.isSafeInteger(cacheFlushMs) && cacheFlushMs >= 0) {
+      onFlush({ status, cacheFlushMs });
+      onFlush = null;
+    }
+    if (!onLoaded && !onFlush) detach();
+  }
+  child.on('message', receive);
+  child.once('disconnect', detach);
+}
+
+// Windows terminates the child without giving Node its normal exit-time flush.
+export function requestCacheFlush(child) {
+  send(child, { type: 'workspace-loaded' });
+}
+
+export function listenForCacheFlush(child, flush = flushCompileCache) {
+  function detach() {
+    child.off('message', receive);
+    child.off('disconnect', detach);
+  }
+  function receive(message) {
+    if (message?.channel !== CACHE_CHANNEL || message.type !== 'workspace-loaded') return;
+    detach();
+    const started = performance.now();
+    let status = 'ok';
+    try { flush(); } catch { status = 'failed'; }
+    send(child, { type: 'cache-flushed', status, cacheFlushMs: Math.round(performance.now() - started) });
+  }
+  child.on('message', receive);
+  child.once('disconnect', detach);
+  return detach;
+}
 
 const WINDOWS_LOCAL_APP_DIR = 'HeluoWork';
 const COMPILE_CACHE_DIR_NAME = 'node-compile-cache';

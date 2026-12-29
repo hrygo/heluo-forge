@@ -52,6 +52,20 @@ const windowsCredentials = [
 ];
 
 const windowsIam = [
+  casesIn('services/forge-desktop/test/compile-cache.test.mjs',
+    'Host timing IPC accepts only bounded measurements once and drops untrusted fields',
+    'the loaded Host keeps new bytecode on disk even after forced termination'),
+  casesIn('services/forge-desktop/test/shell-boot.test.mjs',
+    'daily startup publishes the CLI binding before spawn and exposes PATH only after the workspace loads',
+    'Windows update waits for pending PATH before handing off and quits once',
+    'daily startup does not publish PATH when the profile is refused',
+    'the Windows status page can paint before automatic login item registration'),
+  casesIn('services/forge-desktop/test/embedded-cli.test.mjs',
+    'only the IPC workspace Host reports the entry import duration and actual compile cache state',
+    'the paired workspace probe loads DSH once and runs both real CLI invocations in order'),
+  casesIn('tests/init-enterprise-plugin.test.mjs',
+    'paired verification preserves an early nonzero exit without exposing the configuration',
+    'desktop verification uses one paired process and still rejects mismatches, incomplete dumps and changed trees'),
   casesIn(`${iamPath}/test/cli-reader.test.mjs`,
     'CLI opens the shared reader with its namespace, preserves output and closes it',
     'real CLI reports a conflicting key directory without exposing its path'),

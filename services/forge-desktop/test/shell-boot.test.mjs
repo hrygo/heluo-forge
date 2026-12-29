@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { locateEnterpriseAssetsAsync } from '../src/first-run.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
+import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf, findTrayItem, until } from './helpers/fake-electron.mjs';
 
 test('a missing embedded runtime is said before anything is touched', async (t) => {
   const fx = world(t, {
@@ -259,6 +259,141 @@ test('a first launch checks the profile once after the installer and registers t
   assert.equal(verifications.length, 1, 'the workspace start takes the same answer: the profile is not checked twice');
   assert.equal(checks, 1, 'the update check made during setup is the start\'s answer');
   assert.equal(toldOf(fx, 'update.check').length, 1);
+});
+
+test('daily startup publishes the CLI binding before spawn and exposes PATH only after the workspace loads', async (t) => {
+  const setup = await initializedDesktop(t);
+  const events = [];
+  const page = Promise.withResolvers();
+  const path = Promise.withResolvers();
+  const fx = world(t, {
+    ...setup, assets: setup.pkg.directory,
+    electron: { platform: 'win32', workspaceLoad: page.promise },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['iam-cli-registration', 'split-cli-registration', 'startup-cli'],
+      prepareStartupCli: async () => {
+        events.push('binding');
+        return async () => {
+          events.push('path');
+          await path.promise;
+          return { status: 'registered' };
+        };
+      },
+      repairCli: async () => { events.push('blocking repair'); },
+    }),
+    verifyWorkspace: async () => ({ foundation: true }),
+    orphanReclaim: { reclaimFromLease: async () => ({ status: 'absent' }) },
+    spawnProfile: (_foundation, onHostLoaded) => {
+      events.push('host');
+      onHostLoaded?.({ hostModuleLoadMs: 37, compileCacheEnabled: false, path: 'not-for-logs' });
+      return { ...webProfile().handle, workspaceLoaded: () => events.push('flush') };
+    },
+  });
+  await settled(() => fx.windows[0]?.page.webContents.loads.length > 0);
+  assert.deepEqual(events, ['binding', 'host']);
+  const wc = fx.windows[0].page.webContents;
+  wc.currentUrl = wc.loads[0];
+  wc.emit('did-navigate', {}, wc.currentUrl, 200);
+  wc.emit('did-finish-load');
+  page.resolve();
+  await settled(() => events.includes('path'));
+  assert.equal((await fx.shell.outcome).started, true);
+  const timing = timingOf(fx);
+  for (const field of ['cliPrepareMs', 'verifyWaitMs', 'hostSpawnMs', 'hostReadyMs', 'handoffMs', 'orphanReclaimMs']) {
+    assert.ok(Number.isInteger(timing[field]) && timing[field] >= 0, field);
+  }
+  assert.equal(timing.hostModuleLoadMs, 37);
+  assert.equal(timing.compileCacheEnabled, false);
+  assert.equal(timing.path, undefined);
+  assert.equal(toldOf(fx, 'cli.path').length, 0);
+  path.resolve();
+  await settled(() => toldOf(fx, 'cli.path').length === 1);
+  assert.deepEqual(events, ['binding', 'host', 'flush', 'path']);
+});
+
+test('Windows update waits for pending PATH before handing off and quits once', async (t) => {
+  const setup = await initializedDesktop(t);
+  const path = Promise.withResolvers();
+  const events = [];
+  const available = { version: '0.3.0', force: false };
+  const fx = world(t, {
+    ...setup, assets: setup.pkg.directory, electron: { platform: 'win32' },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['iam-cli-registration', 'startup-cli'],
+      prepareStartupCli: async () => async () => {
+        events.push('path');
+        await path.promise;
+        events.push('released');
+        return { status: 'registered' };
+      },
+    }),
+    verifyWorkspace: async () => ({ foundation: true }),
+    updater: {
+      getAction: () => 'install-nsis', getScopeKey: () => 'example-feed-stable',
+      getState: () => ({ currentVersion: '0.2.0' }),
+      checkForUpdates: async () => ({ status: 'available', available }),
+      downloadUpdate: async () => ({ status: 'ready', available }),
+      applyUpdate: async ({ stopRuntime, spawnInstaller }) => {
+        await stopRuntime();
+        await spawnInstaller('setup.exe', ['--updated']);
+        return { action: 'nsis-install' };
+      },
+    },
+    prepareDesktopRollback: async () => events.push('rollback'),
+    spawnInstaller: () => events.push('installer'),
+  });
+  // The fake app normally records quit without dispatching Electron's vetoable event.
+  fx.electron.app.quit = () => {
+    let prevented = false;
+    fx.handlers['before-quit'][0]({ preventDefault() { prevented = true; } });
+    events.push(prevented ? 'blocked' : 'quit');
+  };
+  assert.equal((await fx.shell.outcome).started, true);
+  const install = () => fx.trays[0].menu.find(item => item.label?.includes('安装更新 0.3.0'));
+  await until(() => events.includes('path') && install(), 'PATH and staged installer');
+  fx.answerNext(0);
+  install().click();
+  await until(() => fx.processes[0].kills.length, 'stop requested');
+  fx.processes[0].exit();
+  await tick();
+  assert.deepEqual(events, ['path']);
+  path.resolve();
+  await until(() => events.includes('quit'), 'handoff and quit');
+  assert.deepEqual(events, ['path', 'released', 'rollback', 'installer', 'quit']);
+});
+
+test('daily startup does not publish PATH when the profile is refused', async (t) => {
+  const setup = await initializedDesktop(t);
+  const events = [];
+  const fx = world(t, {
+    ...setup, assets: setup.pkg.directory, electron: { platform: 'win32' },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['iam-cli-registration', 'split-cli-registration', 'startup-cli'],
+      prepareStartupCli: async () => { events.push('binding'); return () => events.push('path'); },
+      repairCli: async () => { events.push('blocking repair'); },
+    }),
+    verifyWorkspace: async () => { throw new Error('refuse'); },
+  });
+  assert.equal((await fx.shell.outcome).started, false);
+  assert.deepEqual(events, ['binding']);
+  assert.equal(fx.processes.length, 0);
+});
+
+test('the Windows status page can paint before automatic login item registration', async (t) => {
+  const status = Promise.withResolvers();
+  const env = Promise.withResolvers();
+  const fx = world(t, {
+    electron: { platform: 'win32', isPackaged: true, statusLoad: status.promise },
+    resolveEnv: () => env.promise,
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads?.length);
+  assert.equal(fx.loginItems.length, 0);
+  status.resolve();
+  await settled(() => fx.loginItems.length === 1);
+  assert.equal(fx.windows[0].visible, true);
+  env.resolve({ PATH: '' });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.loginItems.length, 1);
 });
 
 test('a daily launch publishes a missing CLI registration before the workspace starts', async (t) => {

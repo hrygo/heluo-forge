@@ -8,6 +8,11 @@
  * fails the layout contract test instead of a packaged app at first run.
  */
 
+import { fileURLToPath } from 'node:url';
+
+// Resolve the child entry without loading the child-only modules in the GUI.
+export const EMBEDDED_ENTRY = fileURLToPath(new URL('./embedded-cli.mjs', import.meta.url));
+
 /**
  * The archive the shell's own code and the embedded runtime travel in,
  * relative to the resources root. What the runtime hands to the operating

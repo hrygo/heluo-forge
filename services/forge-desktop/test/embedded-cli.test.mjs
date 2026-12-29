@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +70,56 @@ test('the dsh command line is run once, with the package manager as its only opt
       env: {},
     },
   }]);
+});
+
+test('the paired workspace probe loads DSH once and runs both real CLI invocations in order', async (t) => {
+  const argv = process.argv;
+  const exitCode = process.exitCode;
+  t.after(() => { process.argv = argv; process.exitCode = exitCode; });
+  const dump = ['--profile', 'heluo-desktop', '--patch', '/fixture/web.yml', '--dump-config'];
+  const incoming = [...argv.slice(0, 2), '--heluo-verify', ...dump];
+  process.argv = incoming;
+  const calls = [];
+  const markers = [];
+  let loads = 0;
+  const input = {
+    dshEntry: '/apps/Resources/dsh/lib/bin.js', nodeEntry: 'node', pnpmEntry: 'pnpm',
+    load: async () => {
+      loads++;
+      return { runCli() { calls.push(process.argv.slice(2)); } };
+    },
+    writeProbe: (marker) => markers.push(marker),
+  };
+  await runEmbeddedCli(input);
+  assert.equal(loads, 1);
+  assert.deepEqual(calls, [['--version'], dump]);
+  assert.match(markers.join(''), /^heluo-version-ms=\d+\n\nheluo-dump-ms=\d+\n$/u);
+  assert.equal(process.argv, incoming);
+  input.load = async () => ({ runCli() { process.exitCode = 1; } });
+  await assert.rejects(runEmbeddedCli(input), { code: 'HOST_VERSION_UNVERIFIED' });
+  assert.equal(process.argv, incoming);
+  process.argv = [...argv.slice(0, 2), '--heluo-verify', 'plugin', 'add'];
+  await assert.rejects(runEmbeddedCli(input), { code: 'BAD_ARGUMENT' });
+});
+
+test('only the IPC workspace Host reports the entry import duration and actual compile cache state', async (t) => {
+  const saved = process.argv;
+  t.after(() => { process.argv = saved; });
+  const sent = [];
+  const ipc = Object.assign(new EventEmitter(), { connected: true, send(message, done) { sent.push(message); done(); } });
+  const input = {
+    dshEntry: '/apps/Resources/dsh/lib/bin.js', nodeEntry: 'node', pnpmEntry: 'pnpm', ipc,
+    load: async () => ({ runCli() {} }),
+  };
+  process.argv = [...saved.slice(0, 2), '--profile', 'heluo-desktop', '--dump-config'];
+  await runEmbeddedCli(input);
+  assert.deepEqual(sent, []);
+  process.argv = [...saved.slice(0, 2), '--profile', 'heluo-desktop', '--no-open'];
+  await runEmbeddedCli(input);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'module-loaded');
+  assert.equal(typeof sent[0].compileCacheEnabled, 'boolean');
+  assert.ok(Number.isSafeInteger(sent[0].hostModuleLoadUs) && sent[0].hostModuleLoadUs >= 0);
 });
 
 test('反向：dsh 入口加载失败或不提供命令行入口时拒绝；dsh 自己的失败原样上抛，不被改写', async () => {
