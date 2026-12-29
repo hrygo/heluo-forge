@@ -56,14 +56,18 @@ function assertBodyBudget(subject, text) {
   }
 }
 
-export function getLockingJobId(db, accountId, draftId) {
+export function getLockingJob(db, accountId, draftId) {
   const row = db.prepare(
-    `SELECT job_id FROM mail_send_job
+    `SELECT job_id AS jobId, state FROM mail_send_job
      WHERE account_id = ? AND draft_id = ?
        AND state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown')
      LIMIT 1`,
   ).get(accountId, draftId);
-  return row ? row.job_id : null;
+  return row ? { jobId: row.jobId, state: row.state } : null;
+}
+
+export function getLockingJobId(db, accountId, draftId) {
+  return getLockingJob(db, accountId, draftId)?.jobId ?? null;
 }
 
 function safeParseJson(raw, fallback) {
@@ -75,7 +79,7 @@ function safeParseJson(raw, fallback) {
 }
 
 function formatDraftRow(db, row) {
-  const lockedByJobId = getLockingJobId(db, row.account_id, row.draft_id);
+  const lock = getLockingJob(db, row.account_id, row.draft_id);
   return {
     draftId: row.draft_id,
     kind: row.kind,
@@ -90,7 +94,8 @@ function formatDraftRow(db, row) {
     text: row.text_body,
     thread: safeParseJson(row.thread_json, { inReplyTo: null, references: [] }),
     draftDigest: row.draft_digest,
-    lockedByJobId,
+    lockedByJobId: lock?.jobId ?? null,
+    lockedByJobState: lock?.state ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -130,6 +135,9 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
   if (state === 'active' || state === 'cancelled') {
     where += ' AND state = ?';
     params.push(state);
+    if (state === 'active') {
+      where += " AND NOT EXISTS (SELECT 1 FROM mail_send_job j WHERE j.account_id = mail_draft.account_id AND j.draft_id = mail_draft.draft_id AND j.state = 'sent')";
+    }
   }
   const rows = db.prepare(
     `SELECT draft_id, account_id, kind, revision, state, subject, to_json, text_body, updated_at
@@ -141,17 +149,21 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
   const hasMore = rows.length > safeLimit;
   const page = hasMore ? rows.slice(0, safeLimit) : rows;
   return {
-    items: page.map((row) => ({
-      draftId: row.draft_id,
-      kind: row.kind,
-      revision: Number(row.revision),
-      state: row.state,
-      lockedByJobId: getLockingJobId(db, row.account_id, row.draft_id),
-      subject: row.subject,
-      toSummary: formatDraftToSummary(row.to_json),
-      snippet: formatDraftSnippet(row.text_body),
-      updatedAt: row.updated_at,
-    })),
+    items: page.map((row) => {
+      const lock = getLockingJob(db, row.account_id, row.draft_id);
+      return {
+        draftId: row.draft_id,
+        kind: row.kind,
+        revision: Number(row.revision),
+        state: row.state,
+        lockedByJobId: lock?.jobId ?? null,
+        lockedByJobState: lock?.state ?? null,
+        subject: row.subject,
+        toSummary: formatDraftToSummary(row.to_json),
+        snippet: formatDraftSnippet(row.text_body),
+        updatedAt: row.updated_at,
+      };
+    }),
     nextCursor: hasMore ? String(offset + safeLimit) : null,
   };
 }
@@ -190,9 +202,12 @@ export function createDraft(db, {
   if (Array.isArray(input.attachments) && input.attachments.length > 0) {
     throw new MailError('INVALID_INPUT', { details: { field: 'attachments' } });
   }
-  const allowed = new Set(['kind', 'sourceMessageId', 'to', 'cc', 'bcc', 'subject', 'text', 'attachments']);
+  const allowed = new Set(['kind', 'sourceMessageId', 'to', 'cc', 'bcc', 'subject', 'text', 'attachments', 'includeSignature']);
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) throw new MailError('INVALID_INPUT', { details: { field: key } });
+  }
+  if (input.includeSignature !== undefined && typeof input.includeSignature !== 'boolean') {
+    throw new MailError('INVALID_INPUT', { details: { field: 'includeSignature' } });
   }
 
   const kind = input.kind ?? 'new';
@@ -267,7 +282,7 @@ export function createDraft(db, {
       }
     }
 
-    if (signatureText && String(signatureText).trim() !== '') {
+    if (input.includeSignature !== false && signatureText && String(signatureText).trim() !== '') {
       text = normalizeBodyText(applySignatureToText(text, signatureText));
     }
 
@@ -440,6 +455,11 @@ export function reviseDraft(db, {
        VALUES (?, ?, ?, ?, ?, ?)`,
     ).run(accountId, draftId, nextRevision, draftDigest, JSON.stringify(snapshot), nowIso);
 
+    db.prepare(
+      `UPDATE mail_send_confirmation SET state = 'cancelled'
+       WHERE account_id = ? AND draft_id = ? AND state = 'valid'`,
+    ).run(accountId, draftId);
+
     appendAuditEvent(db, {
       at: nowIso,
       accountId,
@@ -487,6 +507,11 @@ export function softCancelDraft(db, { accountId, draftId, expectedRevision, nowI
       JSON.stringify({ state: 'cancelled', revision: nextRevision }),
       nowIso,
     );
+
+    db.prepare(
+      `UPDATE mail_send_confirmation SET state = 'cancelled'
+       WHERE account_id = ? AND draft_id = ? AND state = 'valid'`,
+    ).run(accountId, draftId);
 
     appendAuditEvent(db, {
       at: nowIso,

@@ -2,11 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  cancelCommitment,
   completeCommitment,
   computeReminderTier,
   createCommitment,
+  deleteCommitment,
   listCommitments,
   reconcileCommitmentReceipts,
+  updateCommitment,
   updateCommitmentReceipt,
 } from '../../src/domain/commitments.mjs';
 import {
@@ -232,6 +235,36 @@ test('today 3-view partitions todos exclusively, flags replied messages, and edi
     });
     assert.equal(edited.status, 'draft');
     assert.equal(edited.summary, '修订版');
+
+    // A10: commitment edit (with recipient diff), cancel, and delete (child receipts first).
+    const cm = createCommitment(db, {
+      accountId: 'acc_s5',
+      title: '初始派单',
+      recipients: [{ email: addr('a') }, { email: addr('b') }],
+      deadlineDate: '2026-12-30',
+      clock: () => nowMs,
+    });
+    const patched = updateCommitment(db, {
+      accountId: 'acc_s5',
+      commitmentId: cm.id,
+      expectedVersion: cm.version,
+      patch: { title: '修订派单', recipients: [{ email: addr('b') }, { email: addr('c') }], notes: '补充说明' },
+      clock: () => nowMs,
+    });
+    assert.equal(patched.title, '修订派单');
+    assert.deepEqual(patched.receipts.map((r) => r.recipientEmail).sort(), [addr('b'), addr('c')]);
+    const cancelled = cancelCommitment(db, { accountId: 'acc_s5', commitmentId: cm.id, expectedVersion: patched.version, clock: () => nowMs });
+    assert.equal(cancelled.status, 'cancelled');
+    assert.throws(
+      () => completeCommitment(db, { accountId: 'acc_s5', commitmentId: cm.id, expectedVersion: cancelled.version, clock: () => nowMs }),
+      (e) => e.code === 'STALE_REVISION',
+    );
+    assert.throws(
+      () => updateCommitmentReceipt(db, { accountId: 'acc_s5', commitmentId: cm.id, receiptId: patched.receipts[0].id, status: 'confirmed', clock: () => nowMs }),
+      (e) => e.code === 'STALE_REVISION',
+    );
+    assert.deepEqual(deleteCommitment(db, { accountId: 'acc_s5', commitmentId: cm.id, expectedVersion: cancelled.version, clock: () => nowMs }), { deleted: true, id: cm.id });
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM mail_commitment_receipt WHERE commitment_id = ?').get(cm.id).c, 0);
   } finally {
     closeMailDatabase(db);
   }

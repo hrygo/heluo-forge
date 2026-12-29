@@ -275,7 +275,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             </select>
           ) : null}
           <label className="fmail-wb-item-meta fmail-compose-sig-toggle">
-            <input type="checkbox" checked={toOnly} onChange={(e) => setToOnly(e.target.checked)} /> 仅主送本人（To）
+            <input type="checkbox" checked={toOnly} onChange={(e) => setToOnly(e.target.checked)} /> 仅主送本人
           </label>
         </div>
         <div className="fmail-form-row-stretch">

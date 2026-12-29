@@ -1,12 +1,12 @@
 /**
- * Mail triage lifecycle, 5-second undo window, bounded batch operations (`<= 50`),
+ * Mail triage lifecycle, 15-second undo window, bounded batch operations (`<= 50`),
  * and strict `thread_id` conversation timeline (never merges by subject).
  */
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
-export const TRIAGE_UNDO_WINDOW_MS = 5_000;
+export const TRIAGE_UNDO_WINDOW_MS = 15_000;
 export const MAX_BATCH_SIZE = 50;
 
 const VALID_TRIAGE_STATES = new Set(['open', 'done', 'snoozed', 'archived']);
@@ -155,6 +155,16 @@ export async function batchOperateMessages(db, {
     ? (action === 'triage_done' ? 'done' : action === 'triage_open' ? 'open' : action === 'triage_archive' ? 'archived' : 'snoozed')
     : null;
   if (targetState === 'snoozed') normalizeSnoozeUntil(snoozeUntil, 'snoozed');
+  if (
+    !isTriageAction
+    && (
+      transport?.capabilities?.available === false
+      || transport?.capabilities?.supportsReadState !== true
+      || typeof transport.updateReadState !== 'function'
+    )
+  ) {
+    throw new MailError('TRANSPORT_UNAVAILABLE');
+  }
 
   const succeeded = [];
   const failed = [];
@@ -173,39 +183,39 @@ export async function batchOperateMessages(db, {
         updateMessageTriage(db, { accountId, messageId: id, state: targetState, snoozeUntil, clock });
         succeeded.push(id);
       } catch (err) {
-        failed.push({ id, code: err instanceof MailError ? err.code : 'INVALID_INPUT' });
+        if (!(err instanceof MailError)) throw err;
+        failed.push({ id, code: err.code });
       }
       continue;
     }
 
     const nextIsRead = action === 'mark_read';
     try {
-      if (transport?.capabilities?.supportsReadState && typeof transport.updateReadState === 'function') {
-        await transport.updateReadState({
-          accountId,
-          folderId: row.folder_id,
-          serverMid: row.server_mid,
-          isRead: nextIsRead,
-        });
-      }
-      withImmediateTransaction(db, () => {
-        const prevRead = row.is_read === 1;
-        db.prepare('UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ?')
-          .run(nextIsRead ? 1 : 0, nowIso, accountId, id);
-        if (prevRead !== nextIsRead) {
-          const delta = nextIsRead ? -1 : 1;
-          db.prepare(
-            `UPDATE mail_folder
-             SET unread_count = CASE WHEN unread_count IS NULL THEN NULL ELSE MAX(0, unread_count + ?) END,
-                 updated_at = ?
-             WHERE account_id = ? AND folder_id = ?`,
-          ).run(delta, nowIso, accountId, row.folder_id);
-        }
+      await transport.updateReadState({
+        accountId,
+        folderId: row.folder_id,
+        serverMid: row.server_mid,
+        isRead: nextIsRead,
       });
-      succeeded.push(id);
     } catch (err) {
       failed.push({ id, code: err instanceof MailError ? err.code : 'TRANSPORT_UNAVAILABLE' });
+      continue;
     }
+    withImmediateTransaction(db, () => {
+      const upd = db.prepare(
+        'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ? AND is_read != ?',
+      ).run(nextIsRead ? 1 : 0, nowIso, accountId, id, nextIsRead ? 1 : 0);
+      if (Number(upd.changes ?? 0) === 1) {
+        const delta = nextIsRead ? -1 : 1;
+        db.prepare(
+          `UPDATE mail_folder
+           SET unread_count = CASE WHEN unread_count IS NULL THEN NULL ELSE MAX(0, unread_count + ?) END,
+               updated_at = ?
+           WHERE account_id = ? AND folder_id = ?`,
+        ).run(delta, nowIso, accountId, row.folder_id);
+      }
+    });
+    succeeded.push(id);
   }
 
   withImmediateTransaction(db, () => {

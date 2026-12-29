@@ -60,6 +60,11 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
   const [loading, setLoading] = React.useState(false);
   const [running, setRunning] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
+  const [handoffFeedback, setHandoffFeedback] = React.useState<{
+    outcome: 'draft' | 'clipboard' | 'unavailable';
+    text: string;
+    notice: string;
+  } | null>(null);
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
 
@@ -95,7 +100,11 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
   }, [store]);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setHandoffFeedback(null);
+      return;
+    }
+    setHandoffFeedback(null);
     void loadHistory();
     if (selectedRunId === 'live') void loadPreview(sinceHours);
     else void loadRun(selectedRunId);
@@ -142,21 +151,35 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
     else setErrorText('转为待办失败');
   };
 
+  const copyBriefingText = async (text: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        setHandoffFeedback({ outcome: 'clipboard', text, notice: '已复制晨报摘要到剪贴板，请前往主对话粘贴。' });
+        return;
+      } catch {
+        // Keep manual selection box visible.
+      }
+    }
+    setHandoffFeedback({ outcome: 'unavailable', text, notice: '当前无法访问剪贴板，请选中下方文本手动复制。' });
+  };
+
   const handleSendToChatDraft = async () => {
     if (!data) return;
     const summaryLines = [
       '请结合以下小原邮件晨报摘要帮我梳理今日优先行动：',
       data.headline,
-      ...data.actions.slice(0, 6).map((a) => `- [${a.level}] ${a.title}${a.deadlineDisplay.deadline ? `（截止 ${a.deadlineDisplay.deadline}）` : ''}`),
+      ...data.actions.slice(0, 6).map((a) => `- [${formatPriorityLabel(a.level)}] ${a.title}${a.deadlineDisplay.deadline ? `（截止 ${a.deadlineDisplay.deadline}）` : ''}`),
     ];
-    const outcome = await store.handoffToChatDraft?.(summaryLines.join('\n')) ?? 'unavailable';
-    store.announce(
-      outcome === 'draft'
-        ? '已填入主对话草稿箱，确认后发送'
-        : outcome === 'clipboard'
-          ? '已复制晨报摘要到剪贴板'
-          : '请手动复制摘要内容到对话中',
-    );
+    const text = summaryLines.join('\n');
+    const outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
+    const notice = outcome === 'draft'
+      ? '已填入主对话输入框（不自动发送）。'
+      : outcome === 'clipboard'
+        ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
+        : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
+    setHandoffFeedback({ outcome, text, notice });
+    store.announce(notice);
   };
 
   const commitments = data?.outstandingCommitments ?? [];
@@ -230,6 +253,44 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
         ) : null}
 
         {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+        {handoffFeedback ? (
+          <div className="fmail-wb-card fmail-briefing-handoff" role="status" aria-live="polite" data-testid="fmail-briefing-handoff-status">
+            <div className="fmail-wb-item-head">
+              <span className="fmail-wb-item-meta">{handoffFeedback.notice}</span>
+              <div className="fmail-batch-actions">
+                {handoffFeedback.outcome !== 'draft' ? (
+                  <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void copyBriefingText(handoffFeedback.text)}>
+                    复制摘要
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  data-variant="accent"
+                  onClick={() => {
+                    store.openChatView?.();
+                    onClose();
+                  }}
+                >
+                  前往主对话
+                </button>
+                <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setHandoffFeedback(null)}>
+                  收起
+                </button>
+              </div>
+            </div>
+            {handoffFeedback.outcome === 'unavailable' ? (
+              <textarea
+                readOnly
+                className="fmail-wb-textarea"
+                aria-label="待复制晨报摘要"
+                value={handoffFeedback.text}
+                onFocus={(e) => e.currentTarget.select?.()}
+              />
+            ) : null}
+          </div>
+        ) : null}
 
         {loading && !data ? (
           <p className="fmail-wb-item-meta">正在整理晨报…</p>

@@ -34,7 +34,10 @@ interface TodaySnapshot {
   generatedAt: string;
   todayDate: string;
   counts: {
+    inboxUnread?: number;
     unreadClean: number;
+    cachedInboxUnread?: number;
+    inboxHasMore?: boolean;
     snoozedCount: number;
     openTodoCount: number;
     waitingTodoCount: number;
@@ -77,15 +80,25 @@ interface TodaySnapshot {
     };
   };
   latestRecalcReceipt: { evaluatedCount: number; changedCount: number; appliedAt: string } | null;
-  briefingSummary: { headline: string; emptyWindow: boolean };
+  briefingSummary: {
+    headline: string;
+    emptyWindow: boolean;
+    signals?: {
+      risk_count?: number;
+      action_create_count?: number;
+      action_relate_count?: number;
+      action_suggest_count?: number;
+    };
+  };
 }
 
 export interface TodayWorkbenchProps {
   store: MailSharedStore;
   initialSubTab?: 'today' | 'waiting' | 'following';
   syncVersion?: number;
+  highlightedCommitmentId?: string | null;
   onOpenMessage: (folderId: string, messageId: string) => void;
-  onOpenDraft?: (draftId: string) => void;
+  onOpenDraft?: (draftId: string, context?: { commitmentId?: string }) => void;
   onOpenBriefing: () => void;
   onOpenTodos: () => void;
 }
@@ -144,6 +157,7 @@ export function TodayWorkbench({
   store,
   initialSubTab = 'today',
   syncVersion = 0,
+  highlightedCommitmentId = null,
   onOpenMessage,
   onOpenDraft,
   onOpenBriefing,
@@ -160,6 +174,12 @@ export function TodayWorkbench({
   const [cmRecipients, setCmRecipients] = React.useState('');
   const [cmDeadline, setCmDeadline] = React.useState('');
   const [cmNotes, setCmNotes] = React.useState('');
+  const [editingCmId, setEditingCmId] = React.useState<string | null>(null);
+  const [editCmTitle, setEditCmTitle] = React.useState('');
+  const [editCmRecipients, setEditCmRecipients] = React.useState('');
+  const [editCmDeadline, setEditCmDeadline] = React.useState('');
+  const [editCmNotes, setEditCmNotes] = React.useState('');
+  const [pendingCmAction, setPendingCmAction] = React.useState<{ id: string; kind: 'cancel' | 'delete' } | null>(null);
 
   React.useEffect(() => {
     setSubTab(initialSubTab);
@@ -271,7 +291,7 @@ export function TodayWorkbench({
       });
       if (res.ok) {
         store.announce('已生成催办草稿（需在发信前人工确认）');
-        onOpenDraft?.(res.data.draftId);
+        onOpenDraft?.(res.data.draftId, { commitmentId: item.id });
       } else {
         setErrorText('生成催办草稿失败');
       }
@@ -355,6 +375,75 @@ export function TodayWorkbench({
     }
   };
 
+  const beginEditCommitment = (item: MailCommitmentItem) => {
+    setEditingCmId(item.id);
+    setEditCmTitle(item.title);
+    setEditCmRecipients(item.receipts.map((r) => r.recipientEmail).join(', '));
+    setEditCmDeadline(item.deadlineDate ?? '');
+    setEditCmNotes(item.notes ?? '');
+    setPendingCmAction(null);
+    setErrorText('');
+  };
+
+  const handleSaveCommitmentEdit = async (event: React.FormEvent, item: MailCommitmentItem) => {
+    event.preventDefault();
+    const recipients = editCmRecipients
+      .split(/[,，;\n\s]+/u)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!editCmTitle.trim() || recipients.length === 0) {
+      setErrorText('请填写派单标题与至少一位收件人邮箱');
+      return;
+    }
+    setBusyId(`edit_${item.id}`);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch(`/commitments/${encodeURIComponent(item.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          expectedVersion: item.version,
+          title: editCmTitle.trim(),
+          recipients: recipients.map((email) => ({ email })),
+          deadlineDate: editCmDeadline || null,
+          notes: editCmNotes.trim(),
+        }),
+      });
+      if (res.ok) {
+        setEditingCmId(null);
+        store.announce('已更新派单信息');
+        await loadToday();
+      } else {
+        setErrorText(res.code === 'STALE_REVISION' ? '派单已在别处更新，请刷新重试' : '更新派单失败，请检查邮箱格式');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelOrDeleteCommitment = async (item: MailCommitmentItem, kind: 'cancel' | 'delete') => {
+    setBusyId(`${kind}_${item.id}`);
+    setErrorText('');
+    try {
+      const res = kind === 'cancel'
+        ? await store.apiFetch(`/commitments/${encodeURIComponent(item.id)}/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({ expectedVersion: item.version }),
+        })
+        : await store.apiFetch(`/commitments/${encodeURIComponent(item.id)}?expectedVersion=${encodeURIComponent(String(item.version))}`, {
+          method: 'DELETE',
+        });
+      if (res.ok) {
+        setPendingCmAction(null);
+        store.announce(kind === 'cancel' ? '已取消派单' : '已删除派单');
+        await loadToday();
+      } else {
+        setErrorText(kind === 'cancel' ? '取消派单失败，请刷新重试' : '删除派单失败，请刷新重试');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const renderCommitmentsList = (list: MailCommitmentItem[], heading: string) => (
     <section className="fmail-wb-card" aria-label={heading}>
       <div className="fmail-wb-card-head">
@@ -381,6 +470,11 @@ export function TodayWorkbench({
               placeholder="派单标题"
               value={cmTitle}
               onChange={(e) => setCmTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
             />
             <input
               className="fmail-wb-input"
@@ -388,6 +482,11 @@ export function TodayWorkbench({
               placeholder="收件人邮箱（逗号或空格分隔）"
               value={cmRecipients}
               onChange={(e) => setCmRecipients(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
             />
             <input
               type="date"
@@ -418,13 +517,73 @@ export function TodayWorkbench({
         </div>
       ) : (
         <ul className="fmail-wb-list" role="list">
-          {list.map((item) => (
-            <li key={item.id} className="fmail-wb-commitment">
+          {list.map((item) => {
+            const isHighlighted = Boolean(highlightedCommitmentId && highlightedCommitmentId === item.id);
+            const isEditing = editingCmId === item.id;
+            const confirmKind = pendingCmAction?.id === item.id ? pendingCmAction.kind : null;
+            return (
+            <li
+              key={item.id}
+              className="fmail-wb-commitment"
+              data-highlighted={isHighlighted ? 'true' : undefined}
+              data-commitment-id={item.id}
+            >
+              {isEditing ? (
+                <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveCommitmentEdit(e, item)}>
+                  <div className="fmail-form-grid">
+                    <input
+                      className="fmail-wb-input fmail-form-span-2"
+                      aria-label="编辑派单标题"
+                      value={editCmTitle}
+                      onChange={(e) => setEditCmTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
+                    />
+                    <input
+                      className="fmail-wb-input"
+                      aria-label="编辑派单收件人邮箱"
+                      value={editCmRecipients}
+                      onChange={(e) => setEditCmRecipients(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
+                    />
+                    <input
+                      type="date"
+                      className="fmail-wb-input"
+                      aria-label="编辑截止日期"
+                      value={editCmDeadline}
+                      onChange={(e) => setEditCmDeadline(e.target.value)}
+                    />
+                    <input
+                      className="fmail-wb-input fmail-form-span-2"
+                      aria-label="编辑派单备注"
+                      value={editCmNotes}
+                      onChange={(e) => setEditCmNotes(e.target.value)}
+                    />
+                  </div>
+                  <div className="fmail-batch-actions">
+                    <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busyId === `edit_${item.id}`}>
+                      保存修改
+                    </button>
+                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setEditingCmId(null)}>
+                      取消
+                    </button>
+                  </div>
+                </form>
+              ) : (
+              <>
               <div className="fmail-wb-item-head">
                 <div className="fmail-wb-item-main">
                   <span className="fmail-wb-item-title">
                     <span className="fmail-tier-badge" data-tier={item.reminderTier}>{TIER_LABEL[item.reminderTier]}</span>{' '}
                     {item.title}
+                    {isHighlighted ? <span className="fmail-badge" data-tone="ok"> 已返回原派单</span> : null}
                   </span>
                   <span className="fmail-wb-item-meta">
                     {[
@@ -461,6 +620,14 @@ export function TodayWorkbench({
                   <button
                     type="button"
                     className="fmail-btn fmail-btn-compact"
+                    disabled={Boolean(busyId)}
+                    onClick={() => beginEditCommitment(item)}
+                  >
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
                     data-variant={item.canComplete ? 'accent' : undefined}
                     disabled={!item.canComplete || busyId === item.id}
                     title={item.canComplete ? '所有回执已闭环，可结案' : '须全部收件人回执确认或免回后方可结案'}
@@ -468,8 +635,49 @@ export function TodayWorkbench({
                   >
                     结案
                   </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="ghost"
+                    disabled={Boolean(busyId)}
+                    onClick={() => setPendingCmAction({ id: item.id, kind: 'cancel' })}
+                  >
+                    取消派单
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="ghost"
+                    disabled={Boolean(busyId)}
+                    onClick={() => setPendingCmAction({ id: item.id, kind: 'delete' })}
+                  >
+                    删除
+                  </button>
                 </div>
               </div>
+              {confirmKind ? (
+                <div className="fmail-job-confirm" role="group" aria-label="派单操作二次确认">
+                  <span>
+                    {confirmKind === 'cancel'
+                      ? '确认取消此派单？取消后将移出「等待中」，不影响已发邮件。'
+                      : '确认删除此派单及关联回执记录？删除后不可恢复，不影响已发邮件。'}
+                  </span>
+                  <div className="fmail-batch-actions">
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant={confirmKind === 'delete' ? 'danger' : 'primary'}
+                      disabled={busyId === `${confirmKind}_${item.id}`}
+                      onClick={() => void handleCancelOrDeleteCommitment(item, confirmKind)}
+                    >
+                      {confirmKind === 'cancel' ? '确认取消派单' : '确认删除'}
+                    </button>
+                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setPendingCmAction(null)}>
+                      返回
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {item.receipts.length > 0 ? (
                 <div className="fmail-receipt-chips">
                   {item.receipts.map((rc) => (
@@ -499,8 +707,11 @@ export function TodayWorkbench({
                   ))}
                 </div>
               ) : null}
+              </>
+              )}
             </li>
-          ))}
+          );
+          })}
         </ul>
       )}
     </section>
@@ -514,10 +725,14 @@ export function TodayWorkbench({
   const pendingConfirmations = data?.pendingConfirmations ?? [];
   const plannedTodayCount = todayTodos.filter((t) => t.plannedFor === data?.todayDate).length;
 
-  const unreadCleanCount = data?.counts?.unreadClean ?? 0;
+  const unreadCleanCount = data?.counts?.inboxUnread ?? data?.counts?.unreadClean ?? 0;
   const outstandingCount = data?.counts?.outstandingCommitments ?? 0;
   const openTodoCount = data?.counts?.openTodoCount ?? 0;
   const pendingSendsCount = data?.counts?.pendingSends ?? 0;
+  const briefingActionCount = (data?.briefingSummary?.signals?.action_create_count ?? 0)
+    + (data?.briefingSummary?.signals?.action_relate_count ?? 0)
+    + (data?.briefingSummary?.signals?.action_suggest_count ?? 0);
+  const briefingRiskCount = data?.briefingSummary?.signals?.risk_count ?? 0;
 
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-today-workbench">
@@ -528,8 +743,18 @@ export function TodayWorkbench({
             <div className="fmail-page-title-group">
               <h3 className="fmail-page-title">今日聚焦</h3>
               <p className="fmail-page-subtitle">
-                {data?.briefingSummary?.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
+                {data?.briefingSummary?.headline
+                  ? `近 24 小时研判：${data.briefingSummary.headline}`
+                  : '汇总重点来信、外发派单回执与待处理任务'}
                 {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
+                {(briefingActionCount > 0 || briefingRiskCount > 0) ? (
+                  <>
+                    {' · '}
+                    <button type="button" className="fmail-inline-link" onClick={onOpenBriefing}>
+                      查看 {briefingActionCount} 项行动 / {briefingRiskCount} 项风险
+                    </button>
+                  </>
+                ) : null}
               </p>
             </div>
           </div>
@@ -605,7 +830,7 @@ export function TodayWorkbench({
         <div className="fmail-wb-grid">
           <div className="fmail-wb-stat">
             <div className="fmail-wb-stat-head">
-              <span className="fmail-wb-stat-label">未读正常邮件</span>
+              <span className="fmail-wb-stat-label">收件箱未读</span>
               <IconMail size={14} />
             </div>
             <span className="fmail-wb-stat-value" data-tone={unreadCleanCount > 0 ? 'accent' : undefined}>{unreadCleanCount}</span>
@@ -704,8 +929,13 @@ export function TodayWorkbench({
             <div className="fmail-wb-card-head">
               <div className="fmail-batch-actions">
                 <h4 className="fmail-wb-card-title">今日与逾期待办</h4>
-                <span className="fmail-badge" data-tone={plannedTodayCount >= 5 ? 'warn' : undefined}>
-                  今日已排期 {plannedTodayCount} / 5
+                <span
+                  className="fmail-badge"
+                  data-tone={plannedTodayCount >= 5 ? 'warn' : undefined}
+                  title="每日建议排期上限为 5 项，超出可移至持续跟踪"
+                  aria-label={`今日已排期 ${plannedTodayCount} / 5，每日建议排期上限 5 项`}
+                >
+                  今日已排期 {plannedTodayCount} / 5（建议上限）
                 </span>
               </div>
               <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>全部待办</button>

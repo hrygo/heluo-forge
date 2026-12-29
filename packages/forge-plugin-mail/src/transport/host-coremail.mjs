@@ -1357,12 +1357,6 @@ export function createHostCoremailTransport({
       if (init.status !== 'alive') {
         return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
       }
-      // Compatibility with single-step legacy mocks returning { var: { mid } }.
-      if (init.data?.var && typeof init.data.var === 'object' && !Array.isArray(init.data.var)) {
-        const legacyMid = String(init.data.var.mid ?? init.data.var.id ?? '');
-        if (legacyMid) return { outcome: 'accepted', serverMessageId: legacyMid };
-        return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
-      }
       const composeId = typeof init.data?.var === 'string' ? init.data.var.trim() : '';
       if (!composeId) {
         return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
@@ -1390,7 +1384,7 @@ export function createHostCoremailTransport({
         session,
       });
       if (res.status === 'alive') {
-        const serverMessageId = String(res.data?.var?.savedSent?.mid ?? res.data?.var?.mid ?? res.data?.var?.id ?? '');
+        const serverMessageId = pickDeliveredMessageId(res.data, composeId);
         if (serverMessageId) {
           return { outcome: 'accepted', serverMessageId };
         }
@@ -1400,4 +1394,20 @@ export function createHostCoremailTransport({
       return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
     },
   };
+}
+
+function pickDeliveredMessageId(data, composeId) {
+  const candidates = [
+    data?.savedSent?.mid,
+    data?.var?.savedSent?.mid,
+    data?.mid,
+    data?.var?.mid,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === composeId) continue;
+    return trimmed;
+  }
+  return '';
 }

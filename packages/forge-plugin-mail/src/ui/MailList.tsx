@@ -27,6 +27,14 @@ export interface MailListProps {
   onSync?: () => void;
   syncing?: boolean;
   connected?: boolean;
+  unreadReconcileBanner?: {
+    loaded: number;
+    total: number;
+    canLoadMore: boolean;
+    onLoadMore?: () => void;
+    onSync?: () => void;
+  } | null;
+  emptyHint?: React.ReactNode;
 }
 
 function formatShortTime(iso: string): string {
@@ -94,6 +102,8 @@ export function MailList({
   onSync,
   syncing = false,
   connected = true,
+  unreadReconcileBanner = null,
+  emptyHint = null,
 }: MailListProps) {
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const prevSelectedIdRef = React.useRef<string | null>(null);
@@ -133,9 +143,28 @@ export function MailList({
     );
   }
 
+  const renderUnreadReconcileBanner = () => (unreadReconcileBanner ? (
+    <div className="fmail-batch-bar" role="status" data-testid="fmail-unread-reconcile-banner">
+      <span>已加载未读 {unreadReconcileBanner.loaded} 封，收件箱共 {unreadReconcileBanner.total} 封未读</span>
+      <div className="fmail-batch-actions">
+        {unreadReconcileBanner.canLoadMore && unreadReconcileBanner.onLoadMore ? (
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={unreadReconcileBanner.onLoadMore}>
+            加载更多
+          </button>
+        ) : null}
+        {unreadReconcileBanner.onSync ? (
+          <button type="button" className="fmail-btn fmail-btn-compact" disabled={syncing} onClick={unreadReconcileBanner.onSync}>
+            刷新同步
+          </button>
+        ) : null}
+      </div>
+    </div>
+  ) : null);
+
   if (items.length === 0) {
     return (
       <div className="fmail-list-scroll">
+        {renderUnreadReconcileBanner()}
         <div className="fmail-empty fmail-empty-state">
           <IconInbox size={26} className="fmail-empty-icon" />
           <strong className="fmail-empty-title">
@@ -148,6 +177,7 @@ export function MailList({
                 ? '可点击下方按钮刷新最新邮件。'
                 : '连接邮箱后即可查看邮件。'}
           </p>
+          {emptyHint}
           {hasActiveFilter && onClearFilters ? (
             <button type="button" className="fmail-btn" onClick={onClearFilters}>
               清除筛选
@@ -175,6 +205,7 @@ export function MailList({
 
   return (
     <div className="fmail-list-scroll" ref={listRef}>
+      {renderUnreadReconcileBanner()}
       {selectedBatchIds.length > 0 && onBatchAction ? (
         <div className="fmail-batch-bar" role="status" data-testid="fmail-batch-bar">
           <span>已选 {selectedBatchIds.length} 封</span>
@@ -249,6 +280,9 @@ export function MailList({
                   <span className="fmail-list-snippet">
                     {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
                   </span>
+                  {item.triageState === 'archived' ? <span className="fmail-badge" data-testid="fmail-list-archived-badge">已归档</span> : null}
+                  {item.triageState === 'snoozed' ? <span className="fmail-badge" data-tone="warn" data-testid="fmail-list-snoozed-badge">已延后</span> : null}
+                  {item.triageState === 'done' ? <span className="fmail-badge" data-tone="ok">已完成</span> : null}
                   {item.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
                   {item.spamState === 'spam' ? <span className="fmail-badge" data-tone="danger">垃圾邮件</span> : null}
                   {item.spamState === 'unknown' ? <span className="fmail-badge" data-tone="warn">未判级</span> : null}

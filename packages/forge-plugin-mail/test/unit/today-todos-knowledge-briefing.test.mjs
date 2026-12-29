@@ -9,7 +9,15 @@ import {
   resolveDeadlineDisplay,
   sortDailyActions,
 } from '../../src/domain/daily-view-model.mjs';
-import { createCardFromMessage, createKnowledgeCard, listKnowledgeCards, transitionKnowledgeCardStatus, updateKnowledgeCard } from '../../src/domain/knowledge.mjs';
+import {
+  createCardFromMessage,
+  createKnowledgeCard,
+  deleteKnowledgeCard,
+  listKnowledgeCards,
+  restoreKnowledgeCard,
+  transitionKnowledgeCardStatus,
+  updateKnowledgeCard,
+} from '../../src/domain/knowledge.mjs';
 import { buildTodaySnapshot } from '../../src/domain/today.mjs';
 import { createTodo, deleteTodo, listTodos, updateTodo } from '../../src/domain/todos.mjs';
 import { closeMailDatabase, ensureAccountBinding, openMailDatabase } from '../../src/store/sqlite.mjs';
@@ -91,8 +99,16 @@ test('knowledge cards enforce draft -> confirmed -> archived state machine and e
       () => transitionKnowledgeCardStatus(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: 4, targetStatus: 'confirmed' }),
       (err) => err?.code === 'STALE_REVISION',
     );
+    // A11: archived card can be restored to draft or confirmed, and deleted with CAS check.
+    const restoredDraft = restoreKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: 4, targetStatus: 'draft' });
+    assert.equal(restoredDraft.status, 'draft');
+    const reArchived = transitionKnowledgeCardStatus(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: restoredDraft.version, targetStatus: 'archived' });
+    const restoredConf = restoreKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: reArchived.version, targetStatus: 'confirmed' });
+    assert.equal(restoredConf.status, 'confirmed');
+    assert.deepEqual(deleteKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: restoredConf.version }), { deleted: true, id: card.id });
+
     assert.equal(createKnowledgeCard(db, { accountId: 'acc_1', title: 'Draft 2', summary: 'text' }).status, 'draft');
-    assert.equal(listKnowledgeCards(db, { accountId: 'acc_1', status: 'archived' }).length, 1);
+    assert.equal(listKnowledgeCards(db, { accountId: 'acc_1', status: 'archived' }).length, 0);
   } finally {
     closeMailDatabase(db);
   }
@@ -152,8 +168,11 @@ test('briefing-prep short-circuits empty window, excludes spam/unknown, and feed
     assert.equal(briefing.promotedP2Risks.length, 1);
     assert.equal(briefing.actions[0].deadlineDisplay.hasConflict, true);
 
+    db.prepare("UPDATE mail_folder SET unread_count = 2 WHERE account_id = 'acc_1' AND folder_id = 'inbox'").run();
     const today = buildTodaySnapshot(db, { accountId: 'acc_1', nowMs });
     assert.equal(today.counts.unreadClean, 2);
+    assert.equal(today.counts.inboxUnread, 2);
+    assert.equal(today.counts.cachedInboxUnread, 2);
     assert.equal(today.focusMessages.length, 1);
     assert.equal(today.focusMessages[0].priority, 'P0');
   } finally {

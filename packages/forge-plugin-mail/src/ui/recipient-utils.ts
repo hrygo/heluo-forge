@@ -35,9 +35,14 @@ export function parseRecipientInput(raw: string): { valid: string[]; invalid: st
 }
 
 export function mergeRecipientValues(existing: string[], incoming: string[]): string[] {
+  const seen = new Set(existing.map((a) => String(a ?? '').trim().toLowerCase()));
   const next = [...existing];
   for (const address of incoming) {
-    if (!next.includes(address)) next.push(address);
+    const key = String(address ?? '').trim().toLowerCase();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      next.push(address);
+    }
   }
   return next;
 }

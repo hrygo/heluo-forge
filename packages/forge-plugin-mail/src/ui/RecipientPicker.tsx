@@ -68,9 +68,151 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const [error, setError] = React.useState('');
   const queryRef = React.useRef(query);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const pickerWrapRef = React.useRef<HTMLDivElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties | undefined>(undefined);
   const requestSeqRef = React.useRef(0);
   const blurTimerRef = React.useRef<number | null>(null);
+
+  const visibleCandidates = React.useMemo(() => {
+    const selectedKeys = new Set(values.map((v) => String(v ?? '').trim().toLowerCase()));
+    const seen = new Set<string>();
+    const out: SuggestCandidate[] = [];
+    for (const cand of candidates) {
+      const key = String(cand.email ?? '').trim().toLowerCase();
+      if (!key || seen.has(key) || selectedKeys.has(key)) continue;
+      seen.add(key);
+      out.push(cand);
+    }
+    return out;
+  }, [candidates, values]);
+
+  React.useEffect(() => {
+    if (activeIndex >= visibleCandidates.length) {
+      setActiveIndex(0);
+    }
+  }, [activeIndex, visibleCandidates.length]);
+
+  const showEmptyHint = open && query.trim() !== '' && !loading && visibleCandidates.length === 0;
+
+  React.useEffect(() => {
+    if (!open || (visibleCandidates.length === 0 && !showEmptyHint)) {
+      setMenuStyle(undefined);
+      return undefined;
+    }
+    const resolveFixedContainingBlock = (el: HTMLElement): HTMLElement | null => {
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        let anc = el.parentElement;
+        while (anc && anc !== document.documentElement) {
+          const cs = window.getComputedStyle(anc);
+          if (cs) {
+            const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
+            const hasPerspective = Boolean(cs.perspective && cs.perspective !== 'none');
+            const hasFilter = Boolean(cs.filter && cs.filter !== 'none');
+            const backdrop = (cs as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter;
+            const hasBackdrop = Boolean(backdrop && backdrop !== 'none');
+            const containerType = (cs as CSSStyleDeclaration & { containerType?: string }).containerType;
+            const hasContainer = Boolean(containerType && containerType !== 'normal');
+            const contain = cs.contain ?? '';
+            const hasContain = /\b(layout|paint|strict|content)\b/u.test(contain);
+            const willChange = cs.willChange ?? '';
+            const hasWillChange = /\b(transform|perspective|filter|backdrop-filter)\b/u.test(willChange);
+            if (hasTransform || hasPerspective || hasFilter || hasBackdrop || hasContainer || hasContain || hasWillChange) {
+              return anc;
+            }
+          }
+          anc = anc.parentElement;
+        }
+      }
+      if (typeof el.closest === 'function') {
+        return (el.closest('.fmail-root') as HTMLElement | null) ?? null;
+      }
+      return null;
+    };
+    const updatePosition = () => {
+      const el = pickerWrapRef.current;
+      if (!el || typeof el.getBoundingClientRect !== 'function') {
+        setMenuStyle(undefined);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        setMenuStyle(undefined);
+        return;
+      }
+      // Compute coordinates relative to the actual `position: fixed` containing block
+      // (animating `.fmail-compose-panel` or `.fmail-root` container-type: inline-size)
+      // so the suggestion menu never double-offsets or clips inside the DSH desktop shell.
+      const fixedBlock = resolveFixedContainingBlock(el);
+      const blockRect = fixedBlock && typeof fixedBlock.getBoundingClientRect === 'function'
+        ? fixedBlock.getBoundingClientRect()
+        : null;
+      const hasBlockRect = Boolean(blockRect && (blockRect.width > 0 || blockRect.height > 0));
+      const offsetX = hasBlockRect ? blockRect!.left : 0;
+      const offsetY = hasBlockRect ? blockRect!.top : 0;
+      const containerWidth = hasBlockRect
+        ? blockRect!.width
+        : (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280);
+      const containerHeight = hasBlockRect
+        ? blockRect!.height
+        : (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
+      const menuWidth = Math.min(Math.max(200, rect.width), Math.max(200, containerWidth - 16));
+      const relLeft = Math.max(8, Math.min(rect.left - offsetX, Math.max(8, containerWidth - menuWidth - 8)));
+      const relTop = rect.top - offsetY;
+      const relBottom = rect.bottom - offsetY;
+      const spaceBelow = Math.max(0, containerHeight - relBottom - 12);
+      const spaceAbove = Math.max(0, relTop - 12);
+      const openUpward = spaceBelow < 160 && spaceAbove > spaceBelow;
+      const avail = openUpward ? spaceAbove : spaceBelow;
+      const maxHeight = Math.max(96, Math.min(260, avail));
+      setMenuStyle({
+        position: 'fixed',
+        left: `${relLeft}px`,
+        width: `${menuWidth}px`,
+        right: 'auto',
+        marginTop: 0,
+        ...(openUpward
+          ? { top: 'auto', bottom: `${Math.max(8, containerHeight - relTop + 4)}px` }
+          : { top: `${relBottom + 4}px`, bottom: 'auto' }),
+        maxHeight: `${maxHeight}px`,
+        zIndex: 60,
+      });
+    };
+    updatePosition();
+    const cleanups: Array<() => void> = [];
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', updatePosition);
+      window.addEventListener('scroll', updatePosition, true);
+      cleanups.push(() => {
+        window.removeEventListener('resize', updatePosition);
+        window.removeEventListener('scroll', updatePosition, true);
+      });
+    }
+    const panelEl = pickerWrapRef.current && typeof pickerWrapRef.current.closest === 'function'
+      ? pickerWrapRef.current.closest('.fmail-compose-panel')
+      : null;
+    if (panelEl && typeof panelEl.addEventListener === 'function') {
+      panelEl.addEventListener('animationend', updatePosition);
+      cleanups.push(() => panelEl.removeEventListener('animationend', updatePosition));
+    }
+    if (typeof ResizeObserver === 'function' && pickerWrapRef.current) {
+      const ro = new ResizeObserver(updatePosition);
+      const observed = new Set<Element>();
+      const rootEl = typeof pickerWrapRef.current.closest === 'function'
+        ? pickerWrapRef.current.closest('.fmail-root')
+        : null;
+      for (const node of [pickerWrapRef.current, panelEl, rootEl]) {
+        if (node && !observed.has(node)) {
+          observed.add(node);
+          ro.observe(node);
+        }
+      }
+      cleanups.push(() => ro.disconnect());
+    }
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [open, showEmptyHint, values.length, visibleCandidates.length]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -146,7 +288,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
       if (seq !== requestSeqRef.current) return;
       if (res.ok) {
-        setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
+        setCandidates(res.data.candidates ?? []);
         setActiveIndex(0);
       }
     } finally {
@@ -174,7 +316,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       setOpen(false);
       return;
     }
-    if (!values.includes(email)) onChange([...values, email]);
+    if (!values.some((item) => item.trim().toLowerCase() === email)) onChange([...values, email]);
     setQuery('');
     queryRef.current = '';
     setError('');
@@ -187,24 +329,30 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     setError('');
   }
 
+  const listboxId = `${inputId}-listbox`;
+  const errorId = `${inputId}-error`;
+  const safeActiveIndex = activeIndex < visibleCandidates.length ? activeIndex : 0;
+  const activeCandidate = open && visibleCandidates[safeActiveIndex] ? visibleCandidates[safeActiveIndex] : null;
+  const menuVisible = Boolean(activeCandidate) || showEmptyHint;
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (composing || (event.nativeEvent as KeyboardEvent).isComposing) return;
-    if (event.key === 'ArrowDown' && candidates.length > 0) {
+    if (event.key === 'ArrowDown' && visibleCandidates.length > 0) {
       event.preventDefault();
       setOpen(true);
-      setActiveIndex((prev) => (prev + 1) % candidates.length);
-    } else if (event.key === 'ArrowUp' && candidates.length > 0) {
+      setActiveIndex((prev) => (prev + 1) % visibleCandidates.length);
+    } else if (event.key === 'ArrowUp' && visibleCandidates.length > 0) {
       event.preventDefault();
       setOpen(true);
-      setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length);
+      setActiveIndex((prev) => (prev - 1 + visibleCandidates.length) % visibleCandidates.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (open && candidates[activeIndex]) {
-        addAddress(candidates[activeIndex].email);
+      if (open && visibleCandidates[safeActiveIndex]) {
+        addAddress(visibleCandidates[safeActiveIndex].email);
       } else {
         commitText(queryRef.current, true);
       }
-    } else if (event.key === 'Escape' && open) {
+    } else if (event.key === 'Escape' && menuVisible) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
@@ -212,7 +360,6 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       removeAddress(values[values.length - 1]);
     }
   }
-
   function handlePaste(event: React.ClipboardEvent<HTMLInputElement>) {
     const pasted = event.clipboardData?.getData('text') ?? '';
     if (!pasted) return;
@@ -222,10 +369,6 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     }
   }
 
-  const listboxId = `${inputId}-listbox`;
-  const errorId = `${inputId}-error`;
-  const activeCandidate = open && candidates[activeIndex] ? candidates[activeIndex] : null;
-  const showEmptyHint = open && query.trim() !== '' && !loading && candidates.length === 0;
   const shouldCollapseChips = values.length > CHIP_COLLAPSE_THRESHOLD && !chipsExpanded && !open;
   const visibleValues = shouldCollapseChips ? values.slice(0, CHIP_PREVIEW_COUNT) : values;
   const hiddenCount = values.length - visibleValues.length;
@@ -233,7 +376,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   return (
     <div className="fmail-field-row">
       <label className="fmail-field-label" htmlFor={inputId}>{label}</label>
-      <div className="fmail-picker">
+      <div className="fmail-picker" ref={pickerWrapRef}>
         <div
           className="fmail-chip-list"
           onClick={(event) => {
@@ -284,9 +427,9 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             role="combobox"
             aria-haspopup="listbox"
             aria-autocomplete="list"
-            aria-expanded={open && candidates.length > 0}
+            aria-expanded={open && visibleCandidates.length > 0}
             aria-controls={listboxId}
-            aria-activedescendant={activeCandidate ? `${inputId}-option-${activeIndex}` : undefined}
+            aria-activedescendant={activeCandidate ? `${inputId}-option-${safeActiveIndex}` : undefined}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
             onFocus={() => setOpen(true)}
@@ -325,45 +468,56 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
         </div>
 
         {activeCandidate ? (
-          <div ref={menuRef} className="fmail-suggest-menu" id={listboxId} role="listbox" aria-label={`${label}候选`}>
-            {candidates.map((cand, index) => (
+          <div ref={menuRef} className="fmail-suggest-menu" style={menuStyle} id={listboxId} role="listbox" aria-label={`${label}候选`}>
+            {visibleCandidates.map((cand, index) => {
+              const trimmedName = cand.name?.trim() ?? '';
+              const trimmedEmail = cand.email?.trim() ?? '';
+              const hasDistinctName = Boolean(trimmedName && trimmedName.toLowerCase() !== trimmedEmail.toLowerCase());
+              const tagText = otherFieldMap.has(trimmedEmail.toLowerCase())
+                ? `已在${otherFieldMap.get(trimmedEmail.toLowerCase())}`
+                : cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ');
+              const metaText = cand.ambiguousName && cand.disambiguationLabel
+                ? cand.disambiguationLabel
+                : (ORG_LABEL[cand.orgRelation] || cand.dept);
+              const fullTitle = [hasDistinctName ? `${trimmedName} <${trimmedEmail}>` : trimmedEmail, tagText, metaText].filter(Boolean).join(' · ');
+              return (
               <div
-                key={cand.email}
+                key={trimmedEmail.toLowerCase()}
                 id={`${inputId}-option-${index}`}
                 role="option"
-                aria-selected={index === activeIndex}
-                data-active={index === activeIndex ? 'true' : 'false'}
-                className="fmail-suggest-item"
+                aria-selected={index === safeActiveIndex}
+                data-active={index === safeActiveIndex ? 'true' : 'false'}
+                className="fmail-suggest-item fmail-suggest-item-single"
+                title={fullTitle}
                 onMouseDown={(event) => {
                   event.preventDefault();
                   addAddress(cand.email);
                 }}
               >
-                <div className="fmail-list-row-head">
-                  <strong>
-                    {cand.name ? renderHighlighted(cand.name, cand.highlightRanges.name) : cand.email}
-                  </strong>
-                  <span>
-                    {otherFieldMap.has(cand.email.toLowerCase()) ? (
-                      <span className="fmail-suggest-tag-existing">已在{otherFieldMap.get(cand.email.toLowerCase())}</span>
-                    ) : (
-                      cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ')
-                    )}
-                  </span>
-                </div>
-                <div className="fmail-list-row-head">
-                  <span>{renderHighlighted(cand.email, cand.highlightRanges.email)}</span>
-                  <span>
-                    {cand.ambiguousName && cand.disambiguationLabel
-                      ? cand.disambiguationLabel
-                      : (ORG_LABEL[cand.orgRelation] || cand.dept)}
-                  </span>
-                </div>
+                <span className="fmail-suggest-primary">
+                  {hasDistinctName ? (
+                    <>
+                      <strong>{renderHighlighted(trimmedName, cand.highlightRanges.name)}</strong>
+                      <span className="fmail-suggest-email">{renderHighlighted(trimmedEmail, cand.highlightRanges.email)}</span>
+                    </>
+                  ) : (
+                    <strong>{renderHighlighted(trimmedEmail, cand.highlightRanges.email)}</strong>
+                  )}
+                </span>
+                <span className="fmail-suggest-meta">
+                  {otherFieldMap.has(trimmedEmail.toLowerCase()) ? (
+                    <span className="fmail-suggest-tag-existing">{tagText}</span>
+                  ) : tagText ? (
+                    <span>{tagText}</span>
+                  ) : null}
+                  {metaText ? <span>{metaText}</span> : null}
+                </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : showEmptyHint ? (
-          <div className="fmail-suggest-menu fmail-suggest-empty" role="status">
+          <div className="fmail-suggest-menu fmail-suggest-empty" style={menuStyle} role="status">
             未找到匹配联系人，可直接输入完整邮箱后回车
             {supportsOab === false ? '（当前仅联想最近协作联系人）' : ''}
           </div>

@@ -181,3 +181,148 @@ test('capsule-overlay.css satisfies live DSH token, bare color, and geometry/ele
   assertZeroBareColors(css);
   assertGeometryAndElevation(css);
 });
+
+test('issue #1410 A3/A4/A5: QuickOverlay never mutates global unread badge, labels outbound rows, and renders handoff fallback', async () => {
+  let setUnreadCalls = 0;
+  let captured = null;
+  let stateSeq = 0;
+  const states = [];
+  const setters = [];
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    forwardRef: (render) => render,
+    useState(initial) {
+      const idx = stateSeq++;
+      if (!(idx in states)) states[idx] = typeof initial === 'function' ? initial() : initial;
+      if (!setters[idx]) setters[idx] = (next) => { states[idx] = typeof next === 'function' ? next(states[idx]) : next; };
+      return [states[idx], setters[idx]];
+    },
+    useRef: (initial) => ({ current: initial }),
+    useEffect: (fn) => { fn(); },
+    useLayoutEffect: () => {},
+    useCallback: (fn) => fn,
+    useMemo: (fn) => fn(),
+    useId: () => 'fmail-cap-1410',
+  };
+  const sandbox = {
+    window: {
+      innerHeight: 760,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      __ModuleLoader__: { load(def) { captured = def; } },
+    },
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    AbortController,
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
+  const exported = captured.factory((name) => {
+    if (name === 'react') return react;
+    throw new Error(`unexpected import: ${name}`);
+  });
+  const snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    quickOverlayOpen: true,
+    statusMessage: '',
+    bootstrap: {
+      bound: true,
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      account: null,
+      policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+      sync: { inFlight: false },
+      unreadCount: 9,
+      activeDraftCount: 0,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+  };
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: () => () => {},
+    setQuickOverlayOpen() {},
+    openMailPanel() { return true; },
+    openChatView() { return true; },
+    requestNavigation() {},
+    setUnreadCount() { setUnreadCalls += 1; },
+    setActiveDraftCount() {},
+    handoffToChatDraft: async () => 'unavailable',
+    apiFetch: async () => ({
+      ok: true,
+      status: 200,
+      data: {
+        counts: { unreadClean: 2, inboxUnread: 2, activeDrafts: 0, pendingConfirmations: 0, activeJobs: 0 },
+        relayBanner: null,
+        items: [{
+          id: 'm_out_1',
+          folderId: 'sent',
+          direction: 'outbound',
+          toSummary: '李四',
+          from: { name: 'Alice', email: ['alice', 'corp.example'].join('@') },
+          subject: '外发核对',
+          receivedAt: '2026-12-29T01:00:00.000Z',
+          isRead: true,
+          priority: 'P2',
+          hasAttachment: false,
+        }],
+      },
+    }),
+    startAuth: async () => {},
+  };
+
+  // First render triggers loadSummary effect; second render sees populated summary.
+  exported.QuickOverlay({ store, viewportHeight: 760 });
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  stateSeq = 0;
+  const tree = exported.QuickOverlay({ store, viewportHeight: 760 });
+  assert.equal(setUnreadCalls, 0, 'QuickOverlay must never overwrite sidebar unread badge');
+  const txt = collectText(tree);
+  assert.ok(txt.includes('已发送'));
+  assert.ok(txt.includes('致：李四'));
+
+  // Trigger quick prompt #1 and assert fallback textarea appears when handoff is unavailable.
+  function findPromptBtn(node) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const ch of node) {
+        const hit = findPromptBtn(ch);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.type === 'button' && node.props?.className === 'fmail-quick-prompt-btn') return node;
+    for (const ch of node.children ?? []) {
+      const hit = findPromptBtn(ch);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const promptBtn = findPromptBtn(tree);
+  assert.ok(promptBtn);
+  promptBtn.props.onClick();
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  stateSeq = 0;
+  const afterTree = exported.QuickOverlay({ store, viewportHeight: 760 });
+  function findTestId(node, id) {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const ch of node) {
+        const hit = findTestId(ch, id);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (node.props?.['data-testid'] === id) return node;
+    for (const ch of node.children ?? []) {
+      const hit = findTestId(ch, id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  assert.ok(findTestId(afterTree, 'fmail-quick-handoff-fallback'));
+});

@@ -42,6 +42,7 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
   const [editTitle, setEditTitle] = React.useState('');
   const [editSummary, setEditSummary] = React.useState('');
   const [editTagsRaw, setEditTagsRaw] = React.useState('');
+  const [confirmDeleteCardId, setConfirmDeleteCardId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
 
@@ -127,13 +128,56 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
 
   const handleTransition = async (card: KnowledgeCard, action: 'confirm' | 'archive') => {
     setBusy(true);
+    setErrorText('');
     try {
       const res = await store.apiFetch(`/knowledge/${encodeURIComponent(card.id)}/${action}`, {
         method: 'POST',
         body: JSON.stringify({ expectedVersion: card.version }),
       });
-      if (res.ok) await loadCards();
-      else setErrorText('更新知识状态失败，请刷新重试');
+      if (res.ok) {
+        await loadCards();
+        store.announce(action === 'archive' ? '已归档知识卡片，可在「已归档」筛选下恢复或删除' : '已确认知识卡片');
+      } else {
+        setErrorText('更新知识状态失败，请刷新重试');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestore = async (card: KnowledgeCard, targetStatus: 'draft' | 'confirmed') => {
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch(`/knowledge/${encodeURIComponent(card.id)}/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: card.version, targetStatus }),
+      });
+      if (res.ok) {
+        await loadCards();
+        store.announce(targetStatus === 'confirmed' ? '已恢复并确认知识卡片' : '已恢复为草稿');
+      } else {
+        setErrorText('恢复知识卡片失败，请刷新重试');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (card: KnowledgeCard) => {
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch(`/knowledge/${encodeURIComponent(card.id)}?expectedVersion=${encodeURIComponent(String(card.version))}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        setConfirmDeleteCardId(null);
+        await loadCards();
+        store.announce('已删除知识卡片');
+      } else {
+        setErrorText('删除知识卡片失败，请刷新重试');
+      }
     } finally {
       setBusy(false);
     }
@@ -206,7 +250,7 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                   <IconCard size={15} />
                   <span>邮件知识卡片</span>
                 </h3>
-                <p className="fmail-wb-item-meta">知识卡片经确认后，方可被对话检索引用；编辑已确认卡片将退回草稿，需重新确认。</p>
+                <p className="fmail-wb-item-meta">知识卡片经确认后，方可被对话检索引用；编辑已确认卡片将退回草稿。已归档卡片保留在本机，可在「已归档」筛选下恢复或删除。</p>
               </div>
               <div className="fmail-batch-actions">
                 <select
@@ -337,6 +381,31 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                             <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleTransition(card, 'archive')}>
                               归档
                             </button>
+                          ) : (
+                            <>
+                              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleRestore(card, 'draft')}>
+                                恢复为草稿
+                              </button>
+                              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy} onClick={() => void handleRestore(card, 'confirmed')}>
+                                恢复并确认
+                              </button>
+                            </>
+                          )}
+                          {card.status === 'archived' || card.status === 'draft' ? (
+                            confirmDeleteCardId === card.id ? (
+                              <>
+                                <button type="button" className="fmail-btn fmail-btn-compact" data-variant="danger" disabled={busy} onClick={() => void handleDelete(card)}>
+                                  确认删除
+                                </button>
+                                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setConfirmDeleteCardId(null)}>
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="ghost" disabled={busy} onClick={() => setConfirmDeleteCardId(card.id)}>
+                                删除
+                              </button>
+                            )
                           ) : null}
                         </div>
                       </>

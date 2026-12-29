@@ -40,7 +40,11 @@ export async function reconcileSendJob({
     const ev = db.prepare(
       'SELECT kind, observed_at FROM mail_sent_evidence WHERE account_id = ? AND job_id = ?',
     ).get(accountId, jobId);
-    return { state: 'sent', evidence: ev?.kind ?? 'server_ack', checkedAt: ev?.observed_at ?? checkedAt };
+    return {
+      state: 'sent',
+      evidence: ev?.kind ?? null,
+      checkedAt: ev?.observed_at ?? job.reconcile_checked_at ?? job.updated_at ?? checkedAt,
+    };
   }
   if (job.state !== 'sent_unknown') {
     throw new MailError('STALE_REVISION');
@@ -59,11 +63,15 @@ export async function reconcileSendJob({
   inFlightByAccount.add(accountId);
   try {
     let matchedServerMessageId = null;
-    if (
+    let unknownReason = 'not_found';
+    const supportsLookup = Boolean(
       attempt?.attempt_correlation_id
       && transport?.capabilities?.supportsSentLookup === true
-      && typeof transport.lookupSentByCorrelation === 'function'
-    ) {
+      && typeof transport.lookupSentByCorrelation === 'function',
+    );
+    if (!supportsLookup) {
+      unknownReason = 'lookup_unsupported';
+    } else {
       try {
         const res = await withTimeout(
           transport.lookupSentByCorrelation({
@@ -78,10 +86,13 @@ export async function reconcileSendJob({
           && res.serverMessageId.trim() !== ''
         ) {
           matchedServerMessageId = res.serverMessageId.trim();
+        } else {
+          unknownReason = 'not_found';
         }
       } catch {
         // Timeout or error keeps `sent_unknown`; never derives "unsent".
         matchedServerMessageId = null;
+        unknownReason = 'lookup_error';
       }
     }
 
@@ -113,11 +124,24 @@ export async function reconcileSendJob({
         return { state: latest?.state ?? job.state, evidence: null, checkedAt };
       }
 
-      db.prepare(
+      const upd = db.prepare(
         `UPDATE mail_send_job
          SET reconcile_checked_at = ?, updated_at = ?
-         WHERE account_id = ? AND job_id = ?`,
+         WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
       ).run(checkedAt, checkedAt, accountId, jobId);
+      if (Number(upd.changes ?? 0) !== 1) {
+        const latest = db.prepare(
+          'SELECT state, reconcile_checked_at, updated_at FROM mail_send_job WHERE account_id = ? AND job_id = ?',
+        ).get(accountId, jobId);
+        const ev = latest?.state === 'sent'
+          ? db.prepare('SELECT kind, observed_at FROM mail_sent_evidence WHERE account_id = ? AND job_id = ?').get(accountId, jobId)
+          : null;
+        return {
+          state: latest?.state ?? job.state,
+          evidence: ev?.kind ?? null,
+          checkedAt: ev?.observed_at ?? latest?.reconcile_checked_at ?? latest?.updated_at ?? checkedAt,
+        };
+      }
       appendAuditEvent(db, {
         at: checkedAt,
         accountId,
@@ -129,7 +153,7 @@ export async function reconcileSendJob({
         draftId: job.draft_id,
         digest: job.digest.slice(0, 23),
       });
-      return { state: 'sent_unknown', checkedAt };
+      return { state: 'sent_unknown', reason: unknownReason, checkedAt };
     });
   } finally {
     inFlightByAccount.delete(accountId);

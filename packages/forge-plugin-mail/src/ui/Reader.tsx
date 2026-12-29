@@ -523,14 +523,27 @@ export function Reader({
                     aria-expanded={snoozeOpen}
                     onClick={() => {
                       if (onSnoozePreset) setSnoozeOpen((prev) => !prev);
-                      else onUpdateTriage(message, 'snoozed');
+                      else onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
                     }}
                   >
                     <IconClock size={13} />
-                    延后
+                    {message.triageState === 'snoozed' ? '已延后' : '延后'}
                   </button>
                   {snoozeOpen && onSnoozePreset ? (
                     <div className="fmail-snooze-popover" role="menu" aria-label="选择延后时间">
+                      {message.triageState === 'snoozed' ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="fmail-snooze-option"
+                          onClick={() => {
+                            setSnoozeOpen(false);
+                            onUpdateTriage(message, 'open');
+                          }}
+                        >
+                          取消延后（恢复收件箱）
+                        </button>
+                      ) : null}
                       {buildSnoozePresets().map((preset) => (
                         <button
                           key={preset.key}
@@ -552,10 +565,10 @@ export function Reader({
                   type="button"
                   className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                   disabled={triageBusy}
-                  onClick={() => onUpdateTriage(message, 'archived')}
+                  onClick={() => onUpdateTriage(message, message.triageState === 'archived' ? 'open' : 'archived')}
                 >
                   <IconArchive size={13} />
-                  归档
+                  {message.triageState === 'archived' ? '取消归档' : '归档'}
                 </button>
               </>
             ) : null}
@@ -646,12 +659,24 @@ export function Reader({
               <span className="fmail-badge" data-tone="ok">已回复</span>
             </>
           ) : null}
-          {message.triageState === 'snoozed' && message.snoozeUntil ? (
+          {message.triageState === 'snoozed' ? (
             <>
               {' '}
               <span className="fmail-badge" data-tone="warn" data-testid="fmail-reader-snooze-badge">
-                已延后至 {formatReceivedAt(message.snoozeUntil)}
+                {message.snoozeUntil ? `已延后至 ${formatReceivedAt(message.snoozeUntil)}` : '已延后'}
               </span>
+            </>
+          ) : null}
+          {message.triageState === 'archived' ? (
+            <>
+              {' '}
+              <span className="fmail-badge" data-testid="fmail-reader-archived-badge">已归档</span>
+            </>
+          ) : null}
+          {message.triageState === 'done' ? (
+            <>
+              {' '}
+              <span className="fmail-badge" data-tone="ok">已完成</span>
             </>
           ) : null}
           {message.recall && RECALL_BADGE_MAP[message.recall.state] ? (
@@ -799,7 +824,7 @@ export function Reader({
           <div className="fmail-undo-bar" role="status" data-testid="fmail-triage-undo-bar">
             <span>{undoLabel}</span>
             <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onUndoTriage(message)}>
-              撤销（5 秒）
+              撤销（15 秒）
             </button>
           </div>
         ) : null}

@@ -117,6 +117,34 @@
   background: transparent;
 }
 
+.fmail-quick-handoff-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.fmail-quick-handoff-text {
+  width: 100%;
+  min-height: 58px;
+  max-height: 110px;
+  resize: vertical;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  border-radius: var(--dsw-radius-sm);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.fmail-quick-handoff-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .fmail-quick-overlay-card {
   box-sizing: border-box;
   pointer-events: auto;
@@ -221,6 +249,7 @@
 .fmail-capsule-main:focus-visible,
 .fmail-capsule-open:focus-visible,
 .fmail-quick-search:focus-visible,
+.fmail-quick-handoff-text:focus-visible,
 .fmail-quick-item:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
@@ -350,6 +379,7 @@
   .fmail-capsule,
   .fmail-quick-btn,
   .fmail-quick-search,
+  .fmail-quick-handoff-text,
   .fmail-legacy-banner {
     border-width: 1px;
   }
@@ -376,21 +406,6 @@
 .fmail-capsule-badge-danger {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent);
   color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
-}
-
-.fmail-quick-head-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.fmail-quick-metrics {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .fmail-quick-minimal-tabs {

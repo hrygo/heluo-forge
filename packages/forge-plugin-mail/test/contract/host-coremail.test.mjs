@@ -191,7 +191,14 @@ test('host-coremail verifies mailbox owner (clear-partition on mismatch), blocks
     }
     if (url.includes('mbox%3Acompose')) {
       if (deliverBehavior === 'timeout') throw new Error('timeout');
-      return new Response(JSON.stringify({ code: 'S_OK', var: { mid: 'srv_m1' } }), {
+      return new Response(JSON.stringify({ code: 'S_OK', var: 'cmp_mock_1' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url.includes('/coremail/common/mbox/compose.jsp')) {
+      if (deliverBehavior === 'timeout') throw new Error('timeout');
+      return new Response(JSON.stringify({ code: 'S_OK', savedSent: { mid: 'srv_m1' } }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
@@ -226,13 +233,13 @@ test('host-coremail verifies mailbox owner (clear-partition on mismatch), blocks
   assert.equal(folders.folders.length, 1);
 
   // Delivery timeout returns unknown and executes strictly ONCE (no auto-retry).
-  const beforeDeliver = fetchCalls.length;
+  const beforeDeliver = fetchCalls.filter((c) => c.url.includes('mbox%3Acompose') || c.url.includes('compose.jsp')).length;
   const deliv = await transport.deliver({
     draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'Hi', text: 'Body' },
     attemptCorrelationId: 'att_1',
   });
   assert.deepEqual(deliv, { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' });
-  assert.equal(fetchCalls.length - beforeDeliver, 1);
+  assert.equal(fetchCalls.filter((c) => c.url.includes('mbox%3Acompose') || c.url.includes('compose.jsp')).length - beforeDeliver, 1);
 });
 
 test('EGM regression: reset() invalidates stale in-flight auth via sessionEpoch and normalizes mixed-case canonicalEmail', async () => {
@@ -1367,4 +1374,117 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
   const unvRecall = await transport.recallMessage({ accountId: `acc_${HASH}`, serverMid: '1:abc123' });
   assert.deepEqual(unvRecall, { outcome: 'unknown', errorCode: 'RECALL_UNVERIFIED' });
   assert.equal(recallCalls, 2);
+});
+
+test('issue #1410 A1: deliver parses top-level savedSent.mid returned by Coremail XT5 compose.jsp', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_top_mid',
+        cookieString: 'Coremail.sid=sid_top_mid',
+        auth: 'sid_top_mid',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_top_mid`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.searchParams.get('func') === 'user:getAttrs') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:compose') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: 'cmp_123' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (parsed.pathname === '/coremail/common/mbox/compose.jsp') {
+        return new Response(JSON.stringify({ code: 'S_OK', savedSent: { mid: '1:xtb_top_mid_01' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+  const res = await transport.deliver({
+    accountId: `acc_${HASH}`,
+    draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'XT5', text: 'hello' },
+  });
+  assert.deepEqual(res, { outcome: 'accepted', serverMessageId: '1:xtb_top_mid_01' });
+});
+
+test('EGM P1-2: deliver rejects Step-1 object shortcut and never treats empty string or composeId as serverMessageId', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_p12',
+        cookieString: 'Coremail.sid=sid_p12',
+        auth: 'sid_p12',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_p12`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+  let mode = 'step1-object';
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.searchParams.get('func') === 'user:getAttrs') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:compose') {
+        return new Response(
+          JSON.stringify(mode === 'step1-object' ? { code: 'S_OK', var: { id: 'draft_obj_id' } } : { code: 'S_OK', var: 'cmp_echo' }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (parsed.pathname === '/coremail/common/mbox/compose.jsp') {
+        const body = mode === 'echo-compose-id'
+          ? { code: 'S_OK', id: 'cmp_echo', var: { id: 'cmp_echo' } }
+          : { code: 'S_OK', savedSent: { mid: '' }, var: { savedSent: { mid: 'real_mid_after_empty' } } };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+  assert.deepEqual(
+    await transport.deliver({ accountId: `acc_${HASH}`, draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'S', text: 'B' } }),
+    { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' },
+  );
+  mode = 'echo-compose-id';
+  assert.deepEqual(
+    await transport.deliver({ accountId: `acc_${HASH}`, draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'S', text: 'B' } }),
+    { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' },
+  );
+  mode = 'empty-first-mid';
+  assert.deepEqual(
+    await transport.deliver({ accountId: `acc_${HASH}`, draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'S', text: 'B' } }),
+    { outcome: 'accepted', serverMessageId: 'real_mid_after_empty' },
+  );
 });

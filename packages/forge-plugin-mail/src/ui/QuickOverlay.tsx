@@ -64,6 +64,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const [loading, setLoading] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [actionNote, setActionNote] = React.useState('');
+  const [handoffDraftText, setHandoffDraftText] = React.useState('');
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const [minimalTab, setMinimalTab] = React.useState<'mail' | 'prompts'>('mail');
 
@@ -84,6 +85,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       fetchAbortRef.current?.abort();
       fetchAbortRef.current = null;
       setActionNote('');
+      setHandoffDraftText('');
       if (snap.iamDenied || conflictDetected) {
         setSummary(null);
         setQuery('');
@@ -123,7 +125,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       if (res.ok) {
         setSummary(res.data);
         setSelectedIndex(0);
-        store.setUnreadCount?.(res.data.counts.unreadClean);
+        // Never overwrite the global sidebar unread badge from quick overlay summary.
         store.setActiveDraftCount?.(res.data.counts.activeDrafts);
       } else {
         setErrorText('暂时无法获取邮件速览');
@@ -174,17 +176,33 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     if (!pinned) store.setQuickOverlayOpen?.(false);
   }, [pinned, store]);
 
+  const copyHandoffText = React.useCallback(async (text: string) => {
+    if (!text) return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        setActionNote('已复制到剪贴板，请前往主对话粘贴');
+        return;
+      } catch {
+        // Fall through to manual copy notice.
+      }
+    }
+    setActionNote('当前无法访问剪贴板，请选中下方文本手动复制');
+  }, []);
+
   const runQuickPrompt = React.useCallback(async (card: (typeof QUICK_PROMPTS)[number]) => {
     setActionNote('');
+    setHandoffDraftText('');
     if (card.kind === 'prompt') {
       const outcome = await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable';
       setActionNote(
         outcome === 'draft'
-          ? '已填入对话草稿，确认后发送'
+          ? '已填入主对话输入框，确认后发送'
           : outcome === 'clipboard'
-            ? '已复制提问到剪贴板'
-            : '请手动打开主对话提问',
+            ? '已复制提问到剪贴板，可点击下方按钮前往主对话粘贴'
+            : '当前未能直接填入主对话输入框，请复制下方内容后前往主对话提问',
       );
+      if (outcome !== 'draft') setHandoffDraftText(card.prompt);
       if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
       return;
     }
@@ -203,9 +221,10 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         outcome === 'draft'
           ? '已将脱敏文本填入对话草稿（仅草稿，不自动发送）'
           : outcome === 'clipboard'
-            ? '已复制脱敏交接稿到剪贴板'
-            : '交接草稿已生成，请在对话区粘贴',
+            ? '已复制脱敏交接稿到剪贴板，可前往主对话粘贴'
+            : '当前未能直接填入对话，请复制下方脱敏文本后前往主对话粘贴',
       );
+      if (outcome !== 'draft') setHandoffDraftText(res.data.prompt);
       if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
     } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
       setActionNote('正文命中敏感确认规则，请前往小原邮件工作台人工确认');
@@ -252,6 +271,8 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         return;
       }
       if (event.key === 'Enter' && visibleItems[selectedIndex] && insideCard && event.target !== searchRef.current) {
+        const tag = (event.target as { tagName?: string } | null)?.tagName?.toUpperCase() ?? '';
+        if (tag === 'BUTTON' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || tag === 'A') return;
         event.preventDefault();
         openItem(visibleItems[selectedIndex]);
         return;
@@ -297,7 +318,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const isMinimal = layout.tier === 'minimal';
   const showMailZone = !isMinimal || minimalTab === 'mail';
   const showPromptZone = !isMinimal || minimalTab === 'prompts';
-  const unreadClean = summary?.counts.unreadClean ?? 0;
+  const unreadClean = summary?.counts.inboxUnread ?? summary?.counts.unreadClean ?? 0;
   const priorityUnread = summary?.counts.priorityUnread ?? 0;
   const outstandingCommitments = summary?.counts.outstandingCommitments ?? 0;
 
@@ -327,7 +348,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
             <h3 className="fmail-quick-overlay-title"><IconMail size={14} /><span>小原邮件速览</span></h3>
             {isConnected && summary ? (
               <div className="fmail-quick-metrics" aria-label="实时指标">
-                <span className="fmail-capsule-badge">未读 {unreadClean}</span>
+                <span className="fmail-capsule-badge">收件箱未读 {unreadClean}</span>
                 {priorityUnread > 0 ? (
                   <span className="fmail-capsule-badge fmail-capsule-badge-danger">重点 {priorityUnread}</span>
                 ) : null}
@@ -397,7 +418,11 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                   type="button"
                   className="fmail-quick-btn"
                   onClick={() => {
-                    store.requestNavigation?.({ view: 'mail', draftId: summary.relayBanner?.draftId });
+                    if (summary.relayBanner?.kind === 'job') {
+                      store.requestNavigation?.({ view: 'mail', openDrafts: true });
+                    } else {
+                      store.requestNavigation?.({ view: 'mail', draftId: summary.relayBanner?.draftId });
+                    }
                     store.openMailPanel?.();
                     if (!pinned) store.setQuickOverlayOpen?.(false);
                   }}
@@ -472,10 +497,17 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                         >
                           <span className="fmail-quick-item-head">
                             <span className="fmail-quick-item-sender">
+                              {item.direction === 'outbound' ? (
+                                <span className="fmail-quick-replied">已发送</span>
+                              ) : null}
                               {item.priority === 'P0' || item.priority === 'P1' ? (
                                 <span className="fmail-quick-prio" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
                               ) : null}
-                              <span>{item.from.name || item.from.email || '未知发件人'}</span>
+                              <span>
+                                {item.direction === 'outbound'
+                                  ? `致：${item.toSummary || '收件人'}`
+                                  : (item.from.name || item.from.email || '未知发件人')}
+                              </span>
                             </span>
                             <span className="fmail-quick-item-meta">
                               {item.hasAttachment ? <span aria-label="含附件" title="含附件">附件</span> : null}
@@ -507,7 +539,35 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                   </button>
                 ))}
                 {actionNote ? (
-                  <div className="fmail-quick-action-note" role="status">{actionNote}</div>
+                  <div className="fmail-quick-action-note" role="status">
+                    <span>{actionNote}</span>
+                    {handoffDraftText ? (
+                      <div className="fmail-quick-handoff-box" data-testid="fmail-quick-handoff-fallback">
+                        <textarea
+                          readOnly
+                          className="fmail-quick-handoff-text"
+                          aria-label="待复制提问内容"
+                          value={handoffDraftText}
+                          onFocus={(e) => e.currentTarget.select?.()}
+                        />
+                        <div className="fmail-quick-handoff-actions">
+                          <button type="button" className="fmail-quick-btn" onClick={() => void copyHandoffText(handoffDraftText)}>
+                            复制文本
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-quick-btn"
+                            onClick={() => {
+                              store.openChatView?.();
+                              if (!pinned) store.setQuickOverlayOpen?.(false);
+                            }}
+                          >
+                            前往主对话
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             ) : null}

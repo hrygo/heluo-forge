@@ -556,3 +556,52 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.fmail-root .fmail-suggest-item-single {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fmail-root .fmail-suggest-primary {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-suggest-email {
+  color: var(--fmail-text-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-suggest-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--fmail-text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-compose-tpl-preview {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.fmail-root .fmail-compose-tpl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}

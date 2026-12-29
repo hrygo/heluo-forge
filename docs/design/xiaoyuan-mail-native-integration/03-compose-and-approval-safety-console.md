@@ -6,17 +6,21 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040C |
 | 文档名称 | 模块 3：专注写信与发送安全（Stage 1） |
-| 版本 | V3.0.0 |
-| 文档状态 | 评审稿 |
+| 版本 | V3.1.0 |
+| 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-29 |
+| 确认人 | 项目负责人（当前用户） |
+| 确认日期 | 2026-12-29 |
+| 确认事项 | `040C-Q1`：低风险发送保持默认 `4500ms` 可撤销窗、不加额外确认页；仅命中受保护收件人或 DLP 确认规则时弹确认窗 |
+| 适用范围 | `@heluo/forge-plugin-mail` 写信与发送流程 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前无实现包、邮件测试或宿主认证桥；本文为 Stage 1 待建包目标，不构成验收通过证据。 |
-| 模块状态 | 规划 |
+| 门禁 | 本地实现包与离线单测已落地（见模块 8 §10）；目标企业邮箱实机发送/撤回仍待验收。 |
+| 模块状态 | 已实现（离线已验，实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 既有内容规则引擎（经公开 `ctx.policy` 服务消费）。Stage 1 API、数据表、摘要、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
 
@@ -69,15 +73,16 @@
 - `pending_undo`（待发送，可撤销）：`mail.send.undoDelayMs > 0`（默认 `4500ms`，范围 `0–10000`）时进入，Client 仅做只读倒计时展示；点击取消调用 `POST /send-jobs/:id/cancel`，与到期领取在单事务内竞争。
 - `ready`（准备投递）：领取前 Host 校验 `dispatch_before`（防休眠唤醒静默补发，超时转 `expired_unsent`）并实时复核 IAM、绑定与策略版本，不通过直接转 `failed_known`。
 - `sending`（投递中）：写入唯一 `mail_send_attempt`（含 `claim_token` 与预生成 `attempt_correlation_id`）后仅调用投递端口一次；崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown`。
-- `sent_unknown`（发送结果待确认）：绝不自动重投，绝不改为 `failed_known`；仅当传输层声明支持已发送箱关联查询时，提供「核对发送结果」按钮调用有界只读 `POST /send-jobs/:id/reconcile`，仅强证据命中才转为 `sent`。
+- `sent_unknown`（发送结果待确认）：绝不自动重投，绝不静默改为 `failed_known`；仅当传输层声明支持已发送箱关联查询时，提供「核对发送结果」按钮调用有界只读 `POST /send-jobs/:id/reconcile`，仅强证据命中才转为 `sent`。核对未收敛或不支持自动关联核对时，明确说明原因并开放经二次确认的人工处置入口（`POST /send-jobs/:id/resolve`）：`mark_sent`（人工确认已送达并关闭作业，不伪造 `mail_sent_evidence`）、`unlock_draft` / `retry_edit`（关闭作业、解锁草稿并警示重复投递风险，不自动重发）、`discard_draft`（关闭作业并取消对应本地草稿），均写入零正文审计。
+- `failed_known`（发送失败，未发出）：投递前实时复核未通过或服务器明确拒收未提交；同样支持经二次确认的人工处置（`POST /send-jobs/:id/resolve`，禁止 `mark_sent`）解锁继续编辑或舍弃草稿，不会自动重发。
 
 ## 6. 失败处理、验收映射与待确认表
 
 - 401/会话失效时立即清空内存态、停止自动保存与倒计时；403/404 不泄露跨账号存在性；`DLP_BLOCKED` 仅展示稳定类别与通用中文提示，不提供「仍然发送」；`SAFETY_UNAVAILABLE` 阻断发送。
-- 验收映射[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-03`、`V1-M1-04` 与 `V1-M1-06`。
+- 验收映射[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标) 的 `V1-M1-03`、`V1-M1-04` 与 `V1-M1-06`。
 
 ### 待确认表
 
-| 编号 | 具体问题 | 回答责任方 | 截止门禁 |
+| 编号 | 具体问题 | 状态 / 结论 | 责任方 |
 | --- | --- | --- | --- |
-| `040C-Q1` | 默认撤销延迟 `4500ms` 与 `dispatch_before` 宽限窗（当前 `cancelBefore + 60s`）在低配终端唤醒场景下的体验阈值 | DSH 平台组 / 产品负责人 | M1 集成测试前 |
+| `040C-Q1` | 默认撤销延迟 `4500ms` 与 `dispatch_before` 宽限窗（`cancelBefore + 60s`）及低风险发送是否加确认页 | **已闭合（2026-12-29 产品负责人确认）**：低风险发送保持默认 `4500ms` 撤销窗、不增加额外确认页（设置页支持 `0–10000ms` 调整）；仅命中受保护收件人或 DLP 确认规则时弹确认窗；`pending_undo` 撤销条使用 `role="alert"` / `aria-live="assertive"` 提升可发现性。`dispatch_before = cancelBefore + 60s` 宽限窗保持不变，低配终端休眠唤醒超时保守转 `expired_unsent`，绝不静默补发。 | DSH 平台组 / 产品负责人 |

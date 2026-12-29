@@ -8,6 +8,7 @@ import { buildDeterministicBriefing } from './briefing-prep.mjs';
 import { cstTodayDate, listCommitments } from './commitments.mjs';
 import { getLatestRecalcReceipt } from './priority-rules.mjs';
 import { listTodos } from './todos.mjs';
+import { queryInboxUnreadStats } from './unread.mjs';
 
 export function computeRepliedMessageIds(db, accountId, rows) {
   const candidates = rows.filter((r) => r && r.direction !== 'outbound' && r.threadId);
@@ -38,9 +39,9 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
   const nowIso = new Date(nowMs).toISOString();
   const todayDate = cstTodayDate(nowMs);
 
-  const unreadClean = Number(db.prepare(
-    "SELECT COUNT(*) AS c FROM mail_message WHERE account_id = ? AND spam_state = 'clean' AND is_read = 0",
-  ).get(accountId)?.c ?? 0);
+  const unreadStats = queryInboxUnreadStats(db, accountId);
+  const inboxUnread = unreadStats.inboxUnread;
+  const unreadClean = inboxUnread;
 
   const snoozedCount = Number(db.prepare(
     "SELECT COUNT(*) AS c FROM mail_triage WHERE account_id = ? AND triage_state = 'snoozed'",
@@ -86,6 +87,7 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
      LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
      WHERE m.account_id = ?
        AND m.spam_state = 'clean'
+       AND m.direction = 'inbound'
        AND COALESCE(t.triage_state, 'open') = 'open'
        AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')
      ORDER BY CASE COALESCE(t.priority, 'P2') WHEN 'P0' THEN 0 ELSE 1 END,
@@ -141,7 +143,10 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
     generatedAt: nowIso,
     todayDate,
     counts: {
+      inboxUnread,
       unreadClean,
+      cachedInboxUnread: unreadStats.cachedInboxUnread,
+      inboxHasMore: unreadStats.inboxHasMore,
       snoozedCount,
       openTodoCount,
       waitingTodoCount: waitingTodos.length,

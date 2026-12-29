@@ -18,7 +18,8 @@ export const MAX_TEMPLATE_BODY_CHARS = 16_384;
 const VALID_CATEGORIES = new Set(['office', 'notice', 'minutes', 'business', 'custom']);
 const CST_OFFSET_MS = 8 * 3_600_000;
 const GREETING_RE = /^.{1,40}[：:]$/u;
-const CLOSING_RE = /^(谢谢|感谢|此致|敬礼|顺颂|祝好|盼复|如蒙|烦请|Regards|Best|Thanks)/iu;
+const GREETING_INLINE_RE = /^(?<greet>(?:各位好|各位同事|各位领导|各位|大家好|您好|你好|尊敬的[^，,：:\n]{1,30}|[^\s，,：:\n]{1,12}(?:老师|总|经理|主任|同事|同学|女士|先生))[，,：:])\s*(?<rest>[\s\S]*)$/u;
+const CLOSING_RE = /^(谢谢|感谢|此致|敬礼|顺颂|祝好|盼复|如蒙|烦请|如有疑问请随时沟通|请按时间节点完成确认与反馈|以上纪要如有补充或异议|Regards|Best|Thanks)/iu;
 const TEMPLATE_BANNER_RE = /^【(?:日常正式办公|通知与提醒|会议纪要与项目进展|正式商务邮件)】\n+/u;
 const TEMPLATE_DIVIDER_RE = /^-{3,}\n+/u;
 
@@ -89,6 +90,14 @@ export function applyOfficeTemplate({ templateId, text = '', signatureText = '' 
 
   if (bodyParts.length > 0 && GREETING_RE.test(bodyParts[0])) {
     greeting = bodyParts.shift();
+  } else if (bodyParts.length > 0) {
+    const inlineMatch = GREETING_INLINE_RE.exec(bodyParts[0]);
+    if (inlineMatch?.groups?.greet) {
+      greeting = inlineMatch.groups.greet.replace(/[，,]$/u, '：');
+      const rest = inlineMatch.groups.rest.trim();
+      if (rest) bodyParts[0] = rest;
+      else bodyParts.shift();
+    }
   }
   if (bodyParts.length > 0 && bodyParts[bodyParts.length - 1].length <= 60 && CLOSING_RE.test(bodyParts[bodyParts.length - 1])) {
     closing = bodyParts.pop();
@@ -299,11 +308,25 @@ export function applyTemplateById(db, {
   text = '',
   signatureText = '',
   context = {},
+  mode = 'replace',
   clock = () => Date.now(),
 }) {
   const id = String(templateId ?? '');
-  const builtin = applyOfficeTemplate({ templateId: id, text, signatureText });
-  if (builtin !== null) {
+  if (mode !== 'replace' && mode !== 'insert') {
+    throw new MailError('INVALID_INPUT', { details: { field: 'mode' } });
+  }
+  const tpl = OFFICE_TEMPLATES.find((t) => t.id === id);
+  if (tpl) {
+    if (mode === 'insert') {
+      const skeleton = [
+        tpl.defaultGreeting,
+        ...(tpl.sectionHeading ? [tpl.sectionHeading] : []),
+        '（在此填写正文内容）',
+        tpl.defaultClosing,
+      ].join('\n\n');
+      return { templateId: id, source: 'builtin', subjectPrefix: '', text: skeleton };
+    }
+    const builtin = applyOfficeTemplate({ templateId: id, text, signatureText });
     return { templateId: id, source: 'builtin', subjectPrefix: '', text: builtin };
   }
   const row = db.prepare(
@@ -311,10 +334,18 @@ export function applyTemplateById(db, {
   ).get(accountId, id);
   if (!row) return null;
 
+  const expanded = expandTemplatePlaceholders(row.body_template, context, clock()).trimEnd();
+  if (mode === 'insert') {
+    return {
+      templateId: row.template_id,
+      source: 'custom',
+      subjectPrefix: row.subject_prefix ?? '',
+      text: expanded,
+    };
+  }
   const withoutSig = stripSignatureFromText(String(text ?? ''));
   const quoteIdx = withoutSig.indexOf('\n\n---------- ');
   const quotedTail = quoteIdx >= 0 ? withoutSig.slice(quoteIdx) : '';
-  const expanded = expandTemplatePlaceholders(row.body_template, context, clock()).trimEnd();
   const formatted = applySignatureToText(`${expanded}${quotedTail}`, signatureText);
   return {
     templateId: row.template_id,

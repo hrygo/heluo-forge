@@ -12,6 +12,7 @@ import {
 } from '../domain/attachment-preview.mjs';
 import { listCommitments } from '../domain/commitments.mjs';
 import { buildDeterministicBriefing } from '../domain/briefing-prep.mjs';
+import { queryAuthoritativeInboxUnreadCount, queryInboxUnreadStats } from '../domain/unread.mjs';
 import {
   assertOnlyKeys,
   parseNonNegativeIntParam,
@@ -81,12 +82,7 @@ export function formatToSummary(toJson) {
 }
 
 export function queryInboxUnreadCount(db, accountId) {
-  const row = db.prepare(
-    `SELECT SUM(unread_count) AS total, COUNT(unread_count) AS known
-     FROM mail_folder
-     WHERE account_id = ? AND role = 'inbox'`,
-  ).get(accountId);
-  return row && Number(row.known ?? 0) > 0 ? Number(row.total ?? 0) : null;
+  return queryAuthoritativeInboxUnreadCount(db, accountId);
 }
 
 export function queryActiveDraftCount(db, accountId) {
@@ -128,17 +124,16 @@ export function sanitizeAttachmentList(raw) {
 }
 
 export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.now() }) {
-  const unreadRow = db.prepare(
-    `SELECT COUNT(*) AS count
-     FROM mail_message
-     WHERE account_id = ? AND spam_state = 'clean' AND is_read = 0`,
-  ).get(accountId);
-  const unreadClean = Number(unreadRow?.count ?? 0);
+  const unreadStats = queryInboxUnreadStats(db, accountId);
+  const inboxUnread = unreadStats.inboxUnread;
+  const unreadClean = inboxUnread;
   const prioRow = db.prepare(
     `SELECT COUNT(*) AS count
      FROM mail_message m
+     LEFT JOIN mail_folder f ON f.account_id = m.account_id AND f.folder_id = m.folder_id
      LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
-     WHERE m.account_id = ? AND m.spam_state = 'clean' AND m.is_read = 0
+     WHERE m.account_id = ? AND m.spam_state = 'clean' AND m.direction = 'inbound' AND m.is_read = 0
+       AND (f.role = 'inbox' OR f.folder_id IS NULL)
        AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')`,
   ).get(accountId);
   const priorityUnread = Number(prioRow?.count ?? 0);
@@ -212,7 +207,7 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
 
   const trimmed = q.trim();
   const params = [accountId];
-  let where = "m.account_id = ? AND m.spam_state = 'clean'";
+  let where = "m.account_id = ? AND m.spam_state = 'clean' AND m.direction = 'inbound'";
   if (trimmed !== '') {
     const pattern = `%${escapeSqlLike(trimmed)}%`;
     where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')";
@@ -221,7 +216,7 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
   const rows = db.prepare(
     `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
             m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
-            m.from_name AS fromName, m.from_addr AS fromAddr,
+            m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
             m.subject, m.received_at AS receivedAt,
             COALESCE(t.priority, 'P2') AS priority
      FROM mail_message m
@@ -247,7 +242,11 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
 
   return {
     counts: {
+      inboxUnread,
       unreadClean,
+      cachedInboxUnread: unreadStats.cachedInboxUnread,
+      unreadSource: unreadStats.source,
+      inboxHasMore: unreadStats.inboxHasMore,
       priorityUnread,
       activeDrafts,
       pendingConfirmations,
@@ -262,8 +261,10 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
       return {
         id: r.id,
         folderId: r.folderId,
+        direction: r.direction ?? 'inbound',
         subject: r.subject,
         from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+        toSummary: formatToSummary(r.toJson),
         receivedAt: r.receivedAt,
         isRead: r.isRead === 1,
         priority: r.priority,

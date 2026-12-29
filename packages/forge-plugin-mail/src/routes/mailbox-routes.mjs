@@ -115,6 +115,7 @@ export async function handleMailboxRoutes({
          f.display_name ASC`,
     ).all(accountId);
     writeJson(res, 200, {
+      inboxUnreadCount: queryInboxUnreadCount(db, accountId),
       folders: rows.map((r) => ({
         id: r.id,
         name: r.name,
@@ -156,6 +157,8 @@ export async function handleMailboxRoutes({
     if (triageFilter !== '' && !new Set(['open', 'done', 'snoozed', 'archived']).has(triageFilter)) {
       throw new MailError('INVALID_INPUT', { details: { field: 'triageState' } });
     }
+    const excludeArchivedParam = rawUrl.searchParams.get('excludeArchived');
+    const excludeArchived = excludeArchivedParam === '1' || excludeArchivedParam === 'true';
 
     const params = [accountId];
     let where = 'm.account_id = ?';
@@ -180,6 +183,8 @@ export async function handleMailboxRoutes({
     if (triageFilter !== '') {
       where += " AND COALESCE(t.triage_state, 'open') = ?";
       params.push(triageFilter);
+    } else if (excludeArchived) {
+      where += " AND COALESCE(t.triage_state, 'open') != 'archived'";
     }
     const countRow = db.prepare(
       `SELECT COUNT(*) AS total
@@ -197,6 +202,7 @@ export async function handleMailboxRoutes({
               COALESCE(t.priority, 'P2') AS priority,
               COALESCE(t.priority_source, 'system_default') AS prioritySource,
               COALESCE(t.triage_state, 'open') AS triageState,
+              t.snooze_until AS snoozeUntil,
               CASE
                 WHEN m.thread_id IS NULL OR m.thread_id = '' THEN 1
                 ELSE (SELECT COUNT(*) FROM mail_message m2 WHERE m2.account_id = m.account_id AND m2.thread_id = m.thread_id)
@@ -227,6 +233,7 @@ export async function handleMailboxRoutes({
         priority: r.priority,
         prioritySource: r.prioritySource,
         triageState: r.triageState,
+        snoozeUntil: r.snoozeUntil ?? null,
         threadId: r.threadId ?? null,
         threadCount: Number(r.threadCount ?? 1),
         replied: repliedIds.has(r.id),
@@ -273,7 +280,8 @@ export async function handleMailboxRoutes({
   const triageUndoMatch = /^\/messages\/([^/]+)\/triage\/undo$/u.exec(pathname);
   if (method === 'POST' && triageUndoMatch) {
     const messageId = safeDecodeParam(triageUndoMatch[1]);
-    await readJsonBody(req);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
     writeJson(res, 200, undoMessageTriage(db, { accountId, messageId, clock }));
     return true;
   }
@@ -368,10 +376,10 @@ export async function handleMailboxRoutes({
     }
     const nowIso = toIsoUtc(clock());
     const result = withImmediateTransaction(db, () => {
-      db.prepare(
-        'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ?',
-      ).run(body.isRead ? 1 : 0, nowIso, accountId, messageId);
-      if (changed) {
+      const upd = db.prepare(
+        'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ? AND is_read != ?',
+      ).run(body.isRead ? 1 : 0, nowIso, accountId, messageId, body.isRead ? 1 : 0);
+      if (Number(upd.changes ?? 0) === 1) {
         const delta = body.isRead ? -1 : 1;
         db.prepare(
           `UPDATE mail_folder

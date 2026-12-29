@@ -11,6 +11,8 @@ export interface ComposeProps {
   store: MailSharedStore;
   sessionExpired?: boolean;
   supportsOab?: boolean;
+  panelActive?: boolean;
+  hasSiblingModal?: boolean;
   onClose: () => void;
   onJobCreated: (job: SendJobSnapshot) => void;
 }
@@ -31,7 +33,24 @@ interface DraftBackupPayload extends ComposeFields {
   savedAt: string;
 }
 
+const DLP_RULE_LABELS: Record<string, string> = {
+  'BUILTIN-PRIVATE-KEY': '疑似私钥内容',
+  'BUILTIN-CLOUD-ACCESS-KEY': '疑似云服务密钥',
+  'BUILTIN-CREDENTIAL-URL': '含凭据的连接地址',
+  'BUILTIN-TOKEN': '疑似访问令牌',
+  'BUILTIN-ENV-COMMIT': '疑似环境配置提交',
+  'BUILTIN-INTERNAL-ADDRESS': '内部网络地址',
+  'BUILTIN-ABSOLUTE-HOME': '本机用户目录路径',
+  'BUILTIN-LONG-BASE64': '疑似长编码凭据',
+  'BUILTIN-ENV-FILE': '疑似环境配置文件',
+};
+
+function formatDlpRuleLabel(ruleId: string): string {
+  return DLP_RULE_LABELS[ruleId] ?? ruleId;
+}
+
 function readDraftBackup(draftId: string): DraftBackupPayload | null {
+  if (!draftId) return null;
   try {
     if (typeof sessionStorage === 'undefined') return null;
     const raw = sessionStorage.getItem(`${DRAFT_BACKUP_PREFIX}${draftId}`);
@@ -52,6 +71,7 @@ function readDraftBackup(draftId: string): DraftBackupPayload | null {
 }
 
 function writeDraftBackup(draftId: string, fields: ComposeFields): void {
+  if (!draftId) return;
   try {
     if (typeof sessionStorage === 'undefined') return;
     const payload: DraftBackupPayload = { ...fields, savedAt: new Date().toISOString() };
@@ -62,6 +82,7 @@ function writeDraftBackup(draftId: string, fields: ComposeFields): void {
 }
 
 function clearDraftBackup(draftId: string): void {
+  if (!draftId) return;
   try {
     if (typeof sessionStorage === 'undefined') return;
     sessionStorage.removeItem(`${DRAFT_BACKUP_PREFIX}${draftId}`);
@@ -153,10 +174,12 @@ export function Compose({
   store,
   sessionExpired = false,
   supportsOab,
+  panelActive = true,
+  hasSiblingModal = false,
   onClose,
   onJobCreated,
 }: ComposeProps) {
-  const [draftId] = React.useState(initialDraft.draftId);
+  const [draftId, setDraftId] = React.useState(initialDraft.draftId);
   const [revision, setRevision] = React.useState(initialDraft.revision);
   const [to, setTo] = React.useState<string[]>(initialDraft.to);
   const [cc, setCc] = React.useState<string[]>(initialDraft.cc);
@@ -177,28 +200,54 @@ export function Compose({
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
   const [selectedTemplateId, setSelectedTemplateId] = React.useState('');
   const [applyingTemplate, setApplyingTemplate] = React.useState(false);
+  const [pendingTemplate, setPendingTemplate] = React.useState<{
+    templateId: string;
+    templateName: string;
+    replaceText: string;
+    insertText: string;
+    subjectPrefix: string;
+  } | null>(null);
+  const [templateUndo, setTemplateUndo] = React.useState<{ text: string; subject: string } | null>(null);
+  const [templatePreviewMode, setTemplatePreviewMode] = React.useState<'insert' | 'replace'>('replace');
   const [viewMode, setViewMode] = React.useState<'write' | 'preview'>('write');
   const [includeSignature, setIncludeSignature] = React.useState(() => initialDraft.text.includes(SIGNATURE_DELIMITER));
   const [builtinTemplates, setBuiltinTemplates] = React.useState<MailTemplateItem[]>([]);
   const [customTemplates, setCustomTemplates] = React.useState<MailTemplateItem[]>([]);
   const templatesLoadedRef = React.useRef(false);
+  const unsavedBackupKey = React.useMemo(() => {
+    const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId ?? '';
+    const scope = String(accountId || initialDraft.from || 'default').trim().toLowerCase();
+    return `unsaved:${scope || 'default'}`;
+  }, [initialDraft.from, store]);
+  const activeBackupKey = draftId || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
   const [pendingBackup, setPendingBackup] = React.useState<DraftBackupPayload | null>(() => {
-    const existing = readDraftBackup(initialDraft.draftId);
+    const initKey = initialDraft.draftId || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
+    if (!initKey) return null;
+    const existing = readDraftBackup(initKey);
     if (!existing) return null;
     return sameFields(existing, fieldsOf(initialDraft)) ? null : existing;
   });
   const toPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const ccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
+  const panelRef = React.useRef<HTMLElement | null>(null);
+  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const mountedRef = React.useRef(true);
+  const initialBodyRef = React.useRef(initialDraft.text);
 
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  React.useEffect(() => {
+    if (initialDraft.to.length === 0) toPickerRef.current?.focus();
+    else textareaRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fields: ComposeFields = { to, cc, bcc, subject, text };
@@ -231,16 +280,27 @@ export function Compose({
     });
   }, [store]);
 
+  const isBlankUnsaved = React.useCallback((f: ComposeFields) => (
+    f.to.length === 0
+    && f.cc.length === 0
+    && f.bcc.length === 0
+    && f.subject.trim() === ''
+    && (f.text.trim() === '' || f.text === initialBodyRef.current)
+  ), []);
+
   React.useEffect(() => {
     if (sessionExpired) {
       clearDraftBackup(draftId);
+      clearDraftBackup(unsavedBackupKey);
       setPendingBackup(null);
       return;
     }
-    if (dirty && !pendingBackup) {
-      writeDraftBackup(draftId, { to, cc, bcc, subject, text });
+    if (dirty && !pendingBackup && activeBackupKey) {
+      const current: ComposeFields = { to, cc, bcc, subject, text };
+      if (!draftId && isBlankUnsaved(current)) return;
+      writeDraftBackup(activeBackupKey, current);
     }
-  }, [bcc, cc, dirty, draftId, pendingBackup, sessionExpired, subject, text, to]);
+  }, [activeBackupKey, bcc, cc, dirty, draftId, isBlankUnsaved, pendingBackup, sessionExpired, subject, text, to, unsavedBackupKey]);
 
   function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
     setNotice(message);
@@ -251,21 +311,43 @@ export function Compose({
     if (saving) return { ok: false as const, code: 'BUSY' };
     setSaving(true);
     try {
-      const res = await store.apiFetch<{ revision: number; draftDigest: string }>(`/drafts/${encodeURIComponent(draftId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          expectedRevision: revision,
-          patch: {
+      let effectiveDraftId = draftId;
+      let res: { ok: true; status: number; data: { draftId?: string; revision: number; draftDigest: string } } | { ok: false; status: number; code: string };
+      if (!effectiveDraftId) {
+        res = await store.apiFetch<{ draftId: string; revision: number; draftDigest: string }>('/drafts', {
+          method: 'POST',
+          body: JSON.stringify({
+            kind: initialDraft.kind,
             to: fieldsToSave.to,
             cc: fieldsToSave.cc,
             bcc: fieldsToSave.bcc,
             subject: fieldsToSave.subject,
             text: fieldsToSave.text,
-          },
-        }),
-      });
+            includeSignature,
+          }),
+        });
+        if (res.ok && res.data.draftId) {
+          effectiveDraftId = res.data.draftId;
+          store.setActiveDraftCount?.(Number(store.getSnapshot?.().bootstrap?.activeDraftCount ?? 0) + 1);
+        }
+      } else {
+        res = await store.apiFetch<{ revision: number; draftDigest: string }>(`/drafts/${encodeURIComponent(effectiveDraftId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            expectedRevision: revision,
+            patch: {
+              to: fieldsToSave.to,
+              cc: fieldsToSave.cc,
+              bcc: fieldsToSave.bcc,
+              subject: fieldsToSave.subject,
+              text: fieldsToSave.text,
+            },
+          }),
+        });
+      }
       if (!mountedRef.current) return { ok: false as const, code: 'UNMOUNTED' };
       if (res.ok) {
+        if (!draftId && effectiveDraftId) setDraftId(effectiveDraftId);
         setRevision(res.data.revision);
         setSavedFields({
           to: [...fieldsToSave.to],
@@ -276,10 +358,11 @@ export function Compose({
         });
         setLastSavedLabel(formatSavedTime(Date.now()));
         setAutoSavePaused(false);
-        clearDraftBackup(draftId);
+        clearDraftBackup(unsavedBackupKey);
+        if (effectiveDraftId) clearDraftBackup(effectiveDraftId);
         setPendingBackup(null);
         setStatus(silent ? '' : '已保存草稿', silent ? 'idle' : 'success');
-        return { ok: true as const, revision: res.data.revision, digest: res.data.draftDigest };
+        return { ok: true as const, draftId: effectiveDraftId, revision: res.data.revision, digest: res.data.draftDigest };
       }
       setAutoSavePaused(true);
       setStatus(saveErrorNotice(res.code), 'error');
@@ -287,7 +370,7 @@ export function Compose({
     } finally {
       if (mountedRef.current) setSaving(false);
     }
-  }, [draftId, revision, saving, store]);
+  }, [draftId, includeSignature, initialDraft.kind, revision, saving, store, unsavedBackupKey]);
 
   // Reset autosave backoff when the user edits any field.
   React.useEffect(() => {
@@ -295,15 +378,16 @@ export function Compose({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [to, cc, bcc, subject, text]);
 
-  // 1000ms idle auto-save (040C §2.1).
+  // 1000ms idle auto-save (040C §2.1); skip creating empty backend drafts.
   React.useEffect(() => {
-    if (!dirty || saving || submitting || sessionExpired || confirmation || autoSavePaused) return undefined;
+    if (!dirty || saving || submitting || sessionExpired || confirmation || pendingTemplate || autoSavePaused) return undefined;
     const snapshot: ComposeFields = { to: [...to], cc: [...cc], bcc: [...bcc], subject, text };
+    if (!draftId && isBlankUnsaved(snapshot)) return undefined;
     const timer = window.setTimeout(() => {
       void saveDraft(snapshot, true);
     }, AUTOSAVE_IDLE_MS);
     return () => window.clearTimeout(timer);
-  }, [autoSavePaused, bcc, cc, confirmation, dirty, saveDraft, saving, sessionExpired, subject, submitting, text, to]);
+  }, [autoSavePaused, bcc, cc, confirmation, dirty, draftId, isBlankUnsaved, pendingTemplate, saveDraft, saving, sessionExpired, subject, submitting, text, to]);
 
   function invalidRecipientMessage(invalid: string[]): string {
     const first = invalid[0] ?? '';
@@ -350,10 +434,15 @@ export function Compose({
     setTo(collected.fieldsToUse.to);
     setCc(collected.fieldsToUse.cc);
     setBcc(collected.fieldsToUse.bcc);
+    if (!draftId && isBlankUnsaved(collected.fieldsToUse)) {
+      onClose();
+      return;
+    }
     if (!sameFields(collected.fieldsToUse, savedFields)) {
       const saved = await saveDraft(collected.fieldsToUse, false);
       if (!saved.ok) return;
     }
+    store.announce?.('草稿已保存至顶栏「本地草稿」，可随时继续编辑');
     onClose();
   }
 
@@ -380,12 +469,13 @@ export function Compose({
     setStatus('', 'idle');
     try {
       const saved = await saveDraft(fieldsToSend, false);
-      if (!saved.ok) return;
+      if (!saved.ok || !saved.draftId) return;
+      const targetDraftId = saved.draftId;
       const idempotencyKey = nextIdempotencyKey('idk');
       const res = await store.apiFetch<
         | { kind: 'job'; sendJobId: string; state: SendJobSnapshot['state']; cancelBefore: string | null }
         | { kind: 'confirmation'; confirmationId: string; challenges: SendChallenge[] }
-      >(`/drafts/${encodeURIComponent(draftId)}/send`, {
+      >(`/drafts/${encodeURIComponent(targetDraftId)}/send`, {
         method: 'POST',
         body: JSON.stringify({
           expectedRevision: saved.revision,
@@ -406,12 +496,13 @@ export function Compose({
           digest: saved.digest,
         });
       } else {
-        clearDraftBackup(draftId);
+        clearDraftBackup(targetDraftId);
+        clearDraftBackup(unsavedBackupKey);
         onJobCreated({
           id: res.data.sendJobId,
           state: res.data.state,
           cancelBefore: res.data.cancelBefore,
-          draftId,
+          draftId: targetDraftId,
           revision: saved.revision,
           errorCode: null,
           subject: fieldsToSend.subject,
@@ -438,6 +529,7 @@ export function Compose({
       );
       if (res.ok) {
         clearDraftBackup(draftId);
+        clearDraftBackup(unsavedBackupKey);
         setConfirmation(null);
         onJobCreated({
           id: res.data.sendJobId,
@@ -479,6 +571,12 @@ export function Compose({
 
   async function handleDiscardDraft() {
     if (submitting || saving) return;
+    if (!draftId) {
+      clearDraftBackup(unsavedBackupKey);
+      setPendingBackup(null);
+      onClose();
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await store.apiFetch(`/drafts/${encodeURIComponent(draftId)}/cancel`, {
@@ -490,6 +588,7 @@ export function Compose({
         return;
       }
       clearDraftBackup(draftId);
+      clearDraftBackup(unsavedBackupKey);
       onClose();
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -508,7 +607,8 @@ export function Compose({
       void handleSaveDraft();
     } else if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
-      if (fullscreen) setFullscreen(false);
+      if (pendingTemplate) setPendingTemplate(null);
+      else if (fullscreen) setFullscreen(false);
       else void handleCollapse();
     }
   }
@@ -529,27 +629,139 @@ export function Compose({
     internalDomains,
   }).filter((w) => !(attachmentHintDismissed && w.code === 'MISSING_ATTACHMENT'));
 
+  // Stable document Escape handler scoped to active panel without interfering with host or sibling dialogs.
+  const escapeStateRef = React.useRef({
+    confirmation: false,
+    pendingTemplate: false,
+    fullscreen: false,
+    panelActive: true,
+    hasSiblingModal: false,
+    onExitFullscreen: () => {},
+    onCollapse: () => {},
+  });
+  escapeStateRef.current = {
+    confirmation: Boolean(confirmation),
+    pendingTemplate: Boolean(pendingTemplate),
+    fullscreen,
+    panelActive,
+    hasSiblingModal,
+    onExitFullscreen: () => setFullscreen(false),
+    onCollapse: () => { void handleCollapse(); },
+  };
+
+  React.useEffect(() => {
+    if (!panelActive || hasSiblingModal || typeof document === 'undefined') return undefined;
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const st = escapeStateRef.current;
+      if (!st.panelActive || st.hasSiblingModal || st.confirmation || st.pendingTemplate) return;
+      const target = event.target as (Node & { closest?: (sel: string) => Element | null }) | null;
+      if (panelRef.current && target && typeof panelRef.current.contains === 'function' && panelRef.current.contains(target)) {
+        return;
+      }
+      if (target && typeof target.closest === 'function') {
+        if (target.closest('[role="dialog"], .fmail-filter-popover, .fmail-snooze-popover')) return;
+        const rootEl = panelRef.current && typeof panelRef.current.closest === 'function'
+          ? panelRef.current.closest('.fmail-root')
+          : null;
+        if (rootEl && target !== document.body && !rootEl.contains(target)) return;
+      }
+      event.preventDefault();
+      if (st.fullscreen) st.onExitFullscreen();
+      else st.onCollapse();
+    };
+    document.addEventListener('keydown', onDocKeyDown);
+    return () => document.removeEventListener('keydown', onDocKeyDown);
+  }, [hasSiblingModal, panelActive]);
+
   async function handleApplyTemplate(templateId: string) {
     setSelectedTemplateId('');
     if (!templateId || applyingTemplate) return;
     setApplyingTemplate(true);
     try {
-      const res = await store.apiFetch<{ text: string; templateId: string; subjectPrefix?: string }>('/templates/apply', {
+      const res = await store.apiFetch<{
+        text: string;
+        replaceText?: string;
+        insertText?: string;
+        templateId: string;
+        subjectPrefix?: string;
+      }>('/templates/apply', {
         method: 'POST',
-        body: JSON.stringify({ templateId, text, includeSignature }),
+        body: JSON.stringify({
+          templateId,
+          text,
+          includeSignature,
+          mode: 'preview',
+          context: { sender: fromAddress },
+        }),
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
-        setText(res.data.text);
-        if (res.data.subjectPrefix && !subject.startsWith(res.data.subjectPrefix)) {
-          setSubject(`${res.data.subjectPrefix}${subject}`);
-        }
-        setStatus('已套用办公模板（仅更新正文，不发送邮件）', 'success');
+        const allTpls = [...builtinTemplates, ...customTemplates];
+        const tplName = allTpls.find((t) => t.id === templateId)?.name ?? '办公模板';
+        const replaceText = typeof res.data.replaceText === 'string' ? res.data.replaceText : res.data.text;
+        const insertText = typeof res.data.insertText === 'string' ? res.data.insertText : '';
+        setTemplatePreviewMode(insertText && text.trim() !== '' ? 'insert' : 'replace');
+        setPendingTemplate({
+          templateId,
+          templateName: tplName,
+          replaceText,
+          insertText,
+          subjectPrefix: res.data.subjectPrefix ?? '',
+        });
       } else {
-        setStatus('套用模板失败，请稍后重试', 'error');
+        setStatus('加载模板预览失败，请稍后重试', 'error');
       }
     } finally {
       if (mountedRef.current) setApplyingTemplate(false);
     }
+  }
+
+  function applyPendingTemplateChoice(choice: 'insert' | 'replace') {
+    if (!pendingTemplate) return;
+    if (choice === 'insert' && !pendingTemplate.insertText) {
+      setStatus('当前无法生成插入片段，请改为替换正文或重试', 'error');
+      return;
+    }
+    setTemplateUndo({ text, subject });
+    if (choice === 'replace') {
+      setText(pendingTemplate.replaceText);
+    } else {
+      const snippet = pendingTemplate.insertText;
+      const el = textareaRef.current;
+      const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : null;
+      const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
+      const sigIdx = text.indexOf(SIGNATURE_DELIMITER);
+      const quoteIdx = text.indexOf('\n\n---------- ');
+      const tailCut = [sigIdx, quoteIdx].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? -1;
+      if (start !== null && end !== null && (tailCut < 0 || start <= tailCut)) {
+        const before = text.slice(0, start);
+        const after = text.slice(end);
+        const sepBefore = before && !before.endsWith('\n') ? '\n\n' : '';
+        const sepAfter = after && !after.startsWith('\n') ? '\n\n' : '';
+        setText(`${before}${sepBefore}${snippet}${sepAfter}${after}`);
+      } else if (tailCut >= 0) {
+        const head = text.slice(0, tailCut).replace(/\s+$/u, '');
+        const tail = text.slice(tailCut);
+        setText(head ? `${head}\n\n${snippet}\n\n${tail.replace(/^\n+/u, '')}` : `${snippet}\n\n${tail.replace(/^\n+/u, '')}`);
+      } else {
+        setText(text.trim() ? `${text.replace(/\s+$/u, '')}\n\n${snippet}` : snippet);
+      }
+    }
+    if (pendingTemplate.subjectPrefix && !subject.startsWith(pendingTemplate.subjectPrefix)) {
+      setSubject(`${pendingTemplate.subjectPrefix}${subject}`);
+    }
+    setPendingTemplate(null);
+    setStatus(choice === 'replace' ? '已替换正文并套用模板（可撤销）' : '已插入办公模板内容（可撤销）', 'success');
+  }
+
+  function handleUndoTemplate() {
+    if (!templateUndo) return;
+    setText(templateUndo.text);
+    setSubject(templateUndo.subject);
+    setTemplateUndo(null);
+    setStatus('已撤销模板套用，恢复原有正文', 'success');
   }
 
   function handleToggleSignature(nextChecked: boolean) {
@@ -579,8 +791,12 @@ export function Compose({
     : notice || (dirty ? '有未保存更改' : (lastSavedLabel ? `已保存 · ${lastSavedLabel}` : '草稿已就绪'));
   const composeTitle = COMPOSE_TITLE[initialDraft.kind] ?? '写邮件';
 
+  const undoDelayMs = Number(store.getSnapshot?.().bootstrap?.settings?.undoDelayMs ?? 4500);
+  const undoSecLabel = undoDelayMs > 0 ? `${Number((undoDelayMs / 1000).toFixed(1))} 秒` : '';
+
   return (
     <section
+      ref={panelRef}
       className="fmail-compose-panel"
       data-fullscreen={fullscreen ? 'true' : 'false'}
       aria-label={composeTitle}
@@ -638,6 +854,67 @@ export function Compose({
         </div>
       </div>
 
+      {pendingTemplate ? (
+        <div className="fmail-compose-hint-bar fmail-compose-tpl-preview" role="region" aria-label="模板套用预览" data-testid="fmail-template-preview-bar">
+          <div className="fmail-compose-tpl-head">
+            <strong>模板预览：「{pendingTemplate.templateName}」</strong>
+            <span className="fmail-batch-actions">
+              {pendingTemplate.insertText ? (
+                <>
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    aria-pressed={templatePreviewMode === 'insert'}
+                    onClick={() => setTemplatePreviewMode('insert')}
+                  >
+                    插入片段预览
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    aria-pressed={templatePreviewMode === 'replace'}
+                    onClick={() => setTemplatePreviewMode('replace')}
+                  >
+                    替换全文预览
+                  </button>
+                </>
+              ) : null}
+              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={!pendingTemplate.insertText} onClick={() => applyPendingTemplateChoice('insert')}>
+                插入 / 追加
+              </button>
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => applyPendingTemplateChoice('replace')}>
+                替换正文
+              </button>
+              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="ghost" onClick={() => setPendingTemplate(null)}>
+                取消
+              </button>
+            </span>
+          </div>
+          <pre className="fmail-compose-preview-pre">
+            {(() => {
+              const previewBody = templatePreviewMode === 'insert' && pendingTemplate.insertText
+                ? pendingTemplate.insertText
+                : pendingTemplate.replaceText;
+              return `${previewBody.slice(0, 220)}${previewBody.length > 220 ? '…' : ''}`;
+            })()}
+          </pre>
+        </div>
+      ) : null}
+
+      {templateUndo && !pendingTemplate ? (
+        <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-template-undo-bar">
+          <span>已套用办公模板，如需还原原有正文可立即撤销。</span>
+          <span className="fmail-batch-actions">
+            <button type="button" className="fmail-inline-link" onClick={handleUndoTemplate}>
+              撤销套用
+            </button>
+            <button type="button" className="fmail-inline-link" onClick={() => setTemplateUndo(null)}>
+              知道了
+            </button>
+          </span>
+        </div>
+      ) : null}
+
       {pendingBackup ? (
         <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-compose-restore-banner">
           <span>检测到未同步的本地暂存草稿，是否恢复？</span>
@@ -649,7 +926,7 @@ export function Compose({
               type="button"
               className="fmail-inline-link"
               onClick={() => {
-                clearDraftBackup(draftId);
+                clearDraftBackup(activeBackupKey);
                 setPendingBackup(null);
               }}
             >
@@ -751,7 +1028,11 @@ export function Compose({
             type="text"
             className="fmail-input"
             value={subject}
-            onChange={(event) => setSubject(event.target.value)}
+            onChange={(event) => {
+              setSubject(event.target.value);
+              if (templateUndo) setTemplateUndo(null);
+              if (pendingTemplate) setPendingTemplate(null);
+            }}
             placeholder="填写邮件主题"
           />
         </div>
@@ -797,10 +1078,15 @@ export function Compose({
 
       {viewMode === 'write' ? (
         <textarea
+          ref={textareaRef}
           className="fmail-compose-textarea"
           aria-label="邮件正文"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            if (templateUndo) setTemplateUndo(null);
+            if (pendingTemplate) setPendingTemplate(null);
+          }}
           placeholder="输入纯文本正文…"
         />
       ) : renderSafePlainPreview(text)}
@@ -816,7 +1102,9 @@ export function Compose({
               {Math.ceil(bodyBytes / 1024)} / 256 KB
             </span>
           ) : null}
-          <span className="fmail-compose-shortcut-note">⌘Enter 保存草稿</span>
+          <span className="fmail-compose-shortcut-note">
+            {undoSecLabel ? `⌘/Ctrl+Enter 保存 · 发送后 ${undoSecLabel}内可撤销` : '⌘/Ctrl+Enter 保存草稿'}
+          </span>
         </div>
         <div className="fmail-topbar-right">
           <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleDiscardDraft()}>
@@ -826,6 +1114,7 @@ export function Compose({
             type="button"
             className="fmail-btn"
             data-variant="primary"
+            title={undoSecLabel ? `点击发送后 ${undoSecLabel}内可撤销；命中受保护收件人或安全规则将先确认` : '命中受保护收件人或安全规则将先确认'}
             disabled={saving || submitting || sessionExpired || overCapacity}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void handleSend()}
@@ -854,7 +1143,7 @@ export function Compose({
                 ) : (
                   <>
                     <strong>内容风险提醒</strong>
-                    <span>命中规则：{(ch.ruleIds ?? []).join('、')}</span>
+                    <span>命中规则：{(ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、')}</span>
                     {(ch.redactedExcerpts ?? []).length > 0 ? (
                       <span>脱敏摘录：{(ch.redactedExcerpts ?? []).join('；')}</span>
                     ) : null}

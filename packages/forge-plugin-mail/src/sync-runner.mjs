@@ -281,6 +281,34 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
           });
         }
 
+        // Backfill inbox unread_count only when server omitted it and the full inbox is cached locally.
+        for (const folder of targetFolders) {
+          if (folder.role !== 'inbox') continue;
+          const fid = String(folder.id);
+          const fRow = db.prepare(
+            'SELECT unread_count AS unreadCount, total_count AS totalCount, sync_cursor AS syncCursor FROM mail_folder WHERE account_id = ? AND folder_id = ?',
+          ).get(accountId, fid);
+          const cachedTotal = Number(
+            db.prepare('SELECT COUNT(*) AS c FROM mail_message WHERE account_id = ? AND folder_id = ?').get(accountId, fid)?.c ?? 0,
+          );
+          if (
+            fRow
+            && fRow.unreadCount === null
+            && !fRow.syncCursor
+            && typeof fRow.totalCount === 'number'
+            && cachedTotal >= fRow.totalCount
+          ) {
+            const localUnread = Number(
+              db.prepare(
+                "SELECT COUNT(*) AS c FROM mail_message WHERE account_id = ? AND folder_id = ? AND spam_state = 'clean' AND direction = 'inbound' AND is_read = 0",
+              ).get(accountId, fid)?.c ?? 0,
+            );
+            db.prepare(
+              'UPDATE mail_folder SET unread_count = ?, updated_at = ? WHERE account_id = ? AND folder_id = ?',
+            ).run(localUnread, nowIso, accountId, fid);
+          }
+        }
+
         appendAuditEvent(db, {
           at: nowIso,
           accountId,

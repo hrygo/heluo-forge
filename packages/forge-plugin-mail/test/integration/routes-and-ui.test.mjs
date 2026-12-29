@@ -1096,6 +1096,9 @@ test('bootstrap activeDraftCount, draft/job summaries exclude Bcc & body, and se
     const settled = await invoke(mounted.handler, 'GET', `/send-jobs/${sent.body.sendJobId}`);
     assert.equal(settled.body.state, 'sent');
     assert.equal(transport.getDeliveryCalls().length, 1);
+
+    const listAfterSent = await invoke(mounted.handler, 'GET', '/drafts?state=active');
+    assert.equal(listAfterSent.body.items.length, 0, 'delivered draft must be excluded from active unsent drafts list');
   } finally {
     mounted.teardown();
   }
@@ -1195,7 +1198,9 @@ test('ABS-05: POST /quick-summary enforces IAM, strict q validation, LIKE escapi
     assert.ok(!serialized.includes('SECRET_BODY_TEXT'));
     assert.ok(!serialized.includes('SECRET_BODY_HTML'));
     assert.ok(!serialized.includes('100% spam'));
-    assert.equal(filtered.body.counts.unreadClean, 1);
+    assert.equal(filtered.body.counts.unreadClean, 2);
+    assert.equal(filtered.body.counts.inboxUnread, 2);
+    assert.equal(filtered.body.counts.cachedInboxUnread, 1);
     assert.equal('snippet' in filtered.body.items[0], false);
     assert.equal('body_text' in filtered.body.items[0], false);
     assert.equal('body_html' in filtered.body.items[0], false);
@@ -1505,6 +1510,193 @@ test('acceptance integration: folder totalCount/cachedCount, multi-priority filt
     const persistedUnk = mounted.db.prepare('SELECT body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?').get(accountId, p0Id).body_html_sanitized;
     assert.ok(!persistedUnk.includes('href='));
     assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(persistedUnk));
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('issue #1410 routes: resolve sent_unknown, unified inbox unread, quick-summary inbound filter, excludeArchived, commitment & knowledge lifecycle', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_1410' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-29T00:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const boot0 = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const accountId = boot0.body.account.accountId;
+    const { db } = mounted;
+
+    transport.seedFolders(accountId, [
+      { id: '1', name: '收件箱', role: 'inbox', unreadCount: 3, totalCount: 10 },
+      { id: '3', name: '已发送', role: 'sent', unreadCount: 0, totalCount: 1 },
+    ]);
+    transport.seedMessages(accountId, [
+      {
+        serverMid: 'in_1',
+        folderId: '1',
+        fromName: 'Bob',
+        fromAddr: addr('bob'),
+        to: [addr('owner')],
+        subject: '收件来信',
+        snippet: '请核对内容',
+        isRead: false,
+        receivedAt: '2026-12-29T01:00:00.000Z',
+      },
+      {
+        serverMid: 'out_1',
+        folderId: '3',
+        direction: 'outbound',
+        fromName: 'Owner',
+        fromAddr: addr('owner'),
+        to: [addr('bob')],
+        subject: '我刚发出的测试邮件',
+        snippet: '外发正文',
+        isRead: false,
+        receivedAt: '2026-12-29T02:00:00.000Z',
+      },
+    ]);
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+
+    // A4: all unread entrypoints share the exact authoritative inbox count (3).
+    const boot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const today = await invoke(mounted.handler, 'GET', '/today');
+    const quick = await invoke(mounted.handler, 'POST', '/quick-summary', {});
+    assert.equal(boot.body.unreadCount, 3);
+    assert.equal(today.body.counts.inboxUnread, 3);
+    assert.equal(today.body.counts.unreadClean, 3);
+    assert.equal(quick.body.counts.inboxUnread, 3);
+    assert.equal(quick.body.counts.unreadClean, 3);
+    assert.equal(quick.body.counts.cachedInboxUnread, 1);
+
+    // A5: quick-summary excludes outbound mail by default.
+    assert.deepEqual(quick.body.items.map((i) => i.subject), ['收件来信']);
+    assert.equal(quick.body.items[0].direction, 'inbound');
+
+    // A6: archive + excludeArchived=1 hides archived mail from default list.
+    const listAll = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const in1Id = listAll.body.items[0].id;
+    assert.equal((await invoke(mounted.handler, 'PATCH', `/messages/${in1Id}/triage`, { state: 'archived' })).status, 200);
+    const defaultInbox = await invoke(mounted.handler, 'GET', '/messages?folder=1&excludeArchived=1');
+    assert.equal(defaultInbox.body.items.length, 0);
+    const archivedList = await invoke(mounted.handler, 'GET', '/messages?folder=1&triageState=archived');
+    assert.equal(archivedList.body.items.length, 1);
+
+    // A1: POST /send-jobs/:id/resolve requires confirm:true and unlocks sent_unknown draft.
+    const draft = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob')],
+      subject: '卡住的草稿',
+      text: '正文内容',
+    });
+    const sendRes = await invoke(mounted.handler, 'POST', `/drafts/${draft.body.draftId}/send`, {
+      expectedRevision: draft.body.revision,
+      expectedDigest: draft.body.draftDigest,
+      idempotencyKey: 'k_resolve_1410',
+    });
+    const jobId = sendRes.body.sendJobId;
+    db.prepare("UPDATE mail_send_job SET state = 'sent_unknown', error_code = 'SENT_UNKNOWN' WHERE job_id = ?").run(jobId);
+
+    assert.equal((await invoke(mounted.handler, 'POST', `/send-jobs/${jobId}/resolve`, { resolution: 'unlock_draft', confirm: false })).status, 400);
+    const unlocked = await invoke(mounted.handler, 'POST', `/send-jobs/${jobId}/resolve`, { resolution: 'unlock_draft', confirm: true });
+    assert.equal(unlocked.status, 200);
+    assert.equal(unlocked.body.state, 'cancelled');
+    assert.equal(unlocked.body.draftUnlocked, true);
+    const draftAfter = await invoke(mounted.handler, 'GET', `/drafts/${draft.body.draftId}`);
+    assert.equal(draftAfter.body.lockedByJobId, null);
+
+    // A10: commitment PATCH / cancel / DELETE.
+    const cm = await invoke(mounted.handler, 'POST', '/commitments', {
+      title: '测试派单',
+      recipients: [{ email: addr('bob') }],
+      deadlineDate: '2026-12-31',
+    });
+    assert.equal(cm.status, 201);
+    const cmPatched = await invoke(mounted.handler, 'PATCH', `/commitments/${cm.body.id}`, {
+      expectedVersion: cm.body.version,
+      title: '更新后派单',
+      recipients: [{ email: addr('bob') }, { email: addr('carol') }],
+    });
+    assert.equal(cmPatched.status, 200);
+    assert.equal(cmPatched.body.receipts.length, 2);
+    const cmCancelled = await invoke(mounted.handler, 'POST', `/commitments/${cm.body.id}/cancel`, {
+      expectedVersion: cmPatched.body.version,
+    });
+    assert.equal(cmCancelled.status, 200);
+    assert.equal(cmCancelled.body.status, 'cancelled');
+    const cmDeleted = await invoke(mounted.handler, 'DELETE', `/commitments/${cm.body.id}?expectedVersion=${cmCancelled.body.version}`);
+    assert.equal(cmDeleted.status, 200);
+    assert.equal(cmDeleted.body.deleted, true);
+
+    // A11: knowledge card archive -> restore -> delete.
+    const kc = await invoke(mounted.handler, 'POST', '/knowledge', {
+      title: '测试卡片',
+      summary: '卡片内容',
+      kind: 'summary',
+    });
+    const kcArchived = await invoke(mounted.handler, 'POST', `/knowledge/${kc.body.id}/archive`, { expectedVersion: kc.body.version });
+    assert.equal(kcArchived.body.status, 'archived');
+    const kcRestored = await invoke(mounted.handler, 'POST', `/knowledge/${kc.body.id}/restore`, {
+      expectedVersion: kcArchived.body.version,
+      targetStatus: 'confirmed',
+    });
+    assert.equal(kcRestored.status, 200);
+    assert.equal(kcRestored.body.status, 'confirmed');
+    const kcDeleted = await invoke(mounted.handler, 'DELETE', `/knowledge/${kc.body.id}?expectedVersion=${kcRestored.body.version}`);
+    assert.equal(kcDeleted.status, 200);
+    assert.equal(kcDeleted.body.deleted, true);
+
+    // EGM PR #1415 route contract guards:
+    // 1) GET /folders returns authoritative inboxUnreadCount.
+    const foldersRes = await invoke(mounted.handler, 'GET', '/folders');
+    assert.equal(foldersRes.status, 200);
+    assert.equal(foldersRes.body.inboxUnreadCount, 3);
+    // 2) DELETE rejects loose expectedVersion like "1abc".
+    assert.equal((await invoke(mounted.handler, 'DELETE', `/commitments/cm_x?expectedVersion=1abc`)).status, 400);
+    assert.equal((await invoke(mounted.handler, 'DELETE', `/knowledge/kc_x?expectedVersion=1abc`)).status, 400);
+    // 3) POST /templates/apply mode=preview returns replaceText + insertText in a single call and fills {{sender}}.
+    const customTpl = await invoke(mounted.handler, 'POST', '/templates', {
+      name: '发件人模板',
+      bodyTemplate: '你好，来自 {{sender}}',
+    });
+    assert.equal(customTpl.status, 201);
+    const tplPreview = await invoke(mounted.handler, 'POST', '/templates/apply', {
+      templateId: customTpl.body.id,
+      text: '原稿',
+      mode: 'preview',
+    });
+    assert.equal(tplPreview.status, 200);
+    assert.ok(tplPreview.body.replaceText.includes(addr('owner')));
+    assert.ok(tplPreview.body.insertText.includes(addr('owner')));
+    // 4) POST /drafts honors includeSignature:false even when signatureText is configured.
+    await invoke(mounted.handler, 'PATCH', '/settings', { signatureText: 'MY SIGNATURE' });
+    const noSigDraft = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob')],
+      subject: 'No sig',
+      text: 'Plain body',
+      includeSignature: false,
+    });
+    assert.equal(noSigDraft.status, 201);
+    const fetchedNoSig = await invoke(mounted.handler, 'GET', `/drafts/${noSigDraft.body.draftId}`);
+    assert.equal(fetchedNoSig.body.text.includes('MY SIGNATURE'), false);
+    // 5) POST /commitments/:id/reconcile & /messages/:id/triage/undo reject unknown body fields.
+    assert.equal((await invoke(mounted.handler, 'POST', `/commitments/cm_x/reconcile`, { unexpected: 1 })).status, 400);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${in1Id}/triage/undo`, { unexpected: 1 })).status, 400);
   } finally {
     mounted.teardown();
   }
