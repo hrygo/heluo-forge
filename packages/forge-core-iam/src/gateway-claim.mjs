@@ -235,6 +235,7 @@ export async function claimGatewayKey({
     timer.unref?.();
 
     let response;
+    let rawText = '';
     try {
       response = await fetchImpl(endpoint, {
         method: 'POST',
@@ -242,9 +243,8 @@ export async function claimGatewayKey({
         body: bodyText,
         signal: controller.signal,
       });
+      rawText = await response.text();
     } catch {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onExternalAbort);
       if (signal?.aborted) {
         throw new IamError('IAM_GATEWAY_CLAIM_UNAVAILABLE', '自动获取凭证请求已取消。', { requestId });
       }
@@ -266,8 +266,7 @@ export async function claimGatewayKey({
     const echoedRequestId = response.headers?.get?.('x-request-id')?.trim() || requestId;
     let body = null;
     try {
-      const text = await response.text();
-      body = text ? JSON.parse(text) : null;
+      body = rawText ? JSON.parse(rawText) : null;
     } catch {
       body = null;
     }

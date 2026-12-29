@@ -510,3 +510,222 @@ test('POST /api/forge-iam/credential/claim surfaces failure reason, supports ret
   assert.equal(signedOutView.gatewayClaim.state, 'idle');
   assert.equal(signedOutView.gatewayClaim.code, null);
 });
+
+test('manual POST /api/forge-iam/credential/claim joining a failing in-flight auto-claim returns error HTTP status', async (t) => {
+  let releaseClaim;
+  const claimGate = new Promise((resolve) => { releaseClaim = resolve; });
+  let claimCalls = 0;
+
+  const fixture = createServiceFixture({
+    fetchImpl: async (url) => {
+      if (String(url).includes('/v1/keys/claim')) {
+        claimCalls += 1;
+        await claimGate;
+        return jsonResponse(403, {
+          error: { code: 'USER_NOT_WHITELISTED', message: 'not whitelisted' },
+        });
+      }
+      return jsonResponse(200, { data: [] });
+    },
+  });
+  t.after(() => fixture.service.dispose());
+
+  await fixture.grantStore.write(makeReadySessionRecord());
+  await fixture.service.hydrate();
+
+  for (let i = 0; i < 40; i += 1) {
+    if (fixture.service.getView().gatewayClaim?.state === 'claiming') break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(fixture.service.getView().gatewayClaim.state, 'claiming');
+
+  const handle = createIamRoutes(fixture.service, { getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }) });
+  const req = {
+    method: 'POST',
+    url: '/api/forge-iam/credential/claim',
+    headers: {
+      'x-forge-iam-request': '1',
+      'content-type': 'application/json',
+    },
+  };
+  let rawPayload = '';
+  const res = {
+    statusCode: 0,
+    headers: {},
+    headersSent: false,
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+    end(chunk = '') { rawPayload += String(chunk); this.headersSent = true; },
+  };
+
+  const routePromise = handle(req, res);
+  releaseClaim();
+  await routePromise;
+
+  assert.equal(claimCalls, 1);
+  assert.equal(res.statusCode, 403);
+  const body = JSON.parse(rawPayload);
+  assert.equal(body.error?.code, 'IAM_GATEWAY_CLAIM_NOT_WHITELISTED');
+  assert.equal(body.view?.gatewayClaim?.state, 'failed');
+});
+
+test('clearGatewayCredential resets succeeded claim state to idle so manual claim can be retried', async (t) => {
+  let claimCalls = 0;
+  const fixture = createServiceFixture({
+    fetchImpl: async (url) => {
+      if (String(url).includes('/v1/keys/claim')) {
+        claimCalls += 1;
+        return jsonResponse(201, {
+          api_key: `gw-cleared-reclaim-${claimCalls}`,
+          key_hint: `gw-cl...00${claimCalls}`,
+          credential_id: `cred_clear_${claimCalls}`,
+          created: true,
+        });
+      }
+      return jsonResponse(200, { data: [] });
+    },
+  });
+  t.after(() => fixture.service.dispose());
+
+  await fixture.grantStore.write(makeReadySessionRecord());
+  await fixture.service.hydrate();
+  for (let i = 0; i < 40; i += 1) {
+    if (fixture.service.getView().gatewayClaim?.state === 'succeeded') break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(fixture.service.getView().gatewayClaim.state, 'succeeded');
+
+  const clearedView = await fixture.service.clearGatewayCredential();
+  assert.equal(clearedView.gatewayCredential.state, 'unconfigured');
+  assert.equal(clearedView.gatewayClaim.state, 'idle');
+  assert.equal(clearedView.gatewayClaim.code, null);
+  assert.equal(clearedView.gatewayClaim.keyHint, null);
+
+  const reclaimed = await fixture.service.claimGatewayCredential({ manual: true });
+  assert.equal(reclaimed.claimed, true);
+  assert.equal(claimCalls, 2);
+  assert.equal(reclaimed.view.gatewayClaim.state, 'succeeded');
+});
+
+test('manual saveGatewayCredential aborts in-flight auto-claim and prevents stale overwrite', async (t) => {
+  let claimSignal = null;
+  let markClaimStarted;
+  const claimStarted = new Promise((resolve) => { markClaimStarted = resolve; });
+  let releaseClaim;
+  const claimGate = new Promise((resolve) => { releaseClaim = resolve; });
+
+  const fixture = createServiceFixture({
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/v1/keys/claim')) {
+        claimSignal = init.signal;
+        markClaimStarted();
+        await claimGate;
+        return jsonResponse(201, {
+          api_key: 'gw-stale-auto-claim-key-000',
+          key_hint: 'gw-st...000',
+          credential_id: 'cred_stale',
+          created: true,
+        });
+      }
+      return jsonResponse(200, { data: [] });
+    },
+  });
+  t.after(() => fixture.service.dispose());
+
+  await fixture.grantStore.write(makeReadySessionRecord());
+  await fixture.service.hydrate();
+  await claimStarted;
+  assert.equal(fixture.service.getView().gatewayClaim.state, 'claiming');
+  assert.ok(claimSignal);
+
+  const manualKey = 'gw-manual-override-key-999';
+  const savedView = await fixture.service.saveGatewayCredential({ key: manualKey });
+  assert.equal(claimSignal.aborted, true);
+  assert.equal(savedView.gatewayCredential.state, 'configured');
+  assert.equal(savedView.gatewayClaim.state, 'idle');
+
+  releaseClaim();
+  await new Promise((r) => setTimeout(r, 30));
+
+  const finalView = fixture.service.getView();
+  assert.equal(finalView.gatewayClaim.state, 'idle');
+  assert.equal(finalView.gatewayCredential.state, 'configured');
+  const storedSnapshot = JSON.stringify([
+    ...fixture.credentials.records.values(),
+    ...fixture.credentials.refs.values(),
+  ]);
+  assert.ok(storedSnapshot.includes(manualKey), 'manual key must remain stored');
+  assert.equal(storedSnapshot.includes('gw-stale-auto-claim-key-000'), false, 'aborted auto-claim must not overwrite manual key');
+});
+
+test('zoned gatewayClaimTokenRef does not implicitly fall back to global iam_gateway_claim_token', async (t) => {
+  let seenAuthHeader = 'unset';
+  const fixture = createServiceFixture({
+    claimTokenRef: 'iam_dev_gateway_claim_token',
+    claimTokenValue: null,
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/v1/keys/claim')) {
+        seenAuthHeader = init.headers.Authorization ?? null;
+        return jsonResponse(201, {
+          api_key: 'gw-zoned-intranet-key-123',
+          key_hint: 'gw-zo...123',
+          credential_id: 'cred_zoned_01',
+          created: true,
+        });
+      }
+      return jsonResponse(200, { data: [] });
+    },
+  });
+  t.after(() => fixture.service.dispose());
+
+  // Seed global token only — zoned dev ref is intentionally absent.
+  await fixture.credentials.set('iam_gateway_claim_token', 'global-token-must-not-be-used');
+
+  await fixture.grantStore.write(makeReadySessionRecord());
+  await fixture.service.hydrate();
+  for (let i = 0; i < 40; i += 1) {
+    if (fixture.service.getView().gatewayClaim?.state === 'succeeded') break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  assert.equal(seenAuthHeader, null);
+});
+
+test('claimGatewayKey enforces timeoutMs across slow response.text() body reads', async () => {
+  let capturedSignal = null;
+  const fetchImpl = async (_url, init) => {
+    capturedSignal = init.signal;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      text: () => new Promise((_resolve, reject) => {
+        const onAbort = () => {
+          const err = new Error('The operation was aborted');
+          err.name = 'AbortError';
+          reject(err);
+        };
+        if (init.signal.aborted) {
+          onAbort();
+          return;
+        }
+        init.signal.addEventListener('abort', onAbort, { once: true });
+      }),
+    };
+  };
+
+  await assert.rejects(
+    () => claimGatewayKey({
+      claimUrl: 'https://claim.corp.example',
+      username: 'E1001',
+      timeoutMs: 40,
+      maxRetries: 0,
+      sleep: noopSleep,
+      fetchImpl,
+    }),
+    (err) => {
+      assert.equal(err.code, 'IAM_GATEWAY_CLAIM_UNAVAILABLE');
+      return true;
+    },
+  );
+  assert.equal(capturedSignal?.aborted, true);
+});
