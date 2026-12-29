@@ -215,7 +215,7 @@ function sanitizeEmailHtmlInternal(rawHtml, preserveBlockedMarkers) {
     'body',
     [{
       name: 'style',
-      value: 'margin:0;padding:16px;',
+      value: 'margin:0;padding:20px 24px;',
     }],
     safeBodyChildren,
   );
@@ -232,18 +232,22 @@ function sanitizeEmailHtmlInternal(rawHtml, preserveBlockedMarkers) {
     ]),
     makeElement('style', [], [
       makeText(
-        ':root{color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#1f2329;--fmail-paper-muted:#52525b;--fmail-paper-border:#d4d4d8;--fmail-paper-code-bg:#f4f4f5;--fmail-paper-mark:#fef3c7;}'
-        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#1c1c1e;--fmail-paper-text:#e5e5e7;--fmail-paper-muted:#a1a1aa;--fmail-paper-border:#3f3f46;--fmail-paper-code-bg:#141416;--fmail-paper-mark:#5a4318;}}'
-        + ':root[data-fmail-paper="light"]{color-scheme:light;--fmail-paper-bg:#ffffff;--fmail-paper-text:#1f2329;--fmail-paper-muted:#52525b;--fmail-paper-border:#d4d4d8;--fmail-paper-code-bg:#f4f4f5;--fmail-paper-mark:#fef3c7;}'
-        + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#1c1c1e;--fmail-paper-text:#e5e5e7;--fmail-paper-muted:#a1a1aa;--fmail-paper-border:#3f3f46;--fmail-paper-code-bg:#141416;--fmail-paper-mark:#5a4318;}'
+        ':root{--fmail-paper-v2:1;color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
+        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}}'
+        + ':root[data-fmail-paper="light"]{color-scheme:light;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
+        + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}'
         + 'html{background:var(--fmail-paper-bg);}'
-        + 'body{background:var(--fmail-paper-bg);color:var(--fmail-paper-text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;}'
-        + 'a[data-fmail-blocked-link]{color:var(--fmail-paper-muted);text-decoration:underline dotted;cursor:not-allowed;}'
-        + 'span[data-fmail-blocked-img],img[data-fmail-blocked-img]{display:inline-flex;align-items:center;margin:2px 0;padding:2px 8px;border:1px dashed var(--fmail-paper-border);border-radius:4px;background:var(--fmail-paper-code-bg);font-size:12px;line-height:1.4;color:var(--fmail-paper-muted);}'
-        + 'blockquote{margin:8px 0;padding:4px 12px;border-left:3px solid var(--fmail-paper-border);color:var(--fmail-paper-muted);}'
-        + 'pre{overflow:auto;padding:8px;background:var(--fmail-paper-code-bg);border-radius:4px;}'
-        + 'mark{background:var(--fmail-paper-mark);color:inherit;}'
-        + 'table{border-collapse:collapse;max-width:100%;}',
+        + 'body{background:var(--fmail-paper-bg);color:var(--fmail-paper-text);font:14px/1.68 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;word-break:break-word;}'
+        + 'a[data-fmail-blocked-link]{color:var(--fmail-paper-accent);text-decoration:underline dotted;cursor:not-allowed;}'
+        + 'span[data-fmail-blocked-img],img[data-fmail-blocked-img]{display:inline-flex;align-items:center;margin:2px 0;padding:2px 8px;border:1px dashed var(--fmail-paper-border);border-radius:6px;background:var(--fmail-paper-code-bg);font-size:12px;line-height:1.45;color:var(--fmail-paper-muted);}'
+        + 'blockquote{margin:10px 0;padding:6px 14px;border-left:3px solid var(--fmail-paper-accent);background:var(--fmail-paper-code-bg);border-radius:0 6px 6px 0;color:var(--fmail-paper-muted);}'
+        + 'pre{overflow:auto;padding:10px 12px;background:var(--fmail-paper-code-bg);border:1px solid var(--fmail-paper-border);border-radius:6px;font-family:"SF Mono",Consolas,Menlo,monospace;font-size:12px;line-height:1.55;}'
+        + 'mark{background:var(--fmail-paper-mark);color:inherit;border-radius:2px;padding:0 2px;}'
+        + 'table{border-collapse:collapse;max-width:100%;margin:8px 0;}'
+        + 'th,td{border:1px solid var(--fmail-paper-border);padding:6px 10px;text-align:left;vertical-align:top;}'
+        + 'th{background:var(--fmail-paper-code-bg);font-weight:600;}'
+        + ':root[data-fmail-paper="dark"] [style*="color:#000"],:root[data-fmail-paper="dark"] [style*="color: #000"],:root[data-fmail-paper="dark"] [style*="color:black"],:root[data-fmail-paper="dark"] [style*="color: black"],:root[data-fmail-paper="dark"] [style*="color:#111"],:root[data-fmail-paper="dark"] [style*="color: #111"],:root[data-fmail-paper="dark"] [style*="color:#222"],:root[data-fmail-paper="dark"] [style*="color: #222"],:root[data-fmail-paper="dark"] [style*="color:#333"],:root[data-fmail-paper="dark"] [style*="color: #333"],:root[data-fmail-paper="dark"] [style*="color:#444"],:root[data-fmail-paper="dark"] [style*="color: #444"],:root[data-fmail-paper="dark"] [style*="color:#0f172a" i],:root[data-fmail-paper="dark"] [style*="color: #0f172a" i],:root[data-fmail-paper="dark"] [style*="color:#1f2937" i],:root[data-fmail-paper="dark"] [style*="color: #1f2937" i],:root[data-fmail-paper="dark"] [style*="color:#172b4d" i],:root[data-fmail-paper="dark"] [style*="color: #172b4d" i]{color:var(--fmail-paper-text) !important;}'
+        + ':root[data-fmail-paper="dark"] [style*="background-color:#fff" i],:root[data-fmail-paper="dark"] [style*="background-color: #fff" i],:root[data-fmail-paper="dark"] [style*="background-color:#f8fafc" i],:root[data-fmail-paper="dark"] [style*="background-color: #f8fafc" i],:root[data-fmail-paper="dark"] [style*="background-color:#f9fafb" i],:root[data-fmail-paper="dark"] [style*="background-color: #f9fafb" i]{background-color:transparent !important;}',
       ),
     ]),
   ]);
@@ -273,7 +277,7 @@ export function sanitizeEmailHtml(rawHtml) {
  * @returns {boolean}
  */
 export function needsSanitizedHtmlUpgrade(html) {
-  return typeof html === 'string' && html !== '' && !html.includes(':root[data-fmail-paper="light"]');
+  return typeof html === 'string' && html !== '' && !html.includes('--fmail-paper-v2');
 }
 
 /**

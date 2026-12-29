@@ -1,0 +1,376 @@
+import * as React from 'react';
+import { IconPlus, IconSliders } from './icons.tsx';
+import type { MailPriority, MailPriorityRule, MailSharedStore } from './types.ts';
+
+export interface PriorityRulesPanelProps {
+  store: MailSharedStore;
+}
+
+interface RecalcPreview {
+  dryRun: boolean;
+  evaluatedCount: number;
+  changedCount: number;
+  breakdown: { P0: number; P1: number; P2: number };
+  samples?: Array<{ messageId: string; subject: string; fromPriority: string | null; toPriority: string; source: string }>;
+  appliedAt?: string;
+}
+
+interface LatestReceipt {
+  receiptId: string;
+  evaluatedCount: number;
+  changedCount: number;
+  appliedAt: string;
+}
+
+function splitKeywords(raw: string): string[] {
+  return raw.split(/[,，\n]/u).map((s) => s.trim()).filter(Boolean);
+}
+
+export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
+  const [rules, setRules] = React.useState<MailPriorityRule[]>([]);
+  const [latestReceipt, setLatestReceipt] = React.useState<LatestReceipt | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [errorText, setErrorText] = React.useState('');
+
+  const [label, setLabel] = React.useState('');
+  const [mode, setMode] = React.useState<'fixed' | 'watch'>('watch');
+  const [targetPriority, setTargetPriority] = React.useState<MailPriority>('P1');
+  const [fromDomains, setFromDomains] = React.useState('');
+  const [fromEmails, setFromEmails] = React.useState('');
+  const [subjectKeywords, setSubjectKeywords] = React.useState('');
+  const [toOnly, setToOnly] = React.useState(false);
+
+  const [preview, setPreview] = React.useState<RecalcPreview | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  const loadRules = React.useCallback(async () => {
+    setLoading(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<{ rules: MailPriorityRule[]; latestReceipt: LatestReceipt | null }>('/priority-rules');
+      if (res.ok) {
+        setRules(res.data.rules);
+        setLatestReceipt(res.data.latestReceipt ?? null);
+      } else {
+        setErrorText('加载优先级规则失败');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [store]);
+
+  React.useEffect(() => {
+    void loadRules();
+  }, [loadRules]);
+
+  const handleCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const match = {
+      fromDomains: splitKeywords(fromDomains),
+      fromEmails: splitKeywords(fromEmails),
+      subjectKeywords: splitKeywords(subjectKeywords),
+      toOnly,
+    };
+    if (!label.trim()) {
+      setErrorText('请填写规则名称');
+      return;
+    }
+    if (match.fromDomains.length === 0 && match.fromEmails.length === 0 && match.subjectKeywords.length === 0) {
+      setErrorText('请至少填写域名、发件人或主题关键词之一');
+      return;
+    }
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<MailPriorityRule>('/priority-rules', {
+        method: 'POST',
+        body: JSON.stringify({
+          label: label.trim(),
+          mode,
+          targetPriority: mode === 'watch' ? 'P1' : targetPriority,
+          enabled: true,
+          match,
+        }),
+      });
+      if (res.ok) {
+        setLabel('');
+        setFromDomains('');
+        setFromEmails('');
+        setSubjectKeywords('');
+        setToOnly(false);
+        setPreview(null);
+        await loadRules();
+        store.announce('已新增优先级规则');
+      } else {
+        setErrorText('新增规则失败，请检查输入格式');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggle = async (rule: MailPriorityRule) => {
+    setBusy(true);
+    try {
+      const res = await store.apiFetch<MailPriorityRule>(`/priority-rules/${encodeURIComponent(rule.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !rule.enabled }),
+      });
+      if (res.ok) {
+        setPreview(null);
+        await loadRules();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (rule: MailPriorityRule) => {
+    setBusy(true);
+    try {
+      const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
+      if (res.ok) {
+        setPendingDeleteId(null);
+        setPreview(null);
+        await loadRules();
+        store.announce('已删除优先级规则');
+      } else {
+        setErrorText('删除规则失败，请稍后重试');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMove = async (rule: MailPriorityRule, direction: -1 | 1) => {
+    const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
+    const idx = group.findIndex((r) => r.id === rule.id);
+    const nextIdx = idx + direction;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= group.length) return;
+    const ids = group.map((r) => r.id);
+    [ids[idx], ids[nextIdx]] = [ids[nextIdx], ids[idx]];
+    setBusy(true);
+    try {
+      const res = await store.apiFetch('/priority-rules/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ mode: rule.mode, orderedIds: ids }),
+      });
+      if (res.ok) {
+        setPreview(null);
+        await loadRules();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecalc = async (dryRun: boolean) => {
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<RecalcPreview>('/priority-rules/recalculate', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun }),
+      });
+      if (res.ok) {
+        setPreview(res.data);
+        if (!dryRun) {
+          await loadRules();
+          store.announce(`已完成历史重算，更新 ${res.data.changedCount} 封邮件`);
+        }
+      } else {
+        setErrorText(dryRun ? '预览影响失败' : '应用重算失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fmail-wb-card" data-testid="fmail-priority-rules-panel">
+      <div className="fmail-wb-card-head">
+        <div>
+          <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+            <IconSliders size={15} />
+            <span>优先级规则</span>
+          </h3>
+          <p className="fmail-wb-item-meta">
+            固定规则优先（P0 仅在主送本人（To）时生效）；关注规则仅将 P2 提至 P1。
+          </p>
+        </div>
+        <div className="fmail-batch-actions">
+          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleRecalc(true)}>
+            预览影响
+          </button>
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-compact"
+            data-variant="accent"
+            disabled={busy || !preview || !preview.dryRun}
+            onClick={() => void handleRecalc(false)}
+          >
+            确认应用重算
+          </button>
+        </div>
+      </div>
+
+      {latestReceipt ? (
+        <div className="fmail-wb-item-meta">
+          上次重算：扫描 {latestReceipt.evaluatedCount} 封，更新 {latestReceipt.changedCount} 封（{new Date(latestReceipt.appliedAt).toLocaleString('zh-CN')}）
+        </div>
+      ) : null}
+
+      {preview ? (
+        <div className={preview.dryRun ? 'fmail-wb-conflict' : 'fmail-wb-item'} role="status">
+          <div className="fmail-wb-item-main">
+            <strong>
+              {preview.dryRun ? '重算预览：' : '已应用重算：'}
+              评估 {preview.evaluatedCount} 封，变更 {preview.changedCount} 封（P0 {preview.breakdown.P0} / P1 {preview.breakdown.P1} / P2 {preview.breakdown.P2}）
+            </strong>
+            {preview.samples && preview.samples.length > 0 ? (
+              <div className="fmail-wb-item-meta">
+                示例：{preview.samples.slice(0, 3).map((s) => `${s.subject || '（无主题）'}(${s.fromPriority ?? '新'}→${s.toPriority})`).join('；')}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+      <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleCreate(e)}>
+        <div className="fmail-form-row-stretch">
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="规则名称"
+            aria-label="规则名称"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+          <select
+            className="fmail-wb-select"
+            aria-label="规则模式"
+            value={mode}
+            onChange={(e) => {
+              const next = e.target.value === 'fixed' ? 'fixed' : 'watch';
+              setMode(next);
+              if (next === 'watch') setTargetPriority('P1');
+            }}
+          >
+            <option value="watch">关注提级（P2→P1）</option>
+            <option value="fixed">固定优先级</option>
+          </select>
+          {mode === 'fixed' ? (
+            <select
+              className="fmail-wb-select"
+              aria-label="目标优先级"
+              value={targetPriority}
+              onChange={(e) => setTargetPriority(e.target.value as MailPriority)}
+            >
+              <option value="P0">P0（需主送本人）</option>
+              <option value="P1">P1</option>
+              <option value="P2">P2</option>
+            </select>
+          ) : null}
+          <label className="fmail-wb-item-meta fmail-compose-sig-toggle">
+            <input type="checkbox" checked={toOnly} onChange={(e) => setToOnly(e.target.checked)} /> 仅主送本人（To）
+          </label>
+        </div>
+        <div className="fmail-form-row-stretch">
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="发件域名（逗号分隔）"
+            aria-label="发件域名"
+            value={fromDomains}
+            onChange={(e) => setFromDomains(e.target.value)}
+          />
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="发件人邮箱"
+            aria-label="发件人邮箱"
+            value={fromEmails}
+            onChange={(e) => setFromEmails(e.target.value)}
+          />
+          <input
+            className="fmail-wb-input fmail-wb-grow"
+            placeholder="主题关键词"
+            aria-label="主题关键词"
+            value={subjectKeywords}
+            onChange={(e) => setSubjectKeywords(e.target.value)}
+          />
+          <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
+            <IconPlus size={13} />
+            <span>添加规则</span>
+          </button>
+        </div>
+      </form>
+
+      {loading && rules.length === 0 ? (
+        <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载规则">
+          <div className="fmail-skeleton-line fmail-skeleton-md" />
+          <div className="fmail-skeleton-line fmail-skeleton-sm" />
+        </div>
+      ) : rules.length === 0 ? (
+        <div className="fmail-wb-item-meta">尚未配置自定义规则，当前使用系统默认优先级规则。</div>
+      ) : (
+        <ul className="fmail-wb-list" role="list">
+          {rules.map((rule) => {
+            const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
+            const pos = group.findIndex((r) => r.id === rule.id);
+            const isFirst = pos <= 0;
+            const isLast = pos < 0 || pos >= group.length - 1;
+            return (
+            <li key={rule.id} className="fmail-wb-item">
+              <div className="fmail-wb-item-main">
+                <span className="fmail-wb-item-title">
+                  <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{rule.targetPriority}</span>{' '}
+                  {rule.label}（{rule.mode === 'fixed' ? '固定' : '关注'}）
+                  {!rule.enabled ? <> <span className="fmail-badge">已停用</span></> : null}
+                </span>
+                <span className="fmail-wb-item-meta">
+                  {[
+                    rule.match.fromDomains.length ? `域名：${rule.match.fromDomains.join(',')}` : '',
+                    rule.match.fromEmails.length ? `发件人：${rule.match.fromEmails.join(',')}` : '',
+                    rule.match.subjectKeywords.length ? `主题：${rule.match.subjectKeywords.join(',')}` : '',
+                    rule.match.toOnly ? '仅主送本人' : '',
+                  ].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+              <div className="fmail-batch-actions">
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isFirst} onClick={() => void handleMove(rule, -1)}>上移</button>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isLast} onClick={() => void handleMove(rule, 1)}>下移</button>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(rule)}>
+                  {rule.enabled ? '停用' : '启用'}
+                </button>
+                {pendingDeleteId === rule.id ? (
+                  <>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="danger"
+                      disabled={busy}
+                      onClick={() => void handleDelete(rule)}
+                    >
+                      确认删除
+                    </button>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      onClick={() => setPendingDeleteId(null)}
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(rule.id)}>删除</button>
+                )}
+              </div>
+            </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}

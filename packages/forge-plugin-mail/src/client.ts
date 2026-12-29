@@ -1,23 +1,52 @@
 import * as React from 'react';
+import { injectPluginStyles, PluginErrorBoundary } from '@heluo/forge-ui/runtime';
+import fuiTokensCss from '@heluo/forge-ui/tokens.css';
+import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
+import { AttachmentLightbox } from './ui/AttachmentLightbox.tsx';
 import { Compose } from './ui/Compose.tsx';
+import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
+import { DraftsPanel } from './ui/DraftsPanel.tsx';
 import { FolderPicker } from './ui/FolderPicker.tsx';
+import { GlobalSearchModal } from './ui/GlobalSearchModal.tsx';
+import { KnowledgeWorkbench } from './ui/KnowledgeWorkbench.tsx';
+import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
+import { MAIL_AUTH_TURN_KEY, MailAuthTurnCard, mailAuthTurnDefinition, MailToolViewCard } from './ui/MailChatCards.tsx';
 import { MailList } from './ui/MailList.tsx';
+import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
+import { RecallModal } from './ui/RecallModal.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
 import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
-import type { BootstrapSnapshot, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
+import { TemplatesPanel } from './ui/TemplatesPanel.tsx';
+import { TodayWorkbench } from './ui/TodayWorkbench.tsx';
+import type { BootstrapSnapshot, MailPendingNavigation, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
 import listReaderCss from './ui/styles/list-reader.css';
 import composeCss from './ui/styles/compose.css';
 import overlaysCss from './ui/styles/overlays.css';
+import capsuleOverlayCss from './ui/styles/capsule-overlay.css';
+import workbenchCss from './ui/styles/workbench.css';
+import chatCardsCss from './ui/styles/chat-cards.css';
 
 export const PLUGIN_ID = '@heluo/forge-plugin-mail';
 export const MAIN_PANEL_KEY = 'forge-mail';
 export const SETTINGS_SECTION_ORDER = 58;
 export const SIDEBAR_ENTRY_ORDER = 30;
+export const COMPOSER_CAPSULE_ORDER = 25;
+export const QUICK_OVERLAY_ORDER = 80;
+export const MAIL_AUTH_TURN_TAIL_ORDER = 42;
+export const MAIL_TOOL_NAMES = [
+  'forge_mail_status',
+  'forge_mail_today',
+  'forge_mail_search',
+  'forge_mail_read_context',
+  'forge_mail_briefing',
+  'forge_mail_todos',
+  'forge_mail_knowledge',
+] as const;
 export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';
 const REACHABILITY_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
@@ -31,26 +60,29 @@ export const inject = ['slots', 'locale'];
  * not own. The `data-plugin-css` marker is the host-wide stylesheet contract.
  */
 export function injectMailStyles(): (() => void) | null {
-  if (typeof document === 'undefined') return null;
-  const existing = document.querySelector(`style[data-plugin-css="${STYLE_PLUGIN_CSS}"]`);
-  if (existing) return null;
-  const style = document.createElement('style');
-  style.dataset.plugin = PLUGIN_ID;
-  style.dataset.pluginCss = STYLE_PLUGIN_CSS;
-  style.textContent = [tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss].join('\n');
-  document.head.appendChild(style);
-  return () => {
-    style.remove();
-  };
+  return injectPluginStyles(
+    PLUGIN_ID,
+    STYLE_PLUGIN_CSS,
+    [fuiTokensCss, fuiPatternsCss, tokensCss, layoutCss, listReaderCss, composeCss, overlaysCss, capsuleOverlayCss, workbenchCss, chatCardsCss].join('\n'),
+  );
 }
 
-export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
+export function createMailStore(
+  apiBase = API_PREFIX,
+  hooks: {
+    openMailPanel?: () => boolean;
+    openPeerPanel?: (panelId: string) => boolean;
+    handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
+  } = {},
+): MailSharedStore {
   let snapshot: MailStoreSnapshot = {
     initialized: false,
     iamDenied: false,
     offline: false,
     bootstrap: null,
     statusMessage: '',
+    quickOverlayOpen: false,
+    pendingNavigation: null,
   };
   const listeners = new Set<() => void>();
 
@@ -215,6 +247,54 @@ export function createMailStore(apiBase = API_PREFIX): MailSharedStore {
         },
       });
     },
+    setActiveDraftCount(count) {
+      if (!snapshot.bootstrap) return;
+      const safeCount = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
+      if (snapshot.bootstrap.activeDraftCount === safeCount) return;
+      emit({
+        bootstrap: {
+          ...snapshot.bootstrap,
+          activeDraftCount: safeCount,
+        },
+      });
+    },
+    setQuickOverlayOpen(open) {
+      const next = Boolean(open);
+      if (Boolean(snapshot.quickOverlayOpen) === next) return;
+      emit({ quickOverlayOpen: next });
+    },
+    requestNavigation(nav: MailPendingNavigation) {
+      emit({ pendingNavigation: nav ?? null });
+    },
+    consumeNavigation() {
+      const current = snapshot.pendingNavigation ?? null;
+      if (current !== null) emit({ pendingNavigation: null });
+      return current;
+    },
+    openMailPanel() {
+      if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) return true;
+      emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
+      return false;
+    },
+    openPeerPanel(panelId: string) {
+      if (typeof hooks.openPeerPanel === 'function' && hooks.openPeerPanel(panelId)) return true;
+      emit({ statusMessage: '目标工作台暂未启用或无法跳转' });
+      return false;
+    },
+    async handoffToChatDraft(text: string) {
+      if (typeof hooks.handoffToChatDraft === 'function') {
+        return hooks.handoffToChatDraft(text);
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text);
+          return 'clipboard';
+        } catch {
+          return 'unavailable';
+        }
+      }
+      return 'unavailable';
+    },
     apiFetch,
   };
 }
@@ -242,6 +322,7 @@ interface SlotContext {
   layout?: {
     selectPanel?: (panelId: string | null) => void;
   };
+  inject?: (services: string[], callback: (scope: SlotContext) => void | (() => void)) => unknown;
   get?: (name: string) => unknown;
   effect?: (callback: () => void | (() => void)) => unknown;
   on?: (event: string, listener: () => void) => unknown;
@@ -280,8 +361,116 @@ function settingsOpenerFor(ctx: SlotContext): ((sectionId: string) => void) | nu
 export function apply(ctx: SlotContext): void {
   if (typeof ctx?.slots?.register !== 'function' || typeof ctx?.slots?.inject !== 'function') return;
 
-  const store = createMailStore(API_PREFIX);
+  let layoutRef: SlotContext['layout'] | null = null;
+  let conversationRef: { input?: { for?: (sid: string) => unknown; requestDraftInitialization?: (binding: unknown, payload: { prompt: string }) => unknown; setDraft?: (text: string) => unknown } } | null = null;
+  let sessionsRef: { getActiveSessionId?: () => string | null; activeSessionId?: string | null } | null = null;
+  let turnTailReady = false;
+  let uiConversationReady = false;
+  const toolShowsLoginButton = () => !(turnTailReady && uiConversationReady);
+
+  const openPeerPanel = (panelId: string): boolean => {
+    const candidate = layoutRef ?? (typeof ctx.get === 'function' ? (() => {
+      try {
+        return ctx.get('layout') as SlotContext['layout'] | null;
+      } catch {
+        return null;
+      }
+    })() : null);
+    if (candidate && typeof candidate.selectPanel === 'function') {
+      try {
+        candidate.selectPanel(panelId);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+  const openMailPanel = (): boolean => openPeerPanel(MAIN_PANEL_KEY);
+
+  // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
+  const handoffToChatDraft = async (text: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+    const payload = String(text ?? '');
+    if (!payload) return 'unavailable';
+    try {
+      const inputSvc = conversationRef?.input;
+      const activeSid = typeof sessionsRef?.getActiveSessionId === 'function'
+        ? sessionsRef.getActiveSessionId()
+        : (sessionsRef?.activeSessionId ?? null);
+      if (inputSvc && activeSid && typeof inputSvc.for === 'function') {
+        const target = inputSvc.for(activeSid) as { setDraft?: (t: string) => unknown; requestDraftInitialization?: (p: { prompt: string }) => unknown } | null;
+        if (target && typeof target.setDraft === 'function') {
+          target.setDraft(payload);
+          return 'draft';
+        }
+        if (target && typeof target.requestDraftInitialization === 'function') {
+          target.requestDraftInitialization({ prompt: payload });
+          return 'draft';
+        }
+      }
+      if (inputSvc && typeof inputSvc.setDraft === 'function') {
+        inputSvc.setDraft(payload);
+        return 'draft';
+      }
+    } catch {
+      // Fall through to clipboard fallback.
+    }
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(payload);
+        return 'clipboard';
+      } catch {
+        return 'unavailable';
+      }
+    }
+    return 'unavailable';
+  };
+
+  const store = createMailStore(API_PREFIX, { openMailPanel, openPeerPanel, handoffToChatDraft });
   const openSettings = settingsOpenerFor(ctx);
+  const cleanupListeners: Array<() => void> = [];
+  if (typeof ctx.inject === 'function') {
+    try {
+      const disposeLayout = ctx.inject(['layout'], (scope) => {
+        layoutRef = scope?.layout ?? null;
+        return () => {
+          if (layoutRef === (scope?.layout ?? null)) layoutRef = null;
+        };
+      });
+      if (typeof disposeLayout === 'function') cleanupListeners.push(disposeLayout as () => void);
+    } catch {
+      // Optional layout service missing: keep graceful fallback.
+    }
+    try {
+      const disposeConv = ctx.inject(['conversation', 'sessions'], (scope) => {
+        const s = scope as unknown as { conversation?: typeof conversationRef; sessions?: typeof sessionsRef };
+        conversationRef = s?.conversation ?? null;
+        sessionsRef = s?.sessions ?? null;
+        return () => {
+          if (conversationRef === (s?.conversation ?? null)) conversationRef = null;
+          if (sessionsRef === (s?.sessions ?? null)) sessionsRef = null;
+        };
+      });
+      if (typeof disposeConv === 'function') cleanupListeners.push(disposeConv as () => void);
+    } catch {
+      // Optional conversation draft bridge unavailable.
+    }
+    try {
+      const disposeUiConv = ctx.inject(['uiConversation'], (scope) => {
+        const events = (scope as unknown as { uiConversation?: { events?: { register?: (def: unknown) => unknown } } })?.uiConversation?.events;
+        if (!events || typeof events.register !== 'function') return undefined;
+        const disposeNode = events.register(mailAuthTurnDefinition);
+        uiConversationReady = true;
+        return () => {
+          uiConversationReady = false;
+          if (typeof disposeNode === 'function') (disposeNode as () => void)();
+        };
+      });
+      if (typeof disposeUiConv === 'function') cleanupListeners.push(disposeUiConv as () => void);
+    } catch {
+      // Optional uiConversation service unavailable.
+    }
+  }
   let mounted = false;
   let disposed = false;
   let checking = false;
@@ -345,15 +534,60 @@ export function apply(ctx: SlotContext): void {
     const active = typeof props?.usePanelInfo === 'function'
       ? activePanelId === MAIN_PANEL_KEY
       : true;
-    return React.createElement(App, {
-      store,
-      panelActive: active,
-      onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
-    });
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件界面加载异常，请重试' },
+      React.createElement(App, {
+        store,
+        panelActive: active,
+        onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
+      }),
+    );
   }
 
   function SettingsSection() {
-    return React.createElement(Settings, { store });
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件设置加载异常，请重试' },
+      React.createElement(Settings, { store }),
+    );
+  }
+
+  function CapsuleEntry() {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件' },
+      React.createElement(ComposerCapsule, { store }),
+    );
+  }
+
+  function QuickOverlayEntry() {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件速览加载异常' },
+      React.createElement(QuickOverlay, { store }),
+    );
+  }
+
+  function AuthTurnTailEntry(props: { turn?: { data?: { get?: (key: string) => unknown } } }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件登录引导加载异常' },
+      React.createElement(MailAuthTurnCard, { store, turn: props?.turn }),
+    );
+  }
+
+  function ToolViewEntry(props: { block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> }; phase?: string }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件卡片加载异常' },
+      React.createElement(MailToolViewCard, {
+        store,
+        block: props?.block,
+        phase: props?.phase,
+        showLoginButton: toolShowsLoginButton(),
+      }),
+    );
   }
 
   function injectSlot(name: string, setup: () => void | (() => void), optional = false): void {
@@ -400,6 +634,43 @@ export function apply(ctx: SlotContext): void {
       name: 'sidebar.panellist.trailing',
       id: MAIN_PANEL_KEY,
     }, SidebarTrailingBadge), true);
+
+    injectSlot('conversation.input.left', () => ctx.slots!.register({
+      name: 'conversation.input.left',
+      id: MAIN_PANEL_KEY,
+      order: COMPOSER_CAPSULE_ORDER,
+      label: '小原邮件',
+    }, CapsuleEntry), true);
+
+    injectSlot('shell.overlay', () => ctx.slots!.register({
+      name: 'shell.overlay',
+      id: MAIN_PANEL_KEY,
+      order: QUICK_OVERLAY_ORDER,
+    }, QuickOverlayEntry), true);
+
+    injectSlot('conversation.chat.turnTail', () => {
+      const dispose = ctx.slots!.register({
+        name: 'conversation.chat.turnTail',
+        id: MAIL_AUTH_TURN_KEY,
+        order: MAIL_AUTH_TURN_TAIL_ORDER,
+      }, AuthTurnTailEntry);
+      turnTailReady = true;
+      return () => {
+        turnTailReady = false;
+        if (typeof dispose === 'function') dispose();
+      };
+    }, true);
+
+    for (const toolName of MAIL_TOOL_NAMES) {
+      injectSlot('tool.call.toolview', () => ctx.slots!.register({
+        name: 'tool.call.toolview',
+        key: toolName,
+      }, ToolViewEntry), true);
+    }
+
+    // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
+    // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
+    void store.refreshBootstrap();
   }
 
   function unmountSlots(): void {
@@ -457,7 +728,6 @@ export function apply(ctx: SlotContext): void {
   // Fail-closed: zero UI slots or styles until webmail reachability is confirmed.
   void refreshAvailability(false);
 
-  const cleanupListeners: Array<() => void> = [];
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     const onOnline = () => {
       clearRetry();
@@ -469,16 +739,24 @@ export function apply(ctx: SlotContext): void {
       store.setOffline(true);
       scheduleRetry();
     };
+    const onFocus = () => {
+      if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onFocus);
     cleanupListeners.push(() => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      window.removeEventListener('focus', onFocus);
     });
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     const onVisibility = () => {
-      if (!document.hidden) void refreshAvailability(!mounted || store.getSnapshot().offline);
+      if (!document.hidden) {
+        void refreshAvailability(!mounted || store.getSnapshot().offline);
+        if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     cleanupListeners.push(() => {
@@ -514,4 +792,26 @@ export function apply(ctx: SlotContext): void {
   }
 }
 
-export { App, Compose, FolderPicker, MailList, Reader, RecipientPicker, SendJobStatus, Settings };
+export {
+  App,
+  AttachmentLightbox,
+  Compose,
+  ComposerCapsule,
+  DraftsPanel,
+  FolderPicker,
+  GlobalSearchModal,
+  KnowledgeWorkbench,
+  MailAuthOnboardingCard,
+  MailAuthTurnCard,
+  MailList,
+  MailToolViewCard,
+  QuickOverlay,
+  Reader,
+  RecallModal,
+  RecipientPicker,
+  SendJobStatus,
+  Settings,
+  TemplatesPanel,
+  TodayWorkbench,
+  mailAuthTurnDefinition,
+};

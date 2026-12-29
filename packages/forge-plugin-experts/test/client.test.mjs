@@ -420,19 +420,22 @@ test('client single bundle registers settings.section, keeps production @ trigge
     };
 
     exported.apply(ctx);
-    assert.equal(registeredSections.length, 4);
+    assert.equal(registeredSections.length, 5);
     assert.equal(registeredSections[0].meta.name, 'settings.section');
     assert.equal(registeredSections[0].meta.id, 'forge-experts');
+    assert.equal(registeredSections[0].meta.order, 26);
     assert.equal(registeredSections[0].meta.label(), '专家智能体');
-    assert.equal(registeredSections[1].meta.name, 'sidebar.footer.action');
-    assert.equal(registeredSections[2].meta.name, 'shell.overlay');
-    assert.equal(registeredSections[3].meta.name, 'chat.taskCard');
-    assert.equal(registeredSections[3].meta.id, 'forge-experts-task-card');
-    assert.equal(registeredSections[3].meta.label(), '专家任务状态');
+    assert.equal(registeredSections[1].meta.name, 'settings.section.icon');
+    assert.equal(registeredSections[1].meta.id, 'forge-experts');
+    assert.equal(registeredSections[2].meta.name, 'sidebar.footer.action');
+    assert.equal(registeredSections[3].meta.name, 'shell.overlay');
+    assert.equal(registeredSections[4].meta.name, 'chat.taskCard');
+    assert.equal(registeredSections[4].meta.id, 'forge-experts-task-card');
+    assert.equal(registeredSections[4].meta.label(), '专家任务状态');
     assert.equal(triggerCalled, false, 'production @ trigger must remain closed by default');
 
     for (const fn of disposers) fn();
-    assert.equal(disposedCount, 4, 'all slot registrations must be released through the Cordis effect');
+    assert.equal(disposedCount, 5, 'all slot registrations must be released through the Cordis effect');
   } finally {
     restore();
   }
@@ -3368,7 +3371,7 @@ test('conversation.input.right slot is gated by isolatedMentionsPreview/dispatch
         assert.equal(pickerEntry.meta.order, 10);
       }
       for (const fn of disposers) fn();
-      assert.equal(disposedCount, expectPicker ? 5 : 4, `${label} mode must release every slot registration`);
+      assert.equal(disposedCount, expectPicker ? 6 : 5, `${label} mode must release every slot registration`);
     }
   } finally {
     restore();
@@ -5696,7 +5699,7 @@ test('UX/UI polish & PR #899 review fixes: DSH tokens, shared SSE bus, nested Es
   assert.doesNotMatch(clientSource, /--dsw-success-(?:soft|border)/u, 'legacy --dsw-success-soft/border tokens must not precede DSH alias tokens');
   assert.match(clientSource, /--dsw-alias-label-primary/u);
   assert.match(clientSource, /--dsw-radius-xl/u);
-  assert.match(clientSource, /--dsw-elevation-card/u);
+  assert.match(clientSource, /--dsw-elevation-soft/u);
   assert.doesNotMatch(clientSource, /专家 @ 候选投影/u, 'EXPERT_MENTIONS_DISABLED copy must align with V1.1.0');
 
   const eventSources = [];

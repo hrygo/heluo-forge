@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 5;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -31,8 +31,39 @@ export const STAGE1_TABLES = Object.freeze([
   'mail_audit_event',
 ]);
 
+export const STAGE3_TABLES = Object.freeze([
+  'mail_triage',
+  'mail_todo',
+  'mail_knowledge_card',
+  'mail_priority_rule',
+  'mail_priority_history_receipt',
+]);
+
+export const STAGE2_4_TABLES = Object.freeze([
+  'mail_daily_report',
+  'mail_daily_report_email',
+  'mail_commitment',
+  'mail_commitment_receipt',
+]);
+
+export const STAGE5_TABLES = Object.freeze([
+  'mail_recall_request',
+  'mail_template',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
+  'mail_recall_request',
+  'mail_template',
+  'mail_commitment_receipt',
+  'mail_commitment',
+  'mail_daily_report_email',
+  'mail_daily_report',
+  'mail_triage',
+  'mail_todo',
+  'mail_knowledge_card',
+  'mail_priority_rule',
+  'mail_priority_history_receipt',
   'mail_sent_evidence',
   'mail_send_attempt',
   'mail_send_job',
@@ -303,5 +334,270 @@ export function migrateV1ToV2(db) {
   }
   if (!existingCols.has('attachments_json')) {
     db.exec("ALTER TABLE mail_message ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(attachments_json) = 1)");
+  }
+}
+
+export const SCHEMA_V3_DDL = `
+CREATE TABLE IF NOT EXISTS mail_triage (
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'P2' CHECK(priority IN ('P0', 'P1', 'P2')),
+  priority_source TEXT NOT NULL DEFAULT 'system_default',
+  priority_rule_id TEXT,
+  triage_state TEXT NOT NULL DEFAULT 'open' CHECK(triage_state IN ('open', 'done', 'snoozed', 'archived')),
+  previous_state TEXT CHECK(previous_state IS NULL OR previous_state IN ('open', 'done', 'snoozed', 'archived')),
+  snooze_until TEXT,
+  undo_expires_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, message_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_todo (
+  todo_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  message_id TEXT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'done', 'dismissed')),
+  priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high', 'normal', 'low')),
+  due_date TEXT,
+  provenance TEXT NOT NULL DEFAULT 'manual' CHECK(provenance IN ('manual', 'ai_assisted', 'briefing')),
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, todo_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_knowledge_card (
+  card_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK(kind IN ('fact', 'decision', 'contact_note', 'process', 'summary')),
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags_json) = 1),
+  source_message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'confirmed', 'archived')),
+  provenance TEXT NOT NULL DEFAULT 'manual' CHECK(provenance IN ('manual', 'ai_assisted')),
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, card_id),
+  FOREIGN KEY(account_id, source_message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_priority_rule (
+  rule_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  mode TEXT NOT NULL CHECK(mode IN ('fixed', 'watch')),
+  target_priority TEXT NOT NULL CHECK(target_priority IN ('P0', 'P1', 'P2')),
+  ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+  match_json TEXT NOT NULL CHECK(json_valid(match_json) = 1),
+  label TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, rule_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_priority_history_receipt (
+  receipt_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  evaluated_count INTEGER NOT NULL CHECK(evaluated_count >= 0),
+  changed_count INTEGER NOT NULL CHECK(changed_count >= 0),
+  rule_snapshot_hash TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_triage_acct_state_prio ON mail_triage(account_id, triage_state, priority);
+CREATE INDEX IF NOT EXISTS idx_mail_todo_acct_status_due ON mail_todo(account_id, status, due_date);
+CREATE INDEX IF NOT EXISTS idx_mail_knowledge_acct_status ON mail_knowledge_card(account_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_priority_rule_acct_ord ON mail_priority_rule(account_id, mode, ordinal ASC);
+`;
+
+/**
+ * Forward idempotent migration v2 -> v3: adds Stage 3 STRICT tables for triage,
+ * todos, knowledge cards, priority rules, and recalculation receipts.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV2ToV3(db) {
+  db.exec(SCHEMA_V3_DDL);
+}
+
+export const SCHEMA_V4_DDL = `
+CREATE TABLE IF NOT EXISTS mail_daily_report (
+  run_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  report_date TEXT NOT NULL,
+  batch_seq INTEGER NOT NULL CHECK(batch_seq >= 1),
+  status TEXT NOT NULL CHECK(status IN ('ready', 'empty', 'failed')),
+  cursor_start_seq INTEGER CHECK(cursor_start_seq IS NULL OR cursor_start_seq >= 0),
+  cursor_end_seq INTEGER CHECK(cursor_end_seq IS NULL OR cursor_end_seq >= 0),
+  report_hash TEXT NOT NULL,
+  headline TEXT NOT NULL DEFAULT '',
+  counts_json TEXT NOT NULL CHECK(json_valid(counts_json) = 1),
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json) = 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, run_id),
+  UNIQUE(account_id, report_date, batch_seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_daily_report_email (
+  run_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  level TEXT NOT NULL CHECK(level IN ('P0', 'P1', 'P2')),
+  has_risk INTEGER NOT NULL DEFAULT 0 CHECK(has_risk IN (0, 1)),
+  has_gap INTEGER NOT NULL DEFAULT 0 CHECK(has_gap IN (0, 1)),
+  summary_json TEXT NOT NULL CHECK(json_valid(summary_json) = 1),
+  PRIMARY KEY(account_id, run_id, message_id),
+  FOREIGN KEY(account_id, run_id) REFERENCES mail_daily_report(account_id, run_id) ON DELETE RESTRICT,
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_commitment (
+  commitment_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  source_message_id TEXT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK(status IN ('active', 'waiting', 'completed', 'cancelled')),
+  deadline_date TEXT,
+  next_follow_up_at TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, commitment_id),
+  FOREIGN KEY(account_id, source_message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_commitment_receipt (
+  receipt_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  commitment_id TEXT NOT NULL,
+  recipient_email TEXT NOT NULL,
+  recipient_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'pending_confirmation', 'confirmed', 'waived')),
+  receipt_message_id TEXT,
+  matched_by TEXT NOT NULL DEFAULT 'manual' CHECK(matched_by IN ('manual', 'direct_reply', 'delegate_cc', 'references_thread')),
+  note TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, commitment_id, recipient_email),
+  FOREIGN KEY(account_id, commitment_id) REFERENCES mail_commitment(account_id, commitment_id) ON DELETE RESTRICT,
+  FOREIGN KEY(account_id, receipt_message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_daily_report_acct_date ON mail_daily_report(account_id, report_date DESC, batch_seq DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_daily_report_email_msg ON mail_daily_report_email(account_id, message_id);
+CREATE INDEX IF NOT EXISTS idx_mail_commitment_acct_status_due ON mail_commitment(account_id, status, deadline_date);
+CREATE INDEX IF NOT EXISTS idx_mail_commitment_receipt_commit ON mail_commitment_receipt(account_id, commitment_id, status);
+`;
+
+/**
+ * Forward idempotent migration v3 -> v4: adds Stage 2/4 STRICT tables for
+ * persisted daily briefings and outbound commitment receipt tracking, plus
+ * additive columns on `mail_settings` (signature, local internal domains) and
+ * `mail_todo` (3-view lifecycle bucket, waiting_on, planned_for, snoozed_until).
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV3ToV4(db) {
+  db.exec(SCHEMA_V4_DDL);
+
+  const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => c.name));
+  if (!settingsCols.has('signature_text')) {
+    db.exec("ALTER TABLE mail_settings ADD COLUMN signature_text TEXT NOT NULL DEFAULT ''");
+  }
+  if (!settingsCols.has('internal_domains_json')) {
+    db.exec("ALTER TABLE mail_settings ADD COLUMN internal_domains_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(internal_domains_json) = 1)");
+  }
+
+  const todoCols = new Set(db.prepare('PRAGMA table_info(mail_todo)').all().map((c) => c.name));
+  if (!todoCols.has('lifecycle_bucket')) {
+    db.exec("ALTER TABLE mail_todo ADD COLUMN lifecycle_bucket TEXT NOT NULL DEFAULT 'active' CHECK(lifecycle_bucket IN ('active', 'waiting'))");
+  }
+  if (!todoCols.has('waiting_on')) {
+    db.exec("ALTER TABLE mail_todo ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''");
+  }
+  if (!todoCols.has('waiting_since')) {
+    db.exec('ALTER TABLE mail_todo ADD COLUMN waiting_since TEXT');
+  }
+  if (!todoCols.has('planned_for')) {
+    db.exec('ALTER TABLE mail_todo ADD COLUMN planned_for TEXT');
+  }
+  if (!todoCols.has('snoozed_until')) {
+    db.exec('ALTER TABLE mail_todo ADD COLUMN snoozed_until TEXT');
+  }
+}
+
+/**
+ * Forward idempotent migration v4 -> v5: adds STRICT tables for post-send
+ * recall approval requests and user-defined plain-text templates.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export const SCHEMA_V5_DDL = `
+CREATE TABLE IF NOT EXISTS mail_recall_request (
+  recall_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  message_id TEXT NOT NULL,
+  server_mid TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending_approval', 'cancelled', 'recalled', 'failed_known', 'recall_unverified')),
+  recipients_result_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipients_result_json) = 1),
+  error_code TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, recall_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS mail_template (
+  template_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'custom' CHECK(category IN ('office', 'notice', 'minutes', 'business', 'custom')),
+  subject_prefix TEXT NOT NULL DEFAULT '',
+  body_template TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, template_id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_recall_acct_msg ON mail_recall_request(account_id, message_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_template_acct_updated ON mail_template(account_id, updated_at DESC);
+`;
+
+export function migrateV4ToV5(db) {
+  db.exec(SCHEMA_V5_DDL);
+}
+
+/**
+ * Lazily ensure optional FTS5 trigram virtual table. Falls back cleanly when
+ * the SQLite build lacks FTS5 or the trigram tokenizer.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ * @returns {{ available: boolean }}
+ */
+export function ensureFtsTable(db) {
+  try {
+    db.exec(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS mail_message_fts USING fts5(
+         account_id UNINDEXED,
+         message_id UNINDEXED,
+         subject,
+         from_name,
+         from_addr,
+         snippet,
+         body_text,
+         tokenize = 'trigram'
+       )`,
+    );
+    return { available: true };
+  } catch {
+    return { available: false };
   }
 }

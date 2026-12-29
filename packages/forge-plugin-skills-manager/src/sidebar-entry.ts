@@ -45,13 +45,19 @@ export const sidebarEntryCss = `
 .dssm-bundle-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 `;
 
-export function ensureSidebarEntryStyle(): void {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(SIDEBAR_ENTRY_STYLE_ID) !== null) return;
+export function ensureSidebarEntryStyle(): () => void {
+  if (typeof document === "undefined") return () => {};
+  if (document.getElementById(SIDEBAR_ENTRY_STYLE_ID) !== null) return () => {};
   const style = document.createElement("style");
   style.id = SIDEBAR_ENTRY_STYLE_ID;
   style.textContent = sidebarEntryCss;
   (document.head ?? document.documentElement).appendChild(style);
+  let removed = false;
+  return () => {
+    if (removed) return;
+    removed = true;
+    style.remove?.();
+  };
 }
 
 export function SkillSidebarIcon(props?: { size?: number }) {
@@ -198,7 +204,7 @@ export function setupSidebarEntry(
   ctx: ClientContext,
   options: SetupSidebarEntryOptions
 ): SidebarEntryController {
-  ensureSidebarEntryStyle();
+  const disposeStyle = ensureSidebarEntryStyle();
   if (!ctx.locale) {
     return {
       getLocation: () => "settings",
@@ -210,7 +216,7 @@ export function setupSidebarEntry(
       canOpenPanel: () => false,
       openPanel: () => false,
       subscribe: () => () => {},
-      destroy: () => {},
+      destroy: () => { disposeStyle(); },
     };
   }
   const { callApi, headers, renderPanel, ns } = options;
@@ -402,6 +408,7 @@ export function setupSidebarEntry(
       if (destroyed) return;
       // 让在途初始化请求和保存失败的回滚失效，避免卸载后重新注册或通知。
       destroyed = true;
+      disposeStyle();
       epoch++;
       layoutService = undefined;
       if (offRow) {

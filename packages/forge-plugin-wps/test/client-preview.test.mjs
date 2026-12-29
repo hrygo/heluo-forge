@@ -588,7 +588,7 @@ test('设置区样式对齐 DSH 原生 Token，零硬编码色值与废弃变量
 
   for (const token of [
     '--dsw-alias-settings-card-fill', '--dsw-alias-settings-card-stroke',
-    '--dsw-alias-bg-layer-2', '--dsw-alias-border-l2', '--dsw-alias-border-l3', '--dsw-alias-border-l4',
+    '--dsw-alias-bg-skeleton', '--dsw-alias-border-l2', '--dsw-alias-border-l3', '--dsw-alias-border-l4',
     '--dsw-alias-button-primary-fill', '--dsw-alias-button-primary-hover', '--dsw-alias-button-floating-hover',
     '--dsw-alias-label-primary', '--dsw-alias-label-primary-foreground', '--dsw-alias-label-secondary', '--dsw-alias-label-tertiary',
     '--dsw-alias-state-business-primary', '--dsw-alias-state-success-primary',

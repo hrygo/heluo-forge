@@ -27,16 +27,72 @@ export interface BootstrapSnapshot {
     supportsSentLookup: boolean;
     supportsOab: boolean;
     supportsReadState?: boolean;
+    supportsAttachmentDownload?: boolean;
+    supportsRecall?: boolean;
   };
   settings: MailSettings | null;
   sync: { inFlight: boolean };
   unreadCount?: number | null;
+  activeDraftCount?: number;
+  legacyConflict?: { detected: boolean; pluginId: string | null };
+}
+
+export type MailWorkspaceTab = 'mail' | 'today' | 'todos' | 'knowledge';
+
+export interface MailPendingNavigation {
+  view?: MailWorkspaceTab;
+  messageId?: string;
+  draftId?: string;
+  folderId?: string;
+  todaySubTab?: 'today' | 'waiting' | 'following';
+  openBriefing?: boolean;
+  composeReplyMessageId?: string;
+  openComposeNew?: boolean;
+  openDrafts?: boolean;
+}
+
+export interface QuickSummaryItem {
+  id: string;
+  folderId: string;
+  subject: string;
+  from: { name: string; email: string };
+  receivedAt: string;
+  isRead: boolean;
+  priority?: MailPriority;
+  hasAttachment?: boolean;
+  replied?: boolean;
+  direction?: 'inbound' | 'outbound';
+}
+
+export interface RelayBannerSnapshot {
+  kind: 'confirmation' | 'job';
+  id: string;
+  draftId: string;
+  state: string;
+  label: string;
+  cancelBefore: string | null;
+}
+
+export interface QuickSummarySnapshot {
+  counts: {
+    unreadClean: number;
+    priorityUnread?: number;
+    activeDrafts: number;
+    pendingConfirmations: number;
+    activeJobs: number;
+    outstandingCommitments?: number;
+  };
+  briefingHeadline?: string;
+  relayBanner: RelayBannerSnapshot | null;
+  items: QuickSummaryItem[];
 }
 
 export interface MailSettings {
   syncIntervalSec: number;
   oabSyncIntervalSec: number;
   undoDelayMs: number;
+  signatureText?: string;
+  internalDomains?: string[];
   updatedAt: string | null;
 }
 
@@ -57,10 +113,73 @@ export interface MailAttachmentMeta {
   kind: 'attachment' | 'inline' | 'trs';
 }
 
+export type MailPriority = 'P0' | 'P1' | 'P2';
+export type MailTriageState = 'open' | 'done' | 'snoozed' | 'archived';
+
+export interface MailPriorityRule {
+  id: string;
+  mode: 'fixed' | 'watch';
+  targetPriority: MailPriority;
+  ordinal: number;
+  enabled: boolean;
+  match: {
+    fromDomains: string[];
+    fromEmails: string[];
+    subjectKeywords: string[];
+    toOnly: boolean;
+  };
+  label: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailThreadItem {
+  id: string;
+  folderId: string;
+  from: { name: string; email: string };
+  subject: string;
+  snippet: string;
+  receivedAt: string;
+  isRead: boolean;
+  spamState: 'clean' | 'spam' | 'unknown';
+  direction: 'inbound' | 'outbound';
+  priority: MailPriority;
+  triageState: MailTriageState;
+}
+
+export interface MailRecallRecipientResult {
+  emailAddress: string;
+  status: number;
+  label?: string;
+}
+
+export interface MailRecallRequest {
+  id: string;
+  messageId: string;
+  state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'recall_unverified' | 'cancelled';
+  recipientsResult: MailRecallRecipientResult[];
+  errorCode: string | null;
+  requestedAt: string;
+  updatedAt: string;
+}
+
+export interface MailTemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  category?: string;
+  subjectPrefix?: string;
+  bodyTemplate?: string;
+  version?: number;
+  source: 'builtin' | 'custom';
+  updatedAt?: string;
+}
+
 export interface MailListItem {
   id: string;
   folderId: string;
   spamState: 'clean' | 'spam' | 'unknown';
+  direction?: 'inbound' | 'outbound';
   isRead: boolean;
   from: { name: string; email: string };
   toSummary?: string;
@@ -69,12 +188,19 @@ export interface MailListItem {
   snippet: string;
   receivedAt: string;
   hasHtml: boolean;
+  priority?: MailPriority;
+  prioritySource?: string;
+  triageState?: MailTriageState;
+  threadId?: string | null;
+  threadCount?: number;
+  replied?: boolean;
 }
 
 export interface MailDetail {
   id: string;
   folderId: string;
   spamState: 'clean' | 'spam' | 'unknown';
+  direction?: 'inbound' | 'outbound';
   isRead: boolean;
   from: { name: string; email: string };
   to: unknown[];
@@ -84,6 +210,81 @@ export interface MailDetail {
   bodyView: { kind: 'html'; sanitizedHtml: string } | { kind: 'text'; text: string };
   hasAttachment?: boolean;
   attachments?: MailAttachmentMeta[];
+  priority?: MailPriority;
+  prioritySource?: string;
+  triageState?: MailTriageState;
+  snoozeUntil?: string | null;
+  undoExpiresAt?: string | null;
+  threadId?: string | null;
+  replied?: boolean;
+  recall?: MailRecallRequest | null;
+}
+
+export interface MailCommitmentReceipt {
+  id: string;
+  commitmentId: string;
+  recipientEmail: string;
+  recipientName: string;
+  status: 'pending' | 'pending_confirmation' | 'confirmed' | 'waived';
+  receiptMessageId: string | null;
+  receiptSubject: string | null;
+  receiptReceivedAt: string | null;
+  matchedBy: 'manual' | 'direct_reply' | 'delegate_cc' | 'references_thread';
+  note: string;
+  updatedAt: string;
+}
+
+export interface MailCommitmentItem {
+  id: string;
+  sourceMessageId: string | null;
+  sourceSubject: string | null;
+  sourceFolderId: string | null;
+  title: string;
+  status: 'active' | 'waiting' | 'completed' | 'cancelled';
+  deadlineDate: string | null;
+  nextFollowUpAt: string | null;
+  notes: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  reminderTier: 'overdue' | 'due_today' | 'd1' | 'd3' | 'd7' | 'scheduled' | 'none';
+  receipts: MailCommitmentReceipt[];
+  counts: {
+    total: number;
+    confirmed: number;
+    pendingConfirmation: number;
+    pending: number;
+    waived: number;
+  };
+  canComplete: boolean;
+}
+
+export interface MailBriefingInsight {
+  available: boolean;
+  runId?: string;
+  reportDate?: string;
+  batchSeq?: number;
+  level?: MailPriority;
+  hasRisk?: boolean;
+  hasGap?: boolean;
+  summary?: string;
+  risk?: string;
+  evidenceGaps?: string[];
+  deadlines?: string[];
+}
+
+export interface MailSafeEntity {
+  kind: 'dop_req' | 'gitee_ref';
+  value: string;
+  label: string;
+  repo?: string;
+  number?: number;
+}
+
+export interface MailSenderDomainScope {
+  scope: 'internal' | 'external' | 'unconfigured';
+  domain: string;
+  label: string;
 }
 
 export interface SuggestCandidate {
@@ -114,6 +315,8 @@ export interface SendJobSnapshot {
   draftId: string;
   revision: number;
   errorCode: string | null;
+  subject?: string;
+  recipientCount?: number;
 }
 
 export interface DraftSnapshot {
@@ -121,6 +324,7 @@ export interface DraftSnapshot {
   kind: 'new' | 'reply' | 'reply_all' | 'forward';
   revision: number;
   state: 'active' | 'cancelled';
+  from?: string;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -137,6 +341,8 @@ export interface DraftListItem {
   state: 'active' | 'cancelled';
   lockedByJobId?: string | null;
   subject: string;
+  toSummary?: string;
+  snippet?: string;
   updatedAt: string;
 }
 
@@ -209,6 +415,10 @@ export interface MailStoreSnapshot {
   offline: boolean;
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
+  quickOverlayOpen?: boolean;
+  pendingNavigation?: MailPendingNavigation | null;
+  priorityUnreadCount?: number;
+  outstandingCommitmentsCount?: number;
 }
 
 export interface MailSharedStore {
@@ -220,5 +430,12 @@ export interface MailSharedStore {
   announce(message: string): void;
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
+  setActiveDraftCount?(count: number): void;
+  setQuickOverlayOpen?(open: boolean): void;
+  requestNavigation?(nav: MailPendingNavigation): void;
+  consumeNavigation?(): MailPendingNavigation | null;
+  openMailPanel?(): boolean;
+  openPeerPanel?(panelId: string): boolean;
+  handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
 }

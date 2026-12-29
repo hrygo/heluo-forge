@@ -1237,3 +1237,113 @@ test('Stage 1.x XT5: pagination cursor, attachment normalization (regular/inline
   assert.deepEqual(res, { ok: true });
   assert.equal(seenBodies.filter((x) => x.func === 'mbox:updateMessageInfos').length, 2);
 });
+
+test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC honesty, and single-shot recallMessage2', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_att',
+        cookieString: 'Coremail.sid=sid_att',
+        auth: 'sid_att',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_att`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+    async httpRequest() { return { ok: true, status: 200, headers: {}, bodyText: '{}' }; },
+  };
+
+  // UTF-8-only IPC fetch must honestly report supportsAttachmentDownload = false.
+  const ipcFetch = createCoremailIpcFetch(ipcClient);
+  const ipcTransport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: ipcFetch,
+  });
+  assert.equal(ipcTransport.capabilities.supportsAttachmentDownload, false);
+  assert.equal(ipcTransport.capabilities.supportsRecall, true);
+
+  let recallCalls = 0;
+  let recallMode = 'ok';
+  let regularCalls = 0;
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(String(url));
+    const func = parsed.searchParams.get('func');
+    if (func === 'user:getAttrs') {
+      return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (parsed.pathname === '/coremail/mbox-data') {
+      regularCalls += 1;
+      if (regularCalls === 1) {
+        return new Response('<html>login</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    }
+    if (parsed.pathname === '/coremail/viewDownloadFile.jsp') {
+      return new Response('<html>ok</html>', {
+        status: 200,
+        headers: { 'content-type': 'text/html', 'set-cookie': 'TrsDLKey=k99; Path=/' },
+      });
+    }
+    if (parsed.pathname === '/coremail/downloadFile.jsp') {
+      assert.match(String(init?.headers?.cookie ?? ''), /TrsDLKey=k99/u);
+      return new Response(new Uint8Array([9, 8, 7]), {
+        status: 200,
+        headers: { 'content-type': 'application/zip' },
+      });
+    }
+    if (func === 'mbox:recallMessage2') {
+      recallCalls += 1;
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      assert.equal(body.mid, 'abc123');
+      if (recallMode === 'timeout') throw new Error('timeout');
+      return new Response(JSON.stringify({ code: 'S_OK', var: { [addr('bob')]: 0 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl,
+  });
+  assert.equal(transport.capabilities.supportsAttachmentDownload, true);
+  await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+  // Regular download recovers once on HTML login response.
+  const reg = await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'p1' });
+  assert.equal(regularCalls, 2);
+  assert.deepEqual(reg.buffer, Buffer.from([1, 2, 3, 4]));
+  assert.equal(reg.contentType, 'application/pdf');
+
+  // TRS two-step download merges TrsDLKey cookie.
+  const trs = await transport.downloadAttachment({
+    accountId: `acc_${HASH}`,
+    serverMid: 'm1',
+    attachmentId: 'trs:key=k1&code=c1',
+  });
+  assert.deepEqual(trs.buffer, Buffer.from([9, 8, 7]));
+  assert.equal(trs.contentType, 'application/zip');
+
+  // Recall strips 1: prefix and never retries on timeout.
+  const okRecall = await transport.recallMessage({ accountId: `acc_${HASH}`, serverMid: '1:abc123' });
+  assert.deepEqual(okRecall, { outcome: 'recalled', recipients: [{ emailAddress: addr('bob'), status: 0 }] });
+  recallMode = 'timeout';
+  const unvRecall = await transport.recallMessage({ accountId: `acc_${HASH}`, serverMid: '1:abc123' });
+  assert.deepEqual(unvRecall, { outcome: 'unknown', errorCode: 'RECALL_UNVERIFIED' });
+  assert.equal(recallCalls, 2);
+});

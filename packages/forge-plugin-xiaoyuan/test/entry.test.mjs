@@ -750,9 +750,9 @@ function clientSettingsViews(code, options) {
   });
   return {
     labels,
-    settings(view, { locale = 'zh', manualId, busy = false } = {}) {
-      states = [view, undefined, busy, manualId];
-      setters = [];
+    settings(view, { locale = 'zh', manualId, busy = false, confirmRevoke = false, setConfirmRevoke } = {}) {
+      states = [view, undefined, busy, manualId, undefined, confirmRevoke];
+      setters = [undefined, undefined, undefined, undefined, undefined, setConfirmRevoke];
       return Settings({ t: (key) => labels[locale][key], getWorkspaceHint: () => undefined });
     },
     connection(tree, checks, { testing = false, setTesting } = {}) {
@@ -953,12 +953,8 @@ test('设置页以统一的用户标识标签显示绑定值', async () => {
 test('设置页只在已绑定时展示解绑，确认后调用同源 Host 接口', async () => {
   const code = await readFile(new URL('../client.js', import.meta.url), 'utf8');
   const requests = [];
-  let confirmed = false;
+  const confirmTransitions = [];
   const { settings } = clientSettingsViews(code, {
-    confirm: (message) => {
-      assert.match(message, /解绑/);
-      return confirmed;
-    },
     fetchRequest: async (url, init) => {
       requests.push({ url, method: init.method, intent: init.headers['x-forge-xiaoyuan-request'], body: JSON.parse(init.body) });
       return Response.json({ enabled: true, bound: false });
@@ -969,12 +965,25 @@ test('设置页只在已绑定时展示解绑，确认后调用同源 Host 接�
   assert.equal(findUnpair(settings({ ...bound, bound: false })), undefined);
   assert.ok(findUnpair(settings(bound, { locale: 'en' }), 'Unpair'));
   assert.equal(findUnpair(settings(bound, { busy: true })).props.disabled, true);
-  const button = findUnpair(settings(bound));
-  await button.props.onClick();
+  const rowButton = findUnpair(settings(bound, { setConfirmRevoke: (next) => confirmTransitions.push(next) }));
+  rowButton.props.onClick();
+  assert.deepEqual(confirmTransitions, [true]);
   assert.deepEqual(requests, []);
-  confirmed = true;
-  await button.props.onClick();
+
+  const dialogTree = settings(bound, { confirmRevoke: true, setConfirmRevoke: (next) => confirmTransitions.push(next) });
+  const dialog = findElement(dialogTree, (node) => node.props?.role === 'dialog' && node.props?.['aria-modal'] === 'true');
+  assert.ok(dialog, '解绑确认须渲染无障碍模态对话框');
+  const cancelBtn = findElement(dialog, 'button', '取消扫码');
+  assert.ok(cancelBtn);
+  cancelBtn.props.onClick();
+  assert.deepEqual(confirmTransitions, [true, false]);
+  assert.deepEqual(requests, []);
+
+  const confirmBtn = findElement(dialog, 'button', '解绑');
+  assert.ok(confirmBtn);
+  await confirmBtn.props.onClick();
   assert.deepEqual(requests, [{ url: API_PATH + '/revoke', method: 'POST', intent: '1', body: {} }]);
+  assert.deepEqual(confirmTransitions, [true, false, false]);
 });
 
 function assertHostAssembly(source, units) {

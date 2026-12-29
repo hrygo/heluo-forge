@@ -1,0 +1,116 @@
+/* @heluo/forge-ui dual-theme semantic token layer (CORP-DSH-DESIGN-043).
+ * Scoped strictly under .fui-scope / [data-fui-scope]. Zero bare colors,
+ * zero invented --dsw-* aliases, zero dark-mode border-l4 shadow halos. */
+.fui-scope,
+[data-fui-scope] {
+  --fui-surface-base: var(--dsw-alias-bg-base);
+  --fui-surface-recessed: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, var(--dsw-alias-bg-base));
+  --fui-surface-subtle: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-1));
+  --fui-surface-card: var(--dsw-alias-settings-card-fill);
+  --fui-surface-hover: var(--dsw-alias-interactive-bg-hover);
+  --fui-surface-active: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
+  --fui-surface-elevated: var(--dsw-alias-bg-layer-2);
+  --fui-surface-skeleton: var(--dsw-alias-bg-skeleton);
+
+  --fui-border-subtle: var(--dsw-alias-border-l2);
+  --fui-border: var(--dsw-alias-border-l3);
+  --fui-border-strong: var(--dsw-alias-border-l4);
+  --fui-card-border: var(--dsw-alias-settings-card-stroke);
+  --fui-hairline: 0.5px;
+
+  --fui-ink-primary: var(--dsw-alias-label-primary);
+  --fui-ink-secondary: color-mix(in srgb, var(--dsw-alias-label-primary) 78%, var(--dsw-alias-label-secondary));
+  --fui-ink-tertiary: color-mix(in srgb, var(--dsw-alias-label-secondary) 72%, var(--dsw-alias-label-tertiary));
+  --fui-ink-muted: var(--dsw-alias-label-tertiary);
+  --fui-ink-on-primary: var(--dsw-alias-label-primary-foreground);
+
+  --fui-ink-accent: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  --fui-tint-accent: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+  --fui-border-accent: color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, transparent);
+
+  --fui-ink-success: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
+  --fui-tint-success: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
+  --fui-border-success: color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
+
+  --fui-ink-warn: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
+  --fui-tint-warn: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  --fui-border-warn: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
+
+  --fui-ink-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+  --fui-tint-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  --fui-border-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, transparent);
+
+  --fui-avatar-0-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, var(--dsw-alias-bg-layer-1));
+  --fui-avatar-0-fg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-label-primary));
+  --fui-avatar-1-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, var(--dsw-alias-bg-layer-1));
+  --fui-avatar-1-fg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 46%, var(--dsw-alias-label-primary));
+  --fui-avatar-2-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, var(--dsw-alias-bg-layer-1));
+  --fui-avatar-2-fg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 48%, var(--dsw-alias-label-primary));
+  --fui-avatar-3-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, var(--dsw-alias-bg-layer-1));
+  --fui-avatar-3-fg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 52%, var(--dsw-alias-label-primary));
+  --fui-avatar-4-bg: color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-success-primary)) 14%, var(--dsw-alias-bg-layer-1));
+  --fui-avatar-4-fg: color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-success-primary)) 48%, var(--dsw-alias-label-primary));
+  --fui-avatar-5-bg: color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary)) 14%, var(--dsw-alias-bg-layer-1));
+  --fui-avatar-5-fg: color-mix(in srgb, color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-state-error-primary)) 52%, var(--dsw-alias-label-primary));
+
+  --fui-backdrop: var(--dsw-alias-bg-mask-1);
+  --fui-shadow-sm: 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 28%, transparent);
+  --fui-shadow: 0 16px 36px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 62%, transparent),
+    0 4px 12px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 36%, transparent);
+  --fui-elevation-panel: var(--dsw-elevation-panel);
+  --fui-elevation-prominent: var(--dsw-elevation-prominent);
+  --fui-elevation-soft: var(--dsw-elevation-soft);
+
+  --fui-radius-xs: var(--dsw-radius-xs);
+  --fui-radius-sm: var(--dsw-radius-sm);
+  --fui-radius-md: var(--dsw-radius-md);
+  --fui-radius-lg: var(--dsw-radius-lg);
+  --fui-radius-xl: var(--dsw-radius-xl);
+  --fui-radius-panel: var(--dsw-radius-panel);
+
+  --fui-z-sticky: 10;
+  --fui-z-local-overlay: 30;
+  --fui-z-popover: 100;
+  --fui-z-drawer: 500;
+  --fui-z-drawer-popover: 520;
+  --fui-z-modal: 1000;
+  --fui-z-toast: 1100;
+  --fui-z-lightbox: 1200;
+
+  --fui-ease: var(--ds-ease-in-out);
+  --fui-font-title: var(--dsw-font-m-18);
+  --fui-font-heading: var(--dsw-font-base-strong-16);
+  --fui-font: var(--dsw-font-s-14);
+  --fui-font-strong: var(--dsw-font-s-strong-14);
+  --fui-font-ui: var(--dsw-font-xs-13);
+  --fui-font-ui-strong: var(--dsw-font-xs-strong-13);
+  --fui-font-meta: var(--dsw-font-xxs-12);
+  --fui-font-meta-strong: var(--dsw-font-xxs-strong-12);
+  --fui-font-caption: var(--dsw-font-xxxs-11);
+  --fui-font-caption-strong: var(--dsw-font-xxxs-strong-11);
+  --fui-font-mono: var(--ds-font-family-code);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+}
+
+@media (max-resolution: 1.5dppx) {
+  .fui-scope,
+  [data-fui-scope] {
+    --fui-hairline: 1px;
+    --fui-border: var(--dsw-alias-border-l2);
+    --fui-border-strong: var(--dsw-alias-border-l3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fui-scope *,
+  .fui-scope *::before,
+  .fui-scope *::after,
+  [data-fui-scope] *,
+  [data-fui-scope] *::before,
+  [data-fui-scope] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,228 @@
+/**
+ * Account-scoped knowledge card workbench service (`draft -> confirmed -> archived`)
+ * with optimistic locking (`expectedVersion`) and strict clean-mail sourcing.
+ */
+import { randomUUID } from 'node:crypto';
+
+import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
+import { MailError } from '../transport/error-map.mjs';
+import { appendAuditEvent } from './audit.mjs';
+
+const VALID_KINDS = new Set(['fact', 'decision', 'contact_note', 'process', 'summary']);
+const VALID_STATUSES = new Set(['draft', 'confirmed', 'archived']);
+const VALID_PROVENANCES = new Set(['manual', 'ai_assisted']);
+
+function normalizeTags(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 16) throw new MailError('INVALID_INPUT', { details: { field: 'tags' } });
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new MailError('INVALID_INPUT', { details: { field: 'tags' } });
+    const val = item.trim();
+    if (!val) continue;
+    if (val.length > 32) throw new MailError('INVALID_INPUT', { details: { field: 'tags' } });
+    if (!seen.has(val)) {
+      seen.add(val);
+      out.push(val);
+    }
+  }
+  return out;
+}
+
+function mapCardRow(row) {
+  let tags = [];
+  try {
+    const parsed = JSON.parse(String(row.tags_json ?? '[]'));
+    if (Array.isArray(parsed)) tags = parsed;
+  } catch {
+    tags = [];
+  }
+  return {
+    id: row.card_id,
+    kind: row.kind,
+    title: row.title,
+    summary: row.summary,
+    tags,
+    sourceMessageId: row.source_message_id ?? null,
+    status: row.status,
+    provenance: row.provenance,
+    version: Number(row.version),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listKnowledgeCards(db, { accountId, status = null, limit = 100 } = {}) {
+  const safeLimit = Math.min(200, Math.max(1, Math.trunc(Number(limit) || 100)));
+  const params = [accountId];
+  let where = 'account_id = ?';
+  if (status && status !== 'all') {
+    if (!VALID_STATUSES.has(status)) throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
+    where += ' AND status = ?';
+    params.push(status);
+  }
+  params.push(safeLimit);
+  return db.prepare(
+    `SELECT * FROM mail_knowledge_card
+     WHERE ${where}
+     ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END, updated_at DESC, card_id DESC
+     LIMIT ?`,
+  ).all(...params).map(mapCardRow);
+}
+
+export function getKnowledgeCard(db, { accountId, cardId }) {
+  const row = db.prepare(
+    'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+  ).get(accountId, cardId);
+  if (!row) throw new MailError('NOT_FOUND');
+  return mapCardRow(row);
+}
+
+export function createKnowledgeCard(db, {
+  accountId,
+  kind = 'summary',
+  title,
+  summary,
+  tags = [],
+  sourceMessageId = null,
+  provenance = 'manual',
+  clock = () => Date.now(),
+}) {
+  if (!VALID_KINDS.has(kind)) throw new MailError('INVALID_INPUT', { details: { field: 'kind' } });
+  const cleanTitle = typeof title === 'string' ? title.trim() : '';
+  if (!cleanTitle || cleanTitle.length > 160) throw new MailError('INVALID_INPUT', { details: { field: 'title' } });
+  const cleanSummary = typeof summary === 'string' ? summary.trim() : '';
+  if (!cleanSummary || cleanSummary.length > 4000) throw new MailError('INVALID_INPUT', { details: { field: 'summary' } });
+  if (!VALID_PROVENANCES.has(provenance)) throw new MailError('INVALID_INPUT', { details: { field: 'provenance' } });
+  const cleanTags = normalizeTags(tags);
+  const srcId = sourceMessageId ? String(sourceMessageId).trim() : null;
+  const nowIso = toIsoUtc(clock());
+  const cardId = `kc_${randomUUID().slice(0, 12)}`;
+
+  return withImmediateTransaction(db, () => {
+    if (srcId) {
+      const msg = db.prepare(
+        'SELECT message_id, spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
+      ).get(accountId, srcId);
+      if (!msg) throw new MailError('NOT_FOUND');
+      if (msg.spam_state !== 'clean') throw new MailError('INVALID_INPUT', { details: { reason: 'spam-excluded' } });
+    }
+    db.prepare(
+      `INSERT INTO mail_knowledge_card (
+         card_id, account_id, kind, title, summary, tags_json, source_message_id,
+         status, provenance, version, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?)`,
+    ).run(cardId, accountId, kind, cleanTitle, cleanSummary, JSON.stringify(cleanTags), srcId, provenance, nowIso, nowIso);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.create',
+      outcome: 'ok',
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function updateKnowledgeCard(db, { accountId, cardId, expectedVersion, patch, clock = () => Date.now() }) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new MailError('INVALID_INPUT');
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+
+    const kind = patch.kind !== undefined ? patch.kind : existing.kind;
+    if (!VALID_KINDS.has(kind)) throw new MailError('INVALID_INPUT', { details: { field: 'kind' } });
+    const title = patch.title !== undefined ? String(patch.title ?? '').trim() : existing.title;
+    if (!title || title.length > 160) throw new MailError('INVALID_INPUT', { details: { field: 'title' } });
+    const summary = patch.summary !== undefined ? String(patch.summary ?? '').trim() : existing.summary;
+    if (!summary || summary.length > 4000) throw new MailError('INVALID_INPUT', { details: { field: 'summary' } });
+    const tagsJson = patch.tags !== undefined ? JSON.stringify(normalizeTags(patch.tags)) : existing.tags_json;
+
+    const nextStatus = existing.status === 'confirmed' ? 'draft' : existing.status;
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET kind = ?, title = ?, summary = ?, tags_json = ?, status = ?, version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ?`,
+    ).run(kind, title, summary, tagsJson, nextStatus, Number(existing.version) + 1, nowIso, accountId, cardId);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: existing.status === 'confirmed' ? 'knowledge.update_demote_draft' : 'knowledge.update',
+      outcome: 'ok',
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function transitionKnowledgeCardStatus(db, {
+  accountId,
+  cardId,
+  expectedVersion,
+  targetStatus,
+  clock = () => Date.now(),
+}) {
+  if (!VALID_STATUSES.has(targetStatus) || targetStatus === 'draft') {
+    throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
+  }
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    if (targetStatus === 'confirmed' && existing.status === 'archived') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'archived_cannot_confirm' } });
+    }
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET status = ?, version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ?`,
+    ).run(targetStatus, Number(existing.version) + 1, nowIso, accountId, cardId);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: `knowledge.${targetStatus}`,
+      outcome: 'ok',
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function createCardFromMessage(db, { accountId, messageId, kind = 'summary', clock = () => Date.now() }) {
+  const row = db.prepare(
+    'SELECT message_id, spam_state, subject, snippet, body_text FROM mail_message WHERE account_id = ? AND message_id = ?',
+  ).get(accountId, messageId);
+  if (!row) throw new MailError('NOT_FOUND');
+  if (row.spam_state !== 'clean') throw new MailError('INVALID_INPUT', { details: { reason: 'spam-excluded' } });
+  const title = (row.subject || '来自邮件的摘要').slice(0, 160);
+  const summary = (row.snippet || String(row.body_text ?? '').slice(0, 400) || row.subject || '待补充摘要').trim();
+  return createKnowledgeCard(db, {
+    accountId,
+    kind,
+    title,
+    summary,
+    tags: ['邮件提炼'],
+    sourceMessageId: row.message_id,
+    provenance: 'manual',
+    clock,
+  });
+}

@@ -1,0 +1,299 @@
+/**
+ * Shared route helpers for `/mail/v1` sub-routers.
+ */
+import { listCommitments } from '../domain/commitments.mjs';
+import { buildDeterministicBriefing } from '../domain/briefing-prep.mjs';
+import {
+  assertOnlyKeys,
+  parseNonNegativeIntParam,
+  parsePositiveIntParam,
+  readJsonBody,
+  safeDecodeParam,
+  safeJsonArray,
+  safeJsonObject,
+  writeJson,
+} from '../http-utils.mjs';
+
+export {
+  assertOnlyKeys,
+  parseNonNegativeIntParam,
+  parsePositiveIntParam,
+  readJsonBody,
+  safeDecodeParam,
+  safeJsonArray,
+  safeJsonObject,
+  writeJson,
+};
+
+export const COMPLETE_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-zA-Z]{2,}$/u;
+export const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
+export const INLINE_PREVIEW_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'text/plain',
+]);
+
+export function extractAddrToken(entry) {
+  if (typeof entry !== 'string') return '';
+  const trimmed = entry.trim();
+  const lt = trimmed.lastIndexOf('<');
+  const gt = trimmed.lastIndexOf('>');
+  if (lt >= 0 && gt > lt) return trimmed.slice(lt + 1, gt).trim();
+  return trimmed;
+}
+
+/**
+ * Detect Coremail list-summary address arrays truncated mid-address or at the
+ * ~240-byte summary ceiling before detail hydration supplied authoritative headers.
+ */
+export function looksTruncatedAddressList(list, headers) {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  for (const entry of list) {
+    const addr = extractAddrToken(entry);
+    if (!COMPLETE_EMAIL_RE.test(addr)) return true;
+  }
+  const hasHeaders = headers && typeof headers === 'object' && Object.keys(headers).length > 0;
+  return !hasHeaders && JSON.stringify(list).length >= 230;
+}
+
+export function escapeSqlLike(term) {
+  return String(term).replace(/[\\%_]/gu, (ch) => `\\${ch}`);
+}
+
+export function formatToSummary(toJson) {
+  const list = safeJsonArray(toJson);
+  if (list.length === 0) return '';
+  const first = String(list[0] ?? '').trim();
+  const lt = first.lastIndexOf('<');
+  const gt = first.lastIndexOf('>');
+  let label = first;
+  if (lt > 0 && gt > lt) {
+    label = first.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || first.slice(lt + 1, gt).trim();
+  } else if (lt === 0 && gt > lt) {
+    label = first.slice(1, gt).trim();
+  }
+  return list.length > 1 ? `${label} 等 ${list.length} 人` : label;
+}
+
+export function queryInboxUnreadCount(db, accountId) {
+  const row = db.prepare(
+    `SELECT SUM(unread_count) AS total, COUNT(unread_count) AS known
+     FROM mail_folder
+     WHERE account_id = ? AND role = 'inbox'`,
+  ).get(accountId);
+  return row && Number(row.known ?? 0) > 0 ? Number(row.total ?? 0) : null;
+}
+
+export function queryActiveDraftCount(db, accountId) {
+  const row = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_draft d
+     WHERE d.account_id = ?
+       AND d.state = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM mail_send_job j
+         WHERE j.account_id = d.account_id
+           AND j.draft_id = d.draft_id
+           AND j.state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown')
+       )`,
+  ).get(accountId);
+  return Number(row?.count ?? 0);
+}
+
+export function sanitizeAttachmentList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw.slice(0, 100)) {
+    if (!item || typeof item !== 'object') continue;
+    const kind = VALID_ATTACHMENT_KINDS.has(item.kind) ? item.kind : (item.isInline ? 'inline' : 'attachment');
+    out.push({
+      id: typeof item.id === 'string' && item.id !== '' ? item.id.slice(0, 256) : `att_${out.length}`,
+      fileName: typeof item.fileName === 'string' && item.fileName !== '' ? item.fileName.slice(0, 256) : '未命名附件',
+      mimeType: typeof item.mimeType === 'string' && item.mimeType !== '' ? item.mimeType.slice(0, 128) : 'application/octet-stream',
+      byteSize: Math.max(0, Number(item.byteSize ?? 0) || 0),
+      isInline: kind === 'inline' || item.isInline === true,
+      kind,
+    });
+  }
+  return out;
+}
+
+export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.now() }) {
+  const unreadRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_message
+     WHERE account_id = ? AND spam_state = 'clean' AND is_read = 0`,
+  ).get(accountId);
+  const unreadClean = Number(unreadRow?.count ?? 0);
+  const prioRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_message m
+     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+     WHERE m.account_id = ? AND m.spam_state = 'clean' AND m.is_read = 0
+       AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')`,
+  ).get(accountId);
+  const priorityUnread = Number(prioRow?.count ?? 0);
+  const activeDrafts = queryActiveDraftCount(db, accountId);
+
+  const confRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_send_confirmation
+     WHERE account_id = ? AND state = 'valid' AND expires_at > ?`,
+  ).get(accountId, nowIso);
+  const pendingConfirmations = Number(confRow?.count ?? 0);
+
+  const jobCountRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_send_job
+     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')`,
+  ).get(accountId);
+  const activeJobs = Number(jobCountRow?.count ?? 0);
+  const outstandingCommitments = listCommitments(db, { accountId, status: 'outstanding', nowMs }).length;
+  const briefingHeadline = buildDeterministicBriefing(db, { accountId, sinceHours: 24, nowMs }).headline;
+
+  const jobRows = db.prepare(
+    `SELECT job_id AS id, draft_id AS draftId, state, cancel_before AS cancelBefore, updated_at AS updatedAt
+     FROM mail_send_job
+     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
+     ORDER BY
+       CASE state
+         WHEN 'pending_undo' THEN 0
+         WHEN 'sent_unknown' THEN 1
+         ELSE 2
+       END,
+       updated_at DESC
+     LIMIT 1`,
+  ).all(accountId);
+  const confRows = db.prepare(
+    `SELECT confirmation_id AS id, draft_id AS draftId, state, created_at AS updatedAt
+     FROM mail_send_confirmation
+     WHERE account_id = ? AND state = 'valid' AND expires_at > ?
+     ORDER BY created_at DESC
+     LIMIT 1`,
+  ).all(accountId, nowIso);
+
+  const topJob = jobRows[0] ?? null;
+  const topConf = confRows[0] ?? null;
+  const JOB_LABELS = {
+    pending_undo: '待发送（可撤销）',
+    ready: '准备投递',
+    sending: '投递中',
+    sent_unknown: '发送结果待确认',
+  };
+  let relayBanner = null;
+  if (topJob && (topJob.state === 'pending_undo' || topJob.state === 'sent_unknown' || !topConf || topJob.updatedAt >= topConf.updatedAt)) {
+    relayBanner = {
+      kind: 'job',
+      id: topJob.id,
+      draftId: topJob.draftId,
+      state: topJob.state,
+      label: JOB_LABELS[topJob.state] ?? '发送处理中',
+      cancelBefore: topJob.cancelBefore ?? null,
+    };
+  } else if (topConf) {
+    relayBanner = {
+      kind: 'confirmation',
+      id: topConf.id,
+      draftId: topConf.draftId,
+      state: topConf.state,
+      label: '待确认发送',
+      cancelBefore: null,
+    };
+  }
+
+  const trimmed = q.trim();
+  const params = [accountId];
+  let where = "m.account_id = ? AND m.spam_state = 'clean'";
+  if (trimmed !== '') {
+    const pattern = `%${escapeSqlLike(trimmed)}%`;
+    where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')";
+    params.push(pattern, pattern, pattern);
+  }
+  const rows = db.prepare(
+    `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
+            m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
+            m.from_name AS fromName, m.from_addr AS fromAddr,
+            m.subject, m.received_at AS receivedAt,
+            COALESCE(t.priority, 'P2') AS priority
+     FROM mail_message m
+     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+     WHERE ${where}
+     ORDER BY m.is_read ASC, m.received_at DESC, m.message_id DESC
+     LIMIT 8`,
+  ).all(...params);
+
+  // Check replied status without ever fetching/returning snippet or body.
+  const inboundThreads = [...new Set(rows.filter((r) => r.direction !== 'outbound' && r.threadId).map((r) => r.threadId))];
+  const latestOutboundByThread = new Map();
+  if (inboundThreads.length > 0) {
+    const ph = inboundThreads.map(() => '?').join(',');
+    const outRows = db.prepare(
+      `SELECT thread_id AS threadId, MAX(received_at) AS latestOutboundAt
+       FROM mail_message
+       WHERE account_id = ? AND direction = 'outbound' AND spam_state = 'clean' AND thread_id IN (${ph})
+       GROUP BY thread_id`,
+    ).all(accountId, ...inboundThreads);
+    for (const o of outRows) latestOutboundByThread.set(o.threadId, String(o.latestOutboundAt ?? ''));
+  }
+
+  return {
+    counts: {
+      unreadClean,
+      priorityUnread,
+      activeDrafts,
+      pendingConfirmations,
+      activeJobs,
+      outstandingCommitments,
+    },
+    briefingHeadline,
+    relayBanner,
+    // Strictly pure metadata items: NEVER include snippet, body_text, or body_html (ABS-05).
+    items: rows.map((r) => {
+      const latestOut = r.threadId ? latestOutboundByThread.get(r.threadId) : null;
+      return {
+        id: r.id,
+        folderId: r.folderId,
+        subject: r.subject,
+        from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+        receivedAt: r.receivedAt,
+        isRead: r.isRead === 1,
+        priority: r.priority,
+        hasAttachment: r.hasAttachment === 1,
+        replied: Boolean(r.direction !== 'outbound' && latestOut && latestOut >= String(r.receivedAt ?? '')),
+      };
+    }),
+  };
+}
+
+/**
+ * Produce an RFC 5987-safe Content-Disposition header stripping control chars & path separators.
+ */
+export function buildSafeContentDisposition(disposition, rawFileName) {
+  const safeMode = disposition === 'inline' ? 'inline' : 'attachment';
+  // eslint-disable-next-line no-control-regex
+  const cleaned = String(rawFileName ?? 'attachment')
+    .replace(/[\u0000-\u001f\u007f/\\]/gu, '_')
+    .replace(/["<>:|?*]/gu, '_')
+    .trim()
+    .slice(0, 180) || 'attachment';
+  const asciiFallback = cleaned.replace(/[^\x20-\x7e]/gu, '_') || 'attachment';
+  const encoded = encodeURIComponent(cleaned).replace(/['()*]/gu, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${safeMode}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+export function writeBinaryAttachment(res, { buffer, contentType, fileName, inline = false }) {
+  const baseMime = String(contentType ?? 'application/octet-stream').split(';', 1)[0].trim().toLowerCase() || 'application/octet-stream';
+  const allowInline = inline && INLINE_PREVIEW_MIMES.has(baseMime);
+  const safeMime = allowInline ? baseMime : 'application/octet-stream';
+  res.writeHead(200, {
+    'content-type': safeMime === 'text/plain' ? 'text/plain; charset=utf-8' : safeMime,
+    'content-length': String(buffer.byteLength),
+    'content-disposition': buildSafeContentDisposition(allowInline ? 'inline' : 'attachment', fileName),
+    'x-content-type-options': 'nosniff',
+    'cache-control': 'no-store',
+    'content-security-policy': "sandbox; default-src 'none'",
+  });
+  res.end(buffer);
+}

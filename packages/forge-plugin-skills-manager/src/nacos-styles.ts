@@ -41,10 +41,10 @@ export const nacosCss = `
 .dssm-nacos-state strong{font-size:14px;color:var(--dsw-alias-label-primary)}
 .dssm-nacos-state p{margin:0}
 .dssm-nacos-loading{display:flex;align-items:center;justify-content:center;gap:8px;padding:24px 16px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px}
-.dssm-nacos-loading::before{content:"";width:14px;height:14px;border:1.5px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-state-business-primary);border-radius:50%;animation:dssm-nacos-spin .9s linear infinite;flex:none}
+.dssm-nacos-loading::before{content:"";width:14px;height:14px;border:1.5px solid var(--dsw-alias-border-l2);border-top-color:var(--dsw-alias-state-business-primary);border-radius:50%;corner-shape:round;animation:dssm-nacos-spin .9s linear infinite;flex:none}
 .dssm-nacos-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:var(--dsw-radius-md,12px);background:var(--dsw-alias-bg-layer-1);border:0.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:19px;overflow-wrap:anywhere}
-.dssm-nacos-notice.is-error{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary,#ef7272)}
-.dssm-nacos-notice.is-warning{color:var(--dsw-alias-state-warn-primary,#d49245);border-color:var(--dsw-alias-state-warn-primary,#d49245)}
+.dssm-nacos-notice.is-error{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
+.dssm-nacos-notice.is-warning{color:var(--dsw-alias-state-warn-primary);border-color:var(--dsw-alias-state-warn-primary)}
 .dssm-nacos-notice button{flex:none}
 .dssm-nacos-skeleton{pointer-events:none;min-height:120px}
 .dssm-nacos-skeleton span{display:block;height:12px;border-radius:var(--dsw-radius-xs,4px);background:var(--dsw-alias-border-l1)}
@@ -88,12 +88,12 @@ export const nacosCss = `
 .dssm-nacos-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%}
 .dssm-nacos-footer .dssm-nacos-actions{margin-left:auto}
 .dssm-nacos-upgrade-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.dssm-nacos-diff-files{display:flex;flex-direction:column;gap:4px;max-height:140px;overflow:auto;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;line-height:18px}
+.dssm-nacos-diff-files{display:flex;flex-direction:column;gap:4px;max-height:140px;overflow:auto;padding:8px 10px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;line-height:18px}
 .dssm-nacos-diff-file{display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
 .dssm-nacos-diff-file.is-added{color:var(--dsw-alias-state-success-primary)}
 .dssm-nacos-diff-file.is-modified{color:var(--dsw-alias-state-warn-primary)}
 .dssm-nacos-diff-file.is-removed{color:var(--dsw-alias-state-error-primary)}
-.dssm-nacos-diff-box{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;line-height:18px}
+.dssm-nacos-diff-box{display:flex;flex-direction:column;max-height:320px;overflow:auto;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px;line-height:18px}
 .dssm-nacos-diff-hunk{padding:3px 10px;background:var(--dsw-alias-bg-layer-2);border-top:0.5px solid var(--dsw-alias-border-l1);border-bottom:0.5px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .dssm-nacos-diff-hunk:first-child{border-top:0}
 .dssm-nacos-diff-line{display:grid;grid-template-columns:36px 36px 16px minmax(0,1fr);gap:4px;padding:1px 10px;white-space:pre-wrap;overflow-wrap:anywhere}

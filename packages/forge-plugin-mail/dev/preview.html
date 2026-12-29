@@ -2,79 +2,206 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <title>小原邮件 Stage 1 本地预览</title>
+  <title>小原邮件 Stage 1.x 本地交互预览台</title>
   <style>
     :root {
-      --dsw-alias-bg-base: #f4f8fc;
-      --dsw-alias-bg-layer-1: #ffffff;
-      --dsw-alias-bg-layer-2: #eef2f6;
-      --dsw-alias-bg-overlay: #ffffff;
-      --dsw-alias-border-l3: #d7e0ea;
-      --dsw-alias-border-l4: #bdcad9;
-      --dsw-alias-settings-card-fill: #ffffff;
-      --dsw-alias-settings-card-stroke: #d7e0ea;
-      --dsw-alias-label-primary: #1f2329;
-      --dsw-alias-label-secondary: #5c6672;
-      --dsw-alias-label-tertiary: #6e7a88;
-      --dsw-alias-label-primary-foreground: #ffffff;
-      --dsw-alias-state-business-primary: #2563eb;
-      --dsw-alias-state-warn-primary: #8a5a00;
-      --dsw-alias-state-error-primary: #991b1b;
-      --dsw-alias-state-success-primary: #117a37;
-      --dsw-alias-state-idle-primary: #6e7a88;
-      --dsw-alias-button-primary-fill: #2563eb;
-      --dsw-alias-button-primary-hover: #1d4ed8;
-      --dsw-alias-button-floating-hover: #eef2f6;
+      --dsw-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --ds-font-family-code: "SF Mono", "JetBrains Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei";
+      --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
       --dsw-focus-ring-width: 2px;
       --dsw-radius-xs: 4px;
       --dsw-radius-sm: 8px;
       --dsw-radius-md: 12px;
       --dsw-radius-lg: 16px;
       --dsw-radius-xl: 20px;
-      --dsw-font-s-14: 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      --dsw-font-s-strong-14: 500 14px/22px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      --dsw-font-m-18: 500 16px/28px -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      --ds-font-family-code: "SF Mono", Consolas, monospace;
-      --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+      --dsw-font-m-18: 500 16px/28px var(--dsw-font-family);
+      --dsw-font-base-strong-16: 500 16px/24px var(--dsw-font-family);
+      --dsw-font-s-14: 14px/22px var(--dsw-font-family);
+      --dsw-font-s-strong-14: 500 14px/22px var(--dsw-font-family);
+      --dsw-font-xs-13: 13px/20px var(--dsw-font-family);
+      --dsw-font-xs-strong-13: 500 13px/20px var(--dsw-font-family);
+      --dsw-font-xxs-12: 12px/18px var(--dsw-font-family);
+      --dsw-font-xxs-strong-12: 500 12px/18px var(--dsw-font-family);
+      --dsw-font-xxxs-11: 11px/14px var(--dsw-font-family);
+      --dsw-font-xxxs-strong-11: 500 11px/14px var(--dsw-font-family);
+    }
+    body {
+      color-scheme: light;
+      --dsw-alias-bg-base: rgb(255, 255, 255);
+      --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+      --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+      --dsw-alias-bg-module-platform: rgb(245, 246, 248);
+      --dsw-alias-bg-overlay: rgb(233, 236, 242);
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.24);
+      --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+      --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
+      --dsw-alias-border-l4: rgba(0, 0, 0, 0.16);
+      --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
+      --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+      --dsw-alias-label-primary: rgb(15, 17, 21);
+      --dsw-alias-label-secondary: rgb(97, 102, 107);
+      --dsw-alias-label-tertiary: rgb(129, 133, 140);
+      --dsw-alias-label-primary-foreground: rgb(255, 255, 255);
+      --dsw-alias-state-business-primary: rgb(65, 118, 230);
+      --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+      --dsw-alias-state-error-primary: rgb(236, 19, 19);
+      --dsw-alias-state-success-primary: rgb(34, 197, 94);
+      --dsw-alias-state-idle-primary: rgb(129, 133, 140);
+      --dsw-alias-button-primary-fill: rgb(15, 17, 21);
+      --dsw-alias-button-primary-hover: rgb(67, 69, 74);
+      --dsw-alias-button-floating-hover: rgb(241, 243, 245);
+      --dsw-alias-scrollbar-bg-l2: rgba(0, 0, 0, 0.18);
+      --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.08);
+      --dsw-elevation-prominent: 0 22px 48px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.08);
+      --dsw-elevation-soft: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+    }
+    body[data-ds-dark-theme] {
+      color-scheme: dark;
+      --dsw-alias-bg-base: rgb(21, 21, 23);
+      --dsw-alias-bg-layer-1: rgb(35, 35, 36);
+      --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+      --dsw-alias-bg-module-platform: rgb(27, 27, 28);
+      --dsw-alias-bg-overlay: rgb(97, 102, 107);
+      --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+      --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
+      --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
+      --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+      --dsw-alias-label-primary: rgb(249, 250, 251);
+      --dsw-alias-label-secondary: rgb(207, 211, 214);
+      --dsw-alias-label-tertiary: rgb(173, 178, 184);
+      --dsw-alias-label-primary-foreground: rgb(15, 17, 21);
+      --dsw-alias-state-business-primary: rgb(103, 158, 254);
+      --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+      --dsw-alias-state-error-primary: rgb(242, 90, 90);
+      --dsw-alias-state-success-primary: rgb(34, 197, 94);
+      --dsw-alias-state-idle-primary: rgb(173, 178, 184);
+      --dsw-alias-button-primary-fill: rgb(249, 250, 251);
+      --dsw-alias-button-primary-hover: rgb(235, 238, 242);
+      --dsw-alias-button-floating-hover: rgb(53, 54, 56);
+      --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, 0.22);
+      --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+      --dsw-elevation-prominent: 0 22px 52px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.36);
+      --dsw-elevation-soft: 0 1px 3px rgba(0, 0, 0, 0.32);
     }
     @media (prefers-color-scheme: dark) {
-      :root {
-        --dsw-alias-bg-base: #090e1a;
-        --dsw-alias-bg-layer-1: #111827;
-        --dsw-alias-bg-layer-2: #182132;
-        --dsw-alias-bg-overlay: #111827;
-        --dsw-alias-border-l3: #2d3b4f;
-        --dsw-alias-border-l4: #3e4d63;
-        --dsw-alias-settings-card-fill: #111827;
-        --dsw-alias-settings-card-stroke: #2d3b4f;
-        --dsw-alias-label-primary: #f1f5f9;
-        --dsw-alias-label-secondary: #94a3b8;
-        --dsw-alias-label-tertiary: #7c8ca1;
-        --dsw-alias-label-primary-foreground: #ffffff;
-        --dsw-alias-state-business-primary: #60a5fa;
-        --dsw-alias-state-warn-primary: #fbbf24;
-        --dsw-alias-state-error-primary: #fb7185;
-        --dsw-alias-state-success-primary: #4ade80;
-        --dsw-alias-state-idle-primary: #94a3b8;
-        --dsw-alias-button-primary-fill: #2563eb;
-        --dsw-alias-button-primary-hover: #3b82f6;
-        --dsw-alias-button-floating-hover: #1e293b;
+      body:not([data-ds-theme-light]) {
+        color-scheme: dark;
+        --dsw-alias-bg-base: rgb(21, 21, 23);
+        --dsw-alias-bg-layer-1: rgb(35, 35, 36);
+        --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+        --dsw-alias-bg-module-platform: rgb(27, 27, 28);
+        --dsw-alias-bg-overlay: rgb(97, 102, 107);
+        --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+        --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+        --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
+        --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
+        --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+        --dsw-alias-label-primary: rgb(249, 250, 251);
+        --dsw-alias-label-secondary: rgb(207, 211, 214);
+        --dsw-alias-label-tertiary: rgb(173, 178, 184);
+        --dsw-alias-label-primary-foreground: rgb(15, 17, 21);
+        --dsw-alias-state-business-primary: rgb(103, 158, 254);
+        --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+        --dsw-alias-state-error-primary: rgb(242, 90, 90);
+        --dsw-alias-state-success-primary: rgb(34, 197, 94);
+        --dsw-alias-state-idle-primary: rgb(173, 178, 184);
+        --dsw-alias-button-primary-fill: rgb(249, 250, 251);
+        --dsw-alias-button-primary-hover: rgb(235, 238, 242);
+        --dsw-alias-button-floating-hover: rgb(53, 54, 56);
+        --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, 0.22);
+        --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+        --dsw-elevation-prominent: 0 22px 52px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.36);
+        --dsw-elevation-soft: 0 1px 3px rgba(0, 0, 0, 0.32);
       }
     }
-    html, body, #root {
+    html, body {
       margin: 0;
       padding: 0;
       height: 100%;
-      background: var(--dsw-alias-bg-base);
+      overflow: hidden;
+      background: var(--dsw-alias-bg-module-platform);
       color: var(--dsw-alias-label-primary);
       font: var(--dsw-font-s-14);
     }
+    #preview-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    #preview-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 8px;
+      padding: 6px 12px;
+      border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+      background: var(--dsw-alias-bg-layer-1);
+      font: var(--dsw-font-xxs-12);
+      flex-shrink: 0;
+    }
+    .preview-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .preview-btn {
+      height: 24px;
+      padding: 0 8px;
+      border: 0.5px solid var(--dsw-alias-border-l3);
+      border-radius: var(--dsw-radius-xs);
+      background: var(--dsw-alias-bg-base);
+      color: var(--dsw-alias-label-primary);
+      font: var(--dsw-font-xxs-12);
+      cursor: pointer;
+    }
+    #preview-main {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #preview-stage {
+      width: 1056px;
+      max-width: 100%;
+      height: 100%;
+      background: var(--dsw-alias-bg-base);
+      border-left: 0.5px solid var(--dsw-alias-border-l2);
+      border-right: 0.5px solid var(--dsw-alias-border-l2);
+      overflow: auto;
+    }
+    #root {
+      height: 100%;
+      min-height: 0;
+    }
   </style>
 </head>
-<body>
-  <div id="root"></div>
-  <p style="position:fixed;right:12px;bottom:8px;margin:0;font-size:12px;color:var(--dsw-alias-label-secondary);">
-    开发态预览台（已排除在发布包外）
-  </p>
+<body data-ds-theme-light="true">
+  <div id="preview-shell">
+    <div id="preview-chrome">
+      <div class="preview-group">
+        <strong>小原邮件 · 开发态预览</strong>
+        <button id="btn-view-mail" type="button" class="preview-btn">小原邮件</button>
+        <button id="btn-view-settings" type="button" class="preview-btn">邮箱设置</button>
+        <span id="fmail-capsule-slot"></span>
+      </div>
+      <div class="preview-group">
+        <button id="btn-w-1056" type="button" class="preview-btn">1056px</button>
+        <button id="btn-w-1216" type="button" class="preview-btn">1216px</button>
+        <button id="btn-w-480" type="button" class="preview-btn">480px</button>
+        <button id="btn-theme" type="button" class="preview-btn">切换深色</button>
+      </div>
+    </div>
+    <div id="preview-main">
+      <div id="preview-stage">
+        <div id="root"></div>
+      </div>
+    </div>
+  </div>
+  <script src="/preview-bundle.js"></script>
 </body>
 </html>

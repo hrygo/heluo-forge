@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 
 import { appendAuditEvent } from './domain/audit.mjs';
 import { sanitizeEmailHtml } from './domain/html-sanitizer.mjs';
+import { ensureMessageTriageRow, listPriorityRules } from './domain/priority-rules.mjs';
+import { syncMessageFtsRow } from './domain/search.mjs';
 import { classifySpamState } from './domain/spam-authority.mjs';
 import { toIsoUtc, withImmediateTransaction } from './store/sqlite.mjs';
 import { MailError } from './transport/error-map.mjs';
@@ -133,6 +135,9 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
           'SELECT COALESCE(MAX(ingest_seq), 0) AS m FROM mail_message WHERE account_id = ?',
         ).get(accountId);
         let nextSeq = Number(maxSeqRow?.m ?? 0);
+        const bindingRow = db.prepare('SELECT mailbox_email FROM account_binding WHERE account_id = ?').get(accountId);
+        const selfEmails = bindingRow?.mailbox_email ? [String(bindingRow.mailbox_email).toLowerCase()] : [];
+        const activeRules = listPriorityRules(db, accountId);
 
         const upsertMsg = db.prepare(
           `INSERT INTO mail_message (
@@ -217,6 +222,30 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
             JSON.stringify(attachmentsArr),
             nowIso,
           );
+          ensureMessageTriageRow(db, {
+            accountId,
+            messageRow: {
+              message_id: messageId,
+              spam_state: spam.spamState,
+              from_addr: msg.fromAddr ? String(msg.fromAddr).trim().toLowerCase() : null,
+              to_json: JSON.stringify(Array.isArray(msg.to) ? msg.to : []),
+              subject: String(msg.subject ?? ''),
+              snippet: String(msg.snippet ?? '').slice(0, 240),
+            },
+            rules: activeRules,
+            selfEmails,
+            nowIso,
+          });
+          syncMessageFtsRow(db, {
+            account_id: accountId,
+            message_id: messageId,
+            spam_state: spam.spamState,
+            subject: String(msg.subject ?? ''),
+            from_name: msg.fromName ? String(msg.fromName) : '',
+            from_addr: msg.fromAddr ? String(msg.fromAddr).trim().toLowerCase() : '',
+            snippet: String(msg.snippet ?? '').slice(0, 240),
+            body_text: typeof msg.bodyText === 'string' ? msg.bodyText : '',
+          });
         }
 
         appendAuditEvent(db, {

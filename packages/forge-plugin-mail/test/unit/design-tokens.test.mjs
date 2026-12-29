@@ -3,46 +3,20 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { DSH_PALETTES, LIVE_DSW_TOKENS } from '@heluo/forge-ui/tokens';
+import {
+  assertAccessibilityAndIme,
+  assertDualThemeWcagContrast,
+  assertGeometryAndElevation,
+  assertHoverAndReducedMotion,
+  assertLiveDswTokens,
+  assertNoTechnicalJargon,
+  assertStyleLifecycleDisposal,
+  assertZeroBareColors,
+} from '@heluo/forge-ui/testing';
 
 const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const CSS_DIR = join(PKG_ROOT, 'src/ui/styles');
-
-// Live host token names verified against the locked DSH theme token sheets
-// (base.css / design-platform.css / gradient-shadow-text.css / focus.css).
-// Deliberately excludes aliases such as --dsw-bg-base / --dsw-text-primary.
-const LIVE_DSW_TOKENS = new Set([
-  '--dsw-alias-bg-base',
-  '--dsw-alias-bg-layer-1',
-  '--dsw-alias-bg-layer-2',
-  '--dsw-alias-bg-overlay',
-  '--dsw-alias-border-l3',
-  '--dsw-alias-border-l4',
-  '--dsw-alias-settings-card-fill',
-  '--dsw-alias-settings-card-stroke',
-  '--dsw-alias-label-primary',
-  '--dsw-alias-label-secondary',
-  '--dsw-alias-label-tertiary',
-  '--dsw-alias-label-primary-foreground',
-  '--dsw-alias-state-business-primary',
-  '--dsw-alias-state-warn-primary',
-  '--dsw-alias-state-error-primary',
-  '--dsw-alias-state-success-primary',
-  '--dsw-alias-state-idle-primary',
-  '--dsw-alias-button-primary-fill',
-  '--dsw-alias-button-primary-hover',
-  '--dsw-alias-button-floating-hover',
-  '--dsw-focus-ring-width',
-  '--dsw-radius-xs',
-  '--dsw-radius-sm',
-  '--dsw-radius-md',
-  '--dsw-radius-lg',
-  '--dsw-radius-xl',
-  '--dsw-font-s-14',
-  '--dsw-font-s-strong-14',
-  '--dsw-font-m-18',
-  '--ds-ease-in-out',
-  '--ds-font-family-code',
-]);
 
 function cssText() {
   return readdirSync(CSS_DIR)
@@ -53,15 +27,17 @@ function cssText() {
 
 test('mail CSS references only live DSH tokens and defines every private alias it uses', () => {
   const css = cssText();
-  const referenced = new Set([...css.matchAll(/var\(\s*(--(?:dsw|ds)-[a-z0-9-]+)/gu)].map((m) => m[1]));
+  const referenced = assertLiveDswTokens(css);
   assert.ok(referenced.size > 0);
-  assert.deepEqual([...referenced].filter((token) => !LIVE_DSW_TOKENS.has(token)).sort(), []);
+  assertZeroBareColors(css);
 
   for (const required of [
     '--dsw-alias-settings-card-fill',
     '--dsw-alias-settings-card-stroke',
     '--dsw-alias-bg-layer-1',
     '--dsw-alias-bg-layer-2',
+    '--dsw-alias-bg-mask-1',
+    '--dsw-alias-border-l2',
     '--dsw-alias-border-l3',
     '--dsw-alias-border-l4',
     '--dsw-alias-label-primary',
@@ -69,6 +45,9 @@ test('mail CSS references only live DSH tokens and defines every private alias i
     '--dsw-alias-state-business-primary',
     '--dsw-radius-lg',
     '--dsw-font-s-14',
+    '--dsw-font-xs-13',
+    '--dsw-font-xxs-12',
+    '--dsw-font-xxxs-strong-11',
   ]) {
     assert.ok(referenced.has(required), `missing live token ${required}`);
   }
@@ -86,12 +65,90 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   // D-10: --fmail-overlay must use elevated surface layer token, never backdrop dim overlay.
   const tokensCss = readFileSync(join(CSS_DIR, 'tokens.css'), 'utf8');
   assert.ok(!/--fmail-overlay:\s*var\(--dsw-alias-bg-overlay\)/u.test(tokensCss), '--fmail-overlay must not bind --dsw-alias-bg-overlay');
+  // Dark-mode shadows must never reference --dsw-alias-border-l4 (translucent white in dark mode).
+  const shadowDecl = /--fmail-shadow:\s*([^;]+);/u.exec(tokensCss)?.[1] ?? '';
+  assert.ok(shadowDecl.includes('--dsw-alias-bg-mask-1'), '--fmail-shadow must derive from dark mask token');
+  assert.ok(!shadowDecl.includes('--dsw-alias-border-l4'), '--fmail-shadow must not glow with border-l4 in dark mode');
 
   // D-07: .fmail-btn.fmail-back-btn { display: none; } must appear after .fmail-btn so desktop hides the back button.
   const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
   const btnPos = layoutCss.indexOf('\n.fmail-btn {');
   const backHidePos = layoutCss.indexOf('.fmail-btn.fmail-back-btn {\n  display: none;');
   assert.ok(btnPos >= 0 && backHidePos > btnPos, '.fmail-btn.fmail-back-btn hide rule must come after .fmail-btn');
+
+  // Shared SDK runtime/accessibility guards on client entry.
+  const clientSrc = readFileSync(join(PKG_ROOT, 'src/client.ts'), 'utf8');
+  assertStyleLifecycleDisposal(clientSrc);
+  assertAccessibilityAndIme(clientSrc);
+
+  // Geometry & elevation guards on ALL CSS modules + hover/motion guard on combined sheet.
+  const cssFiles = readdirSync(CSS_DIR).filter((name) => name.endsWith('.css')).sort();
+  assert.ok(cssFiles.length >= 8, `expected at least 8 CSS modules, got ${cssFiles.length}`);
+  for (const name of cssFiles) {
+    assertGeometryAndElevation(readFileSync(join(CSS_DIR, name), 'utf8'));
+  }
+  assertHoverAndReducedMotion(css, { requireHoverMedia: true, requireReducedMotion: true });
+  assert.equal(/::-webkit-scrollbar/u.test(css), false, 'self-drawn ::-webkit-scrollbar rules are forbidden (CORP-DSH-DESIGN-043)');
+  assert.ok(tokensCss.includes('--dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2)'), 'must bind host --dsh-scrollbar-thumb token');
+
+  // Zero internal technical jargon exposed in user-facing UI modules.
+  const bannedCopy = ['FTS5', 'LIKE 回退', '（confirmed）', '(confirmed)', '（确定性）'];
+  const uiDir = join(PKG_ROOT, 'src/ui');
+  for (const name of readdirSync(uiDir).filter((f) => f.endsWith('.tsx') || f.endsWith('.ts'))) {
+    const src = readFileSync(join(uiDir, name), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assertNoTechnicalJargon(src);
+    if (name.endsWith('.tsx')) {
+      for (const term of bannedCopy) {
+        assert.equal(src.includes(term), false, `${name} must not expose user-facing jargon "${term}"`);
+      }
+    }
+  }
+});
+
+test('dual-theme WCAG 2.1 AA contrast and surface separation hold across real DSH light and dark palettes', () => {
+  const tokensCss = readFileSync(join(CSS_DIR, 'tokens.css'), 'utf8');
+  const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
+
+  const unreadRule = /\.fmail-sidebar-badge\[data-tone="unread"\]\s*\{([^}]+)\}/u.exec(layoutCss)?.[1] ?? '';
+  const warnBadgeRule = /\.fmail-sidebar-badge\[data-tone="warn"\]\s*\{([^}]+)\}/u.exec(layoutCss)?.[1] ?? '';
+  const unreadBgExpr = /background:\s*([^;]+);/u.exec(unreadRule)?.[1] ?? '';
+  const unreadFgExpr = /color:\s*([^;]+);/u.exec(unreadRule)?.[1] ?? '';
+  const warnBadgeBgExpr = /background:\s*([^;]+);/u.exec(warnBadgeRule)?.[1] ?? '';
+  const warnBadgeFgExpr = /color:\s*([^;]+);/u.exec(warnBadgeRule)?.[1] ?? '';
+
+  const checks = [
+    { type: 'separation', name: 'surface-subtle', a: 'var(--fmail-surface)', b: 'var(--fmail-surface-subtle)', minDelta: 6 },
+    { type: 'separation', name: 'surface-recessed', a: 'var(--fmail-surface)', b: 'var(--fmail-surface-recessed)', minDelta: 4 },
+    { type: 'separation', name: 'skeleton', a: 'var(--fmail-surface)', b: 'var(--fmail-skeleton)', minDelta: 12 },
+  ];
+  for (const fgAlias of ['--fmail-text', '--fmail-text-secondary', '--fmail-text-muted', '--fmail-text-tertiary']) {
+    for (const bgAlias of ['--fmail-surface', '--fmail-surface-subtle', '--fmail-surface-recessed']) {
+      checks.push({ name: `${fgAlias} on ${bgAlias}`, fg: `var(${fgAlias})`, bg: `var(${bgAlias})` });
+    }
+  }
+  for (const [name, fgAlias, bgAlias] of [
+    ['accent', '--fmail-accent-fg', '--fmail-accent-bg'],
+    ['warn', '--fmail-warn-text', '--fmail-warn-bg'],
+    ['success', '--fmail-success-text', '--fmail-success-bg'],
+    ['danger', '--fmail-danger-text', '--fmail-danger-bg'],
+  ]) {
+    checks.push({ name: `${name} pill`, fg: `var(${fgAlias})`, bg: `var(${bgAlias})`, surface: 'var(--fmail-surface)' });
+  }
+  assertDualThemeWcagContrast(tokensCss, checks);
+
+  for (const [mode, palette] of Object.entries(DSH_PALETTES)) {
+    const sidebarBg = palette['--dsw-alias-bg-module-platform'];
+    assertDualThemeWcagContrast(
+      tokensCss,
+      [
+        { name: `${mode} sidebar unread badge`, fg: unreadFgExpr, bg: unreadBgExpr, surface: 'var(--dsw-alias-bg-module-platform)' },
+        { name: `${mode} sidebar warn badge`, fg: warnBadgeFgExpr, bg: warnBadgeBgExpr, surface: 'var(--dsw-alias-bg-module-platform)' },
+      ],
+      { palettes: { [mode]: { ...palette, '--dsw-alias-bg-layer-1': sidebarBg } } },
+    );
+  }
 });
 
 test('dev preview mirrors live token names and supports the same dark scheme as the host', () => {
@@ -100,6 +157,7 @@ test('dev preview mirrors live token names and supports the same dark scheme as 
   assert.deepEqual([...defined].filter((token) => !LIVE_DSW_TOKENS.has(token)).sort(), []);
   const referenced = new Set([...preview.matchAll(/var\(\s*(--(?:dsw|ds)-[a-z0-9-]+)/gu)].map((m) => m[1]));
   assert.deepEqual([...referenced].filter((token) => !defined.has(token) && !LIVE_DSW_TOKENS.has(token)), []);
+  assert.ok(preview.includes('body[data-ds-dark-theme]'));
   assert.ok(preview.includes('@media (prefers-color-scheme: dark)'));
   assert.ok(!preview.includes('--dsw-bg-base'));
   assert.ok(!preview.includes('--dsw-text-primary'));

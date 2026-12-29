@@ -15,9 +15,9 @@
   max-height: min(720px, calc(100% - 32px));
   padding: 20px;
   border-radius: var(--fmail-radius-xl);
-  border: var(--fmail-hairline) solid var(--fmail-border-strong);
+  border: 0;
   background: var(--fmail-overlay);
-  box-shadow: var(--fmail-shadow);
+  box-shadow: var(--dsw-elevation-prominent);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -130,21 +130,35 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 10px 12px;
   text-align: left;
-  border: var(--fmail-hairline) solid var(--fmail-border);
-  border-radius: var(--fmail-radius-md);
-  background: var(--fmail-surface);
+  border: 0;
+  border-radius: var(--fmail-radius-sm);
+  background: transparent;
   color: var(--fmail-text);
-  font: var(--fmail-font);
+  font: var(--fmail-font-ui);
   cursor: pointer;
-  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease);
+  transition: background-color 100ms var(--fmail-ease);
 }
 
-.fmail-root .fmail-draft-item:hover:not(:disabled) {
-  background: var(--fmail-hover);
-  border-color: var(--fmail-border-strong);
+.fmail-root .fmail-draft-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  border-radius: var(--fmail-radius-sm);
+  background: var(--fmail-surface);
+  transition: border-color 100ms var(--fmail-ease), background-color 100ms var(--fmail-ease);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-draft-row:hover {
+    border-color: var(--fmail-border-strong);
+    background: var(--fmail-hover);
+  }
 }
 
 .fmail-root .fmail-draft-item:disabled {
@@ -163,19 +177,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font: var(--fmail-font-ui-strong);
 }
 
 .fmail-root .fmail-draft-time {
   flex: 0 0 auto;
   color: var(--fmail-text-tertiary);
-  font-size: 11px;
+  font: var(--fmail-font-caption);
   font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-draft-snippet {
+  color: var(--fmail-text-secondary);
+  font: var(--fmail-font-meta);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fmail-root .fmail-draft-meta {
   color: var(--fmail-text-muted);
-  font-size: 12px;
+  font: var(--fmail-font-meta);
 }
 
 .fmail-root .fmail-job-stack {
@@ -185,16 +207,47 @@
 }
 
 .fmail-root .fmail-job-bar {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 10px;
   padding: 8px 12px;
-  border-radius: var(--fmail-radius-md);
+  border-radius: var(--fmail-radius-sm);
   border: var(--fmail-hairline) solid var(--fmail-border);
   background: var(--fmail-surface-subtle);
-  font-size: 13px;
+  color: var(--fmail-text);
+  font: var(--fmail-font-ui);
+}
+
+.fmail-root .fmail-job-copy {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.fmail-root .fmail-job-subject {
+  color: var(--fmail-text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-job-hint {
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-meta);
+}
+
+.fmail-root .fmail-job-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--fmail-accent);
+  transition: width 480ms linear;
 }
 
 .fmail-root .fmail-job-bar[data-tone="success"] {
@@ -227,7 +280,7 @@
 .fmail-root .fmail-skeleton-line {
   height: 14px;
   border-radius: var(--fmail-radius-xs);
-  background: var(--fmail-surface-subtle);
+  background: var(--fmail-skeleton);
   animation: fmail-skeleton-pulse 1200ms var(--fmail-ease) infinite;
 }
 

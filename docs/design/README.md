@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DOC-002 |
 | 文档名称 | 逐模块设计索引 |
-| 版本 | V0.56.5 |
+| 版本 | V0.57.3 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | DSH 平台组 |
 | 负责 | 平台组 |
 | 审核 | DSH 平台组 |
 | 批准 | DSH 平台组 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-29 |
 | 门禁 | — |
 
 ## 1. 结论
@@ -45,7 +45,8 @@
 | `@heluo/forge-plugin-ppt-report` | Host 插件（PPT 汇报技能随包交付） | [plugins/forge-ppt-report.md](plugins/forge-ppt-report.md) |
 | `@heluo/forge-plugin-desktop-actions` | Client 插件（系统文件管理器右键菜单动作） | [plugins/forge-plugin-desktop-actions.md](plugins/forge-plugin-desktop-actions.md) |
 | `@heluo/forge-plugin-ontology` | Host + Client 插件（项目本体与团队经验层，随包 Skill） | [plugins/forge-ontology.md](plugins/forge-ontology.md) |
-| `@heluo/forge-plugin-mail` | Host + Client 插件（规划中，企业邮件原生集成与四阶段重构蓝图；未建包） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
+| `@heluo/forge-plugin-mail` | Host + Client 插件（企业邮件原生集成：Stage 1、Stage 1.5 三区快捷浮窗与冲突治理、零前置对话登录引导卡、7 只读工具与冷热分层 Skill、SQLite v5 安全附件下载预览/发后撤回/自定义模板/结构化检索/今日驾驶舱/写信预览签名与崩溃暂存/DSH UI 守卫与 `UnifiedBannerSlot`、`040E` 协同只读货架均已完成离线单测与本地 mock-host Playwright 双主题预览，随员工包按配置禁用交付，企业实机与桌面宿主待验） | [xiaoyuan-mail-native-integration.md](xiaoyuan-mail-native-integration.md) |
+| `@heluo/forge-ui` | 构建期静态 UI SDK（`devDependency`，零运行时依赖，可用） | [plugin-ui-framework.md](plugin-ui-framework.md) |
 | `@heluo/forge-sdd` | 已退役（包与 CLI 已删除；非 Host） | [plugins/forge-sdd.md](plugins/forge-sdd.md) |
 | 原生插件市场 | DSH 内置 + AIHUB 索引 | [plugins/forge-market.md](plugins/forge-market.md) |
 
@@ -57,7 +58,9 @@
 
 [小原 Work 员工启用与首项任务旅程设计](employee-activation-journey.md)（CORP-DSH-DESIGN-030）贯通桌面应用入口、企业身份与模型启用、异常续接和首项任务验收。
 
-[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（CORP-DSH-DESIGN-036）确立「小原 Work」产品命名唯一真源（豁免根 README）、DSH 宿主零修改与四类 UI 载体边界、双模式品牌色与 `--dsw-*` Design Tokens 强制映射、排版度量、设置侧栏排序矩阵、渐进式披露与无障碍规范，以及全仓前端插件 `design-tokens.test.mjs` 自动化门禁标准（存量整改跟踪 [issue #884](https://github.com/hrygo/heluo-forge/issues/884)）。
+[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（CORP-DSH-DESIGN-036 V2.0.0）确立「小原 Work」产品命名唯一真源（豁免根 README）、DSH 宿主零修改与六类 UI 载体边界、双模式品牌色与 `--dsw-*` / `--fui-*` Design Tokens 映射、排版度量（`font-weight <= 500`）、设置侧栏排序矩阵、渐进式披露与无障碍规范，以及全仓前端插件门禁标准（存量整改跟踪 [issue #884](https://github.com/hrygo/heluo-forge/issues/884)）。
+
+[小原 Work 插件统一 UI 框架与公共组件规范](plugin-ui-framework.md)（CORP-DSH-DESIGN-043，V1.0.0；生效）定义 `@heluo/forge-ui` 构建期静态 SDK 三层零耦合架构与 4 项核心 ADR、`--fui-*` 双主题 WCAG 2.1 AA 衍生层、六类原生 UI 载体（S1–S6）、18 类 DSH 原语与 14 个高阶模式组件契约、全局 Z-Index/IME/焦点契约、静态 UI 注册表 `scripts/lib/ui-registry.mjs` 与 8 项自动化 CI 守卫；配套实施路线见 [统一 UI 框架实施方案](../plans/2026-12-29-plugin-ui-framework-implementation-plan.md)（CORP-DSH-PLAN-054）。
 
 [IAM 机密客户端认证设计](iam-confidential-isolated.md)覆盖 Host 受信来源、终端密钥预置和授权隔离；[机密认证契约](../contracts/iam-client-auth-isolated.md)定义配置与接口，[官方宿主集成方案](../architecture/public-enterprise-bundle.md#6-iam个人-key-与升级)定义私版配置边界。目标企业部署使用机密认证，实际登记、计划续期与目标终端安装仍须分别验收。
 
@@ -80,7 +83,7 @@
 
 [常驻上下文 FinOps 门禁设计](resident-context-finops-gate.md)（CORP-DSH-DESIGN-042，V1.4.0；评审稿，阶段 1–4 工程门禁与 9 包纯抽离已落地）覆盖全部 9 个注册聊天工具的包、仓库静态与构建期 Post-Fetch `SKILL.md` frontmatter，定义 `./resident-context` 纯导出契约、码点级离线加权 token 估算（`weighted-v1`）、KV-Cache 前缀稳定性检查、按 `deploy/build.json` 真实拓扑划分的制品级双桶绝对上限、`.agents/skills/review-forge-pr` 6 项防盲删审计条例（5 项 P1 阻塞 + 1 项 P2 建议）、G1–G6 与 17 条正负向测试矩阵验收标准及窗口期（`2026-12-26T00:00:00+08:00` 至 `2027-01-10T23:59:59+08:00`）后零豁免绝对冻结门禁，整改跟踪 [issue #1323](https://github.com/hrygo/heluo-forge/issues/1323)。
 
-[小原邮件（Zy-Mail）DSH 原生集成与四阶段重构规划方案](xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040，V3.0.0；评审稿）及其十一份独立子文档构成 `@heluo/forge-plugin-mail`（规划中，未建包）的 M0 + 四阶段完整演进蓝图：Stage 1（V1.0 评审稿，最小安全收发闭环与 TSX+`esbuild` 前端工程形态，随员工包交付）含[模块 1 宿主壳层与 Tokens](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md)（CORP-DSH-DESIGN-040A）、[模块 2 高密度列表与阅读区](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md)（CORP-DSH-DESIGN-040B）、[模块 3 专注写信与发送安全](xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md)（CORP-DSH-DESIGN-040C）、[模块 6 安全、同步与传输](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md)（CORP-DSH-DESIGN-040F）、[模块 8 Stage 1 实施合同](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)（CORP-DSH-DESIGN-040H）与[模块 11 桌面壳融合登录、原生连接体验与会话保活](xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)（CORP-DSH-DESIGN-040K）；Stage 2（V1.x 草案，待 M0-B 核验）含[模块 10 原生每日晨报与研判工作台](xiaoyuan-mail-native-integration/10-native-daily-briefing.md)（CORP-DSH-DESIGN-040J）；Stage 3（V2.0 草案）含[模块 4 今日工作台与知识／附件／规则](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md)（CORP-DSH-DESIGN-040D）与[模块 5 企业生态联动与域名提示](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md)（CORP-DSH-DESIGN-040E）；Stage 4（V2.x 草案）含[模块 7 原生工具与随包 Skill](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md)（CORP-DSH-DESIGN-040G）；贯通全阶段的[模块 9 统一 SQLite 数据架构与演进规划](xiaoyuan-mail-native-integration/09-sqlite-data-model.md)（CORP-DSH-DESIGN-040I，草案）基于 Stage 1 基表按阶段纯增量演进至 30 张表；附离线[交互原型](../assets/coremail-native-migration-demo.html)（全阶段体验走查原型，含 Stage 1–3 阶段标注）。
+[小原邮件（Zy-Mail）DSH 原生集成与四阶段重构规划方案](xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040，V3.3.0；评审稿）及其十一份独立子文档构成 `@heluo/forge-plugin-mail` 的 M0 + 四阶段完整演进蓝图（当前包已完成 Stage 1、Stage 1.5 三区快捷浮窗与冲突治理、对话零前置一键登录引导卡、7 个只读原生工具与随包 `xiaoyuan-mail` Skill（常驻上下文 812 / 1000 tokens）、SQLite v5 安全附件预览下载、人工二步确认发后撤回、自定义模板 CRUD、NFKC 与内联语法结构化检索、模块化 `src/routes/*.mjs` 路由、今日驾驶舱、写信预览/签名/崩溃暂存恢复、已发送筛选适配、DSH UI 守卫与 `UnifiedBannerSlot`、`040E` 协同只读货架的离线单测与本地模拟双主题 Playwright 预览验证；真实企业 IAM/Coremail M2 联调、桌面端二进制附件代理、M0-B 宿主定时/推送/LLM 探针与真实桌面宿主目视验收待完成）：Stage 1（V1.0 评审稿，最小安全收发闭环与 TSX+`esbuild` 前端工程形态，随员工包交付）含[模块 1 宿主壳层与 Tokens](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md)（CORP-DSH-DESIGN-040A）、[模块 2 高密度列表与阅读区](xiaoyuan-mail-native-integration/02-high-density-mailbox-and-reading-pane.md)（CORP-DSH-DESIGN-040B）、[模块 3 专注写信与发送安全](xiaoyuan-mail-native-integration/03-compose-and-approval-safety-console.md)（CORP-DSH-DESIGN-040C）、[模块 6 安全、同步与传输](xiaoyuan-mail-native-integration/06-security-dlp-sync-and-verification.md)（CORP-DSH-DESIGN-040F）、[模块 8 Stage 1 实施合同](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)（CORP-DSH-DESIGN-040H）与[模块 11 桌面壳融合登录、原生连接体验与会话保活](xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)（CORP-DSH-DESIGN-040K）；Stage 2（V1.x 草案，待 M0-B 核验）含[模块 10 原生每日晨报与研判工作台](xiaoyuan-mail-native-integration/10-native-daily-briefing.md)（CORP-DSH-DESIGN-040J）；Stage 3（V2.0 草案）含[模块 4 今日工作台与知识／附件／规则](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md)（CORP-DSH-DESIGN-040D）与[模块 5 企业生态联动与域名提示](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md)（CORP-DSH-DESIGN-040E）；Stage 4（V2.x 草案）含[模块 7 原生工具与随包 Skill](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md)（CORP-DSH-DESIGN-040G）；贯通全阶段的[模块 9 统一 SQLite 数据架构与演进规划](xiaoyuan-mail-native-integration/09-sqlite-data-model.md)（CORP-DSH-DESIGN-040I，草案）基于 Stage 1 基表按阶段纯增量演进至 30 张表；附离线[交互原型](../assets/coremail-native-migration-demo.html)（全阶段体验走查原型，含 Stage 1–3 阶段标注）。
 
 Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属跨模块设计：[运行时镜像设计](delegra-runtime-images.md)（CORP-DSH-DESIGN-022）定义 17 个 `linux/arm64` 制品与按摘要选用；[Kubernetes 智能调度设计](delegra-k8s-scheduling.md)（CORP-DSH-DESIGN-024，V2.0.0）及其五份独立落地详设（[模块 1 路由与 ARM64](delegra-k8s-scheduling/01-profile-routing-arm64.md) CORP-DSH-DESIGN-024A、[模块 2 单向预热池](delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md) CORP-DSH-DESIGN-024B、[模块 3 集群级零信任代理](delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md) CORP-DSH-DESIGN-024C、[模块 4 Cilium 与 Kata-FC](delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md) CORP-DSH-DESIGN-024D、[模块 5 SSA 与弹性反压](delegra-k8s-scheduling/05-ssa-quota-backpressure.md) CORP-DSH-DESIGN-024E）定义按专家画像路由、`agent-sandbox v1beta1` 单向预热池、集群级零信任代理与逐请求撤权、Cilium/Kata-FC 硬隔离及 SSA 配额反压，三阶段分别由 `hrygo/Delegra` 的 #72、#73 与 #74、#75 与 #76 承接，本仓库按 [issue #420](https://github.com/hrygo/heluo-forge/issues/420) 跟踪并以 #394、#395、#397 验收；[专家智能体运行时策略、Guardrails 与 HITL 门禁设计](expert-runtime-policy-hitl.md)（CORP-DSH-DESIGN-029）定义独立于 Skill 与静态工具清单的运行时三态裁决契约、终端与云端单调收紧协同边界、高风险动作 HITL 强绑定确认流及安全测试矩阵，按 [issue #540](https://github.com/hrygo/heluo-forge/issues/540) 跟踪。
 

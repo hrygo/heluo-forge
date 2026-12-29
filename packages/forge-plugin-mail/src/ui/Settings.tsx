@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconActivity, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
 import {
   authCopyFor,
   type ContactBinding,
@@ -28,9 +29,12 @@ const UNDO_PRESETS: Array<{ label: string; ms: number }> = [
 
 function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
   if (!saved) return false;
+  const sameDomains = JSON.stringify(current.internalDomains ?? []) === JSON.stringify(saved.internalDomains ?? []);
   return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec)
     || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec)
-    || Number(current.undoDelayMs) !== Number(saved.undoDelayMs);
+    || Number(current.undoDelayMs) !== Number(saved.undoDelayMs)
+    || String(current.signatureText ?? '') !== String(saved.signatureText ?? '')
+    || !sameDomains;
 }
 
 function settingsSaveError(code: string): string {
@@ -55,8 +59,11 @@ export function Settings({ store }: SettingsProps) {
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
+    signatureText: '',
+    internalDomains: [],
     updatedAt: null,
   });
+  const [domainsText, setDomainsText] = React.useState('');
   const [savedSettings, setSavedSettings] = React.useState<MailSettings | null>(null);
   const [bindings, setBindings] = React.useState<ContactBinding[]>([]);
   const [protectedList, setProtectedList] = React.useState<{
@@ -76,7 +83,13 @@ export function Settings({ store }: SettingsProps) {
   const [newEmail, setNewEmail] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
+  const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
   const mountedRef = React.useRef(true);
+
+  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle') => {
+    setNotice(message);
+    setNoticeTone(tone);
+  }, []);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -96,6 +109,8 @@ export function Settings({ store }: SettingsProps) {
   const supportsOab = snap.bootstrap?.capabilities?.supportsOab !== false;
   const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
   const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
+  const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -112,6 +127,7 @@ export function Settings({ store }: SettingsProps) {
       if (sRes.ok) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
+        setDomainsText((sRes.data.internalDomains ?? []).join('\n'));
       }
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
@@ -157,16 +173,19 @@ export function Settings({ store }: SettingsProps) {
           syncIntervalSec: Number(settings.syncIntervalSec),
           oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
           undoDelayMs: Number(settings.undoDelayMs),
+          signatureText: String(settings.signatureText ?? ''),
+          internalDomains: settings.internalDomains ?? [],
         }),
       });
       if (!mountedRef.current) return;
       if (res.ok) {
         setSettings(res.data);
         setSavedSettings(res.data);
-        setNotice('已保存邮件设置');
+        setDomainsText((res.data.internalDomains ?? []).join('\n'));
+        showNotice('已保存邮件设置', 'ok');
         void store.refreshBootstrap();
       } else {
-        setNotice(settingsSaveError(res.code));
+        showNotice(settingsSaveError(res.code), 'error');
       }
     });
   }
@@ -184,9 +203,9 @@ export function Settings({ store }: SettingsProps) {
         const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
         if (!mountedRef.current) return;
         if (refreshed.ok) setBindings(refreshed.data.bindings);
-        setNotice('已保存联系人绑定');
+        showNotice('已保存联系人绑定', 'ok');
       } else {
-        setNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试');
+        showNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试', 'error');
       }
     });
   }
@@ -196,20 +215,20 @@ export function Settings({ store }: SettingsProps) {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
       if (!mountedRef.current) return;
       if (!res.ok) {
-        setNotice('移除联系人绑定失败，请稍后重试');
+        showNotice('移除联系人绑定失败，请稍后重试', 'error');
         return;
       }
       const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
       if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
-      setNotice('已移除联系人绑定');
+      showNotice('已移除联系人绑定', 'ok');
     });
   }
 
   function saveProtected() {
     if (!protectedList.available || !protectedDirty) return;
     if (protectedList.version === null) {
-      setNotice('受保护名单当前不可用，请先重置或刷新后重试');
+      showNotice('受保护名单当前不可用，请先重置或刷新后重试', 'error');
       return;
     }
     return runMutation(async () => {
@@ -232,13 +251,13 @@ export function Settings({ store }: SettingsProps) {
           savedRecipientsText: normalizedText,
           available: true,
         }));
-        setNotice('已保存受保护收件人名单');
+        showNotice('已保存受保护收件人名单', 'ok');
       } else if (res.code === 'INVALID_INPUT') {
-        setNotice('保存失败，请确认邮箱格式或刷新后重试');
+        showNotice('保存失败，请确认邮箱格式或刷新后重试', 'error');
       } else if (res.code === 'STALE_REVISION') {
-        setNotice('名单已被更新，请刷新后重试');
+        showNotice('名单已被更新，请刷新后重试', 'error');
       } else {
-        setNotice('保存受保护收件人名单失败，请稍后重试');
+        showNotice('保存受保护收件人名单失败，请稍后重试', 'error');
       }
     });
   }
@@ -258,20 +277,31 @@ export function Settings({ store }: SettingsProps) {
           savedRecipientsText: '',
           available: true,
         });
-        setNotice('已重置受保护收件人名单');
+        showNotice('已重置受保护收件人名单', 'ok');
       } else {
-        setNotice('重置受保护收件人名单失败，请稍后重试');
+        showNotice('重置受保护收件人名单失败，请稍后重试', 'error');
       }
     });
   }
 
   return (
-    <div className="fmail-settings">
-      <h2 className="fmail-settings-page-title">小原邮件</h2>
+    <div className="fmail-settings" data-fui-scope="">
+      <h2 className="fmail-settings-page-title">
+        <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
+        <span>小原邮件</span>
+      </h2>
+      {snap.bootstrap?.legacyConflict?.detected === true ? (
+        <div className="fmail-legacy-banner" role="status" data-testid="fmail-settings-legacy-conflict">
+          <span>检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+            重新检测
+          </button>
+        </div>
+      ) : null}
 
       <section className="fmail-settings-card" aria-label="邮箱连接">
         <div className="fmail-settings-card-head">
-          <h3 className="fmail-settings-card-title">邮箱连接</h3>
+          <h3 className="fmail-settings-card-title"><IconMail size={15} /><span>邮箱连接</span></h3>
           <span className="fmail-status-pill" data-tone={pill.tone}>
             <span className="fmail-status-dot" aria-hidden="true" />
             {pill.label}
@@ -308,7 +338,7 @@ export function Settings({ store }: SettingsProps) {
       {connected ? (
         <>
           <section className="fmail-settings-card" aria-label="同步与发送窗口">
-            <h3 className="fmail-settings-card-title">同步与发送窗口</h3>
+            <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>同步与发送窗口</span></h3>
 
             <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
@@ -403,6 +433,49 @@ export function Settings({ store }: SettingsProps) {
               </div>
             </div>
 
+            <div className="fmail-settings-control-row fmail-settings-row-stacked">
+              <div className="fmail-settings-label-col">
+                <label htmlFor="fmail-signature" className="fmail-settings-label">个人邮件签名</label>
+                <span className="fmail-settings-hint">新建草稿与套用模板时自动附加（纯文本，最多 2000 字）</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <textarea
+                  id="fmail-signature"
+                  className="fmail-input fmail-settings-textarea"
+                  aria-label="个人邮件签名"
+                  maxLength={2000}
+                  placeholder="例如：张三 · 平台研发部"
+                  value={settings.signatureText ?? ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, signatureText: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="fmail-settings-control-row fmail-settings-row-stacked">
+              <div className="fmail-settings-label-col">
+                <label htmlFor="fmail-internal-domains" className="fmail-settings-label">本机内部域名列表</label>
+                <span className="fmail-settings-hint">每行或逗号分隔；仅用于发件人域名范围提示，不构成身份认证</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <textarea
+                  id="fmail-internal-domains"
+                  className="fmail-input fmail-settings-textarea"
+                  aria-label="本机内部域名列表"
+                  placeholder="corp.example"
+                  value={domainsText}
+                  onChange={(e) => {
+                    const nextText = e.target.value;
+                    setDomainsText(nextText);
+                    const parsed = nextText
+                      .split(/[\n,;]+/u)
+                      .map((item) => item.trim().toLowerCase())
+                      .filter(Boolean);
+                    setSettings((s) => ({ ...s, internalDomains: parsed }));
+                  }}
+                />
+              </div>
+            </div>
+
             <div className="fmail-settings-actions">
               <button
                 type="button"
@@ -417,7 +490,7 @@ export function Settings({ store }: SettingsProps) {
           </section>
 
           <section className="fmail-settings-card" aria-label="受保护收件人">
-            <h3 className="fmail-settings-card-title">受保护收件人</h3>
+            <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>受保护收件人</span></h3>
             <p className="fmail-settings-hint">每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
             {!protectedList.available ? (
               <div className="fmail-danger-note">
@@ -450,7 +523,7 @@ export function Settings({ store }: SettingsProps) {
 
           <section className="fmail-settings-card" aria-label="联系人绑定">
             <div className="fmail-settings-label-col">
-              <h3 className="fmail-settings-card-title">联系人绑定</h3>
+              <h3 className="fmail-settings-card-title"><IconUsers size={15} /><span>联系人绑定</span></h3>
               <span className="fmail-settings-hint">将常用称呼固定映射到指定邮箱，收件人联想时优先推荐。</span>
             </div>
             <div className="fmail-binding-form">
@@ -489,7 +562,7 @@ export function Settings({ store }: SettingsProps) {
       ) : null}
 
       <details className="fmail-diag-drawer">
-        <summary className="fmail-diag-summary">环境诊断</summary>
+        <summary className="fmail-diag-summary"><IconActivity size={14} /><span>环境诊断</span></summary>
         <div className="fmail-diag-body">
           <div className="fmail-diag-row">
             <span>连接状态</span>
@@ -512,13 +585,21 @@ export function Settings({ store }: SettingsProps) {
             <span>{supportsOab ? '已启用' : '未接入'}</span>
           </div>
           <div className="fmail-diag-row">
+            <span>附件安全下载</span>
+            <span>{supportsAttachmentDownload ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>发后撤回</span>
+            <span>{supportsRecall ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
             <span>同步 / 撤销参数</span>
             <span>{settings.syncIntervalSec} 秒 / {settings.undoDelayMs} 毫秒</span>
           </div>
         </div>
       </details>
 
-      {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice">{notice}</div> : null}
+      {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice" data-tone={noticeTone}>{notice}</div> : null}
     </div>
   );
 }

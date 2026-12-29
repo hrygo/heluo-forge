@@ -1,39 +1,51 @@
 /* All rules are scoped under .fmail-root / .fmail-settings.
- * Only live DSH semantic tokens (CORP-DSH-DESIGN-036 §2.2) feed these aliases.
- * No invented --dsw-* fallback is allowed: a missing token must stay visible in
- * design-tokens.test.mjs instead of silently degrading to an unstyled surface. */
+ * Only live DSH semantic tokens (CORP-DSH-DESIGN-036 §2.2 & ui-theme design-platform.css)
+ * feed these aliases. No invented --dsw-* fallback or bare color literal is allowed.
+ *
+ * Dual-theme hierarchy notes:
+ * - In DSH light mode, bg-base / bg-layer-1 / bg-layer-2 are all pure white; subtle
+ *   surfaces and skeletons therefore derive from label-primary mixed into bg-layer-1.
+ * - In DSH dark mode, border-l4 is translucent white; shadows derive from bg-mask-1
+ *   so floating panels never emit a bright white halo.
+ * - Status foregrounds mix the host state hue with label-primary so both light and
+ *   dark palettes clear WCAG AA (4.5:1) against their tinted surfaces. */
 .fmail-root,
 .fmail-settings {
   --fmail-bg: var(--dsw-alias-bg-base);
   --fmail-surface: var(--dsw-alias-bg-layer-1);
-  --fmail-surface-subtle: var(--dsw-alias-bg-layer-2);
+  --fmail-surface-recessed: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, var(--dsw-alias-bg-base));
+  --fmail-surface-subtle: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-1));
+  --fmail-skeleton: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--dsw-alias-bg-layer-1));
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
-  --fmail-backdrop: color-mix(in srgb, var(--dsw-alias-bg-base) 74%, transparent);
+  --fmail-backdrop: var(--dsw-alias-bg-mask-1);
+  --fmail-border-subtle: var(--dsw-alias-border-l2);
   --fmail-border: var(--dsw-alias-border-l3);
   --fmail-border-strong: var(--dsw-alias-border-l4);
   --fmail-card-border: var(--dsw-alias-settings-card-stroke);
   --fmail-text: var(--dsw-alias-label-primary);
+  --fmail-text-secondary: color-mix(in srgb, var(--dsw-alias-label-primary) 78%, var(--dsw-alias-label-secondary));
   --fmail-text-muted: var(--dsw-alias-label-secondary);
-  --fmail-text-tertiary: var(--dsw-alias-label-tertiary);
+  --fmail-text-tertiary: color-mix(in srgb, var(--dsw-alias-label-secondary) 72%, var(--dsw-alias-label-tertiary));
   --fmail-accent: var(--dsw-alias-state-business-primary);
-  --fmail-accent-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent);
-  --fmail-accent-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 26%, transparent);
-  --fmail-accent-glow: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);
+  --fmail-accent-fg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  --fmail-accent-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+  --fmail-accent-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, transparent);
+  --fmail-accent-glow: color-mix(in srgb, var(--dsw-alias-state-business-primary) 9%, transparent);
   --fmail-accent-text: var(--dsw-alias-label-primary-foreground);
   --fmail-button-primary: var(--dsw-alias-button-primary-fill);
   --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);
   --fmail-hover: var(--dsw-alias-button-floating-hover);
-  --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+  --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
   --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
-  --fmail-warn-text: var(--dsw-alias-state-warn-primary);
-  --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent);
+  --fmail-warn-text: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
+  --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
   --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);
-  --fmail-danger-text: var(--dsw-alias-state-error-primary);
-  --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent);
+  --fmail-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+  --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, transparent);
   --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
-  --fmail-success-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 32%, transparent);
-  --fmail-success-text: var(--dsw-alias-state-success-primary);
+  --fmail-success-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
+  --fmail-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
   --fmail-focus-width: var(--dsw-focus-ring-width);
   --fmail-radius-xs: var(--dsw-radius-xs);
   --fmail-radius-sm: var(--dsw-radius-sm);
@@ -42,13 +54,21 @@
   --fmail-radius-xl: var(--dsw-radius-xl);
   --fmail-hairline: 0.5px;
   --fmail-ease: var(--ds-ease-in-out);
+  --fmail-font-title: var(--dsw-font-m-18);
+  --fmail-font-heading: var(--dsw-font-base-strong-16);
   --fmail-font: var(--dsw-font-s-14);
   --fmail-font-strong: var(--dsw-font-s-strong-14);
-  --fmail-font-title: var(--dsw-font-m-18);
+  --fmail-font-ui: var(--dsw-font-xs-13);
+  --fmail-font-ui-strong: var(--dsw-font-xs-strong-13);
+  --fmail-font-meta: var(--dsw-font-xxs-12);
+  --fmail-font-meta-strong: var(--dsw-font-xxs-strong-12);
+  --fmail-font-caption: var(--dsw-font-xxxs-11);
+  --fmail-font-caption-strong: var(--dsw-font-xxxs-strong-11);
   --fmail-font-mono: var(--ds-font-family-code);
-  --fmail-shadow-sm: 0 1px 2px color-mix(in srgb, var(--dsw-alias-border-l4) 36%, transparent);
-  --fmail-shadow: 0 16px 36px color-mix(in srgb, var(--dsw-alias-border-l4) 42%, transparent),
-    0 2px 8px color-mix(in srgb, var(--dsw-alias-border-l4) 24%, transparent);
+  --fmail-shadow-sm: 0 1px 3px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 28%, transparent);
+  --fmail-shadow: 0 16px 36px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 62%, transparent),
+    0 4px 12px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 36%, transparent);
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   color: var(--fmail-text);
   background: var(--fmail-bg);
   font: var(--fmail-font);
@@ -65,28 +85,6 @@
 .fmail-settings :focus-visible {
   outline: var(--fmail-focus-width) solid var(--fmail-accent);
   outline-offset: 2px;
-}
-
-.fmail-root *::-webkit-scrollbar,
-.fmail-settings *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.fmail-root *::-webkit-scrollbar-track,
-.fmail-settings *::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.fmail-root *::-webkit-scrollbar-thumb,
-.fmail-settings *::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--fmail-border-strong) 70%, transparent);
-}
-
-.fmail-root *::-webkit-scrollbar-thumb:hover,
-.fmail-settings *::-webkit-scrollbar-thumb:hover {
-  background: var(--fmail-border-strong);
 }
 
 @media (prefers-reduced-motion: reduce) {

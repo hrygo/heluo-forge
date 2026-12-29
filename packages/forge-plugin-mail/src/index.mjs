@@ -16,7 +16,9 @@ import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinat
 import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
 import { createReachabilityMonitor, probeWebmailReachability } from './reachability.mjs';
 import { createMailApiHandler, MAIL_API_PREFIX } from './routes.mjs';
-import { closeMailDatabase, openMailDatabase, toIsoUtc } from './store/sqlite.mjs';
+import { registerMailSkill } from './skill.mjs';
+import { closeMailDatabase, ensureAccountBinding, openMailDatabase, toIsoUtc } from './store/sqlite.mjs';
+import { buildMailTools } from './tools.mjs';
 import { createCoremailIpcClient, createCoremailIpcFetch, createHostCoremailTransport } from './transport/host-coremail.mjs';
 import { createKeepaliveRunner } from './transport/keepalive.mjs';
 import { createUnavailableTransport } from './transport/port.mjs';
@@ -67,6 +69,8 @@ export function apply(ctx, rawConfig = {}) {
   let iamRef = pickService(ctx, 'iam');
   let credentialsRef = pickService(ctx, 'credentials');
   let policyRef = pickService(ctx, 'policy');
+  let devopsWorkbenchRef = rawConfig?.devopsWorkbench ?? pickService(ctx, 'devopsWorkbench');
+  let giteeAdapterRef = rawConfig?.giteeAdapter ?? pickService(ctx, 'giteeAdapter');
   let ipcClient = null;
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
@@ -248,6 +252,24 @@ export function apply(ctx, rawConfig = {}) {
         }
       };
     });
+    ctx.inject(['devopsWorkbench'], (scope) => {
+      const svc = scope?.devopsWorkbench ?? pickService(scope, 'devopsWorkbench');
+      if (svc) devopsWorkbenchRef = svc;
+      return () => {
+        if (devopsWorkbenchRef === svc && !rawConfig?.devopsWorkbench) {
+          devopsWorkbenchRef = null;
+        }
+      };
+    });
+    ctx.inject(['giteeAdapter'], (scope) => {
+      const svc = scope?.giteeAdapter ?? pickService(scope, 'giteeAdapter');
+      if (svc) giteeAdapterRef = svc;
+      return () => {
+        if (giteeAdapterRef === svc && !rawConfig?.giteeAdapter) {
+          giteeAdapterRef = null;
+        }
+      };
+    });
   }
 
   // Listen to IAM sign-out / principal change events when emitted by the Host.
@@ -278,16 +300,31 @@ export function apply(ctx, rawConfig = {}) {
   // nested service read inside admit otherwise.
   const connectionAdmission = bindConnectionAdmission(ctx);
 
+  const resolveLegacyConflict = () => {
+    if (typeof rawConfig?.detectLegacyConflict === 'function') {
+      return rawConfig.detectLegacyConflict();
+    }
+    const svc = pickService(ctx, 'zymail');
+    if (!svc) return { detected: false, pluginId: null };
+    const pluginId = typeof svc.pluginId === 'string' && svc.pluginId.trim() !== ''
+      ? svc.pluginId.trim()
+      : 'dsh-mail';
+    return { detected: true, pluginId };
+  };
+
   const handler = createMailApiHandler({
     db,
     getIam: () => iamRef,
     getPolicy: () => policyRef,
+    getDevopsWorkbench: () => devopsWorkbenchRef,
+    getGiteeAdapter: () => giteeAdapterRef,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     reachabilityMonitor,
     authController,
     coordinator,
     getConnection: connectionAdmission.getConnection,
+    detectLegacyConflict: resolveLegacyConflict,
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
@@ -297,6 +334,64 @@ export function apply(ctx, rawConfig = {}) {
     },
     clock,
   });
+
+  const mailTools = buildMailTools({
+    db,
+    authController,
+    resolveIdentity: resolveLiveIamAccount,
+    getPolicy: () => policyRef,
+    getDevopsWorkbench: () => devopsWorkbenchRef,
+    getGiteeAdapter: () => giteeAdapterRef,
+    getMailConfig: () => mailConfig,
+    ensureBinding: (identity) => {
+      ensureAccountBinding(db, {
+        accountId: identity.accountId,
+        employeeScope: identity.employeeScope,
+        mailboxEmail: identity.canonicalEmail,
+        nowIso: toIsoUtc(clock()),
+      });
+      return identity.accountId;
+    },
+    clock,
+  });
+
+  const disposeToolHandles = [];
+  const mountTools = (toolsSvc) => {
+    if (!toolsSvc || typeof toolsSvc.register !== 'function') return () => {};
+    if (!mailConfig || resolveLegacyConflict().detected) return () => {};
+    const disposers = [];
+    for (const def of mailTools) {
+      try {
+        const d = toolsSvc.register(def);
+        if (typeof d === 'function') disposers.push(d);
+      } catch {
+        // One tool failing registration must not break the mailbox plugin.
+      }
+    }
+    const disposeAll = () => {
+      for (const d of disposers.splice(0).reverse()) {
+        try { d(); } catch { /* ignore */ }
+      }
+    };
+    disposeToolHandles.push(disposeAll);
+    return disposeAll;
+  };
+
+  const mountSkill = (skillsSvc) => {
+    if (!mailConfig || resolveLegacyConflict().detected) return () => {};
+    try {
+      const handle = registerMailSkill(skillsSvc);
+      disposeToolHandles.push(handle.dispose);
+      return handle.dispose;
+    } catch {
+      return () => {};
+    }
+  };
+
+  if (typeof ctx?.inject === 'function') {
+    ctx.inject(['tools'], (scope) => mountTools(scope?.tools ?? pickService(scope, 'tools')));
+    ctx.inject(['skills'], (scope) => mountSkill(scope?.skills ?? pickService(scope, 'skills')));
+  }
 
   let unregisterRoute = null;
   if (typeof ctx?.inject === 'function') {
@@ -331,6 +426,13 @@ export function apply(ctx, rawConfig = {}) {
         // Ignore.
       }
     }
+    for (const disposeFn of disposeToolHandles.splice(0).reverse()) {
+      try {
+        disposeFn();
+      } catch {
+        // Ignore.
+      }
+    }
     if (ipcClient && typeof ipcClient.dispose === 'function') {
       try {
         ipcClient.dispose();
@@ -340,6 +442,7 @@ export function apply(ctx, rawConfig = {}) {
       ipcClient = null;
     }
     clearAllContactsCaches();
+    coordinator.dispose?.();
     // Teardown stays synchronous for direct callers/tests; ignore async dispose rejections during host shutdown.
     void connectionAdmission.dispose().catch(() => {});
     if (typeof unregisterRoute === 'function') {

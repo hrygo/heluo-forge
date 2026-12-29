@@ -8360,3 +8360,156 @@ test('package sources (issue #1252): profile/.npmrc is not written before offlin
   assert.equal(readFileSync(paths.profileNpmrc, 'utf8'), NPMRC_TEXT(NPM_DEV), '升级完成后应落盘企业 profile/.npmrc');
   assert.equal(readFileSync(paths.npmrc, 'utf8'), ownNpmrc, '用户自有 ~/.npmrc 保持原样未改');
 });
+
+test('ABS-01/ABS-02: legacy dsh-mail / dsh-coremail conflicts are detected, disabled in both anyWrite and !anyWrite paths, exempted when mail is disabled/absent, dry-run clean, and rolled back on failure', async (t) => {
+  const version = '0.2.0';
+  const mailName = '@heluo/forge-plugin-mail';
+  const writeMailConfig = (root) => {
+    const configBytes = Buffer.from(JSON.stringify({
+      schema: 'heluo-enterprise-config/1',
+      config: { mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' } },
+      install: {},
+    }));
+    writeFileSync(join(root, 'enterprise-config.json'), configBytes);
+    const hash = createHash('sha256').update(configBytes).digest('hex');
+    const sumsPath = join(root, 'SHA256SUMS');
+    const prev = existsSync(sumsPath) ? readFileSync(sumsPath, 'utf8') : '';
+    const kept = prev.split('\n').filter((line) => line && !line.endsWith('  enterprise-config.json')).join('\n');
+    writeFileSync(sumsPath, `${kept ? `${kept}\n` : ''}${hash}  enterprise-config.json\n`);
+  };
+  const mailTgz = (fx) => {
+    const manifest = { name: mailName, version, peerDependencies: { [ENTRY_PACKAGE]: version } };
+    const file = join(fx.root, `heluo-forge-plugin-mail-${version}.tgz`);
+    writeFileSync(file, writeBundleTarball([{ path: 'package.json', body: JSON.stringify(manifest) }]));
+    fx.deliveries.set(file, { manifest });
+    return file;
+  };
+  const mailFetchOk = async () => new Response('ok', { status: 200 });
+  const seedLegacy = (fx, { withCordis = true } = {}) => {
+    const m = JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+    m.dependencies = { ...(m.dependencies ?? {}), 'dsh-coremail': '2.0.0', '@heluo/dsh-coremail': '2.0.0' };
+    m.dsh.profile.bundles = [...(m.dsh.profile.bundles ?? []), 'dsh-coremail', '@heluo/dsh-coremail'];
+    writeFileSync(fx.manifestPath, `${JSON.stringify(m, null, 2)}\n`);
+    if (withCordis) {
+      const cordisPath = join(fx.profileDir, 'cordis.yml');
+      const yaml = [
+        'plugins:',
+        '  - id: dsh-mail',
+        '    name: dsh-coremail',
+        '  - id: include:dsh-mail',
+        '    name: ./plugins/dsh-mail/src/index.mjs',
+        '    disabled: false',
+        '  - id: keep-me',
+        '    name: other-plugin',
+        '',
+      ].join('\n');
+      writeFileSync(cordisPath, yaml);
+      return { cordisPath, yaml };
+    }
+    return { cordisPath: join(fx.profileDir, 'cordis.yml'), yaml: null };
+  };
+  const profileOf = (fx) => JSON.parse(readFileSync(fx.manifestPath, 'utf8'));
+
+  // 1) --dry-run (anyWrite) reports conflicts with zero file writes.
+  const fxDry = foundationFixture(t);
+  const relDry = writeFoundationRelease(fxDry.root);
+  const extDry = mailTgz(fxDry);
+  writeMailConfig(fxDry.root);
+  const dryCordis = seedLegacy(fxDry);
+  const dryManifestBefore = readFileSync(fxDry.manifestPath, 'utf8');
+  fxDry.useInstaller((input) => runInit({ ...input, extensions: [extDry], mailFetchImpl: mailFetchOk }));
+  const dryRun = await fxDry.run(relDry, '--dry-run');
+  assert.equal(dryRun.code, 0, JSON.stringify(dryRun.result));
+  assert.ok(dryRun.lines.some((line) => line.includes('dry-run：将停用旧版冲突邮件插件') && line.includes('dsh-coremail') && line.includes('dsh-mail')));
+  assert.equal(readFileSync(fxDry.manifestPath, 'utf8'), dryManifestBefore);
+  assert.equal(readFileSync(dryCordis.cordisPath, 'utf8'), dryCordis.yaml);
+
+  // 2) Exempt when mail is disabled in employee-manifest.json.
+  const fxExempt = foundationFixture(t);
+  const relExempt = writeFoundationRelease(fxExempt.root);
+  const extExempt = mailTgz(fxExempt);
+  writeMailConfig(fxExempt.root);
+  writeFileSync(join(fxExempt.root, 'employee-manifest.json'), JSON.stringify({
+    schema: 'heluo-employee-package/1', packages: [{ name: mailName, disabled: true }],
+  }));
+  const exemptCordis = seedLegacy(fxExempt);
+  fxExempt.useInstaller((input) => runInit({ ...input, extensions: [extExempt], mailFetchImpl: mailFetchOk }));
+  const exemptRes = await fxExempt.run(relExempt);
+  assert.equal(exemptRes.code, 0, JSON.stringify(exemptRes.result));
+  assert.equal(profileOf(fxExempt).dsh.profile.bundles.includes('dsh-coremail'), true);
+  assert.equal(readFileSync(exemptCordis.cordisPath, 'utf8'), exemptCordis.yaml);
+
+  // 3) Rollback restores both dsh.profile.bundles and exact cordis.yml bytes when verify fails (installFoundation path).
+  const fxRb = foundationFixture(t);
+  const relRb = writeFoundationRelease(fxRb.root);
+  const extRb = mailTgz(fxRb);
+  writeMailConfig(fxRb.root);
+  const rbCordis = seedLegacy(fxRb);
+  let failDump = false;
+  const origDump = fxRb.dump.bind(fxRb);
+  fxRb.useInstaller((input) => runInit({
+    ...input,
+    extensions: [extRb],
+    mailFetchImpl: mailFetchOk,
+    exec: async (bin, args, options) => {
+      if (args.includes('--dump-config') && failDump) {
+        return { code: 1, stdout: '', stderr: 'simulated verify failure' };
+      }
+      const res = await input.exec(bin, args, options);
+      if (args[0] === 'plugin' && args[3] === 'add') failDump = true;
+      return res;
+    },
+  }));
+  const rbRes = await fxRb.run(relRb);
+  assert.equal(rbRes.code, 1);
+  assert.equal(profileOf(fxRb).dsh.profile.bundles.includes('dsh-coremail'), true, 'rollback restores dsh-coremail bundle');
+  assert.equal(profileOf(fxRb).dsh.profile.bundles.includes('@heluo/dsh-coremail'), true, 'rollback restores @heluo/dsh-coremail bundle');
+  assert.equal(readFileSync(rbCordis.cordisPath, 'utf8'), rbCordis.yaml, 'rollback restores exact cordis.yml bytes');
+  assert.equal(typeof origDump, 'function');
+
+  // 4) Real installFoundation (anyWrite) + idempotent rerun (!anyWrite) + no backup files.
+  const fxOk = foundationFixture(t);
+  const relOk = writeFoundationRelease(fxOk.root);
+  const extOk = mailTgz(fxOk);
+  writeMailConfig(fxOk.root);
+  const okCordis = seedLegacy(fxOk);
+  fxOk.useInstaller((input) => runInit({ ...input, extensions: [extOk], mailFetchImpl: mailFetchOk }));
+  const firstOk = await fxOk.run(relOk);
+  assert.equal(firstOk.code, 0, JSON.stringify(firstOk.result));
+  assert.equal(profileOf(fxOk).dsh.profile.bundles.includes(mailName), true);
+  assert.equal(profileOf(fxOk).dsh.profile.bundles.includes('dsh-coremail'), false);
+  assert.equal(profileOf(fxOk).dsh.profile.bundles.includes('@heluo/dsh-coremail'), false);
+  const updatedYaml = readFileSync(okCordis.cordisPath, 'utf8');
+  assert.match(updatedYaml, /id: dsh-mail\n {4}disabled: true\n {4}name: dsh-coremail/u);
+  assert.match(updatedYaml, /id: include:dsh-mail\n {4}name: \.\/plugins\/dsh-mail\/src\/index\.mjs\n {4}disabled: true/u);
+  assert.doesNotMatch(updatedYaml, /id: keep-me\n {4}disabled: true/u);
+
+  // Idempotent !anyWrite rerun + dry-run (!anyWrite) with new legacy conflict added manually.
+  const rerunOk = await fxOk.run(relOk);
+  assert.equal(rerunOk.code, 0, JSON.stringify(rerunOk.result));
+  assert.equal(readFileSync(okCordis.cordisPath, 'utf8'), updatedYaml, 'idempotent rerun leaves cordis.yml untouched');
+
+  const manifestNow = profileOf(fxOk);
+  manifestNow.dsh.profile.bundles.push('dsh-coremail');
+  writeFileSync(fxOk.manifestPath, `${JSON.stringify(manifestNow, null, 2)}\n`);
+  const dryNoWrite = await fxOk.run(relOk, '--dry-run');
+  assert.equal(dryNoWrite.code, 0);
+  assert.ok(dryNoWrite.lines.some((line) => line.includes('dry-run：将停用旧版冲突邮件插件') && line.includes('dsh-coremail')));
+  assert.equal(profileOf(fxOk).dsh.profile.bundles.includes('dsh-coremail'), true, 'dry-run must not mutate manifest');
+
+  const healed = await fxOk.run(relOk);
+  assert.equal(healed.code, 0, JSON.stringify(healed.result));
+  assert.equal(profileOf(fxOk).dsh.profile.bundles.includes('dsh-coremail'), false, '!anyWrite heals newly introduced legacy conflict');
+
+  // 5) Missing cordis.yml is never created.
+  const fxNoCordis = foundationFixture(t);
+  const relNoCordis = writeFoundationRelease(fxNoCordis.root);
+  const extNoCordis = mailTgz(fxNoCordis);
+  writeMailConfig(fxNoCordis.root);
+  const noCordis = seedLegacy(fxNoCordis, { withCordis: false });
+  fxNoCordis.useInstaller((input) => runInit({ ...input, extensions: [extNoCordis], mailFetchImpl: mailFetchOk }));
+  const noCordisRes = await fxNoCordis.run(relNoCordis);
+  assert.equal(noCordisRes.code, 0, JSON.stringify(noCordisRes.result));
+  assert.equal(existsSync(noCordis.cordisPath), false, 'missing cordis.yml must never be created');
+  assert.equal(profileOf(fxNoCordis).dsh.profile.bundles.includes('dsh-coremail'), false);
+});

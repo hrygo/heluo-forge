@@ -1,0 +1,51 @@
+{
+  "name": "@heluo/forge-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Build-time static UI SDK for XiaoYuan Work DSH plugins (tokens, primitives facade, patterns, runtime helpers, build preset, and design guards).",
+  "engines": {
+    "node": ">=24.22.3",
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./tokens": {
+      "types": "./src/tokens.d.ts",
+      "default": "./src/tokens.mjs"
+    },
+    "./tokens.css": "./src/tokens.css",
+    "./primitives": {
+      "types": "./src/primitives.d.ts",
+      "default": "./src/primitives.ts"
+    },
+    "./patterns": {
+      "types": "./src/patterns.d.ts",
+      "default": "./src/patterns.tsx"
+    },
+    "./patterns.css": "./src/patterns.css",
+    "./runtime": {
+      "types": "./src/runtime.d.ts",
+      "default": "./src/runtime.ts"
+    },
+    "./build": {
+      "types": "./src/build.d.ts",
+      "default": "./src/build.mjs"
+    },
+    "./testing": {
+      "types": "./src/testing.d.ts",
+      "default": "./src/testing.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "README.md",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

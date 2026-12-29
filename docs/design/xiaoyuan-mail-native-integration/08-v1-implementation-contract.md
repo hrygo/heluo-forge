@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040H |
 | 文档名称 | 模块 8：Stage 1（V1.0）基础邮件闭环实施合同 |
-| 版本 | V1.1.0 |
+| 版本 | V1.1.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -154,7 +154,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 | Method & path | 请求 / 响应关键字段 | 约束 |
 | --- | --- | --- |
-| `GET /bootstrap` | → `{account,bound,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities:{supportsFolderRole,supportsSentLookup,supportsOab,supportsReadState},settings,sync,unreadCount}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`auth.state` 为 `needs-login`/`authorizing`/`connected`/`unavailable`，不含任何凭据；`unreadCount` 为当前已连接账号收件箱未读合计数（未知或未连接时为 `null`）；Client 首次响应前只在本地渲染 `checking` 骨架 |
+| `GET /bootstrap` | → `{account,bound,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities:{supportsFolderRole,supportsSentLookup,supportsOab,supportsReadState},settings,sync,unreadCount,activeDraftCount}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`auth.state` 为 `needs-login`/`authorizing`/`connected`/`unavailable`，不含任何凭据；`unreadCount` 为当前已连接账号收件箱未读合计数（未知或未连接时为 `null`）；`activeDraftCount` 为当前账号未锁定活跃本地草稿数（未连接时为 `0`）；Client 首次响应前只在本地渲染 `checking` 骨架 |
 | `POST /auth/start` | `{revalidate?: boolean}` → `202 {auth}`（`state:'authorizing'`）；已连接默认返回 `200 {auth}`，`revalidate: true` 时重新进入 `authorizing` | 仅 IAM 主体当前唯一账号；从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；其他 `unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对其提供登录按钮 |
 | `POST /auth/cancel` | `{}` → `200 {auth}` | 幂等取消当前 `authorizing` attempt；仅影响当前 IAM 主体的连接，不改变 `needs-login`/`connected` 的已落盘会话 |
 | `POST /sync` | `{folderId?,cursor?}` → `{started,syncToken,folderCount,messageCount,nextCursor?,updatedAt}` | 每账号单在途；传入 `cursor` 时必须同时提供 `folderId`，用于增量翻页拉取服务端更早邮件并更新 `mail_folder.sync_cursor`；不替代读取授权 |
@@ -162,17 +162,17 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=` | → `{items:[{id,folderId,spamState,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml}],nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符，仅匹配当前账号 `subject`/`from`/`to`/`snippet`；`unreadOnly`/`hasAttachment` 为受控布尔筛选；`toSummary` 供已发送文件夹展示收件人摘要；`spamState` 仅受控枚举 |
 | `GET /messages/:id` | → `{id,spamState,isRead,headersWhitelist,subject,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind}]}` | HTML 由 Host 净化并注入白名单 CSP `<meta>` 供 `srcdoc` 渲染（旧缓存自动就地升级）；返回只读附件元数据（`kind: "attachment\|inline\|trs"`），Stage 1.x 不下载附件二进制正文 |
 | `POST /messages/:id/read-state` | `{isRead:boolean}` → `{id,isRead,folderId,folderUnreadCount,inboxUnreadCount}` | 同源 + CSRF；经传输端口写回服务端已读状态并原子更新本地 `mail_message.is_read` 与 `mail_folder.unread_count`、记零正文审计；传输不支持时返回 `503 TRANSPORT_UNAVAILABLE` |
-| `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,subject,updatedAt}],nextCursor}` | 列出当前账号草稿，供恢复未发草稿与状态展示 |
+| `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,subject,toSummary,snippet,updatedAt}],nextCursor}` | 列出当前账号草稿摘要（`toSummary` 仅含 `to`、不含 `bcc`），供恢复未发草稿与状态展示 |
 | `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text}` → `{draftId,revision,draftDigest}` | 纯文本；支持 `reply_all`；地址规范化且重复拒绝；来源为 `spam` 拒绝 |
 | `GET /drafts/:id` | → Host 快照含 `revision`、`draftDigest`、`lockedByJobId?` 与可编辑字段 | 仅当前账号草稿 |
 | `PATCH /drafts/:id` | `{expectedRevision,patch:{...}}` → `{revision,draftDigest}` | 原子 CAS；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝修改 |
 | `POST /drafts/:id/cancel` | `{expectedRevision}` → `{state:'cancelled',revision}` | 可恢复软取消；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝取消 |
-| `POST /drafts/:id/send` | `{expectedRevision,expectedDigest,idempotencyKey}` → `{kind:'job',sendJobId,state,cancelBefore?}` 或 `{kind:'confirmation',confirmationId,challenges:[{kind:'dlp_confirm'\|'protected_recipients',ruleIds?,redactedExcerpts?,matchedAddresses?}],expiresAt}` | 首次提交发送入口；**不接受 `confirmationId`**；无需确认时按 `idempotencyKey` 幂等建作业，需确认时返回挑战明细供 UI 展示 |
-| `POST /confirmations/:id/confirm` | `{expectedDigest,idempotencyKey}` → `{sendJobId,state,cancelBefore?}` | **确认后建作业的唯一入口**；仅本人当前账号；单次消费并同事务创建 `mail_send_job`（`confirmation_id UNIQUE`）；重放同 `idempotencyKey` 幂等返回已建作业 |
+| `POST /drafts/:id/send` | `{expectedRevision,expectedDigest,idempotencyKey}` → `{kind:'job',sendJobId,state,cancelBefore?}` 或 `{kind:'confirmation',confirmationId,challenges:[{kind:'dlp_confirm'\|'protected_recipients',ruleIds?,redactedExcerpts?,matchedAddresses?}],expiresAt}` | 首次提交发送入口；**不接受 `confirmationId`**；无需确认时按 `idempotencyKey` 幂等建作业并按 `cancelBefore` 注册单次自动到期调度，需确认时返回挑战明细供 UI 展示 |
+| `POST /confirmations/:id/confirm` | `{expectedDigest,idempotencyKey}` → `{sendJobId,state,cancelBefore?}` | **确认后建作业的唯一入口**；仅本人当前账号；单次消费并同事务创建 `mail_send_job`（`confirmation_id UNIQUE`），按 `cancelBefore` 注册单次自动到期调度；重放同 `idempotencyKey` 幂等返回已建作业 |
 | `POST /confirmations/:id/cancel` | `{}` → `{state:'cancelled'}` | 幂等 |
-| `GET /send-jobs?state=&limit=&cursor=` | → `{items:[{id,state,cancelBefore?,dispatchBefore?,draftId,revision,errorCode?,updatedAt}],nextCursor}` | 列出当前账号发送作业，供面板恢复发送状态与对账入口 |
-| `GET /send-jobs/:id` | → `{id,state,cancelBefore?,dispatchBefore?,draftId,revision,digest,errorCode?,reconcile?}` | 只读；不返回正文 |
-| `POST /send-jobs/:id/cancel` | `{}` → `{id,state}` | 仅 `pending_undo` 且 Host 时钟早于 `cancelBefore`；与到期领取竞态原子 |
+| `GET /send-jobs?state=&limit=&cursor=` | → `{items:[{id,state,cancelBefore?,dispatchBefore?,draftId,revision,errorCode?,updatedAt,subject,recipientCount}],nextCursor}` | 列出当前账号发送作业摘要（仅返回主题与总收件人数，不返回地址或正文），供面板恢复发送状态与对账入口 |
+| `GET /send-jobs/:id` | → `{id,state,cancelBefore?,dispatchBefore?,draftId,revision,digest,errorCode?,subject,recipientCount,reconcile?}` | 只读；不返回地址或正文；遇 `pending_undo` / `ready` 时幂等补挂到期调度兜底 |
+| `POST /send-jobs/:id/cancel` | `{}` → `{id,state}` | 仅 `pending_undo` 且 Host 时钟早于 `cancelBefore`；与到期领取竞态原子并清理已挂调度定时器 |
 | `POST /send-jobs/:id/reconcile` | `{}` → `{state:"sent\|sent_unknown",evidence?:"server_ack\|sent_lookup",checkedAt}` | 只读、限频（30s 超时/5 分钟一次/单账号单在途）；绝不调用投递端口 |
 | `GET /contacts/suggest?query=&limit=&context=` | → `{candidates,total,selfDept,frequentEmails,boundEmails,cooccurringEmails}` | `limit` 范围 `1..20`，`context` 最多 20 个邮箱；`Cache-Control: no-store`；仅扫描 `spam_state = 'clean'` 邮件与本账号本地发件记录；`candidates[]` Schema 见 §5.3 |
 | `GET /contact-bindings` | → `{bindings:[{normalizedName,displayName,email,updatedAt}]}` | 仅返回当前账号显式绑定 |

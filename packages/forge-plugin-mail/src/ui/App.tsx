@@ -1,21 +1,48 @@
 import * as React from 'react';
+import { CountText, UnifiedBannerSlot, type BannerItem } from '@heluo/forge-ui/patterns';
+import { BriefingDrawer } from './BriefingDrawer.tsx';
 import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
 import { DraftsPanel } from './DraftsPanel.tsx';
 import { FolderPicker } from './FolderPicker.tsx';
+import { GlobalSearchModal, clearRecentGlobalSearches } from './GlobalSearchModal.tsx';
+import {
+  IconBookRules,
+  IconBriefing,
+  IconCheckCircle,
+  IconCompose,
+  IconDrafts,
+  IconInbox,
+  IconKeyboard,
+  IconMail,
+  IconRefresh,
+  IconSearch,
+  IconSettings,
+  IconSunFocus,
+} from './icons.tsx';
+import { KnowledgeWorkbench } from './KnowledgeWorkbench.tsx';
 import { MailList } from './MailList.tsx';
 import { Reader } from './Reader.tsx';
 import { SendJobStatus } from './SendJobStatus.tsx';
+import { TodayWorkbench } from './TodayWorkbench.tsx';
+import { TodosPanel } from './TodosPanel.tsx';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import {
   authCopyFor,
   type DraftListItem,
   type DraftSnapshot,
+  type MailBriefingInsight,
   type MailDetail,
   type MailFolder,
   type MailListItem,
+  type MailPriority,
+  type MailSafeEntity,
+  type MailSenderDomainScope,
   type MailSharedStore,
+  type MailThreadItem,
+  type MailTriageState,
+  type MailWorkspaceTab,
   type SendJobSnapshot,
 } from './types.ts';
 
@@ -28,7 +55,8 @@ export interface AppProps {
 const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
   { keys: 'j / ↓', desc: '下一封邮件' },
   { keys: 'k / ↑', desc: '上一封邮件' },
-  { keys: '/', desc: '聚焦搜索框筛选邮件' },
+  { keys: '/', desc: '收发箱聚焦搜索框，其他页打开全局检索' },
+  { keys: '⇧⌘F / Ctrl+Shift+F', desc: '打开全局检索（邮件 · 待办 · 知识）' },
   { keys: 'u', desc: '切换当前邮件已读 / 未读' },
   { keys: 'c', desc: '写新邮件' },
   { keys: 'r / a / f', desc: '回复 / 全部回复 / 转发' },
@@ -71,7 +99,7 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="fmail-modal fmail-shortcuts-modal" ref={dialogRef} tabIndex={-1}>
         <div className="fmail-drafts-head">
-          <h3 className="fmail-title">快捷键</h3>
+          <h3 className="fmail-title fmail-title-brand"><IconKeyboard size={16} /><span>快捷键</span></h3>
           <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
         </div>
         <dl className="fmail-shortcuts-list">
@@ -114,6 +142,34 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [drafts, setDrafts] = React.useState<DraftListItem[]>([]);
   const [loadingDrafts, setLoadingDrafts] = React.useState(false);
   const [draftsError, setDraftsError] = React.useState('');
+  const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
+  const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
+  const [activeTab, setActiveTab] = React.useState<MailWorkspaceTab>('mail');
+  const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
+  const [briefingOpen, setBriefingOpen] = React.useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
+  const [priorityFilter, setPriorityFilter] = React.useState<MailPriority | ''>('');
+  const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
+  const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = React.useState(false);
+  const [triageBusy, setTriageBusy] = React.useState(false);
+  const [undoState, setUndoState] = React.useState<{ messageId: string; label: string } | null>(null);
+  const [threadItems, setThreadItems] = React.useState<MailThreadItem[]>([]);
+  const [handoffBusy, setHandoffBusy] = React.useState(false);
+  const [handoffConfirmState, setHandoffConfirmState] = React.useState<{ message: MailDetail; hitCodes: string[] } | null>(null);
+  const [briefingInsight, setBriefingInsight] = React.useState<MailBriefingInsight | null>(null);
+  const [entityShelf, setEntityShelf] = React.useState<{
+    entities: MailSafeEntity[];
+    truncated: boolean;
+    senderDomain: MailSenderDomainScope | null;
+    peers: { dop: boolean; gitee: boolean };
+  }>({
+    entities: [],
+    truncated: false,
+    senderDomain: null,
+    peers: { dop: false, gitee: false },
+  });
+  const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
   const loginButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -140,8 +196,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const isConnected = !snap.iamDenied && auth?.state === 'connected';
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
-  const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly;
+  const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
+  const activeDraftCount = Number(snap.bootstrap?.activeDraftCount ?? 0);
+  const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
+  const selectedIndex = selectedId ? messages.findIndex((m) => m.id === selectedId) : -1;
+  const hasPrevMessage = selectedIndex > 0;
+  const hasNextMessage = selectedIndex >= 0 && selectedIndex < messages.length - 1;
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -156,9 +218,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setNextCursor(null);
       setFolders([]);
       setJobs([]);
+      setSelectedBatchIds([]);
+      setThreadItems([]);
+      setUndoState(null);
+      setHandoffConfirmState(null);
+      clearRecentGlobalSearches();
     }
     if (snap.iamDenied) {
       setComposeDraft(null);
+      clearRecentGlobalSearches();
     }
   }, [isConnected, snap.iamDenied]);
 
@@ -177,6 +245,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   const activeFolderIdRef = React.useRef(activeFolderId);
   activeFolderIdRef.current = activeFolderId;
+  const foldersRef = React.useRef<MailFolder[]>(folders);
+  foldersRef.current = folders;
   const nextCursorRef = React.useRef<string | null>(null);
   const listReqIdRef = React.useRef(0);
   const detailReqIdRef = React.useRef(0);
@@ -201,6 +271,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   unreadOnlyRef.current = unreadOnly;
   const hasAttachmentOnlyRef = React.useRef(hasAttachmentOnly);
   hasAttachmentOnlyRef.current = hasAttachmentOnly;
+  const priorityFilterRef = React.useRef(priorityFilter);
+  priorityFilterRef.current = priorityFilter;
+  const triageFilterRef = React.useRef(triageFilter);
+  triageFilterRef.current = triageFilter;
 
   const loadFolderMessages = React.useCallback(async (
     folderId: string,
@@ -216,8 +290,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (cursor) params.set('cursor', cursor);
       const q = queryRef.current.trim();
       if (q) params.set('q', q);
-      if (unreadOnlyRef.current) params.set('unreadOnly', '1');
+      const isSentTarget = foldersRef.current.find((f) => f.id === folderId)?.role === 'sent';
+      if (!isSentTarget && unreadOnlyRef.current) params.set('unreadOnly', '1');
       if (hasAttachmentOnlyRef.current) params.set('hasAttachment', '1');
+      if (priorityFilterRef.current) params.set('priority', priorityFilterRef.current);
+      if (!isSentTarget && triageFilterRef.current) params.set('triageState', triageFilterRef.current);
       const res = await store.apiFetch<{ items: MailListItem[]; nextCursor?: string | null }>(
         `/messages?${params.toString()}`,
       );
@@ -252,7 +329,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     nextCursorRef.current = null;
     setNextCursor(null);
     void loadFolderMessages(activeFolderIdRef.current);
-  }, [debouncedQuery, hasAttachmentOnly, isConnected, loadFolderMessages, unreadOnly]);
+  }, [debouncedQuery, hasAttachmentOnly, isConnected, loadFolderMessages, priorityFilter, triageFilter, unreadOnly]);
 
   const loadMailbox = React.useCallback(async (): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
@@ -260,6 +337,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5'),
     ]);
     if (fRes.ok) {
+      foldersRef.current = fRes.data.folders;
       setFolders(fRes.data.folders);
       store.setUnreadCount?.(computeInboxUnreadCount(fRes.data.folders));
       const currentFolderId = activeFolderIdRef.current;
@@ -346,8 +424,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (reqId !== detailReqIdRef.current) return;
       if (res.ok) {
         setDetail(res.data);
+        setThreadItems([]);
         if (supportsReadState && !res.data.isRead && res.data.spamState !== 'spam') {
           void toggleReadState(id, true, true);
+        }
+        if (res.data.threadId) {
+          void store.apiFetch<{ items: MailThreadItem[] }>(`/messages/${encodeURIComponent(id)}/thread`)
+            .then((tRes) => {
+              if (reqId === detailReqIdRef.current && tRes.ok) {
+                setThreadItems(tRes.data.items ?? []);
+              }
+            })
+            .catch(() => {});
         }
       } else {
         setDetail(null);
@@ -386,7 +474,124 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     setDebouncedQuery('');
     setUnreadOnly(false);
     setHasAttachmentOnly(false);
+    setPriorityFilter('');
+    setTriageFilter('');
   }, []);
+
+  React.useEffect(() => () => {
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+  }, []);
+
+  const handleToggleBatchId = React.useCallback((id: string) => {
+    setSelectedBatchIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id].slice(0, 50)));
+  }, []);
+
+  const handleBatchAction = React.useCallback(async (action: 'mark_read' | 'mark_unread' | 'triage_done' | 'triage_archive') => {
+    if (selectedBatchIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      const res = await store.apiFetch<{ succeeded: string[]; failed: Array<{ id: string }> }>('/messages/batch', {
+        method: 'POST',
+        body: JSON.stringify({ messageIds: selectedBatchIds, action }),
+      });
+      if (res.ok) {
+        setSelectedBatchIds([]);
+        await loadFolderMessages(activeFolderIdRef.current);
+        store.announce(`批量处理完成：成功 ${res.data.succeeded.length} 封`);
+      } else {
+        store.announce('批量操作失败，请稍后重试');
+      }
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [loadFolderMessages, selectedBatchIds, store]);
+
+  const handleUpdateTriage = React.useCallback(async (message: MailDetail, nextState: MailTriageState) => {
+    setTriageBusy(true);
+    try {
+      const body = nextState === 'snoozed'
+        ? { state: nextState, snoozeUntil: new Date(Date.now() + 3_600_000 * 4).toISOString() }
+        : { state: nextState };
+      const res = await store.apiFetch<{ triageState: MailTriageState }>(`/messages/${encodeURIComponent(message.id)}/triage`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: res.data.triageState } : prev));
+        setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, triageState: res.data.triageState } : m)));
+        const label = nextState === 'done' ? '已标为已完成' : nextState === 'archived' ? '已归档' : nextState === 'snoozed' ? '已延后 4 小时' : '已重新打开';
+        setUndoState({ messageId: message.id, label });
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = setTimeout(() => setUndoState(null), 5_000);
+      } else {
+        store.announce('更新状态失败，请稍后重试');
+      }
+    } finally {
+      setTriageBusy(false);
+    }
+  }, [store]);
+
+  const handleUndoTriage = React.useCallback(async (message: MailDetail) => {
+    setTriageBusy(true);
+    try {
+      const res = await store.apiFetch<{ triageState: MailTriageState }>(`/messages/${encodeURIComponent(message.id)}/triage/undo`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: res.data.triageState } : prev));
+        setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, triageState: res.data.triageState } : m)));
+        setUndoState(null);
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        store.announce('已撤销状态变更');
+      } else {
+        setUndoState(null);
+        store.announce('撤销窗口已过期');
+      }
+    } finally {
+      setTriageBusy(false);
+    }
+  }, [store]);
+
+  const handleHandoffToChat = React.useCallback(async (message: MailDetail, confirmDlp = false) => {
+    setHandoffBusy(true);
+    try {
+      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(message.id)}/handoff-draft`, {
+        method: 'POST',
+        body: JSON.stringify({ confirmDlp }),
+      });
+      if (res.ok) {
+        setHandoffConfirmState(null);
+        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        store.announce(
+          outcome === 'draft'
+            ? '已填入主对话草稿箱，确认后发送'
+            : outcome === 'clipboard'
+              ? '已复制分析提示语到剪贴板'
+              : '请手动复制内容前往主对话',
+        );
+      } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
+        setHandoffConfirmState({ message, hitCodes: [] });
+      } else if (res.code === 'DLP_BLOCKED') {
+        store.announce('邮件命中敏感安全阻断规则，无法交给主对话分析');
+      } else {
+        store.announce('安全检查不可用或交接失败，请稍后重试');
+      }
+    } finally {
+      setHandoffBusy(false);
+    }
+  }, [store]);
+
+  const openMessageFromOtherView = React.useCallback((folderId: string, messageId: string) => {
+    setActiveTab('mail');
+    setBriefingOpen(false);
+    if (folderId && folderId !== activeFolderIdRef.current) {
+      activeFolderIdRef.current = folderId;
+      setActiveFolderId(folderId);
+      void loadFolderMessages(folderId);
+    }
+    void openMessage(messageId);
+  }, [loadFolderMessages, openMessage]);
 
   const handleSync = React.useCallback(async (silent = false) => {
     if (syncingRef.current || !isConnected) return;
@@ -463,8 +668,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         return;
       }
       const getRes = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
-      if (getRes.ok) setComposeDraft(getRes.data);
-      else store.announce('加载新草稿失败，请稍后重试');
+      if (getRes.ok) {
+        setComposeDraft(getRes.data);
+        if (kind === 'new' || sourceMessageId) {
+          store.setActiveDraftCount?.(Number(store.getSnapshot().bootstrap?.activeDraftCount ?? 0) + 1);
+        }
+      } else {
+        store.announce('加载新草稿失败，请稍后重试');
+      }
     } finally {
       creatingDraftRef.current = false;
     }
@@ -477,13 +688,62 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     const res = await store.apiFetch<{ items: DraftListItem[] }>('/drafts?state=active&limit=50');
     if (seq !== draftsSeqRef.current) return;
     if (res.ok) {
-      setDrafts(res.data.items ?? []);
+      const items = res.data.items ?? [];
+      setDrafts(items);
       setDraftsError('');
+      store.setActiveDraftCount?.(items.filter((d) => !d.lockedByJobId).length);
     } else {
       setDraftsError('草稿列表加载失败，请稍后重试');
     }
     setLoadingDrafts(false);
   }, [store]);
+
+  const discardDraftFromPanel = React.useCallback(async (draft: DraftListItem) => {
+    if (discardingDraftId) return;
+    setDiscardingDraftId(draft.draftId);
+    try {
+      const res = await store.apiFetch(`/drafts/${encodeURIComponent(draft.draftId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedRevision: draft.revision }),
+      });
+      if (res.ok) {
+        store.announce('已舍弃草稿');
+        await refreshDrafts();
+      } else {
+        store.announce('舍弃草稿失败，请稍后重试');
+      }
+    } finally {
+      setDiscardingDraftId(null);
+    }
+  }, [discardingDraftId, refreshDrafts, store]);
+
+  const syncSentFolderSilently = React.useCallback(async (switchToSent = false) => {
+    const sentFolder = folders.find((f) => f.role === 'sent');
+    if (switchToSent && sentFolder) {
+      detailReqIdRef.current += 1;
+      activeFolderIdRef.current = sentFolder.id;
+      setActiveFolderId(sentFolder.id);
+      setSelectedId(null);
+      setDetail(null);
+      setMessages([]);
+      nextCursorRef.current = null;
+      setNextCursor(null);
+      await loadFolderMessages(sentFolder.id);
+    }
+    if (!sentFolder || syncingRef.current || !isConnected) return;
+    syncingRef.current = true;
+    try {
+      const res = await store.apiFetch('/sync', {
+        method: 'POST',
+        body: JSON.stringify({ folderId: sentFolder.id }),
+      });
+      if (res.ok && activeFolderIdRef.current === sentFolder.id) {
+        await loadFolderMessages(sentFolder.id);
+      }
+    } finally {
+      syncingRef.current = false;
+    }
+  }, [folders, isConnected, loadFolderMessages, store]);
 
   const showDrafts = React.useCallback(() => {
     setDraftsOpen(true);
@@ -494,7 +754,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     if (nextId === activeFolderIdRef.current) return;
     detailReqIdRef.current += 1;
     activeFolderIdRef.current = nextId;
+    const isSent = foldersRef.current.find((f) => f.id === nextId)?.role === 'sent';
+    if (isSent) {
+      unreadOnlyRef.current = false;
+      triageFilterRef.current = '';
+      setUnreadOnly(false);
+      setTriageFilter('');
+    }
     setActiveFolderId(nextId);
+    setMobileView('list');
     setSelectedId(null);
     setDetail(null);
     setMessages([]);
@@ -509,11 +777,171 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     void loadFolderMessages(activeFolderIdRef.current, cursor, true);
   }, [loadFolderMessages, loadingMore]);
 
-  // Panel-scoped keyboard shortcuts (040A §5.2).
+  const handleCreateTodoFromMessage = React.useCallback(async (msg: MailDetail) => {
+    const res = await store.apiFetch('/todos', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: (msg.subject || '跟进邮件事项').slice(0, 180),
+        messageId: msg.id,
+        priority: msg.priority === 'P0' ? 'high' : msg.priority === 'P1' ? 'normal' : 'low',
+        provenance: 'manual',
+      }),
+    });
+    store.announce(res.ok ? '已转为邮件待办' : '转为待办失败，请稍后重试');
+  }, [store]);
+
+  const handleCreateKnowledgeFromMessage = React.useCallback(async (msg: MailDetail) => {
+    const res = await store.apiFetch('/knowledge/from-message', {
+      method: 'POST',
+      body: JSON.stringify({ messageId: msg.id, kind: 'summary' }),
+    });
+    store.announce(res.ok ? '已生成知识卡片草稿（确认后进入检索）' : '沉淀知识失败，请稍后重试');
+  }, [store]);
+
+  React.useEffect(() => {
+    if (!isConnected || !detail?.id || detail.spamState !== 'clean') {
+      setBriefingInsight(null);
+      setEntityShelf({ entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
+      return undefined;
+    }
+    let cancelled = false;
+    const msgId = detail.id;
+    void (async () => {
+      const [insightRes, entRes] = await Promise.all([
+        store.apiFetch<MailBriefingInsight>(`/messages/${encodeURIComponent(msgId)}/briefing-insight`),
+        store.apiFetch<{
+          entities: MailSafeEntity[];
+          truncated: boolean;
+          senderDomain: MailSenderDomainScope | null;
+          peers: { dop: boolean; gitee: boolean };
+        }>(`/messages/${encodeURIComponent(msgId)}/entities`),
+      ]);
+      if (cancelled) return;
+      setBriefingInsight(insightRes.ok ? insightRes.data : null);
+      setEntityShelf(entRes.ok ? entRes.data : { entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.id, detail?.spamState, isConnected, store]);
+
+  const handleLookupEntity = React.useCallback(async (entity: MailSafeEntity): Promise<Record<string, unknown> | null> => {
+    if (!detail?.id) return null;
+    if (entity.kind === 'dop_req') {
+      const res = await store.apiFetch<Record<string, unknown>>('/entities/dop/lookup', {
+        method: 'POST',
+        body: JSON.stringify({ messageId: detail.id, reqId: entity.value }),
+      });
+      return res.ok ? res.data : null;
+    }
+    const res = await store.apiFetch<Record<string, unknown>>('/entities/gitee/lookup', {
+      method: 'POST',
+      body: JSON.stringify({ messageId: detail.id, repo: entity.repo, number: entity.number, kind: 'auto' }),
+    });
+    return res.ok ? res.data : null;
+  }, [detail?.id, store]);
+
+  const handleInsertEntityFactDraft = React.useCallback(async (msg: MailDetail, factText: string) => {
+    const createRes = await store.apiFetch<{ draftId: string }>('/drafts', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'reply',
+        sourceMessageId: msg.id,
+        to: [],
+        cc: [],
+        bcc: [],
+        subject: '',
+        text: `${factText}\n\n`,
+      }),
+    });
+    if (!createRes.ok) {
+      store.announce('创建带入草稿失败，请稍后重试');
+      return;
+    }
+    await openDraftById(createRes.data.draftId);
+  }, [openDraftById, store]);
+
+  const handleCreateCommitmentFromMessage = React.useCallback(async (msg: MailDetail) => {
+    const res = await store.apiFetch('/commitments', {
+      method: 'POST',
+      body: JSON.stringify({
+        sourceMessageId: msg.id,
+        title: (msg.subject || '外发派单回执追踪').slice(0, 180),
+      }),
+    });
+    if (res.ok) {
+      store.announce('已加入外发派单追踪（可在今日聚焦 → 等待中查看）');
+    } else {
+      store.announce('创建回执追踪失败，请确认邮件为正常已发邮件');
+    }
+  }, [store]);
+
+  const handleSnoozeWithPreset = React.useCallback(async (msg: MailDetail, snoozeUntilIso: string) => {
+    setTriageBusy(true);
+    try {
+      const res = await store.apiFetch(`/messages/${encodeURIComponent(msg.id)}/triage`, {
+        method: 'PATCH',
+        body: JSON.stringify({ state: 'snoozed', snoozeUntil: snoozeUntilIso }),
+      });
+      if (res.ok) {
+        setDetail((prev) => (prev && prev.id === msg.id ? { ...prev, triageState: 'snoozed', snoozeUntil: snoozeUntilIso } : prev));
+        setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, triageState: 'snoozed' } : m)));
+        if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+        setUndoState({ messageId: msg.id, label: '已延后提醒' });
+        undoTimerRef.current = setTimeout(() => setUndoState(null), 5000);
+        store.announce('已延后提醒（5 秒内可撤销）');
+      } else {
+        store.announce('延后提醒失败，请稍后重试');
+      }
+    } finally {
+      setTriageBusy(false);
+    }
+  }, [store]);
+
+  // Panel-scoped keyboard shortcuts (040A §5.2 & 040D §5: never hijack host Cmd/Ctrl+K).
+  // One-shot navigation consumer from capsule / quick overlay / chat cards.
+  React.useEffect(() => {
+    if (!isConnected || !snap.pendingNavigation) return;
+    const nav = store.consumeNavigation?.() ?? null;
+    if (!nav) return;
+    if (nav.view) setActiveTab(nav.view);
+    if (nav.todaySubTab) setTodaySubTab(nav.todaySubTab);
+    if (nav.openBriefing) setBriefingOpen(true);
+    if (nav.openComposeNew) {
+      setActiveTab('mail');
+      void openDraftFor('new');
+      return;
+    }
+    if (nav.openDrafts) {
+      setActiveTab('mail');
+      showDrafts();
+      return;
+    }
+    if (nav.composeReplyMessageId) {
+      setActiveTab('mail');
+      void openDraftFor('reply', nav.composeReplyMessageId);
+      return;
+    }
+    if (nav.draftId) {
+      setActiveTab('mail');
+      void openDraftById(nav.draftId);
+      return;
+    }
+    if (nav.messageId) {
+      openMessageFromOtherView(nav.folderId ?? '', nav.messageId);
+    }
+  }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
+
   React.useEffect(() => {
     if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.isComposing || event.keyCode === 229) return;
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setGlobalSearchOpen((prev) => !prev);
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
@@ -527,7 +955,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
       if (event.key === '/') {
         event.preventDefault();
-        searchInputRef.current?.focus();
+        if (activeTab === 'mail' && searchInputRef.current) {
+          searchInputRef.current.focus();
+        } else {
+          setGlobalSearchOpen(true);
+        }
         return;
       }
 
@@ -561,7 +993,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId, shortcutsOpen, supportsReadState, toggleReadState]);
+  }, [activeTab, composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId, shortcutsOpen, supportsReadState, toggleReadState]);
 
   // Local skeleton before first GET /bootstrap returns (never flashes login screen).
   if (!snap.initialized) {
@@ -601,37 +1033,223 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }
 
   const authCopy = authCopyFor(auth, snap.iamDenied);
+  const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
+  const banners: BannerItem[] = [];
+  if (!isConnected) {
+    banners.push({
+      id: 'auth-status',
+      level: 'p1',
+      message: authCopy.text,
+      action: auth?.state === 'authorizing' ? (
+        <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
+          取消
+        </button>
+      ) : authCopy.mode === 'start' && authCopy.actionLabel ? (
+        <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
+          {authCopy.actionLabel}
+        </button>
+      ) : authCopy.mode === 'refresh' && authCopy.actionLabel ? (
+        <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
+          {authCopy.actionLabel}
+        </button>
+      ) : undefined,
+    });
+  }
+  if (snap.offline) {
+    banners.push({
+      id: 'offline',
+      level: 'p2',
+      message: '当前网络不可用，正在保留当前编辑内容并自动重连。',
+    });
+  }
+  if (showLegacyConflict) {
+    banners.push({
+      id: 'legacy-conflict',
+      level: 'p3',
+      message: (
+        <span data-testid="fmail-legacy-conflict-banner">
+          检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。
+        </span>
+      ),
+      action: (
+        <>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+            重新检测
+          </button>
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLegacyBannerDismissed(true)}>
+            关闭
+          </button>
+        </>
+      ),
+    });
+  }
 
   return (
-    <div className="fmail-root">
+    <div className="fmail-root" data-fui-scope="">
       {snap.statusMessage ? (
         <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
       ) : null}
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
-          <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
-          {folders.length > 0 ? (
-            <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
+          <div className="fmail-title-brand">
+            <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
+            <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
+          </div>
+          {isConnected ? (
+            <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
+              {([
+                ['mail', '收发箱', IconInbox],
+                ['today', '今日聚焦', IconSunFocus],
+                ['todos', '待办', IconCheckCircle],
+                ['knowledge', '知识与规则', IconBookRules],
+              ] as const).map(([key, label, NavIcon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className="fmail-workspace-tab"
+                  data-active={activeTab === key ? 'true' : 'false'}
+                  onClick={() => setActiveTab(key)}
+                >
+                  <NavIcon size={13} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+          ) : null}
+        </div>
+        <div className="fmail-topbar-right">
+          {lastSyncedLabel ? (
+            <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
           ) : null}
           {isConnected ? (
-            <div className="fmail-filter-bar" role="search" aria-label="邮件筛选">
+            <>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-toolbar"
+                aria-label="晨报摘要"
+                title="晨报摘要"
+                onClick={() => setBriefingOpen(true)}
+              >
+                <IconBriefing size={14} />
+                <span>晨报</span>
+              </button>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+                aria-label="全局检索"
+                title="全局检索（⇧⌘F / Ctrl+Shift+F）"
+                onClick={() => setGlobalSearchOpen(true)}
+              >
+                <IconSearch size={14} />
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+            aria-label={syncing ? '同步中' : '刷新同步'}
+            title={syncing ? '正在同步…' : lastSyncedLabel ? `刷新同步（更新于 ${lastSyncedLabel}）` : '刷新同步'}
+            disabled={syncing || !isConnected}
+            aria-busy={syncing || undefined}
+            onClick={() => void handleSync(false)}
+          >
+            <IconRefresh size={14} className={syncing ? 'fmail-icon-spin' : undefined} />
+          </button>
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-toolbar"
+            aria-label={activeDraftCount > 0 ? `本地草稿（${activeDraftCount} 份待编辑）` : '本地草稿'}
+            title="本地草稿"
+            disabled={!isConnected}
+            onClick={showDrafts}
+          >
+            <IconDrafts size={14} />
+            <span>草稿</span>
+            {activeDraftCount > 0 ? (
+              <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+            aria-label="快捷键说明"
+            title="快捷键说明（?）"
+            disabled={!isConnected}
+            onClick={() => setShortcutsOpen(true)}
+          >
+            <IconKeyboard size={15} />
+          </button>
+          <span className="fmail-toolbar-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="fmail-btn"
+            data-variant="primary"
+            disabled={!isConnected || Boolean(composeDraft)}
+            onClick={() => void openDraftFor('new')}
+          >
+            <IconCompose size={13} />
+            <span>写邮件</span>
+          </button>
+          {onOpenSettings ? (
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+              aria-label="设置"
+              title="设置"
+              onClick={onOpenSettings}
+            >
+              <IconSettings size={15} />
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      <UnifiedBannerSlot items={banners} />
+
+      <SendJobStatus
+        jobs={jobs}
+        store={store}
+        onJobUpdated={(updated) => setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))}
+        onDraftReopen={openDraftById}
+        onOpenSentFolder={folders.some((f) => f.role === 'sent') ? () => void syncSentFolderSilently(true) : undefined}
+        onJobSettledSent={() => {
+          void syncSentFolderSilently(false);
+          void store.refreshBootstrap();
+        }}
+      />
+
+      {activeTab === 'today' && isConnected ? (
+        <TodayWorkbench
+          store={store}
+          initialSubTab={todaySubTab}
+          onOpenMessage={openMessageFromOtherView}
+          onOpenDraft={(draftId) => {
+            setActiveTab('mail');
+            void openDraftById(draftId);
+          }}
+          onOpenBriefing={() => setBriefingOpen(true)}
+          onOpenTodos={() => setActiveTab('todos')}
+        />
+      ) : activeTab === 'todos' && isConnected ? (
+        <TodosPanel store={store} onOpenMessage={openMessageFromOtherView} />
+      ) : activeTab === 'knowledge' && isConnected ? (
+        <KnowledgeWorkbench store={store} onOpenMessage={openMessageFromOtherView} />
+      ) : (
+        <main className="fmail-main-grid" data-mobile-view={mobileView}>
+        <section className="fmail-list-col" aria-label="邮件列表栏">
+          {activeTab === 'mail' && folders.length > 0 ? (
+            <div className="fmail-list-header">
+              <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
+              {messages.length > 0 ? (
+                <span className="fmail-list-count-meta">{messages.length} 封</span>
+              ) : null}
+            </div>
+          ) : null}
+          {isConnected ? (
+            <div className="fmail-list-toolbar" role="search" aria-label="邮件筛选">
               <div className="fmail-search-box">
-                <svg
-                  className="fmail-search-icon"
-                  width="13"
-                  height="13"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="7" cy="7" r="4.75" />
-                  <path d="M10.5 10.5 14 14" />
-                </svg>
+                <IconSearch size={13} className="fmail-search-icon" />
                 <input
                   ref={searchInputRef}
                   type="search"
@@ -666,105 +1284,62 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                   </button>
                 ) : null}
               </div>
-              <button
-                type="button"
-                className="fmail-filter-pill"
-                aria-pressed={unreadOnly}
-                data-active={unreadOnly ? 'true' : 'false'}
-                onClick={() => setUnreadOnly((prev) => !prev)}
-              >
-                未读
-              </button>
-              <button
-                type="button"
-                className="fmail-filter-pill"
-                aria-pressed={hasAttachmentOnly}
-                data-active={hasAttachmentOnly ? 'true' : 'false'}
-                onClick={() => setHasAttachmentOnly((prev) => !prev)}
-              >
-                有附件
-              </button>
+              <div className="fmail-list-filter-row">
+                <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
+                  <button
+                    type="button"
+                    className="fmail-filter-pill"
+                    aria-pressed={!hasActiveFilter}
+                    data-active={!hasActiveFilter ? 'true' : 'false'}
+                    onClick={clearFilters}
+                  >
+                    全部
+                  </button>
+                  {activeFolder?.role !== 'sent' ? (
+                    <button
+                      type="button"
+                      className="fmail-filter-pill"
+                      aria-pressed={unreadOnly}
+                      data-active={unreadOnly ? 'true' : 'false'}
+                      onClick={() => setUnreadOnly((prev) => !prev)}
+                    >
+                      未读
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="fmail-filter-pill"
+                    aria-pressed={hasAttachmentOnly}
+                    data-active={hasAttachmentOnly ? 'true' : 'false'}
+                    onClick={() => setHasAttachmentOnly((prev) => !prev)}
+                  >
+                    有附件
+                  </button>
+                </div>
+                {folders.length === 0 && messages.length > 0 ? (
+                  <span className="fmail-list-count-meta">{messages.length} 封</span>
+                ) : null}
+              </div>
             </div>
           ) : null}
-        </div>
-        <div className="fmail-topbar-right">
-          {lastSyncedLabel ? (
-            <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
-          ) : null}
-          <button type="button" className="fmail-btn" disabled={syncing || !isConnected} onClick={() => void handleSync(false)}>
-            {syncing ? '同步中…' : '刷新同步'}
-          </button>
-          <button type="button" className="fmail-btn" disabled={!isConnected} onClick={showDrafts}>
-            本地草稿
-          </button>
-          <button
-            type="button"
-            className="fmail-btn"
-            aria-label="快捷键说明"
-            title="快捷键说明（?）"
-            disabled={!isConnected}
-            onClick={() => setShortcutsOpen(true)}
-          >
-            ?
-          </button>
-          <button
-            type="button"
-            className="fmail-btn"
-            data-variant="primary"
-            disabled={!isConnected || Boolean(composeDraft)}
-            onClick={() => void openDraftFor('new')}
-          >
-            写邮件
-          </button>
-          {onOpenSettings ? (
-            <button type="button" className="fmail-btn" onClick={onOpenSettings}>
-              设置
-            </button>
-          ) : null}
-        </div>
-      </header>
-
-      {!isConnected ? (
-        <div className="fmail-banner" role="status">
-          <span>{authCopy.text}</span>
-          <div className="fmail-topbar-right">
-            {auth?.state === 'authorizing' ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
-                取消
-              </button>
-            ) : authCopy.mode === 'start' && authCopy.actionLabel ? (
-              <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
-                {authCopy.actionLabel}
-              </button>
-            ) : authCopy.mode === 'refresh' && authCopy.actionLabel ? (
-              <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
-                {authCopy.actionLabel}
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-
-      {snap.offline ? (
-        <div className="fmail-banner fmail-offline-banner" role="status">
-          当前网络不可用，正在保留当前编辑内容并自动重连。
-        </div>
-      ) : null}
-
-      <SendJobStatus
-        jobs={jobs}
-        store={store}
-        onJobUpdated={(updated) => setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))}
-        onDraftReopen={openDraftById}
-      />
-
-      <main className="fmail-main-grid" data-mobile-view={mobileView}>
-        <section className="fmail-list-col" aria-label="邮件列表栏">
           <MailList
             items={messages}
             selectedId={selectedId}
             activeFolderRole={activeFolder?.role}
+            searchQuery={debouncedQuery}
             onSelect={(id) => void openMessage(id)}
+            supportsReadState={supportsReadState}
+            togglingRead={togglingRead}
+            onToggleRead={(item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false)}
+            priorityFilter={priorityFilter}
+            onPriorityFilterChange={setPriorityFilter}
+            triageFilter={triageFilter}
+            onTriageFilterChange={setTriageFilter}
+            selectedBatchIds={selectedBatchIds}
+            onToggleBatchId={handleToggleBatchId}
+            onClearBatch={() => setSelectedBatchIds([])}
+            onBatchAction={(action) => void handleBatchAction(action)}
+            batchBusy={batchBusy}
             loading={loadingList}
             hasMore={Boolean(nextCursor)}
             loadingMore={loadingMore}
@@ -781,17 +1356,99 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         </section>
         <section className="fmail-reader-col" aria-label="邮件阅读区">
           <Reader
+            store={store}
             message={detail}
             loading={loadingDetail}
             folderEmpty={!loadingList && messages.length === 0}
             supportsReadState={supportsReadState}
+            supportsAttachmentDownload={supportsAttachmentDownload}
+            supportsRecall={supportsRecall}
             togglingRead={togglingRead}
             onToggleRead={(msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)}
+            onRecallUpdated={(recall) => {
+              setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
+            }}
+            triageBusy={triageBusy}
+            onUpdateTriage={(msg, state) => void handleUpdateTriage(msg, state)}
+            onSnoozePreset={(msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso)}
+            onCreateTodo={(msg) => void handleCreateTodoFromMessage(msg)}
+            onCreateKnowledge={(msg) => void handleCreateKnowledgeFromMessage(msg)}
+            onCreateCommitment={(msg) => void handleCreateCommitmentFromMessage(msg)}
+            briefingInsight={briefingInsight}
+            onOpenBriefing={() => setBriefingOpen(true)}
+            senderDomain={entityShelf.senderDomain}
+            entities={entityShelf.entities}
+            entitiesTruncated={entityShelf.truncated}
+            peerAvailability={entityShelf.peers}
+            onLookupEntity={handleLookupEntity}
+            onInsertEntityFactDraft={(msg, text) => void handleInsertEntityFactDraft(msg, text)}
+            onOpenPeerPanel={(panelId) => {
+              store.openPeerPanel?.(panelId);
+            }}
+            undoVisible={Boolean(undoState && detail && undoState.messageId === detail.id)}
+            undoLabel={undoState?.label}
+            onUndoTriage={(msg) => void handleUndoTriage(msg)}
+            threadItems={threadItems}
+            onSelectThreadMessage={(id) => void openMessage(id)}
+            handoffBusy={handoffBusy}
+            onHandoffToChat={(msg) => void handleHandoffToChat(msg, false)}
+            hasPrev={hasPrevMessage}
+            hasNext={hasNextMessage}
+            onPrev={hasPrevMessage ? () => {
+              const prevMsg = messages[selectedIndex - 1];
+              if (prevMsg) void openMessage(prevMsg.id);
+            } : undefined}
+            onNext={hasNextMessage ? () => {
+              const nextMsg = messages[selectedIndex + 1];
+              if (nextMsg) void openMessage(nextMsg.id);
+            } : undefined}
+            onCopyEmail={() => store.announce('已复制发件人邮箱')}
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
           />
         </section>
       </main>
+      )}
+
+      <BriefingDrawer
+        open={briefingOpen}
+        store={store}
+        onClose={() => setBriefingOpen(false)}
+        onOpenMessage={openMessageFromOtherView}
+        onOpenWaiting={() => {
+          setActiveTab('today');
+          setTodaySubTab('waiting');
+        }}
+      />
+
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        store={store}
+        onClose={() => setGlobalSearchOpen(false)}
+        onOpenMessage={openMessageFromOtherView}
+        onOpenTodos={() => setActiveTab('todos')}
+        onOpenKnowledge={() => setActiveTab('knowledge')}
+      />
+
+      {handoffConfirmState ? (
+        <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="敏感内容交接确认">
+          <div className="fmail-modal">
+            <h3 className="fmail-title">敏感内容确认</h3>
+            <p>该邮件命中内容安全确认规则。是否仍将脱敏处理后的纯文本填入主对话草稿箱？</p>
+            <div className="fmail-topbar-right">
+              <button type="button" className="fmail-btn" onClick={() => setHandoffConfirmState(null)}>取消</button>
+              <button
+                type="button"
+                className="fmail-btn"
+                data-variant="primary"
+                onClick={() => void handleHandoffToChat(handoffConfirmState.message, true)}
+              >
+                确认填入草稿
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {composeDraft ? (
         <Compose
@@ -800,8 +1457,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           store={store}
           sessionExpired={!isConnected}
           supportsOab={snap.bootstrap?.capabilities?.supportsOab}
-          onClose={() => setComposeDraft(null)}
-          onJobCreated={(job) => setJobs((prev) => [job, ...prev])}
+          onClose={() => {
+            setComposeDraft(null);
+            void store.refreshBootstrap();
+          }}
+          onJobCreated={(job) => {
+            setJobs((prev) => [job, ...prev]);
+            void store.refreshBootstrap();
+          }}
         />
       ) : null}
 
@@ -810,10 +1473,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           items={drafts}
           loading={loadingDrafts}
           error={draftsError}
+          discardingId={discardingDraftId}
           onOpen={(draftId) => {
             void openDraftById(draftId).then((opened) => {
               if (opened) setDraftsOpen(false);
             });
+          }}
+          onDiscard={(draft) => void discardDraftFromPanel(draft)}
+          onNewDraft={() => {
+            setDraftsOpen(false);
+            void openDraftFor('new');
           }}
           onClose={() => setDraftsOpen(false)}
           onRetry={() => void refreshDrafts()}

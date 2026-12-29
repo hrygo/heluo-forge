@@ -16,11 +16,13 @@
     "./config": "./src/config.mjs",
     "./package.json": "./package.json",
     "./icon": "./icon.svg",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./resident-context": "./src/resident-context.mjs"
   },
   "files": [
     "lib",
     "src",
+    "skills",
     "locale",
     "icon.svg",
     "cordis.patch.yml",
@@ -35,6 +37,7 @@
     "test": "node --test test/unit/*.test.mjs test/integration/*.test.mjs test/contract/*.test.mjs"
   },
   "devDependencies": {
+    "@heluo/forge-ui": "workspace:*",
     "@types/node": "22.20.4",
     "@types/react": "19.3.1",
     "esbuild": "0.25.0",

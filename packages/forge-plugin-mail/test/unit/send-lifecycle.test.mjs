@@ -355,3 +355,78 @@ test('EGM regression: DLP_BLOCKED and expired confirmation persist audit/state w
   assert.equal(confRow.state, 'expired');
   closeMailDatabase(db);
 });
+
+test('send coordinator schedules automatic dispatch after cancelBefore and cancels cleanly', async () => {
+  const db = openMailDatabase(':memory:');
+  const transport = createFakeTransport();
+  const ruleVer = `sha256:${createHash('sha256').update('sched-rules').digest('hex')}`;
+  const policy = makePolicy({ ruleSetVersion: ruleVer });
+  const nowMs = Date.now();
+  const coordinator = createSendCoordinator({
+    db,
+    deliveryPort: transport,
+    getPolicy: () => policy,
+    isIamActive: () => true,
+    clock: () => Date.now(),
+  });
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_sched',
+      employeeScope: 'iss:sched',
+      mailboxEmail: addr('alice'),
+      nowIso: toIsoUtc(nowMs),
+    });
+    updateSettings(db, { accountId: 'acc_sched', patch: { undoDelayMs: 60 }, nowIso: toIsoUtc(nowMs) });
+
+    // 1. Job cancelled inside undo window never delivers.
+    const dCancel = createDraft(db, {
+      accountId: 'acc_sched',
+      employeeScope: 'iss:sched',
+      fromEmail: addr('alice'),
+      input: { kind: 'new', to: [addr('bob')], bcc: [addr('secret')], subject: 'Cancel me', text: 'Wait' },
+      nowIso: toIsoUtc(nowMs),
+    });
+    const jCancel = submitDraftSend(db, {
+      accountId: 'acc_sched',
+      draftId: dCancel.draftId,
+      expectedRevision: 1,
+      expectedDigest: dCancel.draftDigest,
+      idempotencyKey: 'k_sched_cancel',
+      policy,
+      nowMs,
+    });
+    coordinator.scheduleJob({ accountId: 'acc_sched', jobId: jCancel.sendJobId, cancelBefore: jCancel.cancelBefore });
+    cancelSendJob(db, { accountId: 'acc_sched', jobId: jCancel.sendJobId, clock: () => nowMs + 5 });
+    coordinator.cancelScheduledJob(jCancel.sendJobId);
+
+    // 2. Job left to expire automatically dispatches and settles as sent.
+    const dSend = createDraft(db, {
+      accountId: 'acc_sched',
+      employeeScope: 'iss:sched',
+      fromEmail: addr('alice'),
+      input: { kind: 'new', to: [addr('carol')], subject: 'Auto send', text: 'Body' },
+      nowIso: toIsoUtc(nowMs),
+    });
+    const jSend = submitDraftSend(db, {
+      accountId: 'acc_sched',
+      draftId: dSend.draftId,
+      expectedRevision: 1,
+      expectedDigest: dSend.draftDigest,
+      idempotencyKey: 'k_sched_send',
+      policy,
+      nowMs,
+    });
+    coordinator.scheduleJob({ accountId: 'acc_sched', jobId: jSend.sendJobId, cancelBefore: jSend.cancelBefore });
+
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(getSendJob(db, { accountId: 'acc_sched', jobId: jCancel.sendJobId }).state, 'cancelled');
+    const sentJob = getSendJob(db, { accountId: 'acc_sched', jobId: jSend.sendJobId });
+    assert.equal(sentJob.state, 'sent');
+    assert.equal(sentJob.subject, 'Auto send');
+    assert.equal(sentJob.recipientCount, 1);
+    assert.equal(transport.getDeliveryCalls().length, 1);
+  } finally {
+    coordinator.dispose();
+    closeMailDatabase(db);
+  }
+});

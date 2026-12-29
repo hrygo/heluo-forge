@@ -181,7 +181,9 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(clean.includes('@media (prefers-color-scheme: dark)'));
   assert.ok(clean.includes(':root[data-fmail-paper="light"]'));
   assert.ok(clean.includes(':root[data-fmail-paper="dark"]'));
-  assert.ok(clean.includes('#1c1c1e'), 'dark paper palette must use neutral charcoal');
+  assert.ok(clean.includes('--fmail-paper-v2:1'));
+  assert.ok(clean.includes('#232324'), 'dark paper palette must match DSH bg-layer-1 #232324');
+  assert.ok(clean.includes(':root[data-fmail-paper="dark"] [style*="color:#000"]'), 'dark inline color correction must be present');
   assert.ok(!clean.includes('#111827'), 'must not hardcode cold navy #111827');
   assert.ok(clean.includes('background:var(--fmail-paper-bg)'));
   assert.ok(!clean.includes('background: #ffffff'));
@@ -197,7 +199,7 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.equal(extractPlainTextFromHtml('<p>abcdef</p>', { maxChars: 3 }), 'abc');
   assert.equal(extractPlainTextFromHtml(''), '');
 
-  // Legacy cached HTML upgrade continuity (D-03 + D-10) without enabling marker spoofing on raw input.
+  // Legacy cached HTML upgrade continuity (v0 #111827 and v1 #1c1c1e -> v2 #232324) without enabling spoofing.
   const legacyCached = '<!doctype html><html lang="zh-CN"><head><style>:root{--fmail-paper-bg:#111827;}</style></head><body><img alt="报表" data-fmail-blocked-img="1"><a data-fmail-blocked-link="1">链接</a></body></html>';
   assert.equal(needsSanitizedHtmlUpgrade(legacyCached), true);
   assert.equal(needsSanitizedHtmlUpgrade(clean), false);
@@ -205,10 +207,18 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(upgraded.includes('<span data-fmail-blocked-img="1" title="报表">[外部图片已拦截：报表]</span>'));
   assert.ok(!upgraded.includes('<img'));
   assert.ok(upgraded.includes('data-fmail-blocked-link="1"'));
-  assert.ok(upgraded.includes('#1c1c1e'));
+  assert.ok(upgraded.includes('#232324'));
   assert.ok(!upgraded.includes('#111827'));
   assert.ok(upgraded.includes(':root[data-fmail-paper="light"]'));
   assert.equal(needsSanitizedHtmlUpgrade(upgraded), false);
+
+  const v1Cached = '<!doctype html><html lang="zh-CN"><head><style>:root[data-fmail-paper="light"]{--fmail-paper-bg:#ffffff;}:root[data-fmail-paper="dark"]{--fmail-paper-bg:#1c1c1e;}</style></head><body><span data-fmail-blocked-img="1">[外部图片已拦截]</span></body></html>';
+  assert.equal(needsSanitizedHtmlUpgrade(v1Cached), true);
+  const upgradedV1 = upgradeSanitizedEmailHtml(v1Cached);
+  assert.ok(upgradedV1.includes('#232324'));
+  assert.ok(upgradedV1.includes('--fmail-paper-v2:1'));
+  assert.ok(upgradedV1.includes('<span data-fmail-blocked-img="1">[外部图片已拦截]</span>'));
+  assert.equal(needsSanitizedHtmlUpgrade(upgradedV1), false);
 
   const spoofedRaw = sanitizeEmailHtml('<span data-fmail-blocked-img="1">spoof</span>');
   assert.ok(!spoofedRaw.includes('data-fmail-blocked-img="1"'), 'raw HTML must never spoof internal blocked markers');

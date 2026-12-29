@@ -454,7 +454,8 @@ test('ExpertSessionPicker injects --dsw-* styles idempotently and bubbles keydow
 
   let tree = renderAndCommit({ flush: true });
   assert.equal(appended.length, 1, 'style sheet should be injected once');
-  assert.ok(appended[0].textContent.includes('--dsw-border-default'));
+  assert.ok(appended[0].textContent.includes('--dsw-alias-border-l3'));
+  assert.ok(!appended[0].textContent.includes('--dsw-border-default'));
 
   // Open menu and verify search input auto-focus + keydown bubbling when > 6 candidates
   findByTestId(tree, 'fexp-picker-trigger').props.onClick();
@@ -543,7 +544,7 @@ function createPanelHarness({ fetchImpl, documentImpl } = {}) {
     slots: {
       inject(_slot, fn) { return fn(); },
       register(meta, comp) {
-        if (meta.id === 'forge-experts') Panel = comp;
+        if (meta.name === 'settings.section' && meta.id === 'forge-experts') Panel = comp;
         return () => {};
       },
     },
@@ -658,7 +659,8 @@ test('ExpertsManagementPanel injects DSH settings styles, renders capabilities &
     assert.equal(harness.appended.length, 1, 'management panel must inject stylesheet idempotently');
     assert.ok(harness.appended[0].textContent.includes('.forge-experts-ui'));
     assert.ok(harness.appended[0].textContent.includes('--dsw-alias-settings-card-fill'));
-    assert.ok(harness.appended[0].textContent.includes('--dsw-border-default'));
+    assert.ok(harness.appended[0].textContent.includes('--dsw-alias-border-l3'));
+    assert.ok(!harness.appended[0].textContent.includes('--dsw-border-default'));
 
     await new Promise((r) => setTimeout(r, 25));
     let tree = harness.render();

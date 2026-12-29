@@ -1,5 +1,5 @@
 /**
- * Authoritative `/mail/v1` Host API implementing all 29+ endpoints (`040H §5.2`).
+ * Authoritative `/mail/v1` Host API dispatcher orchestrating focused sub-routers.
  *
  * Security invariants:
  * - Every request (except lightweight `/availability`) verifies live IAM session via `identity.mjs`.
@@ -10,115 +10,30 @@
  */
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
-import { appendAuditEvent } from './domain/audit.mjs';
-import { deleteContactBinding, listContactBindings, upsertContactBinding } from './domain/contact-bindings.mjs';
-import { suggestRecipients } from './domain/contacts-ranking.mjs';
-import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from './domain/drafts.mjs';
+import { getSettings } from './domain/settings.mjs';
 import {
-  extractPlainTextFromHtml,
-  needsSanitizedHtmlUpgrade,
-  sanitizeEmailHtml,
-  upgradeSanitizedEmailHtml,
-} from './domain/html-sanitizer.mjs';
-import { syncOabContacts } from './domain/oab-sync.mjs';
-import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from './domain/protected-recipients.mjs';
-import { cancelSendJob, getSendJob, listSendJobs } from './domain/send-coordinator.mjs';
-import { cancelConfirmation, confirmSend, submitDraftSend } from './domain/send-gate.mjs';
-import { reconcileSendJob } from './domain/sent-reconciler.mjs';
-import { getSettings, updateSettings } from './domain/settings.mjs';
-import {
-  assertOnlyKeys,
   CSRF_HEADER,
   isSameOriginMutation,
   MAIL_API_PREFIX,
   MAX_REQUEST_BODY_BYTES,
-  parseNonNegativeIntParam,
-  parsePositiveIntParam,
-  readJsonBody,
-  safeDecodeParam,
-  safeJsonArray,
-  safeJsonObject,
-  writeJson,
 } from './http-utils.mjs';
 import { resolveIamIdentity } from './identity.mjs';
-import { ensureAccountBinding, toIsoUtc, withImmediateTransaction } from './store/sqlite.mjs';
+import { handleComposeSendRoutes } from './routes/compose-send-routes.mjs';
+import {
+  assertOnlyKeys,
+  queryActiveDraftCount,
+  queryInboxUnreadCount,
+  readJsonBody,
+  writeJson,
+} from './routes/helpers.mjs';
+import { handleMailboxRoutes } from './routes/mailbox-routes.mjs';
+import { handleRecallAttachmentRoutes } from './routes/recall-attachment-routes.mjs';
+import { handleWorkbenchRoutes } from './routes/workbench-routes.mjs';
+import { ensureAccountBinding, toIsoUtc } from './store/sqlite.mjs';
 import { createSyncRunner } from './sync-runner.mjs';
 import { MailError, toErrorResponse } from './transport/error-map.mjs';
 
 export { CSRF_HEADER, MAIL_API_PREFIX, MAX_REQUEST_BODY_BYTES };
-
-const COMPLETE_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-zA-Z]{2,}$/u;
-
-function extractAddrToken(entry) {
-  if (typeof entry !== 'string') return '';
-  const trimmed = entry.trim();
-  const lt = trimmed.lastIndexOf('<');
-  const gt = trimmed.lastIndexOf('>');
-  if (lt >= 0 && gt > lt) return trimmed.slice(lt + 1, gt).trim();
-  return trimmed;
-}
-
-/**
- * Detect Coremail list-summary address arrays truncated mid-address or at the
- * ~240-byte summary ceiling before detail hydration supplied authoritative headers.
- */
-function looksTruncatedAddressList(list, headers) {
-  if (!Array.isArray(list) || list.length === 0) return false;
-  for (const entry of list) {
-    const addr = extractAddrToken(entry);
-    if (!COMPLETE_EMAIL_RE.test(addr)) return true;
-  }
-  const hasHeaders = headers && typeof headers === 'object' && Object.keys(headers).length > 0;
-  return !hasHeaders && JSON.stringify(list).length >= 230;
-}
-
-function escapeSqlLike(term) {
-  return String(term).replace(/[\\%_]/gu, (ch) => `\\${ch}`);
-}
-
-function formatToSummary(toJson) {
-  const list = safeJsonArray(toJson);
-  if (list.length === 0) return '';
-  const first = String(list[0] ?? '').trim();
-  const lt = first.lastIndexOf('<');
-  const gt = first.lastIndexOf('>');
-  let label = first;
-  if (lt > 0 && gt > lt) {
-    label = first.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || first.slice(lt + 1, gt).trim();
-  } else if (lt === 0 && gt > lt) {
-    label = first.slice(1, gt).trim();
-  }
-  return list.length > 1 ? `${label} 等 ${list.length} 人` : label;
-}
-
-function queryInboxUnreadCount(db, accountId) {
-  const row = db.prepare(
-    `SELECT SUM(unread_count) AS total, COUNT(unread_count) AS known
-     FROM mail_folder
-     WHERE account_id = ? AND role = 'inbox'`,
-  ).get(accountId);
-  return row && Number(row.known ?? 0) > 0 ? Number(row.total ?? 0) : null;
-}
-
-const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
-
-function sanitizeAttachmentList(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw.slice(0, 100)) {
-    if (!item || typeof item !== 'object') continue;
-    const kind = VALID_ATTACHMENT_KINDS.has(item.kind) ? item.kind : (item.isInline ? 'inline' : 'attachment');
-    out.push({
-      id: typeof item.id === 'string' && item.id !== '' ? item.id.slice(0, 256) : `att_${out.length}`,
-      fileName: typeof item.fileName === 'string' && item.fileName !== '' ? item.fileName.slice(0, 256) : '未命名附件',
-      mimeType: typeof item.mimeType === 'string' && item.mimeType !== '' ? item.mimeType.slice(0, 128) : 'application/octet-stream',
-      byteSize: Math.max(0, Number(item.byteSize ?? 0) || 0),
-      isInline: kind === 'inline' || item.isInline === true,
-      kind,
-    });
-  }
-  return out;
-}
 
 /**
  * Create the HTTP request handler for `/mail/v1`.
@@ -127,12 +42,15 @@ export function createMailApiHandler({
   db,
   getIam,
   getPolicy,
+  getDevopsWorkbench = () => null,
+  getGiteeAdapter = () => null,
   getMailConfig,
   getTransport,
   reachabilityMonitor = null,
   authController,
   coordinator,
   getConnection = undefined,
+  detectLegacyConflict = () => ({ detected: false, pluginId: null }),
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
@@ -149,6 +67,7 @@ export function createMailApiHandler({
   }
   const syncRunner = createSyncRunner({ db, getTransport, clock });
   const { syncAccountMailbox } = syncRunner;
+
   function requireBoundAccount(identity) {
     if (!identity.ok) {
       throw new MailError('MAIL_NOT_BOUND', { details: { reason: identity.reason } });
@@ -243,10 +162,23 @@ export function createMailApiHandler({
             supportsSentLookup: Boolean(transport?.capabilities?.supportsSentLookup),
             supportsOab: Boolean(transport?.capabilities?.supportsOab),
             supportsReadState: Boolean(transport?.capabilities?.supportsReadState),
+            supportsAttachmentDownload: Boolean(transport?.capabilities?.supportsAttachmentDownload),
+            supportsRecall: Boolean(transport?.capabilities?.supportsRecall),
           },
           settings,
           sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
           unreadCount: bound && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
+          activeDraftCount: bound && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
+          legacyConflict: (() => {
+            try {
+              const info = detectLegacyConflict();
+              return info && info.detected === true
+                ? { detected: true, pluginId: typeof info.pluginId === 'string' && info.pluginId ? info.pluginId : 'dsh-mail' }
+                : { detected: false, pluginId: null };
+            } catch {
+              return { detected: false, pluginId: null };
+            }
+          })(),
         });
       }
 
@@ -285,584 +217,28 @@ export function createMailApiHandler({
 
       // All remaining endpoints require a bound & connected account.
       const accountId = requireBoundAccount(identity);
+      const shared = {
+        req,
+        res,
+        method,
+        pathname,
+        rawUrl,
+        db,
+        accountId,
+        identity,
+        transport,
+        syncAccountMailbox,
+        coordinator,
+        getPolicy,
+        getDevopsWorkbench,
+        getGiteeAdapter,
+        clock,
+      };
 
-      // 4. POST /sync
-      if (method === 'POST' && pathname === '/sync') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['folderId', 'cursor']));
-        if (body.folderId !== undefined && body.folderId !== null && (typeof body.folderId !== 'string' || body.folderId.trim() === '')) {
-          throw new MailError('INVALID_INPUT', { details: { field: 'folderId' } });
-        }
-        if (body.cursor !== undefined && body.cursor !== null && (typeof body.cursor !== 'string' || body.cursor.trim() === '' || body.cursor.trim().length > 64)) {
-          throw new MailError('INVALID_INPUT', { details: { field: 'cursor' } });
-        }
-        const folderId = typeof body.folderId === 'string' ? body.folderId.trim() : null;
-        const cursor = typeof body.cursor === 'string' ? body.cursor.trim() : null;
-        if (cursor && !folderId) {
-          throw new MailError('INVALID_INPUT', { details: { field: 'folderId' } });
-        }
-        const result = await syncAccountMailbox({
-          accountId,
-          folderId,
-          cursor,
-        });
-        return writeJson(res, 200, result);
-      }
-
-      // 5. GET /folders
-      if (method === 'GET' && pathname === '/folders') {
-        const rows = db.prepare(
-          `SELECT folder_id AS id, display_name AS name, role, unread_count AS unreadCount, sync_cursor AS syncCursor
-           FROM mail_folder
-           WHERE account_id = ?
-           ORDER BY
-             CASE
-               WHEN role = 'inbox' THEN 0
-               WHEN folder_id = '2' OR display_name = '草稿箱' THEN 1
-               WHEN role = 'sent' THEN 2
-               WHEN role = 'archive' THEN 3
-               WHEN folder_id = '4' OR display_name = '已删除' THEN 5
-               WHEN role = 'spam' THEN
-                 CASE WHEN folder_id = '6' OR display_name LIKE '%病毒%' THEN 7 ELSE 6 END
-               ELSE 4
-             END,
-             display_name ASC`,
-        ).all(accountId);
-        return writeJson(res, 200, {
-          folders: rows.map((r) => ({
-            id: r.id,
-            name: r.name,
-            role: r.role,
-            ...(r.unreadCount !== null && r.unreadCount !== undefined ? { unreadCount: Number(r.unreadCount) } : {}),
-            ...(r.syncCursor ? { syncCursor: String(r.syncCursor) } : {}),
-          })),
-        });
-      }
-
-      // 6. GET /messages
-      if (method === 'GET' && pathname === '/messages') {
-        const folder = rawUrl.searchParams.get('folder') ?? '';
-        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
-        const offset = parseNonNegativeIntParam(rawUrl.searchParams.get('cursor'), { fallback: 0, field: 'cursor' });
-        const rawQ = rawUrl.searchParams.get('q') ?? '';
-        const q = rawQ.trim();
-        if (q.length > 64) {
-          throw new MailError('INVALID_INPUT', { details: { field: 'q' } });
-        }
-        const unreadOnlyParam = rawUrl.searchParams.get('unreadOnly');
-        const unreadOnly = unreadOnlyParam === '1' || unreadOnlyParam === 'true';
-        const hasAttachmentParam = rawUrl.searchParams.get('hasAttachment');
-        const hasAttachmentOnly = hasAttachmentParam === '1' || hasAttachmentParam === 'true';
-
-        const params = [accountId];
-        let where = 'account_id = ?';
-        if (folder !== '') {
-          where += ' AND folder_id = ?';
-          params.push(folder);
-        }
-        if (q !== '') {
-          const pattern = `%${escapeSqlLike(q)}%`;
-          where += " AND (subject LIKE ? ESCAPE '\\' OR COALESCE(from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(from_addr, '') LIKE ? ESCAPE '\\' OR to_json LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\')";
-          params.push(pattern, pattern, pattern, pattern, pattern);
-        }
-        if (unreadOnly) {
-          where += ' AND is_read = 0';
-        }
-        if (hasAttachmentOnly) {
-          where += ' AND has_attachment = 1';
-        }
-        const rows = db.prepare(
-          `SELECT message_id AS id, folder_id AS folderId, spam_state AS spamState,
-                  is_read AS isRead, from_name AS fromName, from_addr AS fromAddr,
-                  to_json AS toJson, has_attachment AS hasAttachment,
-                  subject, snippet, received_at AS receivedAt,
-                  (body_html_sanitized IS NOT NULL) AS hasHtml
-           FROM mail_message
-           WHERE ${where}
-           ORDER BY received_at DESC, message_id ASC
-           LIMIT ? OFFSET ?`,
-        ).all(...params, limit + 1, offset);
-        const hasMore = rows.length > limit;
-        const page = hasMore ? rows.slice(0, limit) : rows;
-        return writeJson(res, 200, {
-          items: page.map((r) => ({
-            id: r.id,
-            folderId: r.folderId,
-            spamState: r.spamState,
-            isRead: r.isRead === 1,
-            from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
-            toSummary: formatToSummary(r.toJson),
-            hasAttachment: r.hasAttachment === 1,
-            subject: r.subject,
-            snippet: r.snippet,
-            receivedAt: r.receivedAt,
-            hasHtml: r.hasHtml === 1,
-          })),
-          nextCursor: hasMore ? String(offset + limit) : null,
-        });
-      }
-
-      // 6b. POST /messages/:id/read-state
-      const readStateMatch = /^\/messages\/([^/]+)\/read-state$/u.exec(pathname);
-      if (method === 'POST' && readStateMatch) {
-        const messageId = safeDecodeParam(readStateMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['isRead']));
-        if (typeof body.isRead !== 'boolean') {
-          throw new MailError('INVALID_INPUT', { details: { field: 'isRead' } });
-        }
-        const row = db.prepare(
-          'SELECT message_id, folder_id, server_mid, is_read FROM mail_message WHERE account_id = ? AND message_id = ?',
-        ).get(accountId, messageId);
-        if (!row) throw new MailError('NOT_FOUND');
-        if (
-          !transport?.capabilities?.available
-          || !transport.capabilities.supportsReadState
-          || typeof transport.updateReadState !== 'function'
-        ) {
-          throw new MailError('TRANSPORT_UNAVAILABLE');
-        }
-        const changed = (row.is_read === 1) !== body.isRead;
-        if (changed) {
-          await transport.updateReadState({
-            accountId,
-            serverMid: row.server_mid,
-            isRead: body.isRead,
-          });
-        }
-        const nowIso = toIsoUtc(clock());
-        const result = withImmediateTransaction(db, () => {
-          db.prepare(
-            'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ?',
-          ).run(body.isRead ? 1 : 0, nowIso, accountId, messageId);
-          if (changed) {
-            const delta = body.isRead ? -1 : 1;
-            db.prepare(
-              `UPDATE mail_folder
-               SET unread_count = CASE WHEN unread_count IS NULL THEN NULL ELSE MAX(0, unread_count + ?) END,
-                   updated_at = ?
-               WHERE account_id = ? AND folder_id = ?`,
-            ).run(delta, nowIso, accountId, row.folder_id);
-          }
-          appendAuditEvent(db, {
-            at: nowIso,
-            accountId,
-            actorEvent: 'user',
-            action: 'message.read_state',
-            outcome: 'ok',
-            count: body.isRead ? 1 : 0,
-          });
-          const folderRow = db.prepare(
-            'SELECT unread_count AS unreadCount FROM mail_folder WHERE account_id = ? AND folder_id = ?',
-          ).get(accountId, row.folder_id);
-          return {
-            id: messageId,
-            isRead: body.isRead,
-            folderId: row.folder_id,
-            folderUnreadCount: folderRow?.unreadCount !== null && folderRow?.unreadCount !== undefined
-              ? Number(folderRow.unreadCount)
-              : null,
-            inboxUnreadCount: queryInboxUnreadCount(db, accountId),
-          };
-        });
-        return writeJson(res, 200, result);
-      }
-
-      // 7. GET /messages/:id
-      const msgMatch = /^\/messages\/([^/]+)$/u.exec(pathname);
-      if (method === 'GET' && msgMatch) {
-        const messageId = safeDecodeParam(msgMatch[1]);
-        let row = db.prepare(
-          'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
-        ).get(accountId, messageId);
-        if (!row) throw new MailError('NOT_FOUND');
-
-        const existingTo = safeJsonArray(row.to_json);
-        const existingCc = safeJsonArray(row.cc_json);
-        const existingHeaders = safeJsonObject(row.raw_headers_whitelist_json);
-        const existingAttachments = safeJsonArray(row.attachments_json);
-        const needsBody = row.body_html_sanitized === null && row.body_text === null;
-        const needsAddressRepair = looksTruncatedAddressList(existingTo, existingHeaders)
-          || looksTruncatedAddressList(existingCc, existingHeaders);
-        const needsAttachments = Number(row.has_attachment ?? 0) === 1 && existingAttachments.length === 0;
-        if (
-          (needsBody || needsAddressRepair || needsAttachments)
-          && row.server_mid
-          && transport?.capabilities?.available
-          && typeof transport.readMessage === 'function'
-        ) {
-          const detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
-          if (detail && typeof detail === 'object') {
-            const rawHtml = typeof detail.bodyHtml === 'string' && detail.bodyHtml !== '' ? detail.bodyHtml : null;
-            const sanitizedHtml = rawHtml ? sanitizeEmailHtml(rawHtml) : row.body_html_sanitized;
-            let bodyText = typeof detail.bodyText === 'string' && detail.bodyText !== '' ? detail.bodyText : null;
-            if (bodyText === null && rawHtml !== null) {
-              bodyText = extractPlainTextFromHtml(rawHtml);
-            }
-            if (bodyText === null) bodyText = row.body_text;
-            const nextTo = Array.isArray(detail.to) && detail.to.length > 0
-              ? detail.to
-              : existingTo;
-            const nextCc = Array.isArray(detail.cc) && detail.cc.length > 0
-              ? detail.cc
-              : existingCc;
-            const nextHeaders = detail.headersWhitelist && typeof detail.headersWhitelist === 'object'
-              && Object.keys(detail.headersWhitelist).length > 0
-              ? detail.headersWhitelist
-              : existingHeaders;
-            const nextAttachments = Array.isArray(detail.attachments)
-              ? sanitizeAttachmentList(detail.attachments)
-              : existingAttachments;
-            const nextHasAttachment = (detail.hasAttachment || nextAttachments.length > 0 || Number(row.has_attachment ?? 0) === 1) ? 1 : 0;
-            const nextFromName = row.from_name || (typeof detail.fromName === 'string' && detail.fromName !== '' ? detail.fromName : null);
-            const nextFromAddr = row.from_addr || (typeof detail.fromAddr === 'string' && detail.fromAddr !== '' ? detail.fromAddr.trim().toLowerCase() : null);
-            const nextSentAt = row.sent_at || (typeof detail.sentAt === 'string' && detail.sentAt !== '' ? detail.sentAt : null);
-            const bodyChanged = sanitizedHtml !== row.body_html_sanitized || bodyText !== row.body_text;
-            const toChanged = JSON.stringify(nextTo) !== JSON.stringify(existingTo);
-            const ccChanged = JSON.stringify(nextCc) !== JSON.stringify(existingCc);
-            const headersChanged = JSON.stringify(nextHeaders) !== JSON.stringify(existingHeaders);
-            const attachmentsChanged = JSON.stringify(nextAttachments) !== JSON.stringify(existingAttachments)
-              || nextHasAttachment !== Number(row.has_attachment ?? 0);
-            if (bodyChanged || toChanged || ccChanged || headersChanged || attachmentsChanged) {
-              const nowIso = toIsoUtc(clock());
-              db.prepare(
-                `UPDATE mail_message
-                 SET from_name = ?, from_addr = ?, to_json = ?, cc_json = ?, sent_at = ?,
-                     body_text = ?, body_html_sanitized = ?, raw_headers_whitelist_json = ?,
-                     has_attachment = ?, attachments_json = ?, updated_at = ?
-                 WHERE account_id = ? AND message_id = ?`,
-              ).run(
-                nextFromName,
-                nextFromAddr,
-                JSON.stringify(nextTo),
-                JSON.stringify(nextCc),
-                nextSentAt,
-                bodyText,
-                sanitizedHtml,
-                JSON.stringify(nextHeaders),
-                nextHasAttachment,
-                JSON.stringify(nextAttachments),
-                nowIso,
-                accountId,
-                messageId,
-              );
-              row = {
-                ...row,
-                from_name: nextFromName,
-                from_addr: nextFromAddr,
-                to_json: JSON.stringify(nextTo),
-                cc_json: JSON.stringify(nextCc),
-                sent_at: nextSentAt,
-                body_text: bodyText,
-                body_html_sanitized: sanitizedHtml,
-                raw_headers_whitelist_json: JSON.stringify(nextHeaders),
-                has_attachment: nextHasAttachment,
-                attachments_json: JSON.stringify(nextAttachments),
-                updated_at: nowIso,
-              };
-            }
-          }
-        }
-
-        if (row.body_html_sanitized && needsSanitizedHtmlUpgrade(row.body_html_sanitized)) {
-          const upgraded = upgradeSanitizedEmailHtml(row.body_html_sanitized);
-          const nowIso = toIsoUtc(clock());
-          db.prepare(
-            `UPDATE mail_message
-             SET body_html_sanitized = ?, updated_at = ?
-             WHERE account_id = ? AND message_id = ?`,
-          ).run(upgraded, nowIso, accountId, messageId);
-          row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
-        }
-
-        const bodyView = row.body_html_sanitized
-          ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
-          : { kind: 'text', text: row.body_text ?? '' };
-        return writeJson(res, 200, {
-          id: row.message_id,
-          folderId: row.folder_id,
-          spamState: row.spam_state,
-          isRead: row.is_read === 1,
-          headersWhitelist: safeJsonObject(row.raw_headers_whitelist_json),
-          from: { name: row.from_name ?? '', email: row.from_addr ?? '' },
-          to: safeJsonArray(row.to_json),
-          cc: safeJsonArray(row.cc_json),
-          subject: row.subject,
-          receivedAt: row.received_at,
-          bodyView,
-          hasAttachment: Number(row.has_attachment ?? 0) === 1,
-          attachments: sanitizeAttachmentList(safeJsonArray(row.attachments_json)),
-        });
-      }
-
-      // 8. GET /drafts
-      if (method === 'GET' && pathname === '/drafts') {
-        const state = rawUrl.searchParams.get('state');
-        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
-        const cursorRaw = rawUrl.searchParams.get('cursor');
-        const cursor = cursorRaw === null ? null : String(parseNonNegativeIntParam(cursorRaw, { fallback: 0, field: 'cursor' }));
-        return writeJson(res, 200, listDrafts(db, { accountId, state, limit, cursor }));
-      }
-
-      // 9. POST /drafts
-      if (method === 'POST' && pathname === '/drafts') {
-        const body = await readJsonBody(req);
-        const selfEmails = typeof transport?.getOwnerEmails === 'function'
-          ? transport.getOwnerEmails({ accountId })
-          : null;
-        const created = createDraft(db, {
-          accountId,
-          employeeScope: identity.employeeScope,
-          fromEmail: identity.canonicalEmail,
-          selfEmails,
-          input: body,
-          nowIso: toIsoUtc(clock()),
-        });
-        return writeJson(res, 201, created);
-      }
-
-      // 10. GET /drafts/:id
-      const draftMatch = /^\/drafts\/([^/]+)$/u.exec(pathname);
-      if (method === 'GET' && draftMatch) {
-        const draftId = safeDecodeParam(draftMatch[1]);
-        return writeJson(res, 200, getDraft(db, { accountId, draftId }));
-      }
-
-      // 11. PATCH /drafts/:id
-      if (method === 'PATCH' && draftMatch) {
-        const draftId = safeDecodeParam(draftMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['expectedRevision', 'patch']));
-        const updated = reviseDraft(db, {
-          accountId,
-          employeeScope: identity.employeeScope,
-          draftId,
-          expectedRevision: body.expectedRevision,
-          patch: body.patch,
-          nowIso: toIsoUtc(clock()),
-        });
-        return writeJson(res, 200, updated);
-      }
-
-      // 12. POST /drafts/:id/cancel
-      const draftCancelMatch = /^\/drafts\/([^/]+)\/cancel$/u.exec(pathname);
-      if (method === 'POST' && draftCancelMatch) {
-        const draftId = safeDecodeParam(draftCancelMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['expectedRevision']));
-        return writeJson(res, 200, softCancelDraft(db, {
-          accountId,
-          draftId,
-          expectedRevision: body.expectedRevision,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
-
-      // 13. POST /drafts/:id/send
-      const draftSendMatch = /^\/drafts\/([^/]+)\/send$/u.exec(pathname);
-      if (method === 'POST' && draftSendMatch) {
-        const draftId = safeDecodeParam(draftSendMatch[1]);
-        const body = await readJsonBody(req);
-        if (Object.hasOwn(body, 'confirmationId')) {
-          throw new MailError('INVALID_INPUT', { details: { field: 'confirmationId' } });
-        }
-        assertOnlyKeys(body, new Set(['expectedRevision', 'expectedDigest', 'idempotencyKey']));
-        const result = submitDraftSend(db, {
-          accountId,
-          draftId,
-          expectedRevision: body.expectedRevision,
-          expectedDigest: body.expectedDigest,
-          idempotencyKey: body.idempotencyKey,
-          confirmationId: undefined,
-          policy: typeof getPolicy === 'function' ? getPolicy() : null,
-          nowMs: clock(),
-        });
-        return writeJson(res, result.kind === 'confirmation' ? 200 : 202, result);
-      }
-
-      // 14. POST /confirmations/:id/confirm
-      const confConfirmMatch = /^\/confirmations\/([^/]+)\/confirm$/u.exec(pathname);
-      if (method === 'POST' && confConfirmMatch) {
-        const confirmationId = safeDecodeParam(confConfirmMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['expectedDigest', 'idempotencyKey']));
-        const job = confirmSend(db, {
-          accountId,
-          confirmationId,
-          expectedDigest: body.expectedDigest,
-          idempotencyKey: body.idempotencyKey,
-          policy: typeof getPolicy === 'function' ? getPolicy() : null,
-          nowMs: clock(),
-        });
-        return writeJson(res, 202, job);
-      }
-
-      // 15. POST /confirmations/:id/cancel
-      const confCancelMatch = /^\/confirmations\/([^/]+)\/cancel$/u.exec(pathname);
-      if (method === 'POST' && confCancelMatch) {
-        const confirmationId = safeDecodeParam(confCancelMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set());
-        return writeJson(res, 200, cancelConfirmation(db, {
-          accountId,
-          confirmationId,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
-
-      // 16. GET /send-jobs
-      if (method === 'GET' && pathname === '/send-jobs') {
-        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
-        const cursorRaw = rawUrl.searchParams.get('cursor');
-        const cursor = cursorRaw === null ? null : String(parseNonNegativeIntParam(cursorRaw, { fallback: 0, field: 'cursor' }));
-        return writeJson(res, 200, listSendJobs(db, {
-          accountId,
-          state: rawUrl.searchParams.get('state'),
-          limit,
-          cursor,
-        }));
-      }
-
-      // 17. GET /send-jobs/:id
-      const jobMatch = /^\/send-jobs\/([^/]+)$/u.exec(pathname);
-      if (method === 'GET' && jobMatch) {
-        const jobId = safeDecodeParam(jobMatch[1]);
-        const snapshot = getSendJob(db, { accountId, jobId });
-        return writeJson(res, snapshot.state === 'sent_unknown' ? 202 : 200, snapshot);
-      }
-
-      // 18. POST /send-jobs/:id/cancel
-      const jobCancelMatch = /^\/send-jobs\/([^/]+)\/cancel$/u.exec(pathname);
-      if (method === 'POST' && jobCancelMatch) {
-        const jobId = safeDecodeParam(jobCancelMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set());
-        return writeJson(res, 200, cancelSendJob(db, { accountId, jobId, clock }));
-      }
-
-      // 19. POST /send-jobs/:id/reconcile
-      const jobReconcileMatch = /^\/send-jobs\/([^/]+)\/reconcile$/u.exec(pathname);
-      if (method === 'POST' && jobReconcileMatch) {
-        const jobId = safeDecodeParam(jobReconcileMatch[1]);
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set());
-        const result = await reconcileSendJob({
-          db,
-          accountId,
-          jobId,
-          transport,
-          clock,
-        });
-        return writeJson(res, result.state === 'sent_unknown' ? 202 : 200, result);
-      }
-
-      // 20. GET /contacts/suggest
-      if (method === 'GET' && pathname === '/contacts/suggest') {
-        const query = rawUrl.searchParams.get('query') ?? '';
-        const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 20, min: 1, max: 50, field: 'limit' });
-        const contextRaw = rawUrl.searchParams.get('context') ?? '';
-        const context = contextRaw ? contextRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
-        const selfEmails = typeof transport?.getOwnerEmails === 'function'
-          ? transport.getOwnerEmails({ accountId })
-          : null;
-        const result = suggestRecipients(db, {
-          accountId,
-          selfEmail: identity.canonicalEmail,
-          selfEmails,
-          query,
-          limit,
-          context,
-          nowMs: clock(),
-        });
-        return writeJson(res, 200, result, { 'cache-control': 'no-store' });
-      }
-
-      // 21. GET /contact-bindings
-      if (method === 'GET' && pathname === '/contact-bindings') {
-        return writeJson(res, 200, { bindings: listContactBindings(db, accountId) });
-      }
-
-      // 22. PUT /contact-bindings
-      if (method === 'PUT' && pathname === '/contact-bindings') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['displayName', 'email']));
-        return writeJson(res, 200, upsertContactBinding(db, {
-          accountId,
-          displayName: body.displayName,
-          email: body.email,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
-
-      // 23. DELETE /contact-bindings/:normalizedName
-      const bindingDelMatch = /^\/contact-bindings\/([^/]+)$/u.exec(pathname);
-      if (method === 'DELETE' && bindingDelMatch) {
-        const normalizedName = safeDecodeParam(bindingDelMatch[1]);
-        return writeJson(res, 200, deleteContactBinding(db, {
-          accountId,
-          normalizedName,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
-
-      // 24. POST /contacts/oab/sync
-      if (method === 'POST' && pathname === '/contacts/oab/sync') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set());
-        const resOab = await syncOabContacts({
-          db,
-          accountId,
-          transport,
-          nowIso: toIsoUtc(clock()),
-        });
-        if (!resOab.started) {
-          throw new MailError(resOab.code === 'RATE_LIMITED' ? 'RATE_LIMITED' : 'TRANSPORT_UNAVAILABLE');
-        }
-        return writeJson(res, 200, resOab);
-      }
-
-      // 25. GET /protected-recipients
-      if (method === 'GET' && pathname === '/protected-recipients') {
-        return writeJson(res, 200, getProtectedPolicy(db, accountId));
-      }
-
-      // 26. PUT /protected-recipients
-      if (method === 'PUT' && pathname === '/protected-recipients') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['expectedVersion', 'recipients']));
-        return writeJson(res, 200, updateProtectedPolicy(db, {
-          accountId,
-          expectedVersion: body.expectedVersion,
-          recipients: body.recipients,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
-
-      // 27. POST /protected-recipients/reset
-      if (method === 'POST' && pathname === '/protected-recipients/reset') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['confirm']));
-        return writeJson(res, 200, resetProtectedPolicy(db, {
-          accountId,
-          confirm: body.confirm,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
-
-      // 28. GET /settings
-      if (method === 'GET' && pathname === '/settings') {
-        return writeJson(res, 200, getSettings(db, accountId));
-      }
-
-      // 29. PATCH /settings
-      if (method === 'PATCH' && pathname === '/settings') {
-        const body = await readJsonBody(req);
-        return writeJson(res, 200, updateSettings(db, {
-          accountId,
-          patch: body,
-          nowIso: toIsoUtc(clock()),
-        }));
-      }
+      if (await handleMailboxRoutes(shared)) return undefined;
+      if (await handleRecallAttachmentRoutes(shared)) return undefined;
+      if (await handleComposeSendRoutes(shared)) return undefined;
+      if (await handleWorkbenchRoutes(shared)) return undefined;
 
       throw new MailError('NOT_FOUND');
     } catch (error) {

@@ -109,7 +109,7 @@ Delegra 持有专家目录、权限、接单状态、共享实例托管与任务
 
 1. **企业授权专家目录（主视图）**：通过 `ctx.inject(['layout'], ...)` 注册 `sidebar.panellist` 与 `main`（`panelId: 'forge-experts-directory'`，经 `layout.selectPanel('forge-experts-directory')` 打开、`layout.selectPanel(null)` 返回对话）。仅当运行时检测到宿主未提供 `layout.selectPanel` 或 `sidebar.panellist` 时，才启用 `sidebar.footer.action` + `shell.overlay` 兼容抽屉。
 2. **会话内非阻塞委派选择器**：通过 `ctx.slots.inject('conversation.input.right', ...)` 注册 `id: 'forge-experts-picker'`（`order: 10`，位于 `conversation.input.model` 紧左侧）。不覆写 `conversation.input.model` 与 `conversation.hero.agentPreset`（均为 `single` 槽）。
-3. **任务追踪卡片与设置诊断页**：保留 `chat.taskCard`（`id: 'forge-experts-task-card'`，`order: 25`）与 `settings.section`（`id: 'forge-experts'`，`order: 25`，精简为诊断与跳转目录入口）。
+3. **任务追踪卡片与设置诊断页**：保留 `chat.taskCard`（`id: 'forge-experts-task-card'`，`order: 25`）与 `settings.section`（`id: 'forge-experts'`，`order: 26`，精简为诊断与跳转目录入口，配齐 `settings.section.icon`）。
 4. **`@` 候选下线与 `#245` 提交拦截接缝（关键工程约束）**：经核查现有 `packages/forge-plugin-experts/client.js`（第 2421、2548 行），当前原生 `prepareSubmit` 回调仅暴露于 `inputTriggers.registerSource` 的 `sourceSpec.prepareSubmit`。因此下线 `@` 专家候选采用**双轨接缝策略**：
    - **目标路径（Track A）**：在 `#245` 取证确认目标 DSH 发行物暴露独立于 `inputTriggers` 的原生提交拦截 API 后，完全移除 `inputTriggers.registerSource` 调用，由 `ComposerSubmitBridge` 直接绑定该独立接口。
    - **过渡路径（Track B，若 `dsh-v0.2.1-rc.3` 暂不提供独立提交拦截 API）**：保留无候选提交适配器，仅挂载 `prepareSubmit` 钩子而不向 `@` 补全菜单返回任何候选组（`query` 恒返回空数组且不注册可见标签），确保输入框 `@` 对文件/会话引用零干扰，同时不断开 `#245` 发送拦截链；待宿主开放独立提交接口后立即切换至 Track A。

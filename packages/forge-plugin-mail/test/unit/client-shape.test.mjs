@@ -301,6 +301,96 @@ test('client slot contract uses slots.inject + register(options, Component), rea
   assert.equal(document.head.length, 0, 'teardown removes the data-plugin-css style tag');
   assert.equal(window.listenerCount('online'), 0);
   assert.equal(window.listenerCount('offline'), 0);
+  assert.equal(window.listenerCount('focus'), 0);
+});
+
+test('optional conversation.input.left and shell.overlay mount when declared and open main panel via layout', async () => {
+  const { exported, runtime, window, document } = loadMailClient();
+  const selectedPanels = [];
+  let layoutDisposed = false;
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('layout')) {
+      const cleanup = cb({ layout: { selectPanel: (id) => selectedPanels.push(id) } });
+      return () => {
+        layoutDisposed = true;
+        if (typeof cleanup === 'function') cleanup();
+      };
+    }
+    return origInject?.(services, cb);
+  };
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of [
+    'sidebar.panellist', 'main', 'settings.section', 'settings.section.icon', 'sidebar.panellist.trailing',
+    'conversation.input.left', 'shell.overlay',
+  ]) {
+    runtime.declare(slot);
+  }
+  const active = () => runtime.registrations.filter((entry) => !entry.released);
+  assert.equal(active().length, 7);
+  assert.equal(active().find((entry) => entry.name === 'conversation.input.left').order, 25);
+  assert.equal(active().find((entry) => entry.name === 'shell.overlay').order, 80);
+
+  const store = exported.createMailStore('/mail/v1', {
+    openMailPanel: () => {
+      selectedPanels.push('forge-mail');
+      return true;
+    },
+  });
+  assert.equal(store.openMailPanel(), true);
+  assert.deepEqual(selectedPanels, ['forge-mail']);
+
+  for (const cleanup of runtime.effects) cleanup();
+  assert.equal(active().length, 0);
+  assert.equal(layoutDisposed, true);
+  assert.equal(document.head.length, 0);
+  assert.equal(window.listenerCount('focus'), 0);
+});
+
+test('chat slots (turnTail, 7 toolviews, uiConversation) and draft-only handoffToChatDraft mount and dispose cleanly', async () => {
+  const { exported, runtime } = loadMailClient();
+  let uiConvDisposed = false;
+  let convDisposed = false;
+  const draftCalls = [];
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('uiConversation')) {
+      const cleanup = cb({ uiConversation: { events: { register: () => () => { uiConvDisposed = true; } } } });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
+    }
+    if (Array.isArray(services) && services.includes('conversation')) {
+      const cleanup = cb({
+        conversation: { input: { for: (sid) => ({ setDraft: (text) => draftCalls.push({ sid, text }) }) } },
+        sessions: { getActiveSessionId: () => 'sid-1' },
+      });
+      return () => { convDisposed = true; if (typeof cleanup === 'function') cleanup(); };
+    }
+    return origInject?.(services, cb);
+  };
+
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of [
+    'sidebar.panellist', 'main', 'settings.section', 'settings.section.icon', 'sidebar.panellist.trailing',
+    'conversation.input.left', 'shell.overlay', 'conversation.chat.turnTail', 'tool.call.toolview',
+  ]) {
+    runtime.declare(slot);
+  }
+  const active = () => runtime.registrations.filter((entry) => !entry.released);
+  assert.equal(active().filter((e) => e.name === 'conversation.chat.turnTail').length, 1);
+  assert.equal(active().filter((e) => e.name === 'tool.call.toolview').length, 7);
+
+  const storeWithDraft = exported.createMailStore('/mail/v1', {
+    handoffToChatDraft: async (text) => { draftCalls.push({ sid: 'sid-1', text }); return 'draft'; },
+  });
+  assert.equal(await storeWithDraft.handoffToChatDraft('继续刚才的邮件查询'), 'draft');
+  assert.equal(draftCalls.length, 1);
+
+  for (const cleanup of runtime.effects) cleanup();
+  assert.equal(active().length, 0);
+  assert.equal(uiConvDisposed, true);
+  assert.equal(convDisposed, true);
 });
 
 async function actWithoutReact(callback) {

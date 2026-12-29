@@ -1,11 +1,25 @@
 import * as React from 'react';
-import type { MailListItem } from './types.ts';
+import { IconInbox, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
+import type { MailListItem, MailPriority, MailTriageState } from './types.ts';
 
 export interface MailListProps {
   items: MailListItem[];
   selectedId: string | null;
   activeFolderRole?: string;
+  searchQuery?: string;
   onSelect: (id: string) => void;
+  supportsReadState?: boolean;
+  togglingRead?: boolean;
+  onToggleRead?: (item: MailListItem, nextIsRead: boolean) => void;
+  priorityFilter?: MailPriority | '';
+  onPriorityFilterChange?: (value: MailPriority | '') => void;
+  triageFilter?: MailTriageState | '';
+  onTriageFilterChange?: (value: MailTriageState | '') => void;
+  selectedBatchIds?: string[];
+  onToggleBatchId?: (id: string) => void;
+  onClearBatch?: () => void;
+  onBatchAction?: (action: 'mark_read' | 'mark_unread' | 'triage_done' | 'triage_archive') => void;
+  batchBusy?: boolean;
   loading: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -41,11 +55,44 @@ function formatShortTime(iso: string): string {
   return `${date.getFullYear()}/${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function highlightMatch(text: string, query: string): React.ReactNode {
+  const needle = query.trim();
+  if (!needle || !text) return text;
+  const lowerText = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const idx = lowerText.indexOf(lowerNeedle, cursor);
+    if (idx < 0) {
+      parts.push(text.slice(cursor));
+      break;
+    }
+    if (idx > cursor) parts.push(text.slice(cursor, idx));
+    parts.push(<mark key={idx} className="fmail-match-mark">{text.slice(idx, idx + needle.length)}</mark>);
+    cursor = idx + needle.length;
+  }
+  return parts;
+}
+
 export function MailList({
   items,
   selectedId,
   activeFolderRole,
+  searchQuery = '',
   onSelect,
+  supportsReadState = false,
+  togglingRead = false,
+  onToggleRead,
+  priorityFilter = '',
+  onPriorityFilterChange,
+  triageFilter = '',
+  onTriageFilterChange,
+  selectedBatchIds = [],
+  onToggleBatchId,
+  onClearBatch,
+  onBatchAction,
+  batchBusy = false,
   loading,
   hasMore = false,
   loadingMore = false,
@@ -101,6 +148,7 @@ export function MailList({
     return (
       <div className="fmail-list-scroll">
         <div className="fmail-empty fmail-empty-state">
+          <IconInbox size={26} className="fmail-empty-icon" />
           <strong className="fmail-empty-title">
             {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
           </strong>
@@ -126,9 +174,65 @@ export function MailList({
   }
 
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
+  const showReadToggle = supportsReadState && typeof onToggleRead === 'function';
+  const showFilters = typeof onPriorityFilterChange === 'function' || typeof onTriageFilterChange === 'function';
+  const batchSet = new Set(selectedBatchIds);
+  const showBatchCheck = typeof onToggleBatchId === 'function';
 
   return (
     <div className="fmail-list-scroll" ref={listRef}>
+      {showFilters ? (
+        <div className="fmail-prio-filters" role="group" aria-label="优先级与状态筛选">
+          {(['P0', 'P1', 'P2'] as const).map((prio) => (
+            <button
+              key={prio}
+              type="button"
+              className="fmail-prio-chip"
+              aria-pressed={priorityFilter === prio}
+              data-active={priorityFilter === prio ? 'true' : 'false'}
+              onClick={() => {
+                onPriorityFilterChange?.(priorityFilter === prio ? '' : prio);
+              }}
+            >
+              {prio}
+            </button>
+          ))}
+          {onTriageFilterChange && activeFolderRole !== 'sent' ? (
+            <>
+              <button
+                type="button"
+                className="fmail-prio-chip"
+                data-active={triageFilter === 'open' ? 'true' : 'false'}
+                onClick={() => onTriageFilterChange(triageFilter === 'open' ? '' : 'open')}
+              >
+                待处理
+              </button>
+              <button
+                type="button"
+                className="fmail-prio-chip"
+                data-active={triageFilter === 'snoozed' ? 'true' : 'false'}
+                onClick={() => onTriageFilterChange(triageFilter === 'snoozed' ? '' : 'snoozed')}
+              >
+                延后
+              </button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {selectedBatchIds.length > 0 && onBatchAction ? (
+        <div className="fmail-batch-bar" role="status" data-testid="fmail-batch-bar">
+          <span>已选 {selectedBatchIds.length} 封</span>
+          <div className="fmail-batch-actions">
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_done')}>已完成</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_archive')}>归档</button>
+            {onClearBatch ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <ul className="fmail-message-list" role="list" aria-label="邮件列表">
         {items.map((item) => {
           const selected = item.id === selectedId;
@@ -136,8 +240,15 @@ export function MailList({
           const sender = isSentFolder && item.toSummary
             ? `致：${item.toSummary}`
             : (item.from.name || item.from.email || '未知发件人');
+          const readActionLabel = item.isRead ? '标为未读' : '标为已读';
           return (
-            <li key={item.id}>
+            <li
+              key={item.id}
+              className="fmail-list-item"
+              data-selected={selected ? 'true' : 'false'}
+              data-unread={item.isRead ? 'false' : 'true'}
+              data-has-read-toggle={showReadToggle ? 'true' : 'false'}
+            >
               <button
                 type="button"
                 className="fmail-list-row"
@@ -150,54 +261,74 @@ export function MailList({
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
+                    {showBatchCheck ? (
+                      <input
+                        type="checkbox"
+                        className="fmail-list-check"
+                        aria-label={`选择邮件：${item.subject || '（无主题）'}`}
+                        checked={batchSet.has(item.id)}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={() => onToggleBatchId?.(item.id)}
+                      />
+                    ) : null}
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
-                    {sender}
+                    {item.priority === 'P0' || item.priority === 'P1' ? (
+                      <span className="fmail-prio-badge" data-prio={item.priority}>{item.priority}</span>
+                    ) : null}
+                    <span className="fmail-list-sender-text">{highlightMatch(sender, searchQuery)}</span>
                   </span>
                   <span className="fmail-list-meta-right">
                     {item.hasAttachment ? (
-                      <svg
-                        className="fmail-attach-icon"
-                        width="13"
-                        height="13"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        role="img"
-                        aria-label="含附件"
-                      >
-                        <path d="M10.5 4.5 5.4 9.6a1.8 1.8 0 0 0 2.5 2.5l5.3-5.3a3.1 3.1 0 0 0-4.4-4.4L3.5 7.7a4.4 4.4 0 0 0 6.2 6.2L13 10.6" />
-                      </svg>
+                      <span role="img" aria-label="含附件" className="fmail-attach-icon">
+                        <IconPaperclip size={13} />
+                      </span>
                     ) : null}
                     <span className="fmail-list-time">{formatShortTime(item.receivedAt)}</span>
                   </span>
                 </div>
-                <div className="fmail-list-subject">{item.subject || '（无主题）'}</div>
+                <div className="fmail-list-subject">
+                  {highlightMatch(item.subject || '（无主题）', searchQuery)}
+                </div>
                 <div className="fmail-list-row-head">
-                  <span className="fmail-list-snippet">{item.snippet || ' '}</span>
-                  {item.spamState === 'spam' ? <span className="fmail-badge">垃圾邮件</span> : null}
-                  {item.spamState === 'unknown' ? <span className="fmail-badge">未判级</span> : null}
+                  <span className="fmail-list-snippet">
+                    {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
+                  </span>
+                  {item.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
+                  {item.spamState === 'spam' ? <span className="fmail-badge" data-tone="danger">垃圾邮件</span> : null}
+                  {item.spamState === 'unknown' ? <span className="fmail-badge" data-tone="warn">未判级</span> : null}
                 </div>
               </button>
+              {showReadToggle ? (
+                <button
+                  type="button"
+                  className="fmail-list-read-toggle"
+                  aria-label={`${readActionLabel}：${item.subject || '（无主题）'}`}
+                  title={readActionLabel}
+                  disabled={togglingRead}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleRead?.(item, !item.isRead);
+                  }}
+                >
+                  {item.isRead ? <IconMailUnread size={13} /> : <IconMailRead size={13} />}
+                </button>
+              ) : null}
             </li>
           );
         })}
       </ul>
-      {hasMore && onLoadMore ? (
-        <div className="fmail-list-more">
+      <div className="fmail-list-more">
+        <span className="fmail-list-more-meta">已加载 {items.length} 封</span>
+        {hasMore && onLoadMore ? (
           <button type="button" className="fmail-btn" disabled={loadingMore} onClick={onLoadMore}>
             {loadingMore ? '加载中…' : '加载更多'}
           </button>
-        </div>
-      ) : canLoadOlder && onLoadOlder ? (
-        <div className="fmail-list-more">
+        ) : canLoadOlder && onLoadOlder ? (
           <button type="button" className="fmail-btn" disabled={loadingOlder} onClick={onLoadOlder}>
             {loadingOlder ? '正在拉取…' : '加载更早邮件'}
           </button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

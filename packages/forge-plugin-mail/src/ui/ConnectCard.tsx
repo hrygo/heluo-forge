@@ -169,7 +169,7 @@ export function ConnectCard({
 
   if (!initialized) {
     return (
-      <div className="fmail-root fmail-auth-stage">
+      <div className="fmail-root fmail-auth-stage" data-fui-scope="">
         <div className="fmail-auth-card fmail-auth-card-skeleton" aria-busy="true">
           <div className="fmail-auth-header">
             <BrandMailMark />
@@ -205,7 +205,7 @@ export function ConnectCard({
   };
 
   return (
-    <div className="fmail-root fmail-auth-stage">
+    <div className="fmail-root fmail-auth-stage" data-fui-scope="">
       <section className="fmail-auth-card" aria-labelledby="fmail-connect-heading">
         <header className="fmail-auth-header">
           <BrandMailMark authorizing={isAuthorizing} />
@@ -318,7 +318,7 @@ export function ConnectCard({
                 <IconLockSmall />
               </span>
               <span>
-                <span className="fmail-nowrap">小原 Work</span> 不读取、不传输也不保存您的邮箱密码
+                <span className="fmail-nowrap">小原 Work</span> 不读取、不传输也不保存你的邮箱密码
               </span>
             </div>
           </footer>

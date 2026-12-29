@@ -49,6 +49,8 @@ const DEVOPS_PACKAGE = '@heluo/forge-plugin-devops';
 const GITEE_PACKAGE = '@heluo/forge-plugin-gitee';
 const XIAOYUAN_PACKAGE = '@heluo/forge-plugin-xiaoyuan';
 const MAIL_PACKAGE = '@heluo/forge-plugin-mail';
+const LEGACY_MAIL_CONFLICT_BUNDLES = new Set(['dsh-coremail', '@heluo/dsh-coremail']);
+const LEGACY_MAIL_CONFLICT_IDS = new Set(['dsh-mail', 'include:dsh-mail']);
 const ENGINEERING_MEMBERS = [DEVOPS_PACKAGE, GITEE_PACKAGE];
 /**
  * 成员包在 profile 依赖里的写法：链接到套件归档自带的同名副本。裸包名由解析器解析，
@@ -3585,6 +3587,147 @@ function verifyDisabledExtensionsDeselected(profile, names) {
   }
 }
 
+function unquoteYamlScalar(raw) {
+  const withoutComment = String(raw ?? '').replace(/\s+#.*$/u, '').trim();
+  if ((withoutComment.startsWith("'") && withoutComment.endsWith("'"))
+    || (withoutComment.startsWith('"') && withoutComment.endsWith('"'))) {
+    return withoutComment.slice(1, -1);
+  }
+  return withoutComment;
+}
+
+function isLegacyMailCordisName(name) {
+  if (!name) return false;
+  if (LEGACY_MAIL_CONFLICT_BUNDLES.has(name) || name === 'dsh-mail') return true;
+  return /(?:^|[/\\])(?:dsh-coremail|dsh-mail)(?:[/\\]src[/\\]index\.mjs)?$/u.test(name);
+}
+
+/**
+ * Inspect and optionally disable active legacy `dsh-mail` / `dsh-coremail` entries
+ * in a profile's `cordis.yml` without creating backup files or touching `~/.zymail`.
+ */
+function transformLegacyMailCordis(source, { disable = false } = {}) {
+  const eol = source.includes('\r\n') ? '\r\n' : '\n';
+  const rawLines = source.split(/\r?\n/u);
+  const matched = [];
+  const nextLines = [];
+  let i = 0;
+  while (i < rawLines.length) {
+    const itemMatch = /^([ \t]*)-[ \t]+(.*)$/u.exec(rawLines[i]);
+    if (!itemMatch) {
+      nextLines.push(rawLines[i]);
+      i += 1;
+      continue;
+    }
+    const baseIndent = itemMatch[1].length;
+    const block = [rawLines[i]];
+    let j = i + 1;
+    while (j < rawLines.length) {
+      const line = rawLines[j];
+      if (line.trim() === '' || /^[ \t]*#/u.test(line)) {
+        block.push(line);
+        j += 1;
+        continue;
+      }
+      const lineIndent = (/^([ \t]*)/u.exec(line)?.[1] ?? '').length;
+      if (lineIndent > baseIndent) {
+        block.push(line);
+        j += 1;
+        continue;
+      }
+      break;
+    }
+    const propIndent = `${itemMatch[1]}  `;
+    let entryId = '';
+    let entryName = '';
+    let disabledLineIndex = -1;
+    let disabledValue = false;
+    const inspectProp = (text, idx) => {
+      const kv = /^([A-Za-z0-9_-]+)[ \t]*:[ \t]*(.*)$/u.exec(text.trim());
+      if (!kv) return;
+      const key = kv[1];
+      const val = unquoteYamlScalar(kv[2]);
+      if (key === 'id') entryId = val;
+      else if (key === 'name') entryName = val;
+      else if (key === 'disabled') {
+        disabledLineIndex = idx;
+        disabledValue = val === 'true';
+      }
+    };
+    inspectProp(itemMatch[2], 0);
+    for (let k = 1; k < block.length; k += 1) {
+      if (block[k].trim() === '' || /^[ \t]*#/u.test(block[k])) continue;
+      inspectProp(block[k], k);
+    }
+    const matchesLegacy = LEGACY_MAIL_CONFLICT_IDS.has(entryId) || isLegacyMailCordisName(entryName);
+    if (matchesLegacy && !disabledValue) {
+      matched.push(entryId || entryName);
+      if (disable) {
+        if (disabledLineIndex === 0) {
+          block[0] = block[0].replace(/^([ \t]*-[ \t]+disabled[ \t]*:[ \t]*)false\b/u, '$1true');
+        } else if (disabledLineIndex > 0) {
+          block[disabledLineIndex] = block[disabledLineIndex].replace(/^([ \t]*disabled[ \t]*:[ \t]*)false\b/u, '$1true');
+        } else {
+          block.splice(1, 0, `${propIndent}disabled: true`);
+        }
+      }
+    }
+    nextLines.push(...block);
+    i = j;
+  }
+  return { matched, changed: disable && matched.length > 0, nextSource: nextLines.join(eol) };
+}
+
+function detectLegacyMailConflicts(profile) {
+  let bundles = profile.manifest?.dsh?.profile?.bundles ?? [];
+  if (lstatSync(profile.manifestPath, { throwIfNoEntry: false })?.isFile() === true) {
+    try {
+      const manifest = JSON.parse(readFileSync(profile.manifestPath, 'utf8'));
+      if (Array.isArray(manifest.dsh?.profile?.bundles)) bundles = manifest.dsh.profile.bundles;
+    } catch {
+      // Keep snapshot manifest when unreadable.
+    }
+  }
+  const bundleNames = Array.isArray(bundles)
+    ? bundles.filter((name) => typeof name === 'string' && LEGACY_MAIL_CONFLICT_BUNDLES.has(name))
+    : [];
+  const cordisPath = join(profile.dir, 'cordis.yml');
+  let cordisEntries = [];
+  if (lstatSync(cordisPath, { throwIfNoEntry: false })?.isFile() === true) {
+    const source = readFileSync(cordisPath, 'utf8');
+    cordisEntries = transformLegacyMailCordis(source, { disable: false }).matched;
+  }
+  return { bundles: bundleNames, cordisEntries, cordisPath };
+}
+
+function disableLegacyMailConflicts(profile, { lines } = {}) {
+  const conflicts = detectLegacyMailConflicts(profile);
+  const deselectedBundles = conflicts.bundles.length > 0
+    ? deselectExtensionBundles(profile, new Set(conflicts.bundles))
+    : [];
+  let cordisPath = null;
+  let previousCordisBytes = null;
+  if (conflicts.cordisEntries.length > 0 && lstatSync(conflicts.cordisPath, { throwIfNoEntry: false })?.isFile() === true) {
+    const prev = readFileSync(conflicts.cordisPath);
+    const transformed = transformLegacyMailCordis(prev.toString('utf8'), { disable: true });
+    if (transformed.changed) {
+      writeAtomicContents(conflicts.cordisPath, transformed.nextSource);
+      cordisPath = conflicts.cordisPath;
+      previousCordisBytes = prev;
+    }
+  }
+  if (lines && (deselectedBundles.length > 0 || cordisPath !== null)) {
+    const labels = [...deselectedBundles.map((item) => item.name), ...conflicts.cordisEntries];
+    lines.push(`兼容治理：已停用旧版冲突邮件插件 ${[...new Set(labels)].join('、')}`);
+  }
+  return { deselectedBundles, cordisPath, previousCordisBytes };
+}
+
+function restoreLegacyMailConflicts(rollback) {
+  if (!rollback?.cordisPath || !rollback.previousCordisBytes) return;
+  writeAtomicContents(rollback.cordisPath, rollback.previousCordisBytes);
+}
+
 function planDesktopXiaoyuan(profile, delivery, digest, baseVersion) {
   const bundles = profile.manifest.dsh?.profile?.bundles ?? [];
   if (!Array.isArray(bundles) || bundles.filter((name) => name === XIAOYUAN_PACKAGE).length > 1) return null;
@@ -4476,7 +4619,7 @@ async function verifyUnmodifiedBeforeWrite({
 }
 
 async function installFoundation({
-  activePlans, recovery, extensionRecovery = [], extensionWrites = [], xiaoyuanPlan = null, standalone = [], disabledExtensions = new Set(), packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
+  activePlans, recovery, extensionRecovery = [], extensionWrites = [], xiaoyuanPlan = null, standalone = [], disabledExtensions = new Set(), mailConflictGovernance = false, packageStep, profile, before, verify, readDump, oldDump, provision, foundation, lines,
   nextEngineeringState = null,
 }) {
   // 回滚要把清单还原成进入本次安装时的字节：成员 link 的重建会重排键序与缩进。
@@ -4493,6 +4636,7 @@ async function installFoundation({
   let initialAddAttempted = false;
   let initialAddSucceeded = false;
   let deselectedDisabledBundles = [];
+  let legacyConflictRollback = null;
   const add = ['plugin', '--profile', profile.name, 'add'];
   try {
     // Give native pnpm the complete peer set in a single package operation.
@@ -4572,6 +4716,15 @@ async function installFoundation({
         .filter(({ name }) => before.bundles.includes(name));
       verifyDisabledExtensionsDeselected(profile, disabledExtensions);
       lines.push(`扩展：随包但未启用 ${[...disabledExtensions].join('、')}`);
+    }
+    if (mailConflictGovernance && profileSelection(profile).bundles.includes(MAIL_PACKAGE)) {
+      legacyConflictRollback = disableLegacyMailConflicts(profile, { lines });
+      if (legacyConflictRollback.deselectedBundles.length > 0) {
+        deselectedDisabledBundles = [
+          ...deselectedDisabledBundles,
+          ...legacyConflictRollback.deselectedBundles.filter(({ name }) => before.bundles.includes(name)),
+        ];
+      }
     }
     let verification;
     if (xiaoyuanVerified && xiaoyuanPlan.index >= 0) {
@@ -4708,6 +4861,13 @@ async function installFoundation({
     if (engineeringStateUpdated) {
       try {
         restoreBytes(join(profile.dir, ENGINEERING_STATE_FILE), engineeringStateAtEntry);
+      } catch {
+        restored = false;
+      }
+    }
+    if (legacyConflictRollback?.cordisPath) {
+      try {
+        restoreLegacyMailConflicts(legacyConflictRollback);
       } catch {
         restored = false;
       }
@@ -6208,6 +6368,12 @@ export async function runInit(input = {}) {
     if (options.dryRun && disabledExtensions.size > 0) {
       lines.push(`dry-run：随包但安装后不启用 ${[...disabledExtensions].join('、')}`);
     }
+    const mailConflictGovernance = foundation !== null && incomingExtensions.has(MAIL_PACKAGE) && !disabledExtensions.has(MAIL_PACKAGE);
+    const dryRunLegacyConflicts = options.dryRun && mailConflictGovernance ? detectLegacyMailConflicts(profile) : null;
+    if (dryRunLegacyConflicts && (dryRunLegacyConflicts.bundles.length > 0 || dryRunLegacyConflicts.cordisEntries.length > 0)) {
+      const labels = [...new Set([...dryRunLegacyConflicts.bundles, ...dryRunLegacyConflicts.cordisEntries])];
+      lines.push(`dry-run：将停用旧版冲突邮件插件 ${labels.join('、')}`);
+    }
     if (foundation !== null && engineeringPlan === null && profile.manifest.dsh?.profile?.bundles?.includes(ENGINEERING_PACKAGE)) {
       verifiedPackages.push(ENGINEERING_PACKAGE);
     }
@@ -6497,6 +6663,10 @@ export async function runInit(input = {}) {
         verifyDisabledExtensionsDeselected(profile, disabledExtensions);
         lines.push(`扩展：随包但未启用 ${[...disabledExtensions].join('、')}`);
       }
+      const noWriteBefore = profileSelection(profile);
+      const noWriteLegacyRollback = mailConflictGovernance && noWriteBefore.bundles.includes(MAIL_PACKAGE)
+        ? disableLegacyMailConflicts(profile, { lines })
+        : null;
       if (foundation !== null && verifiedPackages.includes(ENGINEERING_PACKAGE)) {
         // 套件可能是此前用 dsh plugin add 原生装入的，没有成员链接；不补钉定，
         // 下面的核验会按设计拒绝就绪。这里只补链接，不补回执。
@@ -6511,7 +6681,20 @@ export async function runInit(input = {}) {
         };
         await pinSuiteMembers({ packageStep: pinStep, profile, lines });
       }
-      const verification = await timed('verify', verify)();
+      let verification;
+      try {
+        verification = await timed('verify', verify)();
+      } catch (verifyError) {
+        if (noWriteLegacyRollback) {
+          try {
+            restoreDeselectedExtensionBundles(profile, noWriteLegacyRollback.deselectedBundles, noWriteBefore);
+            restoreLegacyMailConflicts(noWriteLegacyRollback);
+          } catch {
+            // Preserve the original verification error.
+          }
+        }
+        throw verifyError;
+      }
       let secret;
       let credentialWriteStarted = false;
       try {
@@ -6785,7 +6968,7 @@ export async function runInit(input = {}) {
         }
       };
       const installed = await installFoundation({
-        activePlans, recovery, extensionRecovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
+        activePlans, recovery, extensionRecovery, extensionWrites, xiaoyuanPlan, standalone, disabledExtensions, mailConflictGovernance, packageStep: timed('install', packageStep), profile, before: rollbackSelection,
         verify: timed('verify', verify), readDump, oldDump: rollbackDump, provision: timed('provision', provision), foundation, lines,
         nextEngineeringState,
       });

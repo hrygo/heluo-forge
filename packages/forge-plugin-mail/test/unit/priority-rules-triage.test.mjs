@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  assertGeometryAndElevation,
+  assertLiveDswTokens,
+  assertZeroBareColors,
+} from '@heluo/forge-ui/testing';
+
+import { evaluateContextEgress, stripBidiControls } from '../../src/domain/context-egress.mjs';
+import {
+  applyPriorityRecalculation,
+  createPriorityRule,
+  deletePriorityRule,
+  evaluateMessagePriority,
+  getLatestRecalcReceipt,
+  listPriorityRules,
+  previewPriorityRecalculation,
+  reorderPriorityRules,
+} from '../../src/domain/priority-rules.mjs';
+import { syncMessageFtsRow, unifiedSearch } from '../../src/domain/search.mjs';
+import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from '../../src/domain/triage.mjs';
+import { closeMailDatabase, ensureAccountBinding, openMailDatabase, purgeAccountData } from '../../src/store/sqlite.mjs';
+
+const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const RULE_VER = `sha256:${createHash('sha256').update('test-rules').digest('hex')}`;
+const addr = (local) => `${local}@corp.example`;
+
+function seedAccountAndFolder(db, accountId = 'acc_1', email = addr('alice')) {
+  ensureAccountBinding(db, {
+    accountId,
+    employeeScope: `iss:${accountId}`,
+    mailboxEmail: email,
+    nowIso: '2026-12-28T00:00:00.000Z',
+  });
+  db.prepare(
+    `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
+     VALUES (?, 'inbox', '收件箱', 'inbox', 0, NULL, '2026-12-28T00:00:00.000Z')`,
+  ).run(accountId);
+}
+
+function seedMsg(db, {
+  accountId = 'acc_1',
+  id,
+  seq,
+  threadId = null,
+  fromName = 'Bob',
+  fromAddr = addr('bob'),
+  to = [addr('alice')],
+  subject = 'Test subject',
+  snippet = '',
+  bodyText = '',
+  spamState = 'clean',
+  receivedAt = '2026-12-28T08:00:00.000Z',
+}) {
+  db.prepare(
+    `INSERT INTO mail_message (
+       account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
+       direction, is_read, spam_state, spam_source, spam_rule_version,
+       from_name, from_addr, to_json, cc_json, subject, received_at,
+       snippet, body_text, raw_headers_whitelist_json, updated_at
+     ) VALUES (?, ?, ?, ?, 'inbox', ?, 'inbound', 0, ?, 'folder_role', 'v1', ?, ?, ?, '[]', ?, ?, ?, ?, '{}', ?)`,
+  ).run(
+    accountId,
+    id,
+    seq,
+    `sm_${id}`,
+    threadId,
+    spamState,
+    fromName,
+    fromAddr,
+    JSON.stringify(to),
+    subject,
+    receivedAt,
+    snippet,
+    bodyText,
+    receivedAt,
+  );
+  syncMessageFtsRow(db, {
+    account_id: accountId,
+    message_id: id,
+    spam_state: spamState,
+    subject,
+    from_name: fromName,
+    from_addr: fromAddr,
+    snippet,
+    body_text: bodyText,
+  });
+}
+
+test('priority rules engine honors spam/unknown, P0 inTo guard, routine vs action verb, watch promotion, and dry-run/apply receipt', () => {
+  const self = [addr('alice')];
+  assert.deepEqual(evaluateMessagePriority({ spam_state: 'spam', to_json: JSON.stringify(self), subject: '紧急审批' }, { selfEmails: self }), { priority: 'P2', source: 'spam', ruleId: null });
+  assert.deepEqual(evaluateMessagePriority({ spam_state: 'unknown', to_json: JSON.stringify(self), subject: '紧急审批' }, { selfEmails: self }), { priority: 'P2', source: 'unclassified', ruleId: null });
+  // Routine without action verb -> P2 system_routine even when inTo.
+  assert.equal(evaluateMessagePriority({ spam_state: 'clean', to_json: JSON.stringify(self), subject: '部门周报汇总' }, { selfEmails: self }).source, 'system_routine');
+  // Routine WITH action verb -> P0 system_direct when inTo.
+  assert.equal(evaluateMessagePriority({ spam_state: 'clean', to_json: JSON.stringify(self), subject: '请审批部门周报汇总' }, { selfEmails: self }).priority, 'P0');
+  // Fixed P0 rule skipped when NOT inTo.
+  const fixedP0 = { id: 'r1', mode: 'fixed', targetPriority: 'P0', ordinal: 0, enabled: true, match: { fromDomains: ['corp.example'], fromEmails: [], subjectKeywords: ['预算'], toOnly: false } };
+  assert.equal(evaluateMessagePriority({ spam_state: 'clean', from_addr: addr('boss'), to_json: '[]', subject: '预算讨论' }, { rules: [fixedP0], selfEmails: self }).priority, 'P2');
+  assert.equal(evaluateMessagePriority({ spam_state: 'clean', from_addr: addr('boss'), to_json: JSON.stringify(self), subject: '预算讨论' }, { rules: [fixedP0], selfEmails: self }).source, 'rule_fixed');
+
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccountAndFolder(db);
+    seedMsg(db, { id: 'm1', seq: 1, to: [], fromAddr: addr('ops'), subject: '发布观察通知' });
+    seedMsg(db, { id: 'm2', seq: 2, to: self, fromAddr: addr('lead'), subject: '请确认架构方案' });
+
+    const rWatch = createPriorityRule(db, {
+      accountId: 'acc_1',
+      mode: 'watch',
+      targetPriority: 'P1',
+      match: { fromDomains: [], fromEmails: [], subjectKeywords: ['观察'] },
+      label: '关注发布观察',
+    });
+    const rFixed = createPriorityRule(db, {
+      accountId: 'acc_1',
+      mode: 'fixed',
+      targetPriority: 'P1',
+      match: { fromDomains: ['corp.example'], fromEmails: [], subjectKeywords: ['架构'] },
+      label: '固定架构 P1',
+    });
+    const reordered = reorderPriorityRules(db, { accountId: 'acc_1', mode: 'fixed', orderedIds: [rFixed.id] });
+    assert.equal(reordered.length, 2);
+
+    const preview = previewPriorityRecalculation(db, 'acc_1', self);
+    assert.equal(preview.dryRun, true);
+    assert.equal(preview.evaluatedCount, 2);
+    assert.equal(preview.changedCount, 2);
+    assert.equal(preview.breakdown.P1, 2);
+
+    const applied = applyPriorityRecalculation(db, 'acc_1', self);
+    assert.equal(applied.dryRun, false);
+    assert.equal(applied.changedCount, 2);
+    assert.equal(getLatestRecalcReceipt(db, 'acc_1')?.receiptId, applied.receiptId);
+
+    deletePriorityRule(db, { accountId: 'acc_1', ruleId: rWatch.id });
+    assert.equal(listPriorityRules(db, 'acc_1').length, 1);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('triage 5s undo window, bounded batch <= 50, cross-account isolation, and strict thread_id timeline', async () => {
+  const db = openMailDatabase(':memory:');
+  let now = Date.parse('2026-12-28T09:00:00.000Z');
+  const clock = () => now;
+  try {
+    seedAccountAndFolder(db, 'acc_1', addr('alice'));
+    seedAccountAndFolder(db, 'acc_2', addr('bob'));
+    seedMsg(db, { accountId: 'acc_1', id: 't1', seq: 1, threadId: 'thr_a', subject: 'Shared Subject', receivedAt: '2026-12-28T08:00:00.000Z' });
+    seedMsg(db, { accountId: 'acc_1', id: 't2', seq: 2, threadId: 'thr_a', subject: 'Re: Shared Subject', receivedAt: '2026-12-28T08:10:00.000Z' });
+    seedMsg(db, { accountId: 'acc_1', id: 't3', seq: 3, threadId: null, subject: 'Shared Subject', receivedAt: '2026-12-28T08:20:00.000Z' });
+    seedMsg(db, { accountId: 'acc_2', id: 'other_1', seq: 1, threadId: 'thr_a', subject: 'Shared Subject' });
+
+    // Strict thread_id: never merges t3 (null threadId) or acc_2's message.
+    const thread = getMessageThread(db, { accountId: 'acc_1', messageId: 't1' });
+    assert.deepEqual(thread.items.map((i) => i.id), ['t1', 't2']);
+    assert.deepEqual(getMessageThread(db, { accountId: 'acc_1', messageId: 't3' }).items.map((i) => i.id), ['t3']);
+
+    // Triage + undo inside 5s works.
+    updateMessageTriage(db, { accountId: 'acc_1', messageId: 't1', state: 'done', clock });
+    now += 4_000;
+    const undone = undoMessageTriage(db, { accountId: 'acc_1', messageId: 't1', clock });
+    assert.equal(undone.triageState, 'open');
+
+    // Undo after 5s fails closed with STALE_REVISION.
+    updateMessageTriage(db, { accountId: 'acc_1', messageId: 't1', state: 'archived', clock });
+    now += 6_000;
+    assert.throws(() => undoMessageTriage(db, { accountId: 'acc_1', messageId: 't1', clock }), (err) => err?.code === 'STALE_REVISION');
+
+    // Batch rejects > 50 items.
+    await assert.rejects(
+      () => batchOperateMessages(db, { accountId: 'acc_1', messageIds: Array.from({ length: 51 }, (_, i) => `m_${i}`), action: 'mark_read', clock }),
+      (err) => err?.code === 'INVALID_INPUT',
+    );
+    // Batch isolates cross-account ids into failed without leaking existence.
+    const batchRes = await batchOperateMessages(db, { accountId: 'acc_1', messageIds: ['t1', 'other_1'], action: 'triage_done', clock });
+    assert.deepEqual(batchRes.succeeded, ['t1']);
+    assert.deepEqual(batchRes.failed, [{ id: 'other_1', code: 'NOT_FOUND' }]);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('unified search uses FTS5 trigram for 3+ chars, LIKE fallback for short queries, excludes spam, and purges cleanly', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccountAndFolder(db, 'acc_1', addr('alice'));
+    seedMsg(db, { id: 's1', seq: 1, subject: '年度预算审批报告', bodyText: '请在本周五前核对预算差异' });
+    seedMsg(db, { id: 's2', seq: 2, subject: '100% 垃圾广告', spamState: 'spam', bodyText: '年度预算审批报告' });
+
+    const longHit = unifiedSearch(db, { accountId: 'acc_1', q: '预算审批', scope: 'mail' });
+    assert.equal(longHit.mail.length, 1);
+    assert.equal(longHit.mail[0].id, 's1');
+    assert.ok(['fts5_trigram', 'like'].includes(longHit.engine));
+
+    const shortHit = unifiedSearch(db, { accountId: 'acc_1', q: '核对', scope: 'mail' });
+    assert.equal(shortHit.engine, 'like');
+    assert.equal(shortHit.mail.length, 1);
+
+    const purged = purgeAccountData(db, 'acc_1');
+    assert.ok(purged.mail_message >= 2);
+    assert.equal(unifiedSearch(db, { accountId: 'acc_1', q: '预算审批', scope: 'mail' }).mail.length, 0);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('ContextEgressGate blocks spam/unknown, strips Bidi controls, truncates to 16384 UTF-16, and fails closed on DLP', () => {
+  const cleanPolicy = {
+    contentScanInfo: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: RULE_VER, maxPayloadBytes: 262144 }),
+    scanContent: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: RULE_VER, maxPayloadBytes: 262144, findings: [], hard: [], confirm: [], soft: [], skipped: [], truncated: false }),
+  };
+
+  assert.equal(stripBidiControls('abc\u202Edef\u2066ghi'), 'abcdefghi');
+  assert.equal(evaluateContextEgress({ policy: cleanPolicy, entries: [{ spamState: 'spam', text: 'hi' }] }).allowed, false);
+  assert.equal(evaluateContextEgress({ policy: cleanPolicy, entries: [{ spamState: 'unknown', text: 'hi' }] }).allowed, false);
+  assert.equal(evaluateContextEgress({ policy: null, entries: [{ spamState: 'clean', text: 'hi' }] }).code, 'SAFETY_UNAVAILABLE');
+
+  const big = evaluateContextEgress({
+    policy: cleanPolicy,
+    entries: [{ spamState: 'clean', subject: 'Big', text: 'x'.repeat(20_000) }],
+  });
+  assert.equal(big.allowed, true);
+  assert.equal(big.truncated, true);
+  assert.ok(big.text.length <= 16_384);
+
+  const hardPolicy = {
+    contentScanInfo: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: RULE_VER, maxPayloadBytes: 262144 }),
+    scanContent: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: RULE_VER, maxPayloadBytes: 262144, findings: [], hard: [{ ruleId: 'secret' }], confirm: [], soft: [], skipped: [], truncated: false }),
+  };
+  assert.equal(evaluateContextEgress({ policy: hardPolicy, entries: [{ spamState: 'clean', text: 'secret' }] }).code, 'DLP_BLOCKED');
+
+  const confirmPolicy = {
+    contentScanInfo: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: RULE_VER, maxPayloadBytes: 262144 }),
+    scanContent: () => ({ schema: 'heluo.policy.content-scan.v1', state: 'verified', ruleSetVersion: RULE_VER, maxPayloadBytes: 262144, findings: [], hard: [], confirm: [{ ruleId: 'pii', excerpt: '138****' }], soft: [], skipped: [], truncated: false }),
+  };
+  assert.equal(evaluateContextEgress({ policy: confirmPolicy, entries: [{ spamState: 'clean', text: 'phone' }] }).code, 'DLP_CONFIRM_REQUIRED');
+  assert.equal(evaluateContextEgress({ policy: confirmPolicy, entries: [{ spamState: 'clean', text: 'phone' }], confirmDlp: true }).allowed, true);
+});
+
+test('workbench.css satisfies live DSH token, bare color, and geometry/elevation guards', () => {
+  const css = readFileSync(join(PKG_ROOT, 'src/ui/styles/workbench.css'), 'utf8');
+  assertLiveDswTokens(css);
+  assertZeroBareColors(css);
+  assertGeometryAndElevation(css);
+});

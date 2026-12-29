@@ -11,21 +11,37 @@ import { appendAuditEvent } from './audit.mjs';
 import { readPolicyScanInfo } from './dlp.mjs';
 import { getProtectedPolicy } from './protected-recipients.mjs';
 
+function countRecipients(toJson, ccJson, bccJson) {
+  let count = 0;
+  for (const raw of [toJson, ccJson, bccJson]) {
+    if (typeof raw !== 'string' || raw === '') continue;
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) count += parsed.length;
+    } catch {
+      // Ignore malformed JSON summary count.
+    }
+  }
+  return count;
+}
+
 export function listSendJobs(db, { accountId, state = null, limit = 50, cursor = null }) {
   const safeLimit = Math.max(1, Math.min(100, Number.isSafeInteger(Number(limit)) ? Number(limit) : 50));
   const offset = cursor ? Math.max(0, Number.parseInt(String(cursor), 10) || 0) : 0;
   const params = [accountId];
-  let where = 'account_id = ?';
+  let where = 'j.account_id = ?';
   if (typeof state === 'string' && state !== '') {
-    where += ' AND state = ?';
+    where += ' AND j.state = ?';
     params.push(state);
   }
   const rows = db.prepare(
-    `SELECT job_id AS id, state, cancel_before AS cancelBefore, dispatch_before AS dispatchBefore,
-            draft_id AS draftId, revision, error_code AS errorCode, updated_at AS updatedAt
-     FROM mail_send_job
+    `SELECT j.job_id AS id, j.state, j.cancel_before AS cancelBefore, j.dispatch_before AS dispatchBefore,
+            j.draft_id AS draftId, j.revision, j.error_code AS errorCode, j.updated_at AS updatedAt,
+            d.subject AS subject, d.to_json AS toJson, d.cc_json AS ccJson, d.bcc_json AS bccJson
+     FROM mail_send_job j
+     LEFT JOIN mail_draft d ON d.account_id = j.account_id AND d.draft_id = j.draft_id
      WHERE ${where}
-     ORDER BY updated_at DESC, job_id ASC
+     ORDER BY j.updated_at DESC, j.job_id ASC
      LIMIT ? OFFSET ?`,
   ).all(...params, safeLimit + 1, offset);
   const hasMore = rows.length > safeLimit;
@@ -40,6 +56,8 @@ export function listSendJobs(db, { accountId, state = null, limit = 50, cursor =
       revision: Number(r.revision),
       errorCode: r.errorCode ?? null,
       updatedAt: r.updatedAt,
+      subject: typeof r.subject === 'string' ? r.subject : '',
+      recipientCount: countRecipients(r.toJson, r.ccJson, r.bccJson),
     })),
     nextCursor: hasMore ? String(offset + safeLimit) : null,
   };
@@ -47,11 +65,13 @@ export function listSendJobs(db, { accountId, state = null, limit = 50, cursor =
 
 export function getSendJob(db, { accountId, jobId }) {
   const row = db.prepare(
-    `SELECT job_id AS id, state, cancel_before AS cancelBefore, dispatch_before AS dispatchBefore,
-            draft_id AS draftId, revision, digest, error_code AS errorCode,
-            reconcile_checked_at AS reconcileCheckedAt, sent_at AS sentAt
-     FROM mail_send_job
-     WHERE account_id = ? AND job_id = ?`,
+    `SELECT j.job_id AS id, j.state, j.cancel_before AS cancelBefore, j.dispatch_before AS dispatchBefore,
+            j.draft_id AS draftId, j.revision, j.digest, j.error_code AS errorCode,
+            j.reconcile_checked_at AS reconcileCheckedAt, j.sent_at AS sentAt,
+            d.subject AS subject, d.to_json AS toJson, d.cc_json AS ccJson, d.bcc_json AS bccJson
+     FROM mail_send_job j
+     LEFT JOIN mail_draft d ON d.account_id = j.account_id AND d.draft_id = j.draft_id
+     WHERE j.account_id = ? AND j.job_id = ?`,
   ).get(accountId, jobId);
   if (!row) throw new MailError('NOT_FOUND');
   const evidence = db.prepare(
@@ -67,6 +87,8 @@ export function getSendJob(db, { accountId, jobId }) {
     digest: row.digest,
     errorCode: row.errorCode ?? null,
     sentAt: row.sentAt ?? null,
+    subject: typeof row.subject === 'string' ? row.subject : '',
+    recipientCount: countRecipients(row.toJson, row.ccJson, row.bccJson),
     reconcile: row.reconcileCheckedAt || evidence
       ? {
         checkedAt: row.reconcileCheckedAt ?? null,
@@ -400,6 +422,9 @@ export function createSendCoordinator({
     }
   }
 
+  const scheduledTimers = new Map();
+  let disposed = false;
+
   async function processDueJobs({ accountId = null } = {}) {
     const params = [];
     let sql = "SELECT account_id, job_id FROM mail_send_job WHERE state IN ('pending_undo', 'ready')";
@@ -415,5 +440,38 @@ export function createSendCoordinator({
     return results;
   }
 
-  return { dispatchJob, processDueJobs };
+  function cancelScheduledJob(jobId) {
+    const timer = scheduledTimers.get(jobId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      scheduledTimers.delete(jobId);
+    }
+  }
+
+  function scheduleJob({ accountId, jobId, cancelBefore = null }) {
+    if (disposed || !accountId || !jobId || scheduledTimers.has(jobId)) return;
+    const cancelMs = cancelBefore ? Date.parse(cancelBefore) : NaN;
+    const delay = Number.isFinite(cancelMs) ? Math.max(0, cancelMs - clock()) + 20 : 0;
+    const timer = setTimeout(() => {
+      scheduledTimers.delete(jobId);
+      if (disposed) return;
+      if (Number.isFinite(cancelMs) && clock() < cancelMs) {
+        scheduleJob({ accountId, jobId, cancelBefore });
+        return;
+      }
+      void dispatchJob({ accountId, jobId }).catch(() => {});
+    }, delay);
+    if (typeof timer?.unref === 'function') timer.unref();
+    scheduledTimers.set(jobId, timer);
+  }
+
+  function dispose() {
+    disposed = true;
+    for (const timer of scheduledTimers.values()) {
+      clearTimeout(timer);
+    }
+    scheduledTimers.clear();
+  }
+
+  return { dispatchJob, processDueJobs, scheduleJob, cancelScheduledJob, dispose };
 }
