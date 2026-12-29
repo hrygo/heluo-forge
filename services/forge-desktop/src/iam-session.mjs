@@ -416,6 +416,18 @@ export function createIamSession(electron, { onEvent = () => {}, metaPath = null
       ensureWatch(workspaceSession, origin);
     },
 
+    /**
+     * Detach the Host's IAM event stream when the local Host stops or fails,
+     * keeping the persisted session metadata and cookies intact until the Host
+     * comes back or the employee signs out.
+     */
+    detachHostWatch() {
+      if (watch === null) return;
+      const previous = watch;
+      watch = null;
+      stopWatch(previous);
+    },
+
     /** One view of the Host's stream: the kept session ends when the view says the employee's did. */
     observe(view) {
       if (iamOrigin === null) return undefined;

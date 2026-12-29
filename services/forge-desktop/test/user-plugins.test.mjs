@@ -13,6 +13,7 @@ import {
   pendingUserPluginsArchive,
   readUserPluginsState,
   restoreUserPlugins,
+  summarizeUserPluginsForLog,
   USER_PLUGINS_SCHEMA,
 } from '../src/user-plugins.mjs';
 
@@ -259,4 +260,39 @@ test('installTargetForUserPlugin handles registry ranges, direct specs, and rela
   const localPath = join(tmpdir(), 'local-plugin');
   assert.equal(installTargetForUserPlugin({ name: 'p', spec: `file:${localPath}` }), `file:${localPath}`);
   assert.equal(installTargetForUserPlugin({ name: 'p', spec: 'github:org/repo' }), 'github:org/repo');
+});
+
+test('summarizeUserPluginsForLog formats registry specs, redacts local paths, marks disabled plugins, and caps list length', (t) => {
+  const root = makeTempDir(t);
+  const profileDir = join(root, 'heluo-desktop');
+  writeManifest(profileDir, {
+    dependencies: {
+      '@heluo/forge-enterprise-bundle': 'file:./.heluo-foundation-archives/enterprise.tgz',
+      'dsh-plugin-teamflow': '>=0.3.5 <0.4.0-0',
+      'local-file-plugin': `file:${['C:', 'Users', 'alice', 'plugins', 'foo'].join('\\')}`,
+      'link-plugin': 'link:/opt/private/plugin',
+      'disabled-plugin': '^1.0.0',
+    },
+    dsh: {
+      profile: {
+        bundles: ['@heluo/forge-enterprise-bundle', 'dsh-plugin-teamflow', 'local-file-plugin', 'link-plugin'],
+      },
+    },
+  });
+
+  const summary = summarizeUserPluginsForLog(profileDir);
+  assert.deepEqual(summary, [
+    'dsh-plugin-teamflow@>=0.3.5 <0.4.0-0',
+    'local-file-plugin@local',
+    'link-plugin@local',
+    'disabled-plugin@^1.0.0 (disabled)',
+  ]);
+  assert.equal(summary.join(' ').includes('alice'), false);
+
+  const capped = summarizeUserPluginsForLog(profileDir, { maxItems: 2 });
+  assert.deepEqual(capped, [
+    'dsh-plugin-teamflow@>=0.3.5 <0.4.0-0',
+    'local-file-plugin@local',
+    '+2 more',
+  ]);
 });

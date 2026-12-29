@@ -16,6 +16,7 @@ import { ENTERPRISE_CONFIG_FILE, ENTERPRISE_CONFIG_SCHEMA } from '../src/enterpr
 import { ShellError } from '../src/errors.mjs';
 import {
   archiveIncompatibleProfile,
+  classifyFoundationVerifyReason,
   CLIENT_SECRET_PATH,
   discardRestoredDeliverySecret,
   EMPLOYEE_PACKAGE_SCHEMA,
@@ -1728,4 +1729,80 @@ test('inspectEmployeePackage and inspectEmployeePackageAsync accept 4-target and
   } catch {
     // Symbolic links unavailable on this filesystem.
   }
+});
+
+test('verifyProfileForWorkspace attaches a sanitized snake_case reason and never leaks paths or raw error text', async (t) => {
+  const hostProfilePath = ['C:', 'Users', 'alice', 'profile'].join('\\');
+  const secretPath = ['C:', 'secret', 'path'].join('\\');
+  assert.equal(classifyFoundationVerifyReason(Object.assign(new Error(hostProfilePath), { code: 'HOST_VERSION_UNVERIFIED' })), 'host_version_mismatch');
+  assert.equal(classifyFoundationVerifyReason(new Error('安装事务尚未结束 /tmp/lock')), 'foundation_lock_present');
+  assert.equal(classifyFoundationVerifyReason(new Error('安装证据与 profile 当前的安装树不一致')), 'receipt_or_tree_mismatch');
+  assert.equal(classifyFoundationVerifyReason(new Error('存在未启用的扩展 @heluo/forge-plugin-skills-manager')), 'extension_or_suite_mismatch');
+  assert.equal(classifyFoundationVerifyReason(new Error('dsh --dump-config 退出码 1')), 'dump_config_failed');
+  assert.equal(classifyFoundationVerifyReason(new Error('有效配置与桌面门禁不一致')), 'effective_config_mismatch');
+  assert.equal(classifyFoundationVerifyReason(new Error(`unexpected failure ${secretPath}`)), 'verify_failed');
+  assert.equal(classifyFoundationVerifyReason(null), 'verify_failed');
+
+  const entry = '@heluo/forge-enterprise-bundle';
+
+  // 1. Entry manifest unreadable
+  const badEntryDir = temp(t);
+  const badEntryPkg = join(badEntryDir, 'node_modules', ...entry.split('/'));
+  mkdirSync(badEntryPkg, { recursive: true });
+  writeFileSync(join(badEntryPkg, 'package.json'), '{invalid json');
+  await assert.rejects(
+    verifyProfileForWorkspace({ profileDir: badEntryDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {} }),
+    (error) => error instanceof ShellError && error.code === 'WORKSPACE_FOUNDATION_UNVERIFIED' && error.details?.reason === 'entry_manifest_unreadable',
+  );
+
+  // 2. Profile manifest unreadable
+  const badProfileDir = temp(t);
+  const badProfilePkg = join(badProfileDir, 'node_modules', ...entry.split('/'));
+  mkdirSync(badProfilePkg, { recursive: true });
+  writeFileSync(join(badProfilePkg, 'package.json'), JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
+  writeFileSync(join(badProfileDir, 'package.json'), '{invalid json');
+  await assert.rejects(
+    verifyProfileForWorkspace({ profileDir: badProfileDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {} }),
+    (error) => error instanceof ShellError && error.code === 'WORKSPACE_FOUNDATION_UNVERIFIED' && error.details?.reason === 'profile_manifest_unreadable',
+  );
+
+  // 3. Bundle selection invalid
+  const badSelectionDir = temp(t);
+  const badSelectionPkg = join(badSelectionDir, 'node_modules', ...entry.split('/'));
+  mkdirSync(badSelectionPkg, { recursive: true });
+  writeFileSync(join(badSelectionPkg, 'package.json'), JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
+  writeFileSync(join(badSelectionDir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }));
+  await assert.rejects(
+    verifyProfileForWorkspace({ profileDir: badSelectionDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {} }),
+    (error) => error instanceof ShellError && error.code === 'WORKSPACE_FOUNDATION_UNVERIFIED' && error.details?.reason === 'bundle_selection_invalid',
+  );
+
+  // 4. Receipt unreadable
+  const badReceiptDir = temp(t);
+  const badReceiptPkg = join(badReceiptDir, 'node_modules', ...entry.split('/'));
+  mkdirSync(badReceiptPkg, { recursive: true });
+  writeFileSync(join(badReceiptPkg, 'package.json'), JSON.stringify({ name: entry }));
+  writeFileSync(join(badReceiptDir, 'package.json'), JSON.stringify({ dependencies: { [entry]: 'file:a.tgz' }, dsh: { profile: { bundles: [entry] } } }));
+  writeFileSync(join(badReceiptDir, '.heluo-enterprise-install.json'), '{corrupt');
+  await assert.rejects(
+    verifyProfileForWorkspace({ profileDir: badReceiptDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {} }),
+    (error) => error instanceof ShellError && error.code === 'WORKSPACE_FOUNDATION_UNVERIFIED' && error.details?.reason === 'receipt_unreadable',
+  );
+
+  // 5. verifyInstalled failure is mapped to a sanitized reason without leaking paths
+  const verifyFailDir = temp(t);
+  const verifyFailPkg = join(verifyFailDir, 'node_modules', ...entry.split('/'));
+  mkdirSync(verifyFailPkg, { recursive: true });
+  writeFileSync(join(verifyFailPkg, 'package.json'), JSON.stringify({ name: entry, forgeEnterprise: { contractVersion: 1 } }));
+  writeFileSync(join(verifyFailDir, 'package.json'), JSON.stringify({ dependencies: { [entry]: 'file:a.tgz' }, dsh: { profile: { bundles: [entry] } } }));
+  await assert.rejects(
+    verifyProfileForWorkspace({
+      profileDir: verifyFailDir, profile: 'heluo-desktop', dsh: '/apps/electron', env: {},
+      verifyInstalled: async () => { throw new Error(`安装证据与 profile 当前的安装树不一致 ${['C:', 'Users', 'secret', '.dsh'].join('\\')}`); },
+    }),
+    (error) => error instanceof ShellError
+      && error.code === 'WORKSPACE_FOUNDATION_UNVERIFIED'
+      && error.details?.reason === 'receipt_or_tree_mismatch'
+      && !error.message.includes('secret'),
+  );
 });

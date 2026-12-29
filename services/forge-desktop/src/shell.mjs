@@ -186,6 +186,11 @@ export function startShell(electron, options) {
         syncCoremailIamWatch();
       }
     },
+    detachHostWatch: () => {
+      iamSession?.detachHostWatch?.();
+      coremailWatchTarget = null;
+      stopCoremailIamWatch();
+    },
     stopCoremailWatch: () => {
       coremailWatchTarget = null;
       coremailAuthInFlight = 0;

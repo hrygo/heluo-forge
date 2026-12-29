@@ -309,20 +309,28 @@ function outputSection(title, text) {
   return section(title, first > 0 ? [OUTPUT_CUT, ...lines.slice(first)] : lines);
 }
 
+const FAILURE_REASON_TOKEN = /^[a-z0-9_]{1,64}$/u;
+
 /**
  * A failure of the web profile's process is also told by how the process
  * ended and by what it printed: the record carries both from the runtime's
  * snapshot (`service`). A process not seen to end has no line about how it
  * ended; a stream that printed nothing has no section.
  *
- * @param {{at: Date, code: string, message?: string, service?: object}} input
+ * @param {{at: Date, code: string, message?: string, reason?: string, userPlugins?: string[], service?: object}} input
  */
-export function failureRecord({ at, code, message, service }) {
+export function failureRecord({ at, code, message, reason, userPlugins, service }) {
   const ended = service?.exit ?? null;
+  const safeReason = typeof reason === 'string' && FAILURE_REASON_TOKEN.test(reason) ? reason : null;
+  const plugins = Array.isArray(userPlugins)
+    ? userPlugins.map((item) => clipped(item, 120)).filter((item) => item !== '').slice(0, 20)
+    : [];
   return [
     `=== ${stamp(at)} 应用未能启动 ===`,
     `错误码：${code}`,
     `说明：${oneLine(message)}`,
+    ...(safeReason === null ? [] : [`子原因：${safeReason}`]),
+    ...(plugins.length === 0 ? [] : [`自装插件：${plugins.join('、')}`]),
     ...(ended === null ? [] : [Number.isInteger(ended.code) ? `退出码：${ended.code}` : `退出信号：${ended.signal ?? 'unknown'}`]),
     outputSection('本机服务标准错误（尾部）', service?.output?.stderr),
     outputSection('本机服务标准输出（尾部）', service?.output?.stdout),

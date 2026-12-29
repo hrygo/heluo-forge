@@ -100,6 +100,7 @@ export function createWorkspaceController({ electron, options, context, log, now
 
   /** Wait up to `failureStopWaitMs` for a failed runtime to exit; returns true only when stopped cleanly. */
   async function stopRuntimeBounded(onTimeout) {
+    iamSession?.detachHostWatch?.();
     const rt = context.workspace.runtime;
     if (rt === null) return true;
     context.workspace.runtimeStopAttempted = rt;
@@ -264,6 +265,7 @@ export function createWorkspaceController({ electron, options, context, log, now
     // the sleep probe does, instead of putting a failure page in front of a
     // tray-hidden app. A recovery that fails again lands on the same failure
     // page through the ordinary start path.
+    iamSession?.detachHostWatch?.();
     const win = context.ui.window;
     const tuckedAway = context.ui.windowPresented && win !== null && !win.isDestroyed?.() && !win.isVisible();
     if (tuckedAway) {

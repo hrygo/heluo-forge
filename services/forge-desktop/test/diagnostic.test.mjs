@@ -817,3 +817,27 @@ test('installEnvironmentEntry 对重复的杀软产品名去重并保持首次�
     'install.environment：disk=ssd antivirus=Windows Defender, Corp AV probeMs=320',
   ].join('\n'));
 });
+
+test('failureRecord includes sanitized reason and userPlugins lines while rejecting unsafe reason strings', () => {
+  const withReasonAndPlugins = failureRecord({
+    at: AT,
+    code: 'WORKSPACE_FOUNDATION_UNVERIFIED',
+    message: 'managed profile check failed',
+    reason: 'receipt_or_tree_mismatch',
+    userPlugins: ['dsh-plugin-teamflow@^0.3.5', 'local-plugin@local (disabled)'],
+  });
+  assert.equal(withReasonAndPlugins, [
+    '=== 2026-11-25T12:00:00.000Z 应用未能启动 ===',
+    '错误码：WORKSPACE_FOUNDATION_UNVERIFIED',
+    '说明：managed profile check failed',
+    '子原因：receipt_or_tree_mismatch',
+    '自装插件：dsh-plugin-teamflow@^0.3.5、local-plugin@local (disabled)',
+  ].join('\n'));
+
+  const windowsPath = ['C:', 'Users', 'alice'].join('\\');
+  for (const unsafeReason of [windowsPath, 'bad reason', 'UPPER_CASE', 'a'.repeat(65), '']) {
+    const record = failureRecord({ at: AT, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', message: 'm', reason: unsafeReason, userPlugins: [] });
+    assert.equal(record.includes('子原因：'), false, `unsafe reason must be omitted: ${unsafeReason}`);
+    assert.equal(record.includes('自装插件：'), false);
+  }
+});

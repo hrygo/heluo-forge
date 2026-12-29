@@ -84,10 +84,10 @@ export function createRuntime({
     handle.kill(signal);
   }
 
-  function failWith(code, message) {
+  function failWith(code, message, details = undefined) {
     lastFailure = { code, message };
     enter('failed', code);
-    return new ShellError(code, message);
+    return new ShellError(code, message, details);
   }
 
   function begin(foundation = false) {
@@ -298,8 +298,11 @@ export function createRuntime({
         if (signal.aborted) return;
         preflight = null;
         starting = null;
-        check.reject(failWith('WORKSPACE_FOUNDATION_UNVERIFIED', error instanceof ShellError
-          ? error.message : 'the managed enterprise profile could not be verified'));
+        check.reject(failWith(
+          'WORKSPACE_FOUNDATION_UNVERIFIED',
+          error instanceof ShellError ? error.message : 'the managed enterprise profile could not be verified',
+          error instanceof ShellError ? error.details : undefined,
+        ));
       },
     );
     preflight = {

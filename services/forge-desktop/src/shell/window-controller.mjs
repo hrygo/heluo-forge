@@ -19,6 +19,7 @@ import { consoleLevel } from '../log.mjs';
 import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, isDesktopIamTarget, permissionAllowed } from '../navigation.mjs';
 import { crashEvent } from '../telemetry/crash.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
+import { summarizeUserPluginsForLog } from '../user-plugins.mjs';
 import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceDesktopBridgeScript, workspaceThemeSyncScript } from '../window-chrome.mjs';
 import { TITLE, guidanceFor } from './messages.mjs';
@@ -37,7 +38,7 @@ const WINDOW_STATE_DEBOUNCE_MS = 300;
 /** Main-process ceiling for deferred workspace handoff if the status renderer stops responding. */
 const WORKSPACE_HANDOFF_CEILING_MS = 35_000;
 
-export function createWindowController({ electron, options, context, log, now, record, iamLogin, coremailLogin, probeIam, timing, bridge }) {
+export function createWindowController({ electron, options, context, log, now, record, iamLogin, coremailLogin, environment, probeIam, timing, bridge }) {
   const { platform } = options;
   const probe = probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
   // The main window's geometry is remembered across restarts in the user data
@@ -328,14 +329,29 @@ export function createWindowController({ electron, options, context, log, now, r
   function showFailure(error, action, recordEntry = undefined) {
     const code = typeof error?.code === 'string' ? error.code : 'UNKNOWN';
     const verdict = code === 'FIRST_RUN_FAILED' ? installerVerdict(error?.details) : null;
+    const reason = typeof error?.details?.reason === 'string' && /^[a-z0-9_]{1,64}$/u.test(error.details.reason)
+      ? error.details.reason
+      : undefined;
+    const userPlugins = context.workspace.runtime !== null && (code === 'START_TIMEOUT' || code === 'EXITED_BEFORE_READY')
+      ? summarizeUserPluginsForLog(environment?.resolvedProfileDir?.())
+      : [];
     record(recordEntry ?? (context.workspace.runtime === null
       ? firstRunStopped({ at: now(), code, verdict, error })
-      : failureRecord({ at: now(), code, message: error?.message, service: context.workspace.runtime.snapshot() })));
+      : failureRecord({
+        at: now(),
+        code,
+        message: error?.message,
+        reason,
+        userPlugins,
+        service: context.workspace.runtime.snapshot(),
+      })));
     // The entry above is the whole account; this is its place in time, and how
     // long the boot's finished stages took.
     log.error('shell.failure', {
       code,
       stage: context.workspace.runtime === null ? 'first-run' : 'workspace',
+      ...(reason === undefined ? {} : { reason }),
+      ...(userPlugins.length === 0 ? {} : { userPlugins }),
       ...(verdict === null ? {} : { installer: verdict.code }),
       ...(error?.message === undefined ? {} : { message: error.message }),
       ...(verdict?.timings === undefined ? {} : { timings: verdict.timings }),

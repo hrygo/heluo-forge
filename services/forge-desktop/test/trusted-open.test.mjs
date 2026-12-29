@@ -793,3 +793,44 @@ test('clearPersistedIamSession clears leftover metadata and partition only when 
   assert.equal(fxClear.sessions[0].connectionsClosed, true);
 });
 
+test('detachHostWatch stops the Host event stream without clearing kept session state or persisted metadata', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'forge-iam-detach-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const metaPath = join(dir, 'iam-session-meta.json');
+
+  const fx = standIn();
+  const events = [];
+  let streamCancelled = false;
+  let fetchCalls = 0;
+  const workspaceSession = {
+    fetch() {
+      fetchCalls += 1;
+      return Promise.resolve(new Response(new ReadableStream({
+        start() {},
+        cancel() { streamCancelled = true; },
+      }), { status: 200 }));
+    },
+  };
+
+  const kept = createIamSession(fx.electron, { metaPath, onEvent: (event) => events.push(event) });
+  kept.signedIn({ iamOrigin: IAM, workspaceSession, origin: 'http://127.0.0.1:43210', principal: 'employee-a' });
+  await tick();
+  assert.equal(fetchCalls, 1);
+  assert.equal(kept.kept, true);
+
+  kept.detachHostWatch();
+  await tick();
+  assert.equal(streamCancelled, true, 'Host SSE watch is stopped when detached');
+  assert.equal(kept.kept, true, 'persisted session remains kept');
+  assert.equal(kept.iamOrigin, IAM);
+  assert.equal(existsSync(metaPath), true);
+  assert.equal(events.some((event) => event.type === 'released'), false);
+  assert.equal(kept.session.storageCleared, undefined);
+
+  // Re-attaching after Host restarts opens a fresh watch stream.
+  kept.attachHostWatch(workspaceSession, 'http://127.0.0.1:43211');
+  await tick();
+  assert.equal(fetchCalls, 2);
+  kept.detachHostWatch();
+});
+

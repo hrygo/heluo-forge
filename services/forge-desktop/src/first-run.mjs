@@ -889,21 +889,76 @@ export function isManagedDebSecretSource(directory, {
   }
 }
 
+const FOUNDATION_VERIFY_REASON = /^[a-z0-9_]{1,64}$/u;
+
+function foundationVerifyError(reason) {
+  return Object.assign(new Error(reason), { verifyReason: reason });
+}
+
+/**
+ * Map a profile verification failure to a controlled, sanitized snake_case
+ * token for desktop logs. Never returns file paths, raw config or stack traces.
+ */
+export function classifyFoundationVerifyReason(error) {
+  if (typeof error?.verifyReason === 'string' && FOUNDATION_VERIFY_REASON.test(error.verifyReason)) {
+    return error.verifyReason;
+  }
+  const code = typeof error?.code === 'string' ? error.code : '';
+  const message = typeof error?.message === 'string' ? error.message : '';
+  if (code === 'HOST_VERSION_UNVERIFIED') return 'host_version_mismatch';
+  if (code === 'FOUNDATION_CONTRACT_UNVERIFIED') return 'foundation_contract_unverified';
+  if (code === 'FOUNDATION_MEMBER_CONFLICT') return 'foundation_member_conflict';
+  if (code === 'ENGINEERING_SELECTION_CONFLICT') return 'engineering_selection_conflict';
+  if (code === 'EXTENSION_VERSION_MISMATCH') return 'extension_version_mismatch';
+  if (code === 'PROFILE_MISSING') return 'profile_missing';
+  if (code === 'PROFILE_INVALID') return 'profile_invalid';
+  if (message.includes('安装事务尚未结束')) return 'foundation_lock_present';
+  if (message.includes('无法定位正在核验的宿主')) return 'host_unavailable';
+  if (message.includes('无法确认已安装的企业底座契约')) return 'legacy_contract_unverified';
+  if (message.includes('无法读取旧版企业 profile 的有效配置')) return 'legacy_dump_failed';
+  if (message.includes('安装证据与 profile 当前的')) return 'receipt_or_tree_mismatch';
+  if (message.includes('桌面运行门禁补丁路径无效')) return 'runtime_patch_invalid';
+  if (message.includes('dsh --dump-config 退出码') || message.includes('调用 dsh 失败')) return 'dump_config_failed';
+  if (message.includes('研发套件成员未钉在套件自带副本')) return 'suite_member_pin_mismatch';
+  if (message.includes('不依赖底座') || message.includes('扩展门禁') || message.includes('重复装配')
+    || message.includes('未选中的扩展') || message.includes('未启用的扩展')) return 'extension_or_suite_mismatch';
+  if (message.includes('有效配置') || message.includes('桌面宿主启动行') || message.includes('旧覆盖层')) {
+    return 'effective_config_mismatch';
+  }
+  if (message.includes('profile 记录未对齐') || message.includes('安装和选择不一致')
+    || message.includes('重复选中 Forge bundle') || message.includes('dsh.profile.bundles')) {
+    return 'profile_selection_mismatch';
+  }
+  return 'verify_failed';
+}
+
 // A first-run marker is not a credential or proof of today's configuration.
 // Re-read the selected profile through the verifier paired with the app; the
 // employee installer is only used to initialize, never to decide later readiness.
 export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, profile, dsh, env, exec, runtimePatch }) {
   try {
-    const root = JSON.parse(readFileSync(join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8'));
-    const profileManifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+    let root;
+    try {
+      root = JSON.parse(readFileSync(join(profileDir, 'node_modules', ...ENTRY_PACKAGE.split('/'), 'package.json'), 'utf8'));
+    } catch {
+      throw foundationVerifyError('entry_manifest_unreadable');
+    }
+    let profileManifest;
+    try {
+      profileManifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'));
+    } catch {
+      throw foundationVerifyError('profile_manifest_unreadable');
+    }
     const bundles = profileManifest.dsh?.profile?.bundles;
     if (root?.name !== ENTRY_PACKAGE || !Object.hasOwn(profileManifest.dependencies ?? {}, ENTRY_PACKAGE)
-      || !Array.isArray(bundles) || bundles.filter((name) => name === ENTRY_PACKAGE).length !== 1) throw new Error();
+      || !Array.isArray(bundles) || bundles.filter((name) => name === ENTRY_PACKAGE).length !== 1) {
+      throw foundationVerifyError('bundle_selection_invalid');
+    }
     let receipt;
     try {
       receipt = JSON.parse(readFileSync(join(profileDir, INSTALL_RECORD), 'utf8'));
     } catch (error) {
-      if (error?.code !== 'ENOENT') throw error;
+      if (error?.code !== 'ENOENT') throw foundationVerifyError('receipt_unreadable');
     }
     const allowLegacy = !Object.hasOwn(root, 'forgeEnterprise') && receipt?.forgeEnterprise === undefined;
     const verified = await verifyInstalled({ profile, dsh, env, exec, allowLegacy, ...(allowLegacy ? {} : { runtimePatch }) });
@@ -916,9 +971,14 @@ export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, p
       ...(verified?.credentialStoreUsesDefaults === true ? { credentialStoreUsesDefaults: true } : {}),
       ...(inactiveStandalone.length === 0 ? {} : { inactiveStandalone }),
     };
-  } catch {
-    // Do not send raw dump/config/error details into the desktop logs.
-    fail('WORKSPACE_FOUNDATION_UNVERIFIED', 'the installed enterprise profile did not pass the pinned Foundation check; verify the selected packages, installation evidence, and effective configuration');
+  } catch (error) {
+    // Do not send raw dump/config/error details into the desktop logs; emit only a controlled reason token.
+    const reason = classifyFoundationVerifyReason(error);
+    fail(
+      'WORKSPACE_FOUNDATION_UNVERIFIED',
+      'the installed enterprise profile did not pass the pinned Foundation check; verify the selected packages, installation evidence, and effective configuration',
+      { reason },
+    );
   }
 }
 
