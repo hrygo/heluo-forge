@@ -27,6 +27,7 @@
 |---|---|---|---|
 | 启动 | 应用版本、平台、窗口外观（`traffic-lights`、`caption` 或 `system`）、内置 DSH 版本；Electron、Node 与处理器架构另由入口记一行 | 事件日志 | 最近 7 天 |
 | 再次启动与被拒的第二份实例 | — | 事件日志 | 同上 |
+| 运行期间员工包被覆盖后的再次启动 | `app.package-replaced`（发现时一行，不带路径）；同意重启时另有 `app.relaunch`（原因 `package-replaced`）；登记失败为 `app.relaunch-failed` | 事件日志 | 同上 |
 | 首启结论 | 是否执行（开始一行带员工包版本）、安装器的退出码、结论与各步耗时；首启日志的完整条目另记壳侧阶段耗时（员工包校验、准备、安装器总时长、收尾） | 事件日志；安装器的结论、回显、警告与各步耗时及壳侧耗时在首启日志 | 同上 |
 | 状态迁移 | 阶段、错误码 | 事件日志 | 同上 |
 | 启动耗时 | 每次启动在工作台页面加载完成或失败后一行 `startup.timing`：结论、自开始启动起的总时长（`bootMs`），窗口首次显示的时刻（`windowReadyMs`，自主进程运行时的计时起点起），登录 shell 环境的来源（`envSource`：`cache` 用留存答案、`live` 本次询问、`fallback` 沿用图形进程环境；Windows 没有登录 shell，不记），以及登录 shell 环境、员工包校验（`assetsVerifyMs`）、首启、profile 核对、更新检查、本机服务启动与页面加载各阶段实际发生的时长（毫秒，未发生的不记；员工包校验复用启动内的单飞结果，只在真正读取并核对文件时计时）；安装器的分步耗时随首启结论（`first-run.done`）和启动失败的错误明细（`shell.failure`）记录；安装器内部的 `zoneplan`、`prepare`、`xiaoyuan`、`zone`、`finish` 等阶段与壳侧 `assets`/`prepare`/`installer`/`finish` 阶段一并用于把首启时间对到具体步骤 | 事件日志；安装器分步耗时另随完整结论写入首启日志 | 同上 |

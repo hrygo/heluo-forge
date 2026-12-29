@@ -31,6 +31,7 @@ import {
   isManagedDebSecretSource,
   locateEnterpriseAssets,
   locateEnterpriseAssetsAsync,
+  packageReplacedOnDisk,
   profileExistsForReset,
   pruneManagedBackups,
   readEmbeddedDshVersion,
@@ -541,6 +542,27 @@ test('the profile is initialized again only when it never was, or the package ch
   writeFileSync(markerPath, '{truncated');
   assert.equal(readFirstRunMarker(markerPath), null);
   assert.equal(firstRunNeeded({ markerPath, manifestDigest: digest, profile: 'web' }), true);
+});
+
+test('the package on disk counts as replaced only when its manifest differs from the one the first run recorded', (t) => {
+  const candidates = [employeePackage(t)];
+  const manifest = join(candidates[0], 'employee-manifest.json');
+  const recorded = readFileSync(manifest);
+  const markerPath = join(temp(t), 'state', 'first-run.json');
+  assert.equal(packageReplacedOnDisk({ candidates, markerPath }), false, 'no first run on record');
+  writeFirstRunMarker(markerPath, { manifestDigest: sha256Of(recorded), profile: 'heluo-desktop' });
+  assert.equal(packageReplacedOnDisk({ candidates, markerPath }), false, 'the package the first run used');
+  // An installer writes another version over the running copy.
+  writeFileSync(manifest, recorded.toString('utf8').replace('"version": "1.2.3"', '"version": "1.2.4"'));
+  assert.equal(packageReplacedOnDisk({ candidates, markerPath }), true);
+  // An install under way leaves nothing that can be read, and says nothing.
+  rmSync(manifest);
+  assert.equal(packageReplacedOnDisk({ candidates, markerPath }), false);
+  assert.equal(packageReplacedOnDisk({ candidates: [], markerPath }), false);
+  // A record from before digests were kept cannot tell one package from another.
+  writeFileSync(manifest, recorded);
+  writeFileSync(markerPath, JSON.stringify({ schema: 'heluo-first-run/1', profile: 'heluo-desktop' }));
+  assert.equal(packageReplacedOnDisk({ candidates, markerPath }), false);
 });
 
 /** An installer module in the current form: an entry and the capabilities it lists. */

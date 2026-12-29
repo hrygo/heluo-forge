@@ -145,12 +145,11 @@ test('a ready update appears in the foreground without stealing focus and defers
   assert.equal(reopened.views[1].webContents.fileLoads.at(-1).query.expanded, '1');
 });
 
-test('the desktop update view opens a manual package with the workspace still running', async (t) => {
+test('the desktop update view asks before it opens a manual package, and opens nothing while the employee keeps working', async (t) => {
   const actions = [];
   const updater = readyUpdate('open-dmg', {
     open: async ({ reveal }) => {
       actions.push(reveal ? 'locate' : 'open');
-      if (!reveal && actions.length === 1) throw Object.assign(new Error('system handler unavailable'), { code: 'UPDATE_OPEN_FAILED' });
       return { action: reveal ? 'reveal-dmg' : 'open-dmg' };
     },
   });
@@ -161,22 +160,55 @@ test('the desktop update view opens a manual package with the workspace still ru
   signalUpdate(fx, 'primary', ORIGIN);
   await tick();
   assert.deepEqual(actions, []);
+  // No answer is queued: the dialog's own default, to keep working. The package
+  // replaces this copy's files, so opening it ends what runs now — asked first.
   signalUpdate(fx, 'primary');
   await tick();
-  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'open-error');
-  signalUpdate(fx, 'locate');
-  await tick();
-  signalUpdate(fx, 'primary');
-  await tick();
-  assert.deepEqual(actions, ['open', 'locate', 'open']);
-  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'opened');
-  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.canReopen, '1');
-  signalUpdate(fx, 'reopen');
-  await tick();
-  assert.deepEqual(actions, ['open', 'locate', 'open', 'open']);
+  assert.deepEqual(actions, [], 'the package stays unopened');
+  assert.deepEqual(fx.messages.at(-1).buttons, ['退出并安装', '继续工作']);
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'ready');
   assert.deepEqual(fx.processes[0].kills, []);
   assert.equal(fx.windows[0].page.webContents.getURL(), LAUNCH);
   assert.equal(fx.log.includes('quit'), false);
+});
+
+test('once the employee agrees the package is opened and the app leaves; a system handler that failed is retried without asking again', async (t) => {
+  const actions = [];
+  const updater = readyUpdate('open-dmg', {
+    open: async ({ reveal }) => {
+      actions.push(reveal ? 'locate' : 'open');
+      if (!reveal && actions.length === 1) throw Object.assign(new Error('system handler unavailable'), { code: 'UPDATE_OPEN_FAILED' });
+      return { action: reveal ? 'reveal-dmg' : 'open-dmg' };
+    },
+  });
+  const fx = world(t, { updatePage: '/brand/update.html', updater, answers: [0] });
+  assert.equal((await fx.shell.outcome).started, true);
+  await tick();
+  signalUpdate(fx, 'primary');
+  await tick();
+  // Nothing reached the system, so nothing ends: the way to the package is offered again.
+  assert.deepEqual(actions, ['open']);
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.phase, 'open-error');
+  assert.equal(fx.views[1].webContents.fileLoads.at(-1).query.primary, 'retry-open');
+  assert.equal(fx.log.includes('quit'), false);
+  signalUpdate(fx, 'locate');
+  await tick();
+  assert.deepEqual(actions, ['open', 'locate']);
+  assert.equal(fx.log.includes('quit'), false, 'showing the package where it is starts no install');
+  signalUpdate(fx, 'primary');
+  await until(() => fx.processes[0].kills.length === 1, 'the workspace to be asked to stop');
+  fx.processes[0].exit();
+  await until(() => fx.log.includes('quit'), 'the app to leave for the package');
+  assert.deepEqual(actions, ['open', 'locate', 'open']);
+  assert.equal(fx.messages.length, 1, 'the employee agreed once for this version');
+  assert.deepEqual(fx.processes[0].kills, ['SIGTERM'], 'the workspace is stopped on the way out');
+
+  // The system installer may be cancelled: the next start finds the same update, ready to be opened.
+  const reopened = world(t, { updatePage: '/brand/update.html', updater: readyUpdate('open-dmg') });
+  assert.equal((await reopened.shell.outcome).started, true);
+  await tick();
+  assert.equal(reopened.views[1].webContents.fileLoads.at(-1).query.phase, 'ready');
+  assert.equal(reopened.views[1].webContents.fileLoads.at(-1).query.primary, 'open-dmg');
 });
 
 test('a refresh restores an explicitly focused update notice after replacing its document', async (t) => {
@@ -357,7 +389,7 @@ test('a spawn failure after a confirmed stop restores the workspace with retry a
   await tick();
 });
 
-test('a forced manual update shows the system action and waits for an explicit exit', async (t) => {
+test('a forced manual update asks before it opens the system installer, and leaves once the installer is open', async (t) => {
   const statusUrl = pathToFileURL(resolve('/brand/status.html')).href;
   let openings = 0;
   const updater = readyUpdate('open-deb', { force: true, open: async () => { openings += 1; return { action: 'open-deb' }; } });
@@ -370,23 +402,20 @@ test('a forced manual update shows the system action and waits for an explicit e
   await tick();
   assert.equal(openings, 0, 'a URL without the current status render cannot start an action');
   const readyPage = page.getURL();
+  // No answer is queued: the dialog's own default, to keep working.
   page.own['did-navigate-in-page']({}, `${readyPage}#heluo-apply-update`, true);
   await tick();
-  assert.equal(page.fileLoads.at(-1).query.updatePhase, 'opened');
-  assert.equal(page.fileLoads.at(-1).query.updatePrimary, 'exit');
-  assert.equal(page.fileLoads.at(-1).query.updateReopen, '1');
+  assert.equal(openings, 0);
+  assert.deepEqual(fx.messages.at(-1).buttons, ['退出并安装', '继续工作']);
+  assert.equal(page.fileLoads.at(-1).query.updatePhase, 'ready');
   assert.equal(fx.log.includes('quit'), false);
   assert.equal(fx.processes.length, 0);
-  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-reopen-update`, true);
-  await tick();
-  assert.equal(openings, 2);
   fx.answerNext(0);
-  page.own['did-navigate-in-page']({}, `${readyPage}#heluo-exit-update`, true);
-  await tick();
-  assert.equal(fx.log.includes('quit'), false);
-  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-exit-update`, true);
-  await tick();
-  assert.equal(fx.log.at(-1), 'quit');
+  page.own['did-navigate-in-page']({}, `${page.getURL()}#heluo-apply-update`, true);
+  await until(() => fx.log.includes('quit'), 'the app to leave for the system installer');
+  assert.equal(openings, 1);
+  const statusHtml = readFileSync(resolve('services/forge-desktop/resources/status.html'), 'utf8');
+  assert.ok(statusHtml.includes("['rollback', '无法保留旧版回滚归档，请确认磁盘空间与目录权限后重试。']"));
 });
 
 test('required Windows employee update offers admin maintenance without installing or quitting', async (t) => {
@@ -1001,7 +1030,7 @@ test('forced update hides tray manual check and status page renders rollback pro
   assert.ok(statusHtml.includes("['rollback', '无法保留旧版回滚归档，请确认磁盘空间与目录权限后重试。']"));
 });
 
-test('collapsing notice during download still auto-expands on ready, retry switches to downloading, and opened updates tray label', async (t) => {
+test('collapsing notice during download still auto-expands on ready, retry switches to downloading, and ready updates tray label', async (t) => {
   let resolveDownload;
   let failDownload = true;
   let checkCount = 0;
@@ -1031,6 +1060,7 @@ test('collapsing notice during download still auto-expands on ready, retry switc
     updateStatePath: join(temp(t), 'updates', 'notice.json'),
     updateCheckIntervalMs: 0,
     updater,
+    answers: [0],
   });
   assert.equal((await fx.shell.outcome).started, true);
   await tick();
@@ -1060,12 +1090,14 @@ test('collapsing notice during download still auto-expands on ready, retry switc
   await tick();
   assert.equal(fx.views[1].visible, true);
   assert.equal(notice.fileLoads.at(-1).query.phase, 'ready');
-
-  // Opening dmg transitions to opened and keeps tray label as 更新待安装 v0.3.0.
-  signalUpdate(fx, 'primary');
-  await tick();
-  assert.equal(notice.fileLoads.at(-1).query.phase, 'opened');
   assert.ok(fx.trays[0].menu.some(({ label }) => label === '更新待安装 v0.3.0'));
+
+  // Agreeing to open the dmg leaves for it: the notice says opened on the way out.
+  signalUpdate(fx, 'primary');
+  await until(() => fx.processes[0].kills.length === 1, 'the workspace to be asked to stop');
+  fx.processes[0].exit();
+  await until(() => fx.log.includes('quit'), 'the app to leave for the package');
+  assert.equal(notice.fileLoads.at(-1).query.phase, 'opened');
 });
 
 /**

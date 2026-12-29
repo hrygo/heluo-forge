@@ -375,6 +375,8 @@ export function startShell(electron, options) {
     } else {
       if (hasContextActionFlag(candidateArgv)) log.warn('context-action.rejected', { source: 'second-instance', reason: 'invalid-arguments' });
       bridge.reveal();
+      // The icon was clicked for this copy: the moment to say the package under it was replaced.
+      void bridge.askRestartAfterReplacement();
     }
   });
 

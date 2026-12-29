@@ -1067,6 +1067,21 @@ export function firstRunNeeded({ markerPath, manifestDigest, profile, dshVersion
 }
 
 /**
+ * Whether the package on disk is no longer the one the first run recorded: an
+ * installer wrote a new version over a running app, and what runs — the profile,
+ * the command-line registration — still belongs to the old one until the app
+ * starts again. Only a different, readable manifest counts: a package that is
+ * missing or half written (an install under way) and a record from before
+ * digests were kept prove nothing.
+ */
+export function packageReplacedOnDisk({ candidates = [], markerPath } = {}) {
+  const recorded = readFirstRunMarker(markerPath)?.manifestDigest;
+  if (typeof recorded !== 'string' || recorded === '') return false;
+  const onDisk = identifyEmployeePackage({ candidates })?.manifestDigest;
+  return typeof onDisk === 'string' && onDisk !== recorded;
+}
+
+/**
  * Delete a re-extracted copy of the secret delivery already consumed by this
  * profile. The record of the first run says which delivery was consumed; the
  * plugin's own CLI confirms the IAM client secret is still in the store it was
