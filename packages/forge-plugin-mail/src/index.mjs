@@ -349,6 +349,7 @@ export function apply(ctx, rawConfig = {}) {
     getDevopsWorkbench: () => devopsWorkbenchRef,
     getGiteeAdapter: () => giteeAdapterRef,
     getMailConfig: () => mailConfig,
+    getTransport: () => activeTransport,
     ensureBinding: (identity) => {
       ensureAccountBinding(db, {
         accountId: identity.accountId,

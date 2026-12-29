@@ -117,14 +117,14 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-plugin-mail',
     clientEntry: 'lib/client.js',
     sourceFiles: Object.freeze(['src/client.ts']),
-    cssPrefixes: Object.freeze(['hfm-']),
+    cssPrefixes: Object.freeze(['fmail-']),
     settingsSections: Object.freeze([
       Object.freeze({ id: 'forge-mail', order: 58, requiresIcon: true }),
     ]),
     sidebarPanels: Object.freeze([
       Object.freeze({ id: 'forge-mail', order: 30 }),
     ]),
-    zIndexCeiling: 1100,
+    zIndexCeiling: 1200,
     requiresStyleDisposal: true,
   }),
   Object.freeze({

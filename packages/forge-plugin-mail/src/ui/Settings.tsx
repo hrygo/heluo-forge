@@ -37,8 +37,18 @@ function settingsDirty(current: MailSettings, saved: MailSettings | null): boole
     || !sameDomains;
 }
 
-function settingsSaveError(code: string): string {
-  if (code === 'INVALID_INPUT') return '设置数值超出允许范围，请检查后重试。';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
+
+function settingsSaveError(code: string, details?: Record<string, unknown>): string {
+  if (code === 'INVALID_INPUT') {
+    const field = typeof details?.field === 'string' ? details.field : '';
+    if (field === 'syncIntervalSec') return '后台同步间隔须在 15–3600 秒之间。';
+    if (field === 'oabSyncIntervalSec') return '通讯录刷新间隔须在 3600–86400 秒之间。';
+    if (field === 'undoDelayMs') return '发送撤销窗口须在 0–10000 毫秒之间。';
+    if (field === 'signatureText') return '个人邮件签名超出长度限制。';
+    if (field === 'internalDomains') return '额外内部域名格式不正确，请按行填写有效域名。';
+    return '设置数值超出允许范围，请检查后重试。';
+  }
   if (code === 'RATE_LIMITED') return '操作过于频繁，请稍后重试。';
   if (code === 'TRANSPORT_UNAVAILABLE' || code === 'SAFETY_UNAVAILABLE') return '暂时无法连接邮件服务，请稍后重试。';
   return '保存设置失败，请稍后重试。';
@@ -82,14 +92,21 @@ export function Settings({ store }: SettingsProps) {
   const [newName, setNewName] = React.useState('');
   const [newEmail, setNewEmail] = React.useState('');
   const [confirmClearTrusted, setConfirmClearTrusted] = React.useState(false);
+  const [confirmResetProtected, setConfirmResetProtected] = React.useState(false);
+  const [pendingDeleteBinding, setPendingDeleteBinding] = React.useState<string | null>(null);
+  const [showCustomUndoMs, setShowCustomUndoMs] = React.useState(false);
+  const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings'; text: string; tone: 'ok' | 'error' } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
   const mountedRef = React.useRef(true);
 
-  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle') => {
+  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle', section?: 'settings' | 'protected' | 'trusted' | 'bindings') => {
     setNotice(message);
     setNoticeTone(tone);
+    if (section && (tone === 'ok' || tone === 'error')) {
+      setCardNotice({ section, text: message, tone });
+    }
   }, []);
 
   React.useEffect(() => {
@@ -107,7 +124,7 @@ export function Settings({ store }: SettingsProps) {
 
   const auth = snap.bootstrap?.auth ?? null;
   const connected = auth?.state === 'connected';
-  const supportsOab = snap.bootstrap?.capabilities?.supportsOab !== false;
+  const supportsOab = snap.bootstrap?.capabilities?.supportsOab === true;
   const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
   const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
@@ -129,6 +146,9 @@ export function Settings({ store }: SettingsProps) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
         setDomainsText((sRes.data.internalDomains ?? []).join('\n'));
+        if (!UNDO_PRESETS.some((p) => p.ms === Number(sRes.data.undoDelayMs))) {
+          setShowCustomUndoMs(true);
+        }
       }
       if (bRes.ok) setBindings(bRes.data.bindings);
       if (pRes.ok) {
@@ -150,6 +170,21 @@ export function Settings({ store }: SettingsProps) {
   const copy = authCopyFor(auth, snap.iamDenied);
   const pill = connectionPill(auth?.state, snap.iamDenied);
   const dirty = settingsDirty(settings, savedSettings);
+  const syncNum = Number(settings.syncIntervalSec);
+  const oabNum = Number(settings.oabSyncIntervalSec);
+  const undoNum = Number(settings.undoDelayMs);
+  const syncInvalid = !Number.isFinite(syncNum) || syncNum < 15 || syncNum > 3600;
+  const oabInvalid = supportsOab && (!Number.isFinite(oabNum) || oabNum < 3600 || oabNum > 86400);
+  const undoInvalid = !Number.isFinite(undoNum) || undoNum < 0 || undoNum > 10000;
+  const hasSettingsValidationError = syncInvalid || oabInvalid || undoInvalid;
+  const parsedProtectedLines = React.useMemo(
+    () => protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean),
+    [protectedList.recipientsText],
+  );
+  const invalidProtectedEmails = React.useMemo(
+    () => parsedProtectedLines.filter((email) => !EMAIL_RE.test(email)),
+    [parsedProtectedLines],
+  );
   const protectedDirty = protectedList.recipientsText !== protectedList.savedRecipientsText;
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt))
     ? new Date(auth.lastVerifiedAt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -166,7 +201,7 @@ export function Settings({ store }: SettingsProps) {
   }
 
   function saveSettings() {
-    if (busy || !dirty) return;
+    if (busy || !dirty || hasSettingsValidationError) return;
     return runMutation(async () => {
       const res = await store.apiFetch<MailSettings>('/settings', {
         method: 'PATCH',
@@ -183,12 +218,19 @@ export function Settings({ store }: SettingsProps) {
         setSettings(res.data);
         setSavedSettings(res.data);
         setDomainsText((res.data.internalDomains ?? []).join('\n'));
-        showNotice('已保存邮件设置', 'ok');
+        showNotice('已保存邮件设置', 'ok', 'settings');
         void store.refreshBootstrap();
       } else {
-        showNotice(settingsSaveError(res.code), 'error');
+        showNotice(settingsSaveError(res.code, res.details), 'error', 'settings');
       }
     });
+  }
+
+  function revertSettings() {
+    if (!savedSettings) return;
+    setSettings(savedSettings);
+    setDomainsText((savedSettings.internalDomains ?? []).join('\n'));
+    setCardNotice(null);
   }
 
   function addBinding() {
@@ -204,9 +246,9 @@ export function Settings({ store }: SettingsProps) {
         const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
         if (!mountedRef.current) return;
         if (refreshed.ok) setBindings(refreshed.data.bindings);
-        showNotice('已保存联系人绑定', 'ok');
+        showNotice('已保存联系人绑定', 'ok', 'bindings');
       } else {
-        showNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试', 'error');
+        showNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试', 'error', 'bindings');
       }
     });
   }
@@ -222,10 +264,10 @@ export function Settings({ store }: SettingsProps) {
         setSettings((prev) => ({ ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList }));
         setSavedSettings((prev) => (prev ? { ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList } : res.data));
         setConfirmClearTrusted(false);
-        showNotice(noticeMessage, 'ok');
+        showNotice(noticeMessage, 'ok', 'trusted');
         void store.refreshBootstrap();
       } else {
-        showNotice(settingsSaveError(res.code), 'error');
+        showNotice(settingsSaveError(res.code, res.details), 'error', 'trusted');
       }
     });
   }
@@ -235,27 +277,29 @@ export function Settings({ store }: SettingsProps) {
       const res = await store.apiFetch(`/contact-bindings/${encodeURIComponent(normalizedName)}`, { method: 'DELETE' });
       if (!mountedRef.current) return;
       if (!res.ok) {
-        showNotice('移除联系人绑定失败，请稍后重试', 'error');
+        showNotice('移除联系人绑定失败，请稍后重试', 'error', 'bindings');
         return;
       }
+      setPendingDeleteBinding(null);
       const refreshed = await store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings');
       if (!mountedRef.current) return;
       if (refreshed.ok) setBindings(refreshed.data.bindings);
-      showNotice('已移除联系人绑定', 'ok');
+      showNotice('已移除联系人绑定', 'ok', 'bindings');
     });
   }
 
   function saveProtected() {
     if (!protectedList.available || !protectedDirty) return;
+    if (invalidProtectedEmails.length > 0) {
+      showNotice(`存在无效邮箱格式：${invalidProtectedEmails.slice(0, 2).join('、')}`, 'error', 'protected');
+      return;
+    }
     if (protectedList.version === null) {
-      showNotice('受保护名单当前不可用，请先重置或刷新后重试', 'error');
+      showNotice('受保护名单当前不可用，请先重置或刷新后重试', 'error', 'protected');
       return;
     }
     return runMutation(async () => {
-      const recipients = protectedList.recipientsText
-        .split(/[\n,;]+/u)
-        .map((item) => item.trim())
-        .filter(Boolean);
+      const recipients = parsedProtectedLines;
       const res = await store.apiFetch<{ version: number; status: string }>('/protected-recipients', {
         method: 'PUT',
         body: JSON.stringify({ expectedVersion: protectedList.version, recipients }),
@@ -271,13 +315,13 @@ export function Settings({ store }: SettingsProps) {
           savedRecipientsText: normalizedText,
           available: true,
         }));
-        showNotice('已保存受保护收件人名单', 'ok');
+        showNotice('已保存受保护收件人名单', 'ok', 'protected');
       } else if (res.code === 'INVALID_INPUT') {
-        showNotice('保存失败，请确认邮箱格式或刷新后重试', 'error');
+        showNotice('保存失败，请确认邮箱格式或刷新后重试', 'error', 'protected');
       } else if (res.code === 'STALE_REVISION') {
-        showNotice('名单已被更新，请刷新后重试', 'error');
+        showNotice('名单已被更新，请刷新后重试', 'error', 'protected');
       } else {
-        showNotice('保存受保护收件人名单失败，请稍后重试', 'error');
+        showNotice('保存受保护收件人名单失败，请稍后重试', 'error', 'protected');
       }
     });
   }
@@ -290,6 +334,7 @@ export function Settings({ store }: SettingsProps) {
       });
       if (!mountedRef.current) return;
       if (res.ok) {
+        setConfirmResetProtected(false);
         setProtectedList({
           status: res.data.status,
           version: res.data.version,
@@ -297,9 +342,9 @@ export function Settings({ store }: SettingsProps) {
           savedRecipientsText: '',
           available: true,
         });
-        showNotice('已重置受保护收件人名单', 'ok');
+        showNotice('已重置受保护收件人名单', 'ok', 'protected');
       } else {
-        showNotice('重置受保护收件人名单失败，请稍后重试', 'error');
+        showNotice('重置受保护收件人名单失败，请稍后重试', 'error', 'protected');
       }
     });
   }
@@ -384,11 +429,13 @@ export function Settings({ store }: SettingsProps) {
                   type="number"
                   className="fmail-input fmail-settings-number"
                   aria-label="后台同步间隔（15–3600 秒）"
+                  aria-invalid={syncInvalid || undefined}
                   min={15}
                   max={3600}
                   value={settings.syncIntervalSec}
                   onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
                 />
+                {syncInvalid ? <span className="fmail-danger-note" role="alert">请输入 15–3600 之间的秒数</span> : null}
               </div>
             </div>
 
@@ -404,11 +451,13 @@ export function Settings({ store }: SettingsProps) {
                     type="number"
                     className="fmail-input fmail-settings-number"
                     aria-label="通讯录刷新间隔（3600–86400 秒）"
+                    aria-invalid={oabInvalid || undefined}
                     min={3600}
                     max={86400}
                     value={settings.oabSyncIntervalSec}
                     onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
                   />
+                  {oabInvalid ? <span className="fmail-danger-note" role="alert">请输入 3600–86400 之间的秒数</span> : null}
                 </div>
               </div>
             ) : (
@@ -440,16 +489,27 @@ export function Settings({ store }: SettingsProps) {
                     </button>
                   ))}
                 </div>
-                <input
-                  id="fmail-undo-delay"
-                  type="number"
-                  className="fmail-input fmail-settings-number"
-                  aria-label="发送撤销窗口（0–10000 毫秒）"
-                  min={0}
-                  max={10000}
-                  value={settings.undoDelayMs}
-                  onChange={(e) => setSettings((s) => ({ ...s, undoDelayMs: Number(e.target.value) }))}
-                />
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  onClick={() => setShowCustomUndoMs((prev) => !prev)}
+                >
+                  {showCustomUndoMs ? '收起自定义毫秒' : '自定义毫秒'}
+                </button>
+                {showCustomUndoMs ? (
+                  <input
+                    id="fmail-undo-delay"
+                    type="number"
+                    className="fmail-input fmail-settings-number"
+                    aria-label="发送撤销窗口（0–10000 毫秒）"
+                    aria-invalid={undoInvalid || undefined}
+                    min={0}
+                    max={10000}
+                    value={settings.undoDelayMs}
+                    onChange={(e) => setSettings((s) => ({ ...s, undoDelayMs: Number(e.target.value) }))}
+                  />
+                ) : null}
+                {undoInvalid ? <span className="fmail-danger-note" role="alert">请输入 0–10000 之间的毫秒数</span> : null}
               </div>
             </div>
 
@@ -496,12 +556,27 @@ export function Settings({ store }: SettingsProps) {
               </div>
             </div>
 
+            {cardNotice?.section === 'settings' ? (
+              <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+                {cardNotice.text}
+              </div>
+            ) : null}
             <div className="fmail-settings-actions">
+              {dirty ? (
+                <button
+                  type="button"
+                  className="fmail-btn"
+                  disabled={busy}
+                  onClick={revertSettings}
+                >
+                  放弃修改
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="fmail-btn"
                 data-variant="primary"
-                disabled={busy || !dirty}
+                disabled={busy || !dirty || hasSettingsValidationError}
                 onClick={() => void saveSettings()}
               >
                 保存设置
@@ -510,30 +585,55 @@ export function Settings({ store }: SettingsProps) {
           </section>
 
           <section className="fmail-settings-card" aria-label="受保护收件人">
-            <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>受保护收件人</span></h3>
+            <div className="fmail-settings-card-head">
+              <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>受保护收件人</span></h3>
+              <span className="fmail-badge">{parsedProtectedLines.length} 人</span>
+            </div>
             <p className="fmail-settings-hint">每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
             {!protectedList.available ? (
               <div className="fmail-danger-note">
                 当前受保护收件人策略不可用，发送已被阻止。
-                <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => void resetProtected()}>
-                  重置为空名单
-                </button>
+                {confirmResetProtected ? (
+                  <>
+                    <button type="button" className="fmail-btn fmail-inline-action" data-variant="danger" disabled={busy} onClick={() => void resetProtected()}>
+                      确认重置为空名单
+                    </button>
+                    <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => setConfirmResetProtected(false)}>
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => setConfirmResetProtected(true)}>
+                    重置为空名单
+                  </button>
+                )}
               </div>
             ) : null}
             <textarea
               className="fmail-input"
               rows={4}
               aria-label="受保护收件人邮箱列表"
+              aria-invalid={invalidProtectedEmails.length > 0 || undefined}
               value={protectedList.recipientsText}
               disabled={!protectedList.available}
               onChange={(e) => setProtectedList((p) => ({ ...p, recipientsText: e.target.value }))}
             />
+            {invalidProtectedEmails.length > 0 ? (
+              <div className="fmail-danger-note" role="alert">
+                格式异常：{invalidProtectedEmails.slice(0, 3).join('、')}
+              </div>
+            ) : null}
+            {cardNotice?.section === 'protected' ? (
+              <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+                {cardNotice.text}
+              </div>
+            ) : null}
             <div className="fmail-settings-actions">
               <button
                 type="button"
                 className="fmail-btn"
                 data-variant="primary"
-                disabled={busy || !protectedList.available || !protectedDirty}
+                disabled={busy || !protectedList.available || !protectedDirty || invalidProtectedEmails.length > 0}
                 onClick={() => void saveProtected()}
               >
                 保存名单
@@ -631,11 +731,38 @@ export function Settings({ store }: SettingsProps) {
             ) : bindings.map((b) => (
               <div key={b.normalizedName} className="fmail-binding-row">
                 <span className="fmail-binding-label">{b.displayName} → {b.email}</span>
-                <button type="button" className="fmail-btn" disabled={busy} onClick={() => void removeBinding(b.normalizedName)}>
-                  删除
-                </button>
+                {pendingDeleteBinding === b.normalizedName ? (
+                  <div className="fmail-settings-actions">
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="danger"
+                      disabled={busy}
+                      onClick={() => void removeBinding(b.normalizedName)}
+                    >
+                      确认删除
+                    </button>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      disabled={busy}
+                      onClick={() => setPendingDeleteBinding(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button type="button" className="fmail-btn" disabled={busy} onClick={() => setPendingDeleteBinding(b.normalizedName)}>
+                    删除
+                  </button>
+                )}
               </div>
             ))}
+            {cardNotice?.section === 'bindings' ? (
+              <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+                {cardNotice.text}
+              </div>
+            ) : null}
           </section>
         </>
       ) : null}

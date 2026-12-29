@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatDlpRuleLabel } from './dlp-labels.ts';
 import { IconCompose, IconMaximize, IconMinimize, IconSend, IconX } from './icons.tsx';
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
@@ -13,6 +14,7 @@ export interface ComposeProps {
   supportsOab?: boolean;
   panelActive?: boolean;
   hasSiblingModal?: boolean;
+  onManageTemplates?: () => void;
   onClose: () => void;
   onJobCreated: (job: SendJobSnapshot) => void;
 }
@@ -31,22 +33,6 @@ const DRAFT_BACKUP_PREFIX = 'fmail_draft_backup:';
 
 interface DraftBackupPayload extends ComposeFields {
   savedAt: string;
-}
-
-const DLP_RULE_LABELS: Record<string, string> = {
-  'BUILTIN-PRIVATE-KEY': '疑似私钥内容',
-  'BUILTIN-CLOUD-ACCESS-KEY': '疑似云服务密钥',
-  'BUILTIN-CREDENTIAL-URL': '含凭据的连接地址',
-  'BUILTIN-TOKEN': '疑似访问令牌',
-  'BUILTIN-ENV-COMMIT': '疑似环境配置提交',
-  'BUILTIN-INTERNAL-ADDRESS': '内部网络地址',
-  'BUILTIN-ABSOLUTE-HOME': '本机用户目录路径',
-  'BUILTIN-LONG-BASE64': '疑似长编码凭据',
-  'BUILTIN-ENV-FILE': '疑似环境配置文件',
-};
-
-function formatDlpRuleLabel(ruleId: string): string {
-  return DLP_RULE_LABELS[ruleId] ?? ruleId;
 }
 
 function readDraftBackup(draftId: string): DraftBackupPayload | null {
@@ -176,6 +162,7 @@ export function Compose({
   supportsOab,
   panelActive = true,
   hasSiblingModal = false,
+  onManageTemplates,
   onClose,
   onJobCreated,
 }: ComposeProps) {
@@ -188,6 +175,8 @@ export function Compose({
   const [showBcc, setShowBcc] = React.useState(initialDraft.bcc.length > 0);
   const [fullscreen, setFullscreen] = React.useState(false);
   const [subject, setSubject] = React.useState(initialDraft.subject);
+  const [subjectTouched, setSubjectTouched] = React.useState(false);
+  const [sendAttempted, setSendAttempted] = React.useState(false);
   const [text, setText] = React.useState(initialDraft.text);
   const [savedFields, setSavedFields] = React.useState<ComposeFields>(() => fieldsOf(initialDraft));
   const [lastSavedLabel, setLastSavedLabel] = React.useState('');
@@ -209,6 +198,7 @@ export function Compose({
   } | null>(null);
   const [templateUndo, setTemplateUndo] = React.useState<{ text: string; subject: string } | null>(null);
   const [templatePreviewMode, setTemplatePreviewMode] = React.useState<'insert' | 'replace'>('replace');
+  const [templatePreviewExpanded, setTemplatePreviewExpanded] = React.useState(false);
   const [viewMode, setViewMode] = React.useState<'write' | 'preview'>('write');
   const [includeSignature, setIncludeSignature] = React.useState(() => initialDraft.text.includes(SIGNATURE_DELIMITER));
   const [builtinTemplates, setBuiltinTemplates] = React.useState<MailTemplateItem[]>([]);
@@ -448,6 +438,7 @@ export function Compose({
 
   async function handleSend() {
     if (submitting || saving || sessionExpired) return;
+    setSendAttempted(true);
     const collected = collectFieldsFromPickers();
     const { fieldsToUse: fieldsToSend, invalid } = collected;
     if (invalid.length > 0) {
@@ -617,7 +608,17 @@ export function Compose({
     void handleCancelConfirmation();
   });
 
-  const internalDomains = store.getSnapshot?.().bootstrap?.settings?.internalDomains ?? [];
+  const bootstrapSnap = store.getSnapshot?.().bootstrap;
+  const fromDomain = (() => {
+    const clean = fromAddress.trim().toLowerCase();
+    const at = clean.lastIndexOf('@');
+    return at >= 0 ? clean.slice(at + 1).trim().replace(/^\./u, '') : '';
+  })();
+  const internalDomains = [...new Set([
+    ...(Array.isArray(bootstrapSnap?.effectiveInternalDomains) ? bootstrapSnap.effectiveInternalDomains : []),
+    ...(fromDomain ? [fromDomain] : []),
+    ...(Array.isArray(bootstrapSnap?.settings?.internalDomains) ? bootstrapSnap.settings.internalDomains : []),
+  ].map((d) => String(d ?? '').trim().toLowerCase().replace(/^\./u, '')).filter(Boolean))];
   const draftWarnings = evaluateDraftWarnings({
     to,
     cc,
@@ -627,7 +628,11 @@ export function Compose({
     kind: initialDraft.kind,
     hasAttachments: false,
     internalDomains,
-  }).filter((w) => !(attachmentHintDismissed && w.code === 'MISSING_ATTACHMENT'));
+  }).filter((w) => {
+    if (attachmentHintDismissed && w.code === 'MISSING_ATTACHMENT') return false;
+    if (w.code === 'EMPTY_SUBJECT' && !subjectTouched && !sendAttempted) return false;
+    return true;
+  });
 
   // Stable document Escape handler scoped to active panel without interfering with host or sibling dialogs.
   const escapeStateRef = React.useRef({
@@ -677,7 +682,12 @@ export function Compose({
 
   async function handleApplyTemplate(templateId: string) {
     setSelectedTemplateId('');
+    if (templateId === '__manage_templates__') {
+      onManageTemplates?.();
+      return;
+    }
     if (!templateId || applyingTemplate) return;
+    setTemplatePreviewExpanded(false);
     setApplyingTemplate(true);
     try {
       const res = await store.apiFetch<{
@@ -795,6 +805,7 @@ export function Compose({
   const undoSecLabel = undoDelayMs > 0 ? `${Number((undoDelayMs / 1000).toFixed(1))} 秒` : '';
 
   return (
+    <>
     <section
       ref={panelRef}
       className="fmail-compose-panel"
@@ -833,6 +844,9 @@ export function Compose({
                   <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
                 ))}
               </optgroup>
+            ) : null}
+            {onManageTemplates ? (
+              <option value="__manage_templates__">管理模板…</option>
             ) : null}
           </select>
           <button
@@ -895,9 +909,27 @@ export function Compose({
               const previewBody = templatePreviewMode === 'insert' && pendingTemplate.insertText
                 ? pendingTemplate.insertText
                 : pendingTemplate.replaceText;
-              return `${previewBody.slice(0, 220)}${previewBody.length > 220 ? '…' : ''}`;
+              if (templatePreviewExpanded || previewBody.length <= 220) return previewBody;
+              return `${previewBody.slice(0, 220)}…`;
             })()}
           </pre>
+          {(() => {
+            const previewBody = templatePreviewMode === 'insert' && pendingTemplate.insertText
+              ? pendingTemplate.insertText
+              : pendingTemplate.replaceText;
+            if (previewBody.length <= 220) return null;
+            return (
+              <div>
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  onClick={() => setTemplatePreviewExpanded((prev) => !prev)}
+                >
+                  {templatePreviewExpanded ? '收起预览' : '展开全文预览'}
+                </button>
+              </div>
+            );
+          })()}
         </div>
       ) : null}
 
@@ -1028,6 +1060,7 @@ export function Compose({
             type="text"
             className="fmail-input"
             value={subject}
+            onBlur={() => setSubjectTouched(true)}
             onChange={(event) => {
               setSubject(event.target.value);
               if (templateUndo) setTemplateUndo(null);
@@ -1124,6 +1157,7 @@ export function Compose({
           </button>
         </div>
       </div>
+    </section>
 
       {confirmation ? (
         <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="发送前确认">
@@ -1175,6 +1209,6 @@ export function Compose({
           </div>
         </div>
       ) : null}
-    </section>
+    </>
   );
 }

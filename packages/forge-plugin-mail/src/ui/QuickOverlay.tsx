@@ -64,6 +64,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const [loading, setLoading] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [actionNote, setActionNote] = React.useState('');
+  const [actionTarget, setActionTarget] = React.useState<QuickSummaryItem | null>(null);
   const [handoffDraftText, setHandoffDraftText] = React.useState('');
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const [minimalTab, setMinimalTab] = React.useState<'mail' | 'prompts'>('mail');
@@ -127,6 +128,11 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         setSelectedIndex(0);
         // Never overwrite the global sidebar unread badge from quick overlay summary.
         store.setActiveDraftCount?.(res.data.counts.activeDrafts);
+        store.setSummaryCounts?.({
+          priorityUnreadCount: res.data.counts.priorityUnread ?? 0,
+          outstandingCommitmentsCount: res.data.counts.outstandingCommitments ?? 0,
+          relayBanner: res.data.relayBanner ?? null,
+        });
       } else {
         setErrorText('暂时无法获取邮件速览');
       }
@@ -192,6 +198,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
 
   const runQuickPrompt = React.useCallback(async (card: (typeof QUICK_PROMPTS)[number]) => {
     setActionNote('');
+    setActionTarget(null);
     setHandoffDraftText('');
     if (card.kind === 'prompt') {
       const outcome = await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable';
@@ -213,7 +220,13 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     }
     const res = await store.apiFetch<{ prompt: string }>(
       `/messages/${encodeURIComponent(target.id)}/handoff-draft`,
-      { method: 'POST', body: JSON.stringify({ confirmDlp: false }) },
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          confirmDlp: false,
+          intent: '请帮我分析这封邮件的关键信息、风险点与建议回复要点，并起草一封得体的回复。',
+        }),
+      },
     );
     if (res.ok) {
       const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
@@ -227,6 +240,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       if (outcome !== 'draft') setHandoffDraftText(res.data.prompt);
       if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
     } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
+      setActionTarget(target);
       setActionNote('正文命中敏感确认规则，请前往小原邮件工作台人工确认');
     } else if (res.code === 'DLP_BLOCKED') {
       setActionNote('正文命中安全阻断规则，已拒绝交接');
@@ -541,6 +555,20 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                 {actionNote ? (
                   <div className="fmail-quick-action-note" role="status">
                     <span>{actionNote}</span>
+                    {actionTarget ? (
+                      <div className="fmail-quick-handoff-actions">
+                        <button
+                          type="button"
+                          className="fmail-quick-btn"
+                          onClick={() => {
+                            openItem(actionTarget);
+                            setActionTarget(null);
+                          }}
+                        >
+                          前往工作台确认
+                        </button>
+                      </div>
+                    ) : null}
                     {handoffDraftText ? (
                       <div className="fmail-quick-handoff-box" data-testid="fmail-quick-handoff-fallback">
                         <textarea

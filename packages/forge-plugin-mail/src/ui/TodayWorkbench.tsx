@@ -1,8 +1,9 @@
 import * as React from 'react';
+import { WorkspaceState } from '@heluo/forge-ui/patterns';
 import { formatPriorityLabel } from './priority-labels.ts';
 import {
+  EmptyTodayIllustration,
   IconAlertTriangle,
-  IconBriefing,
   IconCheckCircle,
   IconHourglass,
   IconMail,
@@ -95,12 +96,15 @@ interface TodaySnapshot {
 export interface TodayWorkbenchProps {
   store: MailSharedStore;
   initialSubTab?: 'today' | 'waiting' | 'following';
+  subTabNonce?: number;
   syncVersion?: number;
   highlightedCommitmentId?: string | null;
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenDraft?: (draftId: string, context?: { commitmentId?: string }) => void;
   onOpenBriefing: () => void;
   onOpenTodos: () => void;
+  onGoMail?: () => void;
+  onGoDrafts?: () => void;
 }
 
 const TIER_LABEL: Record<MailCommitmentItem['reminderTier'], string> = {
@@ -156,12 +160,15 @@ function buildTodaySnoozePresets(nowMs = Date.now()): Array<{ key: string; label
 export function TodayWorkbench({
   store,
   initialSubTab = 'today',
+  subTabNonce = 0,
   syncVersion = 0,
   highlightedCommitmentId = null,
   onOpenMessage,
   onOpenDraft,
   onOpenBriefing,
   onOpenTodos,
+  onGoMail,
+  onGoDrafts,
 }: TodayWorkbenchProps) {
   const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
@@ -169,6 +176,8 @@ export function TodayWorkbench({
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [errorText, setErrorText] = React.useState('');
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
+  const [triageUndo, setTriageUndo] = React.useState<{ messageId: string; label: string } | null>(null);
+  const triageUndoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [newCmOpen, setNewCmOpen] = React.useState(false);
   const [cmTitle, setCmTitle] = React.useState('');
   const [cmRecipients, setCmRecipients] = React.useState('');
@@ -183,7 +192,17 @@ export function TodayWorkbench({
 
   React.useEffect(() => {
     setSubTab(initialSubTab);
-  }, [initialSubTab]);
+  }, [initialSubTab, subTabNonce]);
+
+  React.useEffect(() => () => {
+    if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
+  }, []);
+
+  const showTriageUndo = (messageId: string, label: string) => {
+    if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
+    setTriageUndo({ messageId, label });
+    triageUndoTimerRef.current = setTimeout(() => setTriageUndo(null), 15_000);
+  };
 
   const loadToday = React.useCallback(async () => {
     setLoading(true);
@@ -209,7 +228,8 @@ export function TodayWorkbench({
         body: JSON.stringify({ state: 'done' }),
       });
       if (res.ok) {
-        store.announce('已标为处理完成');
+        showTriageUndo(messageId, '已标为处理完成');
+        store.announce('已标为处理完成（15 秒内可撤销）');
         await loadToday();
       } else {
         setErrorText('更新邮件状态失败');
@@ -309,10 +329,31 @@ export function TodayWorkbench({
         body: JSON.stringify({ state: 'snoozed', snoozeUntil }),
       });
       if (res.ok) {
-        store.announce('已延后提醒');
+        showTriageUndo(messageId, '已延后提醒');
+        store.announce('已延后提醒（15 秒内可撤销）');
         await loadToday();
       } else {
         setErrorText('延后提醒失败');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUndoFocusTriage = async (messageId: string) => {
+    setBusyId(`undo_${messageId}`);
+    try {
+      const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}/triage/undo`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
+      setTriageUndo(null);
+      if (res.ok) {
+        store.announce('已撤销状态变更');
+        await loadToday();
+      } else {
+        store.announce('撤销窗口已过期');
       }
     } finally {
       setBusyId(null);
@@ -501,6 +542,11 @@ export function TodayWorkbench({
               placeholder="可选备注"
               value={cmNotes}
               onChange={(e) => setCmNotes(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
             />
           </div>
           <div className="fmail-batch-actions">
@@ -565,6 +611,11 @@ export function TodayWorkbench({
                       aria-label="编辑派单备注"
                       value={editCmNotes}
                       onChange={(e) => setEditCmNotes(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
                     />
                   </div>
                   <div className="fmail-batch-actions">
@@ -588,10 +639,14 @@ export function TodayWorkbench({
                   <span className="fmail-wb-item-meta">
                     {[
                       item.deadlineDate ? `截止 ${item.deadlineDate}` : '未设截止',
+                      item.nextFollowUpAt ? `下次跟进 ${item.nextFollowUpAt.slice(0, 10)}` : '',
                       `已回 ${item.counts.confirmed}/${item.counts.total}`,
                       item.counts.pendingConfirmation > 0 ? `待确权 ${item.counts.pendingConfirmation}` : '',
                     ].filter(Boolean).join(' · ')}
                   </span>
+                  {item.notes ? (
+                    <span className="fmail-wb-item-meta">备注：{item.notes}</span>
+                  ) : null}
                 </div>
                 <div className="fmail-batch-actions">
                   {item.sourceMessageId && item.sourceFolderId ? (
@@ -702,7 +757,16 @@ export function TodayWorkbench({
                         >
                           免回
                         </button>
-                      ) : null}
+                      ) : (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          disabled={busyId === rc.id}
+                          onClick={() => void handleReceiptUpdate(item.id, rc.id, 'pending')}
+                        >
+                          退回待核
+                        </button>
+                      )}
                     </span>
                   ))}
                 </div>
@@ -761,7 +825,7 @@ export function TodayWorkbench({
           <div className="fmail-page-header-actions">
             <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
               {([
-                ['today', `今天 ${todayTodos.length + (data?.focusMessages?.length ?? 0)}`],
+                ['today', `今天 ${todayTodos.length + (data?.focusMessages?.length ?? 0) + urgentCommitments.length + pendingConfirmations.length}`],
                 ['waiting', `等待中 ${waitingTodos.length + allCommitments.length}`],
                 ['following', `持续跟踪 ${followingTodos.length}`],
               ] as const).map(([key, label]) => (
@@ -778,10 +842,6 @@ export function TodayWorkbench({
                 </button>
               ))}
             </div>
-            <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" onClick={onOpenBriefing}>
-              <IconBriefing size={13} />
-              <span>晨报</span>
-            </button>
             <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={loading} onClick={() => void loadToday()}>
               <IconRefresh size={13} />
               <span>{loading ? '刷新中…' : '刷新'}</span>
@@ -789,7 +849,34 @@ export function TodayWorkbench({
           </div>
         </header>
 
-        {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+        {triageUndo ? (
+          <div className="fmail-undo-bar" role="status" data-testid="fmail-today-triage-undo-bar">
+            <span>{triageUndo.label}</span>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              disabled={busyId === `undo_${triageUndo.messageId}`}
+              onClick={() => void handleUndoFocusTriage(triageUndo.messageId)}
+            >
+              撤销（15 秒）
+            </button>
+          </div>
+        ) : null}
+
+        {errorText && data ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+        {!data && !loading && errorText ? (
+          <WorkspaceState
+            kind="error"
+            title={errorText}
+            description="请确认网络或企业邮箱连接后重试。"
+            action={
+              <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void loadToday()}>
+                重试
+              </button>
+            }
+          />
+        ) : null}
 
         {!data && loading ? (
           <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载今日聚焦">
@@ -828,38 +915,44 @@ export function TodayWorkbench({
         ) : null}
 
         <div className="fmail-wb-grid">
-          <div className="fmail-wb-stat">
+          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={() => onGoMail?.()}>
             <div className="fmail-wb-stat-head">
               <span className="fmail-wb-stat-label">收件箱未读</span>
               <IconMail size={14} />
             </div>
             <span className="fmail-wb-stat-value" data-tone={unreadCleanCount > 0 ? 'accent' : undefined}>{unreadCleanCount}</span>
-          </div>
-          <div className="fmail-wb-stat">
+          </button>
+          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={() => setSubTab('waiting')}>
             <div className="fmail-wb-stat-head">
               <span className="fmail-wb-stat-label">等待回执派单</span>
               <IconHourglass size={14} />
             </div>
             <span className="fmail-wb-stat-value" data-tone={outstandingCount > 0 ? 'warn' : undefined}>{outstandingCount}</span>
-          </div>
-          <div className="fmail-wb-stat">
+          </button>
+          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={onOpenTodos}>
             <div className="fmail-wb-stat-head">
               <span className="fmail-wb-stat-label">活跃待办</span>
               <IconCheckCircle size={14} />
             </div>
             <span className="fmail-wb-stat-value" data-tone={openTodoCount > 0 ? 'accent' : undefined}>{openTodoCount}</span>
-          </div>
-          <div className="fmail-wb-stat">
+          </button>
+          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={() => onGoDrafts?.()}>
             <div className="fmail-wb-stat-head">
               <span className="fmail-wb-stat-label">待处理发送</span>
               <IconSend size={14} />
             </div>
             <span className="fmail-wb-stat-value" data-tone={pendingSendsCount > 0 ? 'danger' : undefined}>{pendingSendsCount}</span>
-          </div>
+          </button>
         </div>
 
       {subTab === 'today' ? (
         <>
+          {(data?.focusMessages ?? []).length === 0 && todayTodos.length === 0 && urgentCommitments.length === 0 && data ? (
+            <div className="fmail-wb-card fmail-wb-empty">
+              <EmptyTodayIllustration size={52} />
+              <span>今日重要事项已清空</span>
+            </div>
+          ) : (
           <section className="fmail-wb-card" aria-label="重点来信">
             <div className="fmail-wb-card-head">
               <h4 className="fmail-wb-card-title">紧急与重要待处理</h4>
@@ -872,11 +965,17 @@ export function TodayWorkbench({
                   <li key={msg.id} className="fmail-wb-item">
                     <div className="fmail-wb-item-main">
                       <span className="fmail-wb-item-title">
+                        {!msg.isRead ? <span className="fmail-unread-dot" aria-label="未读" /> : null}
                         <span className="fmail-prio-badge" data-prio={msg.priority}>{formatPriorityLabel(msg.priority)}</span>{' '}
                         {msg.subject || '（无主题）'}{' '}
                         {msg.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
                       </span>
-                      <span className="fmail-wb-item-meta">{msg.from.name || msg.from.email || '未知发件人'}</span>
+                      <span className="fmail-wb-item-meta">
+                        {[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}
+                      </span>
+                      {msg.snippet ? (
+                        <span className="fmail-wb-item-meta fmail-search-excerpt">{msg.snippet}</span>
+                      ) : null}
                     </div>
                     <div className="fmail-batch-actions">
                       <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
@@ -922,6 +1021,7 @@ export function TodayWorkbench({
               </ul>
             )}
           </section>
+          )}
 
           {urgentCommitments.length > 0 ? renderCommitmentsList(urgentCommitments, '临期外发派单提醒') : null}
 
@@ -949,10 +1049,20 @@ export function TodayWorkbench({
                     <div className="fmail-wb-item-main">
                       <span className="fmail-wb-item-title">{todo.title}</span>
                       <span className="fmail-wb-item-meta">
-                        {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : ''].filter(Boolean).join(' · ') || '已到期'}
+                        {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : '', todo.messageSubject ? `关联：${todo.messageSubject}` : ''].filter(Boolean).join(' · ') || '已到期'}
                       </span>
                     </div>
                     <div className="fmail-batch-actions">
+                      {todo.messageId && todo.messageFolderId ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                          查看原邮件
+                        </button>
+                      ) : null}
+                      {todo.plannedFor ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { plannedFor: null }, '已移回持续跟踪')}>
+                          移回持续跟踪
+                        </button>
+                      ) : null}
                       <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
                         完成
                       </button>
@@ -985,6 +1095,11 @@ export function TodayWorkbench({
                       </span>
                     </div>
                     <div className="fmail-batch-actions">
+                      {todo.messageId && todo.messageFolderId ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                          查看原邮件
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
@@ -1022,6 +1137,11 @@ export function TodayWorkbench({
                     <span className="fmail-wb-item-meta">{todo.dueDate ? `截止 ${todo.dueDate}` : '未设截止日'}</span>
                   </div>
                   <div className="fmail-batch-actions">
+                    {todo.messageId && todo.messageFolderId ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                        查看原邮件
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="fmail-btn fmail-btn-compact"

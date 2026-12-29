@@ -132,8 +132,8 @@ function expandTemplatePlaceholders(body, context = {}, nowMs = Date.now()) {
     : formatCstDate(nowMs);
   const senderStr = typeof context?.sender === 'string' ? context.sender.trim().slice(0, 80) : '';
   return String(body ?? '')
-    .replaceAll('{{date}}', dateStr)
-    .replaceAll('{{sender}}', senderStr);
+    .replace(/\{\{\s*date\s*\}\}/gu, dateStr)
+    .replace(/\{\{\s*sender\s*\}\}/gu, senderStr);
 }
 
 function formatCustomTemplateRow(row) {

@@ -45,6 +45,7 @@ function mapCardRow(row) {
     summary: row.summary,
     tags,
     sourceMessageId: row.source_message_id ?? null,
+    sourceFolderId: row.source_folder_id ?? null,
     status: row.status,
     provenance: row.provenance,
     version: Number(row.version),
@@ -56,24 +57,31 @@ function mapCardRow(row) {
 export function listKnowledgeCards(db, { accountId, status = null, limit = 100 } = {}) {
   const safeLimit = Math.min(200, Math.max(1, Math.trunc(Number(limit) || 100)));
   const params = [accountId];
-  let where = 'account_id = ?';
+  let where = 'k.account_id = ?';
   if (status && status !== 'all') {
     if (!VALID_STATUSES.has(status)) throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
-    where += ' AND status = ?';
+    where += ' AND k.status = ?';
     params.push(status);
   }
   params.push(safeLimit);
   return db.prepare(
-    `SELECT * FROM mail_knowledge_card
+    `SELECT k.*, m.folder_id AS source_folder_id
+     FROM mail_knowledge_card k
+     LEFT JOIN mail_message m
+       ON m.account_id = k.account_id AND m.message_id = k.source_message_id
      WHERE ${where}
-     ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END, updated_at DESC, card_id DESC
+     ORDER BY CASE k.status WHEN 'confirmed' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END, k.updated_at DESC, k.card_id DESC
      LIMIT ?`,
   ).all(...params).map(mapCardRow);
 }
 
 export function getKnowledgeCard(db, { accountId, cardId }) {
   const row = db.prepare(
-    'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    `SELECT k.*, m.folder_id AS source_folder_id
+     FROM mail_knowledge_card k
+     LEFT JOIN mail_message m
+       ON m.account_id = k.account_id AND m.message_id = k.source_message_id
+     WHERE k.account_id = ? AND k.card_id = ?`,
   ).get(accountId, cardId);
   if (!row) throw new MailError('NOT_FOUND');
   return mapCardRow(row);

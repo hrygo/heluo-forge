@@ -11,6 +11,7 @@ import {
   assertZeroBareColors,
 } from '@heluo/forge-ui/testing';
 
+import { runAndPersistBriefing } from '../../src/domain/briefing-prep.mjs';
 import { apply } from '../../src/index.mjs';
 import { resolveLiveIamAccount } from '../../src/identity.mjs';
 import { registerMailSkill } from '../../src/skill.mjs';
@@ -20,7 +21,7 @@ import { createFakeTransport } from '../../src/transport/fake.mjs';
 const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const CLIENT_FILE = join(PKG_ROOT, 'lib/client.js');
 const RULE_VER = `sha256:${createHash('sha256').update('tool-rules').digest('hex')}`;
-const addr = (local) => `${local}@corp.example`;
+const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
 const ALLOWED_SCHEMA_KEYS = new Set([
   'type', 'oneOf', 'properties', 'required', 'additionalProperties',
@@ -423,7 +424,46 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
     assert.equal(ctxRes.ok, true);
     assert.equal(ctxRes.replied, false);
     assert.equal(ctxRes.entities.length, 2);
-    assert.equal(ctxRes.senderDomain.scope, 'unconfigured');
+    assert.equal(ctxRes.senderDomain.scope, 'internal');
+    assert.equal(ctxRes.senderDomain.label, '企业内部');
+    assert.equal(ctxRes.bodyHydrated, true);
+    assert.equal(ctxRes.snippetOnly, false);
+
+    // P0-2 external domain check + P0-3 hydration check (hydrated online vs offline snippetOnly)
+    mounted.db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, direction, thread_id,
+         spam_state, spam_source, spam_rule_version, from_addr, from_name, to_json, cc_json,
+         subject, snippet, body_text, received_at, is_read, raw_headers_whitelist_json, updated_at
+       ) VALUES (?, 'm_ext_snip', 3, 'sm_ext', 'inbox', 'inbound', 'th_ext', 'clean', 'folder_role', 'v1', ?, 'Vendor', '[]', '[]', '外部报价', '仅有预览摘要', NULL, '2026-12-29T00:10:00.000Z', 0, '{}', '2026-12-29T00:10:00.000Z')`,
+    ).run(acct, addr('vendor', 'external.example'));
+    mounted.setTransport({
+      capabilities: { available: true },
+      async readMessage() {
+        throw new Error('NETWORK_OFFLINE');
+      },
+    });
+    const offlineCtx = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_ext_snip' });
+    assert.equal(offlineCtx.ok, true);
+    assert.equal(offlineCtx.senderDomain.scope, 'external');
+    assert.equal(offlineCtx.senderDomain.label, '外部邮件');
+    assert.equal(offlineCtx.bodyHydrated, false);
+    assert.equal(offlineCtx.snippetOnly, true);
+
+    mounted.setTransport({
+      capabilities: { available: true },
+      async readMessage({ serverMid }) {
+        if (serverMid === 'sm_ext') {
+          return { bodyText: '已水合完整外部报价正文内容', bodyHtml: null, attachments: [] };
+        }
+        return null;
+      },
+    });
+    const hydratedCtx = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_ext_snip' });
+    assert.equal(hydratedCtx.ok, true);
+    assert.equal(hydratedCtx.bodyHydrated, true);
+    assert.equal(hydratedCtx.snippetOnly, false);
+    assert.ok(hydratedCtx.text.includes('已水合完整外部报价正文内容'));
 
     const todayRes = await harness.registeredTools.get('forge_mail_today').execute({});
     assert.equal(todayRes.ok, true);
@@ -440,7 +480,79 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
     const knowRes = await harness.registeredTools.get('forge_mail_knowledge').execute({ includeTemplates: true });
     assert.equal(knowRes.ok, true);
     assert.equal(knowRes.templates.length, 4);
+
+    // Wave D: read_context presentationMeta exposes folderId and peers.
+    const readTool = harness.registeredTools.get('forge_mail_read_context');
+    const readMeta = readTool.output.presentationMeta({ messageId: 'm_ext_snip' }, hydratedCtx);
+    assert.equal(readMeta.folderId, 'inbox');
+    assert.deepEqual(readMeta.peers, { dop: true, gitee: false });
+
+    // Wave D: briefing with explicit sinceHours returns live window_preview even when archived batch exists.
+    runAndPersistBriefing(mounted.db, { accountId: acct, sinceHours: 24 });
+    const persistedRes = await harness.registeredTools.get('forge_mail_briefing').execute({});
+    assert.equal(persistedRes.ok, true);
+    assert.ok(persistedRes.persistedRunId);
+    const livePreviewRes = await harness.registeredTools.get('forge_mail_briefing').execute({ sinceHours: 72 });
+    assert.equal(livePreviewRes.ok, true);
+    assert.equal(livePreviewRes.mode, 'window_preview');
+    assert.equal(livePreviewRes.persistedRunId, null);
+    assert.equal(livePreviewRes.batchSeq, null);
   } finally {
     mounted.teardown();
   }
+});
+
+test('Wave D: MailAuthOnboardingCard preserves default continuation prompt and honors originalQuery', async () => {
+  const handoffCalls = [];
+  const store = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      bootstrap: {
+        account: { accountId: 'acct_1', email: addr('alice') },
+        bound: true,
+        auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: '2026-12-29T00:00:00.000Z' },
+        unreadCount: 2,
+        activeDraftCount: 0,
+      },
+      statusMessage: '',
+    }),
+    subscribe: () => () => {},
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    refreshBootstrap: async () => null,
+    openMailPanel: () => true,
+    handoffToChatDraft: async (text) => { handoffCalls.push(text); return 'draft'; },
+  };
+  let captured = null;
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    forwardRef: (r) => r,
+    useState: (i) => [typeof i === 'function' ? i() : i, () => {}],
+    useRef: (i) => ({ current: i }),
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useCallback: (f) => f,
+    useMemo: (f) => f(),
+    useId: () => 'fmail-onb-q',
+  };
+  const sandbox = {
+    window: { setTimeout: () => 1, clearTimeout: () => {}, addEventListener() {}, removeEventListener() {}, __ModuleLoader__: { load(d) { captured = d; } } },
+    document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), sandbox, { filename: CLIENT_FILE });
+  const exported = captured.factory((n) => {
+    if (n === 'react') return react;
+    throw new Error(`unexpected import: ${n}`);
+  });
+  const defaultCard = exported.MailAuthOnboardingCard({ store, showActionButton: true });
+  await defaultCard.children.find((c) => c?.props?.className === 'fmail-auth-actions').children[0].props.onClick();
+  assert.equal(handoffCalls[0], '企业邮箱已连接，请继续刚才的邮件查询。');
+
+  const queryCard = exported.MailAuthOnboardingCard({ store, showActionButton: true, originalQuery: '帮我总结昨天的预算邮件' });
+  await queryCard.children.find((c) => c?.props?.className === 'fmail-auth-actions').children[0].props.onClick();
+  assert.equal(handoffCalls[1], '企业邮箱已连接，请继续处理刚才的问题：帮我总结昨天的预算邮件');
 });

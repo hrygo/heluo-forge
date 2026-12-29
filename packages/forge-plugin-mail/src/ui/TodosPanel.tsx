@@ -31,6 +31,12 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
   const [waitingOn, setWaitingOn] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const [editingTodo, setEditingTodo] = React.useState<TodoItem | null>(null);
+  const [editTitle, setEditTitle] = React.useState('');
+  const [editPriority, setEditPriority] = React.useState<'high' | 'normal' | 'low'>('normal');
+  const [editDueDate, setEditDueDate] = React.useState('');
+  const [editPlannedFor, setEditPlannedFor] = React.useState('');
+  const [editWaitingOn, setEditWaitingOn] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
 
@@ -129,6 +135,58 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
     }
   };
 
+  const beginEdit = (todo: TodoItem) => {
+    setEditingTodo(todo);
+    setEditTitle(todo.title);
+    setEditPriority(todo.priority);
+    setEditDueDate(todo.dueDate ?? '');
+    setEditPlannedFor(todo.plannedFor ?? '');
+    setEditWaitingOn(todo.waitingOn ?? '');
+    setErrorText('');
+  };
+
+  const handleSaveEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingTodo) return;
+    if (!editTitle.trim()) {
+      setErrorText('请输入待办标题');
+      return;
+    }
+    const isoDateRe = /^\d{4}-\d{2}-\d{2}$/u;
+    if (editDueDate.trim() && !isoDateRe.test(editDueDate.trim())) {
+      setErrorText('截止日期格式须为 YYYY-MM-DD');
+      return;
+    }
+    if (editPlannedFor.trim() && !isoDateRe.test(editPlannedFor.trim())) {
+      setErrorText('计划日期格式须为 YYYY-MM-DD');
+      return;
+    }
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<TodoItem>(`/todos/${encodeURIComponent(editingTodo.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          expectedVersion: editingTodo.version,
+          title: editTitle.trim(),
+          priority: editPriority,
+          dueDate: editDueDate.trim() || null,
+          plannedFor: editPlannedFor.trim() || null,
+          waitingOn: editWaitingOn.trim(),
+        }),
+      });
+      if (res.ok) {
+        setEditingTodo(null);
+        await loadTodos();
+        store.announce('已保存待办修改');
+      } else {
+        setErrorText(res.code === 'STALE_REVISION' ? '待办已在别处更新，请刷新重试' : '保存待办修改失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDelete = async (todo: TodoItem) => {
     setBusy(true);
     try {
@@ -159,8 +217,8 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
           <div className="fmail-page-header-actions">
             <div className="fmail-workspace-tabs" role="tablist" aria-label="待办状态筛选">
               {([
-                ['open', '待办'],
-                ['waiting', '等待中'],
+                ['open', '待办（含等待）'],
+                ['waiting', '仅等待中'],
                 ['done', '已完成'],
                 ['all', '全部'],
               ] as const).map(([st, label]) => (
@@ -240,6 +298,58 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
             <ul className="fmail-wb-list" role="list">
               {items.map((todo) => (
                 <li key={todo.id} className="fmail-wb-item">
+                  {editingTodo?.id === todo.id ? (
+                    <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveEdit(e)}>
+                      <div className="fmail-form-row-stretch">
+                        <input
+                          className="fmail-wb-input fmail-wb-grow"
+                          aria-label="编辑待办标题"
+                          value={editTitle}
+                          onKeyDown={handleInputKeyDown}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                        />
+                        <select
+                          className="fmail-wb-select"
+                          aria-label="编辑待办优先级"
+                          value={editPriority}
+                          onChange={(e) => setEditPriority(e.target.value as 'high' | 'normal' | 'low')}
+                        >
+                          <option value="high">高优</option>
+                          <option value="normal">普通</option>
+                          <option value="low">低优</option>
+                        </select>
+                      </div>
+                      <div className="fmail-form-row-stretch">
+                        <input
+                          type="date"
+                          className="fmail-wb-input"
+                          aria-label="编辑截止日期"
+                          value={editDueDate}
+                          onChange={(e) => setEditDueDate(e.target.value)}
+                        />
+                        <input
+                          type="date"
+                          className="fmail-wb-input"
+                          aria-label="编辑计划日期"
+                          value={editPlannedFor}
+                          onChange={(e) => setEditPlannedFor(e.target.value)}
+                        />
+                        <input
+                          className="fmail-wb-input fmail-wb-grow"
+                          aria-label="编辑等待对象"
+                          placeholder="等待对象（可选）"
+                          value={editWaitingOn}
+                          onKeyDown={handleInputKeyDown}
+                          onChange={(e) => setEditWaitingOn(e.target.value)}
+                        />
+                      </div>
+                      <div className="fmail-batch-actions">
+                        <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>保存</button>
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setEditingTodo(null)}>取消</button>
+                      </div>
+                    </form>
+                  ) : (
+                  <>
                   <div className="fmail-wb-item-main">
                     <span className="fmail-wb-item-title">
                       {todo.title}{' '}
@@ -249,6 +359,7 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
                       {[
                         todo.priority === 'high' ? '高优' : todo.priority === 'low' ? '低优' : '普通',
                         todo.dueDate ? `截止 ${todo.dueDate}` : '',
+                        todo.plannedFor ? `计划 ${todo.plannedFor}` : '',
                         todo.waitingOn ? `等待：${todo.waitingOn}` : '',
                         todo.messageSubject ? `关联：${todo.messageSubject}` : '',
                       ].filter(Boolean).join(' · ')}
@@ -260,6 +371,9 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
                         查看原邮件
                       </button>
                     ) : null}
+                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(todo)}>
+                      编辑
+                    </button>
                     {todo.status === 'open' ? (
                       <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggleWaiting(todo)}>
                         {todo.lifecycleBucket === 'waiting' ? '转处理中' : '标等待'}
@@ -293,6 +407,8 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
                       </button>
                     )}
                   </div>
+                  </>
+                  )}
                 </li>
               ))}
             </ul>

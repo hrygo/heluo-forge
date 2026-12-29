@@ -18,6 +18,7 @@ export interface MailAuthOnboardingCardProps {
   meta?: MailAuthOnboardingMeta | null;
   compact?: boolean;
   showActionButton?: boolean;
+  originalQuery?: string;
   onConnectedContinue?: () => void;
 }
 
@@ -33,6 +34,7 @@ export function MailAuthOnboardingCard({
   meta = null,
   compact = false,
   showActionButton = true,
+  originalQuery,
   onConnectedContinue,
 }: MailAuthOnboardingCardProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
@@ -61,7 +63,10 @@ export function MailAuthOnboardingCard({
   };
 
   const handleContinue = async () => {
-    const prompt = '企业邮箱已连接，请继续刚才的邮件查询。';
+    const cleanQuery = typeof originalQuery === 'string' ? originalQuery.trim().slice(0, 200) : '';
+    const prompt = cleanQuery
+      ? `企业邮箱已连接，请继续处理刚才的问题：${cleanQuery}`
+      : '企业邮箱已连接，请继续刚才的邮件查询。';
     if (typeof store.handoffToChatDraft === 'function') {
       const outcome = await store.handoffToChatDraft(prompt);
       setHandoffNotice(

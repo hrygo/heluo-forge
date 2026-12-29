@@ -67,6 +67,28 @@ function extractSenderDomain(fromAddr) {
 }
 
 /**
+ * Single source of truth for effective internal email domains across
+ * bootstrap, Compose pre-send warnings, entity shelf, and AI context tools.
+ */
+export function resolveInternalDomains({
+  mailConfig = null,
+  accountEmail = '',
+  settingsInternalDomains = [],
+} = {}) {
+  const configuredDomain = String(mailConfig?.emailDomain ?? '').trim().toLowerCase().replace(/^\./u, '');
+  const cleanEmail = String(accountEmail ?? '').trim().toLowerCase();
+  const accountDomain = cleanEmail.includes('@') ? cleanEmail.slice(cleanEmail.lastIndexOf('@') + 1).trim().replace(/^\./u, '') : '';
+  const extra = Array.isArray(settingsInternalDomains)
+    ? settingsInternalDomains.map((d) => String(d ?? '').trim().toLowerCase().replace(/^\./u, '')).filter(Boolean)
+    : [];
+  return [...new Set([
+    ...(configuredDomain ? [configuredDomain] : []),
+    ...(accountDomain ? [accountDomain] : []),
+    ...extra,
+  ])];
+}
+
+/**
  * Local domain-list hint only — explicitly NOT DMARC / identity verification.
  */
 export function classifySenderDomain(fromAddr, internalDomains = []) {

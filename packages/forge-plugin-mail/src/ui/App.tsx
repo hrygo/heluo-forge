@@ -4,6 +4,7 @@ import { applySignatureToText } from '../domain/signature.mjs';
 import { BriefingDrawer } from './BriefingDrawer.tsx';
 import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
+import { formatDlpRuleLabel } from './dlp-labels.ts';
 import { DraftsPanel } from './DraftsPanel.tsx';
 import { FolderPicker } from './FolderPicker.tsx';
 import { GlobalSearchModal, clearRecentGlobalSearches } from './GlobalSearchModal.tsx';
@@ -101,6 +102,97 @@ function formatUpdatedClock(ms: number): string {
   return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+function readSavedTab(accountId: string | undefined): MailWorkspaceTab | null {
+  if (!accountId) return null;
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(`fmail_active_tab:${accountId}`);
+    if (raw === 'mail' || raw === 'today' || raw === 'todos' || raw === 'knowledge') return raw;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveTab(accountId: string | undefined, tab: MailWorkspaceTab): void {
+  if (!accountId) return;
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(`fmail_active_tab:${accountId}`, tab);
+  } catch {
+    // Ignore restricted storage environments.
+  }
+}
+
+function HandoffConfirmDialog({
+  hitCodes,
+  findings,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  hitCodes: string[];
+  findings: Array<Record<string, unknown>>;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  const cancelRef = React.useRef<HTMLButtonElement | null>(null);
+  useModalFocus(true, dialogRef, cancelRef, () => {
+    if (!busy) onCancel();
+  });
+  return (
+    <div
+      className="fmail-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="敏感内容交接确认"
+      onClick={(event) => {
+        if (!busy && event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
+        <h3 className="fmail-title">敏感内容交接确认</h3>
+        <p className="fmail-auth-copy">该邮件命中内容安全确认规则。确认后仅将脱敏纯文本填入主对话输入框，不会自动发送。</p>
+        {hitCodes.length > 0 || findings.length > 0 ? (
+          <div className="fmail-banner fmail-confirm-challenge">
+            {hitCodes.length > 0 ? (
+              <span>命中规则：{hitCodes.map(formatDlpRuleLabel).join('、')}</span>
+            ) : null}
+            {findings.length > 0 ? (
+              <span>
+                命中摘要：{findings.slice(0, 4).map((f) => String(f.ruleId ? formatDlpRuleLabel(String(f.ruleId)) : (f.label ?? f.code ?? '敏感项'))).join('、')}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="fmail-modal-actions">
+          <button
+            ref={cancelRef}
+            type="button"
+            className="fmail-btn"
+            data-variant="primary"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="fmail-btn"
+            data-variant="danger"
+            disabled={busy}
+            onClick={onConfirm}
+          >
+            {busy ? '处理中…' : '确认填入草稿'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
@@ -161,8 +253,22 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [draftsError, setDraftsError] = React.useState('');
   const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
   const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState<MailWorkspaceTab>('today');
+  const [activeTab, setActiveTabState] = React.useState<MailWorkspaceTab>('mail');
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
+  const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
+  const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React.useState<'knowledge' | 'rules' | 'templates' | undefined>(undefined);
+  const restoredAccountRef = React.useRef<string | null>(null);
+  const accountIdForPrefs = snap.bootstrap?.account?.accountId ?? '';
+  const setActiveTab = React.useCallback((next: MailWorkspaceTab, persist = true) => {
+    setActiveTabState(next);
+    if (persist && accountIdForPrefs) saveActiveTab(accountIdForPrefs, next);
+  }, [accountIdForPrefs]);
+  React.useEffect(() => {
+    if (!accountIdForPrefs || restoredAccountRef.current === accountIdForPrefs) return;
+    restoredAccountRef.current = accountIdForPrefs;
+    const saved = readSavedTab(accountIdForPrefs);
+    if (saved) setActiveTabState(saved);
+  }, [accountIdForPrefs]);
   const [composeReturnContext, setComposeReturnContext] = React.useState<{
     tab: MailWorkspaceTab;
     todaySubTab?: 'today' | 'waiting' | 'following';
@@ -185,7 +291,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const resolvingDraftRef = React.useRef<string | null>(null);
   const [threadItems, setThreadItems] = React.useState<MailThreadItem[]>([]);
   const [handoffBusy, setHandoffBusy] = React.useState(false);
-  const [handoffConfirmState, setHandoffConfirmState] = React.useState<{ message: MailDetail; hitCodes: string[] } | null>(null);
+  const [handoffConfirmState, setHandoffConfirmState] = React.useState<{
+    message: MailDetail;
+    hitCodes: string[];
+    findings: Array<Record<string, unknown>>;
+  } | null>(null);
   const [briefingInsight, setBriefingInsight] = React.useState<MailBriefingInsight | null>(null);
   const [entityShelf, setEntityShelf] = React.useState<{
     entities: MailSafeEntity[];
@@ -248,7 +358,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     [snap.bootstrap?.settings?.trustedImageSenders],
   );
   const activeDraftCount = Number(snap.bootstrap?.activeDraftCount ?? 0);
-  const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
+  const hasFacetFilter = unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
+  const hasActiveFilter = debouncedQuery.trim() !== '' || hasFacetFilter;
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
   const isSentFolder = activeFolder?.role === 'sent';
   const secondaryFilterCount = isSentFolder
@@ -589,6 +700,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     setTriageFilter('');
   }, []);
 
+  const clearFacetFilters = React.useCallback(() => {
+    setUnreadOnly(false);
+    setHasAttachmentOnly(false);
+    setPriorityFilter('');
+    setTriageFilter('');
+  }, []);
+
   React.useEffect(() => () => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
@@ -720,7 +838,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               : '请手动复制内容前往主对话',
         );
       } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
-        setHandoffConfirmState({ message, hitCodes: [] });
+        const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
+        const findings = Array.isArray(res.details?.confirmFindings)
+          ? res.details.confirmFindings.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          : [];
+        setHandoffConfirmState({ message, hitCodes, findings });
       } else if (res.code === 'DLP_BLOCKED') {
         store.announce('邮件命中敏感安全阻断规则，无法交给主对话分析');
       } else {
@@ -1220,7 +1342,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     const nav = store.consumeNavigation?.() ?? null;
     if (!nav) return;
     if (nav.view) setActiveTab(nav.view);
-    if (nav.todaySubTab) setTodaySubTab(nav.todaySubTab);
+    if (nav.todaySubTab) {
+      setTodaySubTab(nav.todaySubTab);
+      setTodaySubTabNonce((n) => n + 1);
+    }
     if (nav.openBriefing) setBriefingOpen(true);
     if (nav.openComposeNew) {
       setActiveTab('mail');
@@ -1248,7 +1373,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
 
   React.useEffect(() => {
-    if (!panelActive || !isConnected || composeDraft || draftsOpen) return;
+    if (
+      !panelActive
+      || !isConnected
+      || composeDraft
+      || draftsOpen
+      || briefingOpen
+      || globalSearchOpen
+      || Boolean(handoffConfirmState)
+      || filterMenuOpen
+    ) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
@@ -1279,6 +1413,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       }
 
       const key = event.key.toLowerCase();
+      if (key === 'c') {
+        event.preventDefault();
+        void openDraftFor('new');
+        return;
+      }
+      // List/reader single-key navigation and mutations only apply inside the mail tab.
+      if (activeTab !== 'mail') return;
       if ((key === 'j' || key === 'arrowdown') && messages.length > 0) {
         event.preventDefault();
         const idx = messages.findIndex((m) => m.id === selectedId);
@@ -1292,9 +1433,6 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       } else if (key === 'u' && detail && supportsReadState) {
         event.preventDefault();
         void toggleReadState(detail.id, !detail.isRead, false);
-      } else if (key === 'c') {
-        event.preventDefault();
-        void openDraftFor('new');
       } else if (key === 'r' && detail && detail.spamState !== 'spam') {
         event.preventDefault();
         void openDraftFor('reply', detail.id);
@@ -1308,7 +1446,25 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, composeDraft, detail, draftsOpen, isConnected, messages, openDraftFor, openMessage, panelActive, selectedId, shortcutsOpen, supportsReadState, toggleReadState]);
+  }, [
+    activeTab,
+    briefingOpen,
+    composeDraft,
+    detail,
+    draftsOpen,
+    filterMenuOpen,
+    globalSearchOpen,
+    handoffConfirmState,
+    isConnected,
+    messages,
+    openDraftFor,
+    openMessage,
+    panelActive,
+    selectedId,
+    shortcutsOpen,
+    supportsReadState,
+    toggleReadState,
+  ]);
 
   // Local skeleton before first GET /bootstrap returns (never flashes login screen).
   if (!snap.initialized) {
@@ -1331,7 +1487,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // Keep the workspace mounted whenever a local draft is open so a re-auth /
   // authorizing transition can never discard unsaved text.
   const keepWorkspaceForDraft = Boolean(composeDraft);
-  if (!isConnected && !isExpired && !keepWorkspaceForDraft) {
+  if ((!isConnected && !isExpired && !keepWorkspaceForDraft) || (isExpired && !keepWorkspaceForDraft && messages.length === 0)) {
     return (
       <ConnectCard
         initialized
@@ -1399,9 +1555,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     });
   }
 
+  const todayAlertCount = (snap.priorityUnreadCount ?? 0) + (snap.outstandingCommitmentsCount ?? 0);
   return (
     <div className="fmail-root" data-fui-scope="">
-      {snap.statusMessage ? (
+      {snap.statusMessage && !snap.globalToastMounted ? (
         <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
       ) : null}
 
@@ -1414,11 +1571,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           {isConnected ? (
             <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
               {([
-                ['today', '今日聚焦', IconSunFocus],
-                ['mail', '收发箱', IconInbox],
-                ['todos', '待办', IconCheckCircle],
-                ['knowledge', '知识与规则', IconBookRules],
-              ] as const).map(([key, label, NavIcon]) => (
+                ['mail', '收发箱', IconInbox, 0],
+                ['today', '今日聚焦', IconSunFocus, todayAlertCount],
+                ['todos', '待办', IconCheckCircle, 0],
+                ['knowledge', '知识与规则', IconBookRules, 0],
+              ] as const).map(([key, label, NavIcon, badgeCount]) => (
                 <button
                   key={key}
                   type="button"
@@ -1428,6 +1585,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 >
                   <NavIcon size={13} />
                   <span>{label}</span>
+                  {badgeCount > 0 ? (
+                    <span className="fmail-workspace-tab-badge" aria-label={`${badgeCount} 项需关注`}>
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  ) : null}
                 </button>
               ))}
             </nav>
@@ -1553,6 +1715,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         <TodayWorkbench
           store={store}
           initialSubTab={todaySubTab}
+          subTabNonce={todaySubTabNonce}
           syncVersion={syncVersion}
           highlightedCommitmentId={highlightedCommitmentId}
           onOpenMessage={openMessageFromOtherView}
@@ -1568,11 +1731,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           }}
           onOpenBriefing={() => setBriefingOpen(true)}
           onOpenTodos={() => setActiveTab('todos')}
+          onGoMail={() => setActiveTab('mail')}
+          onGoDrafts={showDrafts}
         />
       ) : activeTab === 'todos' && isConnected ? (
         <TodosPanel store={store} onOpenMessage={openMessageFromOtherView} />
       ) : activeTab === 'knowledge' && isConnected ? (
-        <KnowledgeWorkbench store={store} onOpenMessage={openMessageFromOtherView} />
+        <KnowledgeWorkbench
+          store={store}
+          initialSubTab={knowledgeInitialSubTab}
+          onOpenMessage={openMessageFromOtherView}
+          onOpenSettings={onOpenSettings}
+        />
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>
         <section className="fmail-list-col" aria-label="邮件列表栏">
@@ -1625,27 +1795,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                     <kbd className="fmail-search-kbd" aria-hidden="true">/</kbd>
                   )}
                 </div>
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
-                  aria-label="跨文件夹全局检索"
-                  title="全局检索（⇧⌘F）"
-                  onClick={() => {
-                    setGlobalSearchInitialQuery(searchInput);
-                    setGlobalSearchOpen(true);
-                  }}
-                >
-                  <IconSearch size={13} />
-                </button>
               </div>
               <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
                 <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
                   <button
                     type="button"
                     className="fmail-filter-pill"
-                    aria-pressed={!hasActiveFilter}
-                    data-active={!hasActiveFilter ? 'true' : 'false'}
-                    onClick={clearFilters}
+                    aria-pressed={!hasFacetFilter}
+                    data-active={!hasFacetFilter ? 'true' : 'false'}
+                    onClick={clearFacetFilters}
                   >
                     全部
                   </button>
@@ -1861,6 +2019,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                     查看本地草稿{activeDraftCount > 0 ? `（${activeDraftCount}）` : ''}
                   </button>
                 </div>
+              ) : hasActiveFilter ? (
+                <div className="fmail-empty-local-draft-hint">
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    onClick={() => {
+                      setGlobalSearchInitialQuery(searchInput);
+                      setGlobalSearchOpen(true);
+                    }}
+                  >
+                    跨全部文件夹检索（⇧⌘F）
+                  </button>
+                </div>
               ) : null
             }
           />
@@ -1932,6 +2103,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         onOpenWaiting={() => {
           setActiveTab('today');
           setTodaySubTab('waiting');
+          setTodaySubTabNonce((n) => n + 1);
         }}
       />
 
@@ -1949,23 +2121,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       />
 
       {handoffConfirmState ? (
-        <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="敏感内容交接确认">
-          <div className="fmail-modal">
-            <h3 className="fmail-title">敏感内容确认</h3>
-            <p>该邮件命中内容安全确认规则。是否仍将脱敏处理后的纯文本填入主对话草稿箱？</p>
-            <div className="fmail-topbar-right">
-              <button type="button" className="fmail-btn" onClick={() => setHandoffConfirmState(null)}>取消</button>
-              <button
-                type="button"
-                className="fmail-btn"
-                data-variant="primary"
-                onClick={() => void handleHandoffToChat(handoffConfirmState.message, true)}
-              >
-                确认填入草稿
-              </button>
-            </div>
-          </div>
-        </div>
+        <HandoffConfirmDialog
+          hitCodes={handoffConfirmState.hitCodes}
+          findings={handoffConfirmState.findings}
+          busy={handoffBusy}
+          onCancel={() => setHandoffConfirmState(null)}
+          onConfirm={() => void handleHandoffToChat(handoffConfirmState.message, true)}
+        />
       ) : null}
 
       {composeDraft ? (
@@ -1977,11 +2139,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           supportsOab={snap.bootstrap?.capabilities?.supportsOab}
           panelActive={panelActive}
           hasSiblingModal={draftsOpen || briefingOpen || globalSearchOpen || shortcutsOpen || filterMenuOpen || Boolean(handoffConfirmState)}
+          onManageTemplates={() => {
+            setComposeDraft(null);
+            setKnowledgeInitialSubTab('templates');
+            setActiveTab('knowledge');
+          }}
           onClose={() => {
             setComposeDraft(null);
             if (composeReturnContext) {
               setActiveTab(composeReturnContext.tab);
-              if (composeReturnContext.todaySubTab) setTodaySubTab(composeReturnContext.todaySubTab);
+              if (composeReturnContext.todaySubTab) {
+                setTodaySubTab(composeReturnContext.todaySubTab);
+                setTodaySubTabNonce((n) => n + 1);
+              }
               if (composeReturnContext.commitmentId) {
                 setHighlightedCommitmentId(composeReturnContext.commitmentId);
               }

@@ -10,6 +10,7 @@ export interface ParsedContact {
 }
 
 export interface MailContactHeaderProps {
+  messageId?: string;
   fromName?: string;
   fromEmail?: string;
   toList: unknown[];
@@ -54,14 +55,21 @@ function parseContactList(items: unknown[]): ParsedContact[] {
   return out;
 }
 
-function copyTextSafe(text: string): void {
-  if (!text) return;
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-    void navigator.clipboard.writeText(text).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
   }
+  return false;
 }
 
 export function MailContactHeader({
+  messageId = '',
   fromName = '',
   fromEmail = '',
   toList,
@@ -81,7 +89,7 @@ export function MailContactHeader({
   React.useEffect(() => {
     setExpanded(false);
     setCopiedKey(null);
-  }, [fromEmail, receivedLabel]);
+  }, [messageId, fromEmail, receivedLabel]);
 
   const toContacts = React.useMemo(() => parseContactList(toList), [toList]);
   const ccContacts = React.useMemo(() => parseContactList(ccList), [ccList]);
@@ -90,11 +98,16 @@ export function MailContactHeader({
   const showExternalBadge = senderDomain?.scope === 'external';
 
   const triggerCopied = (key: string, value: string, notice: string) => {
-    copyTextSafe(value);
-    setCopiedKey(key);
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setCopiedKey(null), 1600);
-    onCopyEmail?.(notice);
+    void copyTextSafe(value).then((ok) => {
+      if (!ok) {
+        onCopyEmail?.('当前环境无法自动复制，请手动选择邮箱地址');
+        return;
+      }
+      setCopiedKey(key);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopiedKey(null), 1600);
+      onCopyEmail?.(notice);
+    });
   };
 
   const handleCopyAll = (event: React.MouseEvent) => {
@@ -126,19 +139,13 @@ export function MailContactHeader({
     <div
       className="fmail-contact-card"
       data-expanded={expanded ? 'true' : 'false'}
-      data-interactive={totalRecipients > 0 ? 'true' : 'false'}
       data-testid="fmail-contact-header"
     >
-      <div
-        className="fmail-contact-main"
-        onClick={totalRecipients > 0 ? toggleExpanded : undefined}
-        title={totalRecipients > 0 ? (expanded ? '点击收起联系人列表' : '点击展开联系人列表') : undefined}
-      >
+      <div className="fmail-contact-main">
         <div className="fmail-contact-sender-block">
           <AvatarBadge
             name={fromName || fromEmail}
             seed={fromEmail || fromName}
-            className="fmail-avatar"
             size={34}
           />
           <div className="fmail-contact-sender-meta">

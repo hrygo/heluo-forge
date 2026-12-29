@@ -464,3 +464,309 @@ test('craftsmanship regression guards: Chinese chat card labels, inline delete c
   assert.equal(listRenderer.root.findAllByProps({ className: 'fmail-prio-filters' }).length, 0);
   await act(async () => { listRenderer.unmount(); });
 });
+
+test('Wave C: MailRightPane read/reply/SendGate and MailComposerDock relay/linkedContext chips', async () => {
+  const { exports } = loadClient();
+  const calls = [];
+  const openedRight = [];
+  const navs = [];
+  let snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: {
+      account: { accountId: 'acct_1', email: addr('owner') },
+      bound: true,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-29T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null },
+      sync: { inFlight: false },
+    },
+    statusMessage: '',
+    relayBanner: { kind: 'confirmation', id: 'cnf_1', draftId: 'dr_1', state: 'pending_confirmation', label: '1 封待确认发送', cancelBefore: null },
+    linkedContext: { messageId: 'm_rp1', folderId: 'inbox', subject: '需求评审', spamState: 'clean' },
+    rightPaneTarget: { mode: 'reply', messageId: 'm_rp1', folderId: 'inbox' },
+  };
+  const listeners = new Set();
+  const emit = (patch) => { snap = { ...snap, ...patch }; for (const fn of listeners) fn(); };
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    refreshBootstrap: async () => snap.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    requestNavigation: (nav) => navs.push(nav),
+    openMailPanel: () => true,
+    openRightPane: (t) => { openedRight.push(t); return true; },
+    setLinkedContext: (c) => emit({ linkedContext: c }),
+    clearLinkedContext: () => emit({ linkedContext: null }),
+    apiFetch: async (path, init = {}) => {
+      calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (path === '/messages/m_rp1') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            id: 'm_rp1',
+            folderId: 'inbox',
+            spamState: 'clean',
+            isRead: true,
+            from: { name: '张三', email: addr('zhang') },
+            to: [],
+            cc: [],
+            subject: '需求评审',
+            receivedAt: '2026-12-29T01:00:00.000Z',
+            bodyView: { kind: 'text', text: '请确认评审时间。' },
+          },
+        };
+      }
+      if (path === '/drafts' && init.method === 'POST') {
+        return { ok: true, status: 201, data: { draftId: 'dr_rp1', revision: 1, draftDigest: 'dig1' } };
+      }
+      if (path === '/drafts/dr_rp1' && (!init.method || init.method === 'GET')) {
+        return { ok: true, status: 200, data: { draftId: 'dr_rp1', kind: 'reply', revision: 1, state: 'active', to: [addr('zhang')], cc: [], bcc: [], subject: 'Re: 需求评审', text: '', draftDigest: 'dig1' } };
+      }
+      if (path === '/drafts/dr_rp1' && init.method === 'PATCH') {
+        return { ok: true, status: 200, data: { draftId: 'dr_rp1', kind: 'reply', revision: 2, state: 'active', to: [addr('zhang')], cc: [], bcc: [], subject: 'Re: 需求评审', text: '收到', draftDigest: 'dig2' } };
+      }
+      if (path === '/drafts/dr_rp1/send') {
+        return { ok: true, status: 200, data: { kind: 'confirmation', confirmationId: 'cnf_rp1', challenges: [{ kind: 'protected_recipients', matchedAddresses: [addr('zhang')], count: 1 }] } };
+      }
+      if (path === '/confirmations/cnf_rp1/confirm') {
+        return { ok: true, status: 202, data: { sendJobId: 'sj_rp1', state: 'pending_undo' } };
+      }
+      return { ok: true, status: 200, data: { ok: true } };
+    },
+  };
+
+  let dockRenderer;
+  await act(async () => { dockRenderer = TestRenderer.create(React.createElement(exports.MailComposerDock, { store })); });
+  assert.ok(collectText(dockRenderer.toJSON()).includes('1 封待确认发送'));
+  assert.ok(collectText(dockRenderer.toJSON()).includes('需求评审'));
+  await act(async () => {
+    dockRenderer.root.findByProps({ 'aria-label': '移除关联邮件' }).props.onClick();
+  });
+  assert.equal(snap.linkedContext, null);
+  await act(async () => { dockRenderer.unmount(); });
+
+  let paneRenderer;
+  await act(async () => { paneRenderer = TestRenderer.create(React.createElement(exports.MailRightPane, { store })); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  assert.ok(collectText(paneRenderer.toJSON()).includes('请确认评审时间。'));
+  const textarea = paneRenderer.root.findByProps({ 'aria-label': '快速回复正文' });
+  await act(async () => { textarea.props.onChange({ target: { value: '收到，明天下午确认。' } }); });
+  await act(async () => {
+    paneRenderer.root.findAllByType('button').find((b) => collectText(b) === '发送回复').props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  assert.ok(paneRenderer.root.findByProps({ 'data-testid': 'fmail-right-pane-confirm' }));
+  await act(async () => {
+    paneRenderer.root.findAllByType('button').find((b) => collectText(b) === '确认发送').props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.ok(calls.some((c) => c.path === '/drafts/dr_rp1/send' && c.body?.expectedDigest === 'dig2'));
+  assert.ok(calls.some((c) => c.path === '/confirmations/cnf_rp1/confirm' && c.body?.expectedDigest === 'dig2'));
+  assert.equal(openedRight.length, 0);
+  await act(async () => { paneRenderer.unmount(); });
+  assert.ok(Array.isArray(navs));
+});
+
+test('Wave D: MailChatCards supports knowledge draft, briefing todo confirm, peer-gated lookup, and right-pane routing', async () => {
+  const { exports } = loadClient();
+  const calls = [];
+  const rightCalls = [];
+  const store = {
+    getSnapshot: () => ({ initialized: true, iamDenied: false, offline: false, bootstrap: null, statusMessage: '' }),
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    requestNavigation: () => {},
+    openMailPanel: () => true,
+    openRightPane: (target) => { rightCalls.push(target); return true; },
+    apiFetch: async (path, init = {}) => {
+      calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (path === '/entities/dop/lookup') {
+        return { ok: true, status: 200, data: { title: '预算需求', status: '评审中' } };
+      }
+      return { ok: true, status: 200, data: { ok: true } };
+    },
+  };
+
+  let ctxRenderer;
+  await act(async () => {
+    ctxRenderer = TestRenderer.create(React.createElement(exports.MailToolViewCard, {
+      store,
+      phase: 'result',
+      block: {
+        meta: {
+          kind: 'mail-context',
+          messageId: 'm_d1',
+          folderId: 'inbox',
+          subject: '预算需求评审',
+          messageCount: 1,
+          entities: [
+            { kind: 'dop_req', value: 'REQ-100', label: 'REQ-100' },
+            { kind: 'gitee_ref', value: 'org/repo#12', label: 'org/repo#12', repo: 'org/repo', number: 12 },
+          ],
+          peers: { dop: true, gitee: false },
+        },
+      },
+    }));
+  });
+  const ctxText = collectText(ctxRenderer.toJSON());
+  assert.ok(ctxText.includes('REQ-100'), 'enabled dop peer entity is rendered');
+  assert.equal(ctxText.includes('org/repo#12'), false, 'disabled gitee peer entity is hidden');
+  await act(async () => {
+    ctxRenderer.root.findAllByType('button').find((b) => collectText(b) === 'REQ-100').props.onClick();
+    await Promise.resolve();
+  });
+  assert.ok(collectText(ctxRenderer.toJSON()).includes('预算需求 · 评审中'));
+  await act(async () => {
+    ctxRenderer.root.findAllByType('button').find((b) => collectText(b) === '存为知识草稿').props.onClick();
+    await Promise.resolve();
+  });
+  assert.ok(calls.some((c) => c.path === '/knowledge/from-message' && c.body?.messageId === 'm_d1'));
+  await act(async () => {
+    ctxRenderer.root.findAllByType('button').find((b) => collectText(b) === '查看原邮件').props.onClick();
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(rightCalls)), [{ mode: 'read', messageId: 'm_d1', folderId: 'inbox' }]);
+  await act(async () => { ctxRenderer.unmount(); });
+
+  let briefRenderer;
+  await act(async () => {
+    briefRenderer = TestRenderer.create(React.createElement(exports.MailToolViewCard, {
+      store,
+      phase: 'result',
+      block: {
+        meta: {
+          kind: 'mail-briefing',
+          headline: '今日 1 项重点',
+          persistedRunId: null,
+          topActions: [{ messageId: 'm_b1', folderId: 'inbox', title: '确认预算版本', level: 'P0', deadline: '2026-12-30' }],
+        },
+      },
+    }));
+  });
+  await act(async () => {
+    briefRenderer.root.findAllByType('button').find((b) => collectText(b) === '转待办').props.onClick();
+  });
+  assert.equal(calls.some((c) => c.path === '/todos'), false, 'must wait for inline confirm');
+  await act(async () => {
+    briefRenderer.root.findAllByType('button').find((b) => collectText(b) === '确认转待办').props.onClick();
+    await Promise.resolve();
+  });
+  assert.ok(calls.some((c) => c.path === '/todos' && c.body?.messageId === 'm_b1' && c.body?.provenance === 'briefing'));
+  assert.ok(collectText(briefRenderer.toJSON()).includes('已转待办'));
+  await act(async () => { briefRenderer.unmount(); });
+});
+
+test('MailRightPane: save draft followed by send reply does not duplicate reply text or quote', async () => {
+  const { exports } = loadClient();
+  const calls = [];
+  let rev = 1;
+  const origQuote = '> 原始邮件引用内容';
+  const snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      bound: true,
+      unreadCount: 0,
+      auth: { state: 'connected', reason: 'ok' },
+    },
+    rightPaneTarget: { mode: 'reply', messageId: 'm_rp_dup', folderId: 'inbox' },
+  };
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => snap.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    requestNavigation: () => {},
+    openMailPanel: () => true,
+    openRightPane: () => true,
+    apiFetch: async (path, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ path, method: init.method ?? 'GET', body });
+      if (path === '/messages/m_rp_dup') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            id: 'm_rp_dup',
+            folderId: 'inbox',
+            spamState: 'clean',
+            isRead: true,
+            from: { name: '张三', email: addr('zhang') },
+            to: [],
+            cc: [],
+            subject: '报价确认',
+            receivedAt: '2026-12-29T02:00:00.000Z',
+            bodyView: { kind: 'text', text: '请确认最新报价。' },
+          },
+        };
+      }
+      if (path === '/drafts' && init.method === 'POST') {
+        return { ok: true, status: 201, data: { draftId: 'dr_dup1', revision: rev, draftDigest: `dig_${rev}` } };
+      }
+      if (path === '/drafts/dr_dup1' && (!init.method || init.method === 'GET')) {
+        return { ok: true, status: 200, data: { draftId: 'dr_dup1', kind: 'reply', revision: rev, state: 'active', to: [addr('zhang')], cc: [], bcc: [], subject: 'Re: 报价确认', text: origQuote, draftDigest: `dig_${rev}` } };
+      }
+      if (path === '/drafts/dr_dup1' && init.method === 'PATCH') {
+        rev += 1;
+        return { ok: true, status: 200, data: { draftId: 'dr_dup1', kind: 'reply', revision: rev, state: 'active', to: [addr('zhang')], cc: [], bcc: [], subject: 'Re: 报价确认', text: body.patch.text, draftDigest: `dig_${rev}` } };
+      }
+      if (path === '/drafts/dr_dup1/send') {
+        return { ok: true, status: 202, data: { sendJobId: 'sj_dup1', state: 'pending_undo', cancelBefore: null } };
+      }
+      return { ok: true, status: 200, data: { ok: true } };
+    },
+  };
+
+  let renderer;
+  await act(async () => { renderer = TestRenderer.create(React.createElement(exports.MailRightPane, { store })); });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  const replyLine = '收到，明天下午确认。';
+  const textarea = renderer.root.findByProps({ 'aria-label': '快速回复正文' });
+  await act(async () => { textarea.props.onChange({ target: { value: replyLine } }); });
+  await act(async () => {
+    renderer.root.findAllByType('button').find((b) => collectText(b) === '保存草稿').props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => { await Promise.resolve(); });
+  await act(async () => {
+    renderer.root.findAllByType('button').find((b) => collectText(b) === '发送回复').props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  const patches = calls.filter((c) => c.path === '/drafts/dr_dup1' && c.method === 'PATCH');
+  assert.equal(patches.length, 2, 'save + send should issue two PATCH requests');
+  const secondText = String(patches[1].body?.patch?.text ?? '');
+  assert.equal(secondText.split(replyLine).length - 1, 1, 'reply text must appear exactly once');
+  assert.equal(secondText.split(origQuote).length - 1, 1, 'original quote must appear exactly once');
+  assert.equal(patches[1].body?.expectedRevision, 2);
+
+  const sendCall = calls.find((c) => c.path === '/drafts/dr_dup1/send');
+  assert.ok(sendCall, 'POST /drafts/dr_dup1/send must be called');
+  assert.equal(sendCall.body?.expectedRevision, 3);
+  assert.equal(sendCall.body?.expectedDigest, 'dig_3');
+  await act(async () => { renderer.unmount(); });
+});

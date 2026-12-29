@@ -50,9 +50,9 @@
 }
 
 .fmail-root .fmail-modal-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 40;
+  z-index: var(--fui-z-modal, 1000);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -279,6 +279,13 @@
   flex-wrap: wrap;
   gap: 4px 8px;
   min-width: 0;
+}
+
+.fmail-root .fmail-job-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .fmail-root .fmail-job-subject {

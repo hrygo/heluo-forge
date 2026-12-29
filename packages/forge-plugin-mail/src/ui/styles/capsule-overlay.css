@@ -97,7 +97,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: flex-start;
-  padding: 16px 16px 68px 240px;
+  padding: 16px 16px 68px clamp(16px, 4vw, 48px);
   pointer-events: auto;
   background: color-mix(in srgb, var(--dsw-alias-bg-mask-1) 24%, transparent);
 }

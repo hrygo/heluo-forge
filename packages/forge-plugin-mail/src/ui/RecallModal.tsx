@@ -16,9 +16,22 @@ const RECALL_STATE_META: Record<MailRecallRequest['state'], { label: string; ton
   submitting: { label: '正在发起撤回…', tone: 'idle' },
   recalled: { label: '已完成撤回请求', tone: 'ok' },
   failed: { label: '撤回失败', tone: 'error' },
+  failed_known: { label: '撤回失败', tone: 'error' },
   recall_unverified: { label: '结果待核验 — 请在企业邮箱确认', tone: 'warn' },
   cancelled: { label: '已取消', tone: 'idle' },
 };
+
+function isRecallFailureState(state: MailRecallRequest['state'] | undefined): boolean {
+  return state === 'failed' || state === 'failed_known';
+}
+
+function isRecallTerminalState(state: MailRecallRequest['state'] | undefined): boolean {
+  return state === 'recalled'
+    || state === 'failed'
+    || state === 'failed_known'
+    || state === 'recall_unverified'
+    || state === 'cancelled';
+}
 
 function recipientStatusText(status: number, label?: string): string {
   if (label) return label;
@@ -40,13 +53,31 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
 
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelRef = React.useRef<HTMLButtonElement | null>(null);
+  const onRecallUpdatedRef = React.useRef(onRecallUpdated);
+  onRecallUpdatedRef.current = onRecallUpdated;
 
   React.useEffect(() => {
-    if (open) {
-      setErrorText('');
-      setResult(message.recall ?? null);
-    }
-  }, [message.id, message.recall, open]);
+    if (!open) return undefined;
+    setErrorText('');
+    const initial = message.recall ?? null;
+    setResult(initial);
+    if (isRecallTerminalState(initial?.state)) return undefined;
+    let cancelled = false;
+    void store.apiFetch<{ items?: MailRecallRequest[] }>(
+      `/recall-requests?messageId=${encodeURIComponent(message.id)}&limit=5`,
+    ).then((res) => {
+      if (cancelled || !res.ok || !Array.isArray(res.data?.items) || res.data.items.length === 0) return;
+      const latest = res.data.items[0];
+      if (!latest?.id) return;
+      setResult(latest);
+      onRecallUpdatedRef.current(latest);
+    }).catch(() => {
+      // Non-fatal: user can still initiate recall safely.
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [message.id, message.recall, open, store]);
 
   useModalFocus(open, dialogRef, cancelRef, () => {
     if (!submitting) onClose();
@@ -54,9 +85,8 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
 
   if (!open) return null;
 
-  const isTerminal = result?.state === 'recalled'
-    || result?.state === 'failed'
-    || result?.state === 'recall_unverified';
+  const isTerminal = isRecallTerminalState(result?.state);
+  const hasPendingApproval = result?.state === 'pending_approval' && Boolean(result.id);
   const toList = Array.isArray(message.to) ? message.to.map(String).filter(Boolean) : [];
   const stateMeta = result ? RECALL_STATE_META[result.state] : null;
 
@@ -65,20 +95,26 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
     setSubmitting(true);
     setErrorText('');
     try {
-      const createRes = await store.apiFetch<MailRecallRequest>(
-        `/messages/${encodeURIComponent(message.id)}/recall-requests`,
-        { method: 'POST', body: JSON.stringify({}) },
-      );
-      if (!createRes.ok) {
-        setErrorText(
-          createRes.code === 'STALE_REVISION'
-            ? '该邮件已有撤回结果，无需重复发起。'
-            : '当前无法发起撤回请求，请稍后重试。',
+      let activeRecord: MailRecallRequest | null = hasPendingApproval ? result : null;
+      if (!activeRecord) {
+        const createRes = await store.apiFetch<MailRecallRequest>(
+          `/messages/${encodeURIComponent(message.id)}/recall-requests`,
+          { method: 'POST', body: JSON.stringify({}) },
         );
-        return;
+        if (!createRes.ok) {
+          setErrorText(
+            createRes.code === 'STALE_REVISION'
+              ? '该邮件已有撤回结果，无需重复发起。'
+              : '当前无法发起撤回请求，请稍后重试。',
+          );
+          return;
+        }
+        activeRecord = createRes.data;
+        setResult(activeRecord);
+        onRecallUpdated(activeRecord);
       }
       const confirmRes = await store.apiFetch<MailRecallRequest>(
-        `/recall-requests/${encodeURIComponent(createRes.data.id)}/confirm`,
+        `/recall-requests/${encodeURIComponent(activeRecord.id)}/confirm`,
         { method: 'POST', body: JSON.stringify({}) },
       );
       if (confirmRes.ok) {
@@ -93,6 +129,27 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
         );
       } else {
         setErrorText('撤回请求未能确认结果，请稍后刷新已发送列表核对，切勿盲目重复撤回。');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelPending = async () => {
+    if (submitting || !hasPendingApproval || !result) return;
+    setSubmitting(true);
+    setErrorText('');
+    try {
+      const cancelRes = await store.apiFetch<MailRecallRequest>(
+        `/recall-requests/${encodeURIComponent(result.id)}/cancel`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      if (cancelRes.ok) {
+        setResult(cancelRes.data);
+        onRecallUpdated(cancelRes.data);
+        store.announce('已取消撤回申请');
+      } else {
+        setErrorText('取消撤回申请失败，请稍后重试。');
       }
     } finally {
       setSubmitting(false);
@@ -127,7 +184,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
         {result && stateMeta ? (
           <div
             className={
-              result.state === 'failed'
+              isRecallFailureState(result.state)
                 ? 'fmail-danger-note'
                 : result.state === 'recalled'
                   ? 'fmail-confirm-summary'
@@ -163,6 +220,16 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
           >
             {isTerminal ? '关闭' : '取消'}
           </button>
+          {hasPendingApproval ? (
+            <button
+              type="button"
+              className="fmail-btn"
+              disabled={submitting}
+              onClick={() => void handleCancelPending()}
+            >
+              取消撤回申请
+            </button>
+          ) : null}
           {!isTerminal ? (
             <button
               type="button"

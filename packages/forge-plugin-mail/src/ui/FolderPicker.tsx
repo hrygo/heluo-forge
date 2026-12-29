@@ -9,6 +9,7 @@ import {
   IconSpamShield,
   IconTrash,
 } from './icons.tsx';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import type { MailFolder } from './types.ts';
 
 export interface FolderPickerProps {
@@ -42,6 +43,13 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const listboxId = React.useId();
+  const menuStyle = useFixedPopoverStyle(open, triggerRef, {
+    align: 'left',
+    minWidth: 210,
+    maxWidth: 320,
+    zIndex: 100,
+    gap: 4,
+  });
   const active = folders.find((folder) => folder.id === activeFolderId) ?? folders[0];
   const options = folders;
 
@@ -121,6 +129,7 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
           ref={menuRef}
           id={listboxId}
           className="fmail-folder-menu"
+          style={menuStyle}
           role="listbox"
           aria-label="选择文件夹"
           onKeyDown={onMenuKeyDown}

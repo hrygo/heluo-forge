@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconX } from './icons.tsx';
 import { mergeRecipientValues, normalizeRecipientAddress, parseRecipientInput } from './recipient-utils.ts';
 import type { MailSharedStore, SuggestCandidate } from './types.ts';
 
@@ -175,7 +176,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
           ? { top: 'auto', bottom: `${Math.max(8, containerHeight - relTop + 4)}px` }
           : { top: `${relBottom + 4}px`, bottom: 'auto' }),
         maxHeight: `${maxHeight}px`,
-        zIndex: 60,
+        zIndex: 100,
       });
     };
     updatePosition();
@@ -294,7 +295,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
     }
-  }, [contextEmails, store, values]);
+  }, [contextEmails, store]);
 
   React.useEffect(() => {
     if (!open || composing) return;
@@ -393,9 +394,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
                 title={`移除 ${email}`}
                 onClick={() => removeAddress(email)}
               >
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
+                <IconX size={12} />
               </button>
             </span>
           ))}
@@ -427,7 +426,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             role="combobox"
             aria-haspopup="listbox"
             aria-autocomplete="list"
-            aria-expanded={open && visibleCandidates.length > 0}
+            aria-expanded={menuVisible}
             aria-controls={listboxId}
             aria-activedescendant={activeCandidate ? `${inputId}-option-${safeActiveIndex}` : undefined}
             aria-invalid={error ? true : undefined}
@@ -442,10 +441,13 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
                   return;
                 }
                 const parsed = parseRecipientInput(queryRef.current);
+                const rawPending = queryRef.current.trim();
                 if (parsed.valid.length > 0 && parsed.invalid.length === 0) {
                   commitText(queryRef.current, false);
-                } else if (parsed.invalid.length > 0 && queryRef.current.includes('@')) {
+                } else if (parsed.invalid.length > 0 && rawPending.includes('@')) {
                   setError('邮箱格式不正确，请检查地址后重试');
+                } else if (rawPending !== '') {
+                  setError('未选中联系人，请从列表选择或输入完整邮箱');
                 }
                 setOpen(false);
               }, 150);

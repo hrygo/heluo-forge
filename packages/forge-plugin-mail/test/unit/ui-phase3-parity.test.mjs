@@ -151,9 +151,12 @@ test('RecallModal focuses Cancel first and displays conservative recall_unverifi
   const { RecallModal } = loadClient();
   const calls = [];
   const store = makeStore(async (path, init) => {
-    calls.push({ path, method: init?.method });
+    calls.push({ path, method: init?.method ?? 'GET' });
+    if (path.startsWith('/recall-requests?')) {
+      return { ok: true, status: 200, data: { items: [] } };
+    }
     if (path.endsWith('/recall-requests')) {
-      return { ok: true, status: 201, data: { id: 'rcl_1', messageId: 'm_out', state: 'pending_approval', recipientsResult: [], errorCode: null, requestedAt: '', updatedAt: '' } };
+      return { ok: true, status: 201, data: { id: 'rcl_1', messageId: 'm_out', state: 'pending_approval', recipientsResult: [], errorCode: null, createdAt: '', updatedAt: '' } };
     }
     if (path.endsWith('/rcl_1/confirm')) {
       return {
@@ -165,7 +168,7 @@ test('RecallModal focuses Cancel first and displays conservative recall_unverifi
           state: 'recall_unverified',
           recipientsResult: [{ emailAddress: addr('bob'), status: 2 }],
           errorCode: 'RECALL_AMBIGUOUS',
-          requestedAt: '',
+          createdAt: '',
           updatedAt: '',
         },
       };
@@ -203,11 +206,88 @@ test('RecallModal focuses Cancel first and displays conservative recall_unverifi
   assert.equal(confirmBtn.props['data-variant'], 'danger');
 
   await act(async () => { confirmBtn.props.onClick(); });
-  assert.equal(calls.length, 2);
-  assert.equal(updated.length, 1);
-  assert.equal(updated[0].state, 'recall_unverified');
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(updated.length, 2);
+  assert.equal(updated[0].state, 'pending_approval');
+  assert.equal(updated[1].state, 'recall_unverified');
   assert.ok(collectText(renderer.toJSON()).includes('结果待核验 — 请在企业邮箱确认'));
   await act(async () => { renderer.unmount(); });
+});
+
+test('RecallModal handles failed_known as terminal and can cancel orphan pending_approval', async () => {
+  const { RecallModal } = loadClient();
+  const calls = [];
+  const store = makeStore(async (path, init) => {
+    calls.push({ path, method: init?.method ?? 'GET' });
+    if (path.startsWith('/recall-requests?')) {
+      return {
+        ok: true,
+        status: 200,
+        data: { items: [{ id: 'rcl_orphan', messageId: 'm_out2', state: 'pending_approval', recipientsResult: [], errorCode: null, createdAt: '', updatedAt: '' }] },
+      };
+    }
+    if (path.endsWith('/rcl_orphan/cancel')) {
+      return { ok: true, status: 200, data: { id: 'rcl_orphan', messageId: 'm_out2', state: 'cancelled', recipientsResult: [], errorCode: null, createdAt: '', updatedAt: '' } };
+    }
+    return { ok: false, status: 404, code: 'NOT_FOUND' };
+  });
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(RecallModal, {
+      open: true,
+      message: {
+        id: 'm_out2',
+        folderId: 'sent',
+        spamState: 'clean',
+        direction: 'outbound',
+        isRead: true,
+        from: { name: 'Alice', email: addr('alice') },
+        to: [addr('bob')],
+        cc: [],
+        subject: '周报2',
+        receivedAt: '2026-12-29T01:00:00.000Z',
+        bodyView: { kind: 'text', text: 'body' },
+      },
+      store,
+      onClose() {},
+      onRecallUpdated() {},
+    }));
+  });
+  const cancelPendingBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '取消撤回申请');
+  assert.ok(cancelPendingBtn, 'orphan pending_approval exposes cancel button');
+  await act(async () => { cancelPendingBtn.props.onClick(); });
+  assert.ok(calls.some((c) => c.path.endsWith('/rcl_orphan/cancel') && c.method === 'POST'));
+  assert.ok(collectText(renderer.toJSON()).includes('已取消'));
+  await act(async () => { renderer.unmount(); });
+
+  let failedRenderer;
+  await act(async () => {
+    failedRenderer = TestRenderer.create(React.createElement(RecallModal, {
+      open: true,
+      message: {
+        id: 'm_out3',
+        folderId: 'sent',
+        spamState: 'clean',
+        direction: 'outbound',
+        isRead: true,
+        from: { name: 'Alice', email: addr('alice') },
+        to: [addr('bob')],
+        cc: [],
+        subject: '周报3',
+        receivedAt: '2026-12-29T01:00:00.000Z',
+        bodyView: { kind: 'text', text: 'body' },
+        recall: { id: 'rcl_f', messageId: 'm_out3', state: 'failed_known', recipientsResult: [], errorCode: 'REJECTED', createdAt: '', updatedAt: '' },
+      },
+      store,
+      onClose() {},
+      onRecallUpdated() {},
+    }));
+  });
+  assert.ok(collectText(failedRenderer.toJSON()).includes('撤回失败'));
+  assert.equal(failedRenderer.root.findAllByType('button').find((b) => collectText(b) === '确认撤回'), undefined);
+  await act(async () => { failedRenderer.unmount(); });
 });
 
 test('Reader shows interactive attachments, outbound recall button, snooze badge, and rich thread timeline', async () => {

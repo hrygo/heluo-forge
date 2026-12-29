@@ -44,6 +44,7 @@ export function DraftsPanel({
 }: DraftsPanelProps) {
   const [expandedRecipients, setExpandedRecipients] = React.useState<Record<string, boolean>>({});
   const [pendingResolve, setPendingResolve] = React.useState<{ draftId: string; resolution: SendJobResolution } | null>(null);
+  const [pendingDiscardId, setPendingDiscardId] = React.useState<string | null>(null);
   const [localResolvingId, setLocalResolvingId] = React.useState<string | null>(null);
   const resolveInFlightRef = React.useRef<string | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
@@ -127,7 +128,7 @@ export function DraftsPanel({
                     <span className="fmail-draft-meta">
                       <span className="fmail-badge">{KIND_LABEL[item.kind] ?? item.kind}</span>{' '}
                       {locked ? <span className="fmail-badge" data-tone={isFailedLock ? 'danger' : 'warn'}>{lockLabel}</span> : null}
-                      {item.toSummary && (!multiRecipients || recipientsOpen) ? ` 致：${item.toSummary}` : ''}
+                      {item.toSummary ? ` 致：${recipientsOpen ? item.toSummary : item.toSummary}` : ''}
                       {locked ? (canResolveLock ? ' · 可人工解锁或清理' : ' · 暂不可编辑') : ' · 点击继续编辑'}
                     </span>
                   </button>
@@ -139,7 +140,7 @@ export function DraftsPanel({
                         aria-expanded={recipientsOpen}
                         onClick={() => setExpandedRecipients((prev) => ({ ...prev, [item.draftId]: !prev[item.draftId] }))}
                       >
-                        {recipientsOpen ? '收起收件人' : item.toSummary?.match(/等\s\d+\s人/u)?.[0] ?? '收件人'}
+                        {recipientsOpen ? '收起详情' : item.toSummary?.match(/等\s\d+\s人/u)?.[0] ?? '收件人'}
                       </button>
                     ) : null}
                     {canResolveLock ? (
@@ -174,16 +175,41 @@ export function DraftsPanel({
                       </>
                     ) : null}
                     {!locked && onDiscard ? (
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        data-variant="ghost"
-                        disabled={busyDiscard}
-                        aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
-                        onClick={() => onDiscard(item)}
-                      >
-                        {discardingId === item.draftId ? '舍弃中…' : '舍弃草稿'}
-                      </button>
+                      pendingDiscardId === item.draftId ? (
+                        <>
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            data-variant="danger"
+                            disabled={busyDiscard}
+                            onClick={() => {
+                              setPendingDiscardId(null);
+                              onDiscard(item);
+                            }}
+                          >
+                            {discardingId === item.draftId ? '舍弃中…' : '确认舍弃'}
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            disabled={busyDiscard}
+                            onClick={() => setPendingDiscardId(null)}
+                          >
+                            取消
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="ghost"
+                          disabled={busyDiscard}
+                          aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
+                          onClick={() => setPendingDiscardId(item.draftId)}
+                        >
+                          {discardingId === item.draftId ? '舍弃中…' : '舍弃草稿'}
+                        </button>
+                      )
                     ) : null}
                   </div>
                   {activeConfirm && onResolveLockedDraft ? (

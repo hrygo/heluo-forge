@@ -4,6 +4,7 @@ import type { MailSharedStore, MailTemplateItem } from './types.ts';
 
 export interface TemplatesPanelProps {
   store: MailSharedStore;
+  onOpenSettings?: () => void;
 }
 
 function previewPlaceholders(raw: string, senderEmail: string): string {
@@ -13,7 +14,7 @@ function previewPlaceholders(raw: string, senderEmail: string): string {
     .replace(/\{\{\s*sender\s*\}\}/gu, senderEmail || '发件人');
 }
 
-export function TemplatesPanel({ store }: TemplatesPanelProps) {
+export function TemplatesPanel({ store, onOpenSettings }: TemplatesPanelProps) {
   const [builtin, setBuiltin] = React.useState<MailTemplateItem[]>([]);
   const [custom, setCustom] = React.useState<MailTemplateItem[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -22,9 +23,16 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
   const [subjectPrefix, setSubjectPrefix] = React.useState('');
   const [bodyTemplate, setBodyTemplate] = React.useState('');
   const [editing, setEditing] = React.useState<MailTemplateItem | null>(null);
+  const [expandedBuiltinId, setExpandedBuiltinId] = React.useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
+
+  const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+      e.preventDefault();
+    }
+  };
 
   const senderEmail = store.getSnapshot?.().bootstrap?.auth?.email ?? '';
 
@@ -125,6 +133,11 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
           </h3>
           <p className="fmail-wb-item-meta">支持 &#123;&#123;date&#125;&#125; 与 &#123;&#123;sender&#125;&#125; 占位符；写信时可一键套用且不会重复叠加签名。</p>
         </div>
+        {onOpenSettings ? (
+          <button type="button" className="fmail-inline-link" onClick={onOpenSettings}>
+            前往「设置 → 小原邮件」编辑个人签名
+          </button>
+        ) : null}
       </div>
 
       <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSubmit(e)}>
@@ -135,6 +148,7 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
             placeholder="模板名称（如：项目周报）"
             maxLength={60}
             value={name}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setName(e.target.value)}
           />
           <input
@@ -143,6 +157,7 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
             placeholder="主题前缀（可选）"
             maxLength={40}
             value={subjectPrefix}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setSubjectPrefix(e.target.value)}
           />
           <input
@@ -151,6 +166,7 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
             placeholder="模板说明（可选）"
             maxLength={160}
             value={description}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
@@ -257,15 +273,51 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
           <div className="fmail-wb-section">
             <h4 className="fmail-wb-card-title">内置模板（只读 · {builtin.length}）</h4>
             <ul className="fmail-wb-list" role="list">
-              {builtin.map((tpl) => (
+              {builtin.map((tpl) => {
+                const isExpanded = expandedBuiltinId === tpl.id;
+                return (
                 <li key={tpl.id} className="fmail-wb-item">
                   <div className="fmail-wb-item-main">
-                    <span className="fmail-wb-item-title">{tpl.name}</span>
+                    <span className="fmail-wb-item-title">
+                      {tpl.name}{' '}
+                      <span className="fmail-badge">内置</span>
+                    </span>
                     <span className="fmail-wb-item-meta">{tpl.description}</span>
+                    {isExpanded && tpl.bodyTemplate ? (
+                      <pre className="fmail-lightbox-text">{previewPlaceholders(tpl.bodyTemplate, senderEmail)}</pre>
+                    ) : null}
                   </div>
-                  <span className="fmail-badge">内置</span>
+                  <div className="fmail-batch-actions">
+                    {tpl.bodyTemplate ? (
+                      <>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          onClick={() => setExpandedBuiltinId((prev) => (prev === tpl.id ? null : tpl.id))}
+                        >
+                          {isExpanded ? '收起预览' : '预览'}
+                        </button>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={busy}
+                          onClick={() => {
+                            setEditing(null);
+                            setName(`${tpl.name}（副本）`.slice(0, 60));
+                            setDescription(tpl.description ?? '');
+                            setSubjectPrefix(tpl.subjectPrefix ?? '');
+                            setBodyTemplate(tpl.bodyTemplate ?? '');
+                            store.announce('已填入新建表单，可修改后保存为自定义模板');
+                          }}
+                        >
+                          复制为自定义
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </div>
         </>

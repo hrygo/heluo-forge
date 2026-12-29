@@ -15,7 +15,7 @@
   --fmail-surface: var(--dsw-alias-bg-layer-1);
   --fmail-surface-recessed: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, var(--dsw-alias-bg-base));
   --fmail-surface-subtle: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-1));
-  --fmail-skeleton: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--dsw-alias-bg-layer-1));
+  --fmail-skeleton: var(--dsw-alias-bg-skeleton);
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
   --fmail-backdrop: var(--dsw-alias-bg-mask-1);
   --fmail-border-subtle: var(--dsw-alias-border-l2);
@@ -34,16 +34,16 @@
   --fmail-accent-text: var(--dsw-alias-label-primary-foreground);
   --fmail-button-primary: var(--dsw-alias-button-primary-fill);
   --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);
-  --fmail-hover: var(--dsw-alias-button-floating-hover);
+  --fmail-hover: var(--dsw-alias-interactive-bg-hover);
   --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
   --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
   --fmail-warn-text: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
   --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
-  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
-  --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);
+  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);
   --fmail-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
   --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, transparent);
-  --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
+  --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
   --fmail-success-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
   --fmail-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
   --fmail-focus-width: var(--dsw-focus-ring-width);
@@ -78,6 +78,19 @@
   .fmail-root,
   .fmail-settings {
     --fmail-hairline: 1px;
+    --fmail-border: var(--dsw-alias-border-l2);
+    --fmail-border-strong: var(--dsw-alias-border-l3);
+  }
+}
+
+@media (pointer: coarse) {
+  .fmail-root .fmail-chip-remove,
+  .fmail-root .fmail-entity-pill,
+  .fmail-root .fmail-filter-pill,
+  .fmail-root .fmail-filter-trigger,
+  .fmail-root .fmail-prio-chip {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 

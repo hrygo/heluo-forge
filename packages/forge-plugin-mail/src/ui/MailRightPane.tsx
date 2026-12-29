@@ -1,0 +1,462 @@
+import * as React from 'react';
+import { formatDlpRuleLabel } from './dlp-labels.ts';
+import { EmptyReaderIllustration, IconMail, IconSend } from './icons.tsx';
+import type { DraftSnapshot, MailDetail, MailSharedStore, SendChallenge, SendJobSnapshot } from './types.ts';
+
+export interface MailRightPaneProps {
+  store: MailSharedStore;
+  sessionId?: string | null;
+}
+
+function formatSender(detail: MailDetail): string {
+  const name = detail.from?.name?.trim();
+  const email = detail.from?.email?.trim();
+  if (name && email && name !== email) return `${name} <${email}>`;
+  return name || email || '未知发件人';
+}
+
+function formatTime(iso: string | undefined): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+function bodyTextOf(detail: MailDetail): string {
+  if (detail.bodyView.kind === 'text') return detail.bodyView.text || '（无正文内容）';
+  return detail.bodyView.sanitizedHtml
+    .replace(/<style[\s\S]*?<\/style>/giu, ' ')
+    .replace(/<script[\s\S]*?<\/script>/giu, ' ')
+    .replace(/<br\s*\/?>/giu, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6])>/giu, '\n')
+    .replace(/<[^>]+>/gu, '')
+    .replace(/&nbsp;/gu, ' ')
+    .replace(/&lt;/gu, '<')
+    .replace(/&gt;/gu, '>')
+    .replace(/&amp;/gu, '&')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim() || '（无正文内容）';
+}
+
+function makeKey(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Compact S2 right-docked pane for reading a message and composing a controlled
+ * reply directly beside the active chat conversation. All sends still go through
+ * the full SendGate (`/drafts` + `/drafts/:id/send` + `/confirmations/:id/confirm`).
+ */
+export function MailRightPane({ store }: MailRightPaneProps) {
+  const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  const [detail, setDetail] = React.useState<MailDetail | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [errorText, setErrorText] = React.useState('');
+  const [replyOpen, setReplyOpen] = React.useState(false);
+  const [replyDraft, setReplyDraft] = React.useState<DraftSnapshot | null>(null);
+  const [replyText, setReplyText] = React.useState('');
+  const [saving, setSaving] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [notice, setNotice] = React.useState('');
+  const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
+  const [confirmation, setConfirmation] = React.useState<{
+    confirmationId: string;
+    challenges: SendChallenge[];
+    digest: string;
+  } | null>(null);
+  const reqSeqRef = React.useRef(0);
+  const replyBaseQuoteRef = React.useRef('');
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+
+  const target = snap.rightPaneTarget ?? null;
+  const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === 'connected';
+
+  const loadMessage = React.useCallback(async (messageId: string, openReply: boolean) => {
+    const seq = ++reqSeqRef.current;
+    setLoading(true);
+    setErrorText('');
+    setDetail(null);
+    setReplyDraft(null);
+    setReplyText('');
+    replyBaseQuoteRef.current = '';
+    setConfirmation(null);
+    setNotice('');
+    setReplyOpen(openReply);
+    try {
+      const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(messageId)}`);
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
+      if (res.ok) {
+        setDetail(res.data);
+      } else {
+        setErrorText(res.code === 'NOT_FOUND' ? '未找到指定邮件。' : '加载邮件失败，请稍后重试。');
+      }
+    } finally {
+      if (mountedRef.current && seq === reqSeqRef.current) setLoading(false);
+    }
+  }, [store]);
+
+  React.useEffect(() => {
+    if (!isConnected || !target?.messageId) {
+      reqSeqRef.current += 1;
+      setDetail(null);
+      setErrorText('');
+      setLoading(false);
+      setReplyOpen(false);
+      setReplyDraft(null);
+      replyBaseQuoteRef.current = '';
+      setConfirmation(null);
+      return;
+    }
+    void loadMessage(target.messageId, target.mode === 'reply');
+  }, [isConnected, loadMessage, target?.messageId, target?.mode]);
+
+  const ensureReplyDraft = async (): Promise<DraftSnapshot | null> => {
+    if (!detail) return null;
+    if (replyDraft) return replyDraft;
+    const createRes = await store.apiFetch<{ draftId: string; revision: number; draftDigest: string }>('/drafts', {
+      method: 'POST',
+      body: JSON.stringify({
+        kind: 'reply',
+        sourceMessageId: detail.id,
+        to: [],
+        cc: [],
+        bcc: [],
+        subject: '',
+        text: '',
+      }),
+    });
+    if (!createRes.ok) {
+      setNotice('创建回复草稿失败，请稍后重试。');
+      setNoticeTone('error');
+      return null;
+    }
+    const getRes = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(createRes.data.draftId)}`);
+    if (!getRes.ok) {
+      setNotice('加载回复草稿失败，请稍后重试。');
+      setNoticeTone('error');
+      return null;
+    }
+    replyBaseQuoteRef.current = getRes.data.text;
+    setReplyDraft(getRes.data);
+    return getRes.data;
+  };
+
+  const handleSaveReplyDraft = async (options?: { silent?: boolean }): Promise<DraftSnapshot | null> => {
+    if (!detail || saving) return null;
+    setSaving(true);
+    setNotice('');
+    try {
+      const base = await ensureReplyDraft();
+      if (!base) return null;
+      const baseQuote = replyBaseQuoteRef.current;
+      const mergedText = replyText.trim()
+        ? (baseQuote ? `${replyText}\n\n${baseQuote}`.trimEnd() : replyText.trimEnd())
+        : baseQuote;
+      const patchRes = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(base.draftId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          expectedRevision: base.revision,
+          patch: {
+            to: base.to,
+            cc: base.cc,
+            bcc: base.bcc,
+            subject: base.subject,
+            text: mergedText,
+          },
+        }),
+      });
+      if (!patchRes.ok) {
+        setNotice(patchRes.code === 'STALE_REVISION' ? '草稿已在别处更新，请前往工作台继续编辑。' : '保存草稿失败，请稍后重试。');
+        setNoticeTone('error');
+        return null;
+      }
+      setReplyDraft(patchRes.data);
+      if (!options?.silent) {
+        setNotice('已保存回复草稿（未发送）。');
+        setNoticeTone('ok');
+        store.announce('已保存回复草稿');
+      }
+      return patchRes.data;
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  };
+
+  const handleSendReply = async () => {
+    if (!detail || submitting || detail.spamState === 'spam') return;
+    if (!replyText.trim()) {
+      setNotice('请先填写回复内容。');
+      setNoticeTone('error');
+      return;
+    }
+    setSubmitting(true);
+    setNotice('');
+    try {
+      const saved = await handleSaveReplyDraft({ silent: true });
+      if (!saved) return;
+      const sendRes = await store.apiFetch<
+        | { kind: 'job'; sendJobId: string; state: SendJobSnapshot['state']; cancelBefore: string | null }
+        | { kind: 'confirmation'; confirmationId: string; challenges: SendChallenge[] }
+      >(`/drafts/${encodeURIComponent(saved.draftId)}/send`, {
+        method: 'POST',
+        body: JSON.stringify({
+          expectedRevision: saved.revision,
+          expectedDigest: saved.draftDigest,
+          idempotencyKey: makeKey('rp_idk'),
+        }),
+      });
+      if (!sendRes.ok) {
+        setNotice(
+          sendRes.code === 'DLP_BLOCKED'
+            ? '内容命中阻断规则，无法发送。'
+            : sendRes.code === 'SAFETY_UNAVAILABLE'
+              ? '安全检查暂不可用，已阻断发送。'
+              : '发起发送失败，请检查内容后重试。',
+        );
+        setNoticeTone('error');
+        return;
+      }
+      if (sendRes.data.kind === 'confirmation') {
+        setConfirmation({
+          confirmationId: sendRes.data.confirmationId,
+          challenges: sendRes.data.challenges,
+          digest: saved.draftDigest,
+        });
+      } else {
+        setConfirmation(null);
+        setReplyText('');
+        setReplyDraft(null);
+        replyBaseQuoteRef.current = '';
+        setReplyOpen(false);
+        setNotice('已提交发送（可在工作台撤销窗口内取消）。');
+        setNoticeTone('ok');
+        store.announce('已提交回复发送');
+        void store.refreshBootstrap();
+      }
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
+    }
+  };
+
+  const handleConfirmSend = async () => {
+    if (!confirmation || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await store.apiFetch<{ sendJobId: string; state: SendJobSnapshot['state'] }>(
+        `/confirmations/${encodeURIComponent(confirmation.confirmationId)}/confirm`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            expectedDigest: confirmation.digest,
+            idempotencyKey: makeKey('rp_cnf'),
+          }),
+        },
+      );
+      if (res.ok) {
+        setConfirmation(null);
+        setReplyText('');
+        setReplyDraft(null);
+        replyBaseQuoteRef.current = '';
+        setReplyOpen(false);
+        setNotice('已确认并提交发送。');
+        setNoticeTone('ok');
+        store.announce('已确认并提交发送');
+        void store.refreshBootstrap();
+      } else {
+        setConfirmation(null);
+        setNotice('发送确认已失效，请重新发起。');
+        setNoticeTone('error');
+      }
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
+    }
+  };
+
+  const handleCancelConfirmation = async () => {
+    if (!confirmation || submitting) return;
+    setSubmitting(true);
+    try {
+      await store.apiFetch(`/confirmations/${encodeURIComponent(confirmation.confirmationId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setConfirmation(null);
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
+    }
+  };
+
+  const openFullWorkbench = () => {
+    store.requestNavigation?.({
+      view: 'mail',
+      ...(detail
+        ? { messageId: detail.id, folderId: detail.folderId }
+        : target?.messageId
+          ? { messageId: target.messageId, folderId: target.folderId }
+          : {}),
+    });
+    store.openMailPanel?.();
+  };
+
+  return (
+    <div className="fmail-root fmail-right-pane" data-fui-scope="" data-testid="fmail-right-pane">
+      <div className="fmail-right-pane-head">
+        <div className="fmail-title-brand">
+          <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={13} /></span>
+          <h3 className="fmail-right-pane-title">小原邮件速览</h3>
+        </div>
+        <button type="button" className="fmail-btn fmail-btn-compact" onClick={openFullWorkbench}>
+          打开完整工作台
+        </button>
+      </div>
+
+      {!isConnected ? (
+        <div className="fmail-wb-empty">
+          <EmptyReaderIllustration size={48} />
+          <span>请先在工作台或对话卡片中连接企业邮箱。</span>
+          <button type="button" className="fmail-btn" data-variant="primary" onClick={openFullWorkbench}>
+            打开完整工作台
+          </button>
+        </div>
+      ) : !target?.messageId ? (
+        <div className="fmail-wb-empty">
+          <EmptyReaderIllustration size={48} />
+          <span>从对话卡片点击「查看原邮件」或「起草回复」，即可在此侧边对照阅读。</span>
+          <button type="button" className="fmail-btn" onClick={openFullWorkbench}>
+            打开完整工作台
+          </button>
+        </div>
+      ) : loading ? (
+        <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载邮件">
+          <div className="fmail-skeleton-line fmail-skeleton-md" />
+          <div className="fmail-skeleton-line" />
+          <div className="fmail-skeleton-line fmail-skeleton-sm" />
+        </div>
+      ) : errorText ? (
+        <div className="fmail-wb-empty" role="alert">
+          <span>{errorText}</span>
+          <div className="fmail-batch-actions">
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void loadMessage(target.messageId, target.mode === 'reply')}>
+              重试
+            </button>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={openFullWorkbench}>
+              打开完整工作台
+            </button>
+          </div>
+        </div>
+      ) : detail ? (
+        <>
+          <div className="fmail-wb-item-main">
+            <h4 className="fmail-right-pane-title">{detail.subject || '（无主题）'}</h4>
+            <span className="fmail-wb-item-meta">
+              {[formatSender(detail), formatTime(detail.receivedAt)].filter(Boolean).join(' · ')}
+            </span>
+          </div>
+
+          <div className="fmail-batch-actions">
+            {detail.spamState !== 'spam' ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-variant={replyOpen ? undefined : 'primary'}
+                onClick={() => setReplyOpen((prev) => !prev)}
+              >
+                {replyOpen ? '收起回复' : '快速回复'}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              onClick={() => {
+                store.setLinkedContext?.({
+                  messageId: detail.id,
+                  folderId: detail.folderId,
+                  subject: detail.subject || '（无主题）',
+                  spamState: detail.spamState,
+                });
+                store.announce('已设为对话关联上下文');
+              }}
+            >
+              设为关联上下文
+            </button>
+          </div>
+
+          <div className="fmail-right-pane-body">{bodyTextOf(detail)}</div>
+
+          {notice ? (
+            <div className={noticeTone === 'error' ? 'fmail-danger-note' : 'fmail-wb-item-meta'} role="status">
+              {notice}
+            </div>
+          ) : null}
+
+          {replyOpen && detail.spamState !== 'spam' ? (
+            <div className="fmail-right-pane-reply" data-testid="fmail-right-pane-reply">
+              <textarea
+                className="fmail-wb-textarea"
+                aria-label="快速回复正文"
+                placeholder="输入回复内容（⌘Enter / Ctrl+Enter 仅保存草稿）…"
+                value={replyText}
+                onChange={(e) => {
+                  setReplyText(e.target.value);
+                  if (confirmation) setConfirmation(null);
+                }}
+                onKeyDown={(e) => {
+                  if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveReplyDraft();
+                  }
+                }}
+              />
+              {confirmation ? (
+                <div className="fmail-banner fmail-confirm-challenge" role="alert" data-testid="fmail-right-pane-confirm">
+                  <strong>发送前需人工确认：</strong>
+                  {confirmation.challenges.map((ch, idx) => (
+                    <span key={idx}>
+                      {ch.kind === 'protected_recipients'
+                        ? `受保护收件人：${(ch.matchedAddresses ?? []).join('、') || `${ch.count ?? 0} 位`}`
+                        : `命中安全规则：${(ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、') || '需确认内容'}`}
+                    </span>
+                  ))}
+                  <div className="fmail-batch-actions">
+                    <button type="button" className="fmail-btn fmail-btn-compact" data-variant="danger" disabled={submitting} onClick={() => void handleConfirmSend()}>
+                      确认发送
+                    </button>
+                    <button type="button" className="fmail-btn fmail-btn-compact" disabled={submitting} onClick={() => void handleCancelConfirmation()}>
+                      取消
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="fmail-batch-actions">
+                  <button type="button" className="fmail-btn fmail-btn-compact" disabled={saving || submitting} onClick={() => void handleSaveReplyDraft()}>
+                    {saving ? '保存中…' : '保存草稿'}
+                  </button>
+                  <button type="button" className="fmail-btn fmail-btn-compact" data-variant="primary" disabled={saving || submitting} onClick={() => void handleSendReply()}>
+                    <IconSend size={12} />
+                    <span>{submitting ? '提交中…' : '发送回复'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}

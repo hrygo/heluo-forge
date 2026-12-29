@@ -417,12 +417,7 @@ test('App keeps the server nextCursor and appends the next message page', async 
     renderer = TestRenderer.create(React.createElement(App, { store }));
     await settle();
   });
-  // Default landing tab is 今日聚焦 (#1).
-  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-today-workbench' }));
-  await act(async () => {
-    buttonByText(renderer, '收发箱').props.onClick();
-    await settle();
-  });
+  // Default cold-start landing tab is 收发箱 (V3 approved decision #1).
   assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm1').length > 0);
   assert.equal(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm2').length, 0);
   const more = buttonByText(renderer, '加载更多');
@@ -435,6 +430,11 @@ test('App keeps the server nextCursor and appends the next message page', async 
   assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm1').length > 0);
   assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm2').length > 0);
   assert.equal(buttonByText(renderer, '加载更多'), undefined);
+  await act(async () => {
+    buttonByText(renderer, '今日聚焦').props.onClick();
+    await settle();
+  });
+  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-today-workbench' }));
   await act(async () => renderer.unmount());
 });
 
@@ -1037,7 +1037,7 @@ test('ConnectCard renders polished skeleton, identity badge, semantic status ton
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-status' && n.props['data-tone'] === 'warn').length, 1);
   await act(async () => renderer.unmount());
 
-  // Authorizing: live dot subtitle + 2-step guide + cancel button + compact footer omitted.
+  // Authorizing: live dot subtitle + 3-step horizontal guide + cancel button + compact footer omitted.
   await act(async () => {
     renderer = TestRenderer.create(React.createElement(App, {
       store: makeStateStore({
@@ -1050,7 +1050,7 @@ test('ConnectCard renders polished skeleton, identity badge, semantic status ton
     }));
   });
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-brand-pulse').length, 1);
-  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-step').length, 2);
+  assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-step').length, 3);
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-auth-trust').length, 0);
   assert.ok(buttonByText(renderer, '取消'));
   await act(async () => renderer.unmount());
@@ -1759,6 +1759,10 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
     assert.ok(draftsText.includes('致：Bob'));
     await act(async () => {
       buttonByText(draftsRenderer, '舍弃草稿').props.onClick();
+    });
+    assert.deepEqual(discarded, []);
+    await act(async () => {
+      buttonByText(draftsRenderer, '确认舍弃').props.onClick();
     });
     assert.deepEqual(discarded, ['dr_list_1']);
   } finally {
@@ -2515,6 +2519,11 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
   await act(async () => {
     r = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: kwStore }));
     await settle();
+  });
+  assert.ok(!textOf(r.toJSON()).includes('归档知识'), 'archived card is hidden under default active filter');
+  const kwStatusSelect = r.root.findByProps({ 'aria-label': '筛选知识状态' });
+  await act(async () => {
+    kwStatusSelect.props.onChange({ target: { value: 'archived' } });
   });
   await act(async () => {
     await buttonByText(r, '恢复并确认').props.onClick();

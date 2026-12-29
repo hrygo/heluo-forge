@@ -11,6 +11,7 @@ interface KnowledgeCard {
   summary: string;
   tags: string[];
   sourceMessageId?: string | null;
+  sourceFolderId?: string | null;
   status: 'draft' | 'confirmed' | 'archived';
   version: number;
 }
@@ -25,26 +26,43 @@ const KNOWLEDGE_KIND_LABEL: Record<KnowledgeCard['kind'], string> = {
 
 export interface KnowledgeWorkbenchProps {
   store: MailSharedStore;
+  initialSubTab?: 'knowledge' | 'rules' | 'templates';
   onOpenMessage?: (folderId: string, messageId: string) => void;
+  onOpenSettings?: () => void;
 }
 
-export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchProps) {
-  const [subTab, setSubTab] = React.useState<'cards' | 'rules' | 'templates'>('cards');
+export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSettings }: KnowledgeWorkbenchProps) {
+  const mapSubTab = (t?: 'knowledge' | 'rules' | 'templates'): 'cards' | 'rules' | 'templates' => (
+    t === 'rules' ? 'rules' : t === 'templates' ? 'templates' : 'cards'
+  );
+  const [subTab, setSubTab] = React.useState<'cards' | 'rules' | 'templates'>(() => mapSubTab(initialSubTab));
   const [cards, setCards] = React.useState<KnowledgeCard[]>([]);
   const [loading, setLoading] = React.useState(true);
-  const [statusFilter, setStatusFilter] = React.useState<'all' | KnowledgeCard['status']>('all');
+  const [statusFilter, setStatusFilter] = React.useState<'active' | 'all' | KnowledgeCard['status']>('active');
   const [kindFilter, setKindFilter] = React.useState<'all' | KnowledgeCard['kind']>('all');
+  const [keywordFilter, setKeywordFilter] = React.useState('');
   const [title, setTitle] = React.useState('');
   const [summary, setSummary] = React.useState('');
   const [kind, setKind] = React.useState<KnowledgeCard['kind']>('summary');
   const [tagsRaw, setTagsRaw] = React.useState('');
   const [editingCard, setEditingCard] = React.useState<KnowledgeCard | null>(null);
+  const [editKind, setEditKind] = React.useState<KnowledgeCard['kind']>('summary');
   const [editTitle, setEditTitle] = React.useState('');
   const [editSummary, setEditSummary] = React.useState('');
   const [editTagsRaw, setEditTagsRaw] = React.useState('');
   const [confirmDeleteCardId, setConfirmDeleteCardId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
+
+  React.useEffect(() => {
+    if (initialSubTab) setSubTab(mapSubTab(initialSubTab));
+  }, [initialSubTab]);
+
+  const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+      e.preventDefault();
+    }
+  };
 
   const loadCards = React.useCallback(async () => {
     setLoading(true);
@@ -109,6 +127,7 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
         method: 'PATCH',
         body: JSON.stringify({
           expectedVersion: editingCard.version,
+          kind: editKind,
           title: editTitle.trim(),
           summary: editSummary.trim(),
           tags: editTagsRaw.split(/[,，]/u).map((t) => t.trim()).filter(Boolean),
@@ -185,6 +204,7 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
 
   const beginEdit = (card: KnowledgeCard) => {
     setEditingCard(card);
+    setEditKind(card.kind);
     setEditTitle(card.title);
     setEditSummary(card.summary);
     setEditTagsRaw(card.tags.join(', '));
@@ -241,7 +261,7 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
         {subTab === 'rules' ? (
           <PriorityRulesPanel store={store} />
         ) : subTab === 'templates' ? (
-          <TemplatesPanel store={store} />
+          <TemplatesPanel store={store} onOpenSettings={onOpenSettings} />
         ) : (
           <section className="fmail-wb-card">
             <div className="fmail-wb-card-head">
@@ -253,12 +273,22 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                 <p className="fmail-wb-item-meta">知识卡片经确认后，方可被对话检索引用；编辑已确认卡片将退回草稿。已归档卡片保留在本机，可在「已归档」筛选下恢复或删除。</p>
               </div>
               <div className="fmail-batch-actions">
+                <input
+                  type="search"
+                  className="fmail-wb-input"
+                  aria-label="关键词筛选知识"
+                  placeholder="筛选标题/摘要/标签"
+                  value={keywordFilter}
+                  onKeyDown={guardImeEnter}
+                  onChange={(e) => setKeywordFilter(e.target.value)}
+                />
                 <select
                   className="fmail-wb-select"
                   aria-label="筛选知识状态"
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as 'all' | KnowledgeCard['status'])}
+                  onChange={(e) => setStatusFilter(e.target.value as 'active' | 'all' | KnowledgeCard['status'])}
                 >
+                  <option value="active">草稿与已确认</option>
                   <option value="all">全部状态</option>
                   <option value="draft">草稿</option>
                   <option value="confirmed">已确认</option>
@@ -289,10 +319,10 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                   <option value="process">流程</option>
                   <option value="contact_note">联系人备注</option>
                 </select>
-                <input className="fmail-wb-input fmail-wb-grow" placeholder="卡片标题" aria-label="卡片标题" value={title} onChange={(e) => setTitle(e.target.value)} />
-                <input className="fmail-wb-input fmail-wb-grow" placeholder="标签（逗号分隔）" aria-label="标签" value={tagsRaw} onChange={(e) => setTagsRaw(e.target.value)} />
+                <input className="fmail-wb-input fmail-wb-grow" placeholder="卡片标题" aria-label="卡片标题" maxLength={160} value={title} onKeyDown={guardImeEnter} onChange={(e) => setTitle(e.target.value)} />
+                <input className="fmail-wb-input fmail-wb-grow" placeholder="标签（逗号分隔）" aria-label="标签" value={tagsRaw} onKeyDown={guardImeEnter} onChange={(e) => setTagsRaw(e.target.value)} />
               </div>
-              <textarea className="fmail-wb-textarea" placeholder="核心结论或背景摘要…" aria-label="核心摘要" value={summary} onChange={(e) => setSummary(e.target.value)} />
+              <textarea className="fmail-wb-textarea" placeholder="核心结论或背景摘要…" aria-label="核心摘要" maxLength={4000} value={summary} onChange={(e) => setSummary(e.target.value)} />
               <div className="fmail-batch-actions">
                 <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
                   <IconPlus size={13} />
@@ -309,10 +339,20 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                 <div className="fmail-skeleton-line fmail-skeleton-sm" />
               </div>
             ) : (() => {
-              const visibleCards = cards.filter((c) => (
-                (statusFilter === 'all' || c.status === statusFilter)
-                && (kindFilter === 'all' || c.kind === kindFilter)
-              ));
+              const kw = keywordFilter.trim().toLowerCase();
+              const visibleCards = cards.filter((c) => {
+                const statusMatch = statusFilter === 'all'
+                  ? true
+                  : statusFilter === 'active'
+                    ? c.status !== 'archived'
+                    : c.status === statusFilter;
+                const kindMatch = kindFilter === 'all' || c.kind === kindFilter;
+                const kwMatch = !kw
+                  || c.title.toLowerCase().includes(kw)
+                  || c.summary.toLowerCase().includes(kw)
+                  || c.tags.some((t) => t.toLowerCase().includes(kw));
+                return statusMatch && kindMatch && kwMatch;
+              });
               if (visibleCards.length === 0) {
                 return (
                   <div className="fmail-wb-empty">
@@ -328,10 +368,22 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                     {editingCard?.id === card.id ? (
                       <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveEdit(e)}>
                         <div className="fmail-form-row-stretch">
-                          <input className="fmail-wb-input fmail-wb-grow" aria-label="编辑标题" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} />
-                          <input className="fmail-wb-input fmail-wb-grow" aria-label="编辑标签" value={editTagsRaw} onChange={(e) => setEditTagsRaw(e.target.value)} />
+                          <select
+                            className="fmail-wb-select"
+                            aria-label="编辑知识类型"
+                            value={editKind}
+                            onChange={(e) => setEditKind(e.target.value as KnowledgeCard['kind'])}
+                          >
+                            <option value="summary">摘要</option>
+                            <option value="decision">决策</option>
+                            <option value="fact">事实</option>
+                            <option value="process">流程</option>
+                            <option value="contact_note">联系人备注</option>
+                          </select>
+                          <input className="fmail-wb-input fmail-wb-grow" aria-label="编辑标题" maxLength={160} value={editTitle} onKeyDown={guardImeEnter} onChange={(e) => setEditTitle(e.target.value)} />
+                          <input className="fmail-wb-input fmail-wb-grow" aria-label="编辑标签" value={editTagsRaw} onKeyDown={guardImeEnter} onChange={(e) => setEditTagsRaw(e.target.value)} />
                         </div>
-                        <textarea className="fmail-wb-textarea" aria-label="编辑摘要" value={editSummary} onChange={(e) => setEditSummary(e.target.value)} />
+                        <textarea className="fmail-wb-textarea" aria-label="编辑摘要" maxLength={4000} value={editSummary} onChange={(e) => setEditSummary(e.target.value)} />
                         {card.status === 'confirmed' ? (
                           <span className="fmail-wb-item-meta">修改已确认卡片将退回草稿，重新确认后生效。</span>
                         ) : null}
@@ -362,7 +414,7 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                             <button
                               type="button"
                               className="fmail-btn fmail-btn-compact"
-                              onClick={() => onOpenMessage('', card.sourceMessageId!)}
+                              onClick={() => onOpenMessage(card.sourceFolderId ?? '', card.sourceMessageId!)}
                             >
                               查看原邮件
                             </button>

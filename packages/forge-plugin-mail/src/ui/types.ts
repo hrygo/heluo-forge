@@ -31,8 +31,12 @@ export interface BootstrapSnapshot {
     supportsRecall?: boolean;
   };
   settings: MailSettings | null;
+  effectiveInternalDomains?: string[];
   sync: { inFlight: boolean };
   unreadCount?: number | null;
+  priorityUnreadCount?: number;
+  outstandingCommitmentsCount?: number;
+  relayBanner?: RelayBannerSnapshot | null;
   activeDraftCount?: number;
   legacyConflict?: { detected: boolean; pluginId: string | null };
 }
@@ -167,10 +171,11 @@ export interface MailRecallRecipientResult {
 export interface MailRecallRequest {
   id: string;
   messageId: string;
-  state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'recall_unverified' | 'cancelled';
+  state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'failed_known' | 'recall_unverified' | 'cancelled';
   recipientsResult: MailRecallRecipientResult[];
   errorCode: string | null;
-  requestedAt: string;
+  createdAt?: string;
+  requestedAt?: string;
   updatedAt: string;
 }
 
@@ -436,6 +441,11 @@ export interface MailStoreSnapshot {
   pendingNavigation?: MailPendingNavigation | null;
   priorityUnreadCount?: number;
   outstandingCommitmentsCount?: number;
+  relayBanner?: RelayBannerSnapshot | null;
+  chatTurnTailReady?: boolean;
+  globalToastMounted?: boolean;
+  linkedContext?: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
+  rightPaneTarget?: { mode: 'read' | 'reply'; messageId: string; folderId?: string } | null;
 }
 
 export interface MailSharedStore {
@@ -448,12 +458,24 @@ export interface MailSharedStore {
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
   setActiveDraftCount?(count: number): void;
+  setSummaryCounts?(counts: {
+    priorityUnreadCount?: number;
+    outstandingCommitmentsCount?: number;
+    relayBanner?: RelayBannerSnapshot | null;
+  }): void;
   setQuickOverlayOpen?(open: boolean): void;
   requestNavigation?(nav: MailPendingNavigation): void;
   consumeNavigation?(): MailPendingNavigation | null;
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
+  openRightPane?(target: { mode: 'read' | 'reply'; messageId: string; folderId?: string }): boolean;
+  setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
+  clearLinkedContext?(): void;
+  setGlobalToastMounted?(mounted: boolean): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
-  apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
+  apiFetch<T>(
+    path: string,
+    init?: RequestInit,
+  ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string; details?: Record<string, unknown> }>;
 }

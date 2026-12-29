@@ -43,7 +43,19 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
 
   const [preview, setPreview] = React.useState<RecalcPreview | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const [editingRule, setEditingRule] = React.useState<MailPriorityRule | null>(null);
+  const [editLabel, setEditLabel] = React.useState('');
+  const [editDomains, setEditDomains] = React.useState('');
+  const [editEmails, setEditEmails] = React.useState('');
+  const [editKeywords, setEditKeywords] = React.useState('');
+  const [editToOnly, setEditToOnly] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+
+  const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+      e.preventDefault();
+    }
+  };
 
   const loadRules = React.useCallback(async () => {
     setLoading(true);
@@ -91,7 +103,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
           mode,
           targetPriority: mode === 'watch' ? 'P1' : targetPriority,
           enabled: true,
-          match,
+          match: mode === 'fixed' && targetPriority === 'P0' ? { ...match, toOnly: true } : match,
         }),
       });
       if (res.ok) {
@@ -160,6 +172,54 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const beginEditRule = (rule: MailPriorityRule) => {
+    setEditingRule(rule);
+    setEditLabel(rule.label);
+    setEditDomains(rule.match.fromDomains.join(', '));
+    setEditEmails(rule.match.fromEmails.join(', '));
+    setEditKeywords(rule.match.subjectKeywords.join(', '));
+    setEditToOnly(rule.mode === 'fixed' && rule.targetPriority === 'P0' ? true : rule.match.toOnly);
+    setPendingDeleteId(null);
+    setErrorText('');
+  };
+
+  const handleSaveRuleEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingRule) return;
+    const match = {
+      fromDomains: splitKeywords(editDomains),
+      fromEmails: splitKeywords(editEmails),
+      subjectKeywords: splitKeywords(editKeywords),
+      toOnly: editingRule.mode === 'fixed' && editingRule.targetPriority === 'P0' ? true : editToOnly,
+    };
+    if (!editLabel.trim()) {
+      setErrorText('请填写规则名称');
+      return;
+    }
+    if (match.fromDomains.length === 0 && match.fromEmails.length === 0 && match.subjectKeywords.length === 0) {
+      setErrorText('请至少填写域名、发件人或主题关键词之一');
+      return;
+    }
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<MailPriorityRule>(`/priority-rules/${encodeURIComponent(editingRule.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ label: editLabel.trim(), match }),
+      });
+      if (res.ok) {
+        setEditingRule(null);
+        setPreview(null);
+        await loadRules();
+        store.announce('已更新优先级规则');
+      } else {
+        setErrorText('更新规则失败，请检查输入格式');
       }
     } finally {
       setBusy(false);
@@ -247,6 +307,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             placeholder="规则名称"
             aria-label="规则名称"
             value={label}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setLabel(e.target.value)}
           />
           <select
@@ -267,7 +328,11 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
               className="fmail-wb-select"
               aria-label="目标优先级"
               value={targetPriority}
-              onChange={(e) => setTargetPriority(e.target.value as MailPriority)}
+              onChange={(e) => {
+                const next = e.target.value as MailPriority;
+                setTargetPriority(next);
+                if (next === 'P0') setToOnly(true);
+              }}
             >
               <option value="P0">紧急（需主送本人）</option>
               <option value="P1">重要</option>
@@ -275,7 +340,12 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             </select>
           ) : null}
           <label className="fmail-wb-item-meta fmail-compose-sig-toggle">
-            <input type="checkbox" checked={toOnly} onChange={(e) => setToOnly(e.target.checked)} /> 仅主送本人
+            <input
+              type="checkbox"
+              checked={mode === 'fixed' && targetPriority === 'P0' ? true : toOnly}
+              disabled={mode === 'fixed' && targetPriority === 'P0'}
+              onChange={(e) => setToOnly(e.target.checked)}
+            /> 仅主送本人
           </label>
         </div>
         <div className="fmail-form-row-stretch">
@@ -284,6 +354,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             placeholder="发件域名（逗号分隔）"
             aria-label="发件域名"
             value={fromDomains}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setFromDomains(e.target.value)}
           />
           <input
@@ -291,6 +362,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             placeholder="发件人邮箱"
             aria-label="发件人邮箱"
             value={fromEmails}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setFromEmails(e.target.value)}
           />
           <input
@@ -298,6 +370,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             placeholder="主题关键词"
             aria-label="主题关键词"
             value={subjectKeywords}
+            onKeyDown={guardImeEnter}
             onChange={(e) => setSubjectKeywords(e.target.value)}
           />
           <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
@@ -315,62 +388,124 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       ) : rules.length === 0 ? (
         <div className="fmail-wb-item-meta">尚未配置自定义规则，当前使用系统默认优先级规则。</div>
       ) : (
-        <ul className="fmail-wb-list" role="list">
-          {rules.map((rule) => {
-            const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
-            const pos = group.findIndex((r) => r.id === rule.id);
-            const isFirst = pos <= 0;
-            const isLast = pos < 0 || pos >= group.length - 1;
-            return (
-            <li key={rule.id} className="fmail-wb-item">
-              <div className="fmail-wb-item-main">
-                <span className="fmail-wb-item-title">
-                  <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{formatPriorityLabel(rule.targetPriority)}</span>{' '}
-                  {rule.label}（{rule.mode === 'fixed' ? '固定' : '关注'}）
-                  {!rule.enabled ? <> <span className="fmail-badge">已停用</span></> : null}
-                </span>
-                <span className="fmail-wb-item-meta">
-                  {[
-                    rule.match.fromDomains.length ? `域名：${rule.match.fromDomains.join(',')}` : '',
-                    rule.match.fromEmails.length ? `发件人：${rule.match.fromEmails.join(',')}` : '',
-                    rule.match.subjectKeywords.length ? `主题：${rule.match.subjectKeywords.join(',')}` : '',
-                    rule.match.toOnly ? '仅主送本人' : '',
-                  ].filter(Boolean).join(' · ')}
-                </span>
-              </div>
-              <div className="fmail-batch-actions">
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isFirst} onClick={() => void handleMove(rule, -1)}>上移</button>
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isLast} onClick={() => void handleMove(rule, 1)}>下移</button>
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(rule)}>
-                  {rule.enabled ? '停用' : '启用'}
-                </button>
-                {pendingDeleteId === rule.id ? (
-                  <>
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      data-variant="danger"
-                      disabled={busy}
-                      onClick={() => void handleDelete(rule)}
-                    >
-                      确认删除
-                    </button>
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      onClick={() => setPendingDeleteId(null)}
-                    >
-                      取消
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(rule.id)}>删除</button>
-                )}
-              </div>
-            </li>
-            );
-          })}
-        </ul>
+        (['fixed', 'watch'] as const).map((groupMode) => {
+          const group = rules.filter((r) => r.mode === groupMode).sort((a, b) => a.ordinal - b.ordinal);
+          if (group.length === 0) return null;
+          return (
+            <div key={groupMode} className="fmail-wb-section">
+              <h4 className="fmail-rule-group-title">{groupMode === 'fixed' ? '固定规则' : '观察规则'}（{group.length}）</h4>
+              <ul className="fmail-wb-list" role="list">
+                {group.map((rule, pos) => {
+                  const isFirst = pos <= 0;
+                  const isLast = pos >= group.length - 1;
+                  return (
+                    <li key={rule.id} className="fmail-wb-item">
+                      {editingRule?.id === rule.id ? (
+                        <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveRuleEdit(e)}>
+                          <div className="fmail-form-row-stretch">
+                            <input
+                              className="fmail-wb-input fmail-wb-grow"
+                              aria-label="编辑规则名称"
+                              value={editLabel}
+                              onKeyDown={guardImeEnter}
+                              onChange={(e) => setEditLabel(e.target.value)}
+                            />
+                            <label className="fmail-wb-item-meta fmail-compose-sig-toggle">
+                              <input
+                                type="checkbox"
+                                checked={rule.mode === 'fixed' && rule.targetPriority === 'P0' ? true : editToOnly}
+                                disabled={rule.mode === 'fixed' && rule.targetPriority === 'P0'}
+                                onChange={(e) => setEditToOnly(e.target.checked)}
+                              /> 仅主送本人
+                            </label>
+                          </div>
+                          <div className="fmail-form-row-stretch">
+                            <input
+                              className="fmail-wb-input fmail-wb-grow"
+                              aria-label="编辑发件域名"
+                              placeholder="发件域名（逗号分隔）"
+                              value={editDomains}
+                              onKeyDown={guardImeEnter}
+                              onChange={(e) => setEditDomains(e.target.value)}
+                            />
+                            <input
+                              className="fmail-wb-input fmail-wb-grow"
+                              aria-label="编辑发件人邮箱"
+                              placeholder="发件人邮箱"
+                              value={editEmails}
+                              onKeyDown={guardImeEnter}
+                              onChange={(e) => setEditEmails(e.target.value)}
+                            />
+                            <input
+                              className="fmail-wb-input fmail-wb-grow"
+                              aria-label="编辑主题关键词"
+                              placeholder="主题关键词"
+                              value={editKeywords}
+                              onKeyDown={guardImeEnter}
+                              onChange={(e) => setEditKeywords(e.target.value)}
+                            />
+                          </div>
+                          <div className="fmail-batch-actions">
+                            <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>保存</button>
+                            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setEditingRule(null)}>取消</button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="fmail-wb-item-main">
+                            <span className="fmail-wb-item-title">
+                              <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{formatPriorityLabel(rule.targetPriority)}</span>{' '}
+                              {rule.label}（{rule.mode === 'fixed' ? '固定' : '关注'}）
+                              {!rule.enabled ? <> <span className="fmail-badge">已停用</span></> : null}
+                            </span>
+                            <span className="fmail-wb-item-meta">
+                              {[
+                                rule.match.fromDomains.length ? `域名：${rule.match.fromDomains.join(',')}` : '',
+                                rule.match.fromEmails.length ? `发件人：${rule.match.fromEmails.join(',')}` : '',
+                                rule.match.subjectKeywords.length ? `主题：${rule.match.subjectKeywords.join(',')}` : '',
+                                rule.match.toOnly ? '仅主送本人' : '',
+                              ].filter(Boolean).join(' · ')}
+                            </span>
+                          </div>
+                          <div className="fmail-batch-actions">
+                            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isFirst} onClick={() => void handleMove(rule, -1)}>上移</button>
+                            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isLast} onClick={() => void handleMove(rule, 1)}>下移</button>
+                            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEditRule(rule)}>编辑</button>
+                            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(rule)}>
+                              {rule.enabled ? '停用' : '启用'}
+                            </button>
+                            {pendingDeleteId === rule.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="fmail-btn fmail-btn-compact"
+                                  data-variant="danger"
+                                  disabled={busy}
+                                  onClick={() => void handleDelete(rule)}
+                                >
+                                  确认删除
+                                </button>
+                                <button
+                                  type="button"
+                                  className="fmail-btn fmail-btn-compact"
+                                  onClick={() => setPendingDeleteId(null)}
+                                >
+                                  取消
+                                </button>
+                              </>
+                            ) : (
+                              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(rule.id)}>删除</button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })
       )}
     </div>
   );

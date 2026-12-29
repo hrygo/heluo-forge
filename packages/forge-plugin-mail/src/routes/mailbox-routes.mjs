@@ -11,6 +11,7 @@ import {
   upgradeSanitizedEmailHtml,
 } from '../domain/html-sanitizer.mjs';
 import { getLatestRecallForMessage } from '../domain/recall.mjs';
+import { hydrateMessageBodyIfNeeded } from '../domain/message-hydration.mjs';
 import { syncMessageFtsRow } from '../domain/search.mjs';
 import { computeRepliedMessageIds } from '../domain/today.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from '../domain/triage.mjs';
@@ -300,10 +301,27 @@ export async function handleMailboxRoutes({
     const messageId = safeDecodeParam(handoffMatch[1]);
     const body = await readJsonBody(req);
     assertOnlyKeys(body, new Set(['confirmDlp', 'intent']));
-    const row = db.prepare(
-      'SELECT message_id, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?',
+    let row = db.prepare(
+      'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
     ).get(accountId, messageId);
     if (!row) throw new MailError('NOT_FOUND');
+    let webmailOrigin = '';
+    try {
+      const rawUrlCfg = getMailConfig?.()?.webmailUrl;
+      if (rawUrlCfg) webmailOrigin = new URL(rawUrlCfg).origin;
+    } catch {
+      webmailOrigin = '';
+    }
+    const hydration = await hydrateMessageBodyIfNeeded({
+      db,
+      accountId,
+      row,
+      transport,
+      webmailOrigin,
+      clock,
+    });
+    row = hydration.row ?? row;
+    const { bodyHydrated, snippetOnly } = hydration;
     const plainBody = row.body_text || (row.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : row.snippet);
     const egress = evaluateContextEgress({
       policy: typeof getPolicy === 'function' ? getPolicy() : null,
@@ -329,7 +347,8 @@ export async function handleMailboxRoutes({
     const intent = typeof body.intent === 'string' && body.intent.trim() !== ''
       ? body.intent.trim().slice(0, 160)
       : '请帮我总结这封邮件的关键信息、风险点与建议回复要点。';
-    const prompt = `${intent}\n\n${egress.text}${egress.truncated ? '\n\n（正文已按安全预算截断）' : ''}`;
+    const snippetNote = snippetOnly ? '\n\n（注：当前离线或未能获取正文全文，仅包含邮件摘要）' : '';
+    const prompt = `${intent}\n\n${egress.text}${egress.truncated ? '\n\n（正文已按安全预算截断）' : ''}${snippetNote}`;
     appendAuditEvent(db, {
       at: toIsoUtc(clock()),
       accountId,
@@ -341,6 +360,8 @@ export async function handleMailboxRoutes({
     writeJson(res, 200, {
       prompt,
       truncated: egress.truncated,
+      bodyHydrated,
+      snippetOnly,
       ruleSetVersion: egress.ruleSetVersion,
     });
     return true;

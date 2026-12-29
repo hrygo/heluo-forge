@@ -455,7 +455,60 @@
   font-weight: 500;
 }
 
+.fui-scope .fui-btn,
+[data-fui-scope] .fui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--fui-radius-sm);
+  border: var(--fui-hairline) solid var(--fui-border);
+  background: var(--fui-surface-base);
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-meta-strong);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fui-scope .fui-btn[data-variant="primary"],
+[data-fui-scope] .fui-btn[data-variant="primary"] {
+  background: var(--dsw-alias-button-primary-fill);
+  border-color: var(--dsw-alias-button-primary-fill);
+  color: var(--fui-ink-on-primary);
+}
+
+.fui-scope .fui-btn[data-variant="danger"],
+[data-fui-scope] .fui-btn[data-variant="danger"] {
+  background: var(--fui-tint-danger);
+  border-color: var(--fui-border-danger);
+  color: var(--fui-ink-danger);
+}
+
+.fui-scope .fui-btn:disabled,
+[data-fui-scope] .fui-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.fui-scope .fui-btn:focus-visible,
+[data-fui-scope] .fui-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
 @media (hover: hover) {
+  .fui-scope .fui-btn:hover:not(:disabled),
+  [data-fui-scope] .fui-btn:hover:not(:disabled) {
+    background: var(--fui-surface-hover);
+    border-color: var(--fui-border-strong);
+  }
+  .fui-scope .fui-btn[data-variant="primary"]:hover:not(:disabled),
+  [data-fui-scope] .fui-btn[data-variant="primary"]:hover:not(:disabled) {
+    background: var(--dsw-alias-button-primary-hover);
+    border-color: var(--dsw-alias-button-primary-hover);
+  }
   .fui-scope .fui-capsule:hover,
   [data-fui-scope] .fui-capsule:hover {
     background: var(--fui-surface-hover);
@@ -463,6 +516,8 @@
 }
 
 @media (pointer: coarse) {
+  .fui-scope .fui-btn,
+  [data-fui-scope] .fui-btn,
   .fui-scope .fui-capsule,
   [data-fui-scope] .fui-capsule {
     min-height: 44px;
