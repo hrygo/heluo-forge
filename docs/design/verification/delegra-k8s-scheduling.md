@@ -1,6 +1,6 @@
 # Delegra Kubernetes 智能调度实现与验证记录
 
-设计规格与验收判据见 [Delegra Kubernetes 智能调度总体设计](../delegra-k8s-scheduling.md) 及其 5 份子文档：[镜像路由与 ARM64](../delegra-k8s-scheduling/01-profile-routing-arm64.md)、[暖池与 SandboxClaim](../delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md)、[集群零信任代理与逐请求鉴权](../delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md)、[Cilium 隔离与 Kata-FC](../delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md)、[SSA 协调与容量反压](../delegra-k8s-scheduling/05-ssa-quota-backpressure.md)。本页汇总已落地的代码静态与单元测试证据、2026-11-29 本机 Docker Desktop Kubernetes 阶段性实测证据、2026-11-30 生产 Kustomize 编排与门禁 G-1/G-3 闭环记录，以及仍依赖目标预发/生产集群的 `BLOCKED` 项；在目标集群剩余项实测闭环前，本页不替代生产准入（追踪见 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420)）。
+设计规格与验收判据见 [Delegra Kubernetes 智能调度总体设计](../delegra-k8s-scheduling.md) 及其 5 份子文档：[镜像路由与 ARM64](../delegra-k8s-scheduling/01-profile-routing-arm64.md)、[暖池与 SandboxClaim](../delegra-k8s-scheduling/02-warm-pool-sandbox-claim.md)、[集群零信任代理与逐请求鉴权](../delegra-k8s-scheduling/03-cluster-gateway-proxy-authz.md)、[Cilium 隔离与 Kata-FC](../delegra-k8s-scheduling/04-cilium-isolation-kata-fc.md)、[SSA 协调与容量反压](../delegra-k8s-scheduling/05-ssa-quota-backpressure.md)。本页汇总已落地的代码静态与单元测试证据、2026-11-29 本机 Docker Desktop Kubernetes 阶段性实测证据、2026-11-30 生产 Kustomize 编排与门禁 G-1/G-3 闭环记录、2026-12-29 内网 ARM64 集群原生 Runner 与镜像调度实测结论，以及仍依赖目标预发/生产集群的 `BLOCKED` 项；在目标集群剩余项实测闭环前，本页不替代生产准入（追踪见 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420) 与 [heluo-forge#1175（原 #394）](https://github.com/hrygo/heluo-forge/issues/1175)）。
 
 ## 固定代码基线
 
@@ -33,9 +33,20 @@
   - **实测发现并修复的清单缺口**：`priority-classes.yaml` 原漏定义 `paperclip-warm-pool`，已在 Delegra 补齐（`delegra-k8s-warm-pool-priority-class`，`Delegra#110`）。
   - **3 个预期内 `WARN`**：Cilium CRD 未安装、`kata-fc` RuntimeClass 未安装（C3/C4 按设计 fail-closed）、`paperclip-smoke` 当前无活跃 `agent-session` Secret。
 
+## 原生 ARM64 Runner 与镜像调度验证记录（#1175，原 #394）
+
+本项验收由项目负责人于 2026-12-29 在内网 ARM64 集群实测确认。集群环境为 Kubernetes 1.28 ARM64，Delegra 为容器化部署版本 w11/w12；具体回执、实际镜像引用与演练记录另行留存，不在本页展开。验收结论为 `PASS`：
+
+- **固定摘要双镜像真实调度（PASS）**：在目标 ARM64 集群使用两个固定 `@sha256` 摘要镜像经正常调度入口完成真实调度；运行回执包含实际镜像身份，以及 Runner、Codex 的来源、版本与摘要，可核对实际运行组件与发布制品一致。
+- **会话与工具能力（PASS）**：合成 `/responses` 会话覆盖工具事件、Shell 调用与文件操作。
+- **失败反例（PASS）**：覆盖镜像拉取失败、错误平台与摘要错配等失败场景。
+- **运维演练（PASS）**：完成升级、回退与紧急撤出演练。
+
+以上结论覆盖 [heluo-forge#394](https://github.com/hrygo/heluo-forge/issues/394) 的原验收要求，由 [heluo-forge#1175](https://github.com/hrygo/heluo-forge/issues/1175) 承接并据此关闭。本项结论不改变暖池跨命名空间、网关撤销、Cilium/Kata 隔离、配额弹性与 EKS 门禁等其他验收项的状态。
+
 ## 目标预发/生产集群剩余阻断项（BLOCKED）
 
-以下验收项依赖真实多节点/专用预发或生产集群能力，Docker Desktop 无法覆盖，继续如实标记为 `BLOCKED`，待目标集群就绪后按 `E2E-CLUSTER-ACCEPTANCE.md` 模块 A–D 与 `doc/DELEGRA-K8S-PRODUCTION-DEPLOYMENT.md` 第 7 节补测：
+以下验收项依赖真实多节点/专用预发或生产集群能力，Docker Desktop 无法覆盖；原生 ARM64 Runner 与镜像调度已在 2026-12-29 内网 ARM64 集群实测通过（见上节），其余项继续如实标记为 `BLOCKED` / `PARTIAL`，待目标集群就绪后按 `E2E-CLUSTER-ACCEPTANCE.md` 模块 A–D 与 `doc/DELEGRA-K8S-PRODUCTION-DEPLOYMENT.md` 第 7 节补测：
 
 | 验收项 | 依赖环境组件 | 当前状态 | 解除阻断判据 |
 | --- | --- | --- | --- |
@@ -47,4 +58,4 @@
 
 ## 解除阻断与关单条件
 
-在具备上述组件的预发/生产集群中补齐剩余 `BLOCKED` / `PARTIAL` 项并将实测日期、Git SHA、脚本输出与延迟/断流指标回填至本页后，方可解除 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420) 的 `status: blocked` 标签并推进关单。
+原生 ARM64 Runner 与镜像调度（[heluo-forge#1175](https://github.com/hrygo/heluo-forge/issues/1175)，原 [#394](https://github.com/hrygo/heluo-forge/issues/394)）已按上节实测闭环；在具备其余组件的预发/生产集群中补齐剩余 `BLOCKED` / `PARTIAL` 项并将实测日期、Git SHA、脚本输出与延迟/断流指标回填至本页后，方可解除 [heluo-forge#420](https://github.com/hrygo/heluo-forge/issues/420) 的 `status: blocked` 标签并推进关单。
