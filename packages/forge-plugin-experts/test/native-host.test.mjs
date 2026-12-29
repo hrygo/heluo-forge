@@ -988,6 +988,65 @@ test('native instruction decodes the current expert display name and falls back 
   } finally { harness.dispose(); }
 });
 
+test('contextSummary may mention the current known expert display name without being dropped', async () => {
+  let sent;
+  const harness = makeHarness({ send: input => {
+    sent = { ...input, finalTaskText: harness.adapter.getExecutionContext().finalTaskText };
+    return { taskId: 'task-1', requestId: 'request-1', status: 'queued' };
+  } });
+  try {
+    const agent = await harness.createAgent();
+    harness.emit('session/event', agent.session, userEvent('prior', '之前内容', 0));
+    const expertName = 'R10-Platform-Expert-2';
+    const picked = await harness.pick(agent, '请分析');
+    const message = {
+      id: 'known-name-selection', role: 'user', source: { kind: 'user', rpcId: 'rpc-known' },
+      content: [{ type: 'text', text: encodeNativeSelection({
+        selectionToken: picked.selectionToken, taskText: '请分析', encodedName: encodeURIComponent(expertName),
+      }) }],
+    };
+    await harness.step(agent, [message]);
+    const summary = `${expertName} 上次确认预算为80万元。`;
+    await harness.execute(agent, delegateInput(agent, picked, summary));
+    assert.ok(sent.finalTaskText.includes(summary));
+  } finally { harness.dispose(); }
+});
+
+test('native instruction sanitizes forged labels, bidi controls, and truncates display names by code point', async () => {
+  const harness = makeHarness();
+  try {
+    const agent = await harness.createAgent();
+    const picked = await harness.pick(agent, '请分析');
+    const rawName = '  恶意[专家]:名称\u202E\u200B\u0007  ';
+    const message = {
+      id: 'sanitize-selection', role: 'user', source: { kind: 'user', rpcId: 'rpc-sanitize' },
+      content: [{ type: 'text', text: encodeNativeSelection({
+        selectionToken: picked.selectionToken, taskText: '请分析', encodedName: encodeURIComponent(rawName),
+      }) }],
+    };
+    const decision = await harness.step(agent, [message]);
+    const instruction = decision.messages.at(-1).content[0].text;
+    assert.ok(instruction.includes('The user selected the enterprise expert: "恶意 专家 名称".'));
+    assert.ok(!instruction.includes('恶意['));
+    assert.ok(!instruction.includes('\u202E'));
+    assert.ok(!instruction.includes('\u200B'));
+
+    const longAgent = await harness.createAgent('session-long');
+    const longPick = await harness.pick(longAgent, '任务');
+    const longName = `${'专'.repeat(199)}😀尾`;
+    const longMessage = {
+      id: 'long-selection', role: 'user', source: { kind: 'user', rpcId: 'rpc-long' },
+      content: [{ type: 'text', text: encodeNativeSelection({
+        selectionToken: longPick.selectionToken, taskText: '任务', encodedName: encodeURIComponent(longName),
+      }) }],
+    };
+    const longDecision = await harness.step(longAgent, [longMessage]);
+    const longInstruction = longDecision.messages.at(-1).content[0].text;
+    assert.ok(longInstruction.includes(`"${'专'.repeat(199)}😀"`));
+    assert.ok(!longInstruction.includes('😀尾'));
+  } finally { harness.dispose(); }
+});
+
 test('native delegate/status/result/wait tool results retain the current expert name and attribution', async () => {
   let currentStatus = 'completed';
   const harness = makeHarness({
@@ -1007,9 +1066,11 @@ test('native delegate/status/result/wait tool results retain the current expert 
     const receipt = await harness.execute(agent, delegateInput(agent, picked));
     assert.equal(receipt.expertId, 'expert-1');
     assert.equal(receipt.expertName, '风控分析专家');
+    assert.equal(Object.hasOwn(receipt, 'attribution'), false);
     const status = await harness.execute(agent, { taskId: 'task-a' }, 'forge_experts_get_status');
     assert.equal(status.expertId, 'expert-1');
     assert.equal(status.expertName, '风控分析专家');
+    assert.equal(Object.hasOwn(status, 'attribution'), false);
     const result = await harness.execute(agent, { taskId: 'task-a' }, 'forge_experts_wait_result');
     assert.equal(result.expertId, 'expert-1');
     assert.equal(result.expertName, '风控分析专家');

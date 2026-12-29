@@ -115,6 +115,11 @@ function filterAuthorizedItems(items) {
  * (fail-closed, requiring explicit `authorized === true`), and attaches a
  * read-only notice on `waiting_user`.
  *
+ * Attribution shape: every expert tool result carries flat top-level
+ * `expertId`/`expertName`; result envelopes additionally expose the same
+ * fields inside `attribution` with task/run metadata. Delegate and status
+ * payloads remain flat top-level only (consumers accept both shapes).
+ *
  * @param {Record<string, unknown>} rawResult
  */
 export function projectExpertResultEnvelope(rawResult) {

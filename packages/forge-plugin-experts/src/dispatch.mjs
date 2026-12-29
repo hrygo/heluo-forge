@@ -10,7 +10,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { computeCanonicalDigest } from './digest.mjs';
 import { ExpertsError } from './errors.mjs';
-import { MAX_TASK_TEXT_CHARS, isValidExpertTaskText } from './context.mjs';
+import { MAX_TASK_TEXT_CHARS, isValidExpertTaskText, sanitizeExpertDisplayName } from './context.mjs';
 
 export const REQUEST_CORRELATIONS_DOMAIN_NAME = 'forge_experts_requests';
 export const REQUEST_CORRELATIONS_DOMAIN_VERSION = 1;
@@ -18,6 +18,8 @@ export const REQUEST_CORRELATIONS_TABLE = 'correlations';
 export const REQUEST_PENDING_INDEX_TABLE = 'pending_index';
 export const REQUEST_SESSION_TASKS_TABLE = 'session_tasks';
 export const REQUEST_TASK_EXPERTS_TABLE = 'task_experts';
+export const MAX_TASK_EXPERTS_PER_SCOPE = 512;
+export const TASK_EXPERT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_SESSION_TASKS = 50;
 
 const MAX_REUSE_REFS = 20;
@@ -84,6 +86,12 @@ export function deriveSessionTasksKey({ instanceId, orgId, issuer, subject }, se
 export function deriveTaskExpertKey({ instanceId, orgId, issuer, subject }, taskId) {
   return createHash('sha256')
     .update(JSON.stringify(['task_expert', instanceId, orgId, issuer, subject, taskId]))
+    .digest('hex');
+}
+
+export function deriveTaskExpertsKey({ instanceId, orgId, issuer, subject }) {
+  return createHash('sha256')
+    .update(JSON.stringify(['task_experts', instanceId, orgId, issuer, subject]))
     .digest('hex');
 }
 
@@ -191,7 +199,7 @@ function parseSessionTasksRecord(value) {
       taskId,
       requestId,
       expertId,
-      expertName: typeof raw.expertName === 'string' && raw.expertName.trim() ? raw.expertName.trim().slice(0, 200) : null,
+      expertName: sanitizeExpertDisplayName(raw.expertName) || null,
       status: typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim().slice(0, 64) : 'accepted',
       runGeneration: Number.isInteger(raw.runGeneration) && raw.runGeneration >= 0 ? raw.runGeneration : null,
       createdAt: raw.createdAt,
@@ -202,19 +210,47 @@ function parseSessionTasksRecord(value) {
   return Object.freeze({ schemaVersion: 1, tasks: Object.freeze(tasks) });
 }
 
-function parseTaskExpertRecord(value) {
+function parseTaskExpertEntry(raw, { legacy = false } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const taskId = typeof raw.taskId === 'string' ? raw.taskId.trim() : '';
+  const expertId = typeof raw.expertId === 'string' ? raw.expertId.trim() : '';
+  if (!taskId || !expertId) return null;
+  const expertName = sanitizeExpertDisplayName(raw.expertName) || null;
+  if (legacy) {
+    return Object.freeze({ taskId, expertId, expertName, sessionId: null, createdAt: null, updatedAt: null });
+  }
+  const createdAt = typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt)) ? raw.createdAt : null;
+  const updatedAt = typeof raw.updatedAt === 'string' && !Number.isNaN(Date.parse(raw.updatedAt)) ? raw.updatedAt : null;
+  if (!createdAt || !updatedAt) return null;
+  const sessionId = typeof raw.sessionId === 'string' && raw.sessionId.trim() ? raw.sessionId.trim().slice(0, 256) : null;
+  return Object.freeze({ taskId, expertId, expertName, sessionId, createdAt, updatedAt });
+}
+
+// One bounded per-scope index record holds task -> expert attribution. The
+// aggregate row supports TTL pruning, per-scope capacity eviction and session
+// cleanup without requiring key enumeration/deletion from KvTable; legacy
+// single-task rows remain readable as a fallback.
+function parseTaskExpertsRecord(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) {
     throw new Error('Invalid task expert index record');
   }
-  const taskId = typeof value.taskId === 'string' ? value.taskId.trim() : '';
-  const expertId = typeof value.expertId === 'string' ? value.expertId.trim() : '';
-  if (!taskId || !expertId) throw new Error('Task expert index requires taskId and expertId');
-  return Object.freeze({
-    schemaVersion: 1,
-    taskId,
-    expertId,
-    expertName: typeof value.expertName === 'string' && value.expertName.trim() ? value.expertName.trim().slice(0, 200) : null,
-  });
+  if (Array.isArray(value.entries)) {
+    const entries = [];
+    const seen = new Set();
+    for (const raw of value.entries) {
+      const entry = parseTaskExpertEntry(raw);
+      if (!entry || seen.has(entry.taskId)) continue;
+      seen.add(entry.taskId);
+      entries.push(entry);
+    }
+    return Object.freeze({ schemaVersion: 1, entries: Object.freeze(entries) });
+  }
+  if (Object.hasOwn(value, 'taskId') || Object.hasOwn(value, 'expertId')) {
+    const legacy = parseTaskExpertEntry(value, { legacy: true });
+    if (!legacy) throw new Error('Invalid task expert index record');
+    return Object.freeze({ schemaVersion: 1, entries: Object.freeze([legacy]) });
+  }
+  throw new Error('Invalid task expert index record');
 }
 
 export const REQUEST_CORRELATIONS_DOMAIN_SPEC = Object.freeze({
@@ -231,7 +267,7 @@ export const REQUEST_CORRELATIONS_DOMAIN_SPEC = Object.freeze({
       valueSchema: Object.freeze({ parse: parseSessionTasksRecord }),
     }),
     [REQUEST_TASK_EXPERTS_TABLE]: Object.freeze({
-      valueSchema: Object.freeze({ parse: parseTaskExpertRecord }),
+      valueSchema: Object.freeze({ parse: parseTaskExpertsRecord }),
     }),
   }),
 });
@@ -351,6 +387,10 @@ export function createDispatchService(ports) {
 
   const now = typeof ports.now === 'function' ? ports.now : () => Date.now();
   const generateRequestId = typeof ports.generateRequestId === 'function' ? ports.generateRequestId : () => randomUUID();
+  const maxTaskExpertsPerScope = Number.isInteger(ports.maxTaskExpertsPerScope) && ports.maxTaskExpertsPerScope > 0
+    ? ports.maxTaskExpertsPerScope : MAX_TASK_EXPERTS_PER_SCOPE;
+  const taskExpertTtlMs = Number.isInteger(ports.taskExpertTtlMs) && ports.taskExpertTtlMs > 0
+    ? ports.taskExpertTtlMs : TASK_EXPERT_TTL_MS;
 
   let domainHandle = null;
   let table = null;
@@ -406,6 +446,34 @@ export function createDispatchService(ports) {
     return taskContextById.get(key) ?? null;
   }
 
+  function isTaskExpertFresh(entry, currentMs) {
+    if (!entry?.updatedAt) return true; // legacy single-task rows had no timestamp
+    const updated = Date.parse(entry.updatedAt);
+    if (!Number.isFinite(updated)) return false;
+    return currentMs - updated <= taskExpertTtlMs;
+  }
+
+  async function lookupPersistedTaskExpert(scope, taskId) {
+    if (!taskExpertsTable) return null;
+    const currentMs = now();
+    try {
+      const raw = await taskExpertsTable.get(deriveTaskExpertsKey(scope));
+      if (raw !== undefined && raw !== null) {
+        const parsed = parseTaskExpertsRecord(raw);
+        const entry = parsed.entries.find((item) => item.taskId === taskId && isTaskExpertFresh(item, currentMs));
+        if (entry) return entry;
+      }
+    } catch { /* malformed aggregate degrades to legacy lookup / no attribution */ }
+    try {
+      const raw = await taskExpertsTable.get(deriveTaskExpertKey(scope, taskId));
+      if (raw === undefined || raw === null) return null;
+      const parsed = parseTaskExpertsRecord(raw);
+      return parsed.entries.find((item) => item.taskId === taskId && isTaskExpertFresh(item, currentMs)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async function resolveTaskAttribution(scope, taskId) {
     const cleanTaskId = isNonEmptyString(taskId) ? taskId.trim() : '';
     if (!cleanTaskId) return null;
@@ -413,15 +481,10 @@ export function createDispatchService(ports) {
     let expertId = context?.expertId ?? null;
     let expertName = context?.expertName ?? null;
     if (!expertId || !expertName) {
-      if (taskExpertsTable) {
-        try {
-          const raw = await taskExpertsTable.get(deriveTaskExpertKey(scope, cleanTaskId));
-          if (raw && typeof raw === 'object') {
-            const parsed = parseTaskExpertRecord(raw);
-            expertId = expertId ?? parsed.expertId;
-            expertName = expertName ?? parsed.expertName;
-          }
-        } catch { /* attribution lookup is best-effort */ }
+      const persisted = await lookupPersistedTaskExpert(scope, cleanTaskId);
+      if (persisted) {
+        expertId = expertId ?? persisted.expertId;
+        expertName = expertName ?? persisted.expertName;
       }
     }
     if (expertId && !expertName) {
@@ -555,7 +618,8 @@ export function createDispatchService(ports) {
         const key = deriveSessionTasksKey(scope, sessionId);
         const raw = await sessionTasksTable.get(key);
         const existing = raw === undefined || raw === null ? [] : parseSessionTasksRecord(raw).tasks;
-        const nowIso = new Date(now()).toISOString();
+        const nowMs = now();
+        const nowIso = new Date(nowMs).toISOString();
         const prev = existing.find((entry) => entry.taskId === input.taskId.trim()) ?? null;
         const taskId = input.taskId.trim();
         const requestId = typeof input.requestId === 'string' && input.requestId.trim()
@@ -567,8 +631,7 @@ export function createDispatchService(ports) {
           taskId,
           requestId,
           expertId,
-          expertName: typeof input.expertName === 'string' && input.expertName.trim()
-            ? input.expertName.trim().slice(0, 200) : (prev?.expertName ?? null),
+          expertName: sanitizeExpertDisplayName(input.expertName) || prev?.expertName || null,
           status: typeof input.status === 'string' && input.status.trim()
             ? input.status.trim().slice(0, 64) : (prev?.status ?? 'accepted'),
           runGeneration: Number.isInteger(input.runGeneration) && input.runGeneration >= 0
@@ -587,19 +650,77 @@ export function createDispatchService(ports) {
         });
         if (taskExpertsTable && expertId) {
           try {
-            await taskExpertsTable.put(deriveTaskExpertKey(scope, taskId), {
-              schemaVersion: 1,
+            const aggregateKey = deriveTaskExpertsKey(scope);
+            const rawExperts = await taskExpertsTable.get(aggregateKey);
+            let existingEntries = [];
+            let resetMalformed = false;
+            if (rawExperts !== undefined && rawExperts !== null) {
+              try {
+                existingEntries = parseTaskExpertsRecord(rawExperts).entries;
+              } catch {
+                resetMalformed = true;
+              }
+            }
+            if (resetMalformed) {
+              try {
+                ports.onSessionTaskIndexError?.({
+                  taskId,
+                  table: REQUEST_TASK_EXPERTS_TABLE,
+                  message: 'Malformed task_experts index record was reset',
+                });
+              } catch { /* diagnostics isolation */ }
+            }
+            const sessionTaskIds = new Set(tasks.map((item) => item.taskId));
+            const previous = existingEntries.find((item) => item.taskId === taskId) ?? null;
+            const entries = existingEntries.filter((item) => {
+              if (item.taskId === taskId) return false;
+              if (!isTaskExpertFresh(item, nowMs)) return false;
+              if (item.sessionId === sessionId && !sessionTaskIds.has(item.taskId)) return false;
+              return true;
+            });
+            entries.push({
               taskId,
               expertId,
               expertName: entry.expertName,
+              sessionId,
+              createdAt: previous?.createdAt ?? entry.createdAt,
+              updatedAt: entry.updatedAt,
             });
-          } catch { /* attribution index is best-effort */ }
+            while (entries.length > maxTaskExpertsPerScope) {
+              let oldestIndex = -1;
+              let oldestTime = Infinity;
+              for (let idx = 0; idx < entries.length - 1; idx += 1) {
+                const item = entries[idx];
+                const stamp = Date.parse(item.updatedAt ?? item.createdAt ?? '');
+                const time = Number.isFinite(stamp) ? stamp : 0;
+                if (time < oldestTime) {
+                  oldestTime = time;
+                  oldestIndex = idx;
+                }
+              }
+              if (oldestIndex < 0) break;
+              entries.splice(oldestIndex, 1);
+            }
+            await taskExpertsTable.put(aggregateKey, {
+              schemaVersion: 1,
+              entries,
+            });
+          } catch (error) {
+            try {
+              ports.onSessionTaskIndexError?.({
+                taskId,
+                table: REQUEST_TASK_EXPERTS_TABLE,
+                message: error?.message ?? String(error),
+              });
+            } catch { /* diagnostics isolation */ }
+          }
         }
       });
     } catch (error) {
       try {
         ports.onSessionTaskIndexError?.({
           taskId: input.taskId,
+          table: REQUEST_SESSION_TASKS_TABLE,
           message: error?.message ?? String(error),
         });
       } catch { /* diagnostics isolation */ }
@@ -831,7 +952,7 @@ export function createDispatchService(ports) {
     });
   }
 
-  async function dispatchTask(rawInput, { signal, finalTaskText, continuation, disableHistory = false } = {}) {
+  async function dispatchTask(rawInput, { signal, finalTaskText, continuation, disableHistory = false, knownExpertNames } = {}) {
     if (!ports.isDispatchEnabled?.()) {
       throw new ExpertsError('EXPERT_DISPATCH_DISABLED', 'Expert dispatch is disabled');
     }
@@ -842,11 +963,11 @@ export function createDispatchService(ports) {
     const input = parsed.data;
 
     const scope = await ports.resolveScope();
-    const send = () => dispatchSelected(input, scope, signal, finalTaskText, continuation, disableHistory);
+    const send = () => dispatchSelected(input, scope, signal, finalTaskText, continuation, disableHistory, knownExpertNames);
     return ports.runBoundDelegation ? ports.runBoundDelegation(input.selectionToken, send) : send();
   }
 
-  async function dispatchSelected(input, scope, signal, finalTaskText, continuation, disableHistory = false) {
+  async function dispatchSelected(input, scope, signal, finalTaskText, continuation, disableHistory = false, knownExpertNames = []) {
     const startEpoch = scope.scopeEpoch;
 
     // 1. Consume single-use selection binding (verifies scope, session, expiry, and draft digest).
@@ -868,6 +989,7 @@ export function createDispatchService(ports) {
         || finalTaskText.length > MAX_TASK_TEXT_CHARS
         || !isValidExpertTaskText(binding.taskText ?? input.taskText, finalTaskText, {
           selectionToken: binding.selectionToken,
+          knownExpertNames,
         })) {
         throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Invalid expert task text');
       }

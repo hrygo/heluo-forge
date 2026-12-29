@@ -147,6 +147,7 @@ export function createExpertsHost(ports) {
     openStorageDomain: ports.openStorageDomain,
     onCorrelationPersistError: ports.onCorrelationPersistError,
     onPendingIndexError: ports.onPendingIndexError,
+    onSessionTaskIndexError: ports.onSessionTaskIndexError,
     onTaskReconciled: (event) => {
       if (!event?.scope) return;
       // Never broadcast originSessionRef, expertId, or internal scope on shared SSE streams.
@@ -185,7 +186,8 @@ export function createExpertsHost(ports) {
     dispatchTask: (body) => {
       const execution = ports.getExecutionContext?.();
       return dispatch.dispatchTask(body, { signal: execution?.signal, finalTaskText: execution?.finalTaskText,
-        continuation: execution?.continuation, disableHistory: execution?.disableHistory === true });
+        continuation: execution?.continuation, disableHistory: execution?.disableHistory === true,
+        knownExpertNames: execution?.knownExpertNames });
     },
     reconcileByRequest: (params) => dispatch.reconcileByRequest(params),
     getTask: (params) => dispatch.getTask(params),
@@ -381,6 +383,11 @@ export async function apply(ctx, config = {}) {
     onPendingIndexError: ({ requestId, status, message }) => {
       if (typeof ctx.logger?.warn === 'function') {
         ctx.logger.warn('[forge-experts] pending_index sync failed', { requestId, status, message });
+      }
+    },
+    onSessionTaskIndexError: ({ taskId, table, message }) => {
+      if (typeof ctx.logger?.warn === 'function') {
+        ctx.logger.warn('[forge-experts] session task index sync failed', { taskId, table, message });
       }
     },
     getIamSession: () => {

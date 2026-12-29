@@ -5,7 +5,7 @@ import test from 'node:test';
 import { createExpertsHost } from '../src/index.mjs';
 import { API_PREFIX, REQUEST_HEADER, createExpertsRoutes } from '../src/routes.mjs';
 import { ExpertsError } from '../src/errors.mjs';
-import { createDispatchService } from '../src/dispatch.mjs';
+import { createDispatchService, deriveTaskExpertKey, deriveTaskExpertsKey } from '../src/dispatch.mjs';
 import { CONTEXT_SUMMARY_PREFIX, CONTEXT_SUMMARY_SUFFIX } from '../src/context.mjs';
 
 async function executionGateHarness(t, executeEgress, overrides = {}) {
@@ -2762,4 +2762,302 @@ test('host final task text accepts only original or original plus read-only summ
   await host.send({ disableHistory: true });
   assert.equal(delivered.at(-1).taskText, 'Approved task');
   assert.deepEqual(delivered.at(-1).reuseRefs, []);
+});
+
+function makeAttributionService({
+  storage,
+  scope: scopeOverrides = {},
+  expertId = 'expert-1',
+  sessionId = 'session-1',
+  fixedTaskId = null,
+  taskIdPrefix = 'task',
+  now = () => Date.now(),
+  resolveExpertName = (_scopeEpoch, id) => `专家-${id}`,
+  onSessionTaskIndexError,
+  maxTaskExpertsPerScope,
+  taskExpertTtlMs,
+} = {}) {
+  const scope = {
+    instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example',
+    subject: 'employee-1', scopeEpoch: 1, ...scopeOverrides,
+  };
+  let sequence = 0;
+  const dispatch = createDispatchService({
+    isDispatchEnabled: () => true,
+    resolveScope: async () => scope,
+    assertScopeCurrent() {},
+    assertIamIdentityCurrent: async () => {},
+    consumeSelection: () => ({ expertId, delegationScope: 'project-1', sessionId }),
+    runInPreferenceBoundary: (operation) => operation(),
+    listConfirmedEnabled: async () => [{ expertId, authContinuityDigest: 'continuity-1' }],
+    checkDelegraSessionScope: async ({ expertIds }) => ({
+      scopeVerified: true,
+      results: expertIds.map((id) => ({
+        expertId: id, callableInScope: true, authContinuityDigest: 'continuity-1', acceptingTasks: 'accepting',
+      })),
+    }),
+    resolveExpertName,
+    evaluatePolicy: async () => ({ decision: 'allow' }),
+    openStorageDomain: (spec) => storage.open(spec),
+    now,
+    onSessionTaskIndexError,
+    ...(maxTaskExpertsPerScope === undefined ? {} : { maxTaskExpertsPerScope }),
+    ...(taskExpertTtlMs === undefined ? {} : { taskExpertTtlMs }),
+    createDelegraTask: async (params) => {
+      sequence += 1;
+      return {
+        taskId: fixedTaskId ?? `${taskIdPrefix}-${sequence}`,
+        requestId: params.requestId,
+        status: 'accepted',
+        acceptedAt: new Date(now()).toISOString(),
+        runGeneration: 1,
+      };
+    },
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1 }),
+    getDelegraTaskResult: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1, summary: `summary-${taskId}` }),
+    createDelegraFollowup: async ({ taskId }) => ({ taskId, status: 'queued', runGeneration: 2 }),
+    cancelDelegraTask: async ({ taskId }) => ({ taskId, status: 'cancelled', runGeneration: 1 }),
+  });
+  return {
+    dispatch,
+    scope,
+    send: () => dispatch.dispatchTask({ selectionToken: 'selection-1', sessionId, taskText: 'task' }),
+  };
+}
+
+test('task_experts attribution survives a fresh service restart and legacy single-task rows remain readable', async () => {
+  const storage = createMemoryStorage();
+  const scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+  const first = makeAttributionService({
+    storage, scope, expertId: 'expert-1', resolveExpertName: () => 'Kubernetes-Platform-Expert',
+  });
+  await first.dispatch.open();
+  const receipt = await first.send();
+  assert.equal(receipt.expertName, 'Kubernetes-Platform-Expert');
+  const rows = storage.domains.get('forge_experts_requests').get('task_experts');
+  assert.equal(rows.size, 1);
+  const aggregate = rows.get(deriveTaskExpertsKey(scope));
+  assert.equal(aggregate.schemaVersion, 1);
+  assert.equal(aggregate.entries.length, 1);
+  assert.equal(aggregate.entries[0].taskId, receipt.taskId);
+  assert.equal(aggregate.entries[0].sessionId, 'session-1');
+  assert.ok(Number.isFinite(Date.parse(aggregate.entries[0].updatedAt)));
+  await first.dispatch.close();
+
+  const second = makeAttributionService({
+    storage, scope, expertId: 'expert-other', resolveExpertName: () => null,
+  });
+  await second.dispatch.open();
+  try {
+    const status = await second.dispatch.getTask({ taskId: receipt.taskId });
+    assert.equal(status.expertId, 'expert-1');
+    assert.equal(status.expertName, 'Kubernetes-Platform-Expert');
+    const result = await second.dispatch.getTaskResult({ taskId: receipt.taskId });
+    assert.equal(result.expertId, 'expert-1');
+    assert.equal(result.expertName, 'Kubernetes-Platform-Expert');
+  } finally {
+    await second.dispatch.close();
+  }
+
+  const legacyStorage = createMemoryStorage();
+  const legacyService = makeAttributionService({ storage: legacyStorage, scope, resolveExpertName: () => null });
+  await legacyService.dispatch.open();
+  const legacyRows = legacyStorage.domains.get('forge_experts_requests').get('task_experts');
+  legacyRows.set(deriveTaskExpertKey(scope, 'task-legacy'), {
+    schemaVersion: 1, taskId: 'task-legacy', expertId: 'expert-legacy', expertName: '旧记录专家',
+  });
+  try {
+    const legacyStatus = await legacyService.dispatch.getTask({ taskId: 'task-legacy' });
+    assert.equal(legacyStatus.expertId, 'expert-legacy');
+    assert.equal(legacyStatus.expertName, '旧记录专家');
+  } finally {
+    await legacyService.dispatch.close();
+  }
+});
+
+test('task_experts attribution is isolated per scope for the same taskId', async () => {
+  const storage = createMemoryStorage();
+  const scopeA = { subject: 'employee-a' };
+  const scopeB = { subject: 'employee-b' };
+  const firstA = makeAttributionService({
+    storage, scope: scopeA, expertId: 'expert-a', fixedTaskId: 'task-shared', resolveExpertName: () => '专家A',
+  });
+  const firstB = makeAttributionService({
+    storage, scope: scopeB, expertId: 'expert-b', fixedTaskId: 'task-shared', resolveExpertName: () => '专家B',
+  });
+  await firstA.dispatch.open();
+  assert.equal((await firstA.send()).expertName, '专家A');
+  await firstA.dispatch.close();
+  await firstB.dispatch.open();
+  assert.equal((await firstB.send()).expertName, '专家B');
+  await firstB.dispatch.close();
+
+  const reopenedA = makeAttributionService({ storage, scope: scopeA, resolveExpertName: () => null });
+  const reopenedB = makeAttributionService({ storage, scope: scopeB, resolveExpertName: () => null });
+  await reopenedA.dispatch.open();
+  await reopenedB.dispatch.open();
+  try {
+    assert.deepEqual(
+      (({ expertId, expertName }) => ({ expertId, expertName }))(await reopenedA.dispatch.getTask({ taskId: 'task-shared' })),
+      { expertId: 'expert-a', expertName: '专家A' },
+    );
+    assert.deepEqual(
+      (({ expertId, expertName }) => ({ expertId, expertName }))(await reopenedB.dispatch.getTask({ taskId: 'task-shared' })),
+      { expertId: 'expert-b', expertName: '专家B' },
+    );
+  } finally {
+    await reopenedA.dispatch.close();
+    await reopenedB.dispatch.close();
+  }
+});
+
+test('malformed task_experts records degrade gracefully, skip bad entries, and are reset on the next write', async () => {
+  const storage = createMemoryStorage();
+  const scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+  const first = makeAttributionService({ storage, scope, expertId: 'expert-1', resolveExpertName: () => '专家1' });
+  await first.dispatch.open();
+  const original = await first.send();
+  await first.dispatch.close();
+  const rows = storage.domains.get('forge_experts_requests').get('task_experts');
+  rows.set(deriveTaskExpertsKey(scope), { schemaVersion: 1, entries: 'corrupt' });
+
+  const errors = [];
+  const second = makeAttributionService({
+    storage, scope, expertId: 'expert-2', resolveExpertName: () => null,
+    onSessionTaskIndexError: (event) => errors.push(event),
+  });
+  await second.dispatch.open();
+  try {
+    const degraded = await second.dispatch.getTask({ taskId: original.taskId });
+    assert.equal(degraded.expertId, undefined);
+    assert.equal(degraded.expertName, undefined);
+    const recovered = await second.send();
+    assert.ok(errors.some((event) => event.table === 'task_experts' && /Malformed/u.test(event.message)));
+    const status = await second.dispatch.getTask({ taskId: recovered.taskId });
+    assert.equal(status.expertId, 'expert-2');
+    assert.ok(Array.isArray(rows.get(deriveTaskExpertsKey(scope)).entries));
+  } finally {
+    await second.dispatch.close();
+  }
+
+  const nowIso = new Date().toISOString();
+  rows.set(deriveTaskExpertsKey(scope), {
+    schemaVersion: 1,
+    entries: [
+      null,
+      { taskId: 'bad', expertId: '' },
+      { taskId: 'task-valid', expertId: 'expert-9', expertName: '有效专家', sessionId: 's', createdAt: nowIso, updatedAt: nowIso },
+    ],
+  });
+  const third = makeAttributionService({ storage, scope, resolveExpertName: () => null });
+  await third.dispatch.open();
+  try {
+    const valid = await third.dispatch.getTask({ taskId: 'task-valid' });
+    assert.equal(valid.expertId, 'expert-9');
+    assert.equal(valid.expertName, '有效专家');
+    const bad = await third.dispatch.getTask({ taskId: 'bad' });
+    assert.equal(bad.expertId, undefined);
+  } finally {
+    await third.dispatch.close();
+  }
+});
+
+test('task_experts applies TTL expiry, per-scope capacity eviction, and session task cleanup', async () => {
+  {
+    const storage = createMemoryStorage();
+    let nowMs = Date.parse('2026-12-29T00:00:00Z');
+    const scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+    const service = makeAttributionService({
+      storage, scope, now: () => nowMs, expertId: 'expert-1', resolveExpertName: () => '专家1',
+      taskExpertTtlMs: 1_000,
+    });
+    await service.dispatch.open();
+    const expired = await service.send();
+    nowMs += 1_001;
+    const fresh = await service.send();
+    await service.dispatch.close();
+    const reopened = makeAttributionService({ storage, scope, now: () => nowMs, resolveExpertName: () => null });
+    await reopened.dispatch.open();
+    try {
+      assert.equal((await reopened.dispatch.getTask({ taskId: expired.taskId })).expertName, undefined);
+      assert.equal((await reopened.dispatch.getTask({ taskId: fresh.taskId })).expertName, '专家1');
+    } finally {
+      await reopened.dispatch.close();
+    }
+  }
+  {
+    const storage = createMemoryStorage();
+    let nowMs = Date.parse('2026-12-29T00:00:00Z');
+    const scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+    const service = makeAttributionService({
+      storage, scope, now: () => nowMs, expertId: 'expert-1', resolveExpertName: () => '专家1',
+      maxTaskExpertsPerScope: 2, taskExpertTtlMs: 60_000,
+    });
+    await service.dispatch.open();
+    const first = await service.send();
+    nowMs += 1_000;
+    const second = await service.send();
+    nowMs += 1_000;
+    const third = await service.send();
+    await service.dispatch.close();
+    const reopened = makeAttributionService({ storage, scope, now: () => nowMs, resolveExpertName: () => null });
+    await reopened.dispatch.open();
+    try {
+      assert.equal((await reopened.dispatch.getTask({ taskId: first.taskId })).expertName, undefined);
+      assert.equal((await reopened.dispatch.getTask({ taskId: second.taskId })).expertName, '专家1');
+      assert.equal((await reopened.dispatch.getTask({ taskId: third.taskId })).expertName, '专家1');
+    } finally {
+      await reopened.dispatch.close();
+    }
+  }
+  {
+    const storage = createMemoryStorage();
+    let nowMs = Date.parse('2026-12-29T00:00:00Z');
+    const scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-1' };
+    const service = makeAttributionService({
+      storage, scope, now: () => nowMs, expertId: 'expert-1', resolveExpertName: () => '专家1',
+    });
+    await service.dispatch.open();
+    const taskIds = [];
+    for (let index = 0; index < 51; index += 1) {
+      nowMs += 1_000;
+      taskIds.push((await service.send()).taskId);
+    }
+    const rows = storage.domains.get('forge_experts_requests').get('task_experts');
+    const entries = rows.get(deriveTaskExpertsKey(scope)).entries;
+    assert.equal(entries.length, 50);
+    assert.equal(entries.some((entry) => entry.taskId === taskIds[0]), false);
+    await service.dispatch.close();
+    const reopened = makeAttributionService({ storage, scope, now: () => nowMs, resolveExpertName: () => null });
+    await reopened.dispatch.open();
+    try {
+      assert.equal((await reopened.dispatch.getTask({ taskId: taskIds[0] })).expertName, undefined);
+      assert.equal((await reopened.dispatch.getTask({ taskId: taskIds[1] })).expertName, '专家1');
+      assert.equal((await reopened.dispatch.getTask({ taskId: taskIds[50] })).expertName, '专家1');
+    } finally {
+      await reopened.dispatch.close();
+    }
+  }
+});
+
+test('task_experts write failure still reports onSessionTaskIndexError without losing the session task list', async () => {
+  const storage = createMemoryStorage({
+    failPutPredicate: (_domain, table) => table === 'task_experts',
+  });
+  const errors = [];
+  const service = makeAttributionService({
+    storage, expertId: 'expert-1', resolveExpertName: () => '专家1',
+    onSessionTaskIndexError: (event) => errors.push(event),
+  });
+  await service.dispatch.open();
+  try {
+    const receipt = await service.send();
+    assert.equal(receipt.taskId, 'task-1');
+    assert.ok(errors.some((event) => event.taskId === 'task-1' && event.table === 'task_experts'));
+    const list = await service.dispatch.listSessionTasks({ sessionId: 'session-1' });
+    assert.equal(list.items.length, 1);
+    assert.equal(list.items[0].taskId, 'task-1');
+  } finally {
+    await service.dispatch.close();
+  }
 });

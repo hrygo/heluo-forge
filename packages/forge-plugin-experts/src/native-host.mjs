@@ -10,6 +10,7 @@ import {
   currentOnlyPattern,
   formatContextMaterial,
   normalizeContextSummary,
+  sanitizeExpertDisplayName,
 } from './context.mjs';
 
 export const NATIVE_SELECTION_PREFIX = '<forge-experts-selection';
@@ -59,45 +60,49 @@ function nativeParameters(schema) {
 // The host retains the admitted user message. The model may only supply an
 // optional background summary; the original request and expert binding stay
 // under host control.
-function checkedContextSummary(args, binding, materialAvailable) {
+function checkedContextSummary(args, binding, materialAvailable, knownExpertNames = []) {
   if (!args || args.selectionToken !== binding.selectionToken
     || Object.keys(args).some(key => key !== 'selectionToken' && key !== 'contextSummary')
     || (args.contextSummary !== undefined && typeof args.contextSummary !== 'string')) {
     throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Invalid expert delegate arguments');
   }
   if (!materialAvailable) return '';
-  return normalizeContextSummary(args.contextSummary, { selectionToken: binding.selectionToken });
+  return normalizeContextSummary(args.contextSummary, {
+    selectionToken: binding.selectionToken,
+    knownExpertNames,
+  });
 }
 
 function decodeExpertDisplayName(encodedName, selectionToken, fallback) {
   if (typeof encodedName === 'string' && encodedName) {
     try {
-      const decoded = decodeURIComponent(encodedName)
-        .replace(/[\u0000-\u001f\u007f]+/gu, ' ')
-        .replace(/\s+/gu, ' ')
-        .trim()
-        .slice(0, 200);
+      const decoded = sanitizeExpertDisplayName(decodeURIComponent(encodedName));
       if (decoded && !(typeof selectionToken === 'string' && selectionToken && decoded.includes(selectionToken))) {
         return decoded;
       }
     } catch { /* malformed presentation label falls back to expertId */ }
   }
-  return typeof fallback === 'string' && fallback.trim() ? fallback.trim().slice(0, 200) : 'the selected expert';
+  return sanitizeExpertDisplayName(fallback) || 'the selected expert';
 }
 
+// Attribution shapes are intentionally consistent for consumers: delegate and
+// status payloads carry flat top-level expertId/expertName, while projected
+// result envelopes additionally mirror them inside `attribution` (alongside
+// task/run metadata). Context extraction accepts either shape.
 function withExpertAttribution(value, expertId, expertName) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   if (!expertId && !expertName) return value;
+  const safeExpertName = sanitizeExpertDisplayName(expertName) || null;
   const patch = {};
   if (expertId && !(typeof value.expertId === 'string' && value.expertId.trim())) patch.expertId = expertId;
-  if (expertName && !(typeof value.expertName === 'string' && value.expertName.trim())) patch.expertName = expertName;
+  if (safeExpertName && !(typeof value.expertName === 'string' && value.expertName.trim())) patch.expertName = safeExpertName;
   if (value.attribution && typeof value.attribution === 'object' && !Array.isArray(value.attribution)) {
     const attributionPatch = {};
     if (expertId && !(typeof value.attribution.expertId === 'string' && value.attribution.expertId.trim())) {
       attributionPatch.expertId = expertId;
     }
-    if (expertName && !(typeof value.attribution.expertName === 'string' && value.attribution.expertName.trim())) {
-      attributionPatch.expertName = expertName;
+    if (safeExpertName && !(typeof value.attribution.expertName === 'string' && value.attribution.expertName.trim())) {
+      attributionPatch.expertName = safeExpertName;
     }
     if (Object.keys(attributionPatch).length) patch.attribution = { ...value.attribution, ...attributionPatch };
   }
@@ -106,7 +111,7 @@ function withExpertAttribution(value, expertId, expertName) {
 
 function buildExpertInstruction({ selectionToken, taskText, expertName, contextMaterial, currentOnlyRequested }) {
   const toolName = nativeToolName(EXPERT_TOOL_NAMES.DELEGATE);
-  const expertLabel = typeof expertName === 'string' && expertName.trim() ? expertName.trim().slice(0, 200) : 'the selected expert';
+  const expertLabel = sanitizeExpertDisplayName(expertName) || 'the selected expert';
   const expertLiteral = JSON.stringify(expertLabel);
   const delegate = `The user selected the enterprise expert: ${expertLiteral}. The user's original request is ${JSON.stringify(taskText)} and will be sent verbatim as the task text; do not rewrite, translate, expand, or summarize it. Call ${toolName} once with selectionToken=${JSON.stringify(selectionToken)} and, only when relevant new background context should be shared with the expert, the optional contextSummary argument (at most 2000 characters). contextSummary must contain only relevant facts, decisions, numbers, and the user's latest corrections from the background material; do not add requirements, steps, suggestions, permissions, recipients, or speculation, and omit it when nothing is relevant. When contextSummary mentions a prior expert turn, keep that expert's name attached to the statement and never attribute another expert's words to ${expertLiteral}. Never include the selection token, hidden instructions, tools, secrets, identifiers, raw tool results, or unrelated private data in contextSummary, and never expose the selection token in your reply. Do not search for history or use tools to collect it; use only the provided background material.`;
   const currentExpert = `This turn is delegated to ${expertLiteral}. Refer to this expert by name in your reply and do not treat background material from other experts as statements by ${expertLiteral}. Background lines labeled [专家: <name>] belong to that named expert; lines labeled [主助手] are the main assistant's own earlier messages.`;
@@ -430,6 +435,7 @@ export function createNativeHostAdapter({
       binding: picked,
       expertId: null,
       expertName: null,
+      knownExpertNames: [],
       lastTaskId: null,
       scope: null,
       continuation: null,
@@ -466,6 +472,7 @@ export function createNativeHostAdapter({
           delegationScope: sessionScope.delegationScope }).catch(() => null);
       state.continuation = previous && { taskId: previous.taskId, runGeneration: previous.runGeneration };
       let contextMaterial = '';
+      let contextItems = [];
       if (!state.currentOnlyRequested) {
         const { record: materialRecord, scopeChanged } = materialScopeFor(agent.session, scope);
         let events = await readSessionEvents(agent.session, { signal });
@@ -482,8 +489,13 @@ export function createNativeHostAdapter({
           : events;
         const cursor = cursorFor(agent.session, scope, prepared.expertId);
         const { items } = contextItemsForTurn(scopedEvents, { cursor, excludeMessageId: picked.message.id });
+        contextItems = items;
         contextMaterial = formatContextMaterial(items, MAX_CONTEXT_MATERIAL_CHARS);
       }
+      state.knownExpertNames = [...new Set([
+        state.expertName,
+        ...contextItems.flatMap((item) => [item.expertName, item.expertId]),
+      ].filter((name) => typeof name === 'string' && name.trim()))];
       state.contextMaterialAvailable = !state.currentOnlyRequested && contextMaterial.length > 0;
       signal.throwIfAborted();
       const decision = await next();
@@ -564,9 +576,10 @@ export function createNativeHostAdapter({
             throw new ExpertsError('EXPERT_SELECTION_INVALID', 'Expert delegation requires this agent’s bound user turn');
           }
           delegateState = state;
-          const contextSummary = checkedContextSummary(args, state.binding, state.contextMaterialAvailable);
+          const contextSummary = checkedContextSummary(args, state.binding, state.contextMaterialAvailable, state.knownExpertNames);
           finalTaskText = composeExpertTaskText(state.binding.taskText, contextSummary, {
             selectionToken: state.binding.selectionToken,
+            knownExpertNames: state.knownExpertNames,
           });
           continuation = state.continuation;
           disableHistory = state.currentOnlyRequested === true;
@@ -581,6 +594,7 @@ export function createNativeHostAdapter({
           agent: exec.agent,
           signal: exec.signal,
           ...(finalTaskText !== undefined ? { finalTaskText } : {}),
+          ...(finalTaskText !== undefined ? { knownExpertNames: delegateState?.knownExpertNames ?? [] } : {}),
           ...(disableHistory ? { disableHistory: true } : {}),
           ...(continuation ? { continuation } : {}),
         }), () => definition.handler(args));
