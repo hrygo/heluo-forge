@@ -1,6 +1,15 @@
 /**
  * Shared route helpers for `/mail/v1` sub-routers.
  */
+import {
+  INLINE_PREVIEW_MIMES,
+  inferAttachmentMime,
+  looksLikeActiveMarkup,
+  MAX_TEXT_PREVIEW_BYTES,
+  RASTER_IMAGE_MIMES,
+  sniffBinaryMime,
+  TEXT_PREVIEW_MIMES,
+} from '../domain/attachment-preview.mjs';
 import { listCommitments } from '../domain/commitments.mjs';
 import { buildDeterministicBriefing } from '../domain/briefing-prep.mjs';
 import {
@@ -27,18 +36,7 @@ export {
 
 export const COMPLETE_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-zA-Z]{2,}$/u;
 export const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
-export const INLINE_PREVIEW_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'image/bmp',
-  'application/pdf',
-  'text/plain',
-  'text/csv',
-  'application/json',
-  'text/markdown',
-]);
+export { INLINE_PREVIEW_MIMES };
 
 export function extractAddrToken(entry) {
   if (typeof entry !== 'string') return '';
@@ -293,24 +291,18 @@ export function buildSafeContentDisposition(disposition, rawFileName) {
 }
 
 export function writeBinaryAttachment(res, { buffer, contentType, fileName, inline = false }) {
-  const baseMime = String(contentType ?? 'application/octet-stream').split(';', 1)[0].trim().toLowerCase() || 'application/octet-stream';
-  const ext = String(fileName ?? '').toLowerCase();
-  const inferredMime = baseMime === 'application/octet-stream' && ext.endsWith('.pdf')
-    ? 'application/pdf'
-    : baseMime === 'application/octet-stream' && ext.endsWith('.csv')
-      ? 'text/csv'
-      : baseMime === 'application/octet-stream' && ext.endsWith('.json')
-        ? 'application/json'
-        : baseMime === 'application/octet-stream' && ext.endsWith('.md')
-          ? 'text/markdown'
-          : baseMime === 'application/octet-stream' && (ext.endsWith('.txt') || ext.endsWith('.log'))
-            ? 'text/plain'
-            : baseMime;
-  const allowInline = inline && INLINE_PREVIEW_MIMES.has(inferredMime);
+  const sniffedMime = sniffBinaryMime(buffer);
+  let inferredMime = sniffedMime ?? inferAttachmentMime(fileName, contentType);
+  if (!sniffedMime && RASTER_IMAGE_MIMES.has(inferredMime) && looksLikeActiveMarkup(buffer)) {
+    inferredMime = 'application/octet-stream';
+  }
+  const isTextPreview = TEXT_PREVIEW_MIMES.has(inferredMime);
+  const withinInlineBudget = !isTextPreview || buffer.byteLength <= MAX_TEXT_PREVIEW_BYTES;
+  const allowInline = inline && withinInlineBudget && INLINE_PREVIEW_MIMES.has(inferredMime);
   const safeMime = allowInline ? inferredMime : 'application/octet-stream';
-  const isTextPreview = safeMime.startsWith('text/') || safeMime === 'application/json';
+  const emitTextCharset = allowInline && isTextPreview;
   const headers = {
-    'content-type': isTextPreview ? `${safeMime}; charset=utf-8` : safeMime,
+    'content-type': emitTextCharset ? `${safeMime}; charset=utf-8` : safeMime,
     'content-length': String(buffer.byteLength),
     'content-disposition': buildSafeContentDisposition(allowInline ? 'inline' : 'attachment', fileName),
     'x-content-type-options': 'nosniff',

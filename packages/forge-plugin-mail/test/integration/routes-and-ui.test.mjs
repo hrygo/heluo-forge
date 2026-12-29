@@ -1416,6 +1416,46 @@ test('acceptance integration: folder totalCount/cachedCount, multi-priority filt
     assert.equal(entExternal.status, 200);
     assert.equal(entExternal.body.senderDomain.scope, 'external');
     assert.equal(entExternal.body.senderDomain.label, '外部邮件');
+
+    // Folder hierarchy depth & sort_order persist through sync and GET /folders.
+    transport.seedFolders(accountId, [
+      { id: '1', name: '收件箱', role: 'inbox', depth: 0, unreadCount: 2, totalCount: 150 },
+      { id: '10', name: '重要项目', role: 'other', depth: 0, unreadCount: 0, totalCount: 0 },
+      { id: '11', name: 'AA 子目录', role: 'other', depth: 1, unreadCount: 0, totalCount: 0 },
+      { id: '12', name: 'ZZ 父目录', role: 'other', depth: 0, unreadCount: 0, totalCount: 0 },
+    ]);
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const treeFolders = (await invoke(mounted.handler, 'GET', '/folders')).body.folders;
+    const otherFolders = treeFolders.filter((f) => f.role === 'other');
+    assert.deepEqual(
+      otherFolders.map((f) => [f.id, f.depth]),
+      [['10', 0], ['11', 1], ['12', 0]],
+    );
+
+    // Offline read of pre-v3 cached clean mail must NOT lock body or persist v3 marker.
+    const legacyCleanHtml = '<!doctype html><html lang="zh-CN"><head><style>:root{--fmail-paper-bg:#111827;}</style></head><body><p>Legacy Body</p><span data-fmail-blocked-img="1">[外部图片已拦截]</span></body></html>';
+    mounted.db.prepare('UPDATE mail_message SET body_html_sanitized = ? WHERE account_id = ? AND message_id = ?').run(legacyCleanHtml, accountId, p0Id);
+    const origReadMessage = transport.readMessage.bind(transport);
+    transport.readMessage = async () => null;
+    const offlineRead = await invoke(mounted.handler, 'GET', `/messages/${p0Id}`);
+    assert.equal(offlineRead.status, 200);
+    assert.ok(offlineRead.body.bodyView.sanitizedHtml.includes('--fmail-paper-v2-compat:1'));
+    assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(offlineRead.body.bodyView.sanitizedHtml));
+    assert.equal(
+      mounted.db.prepare('SELECT body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?').get(accountId, p0Id).body_html_sanitized,
+      legacyCleanHtml,
+      'offline compat render must not overwrite cached DB row with v3 marker',
+    );
+    transport.readMessage = async () => ({
+      serverMid: 'a1',
+      bodyHtml: '<p>Online Rich <a href="https://docs.corp.example/a">Link</a></p>',
+      bodyText: 'Online Rich Link',
+    });
+    const onlineRead = await invoke(mounted.handler, 'GET', `/messages/${p0Id}`);
+    assert.equal(onlineRead.status, 200);
+    assert.ok(onlineRead.body.bodyView.sanitizedHtml.includes('--fmail-paper-v3:1'));
+    assert.ok(onlineRead.body.bodyView.sanitizedHtml.includes('href="https://docs.corp.example/a"'));
+    transport.readMessage = origReadMessage;
   } finally {
     mounted.teardown();
   }

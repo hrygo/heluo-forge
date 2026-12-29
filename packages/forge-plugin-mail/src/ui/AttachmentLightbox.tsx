@@ -1,40 +1,80 @@
 import * as React from 'react';
+import {
+  classifyAttachmentPreview,
+  inferAttachmentMime,
+  INLINE_PREVIEW_MIMES,
+  MAX_TEXT_PREVIEW_BYTES,
+} from '../domain/attachment-preview.mjs';
 import { IconDownload, IconPaperclip } from './icons.tsx';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailAttachmentMeta } from './types.ts';
 
-export const PREVIEWABLE_ATTACHMENT_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'image/bmp',
-  'application/pdf',
-  'text/plain',
-  'text/csv',
-  'application/json',
-  'text/markdown',
-]);
+export const PREVIEWABLE_ATTACHMENT_MIMES = INLINE_PREVIEW_MIMES;
 
 function inferPreviewMime(att: MailAttachmentMeta): string {
-  const raw = String(att.mimeType ?? '').toLowerCase().split(';')[0].trim();
-  if (raw && raw !== 'application/octet-stream') return raw;
-  const name = String(att.fileName ?? '').toLowerCase();
-  if (name.endsWith('.pdf')) return 'application/pdf';
-  if (name.endsWith('.png')) return 'image/png';
-  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
-  if (name.endsWith('.webp')) return 'image/webp';
-  if (name.endsWith('.gif')) return 'image/gif';
-  if (name.endsWith('.bmp')) return 'image/bmp';
-  if (name.endsWith('.csv')) return 'text/csv';
-  if (name.endsWith('.json')) return 'application/json';
-  if (name.endsWith('.md')) return 'text/markdown';
-  if (name.endsWith('.txt') || name.endsWith('.log')) return 'text/plain';
-  return raw || 'application/octet-stream';
+  return inferAttachmentMime(att.fileName, att.mimeType);
 }
 
 export function isPreviewableAttachment(att: MailAttachmentMeta): boolean {
-  return PREVIEWABLE_ATTACHMENT_MIMES.has(inferPreviewMime(att));
+  return classifyAttachmentPreview(att).previewable;
+}
+
+export function formatDownloadErrorMessage(status: number, code?: string): string {
+  if (code === 'SESSION_EXPIRED' || status === 401) {
+    return '邮箱会话已过期，请重新登录后再下载。';
+  }
+  if (code === 'INVALID_INPUT' || status === 400) {
+    return '附件超过 25 MB 上限或受安全策略限制，无法下载。';
+  }
+  if (code === 'NOT_FOUND' || status === 404) {
+    return '未找到该附件或邮件已变更，请刷新后重试。';
+  }
+  if (code === 'TRANSPORT_UNAVAILABLE' || status === 503) {
+    return '附件下载通道暂不可用，请检查网络后重试。';
+  }
+  return '下载附件失败，请稍后重试。';
+}
+
+export async function downloadAttachmentSafely({
+  messageId,
+  attachment,
+}: {
+  messageId: string;
+  attachment: MailAttachmentMeta;
+}): Promise<{ ok: true } | { ok: false; message: string }> {
+  const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
+  let res: Response;
+  try {
+    res = await fetch(url, { credentials: 'same-origin' });
+  } catch {
+    return { ok: false, message: '下载附件失败，请检查网络连接后重试。' };
+  }
+  if (!res.ok) {
+    let code = '';
+    try {
+      const payload = await res.json() as { error?: { code?: unknown }; code?: unknown };
+      if (typeof payload?.error?.code === 'string') code = payload.error.code;
+      else if (typeof payload?.code === 'string') code = payload.code;
+    } catch {
+      code = '';
+    }
+    return { ok: false, message: formatDownloadErrorMessage(res.status, code) };
+  }
+  try {
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = attachment.fileName || 'attachment';
+    link.style.display = 'none';
+    document.body?.appendChild?.(link);
+    link.click();
+    link.remove?.();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: '保存附件到本地失败，请稍后重试。' };
+  }
 }
 
 function decodeTextWithFallback(buffer: ArrayBuffer): string {
@@ -64,13 +104,14 @@ export interface AttachmentLightboxProps {
 
 /**
  * On-demand safe attachment preview modal supporting raster images, PDF, and
- * UTF-8 / GB18030 text-like attachments (`txt`, `csv`, `json`, `md`, `log`).
+ * UTF-8 / GB18030 text/code/config attachments (capped at 2 MB for text preview).
  * Fetches bytes ONLY on explicit user click using `?inline=1`, creates a Blob URL,
  * and strictly revokes it on close/unmount or attachment change.
  */
 export function AttachmentLightbox({ messageId, attachment, onClose }: AttachmentLightboxProps) {
   const [zoom, setZoom] = React.useState(100);
   const [loading, setLoading] = React.useState(false);
+  const [downloading, setDownloading] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
   const [textContent, setTextContent] = React.useState<string | null>(null);
@@ -81,22 +122,39 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
 
   useModalFocus(open, dialogRef, closeRef, onClose);
 
+  const classification = attachment ? classifyAttachmentPreview(attachment) : null;
   const resolvedMime = attachment ? inferPreviewMime(attachment) : '';
   const isImage = resolvedMime.startsWith('image/');
   const isPdf = resolvedMime === 'application/pdf';
+  const exceedsDownloadLimit = classification?.reason === 'exceeds_download_limit';
 
   React.useEffect(() => {
     setZoom(100);
     setErrorText('');
     setTextContent(null);
+    setDownloading(false);
     if (!attachment) {
       setBlobUrl(null);
       return undefined;
     }
 
-    const mime = inferPreviewMime(attachment);
-    const kindImage = mime.startsWith('image/');
-    const kindPdf = mime === 'application/pdf';
+    const previewInfo = classifyAttachmentPreview(attachment);
+    if (previewInfo.reason === 'exceeds_download_limit') {
+      setLoading(false);
+      setBlobUrl(null);
+      setErrorText('该附件超过 25 MB 上限，暂不支持端内预览或直接下载。');
+      return undefined;
+    }
+    if (previewInfo.reason === 'too_large_for_preview') {
+      setLoading(false);
+      setBlobUrl(null);
+      setErrorText('该文本文件超过 2 MB，请直接下载查看。');
+      return undefined;
+    }
+
+    const mime = previewInfo.mime;
+    const kindImage = previewInfo.kind === 'image';
+    const kindPdf = previewInfo.kind === 'pdf';
     const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download?inline=1`;
     const controller = new AbortController();
     let createdObjectUrl: string | null = null;
@@ -109,14 +167,36 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
       try {
         const res = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
         if (!res.ok) {
-          if (!cancelled) setErrorText('暂无法预览该附件，请尝试直接下载查看。');
+          let code = '';
+          try {
+            const payload = await res.json() as { error?: { code?: unknown }; code?: unknown };
+            if (typeof payload?.error?.code === 'string') code = payload.error.code;
+            else if (typeof payload?.code === 'string') code = payload.code;
+          } catch {
+            code = '';
+          }
+          if (!cancelled) {
+            if (code === 'SESSION_EXPIRED' || res.status === 401) {
+              setErrorText('邮箱会话已过期，请重新登录后再预览。');
+            } else if (code === 'INVALID_INPUT' || res.status === 400) {
+              setErrorText('该附件超过 25 MB 上限或受安全策略限制，暂无法预览。');
+            } else {
+              setErrorText('暂无法预览该附件，请尝试直接下载查看。');
+            }
+          }
           return;
         }
         if (kindImage || kindPdf) {
           const rawBlob = await res.blob();
           if (cancelled) return;
-          const typedBlob = kindPdf && rawBlob.type !== 'application/pdf'
-            ? new Blob([rawBlob], { type: 'application/pdf' })
+          const respMime = String(res.headers?.get?.('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+          const targetMime = kindPdf
+            ? 'application/pdf'
+            : (respMime && respMime !== 'application/octet-stream' && respMime.startsWith('image/')
+              ? respMime
+              : (mime.startsWith('image/') ? mime : ''));
+          const typedBlob = targetMime && (!rawBlob.type || rawBlob.type === 'application/octet-stream' || rawBlob.type !== targetMime)
+            ? new Blob([rawBlob], { type: targetMime })
             : rawBlob;
           createdObjectUrl = URL.createObjectURL(typedBlob);
           setBlobUrl(createdObjectUrl);
@@ -126,10 +206,20 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
             : null;
           if (cancelled) return;
           if (buf) {
+            if (buf.byteLength > MAX_TEXT_PREVIEW_BYTES) {
+              setErrorText('该文本文件超过 2 MB，请直接下载查看。');
+              return;
+            }
             setTextContent(decodeTextWithFallback(buf));
           } else {
             const txt = await res.text();
-            if (!cancelled) setTextContent(txt);
+            if (!cancelled) {
+              if (txt.length > MAX_TEXT_PREVIEW_BYTES) {
+                setErrorText('该文本文件超过 2 MB，请直接下载查看。');
+                return;
+              }
+              setTextContent(txt);
+            }
           }
         }
       } catch (err) {
@@ -152,7 +242,19 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
   if (!attachment) return null;
 
   const sizeLabel = formatPreviewByteSize(attachment.byteSize);
-  const downloadHref = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
+
+  const handleDownload = async () => {
+    if (downloading || exceedsDownloadLimit) return;
+    setDownloading(true);
+    try {
+      const outcome = await downloadAttachmentSafely({ messageId, attachment });
+      if (!outcome.ok) {
+        setErrorText(outcome.message);
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <div
@@ -205,10 +307,16 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
                 </button>
               </div>
             ) : null}
-            <a className="fmail-btn fmail-btn-compact" href={downloadHref} download={attachment.fileName}>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              disabled={downloading || exceedsDownloadLimit}
+              title={exceedsDownloadLimit ? '超过 25 MB 暂不支持直传' : undefined}
+              onClick={() => void handleDownload()}
+            >
               <IconDownload size={13} />
-              <span>下载</span>
-            </a>
+              <span>{downloading ? '下载中…' : '下载'}</span>
+            </button>
             <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>
               关闭
             </button>

@@ -359,6 +359,8 @@ function findBodyNodes(doc) {
 function sanitizeEmailHtmlInternal(rawHtml, {
   preserveBlockedMarkers = false,
   mode = 'strict',
+  spamLocked = mode !== 'rich',
+  paperVersionMarker = '--fmail-paper-v3:1',
   attachments = [],
   webmailOrigin = '',
 } = {}) {
@@ -374,7 +376,7 @@ function sanitizeEmailHtmlInternal(rawHtml, {
 
   const bodyAttrs = [
     { name: 'style', value: 'margin:0;padding:20px 24px;' },
-    ...(effectiveMode === 'strict' ? [{ name: 'data-fmail-spam-locked', value: '1' }] : []),
+    ...(spamLocked ? [{ name: 'data-fmail-spam-locked', value: '1' }] : []),
   ];
   const bodyNode = makeElement('body', bodyAttrs, safeBodyChildren);
   const csp = effectiveMode === 'rich' ? SANDBOX_CSP_RICH : SANDBOX_CSP;
@@ -391,7 +393,7 @@ function sanitizeEmailHtmlInternal(rawHtml, {
     ]),
     makeElement('style', [], [
       makeText(
-        ':root{--fmail-paper-v3:1;color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
+        `:root{${paperVersionMarker};color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}`
         + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}}'
         + ':root[data-fmail-paper="light"]{color-scheme:light;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
         + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}'
@@ -425,13 +427,16 @@ function sanitizeEmailHtmlInternal(rawHtml, {
  * Defaults to `mode: 'strict'` (inert links & images, mandatory for spam).
  *
  * @param {string} rawHtml
- * @param {{ mode?: 'strict' | 'rich', attachments?: Array<object>, webmailOrigin?: string }} [options]
+ * @param {{ mode?: 'strict' | 'rich', spamLocked?: boolean, attachments?: Array<object>, webmailOrigin?: string }} [options]
  * @returns {string}
  */
 export function sanitizeEmailHtml(rawHtml, options = {}) {
+  const mode = options?.mode === 'rich' ? 'rich' : 'strict';
+  const spamLocked = mode === 'rich' ? false : options?.spamLocked !== false;
   return sanitizeEmailHtmlInternal(rawHtml, {
     preserveBlockedMarkers: false,
-    mode: options?.mode === 'rich' ? 'rich' : 'strict',
+    mode,
+    spamLocked,
     attachments: options?.attachments,
     webmailOrigin: options?.webmailOrigin,
   });
@@ -451,14 +456,20 @@ export function needsSanitizedHtmlUpgrade(html) {
 /**
  * Re-sanitize an already-sanitized cached HTML row while preserving internal
  * `data-fmail-blocked-*` markers emitted by an earlier sanitizer version.
+ * For non-spam offline fallbacks (`spamLocked: false`), emits `--fmail-paper-v2-compat:1`
+ * without `data-fmail-spam-locked="1"` so text stays selectable and the message
+ * remains eligible for a future online rich-mode refresh.
  *
  * @param {string} cachedHtml
+ * @param {{ spamLocked?: boolean }} [options]
  * @returns {string}
  */
-export function upgradeSanitizedEmailHtml(cachedHtml) {
+export function upgradeSanitizedEmailHtml(cachedHtml, { spamLocked = false } = {}) {
   return sanitizeEmailHtmlInternal(cachedHtml, {
     preserveBlockedMarkers: true,
     mode: 'strict',
+    spamLocked: spamLocked === true,
+    paperVersionMarker: spamLocked === true ? '--fmail-paper-v3:1' : '--fmail-paper-v2-compat:1',
   });
 }
 

@@ -4218,38 +4218,197 @@ function MailList({
 // src/ui/Reader.tsx
 var React17 = __toESM(require("react"), 1);
 
-// src/ui/AttachmentLightbox.tsx
-var React14 = __toESM(require("react"), 1);
-var PREVIEWABLE_ATTACHMENT_MIMES = /* @__PURE__ */ new Set([
+// src/domain/attachment-preview.mjs
+var MAX_ATTACHMENT_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+var MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
+var MAX_MEDIA_PREVIEW_BYTES = 25 * 1024 * 1024;
+var RASTER_IMAGE_MIMES = /* @__PURE__ */ new Set([
   "image/png",
   "image/jpeg",
   "image/webp",
   "image/gif",
   "image/bmp",
-  "application/pdf",
+  "image/avif"
+]);
+var TEXT_PREVIEW_MIMES = /* @__PURE__ */ new Set([
   "text/plain",
   "text/csv",
+  "text/markdown",
+  "text/xml",
+  "text/yaml",
+  "text/x-yaml",
+  "text/tab-separated-values",
+  "text/javascript",
+  "text/css",
   "application/json",
-  "text/markdown"
+  "application/xml",
+  "application/yaml",
+  "application/x-yaml"
 ]);
-function inferPreviewMime(att) {
-  const raw = String(att.mimeType ?? "").toLowerCase().split(";")[0].trim();
-  if (raw && raw !== "application/octet-stream") return raw;
-  const name = String(att.fileName ?? "").toLowerCase();
-  if (name.endsWith(".pdf")) return "application/pdf";
-  if (name.endsWith(".png")) return "image/png";
-  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
-  if (name.endsWith(".webp")) return "image/webp";
-  if (name.endsWith(".gif")) return "image/gif";
-  if (name.endsWith(".bmp")) return "image/bmp";
-  if (name.endsWith(".csv")) return "text/csv";
-  if (name.endsWith(".json")) return "application/json";
-  if (name.endsWith(".md")) return "text/markdown";
-  if (name.endsWith(".txt") || name.endsWith(".log")) return "text/plain";
-  return raw || "application/octet-stream";
+var INLINE_PREVIEW_MIMES = /* @__PURE__ */ new Set([
+  ...RASTER_IMAGE_MIMES,
+  "application/pdf",
+  ...TEXT_PREVIEW_MIMES
+]);
+var FORBIDDEN_PREVIEW_MIMES = /* @__PURE__ */ new Set([
+  "image/svg+xml",
+  "text/html",
+  "application/xhtml+xml"
+]);
+var MIME_ALIASES = /* @__PURE__ */ new Map([
+  ["image/jpg", "image/jpeg"],
+  ["image/pjpeg", "image/jpeg"],
+  ["image/x-png", "image/png"],
+  ["image/x-ms-bmp", "image/bmp"],
+  ["text/x-markdown", "text/markdown"],
+  ["text/x-csv", "text/csv"],
+  ["application/x-javascript", "text/javascript"],
+  ["application/javascript", "text/javascript"],
+  ["text/x-log", "text/plain"]
+]);
+var MIME_BY_EXTENSION = /* @__PURE__ */ new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".webp", "image/webp"],
+  [".gif", "image/gif"],
+  [".bmp", "image/bmp"],
+  [".avif", "image/avif"],
+  [".pdf", "application/pdf"],
+  [".csv", "text/csv"],
+  [".tsv", "text/tab-separated-values"],
+  [".json", "application/json"],
+  [".md", "text/markdown"],
+  [".markdown", "text/markdown"],
+  [".xml", "text/xml"],
+  [".yml", "text/yaml"],
+  [".yaml", "text/yaml"],
+  [".txt", "text/plain"],
+  [".log", "text/plain"],
+  [".sql", "text/plain"],
+  [".ini", "text/plain"],
+  [".conf", "text/plain"],
+  [".cfg", "text/plain"],
+  [".properties", "text/plain"],
+  [".toml", "text/plain"],
+  [".sh", "text/plain"],
+  [".py", "text/plain"],
+  [".java", "text/plain"],
+  [".js", "text/plain"],
+  [".mjs", "text/plain"],
+  [".cjs", "text/plain"],
+  [".ts", "text/plain"],
+  [".tsx", "text/plain"],
+  [".jsx", "text/plain"],
+  [".css", "text/plain"],
+  [".diff", "text/plain"],
+  [".patch", "text/plain"]
+]);
+function extractLowerExt(fileName) {
+  const name = String(fileName ?? "").trim().toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot < 0 || dot === name.length - 1) return "";
+  return name.slice(dot);
 }
-function isPreviewableAttachment(att) {
-  return PREVIEWABLE_ATTACHMENT_MIMES.has(inferPreviewMime(att));
+function inferAttachmentMime(fileName, declaredMime = "") {
+  const rawBase = String(declaredMime ?? "").split(";", 1)[0].trim().toLowerCase();
+  const normalized = MIME_ALIASES.get(rawBase) ?? rawBase;
+  if (FORBIDDEN_PREVIEW_MIMES.has(normalized)) {
+    return normalized;
+  }
+  if (normalized && normalized !== "application/octet-stream" && normalized !== "binary/octet-stream") {
+    return normalized;
+  }
+  const ext = extractLowerExt(fileName);
+  return MIME_BY_EXTENSION.get(ext) ?? "application/octet-stream";
+}
+function classifyAttachmentPreview({ fileName = "", mimeType = "", byteSize = 0 } = {}) {
+  const mime = inferAttachmentMime(fileName, mimeType);
+  const size = Number.isFinite(byteSize) && byteSize > 0 ? byteSize : 0;
+  if (size > MAX_ATTACHMENT_DOWNLOAD_BYTES) {
+    return { previewable: false, kind: "none", mime, reason: "exceeds_download_limit" };
+  }
+  if (FORBIDDEN_PREVIEW_MIMES.has(mime)) {
+    return { previewable: false, kind: "none", mime, reason: "unsupported_type" };
+  }
+  if (RASTER_IMAGE_MIMES.has(mime)) {
+    if (size > MAX_MEDIA_PREVIEW_BYTES) {
+      return { previewable: false, kind: "none", mime, reason: "exceeds_download_limit" };
+    }
+    return { previewable: true, kind: "image", mime, reason: null };
+  }
+  if (mime === "application/pdf") {
+    if (size > MAX_MEDIA_PREVIEW_BYTES) {
+      return { previewable: false, kind: "none", mime, reason: "exceeds_download_limit" };
+    }
+    return { previewable: true, kind: "pdf", mime, reason: null };
+  }
+  if (TEXT_PREVIEW_MIMES.has(mime)) {
+    if (size > MAX_TEXT_PREVIEW_BYTES) {
+      return { previewable: false, kind: "none", mime, reason: "too_large_for_preview" };
+    }
+    return { previewable: true, kind: "text", mime, reason: null };
+  }
+  return { previewable: false, kind: "none", mime, reason: "unsupported_type" };
+}
+
+// src/ui/AttachmentLightbox.tsx
+var React14 = __toESM(require("react"), 1);
+function inferPreviewMime(att) {
+  return inferAttachmentMime(att.fileName, att.mimeType);
+}
+function formatDownloadErrorMessage(status, code) {
+  if (code === "SESSION_EXPIRED" || status === 401) {
+    return "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u540E\u518D\u4E0B\u8F7D\u3002";
+  }
+  if (code === "INVALID_INPUT" || status === 400) {
+    return "\u9644\u4EF6\u8D85\u8FC7 25 MB \u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\uFF0C\u65E0\u6CD5\u4E0B\u8F7D\u3002";
+  }
+  if (code === "NOT_FOUND" || status === 404) {
+    return "\u672A\u627E\u5230\u8BE5\u9644\u4EF6\u6216\u90AE\u4EF6\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002";
+  }
+  if (code === "TRANSPORT_UNAVAILABLE" || status === 503) {
+    return "\u9644\u4EF6\u4E0B\u8F7D\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002";
+  }
+  return "\u4E0B\u8F7D\u9644\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
+}
+async function downloadAttachmentSafely({
+  messageId,
+  attachment
+}) {
+  const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
+  let res;
+  try {
+    res = await fetch(url, { credentials: "same-origin" });
+  } catch {
+    return { ok: false, message: "\u4E0B\u8F7D\u9644\u4EF6\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u8FDE\u63A5\u540E\u91CD\u8BD5\u3002" };
+  }
+  if (!res.ok) {
+    let code = "";
+    try {
+      const payload = await res.json();
+      if (typeof payload?.error?.code === "string") code = payload.error.code;
+      else if (typeof payload?.code === "string") code = payload.code;
+    } catch {
+      code = "";
+    }
+    return { ok: false, message: formatDownloadErrorMessage(res.status, code) };
+  }
+  try {
+    const blob = await res.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = attachment.fileName || "attachment";
+    link.style.display = "none";
+    document.body?.appendChild?.(link);
+    link.click();
+    link.remove?.();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1e3);
+    return { ok: true };
+  } catch {
+    return { ok: false, message: "\u4FDD\u5B58\u9644\u4EF6\u5230\u672C\u5730\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" };
+  }
 }
 function decodeTextWithFallback(buffer) {
   try {
@@ -4271,6 +4430,7 @@ function formatPreviewByteSize(bytes) {
 function AttachmentLightbox({ messageId, attachment, onClose }) {
   const [zoom, setZoom] = React14.useState(100);
   const [loading, setLoading] = React14.useState(false);
+  const [downloading, setDownloading] = React14.useState(false);
   const [errorText, setErrorText] = React14.useState("");
   const [blobUrl, setBlobUrl] = React14.useState(null);
   const [textContent, setTextContent] = React14.useState(null);
@@ -4278,20 +4438,36 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
   const closeRef = React14.useRef(null);
   const open = Boolean(attachment);
   useModalFocus(open, dialogRef, closeRef, onClose);
+  const classification = attachment ? classifyAttachmentPreview(attachment) : null;
   const resolvedMime = attachment ? inferPreviewMime(attachment) : "";
   const isImage = resolvedMime.startsWith("image/");
   const isPdf = resolvedMime === "application/pdf";
+  const exceedsDownloadLimit = classification?.reason === "exceeds_download_limit";
   React14.useEffect(() => {
     setZoom(100);
     setErrorText("");
     setTextContent(null);
+    setDownloading(false);
     if (!attachment) {
       setBlobUrl(null);
       return void 0;
     }
-    const mime = inferPreviewMime(attachment);
-    const kindImage = mime.startsWith("image/");
-    const kindPdf = mime === "application/pdf";
+    const previewInfo = classifyAttachmentPreview(attachment);
+    if (previewInfo.reason === "exceeds_download_limit") {
+      setLoading(false);
+      setBlobUrl(null);
+      setErrorText("\u8BE5\u9644\u4EF6\u8D85\u8FC7 25 MB \u4E0A\u9650\uFF0C\u6682\u4E0D\u652F\u6301\u7AEF\u5185\u9884\u89C8\u6216\u76F4\u63A5\u4E0B\u8F7D\u3002");
+      return void 0;
+    }
+    if (previewInfo.reason === "too_large_for_preview") {
+      setLoading(false);
+      setBlobUrl(null);
+      setErrorText("\u8BE5\u6587\u672C\u6587\u4EF6\u8D85\u8FC7 2 MB\uFF0C\u8BF7\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+      return void 0;
+    }
+    const mime = previewInfo.mime;
+    const kindImage = previewInfo.kind === "image";
+    const kindPdf = previewInfo.kind === "pdf";
     const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download?inline=1`;
     const controller = new AbortController();
     let createdObjectUrl = null;
@@ -4302,23 +4478,51 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
       try {
         const res = await fetch(url, { credentials: "same-origin", signal: controller.signal });
         if (!res.ok) {
-          if (!cancelled) setErrorText("\u6682\u65E0\u6CD5\u9884\u89C8\u8BE5\u9644\u4EF6\uFF0C\u8BF7\u5C1D\u8BD5\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+          let code = "";
+          try {
+            const payload = await res.json();
+            if (typeof payload?.error?.code === "string") code = payload.error.code;
+            else if (typeof payload?.code === "string") code = payload.code;
+          } catch {
+            code = "";
+          }
+          if (!cancelled) {
+            if (code === "SESSION_EXPIRED" || res.status === 401) {
+              setErrorText("\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u540E\u518D\u9884\u89C8\u3002");
+            } else if (code === "INVALID_INPUT" || res.status === 400) {
+              setErrorText("\u8BE5\u9644\u4EF6\u8D85\u8FC7 25 MB \u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\uFF0C\u6682\u65E0\u6CD5\u9884\u89C8\u3002");
+            } else {
+              setErrorText("\u6682\u65E0\u6CD5\u9884\u89C8\u8BE5\u9644\u4EF6\uFF0C\u8BF7\u5C1D\u8BD5\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+            }
+          }
           return;
         }
         if (kindImage || kindPdf) {
           const rawBlob = await res.blob();
           if (cancelled) return;
-          const typedBlob = kindPdf && rawBlob.type !== "application/pdf" ? new Blob([rawBlob], { type: "application/pdf" }) : rawBlob;
+          const respMime = String(res.headers?.get?.("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
+          const targetMime = kindPdf ? "application/pdf" : respMime && respMime !== "application/octet-stream" && respMime.startsWith("image/") ? respMime : mime.startsWith("image/") ? mime : "";
+          const typedBlob = targetMime && (!rawBlob.type || rawBlob.type === "application/octet-stream" || rawBlob.type !== targetMime) ? new Blob([rawBlob], { type: targetMime }) : rawBlob;
           createdObjectUrl = URL.createObjectURL(typedBlob);
           setBlobUrl(createdObjectUrl);
         } else {
           const buf = typeof res.arrayBuffer === "function" ? await res.arrayBuffer() : null;
           if (cancelled) return;
           if (buf) {
+            if (buf.byteLength > MAX_TEXT_PREVIEW_BYTES) {
+              setErrorText("\u8BE5\u6587\u672C\u6587\u4EF6\u8D85\u8FC7 2 MB\uFF0C\u8BF7\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+              return;
+            }
             setTextContent(decodeTextWithFallback(buf));
           } else {
             const txt = await res.text();
-            if (!cancelled) setTextContent(txt);
+            if (!cancelled) {
+              if (txt.length > MAX_TEXT_PREVIEW_BYTES) {
+                setErrorText("\u8BE5\u6587\u672C\u6587\u4EF6\u8D85\u8FC7 2 MB\uFF0C\u8BF7\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+                return;
+              }
+              setTextContent(txt);
+            }
           }
         }
       } catch (err) {
@@ -4338,7 +4542,18 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
   }, [attachment, messageId]);
   if (!attachment) return null;
   const sizeLabel = formatPreviewByteSize(attachment.byteSize);
-  const downloadHref = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
+  const handleDownload = async () => {
+    if (downloading || exceedsDownloadLimit) return;
+    setDownloading(true);
+    try {
+      const outcome = await downloadAttachmentSafely({ messageId, attachment });
+      if (!outcome.ok) {
+        setErrorText(outcome.message);
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
   return /* @__PURE__ */ jsx(
     "div",
     {
@@ -4397,10 +4612,20 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
                 }
               )
             ] }) : null,
-            /* @__PURE__ */ jsxs("a", { className: "fmail-btn fmail-btn-compact", href: downloadHref, download: attachment.fileName, children: [
-              /* @__PURE__ */ jsx(IconDownload, { size: 13 }),
-              /* @__PURE__ */ jsx("span", { children: "\u4E0B\u8F7D" })
-            ] }),
+            /* @__PURE__ */ jsxs(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                disabled: downloading || exceedsDownloadLimit,
+                title: exceedsDownloadLimit ? "\u8D85\u8FC7 25 MB \u6682\u4E0D\u652F\u6301\u76F4\u4F20" : void 0,
+                onClick: () => void handleDownload(),
+                children: [
+                  /* @__PURE__ */ jsx(IconDownload, { size: 13 }),
+                  /* @__PURE__ */ jsx("span", { children: downloading ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D" })
+                ]
+              }
+            ),
             /* @__PURE__ */ jsx("button", { ref: closeRef, type: "button", className: "fmail-btn fmail-btn-compact", onClick: onClose, children: "\u5173\u95ED" })
           ] })
         ] }),
@@ -4860,15 +5085,6 @@ function RecallModal({ open, message, store, onClose, onRecallUpdated }) {
 }
 
 // src/ui/Reader.tsx
-var RASTER_IMAGE_MIMES = /* @__PURE__ */ new Set([
-  "image/png",
-  "image/jpeg",
-  "image/jpg",
-  "image/gif",
-  "image/webp",
-  "image/bmp",
-  "image/avif"
-]);
 function escapeHtmlAttr(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
@@ -4938,17 +5154,23 @@ function extractMarkerValues(html, attrName) {
   }
   return out;
 }
-function replaceImagePlaceholders(html, attrName, dataUriByKey) {
-  if (dataUriByKey.size === 0) return html;
+function replaceImagePlaceholders(html, attrName, dataUriByKey, failedKeys) {
+  if (dataUriByKey.size === 0 && (!failedKeys || failedKeys.size === 0)) return html;
   const re = new RegExp(`<span\\b([^>]*?)${attrName}="([^"]+)"([^>]*)>[\\s\\S]*?<\\/span>`, "giu");
   return html.replace(re, (match, before, rawKey, after) => {
     const key = unescapeHtmlAttr(rawKey).trim();
-    const dataUri = dataUriByKey.get(key);
-    if (!dataUri) return match;
     const combinedAttrs = `${before} ${after}`;
     const altMatch = /data-fmail-alt="([^"]*)"/iu.exec(combinedAttrs);
     const alt = altMatch ? unescapeHtmlAttr(altMatch[1]) : "\u90AE\u4EF6\u56FE\u7247";
-    return `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
+    const dataUri = dataUriByKey.get(key);
+    if (dataUri) {
+      return `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
+    }
+    if (failedKeys?.has(key)) {
+      const label = attrName === "data-fmail-remote-img" ? altMatch ? `[\u5916\u90E8\u56FE\u7247\u52A0\u8F7D\u5931\u8D25\uFF1A${alt.slice(0, 40)}]` : "[\u5916\u90E8\u56FE\u7247\u52A0\u8F7D\u5931\u8D25]" : altMatch ? `[\u56FE\u7247\u52A0\u8F7D\u5931\u8D25\uFF1A${alt.slice(0, 40)}]` : "[\u56FE\u7247\u52A0\u8F7D\u5931\u8D25]";
+      return `<span ${attrName}="${escapeHtmlAttr(key)}" data-fmail-failed-img="1" title="\u52A0\u8F7D\u5931\u8D25">${escapeHtmlAttr(label)}</span>`;
+    }
+    return match;
   });
 }
 async function fetchRasterDataUri(url, signal) {
@@ -5018,6 +5240,7 @@ function Reader({
   onPrev,
   onNext,
   onCopyEmail,
+  onNotify,
   onBack,
   onReply
 }) {
@@ -5028,11 +5251,15 @@ function Reader({
   const [activeEntity, setActiveEntity] = React17.useState(null);
   const [paperOverride, setPaperOverride] = React17.useState(null);
   const [lightboxAttachment, setLightboxAttachment] = React17.useState(null);
+  const [downloadingAttId, setDownloadingAttId] = React17.useState(null);
   const [recallOpen, setRecallOpen] = React17.useState(false);
   const [showRemoteImages, setShowRemoteImages] = React17.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React17.useState(false);
+  const [remoteRetryToken, setRemoteRetryToken] = React17.useState(0);
   const [inlineImageUris, setInlineImageUris] = React17.useState(() => /* @__PURE__ */ new Map());
+  const [failedInlineAttIds, setFailedInlineAttIds] = React17.useState(() => /* @__PURE__ */ new Set());
   const [remoteImageUris, setRemoteImageUris] = React17.useState(() => /* @__PURE__ */ new Map());
+  const [failedRemoteImgUrls, setFailedRemoteImgUrls] = React17.useState(() => /* @__PURE__ */ new Set());
   const messageId = message?.id ?? null;
   const senderEmail = (message?.from.email || "").trim().toLowerCase();
   const isSenderTrusted = senderEmail !== "" && trustedImageSenders.some((s) => s.toLowerCase() === senderEmail);
@@ -5053,11 +5280,15 @@ function Reader({
     setSnoozeOpen(false);
     setActiveEntity(null);
     setLightboxAttachment(null);
+    setDownloadingAttId(null);
     setRecallOpen(false);
     setShowRemoteImages(false);
     setLoadingRemoteImages(false);
+    setRemoteRetryToken(0);
     setInlineImageUris(/* @__PURE__ */ new Map());
+    setFailedInlineAttIds(/* @__PURE__ */ new Set());
     setRemoteImageUris(/* @__PURE__ */ new Map());
+    setFailedRemoteImgUrls(/* @__PURE__ */ new Set());
   }, [messageId]);
   React17.useEffect(() => {
     if (!snoozeOpen) return void 0;
@@ -5078,15 +5309,18 @@ function Reader({
         inlineAttIds.slice(0, 24).map(async (attId) => {
           const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attId)}/download?inline=1`;
           const dataUri = await fetchRasterDataUri(url, controller.signal);
-          return dataUri ? [attId, dataUri] : null;
+          return [attId, dataUri];
         })
       );
       if (cancelled) return;
       const next = /* @__PURE__ */ new Map();
-      for (const entry of entries) {
-        if (entry) next.set(entry[0], entry[1]);
+      const failed = /* @__PURE__ */ new Set();
+      for (const [attId, dataUri] of entries) {
+        if (dataUri) next.set(attId, dataUri);
+        else failed.add(attId);
       }
       if (next.size > 0) setInlineImageUris(next);
+      setFailedInlineAttIds(failed);
     })();
     return () => {
       cancelled = true;
@@ -5101,21 +5335,25 @@ function Reader({
     const controller = new AbortController();
     let cancelled = false;
     setLoadingRemoteImages(true);
+    setFailedRemoteImgUrls(/* @__PURE__ */ new Set());
     void (async () => {
       try {
         const entries = await Promise.all(
           remoteImgUrls.slice(0, 24).map(async (remoteUrl) => {
             const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/remote-image?url=${encodeURIComponent(remoteUrl)}`;
             const dataUri = await fetchRasterDataUri(url, controller.signal);
-            return dataUri ? [remoteUrl, dataUri] : null;
+            return [remoteUrl, dataUri];
           })
         );
         if (cancelled) return;
         const next = /* @__PURE__ */ new Map();
-        for (const entry of entries) {
-          if (entry) next.set(entry[0], entry[1]);
+        const failed = /* @__PURE__ */ new Set();
+        for (const [remoteUrl, dataUri] of entries) {
+          if (dataUri) next.set(remoteUrl, dataUri);
+          else failed.add(remoteUrl);
         }
         setRemoteImageUris(next);
+        setFailedRemoteImgUrls(failed);
       } finally {
         if (!cancelled) setLoadingRemoteImages(false);
       }
@@ -5124,7 +5362,7 @@ function Reader({
       cancelled = true;
       controller.abort();
     };
-  }, [messageId, remoteImgUrls, shouldLoadRemote]);
+  }, [messageId, remoteImgUrls, remoteRetryToken, shouldLoadRemote]);
   if (loading && !message) {
     return /* @__PURE__ */ jsx("div", { className: "fmail-reader-body", "aria-busy": "true", "aria-label": "\u6B63\u5728\u52A0\u8F7D\u90AE\u4EF6\u6B63\u6587", children: /* @__PURE__ */ jsxs("div", { className: "fmail-reader-skeleton", children: [
       /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-line fmail-skeleton-md" }),
@@ -5152,11 +5390,13 @@ function Reader({
   const oppositePaper = hostTheme === "dark" ? "light" : "dark";
   const paperToggleLabel = paperOverride ? "\u8DDF\u968F\u4E3B\u9898" : hostTheme === "dark" ? "\u6D45\u8272\u7EB8\u9762" : "\u6DF1\u8272\u7EB8\u9762";
   const hydratedHtml = !isSpam && htmlBody ? replaceImagePlaceholders(
-    replaceImagePlaceholders(htmlBody, "data-fmail-inline-att", inlineImageUris),
+    replaceImagePlaceholders(htmlBody, "data-fmail-inline-att", inlineImageUris, failedInlineAttIds),
     "data-fmail-remote-img",
-    remoteImageUris
+    remoteImageUris,
+    failedRemoteImgUrls
   ) : htmlBody;
   const hasPendingRemoteImages = !isSpam && !isUnknown && remoteImgUrls.length > 0 && !shouldLoadRemote;
+  const hasFailedRemoteImages = !isSpam && !isUnknown && shouldLoadRemote && !loadingRemoteImages && failedRemoteImgUrls.size > 0;
   const showAllAttachmentsBar = attachments.length > 0 || message.hasAttachment;
   const disableNonSafetyActions = isSpam;
   return /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
@@ -5595,21 +5835,25 @@ function Reader({
         ] }),
         /* @__PURE__ */ jsx("div", { className: "fmail-attachments-list", children: attachments.length > 0 ? attachments.map((att) => {
           const sizeLabel = formatByteSize(att.byteSize);
-          const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown;
-          const canPreview = canDownload && isPreviewableAttachment(att);
-          const downloadHref = `/mail/v1/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`;
+          const previewInfo = classifyAttachmentPreview(att);
+          const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
+          const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+          const canPreview = canDownload && previewInfo.previewable;
+          const isDownloading = downloadingAttId === att.id;
+          const downloadTitle = exceedsLimit ? "\u8D85\u8FC7 25 MB \u6682\u4E0D\u652F\u6301\u76F4\u4F20" : previewInfo.reason === "too_large_for_preview" ? "\u6587\u672C\u8D85\u8FC7 2 MB\uFF0C\u8BF7\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B" : previewInfo.reason === "unsupported_type" ? "\u5F53\u524D\u683C\u5F0F\u6682\u4EC5\u652F\u6301\u4E0B\u8F7D\u67E5\u770B" : void 0;
           return /* @__PURE__ */ jsxs(
             "span",
             {
               className: "fmail-attachment-chip",
               "data-disabled": canDownload ? "false" : "true",
-              title: att.fileName,
+              title: downloadTitle ? `${att.fileName} \xB7 ${downloadTitle}` : att.fileName,
               children: [
                 /* @__PURE__ */ jsx(IconPaperclip, { size: 12 }),
                 /* @__PURE__ */ jsx("span", { className: "fmail-attachment-name", children: att.fileName }),
                 sizeLabel ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: sizeLabel }) : null,
                 att.kind === "inline" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u5185\u8054" }) : null,
                 att.kind === "trs" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u8D85\u5927" }) : null,
+                exceedsLimit ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", title: "\u5F53\u524D\u901A\u9053\u4E0A\u9650\u4E3A 25 MB", children: "\u8D85 25 MB \u6682\u4E0D\u652F\u6301\u76F4\u4F20" }) : null,
                 canPreview ? /* @__PURE__ */ jsxs(
                   "button",
                   {
@@ -5623,14 +5867,25 @@ function Reader({
                   }
                 ) : null,
                 canDownload ? /* @__PURE__ */ jsxs(
-                  "a",
+                  "button",
                   {
+                    type: "button",
                     className: "fmail-inline-link fmail-wb-card-title-row",
-                    href: downloadHref,
-                    download: att.fileName,
+                    disabled: isDownloading,
+                    title: downloadTitle,
+                    onClick: async () => {
+                      if (downloadingAttId) return;
+                      setDownloadingAttId(att.id);
+                      try {
+                        const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
+                        if (!outcome.ok) onNotify?.(outcome.message);
+                      } finally {
+                        setDownloadingAttId(null);
+                      }
+                    },
                     children: [
                       /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
-                      /* @__PURE__ */ jsx("span", { children: "\u4E0B\u8F7D" })
+                      /* @__PURE__ */ jsx("span", { children: isDownloading ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D" })
                     ]
                   }
                 ) : null
@@ -5642,10 +5897,10 @@ function Reader({
       ] }) : null
     ] }),
     /* @__PURE__ */ jsx("div", { className: "fmail-reader-body", "data-spam-locked": isSpam ? "true" : "false", children: message.bodyView.kind === "html" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-      !isSpam && (hasPendingRemoteImages || loadingRemoteImages) ? /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-bar", "data-testid": "fmail-remote-image-bar", children: [
+      !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-bar", "data-testid": "fmail-remote-image-bar", children: [
         /* @__PURE__ */ jsxs("div", { className: "fmail-security-bar-main", children: [
           /* @__PURE__ */ jsx(IconImage, { size: 13, className: "fmail-security-shield" }),
-          /* @__PURE__ */ jsx("span", { className: "fmail-security-summary", children: loadingRemoteImages ? "\u6B63\u5728\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\u2026" : `\u5DF2\u6682\u7F13\u52A0\u8F7D ${remoteImgUrls.length} \u5F20\u5916\u90E8\u56FE\u7247\u4EE5\u4FDD\u62A4\u9690\u79C1` })
+          /* @__PURE__ */ jsx("span", { className: "fmail-security-summary", children: loadingRemoteImages ? "\u6B63\u5728\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\u2026" : hasFailedRemoteImages ? `${failedRemoteImgUrls.size} \u5F20\u5916\u90E8\u56FE\u7247\u52A0\u8F7D\u5931\u8D25` : `\u5DF2\u6682\u7F13\u52A0\u8F7D ${remoteImgUrls.length} \u5F20\u5916\u90E8\u56FE\u7247\u4EE5\u4FDD\u62A4\u9690\u79C1` })
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-actions", children: [
           hasPendingRemoteImages ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
@@ -5671,7 +5926,15 @@ function Reader({
                 children: "\u59CB\u7EC8\u4FE1\u4EFB\u6B64\u53D1\u4EF6\u4EBA"
               }
             ) : null
-          ] }) : null,
+          ] }) : hasFailedRemoteImages ? /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: "fmail-btn fmail-btn-compact",
+              onClick: () => setRemoteRetryToken((n) => n + 1),
+              children: "\u91CD\u8BD5"
+            }
+          ) : null,
           /* @__PURE__ */ jsxs(
             "button",
             {
@@ -7020,7 +7283,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const hasActiveFilter = debouncedQuery.trim() !== "" || unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
   const isSentFolder = activeFolder?.role === "sent";
-  const secondaryFilterCount = (hasAttachmentOnly && !isSentFolder ? 1 : 0) + (priorityFilter && priorityFilter !== "P0,P1" ? 1 : 0) + (triageFilter && triageFilter !== "open" ? 1 : 0);
+  const secondaryFilterCount = isSentFolder ? priorityFilter ? 1 : 0 : (hasAttachmentOnly ? 1 : 0) + (priorityFilter && priorityFilter !== "P0,P1" ? 1 : 0) + (triageFilter && triageFilter !== "open" ? 1 : 0);
   const displayFolderTotal = hasActiveFilter ? matchedTotal ?? messages.length : typeof activeFolder?.totalCount === "number" && Number.isFinite(activeFolder.totalCount) ? Math.max(activeFolder.totalCount, messages.length) : matchedTotal ?? messages.length;
   const displayCountLabel = hasActiveFilter ? `\u5339\u914D ${displayFolderTotal} \u5C01` : `\u5171 ${displayFolderTotal} \u5C01`;
   const hasMoreMessages = Boolean(nextCursor) || !hasActiveFilter && Boolean(activeFolder?.syncCursor) && (activeFolder?.totalCount == null || messages.length < activeFolder.totalCount);
@@ -8324,6 +8587,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
             if (nextMsg) void openMessage(nextMsg.id);
           } : void 0,
           onCopyEmail: (msg) => store.announce(msg || "\u5DF2\u590D\u5236\u53D1\u4EF6\u4EBA\u90AE\u7BB1"),
+          onNotify: (msg) => store.announce(msg),
           onBack: () => setMobileView("list"),
           onReply: (kind, msg) => void openDraftFor(kind, msg.id)
         }
@@ -9543,6 +9807,7 @@ function Settings({ store }) {
   });
   const [newName, setNewName] = React26.useState("");
   const [newEmail, setNewEmail] = React26.useState("");
+  const [confirmClearTrusted, setConfirmClearTrusted] = React26.useState(false);
   const [busy, setBusy] = React26.useState(false);
   const [notice, setNotice] = React26.useState("");
   const [noticeTone, setNoticeTone] = React26.useState("idle");
@@ -9655,6 +9920,24 @@ function Settings({ store }) {
         showNotice("\u5DF2\u4FDD\u5B58\u8054\u7CFB\u4EBA\u7ED1\u5B9A", "ok");
       } else {
         showNotice(res.code === "INVALID_INPUT" ? "\u8BF7\u586B\u5199\u6709\u6548\u7684\u59D3\u540D\u4E0E\u90AE\u7BB1" : "\u4FDD\u5B58\u8054\u7CFB\u4EBA\u7ED1\u5B9A\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5", "error");
+      }
+    });
+  }
+  function updateTrustedSenders(nextList, noticeMessage) {
+    return runMutation(async () => {
+      const res = await store.apiFetch("/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ trustedImageSenders: nextList })
+      });
+      if (!mountedRef.current) return;
+      if (res.ok) {
+        setSettings((prev) => ({ ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList }));
+        setSavedSettings((prev) => prev ? { ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList } : res.data);
+        setConfirmClearTrusted(false);
+        showNotice(noticeMessage, "ok");
+        void store.refreshBootstrap();
+      } else {
+        showNotice(settingsSaveError(res.code), "error");
       }
     });
   }
@@ -9940,6 +10223,65 @@ function Settings({ store }) {
             children: "\u4FDD\u5B58\u540D\u5355"
           }
         ) })
+      ] }),
+      /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u5916\u90E8\u56FE\u7247\u4FE1\u4EFB\u53D1\u4EF6\u4EBA", children: [
+        /* @__PURE__ */ jsxs("div", { className: "fmail-settings-card-head", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [
+            /* @__PURE__ */ jsxs("h3", { className: "fmail-settings-card-title", children: [
+              /* @__PURE__ */ jsx(IconShieldCheck, { size: 15 }),
+              /* @__PURE__ */ jsx("span", { children: "\u5916\u90E8\u56FE\u7247\u4FE1\u4EFB\u53D1\u4EF6\u4EBA" })
+            ] }),
+            /* @__PURE__ */ jsx("span", { className: "fmail-settings-hint", children: "\u6253\u5F00\u4EE5\u4E0B\u53D1\u4EF6\u4EBA\u7684\u6B63\u5E38\u90AE\u4EF6\u65F6\uFF0C\u5C06\u81EA\u52A8\u901A\u8FC7\u5B89\u5168\u4EE3\u7406\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\u3002" })
+          ] }),
+          (settings.trustedImageSenders?.length ?? 0) > 0 ? confirmClearTrusted ? /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                "data-variant": "danger",
+                disabled: busy,
+                onClick: () => void updateTrustedSenders([], "\u5DF2\u6E05\u7A7A\u5916\u90E8\u56FE\u7247\u4FE1\u4EFB\u53D1\u4EF6\u4EBA"),
+                children: "\u786E\u8BA4\u6E05\u7A7A"
+              }
+            ),
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                disabled: busy,
+                onClick: () => setConfirmClearTrusted(false),
+                children: "\u53D6\u6D88"
+              }
+            )
+          ] }) : /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: "fmail-btn fmail-btn-compact",
+              disabled: busy,
+              onClick: () => setConfirmClearTrusted(true),
+              children: "\u6E05\u7A7A\u5168\u90E8"
+            }
+          ) : null
+        ] }),
+        (settings.trustedImageSenders?.length ?? 0) === 0 ? /* @__PURE__ */ jsx("p", { className: "fmail-settings-hint", children: "\u6682\u65E0\u4FE1\u4EFB\u53D1\u4EF6\u4EBA\u3002\u9605\u8BFB\u90AE\u4EF6\u65F6\u70B9\u51FB\u300C\u59CB\u7EC8\u4FE1\u4EFB\u6B64\u53D1\u4EF6\u4EBA\u300D\u540E\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002" }) : (settings.trustedImageSenders ?? []).map((email) => /* @__PURE__ */ jsxs("div", { className: "fmail-binding-row", "data-testid": "fmail-trusted-image-sender-row", children: [
+          /* @__PURE__ */ jsx("span", { className: "fmail-binding-label", children: email }),
+          /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: "fmail-btn fmail-btn-compact",
+              disabled: busy,
+              onClick: () => void updateTrustedSenders(
+                (settings.trustedImageSenders ?? []).filter((item) => item !== email),
+                `\u5DF2\u79FB\u9664\u4FE1\u4EFB\u53D1\u4EF6\u4EBA\uFF1A${email}`
+              ),
+              children: "\u79FB\u9664"
+            }
+          )
+        ] }, email))
       ] }),
       /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u8054\u7CFB\u4EBA\u7ED1\u5B9A", children: [
         /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [

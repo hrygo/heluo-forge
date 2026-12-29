@@ -214,9 +214,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
   const isSentFolder = activeFolder?.role === 'sent';
-  const secondaryFilterCount = (hasAttachmentOnly && !isSentFolder ? 1 : 0)
-    + (priorityFilter && priorityFilter !== 'P0,P1' ? 1 : 0)
-    + (triageFilter && triageFilter !== 'open' ? 1 : 0);
+  const secondaryFilterCount = isSentFolder
+    ? (priorityFilter ? 1 : 0)
+    : (hasAttachmentOnly ? 1 : 0) + (priorityFilter && priorityFilter !== 'P0,P1' ? 1 : 0) + (triageFilter && triageFilter !== 'open' ? 1 : 0);
   const displayFolderTotal = hasActiveFilter
     ? (matchedTotal ?? messages.length)
     : (typeof activeFolder?.totalCount === 'number' && Number.isFinite(activeFolder.totalCount)
@@ -1633,6 +1633,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               if (nextMsg) void openMessage(nextMsg.id);
             } : undefined}
             onCopyEmail={(msg) => store.announce(msg || '已复制发件人邮箱')}
+            onNotify={(msg) => store.announce(msg)}
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
           />

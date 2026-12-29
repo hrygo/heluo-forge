@@ -192,6 +192,13 @@ test('M9-02: composite foreign keys block cross-account references; soft unbind 
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM account_binding WHERE account_id = 'acc_1'").get().c, 0);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_audit_event WHERE account_id = 'acc_1'").get().c, 1);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM account_binding WHERE account_id = 'acc_2'").get().c, 1);
+
+    // v6 folder hierarchy columns exist and re-running migration is idempotent.
+    const folderCols = new Set(db.prepare('PRAGMA table_info(mail_folder)').all().map((c) => c.name));
+    assert.ok(folderCols.has('total_count'));
+    assert.ok(folderCols.has('depth'));
+    assert.ok(folderCols.has('sort_order'));
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
   } finally {
     closeMailDatabase(db);
   }

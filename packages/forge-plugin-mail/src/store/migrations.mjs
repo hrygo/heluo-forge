@@ -586,6 +586,12 @@ export function migrateV5ToV6(db) {
   if (!folderCols.has('total_count')) {
     db.exec('ALTER TABLE mail_folder ADD COLUMN total_count INTEGER CHECK(total_count IS NULL OR total_count >= 0)');
   }
+  if (!folderCols.has('depth')) {
+    db.exec('ALTER TABLE mail_folder ADD COLUMN depth INTEGER NOT NULL DEFAULT 0 CHECK(depth >= 0 AND depth <= 8)');
+  }
+  if (!folderCols.has('sort_order')) {
+    db.exec('ALTER TABLE mail_folder ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0)');
+  }
   const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => String(c.name)));
   if (!settingsCols.has('trusted_image_senders_json')) {
     db.exec("ALTER TABLE mail_settings ADD COLUMN trusted_image_senders_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(trusted_image_senders_json) = 1)");

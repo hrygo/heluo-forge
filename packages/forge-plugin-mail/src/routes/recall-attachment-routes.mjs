@@ -140,23 +140,44 @@ export async function handleRecallAttachmentRoutes({
     if (row.spam_state !== 'clean') {
       throw new MailError('INVALID_INPUT', { details: { reason: 'spam-blocked' } });
     }
-    const targetUrl = await assertSafeRemoteImageUrl(rawUrl.searchParams.get('url') ?? '', remoteImageLookup);
+    const MAX_REDIRECTS = 3;
+    const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+    // Note: DNS lookup runs immediately before fetch (personal desktop client scale);
+    // each redirect hop re-validates protocol, port, hostname, literal IP, and DNS.
+    let currentUrl = await assertSafeRemoteImageUrl(rawUrl.searchParams.get('url') ?? '', remoteImageLookup);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
     timer.unref?.();
     let upstream;
     try {
-      upstream = await remoteImageFetch(targetUrl.href, {
-        method: 'GET',
-        redirect: 'manual',
-        referrerPolicy: 'no-referrer',
-        signal: controller.signal,
-      });
-    } catch {
-      clearTimeout(timer);
-      throw new MailError('TRANSPORT_UNAVAILABLE');
-    }
-    try {
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+        try {
+          upstream = await remoteImageFetch(currentUrl.href, {
+            method: 'GET',
+            redirect: 'manual',
+            referrerPolicy: 'no-referrer',
+            signal: controller.signal,
+          });
+        } catch {
+          throw new MailError('TRANSPORT_UNAVAILABLE');
+        }
+        if (upstream && REDIRECT_STATUSES.has(upstream.status)) {
+          const location = upstream.headers?.get?.('location') ?? '';
+          await upstream.body?.cancel?.();
+          if (!location || hop >= MAX_REDIRECTS) {
+            throw new MailError('TRANSPORT_UNAVAILABLE');
+          }
+          let nextHref;
+          try {
+            nextHref = new URL(location, currentUrl).href;
+          } catch {
+            throw new MailError('INVALID_INPUT', { details: { reason: 'remote-image-blocked' } });
+          }
+          currentUrl = await assertSafeRemoteImageUrl(nextHref, remoteImageLookup);
+          continue;
+        }
+        break;
+      }
       if (!upstream || upstream.status < 200 || upstream.status >= 300) {
         throw new MailError('TRANSPORT_UNAVAILABLE');
       }

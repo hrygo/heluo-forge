@@ -81,6 +81,7 @@ export function Settings({ store }: SettingsProps) {
   });
   const [newName, setNewName] = React.useState('');
   const [newEmail, setNewEmail] = React.useState('');
+  const [confirmClearTrusted, setConfirmClearTrusted] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
@@ -206,6 +207,25 @@ export function Settings({ store }: SettingsProps) {
         showNotice('已保存联系人绑定', 'ok');
       } else {
         showNotice(res.code === 'INVALID_INPUT' ? '请填写有效的姓名与邮箱' : '保存联系人绑定失败，请稍后重试', 'error');
+      }
+    });
+  }
+
+  function updateTrustedSenders(nextList: string[], noticeMessage: string) {
+    return runMutation(async () => {
+      const res = await store.apiFetch<MailSettings>('/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ trustedImageSenders: nextList }),
+      });
+      if (!mountedRef.current) return;
+      if (res.ok) {
+        setSettings((prev) => ({ ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList }));
+        setSavedSettings((prev) => (prev ? { ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList } : res.data));
+        setConfirmClearTrusted(false);
+        showNotice(noticeMessage, 'ok');
+        void store.refreshBootstrap();
+      } else {
+        showNotice(settingsSaveError(res.code), 'error');
       }
     });
   }
@@ -519,6 +539,65 @@ export function Settings({ store }: SettingsProps) {
                 保存名单
               </button>
             </div>
+          </section>
+
+          <section className="fmail-settings-card" aria-label="外部图片信任发件人">
+            <div className="fmail-settings-card-head">
+              <div className="fmail-settings-label-col">
+                <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>外部图片信任发件人</span></h3>
+                <span className="fmail-settings-hint">打开以下发件人的正常邮件时，将自动通过安全代理加载外部图片。</span>
+              </div>
+              {(settings.trustedImageSenders?.length ?? 0) > 0 ? (
+                confirmClearTrusted ? (
+                  <div className="fmail-settings-actions">
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="danger"
+                      disabled={busy}
+                      onClick={() => void updateTrustedSenders([], '已清空外部图片信任发件人')}
+                    >
+                      确认清空
+                    </button>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      disabled={busy}
+                      onClick={() => setConfirmClearTrusted(false)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busy}
+                    onClick={() => setConfirmClearTrusted(true)}
+                  >
+                    清空全部
+                  </button>
+                )
+              ) : null}
+            </div>
+            {(settings.trustedImageSenders?.length ?? 0) === 0 ? (
+              <p className="fmail-settings-hint">暂无信任发件人。阅读邮件时点击「始终信任此发件人」后会出现在这里。</p>
+            ) : (settings.trustedImageSenders ?? []).map((email) => (
+              <div key={email} className="fmail-binding-row" data-testid="fmail-trusted-image-sender-row">
+                <span className="fmail-binding-label">{email}</span>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={busy}
+                  onClick={() => void updateTrustedSenders(
+                    (settings.trustedImageSenders ?? []).filter((item) => item !== email),
+                    `已移除信任发件人：${email}`,
+                  )}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
           </section>
 
           <section className="fmail-settings-card" aria-label="联系人绑定">

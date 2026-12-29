@@ -94,6 +94,7 @@ export async function handleMailboxRoutes({
   if (method === 'GET' && pathname === '/folders') {
     const rows = db.prepare(
       `SELECT f.folder_id AS id, f.display_name AS name, f.role,
+              f.depth AS depth, f.sort_order AS sortOrder,
               f.unread_count AS unreadCount, f.total_count AS totalCount, f.sync_cursor AS syncCursor,
               (SELECT COUNT(*) FROM mail_message m WHERE m.account_id = f.account_id AND m.folder_id = f.folder_id) AS cachedCount
        FROM mail_folder f
@@ -109,6 +110,7 @@ export async function handleMailboxRoutes({
              CASE WHEN f.folder_id = '6' OR f.display_name LIKE '%病毒%' THEN 7 ELSE 6 END
            ELSE 4
          END,
+         f.sort_order ASC,
          f.display_name ASC`,
     ).all(accountId);
     writeJson(res, 200, {
@@ -116,6 +118,7 @@ export async function handleMailboxRoutes({
         id: r.id,
         name: r.name,
         role: r.role,
+        depth: Math.max(0, Number(r.depth ?? 0) || 0),
         cachedCount: Number(r.cachedCount ?? 0),
         ...(r.unreadCount !== null && r.unreadCount !== undefined ? { unreadCount: Number(r.unreadCount) } : {}),
         ...(r.totalCount !== null && r.totalCount !== undefined ? { totalCount: Number(r.totalCount) } : {}),
@@ -509,14 +512,21 @@ export async function handleMailboxRoutes({
     }
 
     if (row.body_html_sanitized && needsSanitizedHtmlUpgrade(row.body_html_sanitized)) {
-      const upgraded = upgradeSanitizedEmailHtml(row.body_html_sanitized);
-      const nowIso = toIsoUtc(clock());
-      db.prepare(
-        `UPDATE mail_message
-         SET body_html_sanitized = ?, updated_at = ?
-         WHERE account_id = ? AND message_id = ?`,
-      ).run(upgraded, nowIso, accountId, messageId);
-      row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
+      if (row.spam_state === 'spam') {
+        const upgraded = upgradeSanitizedEmailHtml(row.body_html_sanitized, { spamLocked: true });
+        const nowIso = toIsoUtc(clock());
+        db.prepare(
+          `UPDATE mail_message
+           SET body_html_sanitized = ?, updated_at = ?
+           WHERE account_id = ? AND message_id = ?`,
+        ).run(upgraded, nowIso, accountId, messageId);
+        row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
+      } else {
+        // Offline compatibility view for non-spam cached mail: never lock body
+        // interaction and do not persist v3 marker so the next online read refreshes rich HTML.
+        const compatHtml = upgradeSanitizedEmailHtml(row.body_html_sanitized, { spamLocked: false });
+        row = { ...row, body_html_sanitized: compatHtml };
+      }
     }
 
     const triageRow = db.prepare(

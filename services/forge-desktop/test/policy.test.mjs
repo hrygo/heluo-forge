@@ -69,6 +69,9 @@ test('the window loads only the local service; other web addresses go out; every
   assert.equal(classifyTarget('https://example.corp.example/doc?a=1', { origin }), 'external');
   assert.equal(classifyTarget(`https://${LOOPBACK_HOST}:43210/`, { origin }), 'external');
   assert.equal(classifyTarget(`http://${LOOPBACK_HOST}:9999/`, { origin }), 'external');
+  const mail = (local) => `${local}@corp.example`;
+  assert.equal(classifyTarget(`mailto:${mail('alice')}`, { origin }), 'external');
+  assert.equal(classifyTarget(`mailto:${mail('alice')},${mail('bob')}?subject=Hello&cc=${mail('carol')}`, { origin }), 'external');
   for (const target of [
     'file:///etc/passwd',
     'javascript:alert(1)',
@@ -77,6 +80,12 @@ test('the window loads only the local service; other web addresses go out; every
     'ftp://example.corp.example/',
     WITH_CREDENTIALS + 'example.corp.example/',
     'not a url',
+    'mailto:',
+    'mailto:not-an-email',
+    `mailto:${mail('alice')}?attach=/etc/passwd`,
+    `mailto:${mail('alice')}?subject=Hi\r\nBcc:${mail('evil')}`,
+    `mailto:${mail('alice')}?cc=invalid`,
+    `mailto:${mail('alice')}?body=${'a'.repeat(520)}`,
   ]) {
     assert.equal(classifyTarget(target, { origin }), 'block', target);
   }

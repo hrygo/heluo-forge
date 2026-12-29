@@ -27,16 +27,61 @@ export function isLegacyIamAuthorization(url) {
     && query.has('code_challenge') && query.get('code_challenge_method') === 'S256';
 }
 
+const SAFE_MAILTO_QUERY_KEYS = new Set(['subject', 'cc', 'bcc', 'body']);
+const MAILTO_ADDR_RE = /^[^@\s<>"',;\\]+@[^@\s<>"',;\\]+\.[a-zA-Z]{2,}$/u;
+
+export function isSafeMailtoTarget(target) {
+  if (typeof target !== 'string') return false;
+  if (target.length > 512) return false;
+  if (/[\u0000-\u001f\u007f\\]/u.test(target)) return false;
+  if (!/^mailto:/iu.test(target)) return false;
+  const rest = target.slice(7);
+  if (!rest) return false;
+  const qIndex = rest.indexOf('?');
+  const rawRecipients = qIndex >= 0 ? rest.slice(0, qIndex) : rest;
+  const rawQuery = qIndex >= 0 ? rest.slice(qIndex + 1) : '';
+  if (rawQuery.includes('#') || rawRecipients.includes('#')) return false;
+  const recipients = rawRecipients.split(',').map((item) => {
+    try {
+      return decodeURIComponent(item).trim();
+    } catch {
+      return '';
+    }
+  });
+  if (recipients.length === 0 || recipients.length > 10) return false;
+  for (const addr of recipients) {
+    if (!addr || !MAILTO_ADDR_RE.test(addr)) return false;
+  }
+  if (rawQuery) {
+    const params = new URLSearchParams(rawQuery);
+    for (const [key, value] of params.entries()) {
+      const lowerKey = key.toLowerCase();
+      if (!SAFE_MAILTO_QUERY_KEYS.has(lowerKey)) return false;
+      if (/[\u0000-\u001f\u007f]/u.test(value)) return false;
+      if (lowerKey === 'cc' || lowerKey === 'bcc') {
+        const list = value.split(',').map((item) => item.trim()).filter(Boolean);
+        if (list.length === 0 || list.length > 10 || list.some((addr) => !MAILTO_ADDR_RE.test(addr))) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * What the shell does with an address the page wants to open:
  *
  *   - `load`: the local web profile itself, same origin as the launch address;
- *   - `external`: ordinary http(s) links, handed to the system browser;
+ *   - `external`: ordinary http(s) links or strictly validated `mailto:` links,
+ *     handed to the system browser / mail handler;
  *   - `block`: everything else. `file:`, `data:`, `javascript:`, custom
  *     schemes and addresses with embedded credentials never reach a loader.
  */
 export function classifyTarget(target, { origin } = {}) {
-  const url = parseWebTarget(String(target));
+  const raw = String(target);
+  if (isSafeMailtoTarget(raw)) return 'external';
+  const url = parseWebTarget(raw);
   if (url === null || url.pathname === DESKTOP_IAM_SIGN_IN_PATH || isLegacyIamAuthorization(url)) return 'block';
   return url.origin === origin ? 'load' : 'external';
 }

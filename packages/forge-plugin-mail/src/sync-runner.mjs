@@ -80,19 +80,25 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
             'SELECT sync_cursor AS syncCursor FROM mail_folder WHERE account_id = ? AND folder_id = ?',
           );
           const upsertFolder = db.prepare(
-            `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, total_count, sync_cursor, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO mail_folder (account_id, folder_id, display_name, role, depth, sort_order, unread_count, total_count, sync_cursor, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(account_id, folder_id) DO UPDATE SET
                display_name = excluded.display_name,
                role = excluded.role,
+               depth = excluded.depth,
+               sort_order = excluded.sort_order,
                unread_count = excluded.unread_count,
                total_count = COALESCE(excluded.total_count, mail_folder.total_count),
                sync_cursor = excluded.sync_cursor,
                updated_at = excluded.updated_at`,
           );
-          for (const folder of fetchedFolders) {
+          for (let sortIndex = 0; sortIndex < fetchedFolders.length; sortIndex += 1) {
+            const folder = fetchedFolders[sortIndex];
             const fid = String(folder.id);
             const validRole = VALID_FOLDER_ROLES.has(folder.role) ? folder.role : 'unknown';
+            const folderDepth = typeof folder.depth === 'number' && Number.isFinite(folder.depth)
+              ? Math.min(8, Math.max(0, Math.trunc(folder.depth)))
+              : 0;
             const existingRow = existingCursorStmt.get(accountId, fid);
             let nextSyncCursor = existingRow?.syncCursor ?? null;
             if (folderCursorById.has(fid)) {
@@ -126,6 +132,8 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
               fid,
               String(folder.name ?? folder.id),
               validRole,
+              folderDepth,
+              sortIndex,
               typeof folder.unreadCount === 'number' && folder.unreadCount >= 0 ? Math.trunc(folder.unreadCount) : null,
               folderTotal,
               nextSyncCursor,

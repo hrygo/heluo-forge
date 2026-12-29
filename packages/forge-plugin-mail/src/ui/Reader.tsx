@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
-import { AttachmentLightbox, isPreviewableAttachment } from './AttachmentLightbox.tsx';
+import { classifyAttachmentPreview, RASTER_IMAGE_MIMES } from '../domain/attachment-preview.mjs';
+import { AttachmentLightbox, downloadAttachmentSafely } from './AttachmentLightbox.tsx';
 import {
   IconAlertTriangle,
   IconArchive,
@@ -83,19 +84,10 @@ export interface ReaderProps {
   onPrev?: () => void;
   onNext?: () => void;
   onCopyEmail?: (message: string) => void;
+  onNotify?: (message: string) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
 }
-
-const RASTER_IMAGE_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/jpg',
-  'image/gif',
-  'image/webp',
-  'image/bmp',
-  'image/avif',
-]);
 
 function escapeHtmlAttr(value: string): string {
   return String(value ?? '')
@@ -186,17 +178,26 @@ function replaceImagePlaceholders(
   html: string,
   attrName: 'data-fmail-inline-att' | 'data-fmail-remote-img',
   dataUriByKey: Map<string, string>,
+  failedKeys?: Set<string>,
 ): string {
-  if (dataUriByKey.size === 0) return html;
+  if (dataUriByKey.size === 0 && (!failedKeys || failedKeys.size === 0)) return html;
   const re = new RegExp(`<span\\b([^>]*?)${attrName}="([^"]+)"([^>]*)>[\\s\\S]*?<\\/span>`, 'giu');
   return html.replace(re, (match, before: string, rawKey: string, after: string) => {
     const key = unescapeHtmlAttr(rawKey).trim();
-    const dataUri = dataUriByKey.get(key);
-    if (!dataUri) return match;
     const combinedAttrs = `${before} ${after}`;
     const altMatch = /data-fmail-alt="([^"]*)"/iu.exec(combinedAttrs);
     const alt = altMatch ? unescapeHtmlAttr(altMatch[1]) : '邮件图片';
-    return `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
+    const dataUri = dataUriByKey.get(key);
+    if (dataUri) {
+      return `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
+    }
+    if (failedKeys?.has(key)) {
+      const label = attrName === 'data-fmail-remote-img'
+        ? (altMatch ? `[外部图片加载失败：${alt.slice(0, 40)}]` : '[外部图片加载失败]')
+        : (altMatch ? `[图片加载失败：${alt.slice(0, 40)}]` : '[图片加载失败]');
+      return `<span ${attrName}="${escapeHtmlAttr(key)}" data-fmail-failed-img="1" title="加载失败">${escapeHtmlAttr(label)}</span>`;
+    }
+    return match;
   });
 }
 
@@ -269,6 +270,7 @@ export function Reader({
   onPrev,
   onNext,
   onCopyEmail,
+  onNotify,
   onBack,
   onReply,
 }: ReaderProps) {
@@ -279,11 +281,15 @@ export function Reader({
   const [activeEntity, setActiveEntity] = React.useState<{ entity: MailSafeEntity; loading: boolean; data: Record<string, unknown> | null } | null>(null);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
+  const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
   const [showRemoteImages, setShowRemoteImages] = React.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React.useState(false);
+  const [remoteRetryToken, setRemoteRetryToken] = React.useState(0);
   const [inlineImageUris, setInlineImageUris] = React.useState<Map<string, string>>(() => new Map());
+  const [failedInlineAttIds, setFailedInlineAttIds] = React.useState<Set<string>>(() => new Set());
   const [remoteImageUris, setRemoteImageUris] = React.useState<Map<string, string>>(() => new Map());
+  const [failedRemoteImgUrls, setFailedRemoteImgUrls] = React.useState<Set<string>>(() => new Set());
 
   const messageId = message?.id ?? null;
   const senderEmail = (message?.from.email || '').trim().toLowerCase();
@@ -307,11 +313,15 @@ export function Reader({
     setSnoozeOpen(false);
     setActiveEntity(null);
     setLightboxAttachment(null);
+    setDownloadingAttId(null);
     setRecallOpen(false);
     setShowRemoteImages(false);
     setLoadingRemoteImages(false);
+    setRemoteRetryToken(0);
     setInlineImageUris(new Map());
+    setFailedInlineAttIds(new Set());
     setRemoteImageUris(new Map());
+    setFailedRemoteImgUrls(new Set());
   }, [messageId]);
 
   React.useEffect(() => {
@@ -335,15 +345,18 @@ export function Reader({
         inlineAttIds.slice(0, 24).map(async (attId) => {
           const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attId)}/download?inline=1`;
           const dataUri = await fetchRasterDataUri(url, controller.signal);
-          return dataUri ? [attId, dataUri] as const : null;
+          return [attId, dataUri] as const;
         }),
       );
       if (cancelled) return;
       const next = new Map<string, string>();
-      for (const entry of entries) {
-        if (entry) next.set(entry[0], entry[1]);
+      const failed = new Set<string>();
+      for (const [attId, dataUri] of entries) {
+        if (dataUri) next.set(attId, dataUri);
+        else failed.add(attId);
       }
       if (next.size > 0) setInlineImageUris(next);
+      setFailedInlineAttIds(failed);
     })();
     return () => {
       cancelled = true;
@@ -360,21 +373,25 @@ export function Reader({
     const controller = new AbortController();
     let cancelled = false;
     setLoadingRemoteImages(true);
+    setFailedRemoteImgUrls(new Set());
     void (async () => {
       try {
         const entries = await Promise.all(
           remoteImgUrls.slice(0, 24).map(async (remoteUrl) => {
             const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/remote-image?url=${encodeURIComponent(remoteUrl)}`;
             const dataUri = await fetchRasterDataUri(url, controller.signal);
-            return dataUri ? [remoteUrl, dataUri] as const : null;
+            return [remoteUrl, dataUri] as const;
           }),
         );
         if (cancelled) return;
         const next = new Map<string, string>();
-        for (const entry of entries) {
-          if (entry) next.set(entry[0], entry[1]);
+        const failed = new Set<string>();
+        for (const [remoteUrl, dataUri] of entries) {
+          if (dataUri) next.set(remoteUrl, dataUri);
+          else failed.add(remoteUrl);
         }
         setRemoteImageUris(next);
+        setFailedRemoteImgUrls(failed);
       } finally {
         if (!cancelled) setLoadingRemoteImages(false);
       }
@@ -383,7 +400,7 @@ export function Reader({
       cancelled = true;
       controller.abort();
     };
-  }, [messageId, remoteImgUrls, shouldLoadRemote]);
+  }, [messageId, remoteImgUrls, remoteRetryToken, shouldLoadRemote]);
 
   if (loading && !message) {
     return (
@@ -425,12 +442,14 @@ export function Reader({
     : (hostTheme === 'dark' ? '浅色纸面' : '深色纸面');
   const hydratedHtml = !isSpam && htmlBody
     ? replaceImagePlaceholders(
-      replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris),
+      replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris, failedInlineAttIds),
       'data-fmail-remote-img',
       remoteImageUris,
+      failedRemoteImgUrls,
     )
     : htmlBody;
   const hasPendingRemoteImages = !isSpam && !isUnknown && remoteImgUrls.length > 0 && !shouldLoadRemote;
+  const hasFailedRemoteImages = !isSpam && !isUnknown && shouldLoadRemote && !loadingRemoteImages && failedRemoteImgUrls.size > 0;
   const showAllAttachmentsBar = attachments.length > 0 || message.hasAttachment;
   const disableNonSafetyActions = isSpam;
 
@@ -866,21 +885,33 @@ export function Reader({
               {attachments.length > 0 ? (
                 attachments.map((att) => {
                   const sizeLabel = formatByteSize(att.byteSize);
-                  const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown;
-                  const canPreview = canDownload && isPreviewableAttachment(att);
-                  const downloadHref = `/mail/v1/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`;
+                  const previewInfo = classifyAttachmentPreview(att);
+                  const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
+                  const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+                  const canPreview = canDownload && previewInfo.previewable;
+                  const isDownloading = downloadingAttId === att.id;
+                  const downloadTitle = exceedsLimit
+                    ? '超过 25 MB 暂不支持直传'
+                    : previewInfo.reason === 'too_large_for_preview'
+                      ? '文本超过 2 MB，请直接下载查看'
+                      : previewInfo.reason === 'unsupported_type'
+                        ? '当前格式暂仅支持下载查看'
+                        : undefined;
                   return (
                     <span
                       key={att.id}
                       className="fmail-attachment-chip"
                       data-disabled={canDownload ? 'false' : 'true'}
-                      title={att.fileName}
+                      title={downloadTitle ? `${att.fileName} · ${downloadTitle}` : att.fileName}
                     >
                       <IconPaperclip size={12} />
                       <span className="fmail-attachment-name">{att.fileName}</span>
                       {sizeLabel ? <span className="fmail-attachment-meta">{sizeLabel}</span> : null}
                       {att.kind === 'inline' ? <span className="fmail-badge">内联</span> : null}
                       {att.kind === 'trs' ? <span className="fmail-badge">超大</span> : null}
+                      {exceedsLimit ? (
+                        <span className="fmail-attachment-meta" title="当前通道上限为 25 MB">超 25 MB 暂不支持直传</span>
+                      ) : null}
                       {canPreview ? (
                         <button
                           type="button"
@@ -892,14 +923,25 @@ export function Reader({
                         </button>
                       ) : null}
                       {canDownload ? (
-                        <a
+                        <button
+                          type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"
-                          href={downloadHref}
-                          download={att.fileName}
+                          disabled={isDownloading}
+                          title={downloadTitle}
+                          onClick={async () => {
+                            if (downloadingAttId) return;
+                            setDownloadingAttId(att.id);
+                            try {
+                              const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
+                              if (!outcome.ok) onNotify?.(outcome.message);
+                            } finally {
+                              setDownloadingAttId(null);
+                            }
+                          }}
                         >
                           <IconDownload size={12} />
-                          <span>下载</span>
-                        </a>
+                          <span>{isDownloading ? '下载中…' : '下载'}</span>
+                        </button>
                       ) : null}
                     </span>
                   );
@@ -915,14 +957,16 @@ export function Reader({
       <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
         {message.bodyView.kind === 'html' ? (
           <>
-            {!isSpam && (hasPendingRemoteImages || loadingRemoteImages) ? (
+            {!isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
               <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
                 <div className="fmail-security-bar-main">
                   <IconImage size={13} className="fmail-security-shield" />
                   <span className="fmail-security-summary">
                     {loadingRemoteImages
                       ? '正在加载外部图片…'
-                      : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
+                      : hasFailedRemoteImages
+                        ? `${failedRemoteImgUrls.size} 张外部图片加载失败`
+                        : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
                   </span>
                 </div>
                 <div className="fmail-reader-utility-actions">
@@ -949,6 +993,14 @@ export function Reader({
                         </button>
                       ) : null}
                     </>
+                  ) : hasFailedRemoteImages ? (
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      onClick={() => setRemoteRetryToken((n) => n + 1)}
+                    >
+                      重试
+                    </button>
                   ) : null}
                   <button
                     type="button"
