@@ -620,6 +620,18 @@ test('等待 IAM 时状态页显示安装完成，并提供重试和连通性诊
   assert.equal(clicks.has('diagnose-btn'), true);
 });
 
+test('profile encoding: the failure page shows the configuration remedy before retry or reset', () => {
+  const reason = '企业配置文件格式有误';
+  const remedy = '请检查 .heluo-enterprise-config.json 的 JSON 格式，保存为 UTF-8 后点「重试」。';
+  const { elements, clicks } = renderFailedStatus({
+    code: 'WORKSPACE_FOUNDATION_UNVERIFIED', action: 'retry-workspace', resetOption: '1', reason, remedy,
+  });
+  assert.equal(elements.get('title').textContent, reason);
+  assert.equal(elements.get('detail').textContent, remedy);
+  assert.equal(clicks.has('retry-btn'), true);
+  assert.equal(clicks.has('reset-btn'), true);
+});
+
 test('失败页首屏指引匹配可用操作', () => {
   const cases = [
     { params: { code: 'UPDATE_REQUIRED', action: 'apply-update', updatePrimary: 'install', updatePhase: 'ready' }, button: '安装更新', summary: '请完成更新后继续使用。' },

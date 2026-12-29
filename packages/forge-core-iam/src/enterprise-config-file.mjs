@@ -83,11 +83,23 @@ export function readEnterpriseConfig(directory) {
   }
   if (!stat.isFile()) return { status: 'invalid', reason: 'not-regular-file' };
   if (stat.size > ENTERPRISE_CONFIG_MAX_BYTES) return { status: 'invalid', reason: 'too-large' };
-  let text;
+  let bytes;
   try {
-    text = readFileSync(path, 'utf8');
+    bytes = readFileSync(path);
   } catch {
     return { status: 'invalid', reason: 'unreadable' };
+  }
+  if (bytes.length > ENTERPRISE_CONFIG_MAX_BYTES) return { status: 'invalid', reason: 'too-large' };
+  // Only an explicit byte-order mark selects UTF-16. TextDecoder consumes
+  // one leading BOM and never substitutes characters in damaged IAM values.
+  const mark = bytes.length >= 2 ? bytes.readUInt16BE(0) : 0;
+  const encoding = mark === 0xfffe ? 'utf-16le' : mark === 0xfeff ? 'utf-16be' : 'utf-8';
+  let text;
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error?.code !== 'ERR_ENCODING_INVALID_ENCODED_DATA') throw error;
+    return { status: 'invalid', reason: 'encoding' };
   }
   const parsed = parseEnterpriseConfig(text);
   return parsed.ok ? { status: 'ok', value: parsed.value } : { status: 'invalid', reason: parsed.reason };

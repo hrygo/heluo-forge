@@ -87,6 +87,15 @@ test('native Host: IAM and the base use the same installer zone before and after
     assert.equal(before.base.network.zone, zone);
     assert.deepEqual(gateway, { baseURL: iam[zone].managedModels.baseURL, consoleUrl: iam[zone].gatewayConsoleUrl });
   }
+  // An editor changes only the office gateway and saves the profile with a BOM.
+  iam.office.managedModels.baseURL = 'https://new-office.corp.example/v1';
+  const edited = '\uFEFF' + unifiedFile({ iam }, { networkZones: entries }).replaceAll('\n', '\r\n');
+  for (const encoding of ['utf8', 'utf16le']) {
+    writeFileSync(join(fx.dir, profileEnterpriseConfig), edited, encoding);
+    const { before, gateway } = fx.boot({ observeGateway: true });
+    assert.deepEqual(before.base?.iam, iam);
+    assert.deepEqual(gateway, { baseURL: iam.office.managedModels.baseURL, consoleUrl: iam.office.gatewayConsoleUrl });
+  }
 });
 
 test('native Host: a row that does not name the file leaves IAM on its row, and the base publishes the file as it is, or nothing from one it cannot trust', options, (t) => {

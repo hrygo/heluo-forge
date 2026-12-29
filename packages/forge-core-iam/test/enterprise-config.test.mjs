@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -170,6 +170,57 @@ test('enterprise config: the reader accepts a well-formed file and refuses every
   writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), '{not json');
   assert.deepEqual(readEnterpriseConfig(dir), { status: 'invalid', reason: 'invalid' });
   writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), fileOf({ iam: FILE_IAM }));
+  assert.equal(readEnterpriseConfig(dir).status, 'ok');
+});
+
+test('profile encoding: IAM uses the edited gateway without rewriting a BOM-marked file', async (t) => {
+  const dir = profile(t);
+  const path = join(dir, PROFILE_ENTERPRISE_CONFIG_FILE);
+  const baseURL = 'https://new-gateway.corp.example/v1';
+  const config = {
+    iam: { ...FILE_IAM, defaultProvider: 'enterprise', managedModels: { baseURL } },
+    desktop: { presentation: { iamDisplayName: '集团\uFEFF认证' } },
+  };
+  const text = fileOf(config).replaceAll('\n', '\r\n');
+  for (const bytes of [
+    Buffer.from(text),
+    Buffer.from('\uFEFF' + text),
+    Buffer.from('\uFEFF' + text, 'utf16le'),
+    Buffer.from('\uFEFF' + text, 'utf16le').swap16(),
+  ]) {
+    writeFileSync(path, bytes);
+    const fx = host({ profileDir: dir });
+    fx.mount(NAMED);
+    assert.equal(fx.provided.get('iam').getView().modelAccess.baseURL, baseURL);
+    assert.deepEqual(readEnterpriseConfig(dir).value.config, config);
+    assert.deepEqual(readFileSync(path), bytes);
+    await fx.unload();
+  }
+});
+
+test('profile encoding: malformed bytes, extra markers and oversized files fail closed', (t) => {
+  const dir = profile(t);
+  const path = join(dir, PROFILE_ENTERPRISE_CONFIG_FILE);
+  const text = fileOf({ iam: FILE_IAM });
+  const damaged = Buffer.from(text);
+  damaged[damaged.indexOf(FILE_IAM.clientId)] = 0xff;
+  for (const [bytes, reason] of [
+    [damaged, 'encoding'],
+    [Buffer.from('\uFEFF' + text, 'utf16le').subarray(0, -1), 'encoding'],
+    [Buffer.from(text, 'utf16le'), 'invalid'],
+    ['\uFEFF\uFEFF' + text, 'invalid'],
+    ['\uFEFF{', 'invalid'],
+    ['\uFEFF' + fileOf({ iam: [] }), 'invalid'],
+    ['\uFEFF' + text.padEnd(ENTERPRISE_CONFIG_MAX_BYTES - 2), 'too-large'],
+    [Buffer.from('\uFEFF' + text.padEnd(ENTERPRISE_CONFIG_MAX_BYTES / 2), 'utf16le'), 'too-large'],
+  ]) {
+    writeFileSync(path, bytes);
+    assert.deepEqual(readEnterpriseConfig(dir), { status: 'invalid', reason });
+    const fx = host({ profileDir: dir });
+    refused(() => fx.mount(NAMED), /cannot be trusted/u);
+    assert.equal(fx.provided.size, 0);
+  }
+  writeFileSync(path, '\uFEFF' + text.padEnd(ENTERPRISE_CONFIG_MAX_BYTES - 3));
   assert.equal(readEnterpriseConfig(dir).status, 'ok');
 });
 

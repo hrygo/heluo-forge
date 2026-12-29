@@ -16,6 +16,25 @@ const OUTPUT_TAIL = 64 * 1024;
 
 const tail = (text) => (text.length > OUTPUT_TAIL ? text.slice(-OUTPUT_TAIL) : text);
 
+// Refine only a confirmed Foundation failure. Never forward Host output to
+// the status page or event log, even for an unrecognized configuration issue.
+function foundationFailureDetails(stderr) {
+  const issue = /^[ \t]*IamError: IAM configuration is invalid: (.*)$/mu.exec(stderr)?.[1];
+  if (!issue) return undefined;
+  if (/^(?:dev\.|office\.)?managedModels\.baseURL:/u.test(issue)) return { reason: 'iam_gateway_invalid' };
+  const file = /^config: this profile's \.heluo-enterprise-config\.json cannot be trusted \(([^)]+)\)/u.exec(issue);
+  if (!file) return undefined;
+  switch (file[1]) {
+    case 'encoding': return { reason: 'profile_config_encoding' };
+    case 'too-large': return { reason: 'profile_config_too_large' };
+    case 'empty':
+    case 'invalid':
+    case 'schema':
+    case 'namespace': return { reason: 'profile_config_invalid' };
+    default: return undefined;
+  }
+}
+
 /** The end of one stream: a string that is replaced whole, never appended to in place. */
 const tailBox = () => {
   let text = '';
@@ -114,11 +133,11 @@ export function createRuntime({
       clearTimer(timer);
       launch = null;
     };
-    const deliver = (code, message) => {
+    const deliver = (code, message, details) => {
       cancelStart = null;
       starting = null;
       // A stop that came first is not undone by the verdict.
-      rejectStart(phase === 'starting' ? failWith(code, message) : new ShellError(code, message));
+      rejectStart(phase === 'starting' ? failWith(code, message, details) : new ShellError(code, message, details));
     };
     const failStart = (code, message) => {
       if (settled) return;
@@ -149,7 +168,7 @@ export function createRuntime({
     // The native required-entry audit prints this row only when it couldn't
     // activate. Don't infer Foundation failure from a generic missing service.
     const foundationVerdict = () => foundation && /^[ \t]+web-runtime \(required\)[ \t]+[^\r\n]*\bforgeEnterpriseBase\b/mu.test(err.current())
-      ? ['WORKSPACE_FOUNDATION_UNVERIFIED', 'the live enterprise base did not activate'] : null;
+      ? ['WORKSPACE_FOUNDATION_UNVERIFIED', 'the live enterprise base did not activate', foundationFailureDetails(err.current())] : null;
     const failureVerdict = () => portConflictVerdict() ?? foundationVerdict() ?? incompatibleVerdict();
     const settleReady = (lines) => {
       let url;

@@ -67,3 +67,19 @@ const GUIDANCE = Object.freeze({
 export function guidanceFor(code) {
   return GUIDANCE[code] ?? null;
 }
+
+/** Fixed text only. Unrelated failures keep their usual recovery guidance. */
+export function workspaceConfigGuidance(reason) {
+  switch (reason) {
+    case 'profile_config_encoding':
+      return { reason: '企业配置文件编码有误', remedy: '请将 .heluo-enterprise-config.json 保存为 UTF-8，再点「重试」。' };
+    case 'profile_config_invalid':
+      return { reason: '企业配置文件格式有误', remedy: '请检查 .heluo-enterprise-config.json 的 JSON 格式，保存为 UTF-8 后点「重试」。' };
+    case 'profile_config_too_large':
+      return { reason: '企业配置文件过大', remedy: '请让管理员将 .heluo-enterprise-config.json 缩减到 256 KiB 以内，再点「重试」。' };
+    case 'iam_gateway_invalid':
+      return { reason: '模型网关地址有误', remedy: '请检查企业配置中的 managedModels.baseURL，填写完整的 HTTP 或 HTTPS 地址，去掉账号、密码、查询参数和片段后点「重试」。' };
+    default:
+      return null;
+  }
+}

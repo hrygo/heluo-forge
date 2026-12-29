@@ -67,6 +67,7 @@ stateDiagram-v2
 |---|---|---|---|
 | 首装或需重建 profile 时未找到可用的企业资产 | 抛 `ASSETS_NOT_FOUND`，提示补齐随包 `enterprise-assets` 后在原窗口重试 | 错误提示，无工作区 | 是 |
 | 已安装的 profile 未通过当前底座或历史有效配置核验 | 抛 `WORKSPACE_FOUNDATION_UNVERIFIED`；不启动 Web，不用首启标记替代证据。可选独立扩展与当前底座版本不匹配不改写此项：有效配置证明其行已由版本化装配门阻止挂载时，底座校验通过则工作台仍打开 | 错误提示，无工作区；不匹配的可选扩展不挂载，并记警告 | 修复配置或安装证据后重试 |
+| 工作台等待企业底座，宿主同时报告 IAM 配置无效 | 保留 `WORKSPACE_FOUNDATION_UNVERIFIED`。识别到文件编码、格式、大小或模型网关地址错误时分别记录 `profile_config_encoding`、`profile_config_invalid`、`profile_config_too_large` 或 `iam_gateway_invalid` | 首屏和复制的诊断信息只使用预设原因和处理指引，不传递宿主原文或配置值。其他底座失败保留通用提示 | 核对 `.heluo-enterprise-config.json` 或网关配置，保存后点「重试」 |
 | 当前员工包不完整：清单或摘要清单缺失、摘要不符、列出的路径是符号链接 | 抛 `ASSETS_INVALID`，不改用其他候选 | 错误提示，无工作区 | 是 |
 | 内嵌运行时、随包 pnpm 或内置运行时缺失，或内置运行时不是为本机构建 | 启动前拒绝，`EMBEDDED_RUNTIME_MISSING` | 错误提示，无工作区 | 重新安装应用 |
 | 安装器返回非零结论 | 抛 `FIRST_RUN_FAILED`，带安装器错误码；窗口在本地状态页说明原因与下一步，技术明细默认折叠，日志记录安装器的完整结论，应用驻留，托盘菜单「重试企业配置」幂等续跑（2026-11-25 负责人裁决：先开界面、页内提示、后续配置） | 引导页提示，无工作区 | 按页内指引处理 |

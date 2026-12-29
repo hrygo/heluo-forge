@@ -8,7 +8,7 @@ import { NETWORK_ZONE_RECORD_FILE } from '../packages/forge-enterprise-bundle/sr
 import { createRuntime } from '../services/forge-desktop/src/runtime.mjs';
 
 import {
-  pipelinePackages, childIds, dsh, options, runtimePatch, setup,
+  pipelinePackages, childIds, dsh, fileIam, namedRow, options, profileEnterpriseConfig, runtimePatch, setup, unifiedFile,
 } from './support/forge-enterprise-host-suite.mjs';
 
 test('strict native Host verification fails rather than skipping a wrong DSH executable', () => {
@@ -70,9 +70,13 @@ test('native Host publishes the installer network zone record in the network fie
 });
 
 
-for (const disabledIam of [false, true]) {
-  test(`managed desktop startup ${disabledIam ? 'withholds URL without a mounted base' : 'announces URL without requiring IAM login'}`, options, async (t) => {
-    const fixture = setup(t, { installed: [], disabledIam, hostProbe: false });
+for (const [label, settings] of [
+  ['announces URL without requiring IAM login', {}],
+  ['withholds URL without a mounted base', { disabledIam: true }],
+  ['reads a BOM-marked gateway change and retries after invalid JSON', { basePatch: namedRow, profile: 'heluo-desktop' }],
+]) {
+  test(`managed desktop startup ${label}`, options, async (t) => {
+    const fixture = setup(t, { installed: [], hostProbe: false, ...settings });
     const runtime = createRuntime({
       beforeStart: async () => ({ foundation: true }),
       spawn: (foundation) => {
@@ -87,10 +91,20 @@ for (const disabledIam of [false, true]) {
       },
     });
     try {
-      if (disabledIam) {
+      if (settings.disabledIam) {
         await assert.rejects(runtime.start(), { code: 'WORKSPACE_FOUNDATION_UNVERIFIED' });
         assert.equal(runtime.snapshot().origin, null);
       } else {
+        if (settings.basePatch) {
+          const file = join(fixture.dir, profileEnterpriseConfig);
+          writeFileSync(file, '\uFEFF{');
+          await assert.rejects(runtime.start(), {
+            code: 'WORKSPACE_FOUNDATION_UNVERIFIED', details: { reason: 'profile_config_invalid' },
+          });
+          assert.equal(runtime.snapshot().origin, null);
+          const iam = { ...fileIam, defaultProvider: 'enterprise', managedModels: { baseURL: 'https://new-gateway.corp.example/v1' } };
+          writeFileSync(file, '\uFEFF' + unifiedFile({ iam }).replaceAll('\n', '\r\n'));
+        }
         assert.match((await runtime.start()).origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
       }
     } finally {
