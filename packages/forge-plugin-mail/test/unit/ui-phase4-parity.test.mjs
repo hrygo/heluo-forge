@@ -448,23 +448,19 @@ test('craftsmanship regression guards: Chinese chat card labels, inline delete c
   assert.ok(settingsText.includes('发后撤回'));
   await act(async () => { settingsRenderer.unmount(); });
 
-  // 5. MailList removes duplicate 全部 pill while keeping toggleable P0/P1/P2.
+  // 5. MailList keeps the list scroll clean with zero inline filter chip rows or P0/P1/P2 jargon.
   let listRenderer;
-  const prioChanges = [];
   await act(async () => {
     listRenderer = TestRenderer.create(React.createElement(exports.MailList, {
-      items: [{ id: 'm1', folderId: 'inbox', spamState: 'clean', isRead: false, from: { name: 'A', email: addr('a') }, subject: 'S', snippet: '', receivedAt: '2026-12-29T00:00:00.000Z', hasHtml: false }],
+      items: [{ id: 'm1', folderId: 'inbox', spamState: 'clean', isRead: false, priority: 'P0', from: { name: 'A', email: addr('a') }, subject: 'S', snippet: '', receivedAt: '2026-12-29T00:00:00.000Z', hasHtml: false }],
       selectedId: null,
-      priorityFilter: 'P0',
-      onPriorityFilterChange: (v) => prioChanges.push(v),
       onSelect() {},
       loading: false,
     }));
   });
-  assert.equal(collectText(listRenderer.toJSON()).includes('全部'), false);
-  await act(async () => {
-    listRenderer.root.findAllByType('button').find((b) => collectText(b) === 'P0').props.onClick();
-  });
-  assert.deepEqual(prioChanges, ['']);
+  const listText = collectText(listRenderer.toJSON());
+  assert.ok(listText.includes('紧急'));
+  assert.equal(listText.includes('P0'), false);
+  assert.equal(listRenderer.root.findAllByProps({ className: 'fmail-prio-filters' }).length, 0);
   await act(async () => { listRenderer.unmount(); });
 });

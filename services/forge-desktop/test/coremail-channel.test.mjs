@@ -275,3 +275,33 @@ test('coremail-channel resolves emailDomain lazily via handler.getEmailDomain on
   assert.equal(child2.sent[0].code, COREMAIL_AUTH_CODES.UNAVAILABLE);
   assert.deepEqual(missingEvents, [{ type: 'channel-error', code: 'EMAIL_DOMAIN_UNAVAILABLE' }]);
 });
+
+test('coremail-channel forwards bodyBase64 and setCookies for binary HTTP proxy responses', async () => {
+  const channel = createCoremailChannel({ getEmailDomain: () => 'corp.example' });
+  channel.serve({
+    async httpRequest() {
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+        bodyBase64: Buffer.from([1, 2, 3, 4]).toString('base64'),
+        setCookies: ['TrsDLKey=abc; Path=/'],
+      };
+    },
+  });
+  const child = makeChildHandle();
+  channel.attach(child);
+  child.emit('message', {
+    channel: COREMAIL_CHANNEL,
+    type: 'http-request',
+    id: 'bin-1',
+    kind: 'binary',
+    method: 'GET',
+    url: 'https://mail.corp.example/coremail/mbox-data?sid=s1&mid=m1&part=2',
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(child.sent.length, 1);
+  assert.equal(child.sent[0].ok, true);
+  assert.deepEqual(Buffer.from(child.sent[0].bodyBase64, 'base64'), Buffer.from([1, 2, 3, 4]));
+  assert.deepEqual(child.sent[0].setCookies, ['TrsDLKey=abc; Path=/']);
+});

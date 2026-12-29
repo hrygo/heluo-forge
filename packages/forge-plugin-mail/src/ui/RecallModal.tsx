@@ -92,7 +92,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
               : '邮件撤回失败',
         );
       } else {
-        setErrorText('撤回请求未能确认结果，请前往企业邮箱人工核验。');
+        setErrorText('撤回请求未能确认结果，请稍后刷新已发送列表核对，切勿盲目重复撤回。');
       }
     } finally {
       setSubmitting(false);

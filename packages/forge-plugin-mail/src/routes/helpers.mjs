@@ -32,7 +32,12 @@ export const INLINE_PREVIEW_MIMES = new Set([
   'image/jpeg',
   'image/webp',
   'image/gif',
+  'image/bmp',
+  'application/pdf',
   'text/plain',
+  'text/csv',
+  'application/json',
+  'text/markdown',
 ]);
 
 export function extractAddrToken(entry) {
@@ -108,6 +113,9 @@ export function sanitizeAttachmentList(raw) {
   for (const item of raw.slice(0, 100)) {
     if (!item || typeof item !== 'object') continue;
     const kind = VALID_ATTACHMENT_KINDS.has(item.kind) ? item.kind : (item.isInline ? 'inline' : 'attachment');
+    const contentId = typeof item.contentId === 'string' && item.contentId.trim() !== ''
+      ? item.contentId.trim().replace(/^<|>$/gu, '').slice(0, 256)
+      : '';
     out.push({
       id: typeof item.id === 'string' && item.id !== '' ? item.id.slice(0, 256) : `att_${out.length}`,
       fileName: typeof item.fileName === 'string' && item.fileName !== '' ? item.fileName.slice(0, 256) : '未命名附件',
@@ -115,6 +123,7 @@ export function sanitizeAttachmentList(raw) {
       byteSize: Math.max(0, Number(item.byteSize ?? 0) || 0),
       isInline: kind === 'inline' || item.isInline === true,
       kind,
+      ...(contentId ? { contentId } : {}),
     });
   }
   return out;
@@ -285,15 +294,31 @@ export function buildSafeContentDisposition(disposition, rawFileName) {
 
 export function writeBinaryAttachment(res, { buffer, contentType, fileName, inline = false }) {
   const baseMime = String(contentType ?? 'application/octet-stream').split(';', 1)[0].trim().toLowerCase() || 'application/octet-stream';
-  const allowInline = inline && INLINE_PREVIEW_MIMES.has(baseMime);
-  const safeMime = allowInline ? baseMime : 'application/octet-stream';
-  res.writeHead(200, {
-    'content-type': safeMime === 'text/plain' ? 'text/plain; charset=utf-8' : safeMime,
+  const ext = String(fileName ?? '').toLowerCase();
+  const inferredMime = baseMime === 'application/octet-stream' && ext.endsWith('.pdf')
+    ? 'application/pdf'
+    : baseMime === 'application/octet-stream' && ext.endsWith('.csv')
+      ? 'text/csv'
+      : baseMime === 'application/octet-stream' && ext.endsWith('.json')
+        ? 'application/json'
+        : baseMime === 'application/octet-stream' && ext.endsWith('.md')
+          ? 'text/markdown'
+          : baseMime === 'application/octet-stream' && (ext.endsWith('.txt') || ext.endsWith('.log'))
+            ? 'text/plain'
+            : baseMime;
+  const allowInline = inline && INLINE_PREVIEW_MIMES.has(inferredMime);
+  const safeMime = allowInline ? inferredMime : 'application/octet-stream';
+  const isTextPreview = safeMime.startsWith('text/') || safeMime === 'application/json';
+  const headers = {
+    'content-type': isTextPreview ? `${safeMime}; charset=utf-8` : safeMime,
     'content-length': String(buffer.byteLength),
     'content-disposition': buildSafeContentDisposition(allowInline ? 'inline' : 'attachment', fileName),
     'x-content-type-options': 'nosniff',
     'cache-control': 'no-store',
-    'content-security-policy': "sandbox; default-src 'none'",
-  });
+  };
+  if (safeMime !== 'application/pdf') {
+    headers['content-security-policy'] = "sandbox; default-src 'none'";
+  }
+  res.writeHead(200, headers);
   res.end(buffer);
 }

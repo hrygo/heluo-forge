@@ -1256,16 +1256,37 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
     async httpRequest() { return { ok: true, status: 200, headers: {}, bodyText: '{}' }; },
   };
 
-  // UTF-8-only IPC fetch must honestly report supportsAttachmentDownload = false.
-  const ipcFetch = createCoremailIpcFetch(ipcClient);
+  // Binary-capable IPC fetch reports supportsAttachmentDownload = true and decodes base64 payloads + setCookies.
+  const ipcFetchCalls = [];
+  const binIpcClient = {
+    ...ipcClient,
+    async httpRequest(req) {
+      ipcFetchCalls.push(req);
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+        setCookies: ['TrsDLKey=k77; Path=/'],
+        bodyBase64: Buffer.from([0x25, 0x50, 0x44, 0x46]).toString('base64'),
+      };
+    },
+  };
+  const ipcFetch = createCoremailIpcFetch(binIpcClient);
   const ipcTransport = createHostCoremailTransport({
     config: { webmailUrl: BASE, emailDomain: 'corp.example' },
     sessionStore,
-    ipcClient,
+    ipcClient: binIpcClient,
     fetchImpl: ipcFetch,
   });
-  assert.equal(ipcTransport.capabilities.supportsAttachmentDownload, false);
+  assert.equal(ipcTransport.capabilities.supportsAttachmentDownload, true);
   assert.equal(ipcTransport.capabilities.supportsRecall, true);
+  const binResp = await ipcFetch(`${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`, {
+    method: 'GET',
+    headers: { cookie: 'Coremail.sid=s1' },
+  });
+  assert.equal(ipcFetchCalls[0].kind, 'binary');
+  assert.deepEqual(Buffer.from(await binResp.arrayBuffer()), Buffer.from([0x25, 0x50, 0x44, 0x46]));
+  assert.deepEqual(binResp.headers.getSetCookie(), ['TrsDLKey=k77; Path=/']);
 
   let recallCalls = 0;
   let recallMode = 'ok';

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconPlus, IconSliders } from './icons.tsx';
+import { formatPriorityLabel } from './priority-labels.ts';
 import type { MailPriority, MailPriorityRule, MailSharedStore } from './types.ts';
 
 export interface PriorityRulesPanelProps {
@@ -196,7 +197,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             <span>优先级规则</span>
           </h3>
           <p className="fmail-wb-item-meta">
-            固定规则优先（P0 仅在主送本人（To）时生效）；关注规则仅将 P2 提至 P1。
+            固定规则优先（“紧急”仅在主送本人时生效）；关注规则仅将“普通”邮件提级为“重要”。
           </p>
         </div>
         <div className="fmail-batch-actions">
@@ -226,11 +227,11 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
           <div className="fmail-wb-item-main">
             <strong>
               {preview.dryRun ? '重算预览：' : '已应用重算：'}
-              评估 {preview.evaluatedCount} 封，变更 {preview.changedCount} 封（P0 {preview.breakdown.P0} / P1 {preview.breakdown.P1} / P2 {preview.breakdown.P2}）
+              评估 {preview.evaluatedCount} 封，变更 {preview.changedCount} 封（紧急 {preview.breakdown.P0} / 重要 {preview.breakdown.P1} / 普通 {preview.breakdown.P2}）
             </strong>
             {preview.samples && preview.samples.length > 0 ? (
               <div className="fmail-wb-item-meta">
-                示例：{preview.samples.slice(0, 3).map((s) => `${s.subject || '（无主题）'}(${s.fromPriority ?? '新'}→${s.toPriority})`).join('；')}
+                示例：{preview.samples.slice(0, 3).map((s) => `${s.subject || '（无主题）'}(${formatPriorityLabel(s.fromPriority) || '新'}→${formatPriorityLabel(s.toPriority) || s.toPriority})`).join('；')}
               </div>
             ) : null}
           </div>
@@ -258,7 +259,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
               if (next === 'watch') setTargetPriority('P1');
             }}
           >
-            <option value="watch">关注提级（P2→P1）</option>
+            <option value="watch">关注提级（普通→重要）</option>
             <option value="fixed">固定优先级</option>
           </select>
           {mode === 'fixed' ? (
@@ -268,9 +269,9 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
               value={targetPriority}
               onChange={(e) => setTargetPriority(e.target.value as MailPriority)}
             >
-              <option value="P0">P0（需主送本人）</option>
-              <option value="P1">P1</option>
-              <option value="P2">P2</option>
+              <option value="P0">紧急（需主送本人）</option>
+              <option value="P1">重要</option>
+              <option value="P2">普通</option>
             </select>
           ) : null}
           <label className="fmail-wb-item-meta fmail-compose-sig-toggle">
@@ -324,7 +325,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             <li key={rule.id} className="fmail-wb-item">
               <div className="fmail-wb-item-main">
                 <span className="fmail-wb-item-title">
-                  <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{rule.targetPriority}</span>{' '}
+                  <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{formatPriorityLabel(rule.targetPriority)}</span>{' '}
                   {rule.label}（{rule.mode === 'fixed' ? '固定' : '关注'}）
                   {!rule.enabled ? <> <span className="fmail-badge">已停用</span></> : null}
                 </span>

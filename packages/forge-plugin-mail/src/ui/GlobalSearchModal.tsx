@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconSearch } from './icons.tsx';
+import { formatPriorityLabel } from './priority-labels.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailPriority, MailSharedStore } from './types.ts';
 
@@ -43,6 +44,7 @@ function recordRecentSearch(raw: string): string[] {
 export interface GlobalSearchModalProps {
   open: boolean;
   store: MailSharedStore;
+  initialQuery?: string;
   onClose: () => void;
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenTodos: () => void;
@@ -52,6 +54,7 @@ export interface GlobalSearchModalProps {
 export function GlobalSearchModal({
   open,
   store,
+  initialQuery = '',
   onClose,
   onOpenMessage,
   onOpenTodos,
@@ -78,8 +81,10 @@ export function GlobalSearchModal({
   useModalFocus(open, dialogRef, inputRef, onClose);
 
   React.useEffect(() => {
-    if (open) setRecentList(recentSearchesMemory);
-  }, [open]);
+    if (!open) return;
+    setRecentList(recentSearchesMemory);
+    if (initialQuery.trim()) setQuery(initialQuery.trim());
+  }, [initialQuery, open]);
 
   const hasFilters = unreadOnly || hasAttachment || priority !== '' || direction !== '' || sender.trim() !== '' || since !== '' || until !== '';
 
@@ -186,7 +191,7 @@ export function GlobalSearchModal({
             ref={inputRef}
             type="search"
             className="fmail-search-input"
-            placeholder="搜索邮件、待办或知识（支持 from: / has:attachment / p:p0）…"
+            placeholder="搜索邮件、待办或知识…"
             aria-label="全局检索关键词"
             value={query}
             maxLength={100}
@@ -223,8 +228,8 @@ export function GlobalSearchModal({
           <div className="fmail-list-filter-pills" role="group" aria-label="快捷检索筛选">
             <button type="button" className="fmail-prio-chip" data-active={unreadOnly ? 'true' : 'false'} onClick={() => setUnreadOnly((v) => !v)}>未读</button>
             <button type="button" className="fmail-prio-chip" data-active={hasAttachment ? 'true' : 'false'} onClick={() => setHasAttachment((v) => !v)}>有附件</button>
-            <button type="button" className="fmail-prio-chip" data-active={priority === 'P0' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P0' ? '' : 'P0'))}>P0</button>
-            <button type="button" className="fmail-prio-chip" data-active={priority === 'P1' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P1' ? '' : 'P1'))}>P1</button>
+            <button type="button" className="fmail-prio-chip" data-active={priority === 'P0' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P0' ? '' : 'P0'))}>紧急</button>
+            <button type="button" className="fmail-prio-chip" data-active={priority === 'P1' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P1' ? '' : 'P1'))}>重要</button>
             <button type="button" className="fmail-prio-chip" data-active={direction === 'inbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'inbound' ? '' : 'inbound'))}>来信</button>
             <button type="button" className="fmail-prio-chip" data-active={direction === 'outbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'outbound' ? '' : 'outbound'))}>已发送</button>
             <button type="button" className="fmail-inline-link" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
@@ -303,7 +308,11 @@ export function GlobalSearchModal({
                     <li key={m.id} className="fmail-wb-item" data-active={isActive ? 'true' : 'false'}>
                       <div className="fmail-wb-item-main">
                         <span className="fmail-wb-item-title">
-                          <span className="fmail-prio-badge" data-prio={m.priority}>{m.priority}</span>{' '}
+                          {m.priority === 'P0' || m.priority === 'P1' ? (
+                            <>
+                              <span className="fmail-prio-badge" data-prio={m.priority}>{formatPriorityLabel(m.priority)}</span>{' '}
+                            </>
+                          ) : null}
                           {m.direction === 'outbound' ? <span className="fmail-badge">已发送</span> : null}{' '}
                           {m.subject || '（无主题）'}
                         </span>
@@ -369,7 +378,7 @@ export function GlobalSearchModal({
           </div>
         ) : (
           <p className="fmail-wb-item-meta">
-            支持语法：from:发件人 · has:attachment · is:unread · p:p0 · dir:in|out · after: / before:YYYY-MM-DD（仅检索正常邮件、待办与知识卡片）。
+            支持按主题、发件人、正文关键词检索，也可配合上方筛选快速缩小范围（仅检索正常邮件、待办与知识卡片）。
           </p>
         )}
       </div>

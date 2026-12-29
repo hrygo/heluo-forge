@@ -16,6 +16,9 @@ function extractSafeFunc(rawUrl) {
     const parsed = new URL(rawUrl);
     if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') return 'jsp:readMessage';
     if (parsed.pathname === '/coremail/common/mbox/compose.jsp') return 'jsp:compose';
+    if (parsed.pathname === '/coremail/mbox-data') return 'bin:mbox-data';
+    if (parsed.pathname === '/coremail/viewDownloadFile.jsp') return 'bin:trs-view';
+    if (parsed.pathname === '/coremail/downloadFile.jsp') return 'bin:trs-download';
     const fn = parsed.searchParams.get('func');
     return fn && SAFE_FUNC_RE.test(fn) ? fn : null;
   } catch {
@@ -126,10 +129,10 @@ export function createCoremailController({
     },
     async httpRequest(request, { signal } = {}) {
       const startedAt = Date.now();
-      const kind = request?.kind === 'probe' || request?.kind === 'api' ? request.kind : null;
-      const func = kind === 'api' ? extractSafeFunc(request?.url) : null;
+      const kind = request?.kind === 'probe' || request?.kind === 'api' || request?.kind === 'binary' ? request.kind : null;
+      const func = kind === 'api' || kind === 'binary' ? extractSafeFunc(request?.url) : null;
       const logHttp = (result) => {
-        if (kind === 'api' || result?.ok !== true) {
+        if (kind === 'api' || kind === 'binary' || result?.ok !== true) {
           log?.info?.('coremail.http', {
             kind,
             func,

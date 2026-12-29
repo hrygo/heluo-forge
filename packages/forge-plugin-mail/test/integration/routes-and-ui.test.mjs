@@ -881,18 +881,16 @@ test('D-02 & D-11 regression: truncated recipients repaired by readMessage survi
     assert.deepEqual(repaired.body.cc, fullCc);
     assert.ok(repaired.body.bodyView.sanitizedHtml.includes('Full detail body'));
 
-    // D-03 & D-10 upgrade continuity: legacy cached body_html_sanitized upgrades in place without re-fetching.
+    // D-03 & D-10 upgrade continuity: legacy cached body_html_sanitized upgrades to v3 rich mode when transport is available.
     const legacyCachedHtml = '<!doctype html><html lang="zh-CN"><head><style>:root{--fmail-paper-bg:#111827;}</style></head><body><img alt="报表" data-fmail-blocked-img="1"><a data-fmail-blocked-link="1">链接</a></body></html>';
     mounted.db.prepare(
       'UPDATE mail_message SET body_html_sanitized = ? WHERE message_id = ?',
     ).run(legacyCachedHtml, messageId);
     const upgradedRes = await invoke(mounted.handler, 'GET', `/messages/${messageId}`);
-    assert.equal(readCalls, 2);
+    assert.equal(readCalls, 3);
     const upgradedHtml = upgradedRes.body.bodyView.sanitizedHtml;
-    assert.ok(upgradedHtml.includes('<span data-fmail-blocked-img="1" title="报表">[外部图片已拦截：报表]</span>'));
-    assert.ok(!upgradedHtml.includes('<img'));
-    assert.ok(upgradedHtml.includes(':root[data-fmail-paper="light"]'));
-    assert.ok(upgradedHtml.includes('data-fmail-blocked-link="1"'));
+    assert.ok(upgradedHtml.includes('--fmail-paper-v3:1'));
+    assert.ok(upgradedHtml.includes('Full detail body'));
     const persistedRow = mounted.db.prepare(
       'SELECT body_html_sanitized FROM mail_message WHERE message_id = ?',
     ).get(messageId);
@@ -1351,6 +1349,73 @@ test('Slice 2/3 routes: priority rules, triage/undo, batch, thread, handoff-draf
     assert.equal(briefing.status, 200);
     assert.equal(briefing.body.emptyWindow, false);
     assert.ok(briefing.body.actions.length >= 1);
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('acceptance integration: folder totalCount/cachedCount, multi-priority filter, and automatic enterprise emailDomain trust', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_accept_8' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-29T00:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const boot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const accountId = boot.body.account.accountId;
+    transport.seedFolders(accountId, [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 150 }]);
+    transport.seedMessages(accountId, [
+      { serverMid: 'a1', folderId: '1', fromName: '同事', fromAddr: addr('colleague'), to: [addr('owner')], subject: '紧急审批', snippet: '请马上审批', receivedAt: '2026-12-29T03:00:00.000Z', isRead: false },
+      { serverMid: 'a2', folderId: '1', fromName: '外部', fromAddr: addr('vendor', 'external.example'), to: [addr('owner')], subject: '普通通知', snippet: '参考', receivedAt: '2026-12-29T02:00:00.000Z', isRead: true },
+    ]);
+    const origSyncMessages = transport.syncMessages.bind(transport);
+    transport.syncMessages = async (args) => ({ ...(await origSyncMessages(args)), total: 150 });
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+
+    const folders = await invoke(mounted.handler, 'GET', '/folders');
+    assert.equal(folders.status, 200);
+    assert.equal(folders.body.folders[0].totalCount, 150);
+    assert.equal(folders.body.folders[0].cachedCount, 2);
+
+    const allMsgs = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    assert.equal(allMsgs.body.totalCount, 2);
+    const p0Id = allMsgs.body.items.find((m) => m.subject === '紧急审批').id;
+    const extId = allMsgs.body.items.find((m) => m.subject === '普通通知').id;
+    mounted.db.prepare("UPDATE mail_triage SET priority = 'P0' WHERE account_id = ? AND message_id = ?").run(accountId, p0Id);
+    mounted.db.prepare("UPDATE mail_triage SET priority = 'P2' WHERE account_id = ? AND message_id = ?").run(accountId, extId);
+
+    const importantOnly = await invoke(mounted.handler, 'GET', '/messages?folder=1&priority=P0,P1');
+    assert.equal(importantOnly.status, 200);
+    assert.equal(importantOnly.body.totalCount, 1);
+    assert.equal(importantOnly.body.items[0].id, p0Id);
+
+    assert.equal((await invoke(mounted.handler, 'GET', '/messages?folder=1&priority=P9')).status, 400);
+
+    // Internal domain is automatically derived from enterprise mailConfig.emailDomain (no manual settings needed).
+    const entInternal = await invoke(mounted.handler, 'GET', `/messages/${p0Id}/entities`);
+    assert.equal(entInternal.status, 200);
+    assert.equal(entInternal.body.senderDomain.scope, 'internal');
+    assert.equal(entInternal.body.senderDomain.label, '企业内部');
+
+    const entExternal = await invoke(mounted.handler, 'GET', `/messages/${extId}/entities`);
+    assert.equal(entExternal.status, 200);
+    assert.equal(entExternal.body.senderDomain.scope, 'external');
+    assert.equal(entExternal.body.senderDomain.label, '外部邮件');
   } finally {
     mounted.teardown();
   }

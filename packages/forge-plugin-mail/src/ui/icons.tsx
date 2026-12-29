@@ -502,3 +502,38 @@ export function IconExternalLink(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconFilter(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M2.2 3.4h11.6L9.4 8.5v3.9l-2.8-1.4V8.5L2.2 3.4Z" />
+    </Svg>
+  );
+}
+
+export function IconImage(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2.2" y="3" width="11.6" height="10" rx="1.6" />
+      <circle cx="5.7" cy="6.2" r="1.1" />
+      <path d="m2.6 11 3.3-3.1 2.4 2.2 2-1.8 3.1 2.7" />
+    </Svg>
+  );
+}
+
+export function IconSun(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="2.75" />
+      <path d="M8 1.9v1.35M8 12.75v1.35M1.9 8h1.35M12.75 8h1.35M3.68 3.68l.95.95M11.37 11.37l.95.95M12.32 3.68l-.95.95M4.63 11.37l-.95.95" />
+    </Svg>
+  );
+}
+
+export function IconMoon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M12.9 9.75A5.4 5.4 0 0 1 6.25 3.1a5.4 5.4 0 1 0 6.65 6.65Z" />
+    </Svg>
+  );
+}

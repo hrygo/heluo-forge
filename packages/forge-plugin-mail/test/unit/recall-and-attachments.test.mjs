@@ -315,3 +315,118 @@ test('attachment download route enforces clean-only, safe Content-Disposition, i
     mounted.teardown();
   }
 });
+
+test('remote-image proxy blocks SSRF/DNS-private/SVG/spam and allows clean public raster images; PDF/CSV/JSON preview allowed', async () => {
+  const { createMailApiHandler } = await import('../../src/routes.mjs');
+  const { createAuthStateController } = await import('../../src/auth-controller.mjs');
+  const db = openMailDatabase(':memory:');
+  try {
+    const transport = createFakeTransport();
+    const iam = {
+      getSession: () => ({
+        status: 'ready',
+        signedIn: true,
+        accessExpiresAt: Date.now() + 600_000,
+        principal: { issuer: 'https://iam.corp.example', subject: 'emp-ri' },
+      }),
+      getIdentityProfile: () => ({ email: addr('alice') }),
+      resolveIdentityProfile: async () => ({ email: addr('alice') }),
+    };
+    const mailConfig = { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' };
+    const authController = createAuthStateController({
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      db,
+    });
+    const id = resolveLiveIamAccount({ iam, mailConfig });
+    ensureAccountBinding(db, {
+      accountId: id.accountId,
+      employeeScope: id.employeeScope,
+      mailboxEmail: id.canonicalEmail,
+      nowIso: '2026-12-29T00:00:00.000Z',
+    });
+    db.prepare(
+      `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES (?, 'inbox', '收件箱', 'inbox', 0, '2026-12-29T00:00:00.000Z'),
+              (?, 'sent', '已发送', 'sent', 0, '2026-12-29T00:00:00.000Z')`,
+    ).run(id.accountId, id.accountId);
+    seedMsg(db, { accountId: id.accountId, messageId: 'm_clean_ri', seq: 1, folderId: 'inbox', direction: 'inbound', spamState: 'clean' });
+    seedMsg(db, { accountId: id.accountId, messageId: 'm_spam_ri', seq: 2, folderId: 'inbox', direction: 'inbound', spamState: 'spam' });
+    seedMsg(db, {
+      accountId: id.accountId,
+      messageId: 'm_pdf_ri',
+      seq: 3,
+      folderId: 'inbox',
+      direction: 'inbound',
+      spamState: 'clean',
+      hasAttachment: 1,
+      attachments: [
+        { id: 'pdf1', fileName: 'report.pdf', mimeType: 'application/octet-stream', byteSize: 8, isInline: false, kind: 'attachment' },
+        { id: 'csv1', fileName: 'data.csv', mimeType: 'application/octet-stream', byteSize: 6, isInline: false, kind: 'attachment' },
+      ],
+    });
+    transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-29T00:00:00.000Z' });
+    await authController.startLogin(id);
+    await new Promise((r) => setTimeout(r, 20));
+    transport.seedAttachmentBytes(id.accountId, 'sm_m_pdf_ri', 'pdf1', { buffer: Buffer.from('%PDF-1.7'), contentType: 'application/octet-stream' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_m_pdf_ri', 'csv1', { buffer: Buffer.from('a,b\n1,2'), contentType: 'application/octet-stream' });
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    let upstreamMode = 'png';
+    let dnsMode = 'public';
+    const handler = createMailApiHandler({
+      db,
+      getIam: () => iam,
+      getPolicy: () => null,
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      authController,
+      coordinator: { processDueJobs: async () => {} },
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+      remoteImageLookup: async () => (dnsMode === 'private' ? [{ address: [10, 2, 3, 4].join('.') }] : [{ address: '93.184.216.34' }]),
+      remoteImageFetch: async () => {
+        if (upstreamMode === 'svg') {
+          return new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } });
+        }
+        return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+      },
+    });
+
+    // Block literal loopback/private IPs & localhost.
+    for (const badHost of ['127.0.0.1', [10, 0, 0, 1].join('.'), 'localhost', [192, 168, 1, 5].join('.')]) {
+      const badUrl = `http://${badHost}/a.png`;
+      const blocked = await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent(badUrl)}`);
+      assert.equal(blocked.status, 400, `expected SSRF block for ${badUrl}`);
+    }
+    // Block DNS resolving to private IP.
+    dnsMode = 'private';
+    assert.equal((await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://internal.example/a.png')}`)).status, 400);
+    // Block spam messages.
+    dnsMode = 'public';
+    assert.equal((await invoke(handler, 'GET', `/messages/m_spam_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.png')}`)).status, 400);
+    // Block SVG upstream response.
+    upstreamMode = 'svg';
+    assert.equal((await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.svg')}`)).status, 400);
+    // Allow valid public PNG raster image.
+    upstreamMode = 'png';
+    const okPng = await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.png')}`);
+    assert.equal(okPng.status, 200);
+    assert.equal(okPng.headers['content-type'], 'image/png');
+    assert.equal(okPng.headers['x-content-type-options'], 'nosniff');
+    assert.deepEqual(okPng.buffer, pngBytes);
+
+    // Inline PDF & CSV preview allowed via filename extension fallback.
+    const okPdf = await invoke(handler, 'GET', '/messages/m_pdf_ri/attachments/pdf1/download?inline=1');
+    assert.equal(okPdf.status, 200);
+    assert.equal(okPdf.headers['content-type'], 'application/pdf');
+    assert.ok(String(okPdf.headers['content-disposition']).startsWith('inline;'));
+    assert.equal(okPdf.headers['content-security-policy'], undefined);
+
+    const okCsv = await invoke(handler, 'GET', '/messages/m_pdf_ri/attachments/csv1/download?inline=1');
+    assert.equal(okCsv.status, 200);
+    assert.ok(String(okCsv.headers['content-type']).startsWith('text/csv'));
+    assert.ok(String(okCsv.headers['content-disposition']).startsWith('inline;'));
+  } finally {
+    db.close();
+  }
+});

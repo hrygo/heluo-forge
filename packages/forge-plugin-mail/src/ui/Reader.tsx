@@ -2,29 +2,33 @@ import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { AttachmentLightbox, isPreviewableAttachment } from './AttachmentLightbox.tsx';
 import {
+  IconAlertTriangle,
   IconArchive,
   IconBookmark,
   IconCheck,
   IconChevronDown,
   IconChevronUp,
   IconClock,
-  IconCopy,
   IconDownload,
   IconEye,
   IconForward,
+  IconImage,
   IconListPlus,
   IconMail,
   IconMailRead,
   IconMailUnread,
+  IconMoon,
   IconPaperclip,
   IconReply,
   IconReplyAll,
-  IconShieldCheck,
   IconSparkles,
+  IconSun,
   IconThread,
   IconTrackReceipt,
   IconUndoRecall,
 } from './icons.tsx';
+import { MailContactHeader } from './MailContactHeader.tsx';
+import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { RecallModal } from './RecallModal.tsx';
 import { useHostTheme } from './use-host-theme.ts';
 import type {
@@ -47,6 +51,8 @@ export interface ReaderProps {
   supportsReadState?: boolean;
   supportsAttachmentDownload?: boolean;
   supportsRecall?: boolean;
+  trustedImageSenders?: string[];
+  onTrustImageSender?: (senderEmail: string) => void;
   togglingRead?: boolean;
   onToggleRead?: (message: MailDetail, nextIsRead: boolean) => void;
   onRecallUpdated?: (recall: MailRecallRequest) => void;
@@ -76,9 +82,35 @@ export interface ReaderProps {
   hasNext?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
-  onCopyEmail?: (email: string) => void;
+  onCopyEmail?: (message: string) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
+}
+
+const RASTER_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+  'image/avif',
+]);
+
+function escapeHtmlAttr(value: string): string {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function unescapeHtmlAttr(value: string): string {
+  return String(value ?? '')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
 }
 
 function buildSnoozePresets(nowMs = Date.now()): Array<{ key: string; label: string; iso: string }> {
@@ -114,8 +146,6 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-const RECIPIENT_COLLAPSE_THRESHOLD = 3;
-
 function formatReceivedAt(iso: string): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return '';
@@ -138,35 +168,56 @@ function applyPaperMode(sanitizedHtml: string, mode: 'light' | 'dark'): string {
   return sanitizedHtml;
 }
 
-interface RecipientRowProps {
-  label: string;
-  items: string[];
-  expanded: boolean;
-  onToggle: () => void;
+function extractMarkerValues(html: string, attrName: 'data-fmail-inline-att' | 'data-fmail-remote-img'): string[] {
+  const re = new RegExp(`${attrName}="([^"]+)"`, 'giu');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of html.matchAll(re)) {
+    const decoded = unescapeHtmlAttr(m[1]).trim();
+    if (decoded && !seen.has(decoded)) {
+      seen.add(decoded);
+      out.push(decoded);
+    }
+  }
+  return out;
 }
 
-function RecipientRow({ label, items, expanded, onToggle }: RecipientRowProps) {
-  if (items.length === 0) return null;
-  const shouldCollapse = items.length > RECIPIENT_COLLAPSE_THRESHOLD;
-  const visible = shouldCollapse && !expanded ? items.slice(0, RECIPIENT_COLLAPSE_THRESHOLD) : items;
-  return (
-    <div className="fmail-recipient-line">
-      <span className="fmail-recipient-text">
-        {label}：{visible.join('、')}
-        {shouldCollapse && !expanded ? ` 等 ${items.length} 人` : ''}
-      </span>
-      {shouldCollapse ? (
-        <button
-          type="button"
-          className="fmail-inline-link"
-          aria-expanded={expanded}
-          onClick={onToggle}
-        >
-          {expanded ? '收起' : `展开全部 ${items.length} 人`}
-        </button>
-      ) : null}
-    </div>
-  );
+function replaceImagePlaceholders(
+  html: string,
+  attrName: 'data-fmail-inline-att' | 'data-fmail-remote-img',
+  dataUriByKey: Map<string, string>,
+): string {
+  if (dataUriByKey.size === 0) return html;
+  const re = new RegExp(`<span\\b([^>]*?)${attrName}="([^"]+)"([^>]*)>[\\s\\S]*?<\\/span>`, 'giu');
+  return html.replace(re, (match, before: string, rawKey: string, after: string) => {
+    const key = unescapeHtmlAttr(rawKey).trim();
+    const dataUri = dataUriByKey.get(key);
+    if (!dataUri) return match;
+    const combinedAttrs = `${before} ${after}`;
+    const altMatch = /data-fmail-alt="([^"]*)"/iu.exec(combinedAttrs);
+    const alt = altMatch ? unescapeHtmlAttr(altMatch[1]) : '邮件图片';
+    return `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
+  });
+}
+
+async function fetchRasterDataUri(url: string, signal: AbortSignal): Promise<string | null> {
+  if (typeof fetch !== 'function' || typeof FileReader !== 'function') return null;
+  try {
+    const res = await fetch(url, { credentials: 'same-origin', signal });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const baseMime = String(blob.type || res.headers?.get?.('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+    if (!RASTER_IMAGE_MIMES.has(baseMime)) return null;
+    if (blob.size <= 0 || blob.size > 10 * 1024 * 1024) return null;
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' && reader.result.startsWith('data:image/') ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return null;
+  }
 }
 
 const RECALL_BADGE_MAP: Record<MailRecallRequest['state'], { label: string; tone?: 'ok' | 'warn' | 'danger' }> = {
@@ -186,6 +237,8 @@ export function Reader({
   supportsReadState = false,
   supportsAttachmentDownload = false,
   supportsRecall = false,
+  trustedImageSenders = [],
+  onTrustImageSender,
   togglingRead = false,
   onToggleRead,
   onRecallUpdated,
@@ -220,9 +273,6 @@ export function Reader({
   onReply,
 }: ReaderProps) {
   const hostTheme = useHostTheme();
-  const [toExpanded, setToExpanded] = React.useState(false);
-  const [ccExpanded, setCcExpanded] = React.useState(false);
-  const [securityExpanded, setSecurityExpanded] = React.useState(false);
   const [threadExpanded, setThreadExpanded] = React.useState(false);
   const [insightExpanded, setInsightExpanded] = React.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React.useState(false);
@@ -230,25 +280,38 @@ export function Reader({
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
-  const [copiedSender, setCopiedSender] = React.useState(false);
-  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const messageId = message?.id ?? null;
+  const [showRemoteImages, setShowRemoteImages] = React.useState(false);
+  const [loadingRemoteImages, setLoadingRemoteImages] = React.useState(false);
+  const [inlineImageUris, setInlineImageUris] = React.useState<Map<string, string>>(() => new Map());
+  const [remoteImageUris, setRemoteImageUris] = React.useState<Map<string, string>>(() => new Map());
 
-  React.useEffect(() => () => {
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-  }, []);
+  const messageId = message?.id ?? null;
+  const senderEmail = (message?.from.email || '').trim().toLowerCase();
+  const isSenderTrusted = senderEmail !== '' && trustedImageSenders.some((s) => s.toLowerCase() === senderEmail);
+  const isSpam = message?.spamState === 'spam';
+  const isUnknown = message?.spamState === 'unknown';
+  const htmlBody = message?.bodyView.kind === 'html' ? message.bodyView.sanitizedHtml : '';
+
+  const inlineAttIds = React.useMemo(
+    () => (isSpam || isUnknown || !htmlBody ? [] : extractMarkerValues(htmlBody, 'data-fmail-inline-att')),
+    [htmlBody, isSpam, isUnknown],
+  );
+  const remoteImgUrls = React.useMemo(
+    () => (isSpam || isUnknown || !htmlBody ? [] : extractMarkerValues(htmlBody, 'data-fmail-remote-img')),
+    [htmlBody, isSpam, isUnknown],
+  );
 
   React.useEffect(() => {
-    setToExpanded(false);
-    setCcExpanded(false);
-    setSecurityExpanded(false);
     setThreadExpanded(false);
     setInsightExpanded(false);
     setSnoozeOpen(false);
     setActiveEntity(null);
     setLightboxAttachment(null);
     setRecallOpen(false);
-    setCopiedSender(false);
+    setShowRemoteImages(false);
+    setLoadingRemoteImages(false);
+    setInlineImageUris(new Map());
+    setRemoteImageUris(new Map());
   }, [messageId]);
 
   React.useEffect(() => {
@@ -259,6 +322,68 @@ export function Reader({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [snoozeOpen]);
+
+  // Automatically hydrate authenticated inline CID / Coremail images for clean mail.
+  React.useEffect(() => {
+    if (!messageId || !supportsAttachmentDownload || isSpam || isUnknown || inlineAttIds.length === 0) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    void (async () => {
+      const entries = await Promise.all(
+        inlineAttIds.slice(0, 24).map(async (attId) => {
+          const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attId)}/download?inline=1`;
+          const dataUri = await fetchRasterDataUri(url, controller.signal);
+          return dataUri ? [attId, dataUri] as const : null;
+        }),
+      );
+      if (cancelled) return;
+      const next = new Map<string, string>();
+      for (const entry of entries) {
+        if (entry) next.set(entry[0], entry[1]);
+      }
+      if (next.size > 0) setInlineImageUris(next);
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [inlineAttIds, isSpam, isUnknown, messageId, supportsAttachmentDownload]);
+
+  // Load third-party remote images ONLY when explicitly requested or sender is trusted.
+  const shouldLoadRemote = (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
+  React.useEffect(() => {
+    if (!messageId || !shouldLoadRemote || remoteImgUrls.length === 0) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+    setLoadingRemoteImages(true);
+    void (async () => {
+      try {
+        const entries = await Promise.all(
+          remoteImgUrls.slice(0, 24).map(async (remoteUrl) => {
+            const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/remote-image?url=${encodeURIComponent(remoteUrl)}`;
+            const dataUri = await fetchRasterDataUri(url, controller.signal);
+            return dataUri ? [remoteUrl, dataUri] as const : null;
+          }),
+        );
+        if (cancelled) return;
+        const next = new Map<string, string>();
+        for (const entry of entries) {
+          if (entry) next.set(entry[0], entry[1]);
+        }
+        setRemoteImageUris(next);
+      } finally {
+        if (!cancelled) setLoadingRemoteImages(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [messageId, remoteImgUrls, shouldLoadRemote]);
 
   if (loading && !message) {
     return (
@@ -289,32 +414,25 @@ export function Reader({
     );
   }
 
-  const isSpam = message.spamState === 'spam';
-  const isUnknown = message.spamState === 'unknown';
   const receivedLabel = formatReceivedAt(message.receivedAt);
-  const toList = Array.isArray(message.to) ? message.to.map(String).filter(Boolean) : [];
-  const ccList = Array.isArray(message.cc) ? message.cc.map(String).filter(Boolean) : [];
+  const toList = Array.isArray(message.to) ? message.to : [];
+  const ccList = Array.isArray(message.cc) ? message.cc : [];
   const attachments = message.attachments ?? [];
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
   const paperToggleLabel = paperOverride
     ? '跟随主题'
     : (hostTheme === 'dark' ? '浅色纸面' : '深色纸面');
-  const htmlBody = message.bodyView.kind === 'html' ? message.bodyView.sanitizedHtml : '';
-  const hasBlockedAssets = htmlBody.includes('data-fmail-blocked-img="1"')
-    || htmlBody.includes('data-fmail-blocked-link="1"');
-  const senderEmail = message.from.email || '';
-
-  const handleCopySender = () => {
-    if (!senderEmail) return;
-    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      void navigator.clipboard.writeText(senderEmail).catch(() => {});
-    }
-    setCopiedSender(true);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopiedSender(false), 1500);
-    onCopyEmail?.(senderEmail);
-  };
+  const hydratedHtml = !isSpam && htmlBody
+    ? replaceImagePlaceholders(
+      replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris),
+      'data-fmail-remote-img',
+      remoteImageUris,
+    )
+    : htmlBody;
+  const hasPendingRemoteImages = !isSpam && !isUnknown && remoteImgUrls.length > 0 && !shouldLoadRemote;
+  const showAllAttachmentsBar = attachments.length > 0 || message.hasAttachment;
+  const disableNonSafetyActions = isSpam;
 
   return (
     <>
@@ -329,7 +447,7 @@ export function Reader({
               type="button"
               className="fmail-btn fmail-btn-compact"
               data-variant="accent"
-              disabled={isSpam}
+              disabled={disableNonSafetyActions}
               onClick={() => onReply('reply', message)}
             >
               <IconReply size={13} />
@@ -338,7 +456,7 @@ export function Reader({
             <button
               type="button"
               className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-              disabled={isSpam}
+              disabled={disableNonSafetyActions}
               onClick={() => onReply('reply_all', message)}
             >
               <IconReplyAll size={13} />
@@ -347,7 +465,7 @@ export function Reader({
             <button
               type="button"
               className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-              disabled={isSpam}
+              disabled={disableNonSafetyActions}
               onClick={() => onReply('forward', message)}
             >
               <IconForward size={13} />
@@ -372,7 +490,7 @@ export function Reader({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                  disabled={triageBusy}
+                  disabled={triageBusy || disableNonSafetyActions}
                   onClick={() => onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done')}
                 >
                   <IconCheck size={13} />
@@ -382,7 +500,7 @@ export function Reader({
                   <button
                     type="button"
                     className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                    disabled={triageBusy}
+                    disabled={triageBusy || disableNonSafetyActions}
                     aria-expanded={snoozeOpen}
                     onClick={() => {
                       if (onSnoozePreset) setSnoozeOpen((prev) => !prev);
@@ -530,55 +648,22 @@ export function Reader({
             </>
           ) : null}
         </h2>
-        <div className="fmail-reader-identity">
-          <AvatarBadge name={message.from.name} seed={senderEmail || message.from.name} className="fmail-avatar" />
-          <div className="fmail-reader-identity-main">
-            <div className="fmail-reader-meta">
-              <span className="fmail-reader-sender-group">
-                <span className="fmail-reader-sender">
-                  {message.from.name || senderEmail || '未知发件人'}
-                </span>
-                {message.from.name && senderEmail ? (
-                  <span className="fmail-reader-sender-email">&lt;{senderEmail}&gt;</span>
-                ) : null}
-                {senderEmail ? (
-                  <button
-                    type="button"
-                    className="fmail-copy-btn"
-                    data-copied={copiedSender ? 'true' : 'false'}
-                    aria-label={copiedSender ? '已复制发件人邮箱' : '复制发件人邮箱'}
-                    title={copiedSender ? '已复制' : '复制发件人邮箱'}
-                    onClick={handleCopySender}
-                  >
-                    {copiedSender ? <IconCheck size={12} /> : <IconCopy size={12} />}
-                  </button>
-                ) : null}
-              </span>
-              <span className="fmail-list-time">{receivedLabel}</span>
-            </div>
-            {toList.length > 0 || ccList.length > 0 ? (
-              <div className="fmail-reader-recipients">
-                <RecipientRow
-                  label="收件人"
-                  items={toList}
-                  expanded={toExpanded}
-                  onToggle={() => setToExpanded((prev) => !prev)}
-                />
-                <RecipientRow
-                  label="抄送"
-                  items={ccList}
-                  expanded={ccExpanded}
-                  onToggle={() => setCcExpanded((prev) => !prev)}
-                />
-              </div>
-            ) : null}
-          </div>
-        </div>
+
+        <MailContactHeader
+          fromName={message.from.name}
+          fromEmail={message.from.email}
+          toList={toList}
+          ccList={ccList}
+          receivedLabel={receivedLabel}
+          senderDomain={!isSpam ? senderDomain : null}
+          onCopyEmail={onCopyEmail}
+        />
+
         {briefingInsight?.available && !isSpam && !isUnknown ? (
           <div className="fmail-insight-card" data-testid="fmail-reader-insight-card">
             <div className="fmail-wb-item-head">
               <div className="fmail-batch-actions">
-                <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{briefingInsight.level ?? 'P2'}</span>
+                <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{formatPriorityLabel(briefingInsight.level ?? 'P2')}</span>
                 <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
                 {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
                 {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
@@ -613,14 +698,10 @@ export function Reader({
             ) : null}
           </div>
         ) : null}
-        {!isSpam && !isUnknown && (senderDomain || entities.length > 0) ? (
+
+        {!isSpam && !isUnknown && entities.length > 0 ? (
           <div className="fmail-entity-shelf" data-testid="fmail-entity-shelf">
             <div className="fmail-entity-row">
-              {senderDomain ? (
-                <span className="fmail-entity-pill" data-scope={senderDomain.scope} title={senderDomain.label}>
-                  {senderDomain.domain ? `${senderDomain.domain} · ` : ''}{senderDomain.label}
-                </span>
-              ) : null}
               {entities.map((entity) => {
                 const peerReady = entity.kind === 'dop_req' ? peerAvailability.dop : peerAvailability.gitee;
                 return (
@@ -694,6 +775,7 @@ export function Reader({
             ) : null}
           </div>
         ) : null}
+
         {undoVisible && onUndoTriage ? (
           <div className="fmail-undo-bar" role="status" data-testid="fmail-triage-undo-bar">
             <span>{undoLabel}</span>
@@ -702,6 +784,7 @@ export function Reader({
             </button>
           </div>
         ) : null}
+
         {threadItems.length > 1 && onSelectThreadMessage ? (
           <div className="fmail-thread-panel">
             <button
@@ -733,9 +816,9 @@ export function Reader({
                         <div className="fmail-thread-head">
                           <span className="fmail-thread-sender">
                             <span className="fmail-badge">{entry.direction === 'outbound' ? '发件' : '来信'}</span>{' '}
-                            {entry.priority === 'P0' || entry.priority === 'P1' ? (
+                            {isImportantPriority(entry.priority) ? (
                               <>
-                                <span className="fmail-prio-badge" data-prio={entry.priority}>{entry.priority}</span>{' '}
+                                <span className="fmail-prio-badge" data-prio={entry.priority}>{formatPriorityLabel(entry.priority)}</span>{' '}
                               </>
                             ) : null}
                             {entry.from.name || entry.from.email || '未知发件人'}
@@ -752,22 +835,31 @@ export function Reader({
             ) : null}
           </div>
         ) : null}
+
         {isSpam ? (
-          <div className="fmail-danger-note">此邮件位于垃圾邮件夹，已禁用回复与转发。</div>
+          <div className="fmail-spam-alert" role="alert" data-testid="fmail-spam-warning-banner">
+            <IconAlertTriangle size={15} className="fmail-spam-alert-icon" />
+            <span>高风险垃圾邮件：已全面禁用正文交互、图片加载、链接点击及附件访问，请勿轻信内容或透露密码/验证码。</span>
+          </div>
         ) : null}
         {isUnknown ? (
           <div className="fmail-banner">此邮件尚未完成垃圾邮件判级，请谨慎确认发件人后再回复或转发。</div>
         ) : null}
-        {attachments.length > 0 || message.hasAttachment ? (
-          <div className="fmail-attachments-bar" aria-label="附件列表">
+
+        {showAllAttachmentsBar ? (
+          <div className="fmail-attachments-bar" data-spam-locked={isSpam ? 'true' : 'false'} aria-label="附件列表">
             <div className="fmail-attachments-head">
               <span className="fmail-attachments-title">
                 {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
               </span>
-              {!supportsAttachmentDownload || isSpam || isUnknown ? (
-                <span className="fmail-attachment-hint">附件下载与原图查看请前往企业邮箱网页版</span>
+              {isSpam ? (
+                <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
+              ) : isUnknown ? (
+                <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
+              ) : !supportsAttachmentDownload ? (
+                <span className="fmail-attachment-hint">当前网络或邮箱通道暂不可用，请点击顶部刷新重试</span>
               ) : (
-                <span className="fmail-attachment-hint">点击预览或下载安全附件（受当前企业会话保护）</span>
+                <span className="fmail-attachment-hint">点击预览或直接下载（受当前企业会话保护）</span>
               )}
             </div>
             <div className="fmail-attachments-list">
@@ -778,7 +870,12 @@ export function Reader({
                   const canPreview = canDownload && isPreviewableAttachment(att);
                   const downloadHref = `/mail/v1/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`;
                   return (
-                    <span key={att.id} className="fmail-attachment-chip" title={att.fileName}>
+                    <span
+                      key={att.id}
+                      className="fmail-attachment-chip"
+                      data-disabled={canDownload ? 'false' : 'true'}
+                      title={att.fileName}
+                    >
                       <IconPaperclip size={12} />
                       <span className="fmail-attachment-name">{att.fileName}</span>
                       {sizeLabel ? <span className="fmail-attachment-meta">{sizeLabel}</span> : null}
@@ -815,51 +912,88 @@ export function Reader({
         ) : null}
       </div>
 
-      <div className="fmail-reader-body">
+      <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
         {message.bodyView.kind === 'html' ? (
           <>
-            <div className="fmail-security-bar">
-              <div className="fmail-security-bar-main">
-                <IconShieldCheck size={13} className="fmail-security-shield" />
-                <span className="fmail-security-summary">
-                  {hasBlockedAssets ? '已拦截外部图片与链接' : '安全沙箱视图'}
-                </span>
+            {!isSpam && (hasPendingRemoteImages || loadingRemoteImages) ? (
+              <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
+                <div className="fmail-security-bar-main">
+                  <IconImage size={13} className="fmail-security-shield" />
+                  <span className="fmail-security-summary">
+                    {loadingRemoteImages
+                      ? '正在加载外部图片…'
+                      : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
+                  </span>
+                </div>
+                <div className="fmail-reader-utility-actions">
+                  {hasPendingRemoteImages ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => setShowRemoteImages(true)}
+                      >
+                        显示外部图片
+                      </button>
+                      {senderEmail && onTrustImageSender ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => {
+                            onTrustImageSender(senderEmail);
+                            setShowRemoteImages(true);
+                          }}
+                        >
+                          始终信任此发件人
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
+                    aria-label={paperToggleLabel}
+                    title={paperToggleLabel}
+                    onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
+                  >
+                    {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+                    <span>{paperToggleLabel}</span>
+                  </button>
+                </div>
+              </div>
+            ) : !isSpam ? (
+              <div className="fmail-reader-paper-row">
                 <button
                   type="button"
-                  className="fmail-inline-link"
-                  aria-expanded={securityExpanded}
-                  onClick={() => setSecurityExpanded((prev) => !prev)}
+                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
+                  aria-label={paperToggleLabel}
+                  title={paperToggleLabel}
+                  onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
                 >
-                  {securityExpanded ? '收起说明' : '说明'}
+                  {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+                  <span>{paperToggleLabel}</span>
                 </button>
               </div>
-              <button
-                type="button"
-                className="fmail-inline-link fmail-paper-toggle"
-                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
-              >
-                {paperToggleLabel}
-              </button>
-            </div>
-            {securityExpanded ? (
-              <p className="fmail-security-detail">
-                为保护邮箱安全，外部链接点击与远程/内联图片加载已禁用，仅展示安全文本、表格及图片占位；如需查看原图或附件，请前往企业邮箱网页版。
-              </p>
             ) : null}
-            <iframe
-              className="fmail-reader-iframe"
-              title={message.subject || '邮件正文'}
-              sandbox=""
-              srcDoc={applyPaperMode(htmlBody, effectivePaper)}
-              referrerPolicy="no-referrer"
-            />
+            <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
+              <iframe
+                className="fmail-reader-iframe"
+                title={message.subject || '邮件正文'}
+                sandbox={isSpam ? '' : 'allow-popups allow-popups-to-escape-sandbox'}
+                srcDoc={applyPaperMode(hydratedHtml, effectivePaper)}
+                referrerPolicy="no-referrer"
+              />
+            </div>
           </>
         ) : (
-          <pre className="fmail-reader-text">{message.bodyView.text}</pre>
+          <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
+            <pre className="fmail-reader-text">{message.bodyView.text}</pre>
+          </div>
         )}
       </div>
 
-      {supportsAttachmentDownload && lightboxAttachment ? (
+      {supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
         <AttachmentLightbox
           messageId={message.id}
           attachment={lightboxAttachment}

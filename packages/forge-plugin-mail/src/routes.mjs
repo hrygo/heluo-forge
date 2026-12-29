@@ -50,6 +50,8 @@ export function createMailApiHandler({
   authController,
   coordinator,
   getConnection = undefined,
+  remoteImageFetch = undefined,
+  remoteImageLookup = undefined,
   detectLegacyConflict = () => ({ detected: false, pluginId: null }),
   onIdentitySeen = () => {},
   clock = () => Date.now(),
@@ -65,7 +67,7 @@ export function createMailApiHandler({
       reason: hasConfig ? 'ok' : 'config-missing',
     };
   }
-  const syncRunner = createSyncRunner({ db, getTransport, clock });
+  const syncRunner = createSyncRunner({ db, getTransport, getMailConfig, clock });
   const { syncAccountMailbox } = syncRunner;
 
   function requireBoundAccount(identity) {
@@ -230,8 +232,11 @@ export function createMailApiHandler({
         syncAccountMailbox,
         coordinator,
         getPolicy,
+        getMailConfig,
         getDevopsWorkbench,
         getGiteeAdapter,
+        ...(remoteImageFetch ? { remoteImageFetch } : {}),
+        ...(remoteImageLookup ? { remoteImageLookup } : {}),
         clock,
       };
 

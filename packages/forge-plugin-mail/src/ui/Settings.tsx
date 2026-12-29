@@ -453,8 +453,8 @@ export function Settings({ store }: SettingsProps) {
 
             <div className="fmail-settings-control-row fmail-settings-row-stacked">
               <div className="fmail-settings-label-col">
-                <label htmlFor="fmail-internal-domains" className="fmail-settings-label">本机内部域名列表</label>
-                <span className="fmail-settings-hint">每行或逗号分隔；仅用于发件人域名范围提示，不构成身份认证</span>
+                <label htmlFor="fmail-internal-domains" className="fmail-settings-label">额外内部域名</label>
+                <span className="fmail-settings-hint">已自动识别本企业邮箱域名，如需额外添加子公司或协作域名可按行填写</span>
               </div>
               <div className="fmail-settings-control-col">
                 <textarea

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconBriefing, IconSend, IconSparkles } from './icons.tsx';
+import { formatPriorityLabel } from './priority-labels.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
@@ -239,9 +240,9 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
             <div className="fmail-wb-card">
               <strong>{data.headline}</strong>
               <div className="fmail-briefing-kpis" aria-label="晨报分级统计">
-                <span className="fmail-briefing-kpi" data-tone={data.counts.p0 > 0 ? 'danger' : undefined}>P0 {data.counts.p0}</span>
-                <span className="fmail-briefing-kpi" data-tone={data.counts.p1 > 0 ? 'warn' : undefined}>P1 {data.counts.p1}</span>
-                <span className="fmail-briefing-kpi">P2 {data.counts.p2}</span>
+                <span className="fmail-briefing-kpi" data-tone={data.counts.p0 > 0 ? 'danger' : undefined}>紧急 {data.counts.p0}</span>
+                <span className="fmail-briefing-kpi" data-tone={data.counts.p1 > 0 ? 'warn' : undefined}>重要 {data.counts.p1}</span>
+                <span className="fmail-briefing-kpi">普通 {data.counts.p2}</span>
                 <span className="fmail-briefing-kpi" data-tone={data.signals.risk_count > 0 ? 'danger' : undefined}>风险 {data.signals.risk_count}</span>
                 <span className="fmail-briefing-kpi" data-tone={data.signals.gap_count > 0 ? 'warn' : undefined}>缺口 {data.signals.gap_count}</span>
               </div>
@@ -249,7 +250,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
 
             {data.promotedP2Risks.length > 0 ? (
               <div className="fmail-wb-conflict">
-                <strong>P2 隐性风险提级（不重复计入 P2 总数）：</strong>
+                <strong>普通邮件隐性风险提示（不重复计入总数）：</strong>
                 <ul className="fmail-wb-list" role="list">
                   {data.promotedP2Risks.map((item) => (
                     <li key={item.id} className="fmail-wb-item">
@@ -271,7 +272,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
                     <li key={action.messageId} className="fmail-wb-item">
                       <div className="fmail-wb-item-main">
                         <span className="fmail-wb-item-title">
-                          <span className="fmail-prio-badge" data-prio={action.level}>{action.level}</span>{' '}
+                          <span className="fmail-prio-badge" data-prio={action.level}>{formatPriorityLabel(action.level)}</span>{' '}
                           {action.title}
                         </span>
                         <span className="fmail-wb-item-meta">

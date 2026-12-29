@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -573,6 +573,23 @@ CREATE INDEX IF NOT EXISTS idx_mail_template_acct_updated ON mail_template(accou
 
 export function migrateV4ToV5(db) {
   db.exec(SCHEMA_V5_DDL);
+}
+
+/**
+ * Forward idempotent migration v5 -> v6: adds folder total message count and
+ * per-account trusted external-image sender list.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV5ToV6(db) {
+  const folderCols = new Set(db.prepare('PRAGMA table_info(mail_folder)').all().map((c) => String(c.name)));
+  if (!folderCols.has('total_count')) {
+    db.exec('ALTER TABLE mail_folder ADD COLUMN total_count INTEGER CHECK(total_count IS NULL OR total_count >= 0)');
+  }
+  const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => String(c.name)));
+  if (!settingsCols.has('trusted_image_senders_json')) {
+    db.exec("ALTER TABLE mail_settings ADD COLUMN trusted_image_senders_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(trusted_image_senders_json) = 1)");
+  }
 }
 
 /**

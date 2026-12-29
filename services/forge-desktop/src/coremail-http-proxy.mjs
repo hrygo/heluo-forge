@@ -22,7 +22,9 @@ export const COREMAIL_HTTP_CODES = Object.freeze({
 export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 export const MIN_HTTP_TIMEOUT_MS = 1_000;
 export const MAX_HTTP_TIMEOUT_MS = 30_000;
+export const MAX_BINARY_TIMEOUT_MS = 60_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+export const MAX_BINARY_RESPONSE_BYTES = 25 * 1024 * 1024;
 export const MIN_MAX_RESPONSE_BYTES = 1024;
 export const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -34,6 +36,12 @@ const ALLOWED_API_PATHS = Object.freeze({
   JSON_RPC: '/coremail/s/json',
   READ_MESSAGE_JSP: '/coremail/XT5/jsp/readMessage.jsp',
   COMPOSE_JSP: '/coremail/common/mbox/compose.jsp',
+});
+
+const ALLOWED_BINARY_PATHS = Object.freeze({
+  MBOX_DATA: '/coremail/mbox-data',
+  TRS_VIEW: '/coremail/viewDownloadFile.jsp',
+  TRS_DOWNLOAD: '/coremail/downloadFile.jsp',
 });
 
 function isAllowedApiUrl(parsedUrl) {
@@ -51,6 +59,34 @@ function isAllowedApiUrl(parsedUrl) {
     const func = searchParams.get('func');
     const sid = searchParams.get('sid');
     return func === 'mbox:compose' && typeof sid === 'string' && sid.trim() !== '';
+  }
+  return false;
+}
+
+function isAllowedBinaryUrl(parsedUrl) {
+  if (parsedUrl.hash !== '') return false;
+  const { pathname, searchParams } = parsedUrl;
+  if (pathname === ALLOWED_BINARY_PATHS.MBOX_DATA) {
+    const sid = searchParams.get('sid');
+    const mid = searchParams.get('mid');
+    const part = searchParams.get('part');
+    return typeof sid === 'string' && sid.trim() !== ''
+      && typeof mid === 'string' && mid.trim() !== ''
+      && typeof part === 'string' && part.trim() !== '';
+  }
+  if (pathname === ALLOWED_BINARY_PATHS.TRS_VIEW) {
+    const sid = searchParams.get('sid');
+    const key = searchParams.get('key');
+    const code = searchParams.get('code');
+    return typeof sid === 'string' && sid.trim() !== ''
+      && typeof key === 'string' && key.trim() !== ''
+      && typeof code === 'string' && code.trim() !== '';
+  }
+  if (pathname === ALLOWED_BINARY_PATHS.TRS_DOWNLOAD) {
+    const key = searchParams.get('key');
+    const code = searchParams.get('code');
+    return typeof key === 'string' && key.trim() !== ''
+      && typeof code === 'string' && code.trim() !== '';
   }
   return false;
 }
@@ -115,12 +151,29 @@ function pickResponseHeader(rawHeaders, name) {
   return undefined;
 }
 
+function pickResponseHeaderValues(rawHeaders, name) {
+  if (!rawHeaders || typeof rawHeaders !== 'object') return [];
+  const target = name.toLowerCase();
+  const values = [];
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    if (key.toLowerCase() !== target) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (typeof item === 'string' && item !== '') values.push(item);
+      }
+    } else if (typeof value === 'string' && value !== '') {
+      values.push(value);
+    }
+  }
+  return values;
+}
+
 /**
  * Execute a single controlled Coremail HTTP request through Electron's native
  * Chromium network stack (`electron.net.request`).
  *
  * @param {{
- *   kind: 'probe' | 'api',
+ *   kind: 'probe' | 'api' | 'binary',
  *   method: 'GET' | 'POST',
  *   url: string,
  *   headers?: Record<string, string>,
@@ -154,10 +207,14 @@ export function executeCoremailHttpRequest(request, {
   }
 
   const { kind, method, url, body } = request;
-  if (kind !== 'probe' && kind !== 'api') {
+  if (kind !== 'probe' && kind !== 'api' && kind !== 'binary') {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
   }
-  if ((kind === 'probe' && method !== 'GET') || (kind === 'api' && method !== 'POST')) {
+  if (
+    (kind === 'probe' && method !== 'GET')
+    || (kind === 'api' && method !== 'POST')
+    || (kind === 'binary' && method !== 'GET')
+  ) {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
   }
   if (typeof url !== 'string' || url.trim() === '') {
@@ -184,6 +241,13 @@ export function executeCoremailHttpRequest(request, {
     if (body !== undefined && body !== null && body !== '') {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
     }
+  } else if (kind === 'binary') {
+    if (!isAllowedBinaryUrl(parsedUrl)) {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
+    if (body !== undefined && body !== null && body !== '') {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
   } else {
     if (!isAllowedApiUrl(parsedUrl)) {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
@@ -204,12 +268,17 @@ export function executeCoremailHttpRequest(request, {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
   }
 
-  const timeoutMs = clampInteger(request.timeoutMs, DEFAULT_HTTP_TIMEOUT_MS, MIN_HTTP_TIMEOUT_MS, MAX_HTTP_TIMEOUT_MS);
+  const timeoutMs = clampInteger(
+    request.timeoutMs,
+    DEFAULT_HTTP_TIMEOUT_MS,
+    MIN_HTTP_TIMEOUT_MS,
+    kind === 'binary' ? MAX_BINARY_TIMEOUT_MS : MAX_HTTP_TIMEOUT_MS,
+  );
   const maxResponseBytes = clampInteger(
     request.maxResponseBytes,
-    DEFAULT_MAX_RESPONSE_BYTES,
+    kind === 'binary' ? MAX_BINARY_RESPONSE_BYTES : DEFAULT_MAX_RESPONSE_BYTES,
     MIN_MAX_RESPONSE_BYTES,
-    DEFAULT_MAX_RESPONSE_BYTES,
+    kind === 'binary' ? MAX_BINARY_RESPONSE_BYTES : DEFAULT_MAX_RESPONSE_BYTES,
   );
 
   return new Promise((resolve) => {
@@ -291,9 +360,12 @@ export function executeCoremailHttpRequest(request, {
     req.on('response', (response) => {
       const status = Number.isInteger(response?.statusCode) ? response.statusCode : 0;
       const contentType = pickResponseHeader(response?.headers, 'content-type');
+      const contentDisposition = pickResponseHeader(response?.headers, 'content-disposition');
       const location = pickResponseHeader(response?.headers, 'location');
+      const setCookies = kind === 'binary' ? pickResponseHeaderValues(response?.headers, 'set-cookie') : [];
       const outHeaders = {
         ...(contentType !== undefined ? { 'content-type': contentType } : {}),
+        ...(contentDisposition !== undefined ? { 'content-disposition': contentDisposition } : {}),
         ...(location !== undefined ? { location } : {}),
       };
 
@@ -320,11 +392,22 @@ export function executeCoremailHttpRequest(request, {
       });
 
       response.on('end', () => {
+        const payload = Buffer.concat(chunks, totalBytes);
+        if (kind === 'binary') {
+          finish({
+            ok: true,
+            status,
+            headers: outHeaders,
+            ...(setCookies.length > 0 ? { setCookies } : {}),
+            bodyBase64: payload.toString('base64'),
+          });
+          return;
+        }
         finish({
           ok: true,
           status,
           headers: outHeaders,
-          bodyText: Buffer.concat(chunks, totalBytes).toString('utf8'),
+          bodyText: payload.toString('utf8'),
         });
       });
 

@@ -43,6 +43,7 @@ export async function handleMailboxRoutes({
   transport,
   syncAccountMailbox,
   getPolicy,
+  getMailConfig,
   clock,
 }) {
   // POST /quick-summary (pure metadata summary for conversation overlay)
@@ -92,28 +93,32 @@ export async function handleMailboxRoutes({
   // GET /folders
   if (method === 'GET' && pathname === '/folders') {
     const rows = db.prepare(
-      `SELECT folder_id AS id, display_name AS name, role, unread_count AS unreadCount, sync_cursor AS syncCursor
-       FROM mail_folder
-       WHERE account_id = ?
+      `SELECT f.folder_id AS id, f.display_name AS name, f.role,
+              f.unread_count AS unreadCount, f.total_count AS totalCount, f.sync_cursor AS syncCursor,
+              (SELECT COUNT(*) FROM mail_message m WHERE m.account_id = f.account_id AND m.folder_id = f.folder_id) AS cachedCount
+       FROM mail_folder f
+       WHERE f.account_id = ?
        ORDER BY
          CASE
-           WHEN role = 'inbox' THEN 0
-           WHEN folder_id = '2' OR display_name = '草稿箱' THEN 1
-           WHEN role = 'sent' THEN 2
-           WHEN role = 'archive' THEN 3
-           WHEN folder_id = '4' OR display_name = '已删除' THEN 5
-           WHEN role = 'spam' THEN
-             CASE WHEN folder_id = '6' OR display_name LIKE '%病毒%' THEN 7 ELSE 6 END
+           WHEN f.role = 'inbox' THEN 0
+           WHEN f.folder_id = '2' OR f.display_name = '草稿箱' THEN 1
+           WHEN f.role = 'sent' THEN 2
+           WHEN f.role = 'archive' THEN 3
+           WHEN f.folder_id = '4' OR f.display_name = '已删除' THEN 5
+           WHEN f.role = 'spam' THEN
+             CASE WHEN f.folder_id = '6' OR f.display_name LIKE '%病毒%' THEN 7 ELSE 6 END
            ELSE 4
          END,
-         display_name ASC`,
+         f.display_name ASC`,
     ).all(accountId);
     writeJson(res, 200, {
       folders: rows.map((r) => ({
         id: r.id,
         name: r.name,
         role: r.role,
+        cachedCount: Number(r.cachedCount ?? 0),
         ...(r.unreadCount !== null && r.unreadCount !== undefined ? { unreadCount: Number(r.unreadCount) } : {}),
+        ...(r.totalCount !== null && r.totalCount !== undefined ? { totalCount: Number(r.totalCount) } : {}),
         ...(r.syncCursor ? { syncCursor: String(r.syncCursor) } : {}),
       })),
     });
@@ -134,9 +139,14 @@ export async function handleMailboxRoutes({
     const unreadOnly = unreadOnlyParam === '1' || unreadOnlyParam === 'true';
     const hasAttachmentParam = rawUrl.searchParams.get('hasAttachment');
     const hasAttachmentOnly = hasAttachmentParam === '1' || hasAttachmentParam === 'true';
-    const priorityFilter = (rawUrl.searchParams.get('priority') ?? '').trim();
-    if (priorityFilter !== '' && !new Set(['P0', 'P1', 'P2']).has(priorityFilter)) {
-      throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
+    const rawPriorityFilter = (rawUrl.searchParams.get('priority') ?? '').trim();
+    const validPriorities = new Set(['P0', 'P1', 'P2']);
+    let priorityList = [];
+    if (rawPriorityFilter !== '') {
+      priorityList = [...new Set(rawPriorityFilter.split(',').map((s) => s.trim()).filter(Boolean))];
+      if (priorityList.length === 0 || priorityList.some((p) => !validPriorities.has(p))) {
+        throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
+      }
     }
     const triageFilter = (rawUrl.searchParams.get('triageState') ?? '').trim();
     if (triageFilter !== '' && !new Set(['open', 'done', 'snoozed', 'archived']).has(triageFilter)) {
@@ -156,14 +166,23 @@ export async function handleMailboxRoutes({
     }
     if (unreadOnly) where += ' AND m.is_read = 0';
     if (hasAttachmentOnly) where += ' AND m.has_attachment = 1';
-    if (priorityFilter !== '') {
+    if (priorityList.length === 1) {
       where += " AND COALESCE(t.priority, 'P2') = ?";
-      params.push(priorityFilter);
+      params.push(priorityList[0]);
+    } else if (priorityList.length > 1) {
+      where += ` AND COALESCE(t.priority, 'P2') IN (${priorityList.map(() => '?').join(', ')})`;
+      params.push(...priorityList);
     }
     if (triageFilter !== '') {
       where += " AND COALESCE(t.triage_state, 'open') = ?";
       params.push(triageFilter);
     }
+    const countRow = db.prepare(
+      `SELECT COUNT(*) AS total
+       FROM mail_message m
+       LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+       WHERE ${where}`,
+    ).get(...params);
     const rows = db.prepare(
       `SELECT m.message_id AS id, m.folder_id AS folderId, m.spam_state AS spamState,
               m.direction, m.is_read AS isRead, m.from_name AS fromName, m.from_addr AS fromAddr,
@@ -208,6 +227,7 @@ export async function handleMailboxRoutes({
         threadCount: Number(r.threadCount ?? 1),
         replied: repliedIds.has(r.id),
       })),
+      totalCount: Number(countRow?.total ?? page.length),
       nextCursor: hasMore ? String(offset + limit) : null,
     });
     return true;
@@ -395,19 +415,36 @@ export async function handleMailboxRoutes({
     const existingHeaders = safeJsonObject(row.raw_headers_whitelist_json);
     const existingAttachments = safeJsonArray(row.attachments_json);
     const needsBody = row.body_html_sanitized === null && row.body_text === null;
+    const needsRichUpgrade = row.spam_state === 'clean' && needsSanitizedHtmlUpgrade(row.body_html_sanitized);
     const needsAddressRepair = looksTruncatedAddressList(existingTo, existingHeaders)
       || looksTruncatedAddressList(existingCc, existingHeaders);
     const needsAttachments = Number(row.has_attachment ?? 0) === 1 && existingAttachments.length === 0;
+    let webmailOrigin = '';
+    try {
+      const rawUrlCfg = getMailConfig?.()?.webmailUrl;
+      if (rawUrlCfg) webmailOrigin = new URL(rawUrlCfg).origin;
+    } catch {
+      webmailOrigin = '';
+    }
     if (
-      (needsBody || needsAddressRepair || needsAttachments)
+      (needsBody || needsRichUpgrade || needsAddressRepair || needsAttachments)
       && row.server_mid
       && transport?.capabilities?.available
       && typeof transport.readMessage === 'function'
     ) {
       const detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
       if (detail && typeof detail === 'object') {
+        const nextAttachments = Array.isArray(detail.attachments)
+          ? sanitizeAttachmentList(detail.attachments)
+          : existingAttachments;
         const rawHtml = typeof detail.bodyHtml === 'string' && detail.bodyHtml !== '' ? detail.bodyHtml : null;
-        const sanitizedHtml = rawHtml ? sanitizeEmailHtml(rawHtml) : row.body_html_sanitized;
+        const sanitizedHtml = rawHtml
+          ? sanitizeEmailHtml(rawHtml, {
+            mode: row.spam_state === 'clean' ? 'rich' : 'strict',
+            attachments: nextAttachments,
+            webmailOrigin,
+          })
+          : row.body_html_sanitized;
         let bodyText = typeof detail.bodyText === 'string' && detail.bodyText !== '' ? detail.bodyText : null;
         if (bodyText === null && rawHtml !== null) {
           bodyText = extractPlainTextFromHtml(rawHtml);
@@ -419,9 +456,6 @@ export async function handleMailboxRoutes({
           && Object.keys(detail.headersWhitelist).length > 0
           ? detail.headersWhitelist
           : existingHeaders;
-        const nextAttachments = Array.isArray(detail.attachments)
-          ? sanitizeAttachmentList(detail.attachments)
-          : existingAttachments;
         const nextHasAttachment = (detail.hasAttachment || nextAttachments.length > 0 || Number(row.has_attachment ?? 0) === 1) ? 1 : 0;
         const nextFromName = row.from_name || (typeof detail.fromName === 'string' && detail.fromName !== '' ? detail.fromName : null);
         const nextFromAddr = row.from_addr || (typeof detail.fromAddr === 'string' && detail.fromAddr !== '' ? detail.fromAddr.trim().toLowerCase() : null);

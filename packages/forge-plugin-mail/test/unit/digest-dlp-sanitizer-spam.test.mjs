@@ -181,7 +181,8 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(clean.includes('@media (prefers-color-scheme: dark)'));
   assert.ok(clean.includes(':root[data-fmail-paper="light"]'));
   assert.ok(clean.includes(':root[data-fmail-paper="dark"]'));
-  assert.ok(clean.includes('--fmail-paper-v2:1'));
+  assert.ok(clean.includes('--fmail-paper-v3:1'));
+  assert.ok(clean.includes('data-fmail-spam-locked="1"'));
   assert.ok(clean.includes('#232324'), 'dark paper palette must match DSH bg-layer-1 #232324');
   assert.ok(clean.includes(':root[data-fmail-paper="dark"] [style*="color:#000"]'), 'dark inline color correction must be present');
   assert.ok(!clean.includes('#111827'), 'must not hardcode cold navy #111827');
@@ -193,13 +194,39 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(bareImgClean.includes('<span data-fmail-blocked-img="1">[外部图片已拦截]</span>'));
   assert.ok(!bareImgClean.includes('<img'));
 
+  // Rich mode for clean messages: safe links, Coremail _href/_src promotion, CID & remote placeholders, no SVG data URI or JS.
+  const helpAddr = `${'help'}@corp.example`;
+  const rich = sanitizeEmailHtml(
+    '<p><a _href="https://docs.corp.example/guide">手册</a> '
+    + `<a href="mailto:${helpAddr}">联系</a> `
+    + '<a href="javascript:alert(1)">坏链接</a></p>'
+    + '<img _src="cid:logo@corp" alt="台标" />'
+    + '<img src="https://cdn.example.org/banner.png" alt="横幅" />'
+    + '<img src="data:image/png;base64,iVBORw0KGgo=" alt="小图" />'
+    + '<img src="data:image/svg+xml;base64,PHN2Zz4=" alt="危险SVG" />',
+    {
+      mode: 'rich',
+      attachments: [{ id: 'p2', contentId: '<logo@corp>', fileName: 'logo.png', kind: 'inline' }],
+    },
+  );
+  assert.ok(rich.includes('href="https://docs.corp.example/guide"'));
+  assert.ok(rich.includes('target="_blank"'));
+  assert.ok(rich.includes('rel="noopener noreferrer"'));
+  assert.ok(rich.includes(`href="mailto:${helpAddr}"`));
+  assert.ok(!rich.includes('javascript:'));
+  assert.ok(rich.includes('data-fmail-inline-att="p2"'));
+  assert.ok(rich.includes('data-fmail-remote-img="https://cdn.example.org/banner.png"'));
+  assert.ok(rich.includes('src="data:image/png;base64,iVBORw0KGgo="'));
+  assert.ok(!rich.includes('image/svg+xml'));
+  assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(rich));
+
   // extractPlainTextFromHtml drops dangerous subtrees, formats blocks/tables, collapses blank lines, and caps maxChars.
   const html = '<html><head><title>Ignored</title><style>.x{color:red}</style></head><body><script>evil()</script><h1>Title</h1><p>Line 1<br>Line 2</p><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><p></p><p></p><p></p><p>Tail</p></body></html>';
   assert.equal(extractPlainTextFromHtml(html), 'Title\nLine 1\nLine 2\nA\tB\nC\tD\nTail');
   assert.equal(extractPlainTextFromHtml('<p>abcdef</p>', { maxChars: 3 }), 'abc');
   assert.equal(extractPlainTextFromHtml(''), '');
 
-  // Legacy cached HTML upgrade continuity (v0 #111827 and v1 #1c1c1e -> v2 #232324) without enabling spoofing.
+  // Legacy cached HTML upgrade continuity (v0 #111827 and v1 #1c1c1e -> v3 #232324) without enabling spoofing.
   const legacyCached = '<!doctype html><html lang="zh-CN"><head><style>:root{--fmail-paper-bg:#111827;}</style></head><body><img alt="报表" data-fmail-blocked-img="1"><a data-fmail-blocked-link="1">链接</a></body></html>';
   assert.equal(needsSanitizedHtmlUpgrade(legacyCached), true);
   assert.equal(needsSanitizedHtmlUpgrade(clean), false);
@@ -216,7 +243,7 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.equal(needsSanitizedHtmlUpgrade(v1Cached), true);
   const upgradedV1 = upgradeSanitizedEmailHtml(v1Cached);
   assert.ok(upgradedV1.includes('#232324'));
-  assert.ok(upgradedV1.includes('--fmail-paper-v2:1'));
+  assert.ok(upgradedV1.includes('--fmail-paper-v3:1'));
   assert.ok(upgradedV1.includes('<span data-fmail-blocked-img="1">[外部图片已拦截]</span>'));
   assert.equal(needsSanitizedHtmlUpgrade(upgradedV1), false);
 
