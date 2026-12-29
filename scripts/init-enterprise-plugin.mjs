@@ -4848,6 +4848,7 @@ async function installFoundation({
       }
     }
     let restored = true;
+    let skippedOfflineRollback = false;
     if (xiaoyuanPlan !== null) xiaoyuanPlan.preinstalled = false;
     const extensionRecoveryNames = new Set(extensionRecovery.map(({ plan }) => plan.packageName));
     const xiaoyuanExtraRestore = xiaoyuanMerged && xiaoyuanPlan.rollbackSource !== undefined
@@ -4885,10 +4886,16 @@ async function installFoundation({
       }
       for (const { plan, path, record } of previous) archiveManifest(path, plan.packageName, record.version, record.tarballSha256);
       if (previous.length > 0) {
-        const readded = await packageStep([...add, ...previous.map(({ path }) => path), '--offline', '--ignore-scripts'], 'ROLLBACK_FAILED');
-        if (readded.code !== 0) {
+        if (error instanceof InitError && error.code === 'PROFILE_OFFLINE_META_MISSING') {
           restored = false;
-          lines.push(formatPackageFailure('回滚恢复旧包失败', readded));
+          skippedOfflineRollback = true;
+          lines.push('恢复：离线元数据缺失（ERR_PNPM_NO_OFFLINE_META），跳过注定失败的离线回滚，保留现场供重建');
+        } else {
+          const readded = await packageStep([...add, ...previous.map(({ path }) => path), '--offline', '--ignore-scripts'], 'ROLLBACK_FAILED');
+          if (readded.code !== 0) {
+            restored = false;
+            lines.push(formatPackageFailure('回滚恢复旧包失败', readded));
+          }
         }
       }
       // 恢复先前一代的成员固定：只有旧套件已成功恢复后才重钉；旧恢复失败时
@@ -4961,10 +4968,16 @@ async function installFoundation({
     }
     const known = error instanceof InitError ? error : new InitError('INSTALL_EVIDENCE_FAILED', 'init: 无法留存本次安装验证证据');
     restored &&= !credentialStateUnknown;
-    known.rollback = { status: restored ? 'restored' : 'unconfirmed', ...(credentialStateUnknown ? { credentials: 'unconfirmed' } : {}) };
+    known.rollback = {
+      status: restored ? 'restored' : 'unconfirmed',
+      ...(credentialStateUnknown ? { credentials: 'unconfirmed' } : {}),
+      ...(skippedOfflineRollback ? { reason: 'offline-meta-missing' } : {}),
+    };
     known.next = restored
       ? `已核对原组合恢复，升级仍失败。${known.next}`
-      : `无法确认原组合已恢复。请管理员停宿主并保留 profile、旧归档与证据；核对恢复结果前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
+      : skippedOfflineRollback
+        ? `本地缺少离线元数据，已跳过离线回滚并保留维护锁 ${basename(foundationLockPath(profile))}。请使用“重置并重试”备份旧配置并从干净模板重建 profile，用户自装插件将在启动后自动恢复。`
+        : `无法确认原组合已恢复。请管理员停宿主并保留 profile、旧归档与证据；核对恢复结果前不要移除维护锁 ${basename(foundationLockPath(profile))} 或启动该 profile。`;
     lines.push(restored ? '恢复：已核验原安装、选择、有效配置和证据' : '恢复：未确认，保留现场供管理员处理');
     throw known;
   }

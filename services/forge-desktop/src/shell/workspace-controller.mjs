@@ -124,8 +124,11 @@ export function createWorkspaceController({ electron, options, context, log, now
     if (context.lifecycle.quitting) return { started: false, code: error?.code ?? 'STOPPED' };
     // Retain the runtime while its exit is unconfirmed. Reporting reuses this stop attempt.
     const needsProfileReset = error?.code === 'PROFILE_INCOMPATIBLE';
+    const canOfferProfileReset = !needsProfileReset
+      && (error?.code === 'WORKSPACE_FOUNDATION_UNVERIFIED' || error?.code === 'START_TIMEOUT')
+      && context.firstRun.resetRetryCount < 2;
     if (!stopped || (!needsProfileReset && !retryable)) return bridge.report(error);
-    bridge.offerWorkspaceRecovery(needsProfileReset);
+    bridge.offerWorkspaceRecovery(needsProfileReset, { allowReset: canOfferProfileReset });
     // Capture the runtime snapshot before releasing the reference for retry.
     const code = bridge.showFailure(error, needsProfileReset ? undefined : 'retry-workspace');
     context.workspace.runtime = null;

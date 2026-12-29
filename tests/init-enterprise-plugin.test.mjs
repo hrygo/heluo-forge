@@ -7583,6 +7583,9 @@ test('受管升级会带上的 registry 依赖触发最小 registry 配置与独
   const noMeta = await runWithDesktopArchive(fx, nextAgain, '--engineering', nextAgainSuite.dir, '--maintenance');
   assert.equal(noMeta.code, 1);
   assert.equal(noMeta.result.error?.code, 'PROFILE_OFFLINE_META_MISSING');
+  assert.equal(noMeta.result.rollback?.status, 'unconfirmed');
+  assert.equal(noMeta.result.rollback?.reason, 'offline-meta-missing');
+  assert.equal(noMeta.progress.some((line) => /跳过注定失败的离线回滚/u.test(line)), true);
   assert.match(noMeta.result.error.message, /@cli-tools\/gh@>=1\.0\.8 <2\.0\.0-0/u);
   assert.match(noMeta.result.error.message, /https:\/\/corp\.example\/npm\//u);
   assert.match(noMeta.result.error.message, /ERR_PNPM_NO_OFFLINE_META/u);
