@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconActivity, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
 import {
   authCopyFor,
   type ContactBinding,
@@ -285,7 +286,10 @@ export function Settings({ store }: SettingsProps) {
 
   return (
     <div className="fmail-settings" data-fui-scope="">
-      <h2 className="fmail-settings-page-title">小原邮件</h2>
+      <h2 className="fmail-settings-page-title">
+        <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
+        <span>小原邮件</span>
+      </h2>
       {snap.bootstrap?.legacyConflict?.detected === true ? (
         <div className="fmail-legacy-banner" role="status" data-testid="fmail-settings-legacy-conflict">
           <span>检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
@@ -297,7 +301,7 @@ export function Settings({ store }: SettingsProps) {
 
       <section className="fmail-settings-card" aria-label="邮箱连接">
         <div className="fmail-settings-card-head">
-          <h3 className="fmail-settings-card-title">邮箱连接</h3>
+          <h3 className="fmail-settings-card-title"><IconMail size={15} /><span>邮箱连接</span></h3>
           <span className="fmail-status-pill" data-tone={pill.tone}>
             <span className="fmail-status-dot" aria-hidden="true" />
             {pill.label}
@@ -334,7 +338,7 @@ export function Settings({ store }: SettingsProps) {
       {connected ? (
         <>
           <section className="fmail-settings-card" aria-label="同步与发送窗口">
-            <h3 className="fmail-settings-card-title">同步与发送窗口</h3>
+            <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>同步与发送窗口</span></h3>
 
             <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
@@ -486,7 +490,7 @@ export function Settings({ store }: SettingsProps) {
           </section>
 
           <section className="fmail-settings-card" aria-label="受保护收件人">
-            <h3 className="fmail-settings-card-title">受保护收件人</h3>
+            <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>受保护收件人</span></h3>
             <p className="fmail-settings-hint">每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
             {!protectedList.available ? (
               <div className="fmail-danger-note">
@@ -519,7 +523,7 @@ export function Settings({ store }: SettingsProps) {
 
           <section className="fmail-settings-card" aria-label="联系人绑定">
             <div className="fmail-settings-label-col">
-              <h3 className="fmail-settings-card-title">联系人绑定</h3>
+              <h3 className="fmail-settings-card-title"><IconUsers size={15} /><span>联系人绑定</span></h3>
               <span className="fmail-settings-hint">将常用称呼固定映射到指定邮箱，收件人联想时优先推荐。</span>
             </div>
             <div className="fmail-binding-form">
@@ -558,7 +562,7 @@ export function Settings({ store }: SettingsProps) {
       ) : null}
 
       <details className="fmail-diag-drawer">
-        <summary className="fmail-diag-summary">环境诊断</summary>
+        <summary className="fmail-diag-summary"><IconActivity size={14} /><span>环境诊断</span></summary>
         <div className="fmail-diag-body">
           <div className="fmail-diag-row">
             <span>连接状态</span>

@@ -26,6 +26,7 @@
       --dsw-font-xxxs-strong-11: 500 11px/14px var(--dsw-font-family);
     }
     body {
+      color-scheme: light;
       --dsw-alias-bg-base: rgb(255, 255, 255);
       --dsw-alias-bg-layer-1: rgb(255, 255, 255);
       --dsw-alias-bg-layer-2: rgb(255, 255, 255);
@@ -51,8 +52,11 @@
       --dsw-alias-button-floating-hover: rgb(241, 243, 245);
       --dsw-alias-scrollbar-bg-l2: rgba(0, 0, 0, 0.18);
       --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.08);
+      --dsw-elevation-prominent: 0 22px 48px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.08);
+      --dsw-elevation-soft: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
     }
     body[data-ds-dark-theme] {
+      color-scheme: dark;
       --dsw-alias-bg-base: rgb(21, 21, 23);
       --dsw-alias-bg-layer-1: rgb(35, 35, 36);
       --dsw-alias-bg-layer-2: rgb(44, 44, 46);
@@ -78,9 +82,12 @@
       --dsw-alias-button-floating-hover: rgb(53, 54, 56);
       --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, 0.22);
       --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+      --dsw-elevation-prominent: 0 22px 52px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.36);
+      --dsw-elevation-soft: 0 1px 3px rgba(0, 0, 0, 0.32);
     }
     @media (prefers-color-scheme: dark) {
       body:not([data-ds-theme-light]) {
+        color-scheme: dark;
         --dsw-alias-bg-base: rgb(21, 21, 23);
         --dsw-alias-bg-layer-1: rgb(35, 35, 36);
         --dsw-alias-bg-layer-2: rgb(44, 44, 46);
@@ -106,6 +113,8 @@
         --dsw-alias-button-floating-hover: rgb(53, 54, 56);
         --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, 0.22);
         --dsw-elevation-panel: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.32);
+        --dsw-elevation-prominent: 0 22px 52px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.36);
+        --dsw-elevation-soft: 0 1px 3px rgba(0, 0, 0, 0.32);
       }
     }
     html, body {
@@ -126,7 +135,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 6px 8px;
       padding: 6px 12px;
       border-bottom: 0.5px solid var(--dsw-alias-border-l2);
       background: var(--dsw-alias-bg-layer-1);

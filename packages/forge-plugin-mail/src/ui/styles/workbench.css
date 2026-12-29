@@ -7,15 +7,18 @@
   align-items: center;
   align-self: flex-start;
   gap: 2px;
-  padding: 2px;
+  padding: 3px;
   border-radius: var(--dsw-radius-md);
   background: var(--fmail-surface-subtle);
   flex-shrink: 0;
 }
 
 .fmail-root .fmail-workspace-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
@@ -24,11 +27,13 @@
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
 }
 
 .fmail-root .fmail-workspace-tab[data-active="true"] {
   background: var(--fmail-surface);
   color: var(--fmail-text);
+  box-shadow: var(--dsw-elevation-soft);
 }
 
 .fmail-root .fmail-prio-filters {
@@ -187,11 +192,78 @@
 
 .fmail-root .fmail-wb-inner {
   width: 100%;
-  max-width: 980px;
+  max-width: 960px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+}
+
+.fmail-root .fmail-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.fmail-root .fmail-page-header-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fmail-root .fmail-page-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--dsw-radius-md);
+  background: var(--fmail-accent-bg);
+  color: var(--fmail-accent-fg);
+}
+
+.fmail-root .fmail-page-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fmail-root .fmail-page-title {
+  margin: 0;
+  font: var(--dsw-font-base-strong-16);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--fmail-text);
+}
+
+.fmail-root .fmail-page-subtitle {
+  margin: 0;
+  font: var(--dsw-font-xxs-12);
+  color: var(--fmail-text-muted);
+}
+
+.fmail-root .fmail-page-header-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fmail-root .fmail-wb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--fmail-text-tertiary);
+  font: var(--dsw-font-xxs-12);
 }
 
 .fmail-root .fmail-wb-footer-meta {
@@ -263,11 +335,19 @@
 .fmail-root .fmail-wb-stat {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
+  gap: 6px;
+  padding: 14px 16px;
   border: 0.5px solid var(--fmail-border);
   border-radius: var(--dsw-radius-lg);
   background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-wb-stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fmail-text-tertiary);
 }
 
 .fmail-root .fmail-wb-stat-label {
@@ -276,9 +356,10 @@
 }
 
 .fmail-root .fmail-wb-stat-value {
-  font-size: 22px;
-  line-height: 28px;
-  font-weight: 600;
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--fmail-text);
 }
@@ -302,11 +383,25 @@
 .fmail-root .fmail-wb-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
+  gap: 12px;
+  padding: 16px 18px;
   border: 0.5px solid var(--fmail-border);
   border-radius: var(--dsw-radius-lg);
   background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-wb-card.fmail-warning-banner {
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--fmail-warn-bg);
+  border-color: var(--fmail-warn-border);
+}
+
+.fmail-root .fmail-wb-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 .fmail-root .fmail-wb-card-head {
@@ -385,7 +480,20 @@
   background: var(--fmail-surface-recessed);
   color: var(--fmail-text);
   font: var(--dsw-font-xs-13);
-  padding: 6px 10px;
+}
+
+.fmail-root .fmail-wb-input,
+.fmail-root .fmail-wb-select {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.fmail-root .fmail-wb-select {
+  padding-right: 22px;
+}
+
+.fmail-root .fmail-wb-textarea {
+  padding: 8px 10px;
 }
 
 .fmail-root .fmail-tpl-input {

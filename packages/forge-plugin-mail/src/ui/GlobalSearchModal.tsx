@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconSearch } from './icons.tsx';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailPriority, MailSharedStore } from './types.ts';
 
@@ -172,20 +173,31 @@ export function GlobalSearchModal({
         onKeyDown={handleKeyDown}
       >
         <div className="fmail-wb-card-head">
-          <h3 className="fmail-wb-card-title">全局检索（邮件 · 待办 · 知识）</h3>
+          <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+            <IconSearch size={15} />
+            <span>全局检索（邮件 · 待办 · 知识）</span>
+          </h3>
           <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
         </div>
 
-        <input
-          ref={inputRef}
-          type="search"
-          className="fmail-wb-input"
-          placeholder="搜索邮件、待办或知识（支持 from: / has:attachment / p:p0）…"
-          aria-label="全局检索关键词"
-          value={query}
-          maxLength={100}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="fmail-search-box">
+          <IconSearch size={13} className="fmail-search-icon" />
+          <input
+            ref={inputRef}
+            type="search"
+            className="fmail-search-input"
+            placeholder="搜索邮件、待办或知识（支持 from: / has:attachment / p:p0）…"
+            aria-label="全局检索关键词"
+            value={query}
+            maxLength={100}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query ? (
+            <button type="button" className="fmail-search-clear" aria-label="清空检索词" onClick={() => setQuery('')}>
+              ×
+            </button>
+          ) : null}
+        </div>
 
         <div className="fmail-search-controls">
           <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">

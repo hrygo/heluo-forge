@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconDownload, IconPaperclip } from './icons.tsx';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailAttachmentMeta } from './types.ts';
 
@@ -120,8 +121,9 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
       <div className="fmail-modal fmail-lightbox-modal" ref={dialogRef} tabIndex={-1}>
         <div className="fmail-drafts-head">
           <div className="fmail-lightbox-title-group">
-            <h3 className="fmail-title fmail-lightbox-title" title={attachment.fileName}>
-              {attachment.fileName}
+            <h3 className="fmail-title fmail-title-brand fmail-lightbox-title" title={attachment.fileName}>
+              <IconPaperclip size={15} />
+              <span>{attachment.fileName}</span>
             </h3>
             <span className="fmail-attachment-meta">{[mime || '未知类型', sizeLabel].filter(Boolean).join(' · ')}</span>
           </div>
@@ -157,7 +159,8 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
               </div>
             ) : null}
             <a className="fmail-btn fmail-btn-compact" href={downloadHref} download={attachment.fileName}>
-              下载
+              <IconDownload size={13} />
+              <span>下载</span>
             </a>
             <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>
               关闭

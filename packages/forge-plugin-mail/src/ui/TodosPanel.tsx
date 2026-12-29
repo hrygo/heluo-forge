@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconCheckCircle, IconPlus } from './icons.tsx';
 import type { MailSharedStore } from './types.ts';
 
 interface TodoItem {
@@ -147,10 +148,16 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-todos-panel">
       <div className="fmail-wb-inner">
-        <section className="fmail-wb-card">
-          <div className="fmail-wb-card-head">
-            <h3 className="fmail-wb-card-title">邮件待办</h3>
-            <div className="fmail-batch-actions">
+        <header className="fmail-page-header">
+          <div className="fmail-page-header-left">
+            <span className="fmail-page-icon" aria-hidden="true"><IconCheckCircle size={18} /></span>
+            <div className="fmail-page-title-group">
+              <h3 className="fmail-page-title">邮件待办</h3>
+              <p className="fmail-page-subtitle">集中跟进从邮件转入的待办与等待他人反馈事项</p>
+            </div>
+          </div>
+          <div className="fmail-page-header-actions">
+            <div className="fmail-workspace-tabs" role="tablist" aria-label="待办状态筛选">
               {([
                 ['open', '待办'],
                 ['waiting', '等待中'],
@@ -160,7 +167,9 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
                 <button
                   key={st}
                   type="button"
-                  className="fmail-prio-chip"
+                  role="tab"
+                  aria-selected={statusFilter === st}
+                  className="fmail-workspace-tab"
                   data-active={statusFilter === st ? 'true' : 'false'}
                   onClick={() => {
                     setPendingDeleteId(null);
@@ -172,7 +181,9 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
               ))}
             </div>
           </div>
+        </header>
 
+        <section className="fmail-wb-card">
           <form className="fmail-form-row-stretch" onSubmit={handleCreate}>
             <input
               className="fmail-wb-input fmail-wb-grow"
@@ -207,8 +218,9 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
               onKeyDown={handleInputKeyDown}
               onChange={(e) => setWaitingOn(e.target.value)}
             />
-            <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
-              添加
+            <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
+              <IconPlus size={13} />
+              <span>添加</span>
             </button>
           </form>
 
@@ -220,7 +232,10 @@ export function TodosPanel({ store, onOpenMessage }: TodosPanelProps) {
               <div className="fmail-skeleton-line fmail-skeleton-sm" />
             </div>
           ) : items.length === 0 ? (
-            <p className="fmail-wb-item-meta">暂无符合条件的待办事项。</p>
+            <div className="fmail-wb-empty">
+              <IconCheckCircle size={26} className="fmail-empty-icon" />
+              <span>暂无符合条件的待办事项</span>
+            </div>
           ) : (
             <ul className="fmail-wb-list" role="list">
               {items.map((todo) => (

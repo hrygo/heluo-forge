@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconPlus, IconSliders } from './icons.tsx';
 import type { MailPriority, MailPriorityRule, MailSharedStore } from './types.ts';
 
 export interface PriorityRulesPanelProps {
@@ -190,7 +191,10 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
     <div className="fmail-wb-card" data-testid="fmail-priority-rules-panel">
       <div className="fmail-wb-card-head">
         <div>
-          <h3 className="fmail-wb-card-title">优先级规则</h3>
+          <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+            <IconSliders size={15} />
+            <span>优先级规则</span>
+          </h3>
           <p className="fmail-wb-item-meta">
             固定规则优先（P0 仅在主送本人（To）时生效）；关注规则仅将 P2 提至 P1。
           </p>
@@ -295,8 +299,9 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
             value={subjectKeywords}
             onChange={(e) => setSubjectKeywords(e.target.value)}
           />
-          <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
-            添加规则
+          <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
+            <IconPlus size={13} />
+            <span>添加规则</span>
           </button>
         </div>
       </form>

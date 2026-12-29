@@ -6,6 +6,20 @@ import { ConnectCard } from './ConnectCard.tsx';
 import { DraftsPanel } from './DraftsPanel.tsx';
 import { FolderPicker } from './FolderPicker.tsx';
 import { GlobalSearchModal, clearRecentGlobalSearches } from './GlobalSearchModal.tsx';
+import {
+  IconBookRules,
+  IconBriefing,
+  IconCheckCircle,
+  IconCompose,
+  IconDrafts,
+  IconInbox,
+  IconKeyboard,
+  IconMail,
+  IconRefresh,
+  IconSearch,
+  IconSettings,
+  IconSunFocus,
+} from './icons.tsx';
 import { KnowledgeWorkbench } from './KnowledgeWorkbench.tsx';
 import { MailList } from './MailList.tsx';
 import { Reader } from './Reader.tsx';
@@ -85,7 +99,7 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="fmail-modal fmail-shortcuts-modal" ref={dialogRef} tabIndex={-1}>
         <div className="fmail-drafts-head">
-          <h3 className="fmail-title">快捷键</h3>
+          <h3 className="fmail-title fmail-title-brand"><IconKeyboard size={16} /><span>快捷键</span></h3>
           <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
         </div>
         <dl className="fmail-shortcuts-list">
@@ -1078,15 +1092,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
-          <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
+          <div className="fmail-title-brand">
+            <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
+            <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
+          </div>
           {isConnected ? (
             <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
               {([
-                ['mail', '收发箱'],
-                ['today', '今日聚焦'],
-                ['todos', '待办'],
-                ['knowledge', '知识与规则'],
-              ] as const).map(([key, label]) => (
+                ['mail', '收发箱', IconInbox],
+                ['today', '今日聚焦', IconSunFocus],
+                ['todos', '待办', IconCheckCircle],
+                ['knowledge', '知识与规则', IconBookRules],
+              ] as const).map(([key, label, NavIcon]) => (
                 <button
                   key={key}
                   type="button"
@@ -1094,7 +1111,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                   data-active={activeTab === key ? 'true' : 'false'}
                   onClick={() => setActiveTab(key)}
                 >
-                  {label}
+                  <NavIcon size={13} />
+                  <span>{label}</span>
                 </button>
               ))}
             </nav>
@@ -1106,33 +1124,63 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           ) : null}
           {isConnected ? (
             <>
-              <button type="button" className="fmail-btn" onClick={() => setBriefingOpen(true)}>晨报摘要</button>
-              <button type="button" className="fmail-btn" onClick={() => setGlobalSearchOpen(true)}>全局检索</button>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-toolbar"
+                aria-label="晨报摘要"
+                title="晨报摘要"
+                onClick={() => setBriefingOpen(true)}
+              >
+                <IconBriefing size={14} />
+                <span>晨报</span>
+              </button>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+                aria-label="全局检索"
+                title="全局检索（⇧⌘F / Ctrl+Shift+F）"
+                onClick={() => setGlobalSearchOpen(true)}
+              >
+                <IconSearch size={14} />
+              </button>
             </>
           ) : null}
-          <button type="button" className="fmail-btn" disabled={syncing || !isConnected} onClick={() => void handleSync(false)}>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" />
-              <path d="M13.5 2.5V6H10" />
-            </svg>
-            {syncing ? '同步中…' : '刷新同步'}
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+            aria-label={syncing ? '同步中' : '刷新同步'}
+            title={syncing ? '正在同步…' : lastSyncedLabel ? `刷新同步（更新于 ${lastSyncedLabel}）` : '刷新同步'}
+            disabled={syncing || !isConnected}
+            aria-busy={syncing || undefined}
+            onClick={() => void handleSync(false)}
+          >
+            <IconRefresh size={14} className={syncing ? 'fmail-icon-spin' : undefined} />
           </button>
-          <button type="button" className="fmail-btn" disabled={!isConnected} onClick={showDrafts}>
-            <span>本地草稿</span>
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-toolbar"
+            aria-label={activeDraftCount > 0 ? `本地草稿（${activeDraftCount} 份待编辑）` : '本地草稿'}
+            title="本地草稿"
+            disabled={!isConnected}
+            onClick={showDrafts}
+          >
+            <IconDrafts size={14} />
+            <span>草稿</span>
             {activeDraftCount > 0 ? (
               <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
             ) : null}
           </button>
           <button
             type="button"
-            className="fmail-btn fmail-btn-icon"
+            className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
             aria-label="快捷键说明"
             title="快捷键说明（?）"
             disabled={!isConnected}
             onClick={() => setShortcutsOpen(true)}
           >
-            ?
+            <IconKeyboard size={15} />
           </button>
+          <span className="fmail-toolbar-divider" aria-hidden="true" />
           <button
             type="button"
             className="fmail-btn"
@@ -1140,19 +1188,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             disabled={!isConnected || Boolean(composeDraft)}
             onClick={() => void openDraftFor('new')}
           >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M11.5 2.5 13.5 4.5 5.5 12.5H3.5v-2l8-8Z" />
-              <path d="M2.5 14h11" />
-            </svg>
-            写邮件
+            <IconCompose size={13} />
+            <span>写邮件</span>
           </button>
           {onOpenSettings ? (
-            <button type="button" className="fmail-btn" onClick={onOpenSettings}>
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="8" cy="8" r="2.25" />
-                <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M12.4 3.6l-1.05 1.05M4.65 11.35 3.6 12.4" />
-              </svg>
-              设置
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+              aria-label="设置"
+              title="设置"
+              onClick={onOpenSettings}
+            >
+              <IconSettings size={15} />
             </button>
           ) : null}
         </div>
@@ -1202,21 +1249,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           {isConnected ? (
             <div className="fmail-list-toolbar" role="search" aria-label="邮件筛选">
               <div className="fmail-search-box">
-                <svg
-                  className="fmail-search-icon"
-                  width="13"
-                  height="13"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <circle cx="7" cy="7" r="4.75" />
-                  <path d="M10.5 10.5 14 14" />
-                </svg>
+                <IconSearch size={13} className="fmail-search-icon" />
                 <input
                   ref={searchInputRef}
                   type="search"

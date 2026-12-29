@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconFileTemplate, IconPlus } from './icons.tsx';
 import type { MailSharedStore, MailTemplateItem } from './types.ts';
 
 export interface TemplatesPanelProps {
@@ -118,7 +119,10 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
     <section className="fmail-wb-card" data-testid="fmail-templates-panel">
       <div className="fmail-wb-card-head">
         <div>
-          <h3 className="fmail-wb-card-title">办公模板管理</h3>
+          <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+            <IconFileTemplate size={15} />
+            <span>办公模板管理</span>
+          </h3>
           <p className="fmail-wb-item-meta">支持 &#123;&#123;date&#125;&#125; 与 &#123;&#123;sender&#125;&#125; 占位符；写信时可一键套用且不会重复叠加签名。</p>
         </div>
       </div>
@@ -164,11 +168,12 @@ export function TemplatesPanel({ store }: TemplatesPanelProps) {
           </div>
         ) : null}
         <div className="fmail-batch-actions">
-          <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>
-            {editing ? '保存修改' : '新建模板'}
+          <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
+            {!editing ? <IconPlus size={13} /> : null}
+            <span>{editing ? '保存修改' : '新建模板'}</span>
           </button>
           {editing ? (
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={resetForm}>取消编辑</button>
+            <button type="button" className="fmail-btn" onClick={resetForm}>取消编辑</button>
           ) : null}
         </div>
       </form>

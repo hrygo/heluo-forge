@@ -1,5 +1,16 @@
 import * as React from 'react';
 import { resolveQuickOverlayLayout } from '@heluo/forge-ui/patterns';
+import {
+  IconBookRules,
+  IconBriefing,
+  IconCompose,
+  IconDrafts,
+  IconInbox,
+  IconMail,
+  IconPin,
+  IconRefresh,
+  IconX,
+} from './icons.tsx';
 import { MailAuthOnboardingCard } from './MailAuthOnboardingCard.tsx';
 import { type MailSharedStore, type QuickSummaryItem, type QuickSummarySnapshot } from './types.ts';
 
@@ -312,7 +323,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         {/* Zone 1: Header + live metrics + Pin / Refresh / Close */}
         <div className="fmail-quick-overlay-head">
           <div className="fmail-quick-head-left">
-            <h3 className="fmail-quick-overlay-title">小原邮件速览</h3>
+            <h3 className="fmail-quick-overlay-title"><IconMail size={14} /><span>小原邮件速览</span></h3>
             {isConnected && summary ? (
               <div className="fmail-quick-metrics" aria-label="实时指标">
                 <span className="fmail-capsule-badge">未读 {unreadClean}</span>
@@ -328,30 +339,36 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
           <div className="fmail-quick-overlay-tools">
             <button
               type="button"
-              className="fmail-quick-btn"
+              className="fmail-quick-btn fmail-quick-btn-icon"
               data-active={pinned ? 'true' : 'false'}
               aria-pressed={pinned}
+              aria-label={pinned ? '取消固定速览' : '固定速览'}
+              title={pinned ? '已固定（P 取消）' : '固定（P）'}
               onClick={() => setPinned((prev) => !prev)}
             >
-              {pinned ? '已固定' : '固定'}
+              <IconPin size={13} />
             </button>
             {isConnected ? (
               <button
                 type="button"
-                className="fmail-quick-btn"
+                className="fmail-quick-btn fmail-quick-btn-icon"
                 aria-label="刷新速览"
+                title={loading ? '正在刷新…' : '刷新速览（R）'}
                 disabled={loading}
+                aria-busy={loading || undefined}
                 onClick={() => void loadSummary(debouncedQuery)}
               >
-                刷新
+                <IconRefresh size={13} className={loading ? 'fmail-icon-spin' : undefined} />
               </button>
             ) : null}
             <button
               type="button"
-              className="fmail-quick-btn"
+              className="fmail-quick-btn fmail-quick-btn-icon"
+              aria-label="收起速览"
+              title="收起（Esc）"
               onClick={() => store.setQuickOverlayOpen?.(false)}
             >
-              收起
+              <IconX size={13} />
             </button>
           </div>
         </div>
@@ -496,20 +513,20 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
 
             {/* Zone 3: 5-view native Dock */}
             <nav className="fmail-quick-dock" aria-label="邮件工作台快捷导航">
-              <button type="button" className="fmail-quick-dock-btn" onClick={() => triggerDockAction('O')}>
-                <kbd className="fmail-quick-kbd">O</kbd><span>收发箱</span>
+              <button type="button" className="fmail-quick-dock-btn" title="收发箱（O）" onClick={() => triggerDockAction('O')}>
+                <IconInbox size={15} /><span>收发箱</span>
               </button>
-              <button type="button" className="fmail-quick-dock-btn" onClick={() => triggerDockAction('C')}>
-                <kbd className="fmail-quick-kbd">C</kbd><span>写邮件</span>
+              <button type="button" className="fmail-quick-dock-btn" title="写邮件（C）" onClick={() => triggerDockAction('C')}>
+                <IconCompose size={15} /><span>写邮件</span>
               </button>
-              <button type="button" className="fmail-quick-dock-btn" onClick={() => triggerDockAction('D')}>
-                <kbd className="fmail-quick-kbd">D</kbd><span>草稿</span>
+              <button type="button" className="fmail-quick-dock-btn" title="草稿（D）" onClick={() => triggerDockAction('D')}>
+                <IconDrafts size={15} /><span>草稿</span>
               </button>
-              <button type="button" className="fmail-quick-dock-btn" onClick={() => triggerDockAction('A')}>
-                <kbd className="fmail-quick-kbd">A</kbd><span>晨报</span>
+              <button type="button" className="fmail-quick-dock-btn" title="晨报（A）" onClick={() => triggerDockAction('A')}>
+                <IconBriefing size={15} /><span>晨报</span>
               </button>
-              <button type="button" className="fmail-quick-dock-btn" onClick={() => triggerDockAction('K')}>
-                <kbd className="fmail-quick-kbd">K</kbd><span>知识规则</span>
+              <button type="button" className="fmail-quick-dock-btn" title="知识规则（K）" onClick={() => triggerDockAction('K')}>
+                <IconBookRules size={15} /><span>知识规则</span>
               </button>
             </nav>
           </>

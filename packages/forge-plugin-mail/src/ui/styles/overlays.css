@@ -15,9 +15,9 @@
   max-height: min(720px, calc(100% - 32px));
   padding: 20px;
   border-radius: var(--fmail-radius-xl);
-  border: var(--fmail-hairline) solid var(--fmail-border-strong);
+  border: 0;
   background: var(--fmail-overlay);
-  box-shadow: var(--fmail-shadow);
+  box-shadow: var(--dsw-elevation-prominent);
   display: flex;
   flex-direction: column;
   gap: 12px;

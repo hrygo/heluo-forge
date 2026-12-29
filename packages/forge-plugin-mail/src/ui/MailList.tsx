@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconInbox, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
 import type { MailListItem, MailPriority, MailTriageState } from './types.ts';
 
 export interface MailListProps {
@@ -147,6 +148,7 @@ export function MailList({
     return (
       <div className="fmail-list-scroll">
         <div className="fmail-empty fmail-empty-state">
+          <IconInbox size={26} className="fmail-empty-icon" />
           <strong className="fmail-empty-title">
             {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
           </strong>
@@ -277,21 +279,9 @@ export function MailList({
                   </span>
                   <span className="fmail-list-meta-right">
                     {item.hasAttachment ? (
-                      <svg
-                        className="fmail-attach-icon"
-                        width="13"
-                        height="13"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        role="img"
-                        aria-label="含附件"
-                      >
-                        <path d="M10.5 4.5 5.4 9.6a1.8 1.8 0 0 0 2.5 2.5l5.3-5.3a3.1 3.1 0 0 0-4.4-4.4L3.5 7.7a4.4 4.4 0 0 0 6.2 6.2L13 10.6" />
-                      </svg>
+                      <span role="img" aria-label="含附件" className="fmail-attach-icon">
+                        <IconPaperclip size={13} />
+                      </span>
                     ) : null}
                     <span className="fmail-list-time">{formatShortTime(item.receivedAt)}</span>
                   </span>
@@ -320,17 +310,7 @@ export function MailList({
                     onToggleRead?.(item, !item.isRead);
                   }}
                 >
-                  {item.isRead ? (
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <rect x="2" y="3.5" width="12" height="9" rx="1.5" />
-                      <path d="m2.5 4.5 5.5 4 5.5-4" />
-                    </svg>
-                  ) : (
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="m2 6.5 6-4 6 4v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5v-6Z" />
-                      <path d="m2.5 6.8 5.5 3.7 5.5-3.7" />
-                    </svg>
-                  )}
+                  {item.isRead ? <IconMailUnread size={13} /> : <IconMailRead size={13} />}
                 </button>
               ) : null}
             </li>

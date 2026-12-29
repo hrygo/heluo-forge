@@ -2,6 +2,13 @@
  * Scoped under .fmail-capsule / .fmail-quick-overlay-layer; strictly live DSH tokens,
  * zero bare colors, zero viewport units, corner-shape: round on pills/dots,
  * elevated card uses border: 0 + elevation shadow, :hover inside @media (hover: hover). */
+.fmail-capsule .fmail-icon,
+.fmail-quick-overlay-layer .fmail-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
 .fmail-capsule {
   box-sizing: border-box;
   display: inline-flex;
@@ -129,15 +136,36 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  padding: 10px 12px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 9px 12px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  flex-shrink: 0;
+}
+
+.fmail-quick-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.fmail-quick-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
   flex-shrink: 0;
 }
 
 .fmail-quick-overlay-title {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: var(--dsw-font-s-strong-14);
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
@@ -155,6 +183,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   height: 26px;
   padding: 0 8px;
   border: 0.5px solid var(--dsw-alias-border-l3);
@@ -165,6 +194,21 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+}
+
+.fmail-quick-btn-icon {
+  width: 26px;
+  min-width: 26px;
+  padding: 0;
+  border-color: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+
+@media (hover: hover) {
+  .fmail-quick-btn-icon:hover:not(:disabled) {
+    background: var(--dsw-alias-button-floating-hover);
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
 .fmail-quick-btn[data-active="true"] {
@@ -324,6 +368,7 @@
   .fmail-capsule *,
   .fmail-quick-overlay-layer * {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }
@@ -471,15 +516,16 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 5px 2px;
+  gap: 3px;
+  padding: 6px 2px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
-  color: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xxxs-11);
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 100ms var(--ds-ease-in-out), color 100ms var(--ds-ease-in-out);
 }
 
 .fmail-quick-prompt-btn:focus-visible,
@@ -492,5 +538,6 @@
   .fmail-quick-prompt-btn:hover,
   .fmail-quick-dock-btn:hover {
     background: var(--dsw-alias-button-floating-hover);
+    color: var(--dsw-alias-label-primary);
   }
 }

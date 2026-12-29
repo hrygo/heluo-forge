@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconMail } from './icons.tsx';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
 import type { MailSharedStore } from './types.ts';
 
@@ -84,10 +85,7 @@ export function MailAuthOnboardingCard({
         <div className="fmail-auth-card-head">
           <div className="fmail-auth-card-title-group">
             <span className="fmail-auth-card-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="3.25" width="12" height="9.5" rx="1.5" />
-                <path d="M2.5 4.25 8 8.5l5.5-4.25" />
-              </svg>
+              <IconMail size={15} />
             </span>
             <div>
               <h4 className="fmail-auth-card-title">小原邮件已连接</h4>
@@ -137,10 +135,7 @@ export function MailAuthOnboardingCard({
       <div className="fmail-auth-card-head">
         <div className="fmail-auth-card-title-group">
           <span className="fmail-auth-card-icon" aria-hidden="true">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="3.25" width="12" height="9.5" rx="1.5" />
-              <path d="M2.5 4.25 8 8.5l5.5-4.25" />
-            </svg>
+            <IconMail size={15} />
           </span>
           <div>
             <h4 className="fmail-auth-card-title">连接小原邮件</h4>

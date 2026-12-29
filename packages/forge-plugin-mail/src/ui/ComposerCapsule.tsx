@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { CountText } from '@heluo/forge-ui/patterns';
+import { IconExternalLink } from './icons.tsx';
 import type { MailSharedStore } from './types.ts';
 
 export interface ComposerCapsuleProps {
@@ -93,11 +94,7 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
         title="打开小原邮件工作台"
         onClick={() => store.openMailPanel?.()}
       >
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M6 3h7v7" />
-          <path d="M13 3 6 10" />
-          <path d="M13 10v3H3V3h3" />
-        </svg>
+        <IconExternalLink size={12} />
       </button>
     </div>
   );

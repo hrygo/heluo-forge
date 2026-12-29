@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconDrafts } from './icons.tsx';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { DraftListItem } from './types.ts';
 
@@ -55,7 +56,7 @@ export function DraftsPanel({
       <div className="fmail-modal fmail-drafts-modal" ref={dialogRef} tabIndex={-1}>
         <div className="fmail-drafts-head">
           <div>
-            <h3 className="fmail-title">本地草稿</h3>
+            <h3 className="fmail-title fmail-title-brand"><IconDrafts size={16} /><span>本地草稿</span></h3>
             <p className="fmail-drafts-subtitle">暂存于本机的未发送草稿，独立于企业邮箱“草稿箱”。</p>
           </div>
           <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
@@ -74,6 +75,7 @@ export function DraftsPanel({
           </div>
         ) : items.length === 0 ? (
           <div className="fmail-empty fmail-empty-state">
+            <IconDrafts size={26} className="fmail-empty-icon" />
             <span>还没有可继续编辑的本地草稿。</span>
             {onNewDraft ? (
               <button type="button" className="fmail-btn" data-variant="primary" onClick={onNewDraft}>

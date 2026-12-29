@@ -1,6 +1,30 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { AttachmentLightbox, isPreviewableAttachment } from './AttachmentLightbox.tsx';
+import {
+  IconArchive,
+  IconBookmark,
+  IconCheck,
+  IconChevronDown,
+  IconChevronUp,
+  IconClock,
+  IconCopy,
+  IconDownload,
+  IconEye,
+  IconForward,
+  IconListPlus,
+  IconMail,
+  IconMailRead,
+  IconMailUnread,
+  IconPaperclip,
+  IconReply,
+  IconReplyAll,
+  IconShieldCheck,
+  IconSparkles,
+  IconThread,
+  IconTrackReceipt,
+  IconUndoRecall,
+} from './icons.tsx';
 import { RecallModal } from './RecallModal.tsx';
 import { useHostTheme } from './use-host-theme.ts';
 import type {
@@ -257,21 +281,7 @@ export function Reader({
     return (
       <div className="fmail-reader-body">
         <div className="fmail-empty fmail-empty-reader">
-          <svg
-            className="fmail-empty-icon"
-            width="28"
-            height="28"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.25"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="2" y="3.25" width="12" height="9.5" rx="1.5" />
-            <path d="M2.5 4.25 8 8.5l5.5-4.25" />
-          </svg>
+          <IconMail size={30} className="fmail-empty-icon" />
           <span>选择一封邮件查看内容</span>
           <p className="fmail-shortcut-hint">j / k 切换 · / 搜索 · u 已读 · c 写信 · r / a / f 回复转发 · ? 全部快捷键</p>
         </div>
@@ -322,26 +332,25 @@ export function Reader({
               disabled={isSpam}
               onClick={() => onReply('reply', message)}
             >
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M6 4 2 8l4 4" />
-                <path d="M2.5 8H10a4 4 0 0 1 4 4v1" />
-              </svg>
+              <IconReply size={13} />
               回复
             </button>
             <button
               type="button"
-              className="fmail-btn fmail-btn-compact"
+              className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
               disabled={isSpam}
               onClick={() => onReply('reply_all', message)}
             >
+              <IconReplyAll size={13} />
               全部回复
             </button>
             <button
               type="button"
-              className="fmail-btn fmail-btn-compact"
+              className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
               disabled={isSpam}
               onClick={() => onReply('forward', message)}
             >
+              <IconForward size={13} />
               转发
             </button>
             {(supportsReadState && onToggleRead) || onUpdateTriage || (!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || onHandoffToChat)) ? (
@@ -350,10 +359,11 @@ export function Reader({
             {supportsReadState && onToggleRead ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-compact"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 disabled={togglingRead}
                 onClick={() => onToggleRead(message, !message.isRead)}
               >
+                {message.isRead ? <IconMailUnread size={13} /> : <IconMailRead size={13} />}
                 {message.isRead ? '标为未读' : '标为已读'}
               </button>
             ) : null}
@@ -361,16 +371,17 @@ export function Reader({
               <>
                 <button
                   type="button"
-                  className="fmail-btn fmail-btn-compact"
+                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                   disabled={triageBusy}
                   onClick={() => onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done')}
                 >
+                  <IconCheck size={13} />
                   {message.triageState === 'done' ? '重新打开' : '已完成'}
                 </button>
                 <div className="fmail-snooze-wrap">
                   <button
                     type="button"
-                    className="fmail-btn fmail-btn-compact"
+                    className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                     disabled={triageBusy}
                     aria-expanded={snoozeOpen}
                     onClick={() => {
@@ -378,6 +389,7 @@ export function Reader({
                       else onUpdateTriage(message, 'snoozed');
                     }}
                   >
+                    <IconClock size={13} />
                     延后
                   </button>
                   {snoozeOpen && onSnoozePreset ? (
@@ -401,10 +413,11 @@ export function Reader({
                 </div>
                 <button
                   type="button"
-                  className="fmail-btn fmail-btn-compact"
+                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                   disabled={triageBusy}
                   onClick={() => onUpdateTriage(message, 'archived')}
                 >
+                  <IconArchive size={13} />
                   归档
                 </button>
               </>
@@ -412,27 +425,30 @@ export function Reader({
             {!isSpam && !isUnknown && onCreateTodo ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-compact"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 onClick={() => onCreateTodo(message)}
               >
+                <IconListPlus size={13} />
                 转待办
               </button>
             ) : null}
             {!isSpam && !isUnknown && onCreateKnowledge ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-compact"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 onClick={() => onCreateKnowledge(message)}
               >
+                <IconBookmark size={13} />
                 沉淀知识
               </button>
             ) : null}
             {!isSpam && !isUnknown && message.direction === 'outbound' && onCreateCommitment ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-compact"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 onClick={() => onCreateCommitment(message)}
               >
+                <IconTrackReceipt size={13} />
                 追踪回执
               </button>
             ) : null}
@@ -444,16 +460,18 @@ export function Reader({
                 disabled={message.recall?.state === 'recalled' || message.recall?.state === 'recall_unverified'}
                 onClick={() => setRecallOpen(true)}
               >
+                <IconUndoRecall size={13} />
                 撤回邮件
               </button>
             ) : null}
             {onHandoffToChat && !isSpam && !isUnknown ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-compact"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 disabled={handoffBusy}
                 onClick={() => onHandoffToChat(message)}
               >
+                <IconSparkles size={13} />
                 {handoffBusy ? '检查中…' : '交给小原分析'}
               </button>
             ) : null}
@@ -462,29 +480,23 @@ export function Reader({
             <div className="fmail-reader-nav" aria-label="邮件步进">
               <button
                 type="button"
-                className="fmail-btn fmail-btn-icon"
-                data-variant="ghost"
+                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
                 aria-label="上一封"
                 title="上一封（k）"
                 disabled={!hasPrev}
                 onClick={onPrev}
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m4 10 4-4 4 4" />
-                </svg>
+                <IconChevronUp size={14} />
               </button>
               <button
                 type="button"
-                className="fmail-btn fmail-btn-icon"
-                data-variant="ghost"
+                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
                 aria-label="下一封"
                 title="下一封（j）"
                 disabled={!hasNext}
                 onClick={onNext}
               >
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m4 6 4 4 4-4" />
-                </svg>
+                <IconChevronDown size={14} />
               </button>
             </div>
           ) : null}
@@ -538,16 +550,7 @@ export function Reader({
                     title={copiedSender ? '已复制' : '复制发件人邮箱'}
                     onClick={handleCopySender}
                   >
-                    {copiedSender ? (
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="m3.5 8.5 3 3 6-6.5" />
-                      </svg>
-                    ) : (
-                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-                        <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
-                      </svg>
-                    )}
+                    {copiedSender ? <IconCheck size={12} /> : <IconCopy size={12} />}
                   </button>
                 ) : null}
               </span>
@@ -703,11 +706,12 @@ export function Reader({
           <div className="fmail-thread-panel">
             <button
               type="button"
-              className="fmail-inline-link"
+              className="fmail-inline-link fmail-wb-card-title-row"
               aria-expanded={threadExpanded}
               onClick={() => setThreadExpanded((prev) => !prev)}
             >
-              {threadExpanded ? '收起往来线索' : `查看往来线索（${threadItems.length} 封）`}
+              <IconThread size={13} />
+              <span>{threadExpanded ? '收起往来线索' : `查看往来线索（${threadItems.length} 封）`}</span>
             </button>
             {threadExpanded ? (
               <ul className="fmail-thread-list" role="list">
@@ -775,19 +779,7 @@ export function Reader({
                   const downloadHref = `/mail/v1/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(att.id)}/download`;
                   return (
                     <span key={att.id} className="fmail-attachment-chip" title={att.fileName}>
-                      <svg
-                        width="12"
-                        height="12"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M10.5 4.5 5.4 9.6a1.8 1.8 0 0 0 2.5 2.5l5.3-5.3a3.1 3.1 0 0 0-4.4-4.4L3.5 7.7a4.4 4.4 0 0 0 6.2 6.2L13 10.6" />
-                      </svg>
+                      <IconPaperclip size={12} />
                       <span className="fmail-attachment-name">{att.fileName}</span>
                       {sizeLabel ? <span className="fmail-attachment-meta">{sizeLabel}</span> : null}
                       {att.kind === 'inline' ? <span className="fmail-badge">内联</span> : null}
@@ -795,19 +787,21 @@ export function Reader({
                       {canPreview ? (
                         <button
                           type="button"
-                          className="fmail-inline-link"
+                          className="fmail-inline-link fmail-wb-card-title-row"
                           onClick={() => setLightboxAttachment(att)}
                         >
-                          预览
+                          <IconEye size={12} />
+                          <span>预览</span>
                         </button>
                       ) : null}
                       {canDownload ? (
                         <a
-                          className="fmail-inline-link"
+                          className="fmail-inline-link fmail-wb-card-title-row"
                           href={downloadHref}
                           download={att.fileName}
                         >
-                          下载
+                          <IconDownload size={12} />
+                          <span>下载</span>
                         </a>
                       ) : null}
                     </span>
@@ -826,9 +820,7 @@ export function Reader({
           <>
             <div className="fmail-security-bar">
               <div className="fmail-security-bar-main">
-                <svg className="fmail-security-shield" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M8 1.75 13 3.6v4.15c0 3.05-2.08 5.42-5 6.5-2.92-1.08-5-3.45-5-6.5V3.6L8 1.75Z" />
-                </svg>
+                <IconShieldCheck size={13} className="fmail-security-shield" />
                 <span className="fmail-security-summary">
                   {hasBlockedAssets ? '已拦截外部图片与链接' : '安全沙箱视图'}
                 </span>

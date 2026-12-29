@@ -7,10 +7,10 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  border: var(--fmail-hairline) solid var(--fmail-border-strong);
+  border: 0;
   border-radius: var(--fmail-radius-xl);
   background: var(--fmail-overlay);
-  box-shadow: var(--fmail-shadow);
+  box-shadow: var(--dsw-elevation-prominent);
   overflow: hidden;
   animation: fmail-modal-in 140ms var(--fmail-ease);
 }
@@ -371,10 +371,10 @@
   max-height: 240px;
   overflow: auto;
   z-index: 30;
-  border: var(--fmail-hairline) solid var(--fmail-border-strong);
+  border: 0;
   border-radius: var(--fmail-radius-md);
   background: var(--fmail-overlay);
-  box-shadow: var(--fmail-shadow);
+  box-shadow: var(--dsw-elevation-panel);
   scrollbar-width: thin;
   scrollbar-color: var(--fmail-border-strong) transparent;
 }

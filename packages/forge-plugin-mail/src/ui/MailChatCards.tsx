@@ -1,3 +1,11 @@
+import {
+  IconBriefing,
+  IconCard,
+  IconCheckCircle,
+  IconMail,
+  IconSearch,
+  IconSunFocus,
+} from './icons.tsx';
 import { MailAuthOnboardingCard, type MailAuthOnboardingMeta } from './MailAuthOnboardingCard.tsx';
 import type { MailSharedStore } from './types.ts';
 
@@ -164,7 +172,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   if (meta.kind === 'mail-error') {
     return (
       <div className="fmail-chat-card">
-        <h4 className="fmail-chat-card-title">小原邮件</h4>
+        <h4 className="fmail-chat-card-title fmail-wb-card-title-row"><IconMail size={14} /><span>小原邮件</span></h4>
         <p className="fmail-chat-card-note">{String(meta.message ?? '请求未完成')}</p>
       </div>
     );
@@ -174,7 +182,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title">小原邮件状态</h4>
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row"><IconMail size={14} /><span>小原邮件状态</span></h4>
           <span className="fmail-auth-pill">已连接</span>
         </div>
         <div className="fmail-chat-card-stats">
@@ -206,7 +214,10 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title">{title}</h4>
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
+            {meta.kind === 'mail-today' ? <IconSunFocus size={14} /> : <IconSearch size={14} />}
+            <span>{title}</span>
+          </h4>
           <div className="fmail-chat-card-actions">
             {meta.kind === 'mail-today' && outstandingCount > 0 ? (
               <button
@@ -275,7 +286,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title">邮件晨报摘要</h4>
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row"><IconBriefing size={14} /><span>邮件晨报摘要</span></h4>
           <div className="fmail-chat-card-actions">
             <span className="fmail-auth-pill">本地即时汇总</span>
             <button
@@ -316,7 +327,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title">邮件待办（{Number(meta.total ?? items.length)}）</h4>
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row"><IconCheckCircle size={14} /><span>邮件待办（{Number(meta.total ?? items.length)}）</span></h4>
           <button
             type="button"
             className="fmail-chat-btn"
@@ -360,7 +371,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title">知识卡片（{Number(meta.cardCount ?? cards.length)}）</h4>
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row"><IconCard size={14} /><span>知识卡片（{Number(meta.cardCount ?? cards.length)}）</span></h4>
           <div className="fmail-chat-card-actions">
             <span className="fmail-chat-card-meta">规则 {Number(meta.ruleCount ?? 0)} 条</span>
             <button

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconCompose, IconMaximize, IconMinimize, IconSend, IconX } from './icons.tsx';
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
 import { applySignatureToText, SIGNATURE_DELIMITER, stripSignatureFromText } from '../domain/signature.mjs';
@@ -587,7 +588,7 @@ export function Compose({
     >
       <div className="fmail-compose-head">
         <div className="fmail-compose-title-group">
-          <h2 className="fmail-title">{composeTitle}</h2>
+          <h2 className="fmail-title fmail-title-brand"><IconCompose size={15} /><span>{composeTitle}</span></h2>
         </div>
         <div className="fmail-topbar-right">
           <select
@@ -620,17 +621,19 @@ export function Compose({
           </select>
           <button
             type="button"
-            className="fmail-btn fmail-btn-compact fmail-compose-expand-btn"
+            className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-compose-expand-btn"
             aria-pressed={fullscreen}
             onClick={() => setFullscreen((prev) => !prev)}
           >
-            {fullscreen ? '退出全屏' : '全屏'}
+            {fullscreen ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
+            <span>{fullscreen ? '退出全屏' : '全屏'}</span>
           </button>
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
+          <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
             {saving ? '保存中…' : '保存草稿'}
           </button>
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={saving || submitting} onClick={() => void handleCollapse()}>
-            收起
+          <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting} onClick={() => void handleCollapse()}>
+            <IconX size={13} />
+            <span>收起</span>
           </button>
         </div>
       </div>
@@ -827,7 +830,8 @@ export function Compose({
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void handleSend()}
           >
-            发送
+            <IconSend size={13} />
+            <span>发送</span>
           </button>
         </div>
       </div>

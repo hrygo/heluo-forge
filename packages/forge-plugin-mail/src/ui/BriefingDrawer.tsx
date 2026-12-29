@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconBriefing, IconSend, IconSparkles } from './icons.tsx';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
@@ -172,7 +173,10 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
       <div className="fmail-wb-drawer" ref={drawerRef} tabIndex={-1} data-testid="fmail-briefing-drawer">
         <div className="fmail-wb-card-head fmail-wb-head-top">
           <div>
-            <h3 className="fmail-wb-card-title">邮件晨报</h3>
+            <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+              <IconBriefing size={16} />
+              <span>邮件晨报</span>
+            </h3>
             <p className="fmail-wb-item-meta">本地即时汇总，不消耗模型额度 · 自动排除垃圾与未判级邮件</p>
           </div>
           <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
@@ -192,11 +196,13 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
               </option>
             ))}
           </select>
-          <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={running} onClick={() => void handleRunPersist()}>
-            {running ? '生成中…' : '生成新一期晨报'}
+          <button type="button" className="fmail-btn" data-variant="accent" disabled={running} onClick={() => void handleRunPersist()}>
+            <IconSparkles size={13} />
+            <span>{running ? '生成中…' : '生成新一期晨报'}</span>
           </button>
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
-            填入对话草稿深挖
+          <button type="button" className="fmail-btn" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
+            <IconSend size={13} />
+            <span>填入对话草稿深挖</span>
           </button>
         </div>
 

@@ -772,7 +772,7 @@ test('D-01 & D-09 regression: Cmd/Ctrl+Enter only saves draft, floating compose 
 
   const panel = renderer.root.find((n) => n.props.className === 'fmail-compose-panel');
   assert.equal(panel.props['data-fullscreen'], 'false');
-  assert.ok(renderer.root.find((n) => n.type === 'h2').props.children === '全部回复');
+  assert.equal(buttonText(renderer.root.find((n) => n.type === 'h2')), '全部回复');
   assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-bcc').length, 0, 'reply_all with Cc must not auto-expand empty Bcc');
   assert.ok(renderer.root.findAll((n) => typeof n.props.children === 'string' && n.props.children.includes('修订')).length === 0);
   const warnBanner = renderer.root.findByProps({ 'data-testid': 'fmail-compose-presend-warnings' });
@@ -841,7 +841,7 @@ test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long
       onSelect: () => {},
     }));
   });
-  const triggerText = r.root.findByType('button').findByType('span').props.children;
+  const triggerText = buttonText(r.root.findByType('button'));
   assert.equal(triggerText, '已发送');
   await act(async () => r.unmount());
 

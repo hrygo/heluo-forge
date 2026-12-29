@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconBookRules, IconCard, IconPlus } from './icons.tsx';
 import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
 import { TemplatesPanel } from './TemplatesPanel.tsx';
 import type { MailSharedStore } from './types.ts';
@@ -149,38 +150,49 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-knowledge-workbench">
       <div className="fmail-wb-inner">
-        <div className="fmail-workspace-tabs" role="tablist" aria-label="知识与规则切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'cards'}
-            className="fmail-workspace-tab"
-            data-active={subTab === 'cards' ? 'true' : 'false'}
-            onClick={() => setSubTab('cards')}
-          >
-            知识卡片
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'rules'}
-            className="fmail-workspace-tab"
-            data-active={subTab === 'rules' ? 'true' : 'false'}
-            onClick={() => setSubTab('rules')}
-          >
-            优先级规则
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'templates'}
-            className="fmail-workspace-tab"
-            data-active={subTab === 'templates' ? 'true' : 'false'}
-            onClick={() => setSubTab('templates')}
-          >
-            办公模板
-          </button>
-        </div>
+        <header className="fmail-page-header">
+          <div className="fmail-page-header-left">
+            <span className="fmail-page-icon" aria-hidden="true"><IconBookRules size={18} /></span>
+            <div className="fmail-page-title-group">
+              <h3 className="fmail-page-title">知识与规则</h3>
+              <p className="fmail-page-subtitle">管理邮件知识卡片、优先级分诊规则与可复用办公模板</p>
+            </div>
+          </div>
+          <div className="fmail-page-header-actions">
+            <div className="fmail-workspace-tabs" role="tablist" aria-label="知识与规则切换">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'cards'}
+                className="fmail-workspace-tab"
+                data-active={subTab === 'cards' ? 'true' : 'false'}
+                onClick={() => setSubTab('cards')}
+              >
+                知识卡片
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'rules'}
+                className="fmail-workspace-tab"
+                data-active={subTab === 'rules' ? 'true' : 'false'}
+                onClick={() => setSubTab('rules')}
+              >
+                优先级规则
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'templates'}
+                className="fmail-workspace-tab"
+                data-active={subTab === 'templates' ? 'true' : 'false'}
+                onClick={() => setSubTab('templates')}
+              >
+                办公模板
+              </button>
+            </div>
+          </div>
+        </header>
 
         {subTab === 'rules' ? (
           <PriorityRulesPanel store={store} />
@@ -190,7 +202,10 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
           <section className="fmail-wb-card">
             <div className="fmail-wb-card-head">
               <div>
-                <h3 className="fmail-wb-card-title">邮件知识卡片</h3>
+                <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+                  <IconCard size={15} />
+                  <span>邮件知识卡片</span>
+                </h3>
                 <p className="fmail-wb-item-meta">知识卡片经确认后，方可被对话检索引用；编辑已确认卡片将退回草稿，需重新确认。</p>
               </div>
               <div className="fmail-batch-actions">
@@ -235,7 +250,10 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
               </div>
               <textarea className="fmail-wb-textarea" placeholder="核心结论或背景摘要…" aria-label="核心摘要" value={summary} onChange={(e) => setSummary(e.target.value)} />
               <div className="fmail-batch-actions">
-                <button type="submit" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={busy}>新建草稿</button>
+                <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
+                  <IconPlus size={13} />
+                  <span>新建草稿</span>
+                </button>
               </div>
             </form>
 
@@ -252,7 +270,12 @@ export function KnowledgeWorkbench({ store, onOpenMessage }: KnowledgeWorkbenchP
                 && (kindFilter === 'all' || c.kind === kindFilter)
               ));
               if (visibleCards.length === 0) {
-                return <p className="fmail-wb-item-meta">{cards.length === 0 ? '尚未沉淀知识卡片。' : '当前筛选条件下无匹配卡片。'}</p>;
+                return (
+                  <div className="fmail-wb-empty">
+                    <IconCard size={26} className="fmail-empty-icon" />
+                    <span>{cards.length === 0 ? '尚未沉淀知识卡片' : '当前筛选条件下无匹配卡片'}</span>
+                  </div>
+                );
               }
               return (
               <ul className="fmail-wb-list" role="list">

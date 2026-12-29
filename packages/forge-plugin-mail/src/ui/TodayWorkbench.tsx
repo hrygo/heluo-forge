@@ -1,4 +1,15 @@
 import * as React from 'react';
+import {
+  IconAlertTriangle,
+  IconBriefing,
+  IconCheckCircle,
+  IconHourglass,
+  IconMail,
+  IconRefresh,
+  IconSend,
+  IconSunFocus,
+  IconTrackReceipt,
+} from './icons.tsx';
 import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
 interface TodoItem {
@@ -344,7 +355,10 @@ export function TodayWorkbench({
   const renderCommitmentsList = (list: MailCommitmentItem[], heading: string) => (
     <section className="fmail-wb-card" aria-label={heading}>
       <div className="fmail-wb-card-head">
-        <h4 className="fmail-wb-card-title">{heading}（{list.length}）</h4>
+        <h4 className="fmail-wb-card-title fmail-wb-card-title-row">
+          <IconTrackReceipt size={15} />
+          <span>{heading}（{list.length}）</span>
+        </h4>
         {heading === '外发派单与回执追踪' ? (
           <button
             type="button"
@@ -395,7 +409,10 @@ export function TodayWorkbench({
         </form>
       ) : null}
       {list.length === 0 ? (
-        <p className="fmail-wb-item-meta">当前无待追踪的外发派单。</p>
+        <div className="fmail-wb-empty">
+          <IconTrackReceipt size={24} className="fmail-empty-icon" />
+          <span>当前无待追踪的外发派单</span>
+        </div>
       ) : (
         <ul className="fmail-wb-list" role="list">
           {list.map((item) => (
@@ -502,15 +519,18 @@ export function TodayWorkbench({
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-today-workbench">
       <div className="fmail-wb-inner">
-        <div className="fmail-wb-card-head">
-          <div>
-            <h3 className="fmail-wb-card-title">今日聚焦</h3>
-            <p className="fmail-wb-item-meta">
-              {data?.briefingSummary.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
-              {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
-            </p>
+        <header className="fmail-page-header">
+          <div className="fmail-page-header-left">
+            <span className="fmail-page-icon" aria-hidden="true"><IconSunFocus size={18} /></span>
+            <div className="fmail-page-title-group">
+              <h3 className="fmail-page-title">今日聚焦</h3>
+              <p className="fmail-page-subtitle">
+                {data?.briefingSummary.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
+                {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
+              </p>
+            </div>
           </div>
-          <div className="fmail-batch-actions">
+          <div className="fmail-page-header-actions">
             <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
               {([
                 ['today', `今天 ${todayTodos.length + (data?.focusMessages.length ?? 0)}`],
@@ -530,12 +550,16 @@ export function TodayWorkbench({
                 </button>
               ))}
             </div>
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>晨报</button>
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={loading} onClick={() => void loadToday()}>
-              {loading ? '刷新中…' : '刷新'}
+            <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" onClick={onOpenBriefing}>
+              <IconBriefing size={13} />
+              <span>晨报</span>
+            </button>
+            <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={loading} onClick={() => void loadToday()}>
+              <IconRefresh size={13} />
+              <span>{loading ? '刷新中…' : '刷新'}</span>
             </button>
           </div>
-        </div>
+        </header>
 
         {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
@@ -550,7 +574,10 @@ export function TodayWorkbench({
         {subTab === 'today' && pendingConfirmations.length > 0 ? (
           <section className="fmail-wb-card fmail-warning-banner" role="alert" data-testid="fmail-today-pending-confirmations">
             <div className="fmail-wb-card-head">
-              <h4 className="fmail-wb-card-title">待人工确认发送（{pendingConfirmations.length}）</h4>
+              <h4 className="fmail-wb-card-title fmail-wb-card-title-row">
+                <IconAlertTriangle size={15} />
+                <span>待人工确认发送（{pendingConfirmations.length}）</span>
+              </h4>
             </div>
             <ul className="fmail-wb-list" role="list">
               {pendingConfirmations.map((c) => (
@@ -574,19 +601,31 @@ export function TodayWorkbench({
 
         <div className="fmail-wb-grid">
           <div className="fmail-wb-stat">
-            <span className="fmail-wb-stat-label">未读正常邮件</span>
+            <div className="fmail-wb-stat-head">
+              <span className="fmail-wb-stat-label">未读正常邮件</span>
+              <IconMail size={14} />
+            </div>
             <span className="fmail-wb-stat-value" data-tone={unreadCleanCount > 0 ? 'accent' : undefined}>{unreadCleanCount}</span>
           </div>
           <div className="fmail-wb-stat">
-            <span className="fmail-wb-stat-label">等待回执派单</span>
+            <div className="fmail-wb-stat-head">
+              <span className="fmail-wb-stat-label">等待回执派单</span>
+              <IconHourglass size={14} />
+            </div>
             <span className="fmail-wb-stat-value" data-tone={outstandingCount > 0 ? 'warn' : undefined}>{outstandingCount}</span>
           </div>
           <div className="fmail-wb-stat">
-            <span className="fmail-wb-stat-label">活跃待办</span>
+            <div className="fmail-wb-stat-head">
+              <span className="fmail-wb-stat-label">活跃待办</span>
+              <IconCheckCircle size={14} />
+            </div>
             <span className="fmail-wb-stat-value" data-tone={openTodoCount > 0 ? 'accent' : undefined}>{openTodoCount}</span>
           </div>
           <div className="fmail-wb-stat">
-            <span className="fmail-wb-stat-label">待处理发送</span>
+            <div className="fmail-wb-stat-head">
+              <span className="fmail-wb-stat-label">待处理发送</span>
+              <IconSend size={14} />
+            </div>
             <span className="fmail-wb-stat-value" data-tone={pendingSendsCount > 0 ? 'danger' : undefined}>{pendingSendsCount}</span>
           </div>
         </div>
