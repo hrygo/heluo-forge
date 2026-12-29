@@ -91,11 +91,16 @@ test('retired accepted stream option is ignored in existing profiles', () => {
   }
 });
 
-test('retired RP sign-out keys are refused by name instead of reading as local sign-out', () => {
+test('retired RP sign-out keys are ignored with a warning instead of failing startup', (t) => {
+  const warnings = [];
+  t.mock.method(console, 'warn', (message) => warnings.push(String(message)));
   for (const key of ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri']) {
+    warnings.length = 0;
     const result = validateConfig({ [key]: 'synthetic-retired-sentinel' });
-    assert.ok('issues' in result, key);
-    assert.deepEqual(result.issues.map(({ path }) => path), [[key]]);
+    assert.ok('value' in result, key);
+    assert.equal(Object.hasOwn(result.value, key), false, key);
+    assert.equal(warnings.length, 1, key);
+    assert.ok(warnings[0].includes(key), key);
   }
 });
 
