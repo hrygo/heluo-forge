@@ -1,10 +1,9 @@
 import * as React from 'react';
+import { AvatarBadge, CanvasWorkbench, CountText, PluginPageShell, SettingsCard, WorkspaceState, type BannerItem, type WorkspaceStateKind } from '@heluo/forge-ui/patterns';
+import { isImeEvent } from '@heluo/forge-ui/runtime';
 import type { MeetingEngine, Notice, Snapshot } from './room.ts';
 
 const h = React.createElement;
-
-/** The Host's translate for this plugin's namespace: a key of the dictionaries, with `{name}` placeholders filled from `params`. */
-export type Translate = (key: string, params?: Record<string, unknown>) => string;
 
 /** The panel of the sidebar entry; the slot's key. */
 export const PANEL_ID = 'meeting';
@@ -26,12 +25,48 @@ export function lobbyStatus(state: Snapshot, t: Translate): string {
   return t(`lobby.${state.lobby}`);
 }
 
+/** The Host's translate for this plugin's namespace: a key of the dictionaries, with `{name}` placeholders filled from `params`. */
+export type Translate = (key: string, params?: Record<string, unknown>) => string;
+
 export function NoticeView({ notice, t }: { notice: Notice | null; t: Translate }) {
   if (notice === null) return null;
   return h('p', {
     className: `fmeet-notice fmeet-notice-${notice.tone}`,
     role: notice.tone === 'error' ? 'alert' : 'status',
   }, t(`notice.${notice.code}`, notice.params));
+}
+
+/** The notice as one line for the page shell's banner place, under its top bar; nothing is said, nothing shows. */
+export function noticeBanner(notice: Notice | null, t: Translate): BannerItem | null {
+  if (notice === null) return null;
+  return {
+    id: notice.code,
+    level: notice.tone === 'error' ? 'p2' : 'p4',
+    message: t(`notice.${notice.code}`, notice.params),
+  };
+}
+
+/** The status dot, by how things stand. */
+type Tone = 'idle' | 'ok' | 'live' | 'warn';
+
+function Dot({ tone }: { tone: Tone }) {
+  return h('span', { className: 'fmeet-dot', 'data-tone': tone, 'aria-hidden': true });
+}
+
+/** How the page says a lobby that can neither start nor join a meeting is held up; null when nothing holds it up. */
+function blockedKind(lobby: Snapshot['lobby']): WorkspaceStateKind | null {
+  switch (lobby) {
+    case 'iam-required': return 'auth-required';
+    case 'config-incomplete': return 'unavailable';
+    case 'host-unavailable': return 'degraded';
+    case 'forbidden': return 'error';
+    default: return null;
+  }
+}
+
+/** Whether the lobby lets a meeting start or be joined. */
+function lobbyBlocked(state: Snapshot): boolean {
+  return blockedKind(state.lobby) !== null;
 }
 
 interface LobbyActions {
@@ -43,7 +78,7 @@ interface LobbyActions {
   openSettings(): void;
 }
 
-/** The lobby, as a function of its state: start a meeting or join one. */
+/** The lobby, as a function of its state: start a meeting or join one, or what keeps it from either. */
 export function Lobby({ state, t, topic, code, canOpenSettings, actions }: {
   state: Snapshot;
   t: Translate;
@@ -52,46 +87,45 @@ export function Lobby({ state, t, topic, code, canOpenSettings, actions }: {
   canOpenSettings: boolean;
   actions: LobbyActions;
 }) {
+  const kind = blockedKind(state.lobby);
+  if (kind !== null) {
+    // Nothing can start until what is missing is there: the page says what, and the way past it.
+    return h('div', { className: 'fmeet-state' }, h(WorkspaceState, {
+      kind, title: lobbyStatus(state, t),
+      action: h('div', { className: 'fmeet-actions fmeet-state-actions' },
+        state.lobby === 'iam-required' && canOpenSettings
+          ? h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.openSettings }, t('action.open-settings'))
+          : null,
+        h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.recheck }, t('lobby.recheck'))),
+    }));
+  }
   const busy = state.busy !== '';
-  const settled = state.lobby === 'ready' || state.lobby === 'checking';
-  const blocked = state.lobby === 'iam-required' || state.lobby === 'config-incomplete' || state.lobby === 'host-unavailable' || state.lobby === 'forbidden';
-  return h('div', { className: 'fmeet-lobby' },
-    h('header', { className: 'fmeet-head' },
-      h('h1', { className: 'fmeet-title' }, t('title')),
-      h('p', { className: 'fmeet-status' + (settled ? '' : ' fmeet-status-warning'), role: 'status' }, lobbyStatus(state, t)),
-      state.lobby === 'iam-required' && canOpenSettings
-        ? h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.openSettings }, t('action.open-settings'))
-        : null,
-      blocked
-        ? h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.recheck }, t('lobby.recheck'))
-        : null,
-    ),
-    h(NoticeView, { notice: state.notice, t }),
-    h('section', { className: 'fmeet-card' },
-      h('h2', { className: 'fmeet-card-title' }, t('start.title')),
+  const disabled = busy || state.lobby !== 'ready';
+  return h(CanvasWorkbench, { size: 'sm' }, h('div', { className: 'fmeet-lobby' },
+    h(SettingsCard, { className: 'fmeet-card', title: t('start.title') },
       h('p', { className: 'fmeet-hint' }, t('start.hint')),
       h('input', {
         className: 'fmeet-input', value: topic, maxLength: 60, disabled: busy, 'aria-label': t('start.topic'), placeholder: t('start.topic'),
         onChange: (event: React.ChangeEvent<HTMLInputElement>) => actions.setTopic(event.currentTarget.value),
       }),
       h('div', { className: 'fmeet-actions' },
-        h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-primary', disabled: busy || !settled, onClick: actions.start },
-          state.busy === 'join' ? t('joining') : t('start.button'))),
-    ),
-    h('form', {
-      className: 'fmeet-card',
-      onSubmit: (event: React.FormEvent) => { event.preventDefault(); actions.join(); },
-    },
-    h('h2', { className: 'fmeet-card-title' }, t('join.title')),
-    h('input', {
-      className: 'fmeet-input', value: code, autoComplete: 'off', spellCheck: false, disabled: busy, 'aria-label': t('join.input'), placeholder: t('join.input'),
-      onChange: (event: React.ChangeEvent<HTMLInputElement>) => actions.setCode(event.currentTarget.value),
-    }),
-    h('div', { className: 'fmeet-actions' },
-      h('button', { type: 'submit', className: 'fmeet-btn fmeet-btn-primary', disabled: busy || !settled },
-        state.busy === 'join' ? t('joining') : t('join.button'))),
-    ),
-  );
+        h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-primary', disabled, onClick: actions.start },
+          state.busy === 'join' ? t('joining') : t('start.button')))),
+    h(SettingsCard, { className: 'fmeet-card', title: t('join.title') },
+      h('form', {
+        className: 'fmeet-form',
+        onSubmit: (event: React.FormEvent) => { event.preventDefault(); actions.join(); },
+      },
+      h('input', {
+        className: 'fmeet-input', value: code, autoComplete: 'off', spellCheck: false, disabled: busy, 'aria-label': t('join.input'), placeholder: t('join.input'),
+        onChange: (event: React.ChangeEvent<HTMLInputElement>) => actions.setCode(event.currentTarget.value),
+        // Enter that confirms an input method's candidate puts the word in the box; it does not send the form.
+        onKeyDown: (event: React.KeyboardEvent<HTMLInputElement>) => {
+          if (event.key === 'Enter' && isImeEvent(event.nativeEvent)) event.preventDefault();
+        },
+      }),
+      h('div', { className: 'fmeet-actions' },
+        h('button', { type: 'submit', className: 'fmeet-btn', disabled }, state.busy === 'join' ? t('joining') : t('join.button')))))));
 }
 
 /** The lobby with what the person typed, kept until the meeting is joined. */
@@ -114,6 +148,8 @@ export function LobbyView({ state, engine, t }: { state: Snapshot; engine: Meeti
 /** The picture: this side's own while it shares, else the one shared to it; a caption says which. */
 export function Stage({ state, engine, t }: { state: Snapshot; engine: MeetingEngine; t: Translate }) {
   const video = React.useRef<HTMLVideoElement | null>(null);
+  // The shape of the picture, as wide as a screen until the stream says its own.
+  const [ratio, setRatio] = React.useState(16 / 9);
   const local = state.localSharing ? engine.localStream() : null;
   const remote = state.localSharing ? null : engine.remoteStream();
   const stream = local ?? remote;
@@ -131,22 +167,35 @@ export function Stage({ state, engine, t }: { state: Snapshot; engine: MeetingEn
   else if (!state.media) caption = t('stage.unavailable');
   else caption = t('stage.empty');
   return h('div', { className: 'fmeet-stage' },
-    stream === null ? null : h('video', { ref: video, className: 'fmeet-video', autoPlay: true, playsInline: true, muted: true }),
-    h('p', { className: 'fmeet-caption' }, caption),
-  );
+    stream === null
+      // Without a picture the stage says what it waits for, where the picture will be.
+      ? h('div', { className: 'fmeet-stage-empty', role: 'status' },
+        h(MeetingIcon, { size: 40 }),
+        h('p', { className: 'fmeet-stage-empty-text' }, caption))
+      // The picture is sized to the stage in the shape of the stream, so no band of the stage shows in it.
+      : h('div', { className: 'fmeet-picture', style: { '--fmeet-ratio': String(ratio) } as React.CSSProperties },
+        h('video', {
+          ref: video, className: 'fmeet-video', autoPlay: true, playsInline: true, muted: true,
+          onLoadedMetadata: (event: React.SyntheticEvent<HTMLVideoElement>) => {
+            const element = event.currentTarget;
+            if (element.videoWidth > 0 && element.videoHeight > 0) setRatio(element.videoWidth / element.videoHeight);
+          },
+        }),
+        h('p', { className: 'fmeet-caption' }, caption)));
 }
 
 function People({ state, t }: { state: Snapshot; t: Translate }) {
   const sharing = (id: string): boolean =>
     (state.localSharing && id === state.me) || state.sharer?.id === id;
-  return h('section', { className: 'fmeet-people', 'aria-label': t('people') },
-    h('h2', { className: 'fmeet-card-title' }, `${t('people')} · ${t('people.count', { count: String(state.participants.length) })}`),
-    h('ul', { className: 'fmeet-people-list' }, ...state.participants.map((one) => h('li', { key: one.id, className: 'fmeet-person' },
-      h('span', { className: 'fmeet-person-name' }, one.name === '' ? t('people.unnamed') : one.name),
-      one.id === state.me ? h('span', { className: 'fmeet-tag' }, t('people.me')) : null,
-      sharing(one.id) ? h('span', { className: 'fmeet-tag' }, t('people.sharing')) : null,
-    ))),
-  );
+  return h('div', { className: 'fmeet-people', 'aria-label': t('people') },
+    h('ul', { className: 'fmeet-people-list' }, ...state.participants.map((one) => {
+      const name = one.name === '' ? t('people.unnamed') : one.name;
+      return h('li', { key: one.id, className: 'fmeet-person' },
+        h(AvatarBadge, { name, seed: one.id, size: 22 }),
+        h('span', { className: 'fmeet-person-name' }, name),
+        one.id === state.me ? h('span', { className: 'fmeet-tag' }, t('people.me')) : null,
+        sharing(one.id) ? h('span', { className: 'fmeet-tag fmeet-tag-sharing' }, t('people.sharing')) : null);
+    })));
 }
 
 interface RoomActions {
@@ -157,7 +206,12 @@ interface RoomActions {
   leave(): void;
 }
 
-/** The meeting, as a function of its state. */
+/** How many are in the meeting, in the words of the dictionary. */
+function peopleCount(state: Snapshot, t: Translate) {
+  return h(CountText, { value: state.participants.length, unit: t('people.count.unit') || undefined, className: 'fmeet-count' });
+}
+
+/** The meeting, as a function of its state: the picture, who is in it, and what may be done about it. */
 export function Room({ state, engine, t, showPeople, actions }: {
   state: Snapshot;
   engine: MeetingEngine;
@@ -167,34 +221,39 @@ export function Room({ state, engine, t, showPeople, actions }: {
 }) {
   const shareDisabled = state.busy !== '' || !state.media || state.connection !== 'connected';
   return h('div', { className: 'fmeet-room' },
-    h('header', { className: 'fmeet-head' },
-      h('div', null,
-        h('h1', { className: 'fmeet-title' }, state.meetingTitle === '' ? t('meeting.untitled') : state.meetingTitle),
-        h('p', { className: 'fmeet-subtitle' },
-          h('span', null, `${t('room.code')} `), h('span', { className: 'fmeet-code' }, state.roomId ?? '')),
-      ),
-      h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.copyInvite },
-        state.invite === 'copied' ? t('copy.copied') : t('copy.invite')),
-    ),
     state.invite === 'manual'
-      ? h('div', { className: 'fmeet-card' },
+      ? h('div', { className: 'fmeet-manual' },
         h('p', { className: 'fmeet-hint' }, t('copy.manual')),
-        h('input', { className: 'fmeet-input', readOnly: true, value: engine.inviteLink(), 'aria-label': t('copy.manual.label'), onFocus: (event: React.FocusEvent<HTMLInputElement>) => event.currentTarget.select() }),
-      )
+        h('input', { className: 'fmeet-input', readOnly: true, value: engine.inviteLink(), 'aria-label': t('copy.manual.label'), onFocus: (event: React.FocusEvent<HTMLInputElement>) => event.currentTarget.select() }))
       : null,
-    h(NoticeView, { notice: state.notice, t }),
     h(Stage, { state, engine, t }),
     showPeople ? h(People, { state, t }) : null,
-    h('footer', { className: 'fmeet-bar' },
-      state.localSharing
-        ? h('button', { type: 'button', className: 'fmeet-btn', disabled: state.busy === 'share', onClick: actions.stopShare }, t('share.stop'))
-        : h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-primary', disabled: shareDisabled, onClick: actions.share },
-          state.busy === 'share' ? t('share.starting') : t('share.start')),
-      h('button', { type: 'button', className: 'fmeet-btn', 'aria-pressed': showPeople, onClick: actions.togglePeople }, t('people')),
-      h('span', { className: 'fmeet-space' }),
-      h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.leave }, t('leave')),
+    h('div', { className: 'fmeet-controls' },
+      h('button', { type: 'button', className: 'fmeet-btn', 'aria-pressed': showPeople, onClick: actions.togglePeople },
+        t('people'), peopleCount(state, t)),
+      h('div', { className: 'fmeet-controls-end' },
+        state.localSharing
+          ? h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-danger', disabled: state.busy === 'share', onClick: actions.stopShare }, t('share.stop'))
+          : h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-primary', disabled: shareDisabled, onClick: actions.share },
+            state.busy === 'share' ? t('share.starting') : t('share.start')),
+        h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.leave }, t('leave')),
+      ),
     ),
   );
+}
+
+/** What the top bar of the page shows on the right: the meeting's code and the way to invite others. */
+export function MeetingTopbar({ state, engine, t }: { state: Snapshot; engine: MeetingEngine; t: Translate }) {
+  if (state.phase !== 'in-meeting') {
+    if (lobbyBlocked(state)) return null;
+    return h('p', { className: 'fmeet-status', role: 'status' },
+      h(Dot, { tone: state.lobby === 'ready' ? 'ok' : 'idle' }),
+      h('span', { className: 'fmeet-status-text' }, lobbyStatus(state, t)));
+  }
+  return h('div', { className: 'fmeet-topbar-group' },
+    h('span', { className: 'fmeet-code' }, `${t('room.code')} `, state.roomId ?? ''),
+    h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-sm', onClick: () => { void engine.copyInvite(); } },
+      state.invite === 'copied' ? t('copy.copied') : t('copy.invite')));
 }
 
 /** The meeting with what only the view keeps: whether the participants are listed. */
@@ -213,8 +272,9 @@ export function InMeetingView({ state, engine, t }: { state: Snapshot; engine: M
 }
 
 /**
- * What the sidebar opens: the lobby or the meeting, by the engine's state. The
- * lobby asks the Host who is signed in each time it is shown.
+ * What the sidebar opens, on the page shell every full-width panel of the Host
+ * shares: the lobby or the meeting, by the engine's state. The lobby asks the
+ * Host who is signed in each time it is shown.
  */
 export function MeetingPanel({ engine, t }: { engine: MeetingEngine; t: Translate }) {
   // The third argument is what a server render reads; the Host renders in the page, where the first two are all it uses.
@@ -223,6 +283,12 @@ export function MeetingPanel({ engine, t }: { engine: MeetingEngine; t: Translat
   React.useEffect(() => {
     if (!inMeeting) void engine.refreshAccount();
   }, [engine, inMeeting]);
-  return h('div', { className: 'fmeet-panel' },
-    inMeeting ? h(InMeetingView, { state, engine, t }) : h(LobbyView, { state, engine, t }));
+  const banner = noticeBanner(state.notice, t);
+  return h(PluginPageShell, {
+    className: 'fmeet-shell',
+    errorTitle: t('error.boundary'),
+    title: inMeeting ? (state.meetingTitle === '' ? t('meeting.untitled') : state.meetingTitle) : t('title'),
+    topbarTrailing: h(MeetingTopbar, { state, engine, t }),
+    banners: banner === null ? undefined : [banner],
+  }, inMeeting ? h(InMeetingView, { state, engine, t }) : h(LobbyView, { state, engine, t }));
 }

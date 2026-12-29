@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-043 |
 | 文档名称 | 小原 Work 插件统一 UI 框架与公共组件规范 |
-| 版本 | V1.0.0 |
+| 版本 | V1.0.1 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | 平台组（代拟） |
@@ -17,7 +17,7 @@
 | 确认日期 | 2026-12-29 |
 | 确认事项 | 确立 `@heluo/forge-ui` 三层零耦合架构、4 项核心 ADR、`--fui-*` 双主题语义令牌层、六类原生 UI 载体、公共组件规范与全仓静态 UI 注册表 |
 | 适用范围 | 小原 Work 全部新增及演进中的 `@heluo/forge-*` 浏览器侧 UI 插件，以及未来基于 L3 契约上架企业插件市场的独立插件 |
-| 最后更新 | 2026-12-29 |
+| 最后更新 | 2026-12-30 |
 | 门禁 | 新建或迁移前端插件时对照 `@heluo/forge-ui/testing` 8 项自动化门禁与 `scripts/lib/ui-registry.mjs` 全局注册表核验 |
 
 > 编制依据：基于三源只读实证调研——① 小原 Mail（Zy-Mail）功能视图、令牌体系、容器查询、`dsh-mail` 轻交互与 10 份 Vitest 设计守卫；② Heluo Forge 仓内 13 个带 UI 插件包的构建、样式、槽位与无障碍审计；③ DSH 客户端原生运行时 `PLATFORM_MODULES`、`ui-primitives`、`ui-dockkit`、`ui-theme`、`ui-layout` 与 `ui-slots` 源码契约（核验日期：2026-12-29，目标 DSH 基线统一锚定仓库根 [`.dsh-version`](../../.dsh-version)）。本文不修改 DSH 宿主本体，也不将构建期 SDK 变成新的运行时底座依赖。
@@ -176,7 +176,7 @@ flowchart TB
 
 ## 6. 全局静态注册表、共享构建预设与 8 项 CI 守卫
 
-1. **全局 UI 注册表（`scripts/lib/ui-registry.mjs` + `tests/ui-registry.test.mjs`）**：登记仓库全部 13 个带 UI 的包，校验 `settings.section` 唯一 `id`/`order`（`-10` `forge-iam`、`-5` `forge-my-stats`、`10` `forge-models`、`25` `skills-manager`、`26` `forge-experts`、`29` `devops-readiness`、`30` `forge-engineering`、`50` `gitee`、`55` `xiaoyuan`、`56` `forge-docs`、`58` `forge-mail`、`60` `devops`）、必配 `settings.section.icon`、`sidebar.panellist` 唯一 `id`/`order`（`2/20/25/30`）、`cssPrefixes` 基线登记与新增零撞名，以及所有 `document.head` `<style>` 注入必须具备 disposer 清理。
+1. **全局 UI 注册表（`scripts/lib/ui-registry.mjs` + `tests/ui-registry.test.mjs`）**：登记仓库全部 14 个带 UI 的包，校验 `settings.section` 唯一 `id`/`order`（`-10` `forge-iam`、`-5` `forge-my-stats`、`10` `forge-models`、`25` `skills-manager`、`26` `forge-experts`、`29` `devops-readiness`、`30` `forge-engineering`、`50` `gitee`、`55` `xiaoyuan`、`56` `forge-docs`、`58` `forge-mail`、`60` `devops`）、必配 `settings.section.icon`、`sidebar.panellist` 唯一 `id`/`order`（`2/3/20/25/30`）、`cssPrefixes` 基线登记与新增零撞名，以及所有 `document.head` `<style>` 注入必须具备 disposer 清理。
 2. **共享构建预设（`@heluo/forge-ui/build`）**：导出 `DSH_PLATFORM_EXTERNALS`、`normalizeBuildOutput`、`rewriteWebkitBackdropFallback`、`collectThirdPartyNotices`、`buildPluginClientBundle`、`checkGeneratedArtifacts`，消除各包复制粘贴构建脚本与自定义 JSX shim 漂移。
 3. **8 项可失败自动化守卫（`@heluo/forge-ui/testing`）**：
    - `assertLiveDswTokens`：仅允许实测活跃 `--dsw-*` / `--dsh-*` / `--fui-*` 变量；

@@ -27,6 +27,8 @@ function checkManifest(pkg) {
   for (const [name, version] of [['mediasoup-client', '3.18.3'], ['socket.io-client', '4.8.1']]) {
     assert.equal(pkg.devDependencies?.[name], version, `${name} is pinned to the version the web client locks`);
   }
+  // The interface is written on the repository's UI framework, which is inlined at build and ships inside the bundle.
+  assert.equal(pkg.devDependencies?.['@heluo/forge-ui'], 'workspace:*', 'the UI framework is a build-time dependency of the workspace');
   assert.equal(pkg.main, './src/index.mjs');
   assert.equal(pkg.icon, './icon.svg');
   assert.deepEqual(pkg.dsh, {
@@ -137,12 +139,16 @@ function clientContext({ settings, getThrows = false } = {}) {
 
 test('the client bundle registers its words, its style, the sidebar entry, the conversation entry, the bar and the main panel, and asks the Host for nothing but React', async () => {
   const { exported, required } = loadClientModule();
-  // One for each file that builds elements: the entry, the panel's views and the conversation's entry.
-  assert.deepEqual(required.sort(), ['react', 'react', 'react']);
-  assert.deepEqual(Object.keys(exported).sort(), ['NAMESPACE', 'PANEL_ORDER', 'accountSettingsOpener', 'apply', 'inject', 'meetingEngine']);
+  // One for each file that builds elements: the plugin's three and the framework's two.
+  assert.deepEqual(required.sort(), ['react', 'react', 'react', 'react', 'react']);
+  assert.deepEqual(Object.keys(exported).sort(), [
+    'CAPSULE_ORDER', 'Capsule', 'CloseIcon', 'ComposerEntry', 'InMeetingView', 'Lobby', 'LobbyView', 'MeetingIcon', 'MeetingPanel', 'MeetingTopbar', 'NAMESPACE', 'PANEL_ID', 'PLUGIN_ID',
+    'Room', 'SHARE_BAR_ORDER', 'SIDEBAR_PANEL_ORDER', 'STYLE_PLUGIN_CSS', 'ShareBar', 'ShareBarLayer', 'Stage',
+    'accountSettingsOpener', 'apply', 'createBarState', 'inject', 'injectMeetingStyles', 'lobbyStatus', 'meetingEngine', 'noticeBanner', 'pressCapsule', 'startAndShare',
+  ]);
   assert.deepEqual(exported.inject, ['slots', 'locale']);
   assert.equal(exported.NAMESPACE, 'forge-meeting');
-  assert.equal(exported.PANEL_ORDER, 3);
+  assert.equal(exported.SIDEBAR_PANEL_ORDER, 3);
   assert.equal(bundle.startsWith('window.__ModuleLoader__.load({ id: "@heluo/forge-plugin-meeting", factory: (require) => {\n'), true);
   assert.equal(bundle.endsWith('\nreturn module.exports;\n} });\n'), true);
 
@@ -199,7 +205,7 @@ test('the registered panel and entry render with the Host\x27s React without a d
   exported.apply(ctx);
   const [panel] = state.registrations;
   const html = renderToStaticMarkup(React.createElement(panel.component, panel.inject()));
-  assert.match(html, /^<div class="fmeet-panel"><div class="fmeet-lobby">/u);
+  assert.match(html, /^<div class="fui-shell fmeet-shell" data-fui-scope=""><header class="fui-topbar">/u, 'the panel stands on the page shell every panel of the Host shares');
   assert.ok(html.includes('forge-meeting:title'));
   assert.ok(html.includes('forge-meeting:lobby.checking'));
   assert.equal(html.includes('<svg'), false, 'the lobby has no picture');
@@ -240,8 +246,8 @@ test('the bundle keeps to its boundaries: no dialog boxes, no HTML of its own, n
   }
   // A home directory of a person's machine, under either of the two roots the supported systems use.
   assert.doesNotMatch(bundle, /\/(?:Users|home)\/[A-Za-z0-9._-]+\//u);
-  // The only module taken from outside is React; the two libraries are inside.
-  assert.deepEqual([...bundle.matchAll(/require\("([^"]+)"\)/gu)].map(([, id]) => id).sort(), ['react', 'react', 'react']);
+  // The only module taken from outside is React; the two libraries and the interface framework are inside.
+  assert.deepEqual([...bundle.matchAll(/require\("([^"]+)"\)/gu)].map(([, id]) => id).sort(), ['react', 'react', 'react', 'react', 'react']);
   for (const [name, version] of [['mediasoup-client', '3.18.3'], ['socket.io-client', '4.8.1']]) {
     assert.ok(read('lib', 'THIRD-PARTY-NOTICES.txt').includes(`${name}@${version}`), `the notices name ${name}`);
   }
@@ -257,6 +263,8 @@ test('P9 mutation proof: the shape guards fail when violated', () => {
   assert.throws(() => checkManifest(withPostinstall), /postinstall/u);
   const withRuntime = { ...manifest, dependencies: { 'socket.io-client': '4.8.1' } };
   assert.throws(() => checkManifest(withRuntime), /runtime dependencies/u);
+  const pinnedFramework = { ...manifest, devDependencies: { ...manifest.devDependencies, '@heluo/forge-ui': '0.1.0' } };
+  assert.throws(() => checkManifest(pinnedFramework), /build-time dependency/u);
   const withoutBundle = { ...manifest, files: manifest.files.filter((file) => file !== 'lib') };
   assert.throws(() => checkManifest(withoutBundle));
   const immediateOff = { ...manifest, dsh: { ...manifest.dsh, client: { ...manifest.dsh.client, immediately: false } } };

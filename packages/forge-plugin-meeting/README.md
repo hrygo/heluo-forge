@@ -36,9 +36,10 @@
 
 ## 开发
 
-- `src/*.mjs` 是 Host 半，`src/client/*.ts` 是 Client 半。Client 经 `scripts/build.mjs` 打成 `lib/client.js`，内含 `mediasoup-client 3.18.3` 与 `socket.io-client 4.8.1`，许可见 `lib/THIRD-PARTY-NOTICES.txt`；产物随源码入库。构建只去掉空白与注释，不改写语句与函数名。
+- `src/*.mjs` 是 Host 半，`src/client/*.ts` 是 Client 半。Client 写在仓库的界面框架 `@heluo/forge-ui` 上，经 `scripts/build.mjs`（调用框架的打包预设）打成 `lib/client.js`，内含界面框架、`mediasoup-client 3.18.3` 与 `socket.io-client 4.8.1`，许可见 `lib/THIRD-PARTY-NOTICES.txt`；产物随源码入库。构建只去掉空白与注释，不改写语句与函数名。
 - 改 Client 源码后运行 `pnpm build`。仓库根的 `pnpm check:static` 以 `check:meeting` 核对产物与源码一致并做类型检查。
-- `pnpm test` 运行包内用例，`pnpm typecheck` 做类型检查。
+- 界面：面板立在 `PluginPageShell` 上，样式只用框架的 `--fui-*` 语义令牌与本包的 `.fmeet-*` 类名；对话输入区的胶囊与小条渲染在外壳之外，根元素自带 `.fui-scope`。
+- `pnpm test` 运行包内用例，`pnpm typecheck` 做类型检查。界面用例跑在 `lib/client.js` 上，改 Client 源码后先 `pnpm build`；`test/design-tokens.test.mjs` 跑框架的 8 项界面守卫。
 - 对真实会议服务复跑引擎：在仓库根运行 `services/forge-desktop/node_modules/.bin/electron packages/forge-plugin-meeting/scripts/probe-meeting-service.mjs <服务地址>`。它用锁定的 Electron 起两个页面，各跑插件自己的引擎，完成发起、加入、两个方向的共享与观看、停止、离开，退出码 0 表示全部成立；需要服务端通告的媒体地址是页面能连到的地址。
 
 ## 已知限制

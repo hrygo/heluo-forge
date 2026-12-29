@@ -1,4 +1,6 @@
 import * as React from 'react';
+import { resolveQuickOverlayLayout, StatusPill } from '@heluo/forge-ui/patterns';
+import { isImeEvent } from '@heluo/forge-ui/runtime';
 import type { MeetingEngine, Snapshot } from './room.ts';
 import { MeetingIcon, NoticeView, lobbyStatus, type Translate } from './views.ts';
 
@@ -45,7 +47,10 @@ export function createBarState(): BarState {
   };
 }
 
-type Tone = 'idle' | 'ok' | 'live' | 'warn';
+/** How the meeting reads at a glance. */
+export type Tone = 'idle' | 'ok' | 'live' | 'warn';
+
+const PILL_TONE = { idle: 'neutral', ok: 'success', live: 'danger', warn: 'warn' } as const;
 
 /** What the capsule says of the meeting, how its dot reads, and whether a press would do anything. */
 function capsuleFace(state: Snapshot, t: Translate): { text: string; tone: Tone; disabled: boolean } {
@@ -73,6 +78,14 @@ export function pressCapsule(engine: MeetingEngine, bar: BarState): void {
   if (state.lobby === 'ready' && state.busy === '') void startAndShare(engine);
 }
 
+/** A cross, drawn the way the Host's icons are: a stroke in the colour around it. */
+export function CloseIcon() {
+  return h('svg', {
+    viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5,
+    strokeLinecap: 'round', 'aria-hidden': true, focusable: false,
+  }, h('path', { d: 'M4 4l8 8M12 4l-8 8' }));
+}
+
 export function Capsule({ state, t, expanded, actions }: {
   state: Snapshot;
   t: Translate;
@@ -80,13 +93,14 @@ export function Capsule({ state, t, expanded, actions }: {
   actions: { press(): void };
 }) {
   const face = capsuleFace(state, t);
+  // The capsule is rendered outside the panel: it carries the scope the framework's tokens are defined on.
   return h('button', {
-    type: 'button', className: 'fmeet-capsule', disabled: face.disabled, 'aria-expanded': expanded,
+    type: 'button', className: 'fui-scope fmeet-capsule', disabled: face.disabled, 'aria-expanded': expanded,
     title: face.text, onClick: actions.press,
   },
   h(MeetingIcon, { size: 14 }),
   h('span', null, face.text),
-  h('span', { className: 'fmeet-capsule-dot', 'data-tone': face.tone, 'aria-hidden': true }));
+  h('span', { className: 'fmeet-dot', 'data-tone': face.tone, 'aria-hidden': true }));
 }
 
 /** The capsule on the page: the meeting by the engine, the bar by its own state. */
@@ -128,16 +142,20 @@ export interface BarActions {
   close(): void;
 }
 
-const compact = 'fmeet-btn fmeet-btn-compact';
+const compact = 'fmeet-btn fmeet-btn-sm';
 
 /** The bar, as a function of the meeting's state: the meeting in a line, and what may be done about it. */
-export function ShareBar({ state, engine, t, canOpenSettings, canOpenPanel, actions }: {
+export function ShareBar({ state, engine, t, canOpenSettings, canOpenPanel, actions, showHint = true, maxHeight }: {
   state: Snapshot;
   engine: MeetingEngine;
   t: Translate;
   canOpenSettings: boolean;
   canOpenPanel: boolean;
   actions: BarActions;
+  /** Off on a short window, where the bar keeps to what can be done. */
+  showHint?: boolean;
+  /** The most the bar may take of the window, from the framework's budget; beyond it the bar scrolls. */
+  maxHeight?: number;
 }) {
   const inMeeting = state.phase === 'in-meeting';
   const settled = state.lobby === 'ready' || state.lobby === 'checking';
@@ -146,28 +164,31 @@ export function ShareBar({ state, engine, t, canOpenSettings, canOpenPanel, acti
     ? barState(state, t)
     : { text: lobbyStatus(state, t), tone: settled ? 'idle' : 'warn' };
   const shareDisabled = state.busy !== '' || !state.media || state.connection !== 'connected';
-  return h('div', { className: 'fmeet-sharebar', role: 'dialog', 'aria-label': t('title') },
+  return h('div', {
+    className: 'fmeet-sharebar', role: 'dialog', 'aria-modal': 'false', 'aria-label': t('title'),
+    style: maxHeight === undefined ? undefined : { maxHeight: `${maxHeight}px` },
+  },
     h('div', { className: 'fmeet-bar-head' },
-      h(MeetingIcon, { size: 16 }),
-      h('span', { className: 'fmeet-bar-title' }, t('title')),
-      inMeeting
-        ? h('span', { className: 'fmeet-bar-code' }, `${t('room.code')} `, h('span', { className: 'fmeet-code' }, state.roomId ?? ''))
-        : null,
-      h('span', { className: 'fmeet-capsule-dot', 'data-tone': status.tone, 'aria-hidden': true }),
-      h('span', { className: 'fmeet-bar-state' + (status.tone === 'warn' ? ' fmeet-status-warning' : ''), role: 'status' }, status.text),
-      h('span', { className: 'fmeet-space' }),
-      h('button', { type: 'button', className: 'fmeet-bar-close', 'aria-label': t('bar.close'), title: t('bar.close'), onClick: actions.close }, '×'),
-    ),
+      h('div', { className: 'fmeet-bar-line' },
+        h(MeetingIcon, { size: 16 }),
+        h('span', { className: 'fmeet-bar-title' }, t('title')),
+        h('span', { className: 'fmeet-space' }),
+        h('button', { type: 'button', className: `${compact} fmeet-btn-icon`, 'aria-label': t('bar.close'), title: t('bar.close'), onClick: actions.close }, h(CloseIcon))),
+      h('div', { className: 'fmeet-bar-line' },
+        h('span', { role: 'status' }, h(StatusPill, { tone: PILL_TONE[status.tone], label: status.text })),
+        inMeeting
+          ? h('span', { className: 'fmeet-code' }, `${t('room.code')} `, state.roomId ?? '')
+          : null)),
     h(NoticeView, { notice: state.notice, t }),
     inMeeting && state.invite === 'manual'
-      ? h('div', { className: 'fmeet-bar-manual' },
+      ? h('div', { className: 'fmeet-manual' },
         h('p', { className: 'fmeet-hint' }, t('copy.manual')),
         h('input', {
           className: 'fmeet-input', readOnly: true, value: engine.inviteLink(), 'aria-label': t('copy.manual.label'),
           onFocus: (event: React.FocusEvent<HTMLInputElement>) => event.currentTarget.select(),
         }))
       : null,
-    inMeeting
+    inMeeting && showHint
       ? h('p', { className: 'fmeet-hint' }, t('bar.hint'))
       : null,
     h('div', { className: 'fmeet-bar-actions' },
@@ -200,7 +221,16 @@ export function ShareBar({ state, engine, t, canOpenSettings, canOpenPanel, acti
     ));
 }
 
-/** The bar in the shell's overlay layer: nothing while it is closed; Escape closes it, and only then is the key listened for. */
+/** The height the bar's budget is worked out for: the window's, or a usual one where there is no window. */
+function windowHeight(): number {
+  return typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 720;
+}
+
+/**
+ * The bar in the shell's overlay layer: nothing while it is closed. Open, it
+ * keeps to the height budget the framework sets for what floats over the
+ * conversation input; Escape closes it, and only then is the key listened for.
+ */
 export function ShareBarLayer({ engine, bar, t, openPanel }: {
   engine: MeetingEngine;
   bar: BarState;
@@ -209,9 +239,20 @@ export function ShareBarLayer({ engine, bar, t, openPanel }: {
 }) {
   const state = React.useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   const open = React.useSyncExternalStore(bar.subscribe, bar.getOpen, bar.getOpen);
+  const [height, setHeight] = React.useState(windowHeight);
+  React.useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const onResize = () => setHeight(window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+    };
+  }, [open]);
   React.useEffect(() => {
     if (!open || typeof document === 'undefined') return;
     const onKey = (event: KeyboardEvent) => {
+      // A key of an input method is not for the bar.
+      if (isImeEvent(event)) return;
       if (event.key === 'Escape') bar.setOpen(false);
     };
     document.addEventListener('keydown', onKey, true);
@@ -220,21 +261,23 @@ export function ShareBarLayer({ engine, bar, t, openPanel }: {
     };
   }, [open, bar]);
   if (!open) return null;
-  return h('div', { className: 'fmeet-bar-layer' }, ShareBar({
-    state, engine, t,
-    canOpenSettings: engine.openAccountSettings !== undefined,
-    canOpenPanel: openPanel !== undefined,
-    actions: {
-      copyInvite: () => { void engine.copyInvite(); },
-      share: () => { void engine.share(); },
-      startShare: () => { void startAndShare(engine); },
-      stopShare: () => { void engine.stopShare(); },
-      // Leaving from the bar ends what the bar was opened for.
-      leave: () => { bar.setOpen(false); void engine.leave(); },
-      recheck: () => { void engine.refreshAccount(); },
-      openSettings: () => { engine.openAccountSettings?.(); },
-      openPanel: () => { openPanel?.(); },
-      close: () => { bar.setOpen(false); },
-    },
-  }));
+  const layout = resolveQuickOverlayLayout(height, state.notice === null ? 0 : 1);
+  return h('div', { className: 'fui-scope fmeet-bar-layer', 'data-tier': layout.tier },
+    h(ShareBar, {
+      state, engine, t, showHint: layout.tier === 'normal', maxHeight: layout.maxHeight,
+      canOpenSettings: engine.openAccountSettings !== undefined,
+      canOpenPanel: openPanel !== undefined,
+      actions: {
+        copyInvite: () => { void engine.copyInvite(); },
+        share: () => { void engine.share(); },
+        startShare: () => { void startAndShare(engine); },
+        stopShare: () => { void engine.stopShare(); },
+        // Leaving from the bar ends what the bar was opened for.
+        leave: () => { bar.setOpen(false); void engine.leave(); },
+        recheck: () => { void engine.refreshAccount(); },
+        openSettings: () => { engine.openAccountSettings?.(); },
+        openPanel: () => { openPanel?.(); },
+        close: () => { bar.setOpen(false); },
+      },
+    }));
 }

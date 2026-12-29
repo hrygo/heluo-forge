@@ -139,6 +139,19 @@ export const UI_REGISTRY = Object.freeze([
     requiresStyleDisposal: false,
   }),
   Object.freeze({
+    packageName: '@heluo/forge-plugin-meeting',
+    dir: 'packages/forge-plugin-meeting',
+    clientEntry: 'lib/client.js',
+    sourceFiles: Object.freeze(['src/client/index.ts']),
+    cssPrefixes: Object.freeze(['fmeet-']),
+    settingsSections: Object.freeze([]),
+    sidebarPanels: Object.freeze([
+      Object.freeze({ id: 'meeting', order: 3 }),
+    ]),
+    zIndexCeiling: 1000,
+    requiresStyleDisposal: true,
+  }),
+  Object.freeze({
     packageName: '@heluo/forge-plugin-skills-manager',
     dir: 'packages/forge-plugin-skills-manager',
     clientEntry: 'lib/client.js',

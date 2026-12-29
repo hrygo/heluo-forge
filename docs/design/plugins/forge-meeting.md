@@ -6,16 +6,16 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-044 |
 | 文档名称 | 小原会议插件（@heluo/forge-plugin-meeting）详细设计 |
-| 版本 | V0.3.0 |
+| 版本 | V0.4.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-29 |
+| 最后更新 | 2026-12-30 |
 | 门禁 | 设计：索引登记与评审；实机：已部署会议服务联调与三端桌面壳屏幕采集；发布：`plugin.meeting.serverUrl` 取值与内网手动开启（见 §11、§12） |
-| 模块状态 | 可用（Host 与 Client 已实现，包内离线用例 89 项通过，引擎已对同源码会议服务在本机实测；已部署会议服务联调与三端桌面壳采集待验，见[小原会议实现与验证记录](../verification/forge-meeting.md)） |
+| 模块状态 | 可用（Host 与 Client 已实现，包内离线用例 102 项通过，引擎已对同源码会议服务在本机实测；已部署会议服务联调与三端桌面壳采集待验，见[小原会议实现与验证记录](../verification/forge-meeting.md)） |
 
 > 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 锁定的 `0.3.0-rc.2` 为准。2026-12-25 在同版本安装产物中核验了客户端注册面（`slots` 的 `main` 键控全幅面板、`sidebar.panellist` 列表项、`layout.selectPanel` 与 `panelInfo`；`conversation.input.left` 与 `shell.overlay` 以邮件插件在同一版本的使用为准，本插件未在已安装的 Profile 里实测）与页面内容安全策略（宿主前端与桌面壳均未设置，渲染端可直连内网会议服务）；Host 侧 `webServer.register`、`connection.admit` 与 `forgeEnterpriseBase` 的用法取自同版本已在用的下游插件（[小原AI助手通道](forge-xiaoyuan.md)、[云文档接入](forge-docs.md)）。会议服务协议取自已部署服务端的源码与现有网页端（Socket.IO 信令与 mediasoup SFU），未在真实服务上验证的部分登记于 §12。
 >
@@ -77,13 +77,13 @@
 |---|---|
 | 形态 | 下游单安装单元：Host 插件（`src/index.mjs`，导出 `name: 'forge-meeting'`）+ Client 插件（`lib/client.js`），由 `cordis.patch.yml` 以 `cordis:group` 版本化企业底座装配门包住插件子行（`id: heluo-meeting`）；角色为 consumer，可经插件市场安装或随员工包交付 |
 | 运行位置 | Host 在本机 DSH Host 进程，只提供本机端点；Client 在渲染端，直接连接会议服务（WebSocket 信令与 SFU 媒体）。Host 不接触媒体与信令 |
-| 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Client 以 TypeScript 编写，经 `esbuild` 打成单个 `lib/client.js`，React 取自宿主（`require('react')`），不自带 React 副本 |
+| 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Client 以 TypeScript 编写，界面写在仓库的界面框架 `@heluo/forge-ui` 上（[CORP-DSH-DESIGN-043](../plugin-ui-framework.md)），经 `esbuild` 打成单个 `lib/client.js`：框架在构建期内联，React 取自宿主（`require('react')`），不自带 React 副本 |
 | 使用的 seam 或服务 | Host：`webServer`（本机端点，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection.authentication`（访问准入）、`forgeEnterpriseBase`（`meeting` 命名空间）、`iam`（`getSession()` 与 `getView()`）。Client：`slots`（`main` 面板、`sidebar.panellist`、`conversation.input.left` 与 `shell.overlay`）、`locale`、`layout` |
 | 配置与密钥来源 | 非密钥配置：发布配置文档 `plugin.meeting.serverUrl` → `enterprise-config.mjs` 声明 → `build-employee-package.mjs` 校验 → 员工包 `enterprise-config.json` → 底座 `forgeEnterpriseBase.meeting`。本插件不需要密钥 |
 | 不修改的核心 | 不改 DSH 宿主、企业底座、其他插件；不注册 Agent 工具、命令或设置页；不提供后台常驻进程 |
 | 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }`，其 `config:` 下挂插件子行，子行显式写中性 `config: {}`。代码侧 `inject` 只声明硬依赖 `webServer`、`connection`、`connection.authentication` 与 `forgeEnterpriseBase`；`apply()` 不返回业务对象，清理经 `ctx.effect` 注册 |
 
-**构建步骤的取舍**：仓库约定 Client 为单个注册 bundle；本插件需要打包 `mediasoup-client` 与 `socket.io-client` 两个运行依赖，无法以手写单文件维护，因此沿用技能管理器的做法——`src/client/` 下的 TypeScript 源码经包内 `scripts/build.mjs` 生成 `lib/client.js`（约 385 KB）与 `lib/THIRD-PARTY-NOTICES.txt`（所带第三方包的许可清单），`scripts/check-generated.mjs` 核对源码与产物一致，根 `check:static` 以 `check:meeting` 执行该核对与类型检查。构建只去掉空白与注释，不改写语句与函数名：第三方库的注释里带有形似内网地址的示例，而产物要过提交前的敏感扫描；保留函数名则让用户机器上的报错堆栈仍能指到出错的函数。构建产物随源码入库，出包不执行插件脚本。两个运行依赖只声明在 `devDependencies`，只进 Client bundle。
+**构建步骤的取舍**：仓库约定 Client 为单个注册 bundle；本插件需要打包 `mediasoup-client` 与 `socket.io-client` 两个运行依赖，无法以手写单文件维护，因此沿用技能管理器的做法——`src/client/` 下的 TypeScript 源码经包内 `scripts/build.mjs` 生成 `lib/client.js`（约 440 KB）与 `lib/THIRD-PARTY-NOTICES.txt`（所带第三方包的许可清单），`scripts/check-generated.mjs` 核对源码与产物一致，根 `check:static` 以 `check:meeting` 执行该核对与类型检查。构建只去掉空白与注释，不改写语句与函数名：第三方库的注释里带有形似内网地址的示例，而产物要过提交前的敏感扫描；保留函数名则让用户机器上的报错堆栈仍能指到出错的函数。打包与核对调用 `@heluo/forge-ui/build` 的预设（`buildPluginClientBundle`、`checkGeneratedArtifacts`），对外部模块的处理与产物规范由它定；本插件只追加「去空白与注释」一项。第三方声明由包内 `scripts/build-notices.mjs` 收集，不用预设自带的那一份：`socket.io-client` 的 `build/esm` 目录里带着一份版本号较旧的自述文件，框架的收集器停在这份文件上，会去找一份不存在的许可；两份收集器读取与脱敏的规则相同。构建产物随源码入库，出包不执行插件脚本。两个运行依赖与界面框架只声明在 `devDependencies`，只进 Client bundle。
 
 **对外导出面**（`package.json` `exports`）：`.`（Host 入口）、`./client`、`./config`、`./errors`、`./locale/*.json`、`./icon`。不导出会议引擎或内部状态。
 
@@ -135,7 +135,9 @@ Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-meeting', au
 | `sidebar.panellist` | 「小原会议」入口，打开全幅面板 | 只登记一项；设置页不另加入口 |
 | `conversation.input.left` | 「共享屏幕」胶囊（order 26，排在邮件胶囊之后）。未在会议时，一次点击发起会议并随即请求共享；会议中显示「会议中」或「共享中」与状态点，点击展开或收起小条；检查登录状态时不可点，登录或配置缺失时名称为「小原会议」并带警示点，点击说明缺什么 | 宿主没有这个槽位时不登记，其余入口不受影响；共享只在桌面壳内可用，普通浏览器里点击后由引擎给出「当前环境不支持」的提示 |
 | `shell.overlay` | 输入区上方的小条（order 85）：会议号、共享状态一句话、复制邀请链接、共享屏幕 / 停止共享、离开会议、展开面板、收起；不在会议时说明缺什么，并给出打开设置或重新检查 | 非阻塞：这一层不拦点击，只有小条本身可点；收起后不占位；Esc 收起，且只在展开时监听；位置沿用邮件快捷浮层对输入区的定位 |
-| `main`（键控全幅面板） | 大厅视图：显示当前企业账号、发起会议（可选主题）、按会议号或邀请链接加入；会中视图：会议主题与会议号、参会人员（可收起）、共享画面区、底部操作栏（共享屏幕 / 停止共享、复制邀请链接、参会人员、离开） | 只用 `--dsw-*` Design Token 与 `.fmeet-*` 类名；不用 `alert` / `confirm`；离开与停止共享是直接动作，不弹二次确认 |
+| `main`（键控全幅面板） | 立在界面框架的页面外壳（`PluginPageShell`）上：顶栏是标题与右侧信息，其下是横幅位。大厅：顶栏右侧显示当前企业账号，画布（`CanvasWorkbench`，760px）里并排两张卡片——发起会议（可选主题，主动作）与按会议号或邀请链接加入；大厅不能用时是一块居中说明，带「打开设置」或「重新检查」。会中：顶栏右侧是会议号与「复制邀请链接」，共享画面按流的比例铺在画面区里、下方压一行说明，再往下是参会人员（头像与姓名，可收起）与操作条（参会人员计数、共享屏幕 / 停止共享、离开） | 样式只用框架的 `--fui-*` 语义令牌与 `.fmeet-*` 类名；每页至多一个主动作；不用 `alert` / `confirm`；离开与停止共享是直接动作，不弹二次确认 |
+
+**界面框架的接入**：Client 以 `devDependencies` 引入 `@heluo/forge-ui`，面板用 `PluginPageShell`、`CanvasWorkbench`、`SettingsCard`、`WorkspaceState`、`CountText`、`AvatarBadge`，小条用 `StatusPill` 与 `resolveQuickOverlayLayout`（输入区上方浮层的三档高度预算），每个槽位入口包一层 `PluginErrorBoundary`，样式经 `injectPluginStyles` 以 `data-plugin-css` 注入并在卸载时移除。按钮、输入框与胶囊用本包的 `.fmeet-*` 类名写在框架令牌上，与邮件插件的做法相同：框架的基础控件门面在宿主之外没有外观，无法在离线用例里核对。对话输入区的胶囊与小条渲染在页面外壳之外，根元素自带 `.fui-scope`，令牌才有着落。包内 `test/design-tokens.test.mjs` 跑框架的 8 项界面守卫；插件登记在 `scripts/lib/ui-registry.mjs`（`sidebar.panellist` 的 `id` 为 `meeting`、`order` 为 3，类名前缀 `fmeet-`）。界面用例跑在构建产物 `lib/client.js` 上，测的就是随包发布的代码。
 
 会议引擎是 Client 模块级单例：用户切回对话或别的面板时连接、观看与共享保持，返回面板时恢复画面。胶囊、小条与面板读的是同一个引擎；小条是否展开由胶囊与小条共用的一个状态给出。
 
@@ -243,7 +245,8 @@ flowchart TD
 | 装配、准入与身份 | `apply()` 不返回业务对象、路由挂载与卸载、意图头、所有者 / 401 / 403 / 404 / 405 / 503、IAM 未登录与读取抛错时拒绝、显示名补取与会话变更、未配置时返回 `MEETING_CONFIG_INCOMPLETE`、日志不含员工字段 | `node --test test/host.test.mjs` |
 | 信令与 SFU | 请求串行与超时、`room-full`、入会应答与服务端 `error`、`new-producer` 去重与 `producer-closed`、连接通知、消费与恢复、生产与停止、打开失败不留半开的传输 | `node --test test/signaling.test.mjs test/sfu.test.mjs` |
 | 会议引擎 | 状态机（大厅、连接中、会中、重连中、离会）、单飞与重复提交、入会时已有共享者、共享忙碌、采集取消静默、仅 Electron 提供共享、断线重连后重新入会并重建媒体、身份复核失败自动离会 | `node --test test/engine.test.mjs` |
-| 客户端 | 左侧栏入口、对话输入区入口与小条的注册和渲染、大厅 / 会中 / 未登录 / 未配置渲染、胶囊与小条的状态和点击行为、文案键齐全、Design Token 与 `.fmeet-` 前缀 | `node --test test/client.test.mjs` |
+| 客户端 | 在构建产物上：左侧栏入口、对话输入区入口与小条的注册和渲染、大厅 / 会中 / 未登录 / 未配置渲染、输入法回车不提交、胶囊与小条的状态和点击行为、文案键齐全 | `node --test test/client.test.mjs` |
+| 界面守卫 | 框架的 8 项：只引用在用的宿主令牌、零裸色值、双主题 WCAG 对比度、几何与投影、样式注入的释放、悬停与减少动效、原生对话框与输入法、界面文案无内部术语；每项带一次变异证明 | `node --test test/design-tokens.test.mjs` |
 | 包形状 | 清单、补丁层、双语文案与详情页、图标、Client bundle 只依赖 `react` 且不含 `alert` / `innerHTML` / `window.open`、声明文件齐全、变更后用例确实失败 | `node --test test/package-shape.test.mjs` |
 | 生成产物与类型 | `lib/client.js` 与第三方声明同源码一致，TypeScript 无类型错误 | 仓库根 `node --run check:meeting`（`check:static` 的一部分） |
 | 真实会议服务 | 发起、按邀请链接加入、两个方向的共享与观看（真实编解码与 ICE）、共享互斥、停止、系统结束共享、离开与页面消失后的清理、非法会议号 | `services/forge-desktop/node_modules/.bin/electron packages/forge-plugin-meeting/scripts/probe-meeting-service.mjs <服务地址>` |

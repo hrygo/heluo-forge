@@ -164,6 +164,9 @@ importers:
         specifier: workspace:*
         version: link:../forge-enterprise-bundle
     devDependencies:
+      '@heluo/forge-ui':
+        specifier: workspace:*
+        version: link:../forge-ui
       '@types/node':
         specifier: 22.20.4
         version: 22.20.4
