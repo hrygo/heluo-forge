@@ -81,6 +81,7 @@ test('suppresses notification in foreground, shows in background, and reveals ma
   assert.equal(fx.notifications[0].shown, true);
   assert.equal(fx.notifications[0].options.title, '小原 Work · 等待确认');
   assert.equal(fx.notifications[0].options.body, '工具 bash 请求执行确认');
+  assert.equal(fx.notifications[0].options.timeoutType, 'never');
   assert.deepEqual(fx.dockBounces, ['informational']);
 
   // Clicking the notification restores and focuses the main window.
