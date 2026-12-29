@@ -2751,19 +2751,22 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
   assert.equal(fkConfirm.includes('重复投递'), false);
   await act(async () => r.unmount());
 
-  // P1-5 & P1-4: lazy unsaved draft never writes empty backup key and sends explicit includeSignature.
+  // P1-5 & P1-4 & P2 #4: lazy unsaved draft uses stable account-scoped backup key (never empty key),
+  // supports recovery across reopen, clears orphan backup on save, and sends explicit includeSignature.
   const sentBodies = [];
+  const unsavedKey = 'fmail_draft_backup:unsaved:acc_lazy_1';
+  const lazyStore = {
+    getSnapshot: () => ({ bootstrap: { account: { accountId: 'acc_lazy_1', email: addr('alice') }, auth: { email: addr('alice') }, settings: { signatureText: 'Alice Sig', undoDelayMs: 4500 } } }),
+    apiFetch: async (path, init = {}) => {
+      if (init.body) sentBodies.push({ path, body: JSON.parse(init.body) });
+      return { ok: true, status: 201, data: { draftId: 'dr_new_1', revision: 1, draftDigest: 'sha256:n' } };
+    },
+    announce: () => {},
+  };
   await act(async () => {
     r = TestRenderer.create(React.createElement(ui.Compose, {
       draft: { ...draft, draftId: '', revision: 0, to: [addr('bob')], subject: '无签名', text: '', draftDigest: '' },
-      store: {
-        getSnapshot: () => ({ bootstrap: { auth: { email: addr('alice') }, settings: { signatureText: 'Alice Sig', undoDelayMs: 4500 } } }),
-        apiFetch: async (path, init = {}) => {
-          if (init.body) sentBodies.push({ path, body: JSON.parse(init.body) });
-          return { ok: true, status: 201, data: { draftId: 'dr_new_1', revision: 1, draftDigest: 'sha256:n' } };
-        },
-        announce: () => {},
-      },
+      store: lazyStore,
       onClose: () => {},
       onJobCreated: () => {},
     }));
@@ -2772,13 +2775,71 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
     r.root.findByProps({ 'aria-label': '邮件正文' }).props.onChange({ target: { value: '正文无签名' } });
   });
   assert.equal(mem.has('fmail_draft_backup:'), false, 'lazy draft must never write empty sessionStorage backup key');
+  assert.equal(mem.has(unsavedKey), true, 'lazy draft must persist under stable account-scoped backup key');
+  await act(async () => r.unmount());
+
+  // Reopen blank new compose -> restore banner appears, restores text/subject, and save clears both backup keys.
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Compose, {
+      draft: { ...draft, draftId: '', revision: 0, to: [], subject: '', text: '', draftDigest: '' },
+      store: lazyStore,
+      onClose: () => {},
+      onJobCreated: () => {},
+    }));
+  });
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-compose-restore-banner' }));
+  await act(async () => { buttonByText(r, '恢复本地暂存').props.onClick(); });
+  assert.equal(r.root.findByProps({ 'aria-label': '邮件正文' }).props.value, '正文无签名');
+  assert.equal(r.root.findByProps({ placeholder: '填写邮件主题' }).props.value, '无签名');
   await act(async () => {
     await buttonByText(r, '保存草稿').props.onClick();
     await settle();
   });
+  assert.equal(mem.has(unsavedKey), false, 'saving must clear unsaved local backup key');
+  assert.equal(mem.has('fmail_draft_backup:dr_new_1'), false, 'saving must clear target draft backup key');
   const postDraft = sentBodies.find((c) => c.path === '/drafts');
   assert.ok(postDraft);
   assert.equal(postDraft.body.includeSignature, false);
+  await act(async () => r.unmount());
+
+  // P3 #5: template preview defaults to insertText when body non-empty, switches to replaceText, and panel Escape only closes preview.
+  let tplEscapeClosed = 0;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Compose, {
+      draft: { ...draft, draftId: 'dr_tpl_prev', revision: 1, to: [addr('bob')], subject: '周报', text: '已有正文' },
+      store: {
+        apiFetch: async (path) => {
+          if (path === '/templates') {
+            return { ok: true, status: 200, data: { builtin: [{ id: 'tpl-dual', name: '双模式模板', description: '', source: 'builtin' }], custom: [] } };
+          }
+          if (path === '/templates/apply') {
+            return { ok: true, status: 200, data: { templateId: 'tpl-dual', subjectPrefix: '', text: '完整替换正文', replaceText: '完整替换正文', insertText: '插入片段内容' } };
+          }
+          return { ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:tp' } };
+        },
+        announce: () => {},
+      },
+      onClose: () => { tplEscapeClosed += 1; },
+      onJobCreated: () => {},
+    }));
+  });
+  const tplPrevSelect = r.root.findByProps({ 'aria-label': '套用办公模板' });
+  await act(async () => { tplPrevSelect.props.onFocus(); await settle(); });
+  await act(async () => { tplPrevSelect.props.onChange({ target: { value: 'tpl-dual' } }); await settle(); });
+  const prevBar = () => r.root.findByProps({ 'data-testid': 'fmail-template-preview-bar' });
+  assert.ok(textOf(prevBar()).includes('插入片段内容'), 'non-empty compose defaults to insert preview');
+  await act(async () => { buttonByText(r, '替换全文预览').props.onClick(); });
+  assert.ok(textOf(prevBar()).includes('完整替换正文'), 'switching preview shows replaceText');
+  await act(async () => {
+    r.root.find((n) => n.type === 'section' && n.props.className === 'fmail-compose-panel').props.onKeyDown({
+      key: 'Escape',
+      defaultPrevented: false,
+      nativeEvent: { isComposing: false },
+      preventDefault() {},
+    });
+  });
+  assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-template-preview-bar' }).length, 0, 'Escape dismisses template preview');
+  assert.equal(tplEscapeClosed, 0, 'Escape in preview must not collapse compose panel');
   await act(async () => r.unmount());
 
   // P1-6: panelActive=false disables document Escape listener.
@@ -3197,7 +3258,31 @@ test('PR #1415 review-fix UI regressions: relative fixed RecipientPicker menu, d
   assert.equal(doneUndoText.includes('已移出当前列表'), false, 'done item still in list must not claim removed');
   assert.equal(doneUndoText.includes('查看已归档'), false, 'done item must not show 查看已归档 button');
 
+  // Snooze m_u2, then switch back to m_u1 -> list undo bar must NOT claim 已移出当前列表 or 查看已归档.
+  await act(async () => {
+    buttonByText(r, '延后').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    const snoozeMenu = r.root.findByProps({ role: 'menu', 'aria-label': '选择延后时间' });
+    snoozeMenu.findAllByProps({ role: 'menuitem' })[0].props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    r.root.findByProps({ 'data-mail-row-id': 'm_u1' }).props.onClick();
+    await settle();
+  });
+  const snoozeUndoBar = r.root.findByProps({ 'data-testid': 'fmail-list-triage-undo-bar' });
+  const snoozeUndoText = textOf(snoozeUndoBar);
+  assert.equal(snoozeUndoText.includes('已延后'), true);
+  assert.equal(snoozeUndoText.includes('已移出当前列表'), false, 'snoozed item still in list must not claim removed');
+  assert.equal(snoozeUndoText.includes('查看已归档'), false, 'snoozed item must not show 查看已归档 button');
+
   // Archive m_u2, then switch back to m_u1 -> list undo bar MUST show（已移出当前列表）and 查看已归档.
+  await act(async () => {
+    r.root.findByProps({ 'data-mail-row-id': 'm_u2' }).props.onClick();
+    await settle();
+  });
   await act(async () => {
     buttonByText(r, '归档').props.onClick();
     await settle();

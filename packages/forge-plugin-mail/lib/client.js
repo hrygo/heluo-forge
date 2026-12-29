@@ -1234,7 +1234,14 @@ var RecipientPicker = React4.forwardRef(function RecipientPicker2({
     }
     if (typeof ResizeObserver === "function" && pickerWrapRef.current) {
       const ro = new ResizeObserver(updatePosition);
-      ro.observe(pickerWrapRef.current);
+      const observed = /* @__PURE__ */ new Set();
+      const rootEl = typeof pickerWrapRef.current.closest === "function" ? pickerWrapRef.current.closest(".fmail-root") : null;
+      for (const node of [pickerWrapRef.current, panelEl, rootEl]) {
+        if (node && !observed.has(node)) {
+          observed.add(node);
+          ro.observe(node);
+        }
+      }
       cleanups.push(() => ro.disconnect());
     }
     return () => {
@@ -1751,14 +1758,22 @@ function Compose({
   const [applyingTemplate, setApplyingTemplate] = React5.useState(false);
   const [pendingTemplate, setPendingTemplate] = React5.useState(null);
   const [templateUndo, setTemplateUndo] = React5.useState(null);
+  const [templatePreviewMode, setTemplatePreviewMode] = React5.useState("replace");
   const [viewMode, setViewMode] = React5.useState("write");
   const [includeSignature, setIncludeSignature] = React5.useState(() => initialDraft.text.includes(SIGNATURE_DELIMITER));
   const [builtinTemplates, setBuiltinTemplates] = React5.useState([]);
   const [customTemplates, setCustomTemplates] = React5.useState([]);
   const templatesLoadedRef = React5.useRef(false);
+  const unsavedBackupKey = React5.useMemo(() => {
+    const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId ?? "";
+    const scope = String(accountId || initialDraft.from || "default").trim().toLowerCase();
+    return `unsaved:${scope || "default"}`;
+  }, [initialDraft.from, store]);
+  const activeBackupKey = draftId || (initialDraft.kind === "new" ? unsavedBackupKey : "");
   const [pendingBackup, setPendingBackup] = React5.useState(() => {
-    if (!initialDraft.draftId) return null;
-    const existing = readDraftBackup(initialDraft.draftId);
+    const initKey = initialDraft.draftId || (initialDraft.kind === "new" ? unsavedBackupKey : "");
+    if (!initKey) return null;
+    const existing = readDraftBackup(initKey);
     if (!existing) return null;
     return sameFields(existing, fieldsOf(initialDraft)) ? null : existing;
   });
@@ -1805,21 +1820,24 @@ function Compose({
       templatesLoadedRef.current = false;
     });
   }, [store]);
+  const isBlankUnsaved = React5.useCallback((f) => f.to.length === 0 && f.cc.length === 0 && f.bcc.length === 0 && f.subject.trim() === "" && (f.text.trim() === "" || f.text === initialBodyRef.current), []);
   React5.useEffect(() => {
     if (sessionExpired) {
       clearDraftBackup(draftId);
+      clearDraftBackup(unsavedBackupKey);
       setPendingBackup(null);
       return;
     }
-    if (dirty && !pendingBackup) {
-      writeDraftBackup(draftId, { to, cc, bcc, subject, text });
+    if (dirty && !pendingBackup && activeBackupKey) {
+      const current = { to, cc, bcc, subject, text };
+      if (!draftId && isBlankUnsaved(current)) return;
+      writeDraftBackup(activeBackupKey, current);
     }
-  }, [bcc, cc, dirty, draftId, pendingBackup, sessionExpired, subject, text, to]);
+  }, [activeBackupKey, bcc, cc, dirty, draftId, isBlankUnsaved, pendingBackup, sessionExpired, subject, text, to, unsavedBackupKey]);
   function setStatus(message, tone = "idle") {
     setNotice(message);
     setNoticeTone(tone);
   }
-  const isBlankUnsaved = React5.useCallback((f) => f.to.length === 0 && f.cc.length === 0 && f.bcc.length === 0 && f.subject.trim() === "" && (f.text.trim() === "" || f.text === initialBodyRef.current), []);
   const saveDraft = React5.useCallback(async (fieldsToSave, silent = false) => {
     if (saving) return { ok: false, code: "BUSY" };
     setSaving(true);
@@ -1871,6 +1889,7 @@ function Compose({
         });
         setLastSavedLabel(formatSavedTime(Date.now()));
         setAutoSavePaused(false);
+        clearDraftBackup(unsavedBackupKey);
         if (effectiveDraftId) clearDraftBackup(effectiveDraftId);
         setPendingBackup(null);
         setStatus(silent ? "" : "\u5DF2\u4FDD\u5B58\u8349\u7A3F", silent ? "idle" : "success");
@@ -1882,7 +1901,7 @@ function Compose({
     } finally {
       if (mountedRef.current) setSaving(false);
     }
-  }, [draftId, includeSignature, initialDraft.kind, revision, saving, store]);
+  }, [draftId, includeSignature, initialDraft.kind, revision, saving, store, unsavedBackupKey]);
   React5.useEffect(() => {
     if (autoSavePaused) setAutoSavePaused(false);
   }, [to, cc, bcc, subject, text]);
@@ -1996,6 +2015,7 @@ function Compose({
         });
       } else {
         clearDraftBackup(targetDraftId);
+        clearDraftBackup(unsavedBackupKey);
         onJobCreated({
           id: res.data.sendJobId,
           state: res.data.state,
@@ -2026,6 +2046,7 @@ function Compose({
       );
       if (res.ok) {
         clearDraftBackup(draftId);
+        clearDraftBackup(unsavedBackupKey);
         setConfirmation(null);
         onJobCreated({
           id: res.data.sendJobId,
@@ -2066,6 +2087,8 @@ function Compose({
   async function handleDiscardDraft() {
     if (submitting || saving) return;
     if (!draftId) {
+      clearDraftBackup(unsavedBackupKey);
+      setPendingBackup(null);
       onClose();
       return;
     }
@@ -2080,6 +2103,7 @@ function Compose({
         return;
       }
       clearDraftBackup(draftId);
+      clearDraftBackup(unsavedBackupKey);
       onClose();
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -2181,6 +2205,7 @@ function Compose({
         const tplName = allTpls.find((t) => t.id === templateId)?.name ?? "\u529E\u516C\u6A21\u677F";
         const replaceText = typeof res.data.replaceText === "string" ? res.data.replaceText : res.data.text;
         const insertText = typeof res.data.insertText === "string" ? res.data.insertText : "";
+        setTemplatePreviewMode(insertText && text.trim() !== "" ? "insert" : "replace");
         setPendingTemplate({
           templateId,
           templateName: tplName,
@@ -2336,15 +2361,37 @@ ${snippet}` : snippet);
               "\u300D"
             ] }),
             /* @__PURE__ */ jsxs("span", { className: "fmail-batch-actions", children: [
+              pendingTemplate.insertText ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+                /* @__PURE__ */ jsx(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fmail-inline-link",
+                    "aria-pressed": templatePreviewMode === "insert",
+                    onClick: () => setTemplatePreviewMode("insert"),
+                    children: "\u63D2\u5165\u7247\u6BB5\u9884\u89C8"
+                  }
+                ),
+                /* @__PURE__ */ jsx(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fmail-inline-link",
+                    "aria-pressed": templatePreviewMode === "replace",
+                    onClick: () => setTemplatePreviewMode("replace"),
+                    children: "\u66FF\u6362\u5168\u6587\u9884\u89C8"
+                  }
+                )
+              ] }) : null,
               /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", "data-variant": "accent", disabled: !pendingTemplate.insertText, onClick: () => applyPendingTemplateChoice("insert"), children: "\u63D2\u5165 / \u8FFD\u52A0" }),
               /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", onClick: () => applyPendingTemplateChoice("replace"), children: "\u66FF\u6362\u6B63\u6587" }),
               /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", "data-variant": "ghost", onClick: () => setPendingTemplate(null), children: "\u53D6\u6D88" })
             ] })
           ] }),
-          /* @__PURE__ */ jsxs("pre", { className: "fmail-compose-preview-pre", children: [
-            pendingTemplate.replaceText.slice(0, 220),
-            pendingTemplate.replaceText.length > 220 ? "\u2026" : ""
-          ] })
+          /* @__PURE__ */ jsx("pre", { className: "fmail-compose-preview-pre", children: (() => {
+            const previewBody = templatePreviewMode === "insert" && pendingTemplate.insertText ? pendingTemplate.insertText : pendingTemplate.replaceText;
+            return `${previewBody.slice(0, 220)}${previewBody.length > 220 ? "\u2026" : ""}`;
+          })() })
         ] }) : null,
         templateUndo && !pendingTemplate ? /* @__PURE__ */ jsxs("div", { className: "fmail-compose-hint-bar", role: "status", "data-testid": "fmail-template-undo-bar", children: [
           /* @__PURE__ */ jsx("span", { children: "\u5DF2\u5957\u7528\u529E\u516C\u6A21\u677F\uFF0C\u5982\u9700\u8FD8\u539F\u539F\u6709\u6B63\u6587\u53EF\u7ACB\u5373\u64A4\u9500\u3002" }),
@@ -2363,7 +2410,7 @@ ${snippet}` : snippet);
                 type: "button",
                 className: "fmail-inline-link",
                 onClick: () => {
-                  clearDraftBackup(draftId);
+                  clearDraftBackup(activeBackupKey);
                   setPendingBackup(null);
                 },
                 children: "\u5FFD\u7565"

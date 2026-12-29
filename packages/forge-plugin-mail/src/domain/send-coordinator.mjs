@@ -178,6 +178,10 @@ export function resolveSendJob(db, {
          WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
       ).run(nowIso, nowIso, accountId, jobId);
       if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
+      db.prepare(
+        `UPDATE mail_send_confirmation SET state = 'cancelled'
+         WHERE account_id = ? AND draft_id = ? AND state = 'valid'`,
+      ).run(accountId, row.draft_id);
       appendAuditEvent(db, {
         at: nowIso,
         accountId,

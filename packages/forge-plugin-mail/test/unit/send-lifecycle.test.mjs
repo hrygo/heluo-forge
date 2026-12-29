@@ -575,9 +575,25 @@ test('EGM P1-1 & send-coordinator regressions: mark_sent evidence honesty, recon
       return { draftId: d.draftId, jobId: sub.sendJobId, revision: d.revision, digest: d.draftDigest };
     };
 
-    // P1-1 (a): reconcile after manual mark_sent must report evidence: null (never fabricate 'server_ack').
+    // P1-1 (a): reconcile after manual mark_sent must report evidence: null (never fabricate 'server_ack'),
+    // and mark_sent cancels lingering valid confirmation while excluding the draft from active unsent list.
     const markedJob = makeUnknown('k_p11_mark', 'Manual sent');
+    db.prepare(
+      `INSERT INTO mail_send_confirmation (
+         confirmation_id, account_id, draft_id, revision, digest,
+         protected_version, rule_set_version, challenges_json, state, expires_at, created_at
+       ) VALUES ('conf_mark_sent_1', 'acc_egm', ?, ?, ?, 1, ?, '[]', 'valid', ?, ?)`,
+    ).run(markedJob.draftId, markedJob.revision, markedJob.digest, RULE_VER, toIsoUtc(now + 600_000), toIsoUtc(now));
     resolveSendJob(db, { accountId: 'acc_egm', jobId: markedJob.jobId, resolution: 'mark_sent', confirm: true, clock });
+    assert.equal(
+      db.prepare("SELECT state FROM mail_send_confirmation WHERE confirmation_id = 'conf_mark_sent_1'").get().state,
+      'cancelled',
+    );
+    assert.equal(
+      listDrafts(db, { accountId: 'acc_egm', state: 'active' }).items.some((d) => d.draftId === markedJob.draftId),
+      false,
+      'mark_sent draft must not remain in active unsent drafts',
+    );
     const afterMark = await reconcileSendJob({
       db,
       accountId: 'acc_egm',

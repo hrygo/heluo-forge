@@ -197,7 +197,16 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     }
     if (typeof ResizeObserver === 'function' && pickerWrapRef.current) {
       const ro = new ResizeObserver(updatePosition);
-      ro.observe(pickerWrapRef.current);
+      const observed = new Set<Element>();
+      const rootEl = typeof pickerWrapRef.current.closest === 'function'
+        ? pickerWrapRef.current.closest('.fmail-root')
+        : null;
+      for (const node of [pickerWrapRef.current, panelEl, rootEl]) {
+        if (node && !observed.has(node)) {
+          observed.add(node);
+          ro.observe(node);
+        }
+      }
       cleanups.push(() => ro.disconnect());
     }
     return () => {

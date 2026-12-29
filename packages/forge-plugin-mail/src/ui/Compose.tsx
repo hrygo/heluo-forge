@@ -208,14 +208,22 @@ export function Compose({
     subjectPrefix: string;
   } | null>(null);
   const [templateUndo, setTemplateUndo] = React.useState<{ text: string; subject: string } | null>(null);
+  const [templatePreviewMode, setTemplatePreviewMode] = React.useState<'insert' | 'replace'>('replace');
   const [viewMode, setViewMode] = React.useState<'write' | 'preview'>('write');
   const [includeSignature, setIncludeSignature] = React.useState(() => initialDraft.text.includes(SIGNATURE_DELIMITER));
   const [builtinTemplates, setBuiltinTemplates] = React.useState<MailTemplateItem[]>([]);
   const [customTemplates, setCustomTemplates] = React.useState<MailTemplateItem[]>([]);
   const templatesLoadedRef = React.useRef(false);
+  const unsavedBackupKey = React.useMemo(() => {
+    const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId ?? '';
+    const scope = String(accountId || initialDraft.from || 'default').trim().toLowerCase();
+    return `unsaved:${scope || 'default'}`;
+  }, [initialDraft.from, store]);
+  const activeBackupKey = draftId || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
   const [pendingBackup, setPendingBackup] = React.useState<DraftBackupPayload | null>(() => {
-    if (!initialDraft.draftId) return null;
-    const existing = readDraftBackup(initialDraft.draftId);
+    const initKey = initialDraft.draftId || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
+    if (!initKey) return null;
+    const existing = readDraftBackup(initKey);
     if (!existing) return null;
     return sameFields(existing, fieldsOf(initialDraft)) ? null : existing;
   });
@@ -272,22 +280,6 @@ export function Compose({
     });
   }, [store]);
 
-  React.useEffect(() => {
-    if (sessionExpired) {
-      clearDraftBackup(draftId);
-      setPendingBackup(null);
-      return;
-    }
-    if (dirty && !pendingBackup) {
-      writeDraftBackup(draftId, { to, cc, bcc, subject, text });
-    }
-  }, [bcc, cc, dirty, draftId, pendingBackup, sessionExpired, subject, text, to]);
-
-  function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
-    setNotice(message);
-    setNoticeTone(tone);
-  }
-
   const isBlankUnsaved = React.useCallback((f: ComposeFields) => (
     f.to.length === 0
     && f.cc.length === 0
@@ -295,6 +287,25 @@ export function Compose({
     && f.subject.trim() === ''
     && (f.text.trim() === '' || f.text === initialBodyRef.current)
   ), []);
+
+  React.useEffect(() => {
+    if (sessionExpired) {
+      clearDraftBackup(draftId);
+      clearDraftBackup(unsavedBackupKey);
+      setPendingBackup(null);
+      return;
+    }
+    if (dirty && !pendingBackup && activeBackupKey) {
+      const current: ComposeFields = { to, cc, bcc, subject, text };
+      if (!draftId && isBlankUnsaved(current)) return;
+      writeDraftBackup(activeBackupKey, current);
+    }
+  }, [activeBackupKey, bcc, cc, dirty, draftId, isBlankUnsaved, pendingBackup, sessionExpired, subject, text, to, unsavedBackupKey]);
+
+  function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
+    setNotice(message);
+    setNoticeTone(tone);
+  }
 
   const saveDraft = React.useCallback(async (fieldsToSave: ComposeFields, silent = false) => {
     if (saving) return { ok: false as const, code: 'BUSY' };
@@ -347,6 +358,7 @@ export function Compose({
         });
         setLastSavedLabel(formatSavedTime(Date.now()));
         setAutoSavePaused(false);
+        clearDraftBackup(unsavedBackupKey);
         if (effectiveDraftId) clearDraftBackup(effectiveDraftId);
         setPendingBackup(null);
         setStatus(silent ? '' : '已保存草稿', silent ? 'idle' : 'success');
@@ -358,7 +370,7 @@ export function Compose({
     } finally {
       if (mountedRef.current) setSaving(false);
     }
-  }, [draftId, includeSignature, initialDraft.kind, revision, saving, store]);
+  }, [draftId, includeSignature, initialDraft.kind, revision, saving, store, unsavedBackupKey]);
 
   // Reset autosave backoff when the user edits any field.
   React.useEffect(() => {
@@ -485,6 +497,7 @@ export function Compose({
         });
       } else {
         clearDraftBackup(targetDraftId);
+        clearDraftBackup(unsavedBackupKey);
         onJobCreated({
           id: res.data.sendJobId,
           state: res.data.state,
@@ -516,6 +529,7 @@ export function Compose({
       );
       if (res.ok) {
         clearDraftBackup(draftId);
+        clearDraftBackup(unsavedBackupKey);
         setConfirmation(null);
         onJobCreated({
           id: res.data.sendJobId,
@@ -558,6 +572,8 @@ export function Compose({
   async function handleDiscardDraft() {
     if (submitting || saving) return;
     if (!draftId) {
+      clearDraftBackup(unsavedBackupKey);
+      setPendingBackup(null);
       onClose();
       return;
     }
@@ -572,6 +588,7 @@ export function Compose({
         return;
       }
       clearDraftBackup(draftId);
+      clearDraftBackup(unsavedBackupKey);
       onClose();
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -685,6 +702,7 @@ export function Compose({
         const tplName = allTpls.find((t) => t.id === templateId)?.name ?? '办公模板';
         const replaceText = typeof res.data.replaceText === 'string' ? res.data.replaceText : res.data.text;
         const insertText = typeof res.data.insertText === 'string' ? res.data.insertText : '';
+        setTemplatePreviewMode(insertText && text.trim() !== '' ? 'insert' : 'replace');
         setPendingTemplate({
           templateId,
           templateName: tplName,
@@ -841,6 +859,26 @@ export function Compose({
           <div className="fmail-compose-tpl-head">
             <strong>模板预览：「{pendingTemplate.templateName}」</strong>
             <span className="fmail-batch-actions">
+              {pendingTemplate.insertText ? (
+                <>
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    aria-pressed={templatePreviewMode === 'insert'}
+                    onClick={() => setTemplatePreviewMode('insert')}
+                  >
+                    插入片段预览
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    aria-pressed={templatePreviewMode === 'replace'}
+                    onClick={() => setTemplatePreviewMode('replace')}
+                  >
+                    替换全文预览
+                  </button>
+                </>
+              ) : null}
               <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={!pendingTemplate.insertText} onClick={() => applyPendingTemplateChoice('insert')}>
                 插入 / 追加
               </button>
@@ -852,7 +890,14 @@ export function Compose({
               </button>
             </span>
           </div>
-          <pre className="fmail-compose-preview-pre">{pendingTemplate.replaceText.slice(0, 220)}{pendingTemplate.replaceText.length > 220 ? '…' : ''}</pre>
+          <pre className="fmail-compose-preview-pre">
+            {(() => {
+              const previewBody = templatePreviewMode === 'insert' && pendingTemplate.insertText
+                ? pendingTemplate.insertText
+                : pendingTemplate.replaceText;
+              return `${previewBody.slice(0, 220)}${previewBody.length > 220 ? '…' : ''}`;
+            })()}
+          </pre>
         </div>
       ) : null}
 
@@ -881,7 +926,7 @@ export function Compose({
               type="button"
               className="fmail-inline-link"
               onClick={() => {
-                clearDraftBackup(draftId);
+                clearDraftBackup(activeBackupKey);
                 setPendingBackup(null);
               }}
             >
