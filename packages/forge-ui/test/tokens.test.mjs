@@ -85,3 +85,14 @@ test('CSS guards fail on deliberate mutations', () => {
     ),
   );
 });
+
+test('the page shell is styled where it carries the scope itself, which is how PluginPageShell renders it', () => {
+  // The root sets data-fui-scope on its own element: a rule that only reaches descendants leaves the shell unstyled.
+  const patternsSrc = readFileSync(join(PKG_ROOT, 'src/patterns.tsx'), 'utf8');
+  assert.ok(patternsSrc.includes("['fui-shell', props.className].filter(Boolean).join(' '), 'data-fui-scope': ''"), 'the shell root is where PluginPageShell puts the scope');
+  assert.match(
+    patternsCss,
+    /\.fui-scope\.fui-shell,\s*\[data-fui-scope\]\.fui-shell,\s*\.fui-scope \.fui-shell,\s*\[data-fui-scope\] \.fui-shell\s*\{[^}]*container-type: inline-size;/u,
+    'the shell rule must match the element that is the scope itself, and what sits under one',
+  );
+});
