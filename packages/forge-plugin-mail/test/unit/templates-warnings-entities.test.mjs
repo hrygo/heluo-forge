@@ -102,9 +102,12 @@ test('extractSafeEntities enforces ASCII whitelist, spam exclusion, and cap trun
   assert.equal(capped.truncated, true);
 
   assert.equal(classifySenderDomain(addr('a'), ['corp.example']).scope, 'internal');
+  assert.equal(classifySenderDomain(addr('a'), ['corp.example']).label, '企业内部');
   assert.equal(classifySenderDomain(addr('a', 'sub.corp.example'), ['corp.example']).scope, 'internal');
   assert.equal(classifySenderDomain(addr('a', 'other.example'), ['corp.example']).scope, 'external');
+  assert.equal(classifySenderDomain(addr('a', 'other.example'), ['corp.example']).label, '外部邮件');
   assert.equal(classifySenderDomain(addr('a'), []).scope, 'unconfigured');
+  assert.equal(classifySenderDomain(addr('a'), []).label, '');
 });
 
 test('peer lookup adapters strip localPath, surface partialErrors, and map missing_fields to 未提供', async () => {

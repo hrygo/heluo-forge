@@ -161,7 +161,7 @@ primaryRuntimeVariable(resources)   // { DSH_PRIMARY_RUNTIME: <resources>/primar
 插件自带的 CLI 不经这个入口：安装器写入密钥（IAM 客户端密钥的 set、replace、空目录诊断，以及员工包交付的其余密钥经内部入口 `--deliver-secret` / 多条时 `--deliver-secrets`）直接运行已安装插件的 `@heluo/forge-core-iam/bin/heluo-forge.mjs`。壳为此另给安装器一个脚本执行器（`embeddedScriptExec`）：以同一应用二进制为 Node 运行该脚本，前面什么都不加——dsh 的入口会把这个脚本的路径读成 profile 名。执行器只放行 profile 目录内路径归一的普通文件，profile 之外、目录与链接一律拒绝；安装器只由桌面壳调用；未传入该执行器时，它以当前 Node 运行同一脚本。
 
 ```js title="navigation：窗口边界"
-classifyTarget(url, { origin })  // 'load'（本机服务同源）| 'external'（http/https，交系统浏览器）| 'block'
+classifyTarget(url, { origin })  // 'load'（本机服务同源）| 'external'（无凭据 http/https 或通过严格白名单校验的 mailto:，分别交系统浏览器或系统邮件客户端）| 'block'
 permissionAllowed(permission, details, isTrustedPage) // 仅接受通过调用方校验的主框架剪贴板写入
 ```
 

@@ -315,3 +315,380 @@ test('attachment download route enforces clean-only, safe Content-Disposition, i
     mounted.teardown();
   }
 });
+
+test('remote-image proxy blocks SSRF/DNS-private/SVG/spam and allows clean public raster images; PDF/CSV/JSON preview allowed', async () => {
+  const { createMailApiHandler } = await import('../../src/routes.mjs');
+  const { createAuthStateController } = await import('../../src/auth-controller.mjs');
+  const db = openMailDatabase(':memory:');
+  try {
+    const transport = createFakeTransport();
+    const iam = {
+      getSession: () => ({
+        status: 'ready',
+        signedIn: true,
+        accessExpiresAt: Date.now() + 600_000,
+        principal: { issuer: 'https://iam.corp.example', subject: 'emp-ri' },
+      }),
+      getIdentityProfile: () => ({ email: addr('alice') }),
+      resolveIdentityProfile: async () => ({ email: addr('alice') }),
+    };
+    const mailConfig = { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' };
+    const authController = createAuthStateController({
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      db,
+    });
+    const id = resolveLiveIamAccount({ iam, mailConfig });
+    ensureAccountBinding(db, {
+      accountId: id.accountId,
+      employeeScope: id.employeeScope,
+      mailboxEmail: id.canonicalEmail,
+      nowIso: '2026-12-29T00:00:00.000Z',
+    });
+    db.prepare(
+      `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES (?, 'inbox', '收件箱', 'inbox', 0, '2026-12-29T00:00:00.000Z'),
+              (?, 'sent', '已发送', 'sent', 0, '2026-12-29T00:00:00.000Z')`,
+    ).run(id.accountId, id.accountId);
+    seedMsg(db, { accountId: id.accountId, messageId: 'm_clean_ri', seq: 1, folderId: 'inbox', direction: 'inbound', spamState: 'clean' });
+    seedMsg(db, { accountId: id.accountId, messageId: 'm_spam_ri', seq: 2, folderId: 'inbox', direction: 'inbound', spamState: 'spam' });
+    seedMsg(db, {
+      accountId: id.accountId,
+      messageId: 'm_pdf_ri',
+      seq: 3,
+      folderId: 'inbox',
+      direction: 'inbound',
+      spamState: 'clean',
+      hasAttachment: 1,
+      attachments: [
+        { id: 'pdf1', fileName: 'report.pdf', mimeType: 'application/octet-stream', byteSize: 8, isInline: false, kind: 'attachment' },
+        { id: 'csv1', fileName: 'data.csv', mimeType: 'application/octet-stream', byteSize: 6, isInline: false, kind: 'attachment' },
+      ],
+    });
+    transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-29T00:00:00.000Z' });
+    await authController.startLogin(id);
+    await new Promise((r) => setTimeout(r, 20));
+    transport.seedAttachmentBytes(id.accountId, 'sm_m_pdf_ri', 'pdf1', { buffer: Buffer.from('%PDF-1.7'), contentType: 'application/octet-stream' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_m_pdf_ri', 'csv1', { buffer: Buffer.from('a,b\n1,2'), contentType: 'application/octet-stream' });
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    let upstreamMode = 'png';
+    let dnsMode = 'public';
+    const handler = createMailApiHandler({
+      db,
+      getIam: () => iam,
+      getPolicy: () => null,
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      authController,
+      coordinator: { processDueJobs: async () => {} },
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+      remoteImageLookup: async () => (dnsMode === 'private' ? [{ address: [10, 2, 3, 4].join('.') }] : [{ address: '93.184.216.34' }]),
+      remoteImageFetch: async () => {
+        if (upstreamMode === 'svg') {
+          return new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } });
+        }
+        return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+      },
+    });
+
+    // Block literal loopback/private IPs & localhost.
+    const assertUnifiedBlock = (res, label) => {
+      assert.equal(res.status, 400, `expected 400 for ${label}`);
+      assert.equal(res.json?.error?.code, 'INVALID_INPUT', `expected INVALID_INPUT for ${label}`);
+      assert.equal(res.json?.error?.details?.reason, 'remote-image-blocked', `expected remote-image-blocked for ${label}`);
+    };
+    for (const badHost of ['127.0.0.1', [10, 0, 0, 1].join('.'), 'localhost', [192, 168, 1, 5].join('.'), [198, 51, 100, 7].join('.'), [203, 0, 113, 9].join('.')]) {
+      const badUrl = `http://${badHost}/a.png`;
+      assertUnifiedBlock(await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent(badUrl)}`), badUrl);
+    }
+    // Block DNS resolving to private IP & DNS failure (unified error code eliminates host oracle).
+    dnsMode = 'private';
+    assertUnifiedBlock(await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://internal.example/a.png')}`), 'dns-private');
+    dnsMode = 'throw';
+    const dnsThrowHandler = createMailApiHandler({
+      db,
+      getIam: () => iam,
+      getPolicy: () => null,
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      authController,
+      coordinator: { processDueJobs: async () => {} },
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+      remoteImageLookup: async () => { throw new Error('ENOTFOUND'); },
+      remoteImageFetch: async () => new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } }),
+    });
+    assertUnifiedBlock(await invoke(dnsThrowHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://missing.example/a.png')}`), 'dns-throw');
+    // Block spam messages.
+    dnsMode = 'public';
+    assert.equal((await invoke(handler, 'GET', `/messages/m_spam_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.png')}`)).status, 400);
+    // Block SVG upstream response with unified error code.
+    upstreamMode = 'svg';
+    assertUnifiedBlock(await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.svg')}`), 'upstream-svg');
+    // Allow valid public PNG raster image.
+    upstreamMode = 'png';
+    const okPng = await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.png')}`);
+    assert.equal(okPng.status, 200);
+    assert.equal(okPng.headers['content-type'], 'image/png');
+    assert.equal(okPng.headers['x-content-type-options'], 'nosniff');
+    assert.deepEqual(okPng.buffer, pngBytes);
+
+    // Inline PDF & CSV preview allowed via filename extension fallback.
+    const okPdf = await invoke(handler, 'GET', '/messages/m_pdf_ri/attachments/pdf1/download?inline=1');
+    assert.equal(okPdf.status, 200);
+    assert.equal(okPdf.headers['content-type'], 'application/pdf');
+    assert.ok(String(okPdf.headers['content-disposition']).startsWith('inline;'));
+    assert.equal(okPdf.headers['content-security-policy'], undefined);
+
+    const okCsv = await invoke(handler, 'GET', '/messages/m_pdf_ri/attachments/csv1/download?inline=1');
+    assert.equal(okCsv.status, 200);
+    assert.ok(String(okCsv.headers['content-type']).startsWith('text/csv'));
+    assert.ok(String(okCsv.headers['content-disposition']).startsWith('inline;'));
+
+    // Magic-byte sniffing for octet-stream inline image (no extension), spoofed SVG/HTML block, >2MB text cap, and extended code/config text preview.
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, spam_state, spam_source, spam_rule_version,
+         from_addr, to_json, cc_json, subject, snippet, received_at, has_attachment, attachments_json, raw_headers_whitelist_json, updated_at
+       ) VALUES (?, 'm_extra_att', 4, 'sm_extra_att', 'inbox', 'clean', 'folder_role', 'v1', ?, '[]', '[]', 'extra', '', '2026-12-29T01:00:00.000Z', 1, ?, '{}', '2026-12-29T01:00:00.000Z')`,
+    ).run(id.accountId, addr('sender'), JSON.stringify([
+      { id: 'inl_raw', fileName: 'inline-1', mimeType: 'application/octet-stream', byteSize: pngBytes.byteLength, isInline: true, kind: 'inline' },
+      { id: 'spoof_png', fileName: 'evil.png', mimeType: 'image/png', byteSize: 32, isInline: false, kind: 'attachment' },
+      { id: 'spoof_jpg', fileName: 'evil.jpg', mimeType: 'image/jpeg', byteSize: 32, isInline: false, kind: 'attachment' },
+      { id: 'big_log', fileName: 'huge.log', mimeType: 'text/plain', byteSize: 2 * 1024 * 1024 + 10, isInline: false, kind: 'attachment' },
+      { id: 'cfg_yml', fileName: 'deploy.yaml', mimeType: 'application/octet-stream', byteSize: 24, isInline: false, kind: 'attachment' },
+      { id: 'src_py', fileName: 'tool.py', mimeType: 'application/octet-stream', byteSize: 24, isInline: false, kind: 'attachment' },
+      { id: 'doc_md', fileName: 'README.markdown', mimeType: 'application/octet-stream', byteSize: 24, isInline: false, kind: 'attachment' },
+      { id: 'avif_img', fileName: 'hero.avif', mimeType: 'application/octet-stream', byteSize: 20, isInline: false, kind: 'attachment' },
+    ]));
+    const avifBytes = Buffer.from([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 0, 0, 0, 0, 0, 0, 0, 0]);
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'inl_raw', { buffer: pngBytes, contentType: 'application/octet-stream' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'spoof_png', { buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), contentType: 'image/png' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'spoof_jpg', { buffer: Buffer.from('<!doctype html><script>alert(1)</script>'), contentType: 'image/jpeg' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'big_log', { buffer: Buffer.alloc(2 * 1024 * 1024 + 10, 0x61), contentType: 'text/plain' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'cfg_yml', { buffer: Buffer.from('name: demo\n'), contentType: 'application/octet-stream' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'src_py', { buffer: Buffer.from('print("ok")\n'), contentType: 'application/octet-stream' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'doc_md', { buffer: Buffer.from('# Title\n'), contentType: 'application/octet-stream' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_extra_att', 'avif_img', { buffer: avifBytes, contentType: 'application/octet-stream' });
+
+    const sniffedPng = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/inl_raw/download?inline=1');
+    assert.equal(sniffedPng.status, 200);
+    assert.equal(sniffedPng.headers['content-type'], 'image/png');
+    assert.ok(String(sniffedPng.headers['content-disposition']).startsWith('inline;'));
+
+    const spoofSvg = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/spoof_png/download?inline=1');
+    assert.equal(spoofSvg.headers['content-type'], 'application/octet-stream');
+    assert.ok(String(spoofSvg.headers['content-disposition']).startsWith('attachment;'));
+
+    const spoofHtml = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/spoof_jpg/download?inline=1');
+    assert.equal(spoofHtml.headers['content-type'], 'application/octet-stream');
+    assert.ok(String(spoofHtml.headers['content-disposition']).startsWith('attachment;'));
+
+    const bigLog = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/big_log/download?inline=1');
+    assert.equal(bigLog.headers['content-type'], 'application/octet-stream');
+    assert.ok(String(bigLog.headers['content-disposition']).startsWith('attachment;'));
+
+    const yamlRes = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/cfg_yml/download?inline=1');
+    assert.ok(String(yamlRes.headers['content-type']).startsWith('text/yaml'));
+    assert.ok(String(yamlRes.headers['content-disposition']).startsWith('inline;'));
+
+    const pyRes = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/src_py/download?inline=1');
+    assert.ok(String(pyRes.headers['content-type']).startsWith('text/plain'));
+    assert.ok(String(pyRes.headers['content-disposition']).startsWith('inline;'));
+
+    const mdRes = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/doc_md/download?inline=1');
+    assert.ok(String(mdRes.headers['content-type']).startsWith('text/markdown'));
+    assert.ok(String(mdRes.headers['content-disposition']).startsWith('inline;'));
+
+    const avifRes = await invoke(handler, 'GET', '/messages/m_extra_att/attachments/avif_img/download?inline=1');
+    assert.equal(avifRes.headers['content-type'], 'image/avif');
+    assert.ok(String(avifRes.headers['content-disposition']).startsWith('inline;'));
+
+    // Redirect handling on remote-image proxy: allow <=3 public hops, block redirect to private IP, reject >3 hops,
+    // and unify network / non-2xx errors to 400 INVALID_INPUT (remote-image-blocked).
+    let hopCount = 0;
+    const redirectHandler = createMailApiHandler({
+      db,
+      getIam: () => iam,
+      getPolicy: () => null,
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      authController,
+      coordinator: { processDueJobs: async () => {} },
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+      remoteImageLookup: async (host) => (host === 'priv.example' ? [{ address: [10, 9, 8, 7].join('.') }] : [{ address: '93.184.216.34' }]),
+      remoteImageFetch: async (url) => {
+        hopCount += 1;
+        if (url === 'https://hop1.example/a.png') {
+          return new Response(null, { status: 302, headers: { location: 'https://cdn.example/final.png' } });
+        }
+        if (url === 'https://evil-redir.example/a.png') {
+          return new Response(null, { status: 302, headers: { location: 'https://priv.example/secret.png' } });
+        }
+        if (url.startsWith('https://loop.example/')) {
+          return new Response(null, { status: 302, headers: { location: `https://loop.example/${hopCount}.png` } });
+        }
+        if (url === 'https://down.example/a.png') {
+          throw new Error('ECONNREFUSED');
+        }
+        if (url === 'https://missing-img.example/a.png') {
+          return new Response('nope', { status: 404 });
+        }
+        return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+      },
+    });
+    const okRedir = await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://hop1.example/a.png')}`);
+    assert.equal(okRedir.status, 200);
+    assert.deepEqual(okRedir.buffer, pngBytes);
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://evil-redir.example/a.png')}`), 'priv-redir');
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://loop.example/0.png')}`), 'loop-redir');
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://down.example/a.png')}`), 'net-down');
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://missing-img.example/a.png')}`), 'upstream-404');
+
+    // Spoofed PDF (.pdf / application/pdf without %PDF magic or containing HTML) must downgrade to attachment + octet-stream + sandbox CSP.
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, spam_state, spam_source, spam_rule_version,
+         from_addr, to_json, cc_json, subject, snippet, received_at, has_attachment, attachments_json, raw_headers_whitelist_json, updated_at
+       ) VALUES (?, 'm_spoof_pdf', 5, 'sm_spoof_pdf', 'inbox', 'clean', 'folder_role', 'v1', ?, '[]', '[]', 'spoof pdf', '', '2026-12-29T01:00:00.000Z', 1, ?, '{}', '2026-12-29T01:00:00.000Z')`,
+    ).run(id.accountId, addr('sender'), JSON.stringify([
+      { id: 'spoof_pdf_html', fileName: 'fake.pdf', mimeType: 'application/pdf', byteSize: 40, isInline: false, kind: 'attachment' },
+      { id: 'spoof_pdf_bin', fileName: 'notpdf.pdf', mimeType: 'application/pdf', byteSize: 16, isInline: false, kind: 'attachment' },
+    ]));
+    transport.seedAttachmentBytes(id.accountId, 'sm_spoof_pdf', 'spoof_pdf_html', { buffer: Buffer.from('<!doctype html><script>alert(1)</script>'), contentType: 'application/pdf' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_spoof_pdf', 'spoof_pdf_bin', { buffer: Buffer.from('NOT-A-PDF-HEADER'), contentType: 'application/pdf' });
+    for (const attId of ['spoof_pdf_html', 'spoof_pdf_bin']) {
+      const spoofPdf = await invoke(handler, 'GET', `/messages/m_spoof_pdf/attachments/${attId}/download?inline=1`);
+      assert.equal(spoofPdf.status, 200);
+      assert.equal(spoofPdf.headers['content-type'], 'application/octet-stream');
+      assert.ok(String(spoofPdf.headers['content-disposition']).startsWith('attachment;'));
+      assert.equal(spoofPdf.headers['content-security-policy'], "sandbox; default-src 'none'");
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test('isPrivateOrReservedIp strictly restricts IPv6 to global unicast 2000::/3 and fetchPinnedRemoteImage prevents DNS rebinding', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { isPrivateOrReservedIp, fetchPinnedRemoteImage, handleRecallAttachmentRoutes } = await import('../../src/routes/recall-attachment-routes.mjs');
+
+  const priv10 = [10, 0, 0, 1].join('.');
+  const loop4 = [127, 0, 0, 1].join('.');
+  for (const blocked of [
+    `::${loop4}`,
+    `::ffff:${loop4}`,
+    '::ffff:7f00:1',
+    `64:ff9b::${priv10}`,
+    '64:ff9b:1::1',
+    '2002:0a00:0001::1',
+    '2001:db8::1',
+    '2001::1',
+    '3fff::1',
+    'fec0::1',
+    'fc00::1',
+    'fe80::1',
+    'fe80::1%eth0',
+    'ff02::1',
+    '100::1',
+  ]) {
+    assert.equal(isPrivateOrReservedIp(blocked), true, `expected blocked IPv6: ${blocked}`);
+  }
+  assert.equal(isPrivateOrReservedIp('2606:2800:220:1:248:1893:25c8:1946'), false);
+
+  // 1. DNS lookup runs exactly once per hop; pinned lookup returns only validated public IP and preserves TLS SNI.
+  let lookupCalls = 0;
+  let capturedOpts = null;
+  let capturedLookupSingle = null;
+  let capturedLookupAll = null;
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const makeMockRequest = (remoteAddress) => (opts, onResponse) => {
+    capturedOpts = opts;
+    opts.lookup('rebind.example', { family: 0 }, (err, address, family) => {
+      capturedLookupSingle = { err, address, family };
+    });
+    opts.lookup('rebind.example', { all: true }, (err, records) => {
+      capturedLookupAll = { err, records };
+    });
+    const req = new EventEmitter();
+    req.destroyed = false;
+    req.destroy = () => { req.destroyed = true; };
+    req.end = () => {
+      queueMicrotask(() => {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = { 'content-type': 'image/png' };
+        res.socket = { remoteAddress };
+        res.resume = () => {};
+        res.destroy = () => {};
+        onResponse(res);
+        if (!req.destroyed) {
+          res.emit('data', pngBytes);
+          res.emit('end');
+        }
+      });
+    };
+    return req;
+  };
+
+  const pinnedOk = await fetchPinnedRemoteImage(new URL('https://rebind.example/pic.png'), {
+    resolvedAddresses: [{ address: '93.184.216.34', family: 4 }],
+    requestImpl: makeMockRequest('93.184.216.34'),
+  });
+  assert.equal(pinnedOk.status, 200);
+  assert.equal(pinnedOk.contentType, 'image/png');
+  assert.deepEqual(pinnedOk.buffer, pngBytes);
+  assert.equal(capturedOpts.servername, 'rebind.example');
+  assert.deepEqual(capturedLookupSingle, { err: null, address: '93.184.216.34', family: 4 });
+  assert.deepEqual(capturedLookupAll, { err: null, records: [{ address: '93.184.216.34', family: 4 }] });
+
+  // 2. Socket remoteAddress resolving to private/loopback at connect/response time is rejected even if lookup was public.
+  await assert.rejects(
+    () => fetchPinnedRemoteImage(new URL('https://rebind.example/pic.png'), {
+      resolvedAddresses: [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: makeMockRequest(priv10),
+    }),
+    (err) => err?.code === 'INVALID_INPUT' && err?.details?.reason === 'remote-image-blocked',
+  );
+
+  // 3. Route handler invokes remoteImageLookup strictly once before calling fetch.
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccount(db, 'acc_pin', addr('alice'));
+    seedMsg(db, { accountId: 'acc_pin', messageId: 'm_pin', seq: 1, folderId: 'inbox', direction: 'inbound', spamState: 'clean' });
+    let capturedAddrs = null;
+    const req = Readable.from([]);
+    const res = {
+      status: 200,
+      headers: {},
+      body: Buffer.alloc(0),
+      writeHead(s, h) { this.status = s; this.headers = h ?? {}; },
+      end(b) { if (b) this.body = Buffer.isBuffer(b) ? b : Buffer.from(b); },
+    };
+    const handled = await handleRecallAttachmentRoutes({
+      req,
+      res,
+      method: 'GET',
+      pathname: '/messages/m_pin/remote-image',
+      rawUrl: new URL('http://127.0.0.1/mail/v1/messages/m_pin/remote-image?url=https%3A%2F%2Frebind.example%2Fa.png'),
+      db,
+      accountId: 'acc_pin',
+      transport: null,
+      remoteImageLookup: async () => {
+        lookupCalls += 1;
+        return lookupCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: priv10, family: 4 }];
+      },
+      remoteImageFetch: async (_url, init) => {
+        capturedAddrs = init.resolvedAddresses;
+        return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+      },
+      clock: () => Date.now(),
+    });
+    assert.equal(handled, true);
+    assert.equal(lookupCalls, 1);
+    assert.deepEqual(capturedAddrs, [{ address: '93.184.216.34', family: 4 }]);
+    assert.equal(res.status, 200);
+  } finally {
+    closeMailDatabase(db);
+  }
+});

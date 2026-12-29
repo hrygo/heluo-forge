@@ -14,7 +14,7 @@ import { MailError } from './transport/error-map.mjs';
 
 const VALID_FOLDER_ROLES = new Set(['inbox', 'sent', 'archive', 'spam', 'other', 'unknown']);
 
-export function createSyncRunner({ db, getTransport, clock = () => Date.now() }) {
+export function createSyncRunner({ db, getTransport, getMailConfig = null, clock = () => Date.now() }) {
   const syncInFlightByAccount = new Set();
 
   async function syncAccountMailbox({ accountId, folderId = null, cursor = null }) {
@@ -80,18 +80,25 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
             'SELECT sync_cursor AS syncCursor FROM mail_folder WHERE account_id = ? AND folder_id = ?',
           );
           const upsertFolder = db.prepare(
-            `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO mail_folder (account_id, folder_id, display_name, role, depth, sort_order, unread_count, total_count, sync_cursor, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(account_id, folder_id) DO UPDATE SET
                display_name = excluded.display_name,
                role = excluded.role,
+               depth = excluded.depth,
+               sort_order = excluded.sort_order,
                unread_count = excluded.unread_count,
+               total_count = COALESCE(excluded.total_count, mail_folder.total_count),
                sync_cursor = excluded.sync_cursor,
                updated_at = excluded.updated_at`,
           );
-          for (const folder of fetchedFolders) {
+          for (let sortIndex = 0; sortIndex < fetchedFolders.length; sortIndex += 1) {
+            const folder = fetchedFolders[sortIndex];
             const fid = String(folder.id);
             const validRole = VALID_FOLDER_ROLES.has(folder.role) ? folder.role : 'unknown';
+            const folderDepth = typeof folder.depth === 'number' && Number.isFinite(folder.depth)
+              ? Math.min(8, Math.max(0, Math.trunc(folder.depth)))
+              : 0;
             const existingRow = existingCursorStmt.get(accountId, fid);
             let nextSyncCursor = existingRow?.syncCursor ?? null;
             if (folderCursorById.has(fid)) {
@@ -114,21 +121,35 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
             } else if (folder.syncCursor) {
               nextSyncCursor = String(folder.syncCursor);
             }
+            const totalFromMsgs = folderTotalById.get(fid);
+            const folderTotal = typeof totalFromMsgs === 'number' && Number.isFinite(totalFromMsgs) && totalFromMsgs >= 0
+              ? Math.trunc(totalFromMsgs)
+              : (typeof folder.totalCount === 'number' && Number.isFinite(folder.totalCount) && folder.totalCount >= 0
+                ? Math.trunc(folder.totalCount)
+                : null);
             upsertFolder.run(
               accountId,
               fid,
               String(folder.name ?? folder.id),
               validRole,
+              folderDepth,
+              sortIndex,
               typeof folder.unreadCount === 'number' && folder.unreadCount >= 0 ? Math.trunc(folder.unreadCount) : null,
+              folderTotal,
               nextSyncCursor,
               nowIso,
             );
           }
         } else if (isPagingSingleFolder) {
-          const nextSyncCursor = folderCursorById.get(String(folderId)) ?? null;
+          const fid = String(folderId);
+          const nextSyncCursor = folderCursorById.get(fid) ?? null;
+          const totalFromMsgs = folderTotalById.get(fid);
+          const nextTotal = typeof totalFromMsgs === 'number' && Number.isFinite(totalFromMsgs) && totalFromMsgs >= 0
+            ? Math.trunc(totalFromMsgs)
+            : null;
           db.prepare(
-            'UPDATE mail_folder SET sync_cursor = ?, updated_at = ? WHERE account_id = ? AND folder_id = ?',
-          ).run(nextSyncCursor, nowIso, accountId, String(folderId));
+            'UPDATE mail_folder SET sync_cursor = ?, total_count = COALESCE(?, total_count), updated_at = ? WHERE account_id = ? AND folder_id = ?',
+          ).run(nextSyncCursor, nextTotal, nowIso, accountId, fid);
         }
 
         const maxSeqRow = db.prepare(
@@ -190,10 +211,22 @@ export function createSyncRunner({ db, getTransport, clock = () => Date.now() })
             serverSpamState: msg.serverSpamState ?? null,
             supportsFolderRole: transport.capabilities.supportsFolderRole === true,
           });
-          const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
-            ? sanitizeEmailHtml(msg.bodyHtml)
-            : null;
           const attachmentsArr = Array.isArray(msg.attachments) ? msg.attachments : [];
+          let webmailOrigin = '';
+          try {
+            const rawUrl = getMailConfig?.()?.webmailUrl;
+            if (rawUrl) webmailOrigin = new URL(rawUrl).origin;
+          } catch {
+            webmailOrigin = '';
+          }
+          const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
+            ? sanitizeEmailHtml(msg.bodyHtml, {
+              mode: spam.spamState === 'clean' ? 'rich' : 'strict',
+              spamLocked: spam.spamState === 'spam',
+              attachments: attachmentsArr,
+              webmailOrigin,
+            })
+            : null;
           const hasAttachment = msg.hasAttachment || attachmentsArr.length > 0 ? 1 : 0;
           upsertMsg.run(
             accountId,

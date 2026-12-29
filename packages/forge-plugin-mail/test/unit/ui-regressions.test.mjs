@@ -52,6 +52,7 @@ function loadUiClient(documentStubOverride = null, sandboxOverrides = {}) {
       removeEventListener() {},
     },
     document: documentStub,
+    AbortController,
     URLSearchParams,
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
@@ -261,6 +262,19 @@ test('App keeps an open dirty Compose mounted across an authorizing re-authentic
       if (path === '/folders') {
         return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox' }] } };
       }
+      if (path === '/today') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            counts: { unreadClean: 0, outstandingCommitments: 0, openTodoCount: 0, pendingSends: 0 },
+            focusMessages: [],
+            views: { today: { todos: [], urgentCommitments: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } },
+            pendingConfirmations: [],
+            briefingSummary: { headline: '', emptyWindow: true },
+          },
+        };
+      }
       if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
       if (path.startsWith('/messages?')) return { ok: true, status: 200, data: { items: [], nextCursor: null } };
       if (path === '/drafts' && init.method === 'POST') {
@@ -376,11 +390,24 @@ test('App keeps the server nextCursor and appends the next message page', async 
     setOffline: () => {},
     apiFetch: async (path) => {
       if (path === '/folders') return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox' }] } };
+      if (path === '/today') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            counts: { unreadClean: 0, outstandingCommitments: 0, openTodoCount: 0, pendingSends: 0 },
+            focusMessages: [],
+            views: { today: { todos: [], urgentCommitments: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } },
+            pendingConfirmations: [],
+            briefingSummary: { headline: '', emptyWindow: true },
+          },
+        };
+      }
       if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
       if (path.startsWith('/messages?')) {
         messagePaths.push(path);
-        if (path.includes('cursor=1')) return { ok: true, status: 200, data: { items: [message('m2')], nextCursor: null } };
-        return { ok: true, status: 200, data: { items: [message('m1')], nextCursor: '1' } };
+        if (path.includes('cursor=1')) return { ok: true, status: 200, data: { items: [message('m2')], totalCount: 2, nextCursor: null } };
+        return { ok: true, status: 200, data: { items: [message('m1')], totalCount: 2, nextCursor: '1' } };
       }
       throw new Error(`unexpected request ${path}`);
     },
@@ -388,6 +415,12 @@ test('App keeps the server nextCursor and appends the next message page', async 
   let renderer;
   await act(async () => {
     renderer = TestRenderer.create(React.createElement(App, { store }));
+    await settle();
+  });
+  // Default landing tab is 今日聚焦 (#1).
+  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-today-workbench' }));
+  await act(async () => {
+    buttonByText(renderer, '收发箱').props.onClick();
     await settle();
   });
   assert.ok(renderer.root.findAll((node) => node.props['data-mail-row-id'] === 'm1').length > 0);
@@ -680,13 +713,15 @@ test('Reader wraps long subjects, displays To/Cc recipients, and shows loading f
   });
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-subject').length, 1);
   assert.equal(renderer.root.findAll((n) => n.props.className === 'fmail-reader-loading-bar').length, 1);
-  const recipientText = renderer.root
-    .find((n) => n.props.className === 'fmail-reader-recipients')
-    .findAllByType('span')
-    .map((span) => (Array.isArray(span.children) ? span.children.join('') : String(span.children ?? '')))
-    .join(' ');
-  assert.ok(recipientText.includes(addr('alice')));
-  assert.ok(recipientText.includes(addr('carol')));
+  const contactHeader = renderer.root.findByProps({ 'data-testid': 'fmail-contact-header' });
+  const expandBtn = contactHeader.findAllByType('button').find((b) => buttonText(b).includes('至 '));
+  assert.ok(expandBtn, 'MailContactHeader shows recipient toggle button');
+  await act(async () => {
+    expandBtn.props.onClick({ stopPropagation() {} });
+  });
+  const drawerText = buttonText(renderer.root.findByProps({ 'data-testid': 'fmail-contact-drawer' }));
+  assert.ok(drawerText.includes(addr('alice')));
+  assert.ok(drawerText.includes(addr('carol')));
   await act(async () => renderer.unmount());
 });
 
@@ -876,7 +911,15 @@ test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long
       onReply: () => {},
     }));
   });
-  assert.ok(buttonByText(r, '展开全部 5 人'));
+  const toggleBtn = r.root.findByProps({ 'data-testid': 'fmail-contact-header' })
+    .findAllByType('button')
+    .find((b) => buttonText(b).includes('等 5 人'));
+  assert.ok(toggleBtn, 'MailContactHeader summarizes 5 recipients');
+  await act(async () => {
+    toggleBtn.props.onClick({ stopPropagation() {} });
+  });
+  assert.ok(buttonByText(r, '收起联系人'));
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-contact-drawer' }).findAllByProps({ className: 'fmail-contact-chip' }).length === 5);
   await act(async () => {
     buttonByText(r, '浅色纸面').props.onClick();
   });
@@ -1143,6 +1186,7 @@ test('Settings bootstraps when uninitialized and polls refreshBootstrap while au
       removeEventListener() {},
     },
     document: documentStub,
+    AbortController,
     URLSearchParams,
     console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
   };
@@ -1379,8 +1423,8 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
       }],
       selectedId: null,
       activeFolderRole: 'sent',
-      canLoadOlder: true,
-      onLoadOlder: () => { loadOlderClicked += 1; },
+      hasMore: true,
+      onLoadMore: () => { loadOlderClicked += 1; },
       onSelect: () => {},
       loading: false,
     }));
@@ -1389,7 +1433,7 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
   assert.ok(listText.includes('致：Alice 等 2 人'));
   assert.ok(listRenderer.root.findAllByProps({ 'aria-label': '含附件' }).length === 1);
   await act(async () => {
-    buttonByText(listRenderer, '加载更早邮件').props.onClick();
+    buttonByText(listRenderer, '加载更多').props.onClick();
   });
   assert.equal(loadOlderClicked, 1);
   await act(async () => listRenderer.unmount());
@@ -1427,7 +1471,8 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
   assert.ok(readerText.includes('Q4.pdf'));
   assert.ok(readerText.includes('4.0 KB'));
   assert.ok(readerText.includes('内联'));
-  assert.ok(readerText.includes('附件下载与原图查看请前往企业邮箱网页版'));
+  assert.equal(readerText.includes('前往企业邮箱网页版'), false);
+  assert.ok(readerText.includes('当前网络或邮箱通道暂不可用'));
   await act(async () => {
     buttonByText(readerRenderer, '标为未读').props.onClick();
   });
@@ -1452,6 +1497,15 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
     if (u.endsWith('/availability')) return new Response(JSON.stringify({ visible: true, reachable: true, reason: 'ok' }), { status: 200 });
     if (u.endsWith('/bootstrap')) return new Response(JSON.stringify(bootstrapData), { status: 200 });
     if (u.endsWith('/folders')) return new Response(JSON.stringify({ folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 120 }] }), { status: 200 });
+    if (u.endsWith('/today')) {
+      return new Response(JSON.stringify({
+        counts: { unreadClean: 120, outstandingCommitments: 0, openTodoCount: 0, pendingSends: 0 },
+        focusMessages: [],
+        views: { today: { todos: [], urgentCommitments: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } },
+        pendingConfirmations: [],
+        briefingSummary: { headline: '', emptyWindow: true },
+      }), { status: 200 });
+    }
     if (u.includes('/send-jobs')) return new Response(JSON.stringify({ items: [] }), { status: 200 });
     return new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 });
   };
@@ -1481,8 +1535,16 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
   assert.equal(textOf(badgeRenderer.toJSON()), '99+');
 
   await act(async () => {
+    buttonByText(mainRenderer, '收发箱').props.onClick();
+    await settle();
+  });
+  await act(async () => {
     buttonByText(mainRenderer, '未读').props.onClick();
-    buttonByText(mainRenderer, '有附件').props.onClick();
+    buttonByText(mainRenderer, '筛选').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(mainRenderer, '仅看含附件').props.onClick();
     await settle();
   });
   assert.ok(seenUrls.some((u) => u.includes('unreadOnly=1') && u.includes('hasAttachment=1')));
@@ -1549,7 +1611,7 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
     });
     assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
     assert.ok(buttonByText(readerRenderer, '深色纸面'));
-    assert.ok(textOf(readerRenderer.toJSON()).includes('安全沙箱视图'), 'quiet bar when no blocked assets');
+    assert.equal(readerRenderer.root.findAllByProps({ 'data-testid': 'fmail-remote-image-bar' }).length, 0, 'no redundant banner when no blocked remote images');
 
     await act(async () => {
       isDark = true;
@@ -1720,4 +1782,408 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
   } finally {
     if (jobRenderer) await act(async () => jobRenderer.unmount());
   }
+});
+
+test('8-item acceptance UI regression: single filter row, spam lock, remote image trust, ContactHeader badges, and seamless 50-item load more', async () => {
+  const { App, Reader } = loadUiClient();
+  const textOf = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return (node.children ?? []).map(textOf).join('');
+  };
+
+  // 1. Reader spam lock: alert banner, grayscale lock attr, sandbox="", locked attachments, zero webmail redirect copy.
+  let spamRenderer;
+  await act(async () => {
+    spamRenderer = TestRenderer.create(React.createElement(Reader, {
+      message: {
+        id: 'm_spam',
+        folderId: 'spam',
+        spamState: 'spam',
+        isRead: true,
+        from: { name: 'Bad', email: addr('phish', 'evil.example') },
+        to: [addr('owner')],
+        cc: [],
+        subject: 'Spam Alert Test',
+        receivedAt: '2026-12-29T01:00:00.000Z',
+        hasAttachment: true,
+        attachments: [{ id: 'a1', fileName: 'malware.zip', mimeType: 'application/zip', byteSize: 1024, isInline: false, kind: 'attachment' }],
+        bodyView: { kind: 'html', sanitizedHtml: '<!doctype html><html lang="zh-CN"><head></head><body data-fmail-spam-locked="1"><p>Click here</p></body></html>' },
+      },
+      loading: false,
+      supportsAttachmentDownload: true,
+      senderDomain: { scope: 'external', domain: 'evil.example', label: '外部邮件' },
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  const spamText = textOf(spamRenderer.toJSON());
+  assert.ok(spamRenderer.root.findByProps({ 'data-testid': 'fmail-spam-warning-banner' }));
+  assert.ok(spamText.includes('垃圾邮件已禁止预览与下载所有附件'));
+  assert.equal(spamText.includes('网页版'), false);
+  assert.equal(spamRenderer.root.findByType('iframe').props.sandbox, '');
+  assert.equal(spamRenderer.root.findByProps({ className: 'fmail-reader-stage' }).props['data-spam-locked'], 'true');
+  assert.equal(spamRenderer.root.findAllByProps({ className: 'fmail-external-badge' }).length, 0);
+  await act(async () => spamRenderer.unmount());
+
+  // 2. Reader clean mail: safe clickable link sandbox, remote image opt-in + trust sender, external badge, no empty entity shelf.
+  const trusted = [];
+  let cleanRenderer;
+  await act(async () => {
+    cleanRenderer = TestRenderer.create(React.createElement(Reader, {
+      message: {
+        id: 'm_clean',
+        folderId: '1',
+        spamState: 'clean',
+        isRead: true,
+        from: { name: 'Partner', email: addr('sales', 'partner.example') },
+        to: [addr('owner')],
+        cc: [],
+        subject: 'Clean Rich Mail',
+        receivedAt: '2026-12-29T01:00:00.000Z',
+        bodyView: {
+          kind: 'html',
+          sanitizedHtml: '<!doctype html><html lang="zh-CN"><head></head><body><a href="https://partner.example" target="_blank" rel="noopener noreferrer">Docs</a><span data-fmail-remote-img="https://cdn.example/a.png" data-fmail-alt="Logo">[外部图片]</span></body></html>',
+        },
+      },
+      loading: false,
+      supportsAttachmentDownload: true,
+      senderDomain: { scope: 'external', domain: 'partner.example', label: '外部邮件' },
+      entities: [],
+      onTrustImageSender: (email) => trusted.push(email),
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.equal(cleanRenderer.root.findByType('iframe').props.sandbox, 'allow-popups allow-popups-to-escape-sandbox');
+  assert.ok(cleanRenderer.root.findByProps({ 'data-testid': 'fmail-external-sender-badge' }));
+  assert.equal(cleanRenderer.root.findAllByProps({ 'data-testid': 'fmail-entity-shelf' }).length, 0);
+  assert.ok(cleanRenderer.root.findByProps({ 'data-testid': 'fmail-remote-image-bar' }));
+  await act(async () => {
+    buttonByText(cleanRenderer, '始终信任此发件人').props.onClick();
+  });
+  assert.deepEqual(trusted, [addr('sales', 'partner.example')]);
+  await act(async () => cleanRenderer.unmount());
+
+  // 3. App single-row filters (zero P0/P1/P2), real totalCount display, and seamless /sync append without resetting list.
+  const makeMsg = (i) => ({
+    id: `m_${i}`,
+    folderId: '1',
+    spamState: 'clean',
+    isRead: true,
+    priority: i === 0 ? 'P0' : 'P2',
+    from: { name: `User ${i}`, email: addr(`u${i}`) },
+    subject: `Msg ${i}`,
+    snippet: '',
+    receivedAt: '2026-12-29T01:00:00.000Z',
+    hasHtml: false,
+  });
+  let synced = false;
+  let snapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      account: { accountId: 'acc_u8', email: addr('owner') },
+      bound: true,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-29T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false, supportsReadState: true, supportsAttachmentDownload: true },
+      settings: { syncIntervalSec: 3600, oabSyncIntervalSec: 21600, undoDelayMs: 4500, trustedImageSenders: [], updatedAt: null },
+      sync: { inFlight: false },
+    },
+  };
+  const calls = [];
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => snapshot.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    setUnreadCount: () => {},
+    apiFetch: async (path, init = {}) => {
+      calls.push({ path, method: init.method ?? 'GET' });
+      if (path === '/today') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            counts: { unreadClean: 1, outstandingCommitments: 0, openTodoCount: 0, pendingSends: 0 },
+            focusMessages: [],
+            views: { today: { todos: [], urgentCommitments: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } },
+            pendingConfirmations: [],
+            briefingSummary: { headline: '', emptyWindow: true },
+          },
+        };
+      }
+      if (path === '/folders') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 1, totalCount: 120, syncCursor: synced ? null : '50' }],
+          },
+        };
+      }
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      if (path === '/sync' && init.method === 'POST') {
+        synced = true;
+        return { ok: true, status: 200, data: { started: true } };
+      }
+      if (path.startsWith('/messages?')) {
+        if (path.includes('cursor=1')) {
+          return { ok: true, status: 200, data: { items: synced ? [makeMsg(1)] : [], totalCount: synced ? 2 : 1, nextCursor: null } };
+        }
+        return { ok: true, status: 200, data: { items: [makeMsg(0)], totalCount: 1, nextCursor: null } };
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+  };
+  let appRenderer;
+  await act(async () => {
+    appRenderer = TestRenderer.create(React.createElement(App, { store }));
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(appRenderer, '收发箱').props.onClick();
+    await settle();
+  });
+  const filterRowText = buttonText(appRenderer.root.findByProps({ 'data-testid': 'fmail-single-filter-row' }));
+  assert.equal(filterRowText.includes('P0'), false);
+  assert.equal(filterRowText.includes('P1'), false);
+  assert.equal(buttonText(appRenderer.root.findByProps({ 'data-testid': 'fmail-list-total-count' })), '共 120 封');
+  await act(async () => {
+    buttonByText(appRenderer, '加载更多').props.onClick();
+    await settle();
+  });
+  assert.ok(calls.some((c) => c.path === '/sync' && c.method === 'POST'));
+  assert.ok(appRenderer.root.findAll((n) => n.props['data-mail-row-id'] === 'm_0').length > 0, 'existing rows must not be wiped');
+  assert.ok(appRenderer.root.findAll((n) => n.props['data-mail-row-id'] === 'm_1').length > 0, 'new synced row appended seamlessly');
+  await act(async () => appRenderer.unmount());
+});
+
+test('review-fix UI regression: >25MB/2MB attachment guards, controlled download error toast, inline failure placeholder, Settings trusted senders, and Sent filter badge', async () => {
+  const notices = [];
+  const failFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/download?inline=1')) {
+      return new Response('', { status: 503 });
+    }
+    return new Response(JSON.stringify({ error: { code: 'INVALID_INPUT' } }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const { Reader, Settings, App } = loadUiClient(null, { fetch: failFetch });
+  const textOf = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return (node.children ?? []).map(textOf).join('');
+  };
+
+  // 1. Reader attachment guards + failed inline image marker + controlled download failure notice.
+  let readerRenderer;
+  await act(async () => {
+    readerRenderer = TestRenderer.create(React.createElement(Reader, {
+      message: {
+        id: 'm_guard',
+        folderId: '1',
+        spamState: 'clean',
+        isRead: true,
+        from: { name: 'Alice', email: addr('alice') },
+        to: [addr('owner')],
+        cc: [],
+        subject: 'Guard Test',
+        receivedAt: '2026-12-29T02:00:00.000Z',
+        hasAttachment: true,
+        attachments: [
+          { id: 'huge', fileName: 'archive.zip', mimeType: 'application/zip', byteSize: 30 * 1024 * 1024, isInline: false, kind: 'trs' },
+          { id: 'bigtxt', fileName: 'dump.log', mimeType: 'text/plain', byteSize: 3 * 1024 * 1024, isInline: false, kind: 'attachment' },
+          { id: 'okdoc', fileName: 'notes.txt', mimeType: 'text/plain', byteSize: 200, isInline: false, kind: 'attachment' },
+        ],
+        bodyView: {
+          kind: 'html',
+          sanitizedHtml: '<!doctype html><html lang="zh-CN"><head></head><body><span data-fmail-inline-att="inl_missing">[加载图片中…]</span></body></html>',
+        },
+      },
+      loading: false,
+      supportsAttachmentDownload: true,
+      onNotify: (msg) => notices.push(msg),
+      onBack: () => {},
+      onReply: () => {},
+    }));
+    await settle();
+  });
+  const readerText = textOf(readerRenderer.toJSON());
+  assert.ok(readerText.includes('超 25 MB 暂不支持直传'));
+  const previewBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).includes('预览'));
+  assert.equal(previewBtns.length, 1, 'only okdoc should show preview button');
+  const downloadBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).includes('下载'));
+  assert.equal(downloadBtns.length, 2, 'huge (>25MB) must not expose active download button');
+  assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('[图片加载失败]'));
+  await act(async () => {
+    await downloadBtns[0].props.onClick();
+  });
+  assert.ok(notices.some((m) => m.includes('25 MB') || m.includes('安全策略')), 'failed controlled download must surface toast');
+  await act(async () => readerRenderer.unmount());
+
+  // 2. Settings lists and removes trustedImageSenders via PATCH /settings.
+  const patches = [];
+  const trustedAddr = addr('newsletter', 'partner.example');
+  const settingsSnap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      account: { accountId: 'acc_s', email: addr('owner') },
+      bound: true,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-29T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true, supportsAttachmentDownload: true, supportsRecall: true },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, signatureText: '', internalDomains: [], trustedImageSenders: [trustedAddr], updatedAt: null },
+      sync: { inFlight: false },
+    },
+  };
+  const settingsStore = {
+    getSnapshot: () => settingsSnap,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => settingsSnap.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    apiFetch: async (path, init = {}) => {
+      if (path === '/settings' && init.method === 'PATCH') {
+        const body = JSON.parse(init.body);
+        patches.push(body);
+        return { ok: true, status: 200, data: { ...settingsSnap.bootstrap.settings, ...body } };
+      }
+      if (path === '/settings') return { ok: true, status: 200, data: settingsSnap.bootstrap.settings };
+      if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+      if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+  let settingsRenderer;
+  await act(async () => {
+    settingsRenderer = TestRenderer.create(React.createElement(Settings, { store: settingsStore }));
+    await settle();
+  });
+  const row = settingsRenderer.root.findByProps({ 'data-testid': 'fmail-trusted-image-sender-row' });
+  assert.ok(textOf(row).includes(trustedAddr));
+  await act(async () => {
+    row.find((n) => n.type === 'button' && buttonText(n).includes('移除')).props.onClick();
+    await settle();
+  });
+  assert.deepEqual(patches, [{ trustedImageSenders: [] }]);
+  await act(async () => settingsRenderer.unmount());
+
+  // 3. Sent folder shows filter trigger badge count when P0,P1 priority is selected in Popover.
+  const sentStore = {
+    getSnapshot: () => settingsSnap,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => settingsSnap.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+    setOffline: () => {},
+    setUnreadCount: () => {},
+    apiFetch: async (path) => {
+      if (path === '/today') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            counts: { unreadClean: 0, outstandingCommitments: 0, openTodoCount: 0, pendingSends: 0 },
+            focusMessages: [],
+            views: { today: { todos: [], urgentCommitments: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } },
+            pendingConfirmations: [],
+            briefingSummary: { headline: '', emptyWindow: true },
+          },
+        };
+      }
+      if (path === '/folders') {
+        return { ok: true, status: 200, data: { folders: [{ id: '3', name: '已发送', role: 'sent', totalCount: 1 }] } };
+      }
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      return { ok: true, status: 200, data: { items: [], totalCount: 0, nextCursor: null } };
+    },
+  };
+  let appRenderer;
+  await act(async () => {
+    appRenderer = TestRenderer.create(React.createElement(App, { store: sentStore }));
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(appRenderer, '收发箱').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(appRenderer, '筛选').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(appRenderer, '重要及以上').props.onClick();
+    await settle();
+  });
+  assert.equal(buttonText(appRenderer.root.findByProps({ className: 'fmail-filter-trigger-badge' })), '1');
+  await act(async () => appRenderer.unmount());
+
+  // 4. AttachmentLightbox rejects spoofed PDF downgraded to application/octet-stream, and sets referrerPolicy="no-referrer" on valid PDF iframe.
+  const createdUrls = [];
+  const pdfClient = loadUiClient(null, {
+    URL: {
+      createObjectURL: (blob) => {
+        const u = `blob:pdf-${createdUrls.length + 1}:${blob?.type ?? ''}`;
+        createdUrls.push(u);
+        return u;
+      },
+      revokeObjectURL: () => {},
+    },
+    fetch: async (url) => {
+      if (String(url).includes('spoof_pdf')) {
+        return new Response('<!doctype html><script>x</script>', {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      }
+      return new Response('%PDF-1.7', {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    },
+  });
+  let spoofPdfRenderer;
+  await act(async () => {
+    spoofPdfRenderer = TestRenderer.create(React.createElement(pdfClient.AttachmentLightbox, {
+      messageId: 'm_pdf_check',
+      attachment: { id: 'spoof_pdf', fileName: 'fake.pdf', mimeType: 'application/pdf', byteSize: 32, isInline: false, kind: 'attachment' },
+      onClose: () => {},
+    }));
+    await settle();
+  });
+  assert.equal(spoofPdfRenderer.root.findAllByType('iframe').length, 0);
+  assert.equal(createdUrls.length, 0);
+  assert.ok(textOf(spoofPdfRenderer.toJSON()).includes('内容与声明格式不符'));
+  await act(async () => spoofPdfRenderer.unmount());
+
+  let validPdfRenderer;
+  await act(async () => {
+    validPdfRenderer = TestRenderer.create(React.createElement(pdfClient.AttachmentLightbox, {
+      messageId: 'm_pdf_check',
+      attachment: { id: 'ok_pdf', fileName: 'real.pdf', mimeType: 'application/pdf', byteSize: 16, isInline: false, kind: 'attachment' },
+      onClose: () => {},
+    }));
+    await settle();
+  });
+  const pdfFrame = validPdfRenderer.root.findByType('iframe');
+  assert.equal(pdfFrame.props.referrerPolicy, 'no-referrer');
+  assert.equal(createdUrls.length, 1);
+  await act(async () => validPdfRenderer.unmount());
 });

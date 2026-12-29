@@ -200,6 +200,7 @@
   justify-content: space-between;
   gap: 6px;
   min-width: 0;
+  flex-wrap: nowrap;
 }
 
 .fmail-root .fmail-list-filter-pills {
@@ -207,7 +208,125 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.fmail-root .fmail-filter-popover-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.fmail-root .fmail-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--fmail-surface);
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-meta);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
+}
+
+.fmail-root .fmail-filter-trigger[data-active="true"] {
+  background: var(--fmail-accent-bg);
+  border-color: var(--fmail-accent-border);
+  color: var(--fmail-accent-fg);
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-filter-trigger:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
+}
+
+.fmail-root .fmail-filter-trigger-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-accent);
+  color: var(--fmail-accent-text);
+  font: var(--fmail-font-caption-strong);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-filter-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 248px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--fmail-radius-md);
+  background: var(--fmail-overlay);
+  box-shadow: var(--dsw-elevation-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fmail-root .fmail-filter-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fmail-root .fmail-filter-section-title {
+  font: var(--fmail-font-caption-strong);
+  color: var(--fmail-text-tertiary);
+}
+
+.fmail-root .fmail-filter-section-chips {
+  display: flex;
   flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fmail-root .fmail-filter-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
+}
+
+.fmail-root .fmail-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fmail-root .fmail-search-kbd {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: var(--fmail-radius-xs);
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--fmail-surface-subtle);
+  color: var(--fmail-text-tertiary);
+  font-family: var(--fmail-font-mono);
+  font-size: 11px;
+  line-height: 1;
 }
 
 .fmail-root .fmail-list-count-meta {
@@ -1233,6 +1352,34 @@
   background: var(--fmail-border-subtle);
 }
 
+.fmail-folder-option-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fmail-folder-check {
+  color: var(--fmail-accent-fg);
+  flex: 0 0 auto;
+}
+
+.fmail-folder-chevron {
+  color: var(--fmail-text-tertiary);
+  flex: 0 0 auto;
+  transition: transform 140ms var(--fmail-ease);
+}
+
+.fmail-chevron-rotated {
+  transform: rotate(180deg);
+}
+
+.fmail-folder-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .fmail-count {
   color: var(--fmail-text-tertiary);
   font: var(--fmail-font-caption-strong);
@@ -1245,11 +1392,11 @@
   align-items: center;
   width: 100%;
   border: var(--fmail-hairline) solid var(--fmail-border);
-  border-radius: var(--fmail-radius-sm);
+  border-radius: var(--fmail-radius-md);
   background: var(--fmail-surface);
-  padding: 0 8px;
-  height: 30px;
-  gap: 6px;
+  padding: 0 9px;
+  height: 32px;
+  gap: 7px;
   transition: border-color 100ms var(--fmail-ease), box-shadow 100ms var(--fmail-ease);
 }
 

@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   undoDelayMs: 4500,
   signatureText: '',
   internalDomains: Object.freeze([]),
+  trustedImageSenders: Object.freeze([]),
 });
 
 const SETTING_BOUNDS = Object.freeze({
@@ -20,8 +21,9 @@ const SETTING_BOUNDS = Object.freeze({
   undoDelayMs: Object.freeze({ min: 0, max: 10000 }),
 });
 
-const ALLOWED_KEYS = new Set(['syncIntervalSec', 'oabSyncIntervalSec', 'undoDelayMs', 'signatureText', 'internalDomains']);
+const ALLOWED_KEYS = new Set(['syncIntervalSec', 'oabSyncIntervalSec', 'undoDelayMs', 'signatureText', 'internalDomains', 'trustedImageSenders']);
 const DOMAIN_SUFFIX_RE = /^[a-z0-9.-]+\.[a-z]{2,}$/u;
+const TRUSTED_SENDER_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-z]{2,}$/u;
 
 function normalizeSignature(raw) {
   if (raw === null || raw === undefined) return '';
@@ -53,7 +55,29 @@ function normalizeInternalDomains(raw) {
   return out;
 }
 
-function parseDomainsJson(raw) {
+function normalizeTrustedImageSenders(raw) {
+  if (raw === null || raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > 200) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'trustedImageSenders' } });
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new MailError('INVALID_INPUT', { details: { field: 'trustedImageSenders' } });
+    const clean = item.trim().toLowerCase();
+    if (!clean) continue;
+    if (clean.length > 254 || !TRUSTED_SENDER_EMAIL_RE.test(clean)) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'trustedImageSenders' } });
+    }
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function parseStringArrayJson(raw) {
   try {
     const parsed = JSON.parse(String(raw ?? '[]'));
     return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
@@ -69,6 +93,7 @@ export function getSettings(db, accountId) {
             undo_delay_ms AS undoDelayMs,
             signature_text AS signatureText,
             internal_domains_json AS internalDomainsJson,
+            trusted_image_senders_json AS trustedImageSendersJson,
             updated_at AS updatedAt
      FROM mail_settings
      WHERE account_id = ?`,
@@ -80,6 +105,7 @@ export function getSettings(db, accountId) {
       undoDelayMs: DEFAULT_SETTINGS.undoDelayMs,
       signatureText: '',
       internalDomains: [],
+      trustedImageSenders: [],
       updatedAt: null,
     };
   }
@@ -88,7 +114,8 @@ export function getSettings(db, accountId) {
     oabSyncIntervalSec: Number(row.oabSyncIntervalSec),
     undoDelayMs: Number(row.undoDelayMs),
     signatureText: String(row.signatureText ?? ''),
-    internalDomains: parseDomainsJson(row.internalDomainsJson),
+    internalDomains: parseStringArrayJson(row.internalDomainsJson),
+    trustedImageSenders: parseStringArrayJson(row.trustedImageSendersJson),
     updatedAt: row.updatedAt,
   };
 }
@@ -118,18 +145,20 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
       undoDelayMs: patch.undoDelayMs ?? current.undoDelayMs,
       signatureText: patch.signatureText !== undefined ? normalizeSignature(patch.signatureText) : current.signatureText,
       internalDomains: patch.internalDomains !== undefined ? normalizeInternalDomains(patch.internalDomains) : current.internalDomains,
+      trustedImageSenders: patch.trustedImageSenders !== undefined ? normalizeTrustedImageSenders(patch.trustedImageSenders) : current.trustedImageSenders,
     };
     db.prepare(
       `INSERT INTO mail_settings (
          account_id, sync_interval_sec, oab_sync_interval_sec, undo_delay_ms,
-         signature_text, internal_domains_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)
+         signature_text, internal_domains_json, trusted_image_senders_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(account_id) DO UPDATE SET
          sync_interval_sec = excluded.sync_interval_sec,
          oab_sync_interval_sec = excluded.oab_sync_interval_sec,
          undo_delay_ms = excluded.undo_delay_ms,
          signature_text = excluded.signature_text,
          internal_domains_json = ?,
+         trusted_image_senders_json = ?,
          updated_at = excluded.updated_at`,
     ).run(
       accountId,
@@ -138,8 +167,10 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
       next.undoDelayMs,
       next.signatureText,
       JSON.stringify(next.internalDomains),
+      JSON.stringify(next.trustedImageSenders),
       nowIso,
       JSON.stringify(next.internalDomains),
+      JSON.stringify(next.trustedImageSenders),
     );
 
     appendAuditEvent(db, {

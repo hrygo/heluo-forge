@@ -44,7 +44,12 @@ test('M9-01: creates exact 27 STRICT tables, 19 indexes, optional FTS5 table, an
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 5);
+    assert.equal(SCHEMA_VERSION, 6);
+
+    const folderCols = new Set(db.prepare('PRAGMA table_info(mail_folder)').all().map((c) => String(c.name)));
+    assert.ok(folderCols.has('total_count'), 'mail_folder must include total_count');
+    const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => String(c.name)));
+    assert.ok(settingsCols.has('trusted_image_senders_json'), 'mail_settings must include trusted_image_senders_json');
 
     // json_valid constraint rejects invalid JSON.
     ensureAccountBinding(db, {
@@ -65,7 +70,7 @@ test('M9-01: creates exact 27 STRICT tables, 19 indexes, optional FTS5 table, an
 test('M9-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '6' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '7' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -102,7 +107,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 5);
+    assert.equal(migrateDatabase(db), 6);
     const row = db.prepare(
       'SELECT subject, has_attachment, attachments_json FROM mail_message WHERE message_id = ?',
     ).get('m_v1');
@@ -116,7 +121,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
     assert.throws(() => {
       db.prepare("UPDATE mail_message SET attachments_json = 'invalid-json' WHERE message_id = 'm_v1'").run();
     });
-    assert.equal(migrateDatabase(db), 5);
+    assert.equal(migrateDatabase(db), 6);
   } finally {
     closeMailDatabase(db);
   }
@@ -187,6 +192,13 @@ test('M9-02: composite foreign keys block cross-account references; soft unbind 
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM account_binding WHERE account_id = 'acc_1'").get().c, 0);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_audit_event WHERE account_id = 'acc_1'").get().c, 1);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM account_binding WHERE account_id = 'acc_2'").get().c, 1);
+
+    // v6 folder hierarchy columns exist and re-running migration is idempotent.
+    const folderCols = new Set(db.prepare('PRAGMA table_info(mail_folder)').all().map((c) => c.name));
+    assert.ok(folderCols.has('total_count'));
+    assert.ok(folderCols.has('depth'));
+    assert.ok(folderCols.has('sort_order'));
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
   } finally {
     closeMailDatabase(db);
   }

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  IconCheck,
   IconChevronDown,
   IconDrafts,
   IconFolder,
@@ -97,6 +98,7 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
         ref={triggerRef}
         type="button"
         className="fmail-btn fmail-folder-trigger"
+        data-open={open ? 'true' : 'false'}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -110,9 +112,9 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
       >
         <span className="fmail-folder-option-label">
           {active ? <FolderGlyph folder={active} /> : <IconFolder size={14} className="fmail-folder-icon" />}
-          <span>{active ? folderLabel(active) : '选择文件夹'}</span>
+          <span className="fmail-folder-trigger-text">{active ? folderLabel(active) : '选择文件夹'}</span>
         </span>
-        <IconChevronDown size={12} />
+        <IconChevronDown size={12} className={open ? 'fmail-folder-chevron fmail-chevron-rotated' : 'fmail-folder-chevron'} />
       </button>
       {open ? (
         <div
@@ -126,22 +128,28 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
           {options.map((folder, index) => {
             const showDivider = index > 0 && isTrashOrSpam(folder) && !isTrashOrSpam(options[index - 1]);
             const showUnread = typeof folder.unreadCount === 'number' && folder.unreadCount > 0;
+            const selected = folder.id === activeFolderId;
+            const depth = typeof folder.depth === 'number' && folder.depth > 0 ? Math.min(4, Math.trunc(folder.depth)) : 0;
             return (
               <React.Fragment key={folder.id}>
                 {showDivider ? <div className="fmail-folder-divider" role="separator" /> : null}
                 <button
                   type="button"
                   role="option"
-                  aria-selected={folder.id === activeFolderId}
+                  aria-selected={selected}
                   className="fmail-folder-option"
-                  data-selected={folder.id === activeFolderId ? 'true' : 'false'}
+                  data-selected={selected ? 'true' : 'false'}
+                  style={depth > 0 ? { paddingLeft: `${8 + depth * 14}px` } : undefined}
                   onClick={() => choose(folder.id)}
                 >
                   <span className="fmail-folder-option-label">
                     <FolderGlyph folder={folder} />
                     <span>{folder.name}</span>
                   </span>
-                  {showUnread ? <span className="fmail-count">{folder.unreadCount}</span> : null}
+                  <span className="fmail-folder-option-trailing">
+                    {showUnread ? <span className="fmail-count">{folder.unreadCount}</span> : null}
+                    {selected ? <IconCheck size={12} className="fmail-folder-check" /> : null}
+                  </span>
                 </button>
               </React.Fragment>
             );

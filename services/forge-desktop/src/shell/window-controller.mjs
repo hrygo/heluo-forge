@@ -27,7 +27,8 @@ import { TITLE, guidanceFor } from './messages.mjs';
 /** The origin of an address, or null: an address itself can carry what the log must not. */
 const originOf = (target) => {
   try {
-    return new URL(String(target)).origin;
+    const parsed = new URL(String(target));
+    return parsed.origin === 'null' ? null : parsed.origin;
   } catch {
     return null;
   }

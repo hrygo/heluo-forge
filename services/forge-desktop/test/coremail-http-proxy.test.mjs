@@ -372,3 +372,77 @@ test('coremail-http-proxy: createMailProbeFetch maps internal timeout to AbortEr
   );
   assert.equal(timeoutProbeNet.calls[0].req.aborted, true);
 });
+
+test('coremail-http-proxy: kind=binary allows mbox-data & TRS endpoints, returns base64 + setCookies, and blocks unsafe targets', async () => {
+  const rawBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+  const binNet = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = {
+      'content-type': 'application/pdf',
+      'content-disposition': 'attachment; filename="q4.pdf"',
+      'set-cookie': ['TrsDLKey=k1; Path=/', 'TrsTrace=t2; Path=/'],
+    };
+    req.emit('response', res);
+    res.emit('data', rawBytes.subarray(0, 4));
+    res.emit('data', rawBytes.subarray(4));
+    res.emit('end');
+  });
+
+  const okMbox = await executeCoremailHttpRequest(
+    {
+      kind: 'binary',
+      method: 'GET',
+      url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`,
+      headers: { cookie: 'Coremail.sid=s1', referer: `${BASE}/coremail/XT5/index.jsp` },
+    },
+    { netModule: binNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(okMbox.ok, true);
+  assert.equal(okMbox.status, 200);
+  assert.deepEqual(Buffer.from(okMbox.bodyBase64, 'base64'), rawBytes);
+  assert.deepEqual(okMbox.setCookies, ['TrsDLKey=k1; Path=/', 'TrsTrace=t2; Path=/']);
+  assert.equal(okMbox.headers['content-type'], 'application/pdf');
+
+  // TRS view & download endpoints are allowed.
+  const okTrsView = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/viewDownloadFile.jsp?sid=s1&key=k1&code=c1` },
+    { netModule: binNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(okTrsView.ok, true);
+  const okTrsDl = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/downloadFile.jsp?key=k1&code=c1` },
+    { netModule: binNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(okTrsDl.ok, true);
+
+  // Reject POST, cross-origin, missing params, and non-whitelisted paths.
+  assert.equal(
+    (await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'POST', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2` },
+      { netModule: binNet.netModule, allowedOrigin: BASE },
+    )).code,
+    COREMAIL_HTTP_CODES.INVALID_REQUEST,
+  );
+  assert.equal(
+    (await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'GET', url: 'https://evil.example/coremail/mbox-data?sid=s1&mid=m1&part=2' },
+      { netModule: binNet.netModule, allowedOrigin: BASE },
+    )).code,
+    COREMAIL_HTTP_CODES.ORIGIN_MISMATCH,
+  );
+  assert.equal(
+    (await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1` },
+      { netModule: binNet.netModule, allowedOrigin: BASE },
+    )).code,
+    COREMAIL_HTTP_CODES.INVALID_REQUEST,
+  );
+  assert.equal(
+    (await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'GET', url: `${BASE}/coremail/other.jsp?sid=s1` },
+      { netModule: binNet.netModule, allowedOrigin: BASE },
+    )).code,
+    COREMAIL_HTTP_CODES.INVALID_REQUEST,
+  );
+});

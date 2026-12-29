@@ -7,6 +7,7 @@ import {
   IconSunFocus,
 } from './icons.tsx';
 import { MailAuthOnboardingCard, type MailAuthOnboardingMeta } from './MailAuthOnboardingCard.tsx';
+import { formatPriorityLabel } from './priority-labels.ts';
 import type { MailSharedStore } from './types.ts';
 
 export const MAIL_AUTH_TURN_KEY = 'forge-mail-auth';
@@ -257,7 +258,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                     {String(item.subject ?? '（无主题）')}
                     {item.replied === true ? ' · 已回复' : ''}
                   </span>
-                  <span>{String(item.priority ?? '')}</span>
+                  <span>{formatPriorityLabel(typeof item.priority === 'string' ? item.priority : undefined)}</span>
                 </button>
                 {item.id ? (
                   <button

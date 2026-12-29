@@ -93,6 +93,7 @@ export interface MailSettings {
   undoDelayMs: number;
   signatureText?: string;
   internalDomains?: string[];
+  trustedImageSenders?: string[];
   updatedAt: string | null;
 }
 
@@ -101,6 +102,9 @@ export interface MailFolder {
   name: string;
   role: string;
   unreadCount?: number;
+  totalCount?: number | null;
+  cachedCount?: number;
+  depth?: number;
   syncCursor?: string | null;
 }
 
@@ -111,9 +115,11 @@ export interface MailAttachmentMeta {
   byteSize: number;
   isInline: boolean;
   kind: 'attachment' | 'inline' | 'trs';
+  contentId?: string;
 }
 
 export type MailPriority = 'P0' | 'P1' | 'P2';
+export type MailPriorityFilter = '' | 'P0' | 'P1' | 'P2' | 'P0,P1';
 export type MailTriageState = 'open' | 'done' | 'snoozed' | 'archived';
 
 export interface MailPriorityRule {

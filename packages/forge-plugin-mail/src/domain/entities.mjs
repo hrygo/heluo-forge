@@ -75,13 +75,13 @@ export function classifySenderDomain(fromAddr, internalDomains = []) {
     ? internalDomains.map((d) => String(d ?? '').trim().toLowerCase().replace(/^\./u, '')).filter(Boolean)
     : [];
   if (!domain || normalizedList.length === 0) {
-    return { scope: 'unconfigured', domain, label: '未识别域名（非认证结论）' };
+    return { scope: 'unconfigured', domain, label: '' };
   }
   const matched = normalizedList.some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`));
   if (matched) {
-    return { scope: 'internal', domain, label: '域名在本地内部列表（非身份认证）' };
+    return { scope: 'internal', domain, label: '企业内部' };
   }
-  return { scope: 'external', domain, label: '外部域名（请核对）' };
+  return { scope: 'external', domain, label: '外部邮件' };
 }
 
 export async function lookupDopRequirement(devopsWorkbench, reqId) {

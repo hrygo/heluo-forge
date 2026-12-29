@@ -23,8 +23,6 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_MAX_CONCURRENCY = 4;
 
-const utf8OnlyIpcFetches = new WeakSet();
-
 const SESSION_REJECTION_CODES = new Set(['FA_INVALID_SESSION', 'S_INVALID_SESSION', 'FA_UNAUTHORIZED', 'FA_NEED_LOGIN']);
 const BARE_CST_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/u;
 
@@ -192,6 +190,11 @@ const INLINE_EXT_BY_MIME = Object.freeze({
   'image/x-icon': 'ico',
 });
 
+function normalizeContentId(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/^<|>$/gu, '').trim();
+  return cleaned ? cleaned.slice(0, 256) : '';
+}
+
 /**
  * Normalize Coremail XT5 attachment metadata from `attachments`, `inlineAttachments`,
  * and `trsAttachments` collections (read-only metadata only; zero binary download).
@@ -209,6 +212,7 @@ export function normalizeCoremailAttachments(mail) {
   for (const a of (Array.isArray(mail.attachments) ? mail.attachments : [])) {
     if (!a || typeof a !== 'object') continue;
     const id = a.id !== undefined && a.id !== null ? String(a.id) : '';
+    const contentId = normalizeContentId(a.contentId ?? a.cid ?? a.contentID);
     push({
       id: id || `att_${out.length}`,
       fileName: String(a.filename || a.name || '未命名附件'),
@@ -216,6 +220,7 @@ export function normalizeCoremailAttachments(mail) {
       byteSize: Math.max(0, Number(a.contentLength ?? a.estimateSize ?? a.size ?? 0) || 0),
       isInline: false,
       kind: 'attachment',
+      ...(contentId ? { contentId } : {}),
     });
   }
   for (const a of (Array.isArray(mail.inlineAttachments) ? mail.inlineAttachments : [])) {
@@ -224,6 +229,7 @@ export function normalizeCoremailAttachments(mail) {
     const mimeType = String(a.contentType || 'application/octet-stream');
     const ext = INLINE_EXT_BY_MIME[mimeType.toLowerCase()] ?? '';
     const fallbackName = id ? `inline-${id}${ext ? `.${ext}` : ''}` : `inline-${out.length}`;
+    const contentId = normalizeContentId(a.contentId ?? a.cid ?? a.contentID);
     push({
       id: id || `inl_${out.length}`,
       fileName: String(a.filename || a.name || fallbackName),
@@ -231,6 +237,7 @@ export function normalizeCoremailAttachments(mail) {
       byteSize: Math.max(0, Number(a.contentLength ?? a.estimateSize ?? a.size ?? 0) || 0),
       isInline: true,
       kind: 'inline',
+      ...(contentId ? { contentId } : {}),
     });
   }
   for (const a of (Array.isArray(mail.trsAttachments) ? mail.trsAttachments : [])) {
@@ -250,20 +257,27 @@ export function normalizeCoremailAttachments(mail) {
   return out;
 }
 
-function flattenCoremailFolders(rawFolders, inheritedRole = null, out = []) {
+function flattenCoremailFolders(rawFolders, inheritedRole = null, out = [], depth = 0) {
   if (!Array.isArray(rawFolders)) return out;
   for (const f of rawFolders) {
     if (!f || typeof f !== 'object') continue;
     const role = mapCoremailFolderRole(f, inheritedRole);
     const id = String(f.id ?? f.fid);
+    const totalCount = typeof f.stats?.messageCount === 'number'
+      && Number.isFinite(f.stats.messageCount)
+      && f.stats.messageCount >= 0
+      ? Math.trunc(f.stats.messageCount)
+      : undefined;
     out.push({
       id,
       name: String(f.name ?? id),
       role,
+      depth,
       unreadCount: typeof f.stats?.unreadMessageCount === 'number' ? f.stats.unreadMessageCount : undefined,
+      ...(totalCount !== undefined ? { totalCount } : {}),
     });
     if (Array.isArray(f.children) && f.children.length > 0) {
-      flattenCoremailFolders(f.children, role === 'inbox' ? 'inbox' : null, out);
+      flattenCoremailFolders(f.children, role === 'inbox' ? 'inbox' : null, out, depth + 1);
     }
   }
   return out;
@@ -286,7 +300,7 @@ function classifyJsonBody(data) {
 /**
  * Create a parent-process IPC client speaking `heluo-coremail-auth`.
  */
-export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, httpTimeoutMs = 35_000 } = {}) {
+export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, httpTimeoutMs = 65_000 } = {}) {
   const pending = new Map();
   let attached = false;
 
@@ -446,17 +460,34 @@ function normalizeInitHeaders(rawHeaders) {
   return undefined;
 }
 
+const BINARY_IPC_PATHS = new Set([
+  '/coremail/mbox-data',
+  '/coremail/viewDownloadFile.jsp',
+  '/coremail/downloadFile.jsp',
+]);
+
+function isBinaryIpcUrl(rawUrl) {
+  try {
+    return BINARY_IPC_PATHS.has(new URL(String(rawUrl)).pathname);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Create a Fetch-compatible adapter that routes Coremail probe and JSON API
- * requests over `heluo-coremail-auth` IPC to the Electron main process
- * (`electron.net.request`).
+ * Create a Fetch-compatible adapter that routes Coremail probe, JSON API, and
+ * controlled binary attachment GET requests over `heluo-coremail-auth` IPC to
+ * the Electron main process (`electron.net.request`).
  */
 export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES } = {}) {
   const coremailIpcFetch = async function coremailIpcFetch(url, init = {}) {
     const method = String(init?.method ?? 'GET').toUpperCase();
-    const kind = method === 'GET' ? 'probe' : 'api';
-    const headers = kind === 'api' ? normalizeInitHeaders(init?.headers) : undefined;
+    const isBinary = method === 'GET' && isBinaryIpcUrl(url);
+    const kind = isBinary ? 'binary' : (method === 'GET' ? 'probe' : 'api');
+    const headers = kind === 'probe' ? undefined : normalizeInitHeaders(init?.headers);
     const body = kind === 'api' && typeof init?.body === 'string' ? init.body : undefined;
+    const reqMaxBytes = isBinary ? MAX_ATTACHMENT_BYTES : maxResponseBytes;
+    const reqTimeoutMs = isBinary ? 60_000 : undefined;
     const result = await ipcClient.httpRequest(
       {
         kind,
@@ -464,7 +495,8 @@ export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_M
         url: String(url),
         headers,
         body,
-        maxResponseBytes,
+        ...(reqTimeoutMs !== undefined ? { timeoutMs: reqTimeoutMs } : {}),
+        maxResponseBytes: reqMaxBytes,
       },
       { signal: init?.signal },
     );
@@ -481,22 +513,46 @@ export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_M
       throw err;
     }
     const status = Number.isInteger(result.status) ? result.status : 0;
+    const respHeaders = new Headers(result.headers ?? {});
+    const setCookies = Array.isArray(result.setCookies)
+      ? result.setCookies.filter((item) => typeof item === 'string' && item !== '')
+      : [];
+    if (setCookies.length > 0) {
+      Object.defineProperty(respHeaders, 'getSetCookie', {
+        value: () => [...setCookies],
+        configurable: true,
+      });
+    }
+    if (isBinary) {
+      const buf = typeof result.bodyBase64 === 'string'
+        ? Buffer.from(result.bodyBase64, 'base64')
+        : Buffer.from(typeof result.bodyText === 'string' ? result.bodyText : '', 'utf8');
+      return {
+        status,
+        ok: status >= 200 && status < 300,
+        headers: respHeaders,
+        arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+        text: async () => buf.toString('utf8'),
+        body: { cancel: async () => {} },
+      };
+    }
     const bodyText = typeof result.bodyText === 'string' ? result.bodyText : '';
     return {
       status,
       ok: status >= 200 && status < 300,
-      headers: new Headers(result.headers ?? {}),
+      headers: respHeaders,
       text: async () => bodyText,
       body: { cancel: async () => {} },
     };
   };
-  utf8OnlyIpcFetches.add(coremailIpcFetch);
   return coremailIpcFetch;
 }
 
 /**
  * Create the scheme P2 controlled Coremail transport.
  */
+const DEFAULT_SUPPORTS_BINARY = true;
+
 export function createHostCoremailTransport({
   config,
   sessionStore,
@@ -516,7 +572,7 @@ export function createHostCoremailTransport({
 }) {
   const effectiveSupportsAttachmentDownload = typeof supportsAttachmentDownload === 'boolean'
     ? supportsAttachmentDownload
-    : !utf8OnlyIpcFetches.has(fetchImpl);
+    : DEFAULT_SUPPORTS_BINARY;
   const baseUrl = String(config?.webmailUrl ?? '').replace(/\/+$/u, '');
   const allowedOrigin = new URL(baseUrl).origin;
   const emailDomain = String(config?.emailDomain ?? '').trim().toLowerCase();

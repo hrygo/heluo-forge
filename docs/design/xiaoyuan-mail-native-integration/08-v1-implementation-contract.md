@@ -6,14 +6,14 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040H |
 | 文档名称 | 模块 8：Stage 1（V1.0）基础邮件闭环实施合同 |
-| 版本 | V1.1.1 |
+| 版本 | V1.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | 小原 Work 桌面壳组 / 邮件插件实施组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-28 |
+| 最后更新 | 2026-12-29 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
 | 门禁 | 已落地 `@heluo/forge-plugin-mail` Stage 1 实现包、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
@@ -29,7 +29,7 @@
 Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**随员工包交付**（在满足正式默认启用红线前于 `deploy/build.json` 列入 `disabledExtensions` 默认禁用、按需启用；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
 
 1. 经当前员工 IAM 受信邮箱（`plugin.iam.profileFields` 的 `email` 映射，`getIdentityProfile()`/`resolveIdentityProfile()` 读取）与 `plugin.mail.emailDomain` 校验并绑定**单个**企业邮箱账号；不提供账号切换入口，邮箱身份与当前 IAM 主体强绑定；`principal.subject` 仅作主体标识，不用于拼邮箱（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
-2. 收件箱/文件夹列表、显式同步（首次连接且本地文件夹为空时自动触发一次）、高密度两栏阅读；正文按不可信 HTML 净化并在无 `allow-same-origin` 的 `srcdoc` 沙箱与 Host 注入 CSP 下渲染，远程图片与可点击链接默认阻断。
+2. 收件箱/文件夹列表、显式同步（首次连接且本地文件夹为空时自动触发一次）、高密度两栏阅读；正文区分双模式沙箱：`clean` 邮件启用安全富媒体模式（`SANDBOX_CSP_RICH`、`sandbox="allow-popups allow-popups-to-escape-sandbox"`，严禁 `allow-scripts`/`allow-same-origin`，外部图片默认拦截并支持按需或按信任发件人经受控代理加载，支持安全 `http:`/`https:`/`mailto:` 链接），`spam`/`unknown` 邮件保持 `strict` 冻结隔离（`sandbox=""`、`img-src 'none'`、零可点链接、Host 侧读路径兜底重清洗）；经桌面壳 `kind: 'binary'` GET 受控代理支持 ≤25 MB 光栅图/PDF/≤2 MB 文本附件端内预览与受控下载（本机静默落盘存储见 `#1408`）。
 3. 纯文本写信、回复、全部回复、转发（不转附件；回复/转发正文从本账号已读邮件构造纯文本引用），按 Host 草稿模型自动保存；提供基于 14 级确定性多信号排序的收件人智能选择器（整合正常邮件历史衰减、同组共现、零输入推荐、最小字段企业通讯录含组织亲近度与显式姓名绑定，同时保留手工键入完整地址）。
 4. 本地可编辑的**受保护收件人**名单（默认就绪的空名单）与 Host `SendGate`：IAM、草稿修订与摘要、受保护收件人、共享规则引擎 DLP（经 `ctx.policy.scanContent` 公开端口）、附件禁用、唯一发送确认。
 5. 可配置延迟窗口（默认 `4500ms`）内的本地取消、到期单次投递、投递前实时复核、已知失败与 `sent_unknown` 保守结果；未知结果仅做有界只读核对，绝不自动重投。
@@ -158,9 +158,11 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | `POST /auth/start` | `{revalidate?: boolean}` → `202 {auth}`（`state:'authorizing'`）；已连接默认返回 `200 {auth}`，`revalidate: true` 时重新进入 `authorizing` | 仅 IAM 主体当前唯一账号；从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；其他 `unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对其提供登录按钮 |
 | `POST /auth/cancel` | `{}` → `200 {auth}` | 幂等取消当前 `authorizing` attempt；仅影响当前 IAM 主体的连接，不改变 `needs-login`/`connected` 的已落盘会话 |
 | `POST /sync` | `{folderId?,cursor?}` → `{started,syncToken,folderCount,messageCount,nextCursor?,updatedAt}` | 每账号单在途；传入 `cursor` 时必须同时提供 `folderId`，用于增量翻页拉取服务端更早邮件并更新 `mail_folder.sync_cursor`；不替代读取授权 |
-| `GET /folders` | → `{folders:[{id,name,role,unreadCount?,syncCursor?}]}` | 只返回当前 account，按用户心智顺序（收件箱 → 草稿箱 → 已发送 → 归档/自定义 → 已删除 → 垃圾/病毒）排序；`syncCursor` 非空表示服务端仍有更早分页 |
-| `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=` | → `{items:[{id,folderId,spamState,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml}],nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符，仅匹配当前账号 `subject`/`from`/`to`/`snippet`；`unreadOnly`/`hasAttachment` 为受控布尔筛选；`toSummary` 供已发送文件夹展示收件人摘要；`spamState` 仅受控枚举 |
-| `GET /messages/:id` | → `{id,spamState,isRead,headersWhitelist,subject,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind}]}` | HTML 由 Host 净化并注入白名单 CSP `<meta>` 供 `srcdoc` 渲染（旧缓存自动就地升级）；返回只读附件元数据（`kind: "attachment\|inline\|trs"`），Stage 1.x 不下载附件二进制正文 |
+| `GET /folders` | → `{folders:[{id,name,role,depth,cachedCount,unreadCount?,totalCount?,syncCursor?}]}` | 只返回当前 account，按用户心智顺序（收件箱 → 草稿箱 → 已发送 → 归档/自定义 → 已删除 → 垃圾/病毒）及组内 `sort_order ASC, display_name ASC` 排序；`syncCursor` 非空表示服务端仍有更早分页 |
+| `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=&priority=&triageState=` | → `{items:[{id,folderId,spamState,direction,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml,priority,prioritySource,triageState,threadId,threadCount,replied}],totalCount,nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符；`priority` 支持逗号分隔 `P0,P1,P2` 多值筛选；`totalCount` 为当前筛选匹配总数 |
+| `GET /messages/:id` | → `{id,folderId,spamState,direction,isRead,headersWhitelist,from,to,cc,subject,receivedAt,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind,contentId?}],priority,prioritySource,triageState,snoozeUntil,undoExpiresAt,threadId,replied,recall}` | `clean` 邮件在线读取/重读采用 `rich` 沙箱模式（离线旧缓存仅返回兼容视图而不覆写库）；`spam`/`unknown` 在 Host 侧强制重清洗为 `strict` 模式（仅 `spam` 锁定正文选择），绝不下发含可点 `href` 或富媒体图片占位的缓存 HTML |
+| `GET /messages/:id/attachments/:attachmentId/download?inline=` | 二进制字节流（`x-content-type-options: nosniff`、`cache-control: no-store`） | 仅 `clean` 邮件可用（`spam`/`unknown` 返回 `400`）；经 `attachment-preview.mjs` 与魔数/主动标记校验决定是否放行 `inline`，不匹配或超 2 MB 文本强制 `attachment` + `application/octet-stream` + 沙箱 CSP；桌面直传上限 `25 MB`；审计零文件名 |
+| `GET /messages/:id/remote-image?url=` | 光栅图片字节流（`x-content-type-options: nosniff`、`content-security-policy: sandbox; default-src 'none'`） | 仅 `clean` 邮件可用；固定已校验解析 IP 防 DNS rebinding、IPv6 仅放行 `2000::/3`、3 跳逐跳重校验、`10s`/`10 MB`/6 类光栅 MIME；所有拒绝统一 `400 INVALID_INPUT (remote-image-blocked)` |
 | `POST /messages/:id/read-state` | `{isRead:boolean}` → `{id,isRead,folderId,folderUnreadCount,inboxUnreadCount}` | 同源 + CSRF；经传输端口写回服务端已读状态并原子更新本地 `mail_message.is_read` 与 `mail_folder.unread_count`、记零正文审计；传输不支持时返回 `503 TRANSPORT_UNAVAILABLE` |
 | `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,subject,toSummary,snippet,updatedAt}],nextCursor}` | 列出当前账号草稿摘要（`toSummary` 仅含 `to`、不含 `bcc`），供恢复未发草稿与状态展示 |
 | `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text}` → `{draftId,revision,draftDigest}` | 纯文本；支持 `reply_all`；地址规范化且重复拒绝；来源为 `spam` 拒绝 |
@@ -182,8 +184,8 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | `GET /protected-recipients` | → `{status,version,recipients,available}` | 仅当前账号策略 |
 | `PUT /protected-recipients` | `{expectedVersion,recipients:[address...]}` → `{version,status:'ready'}` | 完整替换 + CAS；审计仅记条数 |
 | `POST /protected-recipients/reset` | `{confirm:true}` → `{status:'ready',version,recipients:[]}` | 仅损坏/不可用后重建；重新 IAM 并写审计 |
-| `GET /settings` | → `{syncIntervalSec,oabSyncIntervalSec,undoDelayMs,updatedAt}` | 读取当前账号本地设置快照 |
-| `PATCH /settings` | `{syncIntervalSec?,oabSyncIntervalSec?,undoDelayMs?}` → 更新后设置快照 | 校验 §9 范围并持久化至 `mail_settings`；不提供 DLP 开关 |
+| `GET /settings` | → `{syncIntervalSec,oabSyncIntervalSec,undoDelayMs,signatureText,internalDomains,trustedImageSenders,updatedAt}` | 读取当前账号本地设置快照 |
+| `PATCH /settings` | `{syncIntervalSec?,oabSyncIntervalSec?,undoDelayMs?,signatureText?,internalDomains?,trustedImageSenders?}` → 更新后设置快照 | 校验 §9 与域名/邮箱数组上限并持久化至 `mail_settings`；不提供 DLP 开关 |
 
 #### 5.2.1 `auth` 状态快照
 
@@ -225,7 +227,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 ## 6. SQLite Stage 1 核心 Schema（`node:sqlite` + 全量 `STRICT`）
 
-全套规划统一采用以下基表命名与约束：`STRICT`、JSON 列强制 `CHECK(json_valid(...) = 1)`、所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。Stage 2–4 的增量扩展表详见[模块 9](09-sqlite-data-model.md) 与[模块 10](10-native-daily-briefing.md)。
+全套规划统一采用以下基表命名与约束：`STRICT`、JSON 列强制 `CHECK(json_valid(...) = 1)`、所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。下方 DDL 为 Stage 1 `v1` 核心基表；当前实装库按 `v1 → v2 → v3 → v4 → v5 → v6` 顺序前向幂等迁移至 `schema_version = 6`（含 `v6` 在 `mail_folder` 新增 `total_count`/`depth`/`sort_order`、在 `mail_settings` 新增 `trusted_image_senders_json` 共 4 列），完整增量演进见[模块 9](09-sqlite-data-model.md) 与[模块 10](10-native-daily-briefing.md)。
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -590,7 +592,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | --- | --- | --- |
 | `V1-M0-01` | M0 | 通过[模块 11 §7.2](11-desktop-auth-and-session-bridge.md#72-v1-m0-01-细化验收断言) `M0-A1`–`M0-A6`：`plugin.mail.*` 配置注入与 Origin 白名单、IAM 邮箱绑定与错绑拒收、`auth-frame` 预填锁 `#uid` + 30 天信任分区、零密码留存、隐藏窗 30s 拦截与退出、内部 IPC 隔离与 IAM 登出熔断；未就绪时 `transport.available = false` |
 | `V1-M1-01` | M1 | 包仅注册真实槽位/路由与 §4.2 allowlist；`scripts/check-generated.mjs`、`tsc --noEmit`、CSS `.fmail-root` 隔离、跨文件导入图与符号所有权静态守卫全部通过；`settings.order = 58`；无 Stage 2–4 延期入口；`cordis.patch.yml` 的 `forgeEnterpriseBase` + 精确版本组门在底座缺失/未选择时不导入；`tests/plugin-display-metadata.test.mjs` 通过（中英文 `meta.detail` 与随包 DETAIL 首行匹配） |
-| `V1-M1-02` | M1 | `1280×800` 同屏 ≥5 行且阅读区 ≥68%；`srcdoc` + 白名单 CSP 沙箱阻断脚本/远程图片/点击链接；IME/焦点/纯键盘闭环；`spam`/`unknown` 隔离；主面板连接引导、`authorizing` 等待、过期 banner、`unavailable` 指引与设置页「邮箱连接」卡片消费同一 `auth` 快照，成功自动进入收件箱且无登录页闪烁或弹窗轰炸 |
+| `V1-M1-02` | M1 | `1280×800` 同屏 ≥5 行且阅读区 ≥68%；`clean` 邮件采用无 `allow-scripts`/`allow-same-origin` 的 `srcdoc` 富媒体沙箱（外部图片默认拦截并支持按需代理，安全 `http(s)`/`mailto:` 链接受桌面壳白名单约束），`spam`/`unknown` 保持 `strict` 沙箱（`sandbox=""`、`img-src 'none'`、零可点链接与 Host 侧重清洗兜底；`spam` 锁交互并禁附件，`unknown` 保留正文可选中）；IME/焦点/纯键盘闭环；主面板连接引导、`authorizing` 等待、过期 banner、`unavailable` 指引与设置页「邮箱连接」卡片消费同一 `auth` 快照，成功自动进入收件箱且无登录页闪烁或弹窗轰炸 |
 | `V1-M1-03` | M1 | 草稿 CAS 与锁定不变量、`draftDigest` 固定向量、受保护默认 `ready` 空策略与 409/reset、`ctx.policy.scanContent` 的 `invalid`/`unavailable` fail-closed、DLP `hard`/`confirm`/`binary-skipped`/`truncated`/`redaction-unknown`、单一确认入口与 `confirmation_id UNIQUE` |
 | `V1-M1-04` | M1 | `undoDelayMs = 0/4500/10000` 取消竞态、`dispatch_before` 防休眠补发、投递前实时复核失败转 `failed_known`、重启不补发、`sending` 崩溃投影 `sent_unknown`、`claim_token` 写回保护、只读对账强证据转 `sent`、软解绑与逆拓扑清理、零正文审计 |
 | `V1-M1-05` | M1 | 全部 15 个错误码 HTTP 状态码映射、输入校验、错误不泄原文/凭据、无真实网络依赖；29 个 `/mail/v1` 端点（含 `bootstrap.auth`、`POST /auth/start`、`POST /auth/cancel`）契约覆盖 |

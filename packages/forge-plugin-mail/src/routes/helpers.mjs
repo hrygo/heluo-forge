@@ -1,6 +1,15 @@
 /**
  * Shared route helpers for `/mail/v1` sub-routers.
  */
+import {
+  INLINE_PREVIEW_MIMES,
+  inferAttachmentMime,
+  looksLikeActiveMarkup,
+  MAX_TEXT_PREVIEW_BYTES,
+  RASTER_IMAGE_MIMES,
+  sniffBinaryMime,
+  TEXT_PREVIEW_MIMES,
+} from '../domain/attachment-preview.mjs';
 import { listCommitments } from '../domain/commitments.mjs';
 import { buildDeterministicBriefing } from '../domain/briefing-prep.mjs';
 import {
@@ -27,13 +36,7 @@ export {
 
 export const COMPLETE_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-zA-Z]{2,}$/u;
 export const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
-export const INLINE_PREVIEW_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'text/plain',
-]);
+export { INLINE_PREVIEW_MIMES };
 
 export function extractAddrToken(entry) {
   if (typeof entry !== 'string') return '';
@@ -108,6 +111,9 @@ export function sanitizeAttachmentList(raw) {
   for (const item of raw.slice(0, 100)) {
     if (!item || typeof item !== 'object') continue;
     const kind = VALID_ATTACHMENT_KINDS.has(item.kind) ? item.kind : (item.isInline ? 'inline' : 'attachment');
+    const contentId = typeof item.contentId === 'string' && item.contentId.trim() !== ''
+      ? item.contentId.trim().replace(/^<|>$/gu, '').slice(0, 256)
+      : '';
     out.push({
       id: typeof item.id === 'string' && item.id !== '' ? item.id.slice(0, 256) : `att_${out.length}`,
       fileName: typeof item.fileName === 'string' && item.fileName !== '' ? item.fileName.slice(0, 256) : '未命名附件',
@@ -115,6 +121,7 @@ export function sanitizeAttachmentList(raw) {
       byteSize: Math.max(0, Number(item.byteSize ?? 0) || 0),
       isInline: kind === 'inline' || item.isInline === true,
       kind,
+      ...(contentId ? { contentId } : {}),
     });
   }
   return out;
@@ -284,16 +291,28 @@ export function buildSafeContentDisposition(disposition, rawFileName) {
 }
 
 export function writeBinaryAttachment(res, { buffer, contentType, fileName, inline = false }) {
-  const baseMime = String(contentType ?? 'application/octet-stream').split(';', 1)[0].trim().toLowerCase() || 'application/octet-stream';
-  const allowInline = inline && INLINE_PREVIEW_MIMES.has(baseMime);
-  const safeMime = allowInline ? baseMime : 'application/octet-stream';
-  res.writeHead(200, {
-    'content-type': safeMime === 'text/plain' ? 'text/plain; charset=utf-8' : safeMime,
+  const sniffedMime = sniffBinaryMime(buffer);
+  let inferredMime = sniffedMime ?? inferAttachmentMime(fileName, contentType);
+  if (inferredMime === 'application/pdf' && (sniffedMime !== 'application/pdf' || looksLikeActiveMarkup(buffer))) {
+    inferredMime = 'application/octet-stream';
+  } else if (!sniffedMime && RASTER_IMAGE_MIMES.has(inferredMime) && looksLikeActiveMarkup(buffer)) {
+    inferredMime = 'application/octet-stream';
+  }
+  const isTextPreview = TEXT_PREVIEW_MIMES.has(inferredMime);
+  const withinInlineBudget = !isTextPreview || buffer.byteLength <= MAX_TEXT_PREVIEW_BYTES;
+  const allowInline = inline && withinInlineBudget && INLINE_PREVIEW_MIMES.has(inferredMime);
+  const safeMime = allowInline ? inferredMime : 'application/octet-stream';
+  const emitTextCharset = allowInline && isTextPreview;
+  const headers = {
+    'content-type': emitTextCharset ? `${safeMime}; charset=utf-8` : safeMime,
     'content-length': String(buffer.byteLength),
     'content-disposition': buildSafeContentDisposition(allowInline ? 'inline' : 'attachment', fileName),
     'x-content-type-options': 'nosniff',
     'cache-control': 'no-store',
-    'content-security-policy': "sandbox; default-src 'none'",
-  });
+  };
+  if (safeMime !== 'application/pdf') {
+    headers['content-security-policy'] = "sandbox; default-src 'none'";
+  }
+  res.writeHead(200, headers);
   res.end(buffer);
 }

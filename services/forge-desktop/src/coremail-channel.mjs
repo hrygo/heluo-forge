@@ -126,14 +126,21 @@ export function createCoremailChannel({
         maxResponseBytes: message.maxResponseBytes,
       }, { signal: controller.signal });
       if (result?.ok === true && Number.isInteger(result.status)) {
-        send(handle, {
+        const reply = {
           type: replyType,
           id,
           ok: true,
           status: result.status,
           headers: result.headers && typeof result.headers === 'object' ? result.headers : {},
           bodyText: typeof result.bodyText === 'string' ? result.bodyText : '',
-        });
+        };
+        if (typeof result.bodyBase64 === 'string') {
+          reply.bodyBase64 = result.bodyBase64;
+        }
+        if (Array.isArray(result.setCookies) && result.setCookies.length > 0) {
+          reply.setCookies = result.setCookies.filter((item) => typeof item === 'string' && item !== '');
+        }
+        send(handle, reply);
       } else {
         send(handle, { type: replyType, id, ...normalizeHttpErrorResult(result) });
       }

@@ -12,6 +12,7 @@ import {
   IconCheckCircle,
   IconCompose,
   IconDrafts,
+  IconFilter,
   IconInbox,
   IconKeyboard,
   IconMail,
@@ -22,6 +23,7 @@ import {
 } from './icons.tsx';
 import { KnowledgeWorkbench } from './KnowledgeWorkbench.tsx';
 import { MailList } from './MailList.tsx';
+import { type MailPriorityFilter } from './priority-labels.ts';
 import { Reader } from './Reader.tsx';
 import { SendJobStatus } from './SendJobStatus.tsx';
 import { TodayWorkbench } from './TodayWorkbench.tsx';
@@ -36,7 +38,6 @@ import {
   type MailDetail,
   type MailFolder,
   type MailListItem,
-  type MailPriority,
   type MailSafeEntity,
   type MailSenderDomainScope,
   type MailSharedStore,
@@ -127,7 +128,6 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [loadingList, setLoadingList] = React.useState(false);
   const [loadingDetail, setLoadingDetail] = React.useState(false);
   const [syncing, setSyncing] = React.useState(false);
-  const [loadingOlder, setLoadingOlder] = React.useState(false);
   const [togglingRead, setTogglingRead] = React.useState(false);
   const [searchInput, setSearchInput] = React.useState('');
   const [debouncedQuery, setDebouncedQuery] = React.useState('');
@@ -144,11 +144,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [draftsError, setDraftsError] = React.useState('');
   const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
   const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
-  const [activeTab, setActiveTab] = React.useState<MailWorkspaceTab>('mail');
+  const [activeTab, setActiveTab] = React.useState<MailWorkspaceTab>('today');
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
+  const [syncVersion, setSyncVersion] = React.useState(0);
+  const [matchedTotal, setMatchedTotal] = React.useState<number | null>(null);
+  const [filterMenuOpen, setFilterMenuOpen] = React.useState(false);
+  const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React.useState('');
   const [briefingOpen, setBriefingOpen] = React.useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
-  const [priorityFilter, setPriorityFilter] = React.useState<MailPriority | ''>('');
+  const [priorityFilter, setPriorityFilter] = React.useState<MailPriorityFilter>('');
   const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
   const [batchBusy, setBatchBusy] = React.useState(false);
@@ -174,6 +178,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
   const loginButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const filterPopoverRef = React.useRef<HTMLDivElement | null>(null);
+  const loadingMoreRef = React.useRef(false);
+  const messagesRef = React.useRef<MailListItem[]>(messages);
+  messagesRef.current = messages;
   const prevAuthState = React.useRef<string | null>(null);
   const composeDraftRef = React.useRef<DraftSnapshot | null>(null);
   const filterMountedRef = React.useRef(false);
@@ -198,9 +206,29 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
+  const trustedImageSenders = React.useMemo(
+    () => (Array.isArray(snap.bootstrap?.settings?.trustedImageSenders) ? snap.bootstrap.settings.trustedImageSenders : []),
+    [snap.bootstrap?.settings?.trustedImageSenders],
+  );
   const activeDraftCount = Number(snap.bootstrap?.activeDraftCount ?? 0);
   const hasActiveFilter = debouncedQuery.trim() !== '' || unreadOnly || hasAttachmentOnly || Boolean(priorityFilter) || Boolean(triageFilter);
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
+  const isSentFolder = activeFolder?.role === 'sent';
+  const secondaryFilterCount = isSentFolder
+    ? (priorityFilter ? 1 : 0)
+    : (hasAttachmentOnly ? 1 : 0) + (priorityFilter && priorityFilter !== 'P0,P1' ? 1 : 0) + (triageFilter && triageFilter !== 'open' ? 1 : 0);
+  const displayFolderTotal = hasActiveFilter
+    ? (matchedTotal ?? messages.length)
+    : (typeof activeFolder?.totalCount === 'number' && Number.isFinite(activeFolder.totalCount)
+      ? Math.max(activeFolder.totalCount, messages.length)
+      : (matchedTotal ?? messages.length));
+  const displayCountLabel = hasActiveFilter
+    ? `匹配 ${displayFolderTotal} 封`
+    : `共 ${displayFolderTotal} 封`;
+  const hasMoreMessages = Boolean(nextCursor)
+    || (!hasActiveFilter && Boolean(activeFolder?.syncCursor) && (
+      activeFolder?.totalCount == null || messages.length < activeFolder.totalCount
+    ));
   const selectedIndex = selectedId ? messages.findIndex((m) => m.id === selectedId) : -1;
   const hasPrevMessage = selectedIndex > 0;
   const hasNextMessage = selectedIndex >= 0 && selectedIndex < messages.length - 1;
@@ -215,6 +243,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setSelectedId(null);
       setDetail(null);
       setMessages([]);
+      setMatchedTotal(null);
       setNextCursor(null);
       setFolders([]);
       setJobs([]);
@@ -280,12 +309,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     folderId: string,
     cursor: string | null = null,
     append = false,
-  ) => {
+    limit = 50,
+  ): Promise<{ ok: boolean; count: number; nextCursor: string | null }> => {
     const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
-    if (append) setLoadingMore(true);
-    else setLoadingList(true);
+    if (!append) setLoadingList(true);
     try {
-      const params = new URLSearchParams({ limit: '50' });
+      const params = new URLSearchParams({ limit: String(limit) });
       if (folderId) params.set('folder', folderId);
       if (cursor) params.set('cursor', cursor);
       const q = queryRef.current.trim();
@@ -295,10 +324,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (hasAttachmentOnlyRef.current) params.set('hasAttachment', '1');
       if (priorityFilterRef.current) params.set('priority', priorityFilterRef.current);
       if (!isSentTarget && triageFilterRef.current) params.set('triageState', triageFilterRef.current);
-      const res = await store.apiFetch<{ items: MailListItem[]; nextCursor?: string | null }>(
+      const res = await store.apiFetch<{ items: MailListItem[]; nextCursor?: string | null; totalCount?: number }>(
         `/messages?${params.toString()}`,
       );
-      if (reqId !== listReqIdRef.current) return;
+      if (reqId !== listReqIdRef.current) return { ok: false, count: 0, nextCursor: null };
       if (res.ok) {
         const page = res.data.items ?? [];
         setMessages((prev) => {
@@ -306,16 +335,23 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           const seen = new Set(prev.map((item) => item.id));
           return [...prev, ...page.filter((item) => !seen.has(item.id))];
         });
+        if (!append) {
+          setMatchedTotal(typeof res.data.totalCount === 'number' && Number.isFinite(res.data.totalCount)
+            ? res.data.totalCount
+            : page.length);
+        } else if (typeof res.data.totalCount === 'number' && Number.isFinite(res.data.totalCount)) {
+          setMatchedTotal(res.data.totalCount);
+        }
         const next = res.data.nextCursor ?? null;
         nextCursorRef.current = next;
         setNextCursor(next);
-      } else {
-        store.announce(append ? '加载更多邮件失败，请稍后重试' : '邮件列表加载失败，请稍后重试');
+        return { ok: true, count: page.length, nextCursor: next };
       }
+      store.announce(append ? '加载更多邮件失败，请稍后重试' : '邮件列表加载失败，请稍后重试');
+      return { ok: false, count: 0, nextCursor: null };
     } finally {
-      if (reqId === listReqIdRef.current) {
-        if (append) setLoadingMore(false);
-        else setLoadingList(false);
+      if (reqId === listReqIdRef.current && !append) {
+        setLoadingList(false);
       }
     }
   }, [store]);
@@ -374,6 +410,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       await loadMailbox();
       if (!cancelled) {
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
+        setSyncVersion((v) => v + 1);
         store.announce('邮箱同步完成');
       }
     })();
@@ -445,29 +482,6 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [store, supportsReadState, toggleReadState]);
-
-  const loadOlderMessages = React.useCallback(async () => {
-    const folder = folders.find((f) => f.id === activeFolderIdRef.current);
-    const cursor = folder?.syncCursor;
-    if (!folder || !cursor || loadingOlder || syncingRef.current || !isConnected) return;
-    setLoadingOlder(true);
-    syncingRef.current = true;
-    try {
-      const res = await store.apiFetch('/sync', {
-        method: 'POST',
-        body: JSON.stringify({ folderId: folder.id, cursor }),
-      });
-      if (res.ok) {
-        await loadMailbox();
-        store.announce('已加载更早邮件');
-      } else {
-        store.announce('加载更早邮件失败，请稍后重试');
-      }
-    } finally {
-      syncingRef.current = false;
-      setLoadingOlder(false);
-    }
-  }, [folders, isConnected, loadMailbox, loadingOlder, store]);
 
   const clearFilters = React.useCallback(() => {
     setSearchInput('');
@@ -602,6 +616,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (res.ok) {
         await loadMailbox();
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
+        setSyncVersion((v) => v + 1);
         if (!silent) store.announce('同步完成');
       } else if (!silent) {
         store.announce('同步失败，请检查网络后重试');
@@ -771,11 +786,97 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     void loadFolderMessages(nextId);
   }, [loadFolderMessages]);
 
-  const loadMoreMessages = React.useCallback(() => {
-    const cursor = nextCursorRef.current;
-    if (!cursor || loadingMore) return;
-    void loadFolderMessages(activeFolderIdRef.current, cursor, true);
-  }, [loadFolderMessages, loadingMore]);
+  const loadMoreMessages = React.useCallback(async () => {
+    if (loadingMoreRef.current || !isConnected) return;
+    const folderId = activeFolderIdRef.current;
+    if (!folderId) return;
+    const reqId = listReqIdRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    try {
+      const PAGE_STEP = 50;
+      const startLen = messagesRef.current.length;
+      const firstCursor = nextCursorRef.current ?? String(startLen);
+      const firstLocal = await loadFolderMessages(folderId, firstCursor, true, PAGE_STEP);
+      if (!firstLocal.ok || reqId !== listReqIdRef.current) return;
+
+      const remaining = PAGE_STEP - firstLocal.count;
+      const activeFiltering = queryRef.current.trim() !== ''
+        || unreadOnlyRef.current
+        || hasAttachmentOnlyRef.current
+        || Boolean(priorityFilterRef.current)
+        || Boolean(triageFilterRef.current);
+      const currentFolder = foldersRef.current.find((f) => f.id === folderId);
+      const serverCursor = currentFolder?.syncCursor;
+
+      if (remaining > 0 && !activeFiltering && serverCursor && !syncingRef.current) {
+        syncingRef.current = true;
+        try {
+          const syncRes = await store.apiFetch('/sync', {
+            method: 'POST',
+            body: JSON.stringify({ folderId, cursor: serverCursor }),
+          });
+          if (syncRes.ok && reqId === listReqIdRef.current) {
+            const fRes = await store.apiFetch<{ folders: MailFolder[] }>('/folders');
+            if (fRes.ok && reqId === listReqIdRef.current) {
+              foldersRef.current = fRes.data.folders;
+              setFolders(fRes.data.folders);
+              store.setUnreadCount?.(computeInboxUnreadCount(fRes.data.folders));
+            }
+            const nextOffset = startLen + firstLocal.count;
+            await loadFolderMessages(folderId, String(nextOffset), true, remaining);
+          } else if (!syncRes.ok) {
+            store.announce('加载更多邮件失败，请稍后重试');
+          }
+        } finally {
+          syncingRef.current = false;
+        }
+      }
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [isConnected, loadFolderMessages, store]);
+
+  const handleTrustImageSender = React.useCallback(async (senderEmail: string) => {
+    const clean = senderEmail.trim().toLowerCase();
+    if (!clean) return;
+    const current = Array.isArray(snap.bootstrap?.settings?.trustedImageSenders)
+      ? snap.bootstrap.settings.trustedImageSenders
+      : [];
+    if (current.some((s) => s.toLowerCase() === clean)) return;
+    const res = await store.apiFetch('/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ trustedImageSenders: [...current, clean].slice(-200) }),
+    });
+    if (res.ok) {
+      store.announce(`已始终信任 ${clean} 的外部图片`);
+      void store.refreshBootstrap();
+    } else {
+      store.announce('保存信任发件人失败，请稍后重试');
+    }
+  }, [snap.bootstrap?.settings?.trustedImageSenders, store]);
+
+  React.useEffect(() => {
+    if (!filterMenuOpen) return undefined;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!filterPopoverRef.current?.contains(event.target as Node)) {
+        setFilterMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFilterMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filterMenuOpen]);
 
   const handleCreateTodoFromMessage = React.useCallback(async (msg: MailDetail) => {
     const res = await store.apiFetch('/todos', {
@@ -1099,8 +1200,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           {isConnected ? (
             <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
               {([
-                ['mail', '收发箱', IconInbox],
                 ['today', '今日聚焦', IconSunFocus],
+                ['mail', '收发箱', IconInbox],
                 ['todos', '待办', IconCheckCircle],
                 ['knowledge', '知识与规则', IconBookRules],
               ] as const).map(([key, label, NavIcon]) => (
@@ -1223,6 +1324,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         <TodayWorkbench
           store={store}
           initialSubTab={todaySubTab}
+          syncVersion={syncVersion}
           onOpenMessage={openMessageFromOtherView}
           onOpenDraft={(draftId) => {
             setActiveTab('mail');
@@ -1241,50 +1343,66 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           {activeTab === 'mail' && folders.length > 0 ? (
             <div className="fmail-list-header">
               <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
-              {messages.length > 0 ? (
-                <span className="fmail-list-count-meta">{messages.length} 封</span>
+              {(messages.length > 0 || displayFolderTotal > 0) ? (
+                <span className="fmail-list-count-meta" data-testid="fmail-list-total-count">{displayCountLabel}</span>
               ) : null}
             </div>
           ) : null}
           {isConnected ? (
             <div className="fmail-list-toolbar" role="search" aria-label="邮件筛选">
-              <div className="fmail-search-box">
-                <IconSearch size={13} className="fmail-search-icon" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  className="fmail-search-input"
-                  aria-label="搜索邮件"
-                  placeholder="搜索主题、发件人… (/)"
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape') {
-                      event.preventDefault();
-                      if (searchInput) {
+              <div className="fmail-search-row">
+                <div className="fmail-search-box">
+                  <IconSearch size={13} className="fmail-search-icon" />
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    className="fmail-search-input"
+                    aria-label="搜索邮件"
+                    placeholder="搜索邮件…"
+                    value={searchInput}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        if (searchInput) {
+                          setSearchInput('');
+                          setDebouncedQuery('');
+                        } else {
+                          event.currentTarget.blur();
+                        }
+                      }
+                    }}
+                  />
+                  {searchInput ? (
+                    <button
+                      type="button"
+                      className="fmail-search-clear"
+                      aria-label="清空搜索"
+                      onClick={() => {
                         setSearchInput('');
                         setDebouncedQuery('');
-                      } else {
-                        event.currentTarget.blur();
-                      }
-                    }
+                      }}
+                    >
+                      ×
+                    </button>
+                  ) : (
+                    <kbd className="fmail-search-kbd" aria-hidden="true">/</kbd>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+                  aria-label="跨文件夹全局检索"
+                  title="全局检索（⇧⌘F）"
+                  onClick={() => {
+                    setGlobalSearchInitialQuery(searchInput);
+                    setGlobalSearchOpen(true);
                   }}
-                />
-                {searchInput ? (
-                  <button
-                    type="button"
-                    className="fmail-search-clear"
-                    aria-label="清空搜索"
-                    onClick={() => {
-                      setSearchInput('');
-                      setDebouncedQuery('');
-                    }}
-                  >
-                    ×
-                  </button>
-                ) : null}
+                >
+                  <IconSearch size={13} />
+                </button>
               </div>
-              <div className="fmail-list-filter-row">
+              <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
                 <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
                   <button
                     type="button"
@@ -1295,30 +1413,146 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                   >
                     全部
                   </button>
-                  {activeFolder?.role !== 'sent' ? (
+                  {!isSentFolder ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fmail-filter-pill"
+                        aria-pressed={unreadOnly}
+                        data-active={unreadOnly ? 'true' : 'false'}
+                        onClick={() => setUnreadOnly((prev) => !prev)}
+                      >
+                        未读
+                      </button>
+                      <button
+                        type="button"
+                        className="fmail-filter-pill"
+                        aria-pressed={priorityFilter === 'P0,P1'}
+                        data-active={priorityFilter === 'P0,P1' ? 'true' : 'false'}
+                        onClick={() => setPriorityFilter((prev) => (prev === 'P0,P1' ? '' : 'P0,P1'))}
+                      >
+                        重要
+                      </button>
+                      <button
+                        type="button"
+                        className="fmail-filter-pill"
+                        aria-pressed={triageFilter === 'open'}
+                        data-active={triageFilter === 'open' ? 'true' : 'false'}
+                        onClick={() => setTriageFilter((prev) => (prev === 'open' ? '' : 'open'))}
+                      >
+                        待处理
+                      </button>
+                    </>
+                  ) : (
                     <button
                       type="button"
                       className="fmail-filter-pill"
-                      aria-pressed={unreadOnly}
-                      data-active={unreadOnly ? 'true' : 'false'}
-                      onClick={() => setUnreadOnly((prev) => !prev)}
+                      aria-pressed={hasAttachmentOnly}
+                      data-active={hasAttachmentOnly ? 'true' : 'false'}
+                      onClick={() => setHasAttachmentOnly((prev) => !prev)}
                     >
-                      未读
+                      有附件
                     </button>
-                  ) : null}
+                  )}
+                </div>
+                <div className="fmail-filter-popover-wrap" ref={filterPopoverRef}>
                   <button
                     type="button"
-                    className="fmail-filter-pill"
-                    aria-pressed={hasAttachmentOnly}
-                    data-active={hasAttachmentOnly ? 'true' : 'false'}
-                    onClick={() => setHasAttachmentOnly((prev) => !prev)}
+                    className="fmail-filter-trigger"
+                    aria-haspopup="menu"
+                    aria-expanded={filterMenuOpen}
+                    data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
+                    onClick={() => setFilterMenuOpen((prev) => !prev)}
                   >
-                    有附件
+                    <IconFilter size={12} />
+                    <span>筛选</span>
+                    {secondaryFilterCount > 0 ? (
+                      <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
+                    ) : null}
                   </button>
+                  {filterMenuOpen ? (
+                    <div className="fmail-filter-popover" role="region" aria-label="更多筛选条件" data-testid="fmail-filter-popover">
+                      <div className="fmail-filter-section">
+                        <span className="fmail-filter-section-title">重要程度</span>
+                        <div className="fmail-filter-section-chips">
+                          {([
+                            ['', '全部'],
+                            ['P0', '紧急'],
+                            ['P0,P1', '重要及以上'],
+                            ['P1', '重要'],
+                            ['P2', '普通'],
+                          ] as const).map(([val, label]) => (
+                            <button
+                              key={val || 'all'}
+                              type="button"
+                              className="fmail-filter-pill"
+                              data-active={priorityFilter === val ? 'true' : 'false'}
+                              onClick={() => setPriorityFilter(val)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="fmail-filter-section">
+                        <span className="fmail-filter-section-title">附件</span>
+                        <div className="fmail-filter-section-chips">
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            data-active={hasAttachmentOnly ? 'true' : 'false'}
+                            onClick={() => setHasAttachmentOnly((prev) => !prev)}
+                          >
+                            仅看含附件
+                          </button>
+                        </div>
+                      </div>
+                      {!isSentFolder ? (
+                        <div className="fmail-filter-section">
+                          <span className="fmail-filter-section-title">处理状态</span>
+                          <div className="fmail-filter-section-chips">
+                            {([
+                              ['', '全部'],
+                              ['open', '待处理'],
+                              ['snoozed', '已延后'],
+                              ['done', '已完成'],
+                              ['archived', '已归档'],
+                            ] as const).map(([val, label]) => (
+                              <button
+                                key={val || 'all'}
+                                type="button"
+                                className="fmail-filter-pill"
+                                data-active={triageFilter === val ? 'true' : 'false'}
+                                onClick={() => setTriageFilter(val)}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      <div className="fmail-filter-popover-footer">
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => {
+                            clearFilters();
+                            setFilterMenuOpen(false);
+                          }}
+                        >
+                          重置全部筛选
+                        </button>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          onClick={() => setFilterMenuOpen(false)}
+                        >
+                          完成
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
-                {folders.length === 0 && messages.length > 0 ? (
-                  <span className="fmail-list-count-meta">{messages.length} 封</span>
-                ) : null}
               </div>
             </div>
           ) : null}
@@ -1331,22 +1565,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             supportsReadState={supportsReadState}
             togglingRead={togglingRead}
             onToggleRead={(item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false)}
-            priorityFilter={priorityFilter}
-            onPriorityFilterChange={setPriorityFilter}
-            triageFilter={triageFilter}
-            onTriageFilterChange={setTriageFilter}
             selectedBatchIds={selectedBatchIds}
             onToggleBatchId={handleToggleBatchId}
             onClearBatch={() => setSelectedBatchIds([])}
             onBatchAction={(action) => void handleBatchAction(action)}
             batchBusy={batchBusy}
             loading={loadingList}
-            hasMore={Boolean(nextCursor)}
+            totalCount={displayFolderTotal}
+            hasMore={hasMoreMessages}
             loadingMore={loadingMore}
-            onLoadMore={loadMoreMessages}
-            canLoadOlder={Boolean(activeFolder?.syncCursor) && !hasActiveFilter}
-            loadingOlder={loadingOlder}
-            onLoadOlder={() => void loadOlderMessages()}
+            onLoadMore={() => void loadMoreMessages()}
             hasActiveFilter={hasActiveFilter}
             onClearFilters={clearFilters}
             onSync={() => void handleSync()}
@@ -1363,6 +1591,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             supportsReadState={supportsReadState}
             supportsAttachmentDownload={supportsAttachmentDownload}
             supportsRecall={supportsRecall}
+            trustedImageSenders={trustedImageSenders}
+            onTrustImageSender={(email) => void handleTrustImageSender(email)}
             togglingRead={togglingRead}
             onToggleRead={(msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)}
             onRecallUpdated={(recall) => {
@@ -1402,7 +1632,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               const nextMsg = messages[selectedIndex + 1];
               if (nextMsg) void openMessage(nextMsg.id);
             } : undefined}
-            onCopyEmail={() => store.announce('已复制发件人邮箱')}
+            onCopyEmail={(msg) => store.announce(msg || '已复制发件人邮箱')}
+            onNotify={(msg) => store.announce(msg)}
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
           />
@@ -1424,7 +1655,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       <GlobalSearchModal
         open={globalSearchOpen}
         store={store}
-        onClose={() => setGlobalSearchOpen(false)}
+        initialQuery={globalSearchInitialQuery}
+        onClose={() => {
+          setGlobalSearchOpen(false);
+          setGlobalSearchInitialQuery('');
+        }}
         onOpenMessage={openMessageFromOtherView}
         onOpenTodos={() => setActiveTab('todos')}
         onOpenKnowledge={() => setActiveTab('knowledge')}

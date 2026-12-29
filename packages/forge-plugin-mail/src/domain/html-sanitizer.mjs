@@ -2,16 +2,24 @@
  * Whitelist HTML sanitizer for untrusted email bodies using `parse5` AST traversal.
  * Zero regex HTML parsing (`040H §1.1`, `PLAN-050`).
  *
- * Output is a complete HTML document suitable for `<iframe sandbox="" srcDoc={...}>`:
- * - Strips all dangerous elements/subtrees including all incoming `<meta>`, `<script>`, `<style>`, `<iframe>`, `<svg>`, `<math>`, `<form>`.
- * - Injects one strict CSP `<meta>` header blocking scripts, images, forms, and external fetches.
- * - Disables clickable `<a>` links by stripping `href` / `target` / `ping`.
- * - Blocks remote `<img>` loading by stripping `src` and preserving `alt` text.
- * - Filters inline `style` attributes to a strict typography/layout allowlist with zero `url()` / `expression()`.
+ * Supports two explicit modes:
+ * - `mode: 'strict'` (default, mandatory for spam / unknown messages):
+ *   Uses strict CSP (`img-src 'none'`), strips all `href`/`src`/`_href`/`_src`,
+ *   emits inert blocked markers, and locks interaction.
+ * - `mode: 'rich'` (clean messages only):
+ *   Uses `SANDBOX_CSP_RICH` (`img-src data:`), promotes Coremail `_src`/`_href`,
+ *   preserves safe `https:`/`http:`/`mailto:` links with `target="_blank" rel="noopener noreferrer"`,
+ *   keeps bounded raster `data:image/*` inline images (no SVG), tags `cid:` / same-origin
+ *   Coremail inline images as `data-fmail-inline-att` for authenticated parent hydration,
+ *   and tags third-party `http(s)://` images as `data-fmail-remote-img` for on-demand proxying.
  */
 import { parse, serialize } from '../../lib/vendor-parse5.js';
 
 export const SANDBOX_CSP = "default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+export const SANDBOX_CSP_RICH = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
+
+const MAX_INLINE_DATA_URI_CHARS = 512 * 1024;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp)(?:;[a-z0-9._-]{1,32}=[a-z0-9._-]{1,64}){0,3};base64,[a-z0-9+/=\s]+$/iu;
 
 const DROP_SUBTREE_TAGS = new Set([
   'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet',
@@ -77,12 +85,97 @@ function escapeHtmlText(text) {
     .replaceAll('>', '&gt;');
 }
 
-function sanitizeAttrs(tagName, attrs = [], preserveBlockedMarkers = false) {
+function getAttr(attrs, targetName) {
+  const target = targetName.toLowerCase();
+  for (const attr of attrs ?? []) {
+    if (String(attr.name ?? '').toLowerCase() === target) return String(attr.value ?? '');
+  }
+  return '';
+}
+
+function sanitizeSafeAnchorHref(rawHref) {
+  const trimmed = String(rawHref ?? '').trim();
+  if (!trimmed || trimmed.length > 2048 || trimmed.startsWith('//')) return '';
+  if (/[\u0000-\u001f\u007f]/u.test(trimmed)) return '';
+  if (trimmed.toLowerCase().startsWith('mailto:')) {
+    const addr = trimmed.slice(7).split('?')[0].trim();
+    return addr.includes('@') && !addr.includes(' ') ? trimmed : '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function normalizeCidToken(raw) {
+  return String(raw ?? '').trim().replace(/^<|>$/gu, '').trim().toLowerCase();
+}
+
+function matchInlineAttachmentId(rawCid, attachments = []) {
+  const cid = normalizeCidToken(rawCid);
+  if (!cid) return '';
+  const base = cid.split('@')[0];
+  for (const att of attachments) {
+    if (!att || typeof att !== 'object') continue;
+    const id = typeof att.id === 'string' ? att.id.trim() : '';
+    if (!id) continue;
+    const attCid = normalizeCidToken(att.contentId);
+    const attName = String(att.fileName ?? '').trim().toLowerCase();
+    if (attCid && (attCid === cid || attCid.split('@')[0] === base)) return id;
+    if (id.toLowerCase() === cid || id.toLowerCase() === base) return id;
+    if (attName && (attName === cid || attName === base)) return id;
+  }
+  return '';
+}
+
+function extractCoremailInlinePartId(rawSrc, webmailOrigin) {
+  const trimmed = String(rawSrc ?? '').trim();
+  if (!trimmed) return '';
+  let parsed = null;
+  try {
+    if (trimmed.startsWith('/coremail/')) {
+      parsed = new URL(trimmed, 'https://corp.example');
+    } else if (webmailOrigin) {
+      const candidate = new URL(trimmed);
+      if (candidate.origin === webmailOrigin && candidate.pathname.startsWith('/coremail/')) {
+        parsed = candidate;
+      }
+    }
+  } catch {
+    return '';
+  }
+  if (!parsed) return '';
+  const part = parsed.searchParams.get('part')?.trim() ?? '';
+  if (part && /^[A-Za-z0-9._-]{1,64}$/u.test(part)) return part;
+  return '';
+}
+
+function sanitizeSafeRemoteImageUrl(rawSrc) {
+  const trimmed = String(rawSrc ?? '').trim();
+  if (!trimmed || trimmed.length > 2048 || trimmed.startsWith('//')) return '';
+  if (/[\u0000-\u001f\u007f]/u.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeAttrs(tagName, attrs = [], { preserveBlockedMarkers = false, mode = 'strict' } = {}) {
   const out = [];
   const tagAllowed = ALLOWED_TAG_ATTRS[tagName];
   let hadHref = false;
   let hadImgSrc = false;
   let hadSpanBlockedImg = false;
+  const promotedHref = mode === 'rich' && tagName === 'a'
+    ? (getAttr(attrs, 'href') || getAttr(attrs, '_href'))
+    : '';
+  const rawTitle = getAttr(attrs, 'title').trim();
 
   for (const attr of attrs) {
     const name = String(attr.name ?? '').toLowerCase();
@@ -96,17 +189,20 @@ function sanitizeAttrs(tagName, attrs = [], preserveBlockedMarkers = false) {
         hadImgSrc = true;
         continue;
       }
-      if (tagName === 'span' && name === 'data-fmail-blocked-img') {
+      if (tagName === 'span' && (
+        name === 'data-fmail-blocked-img'
+        || (mode === 'strict' && (name === 'data-fmail-inline-att' || name === 'data-fmail-remote-img'))
+      )) {
         hadSpanBlockedImg = true;
         continue;
       }
     }
-    if (tagName === 'a' && (name === 'href' || name === 'target' || name === 'ping' || name === 'rel')) {
-      if (name === 'href') hadHref = true;
+    if (tagName === 'a' && (name === 'href' || name === '_href' || name === 'target' || name === 'ping' || name === 'rel')) {
+      if (name === 'href' || name === '_href') hadHref = true;
       continue;
     }
-    if (tagName === 'img' && (name === 'src' || name === 'srcset' || name === 'usemap' || name === 'longdesc')) {
-      if (name === 'src' || name === 'srcset') hadImgSrc = true;
+    if (tagName === 'img' && (name === 'src' || name === '_src' || name === 'srcset' || name === 'usemap' || name === 'longdesc')) {
+      if (name === 'src' || name === '_src' || name === 'srcset') hadImgSrc = true;
       continue;
     }
     if (!ALLOWED_GLOBAL_ATTRS.has(name) && !(tagAllowed && tagAllowed.has(name))) continue;
@@ -118,8 +214,22 @@ function sanitizeAttrs(tagName, attrs = [], preserveBlockedMarkers = false) {
     out.push({ name, value: String(attr.value ?? '') });
   }
 
-  if (tagName === 'a' && hadHref) {
-    out.push({ name: 'data-fmail-blocked-link', value: '1' });
+  if (tagName === 'a') {
+    if (mode === 'rich' && promotedHref) {
+      const safeHref = sanitizeSafeAnchorHref(promotedHref);
+      if (safeHref) {
+        out.push({ name: 'href', value: safeHref });
+        out.push({ name: 'target', value: '_blank' });
+        out.push({ name: 'rel', value: 'noopener noreferrer' });
+        if (!rawTitle) {
+          out.push({ name: 'title', value: safeHref.slice(0, 240) });
+        }
+      } else {
+        out.push({ name: 'data-fmail-blocked-link', value: '1' });
+      }
+    } else if (hadHref) {
+      out.push({ name: 'data-fmail-blocked-link', value: '1' });
+    }
   }
   if (tagName === 'img' && hadImgSrc) {
     out.push({ name: 'data-fmail-blocked-img', value: '1' });
@@ -147,34 +257,84 @@ function makeText(value) {
   return { nodeName: '#text', value, parentNode: null };
 }
 
-function sanitizeNodeList(nodes, preserveBlockedMarkers = false) {
+function sanitizeNodeList(nodes, options) {
+  const { preserveBlockedMarkers = false, mode = 'strict', attachments = [], webmailOrigin = '' } = options;
   const out = [];
   for (const node of nodes ?? []) {
     if (node.nodeName === '#text') {
       out.push(makeText(node.value));
       continue;
     }
-    // Drop comments, document types, and processing instructions.
     if (node.nodeName.startsWith('#')) continue;
     const tagName = String(node.tagName ?? node.nodeName ?? '').toLowerCase();
     if (DROP_SUBTREE_TAGS.has(tagName)) continue;
 
     if (!ALLOWED_TAGS.has(tagName)) {
-      // Unwrap unknown safe container tags (e.g. font/center/body/html) while sanitizing children.
-      out.push(...sanitizeNodeList(node.childNodes, preserveBlockedMarkers));
+      out.push(...sanitizeNodeList(node.childNodes, options));
       continue;
     }
 
-    const attrs = sanitizeAttrs(tagName, node.attrs, preserveBlockedMarkers);
     if (tagName === 'img') {
+      const rawSrc = (getAttr(node.attrs, 'src') || getAttr(node.attrs, '_src')).trim();
+      const rawAlt = getAttr(node.attrs, 'alt').trim();
+      const rawTitle = getAttr(node.attrs, 'title').trim() || rawAlt;
+      const attrs = sanitizeAttrs(tagName, node.attrs, { preserveBlockedMarkers, mode });
+
+      if (mode === 'rich' && rawSrc) {
+        // 1. Safe bounded raster data URI (never SVG).
+        if (rawSrc.toLowerCase().startsWith('data:image/')) {
+          if (rawSrc.length <= MAX_INLINE_DATA_URI_CHARS && SAFE_DATA_IMAGE_RE.test(rawSrc)) {
+            const imgAttrs = attrs.filter((a) => a.name !== 'data-fmail-blocked-img');
+            imgAttrs.push({ name: 'src', value: rawSrc });
+            out.push(makeElement('img', imgAttrs, []));
+            continue;
+          }
+        } else if (rawSrc.toLowerCase().startsWith('cid:')) {
+          // 2. CID inline attachment — hydrated by parent via authenticated same-origin fetch.
+          const cidValue = rawSrc.slice(4);
+          const attId = matchInlineAttachmentId(cidValue, attachments);
+          if (attId) {
+            const spanAttrs = [
+              { name: 'data-fmail-inline-att', value: attId },
+              ...(rawAlt ? [{ name: 'data-fmail-alt', value: rawAlt.slice(0, 120) }] : []),
+              ...(rawTitle ? [{ name: 'title', value: rawTitle.slice(0, 120) }] : []),
+            ];
+            out.push(makeElement('span', spanAttrs, [makeText(rawAlt ? `[加载图片：${rawAlt.slice(0, 40)}]` : '[加载图片中…]')]));
+            continue;
+          }
+        } else {
+          // 3. Same-origin Coremail inline image path.
+          const partId = extractCoremailInlinePartId(rawSrc, webmailOrigin);
+          if (partId) {
+            const spanAttrs = [
+              { name: 'data-fmail-inline-att', value: partId },
+              ...(rawAlt ? [{ name: 'data-fmail-alt', value: rawAlt.slice(0, 120) }] : []),
+              ...(rawTitle ? [{ name: 'title', value: rawTitle.slice(0, 120) }] : []),
+            ];
+            out.push(makeElement('span', spanAttrs, [makeText(rawAlt ? `[加载图片：${rawAlt.slice(0, 40)}]` : '[加载图片中…]')]));
+            continue;
+          }
+          // 4. Third-party remote HTTP(S) image — opt-in placeholder for privacy protection.
+          const safeRemote = sanitizeSafeRemoteImageUrl(rawSrc);
+          if (safeRemote) {
+            const label = rawAlt ? `[外部图片：${rawAlt.slice(0, 40)}]` : '[外部图片]';
+            const spanAttrs = [
+              { name: 'data-fmail-remote-img', value: safeRemote },
+              ...(rawAlt ? [{ name: 'data-fmail-alt', value: rawAlt.slice(0, 120) }] : []),
+              { name: 'title', value: rawTitle ? `${rawTitle.slice(0, 80)} · 点击上方「显示外部图片」加载` : '点击上方「显示外部图片」加载' },
+            ];
+            out.push(makeElement('span', spanAttrs, [makeText(label)]));
+            continue;
+          }
+        }
+      }
+
       const blocked = attrs.some((a) => a.name === 'data-fmail-blocked-img');
       if (blocked) {
-        const alt = attrs.find((a) => a.name === 'alt')?.value?.trim() ?? '';
-        const title = attrs.find((a) => a.name === 'title')?.value?.trim() ?? alt;
-        const label = alt ? `[外部图片已拦截：${alt.slice(0, 60)}]` : '[外部图片已拦截]';
+        const label = rawAlt ? `[外部图片已拦截：${rawAlt.slice(0, 60)}]` : '[外部图片已拦截]';
         const spanAttrs = [
           { name: 'data-fmail-blocked-img', value: '1' },
-          ...(title ? [{ name: 'title', value: title.slice(0, 120) }] : []),
+          ...(rawTitle ? [{ name: 'title', value: rawTitle.slice(0, 120) }] : []),
         ];
         out.push(makeElement('span', spanAttrs, [makeText(label)]));
         continue;
@@ -182,9 +342,11 @@ function sanitizeNodeList(nodes, preserveBlockedMarkers = false) {
       out.push(makeElement(tagName, attrs, []));
       continue;
     }
+
+    const attrs = sanitizeAttrs(tagName, node.attrs, { preserveBlockedMarkers, mode });
     const children = tagName === 'br' || tagName === 'hr' || tagName === 'col'
       ? []
-      : sanitizeNodeList(node.childNodes, preserveBlockedMarkers);
+      : sanitizeNodeList(node.childNodes, options);
     out.push(makeElement(tagName, attrs, children));
   }
   return out;
@@ -197,34 +359,36 @@ function findBodyNodes(doc) {
   return body ? body.childNodes ?? [] : html.childNodes ?? [];
 }
 
-/**
- * Sanitize untrusted email HTML into a self-contained sandboxed HTML document
- * with one authoritative CSP `<meta>` tag, blocked links, blocked remote images,
- * and theme-adaptive readable defaults. The iframe is isolated from host CSS,
- * so its paper palette is local and follows the system color scheme.
- *
- * @param {string} rawHtml
- * @returns {string}
- */
-function sanitizeEmailHtmlInternal(rawHtml, preserveBlockedMarkers) {
+function sanitizeEmailHtmlInternal(rawHtml, {
+  preserveBlockedMarkers = false,
+  mode = 'strict',
+  spamLocked = mode !== 'rich',
+  paperVersionMarker = '--fmail-paper-v3:1',
+  attachments = [],
+  webmailOrigin = '',
+} = {}) {
   const input = typeof rawHtml === 'string' ? rawHtml : '';
+  const effectiveMode = mode === 'rich' ? 'rich' : 'strict';
   const parsed = parse(input);
-  const safeBodyChildren = sanitizeNodeList(findBodyNodes(parsed), preserveBlockedMarkers);
+  const safeBodyChildren = sanitizeNodeList(findBodyNodes(parsed), {
+    preserveBlockedMarkers,
+    mode: effectiveMode,
+    attachments: Array.isArray(attachments) ? attachments : [],
+    webmailOrigin: String(webmailOrigin ?? '').trim(),
+  });
 
-  const bodyNode = makeElement(
-    'body',
-    [{
-      name: 'style',
-      value: 'margin:0;padding:20px 24px;',
-    }],
-    safeBodyChildren,
-  );
+  const bodyAttrs = [
+    { name: 'style', value: 'margin:0;padding:20px 24px;' },
+    ...(spamLocked ? [{ name: 'data-fmail-spam-locked', value: '1' }] : []),
+  ];
+  const bodyNode = makeElement('body', bodyAttrs, safeBodyChildren);
+  const csp = effectiveMode === 'rich' ? SANDBOX_CSP_RICH : SANDBOX_CSP;
 
   const headNode = makeElement('head', [], [
     makeElement('meta', [{ name: 'charset', value: 'utf-8' }]),
     makeElement('meta', [
       { name: 'http-equiv', value: 'Content-Security-Policy' },
-      { name: 'content', value: SANDBOX_CSP },
+      { name: 'content', value: csp },
     ]),
     makeElement('meta', [
       { name: 'name', value: 'color-scheme' },
@@ -232,14 +396,17 @@ function sanitizeEmailHtmlInternal(rawHtml, preserveBlockedMarkers) {
     ]),
     makeElement('style', [], [
       makeText(
-        ':root{--fmail-paper-v2:1;color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
+        `:root{${paperVersionMarker};color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}`
         + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}}'
         + ':root[data-fmail-paper="light"]{color-scheme:light;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
         + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}'
         + 'html{background:var(--fmail-paper-bg);}'
         + 'body{background:var(--fmail-paper-bg);color:var(--fmail-paper-text);font:14px/1.68 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;word-break:break-word;}'
-        + 'a[data-fmail-blocked-link]{color:var(--fmail-paper-accent);text-decoration:underline dotted;cursor:not-allowed;}'
-        + 'span[data-fmail-blocked-img],img[data-fmail-blocked-img]{display:inline-flex;align-items:center;margin:2px 0;padding:2px 8px;border:1px dashed var(--fmail-paper-border);border-radius:6px;background:var(--fmail-paper-code-bg);font-size:12px;line-height:1.45;color:var(--fmail-paper-muted);}'
+        + 'img{max-width:100%;height:auto;border-radius:6px;}'
+        + 'a[href]{color:var(--fmail-paper-accent);text-decoration:underline;cursor:pointer;}'
+        + 'a[data-fmail-blocked-link]{color:var(--fmail-paper-muted);text-decoration:line-through;cursor:not-allowed;pointer-events:none;}'
+        + 'body[data-fmail-spam-locked="1"]{pointer-events:none;user-select:none;-webkit-user-select:none;}'
+        + 'span[data-fmail-blocked-img],img[data-fmail-blocked-img],span[data-fmail-inline-att],span[data-fmail-remote-img]{display:inline-flex;align-items:center;margin:2px 0;padding:3px 9px;border:1px dashed var(--fmail-paper-border);border-radius:6px;background:var(--fmail-paper-code-bg);font-size:12px;line-height:1.45;color:var(--fmail-paper-muted);}'
         + 'blockquote{margin:10px 0;padding:6px 14px;border-left:3px solid var(--fmail-paper-accent);background:var(--fmail-paper-code-bg);border-radius:0 6px 6px 0;color:var(--fmail-paper-muted);}'
         + 'pre{overflow:auto;padding:10px 12px;background:var(--fmail-paper-code-bg);border:1px solid var(--fmail-paper-border);border-radius:6px;font-family:"SF Mono",Consolas,Menlo,monospace;font-size:12px;line-height:1.55;}'
         + 'mark{background:var(--fmail-paper-mark);color:inherit;border-radius:2px;padding:0 2px;}'
@@ -260,35 +427,72 @@ function sanitizeEmailHtmlInternal(rawHtml, preserveBlockedMarkers) {
 
 /**
  * Sanitize untrusted email HTML into a self-contained sandboxed HTML document.
- * Untrusted input may never preserve pre-existing `data-fmail-blocked-*` markers.
+ * Defaults to `mode: 'strict'` (inert links & images, mandatory for spam).
  *
  * @param {string} rawHtml
+ * @param {{ mode?: 'strict' | 'rich', spamLocked?: boolean, attachments?: Array<object>, webmailOrigin?: string }} [options]
  * @returns {string}
  */
-export function sanitizeEmailHtml(rawHtml) {
-  return sanitizeEmailHtmlInternal(rawHtml, false);
+export function sanitizeEmailHtml(rawHtml, options = {}) {
+  const mode = options?.mode === 'rich' ? 'rich' : 'strict';
+  const spamLocked = mode === 'rich' ? false : options?.spamLocked !== false;
+  return sanitizeEmailHtmlInternal(rawHtml, {
+    preserveBlockedMarkers: false,
+    mode,
+    spamLocked,
+    attachments: options?.attachments,
+    webmailOrigin: options?.webmailOrigin,
+  });
 }
 
 /**
- * Detect cached `body_html_sanitized` documents generated before paper-mode
- * selectors and non-replaced blocked-image placeholder spans were introduced.
+ * Detect cached `body_html_sanitized` documents generated before v3 rich-mode
+ * paper styles, inline-image placeholders, and spam lock styling.
  *
  * @param {string | null | undefined} html
  * @returns {boolean}
  */
 export function needsSanitizedHtmlUpgrade(html) {
-  return typeof html === 'string' && html !== '' && !html.includes('--fmail-paper-v2');
+  return typeof html === 'string' && html !== '' && !html.includes('--fmail-paper-v3');
+}
+
+/**
+ * Detect whether a cached HTML document violates strict-mode invariants for non-clean
+ * messages (e.g. contains clickable `href=`, rich-mode image placeholders, rich CSP,
+ * or a mismatched `data-fmail-spam-locked` body attribute).
+ *
+ * @param {string | null | undefined} html
+ * @param {{ spamLocked?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function needsStrictEnforcement(html, { spamLocked = false } = {}) {
+  if (typeof html !== 'string' || html === '') return false;
+  if (/\bhref\s*=/iu.test(html)) return true;
+  if (html.includes('data-fmail-inline-att=') || html.includes('data-fmail-remote-img=')) return true;
+  if (/img-src\s+data:/iu.test(html)) return true;
+  const isLocked = /<body\b[^>]*\bdata-fmail-spam-locked="1"/iu.test(html);
+  return spamLocked ? !isLocked : isLocked;
 }
 
 /**
  * Re-sanitize an already-sanitized cached HTML row while preserving internal
  * `data-fmail-blocked-*` markers emitted by an earlier sanitizer version.
+ * For clean offline fallbacks (`spamLocked: false`, default `markV3: false`), emits
+ * `--fmail-paper-v2-compat:1` without `data-fmail-spam-locked="1"` so text stays
+ * selectable and the message remains eligible for a future online rich-mode refresh.
+ * For non-clean enforcement (`markV3: true`), persists `--fmail-paper-v3:1` in strict mode.
  *
  * @param {string} cachedHtml
+ * @param {{ spamLocked?: boolean, markV3?: boolean }} [options]
  * @returns {string}
  */
-export function upgradeSanitizedEmailHtml(cachedHtml) {
-  return sanitizeEmailHtmlInternal(cachedHtml, true);
+export function upgradeSanitizedEmailHtml(cachedHtml, { spamLocked = false, markV3 = spamLocked === true } = {}) {
+  return sanitizeEmailHtmlInternal(cachedHtml, {
+    preserveBlockedMarkers: true,
+    mode: 'strict',
+    spamLocked: spamLocked === true,
+    paperVersionMarker: markV3 === true ? '--fmail-paper-v3:1' : '--fmail-paper-v2-compat:1',
+  });
 }
 
 const BLOCK_TEXT_TAGS = new Set([

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatPriorityLabel } from './priority-labels.ts';
 import {
   IconAlertTriangle,
   IconBriefing,
@@ -82,6 +83,7 @@ interface TodaySnapshot {
 export interface TodayWorkbenchProps {
   store: MailSharedStore;
   initialSubTab?: 'today' | 'waiting' | 'following';
+  syncVersion?: number;
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenDraft?: (draftId: string) => void;
   onOpenBriefing: () => void;
@@ -141,6 +143,7 @@ function buildTodaySnoozePresets(nowMs = Date.now()): Array<{ key: string; label
 export function TodayWorkbench({
   store,
   initialSubTab = 'today',
+  syncVersion = 0,
   onOpenMessage,
   onOpenDraft,
   onOpenBriefing,
@@ -176,7 +179,7 @@ export function TodayWorkbench({
 
   React.useEffect(() => {
     void loadToday();
-  }, [loadToday]);
+  }, [loadToday, syncVersion]);
 
   const handleMarkMailDone = async (messageId: string) => {
     setBusyId(messageId);
@@ -503,18 +506,18 @@ export function TodayWorkbench({
     </section>
   );
 
-  const todayTodos = data?.views?.today.todos ?? [];
-  const waitingTodos = data?.views?.waiting.todos ?? [];
-  const followingTodos = data?.views?.following.todos ?? [];
-  const urgentCommitments = data?.views?.today.urgentCommitments ?? [];
-  const allCommitments = data?.views?.waiting.commitments ?? data?.outstandingCommitments ?? [];
+  const todayTodos = data?.views?.today?.todos ?? [];
+  const waitingTodos = data?.views?.waiting?.todos ?? [];
+  const followingTodos = data?.views?.following?.todos ?? [];
+  const urgentCommitments = data?.views?.today?.urgentCommitments ?? [];
+  const allCommitments = data?.views?.waiting?.commitments ?? data?.outstandingCommitments ?? [];
   const pendingConfirmations = data?.pendingConfirmations ?? [];
   const plannedTodayCount = todayTodos.filter((t) => t.plannedFor === data?.todayDate).length;
 
-  const unreadCleanCount = data?.counts.unreadClean ?? 0;
-  const outstandingCount = data?.counts.outstandingCommitments ?? 0;
-  const openTodoCount = data?.counts.openTodoCount ?? 0;
-  const pendingSendsCount = data?.counts.pendingSends ?? 0;
+  const unreadCleanCount = data?.counts?.unreadClean ?? 0;
+  const outstandingCount = data?.counts?.outstandingCommitments ?? 0;
+  const openTodoCount = data?.counts?.openTodoCount ?? 0;
+  const pendingSendsCount = data?.counts?.pendingSends ?? 0;
 
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-today-workbench">
@@ -525,7 +528,7 @@ export function TodayWorkbench({
             <div className="fmail-page-title-group">
               <h3 className="fmail-page-title">今日聚焦</h3>
               <p className="fmail-page-subtitle">
-                {data?.briefingSummary.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
+                {data?.briefingSummary?.headline ?? '汇总重点来信、外发派单回执与待处理任务'}
                 {data?.generatedAt ? ` · 更新于 ${formatUpdatedAt(data.generatedAt)}` : ''}
               </p>
             </div>
@@ -533,7 +536,7 @@ export function TodayWorkbench({
           <div className="fmail-page-header-actions">
             <div className="fmail-workspace-tabs" role="tablist" aria-label="今日三视图切换">
               {([
-                ['today', `今天 ${todayTodos.length + (data?.focusMessages.length ?? 0)}`],
+                ['today', `今天 ${todayTodos.length + (data?.focusMessages?.length ?? 0)}`],
                 ['waiting', `等待中 ${waitingTodos.length + allCommitments.length}`],
                 ['following', `持续跟踪 ${followingTodos.length}`],
               ] as const).map(([key, label]) => (
@@ -634,17 +637,17 @@ export function TodayWorkbench({
         <>
           <section className="fmail-wb-card" aria-label="重点来信">
             <div className="fmail-wb-card-head">
-              <h4 className="fmail-wb-card-title">P0 / P1 重点待处理</h4>
+              <h4 className="fmail-wb-card-title">紧急与重要待处理</h4>
             </div>
             {(data?.focusMessages ?? []).length === 0 ? (
-              <p className="fmail-wb-item-meta">当前没有待处理的 P0 / P1 重点邮件。</p>
+              <p className="fmail-wb-item-meta">当前没有待处理的紧急或重要邮件。</p>
             ) : (
               <ul className="fmail-wb-list" role="list">
                 {(data?.focusMessages ?? []).map((msg) => (
                   <li key={msg.id} className="fmail-wb-item">
                     <div className="fmail-wb-item-main">
                       <span className="fmail-wb-item-title">
-                        <span className="fmail-prio-badge" data-prio={msg.priority}>{msg.priority}</span>{' '}
+                        <span className="fmail-prio-badge" data-prio={msg.priority}>{formatPriorityLabel(msg.priority)}</span>{' '}
                         {msg.subject || '（无主题）'}{' '}
                         {msg.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
                       </span>
