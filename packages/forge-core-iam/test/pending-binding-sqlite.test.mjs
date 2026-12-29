@@ -7,7 +7,7 @@ import { createCredentialStore, createKeychainProvider } from '@heluo/forge-core
 import { createIamService } from '../src/service.mjs';
 import { REFRESH_TIMEOUT_MS } from '../src/service-helpers.mjs';
 import { refreshBaseId } from '../src/session-identity.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 
 const issuer = 'https://iam.corp.example';
 const config = {
@@ -67,7 +67,7 @@ async function openHosts(t, {
   const readRecord = credentials.readRecord.bind(credentials);
   t.mock.method(credentials, 'readRecord', async (key) => {
     const record = await readRecord(key);
-    if (key === GRANT_KEY && record?.payload?.refreshOperation?.state === 'complete') {
+    if (key === DESKTOP_GRANT_KEY && record?.payload?.refreshOperation?.state === 'complete') {
       readingReceipt.resolve();
       await releaseReceipt.promise;
     }

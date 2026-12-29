@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { refreshBaseId } from '../src/session-identity.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { startMockOidc } from './support/mock-oidc.mjs';
@@ -231,7 +231,7 @@ test('a scheduled renewal that crosses access expiry during its first read keeps
   const releaseRead = Promise.withResolvers();
   let holdNextRead = false;
   credentials.readRecord = async (key) => {
-    if (key === GRANT_KEY && holdNextRead) {
+    if (key === DESKTOP_GRANT_KEY && holdNextRead) {
       holdNextRead = false;
       readStarted.resolve();
       await releaseRead.promise;

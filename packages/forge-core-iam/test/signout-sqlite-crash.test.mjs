@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCredentialStore, createKeychainProvider } from '@heluo/forge-core-credentials-keychain';
 import { accessTokenOf } from '../src/cli-session.mjs';
-import { createGrantStore, DESKTOP_GRANT_KEY, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createIamService } from './support/trusted-service.mjs';
 import { createClientSecretFixture } from './support/client-secret-source.mjs';
 
@@ -25,12 +25,12 @@ const config = {
   redirectUri: 'http://127.0.0.1:4567/iam/callback',
 };
 
-// `desktop` stores the grant where the desktop presentation keeps it: the product
-// CLI reads that session only, so a test pairing the two has to use it.
-function open(directory, { desktop = false } = {}) {
+// The desktop session record is the only authorization record; the product CLI
+// reads the same key, so a test pairing the two needs no presentation switch.
+function open(directory) {
   const backend = createCredentialStore({ directory });
   const credentials = createKeychainProvider(backend);
-  return { backend, credentials, store: createGrantStore(credentials, { ...options, ...(desktop ? { key: DESKTOP_GRANT_KEY } : {}) }) };
+  return { backend, credentials, store: createGrantStore(credentials, options) };
 }
 
 function assertCompatiblePendingMarker(operation) {
@@ -102,7 +102,7 @@ test('SQLite restart fences sign-out interrupted during revoke until an explicit
 
   const reopened = open(directory);
   own(() => reopened.backend.close());
-  const pending = await reopened.credentials.readRecord(GRANT_KEY);
+  const pending = await reopened.credentials.readRecord(DESKTOP_GRANT_KEY);
   assertCompatiblePendingMarker(pending.payload.signOutOperation);
   assert.deepEqual(await reopened.store.read(), { ok: false, reason: 'sign-out-pending' });
   assert.deepEqual(accessTokenOf(pending), { ok: false, code: 'IAM_INVALID_GRANT' });
@@ -148,7 +148,7 @@ test('SQLite fences sign-out before optional Discovery and preserves explicit re
     await first.store.write(grant);
     const signOut = firstService.signOut();
     await Promise.race([entered.promise, signOut.then(() => assert.fail('Discovery did not start'))]);
-    fenced = await peer.credentials.readRecord(GRANT_KEY);
+    fenced = await peer.credentials.readRecord(DESKTOP_GRANT_KEY);
     assert.deepEqual(await peer.store.read(), { ok: false, reason: 'sign-out-pending' });
     assertCompatiblePendingMarker(fenced.payload.signOutOperation);
     assert.equal(accessTokenOf(fenced).ok, false);
@@ -172,12 +172,12 @@ test('SQLite fences sign-out before optional Discovery and preserves explicit re
     const target = new URL(url);
     requests.push(target.pathname);
     if (target.pathname.endsWith('/discovery')) {
-      assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), expectedMarker);
+      assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), expectedMarker);
       return Response.json({ issuer: grant.issuer, revocation_endpoint: discoveredEndpoint });
     }
     assert.equal(target.pathname, '/revoke');
     assert.equal(target.searchParams.get('access_token'), grant.accessToken);
-    const pinned = await reopened.credentials.readRecord(GRANT_KEY);
+    const pinned = await reopened.credentials.readRecord(DESKTOP_GRANT_KEY);
     assertCompatiblePendingMarker(pinned.payload.signOutOperation);
     assert.notEqual(pinned.payload.signOutOperation.id, fenced.payload.signOutOperation.id);
     return confirmRevocation ? Response.json({ result: true }) : new Response(null, { status: 204 });
@@ -189,7 +189,7 @@ test('SQLite fences sign-out before optional Discovery and preserves explicit re
       const other = createIamService({ ...configured, ...change }, { credentials: reopened.credentials, fetch });
       try {
         assert.equal((await other.signOut()).revocation, 'unknown');
-        assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), fenced);
+        assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), fenced);
         assert.equal(requests.includes('/revoke'), false);
       } finally { await other.dispose(); }
     }
@@ -204,7 +204,7 @@ test('SQLite fences sign-out before optional Discovery and preserves explicit re
       assert.deepEqual(requests, ['/discovery', '/revoke']);
     } finally { await retry.dispose(); }
 
-    expectedMarker = await reopened.credentials.readRecord(GRANT_KEY);
+    expectedMarker = await reopened.credentials.readRecord(DESKTOP_GRANT_KEY);
     assertCompatiblePendingMarker(expectedMarker.payload.signOutOperation);
     assert.notEqual(expectedMarker.payload.signOutOperation.id, fenced.payload.signOutOperation.id);
     assert.deepEqual(await reopened.store.read(), { ok: false, reason: 'sign-out-pending' });
@@ -214,7 +214,7 @@ test('SQLite fences sign-out before optional Discovery and preserves explicit re
       const other = createIamService({ ...configured, ...change }, { credentials: reopened.credentials, fetch });
       try {
         assert.equal((await other.signOut()).revocation, 'unknown');
-        assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), expectedMarker);
+        assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), expectedMarker);
         assert.equal(requests.every((path) => path.endsWith('/discovery')), true);
       } finally { await other.dispose(); }
     }
@@ -251,10 +251,10 @@ test('a new Host retries the persisted sign-out only at its original protocol an
   }
 
   const reopened = open(directory);
-  const pending = await reopened.credentials.readRecord(GRANT_KEY);
+  const pending = await reopened.credentials.readRecord(DESKTOP_GRANT_KEY);
   const allow = async (url, init) => {
     requests.push([new URL(url).pathname, init.method, new URL(url).searchParams.get('access_token')]);
-    assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), pending);
+    assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), pending);
     return Response.json({ result: false, errcode: 2002 });
   };
   try {
@@ -263,7 +263,7 @@ test('a new Host retries the persisted sign-out only at its original protocol an
       const service = createIamService({ ...configured, ...change }, { credentials: reopened.credentials, fetch: allow });
       try {
         assert.equal((await service.signOut()).revocation, 'unknown');
-        assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), pending);
+        assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), pending);
       } finally { await service.dispose(); }
     }
     const service = createIamService(configured, { credentials: reopened.credentials, fetch: allow });
@@ -307,7 +307,7 @@ test('RFC 7009 sign-out fences an unavailable client-auth read and retries under
     assert.equal(outcome.revocation, 'unknown');
     assert.equal(outcome.view.canSignOut, true);
     assert.equal(calls.length, 0);
-    pending = await opened.credentials.readRecord(GRANT_KEY);
+    pending = await opened.credentials.readRecord(DESKTOP_GRANT_KEY);
     assert.deepEqual(await opened.store.read(), { ok: false, reason: 'sign-out-pending' });
     assertCompatiblePendingMarker(pending.payload.signOutOperation);
   } finally {
@@ -319,7 +319,7 @@ test('RFC 7009 sign-out fences an unavailable client-auth read and retries under
   const replacement = createClientSecretFixture(reopened.credentials, { issuer: grant.issuer, clientId: grant.clientId });
   const retry = createIamService(configured, {
     ...replacement.options, fetch: async (url, init) => {
-      assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), pending);
+      assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), pending);
       calls.push({ target: new URL(url).pathname, method: init.method,
         authorization: Boolean(init.headers.authorization), fields: Object.fromEntries(new URLSearchParams(init.body)) });
       return new Response(null, { status: 200 });
@@ -328,7 +328,7 @@ test('RFC 7009 sign-out fences an unavailable client-auth read and retries under
   try {
     assert.equal((await retry.signOut()).revocation, 'unknown');
     assert.equal(calls.length, 0);
-    assert.deepEqual(await reopened.credentials.readRecord(GRANT_KEY), pending);
+    assert.deepEqual(await reopened.credentials.readRecord(DESKTOP_GRANT_KEY), pending);
     replacement.restore(pinned);
     assert.equal((await retry.signOut()).revocation, 'ok');
     assert.deepEqual(calls, [{ target: '/revoke', method: 'POST', authorization: true,
@@ -351,8 +351,8 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
     // The pinned client-secret revision is shared by the retries of one store.
     const sharedPins = {};
 
-    async function signOut(revocationEndpoint, changes = {}, { desktop = false, storeDirectory = directory, pins = sharedPins } = {}) {
-      const opened = open(storeDirectory, { desktop });
+    async function signOut(revocationEndpoint, changes = {}, { storeDirectory = directory, pins = sharedPins } = {}) {
+      const opened = open(storeDirectory);
       const fixture = createClientSecretFixture(opened.credentials, binding);
       const endpoints = {
         ...(endpointSource !== 'configured' ? { discoveryUrl } : {}),
@@ -361,7 +361,6 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
       };
       const service = createIamService({ ...config, ...fixture.config, ...endpoints, revocationMode: 'rfc7009', ...changes }, {
         ...fixture.options,
-        ...(desktop ? { loginPresentation: 'desktop' } : {}),
         async fetch(url, init) {
           const target = String(url);
           if (target === discoveryUrl) return Response.json({ issuer: grant.issuer, revocation_endpoint: revocationEndpoint });
@@ -384,7 +383,7 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
           assert.deepEqual(await opened.store.read(), { ok: false, reason: 'sign-out-pending' });
           await assert.rejects(service.resolveToken(), { code: 'IAM_INVALID_GRANT' });
         }
-        return { result, record: await opened.credentials.readRecord(desktop ? DESKTOP_GRANT_KEY : GRANT_KEY), storeDirectory };
+        return { result, record: await opened.credentials.readRecord(DESKTOP_GRANT_KEY), storeDirectory };
       } finally {
         await service.dispose();
         await opened.backend.close();
@@ -397,9 +396,9 @@ for (const endpointSource of ['configured', 'discovered', 'discovery-only', 'con
     assert.deepEqual(requests, []);
     assertCompatiblePendingMarker(refused.record.payload.signOutOperation);
     if (endpointSource === 'configured') {
-      // The CLI serves the desktop session only: the pending marker it must report is the one written by a Host in that presentation.
+      // The CLI serves the desktop session only: the pending marker it must report is the one written by the Host.
       const paired = await signOut(config.revocationEndpoint.replace('https:', 'http:'), {}, {
-        desktop: true, storeDirectory: join(root, 'desktop-store'), pins: {},
+        storeDirectory: join(root, 'desktop-store'), pins: {},
       });
       assert.equal(paired.result.revocation, 'failed');
       assertCompatiblePendingMarker(paired.record.payload.signOutOperation);
@@ -434,7 +433,7 @@ test('a legacy pending sign-out recovers only through an explicitly configured i
   try {
     await opened.store.write(grant);
     await opened.store.signOutSnapshot(grant, () => { throw new Error('interrupted legacy revoke'); });
-    const pending = await opened.credentials.readRecord(GRANT_KEY);
+    const pending = await opened.credentials.readRecord(DESKTOP_GRANT_KEY);
     assert.equal(pending.payload.signOutOperation.version, 1);
     let calls = 0;
     const fetch = async () => { calls++; return Response.json({ result: true }); };
@@ -442,7 +441,7 @@ test('a legacy pending sign-out recovers only through an explicitly configured i
       const service = createIamService({ ...config, ...change }, { credentials: opened.credentials, fetch });
       try {
         assert.equal((await service.signOut()).revocation, 'unknown');
-        assert.deepEqual(await opened.credentials.readRecord(GRANT_KEY), pending);
+        assert.deepEqual(await opened.credentials.readRecord(DESKTOP_GRANT_KEY), pending);
       } finally { await service.dispose(); }
     }
     assert.equal(calls, 0);
@@ -506,7 +505,7 @@ test('a delayed confirmation from an expired revoke cannot clear a replacement s
     await opened.store.write(grant);
     assert.equal((await service.signOut()).revocation, 'unknown');
     assert.equal(signal?.aborted, true);
-    assert.equal((await opened.credentials.readRecord(GRANT_KEY)).payload.signOutOperation.state, 'pending');
+    assert.equal((await opened.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.signOutOperation.state, 'pending');
     const replacement = { ...grant, sessionInstanceId: Buffer.alloc(32, 6).toString('base64url') };
     await opened.store.write(replacement);
     late.resolve(Response.json({ result: true }));
@@ -609,7 +608,7 @@ for (const missing of ['endpoint', 'access token']) {
         return next;
       });
       assert.equal((await firstService.signOut()).revocation, 'unknown');
-      assertCompatiblePendingMarker((await first.credentials.readRecord(GRANT_KEY)).payload.signOutOperation);
+      assertCompatiblePendingMarker((await first.credentials.readRecord(DESKTOP_GRANT_KEY)).payload.signOutOperation);
     } finally {
       await firstService.dispose();
       await first.backend.close();

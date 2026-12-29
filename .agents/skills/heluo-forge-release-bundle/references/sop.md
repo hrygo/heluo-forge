@@ -24,7 +24,7 @@ IAM 6.0.3 配置将 `plugin.iam.gatewayResource` 留空。`plugin.iam.profileFie
 
 `plugin.iam.defaultProvider` 使用企业网关的模型路由标识；不确定时向打包人员确认，不要编造。Gitee 主机不是发布配置键，配置在目标 profile 的研发套件或单独 Gitee 行。使用 Discovery URL 时 issuer 由文档提供，私版不写入 `issuer`；未配置 Discovery 时，须同时提供 `plugin.iam.issuer`、`plugin.iam.authorizationEndpoint`、`plugin.iam.tokenEndpoint` 和 `plugin.iam.jwksUri`。授权码换票和刷新使用同一个 `tokenEndpoint` 及登记的同一种认证方法；实际端点和方法须联调确认。仅兼容部署显式写 `plugin.iam.authMode=public`，方法省略或填 `none`，省略 `plugin.iam.clientSecretRef`。认证模式必填，构建不再把它缺省为 `public`：发布配置文档缺少这一项时构建失败并点名该键。机密模式下，显式 `plugin.iam.allowInsecureHttp=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
 
-插件的 `refreshSkewSeconds`、`httpTimeoutMs` 和 `logoutMode` 使用运行时默认值 `60`、`10000` 和 `local`。构建只接受白名单内的配置键。后台续期以较早的已知令牌到期点为准，目标提前量为 10 分钟，上限为排程时剩余时间的一半。`refreshSkewSeconds` 用于前台预刷新和剩余时间短于 4 分钟的后台续期。
+插件的 `refreshSkewSeconds` 和 `httpTimeoutMs` 使用运行时默认值 `60` 和 `10000`。构建只接受白名单内的配置键。后台续期以较早的已知令牌到期点为准，目标提前量为 10 分钟，上限为排程时剩余时间的一半。`refreshSkewSeconds` 用于前台预刷新和剩余时间短于 4 分钟的后台续期。
 
 ## 2. 终端管理员预置与轮换
 

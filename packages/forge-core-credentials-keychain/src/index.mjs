@@ -194,9 +194,9 @@ export async function openCredentialReader({ directory, service, accountPrefix }
   return Object.freeze({
     readRecord: (key) => provider.readRecord(key),
     resolve: (ref) => provider.resolve(ref),
-    async readIamSession(selectBinding, { desktop = false } = {}) {
+    async readIamSession(selectBinding) {
       if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');
-      return readIamSession(iamClientSecretRecords, recordPrefix, selectBinding, desktop);
+      return readIamSession(iamClientSecretRecords, recordPrefix, selectBinding);
     },
     async matchesDeliveryClientSecret(ref, digest) {
       if (!iamClientSecretRecords) throw new KeychainProviderError('KEYCHAIN_UNAVAILABLE', 'IAM client secret storage is unavailable');

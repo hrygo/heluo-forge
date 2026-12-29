@@ -245,3 +245,195 @@ test('signed-out journey steps reveal AI 服务 fold or navigate to forge-models
   model.props.onClick();
   assert.deepEqual(navigated, ['forge-models']);
 });
+
+// ---------------------------------------------------------------------------
+// 复制问题信息（诊断复制）。自 client-clipboard-behavior.test.mjs 迁入：桌面壳是
+// 唯一登录形态后，浏览器登录与「复制登录链接」已删除，诊断复制仍是面板行为，
+// 这些断言继续保护它的投影、门禁与剪贴板语义。
+// ---------------------------------------------------------------------------
+const settle = () => new Promise(setImmediate);
+
+test('复制问题信息 is a fixed scalar projection and excludes all private fields and input drafts', async (t) => {
+  const secret = 'synthetic-private-do-not-export';
+  const { panel, requests, writes } = await fixture(t, { ...signedOut, state: 'error', error: 'IAM_GRANT_CONTEXT_MISMATCH',
+    principal: secret, issuer: secret, clientId: secret, resource: secret, accessExpiresAt: secret,
+    authorizationUrl: secret, accessToken: secret, refreshToken: secret, idToken: secret,
+    gatewayConsoleUrl: secret, missing: [secret, secret], gatewayCredential: { state: 'configured', deviceLabel: secret, ownerSubject: secret, storage: secret }, extra: secret });
+  // The credential step is folded while signed out; a draft can still be typed
+  // once the reader opens it.
+  panel.findButton(panel.render(), '登录后可配置').props.onClick();
+  const input = walk(panel.render()).find((node) => node.props['aria-label'] === '个人访问凭证');
+  input.props.onChange({ target: { value: secret } });
+  const before = requests.length;
+  assert.equal(panel.findButton(panel.render(), '复制问题信息').props.type, 'button');
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.equal(requests.length, before);
+  assert.equal(writes.length, 1);
+  assert.doesNotMatch(writes[0], /synthetic-private|https:|principal|accessToken|deviceLabel|authorizationUrl/);
+  assert.deepEqual(JSON.parse(writes[0]), { format: 'forge-iam-diagnostic', version: 1, pagePhase: 'ready', iamState: 'error', configured: true, signedIn: false, exclusive: 'ok', gatewayState: 'configured', errorCode: 'IAM_GRANT_CONTEXT_MISMATCH', missingConfigCount: 2 });
+  assert.match(panel.text(panel.render()), /复制时的状态/);
+  assert.ok(walk(panel.render()).some((node) => node.props.role === 'status'));
+});
+
+test('复制问题信息 surfaces every IAM code instead of collapsing it to unknown', async (t) => {
+  const { panel, writes } = await fixture(t, { ...signedOut, state: 'error', error: 'IAM_HTTP_ERROR' });
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.equal(JSON.parse(writes[0]).errorCode, 'IAM_HTTP_ERROR');
+});
+
+for (const phase of ['loading', 'error']) {
+  test(`${phase} can copy an honest unknown diagnostic without a new request`, async (t) => {
+    const gate = Promise.withResolvers();
+    const requests = [];
+    const writes = [];
+    const panel = await mountPanel(async () => {
+      requests.push('/api/forge-iam/view');
+      return phase === 'loading' ? gate.promise : Promise.reject(new Error('synthetic view failure'));
+    }, { navigator: { clipboard: { writeText: async (text) => { writes.push(text); } } } });
+    t.after(() => panel.close());
+    await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+    const data = JSON.parse(writes[0]);
+    assert.equal(data.pagePhase, phase);
+    assert.equal(data.iamState, 'unknown');
+    assert.equal(data.configured, null);
+    assert.equal(data.signedIn, null);
+    assert.doesNotMatch(writes[0], /synthetic/);
+    assert.equal(requests.length, 1);
+    if (phase === 'loading') { gate.resolve(Response.json(signedOut)); await settle(); }
+  });
+}
+
+test('unexpected strings and non-boolean values do not escape diagnostic enums', async (t) => {
+  const { panel, writes } = await fixture(t, { ...signedOut, state: 'toString', configured: 'synthetic-private-do-not-export', signedIn: 1, exclusive: {}, error: 'IAM_toString', missing: 'synthetic-private-do-not-export', gatewayCredential: { state: '__proto__' } });
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  const data = JSON.parse(writes[0]);
+  assert.equal(data.iamState, 'unknown');
+  assert.equal(data.gatewayState, 'unknown');
+  assert.equal(data.errorCode, 'unknown');
+  assert.equal(data.exclusive, 'unknown');
+  assert.equal(data.configured, null);
+  assert.equal(data.signedIn, null);
+  assert.equal(data.missingConfigCount, null);
+  assert.doesNotMatch(writes[0], /synthetic-private|toString|__proto__/);
+});
+
+for (const failure of ['missing', 'throw', 'reject', 'unconfirmed']) {
+  test(`clipboard ${failure} of a diagnostic copy is generic and does not retry`, async (t) => {
+    const writes = [];
+    const write = () => {
+      if (failure === 'throw') throw new Error('synthetic-private-do-not-export');
+      if (failure === 'reject') return Promise.reject(new Error('synthetic-private-do-not-export'));
+      return undefined;
+    };
+    const panel = await mountPanel(async () => Response.json(signedOut), {
+      navigator: failure === 'missing' ? {} : { clipboard: { writeText: (text) => { writes.push(text); return write(); } } },
+    });
+    t.after(() => panel.close());
+    await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+    await settle();
+    assert.match(panel.text(panel.render()), /未确认复制/);
+    assert.doesNotMatch(panel.text(panel.render()), /synthetic-private|已复制/);
+    assert.equal(writes.length, failure === 'missing' ? 0 : 1);
+    // 失败后不自动重试：再次写入只发生在下一次显式点击。
+    await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+    await settle();
+    assert.equal(writes.length, failure === 'missing' ? 0 : 2);
+  });
+}
+
+test('pending copy synchronously rejects duplicate handlers without blocking sign-out', async (t) => {
+  const gate = Promise.withResolvers();
+  const writes = [];
+  const panel = await mountPanel(async () => Response.json({ ...signedOut, canSignOut: true }), {
+    navigator: { clipboard: { writeText: (text) => { writes.push(text); return gate.promise; } } },
+  });
+  t.after(() => panel.close());
+  const copy = panel.findButton(panel.render(), '复制问题信息');
+  const pending = copy.props.onClick();
+  await copy.props.onClick();
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.equal(writes.length, 1);
+  assert.equal(panel.findButton(panel.render(), '复制问题信息').props.disabled, true);
+  await panel.findButton(panel.render(), '退出').props.onClick();
+  gate.resolve(); await pending;
+  assert.doesNotMatch(panel.text(panel.render()), /已复制/);
+  assert.equal(panel.lateUpdates, 0);
+});
+
+for (const action of ['退出', 'unmount']) {
+  for (const outcome of ['resolve', 'reject']) {
+    test(`late ${outcome} after ${action} cannot publish a clipboard notice`, async (t) => {
+      const gate = Promise.withResolvers();
+      const writes = [];
+      const panel = await mountPanel(async () => Response.json({ ...signedOut, canSignOut: true }), {
+        navigator: { clipboard: { writeText: (text) => { writes.push(text); return gate.promise; } } },
+      });
+      t.after(() => panel.close());
+      const pending = panel.findButton(panel.render(), '复制问题信息').props.onClick();
+      if (action === 'unmount') panel.close();
+      else await panel.findButton(panel.render(), action).props.onClick();
+      gate[outcome](outcome === 'reject' ? new Error('synthetic rejection') : undefined);
+      await pending;
+      assert.doesNotMatch(panel.text(panel.render()), /已复制|未确认复制/);
+      assert.equal(panel.lateUpdates, 0);
+    });
+  }
+}
+
+test('a new explicit login invalidates an older diagnostic acknowledgement', async (t) => {
+  const gate = Promise.withResolvers();
+  const writes = [];
+  const panel = await mountPanel(async () => Response.json(signedOut), {
+    navigator: { clipboard: { writeText: (text) => { writes.push(text); return gate.promise; } } },
+  });
+  t.after(() => panel.close());
+  const pending = panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  await panel.findButton(panel.render(), '登录企业账号').props.onClick();
+  assert.deepEqual(panel.locations, ['/__heluo_desktop_iam__/sign-in']);
+  gate.resolve(); await pending;
+  assert.doesNotMatch(panel.text(panel.render()), /问题信息已复制/);
+});
+
+test('clipboard accessor failures do not escape private exception contents', async (t) => {
+  const navigator = { get clipboard() { throw new Error('synthetic-private-do-not-export'); } };
+  const panel = await mountPanel(async () => Response.json(signedOut), { navigator });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.match(panel.text(panel.render()), /未确认复制/);
+  assert.doesNotMatch(panel.text(panel.render()), /synthetic-private/);
+});
+
+test('only an explicit second click retries after a browser rejection', async (t) => {
+  let calls = 0;
+  const panel = await mountPanel(async () => Response.json(signedOut), {
+    navigator: { clipboard: { writeText: () => ++calls === 1 ? Promise.reject(new Error('denied')) : Promise.resolve() } },
+  });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  await settle();
+  assert.equal(calls, 1);
+  assert.match(panel.text(panel.render()), /未确认复制/);
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.equal(calls, 2);
+  assert.match(panel.text(panel.render()), /问题信息已复制/);
+});
+
+test('native clipboard receiver is retained and clipboard is never read', async (t) => {
+  const values = [];
+  const clipboard = {
+    readText() { throw new Error('clipboard must not be read'); },
+    writeText(text) { assert.equal(this, clipboard); values.push(text); return Promise.resolve(); },
+  };
+  const panel = await mountPanel(async () => Response.json(signedOut), { navigator: { clipboard } });
+  t.after(() => panel.close());
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.equal(values.length, 1);
+  assert.equal(JSON.parse(values[0]).format, 'forge-iam-diagnostic');
+});
+
+test('an arbitrary exclusive reason is reduced to a constant, not exported', async (t) => {
+  const { panel, writes } = await fixture(t, { ...signedOut, exclusive: 'synthetic-private-do-not-export' });
+  await panel.findButton(panel.render(), '复制问题信息').props.onClick();
+  assert.equal(JSON.parse(writes[0]).exclusive, 'not-ok');
+  assert.doesNotMatch(writes[0], /synthetic-private/);
+});

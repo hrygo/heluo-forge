@@ -316,6 +316,22 @@ test('zoned IAM never publishes a partial or guessed gateway on missing, invalid
   }
 });
 
+test('IAM ignores a file whose iam section still names a retired RP sign-out key, with a warning', async (t) => {
+  const dir = profile(t);
+  const warnings = [];
+  t.mock.method(console, 'warn', (message) => warnings.push(String(message)));
+  for (const key of ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri']) {
+    warnings.length = 0;
+    writeFileSync(join(dir, PROFILE_ENTERPRISE_CONFIG_FILE), fileOf({ iam: { ...FILE_IAM, [key]: 'https://iam.corp.example/retired-sentinel' } }));
+    const fx = host({ profileDir: dir });
+    fx.mount(NAMED);
+    assert.equal(typeof fx.provided.get('iam')?.getSession, 'function', key);
+    assert.equal(warnings.length, 1, key);
+    assert.ok(warnings[0].includes(key), key);
+    await fx.unload();
+  }
+});
+
 test('IAM refuses to load when its row names the file and the profile has none, or one that cannot be trusted', async (t) => {
   const dir = profile(t);
   for (const [text, pattern] of [

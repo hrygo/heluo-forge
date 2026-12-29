@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createCredentialStore, createJointStore, createKeychainProvider, namespacePrefixes } from '@heluo/forge-core-credentials-keychain';
-import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
+import { DESKTOP_BRIDGE_REF } from '../src/bridge.mjs';
 import { apply } from '../src/index.mjs';
 import { createIamService as createService } from '../src/service.mjs';
 import { refreshBaseId } from '../src/service-helpers.mjs';
@@ -99,7 +99,7 @@ async function listen(server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function fixture(t, { desktop = false } = {}) {
+async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'forge-bridge-'));
   const directory = join(root, 'store');
   const { own } = ownDirectories(t, root);
@@ -107,8 +107,7 @@ async function fixture(t, { desktop = false } = {}) {
   const provider = createKeychainProvider(backend);
   const adapter = createJointStore(backend, namespacePrefixes());
   own(() => provider.close());
-  // Service-level capability tests below keep the Web presentation; they are Host-only.
-  const sessionKey = desktop ? DESKTOP_GRANT_KEY : 'heluo-iam/session';
+  const sessionKey = DESKTOP_GRANT_KEY;
   await provider.modifyRecord(sessionKey, () => grant);
   return { root, directory, provider, adapter, own, sessionKey };
 }
@@ -155,7 +154,7 @@ async function waitForCapability(provider, signal, ref = DESKTOP_BRIDGE_REF) {
 }
 
 test('fresh Host initializes the shared capability before a real CLI bridge request', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t);
   const app = host(provider, adapter);
   own(() => app.dispose());
   const server = createRouteServer(own, app.handler);
@@ -171,42 +170,8 @@ test('fresh Host initializes the shared capability before a real CLI bridge requ
   assert.equal(cli.stderr(), '');
 });
 
-test('a CLI pointed at a Host in the retired Web presentation is refused before that Host resolves a token', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
-  await provider.modifyRecord('heluo-iam/session', () => grant);
-  await provider.modifyRecord(sessionKey, () => ({
-    ...grant, payload: { ...grant.payload, accessToken: 'synthetic-desktop-access' },
-  }));
-  const desktop = host(provider, adapter);
-  const web = host(provider, adapter, {});
-  for (const app of [desktop, web]) own(() => app.dispose());
-  const targets = [];
-  for (const [app, token] of [[desktop, 'synthetic-desktop-access'], [web, 'synthetic-access']]) {
-    const reads = t.mock.method(app.service, 'getAccessToken');
-    const url = await listen(createRouteServer(own, app.handler));
-    await app.service.bridgeCapability();
-    targets.push({ reads, token, url });
-  }
-  const [desktopTarget, webTarget] = targets;
-
-  // The desktop session is the one the CLI serves.
-  const served = startCli(own, directory, desktopTarget.url);
-  assert.equal((await served.closed).code, 0, served.stderr());
-  assert.equal(served.stdout(), `${desktopTarget.token}\n`);
-  assert.equal(desktopTarget.reads.mock.callCount(), 1);
-
-  // Neither an inherited selector nor a matching Web grant moves the CLI to the retired session.
-  for (const extraEnv of [{}, { HELUO_IAM_DESKTOP: '0' }]) {
-    const refused = startCli(own, directory, webTarget.url, extraEnv);
-    assert.notEqual((await refused.closed).code, 0);
-    assert.equal(refused.stdout(), '');
-    assert.equal(webTarget.reads.mock.callCount(), 0, 'the retired presentation must not resolve or refresh its grant for the CLI');
-    assert.match(refused.stderr(), /IAM_BRIDGE_UNAUTHORIZED/u);
-  }
-});
-
 test('Host and CLI retain an existing SQLite session after upgrade with legacy documents present', processTestOptions, async (t) => {
-  const { directory, provider: original, own, sessionKey } = await fixture(t, { desktop: true });
+  const { directory, provider: original, own, sessionKey } = await fixture(t);
   await original.close();
   const keyPath = join(`${directory}.keys`, 'keyring.json');
   const keyBefore = await readFile(keyPath);
@@ -236,7 +201,7 @@ test('Host and CLI retain an existing SQLite session after upgrade with legacy d
 });
 
 test('Host and CLI share a custom store with a separate sibling key directory', processTestOptions, async (t) => {
-  const { root, directory, provider, adapter, own } = await fixture(t, { desktop: true });
+  const { root, directory, provider, adapter, own } = await fixture(t);
   const app = host(provider, adapter);
   own(() => app.dispose());
   const server = createRouteServer(own, app.handler);
@@ -278,7 +243,7 @@ test('Host and CLI reject a legacy SQLite keyring without changing either file',
   const service = serviceFor(provider, adapter);
   own(() => service.dispose());
   assert.notEqual((await service.hydrate()).state, 'ready');
-  await assert.rejects(provider.readRecord('heluo-iam/session'), { code: 'CRED_LEGACY_STORE' });
+  await assert.rejects(provider.readRecord(DESKTOP_GRANT_KEY), { code: 'CRED_LEGACY_STORE' });
   const cli = startCli(own, directory, 'http://127.0.0.1:9');
   const result = await cli.closed;
   if (result.error) throw result.error;
@@ -305,7 +270,7 @@ test('Host rejects a same-kid key mismatch before writing bridge capability', as
   wrong.keys.k2 = bytes.toString('base64');
   await writeFile(keyPath, JSON.stringify(wrong), { mode: 0o600 });
   // The active key binding is authenticated before any session is read.
-  await assert.rejects(provider.readRecord('heluo-iam/session'), { code: 'CRED_DECRYPT_FAILED' });
+  await assert.rejects(provider.readRecord(DESKTOP_GRANT_KEY), { code: 'CRED_DECRYPT_FAILED' });
 
   const failures = [];
   const observed = Object.freeze({
@@ -329,15 +294,15 @@ test('Host rejects a same-kid key mismatch before writing bridge capability', as
   assert.ok(failures.every((error) => error.code === 'CRED_DECRYPT_FAILED'));
 
   await writeFile(keyPath, original, { mode: 0o600 });
-  assert.deepEqual(await provider.readRecord('heluo-iam/session'), grant);
-  assert.equal(await provider.readRecord('heluo-iam/bridge-capability'), undefined);
-  assert.equal(await provider.resolve(BRIDGE_REF), undefined);
+  assert.deepEqual(await provider.readRecord(DESKTOP_GRANT_KEY), grant);
+  assert.equal(await provider.readRecord('heluo-iam/desktop-bridge-capability'), undefined);
+  assert.equal(await provider.resolve(DESKTOP_BRIDGE_REF), undefined);
   assert.match(await app.service.bridgeCapability(), /^[A-Za-z0-9_-]{43}$/u);
-  assert.deepEqual(await provider.readRecord('heluo-iam/session'), grant);
+  assert.deepEqual(await provider.readRecord(DESKTOP_GRANT_KEY), grant);
 });
 
 test('CLI waits through the same pending refresh and outputs only the rotated Host token', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t);
   const app = host(provider, adapter);
   own(() => app.dispose());
   await app.service.hydrate();
@@ -389,7 +354,7 @@ test('CLI waits through the same pending refresh and outputs only the rotated Ho
 });
 
 test('identified V1 pending refresh returns the rotated token through real Host and CLI', processTestOptions, async (t) => {
-  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t);
   const app = host(provider, adapter);
   own(() => app.dispose());
   await app.service.hydrate();
@@ -443,7 +408,7 @@ test('identified V1 pending refresh returns the rotated token through real Host 
 });
 
 for (const resource of ['https://gateway.corp.example', null]) test(`identified V1 Host refresh rejects changed identity after removing resource ${String(resource)}`, processTestOptions, async (t) => {
-  const { directory, provider, adapter, own, sessionKey } = await fixture(t, { desktop: true });
+  const { directory, provider, adapter, own, sessionKey } = await fixture(t);
   const initial = { ...grant.payload, resource, accessExpiresAt: '2020-01-01T00:00:00.000Z' };
 
   let requests = 0;
@@ -495,8 +460,8 @@ test('concurrent Host instances initialize one capability in the shared store', 
   for (const service of services) own(() => service.dispose());
   const values = await Promise.all(services.flatMap((service) => [service.bridgeCapability(), service.bridgeCapability()]));
   assert.equal(new Set(values).size, 1);
-  assert.equal((await first.resolve(BRIDGE_REF)).value, values[0]);
-  assert.equal((await second.resolve(BRIDGE_REF)).value, values[0]);
+  assert.equal((await first.resolve(DESKTOP_BRIDGE_REF)).value, values[0]);
+  assert.equal((await second.resolve(DESKTOP_BRIDGE_REF)).value, values[0]);
 });
 
 test('separate Host processes converge after both observe an empty ref', processTestOptions, async (t) => {
@@ -569,7 +534,7 @@ test('separate Host processes converge after both observe an empty ref', process
   workers.forEach((item) => item.child.send('release'));
   const values = await waitAll(workers, 'done');
   assert.equal(values[0].digest, values[1].digest);
-  assert.ok((await provider.resolve(BRIDGE_REF))?.value);
+  assert.ok((await provider.resolve(DESKTOP_BRIDGE_REF))?.value);
   for (const result of await Promise.all(workers.map((item) => item.closed))) {
     if (result.error) throw result.error;
     assert.equal(result.code, 0);
@@ -586,15 +551,15 @@ test('a failed joint creation leaves neither value; a later invocation can creat
   const service = serviceFor(provider, adapter);
   own(() => service.dispose());
   await assert.rejects(service.bridgeCapability());
-  assert.equal(await provider.resolve(BRIDGE_REF), undefined);
-  assert.equal((await provider.readRecord('heluo-iam/bridge-capability')) === undefined, true);
+  assert.equal(await provider.resolve(DESKTOP_BRIDGE_REF), undefined);
+  assert.equal((await provider.readRecord('heluo-iam/desktop-bridge-capability')) === undefined, true);
   fail = false;
   const recovered = await service.bridgeCapability();
-  assert.equal((await provider.resolve(BRIDGE_REF)).value, recovered);
+  assert.equal((await provider.resolve(DESKTOP_BRIDGE_REF)).value, recovered);
   const conflicting = Buffer.alloc(32, 9).toString('base64url');
-  await provider.set(BRIDGE_REF, conflicting);
+  await provider.set(DESKTOP_BRIDGE_REF, conflicting);
   await assert.rejects(service.bridgeCapability());
-  assert.equal((await provider.resolve(BRIDGE_REF)).value, conflicting);
+  assert.equal((await provider.resolve(DESKTOP_BRIDGE_REF)).value, conflicting);
 });
 
 for (const interruption of ['replace provider', 'dispose service']) {
@@ -631,11 +596,11 @@ for (const interruption of ['replace provider', 'dispose service']) {
     else await service.dispose();
     release();
     await assert.rejects(pending);
-    assert.equal(await first.resolve(BRIDGE_REF), undefined);
-    assert.equal(await first.readRecord('heluo-iam/bridge-capability'), undefined);
+    assert.equal(await first.resolve(DESKTOP_BRIDGE_REF), undefined);
+    assert.equal(await first.readRecord('heluo-iam/desktop-bridge-capability'), undefined);
     if (interruption === 'replace provider') {
       const value = await service.bridgeCapability();
-      assert.equal((await second.resolve(BRIDGE_REF)).value, value);
+      assert.equal((await second.resolve(DESKTOP_BRIDGE_REF)).value, value);
     }
   });
 }
@@ -645,5 +610,5 @@ test('an untrusted or unavailable provider does not authorize the bridge', async
   const service = createService(config, { credentials: provider, verifyAtomicStore: () => false });
   own(() => service.dispose());
   await assert.rejects(service.bridgeCapability());
-  assert.equal(await provider.resolve(BRIDGE_REF), undefined);
+  assert.equal(await provider.resolve(DESKTOP_BRIDGE_REF), undefined);
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateGrant, parseGrant } from '../src/record.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { createIamService } from '../src/service.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
@@ -127,13 +127,13 @@ test('the public service cannot adopt a V2 getter that changes version only duri
   const original = grant();
   Object.defineProperty(original, 'version', { enumerable: true, get() { return ++reads <= 3 ? 2 : 1; } });
   const record = { kind: 'grant', payload: original };
-  credentials.records.set(GRANT_KEY, record);
+  credentials.records.set(DESKTOP_GRANT_KEY, record);
   const service = createIamService(config, { credentials, now: () => now });
   t.after(() => service.dispose());
   await service.hydrate();
   assert.equal(service.getView().signedIn, false);
   assert.equal(service.getPrincipal(), undefined);
-  assert.equal(await credentials.readRecord(GRANT_KEY) === record, true);
+  assert.equal(await credentials.readRecord(DESKTOP_GRANT_KEY) === record, true);
   assert.equal(reads, 1);
 });
 
@@ -153,11 +153,11 @@ for (const field of ['method', 'secretRef', 'secretRevision', 'version']) {
     if (field === 'version') { current.version = 1; delete current.authContext; }
     else current.authContext[field] = field === 'method' ? 'client_secret_post' : 'different';
     const record = { kind: 'grant', payload: current };
-    credentials.records.set(GRANT_KEY, record);
+    credentials.records.set(DESKTOP_GRANT_KEY, record);
     const store = createGrantStore(credentials, { verifyAtomicStore: (candidate) => candidate === credentials });
     const result = await store.discardCallbackGrant(expected);
     assert.equal(result.ok, false);
-    assert.deepEqual(await credentials.readRecord(GRANT_KEY), record);
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), record);
   });
 }
 
@@ -184,7 +184,7 @@ for (const action of ['hydrate', 'sync', 'token', 'expired-token', 'pending-sync
     if (action === 'expired-token') original.payload.accessExpiresAt = new Date(now - 1000).toISOString();
     if (action === 'pending-sync') original.payload.refreshOperation = { version: 1, state: 'pending',
       id: Buffer.alloc(32, 8).toString('base64url'), base: Buffer.alloc(32, 9).toString('base64url') };
-    credentials.records.set(GRANT_KEY, structuredClone(original));
+    credentials.records.set(DESKTOP_GRANT_KEY, structuredClone(original));
     let requests = 0; let secretReads = 0;
     credentials.resolve = async (ref) => {
       // The pre-existing gateway-status read is not a client-secret source.
@@ -208,7 +208,7 @@ for (const action of ['hydrate', 'sync', 'token', 'expired-token', 'pending-sync
     } else await assert.rejects(service.saveGatewayCredential({ key: `uag-${'a'.repeat(32)}` }), { code: 'IAM_CLIENT_AUTH_CONTEXT_INVALID' });
     assert.equal(service.getView().signedIn, false);
     assert.equal(service.getPrincipal(), undefined);
-    assert.deepEqual(await credentials.readRecord(GRANT_KEY), original);
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), original);
     assert.equal(requests, 0);
     assert.equal(secretReads, 0);
   });

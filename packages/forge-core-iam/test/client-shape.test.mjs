@@ -21,11 +21,13 @@ test('the client only targets the IAM routes and sends the CSRF header', async (
   const fetches = [...client.matchAll(/fetch\('([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual([...new Set(fetches)].sort(), ['/api/forge-iam/credential', '/api/forge-iam/view']);
   assert.match(client, /fetch\('\/api\/forge-iam\/credential',\s*\{\s*method: 'PUT', headers: REQUEST_HEADERS/);
-  assert.match(client, /postJson\('\/api\/forge-iam\/sign-in'(?:, \{ timeoutMs: SIGN_IN_TIMEOUT_MS \})?\)/);
+  assert.match(client, /postJson\('\/api\/forge-iam\/cancel'\)/);
   assert.match(client, /postJson\('\/api\/forge-iam\/sign-out'\)/);
   assert.match(client, /x-forge-iam-request/);
-  assert.match(client, /authorizationUrl/);
-  assert.match(client, /window\.open/);
+  // 登录即导航：sign-in 只由桌面壳发起，客户端只把工作区引到壳登录路由。
+  assert.match(client, /window\.location\.assign\('\/__heluo_desktop_iam__\/sign-in'\)/);
+  assert.doesNotMatch(client, /\/api\/forge-iam\/sign-in/);
+  assert.doesNotMatch(client, /window\.open/);
 });
 
 test('the client registers the settings sections, icons, launcher, signed-out banner and a three-step onboarding overlay', async () => {

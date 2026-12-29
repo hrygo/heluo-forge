@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from './support/trusted-service.mjs';
 import { createIamService as createRawIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY, GATEWAY_RECORD_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY, GATEWAY_RECORD_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
 const config = {
@@ -17,66 +17,6 @@ const grant = (subject, id, legacy = false) => ({
   refreshToken: `${subject}-refresh`, accessToken: `${subject}-access`, scope: 'openid',
   obtainedAt: new Date().toISOString(), accessExpiresAt: new Date(Date.now() + 3600000).toISOString(),
 });
-
-test('RP logout can discover its optional endpoint after confirmed local sign-out', async (t) => {
-  const credentials = new MemoryCredentials();
-  const store = createGrantStore(credentials);
-  const discovered = `${config.issuer}/end-session`;
-  await store.write({ ...grant('synthetic-user', 1), idToken: 'synthetic-id-token-hint' });
-  const requests = [];
-  const service = createIamService({ ...config, logoutMode: 'rp', discoveryUrl: `${config.issuer}/discovery` }, {
-    credentials, fetch: async (url) => {
-      requests.push(new URL(url).pathname);
-      if (requests.at(-1) === '/revoke') return Response.json({ result: true });
-      assert.deepEqual(await store.read(), { ok: true, grant: null });
-      return Response.json({ issuer: config.issuer, end_session_endpoint: discovered });
-    },
-  });
-  t.after(() => service.dispose());
-  const result = await service.signOut();
-  assert.equal(result.revocation, 'ok');
-  assert.equal(result.view.state, 'signed-out');
-  assert.deepEqual(requests, ['/revoke', '/discovery']);
-  const logout = new URL(result.logoutUrl);
-  assert.equal(`${logout.origin}${logout.pathname}`, discovered);
-  assert.equal(logout.searchParams.get('id_token_hint'), 'synthetic-id-token-hint');
-});
-
-for (const failure of ['a peer replaces the session', 'the confirmation read fails']) {
-  test(`RP logout suppresses the optional URL while preserving local completion if ${failure}`, async (t) => {
-    const credentials = new MemoryCredentials();
-    const store = createGrantStore(credentials);
-    await store.write({ ...grant('synthetic-user', 1), idToken: 'synthetic-id-token-hint' });
-    const replacement = grant('synthetic-user', 2);
-    const readRecord = credentials.readRecord.bind(credentials);
-    const requests = [];
-    const service = createIamService({ ...config, logoutMode: 'rp', discoveryUrl: `${config.issuer}/discovery` }, {
-      credentials, fetch: async (url) => {
-        const path = new URL(url).pathname;
-        requests.push(path);
-        if (path === '/revoke') return Response.json({ result: true });
-        assert.deepEqual(await store.read(), { ok: true, grant: null });
-        if (failure === 'a peer replaces the session') {
-          await store.write(replacement);
-        } else {
-          credentials.readRecord = async (key) => {
-            if (key === GRANT_KEY) throw new Error('synthetic confirmation read failure');
-            return readRecord(key);
-          };
-        }
-        return Response.json({ issuer: config.issuer, end_session_endpoint: `${config.issuer}/end-session` });
-      },
-    });
-    t.after(() => service.dispose());
-    const result = await service.signOut();
-    assert.equal(result.revocation, 'ok');
-    assert.equal(result.view.state, 'signed-out');
-    assert.equal(result.logoutUrl, null);
-    assert.deepEqual(requests, ['/revoke', '/discovery']);
-    credentials.readRecord = readRecord;
-    assert.deepEqual(await store.read(), { ok: true, grant: failure === 'a peer replaces the session' ? replacement : null });
-  });
-}
 
 test('an unavailable discovery result cannot establish that revocation is unconfigured', async (t) => {
   const credentials = new MemoryCredentials();
@@ -126,7 +66,7 @@ test('an endpoint-only V1 marker can resume by Discovery only at its original en
   assert.deepEqual(await store.signOutSnapshot(saved, () => { throw new Error('unconfirmed synthetic revoke'); }, undefined, {
     revocationContext: { mode: 'access_token_query', endpoint: config.revocationEndpoint, resource: null },
   }), { ok: false });
-  const pending = await credentials.readRecord(GRANT_KEY);
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   const configured = { ...config, revocationEndpoint: '', discoveryUrl: `${config.issuer}/discovery` };
   for (const matching of [false, true]) {
     const requests = [];
@@ -142,7 +82,7 @@ test('an endpoint-only V1 marker can resume by Discovery only at its original en
     try {
       assert.equal((await service.signOut()).revocation, matching ? 'ok' : 'unknown');
       assert.deepEqual(requests, matching ? ['/discovery', '/revoke'] : ['/discovery']);
-      if (!matching) assert.deepEqual(await credentials.readRecord(GRANT_KEY), pending);
+      if (!matching) assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
     } finally { await service.dispose(); }
   }
   assert.deepEqual(await store.read(), { ok: true, grant: null });
@@ -249,11 +189,11 @@ test('a revocation confirmation cannot finish under a replacement atomic binding
   t.after(() => { release.resolve(); return service.dispose(); });
   const signOut = service.signOut();
   await Promise.race([entered.promise, signOut.then(() => assert.fail('revocation never started'))]);
-  const pending = await credentials.readRecord(GRANT_KEY);
+  const pending = await credentials.readRecord(DESKTOP_GRANT_KEY);
   binding = {};
   release.resolve();
   assert.equal((await signOut).revocation, 'unknown');
-  assert.deepEqual(await credentials.readRecord(GRANT_KEY), pending);
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), pending);
 });
 
 for (const initial of ['absent', 'tombstone', 'wrong-kind', 'invalid-grant']) {
@@ -263,7 +203,7 @@ for (const initial of ['absent', 'tombstone', 'wrong-kind', 'invalid-grant']) {
     const original = initial === 'tombstone' ? tombstone : initial === 'wrong-kind'
       ? { kind: 'api-key', key: 'synthetic' } : initial === 'invalid-grant'
         ? { kind: 'grant', payload: { version: 99 } } : undefined;
-    if (original) await credentials.modifyRecord(GRANT_KEY, async () => original);
+    if (original) await credentials.modifyRecord(DESKTOP_GRANT_KEY, async () => original);
     let revocations = 0;
     let deletes = 0;
     credentials.deleteRecord = async () => { deletes++; };
@@ -275,7 +215,7 @@ for (const initial of ['absent', 'tombstone', 'wrong-kind', 'invalid-grant']) {
     const result = await service.signOut();
     assert.equal(result.revocation, original && initial !== 'tombstone' ? 'unknown' : 'skipped');
     assert.equal(result.view.error, original && initial !== 'tombstone' ? 'IAM_CREDENTIALS_CLEAR_FAILED' : null);
-    assert.deepEqual(await credentials.readRecord(GRANT_KEY), original);
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), original);
     assert.equal(revocations, 0);
     assert.equal(deletes, 0);
     if (initial === 'tombstone') {
@@ -316,13 +256,13 @@ for (const failure of ['before-commit', 'after-commit', 'wrong-receipt']) {
     const result = await service.signOut();
     assert.equal(result.revocation, 'unknown');
     assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
-    assert.equal(result.logoutUrl, null);
+    assert.equal('logoutUrl' in result, false);
     assert.equal(writes, 1);
     assert.equal(revocations, 1);
     const stored = await store.read();
     if (failure === 'before-commit') {
       assert.equal(stored.ok, false);
-      assert.equal((await credentials.readRecord(GRANT_KEY)).payload.signOutOperation.state, 'pending');
+      assert.equal((await credentials.readRecord(DESKTOP_GRANT_KEY)).payload.signOutOperation.state, 'pending');
     } else assert.equal(stored.grant, null);
   });
 }
@@ -364,7 +304,7 @@ for (const [interruption, status] of [['provider-replaced', 204], ['provider-rep
     }
     assert.deepEqual(revoked, ['old-user-access']);
     assert.equal((await createGrantStore(old).read()).ok, false);
-    assert.equal((await old.readRecord(GRANT_KEY)).payload.signOutOperation.state, 'pending');
+    assert.equal((await old.readRecord(DESKTOP_GRANT_KEY)).payload.signOutOperation.state, 'pending');
     assert.equal((await createGrantStore(next).read()).grant.subject, 'new-user');
   });
 }
@@ -412,7 +352,7 @@ for (const legacy of [false, true]) {
     let inject = true;
     credentials.modifyRecord = async (key, mutate) => {
       const result = await originalModify(key, mutate);
-      if (inject && key === GRANT_KEY) {
+      if (inject && key === DESKTOP_GRANT_KEY) {
         inject = false;
         await originalModify(key, async () => ({ kind: 'grant', payload: replacement }));
       }
@@ -425,7 +365,7 @@ for (const legacy of [false, true]) {
     } });
     t.after(() => service.dispose());
     await service.signOut();
-    assert.deepEqual(await credentials.readRecord(GRANT_KEY), { kind: 'grant', payload: replacement });
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: replacement });
     assert.equal((await store.read()).ok, !legacy);
     assert.deepEqual(revoked, ['old-user-access']);
   });
@@ -442,7 +382,7 @@ for (const legacy of [false, true]) {
     let first = true;
     credentials.readRecord = async (key) => {
       const value = await read(key);
-      if (first && key === GRANT_KEY) { first = false; enter(); await gate; }
+      if (first && key === DESKTOP_GRANT_KEY) { first = false; enter(); await gate; }
       return value;
     };
     const revoked = [];
@@ -454,13 +394,13 @@ for (const legacy of [false, true]) {
     const signOut = service.signOut();
     await Promise.race([entered, signOut.then(() => { throw new Error('sign-out completed before the gate'); })]);
     const replacement = grant('new-user', 2, legacy);
-    if (legacy) await credentials.modifyRecord(GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
+    if (legacy) await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
     else await store.write(replacement);
     release();
     const result = await signOut;
     assert.equal(result.revocation, 'unknown');
     assert.equal(result.view.error, 'IAM_CREDENTIALS_CLEAR_FAILED');
-    assert.deepEqual(await credentials.readRecord(GRANT_KEY), { kind: 'grant', payload: replacement });
+    assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: replacement });
     assert.equal((await store.read()).ok, !legacy);
     assert.deepEqual(revoked, []);
   });

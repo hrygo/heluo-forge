@@ -6,7 +6,7 @@ import { FileCredentials } from '../../test/support/file-credentials.mjs';
 import { createIamService } from '../../test/support/trusted-service.mjs';
 
 const WORKER = fileURLToPath(new URL('../../test/support/refresh-worker.mjs', import.meta.url));
-export const RECORD_KEY = 'heluo-iam/session';
+export const RECORD_KEY = 'heluo-iam/desktop-session';
 
 export function configFor(mock, overrides = {}) {
   return validateConfig({

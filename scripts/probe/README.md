@@ -2,7 +2,7 @@
 
 > 本目录存放面向真实 DSH 宿主、隔离 profile、Electron 桌面壳与合成服务端（Mock IAM/网关/DOP）的可复跑探针脚本，用于将设计中的“待实测”边界转化为可复现本地证据。除按 IAM 本地模拟验收指南启动已安装测试包的 `run-installed-mock-iam.mjs` 会读取当前 `heluo-desktop` 生效配置并启动本机 App 外，探针均使用独立临时目录或回环地址，不触碰用户日常 profile，也不替代真实企业生产环境联调。
 
-## 脚本全量索引（34 个脚本 + `fixtures/`）
+## 脚本全量索引（33 个脚本 + `fixtures/`）
 
 | 分类 | 文件 | 用途 | 常用入口 |
 |---|---|---|---|
@@ -19,7 +19,6 @@
 | | `installed-credential-smoke.mjs` | 对已安装凭据包执行合成数据与临时 SQLite 冒烟 | `node scripts/probe/installed-credential-smoke.mjs` |
 | | `mock-iam-gateway.mjs` | 跨平台回环模拟 IdP 与模型网关（供目标机交付包 UAT） | 见[IAM 本地模拟验收指南](../../packages/forge-core-iam/docs/local-mock-testing.md#目标机验证已打包交付包) |
 | | `run-installed-mock-iam.mjs` | macOS 已安装桌面包：读取 `heluo-desktop` 生效 IAM 配置，自动分流用户网关或内置模拟网关、等待就绪、带正确环境启动 App 并随退出清理 | `node scripts/probe/run-installed-mock-iam.mjs` |
-| | `run-iam-local-uat.sh` | 从 HEAD 打包并拉起隔离 Web profile + SQLite + Mock IAM/网关本地 UAT | `bash scripts/probe/run-iam-local-uat.sh` |
 | | `run-desktop-iam-uat.sh` | Apple Silicon Mac 上拉起隔离桌面 DMG App + Mock IAM/网关 UAT | `bash scripts/probe/run-desktop-iam-uat.sh <dmg>` |
 | | `run-iam-managed-models-probe.mjs` | 实际 Cordis、LLM、PiAiAdapter 和附件服务，配合模拟 IAM 与网关验证登录、目录、文字对话、单图预算、发图、带图追问、工具图片、无效引用的占位重试与诊断、刷新与退出 | `node scripts/probe/run-iam-managed-models-probe.mjs` |
 | | `run-iam-stream-interruption-probe.mjs` | 回环 SSE 网关下验证流式输出期间令牌失效/撤权中断行为 | `node scripts/probe/run-iam-stream-interruption-probe.mjs` |

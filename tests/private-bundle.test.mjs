@@ -322,7 +322,7 @@ test('maker rejects representative configuration rejected by the IAM runtime', (
     ['plugin.iam.redirectPath', '/callback/', 'redirectPath', '/callback/'],
     ['plugin.iam.redirectPath', '/callback?secret=example', 'redirectPath', '/callback?secret=example'],
     ['plugin.iam.redirectPath', '/x/../callback', 'redirectPath', '/x/../callback'],
-    ['plugin.iam.postLogoutRedirectUri', 'invalid-url', 'postLogoutRedirectUri', 'invalid-url'],
+    ['plugin.iam.gatewayConsoleUrl', 'invalid-url', 'gatewayConsoleUrl', 'invalid-url'],
   ];
   for (const [key, input, field, runtimeValue] of cases) {
     const runtime = validateConfig({ ...baseline, [field]: runtimeValue });

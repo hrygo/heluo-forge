@@ -2,19 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createKeychainProvider, createMemoryBackend } from '@heluo/forge-core-credentials-keychain';
 import { createExtTokenStore, extTokenRecordKey, ExtTokenStoreError } from '../src/ext-token-store.mjs';
-import { GATEWAY_RECORD_KEY, GRANT_KEY } from '../src/store.mjs';
+import { DESKTOP_GRANT_KEY, GATEWAY_RECORD_KEY } from '../src/store.mjs';
 
 test('extTokenRecordKey stays isolated from session and gateway records', () => {
   const key = extTokenRecordKey('alpha-tool');
   assert.equal(key, 'heluo-iam/ext-token-alpha-tool');
-  assert.notEqual(key, GRANT_KEY);
+  assert.notEqual(key, DESKTOP_GRANT_KEY);
   assert.notEqual(key, GATEWAY_RECORD_KEY);
 });
 
 test('ext-token-store isolates per extension, binds ownerSubject via AEAD AAD, and fails closed on mismatch', async () => {
   const backend = createMemoryBackend();
   const credentials = createKeychainProvider(backend);
-  await credentials.modifyRecord(GRANT_KEY, () => ({ kind: 'grant', payload: { sessionMarker: true } }));
+  await credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: { sessionMarker: true } }));
 
   const store = createExtTokenStore(credentials, { now: () => '2026-11-13T00:00:00.000Z' });
   const saved = await store.save({
@@ -41,7 +41,7 @@ test('ext-token-store isolates per extension, binds ownerSubject via AEAD AAD, a
     currentSubject: 'emp-001',
   });
   assert.equal(betaRead.state, 'UNSET_NO_HOSTED');
-  assert.deepEqual(await credentials.readRecord(GRANT_KEY), { kind: 'grant', payload: { sessionMarker: true } });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { sessionMarker: true } });
 
   // Account switch triggers OWNER_MISMATCH and never reveals the secret.
   const otherRead = await store.read({
@@ -83,7 +83,7 @@ test('ext-token-store isolates per extension, binds ownerSubject via AEAD AAD, a
     storageRef: 'HEL_EXT_ALPHA_TOKEN',
   });
   assert.equal(cleared.state, 'UNSET_NO_HOSTED');
-  assert.deepEqual(await credentials.readRecord(GRANT_KEY), { kind: 'grant', payload: { sessionMarker: true } });
+  assert.deepEqual(await credentials.readRecord(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { sessionMarker: true } });
 });
 
 test('ext-token-store serializes concurrent writes and reports PENDING_WRITE while in flight', async () => {

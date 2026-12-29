@@ -1,14 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { IamError } from './errors.mjs';
-import { BRIDGE_REF, DESKTOP_BRIDGE_REF } from './bridge.mjs';
+import { DESKTOP_BRIDGE_REF } from './bridge.mjs';
 import { assertClientAuthCurrent } from './client-auth.mjs';
 import { parseHttpUrl } from './http-url.mjs';
 import { revokeSessionToken } from './oidc.mjs';
 import { grantIdentity, REFRESH_TIMEOUT_MS, safeMessage } from './service-helpers.mjs';
 
 const BRIDGE_VALUE_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
-const BRIDGE_SCOPE = Object.freeze({ recordKey: 'heluo-iam/bridge-capability', ref: BRIDGE_REF });
 const DESKTOP_BRIDGE_SCOPE = Object.freeze({ recordKey: 'heluo-iam/desktop-bridge-capability', ref: DESKTOP_BRIDGE_REF });
 
 /**
@@ -21,11 +20,10 @@ const DESKTOP_BRIDGE_SCOPE = Object.freeze({ recordKey: 'heluo-iam/desktop-bridg
  */
 export function createSignOut(env) {
   const {
-    config, loginPresentation, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
+    config, ctx, provider, grants, gateway, token, fetchImpl, getBridgeAtomicStore, verifyBridgeAtomicStore,
     bumpAuthEpoch, clearObservation, clearAttempt, invalidateConsumption,
     dropIdentityProfile,
   } = env;
-  const bridgeScope = loginPresentation === 'desktop' ? DESKTOP_BRIDGE_SCOPE : BRIDGE_SCOPE;
 
   let signOutPromise = null;
   let signingOut = false;
@@ -87,7 +85,7 @@ export function createSignOut(env) {
       ctx.error = 'IAM_CREDENTIALS_CLEAR_FAILED';
       ctx.state = 'error';
       ctx.notify();
-      return { view: ctx.view(), logoutUrl: null, revocation: remote?.state === 'failed' ? 'failed' : 'unknown',
+      return { view: ctx.view(), revocation: remote?.state === 'failed' ? 'failed' : 'unknown',
         ...(remote?.code ? { revocationError: remote.code } : {}) };
     };
     let expectedIssuer = ctx.knownIssuer();
@@ -281,30 +279,6 @@ export function createSignOut(env) {
     checkDisposed();
     try { assertCurrent(); } catch { return unknownSignOut(); }
     checkDisposed();
-    let logoutUrl = null;
-    if (loginPresentation !== 'desktop' && config.logoutMode === 'rp' && grant?.idToken) {
-      try {
-        const logoutMetadata = config.endSessionEndpoint ? null : await grants.metadata({ optional: 'endSessionEndpoint' });
-        grants.assertGrantContext(grant, logoutMetadata?.issuer ?? expectedIssuer);
-        const endSessionEndpoint = config.endSessionEndpoint || logoutMetadata?.endSessionEndpoint;
-        if (endSessionEndpoint) {
-          // Optional Discovery can outlive a new login in another Host.
-          const current = await targetStore.read();
-          if (current.ok && current.grant === null) {
-            const url = new URL(endSessionEndpoint);
-            url.searchParams.set('client_id', config.clientId);
-            url.searchParams.set('id_token_hint', grant.idToken);
-            if (config.postLogoutRedirectUri) url.searchParams.set('post_logout_redirect_uri', config.postLogoutRedirectUri);
-            logoutUrl = url.href;
-          }
-        }
-      } catch {
-        logoutUrl = null;
-      }
-    }
-    checkDisposed();
-    try { assertCurrent(); } catch { return unknownSignOut(); }
-    checkDisposed();
     logoutTarget = null;
     ctx.sessionAuthentication = null;
     // 确认登出：清掉内存投影与 SQLite 里的该账号画像（issue #877），
@@ -320,7 +294,7 @@ export function createSignOut(env) {
       ctx.error = nextError;
       ctx.notify();
     }
-    return { view: ctx.view(), logoutUrl, revocation, revocationError };
+    return { view: ctx.view(), revocation, revocationError };
   }
 
   async function bridgeCapability() {
@@ -339,7 +313,7 @@ export function createSignOut(env) {
       try {
         adapter = getBridgeAtomicStore?.(credentials);
         if (adapter && typeof adapter.then === 'function') { Promise.resolve(adapter).catch(() => {}); throw unavailable(); }
-        verified = verifyBridgeAtomicStore?.(credentials, adapter, bridgeScope);
+        verified = verifyBridgeAtomicStore?.(credentials, adapter, DESKTOP_BRIDGE_SCOPE);
         if (verified && typeof verified.then === 'function') { Promise.resolve(verified).catch(() => {}); throw unavailable(); }
       } catch { throw unavailable(); }
       if (verified !== true || typeof adapter?.snapshot !== 'function' || typeof adapter?.compareAndSwap !== 'function') throw unavailable();
@@ -369,7 +343,7 @@ export function createSignOut(env) {
       const adapter = requireAdapter();
       const snapshot = async () => {
         let pair;
-        try { pair = await adapter.snapshot(bridgeScope); } catch { throw unavailable(); }
+        try { pair = await adapter.snapshot(DESKTOP_BRIDGE_SCOPE); } catch { throw unavailable(); }
         if (requireAdapter() !== adapter) throw unavailable();
         try { return structuredClone(pair); } catch { throw unavailable(); }
       };
@@ -389,7 +363,7 @@ export function createSignOut(env) {
         return true;
       };
       let receipt;
-      try { receipt = await adapter.compareAndSwap(bridgeScope, requestedExpected, requestedNext, guard); }
+      try { receipt = await adapter.compareAndSwap(DESKTOP_BRIDGE_SCOPE, requestedExpected, requestedNext, guard); }
       catch { throw unavailable(); }
       if (requireAdapter() !== adapter) throw unavailable();
       if (receipt?.ok === false && calls === 0) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  GRANT_KEY,
+  DESKTOP_GRANT_KEY,
   GATEWAY_RECORD_KEY,
   GATEWAY_REF,
   LEGACY_TOKEN_REF,
@@ -65,7 +65,7 @@ test('read returns null when no IAM record exists', async () => {
 
 test('grant reads preserve the result and details for string, invalid and pending records', async () => {
   const id = Buffer.alloc(32, 1).toString('base64url');
-  const read = async (record) => createGrantStore(fakeCredentials({ records: [[GRANT_KEY, record]] })).read();
+  const read = async (record) => createGrantStore(fakeCredentials({ records: [[DESKTOP_GRANT_KEY, record]] })).read();
   assert.deepEqual(await read({ kind: 'grant', payload: JSON.stringify(grant) }), { ok: true, grant });
   assert.deepEqual(await read({ kind: 'grant', payload: '{not valid json' }), {
     ok: false, reason: 'invalid-grant', errors: ['grant payload is not valid JSON'],
@@ -84,12 +84,12 @@ test('write then read round-trips the grant and keeps the key stable', async () 
   const read = await store.read();
   assert.equal(read.ok, true);
   assert.deepEqual(read.grant, grant);
-  assert.equal(credentials.records.get(GRANT_KEY).kind, 'grant');
-  assert.equal(store.key, 'heluo-iam/session');
+  assert.equal(credentials.records.get(DESKTOP_GRANT_KEY).kind, 'grant');
+  assert.equal(store.key, 'heluo-iam/desktop-session');
 });
 
 test('guard rejects a delayed grant write inside modifyRecord without reporting success', async () => {
-  const credentials = fakeCredentials({ records: [[GRANT_KEY, { kind: 'grant', payload: grant }]] });
+  const credentials = fakeCredentials({ records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: grant }]] });
   const modify = credentials.modifyRecord;
   let entered;
   let release;
@@ -115,7 +115,7 @@ test('guard rejects a delayed grant write inside modifyRecord without reporting 
 
 test('a guard that does not return true rejects rather than reporting a successful write', async () => {
   for (const guard of [() => false, () => undefined, 'invalid']) {
-    const credentials = fakeCredentials({ records: [[GRANT_KEY, { kind: 'grant', payload: grant }]] });
+    const credentials = fakeCredentials({ records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: grant }]] });
     await assert.rejects(
       createGrantStore(credentials).write({ ...grant, accessToken: 'stale' }, { guard }),
       { code: 'IAM_GRANT_WRITE_REJECTED' },
@@ -133,7 +133,7 @@ test('callback discard atomically tombstones only its identified grant and permi
   assert.equal((await store.discardCallbackGrant(newer)).ok, true);
   assert.deepEqual((await store.read()).grant, own);
   assert.equal((await store.discardCallbackGrant(own)).ok, true);
-  assert.deepEqual(credentials.records.get(GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.deepEqual(credentials.records.get(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
   assert.deepEqual(await store.read(), { ok: true, grant: null });
   let seen;
   await store.mutate((current) => { seen = current; return undefined; });
@@ -149,21 +149,21 @@ test('discard refuses legacy or malformed records and unconfirmed provider resul
     { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone', secret: 'x' } },
     { kind: 'api-key', payload: { version: 1, type: 'heluo-iam-session-tombstone' } },
   ]) {
-    const credentials = fakeCredentials({ records: [[GRANT_KEY, record]] });
+    const credentials = fakeCredentials({ records: [[DESKTOP_GRANT_KEY, record]] });
     const store = createGrantStore(credentials, { verifyAtomicStore: (instance) => instance === credentials });
     if (record.payload.type) assert.equal((await store.read()).ok, false);
     assert.equal((await store.discardCallbackGrant(own)).ok, false);
-    assert.deepEqual(credentials.records.get(GRANT_KEY), record);
+    assert.deepEqual(credentials.records.get(DESKTOP_GRANT_KEY), record);
   }
-  const credentials = fakeCredentials({ records: [[GRANT_KEY, { kind: 'grant', payload: own }]] });
-  credentials.modifyRecord = async (_key, mutator) => { await mutator(credentials.records.get(GRANT_KEY)); return undefined; };
+  const credentials = fakeCredentials({ records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: own }]] });
+  credentials.modifyRecord = async (_key, mutator) => { await mutator(credentials.records.get(DESKTOP_GRANT_KEY)); return undefined; };
   assert.equal((await createGrantStore(credentials, { verifyAtomicStore: (instance) => instance === credentials }).discardCallbackGrant(own)).ok, false);
   assert.equal((await createGrantStore(credentials).read()).grant.sessionInstanceId, own.sessionInstanceId);
 });
 
 test('discard reports unknown if the provider throws after tombstone commit', async () => {
   const own = { ...grant, sessionInstanceId: Buffer.alloc(32, 5).toString('base64url') };
-  const credentials = fakeCredentials({ records: [[GRANT_KEY, { kind: 'grant', payload: own }]] });
+  const credentials = fakeCredentials({ records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: own }]] });
   const modify = credentials.modifyRecord;
   credentials.modifyRecord = async (key, mutate) => {
     await modify(key, mutate);
@@ -172,7 +172,7 @@ test('discard reports unknown if the provider throws after tombstone commit', as
   const store = createGrantStore(credentials, { verifyAtomicStore: (instance) => instance === credentials });
   assert.equal((await store.discardCallbackGrant(own)).ok, false);
   assert.deepEqual(await store.read(), { ok: true, grant: null });
-  assert.deepEqual(credentials.records.get(GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
+  assert.deepEqual(credentials.records.get(DESKTOP_GRANT_KEY), { kind: 'grant', payload: { version: 1, type: 'heluo-iam-session-tombstone' } });
 });
 
 test('a grant without a gateway audience is still valid', async () => {
@@ -185,7 +185,7 @@ test('a grant without a gateway audience is still valid', async () => {
 
 test('a non-grant record is reported, not overwritten implicitly', async () => {
   const credentials = fakeCredentials({
-    records: [[GRANT_KEY, { kind: 'api-key', key: 'stale' }]],
+    records: [[DESKTOP_GRANT_KEY, { kind: 'api-key', key: 'stale' }]],
   });
   const store = createGrantStore(credentials);
   const read = await store.read();
@@ -199,7 +199,7 @@ test('a non-grant record is reported, not overwritten implicitly', async () => {
 
 test('a corrupt grant payload is reported as invalid, not treated as signed in', async () => {
   const credentials = fakeCredentials({
-    records: [[GRANT_KEY, { kind: 'grant', payload: { version: 2 } }]],
+    records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: { version: 2 } }]],
   });
   const store = createGrantStore(credentials);
   const read = await store.read();
@@ -224,19 +224,19 @@ test('an invalid grant is rejected before modifyRecord is called', async () => {
 
 test('clear removes the grant and leaves model credentials alone', async () => {
   const credentials = fakeCredentials({
-    records: [[GRANT_KEY, { kind: 'grant', payload: grant }]],
+    records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: grant }]],
     refs: [[GATEWAY_REF, gatewayValue]],
   });
   const store = createGrantStore(credentials);
   const result = await store.clear();
   assert.equal(result.ok, true);
-  assert.equal(credentials.records.has(GRANT_KEY), false);
+  assert.equal(credentials.records.has(DESKTOP_GRANT_KEY), false);
   assert.equal(credentials.refs.get(GATEWAY_REF), gatewayValue);
 });
 
 test('clear reports a record deletion failure', async () => {
   const credentials = fakeCredentials({
-    records: [[GRANT_KEY, { kind: 'grant', payload: grant }]],
+    records: [[DESKTOP_GRANT_KEY, { kind: 'grant', payload: grant }]],
   });
   credentials.deleteRecord = async () => {
     throw new Error('locked');
@@ -272,7 +272,7 @@ test('legacy official records are discoverable without being deleted', async () 
       ['deepseek-account/default', { kind: 'grant', payload: {} }],
       ['deepseek-account-platform/default', { kind: 'grant', payload: {} }],
       ['deepseek-account-platform/device', { kind: 'api-key', key: 'device' }],
-      [GRANT_KEY, { kind: 'grant', payload: grant }],
+      [DESKTOP_GRANT_KEY, { kind: 'grant', payload: grant }],
     ],
   });
   const store = createGrantStore(credentials);

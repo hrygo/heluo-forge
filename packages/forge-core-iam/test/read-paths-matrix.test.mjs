@@ -39,7 +39,7 @@ async function signedInRecord(t) {
     httpTimeoutMs: 5000,
   }).value;
   const credentials = new MemoryCredentials();
-  const service = createIamService(config, { credentials, loginPresentation: 'desktop' });
+  const service = createIamService(config, { credentials });
   t.after(() => service.dispose());
   const started = await service.startSignIn();
   const response = await fetch(started.authorizationUrl, { redirect: 'manual' });
@@ -64,7 +64,7 @@ async function fixture(t, transform = (record) => record) {
   const stored = transform(record);
   if (stored !== undefined) await provider.modifyRecord(DESKTOP_GRANT_KEY, () => stored);
   await provider.set(DESKTOP_BRIDGE_REF, capability);
-  const service = createIamService(config, { credentials: provider, loginPresentation: 'desktop' });
+  const service = createIamService(config, { credentials: provider });
   cleanups.push(() => service.dispose());
   await service.syncFromStore();
   const handler = createIamRoutes(service, {

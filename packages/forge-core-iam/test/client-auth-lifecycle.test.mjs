@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createIamService } from '../src/service.mjs';
-import { GRANT_KEY } from '../src/store.mjs';
+import { DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 import { confidentialHarness, authorization, signIn, hold } from './support/client-auth-service.mjs';
 
@@ -70,7 +70,7 @@ for (const point of ['json', 'jwks', 'commit-entry', 'commit-receipt', 'gateway'
     const modify = credentials.modifyRecord.bind(credentials);
     let first = true;
     credentials.modifyRecord = async (key, mutate) => {
-      const target = key === GRANT_KEY && first;
+      const target = key === DESKTOP_GRANT_KEY && first;
       if (target) first = false;
       if (target && point === 'commit-entry') await gate.pause();
       const result = await modify(key, mutate);
@@ -129,7 +129,7 @@ for (const field of ['subject', 'sessionInstanceId', 'secretRevision']) {
     const replacement = structuredClone(await h.record());
     if (field === 'secretRevision') replacement.authContext.secretRevision = 'different';
     else replacement[field] = field === 'sessionInstanceId' ? Buffer.alloc(32, 33).toString('base64url') : 'different';
-    await h.credentials.modifyRecord(GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
+    await h.credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
     h.fixture.remove();
     const result = await h.service.signOut();
     assert.equal(result.revocation, 'unknown');

@@ -102,7 +102,7 @@ for (const fail of [false, true]) {
     assert.equal(service.getView().principal, null);
     assert.equal(service.getView().error, null);
     assert.equal(await credentials.resolve('ENTERPRISE_ACCESS_TOKEN'), undefined);
-    assert.equal((await credentials.readRecord('heluo-iam/session')).payload.refreshToken, grant.refreshToken);
+    assert.equal((await credentials.readRecord('heluo-iam/desktop-session')).payload.refreshToken, grant.refreshToken);
   });
 }
 
@@ -178,7 +178,7 @@ test('a cancelled callback cannot delete a newer stored session', async (t) => {
   const modifyRecord = credentials.modifyRecord.bind(credentials);
   let injected = false;
   credentials.modifyRecord = async (key, mutate) => {
-    if (key !== 'heluo-iam/session' || injected) return modifyRecord(key, mutate);
+    if (key !== 'heluo-iam/desktop-session' || injected) return modifyRecord(key, mutate);
     // Let the guarded write commit, then pause only its return to the caller.
     // Set the flag first so the later, independent write bypasses this hook.
     injected = true;
@@ -194,7 +194,7 @@ test('a cancelled callback cannot delete a newer stored session', async (t) => {
   const authorized = await fetch(started.authorizationUrl, { redirect: 'manual' });
   const callback = service.handleCallback(authorized.headers.get('location')).catch((error) => error);
   await entered.promise;
-  const oldRecord = await credentials.readRecord('heluo-iam/session');
+  const oldRecord = await credentials.readRecord('heluo-iam/desktop-session');
   assert.equal(oldRecord?.kind, 'grant');
   assert.ok(oldRecord.payload.refreshToken);
   assert.notEqual(oldRecord.payload.refreshToken, 'newer-refresh');
@@ -213,12 +213,12 @@ test('a cancelled callback cannot delete a newer stored session', async (t) => {
     obtainedAt: new Date().toISOString(),
     scope: 'openid',
   });
-  assert.equal((await credentials.readRecord('heluo-iam/session'))?.payload?.refreshToken, 'newer-refresh');
+  assert.equal((await credentials.readRecord('heluo-iam/desktop-session'))?.payload?.refreshToken, 'newer-refresh');
   release.resolve();
   const failure = await callback;
 
   assert.equal(failure.code, 'IAM_ATTEMPT_CANCELLED');
-  assert.equal((await credentials.readRecord('heluo-iam/session'))?.payload?.refreshToken, 'newer-refresh');
+  assert.equal((await credentials.readRecord('heluo-iam/desktop-session'))?.payload?.refreshToken, 'newer-refresh');
 });
 
 test('callback cleanup waits while a newer identified login wins the record lock', async (t) => {
@@ -231,7 +231,7 @@ test('callback cleanup waits while a newer identified login wins the record lock
   const modify = credentials.modifyRecord.bind(credentials);
   let sessionCalls = 0;
   credentials.modifyRecord = async (key, mutator) => {
-    if (key === 'heluo-iam/session' && ++sessionCalls === 2) {
+    if (key === 'heluo-iam/desktop-session' && ++sessionCalls === 2) {
       cleanupEntered.resolve();
       await releaseCleanup.promise;
     }
@@ -253,7 +253,7 @@ test('callback cleanup waits while a newer identified login wins the record lock
   await service.cancelSignIn();
   releaseGateway.resolve();
   await cleanupEntered.promise;
-  const newer = { ...(await read('heluo-iam/session')).payload, sessionInstanceId: Buffer.alloc(32, 3).toString('base64url'), refreshToken: 'new-refresh' };
+  const newer = { ...(await read('heluo-iam/desktop-session')).payload, sessionInstanceId: Buffer.alloc(32, 3).toString('base64url'), refreshToken: 'new-refresh' };
   await createGrantStore(credentials).write(newer);
   releaseCleanup.resolve();
   assert.equal((await pending).code, 'IAM_ATTEMPT_CANCELLED');
@@ -283,7 +283,7 @@ for (const action of ['signOut', 'dispose']) {
     if (action === 'signOut') {
       assert.deepEqual(await createGrantStore(credentials).read(), { ok: true, grant: null });
     } else {
-      assert.equal((await credentials.readRecord('heluo-iam/session'))?.kind, 'grant');
+      assert.equal((await credentials.readRecord('heluo-iam/desktop-session'))?.kind, 'grant');
     }
   });
 }

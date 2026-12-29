@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCredentialStore, createKeychainProvider } from '@heluo/forge-core-credentials-keychain';
 import { createIamService } from '../src/service.mjs';
-import { createGrantStore, GRANT_KEY } from '../src/store.mjs';
+import { createGrantStore, DESKTOP_GRANT_KEY } from '../src/store.mjs';
 import { confidentialHarness, signIn, hold } from './support/client-auth-service.mjs';
 import { createClientSecretFixture } from './support/client-secret-source.mjs';
 
@@ -94,7 +94,7 @@ async function sqliteConfidentialHarness(t, { beforeRefreshResponse, getAtomicSt
   await createGrantStore(credentials, { verifyAtomicStore }).write(initial);
   await service.hydrate();
   assert.equal(service.getView().state, 'ready');
-  return { service, credentials, fixture, requests, rotated, record: async () => (await credentials.readRecord(GRANT_KEY)).payload };
+  return { service, credentials, fixture, requests, rotated, record: async () => (await credentials.readRecord(DESKTOP_GRANT_KEY)).payload };
 }
 
 for (const method of ['client_secret_basic', 'client_secret_post']) {
@@ -111,7 +111,7 @@ for (const method of ['client_secret_basic', 'client_secret_post']) {
     await gate.entered;
     const read = h.credentials.readRecord.bind(h.credentials);
     const seen = Promise.withResolvers();
-    h.credentials.readRecord = async (key) => { const result = await read(key); if (key === GRANT_KEY && result?.payload.refreshOperation?.state === 'pending') seen.resolve(); return result; };
+    h.credentials.readRecord = async (key) => { const result = await read(key); if (key === DESKTOP_GRANT_KEY && result?.payload.refreshOperation?.state === 'pending') seen.resolve(); return result; };
     const peer = createIamService(h.config, h.options); t.after(() => peer.dispose());
     const waiter = peer.resolveToken(); const waiterResult = waiter.catch((error) => error);
     await seen.promise; gate.release();
@@ -135,7 +135,7 @@ for (const change of ['sourcegone', 'same-revision-source']) {
     await signIn(h);
     let fired = false;
     h.options.recheckExclusive = () => {
-      if (!fired && h.credentials.records.get(GRANT_KEY)?.payload.refreshOperation?.state === 'complete') {
+      if (!fired && h.credentials.records.get(DESKTOP_GRANT_KEY)?.payload.refreshOperation?.state === 'complete') {
         fired = true;
         queueMicrotask(() => {
           if (change === 'sourcegone') h.fixture.remove();
@@ -165,7 +165,7 @@ for (const point of ['claim-receipt', 'http', 'final-entry', 'final-receipt']) {
     const modify = h.credentials.modifyRecord.bind(h.credentials);
     let writes = 0;
     h.credentials.modifyRecord = async (key, mutator) => {
-      if (key === GRANT_KEY) writes++;
+      if (key === DESKTOP_GRANT_KEY) writes++;
       const write = writes;
       if (point === 'final-entry' && write === 2) await gate.pause();
       const result = await modify(key, mutator);
@@ -194,7 +194,7 @@ for (const rebound of [false, true]) {
     let readFailed = false;
     t.mock.method(h.credentials, 'modifyRecord', async (key, mutator) => {
       const result = await modify(key, mutator);
-      if (!readFailed && key === GRANT_KEY && result?.payload.refreshOperation?.state === 'pending') {
+      if (!readFailed && key === DESKTOP_GRANT_KEY && result?.payload.refreshOperation?.state === 'pending') {
         h.fixture.setReadBarrier(() => {
           h.fixture.setReadBarrier(null);
           readFailed = true;
@@ -233,7 +233,7 @@ for (const changedSource of [false, true]) {
       gate.entered,
       refresh.then(() => assert.fail('refresh settled before the handoff barrier')),
     ]);
-    const persistedPending = await h.credentials.readRecord(GRANT_KEY);
+    const persistedPending = await h.credentials.readRecord(DESKTOP_GRANT_KEY);
     assert.equal(persistedPending.payload.refreshOperation.state, 'pending');
     const signOut = h.service.signOut();
     if (changedSource) h.fixture.replace();
@@ -244,7 +244,7 @@ for (const changedSource of [false, true]) {
     if (changedSource) {
       assert.equal(result.revocation, 'unknown');
       assert.deepEqual(h.requests.revoke, []);
-      assert.deepEqual(await h.credentials.readRecord(GRANT_KEY), persistedPending);
+      assert.deepEqual(await h.credentials.readRecord(DESKTOP_GRANT_KEY), persistedPending);
     } else {
       assert.equal(result.revocation, 'ok');
       assert.equal(result.view.state, 'signed-out');
@@ -272,7 +272,7 @@ for (const field of ['method', 'secretRef', 'secretRevision']) {
     replacement.refreshOperation = { ...marker, state: 'complete' };
     const peer = createIamService(h.config, h.options); t.after(() => peer.dispose());
     const peerPending = peer.resolveToken(); const peerResult = peerPending.catch((error) => error);
-    await h.credentials.modifyRecord(GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
+    await h.credentials.modifyRecord(DESKTOP_GRANT_KEY, () => ({ kind: 'grant', payload: replacement }));
     gate.release();
     assert.equal((await ownerResult) instanceof Error, true);
     assert.equal((await peerResult) instanceof Error, true);

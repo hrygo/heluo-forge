@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto';
 import { createIamService } from './support/trusted-service.mjs';
 import { MemoryCredentials } from './support/memory-credentials.mjs';
 
-const KEY = 'heluo-iam/session';
+const KEY = 'heluo-iam/desktop-session';
 const config = {
   issuer: 'https://iam.corp.example',
   authorizationEndpoint: 'https://iam.corp.example/authorize',
