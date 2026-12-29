@@ -23,57 +23,76 @@ test('launcher renders composite status indicator for gateway and session', () =
   assert.match(clientSource, /fiam-launcher-dot/);
 });
 
-test('launcher supports desensitized diagnostics and D1 sign-out', () => {
-  assert.match(clientSource, /navigator\.clipboard\.writeText/);
+test('launcher omits diagnostics/guard/pill clutter and supports D1 sign-out while Panel keeps diagnostics', () => {
+  assert.doesNotMatch(clientSource, /fiam-launcher-zodiac-pill/);
+  assert.doesNotMatch(clientSource, /小原守护 ·/);
+  assert.doesNotMatch(clientSource, /复制排障诊断信息/);
+  assert.match(clientSource, /const copyDiagnostic = \(\) => copyText\(JSON\.stringify\(diagnosticSnapshot\(state\)\)\);/);
+  assert.match(clientSource, /clipboard\.writeText\(/);
   assert.match(clientSource, /postJson\(['"]\/api\/forge-iam\/sign-out['"]\)/);
 });
 
 
-test('launcher diagnostics exclude account identifiers, URLs and device labels', async t => {
+test('Panel diagnostics exclude account identifiers, URLs and device labels', async t => {
   const { mountPanel } = await import('./support/client-panel.mjs');
   let copied;
-  const view = { state: 'ready', configured: true, signedIn: true, subject: 'private-person', issuer: 'https://private.example',
-    gatewayCredential: { state: 'configured', deviceLabel: 'private-device' } };
-  const panel = await mountPanel(async () => Response.json(view), {
-    componentId: 'forge-iam-launcher', componentProps: { wide: true },
+  const view = {
+    state: 'ready', configured: true, signedIn: true, subject: 'private-person', issuer: 'https://private.example',
+    gatewayCredential: { state: 'configured', deviceLabel: 'private-device' },
+    error: 'IAM_DISCOVERY_FAILED',
+  };
+  const panel = await mountPanel(async () => new Response(JSON.stringify(view), {
+    status: 503,
+    headers: { 'content-type': 'application/json' },
+  }), {
+    componentId: 'forge-iam',
     navigator: { clipboard: { writeText: async text => { copied = text; } } },
   });
   t.after(() => panel.close());
+  const copyBtn = panel.findButton(panel.render(), '复制问题信息');
+  assert.ok(copyBtn, 'Panel error state should expose copy diagnostics button');
+  await copyBtn.props.onClick();
+  assert.ok(copied, 'diagnostic payload should be copied');
+  assert.doesNotMatch(copied, /private-person|private.example|private-device/);
+  assert.equal(JSON.parse(copied).pagePhase, 'error');
+});
+
+test('a new launcher notice keeps its full display time after a previous avatar update', async t => {
+  const { mountPanel } = await import('./support/client-panel.mjs');
   const find = (node, predicate) => {
     if (!node || typeof node !== 'object') return undefined;
     if (predicate(node)) return node;
     for (const child of node.children ?? []) { const found = find(child, predicate); if (found) return found; }
   };
-  find(panel.render(), node => node.type === 'button' && node.props.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
-  const menu = find(panel.render(), node => node.type?.name === 'IamLauncherMenu');
-  assert.ok(menu);
-  await menu.props.onCopyDiagnostics();
-  assert.doesNotMatch(copied, /private-person|private.example|private-device/);
-  assert.equal(JSON.parse(copied).iamState, 'ready');
-});
-
-test('a new launcher notice keeps its full display time after a previous copy', async t => {
-  const { mountPanel } = await import('./support/client-panel.mjs');
-  let clipboardBlocked = false;
+  const findAll = (node, predicate, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (predicate(node)) out.push(node);
+    for (const child of node.children ?? []) findAll(child, predicate, out);
+    return out;
+  };
   const panel = await mountPanel(async () => Response.json({ state: 'ready', principal: 'E90210' }), {
     componentId: 'forge-iam-launcher', componentProps: { wide: true },
-    navigator: { clipboard: { async writeText() {
-      if (clipboardBlocked) throw new Error('Clipboard unavailable');
-    } } },
   });
   t.after(() => panel.close());
-  const launcher = panel.render().children.find(node => node?.props?.className === 'fiam-launcher-btn');
-  const menu = () => panel.render().children.find(node => node?.type?.name === 'IamLauncherMenu');
+  const launcher = find(panel.render(), node => node?.props?.className === 'fiam-launcher-btn');
+  const menu = () => find(panel.render(), node => node?.type?.name === 'IamLauncherMenu');
   launcher.props.onClick({ stopPropagation() {} });
+  find(menu().type(menu().props), n => n.type === 'button' && panel.text(n).includes('设置头像')).props.onClick();
 
-  await menu().props.onCopyDiagnostics();
-  assert.equal(menu().props.notice, '脱敏诊断信息已复制');
-  panel.advanceTime(2000);
-  clipboardBlocked = true;
-  await menu().props.onCopyDiagnostics();
-  panel.advanceTime(500);
-  assert.equal(menu().props.notice, '复制失败');
-  panel.advanceTime(1500);
+  const options = findAll(menu().type(menu().props), n => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option'));
+  const otherOption = options.find(opt => !opt.props['aria-pressed']);
+  assert.ok(otherOption);
+  otherOption.props.onClick();
+  assert.equal(menu().props.notice, '头像已更新');
+
+  panel.advanceTime(1200);
+  const resetBtn = find(menu().type(menu().props), n => n.type === 'button' && n.props?.['aria-label'] === '恢复默认');
+  assert.ok(resetBtn);
+  resetBtn.props.onClick();
+  assert.equal(menu().props.notice, '已恢复默认头像');
+  panel.advanceTime(1000);
+  assert.equal(menu().props.notice, '已恢复默认头像');
+  panel.advanceTime(800);
   assert.equal(menu().props.notice, null);
 });
 
@@ -181,8 +200,9 @@ test('launcher supports selecting preset mosaic avatars, randomizing, and restor
   // Randomize avatar
   menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
   menuTree = menuEl.type(menuEl.props);
-  const randomBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n) === '随机换一个');
+  const randomBtn = find(menuTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '随机换一个');
   assert.ok(randomBtn);
+  assert.equal(panel.text(randomBtn), '随机');
   randomBtn.props.onClick();
   const randomId = currentAvatarId();
   assert.match(randomId, /^seed:[0-9a-f]+$/u);
@@ -191,8 +211,9 @@ test('launcher supports selecting preset mosaic avatars, randomizing, and restor
   // Restore default
   menuEl = find(panel.render(), (n) => n.type?.name === 'IamLauncherMenu');
   menuTree = menuEl.type(menuEl.props);
-  const resetBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认');
+  const resetBtn = find(menuTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '恢复默认');
   assert.ok(resetBtn);
+  assert.equal(panel.text(resetBtn), '默认');
   resetBtn.props.onClick();
   assert.equal(currentAvatarId(), defaultId);
   assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, undefined);
@@ -242,11 +263,20 @@ test('launcher supports uploading custom avatar images via file picker and drag-
 
   openPicker();
 
-  // Default state disables reset button and displays preview bar
+  // Default state disables reset button and displays compact caption row with hover preview
   let menuTree = getMenuTree();
-  assert.ok(find(menuTree, (n) => n.props?.className === 'fiam-avatar-preview-bar'));
-  const initialResetBtn = find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认');
+  const captionRow = find(menuTree, (n) => n.props?.className === 'fiam-avatar-caption-row');
+  assert.ok(captionRow, 'compact picker should render caption row');
+  const initialResetBtn = find(menuTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '恢复默认');
   assert.equal(initialResetBtn.props.disabled, true);
+  assert.equal(panel.text(initialResetBtn), '默认');
+  const initialAvatarId = renderAvatar().props['data-avatar-id'];
+  const hoveredOption = find(menuTree, (n) => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option') && !n.props['aria-pressed']);
+  const hoveredLabel = String(hoveredOption.props['aria-label']).replace(/^选择头像：/u, '');
+  hoveredOption.props.onMouseEnter();
+  assert.match(panel.text(find(getMenuTree(), (n) => n.props?.className === 'fiam-avatar-caption-row')), new RegExp(hoveredLabel));
+  assert.equal(renderAvatar().props['data-avatar-id'], initialAvatarId, 'hovering must not persist or change active avatar');
+  hoveredOption.props.onMouseLeave();
 
   // Reject unsupported SVG upload with inline alert
   const fileInput = find(menuTree, (n) => n.type === 'input' && n.props?.type === 'file');
@@ -281,9 +311,11 @@ test('launcher supports uploading custom avatar images via file picker and drag-
   assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, `custom:${validPngDataUrl}`);
 
   menuTree = getMenuTree();
-  assert.match(panel.text(find(menuTree, (n) => n.props?.className === 'fiam-avatar-preview-bar')), /自定义图片.*自定义/u);
-  assert.ok(find(menuTree, (n) => n.type === 'button' && panel.text(n) === '更换自定义图片'));
-  assert.equal(find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认').props.disabled, false);
+  assert.match(panel.text(find(menuTree, (n) => n.props?.className === 'fiam-avatar-caption-row')), /自定义图片.*自定义/u);
+  const replaceBtn = find(menuTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '更换自定义图片');
+  assert.ok(replaceBtn);
+  assert.equal(panel.text(replaceBtn), '更换');
+  assert.equal(find(menuTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '恢复默认').props.disabled, false);
 
   // Drag-and-drop highlight and drop upload
   const picker = find(menuTree, (n) => String(n.props?.className || '').includes('fiam-avatar-picker'));
@@ -301,7 +333,7 @@ test('launcher supports uploading custom avatar images via file picker and drag-
 
   // Restore default returns to mosaic SVG
   menuTree = getMenuTree();
-  find(menuTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认').props.onClick();
+  find(menuTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '恢复默认').props.onClick();
   assert.equal(renderAvatar().type, 'svg');
   assert.equal(JSON.parse(panel.storage.get('forge-iam.user-avatar.v1')).E90210, undefined);
 });
@@ -494,8 +526,8 @@ test('launcher locks avatar writes while an upload is in flight', async t => {
   const busyTree = menuTree();
   const options = findAll(busyTree, (n) => n.type === 'button' && String(n.props?.className || '').includes('fiam-avatar-option'));
   assert.ok(options.every((option) => option.props.disabled === true), 'preset buttons must lock during upload');
-  assert.equal(find(busyTree, (n) => n.type === 'button' && panel.text(n) === '随机换一个').props.disabled, true);
-  assert.equal(find(busyTree, (n) => n.type === 'button' && panel.text(n) === '恢复默认').props.disabled, true);
+  assert.equal(find(busyTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '随机换一个').props.disabled, true);
+  assert.equal(find(busyTree, (n) => n.type === 'button' && n.props?.['aria-label'] === '恢复默认').props.disabled, true);
   assert.equal(find(busyTree, (n) => n.type === 'input' && n.props?.type === 'file').props.disabled, true);
 
   const inactiveOption = options.find((option) => !option.props['aria-pressed']);
@@ -778,7 +810,7 @@ test('all 12 zodiac SVG avatars render unique React keys and distinct auspicious
   const prefixes = new Set();
   const suffixes = new Set();
   for (const opt of options) {
-    const [avatarEl, labelEl] = opt.children;
+    const [avatarEl] = opt.children;
     const svg = avatarEl.type(avatarEl.props);
     assert.equal(svg.type, 'svg');
     assert.match(String(svg.props.key), /^zodiac-[a-z]+$/u, 'each zodiac svg must carry a unique key');
@@ -786,7 +818,7 @@ test('all 12 zodiac SVG avatars render unique React keys and distinct auspicious
     assert.equal(childKeys.filter(Boolean).length, childKeys.length, 'every svg child must have a key');
     assert.equal(new Set(childKeys).size, childKeys.length, `zodiac ${svg.props['data-avatar-id']} has duplicate child keys`);
 
-    const shortName = panel.text(labelEl);
+    const shortName = String(opt.props['data-zodiac-short'] || '');
     const fullLabel = String(opt.props['aria-label']).replace(/^选择头像：/u, '');
     assert.equal(shortName.length, 2);
     assert.equal(fullLabel.length, 4);
@@ -798,13 +830,167 @@ test('all 12 zodiac SVG avatars render unique React keys and distinct auspicious
   assert.equal(suffixes.size, 12, 'all 12 zodiac long names should have distinct suffixes');
 });
 
-test('launcher menu uses fixed viewport positioning and portal escape to avoid sidebar clipping', () => {
+test('launcher menu uses fixed viewport positioning, 248px sidebar default width, 6x2 grid, and portal escape', () => {
   const menuBlockStart = clientSource.indexOf('.fiam-launcher-menu {');
   assert.ok(menuBlockStart > 0);
   const menuBlock = clientSource.slice(menuBlockStart, clientSource.indexOf('}', menuBlockStart));
   assert.match(menuBlock, /position:\s*fixed;/);
+  assert.match(menuBlock, /width:\s*248px;/);
   assert.match(menuBlock, /overflow-y:\s*auto;/);
+  assert.match(menuBlock, /overflow-x:\s*hidden;/);
+  const gridStart = clientSource.indexOf('.fiam-avatar-grid {');
+  assert.ok(gridStart > 0);
+  const gridBlock = clientSource.slice(gridStart, clientSource.indexOf('}', gridStart));
+  assert.match(gridBlock, /grid-template-columns:\s*repeat\(6,\s*minmax\(0,\s*1fr\)\);/);
   assert.match(clientSource, /createPortal/);
+});
+
+test('launcher menu tracks bottom launcher width via ResizeObserver and clamps collapsed rail mode to 248px', async (t) => {
+  const { runInNewContext } = await import('node:vm');
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (predicate(node)) return node;
+    for (const child of node.children ?? []) { const found = find(child, predicate); if (found) return found; }
+  };
+  const createRunner = async (wide, initialRect) => {
+    const cells = [];
+    const effectRecords = [];
+    const pendingEffects = [];
+    const observers = [];
+    const timers = new Map();
+    const timeouts = new Map();
+    let currentRect = initialRect;
+    let cursor = 0;
+    let nextTimer = 0;
+    let Launcher;
+    const depsEqual = (prev, next) => Array.isArray(prev) && Array.isArray(next)
+      && prev.length === next.length && prev.every((v, i) => Object.is(v, next[i]));
+    const React = {
+      createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+      useState(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = typeof initial === 'function' ? initial() : initial;
+        return [cells[index], (next) => { cells[index] = typeof next === 'function' ? next(cells[index]) : next; }];
+      },
+      useRef(initial) {
+        const index = cursor++;
+        if (!(index in cells)) cells[index] = { current: initial };
+        return cells[index];
+      },
+      useMemo(create) { cursor++; return create(); },
+      useCallback(fn) { cursor++; return fn; },
+      useEffect(fn, deps) {
+        const index = cursor++;
+        const record = effectRecords[index];
+        if (!record || !depsEqual(record.deps, deps)) {
+          pendingEffects.push({ index, fn, deps });
+        }
+      },
+    };
+    class MockResizeObserver {
+      constructor(cb) { this.cb = cb; this.disconnected = false; this.observed = null; observers.push(this); }
+      observe(el) { this.observed = el; }
+      disconnect() { this.disconnected = true; }
+    }
+    const persisted = new Map();
+    const localStorage = {
+      get length() { return persisted.size; },
+      key: i => [...persisted.keys()][i] ?? null,
+      getItem: k => persisted.has(k) ? persisted.get(k) : null,
+      setItem: (k, v) => persisted.set(k, String(v)),
+      removeItem: k => persisted.delete(k),
+    };
+    const doc = { addEventListener() {}, removeEventListener() {} };
+    const win = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      localStorage,
+      AbortSignal: globalThis.AbortSignal,
+      location: { assign() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      __ModuleLoader__: {
+        load(def) {
+          const plugin = def.factory(() => React);
+          plugin.apply({
+            slots: {
+              inject(_name, register) { register(); },
+              register(options, component) {
+                if (options.id === 'forge-iam-launcher') Launcher = component;
+                return () => {};
+              },
+            },
+          });
+        },
+      },
+    };
+    runInNewContext(clientSource, {
+      window: win,
+      document: doc,
+      ResizeObserver: MockResizeObserver,
+      AbortController,
+      fetch: async () => Response.json({ state: 'ready', principal: 'E90210', gatewayCredential: { state: 'configured' } }),
+      setTimeout: (fn) => { const id = ++nextTimer; timeouts.set(id, fn); return id; },
+      clearTimeout: (id) => timeouts.delete(id),
+      setInterval: (fn) => { const id = ++nextTimer; timers.set(id, fn); return id; },
+      clearInterval: (id) => timers.delete(id),
+    });
+    assert.ok(Launcher);
+    const render = () => {
+      cursor = 0;
+      const tree = Launcher({ wide });
+      if (tree?.props?.ref && !tree.props.ref.current) {
+        tree.props.ref.current = { getBoundingClientRect: () => currentRect, contains: () => false };
+      }
+      while (pendingEffects.length > 0) {
+        const entry = pendingEffects.shift();
+        effectRecords[entry.index]?.cleanup?.();
+        const cleanup = entry.fn();
+        effectRecords[entry.index] = { deps: entry.deps, cleanup: typeof cleanup === 'function' ? cleanup : null };
+      }
+      return tree;
+    };
+    render();
+    await new Promise(setImmediate);
+    render();
+    return {
+      render,
+      observers,
+      setRect(next) { currentRect = next; },
+      close() {
+        for (const rec of effectRecords) rec?.cleanup?.();
+        assert.equal(timers.size, 0);
+      },
+    };
+  };
+
+  const wideRunner = await createRunner(true, { left: 6, top: 720, right: 254, bottom: 768, width: 248 });
+  t.after(() => wideRunner.close());
+  find(wideRunner.render(), (n) => n.props?.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
+  wideRunner.render();
+  const wideMenu = find(wideRunner.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  assert.equal(wideMenu.props.menuStyle.width, 248);
+  assert.equal(wideMenu.props.menuStyle.left, 6);
+  assert.equal(wideMenu.props.menuStyle.bottom, 88);
+  assert.equal(wideRunner.observers.length, 1);
+
+  wideRunner.setRect({ left: 6, top: 720, right: 274, bottom: 768, width: 268 });
+  wideRunner.observers[0].cb();
+  const resizedMenu = find(wideRunner.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  assert.equal(resizedMenu.props.menuStyle.width, 268);
+  assert.equal(resizedMenu.props.menuStyle.left, 6);
+
+  find(wideRunner.render(), (n) => n.props?.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
+  wideRunner.render();
+  assert.equal(wideRunner.observers[0].disconnected, true);
+
+  const railRunner = await createRunner(false, { left: 8, top: 720, right: 56, bottom: 768, width: 48 });
+  t.after(() => railRunner.close());
+  find(railRunner.render(), (n) => n.props?.className === 'fiam-launcher-btn').props.onClick({ stopPropagation() {} });
+  railRunner.render();
+  const railMenu = find(railRunner.render(), (n) => n.type?.name === 'IamLauncherMenu');
+  assert.equal(railMenu.props.menuStyle.width, 248);
+  assert.equal(railMenu.props.menuStyle.left, 66);
 });
 
 test('launcher sign-out clears the cached catalogue for that person', async t => {

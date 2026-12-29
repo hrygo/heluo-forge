@@ -140,6 +140,9 @@ test('the bottom-left launcher uses 12 cute zodiac SVG avatars and 设置头像 
   assert.doesNotMatch(client, /随机马赛克|预设马赛克/);
   assert.match(client, /上传自定义图片/);
   assert.match(client, /fiam-custom-avatar/);
+  assert.doesNotMatch(client, /fiam-launcher-zodiac-pill/);
+  assert.doesNotMatch(client, /小原守护 ·/);
+  assert.doesNotMatch(client, /复制排障诊断信息/);
   assert.doesNotMatch(client, /const GUARD_AVATAR\b/);
   assert.doesNotMatch(client, /fiam-launcher-menu-avatar/);
 });
