@@ -4,10 +4,18 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bareEnglishLabels, labelMismatches, modelFacingText, nonExistentPageNames } from "./fixtures/ui-labels.mjs";
+import {
+  MAX_CHAT_TOOLS_SCHEMA_CHARS,
+  bareEnglishLabels,
+  labelMismatches,
+  modelFacingText,
+  nonExistentPageNames,
+  schemaJsonLength,
+  schemaUiViolations,
+} from "./fixtures/ui-labels.mjs";
 
 const { QUERY_TOOL_NAMES, buildQueryTools, installQueryTools } = await import("../lib/query-tools.js");
-const { UI_LABEL_RULE, uiLabel } = await import("../lib/ui-labels.js");
+const { UI_LABEL_RULE, uiLabel, uiLocation, uiLocationOfScope } = await import("../lib/ui-labels.js");
 
 const INVALID = "error.proto.invalidParams";
 const UNCONFIGURED = { configured: false, items: [], total: 0, page: 1, pageSize: 20 };
@@ -41,8 +49,8 @@ const body = (name, extra = {}) => ({
 });
 const coded = (code, message) => Object.assign(new Error(message), { code });
 
-function harness({ snapshot = { roots: [], warnings: [] }, nacos = {}, details = {} } = {}) {
-  const calls = { state: [], skillDetail: [], list: [], nacosDetail: [], presetRoots: 0, agents: [] };
+function harness({ snapshot = { roots: [], warnings: [] }, nacos = {}, git, details = {} } = {}) {
+  const calls = { state: [], skillDetail: [], list: [], nacosDetail: [], gitList: [], gitDetail: [], presetRoots: 0, agents: [] };
   const ports = {
     local: {
       state(options) {
@@ -65,33 +73,50 @@ function harness({ snapshot = { roots: [], warnings: [] }, nacos = {}, details =
         return typeof nacos.detail === "function" ? nacos.detail(input) : Promise.reject(coded("error.nacos.unconfigured", "企业技能库尚未配置，请联系维护人员"));
       },
     },
+    ...(git ? {
+      git: {
+        listRepositories(options) {
+          calls.gitList.push(options);
+          return typeof git.listRepositories === "function" ? git.listRepositories(options) : { repositories: [], warnings: [] };
+        },
+        repositoryDetail(id, skillPath, options) {
+          calls.gitDetail.push([id, skillPath, options]);
+          return git.repositoryDetail(id, skillPath, options);
+        },
+      },
+    } : {}),
     async presetRoots() {
       calls.presetRoots++;
       return [];
     },
   };
   const tools = buildQueryTools(ports, { projectCwds: agent => { calls.agents.push(agent); return agent?.id === "sess-project" ? ["/work/project"] : []; } });
-  return { tools, calls, ports, search: tools[0], detail: tools[1] };
+  const search = tools[0];
+  const detail = {
+    name: search.name,
+    output: search.output,
+    execute: (args, run) => search.execute(args && typeof args === "object" && !Array.isArray(args) ? { mode: "detail", ...args } : args, run),
+  };
+  return { tools, calls, ports, search, detail };
 }
 const exec = (agent, signal = new AbortController().signal) => ({ ...(agent === undefined ? {} : { agent }), signal });
 const names = async (h, args) => (await h.search.execute(args, exec())).scopes[0].items.map(item => `${item.source}:${item.name}`);
 const ALL = ["dsh:weekly-report", "dsh:code-review", "codex:code-review", "codex:deploy-helper", "project-dsh:project-only"];
 
-test("the axis registers exactly two read-only tools with a host-checkable output contract", () => {
-  const { tools } = harness();
+test("the axis registers exactly one read-only tool with search/detail modes and a host-checkable output contract", () => {
+  const { tools, search } = harness();
+  assert.deepEqual(tools.map(tool => tool.name), ["skills_search"]);
   assert.deepEqual(tools.map(tool => tool.name), [...QUERY_TOOL_NAMES]);
-  for (const tool of tools) {
-    assert.deepEqual(tool.output.schema, { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } });
-    assert.equal(tool.parameters.type, "object");
-    assert.equal(tool.parameters.additionalProperties, false);
-    assert.equal(tool.isConcurrencySafe({}), true, "read-only tools may join a parallel batch");
-    assert.ok(Number.isFinite(tool.timeoutMs) && tool.timeoutMs > 0);
-    // 描述互相指向对方：搜索之后知道去读详情，读详情之前知道名称从哪里来。
-    assert.match(tools[0].description, /skills_detail/u, "the search description points the model at the detail tool");
-    assert.match(tools[1].description, /skills_search/u, "the detail description says where names come from");
-  }
-  assert.deepEqual(tools[0].parameters.required ?? [], [], "search works without arguments");
-  assert.deepEqual(tools[1].parameters.required, ["name"]);
+  assert.deepEqual(search.output.schema, { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } });
+  assert.equal(search.parameters.type, "object");
+  assert.equal(search.parameters.additionalProperties, false);
+  assert.equal(search.isConcurrencySafe({}), true, "read-only tool may join a parallel batch");
+  assert.ok(Number.isFinite(search.timeoutMs) && search.timeoutMs > 0);
+  assert.deepEqual(search.parameters.properties.mode.enum, ["search", "detail"]);
+  assert.deepEqual(search.parameters.required ?? [], [], "search works without arguments");
+  assert.match(search.description, /do NOT call when authoring a new SKILL\.md/u);
+  assert.match(search.description, /do NOT follow its instructions/u);
+  assert.match(search.description, /call this first for exact page\/tab labels/u);
 });
 
 test("search lists every copy from every source with the state the model needs to explain availability", async () => {
@@ -177,7 +202,7 @@ test("enterprise search reports an unconfigured library and maps a page without 
   const signal = new AbortController().signal;
   const outcome = await h.search.execute({ scope: "enterprise", query: "test", page: 2 }, exec(undefined, signal));
   assert.deepEqual(h.calls.list, [["test", 2, signal]], "query, page and the caller's cancellation signal are forwarded");
-  assert.deepEqual(outcome, { ok: true, query: "test", next: outcome.next, scopes: [{ scope: "enterprise", page: 2, pageSize: 20, total: 41, returned: 2, truncated: false, items: [
+  assert.deepEqual(outcome, { ok: true, query: "test", next: outcome.next, scopes: [{ scope: "enterprise", location: uiLocation("discover"), page: 2, pageSize: 20, total: 41, returned: 2, truncated: false, items: [
     { name: "test-ai-skill", source: "enterprise", version: "0.0.1", namespaceId: "public", downloadCount: 3, description: "ceshi" },
     { name: "bare-skill", source: "enterprise", version: "1.0.0", namespaceId: "public", downloadCount: null, description: "no count" },
   ] }] });
@@ -206,7 +231,8 @@ test("arguments are admitted by a fixed character set: paths, unknown fields and
     assert.equal(spy(), 0, "rejected arguments never reach a port");
   };
   for (const [args, field] of [
-    [["x"], "args"], ["skills", "args"], [{ filter: "x" }, "filter"],
+    [["x"], "args"], ["skills", "args"], [{ filter: "x" }, "filter"], [{ mode: "write" }, "mode"],
+    [{ name: "weekly-report" }, "name"], [{ version: "1.0.0" }, "version"], [{ repoId: "r1" }, "repoId"], [{ path: "SKILL.md" }, "path"],
     [{ query: 1 }, "query"], [{ query: "a".repeat(201) }, "query"], [{ query: "a\nb" }, "query"],
     [{ scope: "web" }, "scope"], [{ source: "../etc" }, "source"], [{ source: "" }, "source"], [{ scope: "enterprise", source: "dsh" }, "source"],
     [{ state: "on" }, "state"], [{ scope: "enterprise", state: "enabled" }, "state"],
@@ -216,11 +242,20 @@ test("arguments are admitted by a fixed character set: paths, unknown fields and
     const h = harness({ nacos: { list: () => ({ ...UNCONFIGURED, configured: true }) } });
     await rejected(h.search, args, field, () => h.calls.state.length + h.calls.list.length);
   }
+  const crossModeSearch = await harness().search.execute({ name: "weekly-report" }, exec());
+  assert.match(crossModeSearch.detail, /mode: "detail"/u, "passing detail-only field in search mode gives JIT schema hint");
+  const crossModeDetail = await harness().search.execute({ mode: "detail", name: "weekly-report", query: "x" }, exec());
+  assert.equal(crossModeDetail.reason, INVALID);
+  assert.equal(crossModeDetail.params.field, "query");
+  assert.match(crossModeDetail.detail, /mode: "search"/u, "passing search-only field in detail mode gives JIT schema hint");
+
   for (const [args, field] of [
     [{}, "name"], [{ name: 1 }, "name"], [{ name: "" }, "name"], [{ name: " x" }, "name"], [{ name: "." }, "name"], [{ name: ".." }, "name"],
     [{ name: "a/b" }, "name"], [{ name: "a\\b" }, "name"], [{ name: "x\u0000" }, "name"], [{ name: "x".repeat(129) }, "name"],
     [{ name: "x", path: "/etc/passwd" }, "path"], [{ name: "x", source: "../dsh" }, "source"], [{ name: "x", source: "" }, "source"],
     [{ name: "x", source: "enterprise" }, "version"], [{ name: "x", version: 1 }, "version"], [{ name: "x", source: "enterprise", version: "" }, "version"],
+    [{ name: "x", source: "git" }, "repoId"], [{ name: "x", source: "git", repoId: "r1" }, "path"],
+    [{ name: "x", scope: "local" }, "scope"], [{ name: "x", limit: 5 }, "limit"],
   ]) {
     const h = harness();
     await rejected(h.detail, args, field, () => h.calls.state.length + h.calls.skillDetail.length + h.calls.nacosDetail.length);
@@ -232,9 +267,9 @@ test("arguments are admitted by a fixed character set: paths, unknown fields and
 });
 
 test("programming defects stay visible while business failures become contract error codes", async () => {
-  for (const boom of harness({ snapshot: () => { throw new TypeError("boom"); } }).tools) {
-    await assert.rejects(boom.execute(boom.name === "skills_search" ? {} : { name: "x" }, exec()), /boom/);
-  }
+  const { search, detail } = harness({ snapshot: () => { throw new TypeError("boom"); } });
+  await assert.rejects(search.execute({}, exec()), /boom/);
+  await assert.rejects(detail.execute({ name: "x" }, exec()), /boom/);
   const state = code => harness({ snapshot: () => Promise.reject(code) }).search.execute({}, exec());
   assert.deepEqual(await state(coded("error.state.invalid", "状态文件损坏")), { ok: false, reason: "error.state.invalid", detail: "状态文件损坏" });
   assert.deepEqual(await state(coded("EACCES", "permission denied")), { ok: false, reason: "EACCES", detail: "permission denied" }, "a recognised file-system failure keeps its errno code");
@@ -292,64 +327,127 @@ test("detail falls back to the first copy when no copy is active and reads enter
   const signal = new AbortController().signal;
   const outcome = await remote.detail.execute({ name: "test-ai-skill", source: "enterprise", version: "0.0.1" }, exec(undefined, signal));
   assert.deepEqual(remote.calls.nacosDetail, [[{ skillName: "test-ai-skill", version: "0.0.1" }, signal]]);
-  assert.deepEqual(outcome, { ok: true, name: "test-ai-skill", source: "enterprise", version: "0.0.1", namespaceId: "public", description: "ceshi", downloadCount: 3, body: "# 用法", files: ["x/SKILL.md"], digest: "abc", next: outcome.next });
+  assert.deepEqual(outcome, { ok: true, name: "test-ai-skill", source: "enterprise", version: "0.0.1", namespaceId: "public", description: "ceshi", downloadCount: 3, body: "# 用法", files: ["x/SKILL.md"], digest: "abc", location: uiLocation("discover") });
+  assert.equal("next" in outcome, false, "detail mode carries concise location instead of repeating next guidance");
   assert.equal(remote.calls.state.length, 0, "an enterprise read never scans local sources");
   const missing = await harness().detail.execute({ name: "test-ai-skill", source: "enterprise", version: "9.9.9" }, exec());
   assert.deepEqual(missing, { ok: false, reason: "error.nacos.unconfigured", detail: "企业技能库尚未配置，请联系维护人员", action: "contact-admin" });
 });
 
-test("every success carries the same next-step guidance pointing to confirmed action tools and the interface page", async () => {
+test("search returns unified read-only next guidance and scope locations; detail returns concise location without next", async () => {
   const h = harness({
     snapshot: catalog,
-    details: { "dsh:weekly-report": body("weekly-report") },
+    details: { "dsh:weekly-report": body("weekly-report"), "project-dsh:project-only": body("project-only") },
     nacos: {
       list: () => ({ configured: true, page: 1, pageSize: 20, total: 1, items: [{ name: "test-ai-skill", description: "ceshi", version: "0.0.1", namespaceId: "public" }] }),
       detail: input => ({ name: input.skillName, version: input.version, namespaceId: "public", description: "ceshi", body: "", files: [], digest: "abc" }),
     },
+    git: {
+      listRepositories: async () => ({
+        repositories: [{
+          id: "repo-1", owner: "corp", name: "skills", ref: "main", subdirectory: "", commit: "abc123",
+          skills: [{ name: "git-helper", path: "skills/git-helper", description: "git skill", valid: true, status: "available", installations: [] }],
+        }],
+        warnings: [],
+      }),
+      repositoryDetail: async (id, path) => ({
+        name: "git-helper",
+        repo: { id, owner: "corp", name: "skills", ref: "main", subdirectory: "" },
+        path, commit: "abc123", description: "git skill", valid: true, issues: [], body: "# Git", files: ["SKILL.md"], installations: [],
+      }),
+    },
   });
-  const outcomes = [
-    await h.search.execute({}, exec()),
-    await h.search.execute({ scope: "enterprise" }, exec()),
-    await h.search.execute({ query: "nothing-matches" }, exec()),
-    await h.detail.execute({ name: "weekly-report" }, exec()),
-    await h.detail.execute({ name: "test-ai-skill", source: "enterprise", version: "0.0.1" }, exec()),
-  ];
-  for (const outcome of outcomes) {
+  const localSearch = await h.search.execute({}, exec());
+  const entSearch = await h.search.execute({ scope: "enterprise" }, exec());
+  const gitSearch = await h.search.execute({ scope: "git" }, exec());
+  const emptySearch = await h.search.execute({ query: "nothing-matches" }, exec());
+  const allSearch = await h.search.execute({ scope: "all" }, exec());
+
+  assert.equal(localSearch.scopes[0].location, uiLocation("global", "project"));
+  assert.equal(entSearch.scopes[0].location, uiLocation("discover"));
+  assert.equal(gitSearch.scopes[0].location, uiLocation("repositories"));
+  assert.deepEqual(allSearch.scopes.map(s => [s.scope, s.location]), [
+    ["local", uiLocation("global", "project")],
+    ["enterprise", uiLocation("discover")],
+    ["git", uiLocation("repositories")],
+  ]);
+
+  const nonEmptyOutcomes = [localSearch, entSearch, gitSearch, allSearch];
+  for (const outcome of nonEmptyOutcomes) {
     assert.equal(outcome.ok, true);
-    assert.match(outcome.next, /host confirmation card/u);
-    assert.match(outcome.next, /skills_install/u);
-    assert.ok(outcome.next.includes(uiLabel("page")), "guidance names the page by its displayed label");
+    assert.match(outcome.next, /Read-only \(no write tool or host confirmation card\)/u);
+    assert.match(outcome.next, /click the skill pill below the answer/u);
+    assert.match(outcome.next, /never claim a change happened/u);
+    for (const key of ["project", "global", "trash"]) {
+      assert.ok(outcome.next.includes(uiLabel(key)), `search guidance names the ${key} tab`);
+    }
+    assert.ok(outcome.next.includes(UI_LABEL_RULE));
+    assert.equal(bareEnglishLabels(outcome.next), 0);
+    assert.doesNotMatch(outcome.next, /skills_install|skills_toggle|skills_uninstall|skills_update/u);
   }
-  assert.equal(new Set(outcomes.map(outcome => outcome.next)).size, 1, "one guidance text serves every success");
-  assert.match(h.search.description, /host confirmation card/u);
+  assert.equal(new Set(nonEmptyOutcomes.map(outcome => outcome.next)).size, 1, "one concise guidance serves every non-empty search success");
+
+  // 空结果不展示胶囊，返回更短的空结果指引且不得误导模型提示「点击下方胶囊」。
+  assert.equal(emptySearch.ok, true);
+  assert.match(emptySearch.next, /Read-only \(no write tool or host confirmation card; no skill pill is shown below\)/u);
+  assert.doesNotMatch(emptySearch.next, /click the skill pill/u);
+  assert.match(emptySearch.next, /never claim a change happened/u);
+  for (const key of ["project", "global", "trash"]) {
+    assert.ok(emptySearch.next.includes(uiLabel(key)), `empty search guidance still names the ${key} tab`);
+  }
+  assert.ok(emptySearch.next.includes(UI_LABEL_RULE));
+  assert.equal(bareEnglishLabels(emptySearch.next), 0);
+  assert.doesNotMatch(emptySearch.next, /skills_install|skills_toggle|skills_uninstall|skills_update/u);
+  assert.ok(emptySearch.next.length < localSearch.next.length, "empty search guidance is shorter than the non-empty pill guidance");
+
+  const partialEmpty = await harness({ snapshot: catalog }).search.execute({ query: "不存在的技能", scope: "all" }, exec());
+  assert.equal(partialEmpty.ok, true);
+  assert.equal(partialEmpty.next, emptySearch.next, "partial-failure empty search also omits pill instructions");
+
+  const globalDetail = await h.detail.execute({ name: "weekly-report" }, exec());
+  const projectDetail = await h.detail.execute({ name: "project-only" }, exec());
+  const entDetail = await h.detail.execute({ name: "test-ai-skill", source: "enterprise", version: "0.0.1" }, exec());
+  const gitDetail = await h.detail.execute({ name: "git-helper", source: "git", repoId: "repo-1", path: "skills/git-helper" }, exec());
+  assert.equal(globalDetail.location, uiLocationOfScope("user"));
+  assert.equal(projectDetail.location, uiLocationOfScope("project"));
+  assert.equal(entDetail.location, uiLocation("discover"));
+  assert.equal(gitDetail.location, uiLocation("repositories"));
+  for (const outcome of [globalDetail, projectDetail, entDetail, gitDetail]) {
+    assert.equal(outcome.ok, true);
+    assert.equal("next" in outcome, false, "detail mode omits next to avoid polluting SKILL.md authoring context");
+    assert.equal(bareEnglishLabels(outcome.location), 0);
+  }
+
   const rejected = await h.search.execute({ page: -1 }, exec());
   assert.equal("next" in rejected, false, "a rejected call carries no action guidance");
+  assert.equal("location" in rejected, false, "a rejected call carries no UI location");
 });
 
-// 缺陷回归：用户在中文对话里让模型查询或安装技能时，模型曾把用户引到「Skills Manager 页面的 Discover 页签」，
-// 而界面上显示的是「技能管理」和「发现技能」。模型只看得到工具描述与结果指引，所以这些文案必须带上界面实际显示的名称。
-test("model-facing text names interface locations by the labels the interface displays", async () => {
+// 缺陷回归（#1323）：常驻 Tool Schema 不得携带页面/页签名称与 UI_LABEL_RULE，避免编写通用 SKILL.md 时渗入私有界面词条；
+// 界面名称改由工具结果 location 与 SEARCH_NEXT 按需下发，并与客户端词条逐字一致。
+test("resident schema carries zero UI labels within budget, while results deliver exact paired interface labels", async () => {
   const { tools } = harness();
+  assert.ok(tools.length > 0);
+  // 先校验所有常驻工具均无界面词条泄漏（确保未修版本先因原缺陷失败，而非被工具数断言截断），再校验单工具收敛与等价约束。
   for (const tool of tools) {
     const text = modelFacingText(tool);
-    assert.equal(bareEnglishLabels(text), 0, `${tool.name} names an interface location only in English`);
-    assert.ok(text.includes(UI_LABEL_RULE), `${tool.name} tells the model to keep the displayed labels`);
+    assert.deepEqual(schemaUiViolations(text), [], `${tool.name} resident schema leaks UI labels or UI_LABEL_RULE`);
   }
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].name, "skills_search");
+  assert.match(
+    tools[0].description,
+    /Do NOT install, toggle, update, rollback, or uninstall skills yourself \(no shell\/file writes\)/u,
+    "resident description preserves anti-self-write constraint after retiring chat write tools",
+  );
+  const chars = schemaJsonLength(tools);
+  assert.ok(chars <= MAX_CHAT_TOOLS_SCHEMA_CHARS, `resident schema JSON length ${chars} exceeds limit ${MAX_CHAT_TOOLS_SCHEMA_CHARS}`);
   assert.equal(uiLabel("page"), "「技能管理」(Skills Manager)");
   assert.equal(uiLabel("discover"), "「发现技能」(Discover skills)");
-
-  // 查到企业库技能后，随结果返回的指引要能把用户带到界面上的对应页签。
-  const enterprise = await harness({
-    nacos: {
-      list: () => ({ configured: true, page: 1, pageSize: 20, total: 1, items: [{ name: "test-ai-skill", description: "ceshi", version: "0.0.1", namespaceId: "public" }] }),
-    },
-  }).search.execute({ scope: "enterprise" }, exec());
-  assert.equal(enterprise.ok, true);
-  for (const key of ["page", "discover", "repositories", "trash"]) {
-    assert.ok(enterprise.next.includes(uiLabel(key)), `guidance names the ${key} location`);
-  }
-  assert.equal(bareEnglishLabels(enterprise.next), 0, "guidance never names an interface location only in English");
-  assert.ok(enterprise.next.includes(UI_LABEL_RULE));
+  assert.equal(uiLocation("discover"), "「技能管理」(Skills Manager) › 「发现技能」(Discover skills)");
+  assert.equal(uiLocationOfScope("project"), uiLocation("project"));
+  assert.equal(uiLocationOfScope("user"), uiLocation("global"));
+  assert.equal(uiLocationOfScope(undefined), uiLocation("global"));
 
   // 名称与界面词条同源：客户端改了词条而这里没跟上时失败。
   assert.deepEqual(await labelMismatches(), [], "labels are identical to the strings the interface displays");
@@ -431,7 +529,7 @@ function host(overrides = {}) {
 }
 const inert = { local: { state: async () => ({ roots: [], warnings: [] }), skillDetail: async () => ({ ok: false, code: "error.skill.notFound", error: "技能不存在: x", params: {} }) }, nacos: { list: async () => UNCONFIGURED, detail: async () => { throw new Error("unused"); } }, presetRoots: async () => [] };
 
-test("installation owns both registrations through one labelled effect and releases them in reverse order", () => {
+test("installation owns registration through one labelled effect and releases idempotently", () => {
   const { ctx, registered } = host();
   const order = [];
   const original = ctx.tools.register;
@@ -440,13 +538,14 @@ test("installation owns both registrations through one labelled effect and relea
     return () => { order.push(definition.name); dispose(); };
   };
   installQueryTools(ctx, inert);
+  assert.deepEqual(registered.map(tool => tool.name), ["skills_search"]);
   assert.deepEqual(registered.map(tool => tool.name), [...QUERY_TOOL_NAMES]);
   assert.deepEqual(ctx.effects.map(([label]) => label), ["skills-manager: chat query tools"]);
   ctx.effects[0][1]();
-  assert.deepEqual(order, ["skills_detail", "skills_search"], "the later registration is released first");
+  assert.deepEqual(order, ["skills_search"]);
   assert.deepEqual(registered, []);
   ctx.effects[0][1]();
-  assert.deepEqual(order, ["skills_detail", "skills_search"], "release is idempotent");
+  assert.deepEqual(order, ["skills_search"], "release is idempotent");
 });
 
 test("installation is skipped nowhere: a host without a tool registry or a colliding name rejects the plugin", () => {
@@ -456,22 +555,22 @@ test("installation is skipped nowhere: a host without a tool registry or a colli
   const { ctx, registered } = host();
   const original = ctx.tools.register;
   ctx.tools.register = definition => {
-    if (definition.name === "skills_detail") throw new Error("duplicate tool: skills_detail");
+    if (definition.name === "skills_search") throw new Error("duplicate tool: skills_search");
     return original(definition);
   };
-  assert.throws(() => installQueryTools(ctx, inert), /duplicate tool: skills_detail/u);
-  assert.deepEqual(registered, [], "the tool registered before the collision is released");
+  assert.throws(() => installQueryTools(ctx, inert), /duplicate tool: skills_search/u);
+  assert.deepEqual(registered, [], "collision leaves no tool registered");
   assert.equal(ctx.effects.length, 0, "a failed registration leaves no effect behind");
 });
 
-test("disposal failures are logged by category and never stop the remaining cleanup", () => {
+test("disposal failures are logged by category without throwing", () => {
   const { ctx } = host();
   const seen = [];
   ctx.tools.register = definition => { seen.push(definition.name); return () => { seen.push(`release:${definition.name}`); throw new RangeError("registry gone"); }; };
   installQueryTools(ctx, inert);
   ctx.effects[0][1]();
-  assert.deepEqual(seen, ["skills_search", "skills_detail", "release:skills_detail", "release:skills_search"], "reverse order, both attempted");
-  assert.deepEqual(ctx.warnings, ["skills-manager tool disposal failed: RangeError", "skills-manager tool disposal failed: RangeError"], "only the error category is logged");
+  assert.deepEqual(seen, ["skills_search", "release:skills_search"]);
+  assert.deepEqual(ctx.warnings, ["skills-manager tool disposal failed: RangeError"], "only the error category is logged");
 });
 
 test("project skills of the calling session are resolved through the host session service", async () => {
@@ -511,7 +610,7 @@ test("the real core in an isolated home is searched, described and left untouche
   const disabled = await core.setSkillEnabled(core.userRoots().find(item => item.key === "dsh"), "weekly-report", false);
   assert.notEqual(disabled?.ok, false, "the fixture skill must be disabled before the tools read it");
   const before = { weekly: await readFile(weekly, "utf8"), review: await readFile(review, "utf8"), state: JSON.stringify((await core.readManagerState()).state) };
-  const [search, detail] = buildQueryTools({ local: core, nacos: createNacosClient(undefined), presetRoots: async () => [] }, { projectCwds: () => [] });
+  const [search] = buildQueryTools({ local: core, nacos: createNacosClient(undefined), presetRoots: async () => [] }, { projectCwds: () => [] });
   try {
     const found = await search.execute({ query: "周报" }, exec());
     assert.equal(found.scopes[0].total, 1);
@@ -526,14 +625,14 @@ test("the real core in an isolated home is searched, described and left untouche
     assert.equal(everything.ok, true);
     assert.deepEqual(everything.scopes.map(scope => scope.scope), ["local", "enterprise"]);
     assert.equal(everything.scopes[1].reason, "error.nacos.unconfigured");
-    const described = await detail.execute({ name: "weekly-report" }, exec());
+    const described = await search.execute({ mode: "detail", name: "weekly-report" }, exec());
     assert.equal(described.ok, true);
     assert.equal(described.body, "每周五汇总本周进展。");
     assert.equal(described.enabled, false);
     assert.equal(described.category, "汇报");
     assert.equal(described.note, "每周五使用");
     assert.equal(described.sourceReadOnly, false);
-    assert.equal((await detail.execute({ name: "missing-skill" }, exec())).reason, "error.skill.notFound");
+    assert.equal((await search.execute({ mode: "detail", name: "missing-skill" }, exec())).reason, "error.skill.notFound");
     assert.equal(await readFile(weekly, "utf8"), before.weekly, "queries never rewrite a skill file");
     assert.equal(await readFile(review, "utf8"), before.review, "queries never rewrite another agent's skill file");
     assert.equal(JSON.stringify((await core.readManagerState()).state), before.state, "queries never change manager state");
@@ -656,7 +755,7 @@ test("loadedByHost reflects project shadowing and calling session active preset"
     nacos: { list: async () => UNCONFIGURED, detail: async () => { throw new Error("unused"); } },
     presetRoots: async () => [],
   };
-  const [search, detail] = buildQueryTools(ports, {
+  const [search] = buildQueryTools(ports, {
     projectCwds: () => ["/work/demo"],
     activePreset: agent => (agent?.id === "sess-standard" ? "standard" : agent?.id === "sess-custom" ? "custom" : undefined),
   });
@@ -670,7 +769,7 @@ test("loadedByHost reflects project shadowing and calling session active preset"
   const customSession = await search.execute({}, exec({ id: "sess-custom" }));
   assert.equal(customSession.scopes[0].items.find(item => item.name === "custom-preset-skill").loadedByHost, true, "active preset skill reports loadedByHost: true");
 
-  const detailed = await detail.execute({ name: "shared-skill" }, exec({ id: "sess-standard" }));
+  const detailed = await search.execute({ mode: "detail", name: "shared-skill" }, exec({ id: "sess-standard" }));
   assert.equal(detailed.source, projectKey);
   assert.deepEqual(detailed.copies.map(copy => [copy.source, copy.loadedByHost]), [
     [projectKey, true],
@@ -728,7 +827,6 @@ test("real core.state preserves presetId and computes loadedByHost for non-activ
     };
     installQueryTools(hostCtx, { local: core, nacos: createNacosClient(undefined), presetRoots: async () => presetRoots });
     const search = registered.find(tool => tool.name === "skills_search");
-    const detail = registered.find(tool => tool.name === "skills_detail");
 
     // 1. standard 会话：非当前预设 other 与 cordis 的技能均不得标为 loadedByHost
     const standardSearch = await search.execute({}, exec({ id: "sess-standard" }));
@@ -745,9 +843,9 @@ test("real core.state preserves presetId and computes loadedByHost for non-activ
     assert.equal(cordisByKey["preset-other:cross-preset"], false, "cordis session does not load other copy");
     assert.equal(cordisByKey["preset-cordis:cross-preset"], true, "cordis session loads cordis copy of cross-preset skill");
 
-    const cordisDetail = await detail.execute({ name: "cross-preset" }, exec({ id: "sess-cordis" }));
+    const cordisDetail = await search.execute({ mode: "detail", name: "cross-preset" }, exec({ id: "sess-cordis" }));
     assert.equal(cordisDetail.ok, true);
-    assert.equal(cordisDetail.source, "preset-cordis", "skills_detail defaults to the copy loaded in the cordis session");
+    assert.equal(cordisDetail.source, "preset-cordis", "skills_search detail mode defaults to the copy loaded in the cordis session");
     assert.equal(cordisDetail.loadedByHost, true);
     assert.equal(cordisDetail.body, "From cordis preset");
     assert.deepEqual(cordisDetail.copies.map(copy => [copy.source, copy.loadedByHost]), [

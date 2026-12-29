@@ -1,4 +1,3 @@
-import { installActionTools } from './action-tools.js';
 import * as local from './core.js';
 import { createGitRepoClient } from './git-repos.js';
 import type { HostContext } from './host-types.js';
@@ -29,6 +28,5 @@ export function apply(ctx: HostContext, config?: PluginConfig) {
    projectCwds: registeredWorkspacePaths(ctx), presetRoots: await providers.getPresetRootsCached(),
  }, await installations.inventorySources()));
  installQueryTools(ctx, { local, nacos, git: installations, catalogVersions: () => installations.catalogVersions(), presetRoots: () => providers.getPresetRootsCached() });
- installActionTools(ctx, { local, nacos, gitRepos, installations, operations, providers, log });
  installHttp(ctx, { local, nacos, gitRepos, log, installations, providers, operations });
 }

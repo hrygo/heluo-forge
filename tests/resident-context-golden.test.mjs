@@ -123,23 +123,31 @@ describe('resident-context offline golden regression suite (>=15 contracts acros
     assert.equal(write.parameters.type, 'object');
   });
 
-  it('14. forge-plugin-skills-manager: all 6 query & action tools are declared', () => {
-    for (const name of ['skills_search', 'skills_detail', 'skills_install', 'skills_toggle', 'skills_uninstall', 'skills_update']) {
-      assert.ok(BY_NAME.has(name), `missing expected tool: ${name}`);
+  it('14. forge-plugin-skills-manager: only the single read-only skills_search tool is declared', () => {
+    assert.deepEqual(describeSkillsManager().tools.map((t) => t.name), ['skills_search']);
+    const search = BY_NAME.get('skills_search');
+    assert.ok(search);
+    assert.deepEqual(search.parameters.properties.mode.enum, ['search', 'detail']);
+    assert.equal(search.parameters.additionalProperties, false);
+    for (const retired of ['skills_detail', 'skills_install', 'skills_toggle', 'skills_uninstall', 'skills_update']) {
+      assert.equal(BY_NAME.has(retired), false, `retired tool must not be resident: ${retired}`);
     }
   });
 
-  it('15. Confused pair #1: skills_search vs skills_detail have distinct descriptions and schemas', () => {
-    const search = BY_NAME.get('skills_search');
-    const detail = BY_NAME.get('skills_detail');
-    assert.notEqual(search.description, detail.description);
-    assert.notDeepEqual(Object.keys(search.parameters.properties).sort(), Object.keys(detail.parameters.properties).sort());
+  it('15. Confused pair #1: forge_docs_list vs forge_docs_search have distinct descriptions and schemas', () => {
+    const list = BY_NAME.get('forge_docs_list');
+    const search = BY_NAME.get('forge_docs_search');
+    assert.ok(list && search);
+    assert.notEqual(list.description, search.description);
+    assert.notDeepEqual(Object.keys(list.parameters.properties).sort(), Object.keys(search.parameters.properties).sort());
   });
 
-  it('16. Confused pair #2: skills_install vs skills_update have distinct descriptions', () => {
-    const install = BY_NAME.get('skills_install');
-    const update = BY_NAME.get('skills_update');
-    assert.notEqual(install.description, update.description);
+  it('16. Confused pair #2: market_search vs market_install separate discovery from installation', () => {
+    const search = BY_NAME.get('market_search');
+    const install = BY_NAME.get('market_install');
+    assert.ok(search && install);
+    assert.notEqual(search.description, install.description);
+    assert.notDeepEqual(Object.keys(search.parameters.properties).sort(), Object.keys(install.parameters.properties).sort());
   });
 
   it('17. Confused pair #3: forge_gitee_issue_read vs forge_gitee_issue_write separate read/write intent', () => {

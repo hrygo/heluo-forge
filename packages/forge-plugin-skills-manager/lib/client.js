@@ -19151,94 +19151,11 @@ function foldChevron(h5, open) {
 
 // src/query-tool-rows.ts
 var React3 = __toESM(require("react"), 1);
-
-// src/upgrade-confirm.ts
-var UPGRADE_CONFIRM_QUESTION_ID = "skills-manager-upgrade-enterprise";
-var UPGRADE_DIFF_HEADING = "### \u7248\u672C\u5DEE\u5F02";
-var BLOCK_SEPARATOR = "\n\n";
-var RESOURCE_FILES_TITLE = "**\u6D89\u53CA\u8D44\u6E90\u6587\u4EF6**\uFF1A";
-var LOCAL_MODIFIED_WARNING_LABEL = "\u26A0 \u68C0\u6D4B\u5230\u672C\u5730\u4FEE\u6539";
-var RECOMMENDED_SUFFIX = /\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$/i;
-function splitRecommendedLabel(label) {
-  return RECOMMENDED_SUFFIX.test(label) ? { text: label.replace(RECOMMENDED_SUFFIX, ""), recommended: true } : { text: label, recommended: false };
-}
-function stripInlineMarkdown(raw) {
-  return raw.replace(/`([^`]+)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").trim();
-}
-function parseUpgradeConfirmDetail(detail) {
-  const result = {
-    meta: [],
-    warning: null,
-    warningIsLocalModified: false,
-    diffLines: [],
-    diffNotices: [],
-    fileChanges: [],
-    hasDiffSection: false
-  };
-  if (typeof detail !== "string" || !detail.trim()) return result;
-  const marker = BLOCK_SEPARATOR + UPGRADE_DIFF_HEADING + BLOCK_SEPARATOR;
-  const markerIdx = detail.indexOf(marker);
-  const summaryPart = markerIdx === -1 ? detail : detail.slice(0, markerIdx);
-  const diffPart = markerIdx === -1 ? "" : detail.slice(markerIdx + marker.length);
-  result.hasDiffSection = markerIdx !== -1;
-  for (const rawLine of summaryPart.split("\n")) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    if (line.startsWith("> ")) {
-      result.warning = stripInlineMarkdown(line.slice(2));
-      result.warningIsLocalModified = result.warning.startsWith(LOCAL_MODIFIED_WARNING_LABEL);
-      continue;
-    }
-    const bullet = /^-\s+\*\*([^*]+)\*\*[：:]\s*(.+)$/.exec(line);
-    if (bullet) {
-      result.meta.push({ label: bullet[1].trim(), value: stripInlineMarkdown(bullet[2]) });
-    } else if (line.startsWith("- ")) {
-      result.meta.push({ label: "", value: stripInlineMarkdown(line.slice(2)) });
-    }
-  }
-  if (diffPart) {
-    let inDiffFence = null;
-    for (const rawLine of diffPart.split("\n")) {
-      const trimmed = rawLine.trim();
-      if (inDiffFence !== null) {
-        if (trimmed === inDiffFence) {
-          inDiffFence = null;
-        } else if (rawLine.startsWith("@@")) {
-          result.diffLines.push({ kind: "hunk", text: rawLine });
-        } else if (rawLine.startsWith("+")) {
-          result.diffLines.push({ kind: "added", text: rawLine });
-        } else if (rawLine.startsWith("-")) {
-          result.diffLines.push({ kind: "removed", text: rawLine });
-        } else {
-          result.diffLines.push({ kind: "context", text: rawLine });
-        }
-        continue;
-      }
-      const fenceMatch = /^(`{3,})diff\s*$/.exec(trimmed);
-      if (fenceMatch) {
-        inDiffFence = fenceMatch[1];
-        continue;
-      }
-      if (!trimmed || trimmed === RESOURCE_FILES_TITLE) continue;
-      const fileMatch = /^-\s+`([+~-])\s+(.+)`$/.exec(trimmed);
-      if (fileMatch) {
-        result.fileChanges.push({
-          kind: fileMatch[1] === "+" ? "added" : fileMatch[1] === "-" ? "removed" : "modified",
-          path: fileMatch[2]
-        });
-        continue;
-      }
-      result.diffNotices.push(stripInlineMarkdown(trimmed.replace(/^-\s+/, "")));
-    }
-  }
-  return result;
-}
-
-// src/query-tool-rows.ts
 var h2 = React3.createElement;
-var QUERY_ROW_TOOL_NAMES = ["skills_search", "skills_detail"];
+var QUERY_ROW_TOOL_NAMES = ["skills_search"];
+var LEGACY_QUERY_ROW_TOOL_NAMES = ["skills_detail"];
 var ACTION_ROW_TOOL_NAMES = ["skills_install", "skills_toggle", "skills_uninstall", "skills_update"];
-var CHAT_ROW_TOOL_NAMES = [...QUERY_ROW_TOOL_NAMES, ...ACTION_ROW_TOOL_NAMES];
+var CHAT_ROW_TOOL_NAMES = [...QUERY_ROW_TOOL_NAMES, ...LEGACY_QUERY_ROW_TOOL_NAMES, ...ACTION_ROW_TOOL_NAMES];
 var QUERY_TURN_KEY = "skills-manager-query";
 var queryRowLocales = {
   zh: {
@@ -19279,18 +19196,8 @@ var queryRowLocales = {
     "queryEntry.openGit": "\u5230\u300C\u6280\u80FD\u4ED3\u5E93\u300D\u67E5\u770B {name}",
     "queryEntry.openTrash": "\u5230\u300C\u56DE\u6536\u7AD9\u300D\u67E5\u770B {name}",
     "queryEntry.open": "\u6253\u5F00\u6280\u80FD\u7BA1\u7406",
-    "queryEntry.hint": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u5B89\u88C5\u3001\u542F\u505C\u3001\u66F4\u65B0\u6216\u5378\u8F7D\uFF0C\u4E5F\u53EF\u70B9\u51FB\u4E0A\u65B9\u5165\u53E3\u524D\u5F80\u6280\u80FD\u7BA1\u7406\u9875\u9762\u3002",
-    "queryEntry.manual": "\u53EF\u5728\u5BF9\u8BDD\u4E2D\u786E\u8BA4\u6267\u884C\u6280\u80FD\u64CD\u4F5C\uFF0C\u6216\u4ECE\u8BBE\u7F6E\u8FDB\u5165\u300C\u6280\u80FD\u7BA1\u7406\u300D\u9875\u9762\u7BA1\u7406\u3002",
-    "upgradeConfirm.header": "\u5347\u7EA7\u4F01\u4E1A\u6280\u80FD\u786E\u8BA4",
-    "upgradeConfirm.viewDiff": "\u67E5\u770B\u7248\u672C\u5DEE\u5F02",
-    "upgradeConfirm.hideDiff": "\u6536\u8D77\u7248\u672C\u5DEE\u5F02",
-    "upgradeConfirm.diffRegion": "\u7248\u672C\u5DEE\u5F02\u5BF9\u6BD4",
-    "upgradeConfirm.filesTitle": "\u6D89\u53CA\u8D44\u6E90\u6587\u4EF6",
-    "upgradeConfirm.recommended": "\u63A8\u8350",
-    "upgradeConfirm.submit": "\u786E\u8BA4",
-    "upgradeConfirm.cancel": "\u53D6\u6D88",
-    "upgradeConfirm.submitting": "\u63D0\u4EA4\u4E2D\u2026",
-    "upgradeConfirm.close": "\u5173\u95ED"
+    "queryEntry.hint": "\u70B9\u51FB\u4E0A\u65B9\u6280\u80FD\u6216\u524D\u5F80\u300C\u6280\u80FD\u7BA1\u7406\u300D\u9875\u9762\u5B8C\u6210\u5B89\u88C5\u3001\u542F\u505C\u3001\u66F4\u65B0\u6216\u5378\u8F7D\u3002",
+    "queryEntry.manual": "\u53EF\u5728\u8BBE\u7F6E\u4E2D\u8FDB\u5165\u300C\u6280\u80FD\u7BA1\u7406\u300D\u9875\u9762\u7BA1\u7406\u6280\u80FD\u3002"
   },
   en: {
     "queryRow.search": "Search skills",
@@ -19330,18 +19237,8 @@ var queryRowLocales = {
     "queryEntry.openGit": "Open {name} in Skill repositories",
     "queryEntry.openTrash": "Open {name} in Trash",
     "queryEntry.open": "Open Skills Manager",
-    "queryEntry.hint": "You can confirm install, toggle, update or uninstall actions in chat, or open Skills Manager above.",
-    "queryEntry.manual": "Confirm skill actions in chat or open Skills Manager under Settings.",
-    "upgradeConfirm.header": "Confirm enterprise skill upgrade",
-    "upgradeConfirm.viewDiff": "View version diff",
-    "upgradeConfirm.hideDiff": "Hide version diff",
-    "upgradeConfirm.diffRegion": "Version diff",
-    "upgradeConfirm.filesTitle": "Changed resource files",
-    "upgradeConfirm.recommended": "Recommended",
-    "upgradeConfirm.submit": "Confirm",
-    "upgradeConfirm.cancel": "Cancel",
-    "upgradeConfirm.submitting": "Submitting\u2026",
-    "upgradeConfirm.close": "Close"
+    "queryEntry.hint": "Click a skill above or open Skills Manager to install, toggle, update, or uninstall skills.",
+    "queryEntry.manual": "Open Skills Manager under Settings to manage skills."
   }
 };
 var QUERY_ROW_STYLE_ID = "dssm-query-row-style";
@@ -19378,53 +19275,6 @@ button.dssm-qentry-skill:focus-visible{outline:2px solid var(--dsw-alias-border-
 .dssm-qentry-skill[data-state="disabled"] .dssm-qentry-skill-name{color:var(--dsw-alias-label-secondary)}
 .dssm-qentry-more,.dssm-qentry-note,.dssm-qentry-hint{margin:0;color:var(--dsw-alias-label-secondary)}
 .dssm-qentry-more{align-self:center}
-.dssm-qup-frame{padding:6px calc(var(--dsh-composer-side-clearance,0px) + 16px) 10px;display:flex;justify-content:center;box-sizing:border-box}
-.dssm-qup-card{width:100%;max-width:var(--dsh-chat-content-width,768px);max-height:min(74vh,640px);border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-specific-input-major,var(--dsw-alias-bg-layer-2));box-shadow:var(--dsw-elevation-panel,0 4px 20px color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent));border:0.5px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box}
-.dssm-qup-card *{box-sizing:border-box}
-.dssm-qup-head{flex-shrink:0;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 18px 10px 22px;border-bottom:0.5px solid var(--dsw-alias-border-l1)}
-.dssm-qup-head-copy{flex:1;min-width:0}
-.dssm-qup-eyebrow{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary);margin:0 0 4px}
-.dssm-qup-title{margin:0;font-size:15px;font-weight:600;line-height:22px;color:var(--dsw-alias-label-primary);word-break:break-word}
-.dssm-qup-head-actions{flex-shrink:0;display:flex;align-items:center;gap:6px}
-.dssm-qup-close{width:26px;height:26px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1}
-.dssm-qup-close:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dssm-qup-close:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-.dssm-qup-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 22px 8px;display:flex;flex-direction:column;gap:10px}
-.dssm-qup-meta{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:13px;line-height:20px;color:var(--dsw-alias-label-secondary)}
-.dssm-qup-meta-label{font-weight:600;color:var(--dsw-alias-label-primary)}
-.dssm-qup-notice{padding:8px 10px;border-radius:var(--dsw-radius-sm,8px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
-.dssm-qup-notice.is-warning{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);color:var(--dsw-alias-state-warn-primary)}
-.dssm-qup-notice.is-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 45%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,transparent);color:var(--dsw-alias-state-error-primary)}
-.dssm-qup-diff-panel{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:var(--dsw-radius-md,10px);border:0.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1)}
-.dssm-qup-diff-box{max-height:240px;overflow:auto;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-2);font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:12px;line-height:18px}
-.dssm-qup-diff-line{display:flex;gap:8px;padding:1px 10px;white-space:pre-wrap;word-break:break-word;color:var(--dsw-alias-label-primary)}
-.dssm-qup-diff-line.is-hunk{background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent);color:var(--dsw-alias-label-secondary);font-weight:500;padding:3px 10px}
-.dssm-qup-diff-line.is-added{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 14%,transparent);color:var(--dsw-alias-label-primary)}
-.dssm-qup-diff-line.is-removed{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 14%,transparent);color:var(--dsw-alias-label-primary)}
-.dssm-qup-diff-files{display:flex;flex-direction:column;gap:3px;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Consolas,Menlo,monospace);font-size:12px;line-height:18px}
-.dssm-qup-diff-files-title{font-family:inherit;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
-.dssm-qup-diff-file{color:var(--dsw-alias-label-secondary);padding:1px 6px;border-radius:var(--dsw-radius-xs,4px)}
-.dssm-qup-diff-file.is-added{color:var(--dsw-alias-state-success-primary)}
-.dssm-qup-diff-file.is-removed{color:var(--dsw-alias-state-error-primary)}
-.dssm-qup-diff-file.is-modified{color:var(--dsw-alias-state-warn-primary)}
-.dssm-qup-diff-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.dssm-qup-options{display:flex;flex-direction:column;gap:4px}
-.dssm-qup-option{width:100%;display:flex;align-items:flex-start;gap:10px;padding:9px 12px;border:0.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md,10px);background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;transition:background-color 120ms ease,border-color 120ms ease}
-.dssm-qup-option:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-.dssm-qup-option.is-selected{border-color:var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 8%,transparent)}
-.dssm-qup-option:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:1px}
-.dssm-qup-option:disabled{opacity:0.6;cursor:default}
-.dssm-qup-radio{flex-shrink:0;width:15px;height:15px;margin-top:3px;border-radius:999px;corner-shape:round;border:1.5px solid var(--dsw-alias-border-l3);display:inline-flex;align-items:center;justify-content:center}
-.dssm-qup-option.is-selected .dssm-qup-radio{border-color:var(--dsw-alias-state-business-primary)}
-.dssm-qup-radio-dot{width:7px;height:7px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-state-business-primary)}
-.dssm-qup-option-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
-.dssm-qup-option-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.dssm-qup-option-label{font-size:13px;font-weight:600;line-height:20px;color:var(--dsw-alias-label-primary)}
-.dssm-qup-rec-badge{font-size:11px;line-height:16px;padding:0 6px;border-radius:999px;corner-shape:round;background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 14%,transparent);color:var(--dsw-alias-state-business-primary);font-weight:500}
-.dssm-qup-option-desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
-.dssm-qup-footer{flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px 12px 22px;border-top:0.5px solid var(--dsw-alias-border-l1)}
-.dssm-qup-footer-error{flex:1;min-width:0;font-size:12px;line-height:18px;color:var(--dsw-alias-state-error-primary)}
-.dssm-qup-footer-actions{flex-shrink:0;display:flex;align-items:center;gap:8px;margin-left:auto}
 `;
 function ensureQueryRowStyle() {
   if (typeof document === "undefined") return () => {
@@ -19544,7 +19394,9 @@ function queryRowModel(toolName, phase, block, t) {
     }
     return { state: "ok", title: resolvedTitle, summary: text7(meta2.detail) || t("actionRow.succeeded"), items: [], more: 0, notes: [], description: "" };
   }
-  const search2 = toolName !== "skills_detail";
+  const parsedArgs = parsedArgsOf(record);
+  const isDetailMode = toolName === "skills_detail" || parsedArgs?.mode === "detail" || parsedArgs?.mode !== "search" && plain(record.meta) && record.meta.kind === "detail";
+  const search2 = !isDetailMode;
   const title = subject ? t(search2 ? "queryRow.searchTitle" : "queryRow.detailTitle", { name: subject }) : t(search2 ? "queryRow.search" : "queryRow.detail");
   if (phase !== "result") {
     return { state: phase === "preparing" ? "preparing" : "running", title, status: t(phase === "preparing" ? "queryRow.preparing" : "queryRow.running") };
@@ -19754,185 +19606,6 @@ function QueryTurnEntry(props) {
     h2("p", { className: "dssm-qentry-hint" }, t(canOpen ? "queryEntry.hint" : "queryEntry.manual"))
   );
 }
-function selectEnterpriseUpgradeQuestion(pending) {
-  if (!plain(pending) || pending.kind !== "question") return null;
-  if (!Array.isArray(pending.questions) || pending.questions.length !== 1) return null;
-  if (typeof pending.answer !== "function") return null;
-  const item = pending.questions[0];
-  if (!plain(item) || item.id !== UPGRADE_CONFIRM_QUESTION_ID || typeof item.question !== "string") return null;
-  return {
-    pending,
-    item
-  };
-}
-function EnterpriseUpgradeConfirmCard({ matched, t, Button: Button2 = NativeButton }) {
-  const { pending, item } = matched;
-  const allOptions = Array.isArray(item.options) ? item.options : [];
-  const cancelOption = allOptions.find((opt) => opt.label === "\u53D6\u6D88" || opt.label.toLowerCase() === "cancel");
-  const decisionOptions = cancelOption ? allOptions.filter((opt) => opt !== cancelOption) : allOptions;
-  const options = decisionOptions.length > 0 ? decisionOptions : allOptions;
-  const parsed = React3.useMemo(() => parseUpgradeConfirmDetail(item.detail), [item.detail]);
-  const hasDiffContent = parsed.hasDiffSection || parsed.diffLines.length > 0 || parsed.fileChanges.length > 0 || parsed.diffNotices.length > 0;
-  const defaultSelected = parsed.warningIsLocalModified ? "" : options[0]?.label ?? "";
-  const [selected, setSelected] = React3.useState(defaultSelected);
-  const [diffOpen, setDiffOpen] = React3.useState(false);
-  const [busy, setBusy] = React3.useState(false);
-  const [errorText, setErrorText] = React3.useState(null);
-  const cardKey = pending.key ?? item.id;
-  React3.useEffect(() => {
-    setSelected(defaultSelected);
-    setDiffOpen(false);
-    setBusy(false);
-    setErrorText(null);
-  }, [cardKey, defaultSelected]);
-  const submitAnswer = (label) => {
-    if (busy || !label) return;
-    setBusy(true);
-    setErrorText(null);
-    Promise.resolve().then(() => pending.answer({ answers: [{ id: item.id, selected: [label] }] })).catch((caught) => {
-      setBusy(false);
-      setErrorText(caught instanceof Error ? caught.message : String(caught));
-    });
-  };
-  const handleCancel = () => {
-    if (busy) return;
-    if (cancelOption) {
-      submitAnswer(cancelOption.label);
-      return;
-    }
-    if (typeof pending.dismiss === "function") {
-      setBusy(true);
-      setErrorText(null);
-      Promise.resolve().then(() => pending.dismiss()).catch((caught) => {
-        setBusy(false);
-        setErrorText(caught instanceof Error ? caught.message : String(caught));
-      });
-    }
-  };
-  return h2(
-    "div",
-    { className: "dssm-qup-frame", "data-upgrade-confirm": cardKey },
-    h2(
-      "section",
-      { className: "dssm-qup-card", role: "region", "aria-label": item.question, "aria-busy": busy },
-      h2(
-        "div",
-        { className: "dssm-qup-head" },
-        h2(
-          "div",
-          { className: "dssm-qup-head-copy" },
-          h2("p", { className: "dssm-qup-eyebrow" }, item.header || t("upgradeConfirm.header")),
-          h2("h2", { className: "dssm-qup-title" }, item.question)
-        ),
-        h2(
-          "div",
-          { className: "dssm-qup-head-actions" },
-          hasDiffContent ? h2(Button2, {
-            variant: "outline",
-            size: "sm",
-            type: "button",
-            "aria-expanded": diffOpen,
-            disabled: busy,
-            onClick: () => setDiffOpen((prev) => !prev)
-          }, t(diffOpen ? "upgradeConfirm.hideDiff" : "upgradeConfirm.viewDiff")) : null,
-          h2("button", {
-            type: "button",
-            className: "dssm-qup-close",
-            "aria-label": t("upgradeConfirm.close"),
-            title: t("upgradeConfirm.close"),
-            disabled: busy,
-            onClick: handleCancel
-          }, "\xD7")
-        )
-      ),
-      h2(
-        "div",
-        { className: "dssm-qup-body" },
-        parsed.meta.length > 0 ? h2("ul", { className: "dssm-qup-meta" }, parsed.meta.map((row, idx) => h2(
-          "li",
-          { key: idx },
-          row.label ? h2("span", { className: "dssm-qup-meta-label" }, `${row.label}\uFF1A`) : null,
-          row.value
-        ))) : null,
-        parsed.warning ? h2("div", {
-          className: "dssm-qup-notice" + (parsed.warningIsLocalModified ? " is-warning" : ""),
-          role: parsed.warningIsLocalModified ? "alert" : "status"
-        }, parsed.warning) : null,
-        diffOpen ? h2(
-          "div",
-          { className: "dssm-qup-diff-panel", role: "region", "aria-label": t("upgradeConfirm.diffRegion") },
-          parsed.diffLines.length > 0 ? h2(
-            "div",
-            { className: "dssm-qup-diff-box" },
-            parsed.diffLines.map((line, idx) => h2("div", { key: idx, className: `dssm-qup-diff-line is-${line.kind}` }, line.text))
-          ) : null,
-          parsed.diffNotices.map((note, idx) => h2("p", { key: `n-${idx}`, className: "dssm-qup-diff-note" }, note)),
-          parsed.fileChanges.length > 0 ? h2(
-            "div",
-            { className: "dssm-qup-diff-files" },
-            h2("span", { className: "dssm-qup-diff-files-title" }, t("upgradeConfirm.filesTitle")),
-            parsed.fileChanges.map((change, idx) => h2(
-              "div",
-              { key: `${change.kind}-${idx}`, className: `dssm-qup-diff-file is-${change.kind}` },
-              `${change.kind === "added" ? "+" : change.kind === "removed" ? "-" : "~"} ${change.path}`
-            ))
-          ) : null
-        ) : null,
-        h2(
-          "div",
-          { className: "dssm-qup-options", role: "radiogroup", "aria-label": item.question },
-          options.map((opt, idx) => {
-            const isSelected = selected === opt.label;
-            const parsedLabel = splitRecommendedLabel(opt.label);
-            return h2(
-              "button",
-              {
-                key: `${idx}-${opt.label}`,
-                type: "button",
-                role: "radio",
-                "aria-checked": isSelected,
-                disabled: busy,
-                className: "dssm-qup-option" + (isSelected ? " is-selected" : ""),
-                onClick: () => setSelected(opt.label)
-              },
-              h2(
-                "span",
-                { className: "dssm-qup-radio", "aria-hidden": true },
-                isSelected ? h2("span", { className: "dssm-qup-radio-dot" }) : null
-              ),
-              h2(
-                "span",
-                { className: "dssm-qup-option-copy" },
-                h2(
-                  "span",
-                  { className: "dssm-qup-option-head" },
-                  h2("span", { className: "dssm-qup-option-label" }, parsedLabel.text),
-                  parsedLabel.recommended ? h2("span", { className: "dssm-qup-rec-badge" }, t("upgradeConfirm.recommended")) : null
-                ),
-                opt.description ? h2("span", { className: "dssm-qup-option-desc" }, opt.description) : null
-              )
-            );
-          })
-        )
-      ),
-      h2(
-        "div",
-        { className: "dssm-qup-footer" },
-        errorText ? h2("span", { className: "dssm-qup-footer-error", role: "alert" }, errorText) : null,
-        h2(
-          "div",
-          { className: "dssm-qup-footer-actions" },
-          h2(Button2, { variant: "outline", size: "sm", type: "button", disabled: busy, onClick: handleCancel }, t("upgradeConfirm.cancel")),
-          h2(
-            Button2,
-            { variant: "primary", size: "sm", type: "button", disabled: busy || !selected, onClick: () => submitAnswer(selected) },
-            t(busy ? "upgradeConfirm.submitting" : "upgradeConfirm.submit")
-          )
-        )
-      )
-    )
-  );
-}
 function setupQueryToolViews(ctx, options) {
   const disposers = [ensureQueryRowStyle()];
   let released = false;
@@ -19993,24 +19666,6 @@ function setupQueryToolViews(ctx, options) {
       openManager: options.openManager,
       ...options.Button ? { Button: options.Button } : {}
     })));
-  });
-  ctx.slots.inject("conversation.composer", () => {
-    if (released) return void 0;
-    return track(() => ctx.slots.register({
-      name: "conversation.composer",
-      id: UPGRADE_CONFIRM_QUESTION_ID,
-      priority: -1,
-      locale: options.ns,
-      select: (owner) => selectEnterpriseUpgradeQuestion(owner?.pendingInteraction)
-    }, (ownerProps) => {
-      const matched = ownerProps?.matched;
-      if (!matched) return null;
-      return h2(EnterpriseUpgradeConfirmCard, {
-        matched,
-        t,
-        ...options.Button ? { Button: options.Button } : {}
-      });
-    }));
   });
   return release;
 }

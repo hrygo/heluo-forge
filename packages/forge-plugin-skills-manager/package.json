@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Manage local Agent Skills, enterprise and Git skill repositories, and confirmed skill actions in chat",
+  "description": "Manage local Agent Skills, discover enterprise and Git skill repositories, and search skills in chat",
   "icon": "./assets/icon.svg",
   "engines": {
     "dsh": ">=0.3.0-rc.2"

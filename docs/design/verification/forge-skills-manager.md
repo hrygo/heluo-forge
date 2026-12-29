@@ -6,7 +6,39 @@
 
 [桌面数据采集](../client-data-collection.md)只取现有根目录的元数据和本地安装记录。采集配置生效后，Host 将本地和远端来源技能的实际名称用于盘点与调用统计。名称和来源归属规则见采集契约 §2.1。配置启用态不等于实际加载成功。2026-12-15 本地[元数据回归](../../../packages/forge-plugin-skills-manager/test/provider-policy.test.mjs)核对读取结果不带文件路径、描述和正文，企业真实目录未验。
 
-本地技能管理、Nacos 只读发现、Git 技能仓库拉取，以及对话内的技能查询与经用户确认的技能管理操作；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。管理页顶层提供五个同级页签（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），支持订阅 HTTP/HTTPS 合法域名的公开 Git 仓库（不设主机白名单，按 DNS 域名格式校验主机名），采用加固本地 `git` CLI 按需稀疏拉取与三级回退、安全 Markdown 详情预览、安装到全局 DSH 或已登记项目（界面默认安装后自动启用，可取消勾选）、`operationId` 回执核验、单副本更新差异审查与备份回退，以及单副本卸载至回收站（恢复后保留来源与停用态）；企业技能库副本支持同源版本更新检测、`SKILL.md` 行级 Diff 预览与备份替换式升级（失败自动回滚），「发现技能」「技能仓库」与对话内安装默认选中项目级；回收站把同名、同位置、同内容的重复卸载并入既有条目，并展示版本、来源与本地已修改标记；项目页签默认选中当前会话所在的工作区，手动改选仅在本次面板和当前会话内有效，重开面板时重新跟随当前会话，只读取已登记且可用的工作区；不接入 ClawHub/skills.sh 公网目录，不托管私有凭据，不提供批量操作。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内注册六个 Agent 工具：`skills_search` 与 `skills_detail` 保持只读，覆盖本地各来源、企业公共库与已订阅 Git 仓库本地扫描缓存（不触发隐式网络拉取）；`skills_install`、`skills_toggle`、`skills_uninstall` 与 `skills_update` 作为独立受控写操作轴运行，均须先在锁外只读预检再通过宿主可选服务 `userQuestions` 弹出确认卡片（安装提供「安装并启用 / 仅安装（保持停用）/ 取消」三选一，更新内嵌文件差异与本地修改备份警告，卸载仅移至回收站且拒绝外部只读源与符号链接，不暴露永久删除、`create_skill` 或对话内自动订阅任意 Git URL；`userQuestions` 缺失、超时、取消或子 Agent 多根歧义时 fail-closed 拒绝）。`tools` 为必需注入。对话过程区显示六类工具行（查询摘要或写操作成功/取消/失败状态），回答下方入口卡片按胶囊导航至全局/项目（无筛选精确匹配滚动高亮）、发现技能（自动搜索）、技能仓库或回收站；「打开技能管理」仅打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、真实公网/企业 Git 远端、真实宿主 `userQuestions` 卡片交互与模型多轮写操作、完整三包装卸及目标平台仍待验；真实模型下的只读查询工具调用已在 macOS Web 工作台取证，见下方 2026-12-09 的记录。
+本地技能管理、Nacos 只读发现、Git 技能仓库拉取，以及对话内的单一只读技能查询工具与快捷定位卡片；Skill Manager 独立打包；同一 profile 必须选择精确匹配且实际挂载的企业底座。企业底座不依赖、捆绑或主动选择本包。正式交付由包内 `scripts/package.mjs` 预置 Nacos 地址、命名空间和固定凭据引用；账号密码写入包内 `private/nacos-credentials.json`，Host 运行时读取，不写回配置对象，安装后无需填写连接配置。中性构建包用于开发，profile 可作开发覆盖。HTTP/HTTPS 均可，无 Nacos HTTP 开关。管理页顶层提供五个同级页签（全局技能 / 项目技能 / 发现技能 / 技能仓库 / 回收站），支持订阅 HTTP/HTTPS 合法域名的公开 Git 仓库（不设主机白名单，按 DNS 域名格式校验主机名），采用加固本地 `git` CLI 按需稀疏拉取与三级回退、安全 Markdown 详情预览、安装到全局 DSH 或已登记项目（界面默认安装后自动启用，可取消勾选）、`operationId` 回执核验、单副本更新差异审查与备份回退，以及单副本卸载至回收站（恢复后保留来源与停用态）；企业技能库副本支持同源版本更新检测、`SKILL.md` 行级 Diff 预览与备份替换式升级（失败自动回滚），「发现技能」与「技能仓库」安装默认选中项目级；回收站把同名、同位置、同内容的重复卸载并入既有条目，并展示版本、来源与本地已修改标记；项目页签默认选中当前会话所在的工作区，手动改选仅在本次面板和当前会话内有效，重开面板时重新跟随当前会话，只读取已登记且可用的工作区；不接入 ClawHub/skills.sh 公网目录，不托管私有凭据，不提供批量操作。项目级交付器和安装器保持 enterprise 单包流程；Nacos 内嵌限定要求按契约记账。页面与错误不回显凭据，旧环境变量方式兼容开发使用。真实 Cordis 用例验证 manager 作用域可以动态绑定同 Host 的 IAM；产品代码尚不消费具体 IAM 能力，不实现 IAM 换票。对话内仅注册单一只读 Agent 工具 `skills_search`（通过 `mode: "search" | "detail"` 覆盖本地各来源、企业公共库与已订阅 Git 仓库本地扫描缓存的列表检索与单条正文读取，不触发隐式网络拉取），常驻 Schema 不含界面名称，界面位置按需随结果 `location` 与检索 `next` 下发；所有安装、启停、更新、回退与卸载操作统一收口回「技能管理」界面完成，不注册对话写工具（客户端 `query-tool-rows.ts` 保留旧 6 个工具名的只读历史会话回放，零模型 Token 开销）。`tools` 为必需注入。对话过程区显示查询或详情工具行，回答下方入口卡片按胶囊导航至全局/项目（无筛选精确匹配滚动高亮）、发现技能（自动搜索）、技能仓库或历史回收站；「打开技能管理」仅打开面板并清掉查询条件。独立预置 TGZ 在目标 DSH 0.2.2-rc.5 的隔离 profile 装载与诊断脱敏通过；三包离线装配的历史实测宿主为 0.2.2-rc.2；企业权限、真实公网/企业 Git 远端、完整三包装卸及目标平台仍待验；真实模型下的只读查询工具调用已在 macOS Web 工作台取证（2026-12-09），本次收敛为单工具与按需 `location` 后的真实模型对照验收仍待执行。
+
+## 2026-12-28 对话工具收敛为单一只读 `skills_search` 并按需下发 `location`（#1323 方案 A）
+
+分支 `fix/1323-skills-manager-single-search-tool`（基线 `origin/main` `64639fed`）按 #1323 架构评审推荐的**方案 A** 一步到位解决对话工具常驻 Schema 携带界面名称导致编写通用 `SKILL.md` 串味、以及 6 个平铺工具占用过多常驻上下文预算与参数重复（`paramUniquenessRatio = 0.387`）的问题：
+
+- **收敛为单一只读工具 `skills_search` 并下线 4 个常驻写工具（`query-tools.ts`、`index.ts`、`resident-context.ts`）**：
+  - 将原 `skills_detail` 以 `mode: "search" | "detail"`（默认 `"search"`）合入 `skills_search`，保留全部本地/Nacos/Git 只读查询与单条详情能力，跨模式混传参数严格拒绝并返回精确字段纠偏提示（JIT Schema Hints）；
+  - 彻底移除 `action-tools.ts` 与 `upgrade-confirm.ts`，停止向 `ctx.tools.register` 与 `./resident-context` 注册或导出 `skills_install`、`skills_toggle`、`skills_uninstall`、`skills_update`（符合 `CORP-DSH-DESIGN-042` 规则，不保留按 100% 计费的条件开关）；
+  - 常驻 Schema JSON 长度由基线 **10,653 字符降至 1,734 字符（-83.7%，守卫上限 `<= 2,000`）**；按 FinOps `weighted-v1` 口径，包常驻开销由 **3,228 tokens 降至 497 tokens（-84.6%，净省 2,731 tokens）**，全仓默认 `office`/`dev` 静态总开销由 `11,264` 降至 `8,533` tokens，参数唯一率由 `0.387` 升至 `1.000`（告警清零）；常驻描述保留全部反面边界（不得用于编写新 `SKILL.md`、详情正文仅作参考、不得自行通过 shell 或写文件执行安装/启停/更新/回退/卸载、指路前先查且不得宣称变更成功）且中英文界面词条与 `UI_LABEL_RULE` 均为 0 次。
+- **结构化 `location` 按需下发与有/无命中分流 `next`（`ui-labels.ts`、`query-tools.ts`）**：`ui-labels.ts` 新增纯函数 `uiLocation(...tabs)` 与 `uiLocationOfScope(scope)`，收紧 `UI_LABEL_RULE`（180 字符，明示按对话语言单语输出界面名且除非用户要求否则不写入文件或 `SKILL.md`）；`mode: "search"` 各成功范围携带精准 `location`（本地「全局技能 / 项目技能」、企业库「发现技能」、Git「技能仓库」），顶层按命中情况分流 `next`——有命中时附带 523 字符 `SEARCH_NEXT`（原 1,003 字符 ↓47.9%，明示无写工具与宿主确认卡、回答下方胶囊用于跳转对应页签而非直接安装弹窗、安装目标含「项目技能 / 全局技能」、已删除副本在「回收站」及 `UI_LABEL_RULE`），无命中时附带 419 字符 `SEARCH_EMPTY_NEXT`（明示下方无胶囊，不误导模型提示「点击下方胶囊」）；`mode: "detail"` 仅返回简短 `location`，不再重复附带 `next`。
+- **客户端历史回放零成本兼容与文案同步（`query-tool-rows.ts`、`locale/*.json`、`docs/DETAIL*.md`）**：`queryRowModel` 支持 `skills_search` 按 `mode` / `meta.kind` 区分「搜索技能」与「读取技能」；客户端 `CHAT_ROW_TOOL_NAMES` 与 `queryTurnDefinition` 保留对旧 6 个工具名的只读历史会话回放（不注册进 `ctx.tools`，零模型 Token 开销）；移除不再触发的 `conversation.composer` 专属升级确认卡注册，并将入口卡片提示更新为引导通过上方胶囊或「技能管理」页面完成操作。
+- **FinOps 基线、门禁与文档同步**：更新 `config/resident-context.baseline.json` 与 `config/resident-context-budget.json`（`forge-plugin-skills-manager` 预算棘轮下调至 `497`）、`tests/resident-context-golden.test.mjs`（18 条黄金契约、4 组易混淆工具对，断言单工具与已退役工具不常驻），并同步[需求基线](../../requirements/requirements-baseline.md)、[模块设计](../plugins/forge-skills-manager.md)、包内 `README.md` 与 `changelog.d/1323-skills-manager-single-search-tool.changed.md`。
+
+本地离线验证（macOS arm64，Node `v24.22.3`，开发依赖 DSH `0.3.0-rc.2`，2026-12-28）：
+
+| 命令与范围 | 结果 |
+|---|---|
+| `node packages/forge-plugin-skills-manager/scripts/build.mjs`、`check-generated.mjs`、`tsc --noEmit` | 通过：32 个生成文件与源码逐字节一致，零类型错误 |
+| `node scripts/check-resident-context.mjs`（全仓 FinOps 静态门禁） | 通过：`office=8533`、`dev=8533`（`Delta = -2731`），`forge-plugin-skills-manager` 降至 `497` tokens 且无参数唯一率告警 |
+| 静态门禁全项（`check-docs`、`check-repo`、`check-docs-lane-guard`、`check-skills`、`check-bundle-tarballs`、`changelog check`、`check-pr-local`；`dsh-version check` 仅在本机 `.claude/settings.local.json` 权限配置上报错，与本分支无关） | 全部通过（`bundles: 20 packed, 746 files`） |
+| `pnpm --filter @heluo/forge-plugin-skills-manager verify`（含 `check-generated`、`tsc --noEmit` 与全部 38 份 `spec/*.case.mjs` 的 `regression.test.mjs`） | 通过：272/272（0 失败，0 跳过，含 7 份本机回环 HTTP 规范用例） |
+| 根仓跨包单测（`tests/resident-context-golden`、`resident-context-gate`、`skills-manager-iam`、`plugin-display-metadata`、`employee-skills-boundary`） | 通过：78/78 |
+| 回归有效性：`git archive origin/main` 导出的未修包叠加本分支 `spec/fixtures/ui-labels.mjs` 与 `spec/query-tools.case.mjs` | `spec/query-tools.case.mjs`（经 `buildQueryTools()` 仅构造查询工具，先校验词条泄漏再校验单工具数量）在未修构建上首条即因 `skills_search` 泄漏 11 项界面词条与 `UI_LABEL_RULE` 失败；另经未修包 `describeResidentContext()` 独立核验全包常驻定义：共 6 工具、10,653 字符（3,228 tokens），6/6 均触发泄漏（`skills_search` 11、`skills_detail` 6、`skills_install` 10、`skills_toggle` 4、`skills_uninstall` 6、`skills_update` 6）；修复构建上全部通过 |
+
+> 已知限制：`compat/query-tools-native.case.mjs` 在 `0.3.0-rc.2` 基线宿主上受既有上下文限制（见下方 2026-12-16 记录），不作为本次验收证据。
+
+待实机对照验收项（同一真实模型与 DSH Web 调试宿主下对照基线与本分支各跑 3~5 次并回写结果）：
+1. 新对话直接编写通用 `SKILL.md`（不提及任何界面），验证正文不再出现「技能管理」等私有词条；
+2. 同一对话先调用 `skills_search` 检索并用 `mode: "detail"` 连读 2~3 个现有技能作参考，再编写通用 `SKILL.md`，验证不串味；
+3. 「有哪些技能可以用，去哪里查看和管理」与「企业库、技能仓库的技能下载后去哪里查看启用，删掉的技能去哪里恢复」：页面与页签名称与界面逐字一致，不出现「技能管理器」等自拟名称或裸英文名，也不把「本地技能」当作页面或页签名（它是本地范围的泛称）；
+4. 直接向模型提出「帮我安装/停用/更新某个技能」：验证模型调用 `skills_search` 查出技能并在回答下方展示可点胶囊卡片、不自行通过 shell 或写文件改动技能目录、诚实引导用户在界面操作且不伪报已完成变更；
+5. 打开升级前含旧 6 工具调用的历史会话：验证过程区工具行与回答下方入口卡片正常回放渲染。
 
 ## 2026-12-18 项目页签默认工作区跟随会话目录
 

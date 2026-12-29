@@ -21,7 +21,7 @@
     }
   },
   "packageBudgets": {
-    "forge-plugin-skills-manager": 3228,
+    "forge-plugin-skills-manager": 497,
     "forge-plugin-gitee": 4485,
     "forge-plugin-devops": 1698,
     "forge-plugin-devops-workbench": 7056,

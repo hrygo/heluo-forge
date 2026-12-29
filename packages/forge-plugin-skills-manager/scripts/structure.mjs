@@ -24,13 +24,12 @@ const factories = {
   installSkillInventory: ['providers.ts', 'index.ts'],
   installHttp: ['http.ts', 'index.ts'],
   installQueryTools: ['query-tools.ts', 'index.ts'],
-  installActionTools: ['action-tools.ts', 'index.ts'],
   createClientOperations: ['client-operations.ts', 'client.ts'],
   createManagerNavigation: ['manager-navigation.ts', 'client.ts'],
 };
 /** The only calls the assembly may make as statements, in the order a real host proves them: a live manager route implies the chat tools registered. */
-const installers = ['installSkillInventory', 'installHttp', 'installQueryTools', 'installActionTools'];
-const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'upgrade-confirm.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'git-repos-ui.ts': '4', 'git-repos-styles.ts': '4', 'query-tool-rows.ts': '4' };
+const installers = ['installSkillInventory', 'installHttp', 'installQueryTools'];
+const moduleSections = { 'api-errors.ts': '1', 'api-base.ts': '1', 'client-operations.ts': '3', 'manager-navigation.ts': '3', 'nacos-ui.ts': '4', 'nacos-detail.ts': '4', 'git-repos-ui.ts': '4', 'git-repos-styles.ts': '4', 'query-tool-rows.ts': '4' };
 
 const runtimeImport = statement => !statement.importClause?.isTypeOnly &&
   (!statement.importClause?.namedBindings || !ts.isNamedImports(statement.importClause.namedBindings) ||
@@ -123,8 +122,7 @@ export function structuralProblems(files) {
   }
   for (const statement of entry.statements) if (ts.isFunctionDeclaration(statement) && statement.name?.text === 'apply') checkAssembly(statement.body);
   if (installed.includes('installQueryTools') && installed.includes('installHttp') && installed.indexOf('installQueryTools') > installed.indexOf('installHttp')) errors.push('entry installs routes before chat query tools');
-  if (installed.includes('installActionTools') && installed.includes('installHttp') && installed.indexOf('installActionTools') > installed.indexOf('installHttp')) errors.push('entry installs routes before chat action tools');
-  const axes = ['core.ts', 'installations.ts', 'nacos.ts', 'git-repos.ts', 'providers.ts', 'http.ts', 'query-tools.ts', 'action-tools.ts'];
+  const axes = ['core.ts', 'installations.ts', 'nacos.ts', 'git-repos.ts', 'providers.ts', 'http.ts', 'query-tools.ts'];
   const factoryCalls = new Map();
   for (const [path, source] of graph.sources) {
     const file = path.slice(1);
