@@ -234,6 +234,16 @@ test("search mode rejects the enterprise and git source values and points at sco
     assert.match(outcome.detail, new RegExp(`scope: "${scope}"`, "u"), "the hint names the scope that replaces the misused source");
     assert.equal(h.calls.state.length + h.calls.list.length, 0, "rejected before any read");
   }
+  for (const [args, scope] of [[{ scope: "enterprise", source: "enterprise" }, "enterprise"], [{ scope: "enterprise", source: "dsh" }, "enterprise"], [{ scope: "git", source: "git" }, "git"]]) {
+    const h = harness({ snapshot: catalog });
+    const outcome = await h.search.execute(args, exec());
+    assert.equal(outcome.ok, false, JSON.stringify(args));
+    assert.equal(outcome.reason, INVALID);
+    assert.equal(outcome.params.field, "source");
+    assert.match(outcome.detail, new RegExp(`scope 为 "${scope}" 时不要传 source`, "u"), "tells the model to omit source instead of suggesting a local source key");
+    assert.doesNotMatch(outcome.detail, /例如 dsh/u);
+    assert.equal(h.calls.state.length + h.calls.list.length, 0, "rejected before any read");
+  }
 });
 
 test("arguments are admitted by a fixed character set: paths, unknown fields and bad enums are rejected before any read", async () => {
@@ -261,6 +271,11 @@ test("arguments are admitted by a fixed character set: paths, unknown fields and
   assert.equal(crossModeDetail.reason, INVALID);
   assert.equal(crossModeDetail.params.field, "query");
   assert.match(crossModeDetail.detail, /mode: "search"/u, "passing search-only field in detail mode gives JIT schema hint");
+  const detailWithScope = await harness().search.execute({ mode: "detail", name: "test-ai-skill", scope: "enterprise", version: "1.0.0" }, exec());
+  assert.equal(detailWithScope.reason, INVALID);
+  assert.equal(detailWithScope.params.field, "scope");
+  assert.match(detailWithScope.detail, /改传 source/u, "passing scope in detail mode points directly at source");
+  assert.match(detailWithScope.detail, /mode: "search"/u);
 
   for (const [args, field] of [
     [{}, "name"], [{ name: 1 }, "name"], [{ name: "" }, "name"], [{ name: " x" }, "name"], [{ name: "." }, "name"], [{ name: ".." }, "name"],
@@ -400,9 +415,10 @@ test("search returns unified read-only next guidance and scope locations; detail
   }
   assert.equal(new Set(nonEmptyOutcomes.map(outcome => outcome.next)).size, 1, "one concise guidance serves every non-empty search success");
 
-  // 空结果不展示胶囊，返回更短的空结果指引且不得误导模型提示「点击下方胶囊」。
+  // 空结果不假设整轮都没有胶囊（同轮其他调用可能命中），返回更短的空结果指引且不得误导模型提示「点击下方胶囊」或断言「下方不会显示胶囊」。
   assert.equal(emptySearch.ok, true);
-  assert.match(emptySearch.next, /Read-only \(no write tool or host confirmation card; no skill pill is shown below\)/u);
+  assert.match(emptySearch.next, /Read-only \(no write tool or host confirmation card; no matches in this call, though another search in this turn may still show pills below\)/u);
+  assert.doesNotMatch(emptySearch.next, /no skill pill is shown below/u);
   assert.doesNotMatch(emptySearch.next, /click the skill pill/u);
   assert.match(emptySearch.next, /never claim a change happened/u);
   for (const key of ["project", "global", "trash"]) {

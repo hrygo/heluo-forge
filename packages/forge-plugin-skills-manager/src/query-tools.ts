@@ -263,8 +263,8 @@ const SEARCH_DESCRIPTION =
   "Do NOT install, toggle, update, rollback, or uninstall skills yourself (no shell/file writes); users do that in the app UI — call this first for exact page/tab labels and never claim a change occurred.";
 /** 仅随 skills_search 有命中时的列表检索成功结果返回的只读提示与界面词条指引。 */
 const SEARCH_NEXT = `Read-only (no write tool or host confirmation card). Tell the user to click the skill pill below the answer (which opens the location tab, not an install dialog) or open that tab to install (into ${uiLabel("project")} or ${uiLabel("global")}), toggle, update, rollback, or uninstall (deleted in ${uiLabel("trash")}); never claim a change happened. ${UI_LABEL_RULE}`;
-/** 列表检索成功但无命中时的精简指引：不提示不存在的快捷胶囊，仍告知只读边界、安装目标页签与回收站。 */
-const SEARCH_EMPTY_NEXT = `Read-only (no write tool or host confirmation card; no skill pill is shown below). Direct the user to the location tab (install into ${uiLabel("project")} or ${uiLabel("global")}; deleted in ${uiLabel("trash")}); never claim a change happened. ${UI_LABEL_RULE}`;
+/** 列表检索成功但无命中时的精简指引：仅说明本次调用无命中（避免同轮另一次调用有命中时误导模型称「下方没有胶囊」），仍告知只读边界、安装目标页签与回收站。 */
+const SEARCH_EMPTY_NEXT = `Read-only (no write tool or host confirmation card; no matches in this call, though another search in this turn may still show pills below). Direct the user to the location tab (install into ${uiLabel("project")} or ${uiLabel("global")}; deleted in ${uiLabel("trash")}); never claim a change happened. ${UI_LABEL_RULE}`;
 const ROW_ITEMS = 5;
 
 const plain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -307,10 +307,13 @@ function readSearch(args: Record<string, unknown>): Read<SearchArgs> {
   if (query !== undefined && (resolvedScope === ENTERPRISE || resolvedScope === "all") && (query as string).length > MAX_ENTERPRISE_QUERY_LENGTH) {
     return { ok: false, failure: invalid("query", `包含企业库范围时 query 必须是不超过 ${MAX_ENTERPRISE_QUERY_LENGTH} 个字符、不含控制字符的文本`) };
   }
-  if (source !== undefined && (source === ENTERPRISE || source === GIT) && resolvedScope !== ENTERPRISE && resolvedScope !== GIT) {
+  if (source !== undefined && (resolvedScope === ENTERPRISE || resolvedScope === GIT)) {
+    return { ok: false, failure: invalid("source", `scope 为 "${resolvedScope}" 时不要传 source；source 只用于筛选本地来源`) };
+  }
+  if (source !== undefined && (source === ENTERPRISE || source === GIT)) {
     return { ok: false, failure: invalid("source", `列表检索的 source 只接受本地来源键；检索企业库或技能仓库请改传 scope: "${source}"`) };
   }
-  if (source !== undefined && (resolvedScope === ENTERPRISE || resolvedScope === GIT || !validSourceKey(source))) {
+  if (source !== undefined && !validSourceKey(source)) {
     return { ok: false, failure: invalid("source", "source 必须是本地来源键，例如 dsh、agents、codex、claude、project-dsh:<id> 或 custom:<id>") };
   }
   if (state !== undefined && (resolvedScope === ENTERPRISE || resolvedScope === GIT || (state !== "enabled" && state !== "disabled"))) {
@@ -337,6 +340,12 @@ function readSearch(args: Record<string, unknown>): Read<SearchArgs> {
 function readDetail(args: Record<string, unknown>): Read<DetailArgs> {
   const unknownKey = Object.keys(args).find(key => !DETAIL_KEYS.includes(key));
   if (unknownKey !== undefined) {
+    if (unknownKey === "scope") {
+      return {
+        ok: false,
+        failure: invalid("scope", 'mode 为 "detail" 时不接受 scope；读取详情指定来源请改传 source（本地来源键、"enterprise" 或 "git"），列表检索请使用 mode: "search"'),
+      };
+    }
     if (SEARCH_ONLY_KEYS.includes(unknownKey)) {
       return {
         ok: false,
