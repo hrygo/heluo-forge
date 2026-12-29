@@ -285,6 +285,7 @@ export function createSignOut(env) {
     // 下一个账号读不到上一账号的任何字段。
     await dropIdentityProfile?.(grant ?? ctx.lastGrant);
     grants.clearProfile();
+    gateway.resetClaimState?.();
     // Three states stay distinct: confirmed, rejected, and unconfirmed.
     const nextError = revocation === 'failed' ? 'IAM_REVOCATION_FAILED'
       : revocation === 'unknown' ? 'IAM_REVOCATION_UNKNOWN' : null;

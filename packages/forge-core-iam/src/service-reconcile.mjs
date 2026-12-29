@@ -467,7 +467,11 @@ export function createReconciler(env) {
         const adopted = record.grant;
         void hydrateIdentityProfile(adopted).then((hydrated) => {
           if (hydrated && ctx.lastGrant === adopted && !ctx.disposed) ctx.notify();
-        }).catch(() => {});
+        }).catch(() => {}).finally(() => {
+          if (ctx.lastGrant === adopted && ctx.state === 'ready' && !ctx.disposed) gateway.scheduleAutoClaim?.();
+        });
+      } else if (ctx.lastGrant === record.grant && ctx.state === 'ready' && !ctx.disposed) {
+        gateway.scheduleAutoClaim?.();
       }
       const renewAt = retry?.renewAt != null && isDeepStrictEqual(retry.grant, record.grant) ? retry.renewAt : null;
       // A cold observer can confirm an unsent attempt with no saved timer.
@@ -520,6 +524,7 @@ export function createReconciler(env) {
     // requires a separate decision and does not make it safe to consume.
     await syncFromStore();
     await gateway.load({ force: true });
+    if (ctx.state === 'ready' && !ctx.disposed) gateway.scheduleAutoClaim?.();
     return ctx.view();
   }
 

@@ -425,7 +425,10 @@ export function createSignIn(env) {
             if (!ctx.disposed && ctx.lastGrant === grant && ctx.state === 'ready'
               && grants.identityProfile?.profile) ctx.notify();
           })
-          .catch(() => { /* the next background sync carries the profile instead */ });
+          .catch(() => { /* the next background sync carries the profile instead */ })
+          .finally(() => { gateway.scheduleAutoClaim?.(); });
+      } else {
+        gateway.scheduleAutoClaim?.();
       }
       // 画像落盘安排在成功发布之后（评审 P2）：SQLite 锁等待不得消耗登录
       // 尝试的剩余时间。persistIdentityProfile 在写入时刻自行校验会话仍有效，

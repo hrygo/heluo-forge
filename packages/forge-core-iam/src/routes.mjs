@@ -638,6 +638,21 @@ export function createIamRoutes(service, { callbackPath = '/iam/callback', getOr
         return methodNotAllowed(res, 'GET, PUT, DELETE');
       }
 
+      if (url.pathname === '/api/forge-iam/credential/claim') {
+        if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
+        if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });
+        if (typeof service.claimGatewayCredential !== 'function') {
+          return sendJson(res, 501, { error: { code: 'IAM_NOT_IMPLEMENTED' } });
+        }
+        try {
+          const result = await service.claimGatewayCredential({ manual: true });
+          return sendJson(res, 200, { claimed: Boolean(result?.claimed), ...(result?.skipped ? { skipped: result.skipped } : {}), view: result?.view ?? service.getView() });
+        } catch (error) {
+          const status = ERROR_STATUS[error?.code] ?? 500;
+          return sendJson(res, status, { ...errorBody(error), view: service.getView() });
+        }
+      }
+
       if (url.pathname === '/api/forge-iam/sign-in') {
         if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
         if (!hasMutationHeader(req)) return sendJson(res, 403, { error: { code: 'IAM_REQUEST_HEADER_REQUIRED' } });

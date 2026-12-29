@@ -408,6 +408,10 @@
             "gatewayConsoleUrl": {
               "type": "string",
               "description": "开发测试网申请个人 Key 的控制台地址，分网时必填；与 plugin.iam.dev.managedModels.baseURL 一起选用"
+            },
+            "gatewayClaimUrl": {
+              "type": "string",
+              "description": "开发测试网自动换票服务地址，可选，默认仅允许 https；与 plugin.iam.dev.managedModels.baseURL 一起选用"
             }
           },
           "additionalProperties": false
@@ -428,6 +432,10 @@
             "gatewayConsoleUrl": {
               "type": "string",
               "description": "办公网申请个人 Key 的控制台地址，分网时必填；与 plugin.iam.office.managedModels.baseURL 一起选用"
+            },
+            "gatewayClaimUrl": {
+              "type": "string",
+              "description": "办公网自动换票服务地址，可选，默认仅允许 https；与 plugin.iam.office.managedModels.baseURL 一起选用"
             }
           },
           "additionalProperties": false
@@ -459,6 +467,10 @@
         "gatewayCredentialGuideUrl": {
           "type": "string",
           "description": "创建个人网关凭证的操作教程地址，可选，供用户在客户端查看获取 Key 的指引"
+        },
+        "gatewayClaimUrl": {
+          "type": "string",
+          "description": "两网共用的自动换票服务地址（根地址或完整接口地址，默认拼接 /v1/keys/claim），可选，默认仅允许 https；内网明文 http 需设 plugin.iam.allowInsecureHttp=true；按网络配置时留空"
         },
         "gatewayResource": {
           "type": "string",

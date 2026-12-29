@@ -203,6 +203,18 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'private', kind: 'url', required: false,
         description: '创建个人网关凭证的操作教程地址，可选，供用户在客户端查看获取 Key 的指引',
       },
+      gatewayClaimUrl: {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '两网共用的自动换票服务地址（根地址或完整接口地址，默认拼接 /v1/keys/claim），可选，默认仅允许 https；内网明文 http 需设 plugin.iam.allowInsecureHttp=true；按网络配置时留空',
+      },
+      'dev.gatewayClaimUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '开发测试网自动换票服务地址，可选，默认仅允许 https；与 plugin.iam.dev.managedModels.baseURL 一起选用',
+      },
+      'office.gatewayClaimUrl': {
+        sensitivity: 'private', kind: 'url', required: false,
+        description: '办公网自动换票服务地址，可选，默认仅允许 https；与 plugin.iam.office.managedModels.baseURL 一起选用',
+      },
       gatewayResource: {
         sensitivity: 'private', kind: 'text', required: false,
         description: 'RFC 8707 resource 参数，可选，须为非空字符串；IAM 6.0.3 不支持，保持不设',

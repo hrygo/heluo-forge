@@ -68,6 +68,8 @@ export const CONFIG_FIELDS = [
   'gatewayResource',
   'gatewayConsoleUrl',
   'gatewayCredentialGuideUrl',
+  'gatewayClaimUrl',
+  'gatewayClaimTimeoutMs',
   'iamTokenHeader',
   'consumerTypeHeader',
   'consumerType',
@@ -99,6 +101,7 @@ const STRING_FIELDS = [
   'gatewayResource',
   'gatewayConsoleUrl',
   'gatewayCredentialGuideUrl',
+  'gatewayClaimUrl',
   'defaultProvider',
   'defaultModel',
 ];
@@ -134,6 +137,8 @@ const DEFAULTS = {
   gatewayResource: '',
   gatewayConsoleUrl: '',
   gatewayCredentialGuideUrl: '',
+  gatewayClaimUrl: '',
+  gatewayClaimTimeoutMs: 120_000,
   // Gateway identity headers stay configurable so the AIGS switch is a config
   // change; the defaults are the values the deployed gateway accepts today.
   iamTokenHeader: DEFAULT_IAM_TOKEN_HEADER,
@@ -170,7 +175,12 @@ function validGatewayLink(input) {
   return typeof input === 'string' && url !== null && !url.username && !url.password;
 }
 
-// Only these two fields vary by installation. Never let a network block override
+function validGatewayClaimUrl(input) {
+  const url = parseHttpUrl(input);
+  return typeof input === 'string' && url !== null && !url.username && !url.password && !url.search && !url.hash;
+}
+
+// Only gateway/claim endpoints vary by installation. Never let a network block override
 // identity, provider or credential settings. Check both networks before selection.
 export function validateGatewayZones(source) {
   const issues = [];
@@ -178,10 +188,14 @@ export function validateGatewayZones(source) {
   const conflict = 'global and per-network gateway settings cannot be combined';
   if (Object.hasOwn(source, 'managedModels')) issues.push({ path: ['managedModels', 'baseURL'], message: conflict });
   if (Object.hasOwn(source, 'gatewayConsoleUrl')) issues.push(issue('gatewayConsoleUrl', conflict));
+  const hasZonedClaimUrl = NETWORK_ZONE_IDS.some(zone => isPlainObject(source[zone]) && Object.hasOwn(source[zone], 'gatewayClaimUrl') && source[zone].gatewayClaimUrl !== undefined && source[zone].gatewayClaimUrl !== '');
+  if (hasZonedClaimUrl && Object.hasOwn(source, 'gatewayClaimUrl') && source.gatewayClaimUrl !== undefined && source.gatewayClaimUrl !== '') {
+    issues.push(issue('gatewayClaimUrl', conflict));
+  }
   for (const zone of NETWORK_ZONE_IDS) {
     const group = source[zone] === undefined ? {} : source[zone];
-    if (!isPlainObject(group) || Object.keys(group).some(key => key !== 'managedModels' && key !== 'gatewayConsoleUrl')) {
-      issues.push(issue(zone, 'a network must contain only managedModels and gatewayConsoleUrl'));
+    if (!isPlainObject(group) || Object.keys(group).some(key => key !== 'managedModels' && key !== 'gatewayConsoleUrl' && key !== 'gatewayClaimUrl')) {
+      issues.push(issue(zone, 'a network must contain only managedModels, gatewayConsoleUrl and optional gatewayClaimUrl'));
       continue;
     }
     const models = validateManagedModels(group.managedModels);
@@ -191,7 +205,15 @@ export function validateGatewayZones(source) {
     if (!validGatewayLink(group.gatewayConsoleUrl)) {
       issues.push({ path: [zone, 'gatewayConsoleUrl'], message: 'a gateway console HTTP or HTTPS URL without userinfo is required' });
     }
-    value[zone] = { managedModels: models.value, gatewayConsoleUrl: group.gatewayConsoleUrl };
+    const zoneConfig = { managedModels: models.value, gatewayConsoleUrl: group.gatewayConsoleUrl };
+    if (group.gatewayClaimUrl !== undefined && group.gatewayClaimUrl !== null && group.gatewayClaimUrl !== '') {
+      if (!validGatewayClaimUrl(group.gatewayClaimUrl)) {
+        issues.push({ path: [zone, 'gatewayClaimUrl'], message: 'a gateway claim HTTP or HTTPS URL without userinfo, query or fragment is required' });
+      } else {
+        zoneConfig.gatewayClaimUrl = group.gatewayClaimUrl.replace(/\/+$/u, '');
+      }
+    }
+    value[zone] = zoneConfig;
   }
   return issues.length ? { issues } : { value };
 }
@@ -409,6 +431,22 @@ export function validateConfig(input) {
     if (!value[field]) continue;
     if (!validGatewayLink(value[field])) {
       issues.push(issue(field, `${field} must be an absolute HTTP or HTTPS URL without userinfo`));
+    }
+  }
+
+  if (value.gatewayClaimUrl) {
+    if (!validGatewayClaimUrl(value.gatewayClaimUrl)) {
+      issues.push(issue('gatewayClaimUrl', 'gatewayClaimUrl must be an absolute HTTP or HTTPS URL without userinfo, query or fragment'));
+    } else {
+      value.gatewayClaimUrl = value.gatewayClaimUrl.replace(/\/+$/u, '');
+    }
+  }
+
+  if (source.gatewayClaimTimeoutMs !== undefined && source.gatewayClaimTimeoutMs !== null) {
+    if (!Number.isInteger(source.gatewayClaimTimeoutMs) || source.gatewayClaimTimeoutMs < 1_000 || source.gatewayClaimTimeoutMs > 300_000) {
+      issues.push(issue('gatewayClaimTimeoutMs', 'gatewayClaimTimeoutMs must be an integer between 1000 and 300000'));
+    } else {
+      value.gatewayClaimTimeoutMs = source.gatewayClaimTimeoutMs;
     }
   }
 

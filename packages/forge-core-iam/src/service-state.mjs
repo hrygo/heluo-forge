@@ -29,6 +29,7 @@ export function createServiceState(env) {
     monotonic,
     logRenewal,
     getGatewaySummary,
+    getGatewayClaim,
     getMetadataIssuer,
     isRefreshRefused,
     scheduleReconcile,
@@ -133,6 +134,7 @@ export function createServiceState(env) {
       renewal: lastGrant ? (renewable ? 'available' : 'unavailable') : 'none',
       refreshExpiresAt: summary.refreshExpiresAt ?? null,
       gatewayCredential: gateway,
+      gatewayClaim: getGatewayClaim?.() ?? null,
       gatewayConsoleUrl: config.gatewayConsoleUrl || null,
       gatewayCredentialGuideUrl: config.gatewayCredentialGuideUrl || null,
       modelAccess: {
