@@ -4498,9 +4498,15 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
           return;
         }
         if (kindImage || kindPdf) {
+          const respMime = String(res.headers?.get?.("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
+          if (respMime && (kindPdf && respMime !== "application/pdf" || kindImage && !respMime.startsWith("image/"))) {
+            if (!cancelled) {
+              setErrorText("\u8BE5\u9644\u4EF6\u5185\u5BB9\u4E0E\u58F0\u660E\u683C\u5F0F\u4E0D\u7B26\uFF0C\u5DF2\u51FA\u4E8E\u5B89\u5168\u7B56\u7565\u62E6\u622A\u9884\u89C8\uFF0C\u8BF7\u786E\u8BA4\u6765\u6E90\u540E\u4E0B\u8F7D\u3002");
+            }
+            return;
+          }
           const rawBlob = await res.blob();
           if (cancelled) return;
-          const respMime = String(res.headers?.get?.("content-type") ?? "").split(";", 1)[0].trim().toLowerCase();
           const targetMime = kindPdf ? "application/pdf" : respMime && respMime !== "application/octet-stream" && respMime.startsWith("image/") ? respMime : mime.startsWith("image/") ? mime : "";
           const typedBlob = targetMime && (!rawBlob.type || rawBlob.type === "application/octet-stream" || rawBlob.type !== targetMime) ? new Blob([rawBlob], { type: targetMime }) : rawBlob;
           createdObjectUrl = URL.createObjectURL(typedBlob);
@@ -4638,13 +4644,20 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
             alt: attachment.fileName,
             style: { width: `${zoom}%` }
           }
-        ) : isPdf && blobUrl ? /* @__PURE__ */ jsx(
-          "iframe",
-          {
-            className: "fmail-lightbox-pdf",
-            title: attachment.fileName,
-            src: blobUrl
-          }
+        ) : isPdf && blobUrl ? (
+          // Intentionally omit `sandbox` on the PDF viewer iframe: Chromium/Electron's built-in
+          // MimeHandlerView blocks blob: PDFs inside opaque-origin sandboxed frames, while
+          // `allow-scripts allow-same-origin` would neutralize sandboxing. Defense-in-depth relies
+          // on Host %PDF magic-byte + active-markup checks, Client Content-Type check, and forced Blob MIME.
+          /* @__PURE__ */ jsx(
+            "iframe",
+            {
+              className: "fmail-lightbox-pdf",
+              title: attachment.fileName,
+              src: blobUrl,
+              referrerPolicy: "no-referrer"
+            }
+          )
         ) : textContent !== null ? /* @__PURE__ */ jsx("pre", { className: "fmail-lightbox-text", children: textContent }) : null })
       ] })
     }

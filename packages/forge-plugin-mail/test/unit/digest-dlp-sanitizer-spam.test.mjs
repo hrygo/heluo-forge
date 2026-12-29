@@ -8,6 +8,7 @@ import { evaluateDraftDlp } from '../../src/domain/dlp.mjs';
 import {
   extractPlainTextFromHtml,
   needsSanitizedHtmlUpgrade,
+  needsStrictEnforcement,
   SANDBOX_CSP,
   sanitizeEmailHtml,
   upgradeSanitizedEmailHtml,
@@ -253,6 +254,40 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   const spoofedRaw = sanitizeEmailHtml('<span data-fmail-blocked-img="1">spoof</span>');
   assert.ok(!spoofedRaw.includes('data-fmail-blocked-img="1"'), 'raw HTML must never spoof internal blocked markers');
   assert.ok(spoofedRaw.includes('<span>spoof</span>'));
+
+  // Parameterized raster data URI allowed; parameterized SVG data URI still rejected.
+  const paramRich = sanitizeEmailHtml(
+    '<img src="data:image/png;charset=utf-8;base64,iVBORw0KGgo=" alt="带参数图" />'
+    + '<img src="data:image/svg+xml;charset=utf-8;base64,PHN2Zz4=" alt="危险SVG" />',
+    { mode: 'rich' },
+  );
+  assert.ok(paramRich.includes('src="data:image/png;charset=utf-8;base64,iVBORw0KGgo="'));
+  assert.ok(!paramRich.includes('image/svg+xml'));
+
+  // Strict mode with spamLocked: false (unknown messages) keeps body selectable while stripping links/images.
+  const strictUnlocked = sanitizeEmailHtml('<p><a href="https://evil.example">Bad</a><img src="https://evil.example/a.png"></p>', {
+    mode: 'strict',
+    spamLocked: false,
+  });
+  assert.ok(!strictUnlocked.includes('href='));
+  assert.ok(!strictUnlocked.includes('<img'));
+  assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(strictUnlocked));
+
+  // needsStrictEnforcement flags rich HTML, unlocked spam, and locked unknown caches.
+  assert.equal(needsStrictEnforcement(rich, { spamLocked: true }), true);
+  assert.equal(needsStrictEnforcement(strictUnlocked, { spamLocked: true }), true);
+  assert.equal(needsStrictEnforcement(clean, { spamLocked: false }), true);
+  assert.equal(needsStrictEnforcement(strictUnlocked, { spamLocked: false }), false);
+  assert.equal(needsStrictEnforcement(clean, { spamLocked: true }), false);
+
+  // Downgrading rich cached HTML to strict converts inline/remote placeholder spans to blocked markers.
+  const downgraded = upgradeSanitizedEmailHtml(rich, { spamLocked: true, markV3: true });
+  assert.ok(!downgraded.includes('href='));
+  assert.ok(!downgraded.includes('data-fmail-inline-att='));
+  assert.ok(!downgraded.includes('data-fmail-remote-img='));
+  assert.ok(downgraded.includes('data-fmail-blocked-img="1"'));
+  assert.ok(/<body[^>]*data-fmail-spam-locked="1"/iu.test(downgraded));
+  assert.ok(downgraded.includes('--fmail-paper-v3:1'));
 });
 
 test('SpamAuthority enforces deterministic role/classifier rules with zero Bayes', () => {

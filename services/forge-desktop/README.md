@@ -82,7 +82,7 @@
 | | `src/preferences.mjs` | `userData/preferences.json`（schema 1，0600 原子写入）的读取、校验与保存 |
 | 窗口、导航与更新 | `src/launch-url.mjs` | 解析 `dsh web: <url>` 行、识别端口冲突；`repeatable` 剥离查询串、片段与 `token=` 值 |
 | | `src/loopback.mjs` | 唯一回环地址判定（仅允许 `http://127.0.0.1:<port>`） |
-| | `src/navigation.mjs` | 导航与新窗口处置（外部 `http(s)` 交系统浏览器，其余与权限请求一律拒绝） |
+| | `src/navigation.mjs` | 全局导航与新窗口处置（无凭据 `http(s)` 与严格白名单 `mailto:` 分别交系统浏览器或系统邮件客户端，其余与权限请求一律拒绝） |
 | | `src/lifecycle.mjs` | 关窗隐藏、托盘恢复与退出时序判定 |
 | | `src/renderer-health.mjs` | 渲染进程结束的滑动窗口、自动重载退避与无响应宽限状态机；时钟与定时器注入，不依赖 Electron |
 | | `src/window-chrome.mjs` | 平台无边框判定、原生控制按钮布局配色，以及向内容页注入顶部拖拽与按钮避让样式 |

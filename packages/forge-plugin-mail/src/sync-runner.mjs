@@ -222,6 +222,7 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
           const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
             ? sanitizeEmailHtml(msg.bodyHtml, {
               mode: spam.spamState === 'clean' ? 'rich' : 'strict',
+              spamLocked: spam.spamState === 'spam',
               attachments: attachmentsArr,
               webmailOrigin,
             })

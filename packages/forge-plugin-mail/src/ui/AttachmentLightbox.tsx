@@ -187,9 +187,15 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
           return;
         }
         if (kindImage || kindPdf) {
+          const respMime = String(res.headers?.get?.('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+          if (respMime && ((kindPdf && respMime !== 'application/pdf') || (kindImage && !respMime.startsWith('image/')))) {
+            if (!cancelled) {
+              setErrorText('该附件内容与声明格式不符，已出于安全策略拦截预览，请确认来源后下载。');
+            }
+            return;
+          }
           const rawBlob = await res.blob();
           if (cancelled) return;
-          const respMime = String(res.headers?.get?.('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
           const targetMime = kindPdf
             ? 'application/pdf'
             : (respMime && respMime !== 'application/octet-stream' && respMime.startsWith('image/')
@@ -336,10 +342,15 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
               style={{ width: `${zoom}%` }}
             />
           ) : isPdf && blobUrl ? (
+            // Intentionally omit `sandbox` on the PDF viewer iframe: Chromium/Electron's built-in
+            // MimeHandlerView blocks blob: PDFs inside opaque-origin sandboxed frames, while
+            // `allow-scripts allow-same-origin` would neutralize sandboxing. Defense-in-depth relies
+            // on Host %PDF magic-byte + active-markup checks, Client Content-Type check, and forced Blob MIME.
             <iframe
               className="fmail-lightbox-pdf"
               title={attachment.fileName}
               src={blobUrl}
+              referrerPolicy="no-referrer"
             />
           ) : textContent !== null ? (
             <pre className="fmail-lightbox-text">{textContent}</pre>

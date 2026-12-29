@@ -6,6 +6,7 @@ import { evaluateContextEgress } from '../domain/context-egress.mjs';
 import {
   extractPlainTextFromHtml,
   needsSanitizedHtmlUpgrade,
+  needsStrictEnforcement,
   sanitizeEmailHtml,
   upgradeSanitizedEmailHtml,
 } from '../domain/html-sanitizer.mjs';
@@ -444,6 +445,7 @@ export async function handleMailboxRoutes({
         const sanitizedHtml = rawHtml
           ? sanitizeEmailHtml(rawHtml, {
             mode: row.spam_state === 'clean' ? 'rich' : 'strict',
+            spamLocked: row.spam_state === 'spam',
             attachments: nextAttachments,
             webmailOrigin,
           })
@@ -511,18 +513,29 @@ export async function handleMailboxRoutes({
       }
     }
 
-    if (row.body_html_sanitized && needsSanitizedHtmlUpgrade(row.body_html_sanitized)) {
-      if (row.spam_state === 'spam') {
-        const upgraded = upgradeSanitizedEmailHtml(row.body_html_sanitized, { spamLocked: true });
-        const nowIso = toIsoUtc(clock());
-        db.prepare(
-          `UPDATE mail_message
-           SET body_html_sanitized = ?, updated_at = ?
-           WHERE account_id = ? AND message_id = ?`,
-        ).run(upgraded, nowIso, accountId, messageId);
-        row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
-      } else {
-        // Offline compatibility view for non-spam cached mail: never lock body
+    if (row.body_html_sanitized) {
+      if (row.spam_state !== 'clean') {
+        const shouldLock = row.spam_state === 'spam';
+        if (
+          needsSanitizedHtmlUpgrade(row.body_html_sanitized)
+          || needsStrictEnforcement(row.body_html_sanitized, { spamLocked: shouldLock })
+        ) {
+          // Host invariant: non-clean messages NEVER serve rich HTML (clickable hrefs,
+          // inline/remote image markers, or data: img CSP). Only `spam` locks body selection.
+          const upgraded = upgradeSanitizedEmailHtml(row.body_html_sanitized, {
+            spamLocked: shouldLock,
+            markV3: true,
+          });
+          const nowIso = toIsoUtc(clock());
+          db.prepare(
+            `UPDATE mail_message
+             SET body_html_sanitized = ?, updated_at = ?
+             WHERE account_id = ? AND message_id = ?`,
+          ).run(upgraded, nowIso, accountId, messageId);
+          row = { ...row, body_html_sanitized: upgraded, updated_at: nowIso };
+        }
+      } else if (needsSanitizedHtmlUpgrade(row.body_html_sanitized)) {
+        // Offline compatibility view for clean cached mail: never lock body
         // interaction and do not persist v3 marker so the next online read refreshes rich HTML.
         const compatHtml = upgradeSanitizedEmailHtml(row.body_html_sanitized, { spamLocked: false });
         row = { ...row, body_html_sanitized: compatHtml };

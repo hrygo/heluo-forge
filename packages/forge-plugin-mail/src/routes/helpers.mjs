@@ -293,7 +293,9 @@ export function buildSafeContentDisposition(disposition, rawFileName) {
 export function writeBinaryAttachment(res, { buffer, contentType, fileName, inline = false }) {
   const sniffedMime = sniffBinaryMime(buffer);
   let inferredMime = sniffedMime ?? inferAttachmentMime(fileName, contentType);
-  if (!sniffedMime && RASTER_IMAGE_MIMES.has(inferredMime) && looksLikeActiveMarkup(buffer)) {
+  if (inferredMime === 'application/pdf' && (sniffedMime !== 'application/pdf' || looksLikeActiveMarkup(buffer))) {
+    inferredMime = 'application/octet-stream';
+  } else if (!sniffedMime && RASTER_IMAGE_MIMES.has(inferredMime) && looksLikeActiveMarkup(buffer)) {
     inferredMime = 'application/octet-stream';
   }
   const isTextPreview = TEXT_PREVIEW_MIMES.has(inferredMime);

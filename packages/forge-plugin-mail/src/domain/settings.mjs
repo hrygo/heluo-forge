@@ -77,7 +77,7 @@ function normalizeTrustedImageSenders(raw) {
   return out;
 }
 
-function parseDomainsJson(raw) {
+function parseStringArrayJson(raw) {
   try {
     const parsed = JSON.parse(String(raw ?? '[]'));
     return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
@@ -114,8 +114,8 @@ export function getSettings(db, accountId) {
     oabSyncIntervalSec: Number(row.oabSyncIntervalSec),
     undoDelayMs: Number(row.undoDelayMs),
     signatureText: String(row.signatureText ?? ''),
-    internalDomains: parseDomainsJson(row.internalDomainsJson),
-    trustedImageSenders: parseDomainsJson(row.trustedImageSendersJson),
+    internalDomains: parseStringArrayJson(row.internalDomainsJson),
+    trustedImageSenders: parseStringArrayJson(row.trustedImageSendersJson),
     updatedAt: row.updatedAt,
   };
 }

@@ -6,17 +6,17 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040F |
 | 文档名称 | 模块 6：安全、同步与传输（Stage 1） |
-| 版本 | V3.0.0 |
+| 版本 | V3.1.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-26 |
+| 最后更新 | 2026-12-29 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前无实现包、桌面壳 Coremail 融合登录桥或测试执行结果；本文为 Stage 1 待建包安全与传输设计，不构成实测证据。 |
-| 模块状态 | 规划 |
+| 门禁 | 桌面壳 Coremail 融合登录桥、受控 `kind: 'binary'` GET 二进制代理（≤25 MB 过渡桥）、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
+| 模块状态 | 离线实现与单测通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 当前内容规则引擎（`src/content-rules.mjs`、`src/org-policy.mjs`，作为策略服务实现依据；邮件插件不直接导入）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
 
@@ -78,10 +78,29 @@
 | `ThreadReadPort`（可选降级） | `json:mbox:listThreads`、`json:mbox:getThreadMessageInfos` | Stage 1：不支持时按 `References`/`In-Reply-To` 回退 |
 | `DirectorySyncPort`（M2 可选） | `oab:getDirectories`、`oab:listEx`、`oab:search` | Stage 1：仅提取 `email`/`name`/`duty`/`dept`/`org_order`/`oab_id` 最小字段，低频刷新（默认 6h），无能力平滑降级 |
 | `DeliveryPort` | `POST /common/mbox/compose.jsp?func=mbox:compose`（`action: "deliver"`） | Stage 1（M2 起）：单次投递，透传预生成 `attempt_correlation_id`，禁止自动重试 |
-| `MailFlagPort` / `ComposeInitPort` / `AttachmentUploadPort` / `AttachmentDownloadPort` / `InlineImagePort` | `updateMessageInfos`、`compose`、`upload.jsp`、`downloadFile.jsp`、`getMessageData` | Stage 3 预留：启用前须逐项过安全评审、同源校验与不透明引用门禁 |
-| `RecallExecutorPort` | `json:mbox:recallMessage2` | Stage 4 预留：仅消费 UI 独占人工批准且至多尝试一次 |
+| `MailFlagPort` / `AttachmentDownloadPort` / `InlineImagePort` | `updateMessageInfos`、`GET /coremail/mbox-data`、`viewDownloadFile.jsp`、`downloadFile.jsp` | 已落地过渡实现（离线单测通过、企业实机待验）：桌面壳 `coremail-http-proxy.mjs` 新增受控 `kind: 'binary'` GET 白名单路径，强制同源 HTTPS 锁定、`redirect: 'manual'`、上限 `25 MB` / `60s`（后续由 `#1408` 本机静默流式落盘存储替代直传） |
+| `RemoteImageProxyPort` | Host `GET /messages/:id/remote-image`（直连外部公网光栅图） | 已落地（离线单测通过、企业实机待验）：仅限 `clean` 邮件，防 SSRF / DNS rebinding 与统一失败码（详下） |
+| `ComposeInitPort` / `AttachmentUploadPort` | `compose`、`upload.jsp` | 预留（跟踪 `#1409`）：启用前须完成 `#1408` 本机附件库与安全评审 |
+| `RecallExecutorPort` | `json:mbox:recallMessage2` | 已落地离线契约：仅消费 UI 独占人工批准且至多尝试一次，未知落 `recall_unverified` |
 
 明确不迁入 `pab:searchContacts`（由本地 `mail_contact_binding` 替代）与无调用者的 `mbox:searchMessages`。
+
+### 3.4 附件安全预览、外部图片代理、`trustedImageSenders` 与 `mailto:` 边界
+
+1. **附件预览与受控下载（纵深防御）**：
+   - Client 与 Host 共享纯 ESM 单一真源 `src/domain/attachment-preview.mjs`：端内仅允许安全光栅图（`png`/`jpeg`/`webp`/`gif`/`bmp`/`avif`）、`application/pdf` 与 `≤ 2 MB` 纯文本/代码/配置扩展名；显式禁止 `image/svg+xml`、`text/html`、`application/xhtml+xml` 内联预览。
+   - `writeBinaryAttachment` 对光栅图与 PDF 均执行魔数嗅探（含 `%PDF`）与主动标记拦截（`<svg`、`<!doctype html`、`<html`）；伪装或不匹配时强制降级为 `application/octet-stream`、`Content-Disposition: attachment` 与 `Content-Security-Policy: sandbox; default-src 'none'`。
+   - Client `AttachmentLightbox` 在构造 `Blob` 前校验非空响应 `Content-Type` 与目标类型一致（不符即拒绝渲染并提示风险）；下载统一经 `fetch` + 错误码 Toast/alert + `Blob` 保存，防止错误 JSON 落盘为损坏附件；单附件直传上限 `25 MB`（超限禁用预览与下载，后续 `#1408` 切换为本机静默流式落盘）。
+   - PDF 预览 `<iframe>` 设置 `referrerPolicy="no-referrer"` 且刻意省略 `sandbox`：Chromium/Electron 内置 `MimeHandlerView` PDF 查看器在无 `allow-same-origin` 的 sandboxed iframe 下会阻断 `blob:` PDF 渲染，而 `allow-scripts allow-same-origin` 会抵消沙箱隔离；安全性由 Host `%PDF` 魔数/主动标记校验、Client `Content-Type` 校验与强制 `application/pdf` Blob 共同保障。
+2. **外部图片代理（`GET /messages/:id/remote-image`）威胁模型与防护**：
+   - 仅限 `spam_state === 'clean'` 邮件；非 `clean` 拒绝为 `spam-blocked`。
+   - 仅允许 `http:`/`https:`、端口 `80`/`443`、无内嵌凭据 URL（总长 ≤2048），禁止 `localhost`、`*.local`、`*.internal`、`*.arpa` 等本地域名；最多跟随 `3` 跳手工重定向（`301`/`302`/`303`/`307`/`308`），每跳完整重校验。
+   - IP 过滤：拦截 IPv4 环回、私网、CGNAT、链路本地、基准/文档段（含 `198.51.100.0/24`、`203.0.113.0/24`）及组播/保留段；IPv6 **仅放行全球单播 `2000::/3`**（IPv4-mapped `::ffff:` 递归转交 IPv4 判定），拦截 `::127.0.0.1`、NAT64 `64:ff9b::/96`、ULA、链路本地、站点本地 `fec0::/10`、Teredo、6to4 与文档段，并拒绝带 `%` 作用域标识符的地址。
+   - **DNS Rebinding 消除**：每跳通过 `lookupFn` 解析校验一次并获得已校验 IP 列表，随后由 `fetchPinnedRemoteImage`（基于 Node 内置 `node:http` / `node:https`）经自定义 `lookup` **强制固定连接已校验 IP**（绝不二次查询 OS DNS，HTTPS 显式保留原域名 `servername` 做 TLS SNI 与证书校验），并在 `socket` 连接与响应阶段复核 `socket.remoteAddress`（为空或命中私网即销毁连接）。不发送 `Cookie`/`Referer`/`Authorization`。
+   - **消除存活探测 Oracle**：URL 非法、私网命中、DNS 失败、socket 复核失败、重定向超限/缺失、网络/超时/非 2xx、非光栅 MIME 与超 `10 MB` 响应统一返回 `400 INVALID_INPUT`（`details.reason = 'remote-image-blocked'`）。
+   - 预算与响应头：超时 `10s`、体积上限 `10 MB`、仅允许 6 种光栅图片 MIME，响应附 `X-Content-Type-Options: nosniff`、`Content-Security-Policy: sandbox; default-src 'none'` 与 `Cache-Control: private, max-age=300`。
+3. **外部图片信任发件人（`trustedImageSenders`）**：按账号存放在 `mail_settings.trusted_image_senders_json`（上限 200 个小写规范化邮箱地址），命中后 `clean` 邮件自动经上述受控代理加载外图（`spam`/`unknown` 不生效）；用户可在「设置」页逐项移除或二步确认清空全部。
+4. **`mailto:` 外部唤起边界**：`clean` 邮件正文中的 `mailto:` 链接复用桌面壳全局 `classifyTarget` / `isSafeMailtoTarget` 严格白名单（交系统默认邮件处理器），完整威胁模型与约束见[桌面壳安全与数据 §6](../services/desktop-shell/02-iam-security-and-data.md#6-权限凭据与数据)。
 
 ## 4. 外发内容检查（复用共享引擎）
 

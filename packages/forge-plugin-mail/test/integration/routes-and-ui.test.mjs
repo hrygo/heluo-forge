@@ -1456,6 +1456,55 @@ test('acceptance integration: folder totalCount/cachedCount, multi-priority filt
     assert.ok(onlineRead.body.bodyView.sanitizedHtml.includes('--fmail-paper-v3:1'));
     assert.ok(onlineRead.body.bodyView.sanitizedHtml.includes('href="https://docs.corp.example/a"'));
     transport.readMessage = origReadMessage;
+
+    // Unknown mail synced/read must stay strict (no href) and selectable (no data-fmail-spam-locked="1").
+    transport.seedFolders(accountId, [
+      { id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 150 },
+      { id: '9', name: '待定箱', role: 'unknown', unreadCount: 1, totalCount: 1 },
+    ]);
+    transport.seedMessages(accountId, [
+      {
+        serverMid: 'unk1',
+        folderId: '9',
+        fromName: '未知',
+        fromAddr: addr('other', 'external.example'),
+        to: [addr('owner')],
+        subject: 'Unknown Mail',
+        snippet: 'unk',
+        bodyHtml: '<p><a href="https://evil.example">Bad</a><img src="https://evil.example/x.png"></p>',
+        receivedAt: '2026-12-29T04:00:00.000Z',
+        isRead: false,
+      },
+    ]);
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const unkRow = mounted.db.prepare("SELECT message_id, spam_state FROM mail_message WHERE account_id = ? AND server_mid = 'unk1'").get(accountId);
+    assert.equal(unkRow.spam_state, 'unknown');
+    const unkRead = await invoke(mounted.handler, 'GET', `/messages/${unkRow.message_id}`);
+    assert.equal(unkRead.status, 200);
+    assert.ok(!unkRead.body.bodyView.sanitizedHtml.includes('href='));
+    assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(unkRead.body.bodyView.sanitizedHtml));
+
+    // Host invariant: message downgraded clean -> spam or clean -> unknown without bodyHtml is forcibly re-sanitized on GET /messages/:id.
+    const richCached = mounted.db.prepare('SELECT body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?').get(accountId, p0Id).body_html_sanitized;
+    assert.ok(richCached.includes('href='));
+    mounted.db.prepare("UPDATE mail_message SET spam_state = 'spam' WHERE account_id = ? AND message_id = ?").run(accountId, p0Id);
+    const downgradedSpamRead = await invoke(mounted.handler, 'GET', `/messages/${p0Id}`);
+    assert.equal(downgradedSpamRead.status, 200);
+    assert.ok(!downgradedSpamRead.body.bodyView.sanitizedHtml.includes('href='));
+    assert.ok(/<body[^>]*data-fmail-spam-locked="1"/iu.test(downgradedSpamRead.body.bodyView.sanitizedHtml));
+    const persistedSpam = mounted.db.prepare('SELECT body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?').get(accountId, p0Id).body_html_sanitized;
+    assert.ok(!persistedSpam.includes('href='));
+    assert.ok(/<body[^>]*data-fmail-spam-locked="1"/iu.test(persistedSpam));
+
+    // Clean -> unknown re-sanitizes rich HTML AND clears any stale spam lock.
+    mounted.db.prepare("UPDATE mail_message SET spam_state = 'unknown', body_html_sanitized = ? WHERE account_id = ? AND message_id = ?").run(richCached, accountId, p0Id);
+    const downgradedUnkRead = await invoke(mounted.handler, 'GET', `/messages/${p0Id}`);
+    assert.equal(downgradedUnkRead.status, 200);
+    assert.ok(!downgradedUnkRead.body.bodyView.sanitizedHtml.includes('href='));
+    assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(downgradedUnkRead.body.bodyView.sanitizedHtml));
+    const persistedUnk = mounted.db.prepare('SELECT body_html_sanitized FROM mail_message WHERE account_id = ? AND message_id = ?').get(accountId, p0Id).body_html_sanitized;
+    assert.ok(!persistedUnk.includes('href='));
+    assert.ok(!/<body[^>]*data-fmail-spam-locked="1"/iu.test(persistedUnk));
   } finally {
     mounted.teardown();
   }

@@ -2134,4 +2134,56 @@ test('review-fix UI regression: >25MB/2MB attachment guards, controlled download
   });
   assert.equal(buttonText(appRenderer.root.findByProps({ className: 'fmail-filter-trigger-badge' })), '1');
   await act(async () => appRenderer.unmount());
+
+  // 4. AttachmentLightbox rejects spoofed PDF downgraded to application/octet-stream, and sets referrerPolicy="no-referrer" on valid PDF iframe.
+  const createdUrls = [];
+  const pdfClient = loadUiClient(null, {
+    URL: {
+      createObjectURL: (blob) => {
+        const u = `blob:pdf-${createdUrls.length + 1}:${blob?.type ?? ''}`;
+        createdUrls.push(u);
+        return u;
+      },
+      revokeObjectURL: () => {},
+    },
+    fetch: async (url) => {
+      if (String(url).includes('spoof_pdf')) {
+        return new Response('<!doctype html><script>x</script>', {
+          status: 200,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      }
+      return new Response('%PDF-1.7', {
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+      });
+    },
+  });
+  let spoofPdfRenderer;
+  await act(async () => {
+    spoofPdfRenderer = TestRenderer.create(React.createElement(pdfClient.AttachmentLightbox, {
+      messageId: 'm_pdf_check',
+      attachment: { id: 'spoof_pdf', fileName: 'fake.pdf', mimeType: 'application/pdf', byteSize: 32, isInline: false, kind: 'attachment' },
+      onClose: () => {},
+    }));
+    await settle();
+  });
+  assert.equal(spoofPdfRenderer.root.findAllByType('iframe').length, 0);
+  assert.equal(createdUrls.length, 0);
+  assert.ok(textOf(spoofPdfRenderer.toJSON()).includes('内容与声明格式不符'));
+  await act(async () => spoofPdfRenderer.unmount());
+
+  let validPdfRenderer;
+  await act(async () => {
+    validPdfRenderer = TestRenderer.create(React.createElement(pdfClient.AttachmentLightbox, {
+      messageId: 'm_pdf_check',
+      attachment: { id: 'ok_pdf', fileName: 'real.pdf', mimeType: 'application/pdf', byteSize: 16, isInline: false, kind: 'attachment' },
+      onClose: () => {},
+    }));
+    await settle();
+  });
+  const pdfFrame = validPdfRenderer.root.findByType('iframe');
+  assert.equal(pdfFrame.props.referrerPolicy, 'no-referrer');
+  assert.equal(createdUrls.length, 1);
+  await act(async () => validPdfRenderer.unmount());
 });

@@ -19,7 +19,7 @@ export const SANDBOX_CSP = "default-src 'none'; img-src 'none'; style-src 'unsaf
 export const SANDBOX_CSP_RICH = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 
 const MAX_INLINE_DATA_URI_CHARS = 512 * 1024;
-const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[a-z0-9+/=\s]+$/iu;
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp)(?:;[a-z0-9._-]{1,32}=[a-z0-9._-]{1,64}){0,3};base64,[a-z0-9+/=\s]+$/iu;
 
 const DROP_SUBTREE_TAGS = new Set([
   'script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet',
@@ -189,7 +189,10 @@ function sanitizeAttrs(tagName, attrs = [], { preserveBlockedMarkers = false, mo
         hadImgSrc = true;
         continue;
       }
-      if (tagName === 'span' && name === 'data-fmail-blocked-img') {
+      if (tagName === 'span' && (
+        name === 'data-fmail-blocked-img'
+        || (mode === 'strict' && (name === 'data-fmail-inline-att' || name === 'data-fmail-remote-img'))
+      )) {
         hadSpanBlockedImg = true;
         continue;
       }
@@ -454,22 +457,41 @@ export function needsSanitizedHtmlUpgrade(html) {
 }
 
 /**
+ * Detect whether a cached HTML document violates strict-mode invariants for non-clean
+ * messages (e.g. contains clickable `href=`, rich-mode image placeholders, rich CSP,
+ * or a mismatched `data-fmail-spam-locked` body attribute).
+ *
+ * @param {string | null | undefined} html
+ * @param {{ spamLocked?: boolean }} [options]
+ * @returns {boolean}
+ */
+export function needsStrictEnforcement(html, { spamLocked = false } = {}) {
+  if (typeof html !== 'string' || html === '') return false;
+  if (/\bhref\s*=/iu.test(html)) return true;
+  if (html.includes('data-fmail-inline-att=') || html.includes('data-fmail-remote-img=')) return true;
+  if (/img-src\s+data:/iu.test(html)) return true;
+  const isLocked = /<body\b[^>]*\bdata-fmail-spam-locked="1"/iu.test(html);
+  return spamLocked ? !isLocked : isLocked;
+}
+
+/**
  * Re-sanitize an already-sanitized cached HTML row while preserving internal
  * `data-fmail-blocked-*` markers emitted by an earlier sanitizer version.
- * For non-spam offline fallbacks (`spamLocked: false`), emits `--fmail-paper-v2-compat:1`
- * without `data-fmail-spam-locked="1"` so text stays selectable and the message
- * remains eligible for a future online rich-mode refresh.
+ * For clean offline fallbacks (`spamLocked: false`, default `markV3: false`), emits
+ * `--fmail-paper-v2-compat:1` without `data-fmail-spam-locked="1"` so text stays
+ * selectable and the message remains eligible for a future online rich-mode refresh.
+ * For non-clean enforcement (`markV3: true`), persists `--fmail-paper-v3:1` in strict mode.
  *
  * @param {string} cachedHtml
- * @param {{ spamLocked?: boolean }} [options]
+ * @param {{ spamLocked?: boolean, markV3?: boolean }} [options]
  * @returns {string}
  */
-export function upgradeSanitizedEmailHtml(cachedHtml, { spamLocked = false } = {}) {
+export function upgradeSanitizedEmailHtml(cachedHtml, { spamLocked = false, markV3 = spamLocked === true } = {}) {
   return sanitizeEmailHtmlInternal(cachedHtml, {
     preserveBlockedMarkers: true,
     mode: 'strict',
     spamLocked: spamLocked === true,
-    paperVersionMarker: spamLocked === true ? '--fmail-paper-v3:1' : '--fmail-paper-v2-compat:1',
+    paperVersionMarker: markV3 === true ? '--fmail-paper-v3:1' : '--fmail-paper-v2-compat:1',
   });
 }
 

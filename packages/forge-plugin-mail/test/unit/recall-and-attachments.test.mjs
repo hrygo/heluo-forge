@@ -393,20 +393,38 @@ test('remote-image proxy blocks SSRF/DNS-private/SVG/spam and allows clean publi
     });
 
     // Block literal loopback/private IPs & localhost.
-    for (const badHost of ['127.0.0.1', [10, 0, 0, 1].join('.'), 'localhost', [192, 168, 1, 5].join('.')]) {
+    const assertUnifiedBlock = (res, label) => {
+      assert.equal(res.status, 400, `expected 400 for ${label}`);
+      assert.equal(res.json?.error?.code, 'INVALID_INPUT', `expected INVALID_INPUT for ${label}`);
+      assert.equal(res.json?.error?.details?.reason, 'remote-image-blocked', `expected remote-image-blocked for ${label}`);
+    };
+    for (const badHost of ['127.0.0.1', [10, 0, 0, 1].join('.'), 'localhost', [192, 168, 1, 5].join('.'), [198, 51, 100, 7].join('.'), [203, 0, 113, 9].join('.')]) {
       const badUrl = `http://${badHost}/a.png`;
-      const blocked = await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent(badUrl)}`);
-      assert.equal(blocked.status, 400, `expected SSRF block for ${badUrl}`);
+      assertUnifiedBlock(await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent(badUrl)}`), badUrl);
     }
-    // Block DNS resolving to private IP.
+    // Block DNS resolving to private IP & DNS failure (unified error code eliminates host oracle).
     dnsMode = 'private';
-    assert.equal((await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://internal.example/a.png')}`)).status, 400);
+    assertUnifiedBlock(await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://internal.example/a.png')}`), 'dns-private');
+    dnsMode = 'throw';
+    const dnsThrowHandler = createMailApiHandler({
+      db,
+      getIam: () => iam,
+      getPolicy: () => null,
+      getMailConfig: () => mailConfig,
+      getTransport: () => transport,
+      authController,
+      coordinator: { processDueJobs: async () => {} },
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+      remoteImageLookup: async () => { throw new Error('ENOTFOUND'); },
+      remoteImageFetch: async () => new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } }),
+    });
+    assertUnifiedBlock(await invoke(dnsThrowHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://missing.example/a.png')}`), 'dns-throw');
     // Block spam messages.
     dnsMode = 'public';
     assert.equal((await invoke(handler, 'GET', `/messages/m_spam_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.png')}`)).status, 400);
-    // Block SVG upstream response.
+    // Block SVG upstream response with unified error code.
     upstreamMode = 'svg';
-    assert.equal((await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.svg')}`)).status, 400);
+    assertUnifiedBlock(await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.svg')}`), 'upstream-svg');
     // Allow valid public PNG raster image.
     upstreamMode = 'png';
     const okPng = await invoke(handler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://cdn.example/a.png')}`);
@@ -486,7 +504,8 @@ test('remote-image proxy blocks SSRF/DNS-private/SVG/spam and allows clean publi
     assert.equal(avifRes.headers['content-type'], 'image/avif');
     assert.ok(String(avifRes.headers['content-disposition']).startsWith('inline;'));
 
-    // Redirect handling on remote-image proxy: allow <=3 public hops, block redirect to private IP, reject >3 hops.
+    // Redirect handling on remote-image proxy: allow <=3 public hops, block redirect to private IP, reject >3 hops,
+    // and unify network / non-2xx errors to 400 INVALID_INPUT (remote-image-blocked).
     let hopCount = 0;
     const redirectHandler = createMailApiHandler({
       db,
@@ -509,17 +528,167 @@ test('remote-image proxy blocks SSRF/DNS-private/SVG/spam and allows clean publi
         if (url.startsWith('https://loop.example/')) {
           return new Response(null, { status: 302, headers: { location: `https://loop.example/${hopCount}.png` } });
         }
+        if (url === 'https://down.example/a.png') {
+          throw new Error('ECONNREFUSED');
+        }
+        if (url === 'https://missing-img.example/a.png') {
+          return new Response('nope', { status: 404 });
+        }
         return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
       },
     });
     const okRedir = await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://hop1.example/a.png')}`);
     assert.equal(okRedir.status, 200);
     assert.deepEqual(okRedir.buffer, pngBytes);
-    const blockedRedir = await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://evil-redir.example/a.png')}`);
-    assert.equal(blockedRedir.status, 400);
-    const tooManyRedir = await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://loop.example/0.png')}`);
-    assert.equal(tooManyRedir.status, 503);
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://evil-redir.example/a.png')}`), 'priv-redir');
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://loop.example/0.png')}`), 'loop-redir');
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://down.example/a.png')}`), 'net-down');
+    assertUnifiedBlock(await invoke(redirectHandler, 'GET', `/messages/m_clean_ri/remote-image?url=${encodeURIComponent('https://missing-img.example/a.png')}`), 'upstream-404');
+
+    // Spoofed PDF (.pdf / application/pdf without %PDF magic or containing HTML) must downgrade to attachment + octet-stream + sandbox CSP.
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, spam_state, spam_source, spam_rule_version,
+         from_addr, to_json, cc_json, subject, snippet, received_at, has_attachment, attachments_json, raw_headers_whitelist_json, updated_at
+       ) VALUES (?, 'm_spoof_pdf', 5, 'sm_spoof_pdf', 'inbox', 'clean', 'folder_role', 'v1', ?, '[]', '[]', 'spoof pdf', '', '2026-12-29T01:00:00.000Z', 1, ?, '{}', '2026-12-29T01:00:00.000Z')`,
+    ).run(id.accountId, addr('sender'), JSON.stringify([
+      { id: 'spoof_pdf_html', fileName: 'fake.pdf', mimeType: 'application/pdf', byteSize: 40, isInline: false, kind: 'attachment' },
+      { id: 'spoof_pdf_bin', fileName: 'notpdf.pdf', mimeType: 'application/pdf', byteSize: 16, isInline: false, kind: 'attachment' },
+    ]));
+    transport.seedAttachmentBytes(id.accountId, 'sm_spoof_pdf', 'spoof_pdf_html', { buffer: Buffer.from('<!doctype html><script>alert(1)</script>'), contentType: 'application/pdf' });
+    transport.seedAttachmentBytes(id.accountId, 'sm_spoof_pdf', 'spoof_pdf_bin', { buffer: Buffer.from('NOT-A-PDF-HEADER'), contentType: 'application/pdf' });
+    for (const attId of ['spoof_pdf_html', 'spoof_pdf_bin']) {
+      const spoofPdf = await invoke(handler, 'GET', `/messages/m_spoof_pdf/attachments/${attId}/download?inline=1`);
+      assert.equal(spoofPdf.status, 200);
+      assert.equal(spoofPdf.headers['content-type'], 'application/octet-stream');
+      assert.ok(String(spoofPdf.headers['content-disposition']).startsWith('attachment;'));
+      assert.equal(spoofPdf.headers['content-security-policy'], "sandbox; default-src 'none'");
+    }
   } finally {
     db.close();
+  }
+});
+
+test('isPrivateOrReservedIp strictly restricts IPv6 to global unicast 2000::/3 and fetchPinnedRemoteImage prevents DNS rebinding', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { isPrivateOrReservedIp, fetchPinnedRemoteImage, handleRecallAttachmentRoutes } = await import('../../src/routes/recall-attachment-routes.mjs');
+
+  const priv10 = [10, 0, 0, 1].join('.');
+  const loop4 = [127, 0, 0, 1].join('.');
+  for (const blocked of [
+    `::${loop4}`,
+    `::ffff:${loop4}`,
+    '::ffff:7f00:1',
+    `64:ff9b::${priv10}`,
+    '64:ff9b:1::1',
+    '2002:0a00:0001::1',
+    '2001:db8::1',
+    '2001::1',
+    '3fff::1',
+    'fec0::1',
+    'fc00::1',
+    'fe80::1',
+    'fe80::1%eth0',
+    'ff02::1',
+    '100::1',
+  ]) {
+    assert.equal(isPrivateOrReservedIp(blocked), true, `expected blocked IPv6: ${blocked}`);
+  }
+  assert.equal(isPrivateOrReservedIp('2606:2800:220:1:248:1893:25c8:1946'), false);
+
+  // 1. DNS lookup runs exactly once per hop; pinned lookup returns only validated public IP and preserves TLS SNI.
+  let lookupCalls = 0;
+  let capturedOpts = null;
+  let capturedLookupSingle = null;
+  let capturedLookupAll = null;
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const makeMockRequest = (remoteAddress) => (opts, onResponse) => {
+    capturedOpts = opts;
+    opts.lookup('rebind.example', { family: 0 }, (err, address, family) => {
+      capturedLookupSingle = { err, address, family };
+    });
+    opts.lookup('rebind.example', { all: true }, (err, records) => {
+      capturedLookupAll = { err, records };
+    });
+    const req = new EventEmitter();
+    req.destroyed = false;
+    req.destroy = () => { req.destroyed = true; };
+    req.end = () => {
+      queueMicrotask(() => {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.headers = { 'content-type': 'image/png' };
+        res.socket = { remoteAddress };
+        res.resume = () => {};
+        res.destroy = () => {};
+        onResponse(res);
+        if (!req.destroyed) {
+          res.emit('data', pngBytes);
+          res.emit('end');
+        }
+      });
+    };
+    return req;
+  };
+
+  const pinnedOk = await fetchPinnedRemoteImage(new URL('https://rebind.example/pic.png'), {
+    resolvedAddresses: [{ address: '93.184.216.34', family: 4 }],
+    requestImpl: makeMockRequest('93.184.216.34'),
+  });
+  assert.equal(pinnedOk.status, 200);
+  assert.equal(pinnedOk.contentType, 'image/png');
+  assert.deepEqual(pinnedOk.buffer, pngBytes);
+  assert.equal(capturedOpts.servername, 'rebind.example');
+  assert.deepEqual(capturedLookupSingle, { err: null, address: '93.184.216.34', family: 4 });
+  assert.deepEqual(capturedLookupAll, { err: null, records: [{ address: '93.184.216.34', family: 4 }] });
+
+  // 2. Socket remoteAddress resolving to private/loopback at connect/response time is rejected even if lookup was public.
+  await assert.rejects(
+    () => fetchPinnedRemoteImage(new URL('https://rebind.example/pic.png'), {
+      resolvedAddresses: [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: makeMockRequest(priv10),
+    }),
+    (err) => err?.code === 'INVALID_INPUT' && err?.details?.reason === 'remote-image-blocked',
+  );
+
+  // 3. Route handler invokes remoteImageLookup strictly once before calling fetch.
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccount(db, 'acc_pin', addr('alice'));
+    seedMsg(db, { accountId: 'acc_pin', messageId: 'm_pin', seq: 1, folderId: 'inbox', direction: 'inbound', spamState: 'clean' });
+    let capturedAddrs = null;
+    const req = Readable.from([]);
+    const res = {
+      status: 200,
+      headers: {},
+      body: Buffer.alloc(0),
+      writeHead(s, h) { this.status = s; this.headers = h ?? {}; },
+      end(b) { if (b) this.body = Buffer.isBuffer(b) ? b : Buffer.from(b); },
+    };
+    const handled = await handleRecallAttachmentRoutes({
+      req,
+      res,
+      method: 'GET',
+      pathname: '/messages/m_pin/remote-image',
+      rawUrl: new URL('http://127.0.0.1/mail/v1/messages/m_pin/remote-image?url=https%3A%2F%2Frebind.example%2Fa.png'),
+      db,
+      accountId: 'acc_pin',
+      transport: null,
+      remoteImageLookup: async () => {
+        lookupCalls += 1;
+        return lookupCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: priv10, family: 4 }];
+      },
+      remoteImageFetch: async (_url, init) => {
+        capturedAddrs = init.resolvedAddresses;
+        return new Response(pngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+      },
+      clock: () => Date.now(),
+    });
+    assert.equal(handled, true);
+    assert.equal(lookupCalls, 1);
+    assert.deepEqual(capturedAddrs, [{ address: '93.184.216.34', family: 4 }]);
+    assert.equal(res.status, 200);
+  } finally {
+    closeMailDatabase(db);
   }
 });
