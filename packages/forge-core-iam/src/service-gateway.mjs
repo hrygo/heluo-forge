@@ -827,22 +827,6 @@ export function createServiceGateway(env) {
     return `${getAuthEpoch()}:${grant.subject}:${grant.sessionInstanceId ?? ''}`;
   }
 
-  async function resolveClaimBearerToken() {
-    const credentials = provider.storeCredentials;
-    if (typeof credentials?.resolve !== 'function' && typeof credentials?.getSecret !== 'function') return undefined;
-    const configuredRef = typeof config.gatewayClaimTokenRef === 'string' ? config.gatewayClaimTokenRef.trim() : '';
-    const ref = configuredRef || 'iam_gateway_claim_token';
-    try {
-      const raw = typeof credentials.resolve === 'function'
-        ? (await credentials.resolve(ref))?.value
-        : await credentials.getSecret(ref);
-      if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
-    } catch {
-      // Absent or unreadable optional token falls back to intranet-trust mode.
-    }
-    return undefined;
-  }
-
   function settleClaimOutcome(outcome, manual) {
     if (outcome.ok) return outcome.result;
     if (manual) throw outcome.error;
@@ -931,21 +915,13 @@ export function createServiceGateway(env) {
         );
         const displayName = typeof profile?.name === 'string' ? profile.name.trim() : '';
         const teamName = typeof profile?.department === 'string' ? profile.department.trim() : '';
-        const bearerToken = await resolveClaimBearerToken();
-        if (controller.signal.aborted) {
-          return { ok: false, error: new IamError('IAM_GATEWAY_CLAIM_UNAVAILABLE', '自动获取凭证请求已取消。'), skipped: 'aborted' };
-        }
-        if (!isStillCurrent()) {
-          return { ok: false, error: new IamError('IAM_REAUTH_REQUIRED', safeMessage('IAM_REAUTH_REQUIRED')), skipped: 'session-changed' };
-        }
 
-        // Step 3: call the ticket-exchange service.
+        // Step 3: call the ticket-exchange service (intranet-trust mode, no Authorization header).
         const claimed = await claimGatewayKey({
           claimUrl: config.gatewayClaimUrl,
           username,
           displayName,
           teamName,
-          bearerToken,
           fetchImpl,
           timeoutMs: config.gatewayClaimTimeoutMs,
           signal: controller.signal,

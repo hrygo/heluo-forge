@@ -56,17 +56,12 @@ function makeReadySessionRecord(overrides = {}) {
 
 function createServiceFixture({
   claimUrl = 'https://claim.corp.example:8080',
-  claimTokenRef = 'iam_gateway_claim_token',
-  claimTokenValue = null,
   fetchImpl,
   initialGatewayKey = null,
   gatewayBaseURL = 'https://gateway.corp.example/v1',
 } = {}) {
   const credentials = new MemoryCredentials();
   const atomic = createAtomicGatewayFixture(credentials);
-  if (claimTokenValue) {
-    credentials.set(claimTokenRef, claimTokenValue);
-  }
   const grantStore = createGrantStore(credentials);
   const profileStore = {
     load: async () => ({
@@ -86,7 +81,6 @@ function createServiceFixture({
     redirectUri: `${LOOPBACK}:9/iam/callback`,
     profileFields: { workNo: 'employeeNumber', name: 'name', department: 'department' },
     gatewayClaimUrl: claimUrl,
-    gatewayClaimTokenRef: claimTokenRef,
     gatewayClaimTimeoutMs: 5_000,
     managedModels: {
       baseURL: gatewayBaseURL,
@@ -132,7 +126,7 @@ test('resolveClaimEndpoint normalizes base URLs and rejects invalid inputs', () 
   assert.equal(resolveClaimEndpoint('https://claim.corp.example#frag'), null);
 });
 
-test('claimGatewayKey sends UTF-8 Content-Length, supports intranet-trust and Bearer modes, and ignores unknown fields', async () => {
+test('claimGatewayKey sends UTF-8 Content-Length in intranet-trust mode without Authorization header and ignores unknown fields', async () => {
   const seen = [];
   const fetchImpl = async (url, init) => {
     seen.push({ url, init });
@@ -154,7 +148,6 @@ test('claimGatewayKey sends UTF-8 Content-Length, supports intranet-trust and Be
     }, { 'x-request-id': 'req-echo-01' });
   };
 
-  // Intranet-trust mode (no Authorization header)
   const res1 = await claimGatewayKey({
     claimUrl: 'https://claim.corp.example:8080',
     username: 'E1001',
@@ -182,16 +175,6 @@ test('claimGatewayKey sends UTF-8 Content-Length, supports intranet-trust and Be
     display_name: '张三',
     team_name: '审计部',
   });
-
-  // Bearer token mode
-  await claimGatewayKey({
-    claimUrl: 'https://claim.corp.example:8080/v1/keys/claim',
-    username: 'E1001',
-    bearerToken: 'fixture-claim-bearer-001',
-    fetchImpl,
-    sleep: noopSleep,
-  });
-  assert.equal(seen[1].init.headers.Authorization, 'Bearer fixture-claim-bearer-001');
 });
 
 test('claimGatewayKey rejects empty or null api_key without retrying', async () => {
@@ -269,14 +252,12 @@ test('claimGatewayKey maps non-retryable errors immediately without retry and wi
     { status: 415, remoteCode: 'UNSUPPORTED_MEDIA_TYPE', expected: 'IAM_GATEWAY_CLAIM_REQUEST_INVALID' },
   ];
 
-  const secretBearer = 'fixture-bearer-value-do-not-leak';
   for (const item of cases) {
     let calls = 0;
     await assert.rejects(
       () => claimGatewayKey({
         claimUrl: 'https://claim.corp.example',
         username: 'E1001',
-        bearerToken: secretBearer,
         maxRetries: 2,
         sleep: noopSleep,
         fetchImpl: async () => {
@@ -292,8 +273,6 @@ test('claimGatewayKey maps non-retryable errors immediately without retry and wi
       }),
       (err) => {
         assert.equal(err.code, item.expected);
-        assert.equal(JSON.stringify(err).includes(secretBearer), false);
-        assert.equal(err.message.includes(secretBearer), false);
         return true;
       },
     );
@@ -301,15 +280,13 @@ test('claimGatewayKey maps non-retryable errors immediately without retry and wi
   }
 });
 
-test('validateConfig and readProfileIamConfig support global and per-zone gatewayClaimUrl + token refs', () => {
+test('validateConfig and readProfileIamConfig support global and per-zone gatewayClaimUrl', () => {
   const globalOk = validateConfig({
     gatewayClaimUrl: 'https://claim.corp.example:8080/',
-    gatewayClaimTokenRef: 'iam_gateway_claim_token',
     gatewayClaimTimeoutMs: 30_000,
   });
   assert.ok('value' in globalOk);
   assert.equal(globalOk.value.gatewayClaimUrl, 'https://claim.corp.example:8080');
-  assert.equal(globalOk.value.gatewayClaimTokenRef, 'iam_gateway_claim_token');
   assert.equal(globalOk.value.gatewayClaimTimeoutMs, 30_000);
 
   const mixedBad = validateConfig({
@@ -360,13 +337,11 @@ test('validateConfig and readProfileIamConfig support global and per-zone gatewa
     const devLoaded = readProfileIamConfig(dir);
     assert.ok('config' in devLoaded, JSON.stringify(devLoaded));
     assert.equal(devLoaded.config.gatewayClaimUrl, 'https://claim-dev.corp.example:8080');
-    assert.equal(devLoaded.config.gatewayClaimTokenRef, 'iam_dev_gateway_claim_token');
 
     writeFileSync(join(dir, NETWORK_ZONE_RECORD_FILE), JSON.stringify({ schema: 1, zone: 'office', detectedAt: '2026-12-28T00:00:00Z', entries: rules }), 'utf8');
     const officeLoaded = readProfileIamConfig(dir);
     assert.ok('config' in officeLoaded, JSON.stringify(officeLoaded));
     assert.equal(officeLoaded.config.gatewayClaimUrl, 'https://claim-office.corp.example:8080');
-    assert.equal(officeLoaded.config.gatewayClaimTokenRef, 'iam_office_gateway_claim_token');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -394,12 +369,10 @@ test('IAM service skips claim when valid local gateway token already exists', as
 
 test('IAM service auto-claims on hydrate when local token is missing and never leaks api_key in view', async (t) => {
   const claimedSecret = 'gw-auto-claimed-key-987654321';
-  const bearerSecret = 'fixture-claim-bearer-abc';
-  let seenAuthHeader = null;
+  let seenAuthHeader = 'unset';
   let seenBody = null;
 
   const fixture = createServiceFixture({
-    claimTokenValue: bearerSecret,
     fetchImpl: async (url, init) => {
       if (String(url).includes('/v1/keys/claim')) {
         seenAuthHeader = init.headers.Authorization ?? null;
@@ -429,7 +402,7 @@ test('IAM service auto-claims on hydrate when local token is missing and never l
   }
 
   const view = await fixture.service.getView();
-  assert.equal(seenAuthHeader, `Bearer ${bearerSecret}`);
+  assert.equal(seenAuthHeader, null);
   assert.deepEqual(seenBody, { username: 'E1001', display_name: '张三', team_name: '审计部' });
   assert.equal(view.gatewayCredential.state, 'configured');
   assert.equal(view.gatewayClaim.enabled, true);
@@ -438,7 +411,6 @@ test('IAM service auto-claims on hydrate when local token is missing and never l
   assert.equal(view.gatewayClaim.credentialId, 'cred_auto_01');
   assert.equal(view.gatewayClaim.teamName, '审计部');
   assert.equal(JSON.stringify(view).includes(claimedSecret), false);
-  assert.equal(JSON.stringify(view).includes(bearerSecret), false);
 });
 
 test('POST /api/forge-iam/credential/claim surfaces failure reason, supports retry, and signOut resets claim state', async (t) => {
@@ -655,39 +627,6 @@ test('manual saveGatewayCredential aborts in-flight auto-claim and prevents stal
   ]);
   assert.ok(storedSnapshot.includes(manualKey), 'manual key must remain stored');
   assert.equal(storedSnapshot.includes('gw-stale-auto-claim-key-000'), false, 'aborted auto-claim must not overwrite manual key');
-});
-
-test('zoned gatewayClaimTokenRef does not implicitly fall back to global iam_gateway_claim_token', async (t) => {
-  let seenAuthHeader = 'unset';
-  const fixture = createServiceFixture({
-    claimTokenRef: 'iam_dev_gateway_claim_token',
-    claimTokenValue: null,
-    fetchImpl: async (url, init) => {
-      if (String(url).includes('/v1/keys/claim')) {
-        seenAuthHeader = init.headers.Authorization ?? null;
-        return jsonResponse(201, {
-          api_key: 'gw-zoned-intranet-key-123',
-          key_hint: 'gw-zo...123',
-          credential_id: 'cred_zoned_01',
-          created: true,
-        });
-      }
-      return jsonResponse(200, { data: [] });
-    },
-  });
-  t.after(() => fixture.service.dispose());
-
-  // Seed global token only — zoned dev ref is intentionally absent.
-  await fixture.credentials.set('iam_gateway_claim_token', 'global-token-must-not-be-used');
-
-  await fixture.grantStore.write(makeReadySessionRecord());
-  await fixture.service.hydrate();
-  for (let i = 0; i < 40; i += 1) {
-    if (fixture.service.getView().gatewayClaim?.state === 'succeeded') break;
-    await new Promise((r) => setTimeout(r, 20));
-  }
-
-  assert.equal(seenAuthHeader, null);
 });
 
 test('claimGatewayKey enforces timeoutMs across slow response.text() body reads', async () => {

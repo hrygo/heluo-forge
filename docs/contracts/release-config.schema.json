@@ -420,17 +420,6 @@
             "gatewayClaimUrl": {
               "type": "string",
               "description": "开发测试网自动换票服务地址，可选，默认仅允许 https；与 plugin.iam.dev.managedModels.baseURL 一起选用"
-            },
-            "secrets": {
-              "type": "object",
-              "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 iam_dev_gateway_claim_token 写入凭据库",
-              "properties": {
-                "gatewayClaimToken": {
-                  "type": "string",
-                  "description": "开发测试网自动换票服务静态 Bearer 令牌（仅静态令牌模式需要，内网信任模式留空）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 iam_dev_gateway_claim_token 写入凭据库"
-                }
-              },
-              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -455,17 +444,6 @@
             "gatewayClaimUrl": {
               "type": "string",
               "description": "办公网自动换票服务地址，可选，默认仅允许 https；与 plugin.iam.office.managedModels.baseURL 一起选用"
-            },
-            "secrets": {
-              "type": "object",
-              "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按引用 iam_office_gateway_claim_token 写入凭据库",
-              "properties": {
-                "gatewayClaimToken": {
-                  "type": "string",
-                  "description": "办公网自动换票服务静态 Bearer 令牌（仅静态令牌模式需要，内网信任模式留空）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 iam_office_gateway_claim_token 写入凭据库"
-                }
-              },
-              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -512,15 +490,11 @@
         },
         "secrets": {
           "type": "object",
-          "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按 plugin.iam.clientSecretRef 给出的引用名写入凭据库、安装时按引用 iam_gateway_claim_token 写入凭据库",
+          "description": "这个分组的密钥：不进包内配置文件，随员工包以加密文件交付，安装时按 plugin.iam.clientSecretRef 给出的引用名写入凭据库",
           "properties": {
             "clientSecret": {
               "type": "string",
               "description": "IAM 客户端密钥；不进包内配置文件，随员工包以加密文件交付，安装时按 plugin.iam.clientSecretRef 给出的引用名写入系统凭据库"
-            },
-            "gatewayClaimToken": {
-              "type": "string",
-              "description": "两网共用的自动换票服务静态 Bearer 令牌（仅静态令牌模式需要，内网信任模式留空）；不进统一配置文件，随员工包以加密文件交付，安装时按引用 iam_gateway_claim_token 写入凭据库"
             }
           },
           "additionalProperties": false

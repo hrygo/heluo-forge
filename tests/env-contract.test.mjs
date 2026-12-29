@@ -359,10 +359,7 @@ test('the maker reads the declaration: no key table is kept a second time', () =
     for (const [key, declared] of Object.entries(ENTERPRISE_CONFIG[namespace].keys)) {
       const entry = entries[releasePathOf(namespace, key)];
       assert.equal(entry.sectionPath, key, key);
-      const expectedField = declared.sensitivity === 'secret' && declared.refField === undefined
-        ? key.split('.').filter((step) => step !== RELEASE_SECRETS).join('.')
-        : declared.field;
-      assert.equal(entry.field, expectedField, key);
+      assert.equal(entry.field, declared.field, key);
       assert.equal(entry.kind, declared.kind, key);
       assert.equal(entry.sensitivity, declared.sensitivity, key);
     }
@@ -391,7 +388,7 @@ test('the report is the administrator\'s only guidance: every key says what it m
   }
   // The client secret reaches CI in the document. It has one key: none points at a file that holds it.
   assert.equal(RELEASE_DOCUMENT_KEYS.includes('plugin.iam.secrets.clientSecret'), true);
-  assert.deepEqual(Object.keys(ENTERPRISE_CONFIG.iam.keys).filter((key) => key.startsWith('secrets.')), ['secrets.clientSecret', 'secrets.gatewayClaimToken']);
+  assert.deepEqual(Object.keys(ENTERPRISE_CONFIG.iam.keys).filter((key) => key.startsWith('secrets.')), ['secrets.clientSecret']);
   // No key is held back for a packager of its own: the ones the document cannot carry are the
   // extension list's, which the repository's build configuration gives.
   assert.deepEqual(new Set(DECLARED_RELEASE_KEYS.filter(({ ci }) => ci === false).map(({ path }) => path)), new Set(DESKTOP_EXTENSION_CONFIG_PATHS));
@@ -1029,10 +1026,7 @@ test('the Xiaoyuan namespace is nine scalar keys: seven land in the unified file
   // environment at run time. A token sits in the `secrets` group of its own network: the block
   // it belongs to is that network's connection, and nowhere else is it written.
   const channelSecrets = DELIVERED_SECRET_KEYS.filter(path => path.startsWith('plugin.xiaoyuan.'));
-  assert.deepEqual(DELIVERED_SECRET_KEYS.filter(path => !path.startsWith('plugin.xiaoyuan.')), [
-    'plugin.iam.secrets.gatewayClaimToken',
-    'plugin.iam.dev.secrets.gatewayClaimToken',
-    'plugin.iam.office.secrets.gatewayClaimToken',
+  assert.deepEqual(DELIVERED_SECRET_KEYS.slice(2), [
     'plugin.skills-manager.dev.secrets.username',
     'plugin.skills-manager.dev.secrets.password',
     'plugin.skills-manager.office.secrets.username',
@@ -1162,8 +1156,7 @@ test('the command lists every key and prints the skeleton of the document', () =
     'common.packageSources.dev.npmRegistry', 'common.packageSources.dev.pythonIndex', 'common.packageSources.office.npmRegistry', 'common.packageSources.office.pythonIndex',
   ]);
   assert.equal(documentOrder.at(-1), 'plugin.telemetry.secrets.password');
-  assert.deepEqual(documentOrder.filter((path) => path.startsWith('plugin.iam.secrets.')), ['plugin.iam.secrets.clientSecret', 'plugin.iam.secrets.gatewayClaimToken']);
-  assert.equal(documentOrder.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.gatewayClaimToken');
+  assert.equal(documentOrder.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   assert.deepEqual(leavesOf(skeleton).filter(([, value]) => value !== ''), [
     ['common.packageSources.dev.npmRegistry', '<required>'], ['common.packageSources.dev.pythonIndex', '<required>'],
     ['common.packageSources.office.npmRegistry', '<required>'], ['common.packageSources.office.pythonIndex', '<required>'],
@@ -1184,7 +1177,7 @@ test('the command lists every key and prints the skeleton of the document', () =
   const iamGroups = [...new Set(RELEASE_DOCUMENT_KEYS.filter((key) => releaseEntryOf(key).namespace === 'iam' && releaseEntryOf(key).sensitivity !== 'secret')
     .map((key) => key.split('.')[2]))];
   assert.deepEqual(Object.keys(skeleton.plugin.iam), [...iamGroups, 'secrets']);
-  assert.deepEqual(skeleton.plugin.iam.secrets, { clientSecret: '', gatewayClaimToken: '' });
+  assert.deepEqual(skeleton.plugin.iam.secrets, { clientSecret: '' });
   assert.equal(skeleton.plugin.iam.clientSecret, undefined);
   // The extension list is not in the skeleton: it is the repository's, in its build configuration.
   assert.deepEqual(skeleton.common.build, {
@@ -1642,12 +1635,10 @@ test('the shape of the document is one JSON Schema, generated from the declarati
   assert.deepEqual(order.filter((path) => path.startsWith('plugin.xiaoyuan.dev.')), [
     'plugin.xiaoyuan.dev.apiBaseUrl', 'plugin.xiaoyuan.dev.brokerUrl', 'plugin.xiaoyuan.dev.pulsarNamespace', 'plugin.xiaoyuan.dev.secrets.pulsarToken',
   ]);
-  assert.equal(order.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.gatewayClaimToken');
+  assert.equal(order.filter((path) => path.startsWith('plugin.iam.')).at(-1), 'plugin.iam.secrets.clientSecret');
   const secretGroups = objects.filter(([path]) => path.endsWith('.secrets'));
   assert.deepEqual(secretGroups.map(([path]) => path), [
     'common.build.secrets',
-    'plugin.iam.dev.secrets',
-    'plugin.iam.office.secrets',
     'plugin.iam.secrets',
     'plugin.xiaoyuan.dev.secrets',
     'plugin.xiaoyuan.office.secrets',

@@ -99,7 +99,7 @@ function mapRemoteError(status, body, requestId) {
   if (status === 401 || remoteCode === 'UNAUTHORIZED') {
     return new IamError(
       'IAM_GATEWAY_CLAIM_UNAUTHORIZED',
-      '自动获取凭证服务鉴权失败，请联系管理员检查换票令牌配置，或手动填写个人访问凭证。',
+      '自动获取凭证服务鉴权失败，请联系管理员检查服务配置，或手动填写个人访问凭证。',
       details,
     );
   }
@@ -166,10 +166,10 @@ function defaultSleep(ms, signal) {
 
 /**
  * Claim an AI gateway personal credential (`api_key`) from the whitelist-mode
- * ticket-exchange service (`POST /v1/keys/claim`).
+ * ticket-exchange service (`POST /v1/keys/claim`, intranet-trust mode).
  *
  * Security invariants:
- * - Never includes `api_key` or `bearerToken` in any thrown error or detail object.
+ * - Never includes `api_key` in any thrown error or detail object.
  * - Sets explicit `Content-Length` (no chunked transfer encoding) and `Content-Type`.
  * - Reuses the same `X-Request-Id` across bounded retries of one logical claim.
  * - Never retries non-retryable business/config errors or empty `api_key` responses.
@@ -179,7 +179,6 @@ export async function claimGatewayKey({
   username,
   displayName,
   teamName,
-  bearerToken,
   requestId = `forge-claim-${randomUUID()}`,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_CLAIM_TIMEOUT_MS,
@@ -218,9 +217,6 @@ export async function claimGatewayKey({
     Accept: 'application/json',
     'X-Request-Id': requestId,
   };
-  if (typeof bearerToken === 'string' && bearerToken.trim() !== '') {
-    headers.Authorization = `Bearer ${bearerToken.trim()}`;
-  }
 
   const attempts = Math.max(1, Math.trunc(maxRetries) + 1);
   let lastError;

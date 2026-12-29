@@ -67,7 +67,6 @@ export const CONFIG_FIELDS = [
   'gatewayConsoleUrl',
   'gatewayCredentialGuideUrl',
   'gatewayClaimUrl',
-  'gatewayClaimTokenRef',
   'gatewayClaimTimeoutMs',
   'iamTokenHeader',
   'consumerTypeHeader',
@@ -104,7 +103,6 @@ const STRING_FIELDS = [
   'gatewayConsoleUrl',
   'gatewayCredentialGuideUrl',
   'gatewayClaimUrl',
-  'gatewayClaimTokenRef',
   'defaultProvider',
   'defaultModel',
 ];
@@ -143,7 +141,6 @@ const DEFAULTS = {
   gatewayConsoleUrl: '',
   gatewayCredentialGuideUrl: '',
   gatewayClaimUrl: '',
-  gatewayClaimTokenRef: '',
   gatewayClaimTimeoutMs: 120_000,
   // Gateway identity headers stay configurable so the AIGS switch is a config
   // change; the defaults are the values the deployed gateway accepts today.
@@ -447,12 +444,6 @@ export function validateConfig(input) {
       issues.push(issue('gatewayClaimUrl', 'gatewayClaimUrl must be an absolute HTTP or HTTPS URL without userinfo, query or fragment'));
     } else {
       value.gatewayClaimUrl = value.gatewayClaimUrl.replace(/\/+$/u, '');
-    }
-  }
-
-  if (value.gatewayClaimTokenRef) {
-    if (!/^[a-z][a-z0-9_-]*$/u.test(value.gatewayClaimTokenRef)) {
-      issues.push(issue('gatewayClaimTokenRef', 'gatewayClaimTokenRef must match ^[a-z][a-z0-9_-]*$'));
     }
   }
 
