@@ -16,6 +16,9 @@ export const REQUEST_CORRELATIONS_DOMAIN_NAME = 'forge_experts_requests';
 export const REQUEST_CORRELATIONS_DOMAIN_VERSION = 1;
 export const REQUEST_CORRELATIONS_TABLE = 'correlations';
 export const REQUEST_PENDING_INDEX_TABLE = 'pending_index';
+export const REQUEST_SESSION_TASKS_TABLE = 'session_tasks';
+export const REQUEST_TASK_EXPERTS_TABLE = 'task_experts';
+const MAX_SESSION_TASKS = 50;
 
 const MAX_REUSE_REFS = 20;
 const MAX_PENDING_INDEX_IDS = 100;
@@ -69,6 +72,18 @@ export function deriveCorrelationKey({ instanceId, orgId, issuer, subject, reque
 export function derivePendingIndexKey({ instanceId, orgId, issuer, subject }) {
   return createHash('sha256')
     .update(JSON.stringify(['request_pending_index', instanceId, orgId, issuer, subject]))
+    .digest('hex');
+}
+
+export function deriveSessionTasksKey({ instanceId, orgId, issuer, subject }, sessionId) {
+  return createHash('sha256')
+    .update(JSON.stringify(['session_tasks', instanceId, orgId, issuer, subject, sessionId]))
+    .digest('hex');
+}
+
+export function deriveTaskExpertKey({ instanceId, orgId, issuer, subject }, taskId) {
+  return createHash('sha256')
+    .update(JSON.stringify(['task_expert', instanceId, orgId, issuer, subject, taskId]))
     .digest('hex');
 }
 
@@ -157,6 +172,51 @@ function parsePendingIndexRecord(value) {
   return Object.freeze({ schemaVersion: 1, requestIds: Object.freeze(ids) });
 }
 
+function parseSessionTasksRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1 || !Array.isArray(value.tasks)) {
+    throw new Error('Invalid session task index record');
+  }
+  const seen = new Set();
+  const tasks = [];
+  for (const raw of value.tasks) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const taskId = typeof raw.taskId === 'string' ? raw.taskId.trim() : '';
+    const requestId = typeof raw.requestId === 'string' ? raw.requestId.trim() : '';
+    const expertId = typeof raw.expertId === 'string' ? raw.expertId.trim() : '';
+    if (!taskId || !requestId || !expertId || seen.has(taskId)) continue;
+    if (typeof raw.createdAt !== 'string' || Number.isNaN(Date.parse(raw.createdAt))) continue;
+    if (typeof raw.updatedAt !== 'string' || Number.isNaN(Date.parse(raw.updatedAt))) continue;
+    seen.add(taskId);
+    tasks.push(Object.freeze({
+      taskId,
+      requestId,
+      expertId,
+      expertName: typeof raw.expertName === 'string' && raw.expertName.trim() ? raw.expertName.trim().slice(0, 200) : null,
+      status: typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim().slice(0, 64) : 'accepted',
+      runGeneration: Number.isInteger(raw.runGeneration) && raw.runGeneration >= 0 ? raw.runGeneration : null,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt,
+    }));
+    if (tasks.length >= MAX_SESSION_TASKS) break;
+  }
+  return Object.freeze({ schemaVersion: 1, tasks: Object.freeze(tasks) });
+}
+
+function parseTaskExpertRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value.schemaVersion !== 1) {
+    throw new Error('Invalid task expert index record');
+  }
+  const taskId = typeof value.taskId === 'string' ? value.taskId.trim() : '';
+  const expertId = typeof value.expertId === 'string' ? value.expertId.trim() : '';
+  if (!taskId || !expertId) throw new Error('Task expert index requires taskId and expertId');
+  return Object.freeze({
+    schemaVersion: 1,
+    taskId,
+    expertId,
+    expertName: typeof value.expertName === 'string' && value.expertName.trim() ? value.expertName.trim().slice(0, 200) : null,
+  });
+}
+
 export const REQUEST_CORRELATIONS_DOMAIN_SPEC = Object.freeze({
   name: REQUEST_CORRELATIONS_DOMAIN_NAME,
   version: REQUEST_CORRELATIONS_DOMAIN_VERSION,
@@ -166,6 +226,12 @@ export const REQUEST_CORRELATIONS_DOMAIN_SPEC = Object.freeze({
     }),
     [REQUEST_PENDING_INDEX_TABLE]: Object.freeze({
       valueSchema: Object.freeze({ parse: parsePendingIndexRecord }),
+    }),
+    [REQUEST_SESSION_TASKS_TABLE]: Object.freeze({
+      valueSchema: Object.freeze({ parse: parseSessionTasksRecord }),
+    }),
+    [REQUEST_TASK_EXPERTS_TABLE]: Object.freeze({
+      valueSchema: Object.freeze({ parse: parseTaskExpertRecord }),
     }),
   }),
 });
@@ -289,6 +355,8 @@ export function createDispatchService(ports) {
   let domainHandle = null;
   let table = null;
   let pendingIndexTable = null;
+  let sessionTasksTable = null;
+  let taskExpertsTable = null;
   let closed = false;
   const requestStorageQueues = new Map();
   const activeReadbacks = new Map();
@@ -322,6 +390,7 @@ export function createDispatchService(ports) {
       cancelRequested: context.cancelRequested ?? existing?.cancelRequested,
       originSessionRef: context.originSessionRef,
       expertId: context.expertId,
+      expertName: context.expertName ?? existing?.expertName ?? null,
       delegationScope: context.delegationScope,
     }));
     while (taskContextById.size > MAX_TASK_CONTEXT_CACHE) {
@@ -335,6 +404,48 @@ export function createDispatchService(ports) {
     if (!isNonEmptyString(taskId)) return null;
     const key = deriveCorrelationKey({ ...scope, requestId: `task:${taskId.trim()}` });
     return taskContextById.get(key) ?? null;
+  }
+
+  async function resolveTaskAttribution(scope, taskId) {
+    const cleanTaskId = isNonEmptyString(taskId) ? taskId.trim() : '';
+    if (!cleanTaskId) return null;
+    const context = lookupTaskContext(scope, cleanTaskId);
+    let expertId = context?.expertId ?? null;
+    let expertName = context?.expertName ?? null;
+    if (!expertId || !expertName) {
+      if (taskExpertsTable) {
+        try {
+          const raw = await taskExpertsTable.get(deriveTaskExpertKey(scope, cleanTaskId));
+          if (raw && typeof raw === 'object') {
+            const parsed = parseTaskExpertRecord(raw);
+            expertId = expertId ?? parsed.expertId;
+            expertName = expertName ?? parsed.expertName;
+          }
+        } catch { /* attribution lookup is best-effort */ }
+      }
+    }
+    if (expertId && !expertName) {
+      expertName = ports.resolveExpertName?.(scope.scopeEpoch, expertId) ?? null;
+    }
+    if (!expertId && !expertName) return null;
+    return Object.freeze({ expertId, expertName });
+  }
+
+  function applyTaskAttribution(payload, attribution) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !attribution) return payload;
+    const expertId = isNonEmptyString(payload.expertId) ? payload.expertId.trim() : attribution.expertId;
+    const expertName = isNonEmptyString(payload.expertName) ? payload.expertName.trim() : attribution.expertName;
+    if (!expertId && !expertName) return payload;
+    const patch = {};
+    if (expertId && !isNonEmptyString(payload.expertId)) patch.expertId = expertId;
+    if (expertName && !isNonEmptyString(payload.expertName)) patch.expertName = expertName;
+    if (payload.attribution && typeof payload.attribution === 'object' && !Array.isArray(payload.attribution)) {
+      const attributionPatch = {};
+      if (expertId && !isNonEmptyString(payload.attribution.expertId)) attributionPatch.expertId = expertId;
+      if (expertName && !isNonEmptyString(payload.attribution.expertName)) attributionPatch.expertName = expertName;
+      if (Object.keys(attributionPatch).length) patch.attribution = { ...payload.attribution, ...attributionPatch };
+    }
+    return Object.keys(patch).length ? Object.freeze({ ...payload, ...patch }) : payload;
   }
 
   async function getContinuation({ scope, sessionId, expertId, delegationScope }) {
@@ -369,10 +480,14 @@ export function createDispatchService(ports) {
       domainHandle = await ports.openStorageDomain(REQUEST_CORRELATIONS_DOMAIN_SPEC);
       table = domainHandle.table(REQUEST_CORRELATIONS_TABLE);
       pendingIndexTable = domainHandle.table(REQUEST_PENDING_INDEX_TABLE);
+      sessionTasksTable = domainHandle.table(REQUEST_SESSION_TASKS_TABLE);
+      taskExpertsTable = domainHandle.table(REQUEST_TASK_EXPERTS_TABLE);
     } catch {
       domainHandle = null;
       table = null;
       pendingIndexTable = null;
+      sessionTasksTable = null;
+      taskExpertsTable = null;
       throw new ExpertsError('EXPERT_STORAGE_UNAVAILABLE', 'Request correlation storage domain is unavailable', {
         retryable: true,
       });
@@ -392,6 +507,8 @@ export function createDispatchService(ports) {
       domainHandle = null;
       table = null;
       pendingIndexTable = null;
+      sessionTasksTable = null;
+      taskExpertsTable = null;
       await closing.close?.();
     }
   }
@@ -412,6 +529,80 @@ export function createDispatchService(ports) {
       throw new ExpertsError('EXPERT_STORAGE_UNAVAILABLE', 'Failed to read pending request index', {
         retryable: true,
       });
+    }
+  }
+
+  async function readSessionTasks(scope, sessionId) {
+    if (closed || !sessionTasksTable) return [];
+    try {
+      const raw = await sessionTasksTable.get(deriveSessionTasksKey(scope, sessionId));
+      if (raw === undefined || raw === null) return [];
+      return parseSessionTasksRecord(raw).tasks;
+    } catch (error) {
+      if (error instanceof ExpertsError) throw error;
+      throw new ExpertsError('EXPERT_STORAGE_UNAVAILABLE', 'Failed to read session task index', {
+        retryable: true,
+      });
+    }
+  }
+
+  async function syncSessionTaskBestEffort(scope, input) {
+    if (closed || !sessionTasksTable || !isNonEmptyString(input?.sessionId) || !isNonEmptyString(input?.taskId)) return;
+    try {
+      await runInRequestStorageBoundary(scope, async () => {
+        if (closed || !sessionTasksTable) return;
+        const sessionId = input.sessionId.trim();
+        const key = deriveSessionTasksKey(scope, sessionId);
+        const raw = await sessionTasksTable.get(key);
+        const existing = raw === undefined || raw === null ? [] : parseSessionTasksRecord(raw).tasks;
+        const nowIso = new Date(now()).toISOString();
+        const prev = existing.find((entry) => entry.taskId === input.taskId.trim()) ?? null;
+        const taskId = input.taskId.trim();
+        const requestId = typeof input.requestId === 'string' && input.requestId.trim()
+          ? input.requestId.trim() : prev?.requestId ?? '';
+        const expertId = typeof input.expertId === 'string' && input.expertId.trim()
+          ? input.expertId.trim() : prev?.expertId ?? '';
+        if (!requestId || !expertId) return;
+        const entry = {
+          taskId,
+          requestId,
+          expertId,
+          expertName: typeof input.expertName === 'string' && input.expertName.trim()
+            ? input.expertName.trim().slice(0, 200) : (prev?.expertName ?? null),
+          status: typeof input.status === 'string' && input.status.trim()
+            ? input.status.trim().slice(0, 64) : (prev?.status ?? 'accepted'),
+          runGeneration: Number.isInteger(input.runGeneration) && input.runGeneration >= 0
+            ? input.runGeneration : (Number.isInteger(prev?.runGeneration) ? prev.runGeneration : null),
+          createdAt: prev?.createdAt ?? (typeof input.createdAt === 'string' && !Number.isNaN(Date.parse(input.createdAt))
+            ? input.createdAt : nowIso),
+          updatedAt: typeof input.updatedAt === 'string' && !Number.isNaN(Date.parse(input.updatedAt))
+            ? input.updatedAt : nowIso,
+        };
+        const tasks = existing.filter((item) => item.taskId !== taskId);
+        tasks.push(entry);
+        while (tasks.length > MAX_SESSION_TASKS) tasks.shift();
+        await sessionTasksTable.put(key, {
+          schemaVersion: 1,
+          tasks,
+        });
+        if (taskExpertsTable && expertId) {
+          try {
+            await taskExpertsTable.put(deriveTaskExpertKey(scope, taskId), {
+              schemaVersion: 1,
+              taskId,
+              expertId,
+              expertName: entry.expertName,
+            });
+          } catch { /* attribution index is best-effort */ }
+        }
+      });
+    } catch (error) {
+      try {
+        ports.onSessionTaskIndexError?.({
+          taskId: input.taskId,
+          message: error?.message ?? String(error),
+        });
+      } catch { /* diagnostics isolation */ }
     }
   }
 
@@ -746,6 +937,7 @@ export function createDispatchService(ports) {
 
   async function dispatchAdmitted(input, scope, binding, payloadDigest, assertEgressCurrent, continuation) {
     const startEpoch = scope.scopeEpoch;
+    const expertName = ports.resolveExpertName?.(scope.scopeEpoch, binding.expertId) ?? null;
     assertEgressCurrent();
 
     // 3. Persist minimal #247 request correlation BEFORE outbound delivery.
@@ -824,6 +1016,7 @@ export function createDispatchService(ports) {
           deliveredPrompt: input.taskText.slice(0, 500),
           originSessionRef: binding.sessionId,
           expertId: binding.expertId,
+          expertName,
           delegationScope: binding.delegationScope,
         });
         await persistCorrelationBestEffort(scope, {
@@ -832,10 +1025,23 @@ export function createDispatchService(ports) {
           status: 'accepted',
           updatedAt: new Date(now()).toISOString(),
         });
+        await syncSessionTaskBestEffort(scope, {
+          sessionId: binding.sessionId,
+          taskId: receipt.taskId,
+          requestId,
+          expertId: binding.expertId,
+          expertName,
+          status: receipt.status ?? 'accepted',
+          runGeneration: receipt.runGeneration,
+          createdAt: receipt.acceptedAt ?? createdAt,
+          updatedAt: new Date(now()).toISOString(),
+        });
         return Object.freeze({
           ...receipt,
           requestId,
           originSessionRef: binding.sessionId,
+          expertId: binding.expertId,
+          ...(expertName ? { expertName } : {}),
         });
       } catch (error) {
         if (error instanceof ExpertsError && error.code === 'EXPERT_ACCEPTANCE_UNKNOWN') {
@@ -945,6 +1151,7 @@ export function createDispatchService(ports) {
             cancelRequested: authoritative.cancelRequested,
             originSessionRef: record.originSessionRef,
             expertId: record.expertId,
+            expertName: ports.resolveExpertName?.(scope.scopeEpoch, record.expertId) ?? null,
             delegationScope: record.delegationScope,
           });
           if (isReconcilableStatus(record.status)) {
@@ -970,6 +1177,19 @@ export function createDispatchService(ports) {
         return record;
       });
       await assertActiveReadback();
+      if (current?.originSessionRef && (authoritative.taskId ?? current.taskId)) {
+        await syncSessionTaskBestEffort(scope, {
+          sessionId: current.originSessionRef,
+          taskId: authoritative.taskId ?? current.taskId,
+          requestId: cleanId,
+          expertId: current.expertId,
+          expertName: ports.resolveExpertName?.(scope.scopeEpoch, current.expertId) ?? null,
+          status: authoritative.status ?? current.status,
+          runGeneration: authoritative.runGeneration,
+          createdAt: current.createdAt,
+          updatedAt: new Date(now()).toISOString(),
+        });
+      }
       const result = Object.freeze({
         ...authoritative,
         correlation: current ? Object.freeze({ originSessionRef: current.originSessionRef, expertId: current.expertId }) : null,
@@ -992,21 +1212,24 @@ export function createDispatchService(ports) {
     if (!isNonEmptyString(taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'taskId is required');
     }
+    const cleanTaskId = taskId.trim();
     const scope = await ports.resolveScope();
-    return ports.getDelegraTask({ scope, taskId: taskId.trim() });
+    const result = await ports.getDelegraTask({ scope, taskId: cleanTaskId });
+    return applyTaskAttribution(result, await resolveTaskAttribution(scope, cleanTaskId));
   }
 
   async function getTaskResult({ taskId, attachmentId }) {
     if (!isNonEmptyString(taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'taskId is required');
     }
+    const cleanTaskId = taskId.trim();
     const scope = await ports.resolveScope();
-    const result = await ports.getDelegraTaskResult({ scope, taskId: taskId.trim(), ...(attachmentId ? { attachmentId } : {}) });
+    const result = await ports.getDelegraTaskResult({ scope, taskId: cleanTaskId, ...(attachmentId ? { attachmentId } : {}) });
     if (attachmentId) {
       await ports.assertIamIdentityCurrent?.(scope.scopeEpoch, scope);
       ports.assertScopeCurrent(scope.scopeEpoch, scope);
     }
-    return result;
+    return applyTaskAttribution(result, await resolveTaskAttribution(scope, cleanTaskId));
   }
 
   async function followupTask({ taskId, ...rawBody }, { signal } = {}) {
@@ -1133,6 +1356,17 @@ export function createDispatchService(ports) {
           status: 'accepted',
           updatedAt: new Date(now()).toISOString(),
         });
+        await syncSessionTaskBestEffort(scope, {
+          sessionId: knownContext.originSessionRef,
+          taskId: cleanTaskId,
+          requestId,
+          expertId: knownContext.expertId,
+          expertName: ports.resolveExpertName?.(scope.scopeEpoch, knownContext.expertId) ?? null,
+          status: receipt?.status ?? 'queued',
+          runGeneration: receipt?.runGeneration,
+          createdAt: knownContext.acceptedAt ?? createdAt,
+          updatedAt: new Date(now()).toISOString(),
+        });
         return receipt;
       } catch (error) {
         if (error instanceof ExpertsError && error.code === 'EXPERT_ACCEPTANCE_UNKNOWN') {
@@ -1163,8 +1397,67 @@ export function createDispatchService(ports) {
     if (!isNonEmptyString(taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'taskId is required');
     }
+    const cleanTaskId = taskId.trim();
     const scope = await ports.resolveScope();
-    return ports.cancelDelegraTask({ scope, taskId: taskId.trim() });
+    const knownContext = lookupTaskContext(scope, cleanTaskId);
+    try {
+      const result = await ports.cancelDelegraTask({ scope, taskId: cleanTaskId });
+      if (knownContext?.originSessionRef) {
+        const terminalCancel = ['completed', 'succeeded', 'failed', 'cancelled', 'not_found'].includes(result?.status);
+        const cancelStatus = terminalCancel ? result.status
+          : (result?.cancelRequested === true || result?.status === 'cancelling' || result?.status === undefined
+            ? 'cancelling' : result.status);
+        await syncSessionTaskBestEffort(scope, {
+          sessionId: knownContext.originSessionRef,
+          taskId: cleanTaskId,
+          expertId: knownContext.expertId,
+          expertName: ports.resolveExpertName?.(scope.scopeEpoch, knownContext.expertId) ?? null,
+          status: cancelStatus,
+          runGeneration: result?.runGeneration,
+          updatedAt: new Date(now()).toISOString(),
+        });
+      }
+      return result;
+    } catch (error) {
+      if (knownContext?.originSessionRef && error instanceof ExpertsError && error.code === 'EXPERT_TASK_NOT_FOUND') {
+        await syncSessionTaskBestEffort(scope, {
+          sessionId: knownContext.originSessionRef,
+          taskId: cleanTaskId,
+          expertId: knownContext.expertId,
+          status: 'not_found',
+          updatedAt: new Date(now()).toISOString(),
+        });
+      }
+      throw error;
+    }
+  }
+
+  async function listSessionTasks({ sessionId } = {}) {
+    if (!isNonEmptyString(sessionId) || sessionId.trim().length > 256) {
+      throw new ExpertsError('EXPERT_REQUEST_INVALID', 'sessionId is required');
+    }
+    if (closed || !sessionTasksTable) {
+      throw new ExpertsError('EXPERT_STORAGE_UNAVAILABLE', 'Session task list storage is unavailable', {
+        retryable: true,
+      });
+    }
+    const scope = await ports.resolveScope();
+    const tasks = await readSessionTasks(scope, sessionId.trim());
+    await ports.assertIamIdentityCurrent?.(scope.scopeEpoch, scope);
+    ports.assertScopeCurrent(scope.scopeEpoch, scope);
+    return Object.freeze({
+      scopeEpoch: scope.scopeEpoch,
+      items: Object.freeze(tasks.map((task) => Object.freeze({
+        taskId: task.taskId,
+        requestId: task.requestId,
+        expertId: task.expertId,
+        expertName: task.expertName ?? null,
+        status: task.status,
+        runGeneration: task.runGeneration ?? null,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+      }))),
+    });
   }
 
   async function listPendingRequests() {
@@ -1367,6 +1660,7 @@ export function createDispatchService(ports) {
     dispatchTask,
     getContinuation,
     reconcileByRequest,
+    listSessionTasks,
     listPendingRequests,
     reconcilePendingRequests,
     getTask,

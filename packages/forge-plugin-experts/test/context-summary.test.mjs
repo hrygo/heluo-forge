@@ -74,7 +74,7 @@ test('extractContextItemsFromEvents keeps user originals and final assistant tex
     { type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: '工具结果 JSON' }] } } },
     { type: 'tool/call', data: { turn: 1, step: 2, callId: 'c2', name: 'forge_experts_wait_result', arguments: '{}' } },
     { type: 'tool/result', data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: JSON.stringify({
-      taskId: 'task-1', status: 'completed', summary: '其他专家最终答复文本', rawResult: '不应携带的 raw 结果',
+      taskId: 'task-1', status: 'completed', expertName: 'CEO', expertId: 'expert-ceo', summary: '其他专家最终答复文本', rawResult: '不应携带的 raw 结果',
     }) }] } } },
     { type: 'developer/message', data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: '开发者消息' }] } } },
     { type: 'system/message', data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: '系统消息' }] } } },
@@ -83,8 +83,11 @@ test('extractContextItemsFromEvents keeps user originals and final assistant tex
   assert.deepEqual(items.map(item => [item.role, item.text]), [
     ['user', '用户正文'],
     ['assistant', '主助手最终回复'],
-    ['assistant', '其他专家最终答复文本'],
+    ['expert', '其他专家最终答复文本'],
   ]);
+  const expertItem = items.find(item => item.role === 'expert');
+  assert.equal(expertItem.expertName, 'CEO');
+  assert.equal(expertItem.expertId, 'expert-ceo');
   assert.ok(!items.some(item => item.text.includes('raw 结果')));
 });
 
@@ -104,6 +107,50 @@ test('formatContextMaterial keeps the newest material under the character budget
   assert.ok(!material.includes('最早的消息内容'));
   assert.ok(formatContextMaterial([...items], MAX_CONTEXT_MATERIAL_CHARS).length <= MAX_CONTEXT_MATERIAL_CHARS);
   assert.equal(formatContextMaterial([], 100), '');
+
+  const labelled = JSON.parse(formatContextMaterial([
+    { role: 'user', text: '用户问题' },
+    { role: 'assistant', text: '主助手回复' },
+    { role: 'expert', expertName: 'CEO', expertId: 'expert-ceo', text: 'CEO 的结论' },
+  ], MAX_CONTEXT_MATERIAL_CHARS));
+  assert.equal(labelled[0].text, '用户问题');
+  assert.equal(labelled[1].text, '[主助手] 主助手回复');
+  assert.equal(labelled[1].speaker, '主助手');
+  assert.equal(labelled[2].role, 'expert');
+  assert.equal(labelled[2].expertName, 'CEO');
+  assert.equal(labelled[2].text, '[专家: CEO] CEO 的结论');
+});
+
+test('expert result attribution survives tool-result task mapping and excludes tokens/raw payload', () => {
+  const token = 'cd'.repeat(24);
+  const events = [
+    { seq: -1, type: 'user/message', data: { id: 'sel-h', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text:
+      `<forge-experts-selection token="${token}" name="${encodeURIComponent('NoWarmPool ZT-Off Tester')}">\n之前的问题` }] } },
+    { seq: 0, type: 'tool/call', data: { callId: 'c0', name: 'forge_experts_delegate', arguments: '{}' } },
+    { seq: 1, type: 'tool/result', data: { message: { id: 'r0', role: 'tool', toolCallId: 'c0', content: [{ type: 'text', text: JSON.stringify({
+      taskId: 'task_map_1', status: 'accepted', expertId: 'expert-nw', selectionToken: token,
+    }) }] } } },
+    { seq: 2, type: 'tool/call', data: { callId: 'c1', name: 'forge_experts_wait_result', arguments: '{}' } },
+    { seq: 3, type: 'tool/result', data: { message: { id: 'r1', role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: JSON.stringify({
+      taskId: 'task_map_1', status: 'completed', summary: '之前聊了等五分钟', rawResult: 'RAW_SHOULD_NOT_LEAK',
+      sources: [{ authorized: false, uri: 'https://secret.example' }], artifacts: [],
+    }) }] } } },
+    { seq: 4, type: 'assistant/message', data: { message: { id: 'a1', role: 'assistant', content: [{ type: 'text', text: '主助手整理' }] } } },
+    { seq: 5, type: 'user/message', data: { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '我叫小明' }] } },
+  ];
+  const items = extractContextItemsFromEvents(events);
+  assert.deepEqual(items.map(item => [item.role, item.expertName ?? null, item.text]), [
+    ['expert', 'NoWarmPool ZT-Off Tester', '之前聊了等五分钟'],
+    ['assistant', null, '主助手整理'],
+    ['user', null, '我叫小明'],
+  ]);
+  const material = formatContextMaterial(items, MAX_CONTEXT_MATERIAL_CHARS);
+  assert.ok(material.includes('[专家: NoWarmPool ZT-Off Tester] 之前聊了等五分钟'));
+  assert.ok(material.includes('[主助手] 主助手整理'));
+  assert.ok(!material.includes(token));
+  assert.ok(!material.includes('RAW_SHOULD_NOT_LEAK'));
+  assert.ok(!material.includes('selectionToken'));
+  assert.ok(material.length <= MAX_CONTEXT_MATERIAL_CHARS);
 });
 
 test('contextItemsForTurn uses the interval after a cursor and falls back to first-@ when cursor is missing or stale', () => {

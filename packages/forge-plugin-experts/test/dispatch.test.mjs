@@ -187,6 +187,24 @@ test('dispatch forwards the runtime abort signal through execution egress', asyn
   assert.equal(host.sends.length, 0);
 });
 
+test('dispatch receipts and task status/result lookups carry expert id and display name', async (t) => {
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    resolveExpertName: (_scopeEpoch, expertId) => expertId === 'expert-1' ? '财务分析专家' : null,
+    createDelegraTask: async () => ({ taskId: 'task_attr_1', status: 'accepted', runGeneration: 1 }),
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1 }),
+    getDelegraTaskResult: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1, summary: '完成' }),
+  });
+  const receipt = await host.send();
+  assert.equal(receipt.expertId, 'expert-1');
+  assert.equal(receipt.expertName, '财务分析专家');
+  const status = await host.dispatch.getTask({ taskId: 'task_attr_1' });
+  assert.equal(status.expertId, 'expert-1');
+  assert.equal(status.expertName, '财务分析专家');
+  const result = await host.dispatch.getTaskResult({ taskId: 'task_attr_1' });
+  assert.equal(result.expertId, 'expert-1');
+  assert.equal(result.expertName, '财务分析专家');
+});
+
 function createMemoryStorage({ asyncGet = false, failPutPredicate = null, beforeGet, beforePut, onPut } = {}) {
   const domains = new Map();
   return {
@@ -654,6 +672,20 @@ test('end-to-end dispatch route flow: prepare, dispatch, readback, result, follo
     assert.equal(dispatched.body.taskId, 'task-1');
     assert.equal(dispatched.body.requestId, 'req-0001');
 
+    const sessionTasks = await invokeRoute(h.host, { path: `${API_PREFIX}/session-tasks?sessionId=sess-1` });
+    assert.equal(sessionTasks.status, 200);
+    assert.deepEqual(sessionTasks.body.items.map((item) => ({
+      taskId: item.taskId, requestId: item.requestId, expertId: item.expertId, status: item.status,
+    })), [{ taskId: 'task-1', requestId: 'req-0001', expertId: 'exp-fin-1', status: 'accepted' }]);
+    assert.equal('taskText' in sessionTasks.body.items[0], false);
+    assert.equal('expertName' in sessionTasks.body.items[0], true);
+    const otherSessionTasks = await invokeRoute(h.host, { path: `${API_PREFIX}/session-tasks?sessionId=sess-2` });
+    assert.equal(otherSessionTasks.status, 200);
+    assert.deepEqual(otherSessionTasks.body.items, []);
+    const missingSessionTasks = await invokeRoute(h.host, { path: `${API_PREFIX}/session-tasks` });
+    assert.equal(missingSessionTasks.status, 422);
+    assert.equal(missingSessionTasks.body.error.code, 'EXPERT_REQUEST_INVALID');
+
     // Verify #247 persisted correlation stores zero raw taskText and zero tokens.
     const corrTable = h.storage.domains.get('forge_experts_requests').get('correlations');
     const savedRecords = [...corrTable.values()];
@@ -691,6 +723,15 @@ test('end-to-end dispatch route flow: prepare, dispatch, readback, result, follo
     assert.equal(followupRecord.status, 'accepted');
     assert.equal('taskText' in followupRecord, false);
 
+    const sessionTasksAfterFollowup = await invokeRoute(h.host, { path: `${API_PREFIX}/session-tasks?sessionId=sess-1` });
+    assert.equal(sessionTasksAfterFollowup.status, 200);
+    assert.equal(sessionTasksAfterFollowup.body.items.length, 1);
+    assert.equal(sessionTasksAfterFollowup.body.items[0].taskId, 'task-1');
+    assert.equal(sessionTasksAfterFollowup.body.items[0].requestId, 'req-0002');
+    assert.equal(sessionTasksAfterFollowup.body.items[0].createdAt, sessionTasks.body.items[0].createdAt);
+    assert.equal(sessionTasksAfterFollowup.body.items[0].status, 'queued');
+    assert.equal(sessionTasksAfterFollowup.body.items[0].runGeneration, 2);
+
     const cancelRes = await invokeRoute(h.host, {
       method: 'POST',
       path: `${API_PREFIX}/tasks/task-1/cancel`,
@@ -698,6 +739,10 @@ test('end-to-end dispatch route flow: prepare, dispatch, readback, result, follo
     });
     assert.equal(cancelRes.status, 200);
     assert.equal(cancelRes.body.cancelRequested, true);
+    const sessionTasksAfterCancel = await invokeRoute(h.host, { path: `${API_PREFIX}/session-tasks?sessionId=sess-1` });
+    assert.equal(sessionTasksAfterCancel.status, 200);
+    assert.equal(sessionTasksAfterCancel.body.items[0].status, 'cancelling');
+    assert.equal(sessionTasksAfterCancel.body.items[0].runGeneration, 2);
   } finally {
     await h.host.close();
   }

@@ -671,3 +671,21 @@ test('native policy rejects a context replaced during asynchronous session verif
   assert.equal(harness.policyCalls.length, 1);
   assert.equal(harness.sends.length, 1);
 });
+
+test('expert attribution fields are preserved by status and result envelopes', async () => {
+  const { bridge } = makeBridge({
+    dispatchEnabled: true,
+    overrides: {
+      getTask: async ({ taskId }) => ({ taskId, status: 'running', expertId: 'expert-ceo', expertName: 'CEO' }),
+      getTaskResult: async ({ taskId }) => ({ taskId, status: 'succeeded', summary: 'ok', expertId: 'expert-ceo', expertName: 'CEO' }),
+    },
+  });
+  const status = await bridge.getStatus({ taskId: 'task-101' });
+  assert.equal(status.expertId, 'expert-ceo');
+  assert.equal(status.expertName, 'CEO');
+  const result = await bridge.getResult({ taskId: 'task-101' });
+  assert.equal(result.expertId, 'expert-ceo');
+  assert.equal(result.expertName, 'CEO');
+  assert.equal(result.attribution.expertId, 'expert-ceo');
+  assert.equal(result.attribution.expertName, 'CEO');
+});

@@ -275,6 +275,22 @@ export function createExpertsRoutes(ports) {
         return true;
       }
 
+      if (url.pathname === `${API_PREFIX}/session-tasks`) {
+        const listSessionTasks = requireRoutePort(req, res, {
+          method: 'GET',
+          portFn: ports.listSessionTasks,
+          disabledCode: 'EXPERT_STORAGE_UNAVAILABLE',
+          disabledMessage: 'Session task listing is unavailable',
+        });
+        if (!listSessionTasks) return true;
+        const sessionId = (url.searchParams.get('sessionId') ?? '').trim();
+        if (!sessionId || sessionId.length > 256) {
+          throw new ExpertsError('EXPERT_REQUEST_INVALID', 'sessionId is required');
+        }
+        sendJson(res, 200, await listSessionTasks({ sessionId }));
+        return true;
+      }
+
       if (url.pathname === `${API_PREFIX}/tasks/pending`) {
         const listPendingTasks = requireRoutePort(req, res, {
           method: 'GET',

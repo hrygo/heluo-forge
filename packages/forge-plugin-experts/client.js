@@ -1082,6 +1082,166 @@ window.__ModuleLoader__.load({
   flex-wrap: wrap;
   padding-top: 2px;
 }
+.fexp-tasks-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  color: var(--dsw-alias-label-primary, #1e293b);
+  font-size: 13px;
+  line-height: 1.5;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.fexp-tasks-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.fexp-tasks-header strong {
+  font-size: 14px;
+  font-weight: 600;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fexp-tasks-count {
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+  font-size: 12px;
+  flex: none;
+}
+.fexp-tasks-refresh {
+  flex: none;
+}
+.fexp-tasks-empty {
+  padding: 18px 12px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px dashed var(--dsw-alias-border-l2, #cbd5e1);
+  color: var(--dsw-alias-label-secondary, #64748b);
+  text-align: center;
+  font-size: 12.5px;
+}
+.fexp-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fexp-tasks-item {
+  --task-tone: var(--dsw-alias-state-business-primary, #3665ce);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l1, #e2e8f0);
+  border-left: 3px solid var(--task-tone);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  min-width: 0;
+}
+.fexp-tasks-item:is([data-task-status="completed"],[data-task-status="succeeded"]) {
+  --task-tone: var(--dsw-alias-state-success-primary, #16825e);
+}
+.fexp-tasks-item:is([data-task-status="waiting_user"],[data-task-status="unknown"],[data-task-status="pending_delivery"],[data-task-status="queued"],[data-task-status="accepted"]) {
+  --task-tone: var(--dsw-alias-state-warn-primary, #ad6608);
+}
+.fexp-tasks-item:is([data-task-status="failed"],[data-task-status="not_found"]) {
+  --task-tone: var(--dsw-alias-state-error-primary, #cb4242);
+}
+.fexp-tasks-item[data-task-status="cancelled"],
+.fexp-tasks-item[data-task-status="cancelling"] {
+  --task-tone: var(--dsw-alias-label-tertiary, #64748b);
+}
+.fexp-tasks-item-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.fexp-tasks-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.fexp-tasks-item-status {
+  flex: none;
+  color: var(--task-tone);
+  font-size: 12px;
+  font-weight: 500;
+}
+.fexp-tasks-item-elapsed {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.fexp-tasks-item-mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--task-tone);
+  font-size: 12px;
+  font-weight: 600;
+}
+.fexp-tasks-item-mark[data-active] {
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  width: 12px;
+  height: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fexp-tasks-item-mark[data-active] { animation: fexp-task-spin 1s linear infinite; }
+}
+.fexp-tasks-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--dsw-alias-label-tertiary, #7f8a9e);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+}
+.fexp-tasks-item-summary {
+  color: var(--dsw-alias-label-secondary, #4f596b);
+  font-size: 12px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+.fexp-tasks-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.fexp-tasks-notice {
+  color: var(--dsw-alias-state-error-primary, #cb4242);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.fexp-tasks-trigger-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #2563eb) 14%, transparent);
+  color: var(--dsw-alias-state-business-primary, #2563eb);
+  font-size: 10.5px;
+  font-weight: 600;
+  box-sizing: border-box;
+}
 @media (max-width: 780px) {
   .fexp-picker > button[data-testid="fexp-picker-trigger"] {
     max-width: 96px;
@@ -1562,8 +1722,32 @@ window.__ModuleLoader__.load({
       });
     }
 
-    function postTaskCancel(taskId) {
-      return requestJson('POST', `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
+    function postTaskCancel(taskId, { signal: externalSignal, timeoutMs = 15000 } = {}) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      let timer = null;
+      let onAbort = null;
+      if (controller) {
+        timer = setTimeout(() => controller.abort(), timeoutMs);
+        if (externalSignal) {
+          if (externalSignal.aborted) controller.abort();
+          else {
+            onAbort = () => controller.abort();
+            externalSignal.addEventListener?.('abort', onAbort, { once: true });
+          }
+        }
+      }
+      const init = {
+        method: 'POST',
+        headers: REQUEST_HEADERS,
+        body: JSON.stringify({}),
+        ...(controller ? { signal: controller.signal } : {}),
+      };
+      return fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}/cancel`, init)
+        .then(async (response) => ({ ok: response.ok, status: response.status, body: await readJson(response) }))
+        .finally(() => {
+          if (timer !== null) clearTimeout(timer);
+          if (onAbort) externalSignal?.removeEventListener?.('abort', onAbort);
+        });
     }
 
     function openEventStream(onMessage, onError) {
@@ -2163,6 +2347,721 @@ window.__ModuleLoader__.load({
     // exclusively from per-ctx ctxStreamStates via props.isStreamReady.
     let pickerStreamReady = false;
     let taskScopeRevision = 0;
+
+    // §5.1 当前会话级专家任务面板（右侧栏）：数据按 sessionId 隔离，宿主只返回当前鉴权作用域内的索引；
+    // 状态由现有 /api/forge-experts/tasks/:id 路由刷新，不向渲染层暴露任何 token。
+    const TASKS_TAB_ID = '@heluo/forge-plugin-experts/tasks';
+    const TASKS_TAB_KIND = 'forge-experts-tasks';
+    const SESSION_TASKS_POLL_MS = 3000;
+    const ACTIVE_SESSION_TASK_STATUSES = new Set(['accepted', 'queued', 'running', 'cancelling']);
+    const PANEL_TASK_STATUS_LABELS = Object.freeze(Object.assign(Object.create(null), {
+      accepted: '已提交',
+      queued: '排队中',
+      running: '执行中',
+      waiting_user: '等待补充',
+      completed: '已完成',
+      succeeded: '已完成',
+      failed: '失败',
+      cancelling: '取消中',
+      cancelled: '已取消',
+      pending_delivery: '等待结果',
+      unknown: '等待结果',
+      not_found: '不可访问',
+    }));
+    const sessionTaskStates = new Map();
+    const liveDelegationSessions = new Map();
+    const MAX_SESSION_TASK_STATES = 32;
+    const SESSION_TASK_DISCOVERY_MS = 2000;
+    const SESSION_TASK_DISCOVERY_TTL_MS = 90000;
+    let tasksSidebarRightRef = null;
+
+    function isActiveSessionTaskStatus(status) {
+      return ACTIVE_SESSION_TASK_STATUSES.has(status);
+    }
+
+    function panelTaskStatusLabel(status) {
+      return PANEL_TASK_STATUS_LABELS[status] ?? TASK_STATUS_LABELS[status] ?? '状态未知';
+    }
+
+    function sessionTaskStatusRank(status) {
+      switch (status) {
+        case 'accepted': return 0;
+        case 'queued':
+        case 'pending_delivery':
+        case 'unknown': return 1;
+        case 'running':
+        case 'cancelling': return 2;
+        case 'waiting_user': return 3;
+        case 'completed':
+        case 'succeeded':
+        case 'failed':
+        case 'cancelled':
+        case 'not_found': return 4;
+        default: return 0;
+      }
+    }
+
+    function parseTaskTimestampMs(value) {
+      if (typeof value !== 'string' || !value.trim()) return null;
+      const ms = Date.parse(value);
+      return Number.isFinite(ms) ? ms : null;
+    }
+
+    function shortTaskLabel(id) {
+      if (typeof id !== 'string' || !id.trim()) return '待确认';
+      const clean = id.trim();
+      return clean.length > 14 ? `${clean.slice(0, 4)}…${clean.slice(-6)}` : clean;
+    }
+
+    function formatSessionTaskDuration(ms) {
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      if (totalSec < 60) return `${totalSec} 秒`;
+      const totalMin = Math.floor(totalSec / 60);
+      const sec = totalSec % 60;
+      if (totalMin < 60) return sec ? `${totalMin} 分 ${sec} 秒` : `${totalMin} 分`;
+      const hour = Math.floor(totalMin / 60);
+      const min = totalMin % 60;
+      return min ? `${hour} 时 ${min} 分` : `${hour} 时`;
+    }
+
+    function scheduleTaskInterval(fn, ms) {
+      const api = (typeof globalThis !== 'undefined' && typeof globalThis.setInterval === 'function')
+        ? globalThis
+        : (typeof window !== 'undefined' && typeof window.setInterval === 'function' ? window : null);
+      return api ? api.setInterval(fn, ms) : null;
+    }
+
+    function clearTaskInterval(timer) {
+      if (timer === null || timer === undefined) return;
+      const api = (typeof globalThis !== 'undefined' && typeof globalThis.clearInterval === 'function')
+        ? globalThis
+        : (typeof window !== 'undefined' && typeof window.clearInterval === 'function' ? window : null);
+      if (api) api.clearInterval(timer);
+    }
+
+    function evictSessionTaskStateIfNeeded(currentSessionId) {
+      while (sessionTaskStates.size >= MAX_SESSION_TASK_STATES) {
+        let victimKey = null;
+        for (const [key, item] of sessionTaskStates.entries()) {
+          if (key === currentSessionId) continue;
+          if (item.listeners.size === 0) { victimKey = key; break; }
+          if (victimKey === null) victimKey = key;
+        }
+        if (victimKey === null) break;
+        const victim = sessionTaskStates.get(victimKey);
+        if (victim) {
+          clearTaskInterval(victim.timer);
+          clearTaskInterval(victim.discoveryTimer);
+          victim.timer = null;
+          victim.discoveryTimer = null;
+          victim.listeners.clear();
+        }
+        sessionTaskStates.delete(victimKey);
+      }
+    }
+
+    function getSessionTaskState(sessionId) {
+      const sid = normalizeCardId(sessionId);
+      if (!sid) return null;
+      let state = sessionTaskStates.get(sid);
+      if (!state) {
+        evictSessionTaskStateIfNeeded(sid);
+        state = {
+          sessionId: sid,
+          tasks: new Map(),
+          listeners: new Set(),
+          loaded: false,
+          loading: false,
+          polling: false,
+          error: null,
+          timer: null,
+          discoveryTimer: null,
+          discoveryUntil: 0,
+          scopeRevision: taskScopeRevision,
+          autoOpenedTaskIds: new Set(),
+          loadPromise: null,
+        };
+        sessionTaskStates.set(sid, state);
+      }
+      if (state.scopeRevision !== taskScopeRevision) {
+        clearTaskInterval(state.timer);
+        clearTaskInterval(state.discoveryTimer);
+        state.timer = null;
+        state.discoveryTimer = null;
+        state.discoveryUntil = 0;
+        state.tasks.clear();
+        state.autoOpenedTaskIds.clear();
+        state.loaded = false;
+        state.loading = false;
+        state.polling = false;
+        state.error = null;
+        state.scopeRevision = taskScopeRevision;
+      }
+      return state;
+    }
+
+    function notifySessionTaskState(state) {
+      for (const listener of state.listeners) {
+        try { listener(); } catch { /* observer isolation */ }
+      }
+    }
+
+    function scheduleSessionTaskPolling(state) {
+      if (!state || state.scopeRevision !== taskScopeRevision || sessionTaskStates.get(state.sessionId) !== state) return;
+      const hasActive = Array.from(state.tasks.values()).some((task) => isActiveSessionTaskStatus(task.status));
+      if (!hasActive) {
+        if (state.timer !== null) {
+          clearTaskInterval(state.timer);
+          state.timer = null;
+        }
+        return;
+      }
+      if (state.timer !== null) return;
+      state.timer = scheduleTaskInterval(() => {
+        if (state.scopeRevision !== taskScopeRevision || sessionTaskStates.get(state.sessionId) !== state) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        void pollSessionTasks(state.sessionId, { all: false });
+      }, SESSION_TASKS_POLL_MS);
+    }
+
+    function mergeSessionTask(state, raw, { source = 'tool', autoOpen = false, silent = false } = {}) {
+      if (!state || !raw || typeof raw !== 'object') return null;
+      const rawTaskId = normalizeCardId(raw.taskId);
+      const rawRequestId = normalizeCardId(raw.requestId);
+      if (!rawTaskId && !rawRequestId) return null;
+      let key = rawTaskId || `request:${rawRequestId}`;
+      let existing = state.tasks.get(key) ?? null;
+      if (!existing && rawTaskId) {
+        for (const [oldKey, item] of state.tasks.entries()) {
+          if (item.taskId === rawTaskId || (rawRequestId && item.requestId === rawRequestId)) {
+            existing = item;
+            key = oldKey === key ? oldKey : key;
+            if (oldKey !== key) state.tasks.delete(oldKey);
+            break;
+          }
+        }
+      }
+      const incomingStatus = typeof raw.status === 'string' && raw.status.trim()
+        ? raw.status.trim().toLowerCase()
+        : null;
+      const incomingGeneration = Number.isInteger(raw.runGeneration) && raw.runGeneration >= 0 ? raw.runGeneration : null;
+      if (existing && incomingGeneration !== null && Number.isInteger(existing.runGeneration)
+        && incomingGeneration < existing.runGeneration) return existing;
+      const generationChanged = Boolean(existing && incomingGeneration !== null
+        && Number.isInteger(existing.runGeneration) && incomingGeneration !== existing.runGeneration);
+      const existingUpdatedMs = parseTaskTimestampMs(existing?.updatedAt);
+      const incomingUpdatedMs = parseTaskTimestampMs(raw.updatedAt);
+      // 会话任务索引与重放的工具结果只是快照，不能让旧的 accepted/queued 覆盖已经前进的
+      // running/completed/failed；但新代次（追问）或更新过的服务端索引必须覆盖旧终态并恢复轮询。
+      const sameGeneration = !existing || incomingGeneration === null || !Number.isInteger(existing.runGeneration)
+        || incomingGeneration === existing.runGeneration;
+      const serverStatusAdvanced = source === 'server' && existing && incomingStatus !== null
+        && incomingStatus !== existing.status && (generationChanged
+          || (existingUpdatedMs !== null && incomingUpdatedMs !== null && incomingUpdatedMs > existingUpdatedMs));
+      const toolStatusAdvanced = source === 'tool' && existing && generationChanged;
+      const keepExistingStatus = source !== 'poll' && existing && incomingStatus !== null
+        && !serverStatusAdvanced && !toolStatusAdvanced && sameGeneration
+        && sessionTaskStatusRank(incomingStatus) <= sessionTaskStatusRank(existing.status);
+      const status = keepExistingStatus
+        ? existing.status
+        : (incomingStatus ?? existing?.status ?? 'unknown');
+      const active = isActiveSessionTaskStatus(status);
+      const prevActive = Boolean(existing && isActiveSessionTaskStatus(existing.status));
+      const nowMs = Date.now();
+      let startedAtMs = existing?.startedAtMs ?? null;
+      if (!existing || generationChanged) {
+        if (source === 'server') {
+          startedAtMs = parseTaskTimestampMs(raw.updatedAt) ?? parseTaskTimestampMs(raw.createdAt) ?? nowMs;
+        } else if (source === 'tool' && !existing) {
+          startedAtMs = parseTaskTimestampMs(raw.acceptedAt) ?? parseTaskTimestampMs(raw.createdAt) ?? nowMs;
+        } else {
+          startedAtMs = nowMs;
+        }
+      }
+      let completedAtMs = existing?.completedAtMs ?? null;
+      if (active) {
+        completedAtMs = null;
+      } else if (!existing) {
+        completedAtMs = source === 'server' ? null : nowMs;
+      } else if (prevActive && !active) {
+        completedAtMs = existing.completedAtMs ?? nowMs;
+      }
+      const generationClearedSummary = generationChanged && typeof raw.summary !== 'string';
+      const summary = typeof raw.summary === 'string' && raw.summary.trim()
+        ? raw.summary.trim().slice(0, 500)
+        : (generationClearedSummary ? null : existing?.summary ?? null);
+      const cancelRequested = raw.cancelRequested === true || existing?.cancelRequested === true
+        || status === 'cancelling' || status === 'cancelled';
+      const merged = {
+        taskId: rawTaskId ?? existing?.taskId ?? null,
+        requestId: rawRequestId ?? existing?.requestId ?? null,
+        expertId: normalizeCardId(raw.expertId) ?? existing?.expertId ?? null,
+        expertName: (typeof (raw.expertName ?? raw.displayName) === 'string' && String(raw.expertName ?? raw.displayName).trim())
+          ? String(raw.expertName ?? raw.displayName).trim().slice(0, 200)
+          : (existing?.expertName ?? null),
+        status,
+        runGeneration: incomingGeneration ?? existing?.runGeneration ?? null,
+        resultVersion: Number.isInteger(raw.resultVersion) ? raw.resultVersion : existing?.resultVersion ?? null,
+        cancelRequested,
+        cancelBusy: raw.cancelBusy === true ? true : existing?.cancelBusy === true && raw.cancelBusy !== false,
+        cancelError: raw.cancelError === undefined ? existing?.cancelError ?? null : raw.cancelError,
+        startedAtMs,
+        completedAtMs,
+        createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : existing?.createdAt ?? null,
+        updatedAt: typeof raw.updatedAt === 'string' && raw.updatedAt ? raw.updatedAt : existing?.updatedAt ?? null,
+        summary,
+      };
+      state.tasks.set(key, merged);
+      if (!silent) notifySessionTaskState(state);
+      scheduleSessionTaskPolling(state);
+      if (active && (!existing || !prevActive || generationChanged) && source !== 'poll') {
+        // 终态被追问或首次发现新活动任务时，立即做一次权威状态读取（不等待下一次 3s 定时）。
+        void pollSessionTasks(state.sessionId, { all: false });
+      }
+      const autoOpenKey = `${key}:${merged.runGeneration ?? ''}`;
+      if (autoOpen && active && !state.autoOpenedTaskIds.has(autoOpenKey)) {
+        state.autoOpenedTaskIds.add(autoOpenKey);
+        openExpertTasksTab(state.sessionId);
+      }
+      return merged;
+    }
+
+    function observeToolTask(sessionId, task, { autoOpen = true } = {}) {
+      const sid = normalizeCardId(sessionId);
+      if (!sid || !task || typeof task !== 'object') return;
+      const normalized = {
+        taskId: task.taskId,
+        requestId: task.requestId,
+        expertId: task.expertId,
+        expertName: task.expertName ?? task.displayName,
+        status: task.status,
+        runGeneration: task.runGeneration,
+        resultVersion: task.resultVersion,
+        cancelRequested: task.cancelRequested,
+        acceptedAt: task.acceptedAt,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        summary: task.summary,
+      };
+      const apply = () => {
+        const state = getSessionTaskState(sid);
+        if (!state) return;
+        const live = isLiveDelegation(sid);
+        const existing = (normalized.taskId && state.tasks.get(normalized.taskId))
+          || Array.from(state.tasks.values()).find((item) => item.taskId === normalized.taskId
+            || (normalized.requestId && item.requestId === normalized.requestId)) || null;
+        // 历史工具结果重放只更新已存在于当前面板的任务；新的任务只接受本次页面实时委派观察，
+        // 避免刷新/回放旧工具结果时自动弹右侧栏或写回陈旧状态。
+        if (!existing && !live) return;
+        mergeSessionTask(state, normalized, { source: 'tool', autoOpen: Boolean(autoOpen && live) });
+      };
+      if (typeof queueMicrotask === 'function') queueMicrotask(apply);
+      else Promise.resolve().then(apply);
+    }
+
+    function isLiveDelegation(sessionId) {
+      const sid = normalizeCardId(sessionId);
+      if (!sid) return false;
+      const expiry = liveDelegationSessions.get(sid);
+      if (!expiry) return false;
+      if (expiry <= Date.now()) {
+        liveDelegationSessions.delete(sid);
+        return false;
+      }
+      return true;
+    }
+
+    function stopSessionTaskDiscovery(state) {
+      if (!state) return;
+      if (state.discoveryTimer !== null) {
+        clearTaskInterval(state.discoveryTimer);
+        state.discoveryTimer = null;
+      }
+      state.discoveryUntil = 0;
+    }
+
+    function stopSessionTaskActivityIfUnused(state) {
+      if (!state || state.listeners.size > 0) return;
+      if (state.timer !== null) {
+        clearTaskInterval(state.timer);
+        state.timer = null;
+      }
+      stopSessionTaskDiscovery(state);
+    }
+
+    function startSessionTaskDiscovery(state, ttlMs = SESSION_TASK_DISCOVERY_TTL_MS) {
+      if (!state || state.listeners.size === 0) return;
+      state.discoveryUntil = Math.max(state.discoveryUntil || 0, Date.now() + ttlMs);
+      if (state.discoveryTimer !== null) return;
+      const tick = () => {
+        if (state.scopeRevision !== taskScopeRevision || sessionTaskStates.get(state.sessionId) !== state) {
+          stopSessionTaskDiscovery(state);
+          return;
+        }
+        if (Date.now() >= (state.discoveryUntil || 0)) {
+          stopSessionTaskDiscovery(state);
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) return;
+        void ensureSessionTasks(state.sessionId, { force: true, pollAll: true, autoOpen: true }).then(() => {
+          if (Array.from(state.tasks.values()).some((task) => isActiveSessionTaskStatus(task.status))) {
+            stopSessionTaskDiscovery(state);
+          }
+        });
+      };
+      void tick();
+      state.discoveryTimer = scheduleTaskInterval(tick, SESSION_TASK_DISCOVERY_MS);
+    }
+
+    function markSessionDelegationActivity(sessionId, { ttlMs = SESSION_TASK_DISCOVERY_TTL_MS } = {}) {
+      const sid = normalizeCardId(sessionId);
+      if (!sid) return;
+      liveDelegationSessions.set(sid, Date.now() + ttlMs);
+      while (liveDelegationSessions.size > 64) {
+        liveDelegationSessions.delete(liveDelegationSessions.keys().next().value);
+      }
+      const state = getSessionTaskState(sid);
+      if (state) startSessionTaskDiscovery(state, ttlMs);
+    }
+
+    function subscribeSessionTasks(sessionId, listener) {
+      const state = getSessionTaskState(sessionId);
+      if (!state || typeof listener !== 'function') return () => {};
+      state.listeners.add(listener);
+      return () => {
+        state.listeners.delete(listener);
+        stopSessionTaskActivityIfUnused(state);
+      };
+    }
+
+    async function pollSessionTasks(sessionId, { all = false } = {}) {
+      const state = getSessionTaskState(sessionId);
+      if (!state || state.polling || state.scopeRevision !== taskScopeRevision) return;
+      const targets = Array.from(state.tasks.values()).filter((task) => task.taskId
+        && (all || isActiveSessionTaskStatus(task.status)));
+      if (targets.length === 0) {
+        scheduleSessionTaskPolling(state);
+        return;
+      }
+      state.polling = true;
+      const queue = targets.slice();
+      const worker = async () => {
+        for (;;) {
+          const task = queue.shift();
+          if (!task) return;
+          if (state.scopeRevision !== taskScopeRevision || sessionTaskStates.get(state.sessionId) !== state) return;
+          try {
+            const res = await fetchTaskStatus(task.taskId);
+            if (state.scopeRevision !== taskScopeRevision || sessionTaskStates.get(state.sessionId) !== state) return;
+            if (res.ok && res.body && typeof res.body === 'object') {
+              mergeSessionTask(state, {
+                taskId: task.taskId,
+                requestId: task.requestId,
+                status: res.body.status,
+                runId: res.body.runId,
+                runGeneration: res.body.runGeneration,
+                resultVersion: res.body.resultVersion,
+                cancelRequested: res.body.cancelRequested,
+                summary: res.body.summary,
+                cancelBusy: false,
+                cancelError: null,
+              }, { source: 'poll', silent: true });
+            } else if (res.status === 404 && resultCode(res) === 'EXPERT_TASK_NOT_FOUND') {
+              mergeSessionTask(state, { taskId: task.taskId, status: 'not_found', cancelBusy: false, cancelError: null }, { source: 'poll', silent: true });
+            } else if (res.status === 401 || res.status === 403) {
+              state.error = resultNotice(res);
+            }
+          } catch { /* transient network failure: next poll/refresh retries */ }
+        }
+      };
+      try {
+        await Promise.all(Array.from({ length: Math.min(4, queue.length) }, () => worker()));
+      } finally {
+        state.polling = false;
+        notifySessionTaskState(state);
+        scheduleSessionTaskPolling(state);
+      }
+    }
+
+    function ensureSessionTasks(sessionId, { force = false, pollAll = true, autoOpen = false } = {}) {
+      const state = getSessionTaskState(sessionId);
+      if (!state) return Promise.resolve();
+      if (state.loading) return state.loadPromise ?? Promise.resolve();
+      if (state.loaded && !force) {
+        scheduleSessionTaskPolling(state);
+        return Promise.resolve();
+      }
+      state.loading = true;
+      state.error = null;
+      const scopeAtStart = state.scopeRevision;
+      const promise = (async () => {
+        try {
+          const res = await requestJson('GET', `/session-tasks?sessionId=${encodeURIComponent(state.sessionId)}`);
+          if (state.scopeRevision !== scopeAtStart || sessionTaskStates.get(state.sessionId) !== state) return;
+          if (res.ok && res.body && Array.isArray(res.body.items)) {
+            for (const item of res.body.items) {
+              mergeSessionTask(state, item, { source: 'server', autoOpen, silent: true });
+            }
+            state.loaded = true;
+            state.error = null;
+            notifySessionTaskState(state);
+            // Server 索引只保存最小元数据，首个权威状态仍通过现有任务状态路由读取。
+            if (pollAll) void pollSessionTasks(state.sessionId, { all: true });
+            else scheduleSessionTaskPolling(state);
+          } else if (res.status === 404 || res.status === 405) {
+            // 旧宿主没有会话任务路由时保持静默，面板仍可显示本次会话通过工具结果记录的任务。
+            state.loaded = true;
+            state.error = null;
+          } else {
+            state.error = resultNotice(res);
+          }
+        } catch {
+          if (state.scopeRevision === scopeAtStart) state.error = ERROR_NOTICE.EXPERT_DIRECTORY_UNAVAILABLE;
+        } finally {
+          if (state.scopeRevision === scopeAtStart && sessionTaskStates.get(state.sessionId) === state) {
+            state.loading = false;
+            state.loadPromise = null;
+            notifySessionTaskState(state);
+            scheduleSessionTaskPolling(state);
+          }
+        }
+      })();
+      state.loadPromise = promise;
+      return promise;
+    }
+
+    function refreshSessionTasks(sessionId) {
+      return ensureSessionTasks(sessionId, { force: true });
+    }
+
+    async function cancelSessionTask(sessionId, taskId) {
+      const state = getSessionTaskState(sessionId);
+      const task = state ? Array.from(state.tasks.values()).find((item) => item.taskId === taskId) : null;
+      if (!state || !task || !task.taskId || task.cancelBusy) return;
+      const prevStatus = task.status;
+      mergeSessionTask(state, { taskId, status: 'cancelling', cancelRequested: true, cancelBusy: true, cancelError: null }, { source: 'poll' });
+      try {
+        const res = await postTaskCancel(taskId);
+        if (state.scopeRevision !== taskScopeRevision || sessionTaskStates.get(state.sessionId) !== state) return;
+        if (res.ok && res.body && typeof res.body === 'object') {
+          mergeSessionTask(state, {
+            taskId,
+            status: res.body.status ?? 'cancelling',
+            runGeneration: res.body.runGeneration,
+            resultVersion: res.body.resultVersion,
+            cancelRequested: res.body.cancelRequested ?? true,
+            cancelBusy: false,
+            cancelError: null,
+          }, { source: 'poll' });
+        } else {
+          mergeSessionTask(state, {
+            taskId,
+            status: prevStatus,
+            cancelRequested: false,
+            cancelBusy: false,
+            cancelError: resultNotice(res),
+          }, { source: 'poll' });
+        }
+      } catch {
+        if (state.scopeRevision === taskScopeRevision && sessionTaskStates.get(state.sessionId) === state) {
+          mergeSessionTask(state, {
+            taskId,
+            status: prevStatus,
+            cancelRequested: false,
+            cancelBusy: false,
+            cancelError: ERROR_NOTICE.EXPERT_REQUEST_FAILED,
+          }, { source: 'poll' });
+        }
+      }
+    }
+
+    function openExpertTasksTab(sessionId) {
+      const ref = tasksSidebarRightRef;
+      if (!ref || typeof ref.openTab !== 'function') return false;
+      const sid = normalizeCardId(sessionId);
+      try {
+        const mounted = typeof ref.mounted?.getSnapshot === 'function' ? ref.mounted.getSnapshot() : null;
+        if (sid && mounted && mounted !== sid) return false;
+        const expanded = typeof ref.isExpanded === 'function' ? ref.isExpanded() !== false : true;
+        const active = typeof ref.active === 'function' ? ref.active() : null;
+        if (expanded && active && active.kind === TASKS_TAB_KIND) return true;
+        ref.openTab(TASKS_TAB_KIND);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function disposeSessionTaskStore() {
+      for (const state of sessionTaskStates.values()) {
+        clearTaskInterval(state.timer);
+        clearTaskInterval(state.discoveryTimer);
+        state.timer = null;
+        state.discoveryTimer = null;
+        state.listeners.clear();
+      }
+      sessionTaskStates.clear();
+      liveDelegationSessions.clear();
+    }
+
+    taskScopeChangedListeners.add(() => {
+      liveDelegationSessions.clear();
+      for (const state of sessionTaskStates.values()) {
+        clearTaskInterval(state.timer);
+        clearTaskInterval(state.discoveryTimer);
+        state.timer = null;
+        state.discoveryTimer = null;
+        state.discoveryUntil = 0;
+        state.tasks.clear();
+        state.loaded = false;
+        state.loading = false;
+        state.polling = false;
+        state.error = null;
+        state.autoOpenedTaskIds.clear();
+        state.scopeRevision = taskScopeRevision;
+        notifySessionTaskState(state);
+        if (state.listeners.size > 0) {
+          void ensureSessionTasks(state.sessionId);
+        }
+      }
+    });
+
+    function useSessionTaskState(sessionId) {
+      const sid = normalizeCardId(sessionId);
+      const [, setVersion] = React.useState(0);
+      React.useEffect(() => {
+        if (!sid) return undefined;
+        const state = getSessionTaskState(sid);
+        if (!state) return undefined;
+        const bump = () => setVersion((value) => value + 1);
+        state.listeners.add(bump);
+        void ensureSessionTasks(sid);
+        return () => {
+          state.listeners.delete(bump);
+          stopSessionTaskActivityIfUnused(state);
+        };
+      }, [sid]);
+      const state = sid ? getSessionTaskState(sid) : null;
+      return { sessionId: sid, state };
+    }
+
+    function ExpertTasksPaneTitle() {
+      return h('span', { 'data-testid': 'fexp-tasks-tab-title' }, '专家任务');
+    }
+
+    function ExpertTasksPanel(props = {}) {
+      ensureForgeExpertsStyles();
+      const sessionId = normalizeCardId(typeof props.useSession === 'function'
+        ? props.useSession((snapshot) => snapshot.sessionId)
+        : props.sessionId);
+      const { state } = useSessionTaskState(sessionId);
+      const tasks = state ? Array.from(state.tasks.values()).sort((left, right) =>
+        (right.startedAtMs ?? parseTaskTimestampMs(right.createdAt) ?? 0)
+        - (left.startedAtMs ?? parseTaskTimestampMs(left.createdAt) ?? 0)) : [];
+      const activeCount = tasks.filter((task) => isActiveSessionTaskStatus(task.status)).length;
+      const [, setTick] = React.useState(0);
+      React.useEffect(() => {
+        if (!activeCount) return undefined;
+        const timer = scheduleTaskInterval(() => setTick((value) => value + 1), 1000);
+        return () => { clearTaskInterval(timer); };
+      }, [activeCount, sessionId]);
+      const nowMs = Date.now();
+      const header = h('div', { className: 'fexp-tasks-header' },
+        h('strong', null, '专家任务'),
+        h('span', { className: 'fexp-tasks-count', 'data-testid': 'fexp-tasks-count' },
+          tasks.length === 0 ? '0 个任务' : `${tasks.length} 个任务${activeCount ? ` · ${activeCount} 进行中` : ''}`),
+        h('button', {
+          type: 'button',
+          className: 'fexp-btn fexp-btn-compact fexp-tasks-refresh',
+          'data-testid': 'fexp-tasks-refresh',
+          disabled: Boolean(state?.loading),
+          onClick: () => { void refreshSessionTasks(sessionId); },
+        }, state?.loading ? '刷新中…' : '刷新'),
+      );
+      if (!sessionId) return null;
+      let body;
+      if (!tasks.length) {
+        if (state?.loading) {
+          body = h('div', { className: 'fexp-tasks-empty', 'data-testid': 'fexp-tasks-loading' }, '正在加载专家任务…');
+        } else {
+          body = h('div', { className: 'fexp-tasks-empty', 'data-testid': 'fexp-tasks-empty' },
+            '当前会话暂无专家任务',
+            h('div', { style: { marginTop: '4px', fontSize: '11.5px', opacity: 0.8 } }, '在对话中 @ 专家发起任务后，会显示在这里。'));
+        }
+      } else {
+        body = h('div', { className: 'fexp-tasks-list', role: 'list' },
+          ...tasks.map((task) => {
+            const status = task.status;
+            const active = isActiveSessionTaskStatus(status);
+            const elapsedMs = active && task.startedAtMs !== null
+              ? Math.max(0, nowMs - task.startedAtMs)
+              : (task.completedAtMs !== null && task.startedAtMs !== null
+                ? Math.max(0, task.completedAtMs - task.startedAtMs) : null);
+            const expertLabel = task.expertName
+              || (task.expertId ? `专家 ${shortTaskLabel(task.expertId)}` : '专家任务');
+            const mark = active ? '' : (['completed', 'succeeded'].includes(status) ? '✓' : ['cancelled', 'cancelling'].includes(status) ? '–' : '!');
+            const failureNotice = task.cancelError
+              || (status === 'failed' ? '任务执行失败，请回到对话查看详情或重新发起。' : null)
+              || (status === 'not_found' ? '任务不可访问或当前账号已失去查看权限。' : null);
+            return h('div', {
+              key: task.taskId || task.requestId,
+              className: 'fexp-tasks-item',
+              role: 'listitem',
+              'data-testid': 'fexp-tasks-item',
+              'data-task-id': task.taskId ?? '',
+              'data-task-status': status,
+            },
+              h('div', { className: 'fexp-tasks-item-head' },
+                h('span', { className: 'fexp-tasks-item-mark', 'aria-hidden': true, 'data-active': active ? '' : undefined }, mark),
+                h('span', { className: 'fexp-tasks-item-name', 'data-testid': 'fexp-tasks-item-expert', title: expertLabel }, expertLabel),
+                h('span', { className: 'fexp-tasks-item-status', 'aria-live': 'polite', 'data-testid': 'fexp-tasks-item-status' }, panelTaskStatusLabel(status)),
+                h('span', { className: 'fexp-tasks-item-elapsed', 'data-testid': 'fexp-tasks-item-elapsed' },
+                  elapsedMs !== null ? formatSessionTaskDuration(elapsedMs) : (active ? '计时中' : '')),
+              ),
+              h('div', { className: 'fexp-tasks-item-meta' },
+                h('span', { title: task.taskId ?? '' }, `任务 ${shortTaskLabel(task.taskId)}`),
+                task.runGeneration !== null ? h('span', null, `g${task.runGeneration}`) : null,
+                task.requestId ? h('span', { title: task.requestId }, `请求 ${shortTaskLabel(task.requestId)}`) : null,
+              ),
+              task.summary ? h('div', { className: 'fexp-tasks-item-summary' }, task.summary) : null,
+              failureNotice ? h('div', { className: 'fexp-tasks-notice', role: 'status' }, failureNotice) : null,
+              active ? h('div', { className: 'fexp-tasks-item-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'fexp-btn fexp-btn-compact',
+                  'data-testid': 'fexp-tasks-cancel',
+                  disabled: Boolean(task.cancelBusy || task.cancelRequested),
+                  onClick: () => { void cancelSessionTask(sessionId, task.taskId); },
+                }, task.cancelBusy ? '取消中…' : task.cancelRequested ? '已请求取消' : '取消任务'),
+              ) : null,
+            );
+          }),
+        );
+      }
+      const errorNotice = state?.error && tasks.length === 0
+        ? h('div', { className: 'fexp-tasks-notice', role: 'status', 'data-testid': 'fexp-tasks-error' }, state.error)
+        : null;
+      return h('div', { className: 'fexp-tasks-panel', 'data-testid': 'fexp-tasks-panel', 'data-session-id': sessionId },
+        header, errorNotice, body);
+    }
+
+    function ExpertTasksTrigger(props = {}) {
+      const sessionId = normalizeCardId(typeof props.useSession === 'function'
+        ? props.useSession((snapshot) => snapshot.sessionId)
+        : props.sessionId);
+      const { state } = useSessionTaskState(sessionId);
+      const tasks = state ? Array.from(state.tasks.values()) : [];
+      if (!sessionId || !state || tasks.length === 0) return null;
+      const activeCount = tasks.filter((task) => isActiveSessionTaskStatus(task.status)).length;
+      return h('button', {
+        type: 'button',
+        className: 'fexp-btn fexp-btn-compact',
+        'data-testid': 'fexp-tasks-trigger',
+        title: '打开当前会话的专家任务面板',
+        onClick: () => { openExpertTasksTab(sessionId); },
+      }, '专家任务', h('span', { className: 'fexp-tasks-trigger-badge' }, String(activeCount || tasks.length)));
+    }
+
     function rememberBoundedSessionEntry(store, sessionId, entry) {
       const cleanId = normalizeCardId(sessionId);
       if (!cleanId || !entry) return;
@@ -4555,6 +5454,7 @@ window.__ModuleLoader__.load({
             };
           }
           dispatchPicker({ type: 'TOKEN_ISSUED', selectionToken: token });
+          markSessionDelegationActivity(submitSessionId);
           return {
             ok: true,
             mode: 'expert',
@@ -5109,6 +6009,7 @@ window.__ModuleLoader__.load({
               if (result.body.scopeEpoch !== undefined && result.body.scopeEpoch !== submitEpoch) return staleSelection(false);
               const cleanSession = normalizeCardId(sessionId);
               if (cleanSession) {
+                markSessionDelegationActivity(cleanSession);
                 rememberPendingDraft(draftBufferKey(cleanSession, result.body), draft);
                 if (!normalizeCardId(result.body.draftRecoveryId) && normalizeCardId(result.body.draftDigest)) {
                   rememberPendingDraft(draftBufferKey(cleanSession), draft);
@@ -5269,6 +6170,16 @@ window.__ModuleLoader__.load({
       let mentionsEnabled = !requireHostReady;
       const entries = new Map();
       const listeners = new Set();
+      const capabilityListeners = new Set();
+      let lastTaskPanelAvailable = mentionsEnabled === true;
+      const notifyTaskPanelAvailability = () => {
+        const available = !disposed && mentionsEnabled === true;
+        if (available === lastTaskPanelAvailable) return;
+        lastTaskPanelAvailable = available;
+        for (const listener of capabilityListeners) {
+          try { listener(available); } catch { /* observer isolation */ }
+        }
+      };
       let generation = 0;
       let connected = true;
       let disposed = false;
@@ -5306,6 +6217,7 @@ window.__ModuleLoader__.load({
             mentionsEnabled = payload.nativeMentionsEnabled === true;
             invalidatePicks();
           }
+          notifyTaskPanelAvailability();
           connected = true;
           scope.update(payload.scopeEpoch, { hostInstanceId });
           reconciler.trigger();
@@ -5414,6 +6326,7 @@ window.__ModuleLoader__.load({
                     entry.draftRecoveryId = prepared.body.draftRecoveryId;
                     entry.status = 'submitting';
                     entry.notice = '正在提交主助手，等待会话受理。';
+                    markSessionDelegationActivity(selection.sessionId);
                     publish();
                     try {
                       const name = encodeURIComponent(selection.displayName);
@@ -5477,6 +6390,13 @@ window.__ModuleLoader__.load({
         },
         rows(sessionId) { const entry = entries.get(sessionId); return entry ? [entry] : []; },
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+        isTaskPanelAvailable() { return !disposed && mentionsEnabled === true; },
+        subscribeTaskPanelAvailability(listener) {
+          if (typeof listener !== 'function') return () => {};
+          capabilityListeners.add(listener);
+          try { listener(!disposed && mentionsEnabled === true); } catch { /* observer isolation */ }
+          return () => { capabilityListeners.delete(listener); };
+        },
         recover(entry) {
           if (!isCurrent(entry) || !entry.recoverable) return;
           const sessions = entry.actx?.get?.('sessions');
@@ -5498,6 +6418,7 @@ window.__ModuleLoader__.load({
           reconciler.dispose();
           publish();
           listeners.clear();
+          capabilityListeners.clear();
         },
       };
     }
@@ -5636,6 +6557,7 @@ window.__ModuleLoader__.load({
         let result;
         try { result = JSON.parse(part.text); } catch { continue; }
         if (!normalizeCardId(result?.taskId)) continue;
+        observeToolTask(props.sessionId, result, { autoOpen: false });
         if (['failed', 'waiting_user', 'cancelled'].includes(result.status)) {
           return h(WaitNotice, { state: result.status });
         }
@@ -5672,6 +6594,7 @@ window.__ModuleLoader__.load({
         if (task && typeof task === 'object' && (normalizeCardId(task.taskId) || normalizeCardId(task.requestId))) break;
         task = null;
       }
+      if (task) observeToolTask(props.sessionId, task, { autoOpen: true });
       return task ? h(ExpertTaskStatusCard, { initialTask: task }) : null;
     }
 
@@ -5700,6 +6623,12 @@ window.__ModuleLoader__.load({
       createDraftBridge,
       ExpertsDirectoryPanel,
       ExpertsManagementPanel,
+      ExpertTasksPanel,
+      ExpertTasksPaneTitle,
+      ExpertTasksTrigger,
+      openExpertTasksTab,
+      observeToolTask,
+      markSessionDelegationActivity,
       apply(ctx, options = {}) {
         const disposers = [];
         const streamState = { ready: false };
@@ -5712,6 +6641,7 @@ window.__ModuleLoader__.load({
         const nativeFlag = readFlag(legacy);
         const autoNative = typeof legacy?.getSnapshot === 'function' && nativeFlag === undefined;
         options = {
+          managementEnabled: readFlag(options?.managementEnabled) !== false,
           dispatchEnabled: readFlag(options?.dispatchEnabled) === true,
           isolatedMentionsPreview: readFlag(options?.isolatedMentionsPreview) === true,
         };
@@ -5919,6 +6849,83 @@ window.__ModuleLoader__.load({
             };
           });
           if (typeof disposeConv === 'function') disposers.push(disposeConv);
+
+          let tasksSidebarScope = null;
+          let tasksSidebarCleanup = null;
+          let tasksSidebarInstalled = false;
+          const taskSidebarAllowed = () => !pluginDisposed && options.managementEnabled !== false
+            && (options.dispatchEnabled === true || nativeRuntime?.isTaskPanelAvailable?.() === true);
+          const installTasksSidebar = () => {
+            if (tasksSidebarInstalled || !tasksSidebarScope || !taskSidebarAllowed()) return;
+            const scope = tasksSidebarScope;
+            const sidebarRight = scope.sidebarRight ?? null;
+            const sidebarRightTabs = scope.sidebarRightTabs ?? null;
+            if (!sidebarRight || !sidebarRightTabs) return;
+            tasksSidebarInstalled = true;
+            tasksSidebarRightRef = sidebarRight;
+            const fallbackDisposers = [];
+            const registerScoped = (fn) => {
+              if (typeof scope.effect === 'function') return scope.effect(fn);
+              const dispose = fn();
+              if (typeof dispose === 'function') fallbackDisposers.push(dispose);
+              return undefined;
+            };
+            registerScoped(() => sidebarRightTabs.register({
+              id: TASKS_TAB_ID,
+              kind: TASKS_TAB_KIND,
+              multiple: false,
+              priority: 'extension',
+              title: () => '专家任务',
+              guide: [{
+                id: 'expert-tasks',
+                order: 25,
+                title: () => '专家任务',
+                description: () => '查看当前会话的专家任务进度',
+              }],
+            }));
+            if (scope.slots && typeof scope.slots.inject === 'function') {
+              registerScoped(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+                name: 'sidebar.right.pane.tab',
+                key: TASKS_TAB_ID,
+                inject: (sessionId) => ({ sessionId }),
+              }, ExpertTasksPanel)));
+              registerScoped(() => scope.slots.inject('sidebar.right.pane.tab.title', () => scope.slots.register({
+                name: 'sidebar.right.pane.tab.title',
+                key: TASKS_TAB_ID,
+              }, ExpertTasksPaneTitle)));
+              registerScoped(() => scope.slots.inject('conversation.input.right', () => scope.slots.register({
+                name: 'conversation.input.right',
+                id: 'forge-experts-tasks-trigger',
+                order: 20,
+                label: () => '专家任务',
+              }, ExpertTasksTrigger)));
+            }
+            tasksSidebarCleanup = () => {
+              for (const dispose of fallbackDisposers.splice(0)) {
+                try { dispose(); } catch { /* best effort */ }
+              }
+              if (tasksSidebarRightRef === sidebarRight) tasksSidebarRightRef = null;
+              tasksSidebarInstalled = false;
+            };
+          };
+          const disposeTasksSidebar = ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
+            if (!scope) return undefined;
+            tasksSidebarScope = scope;
+            installTasksSidebar();
+            return () => {
+              if (tasksSidebarCleanup) {
+                const cleanup = tasksSidebarCleanup;
+                tasksSidebarCleanup = null;
+                cleanup();
+              }
+              if (tasksSidebarScope === scope) tasksSidebarScope = null;
+            };
+          });
+          if (typeof disposeTasksSidebar === 'function') disposers.push(disposeTasksSidebar);
+          const disposeTasksCapability = nativeRuntime?.subscribeTaskPanelAvailability?.(() => {
+            if (taskSidebarAllowed()) installTasksSidebar();
+          });
+          if (typeof disposeTasksCapability === 'function') disposers.push(disposeTasksCapability);
         }
 
         if (ctx.slots && typeof ctx.slots.inject === 'function') {
@@ -6021,6 +7028,7 @@ window.__ModuleLoader__.load({
           pluginDisposed = true;
           unmountFallbackDirectory();
           overlayListeners.clear();
+          disposeSessionTaskStore();
           for (const dispose of disposers.splice(0)) {
             try { dispose(); } catch { /* best effort */ }
           }

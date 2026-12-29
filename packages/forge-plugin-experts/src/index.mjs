@@ -136,6 +136,7 @@ export function createExpertsHost(ports) {
     assertScopeCurrent: (epoch, expectedScope) => scope.assertCurrent(epoch, expectedScope),
     assertIamIdentityCurrent: (epoch, expectedScope) => scope.assertIamIdentityCurrent(epoch, expectedScope),
     consumeSelection: (params) => selection.consume(params),
+    resolveExpertName: (scopeEpoch, expertId) => catalog.getKnownExpert(scopeEpoch, expertId)?.displayName ?? null,
     runBoundDelegation: (token, send) => prestep.runBoundDelegation(token, send),
     runInPreferenceBoundary: (fn) => preferences.runSerialized(fn),
     listConfirmedEnabled: (params) => preferences.listConfirmedEnabled(params),
@@ -212,6 +213,16 @@ export function createExpertsHost(ports) {
     prepareSelection: (body) => selection.prepare(body),
     ...dispatchPorts,
     reconcileTaskByRequest: dispatchPorts.reconcileByRequest,
+    listSessionTasks: async (params) => {
+      const result = await dispatch.listSessionTasks(params);
+      return {
+        ...result,
+        items: result.items.map((item) => ({
+          ...item,
+          expertName: item.expertName ?? catalog.getKnownExpert(result.scopeEpoch, item.expertId)?.displayName ?? null,
+        })),
+      };
+    },
     listPendingTasks: () => dispatch.listPendingRequests(),
     reconcilePendingTasks: () => dispatch.reconcilePendingRequests(),
     listRecentFinalizedTurns: (targetScope) => prestepRef?.listRecentFinalized(targetScope) ?? [],

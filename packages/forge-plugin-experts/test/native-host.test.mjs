@@ -85,8 +85,8 @@ function makeHarness({ send, prepareTurn, readStatus, readResult, readEventsTime
     return agent;
   }
 
-  async function pick(agent, taskText = '  Review Q4\nKeep exact whitespace.  ') {
-    return selection.prepare({ expertId: 'expert-1', sessionId: agent.id, scopeEpoch: scope.scopeEpoch, taskText });
+  async function pick(agent, taskText = '  Review Q4\nKeep exact whitespace.  ', expertId = 'expert-1') {
+    return selection.prepare({ expertId, sessionId: agent.id, scopeEpoch: scope.scopeEpoch, taskText });
   }
 
   function message(picked, taskText = '  Review Q4\nKeep exact whitespace.  ', source = { kind: 'user', rpcId: 'rpc-1' }, id = 'message-1') {
@@ -573,7 +573,7 @@ test('first @ supplies a recent conversation window and excludes injected/tool/t
     const material = materialFromInstruction(instruction);
     assert.deepEqual(material, [
       { role: 'user', text: 'OLD_USER_FACT' },
-      { role: 'assistant', text: 'OLD_ASSISTANT_REPLY' },
+      { role: 'assistant', speaker: '主助手', text: '[主助手] OLD_ASSISTANT_REPLY' },
     ]);
     for (const forbidden of ['INJECTED_INSTRUCTION', 'OLD_SELECTION', 'SYSTEM_RUNTIME_CONTEXT', 'HIDDEN_THINKING',
       'TOOL_STEP_PLAN', 'TOOL_ARGS', 'TOOL_RESULT_JSON', 'DEVELOPER_DATA', 'SYSTEM_DATA']) {
@@ -615,8 +615,8 @@ test('repeat @ collects only interval user and final assistant text after the pr
     const material = materialFromInstruction(instruction);
     assert.deepEqual(material.map(item => item.text), [
       'INTERVAL_USER_UPDATE',
-      'INTERVAL_ASSISTANT_FINAL',
-      'OTHER_EXPERT_FINAL_ANSWER',
+      '[主助手] INTERVAL_ASSISTANT_FINAL',
+      '[主助手] OTHER_EXPERT_FINAL_ANSWER',
     ]);
     for (const forbidden of ['BEFORE_FIRST_SELECTION', 'INTERVAL_TOOL_PLAN', 'INTERVAL_TOOL_JSON', 'INTERVAL_INJECTED',
       'OTHER_SELECTION', 'INTERVAL_THINKING']) {
@@ -773,7 +773,7 @@ test('cursors do not leak across sessions, experts, or switched employees', asyn
     ], { turn: 4 });
     const newScopeInstruction = newScopeDecision.messages.at(-1).content[0].text;
     const newScopeMaterial = materialFromInstruction(newScopeInstruction);
-    assert.deepEqual(newScopeMaterial.map(item => item.text), ['NEW_ACCOUNT_ONLY', 'NEW_ACCOUNT_REPLY']);
+    assert.deepEqual(newScopeMaterial.map(item => item.text), ['NEW_ACCOUNT_ONLY', '[主助手] NEW_ACCOUNT_REPLY']);
     assert.ok(!newScopeInstruction.includes('SESSION_A_OLD'));
     await harness.end(agent, 4);
 
@@ -841,7 +841,7 @@ test('readEvents results merge with newer live events and snapshot/session.event
       const picked = await harness.pick(agent, '合并测试');
       const decision = await harness.step(agent, [harness.message(picked, '合并测试')]);
       const material = materialFromInstruction(decision.messages.at(-1).content[0].text);
-      assert.deepEqual(material.map(item => item.text), ['DURABLE_USER', 'DURABLE_ASSISTANT', 'LIVE_BUFFER_LAST']);
+      assert.deepEqual(material.map(item => item.text), ['DURABLE_USER', '[主助手] DURABLE_ASSISTANT', 'LIVE_BUFFER_LAST']);
     } finally { harness.dispose(); }
   }
   {
@@ -861,7 +861,7 @@ test('readEvents results merge with newer live events and snapshot/session.event
       agent.session.events = [assistantEvent('events-assistant', [{ type: 'text', text: 'SESSION_EVENTS_ONLY' }], 0)];
       const picked = await harness.pick(agent, '事件数组测试');
       const decision = await harness.step(agent, [harness.message(picked, '事件数组测试')]);
-      assert.deepEqual(materialFromInstruction(decision.messages.at(-1).content[0].text).map(item => item.text), ['SESSION_EVENTS_ONLY']);
+      assert.deepEqual(materialFromInstruction(decision.messages.at(-1).content[0].text).map(item => item.text), ['[主助手] SESSION_EVENTS_ONLY']);
     } finally { harness.dispose(); }
   }
 });
@@ -954,7 +954,112 @@ test('turn/end advances the delegation cursor so a consecutive @ excludes the pr
       harness.message(second, '第二轮', { kind: 'user', rpcId: 'rpc-2' }, 'turn-end-second'),
     ], { turn: 2 });
     const material = materialFromInstruction(decision.messages.at(-1).content[0].text);
-    assert.deepEqual(material.map(item => item.text), ['NEXT_INTERVAL_USER', 'NEXT_INTERVAL_ASSISTANT']);
+    assert.deepEqual(material.map(item => item.text), ['NEXT_INTERVAL_USER', '[主助手] NEXT_INTERVAL_ASSISTANT']);
     assert.ok(!decision.messages.at(-1).content[0].text.includes('PRIOR_EXPERT_TURN_FINAL'));
+  } finally { harness.dispose(); }
+});
+
+test('native instruction decodes the current expert display name and falls back to expertId when malformed', async () => {
+  const harness = makeHarness();
+  try {
+    const agent = await harness.createAgent();
+    const picked = await harness.pick(agent, '请分析');
+    const encoded = encodeURIComponent('风控分析专家');
+    const namedMessage = {
+      id: 'named-selection', role: 'user', source: { kind: 'user', rpcId: 'rpc-named' },
+      content: [{ type: 'text', text: encodeNativeSelection({ selectionToken: picked.selectionToken, taskText: '请分析', encodedName: encoded }) }],
+    };
+    const decision = await harness.step(agent, [namedMessage]);
+    const instruction = decision.messages.at(-1).content[0].text;
+    assert.ok(instruction.includes('The user selected the enterprise expert: "风控分析专家".'));
+    assert.ok(instruction.includes('This turn is delegated to "风控分析专家".'));
+    assert.ok(instruction.includes('never attribute another expert\'s words to "风控分析专家"'));
+    assert.ok(instruction.includes('Background lines labeled [专家: <name>] belong to that named expert'));
+    assert.ok(!instruction.includes(encoded), 'instruction must use the decoded name, not the percent-encoded wire label');
+
+    const fallbackAgent = await harness.createAgent('session-fallback');
+    const fallbackPick = await harness.pick(fallbackAgent, '任务');
+    const malformedMessage = {
+      id: 'malformed-selection', role: 'user', source: { kind: 'user', rpcId: 'rpc-malformed' },
+      content: [{ type: 'text', text: encodeNativeSelection({ selectionToken: fallbackPick.selectionToken, taskText: '任务', encodedName: '%E0%A4%A' }) }],
+    };
+    const fallbackDecision = await harness.step(fallbackAgent, [malformedMessage]);
+    assert.ok(fallbackDecision.messages.at(-1).content[0].text.includes('The user selected the enterprise expert: "expert-1".'));
+  } finally { harness.dispose(); }
+});
+
+test('native delegate/status/result/wait tool results retain the current expert name and attribution', async () => {
+  let currentStatus = 'completed';
+  const harness = makeHarness({
+    send: () => ({ taskId: 'task-a', requestId: 'request-a', status: 'queued' }),
+    readStatus: async ({ taskId }) => ({ taskId, status: currentStatus, runGeneration: 1 }),
+    readResult: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1, summary: '结论' }),
+  });
+  try {
+    const agent = await harness.createAgent();
+    const picked = await harness.pick(agent, '请分析');
+    const encoded = encodeURIComponent('风控分析专家');
+    const namedMessage = {
+      id: 'named-tool-selection', role: 'user', source: { kind: 'user', rpcId: 'rpc-tools' },
+      content: [{ type: 'text', text: encodeNativeSelection({ selectionToken: picked.selectionToken, taskText: '请分析', encodedName: encoded }) }],
+    };
+    await harness.step(agent, [namedMessage]);
+    const receipt = await harness.execute(agent, delegateInput(agent, picked));
+    assert.equal(receipt.expertId, 'expert-1');
+    assert.equal(receipt.expertName, '风控分析专家');
+    const status = await harness.execute(agent, { taskId: 'task-a' }, 'forge_experts_get_status');
+    assert.equal(status.expertId, 'expert-1');
+    assert.equal(status.expertName, '风控分析专家');
+    const result = await harness.execute(agent, { taskId: 'task-a' }, 'forge_experts_wait_result');
+    assert.equal(result.expertId, 'expert-1');
+    assert.equal(result.expertName, '风控分析专家');
+    assert.equal(result.attribution.expertId, 'expert-1');
+    assert.equal(result.attribution.expertName, '风控分析专家');
+    currentStatus = 'failed';
+    const failed = await harness.execute(agent, { taskId: 'task-a' }, 'forge_experts_wait_result');
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.expertName, '风控分析专家');
+  } finally { harness.dispose(); }
+});
+
+test('alternating @ experts labels previous expert material and warns against attributing it to the current expert', async () => {
+  const harness = makeHarness();
+  try {
+    const agent = await harness.createAgent();
+    const first = await harness.pick(agent, '先问 A', 'expert-a');
+    const firstMessage = {
+      id: 'selection-a', role: 'user', source: { kind: 'user', rpcId: 'rpc-a' },
+      content: [{ type: 'text', text: encodeNativeSelection({
+        selectionToken: first.selectionToken, taskText: '先问 A', encodedName: encodeURIComponent('测试专家A'),
+      }) }],
+    };
+    await harness.step(agent, [firstMessage], { turn: 1 });
+    await harness.execute(agent, delegateInput(agent, first));
+    let seq = 1;
+    const emit = (type, data) => harness.emit('session/event', agent.session, { seq: seq++, type, data });
+    emit('user/message', firstMessage);
+    emit('tool/call', { callId: 'c-a', name: 'forge_experts_wait_result', arguments: '{}' });
+    emit('tool/result', { message: { id: 'result-a', role: 'tool', toolCallId: 'c-a', content: [{ type: 'text', text: JSON.stringify({
+      taskId: 'task-a', status: 'completed', expertName: '测试专家A', expertId: 'expert-a', summary: 'A 之前聊了等五分钟',
+    }) }] } });
+    emit('assistant/message', { message: { id: 'main-a', role: 'assistant', content: [{ type: 'text', text: '主助手向用户复述 A 的结果' }] } });
+    emit('turn/end', { turn: 1, reason: { kind: 'completed' } });
+
+    const second = await harness.pick(agent, '他们刚才聊啥了', 'expert-ceo');
+    const secondMessage = {
+      id: 'selection-ceo', role: 'user', source: { kind: 'user', rpcId: 'rpc-ceo' },
+      content: [{ type: 'text', text: encodeNativeSelection({
+        selectionToken: second.selectionToken, taskText: '他们刚才聊啥了', encodedName: encodeURIComponent('CEO'),
+      }) }],
+    };
+    const decision = await harness.step(agent, [secondMessage], { turn: 2 });
+    const instruction = decision.messages.at(-1).content[0].text;
+    assert.ok(instruction.includes('The user selected the enterprise expert: "CEO".'));
+    assert.ok(instruction.includes('do not treat background material from other experts as statements by "CEO"'));
+    const material = materialFromInstruction(instruction);
+    assert.ok(material.some(item => item.role === 'expert' && item.expertName === '测试专家A'
+      && item.text === '[专家: 测试专家A] A 之前聊了等五分钟'), JSON.stringify(material));
+    assert.ok(material.some(item => item.role === 'assistant' && item.text === '[主助手] 主助手向用户复述 A 的结果'));
+    assert.equal(material.some(item => item.expertName === 'CEO'), false, 'other expert result must not be attributed to CEO');
   } finally { harness.dispose(); }
 });

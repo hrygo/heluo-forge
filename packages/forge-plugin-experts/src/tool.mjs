@@ -132,6 +132,10 @@ export function projectExpertResultEnvelope(rawResult) {
   const runId = isNonEmptyString(rawResult.runId) ? rawResult.runId.trim() : null;
   const runGeneration = normalizeOptionalInteger(rawResult.runGeneration);
   const resultVersion = normalizeOptionalInteger(rawResult.resultVersion);
+  const expertId = isNonEmptyString(rawResult.expertId) ? rawResult.expertId.trim()
+    : (isNonEmptyString(rawResult.attribution?.expertId) ? rawResult.attribution.expertId.trim() : null);
+  const expertName = isNonEmptyString(rawResult.expertName) ? rawResult.expertName.trim()
+    : (isNonEmptyString(rawResult.attribution?.expertName) ? rawResult.attribution.expertName.trim() : null);
   // Support both top-level fields and Delegra Stage B2 nested `result` envelopes.
   // Cap bare-string `result` when projected into `summary` so long outputs stay collapsed in `rawResult`.
   const SUMMARY_MAX_LENGTH = 500;
@@ -164,6 +168,8 @@ export function projectExpertResultEnvelope(rawResult) {
     : null;
 
   return Object.freeze({
+    ...(expertId ? { expertId } : {}),
+    ...(expertName ? { expertName } : {}),
     taskId,
     status,
     summary,
@@ -175,6 +181,8 @@ export function projectExpertResultEnvelope(rawResult) {
     synthesizedByMainAssistant: false,
     attribution: Object.freeze({
       role: 'expert',
+      ...(expertId ? { expertId } : {}),
+      ...(expertName ? { expertName } : {}),
       taskId,
       runId,
       runGeneration,

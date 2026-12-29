@@ -125,19 +125,57 @@ const EXPERT_RESULT_TOOL_NAMES = new Set([
   'forge_experts.wait_result',
 ]);
 
-function expertResultSummaryFromToolResult(message, callName) {
-  if (!callName || !EXPERT_RESULT_TOOL_NAMES.has(callName) || message?.isError === true) return '';
+function parseExpertToolResult(message, callName) {
+  if (!callName || !/^forge_experts[._]/u.test(callName) || message?.isError === true) return null;
   const rawText = textFromContent(message?.content);
-  if (!rawText) return '';
+  if (!rawText) return null;
   try {
     const parsed = JSON.parse(rawText);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
-    // Only the projected final summary is material. Never include rawResult or
-    // any other tool payload JSON.
-    return typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
   } catch {
-    return '';
+    return null;
   }
+}
+
+function cleanExpertAttribution(value) {
+  if (typeof value !== 'string') return null;
+  const clean = value.replace(/[\u0000-\u001f\u007f]+/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 200);
+  return clean || null;
+}
+
+function selectionExpertNameFromText(text) {
+  if (typeof text !== 'string' || !text.startsWith('<forge-experts-selection')) return null;
+  const match = /^<forge-experts-selection token="([a-f0-9]{48})"(?: name="([A-Za-z0-9_.!~*'()%-]+)")?>/u.exec(text);
+  if (!match || !match[2]) return null;
+  try {
+    const decoded = decodeURIComponent(match[2])
+      .replace(/[\u0000-\u001f\u007f]+/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 200);
+    if (!decoded || decoded.includes(match[1])) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function expertAttributionFromToolResult(parsed) {
+  const attribution = parsed?.attribution && typeof parsed.attribution === 'object' && !Array.isArray(parsed.attribution)
+    ? parsed.attribution : {};
+  const expertName = cleanExpertAttribution(
+    typeof parsed?.expertName === 'string' ? parsed.expertName
+      : (typeof parsed?.displayName === 'string' ? parsed.displayName : attribution.expertName),
+  );
+  const expertId = cleanExpertAttribution(
+    typeof parsed?.expertId === 'string' ? parsed.expertId : attribution.expertId,
+  );
+  return { expertName, expertId };
+}
+
+function expertResultSummaryFromToolResult(parsed, callName) {
+  if (!parsed || !callName || !EXPERT_RESULT_TOOL_NAMES.has(callName)) return '';
+  // Only the projected final summary is material. Never include rawResult or
+  // any other tool payload JSON.
+  return typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
 }
 
 /**
@@ -150,6 +188,8 @@ export function extractContextItemsFromEvents(events, { excludeMessageId } = {})
   const items = [];
   if (!Array.isArray(events)) return items;
   const toolCallNames = new Map();
+  const taskExperts = new Map();
+  let currentSelectionExpertName = null;
   for (const event of events) {
     if (!event || typeof event !== 'object') continue;
     if (event.type === 'tool/call') {
@@ -161,14 +201,32 @@ export function extractContextItemsFromEvents(events, { excludeMessageId } = {})
     if (event.type === 'tool/result') {
       const message = event.data?.message;
       const callId = message?.toolCallId ?? message?.source?.callId ?? event.data?.callId;
-      const summary = expertResultSummaryFromToolResult(message, toolCallNames.get(callId));
-      if (summary) {
-        items.push({
-          role: 'assistant',
-          text: summary,
-          ...(typeof message?.id === 'string' ? { messageId: message.id } : {}),
-          ...(Number.isSafeInteger(event.seq) ? { eventSeq: event.seq } : {}),
-        });
+      const callName = toolCallNames.get(callId);
+      const parsed = parseExpertToolResult(message, callName);
+      if (parsed) {
+        const taskId = typeof parsed.taskId === 'string' ? parsed.taskId.trim() : '';
+        const meta = expertAttributionFromToolResult(parsed);
+        if (taskId && (meta.expertName || meta.expertId || currentSelectionExpertName)) {
+          const previous = taskExperts.get(taskId) ?? {};
+          taskExperts.set(taskId, {
+            expertName: meta.expertName ?? previous.expertName ?? currentSelectionExpertName ?? null,
+            expertId: meta.expertId ?? previous.expertId ?? null,
+          });
+        }
+        const summary = expertResultSummaryFromToolResult(parsed, callName);
+        if (summary) {
+          const known = taskId ? taskExperts.get(taskId) : null;
+          const expertName = meta.expertName ?? known?.expertName ?? currentSelectionExpertName ?? null;
+          const expertId = meta.expertId ?? known?.expertId ?? null;
+          items.push({
+            role: 'expert',
+            text: summary,
+            ...(expertName ? { expertName } : {}),
+            ...(expertId ? { expertId } : {}),
+            ...(typeof message?.id === 'string' ? { messageId: message.id } : {}),
+            ...(Number.isSafeInteger(event.seq) ? { eventSeq: event.seq } : {}),
+          });
+        }
       }
       continue;
     }
@@ -177,6 +235,8 @@ export function extractContextItemsFromEvents(events, { excludeMessageId } = {})
       if (!isOriginalUserMessage(message)) continue;
       if (excludeMessageId && message.id === excludeMessageId) continue;
       const text = textFromContent(message.content);
+      const selectedName = selectionExpertNameFromText(text);
+      if (selectedName) currentSelectionExpertName = selectedName;
       if (!text || text.trimStart().startsWith('<forge-experts-selection')) continue;
       items.push({
         role: 'user',
@@ -207,6 +267,24 @@ export function extractContextItemsFromEvents(events, { excludeMessageId } = {})
   return items;
 }
 
+function formatMaterialEntry(item, text) {
+  if (item?.role === 'expert') {
+    const expertName = cleanExpertAttribution(item.expertName ?? item.expertId);
+    const span = expertName ? `[专家: ${expertName}]` : '[专家]';
+    return {
+      role: 'expert',
+      ...(expertName ? { expertName } : {}),
+      ...(item?.expertId ? { expertId: item.expertId } : {}),
+      speaker: span,
+      text: `${span} ${text}`,
+    };
+  }
+  if (item?.role === 'assistant') {
+    return { role: 'assistant', speaker: '主助手', text: `[主助手] ${text}` };
+  }
+  return { role: 'user', text };
+}
+
 /**
  * Keep the newest material under a character budget. Older content is dropped
  * first; a single oversized newest item keeps its most recent tail.
@@ -216,16 +294,14 @@ export function formatContextMaterial(items, maxChars = MAX_CONTEXT_MATERIAL_CHA
   const selected = [];
   for (let idx = items.length - 1; idx >= 0; idx -= 1) {
     const item = items[idx];
-    const role = item?.role === 'assistant' ? 'assistant' : 'user';
     const text = typeof item?.text === 'string' ? item.text : '';
     if (!text) continue;
-    const candidate = { role, text };
-    const encoded = () => JSON.stringify(selected.length ? [candidate, ...selected] : [candidate]).replaceAll('<', '\\u003c');
-    if (encoded().length <= maxChars) {
+    const candidate = formatMaterialEntry(item, text);
+    if (JSON.stringify(selected.length ? [candidate, ...selected] : [candidate]).replaceAll('<', '\\u003c').length <= maxChars) {
       selected.unshift(candidate);
       continue;
     }
-    const fits = count => JSON.stringify([{ role, text: `…${text.slice(text.length - count)}` }, ...selected])
+    const fits = count => JSON.stringify([formatMaterialEntry(item, `…${text.slice(text.length - count)}`), ...selected])
       .replaceAll('<', '\\u003c').length <= maxChars;
     let lo = 0;
     let hi = text.length;
@@ -235,7 +311,7 @@ export function formatContextMaterial(items, maxChars = MAX_CONTEXT_MATERIAL_CHA
       if (fits(mid)) { best = mid; lo = mid + 1; } else { hi = mid - 1; }
     }
     if (best > 0) {
-      selected.unshift({ role, text: `…${text.slice(text.length - best)}` });
+      selected.unshift(formatMaterialEntry(item, `…${text.slice(text.length - best)}`));
     }
     break;
   }
