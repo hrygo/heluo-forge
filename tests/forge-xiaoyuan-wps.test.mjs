@@ -52,7 +52,7 @@ async function fixture(t, options = {}) {
     iam: options.withoutIam ? undefined : { getSession: () => session },
     tools: { register(def) { tools.set(def.name, def); return () => tools.delete(def.name); } },
     credentials: {
-      readRecord: async key => key === 'forge-docs/session' ? { kind: 'grant', payload: grant } : undefined,
+      readRecord: async key => key === 'forge-docs/session' && !options.withoutGrant ? { kind: 'grant', payload: grant } : undefined,
       modifyRecord: async (_key, fn) => fn(undefined),
       deleteRecord: async () => {},
       resolve: async () => ({ value: 'synthetic' }),
@@ -106,7 +106,7 @@ test('WPS 工具的真实上传结果可直接用于小原交付，不再访问�
   const result = await upload({ resolution: 'create', decisionToken: first.decisionToken });
   assert.equal(result.status, 'uploaded');
   turn.uploadResult(path, result);
-  await deliver();
+  assert.deepEqual(await deliver(), { uploaded: true, ...file });
   turn.declare('report.md');
   assert.deepEqual(await turn.finish({ text: '完成' }), { text: '完成', files: [file] });
   assert.deepEqual(calls, ['drives', 'search', 'search', 'request_upload', 'store', 'commit_upload']);
@@ -145,7 +145,8 @@ test('自动交付遇到同名文件停下，不覆盖、不返回决策令牌',
 });
 
 test('云端已提交但没有链接时不交付卡片或重传', async t => {
-  const { turn, calls } = await fixture(t, { url: '' });
+  const { turn, calls, deliver } = await fixture(t, { url: '' });
+  await assert.rejects(deliver(), /没有可用的查看链接/u);
   turn.declare('report.md');
   assert.match((await turn.finish({})).error, /没有可用的查看链接/u);
   assert.equal(calls.filter(stage => stage === 'commit_upload').length, 1);
@@ -162,6 +163,19 @@ test('员工身份缺失时服务与上传工具均在联网前拒绝', async t 
   const { deliver, upload, calls } = await fixture(t, { withoutIam: true });
   await assert.rejects(deliver(), /企业账号/u);
   assert.equal((await upload()).code, 'DOCS_IAM_REQUIRED');
+  assert.deepEqual(calls, []);
+});
+
+test('云文档未授权时提示去绑定电脑的设置页操作，不发起上传', async t => {
+  const { deliver, turn, calls } = await fixture(t, { withoutGrant: true });
+  await assert.rejects(deliver(), {
+    code: 'FILE_DELIVERY_FAILED',
+    message: /1\. 打开小原 Work → 设置 → 云文档。\n2\. 点击「云文档授权」或「重新授权」。/u,
+  });
+  const outcome = await turn.finish({ text: '已生成报告' });
+  assert.match(outcome.error, /手机上查看和下载文件.*上传到你的个人云盘/u);
+  assert.match(outcome.error, /已连接.*重新发送文件/u);
+  assert.equal(outcome.files, undefined);
   assert.deepEqual(calls, []);
 });
 

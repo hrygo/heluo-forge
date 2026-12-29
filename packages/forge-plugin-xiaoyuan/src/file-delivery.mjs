@@ -5,8 +5,13 @@ import { OUTCOME, populated } from './protocol.mjs';
 import { DELIVER_FILE_TOOL_SPEC } from './resident-context.mjs';
 
 const OUTPUT = {
-  type: 'object', properties: { uploaded: { type: 'boolean' } },
-  required: ['uploaded'], additionalProperties: false,
+  type: 'object',
+  properties: {
+    uploaded: { type: 'boolean' },
+    display: { type: 'string' },
+    url: { type: 'string' },
+  },
+  required: ['uploaded', 'display', 'url'], additionalProperties: false,
 };
 const UNREADABLE = new Set(['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'EISDIR', 'ENAMETOOLONG']);
 const CLOUD_STAGES = new Map([
@@ -26,7 +31,16 @@ const CLOUD_ERRORS = new Map([
   ['DISABLED', '云文档插件尚未启用。'],
   ['SERVICE_ADDRESS_REQUIRED', '请先保存云文档服务地址。'],
   ['CREDENTIALS_UNAVAILABLE', '无法读取云文档应用凭据。'],
-  ['WPS_AUTH_REQUIRED', '请先连接云文档或重新授权。'],
+  ['WPS_AUTH_REQUIRED', [
+    '发送文件需要云文档授权',
+    '',
+    '文件已生成并保存在电脑上。为了让你在手机上查看和下载文件，小原需要将文件上传到你的个人云盘。',
+    '',
+    '请在绑定的电脑上完成以下操作',
+    '1. 打开小原 Work → 设置 → 云文档。',
+    '2. 点击「云文档授权」或「重新授权」。',
+    '3. 看到「已连接」后，回到这里告诉我“重新发送文件”即可。',
+  ].join('\n')],
   ['AUTHORIZING', '请先在浏览器完成云文档授权。'],
   ['PERSONAL_DRIVE_UNAVAILABLE', '找不到当前账号的个人云盘。'],
   ['FOLDER_REQUIRED', '云文档中转目录尚未就绪。'],
@@ -128,7 +142,12 @@ export function createFileDelivery({ publish, report }) {
     const scope = { active: undefined };
     const unregister = tools.register({
       name: DELIVER_FILE_TOOL_SPEC.name, description: DELIVER_FILE_TOOL_SPEC.description, parameters: DELIVER_FILE_TOOL_SPEC.parameters,
-      output: { schema: OUTPUT, render: () => [{ type: 'text', text: '文件已上传。Host 会在最终回复中提供文件卡片。' }] },
+      output: {
+        schema: OUTPUT,
+        render: (_args, { display, url }) => [{
+          type: 'text', text: `文件「${display}」已上传，最终回复会附上文件卡片。\n${url}`,
+        }],
+      },
       async execute(args, execution) {
         const turn = scope.active;
         if (!turn || execution.agent !== agent || !await turn.authorize()) throw new ChannelError('FILE_DELIVERY_DENIED');
@@ -141,9 +160,9 @@ export function createFileDelivery({ publish, report }) {
           if (turn.uploads.size === 0) turn.mark();
           turn.uploads.set(path, saved ?? deliver(turn.root, path, signal));
         }
-        await turn.uploads.get(path);
+        const { display, url } = await turn.uploads.get(path);
         signal.throwIfAborted();
-        return { uploaded: true };
+        return { uploaded: true, display, url };
       },
     });
     try {
