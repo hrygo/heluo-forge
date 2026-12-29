@@ -1006,6 +1006,12 @@ test('XT5 protocol: session-store ownerEmails validation, recursive folders, sum
       }
       if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:listMessages') {
         const body = JSON.parse(String(init?.body ?? '{}'));
+        if (body.mode === 'count' && body.limit === 1) {
+          return new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
         assert.equal(body.summaryWindowSize, 50);
         assert.equal(body.returnTotal, true);
         return new Response(JSON.stringify({
@@ -1249,13 +1255,14 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
   const creds = makeMemoryCredentials();
   const sessionStore = createMailSessionStore({ getCredentials: () => creds });
   const ipcClient = {
-    async authenticate() {
+    async authenticate({ mode }) {
+      const sid = mode === 'silent' ? 'sid_att_new' : 'sid_att';
       return {
         ok: true,
-        sid: 'sid_att',
-        cookieString: 'Coremail.sid=sid_att',
-        auth: 'sid_att',
-        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_att`,
+        sid,
+        cookieString: `Coremail.sid=${sid}`,
+        auth: sid,
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=${sid}`,
       };
     },
     async abort() { return { ok: true }; },
@@ -1306,6 +1313,13 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
         status: 200,
         headers: { 'content-type': 'application/json' },
       });
+    }
+    if (func === 'mbox:listMessages') {
+      const sid = parsed.searchParams.get('sid');
+      return new Response(
+        JSON.stringify(sid === 'sid_att' ? { code: 'FA_INVALID_SESSION' } : { code: 'S_OK', var: [] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
     }
     if (parsed.pathname === '/coremail/mbox-data') {
       regularCalls += 1;
@@ -1487,4 +1501,224 @@ test('EGM P1-2: deliver rejects Step-1 object shortcut and never treats empty st
     await transport.deliver({ accountId: `acc_${HASH}`, draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'S', text: 'B' } }),
     { outcome: 'accepted', serverMessageId: 'real_mid_after_empty' },
   );
+});
+
+test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, avoids deadlock/races, and guards readMessage.jsp', async () => {
+  // 1. createCoremailIpcFetch routes mbox:getMessageData as kind=binary.
+  const routedCalls = [];
+  const ipcFetch = createCoremailIpcFetch({
+    async httpRequest(req) {
+      routedCalls.push(req);
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+        bodyBase64: Buffer.from([1, 2, 3]).toString('base64'),
+      };
+    },
+  });
+  const msgDataResp = await ipcFetch(`${BASE}/coremail/s?func=mbox%3AgetMessageData&sid=s1&mid=m1&part=2`, {
+    method: 'GET',
+    headers: { cookie: 'Coremail.sid=s1' },
+  });
+  assert.equal(routedCalls[0].kind, 'binary');
+  assert.deepEqual(Buffer.from(await msgDataResp.arrayBuffer()), Buffer.from([1, 2, 3]));
+
+  // Helper to build an isolated transport per scenario.
+  function setupScenario({ fetchImpl, onAuthenticate }) {
+    const creds = makeMemoryCredentials();
+    const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+    let silentAuthCalls = 0;
+    let interactiveSeq = 0;
+    const ipcClient = {
+      async authenticate(req) {
+        if (req.mode === 'silent') silentAuthCalls += 1;
+        if (onAuthenticate) return onAuthenticate(req);
+        interactiveSeq += 1;
+        const sid = req.mode === 'silent' ? 'sid_renewed' : `sid_int_${interactiveSeq}`;
+        return {
+          ok: true,
+          sid,
+          cookieString: `Coremail.sid=${sid}`,
+          auth: sid,
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=${sid}`,
+        };
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition() {},
+    };
+    const transport = createHostCoremailTransport({
+      config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+      sessionStore,
+      ipcClient,
+      fetchImpl,
+    });
+    return { transport, getSilentAuthCalls: () => silentAuthCalls };
+  }
+
+  // 2. mbox-data 302 to /coremail/index.jsp while ping=S_OK falls back to getMessageData with 0 silent auth.
+  {
+    const { transport, getSilentAuthCalls } = setupScenario({
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (func === 'mbox:listMessages') return new Response(JSON.stringify({ code: 'S_OK', var: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (parsed.pathname === '/coremail/mbox-data') return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+        if (parsed.pathname === '/coremail/s' && func === 'mbox:getMessageData') {
+          return new Response(new Uint8Array([9, 9, 9]), { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    const dl = await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '3' });
+    assert.deepEqual(dl.buffer, Buffer.from([9, 9, 9]));
+    assert.equal(getSilentAuthCalls(), 0);
+  }
+
+  // 3. Both mbox-data and getMessageData fail while ping=S_OK -> TRANSPORT_UNAVAILABLE, 0 silent auth, syncFolders stays alive.
+  {
+    const { transport, getSilentAuthCalls } = setupScenario({
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (func === 'mbox:listMessages') return new Response(JSON.stringify({ code: 'S_OK', var: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (func === 'mbox:getAllFolders') return new Response(JSON.stringify({ code: 'S_OK', var: [{ id: 1, name: '收件箱', specialType: 1 }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (parsed.pathname === '/coremail/mbox-data') return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+        if (parsed.pathname === '/coremail/s' && func === 'mbox:getMessageData') return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    await assert.rejects(
+      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '3' }),
+      (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+    );
+    assert.equal(getSilentAuthCalls(), 0);
+    const folders = await transport.syncFolders({ accountId: `acc_${HASH}` });
+    assert.equal(folders.folders.length, 1);
+  }
+
+  // 4. 5 concurrent (> DEFAULT_MAX_CONCURRENCY=4) downloads hitting 302 never deadlock.
+  {
+    const { transport, getSilentAuthCalls } = setupScenario({
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (func === 'mbox:listMessages') {
+          await new Promise((r) => setTimeout(r, 10));
+          return new Response(JSON.stringify({ code: 'S_OK', var: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (parsed.pathname === '/coremail/mbox-data') {
+          await new Promise((r) => setTimeout(r, 15));
+          return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+        }
+        if (parsed.pathname === '/coremail/s' && func === 'mbox:getMessageData') {
+          const part = parsed.searchParams.get('part');
+          return new Response(new Uint8Array([Number(part)]), { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    const results = await Promise.all(
+      [1, 2, 3, 4, 5].map((p) => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: String(p) })),
+    );
+    assert.deepEqual(results.map((r) => [...r.buffer]), [[1], [2], [3], [4], [5]]);
+    assert.equal(getSilentAuthCalls(), 0);
+  }
+
+  // 5. Real session expiration (mbox-data 302 + ping FA_INVALID_SESSION + silent AUTH_INTERACTIVE_REQUIRED) -> SESSION_EXPIRED & clears memorySession.
+  {
+    const { transport, getSilentAuthCalls } = setupScenario({
+      onAuthenticate: async ({ mode }) => {
+        if (mode === 'silent') return { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' };
+        return {
+          ok: true,
+          sid: 'sid_dead',
+          cookieString: 'Coremail.sid=sid_dead',
+          auth: 'sid_dead',
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_dead`,
+        };
+      },
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (func === 'mbox:listMessages') return new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (parsed.pathname === '/coremail/mbox-data') return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    await assert.rejects(
+      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' }),
+      (err) => err?.code === 'SESSION_EXPIRED',
+    );
+    assert.equal(getSilentAuthCalls(), 1);
+    const pingAfter = await transport.ping({ accountId: `acc_${HASH}` });
+    assert.deepEqual(pingAfter, { status: 'api-rejected', code: 'SESSION_EXPIRED' });
+  }
+
+  // 6. Stale sid race: concurrent interactive login swaps sid -> rejected request replays fresh sid without silent auth.
+  {
+    let releaseStale;
+    const staleGate = new Promise((r) => { releaseStale = r; });
+    const { transport, getSilentAuthCalls } = setupScenario({
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        const sid = parsed.searchParams.get('sid');
+        if (func === 'user:getAttrs') return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (parsed.pathname === '/coremail/mbox-data') {
+          if (sid === 'sid_int_1') {
+            await staleGate;
+            return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+          }
+          return new Response(new Uint8Array([7, 7]), { status: 200, headers: { 'content-type': 'image/png' } });
+        }
+        if (func === 'mbox:listMessages') {
+          return new Response(JSON.stringify({ code: 'S_OK', var: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    const inflight = transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
+    await new Promise((r) => setTimeout(r, 10));
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    releaseStale();
+    const res = await inflight;
+    assert.deepEqual(res.buffer, Buffer.from([7, 7]));
+    assert.equal(getSilentAuthCalls(), 0);
+    const pingAfter = await transport.ping({ accountId: `acc_${HASH}` });
+    assert.equal(pingAfter.status, 'alive');
+  }
+
+  // 7. readMessage.jsp 302 while ping=S_OK -> TRANSPORT_UNAVAILABLE, does not clear global session.
+  {
+    const { transport, getSilentAuthCalls } = setupScenario({
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (func === 'mbox:listMessages') return new Response(JSON.stringify({ code: 'S_OK', var: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') {
+          return new Response('', { status: 302, headers: { location: `${BASE}/coremail/index.jsp` } });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    await assert.rejects(
+      () => transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_weird' }),
+      (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+    );
+    assert.equal(getSilentAuthCalls(), 0);
+    const pingAfter = await transport.ping({ accountId: `acc_${HASH}` });
+    assert.equal(pingAfter.status, 'alive');
+  }
 });

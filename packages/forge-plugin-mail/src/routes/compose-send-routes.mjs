@@ -160,9 +160,12 @@ export async function handleComposeSendRoutes({
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
     const cursorRaw = rawUrl.searchParams.get('cursor');
     const cursor = cursorRaw === null ? null : String(parseNonNegativeIntParam(cursorRaw, { fallback: 0, field: 'cursor' }));
+    const activeOnlyParam = rawUrl.searchParams.get('activeOnly');
+    const activeOnly = activeOnlyParam === '1' || activeOnlyParam === 'true';
     writeJson(res, 200, listSendJobs(db, {
       accountId,
       state: rawUrl.searchParams.get('state'),
+      activeOnly,
       limit,
       cursor,
     }));

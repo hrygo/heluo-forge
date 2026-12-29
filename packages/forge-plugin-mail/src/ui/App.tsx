@@ -54,6 +54,18 @@ export interface AppProps {
   onOpenSettings?: () => void;
 }
 
+const ACTIVE_BANNER_JOB_STATES = new Set<SendJobSnapshot['state']>([
+  'pending_undo',
+  'ready',
+  'sending',
+  'sent_unknown',
+  'failed_known',
+]);
+
+function isActiveBannerJob(job: SendJobSnapshot): boolean {
+  return ACTIVE_BANNER_JOB_STATES.has(job.state);
+}
+
 const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
   { keys: 'j / ↓', desc: '下一封邮件' },
   { keys: 'k / ↑', desc: '上一封邮件' },
@@ -394,7 +406,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const loadMailbox = React.useCallback(async (): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders'),
-      store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5'),
+      store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5'),
     ]);
     if (fRes.ok) {
       foldersRef.current = fRes.data.folders;
@@ -411,7 +423,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
       await loadFolderMessages(nextId);
-      if (jRes.ok) setJobs(jRes.data.items);
+      if (jRes.ok) setJobs(jRes.data.items.filter(isActiveBannerJob));
       return fRes.data.folders.length;
     }
     store.announce('文件夹加载失败，请稍后重试');
@@ -1458,8 +1470,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         supportsSentLookup={snap.bootstrap?.capabilities?.supportsSentLookup}
         onJobUpdated={(updated) => setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))}
         onJobResolved={async () => {
-          const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5');
-          if (jRes.ok) setJobs(jRes.data.items);
+          const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5');
+          if (jRes.ok) setJobs(jRes.data.items.filter(isActiveBannerJob));
           setSyncVersion((v) => v + 1);
           void refreshDrafts();
           void store.refreshBootstrap();
@@ -1944,8 +1956,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
               );
               if (res.ok) {
-                const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5');
-                if (jRes.ok) setJobs(jRes.data.items);
+                const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5');
+                if (jRes.ok) setJobs(jRes.data.items.filter(isActiveBannerJob));
                 else setJobs((prev) => prev.map((j) => (j.id === res.data.id ? { ...j, ...res.data } : j)));
                 setSyncVersion((v) => v + 1);
                 await refreshDrafts();

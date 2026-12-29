@@ -416,6 +416,27 @@ test('coremail-http-proxy: kind=binary allows mbox-data & TRS endpoints, returns
   );
   assert.equal(okTrsDl.ok, true);
 
+  // mbox:getMessageData endpoint is allowed; other func values or missing params are blocked.
+  const okMsgData = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/s?func=mbox%3AgetMessageData&sid=s1&mid=m1&part=2` },
+    { netModule: binNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(okMsgData.ok, true);
+  assert.equal(
+    (await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'GET', url: `${BASE}/coremail/s?func=mbox%3AlistMessages&sid=s1&mid=m1&part=2` },
+      { netModule: binNet.netModule, allowedOrigin: BASE },
+    )).code,
+    COREMAIL_HTTP_CODES.INVALID_REQUEST,
+  );
+  assert.equal(
+    (await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'GET', url: `${BASE}/coremail/s?func=mbox%3AgetMessageData&sid=s1&mid=m1` },
+      { netModule: binNet.netModule, allowedOrigin: BASE },
+    )).code,
+    COREMAIL_HTTP_CODES.INVALID_REQUEST,
+  );
+
   // Reject POST, cross-origin, missing params, and non-whitelisted paths.
   assert.equal(
     (await executeCoremailHttpRequest(
@@ -445,4 +466,125 @@ test('coremail-http-proxy: kind=binary allows mbox-data & TRS endpoints, returns
     )).code,
     COREMAIL_HTTP_CODES.INVALID_REQUEST,
   );
+});
+
+test('coremail-http-proxy: kind=binary follows bounded same-origin non-login 302s and blocks unsafe redirects', async () => {
+  const payload = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  const followNet = createMockNet((req, options) => {
+    if (options.url.startsWith(`${BASE}/coremail/mbox-data`)) {
+      req.emit(
+        'redirect',
+        302,
+        'GET',
+        '/coremail/s?func=mbox%3AgetMessageData&sid=s1&mid=m1&part=2',
+        { 'set-cookie': ['dlToken=hop1; Path=/coremail', 'Coremail.sid=s1_refreshed; Path=/'] },
+      );
+      return;
+    }
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = {
+      'content-type': 'image/png',
+      'set-cookie': ['finalTag=ok; Path=/'],
+    };
+    req.emit('response', res);
+    res.emit('data', payload);
+    res.emit('end');
+  });
+
+  const followed = await executeCoremailHttpRequest(
+    {
+      kind: 'binary',
+      method: 'GET',
+      url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`,
+      headers: {
+        cookie: 'Coremail.sid=s1; existing=1',
+        referer: `${BASE}/coremail/XT5/index.jsp?sid=s1`,
+      },
+    },
+    { netModule: followNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(followed.ok, true);
+  assert.equal(followed.status, 200);
+  assert.equal(followed.redirectHops, 1);
+  assert.deepEqual(Buffer.from(followed.bodyBase64, 'base64'), payload);
+  assert.equal(followNet.calls.length, 2);
+  assert.equal(followNet.calls[0].req.aborted, true);
+  assert.equal(followNet.calls[1].req.headers.referer, `${BASE}/coremail/XT5/index.jsp?sid=s1`);
+  assert.match(followNet.calls[1].req.headers.cookie, /existing=1/u);
+  assert.match(followNet.calls[1].req.headers.cookie, /dlToken=hop1/u);
+  assert.match(followNet.calls[1].req.headers.cookie, /Coremail\.sid=s1_refreshed/u);
+  assert.deepEqual(followed.setCookies, [
+    'dlToken=hop1; Path=/coremail',
+    'Coremail.sid=s1_refreshed; Path=/',
+    'finalTag=ok; Path=/',
+  ]);
+
+  // Block cross-origin, login pages, non-HTTPS, loops, and >3 hops.
+  const blockedTargets = [
+    'https://evil.example/coremail/dl?part=2',
+    `${BASE}/coremail/index.jsp`,
+    `${BASE}/coremail/XT5/index.jsp?sid=s1`,
+    `${BASE}/coremail/login.jsp`,
+    `http://mail.corp.example/coremail/dl?part=2`,
+    `${BASE}/coremail/s/json?func=mbox:listMessages`,
+  ];
+  for (const target of blockedTargets) {
+    const blockedNet = createMockNet((req) => {
+      req.emit('redirect', 302, 'GET', target, {});
+    });
+    const res = await executeCoremailHttpRequest(
+      { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2` },
+      { netModule: blockedNet.netModule, allowedOrigin: BASE },
+    );
+    assert.equal(res.ok, true, target);
+    assert.equal(res.status, 302, target);
+    assert.equal(blockedNet.calls.length, 1, `must not follow ${target}`);
+    assert.equal(blockedNet.calls[0].req.aborted, true);
+  }
+
+  // Loop protection.
+  const loopNet = createMockNet((req, options) => {
+    const next = options.url.includes('step=a')
+      ? `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`
+      : `${BASE}/coremail/dl?step=a`;
+    req.emit('redirect', 302, 'GET', next, {});
+  });
+  const loopRes = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2` },
+    { netModule: loopNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(loopRes.status, 302);
+  assert.equal(loopRes.redirectHops, 1);
+  assert.equal(loopNet.calls.length, 2);
+
+  // Max 3 hops enforced.
+  let step = 0;
+  const manyNet = createMockNet((req) => {
+    step += 1;
+    req.emit('redirect', 302, 'GET', `${BASE}/coremail/dl/hop-${step}`, {});
+  });
+  const manyRes = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2` },
+    { netModule: manyNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(manyRes.status, 302);
+  assert.equal(manyRes.redirectHops, 3);
+  assert.equal(manyNet.calls.length, 4);
+
+  // Regression: kind=api strictly refuses to follow even same-origin non-login 302.
+  const apiRedirectNet = createMockNet((req) => {
+    req.emit('redirect', 302, 'POST', `${BASE}/coremail/s/json?func=other`, {});
+  });
+  const apiRes = await executeCoremailHttpRequest(
+    {
+      kind: 'api',
+      method: 'POST',
+      url: `${BASE}/coremail/s/json?sid=s1&func=mbox%3AlistMessages`,
+      body: '{}',
+    },
+    { netModule: apiRedirectNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(apiRes.status, 302);
+  assert.equal(apiRedirectNet.calls.length, 1);
 });

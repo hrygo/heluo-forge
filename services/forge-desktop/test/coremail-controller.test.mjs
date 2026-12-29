@@ -165,3 +165,89 @@ test('coremail-controller logs sanitized coremail.http events without leaking cr
     assets.cleanup();
   }
 });
+
+test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:getMessageData', async () => {
+  const assets = makeTempAssets({
+    webmailUrl: 'https://mail.corp.example',
+    emailDomain: 'corp.example',
+  });
+  try {
+    let served = null;
+    const logs = [];
+    const secretSid = 'SECRET_REDIR_SID_777';
+
+    createCoremailController({
+      electron: {
+        net: makeFakeNet((opts, req) => {
+          if (opts.url.includes('mid=login-redir')) {
+            req.emit('redirect', 302, 'GET', `https://mail.corp.example/coremail/index.jsp?sid=${secretSid}`, {});
+            return;
+          }
+          if (opts.url.includes('mid=cross-redir')) {
+            req.emit('redirect', 302, 'GET', `https://other.example/login?sid=${secretSid}`, {});
+            return;
+          }
+          if (opts.url.includes('mid=hop-ok') && opts.url.includes('/coremail/mbox-data')) {
+            req.emit('redirect', 302, 'GET', `/coremail/s?func=mbox%3AgetMessageData&sid=${secretSid}&mid=hop-ok&part=2`, {});
+            return;
+          }
+          const resp = new EventEmitter();
+          resp.statusCode = 200;
+          resp.headers = { 'content-type': 'image/png' };
+          req.emit('response', resp);
+          resp.emit('data', Buffer.from([1, 2, 3]));
+          resp.emit('end');
+        }),
+      },
+      coremailChannel: {
+        serve(svc) { served = svc; },
+      },
+      getVerifiedAssets: () => ({
+        verify: async () => ({ directory: assets.dir }),
+      }),
+      getOwnerWindow: () => null,
+      platform: 'darwin',
+      log: {
+        info(name, detail) { logs.push({ name, detail }); },
+      },
+    });
+
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=login-redir&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=cross-redir&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=hop-ok&part=2`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/s?func=mbox%3AgetMessageData&sid=${secretSid}&mid=direct&part=2`,
+    });
+
+    const httpLogs = logs.filter((l) => l.name === 'coremail.http');
+    assert.equal(httpLogs.length, 4);
+    assert.equal(httpLogs[0].detail.func, 'bin:mbox-data');
+    assert.equal(httpLogs[0].detail.status, 302);
+    assert.equal(httpLogs[0].detail.redirectTarget, '/coremail/index.jsp');
+    assert.equal(httpLogs[1].detail.redirectTarget, 'cross-origin');
+    assert.equal(httpLogs[2].detail.status, 200);
+    assert.equal(httpLogs[2].detail.redirectHops, 1);
+    assert.equal(httpLogs[3].detail.func, 'bin:getMessageData');
+
+    const dumped = JSON.stringify(logs);
+    assert.ok(!dumped.includes(secretSid));
+    assert.ok(!dumped.includes('other.example'));
+    assert.ok(!dumped.includes('mail.corp.example'));
+  } finally {
+    assets.cleanup();
+  }
+});

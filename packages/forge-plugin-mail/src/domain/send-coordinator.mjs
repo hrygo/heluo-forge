@@ -25,7 +25,15 @@ function countRecipients(toJson, ccJson, bccJson) {
   return count;
 }
 
-export function listSendJobs(db, { accountId, state = null, limit = 50, cursor = null }) {
+export const ACTIVE_SEND_JOB_STATES = Object.freeze([
+  'pending_undo',
+  'ready',
+  'sending',
+  'sent_unknown',
+  'failed_known',
+]);
+
+export function listSendJobs(db, { accountId, state = null, activeOnly = false, limit = 50, cursor = null }) {
   const safeLimit = Math.max(1, Math.min(100, Number.isSafeInteger(Number(limit)) ? Number(limit) : 50));
   const offset = cursor ? Math.max(0, Number.parseInt(String(cursor), 10) || 0) : 0;
   const params = [accountId];
@@ -33,6 +41,9 @@ export function listSendJobs(db, { accountId, state = null, limit = 50, cursor =
   if (typeof state === 'string' && state !== '') {
     where += ' AND j.state = ?';
     params.push(state);
+  } else if (activeOnly === true) {
+    where += ` AND j.state IN (${ACTIVE_SEND_JOB_STATES.map(() => '?').join(', ')})`;
+    params.push(...ACTIVE_SEND_JOB_STATES);
   }
   const rows = db.prepare(
     `SELECT j.job_id AS id, j.state, j.cancel_before AS cancelBefore, j.dispatch_before AS dispatchBefore,

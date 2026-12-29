@@ -241,8 +241,17 @@ test('V1-M1-05: covers all 15 stable error codes and all 29 /mail/v1 endpoints w
 
     // 16-19: send-jobs list, detail, cancel, reconcile
     assert.equal((await invoke(mounted.handler, 'GET', '/send-jobs')).status, 200);
+    const activeBeforeCancel = await invoke(mounted.handler, 'GET', '/send-jobs?activeOnly=1&limit=5');
+    assert.equal(activeBeforeCancel.status, 200);
+    assert.equal(activeBeforeCancel.body.items.some((j) => j.id === jobId), true);
     assert.equal((await invoke(mounted.handler, 'GET', `/send-jobs/${jobId}`)).status, 200);
     assert.equal((await invoke(mounted.handler, 'POST', `/send-jobs/${jobId}/cancel`, {})).status, 200);
+    const activeAfterCancel = await invoke(mounted.handler, 'GET', '/send-jobs?activeOnly=1&limit=5');
+    assert.equal(activeAfterCancel.status, 200);
+    assert.equal(activeAfterCancel.body.items.some((j) => j.id === jobId), false);
+    const fullHistoryAfterCancel = await invoke(mounted.handler, 'GET', '/send-jobs');
+    assert.equal(fullHistoryAfterCancel.status, 200);
+    assert.equal(fullHistoryAfterCancel.body.items.some((j) => j.id === jobId), true);
     // Reconcile on cancelled returns 409 STALE_REVISION
     assert.equal((await invoke(mounted.handler, 'POST', `/send-jobs/${jobId}/reconcile`, {})).status, 409);
 

@@ -23,6 +23,7 @@ export const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 export const MIN_HTTP_TIMEOUT_MS = 1_000;
 export const MAX_HTTP_TIMEOUT_MS = 30_000;
 export const MAX_BINARY_TIMEOUT_MS = 60_000;
+export const MAX_BINARY_REDIRECTS = 3;
 export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_BINARY_RESPONSE_BYTES = 25 * 1024 * 1024;
 export const MIN_MAX_RESPONSE_BYTES = 1024;
@@ -40,9 +41,20 @@ const ALLOWED_API_PATHS = Object.freeze({
 
 const ALLOWED_BINARY_PATHS = Object.freeze({
   MBOX_DATA: '/coremail/mbox-data',
+  MESSAGE_DATA: '/coremail/s',
   TRS_VIEW: '/coremail/viewDownloadFile.jsp',
   TRS_DOWNLOAD: '/coremail/downloadFile.jsp',
 });
+
+const FORBIDDEN_BINARY_REDIRECT_PATHS = new Set([
+  '/coremail/index.jsp',
+  '/coremail/main.jsp',
+  '/coremail/s/json',
+  '/coremail/common/mbox/compose.jsp',
+]);
+
+const FORBIDDEN_BINARY_REDIRECT_LEAF_RE = /(?:^|\/)(?:index\.jsp|login[^/]*|logout[^/]*|auth[^/]*|sso[^/]*)$/u;
+const FORBIDDEN_BINARY_REDIRECT_SEGMENT_RE = /\/(?:login|logout|sso)\b/u;
 
 function isAllowedApiUrl(parsedUrl) {
   if (parsedUrl.hash !== '') return false;
@@ -74,6 +86,16 @@ function isAllowedBinaryUrl(parsedUrl) {
       && typeof mid === 'string' && mid.trim() !== ''
       && typeof part === 'string' && part.trim() !== '';
   }
+  if (pathname === ALLOWED_BINARY_PATHS.MESSAGE_DATA) {
+    const func = searchParams.get('func');
+    const sid = searchParams.get('sid');
+    const mid = searchParams.get('mid');
+    const part = searchParams.get('part');
+    return func === 'mbox:getMessageData'
+      && typeof sid === 'string' && sid.trim() !== ''
+      && typeof mid === 'string' && mid.trim() !== ''
+      && typeof part === 'string' && part.trim() !== '';
+  }
   if (pathname === ALLOWED_BINARY_PATHS.TRS_VIEW) {
     const sid = searchParams.get('sid');
     const key = searchParams.get('key');
@@ -89,6 +111,47 @@ function isAllowedBinaryUrl(parsedUrl) {
       && typeof code === 'string' && code.trim() !== '';
   }
   return false;
+}
+
+function isSafeBinaryRedirectUrl(parsedUrl, expectedOrigin) {
+  if (!parsedUrl || expectedOrigin === null) return false;
+  if (parsedUrl.protocol !== 'https:' || parsedUrl.origin !== expectedOrigin) return false;
+  if (parsedUrl.username !== '' || parsedUrl.password !== '' || parsedUrl.hash !== '') return false;
+  const pathname = parsedUrl.pathname;
+  if (!pathname.startsWith('/coremail/') || pathname === '/coremail/') return false;
+  const lowered = pathname.toLowerCase();
+  if (FORBIDDEN_BINARY_REDIRECT_PATHS.has(lowered)) return false;
+  if (FORBIDDEN_BINARY_REDIRECT_LEAF_RE.test(lowered)) return false;
+  if (FORBIDDEN_BINARY_REDIRECT_SEGMENT_RE.test(lowered)) return false;
+  return true;
+}
+
+function mergeCookieHeader(existingCookie, setCookieValues) {
+  const entries = new Map();
+  if (typeof existingCookie === 'string' && existingCookie.trim() !== '') {
+    for (const part of existingCookie.split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      const name = trimmed.slice(0, eq).trim();
+      const val = trimmed.slice(eq + 1);
+      if (!name || HEADER_INJECTION_RE.test(name) || HEADER_INJECTION_RE.test(val)) continue;
+      entries.set(name, val);
+    }
+  }
+  for (const rawCookie of setCookieValues) {
+    if (typeof rawCookie !== 'string' || HEADER_INJECTION_RE.test(rawCookie)) continue;
+    const pair = rawCookie.split(';', 1)[0].trim();
+    if (!pair) continue;
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const name = pair.slice(0, eq).trim();
+    const val = pair.slice(eq + 1);
+    if (!name) continue;
+    entries.set(name, val);
+  }
+  return [...entries.entries()].map(([name, val]) => `${name}=${val}`).join('; ');
 }
 
 function parseHttpsOrigin(rawUrl) {
@@ -283,7 +346,11 @@ export function executeCoremailHttpRequest(request, {
 
   return new Promise((resolve) => {
     let settled = false;
-    let req;
+    let currentReq = null;
+    let currentHeaders = { ...headerCheck.headers };
+    let hops = 0;
+    const visited = new Set([parsedUrl.href]);
+    const accumulatedSetCookies = [];
 
     const cleanup = () => {
       clearTimeout(timer);
@@ -297,9 +364,9 @@ export function executeCoremailHttpRequest(request, {
       resolve(payload);
     };
 
-    const safeAbort = () => {
+    const safeAbort = (targetReq = currentReq) => {
       try {
-        req?.abort?.();
+        targetReq?.abort?.();
       } catch {
         // Ignore abort errors after settlement.
       }
@@ -320,118 +387,178 @@ export function executeCoremailHttpRequest(request, {
       signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    try {
-      req = netModule.request({
-        method,
-        url: parsedUrl.href,
-        redirect: 'manual',
-        useSessionCookies: false,
-      });
-    } catch {
-      finish({ ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
-      return;
-    }
-
-    for (const [key, value] of Object.entries(headerCheck.headers)) {
+    const sendHop = (hopUrl) => {
+      if (settled) return;
+      let hopSettled = false;
+      let req;
       try {
-        req.setHeader(key, value);
+        req = netModule.request({
+          method,
+          url: hopUrl.href,
+          redirect: 'manual',
+          useSessionCookies: false,
+        });
       } catch {
-        finish({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
-        safeAbort();
+        finish({ ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
         return;
       }
-    }
+      currentReq = req;
 
-    // With `redirect: 'manual'`, Electron fires `redirect` instead of `response`
-    // for 3xx replies; capture status + location and abort so we never follow.
-    req.on('redirect', (statusCode, _method, redirectUrl) => {
-      const headers = typeof redirectUrl === 'string' && redirectUrl !== ''
-        ? { location: redirectUrl }
-        : {};
-      finish({
-        ok: true,
-        status: Number.isInteger(statusCode) ? statusCode : 302,
-        headers,
-        bodyText: '',
-      });
-      safeAbort();
-    });
-
-    req.on('response', (response) => {
-      const status = Number.isInteger(response?.statusCode) ? response.statusCode : 0;
-      const contentType = pickResponseHeader(response?.headers, 'content-type');
-      const contentDisposition = pickResponseHeader(response?.headers, 'content-disposition');
-      const location = pickResponseHeader(response?.headers, 'location');
-      const setCookies = kind === 'binary' ? pickResponseHeaderValues(response?.headers, 'set-cookie') : [];
-      const outHeaders = {
-        ...(contentType !== undefined ? { 'content-type': contentType } : {}),
-        ...(contentDisposition !== undefined ? { 'content-disposition': contentDisposition } : {}),
-        ...(location !== undefined ? { location } : {}),
-      };
-
-      // Reachability probes only inspect HTTP status; abort body transfer immediately.
-      if (kind === 'probe') {
-        finish({ ok: true, status, headers: outHeaders, bodyText: '' });
-        safeAbort();
-        return;
-      }
-
-      const chunks = [];
-      let totalBytes = 0;
-
-      response.on('data', (chunk) => {
-        if (settled) return;
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        totalBytes += buf.length;
-        if (totalBytes > maxResponseBytes) {
-          finish({ ok: false, code: COREMAIL_HTTP_CODES.RESPONSE_TOO_LARGE });
-          safeAbort();
+      for (const [key, value] of Object.entries(currentHeaders)) {
+        try {
+          req.setHeader(key, value);
+        } catch {
+          hopSettled = true;
+          finish({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+          safeAbort(req);
           return;
         }
-        chunks.push(buf);
+      }
+
+      // With `redirect: 'manual'`, Electron fires `redirect` instead of `response`
+      // for 3xx replies. Only `kind === 'binary'` may follow bounded same-origin
+      // non-login redirects; `probe` and `api` strictly return the 3xx unfollowed.
+      req.on('redirect', (statusCode, _method, redirectUrl, responseHeaders) => {
+        if (settled || hopSettled) return;
+        if (
+          kind === 'binary'
+          && hops < MAX_BINARY_REDIRECTS
+          && typeof redirectUrl === 'string'
+          && redirectUrl.trim() !== ''
+        ) {
+          let nextUrl = null;
+          try {
+            nextUrl = new URL(redirectUrl, hopUrl);
+          } catch {
+            nextUrl = null;
+          }
+          if (nextUrl && !visited.has(nextUrl.href) && isSafeBinaryRedirectUrl(nextUrl, expectedOrigin)) {
+            const hopSetCookies = pickResponseHeaderValues(responseHeaders, 'set-cookie');
+            if (hopSetCookies.length > 0) {
+              accumulatedSetCookies.push(...hopSetCookies);
+              const mergedCookie = mergeCookieHeader(currentHeaders.cookie, hopSetCookies);
+              if (mergedCookie) {
+                currentHeaders = { ...currentHeaders, cookie: mergedCookie };
+              }
+            }
+            hopSettled = true;
+            safeAbort(req);
+            visited.add(nextUrl.href);
+            hops += 1;
+            sendHop(nextUrl);
+            return;
+          }
+        }
+        hopSettled = true;
+        const headers = typeof redirectUrl === 'string' && redirectUrl !== ''
+          ? { location: redirectUrl }
+          : {};
+        finish({
+          ok: true,
+          status: Number.isInteger(statusCode) ? statusCode : 302,
+          headers,
+          bodyText: '',
+          ...(hops > 0 ? { redirectHops: hops } : {}),
+        });
+        safeAbort(req);
       });
 
-      response.on('end', () => {
-        const payload = Buffer.concat(chunks, totalBytes);
-        if (kind === 'binary') {
+      req.on('response', (response) => {
+        if (settled || hopSettled) return;
+        const status = Number.isInteger(response?.statusCode) ? response.statusCode : 0;
+        const contentType = pickResponseHeader(response?.headers, 'content-type');
+        const contentDisposition = pickResponseHeader(response?.headers, 'content-disposition');
+        const location = pickResponseHeader(response?.headers, 'location');
+        const setCookies = kind === 'binary' ? pickResponseHeaderValues(response?.headers, 'set-cookie') : [];
+        const outHeaders = {
+          ...(contentType !== undefined ? { 'content-type': contentType } : {}),
+          ...(contentDisposition !== undefined ? { 'content-disposition': contentDisposition } : {}),
+          ...(location !== undefined ? { location } : {}),
+        };
+
+        // Reachability probes only inspect HTTP status; abort body transfer immediately.
+        if (kind === 'probe') {
+          hopSettled = true;
+          finish({ ok: true, status, headers: outHeaders, bodyText: '' });
+          safeAbort(req);
+          return;
+        }
+
+        const chunks = [];
+        let totalBytes = 0;
+
+        response.on('data', (chunk) => {
+          if (settled || hopSettled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > maxResponseBytes) {
+            hopSettled = true;
+            finish({ ok: false, code: COREMAIL_HTTP_CODES.RESPONSE_TOO_LARGE });
+            safeAbort(req);
+            return;
+          }
+          chunks.push(buf);
+        });
+
+        response.on('end', () => {
+          if (settled || hopSettled) return;
+          hopSettled = true;
+          const payload = Buffer.concat(chunks, totalBytes);
+          if (kind === 'binary') {
+            const combinedSetCookies = accumulatedSetCookies.length > 0 || setCookies.length > 0
+              ? [...accumulatedSetCookies, ...setCookies]
+              : [];
+            finish({
+              ok: true,
+              status,
+              headers: outHeaders,
+              ...(combinedSetCookies.length > 0 ? { setCookies: combinedSetCookies } : {}),
+              ...(hops > 0 ? { redirectHops: hops } : {}),
+              bodyBase64: payload.toString('base64'),
+            });
+            return;
+          }
           finish({
             ok: true,
             status,
             headers: outHeaders,
-            ...(setCookies.length > 0 ? { setCookies } : {}),
-            bodyBase64: payload.toString('base64'),
+            bodyText: payload.toString('utf8'),
           });
-          return;
-        }
-        finish({
-          ok: true,
-          status,
-          headers: outHeaders,
-          bodyText: payload.toString('utf8'),
+        });
+
+        response.on('error', () => {
+          if (settled || hopSettled) return;
+          hopSettled = true;
+          finish({ ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR });
         });
       });
 
-      response.on('error', () => {
+      req.on('error', () => {
+        if (settled || hopSettled) return;
+        hopSettled = true;
         finish({ ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR });
       });
-    });
 
-    req.on('error', () => {
-      finish({ ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR });
-    });
+      req.on('abort', () => {
+        if (settled || hopSettled) return;
+        hopSettled = true;
+        finish({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+      });
 
-    req.on('abort', () => {
-      finish({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
-    });
-
-    try {
-      if (kind === 'api' && typeof body === 'string' && body.length > 0) {
-        req.write(body);
+      try {
+        if (kind === 'api' && typeof body === 'string' && body.length > 0) {
+          req.write(body);
+        }
+        req.end();
+      } catch {
+        if (!hopSettled) {
+          hopSettled = true;
+          finish({ ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR });
+        }
       }
-      req.end();
-    } catch {
-      finish({ ok: false, code: COREMAIL_HTTP_CODES.NETWORK_ERROR });
-    }
+    };
+
+    sendHop(parsedUrl);
   });
 }
 

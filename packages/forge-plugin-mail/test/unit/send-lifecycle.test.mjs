@@ -682,6 +682,19 @@ test('EGM P1-1 & send-coordinator regressions: mark_sent evidence honesty, recon
     const idxActive = listed.items.findIndex((i) => i.id === olderActive.jobId);
     const idxTerm = listed.items.findIndex((i) => i.id === newerTerm.jobId);
     assert.ok(idxActive >= 0 && idxTerm >= 0 && idxActive < idxTerm, 'active/sent_unknown job must sort ahead of newer terminal sent job');
+
+    // listSendJobs({ activeOnly: true }) filters out terminal sent/cancelled/expired_unsent while keeping active/attention states.
+    const failedJob = makeUnknown('k_active_failed', 'Failed known');
+    const expiredJob = makeUnknown('k_expired_unsent', 'Expired unsent');
+    db.prepare("UPDATE mail_send_job SET state = 'failed_known' WHERE job_id = ?").run(failedJob.jobId);
+    db.prepare("UPDATE mail_send_job SET state = 'expired_unsent' WHERE job_id = ?").run(expiredJob.jobId);
+    const activeOnlyList = listSendJobs(db, { accountId: 'acc_egm', activeOnly: true, limit: 20 });
+    const activeOnlyIds = new Set(activeOnlyList.items.map((i) => i.id));
+    assert.equal(activeOnlyIds.has(olderActive.jobId), true);
+    assert.equal(activeOnlyIds.has(failedJob.jobId), true);
+    assert.equal(activeOnlyIds.has(newerTerm.jobId), false);
+    assert.equal(activeOnlyIds.has(discWithConf.jobId), false);
+    assert.equal(activeOnlyIds.has(expiredJob.jobId), false);
     assert.equal(transport.getDeliveryCalls().length, 0);
   } finally {
     closeMailDatabase(db);

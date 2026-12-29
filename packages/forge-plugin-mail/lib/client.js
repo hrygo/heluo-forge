@@ -6663,6 +6663,38 @@ function Reader({
 var React18 = __toESM(require("react"), 1);
 var NON_TERMINAL_STATES = /* @__PURE__ */ new Set(["pending_undo", "ready", "sending"]);
 var DISMISSIBLE_STATES = /* @__PURE__ */ new Set(["sent", "cancelled", "failed_known", "expired_unsent"]);
+var DISMISSED_JOBS_STORAGE_PREFIX = "fmail_dismissed_send_jobs:";
+var MAX_PERSISTED_DISMISSED_JOBS = 50;
+function readAccountIdFromStore(store) {
+  try {
+    const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId;
+    return typeof accountId === "string" ? accountId.trim() : "";
+  } catch {
+    return "";
+  }
+}
+function readPersistedDismissedJobIds(accountId) {
+  if (!accountId || typeof localStorage === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(`${DISMISSED_JOBS_STORAGE_PREFIX}${accountId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id) => typeof id === "string" && id.trim() !== "").slice(-MAX_PERSISTED_DISMISSED_JOBS);
+  } catch {
+    return [];
+  }
+}
+function writePersistedDismissedJobIds(accountId, ids) {
+  if (!accountId || typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(
+      `${DISMISSED_JOBS_STORAGE_PREFIX}${accountId}`,
+      JSON.stringify(ids.slice(-MAX_PERSISTED_DISMISSED_JOBS))
+    );
+  } catch {
+  }
+}
 function jobTone(state) {
   if (state === "sent") return "success";
   if (state === "sent_unknown") return "warn";
@@ -6748,11 +6780,13 @@ function SendJobStatus({
   onOpenSentFolder,
   onJobSettledSent
 }) {
+  const accountId = readAccountIdFromStore(store);
   const [busyId, setBusyId] = React18.useState(null);
-  const [dismissedIds, setDismissedIds] = React18.useState([]);
+  const [dismissedIds, setDismissedIds] = React18.useState(() => readPersistedDismissedJobIds(accountId));
   const [reconcileReasonById, setReconcileReasonById] = React18.useState({});
   const [pendingResolve, setPendingResolve] = React18.useState(null);
   const [now, setNow] = React18.useState(() => Date.now());
+  const prevAccountIdRef = React18.useRef(accountId);
   const busyRef = React18.useRef(null);
   const jobsRef = React18.useRef(jobs);
   jobsRef.current = jobs;
@@ -6762,6 +6796,20 @@ function SendJobStatus({
   onJobSettledSentRef.current = onJobSettledSent;
   const prevStateByJobRef = React18.useRef(/* @__PURE__ */ new Map());
   const undoDurationRef = React18.useRef(/* @__PURE__ */ new Map());
+  React18.useEffect(() => {
+    if (prevAccountIdRef.current === accountId) return;
+    prevAccountIdRef.current = accountId;
+    setDismissedIds(readPersistedDismissedJobIds(accountId));
+  }, [accountId]);
+  const dismissJob = React18.useCallback((jobId) => {
+    if (!jobId) return;
+    setDismissedIds((prev) => {
+      if (prev.includes(jobId)) return prev;
+      const next = [...prev, jobId].slice(-MAX_PERSISTED_DISMISSED_JOBS);
+      writePersistedDismissedJobIds(accountId, next);
+      return next;
+    });
+  }, [accountId]);
   React18.useEffect(() => {
     const prevMap = prevStateByJobRef.current;
     for (const job of jobs) {
@@ -6903,9 +6951,7 @@ function SendJobStatus({
       );
       if (res.ok) {
         setPendingResolve(null);
-        if (resolution === "discard_draft") {
-          setDismissedIds((prev) => prev.includes(job.id) ? prev : [...prev, job.id]);
-        }
+        dismissJob(job.id);
         onJobUpdated({ ...job, ...res.data });
         if (resolution === "retry_edit" && typeof onDraftReopen === "function") {
           await onDraftReopen(job.draftId);
@@ -7043,7 +7089,7 @@ function SendJobStatus({
                 className: "fmail-btn fmail-btn-compact",
                 "data-variant": "ghost",
                 "aria-label": "\u5173\u95ED\u6B64\u6761\u53D1\u9001\u72B6\u6001",
-                onClick: () => setDismissedIds((prev) => prev.includes(job.id) ? prev : [...prev, job.id]),
+                onClick: () => dismissJob(job.id),
                 children: "\u5173\u95ED"
               }
             ) : null
@@ -8236,6 +8282,16 @@ function useAuthorizingPolling(authState, store) {
 }
 
 // src/ui/App.tsx
+var ACTIVE_BANNER_JOB_STATES = /* @__PURE__ */ new Set([
+  "pending_undo",
+  "ready",
+  "sending",
+  "sent_unknown",
+  "failed_known"
+]);
+function isActiveBannerJob(job) {
+  return ACTIVE_BANNER_JOB_STATES.has(job.state);
+}
 var SHORTCUT_ITEMS = [
   { keys: "j / \u2193", desc: "\u4E0B\u4E00\u5C01\u90AE\u4EF6" },
   { keys: "k / \u2191", desc: "\u4E0A\u4E00\u5C01\u90AE\u4EF6" },
@@ -8525,7 +8581,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const loadMailbox = React22.useCallback(async () => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch("/folders"),
-      store.apiFetch("/send-jobs?limit=5")
+      store.apiFetch("/send-jobs?activeOnly=1&limit=5")
     ]);
     if (fRes.ok) {
       foldersRef.current = fRes.data.folders;
@@ -8538,7 +8594,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
       await loadFolderMessages(nextId);
-      if (jRes.ok) setJobs(jRes.data.items);
+      if (jRes.ok) setJobs(jRes.data.items.filter(isActiveBannerJob));
       return fRes.data.folders.length;
     }
     store.announce("\u6587\u4EF6\u5939\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
@@ -9490,8 +9546,8 @@ function App({ store, panelActive = true, onOpenSettings }) {
         supportsSentLookup: snap.bootstrap?.capabilities?.supportsSentLookup,
         onJobUpdated: (updated) => setJobs((prev) => prev.map((j) => j.id === updated.id ? updated : j)),
         onJobResolved: async () => {
-          const jRes = await store.apiFetch("/send-jobs?limit=5");
-          if (jRes.ok) setJobs(jRes.data.items);
+          const jRes = await store.apiFetch("/send-jobs?activeOnly=1&limit=5");
+          if (jRes.ok) setJobs(jRes.data.items.filter(isActiveBannerJob));
           setSyncVersion((v) => v + 1);
           void refreshDrafts();
           void store.refreshBootstrap();
@@ -9970,8 +10026,8 @@ function App({ store, panelActive = true, onOpenSettings }) {
               { method: "POST", body: JSON.stringify({ resolution, confirm: true }) }
             );
             if (res.ok) {
-              const jRes = await store.apiFetch("/send-jobs?limit=5");
-              if (jRes.ok) setJobs(jRes.data.items);
+              const jRes = await store.apiFetch("/send-jobs?activeOnly=1&limit=5");
+              if (jRes.ok) setJobs(jRes.data.items.filter(isActiveBannerJob));
               else setJobs((prev) => prev.map((j) => j.id === res.data.id ? { ...j, ...res.data } : j));
               setSyncVersion((v) => v + 1);
               await refreshDrafts();

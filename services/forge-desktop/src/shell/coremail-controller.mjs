@@ -17,12 +17,26 @@ function extractSafeFunc(rawUrl) {
     if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') return 'jsp:readMessage';
     if (parsed.pathname === '/coremail/common/mbox/compose.jsp') return 'jsp:compose';
     if (parsed.pathname === '/coremail/mbox-data') return 'bin:mbox-data';
+    if (parsed.pathname === '/coremail/s' && parsed.searchParams.get('func') === 'mbox:getMessageData') return 'bin:getMessageData';
     if (parsed.pathname === '/coremail/viewDownloadFile.jsp') return 'bin:trs-view';
     if (parsed.pathname === '/coremail/downloadFile.jsp') return 'bin:trs-download';
     const fn = parsed.searchParams.get('func');
     return fn && SAFE_FUNC_RE.test(fn) ? fn : null;
   } catch {
     return null;
+  }
+}
+
+function summarizeRedirectTarget(location, allowedOrigin) {
+  if (typeof location !== 'string' || location.trim() === '') return null;
+  try {
+    const parsed = allowedOrigin ? new URL(location, allowedOrigin) : new URL(location);
+    if (allowedOrigin && parsed.origin === new URL(allowedOrigin).origin) {
+      return parsed.pathname;
+    }
+    return 'cross-origin';
+  } catch {
+    return 'invalid';
   }
 }
 
@@ -131,15 +145,25 @@ export function createCoremailController({
       const startedAt = Date.now();
       const kind = request?.kind === 'probe' || request?.kind === 'api' || request?.kind === 'binary' ? request.kind : null;
       const func = kind === 'api' || kind === 'binary' ? extractSafeFunc(request?.url) : null;
+      let allowedOrigin = null;
       const logHttp = (result) => {
         if (kind === 'api' || kind === 'binary' || result?.ok !== true) {
+          const status = Number.isInteger(result?.status) ? result.status : null;
+          const extra = {};
+          if (result?.ok === true && status !== null && status >= 300 && status < 400) {
+            extra.redirectTarget = summarizeRedirectTarget(result?.headers?.location, allowedOrigin);
+          }
+          if (result?.ok === true && Number.isInteger(result?.redirectHops) && result.redirectHops > 0) {
+            extra.redirectHops = result.redirectHops;
+          }
           log?.info?.('coremail.http', {
             kind,
             func,
             ok: result?.ok === true,
-            status: Number.isInteger(result?.status) ? result.status : null,
+            status,
             code: result?.ok === true ? null : (result?.code ?? null),
             durationMs: Math.max(0, Date.now() - startedAt),
+            ...extra,
           });
         }
         return result;
@@ -148,7 +172,7 @@ export function createCoremailController({
       if (signal?.aborted) {
         return logHttp({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
       }
-      const allowedOrigin = typeof cfg?.webmailUrl === 'string' ? cfg.webmailUrl : null;
+      allowedOrigin = typeof cfg?.webmailUrl === 'string' ? cfg.webmailUrl : null;
       if (allowedOrigin === null) {
         return logHttp({ ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
       }

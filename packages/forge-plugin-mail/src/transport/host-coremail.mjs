@@ -468,7 +468,9 @@ const BINARY_IPC_PATHS = new Set([
 
 function isBinaryIpcUrl(rawUrl) {
   try {
-    return BINARY_IPC_PATHS.has(new URL(String(rawUrl)).pathname);
+    const parsed = new URL(String(rawUrl));
+    if (BINARY_IPC_PATHS.has(parsed.pathname)) return true;
+    return parsed.pathname === '/coremail/s' && parsed.searchParams.get('func') === 'mbox:getMessageData';
   } catch {
     return false;
   }
@@ -548,6 +550,14 @@ export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_M
   return coremailIpcFetch;
 }
 
+function hasSessionRejectionCode(text) {
+  const snippet = String(text ?? '').slice(0, 4096);
+  for (const code of SESSION_REJECTION_CODES) {
+    if (snippet.includes(code)) return true;
+  }
+  return false;
+}
+
 /**
  * Create the scheme P2 controlled Coremail transport.
  */
@@ -610,6 +620,26 @@ export function createHostCoremailTransport({
     activeRequests = Math.max(0, activeRequests - 1);
     const next = waiters.shift();
     if (next) next();
+  }
+
+  async function withSlot(fn) {
+    await acquireSlot();
+    try {
+      return await fn();
+    } finally {
+      releaseSlot();
+    }
+  }
+
+  function clearStaleMemorySession(session) {
+    if (
+      session
+      && memorySession?.accountHash === session.accountHash
+      && memorySession?.sid === session.sid
+    ) {
+      sessionVersion += 1;
+      memorySession = null;
+    }
   }
 
   function assertAllowedOrigin(url) {
@@ -895,26 +925,74 @@ export function createHostCoremailTransport({
 
   async function readIdempotentRequest(requestSpec, scope = {}) {
     const epoch = sessionEpoch;
-    const session = resolveBoundSession(scope);
-    if (!session) {
+    let activeSession = resolveBoundSession(scope);
+    if (!activeSession) {
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
-    const expectedAccountId = scope.accountId || `acc_${session.accountHash}`;
-    const first = await rawCoremailRequest({ ...requestSpec, session });
+    const expectedAccountId = scope.accountId || `acc_${activeSession.accountHash}`;
+    let first = await rawCoremailRequest({ ...requestSpec, session: activeSession });
     if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
     if (first.status === 'alive') return first.data;
     if (first.status === 'api-rejected') {
-      const renewed = await renewSilentSingleFlight(session.accountHash, session.canonicalEmail);
+      // If a concurrent login already rotated sid, replay with the newer session first.
+      const currentAfterFirst = resolveBoundSession({ accountId: expectedAccountId });
+      if (!currentAfterFirst) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (currentAfterFirst.sid !== activeSession.sid) {
+        activeSession = currentAfterFirst;
+        first = await rawCoremailRequest({ ...requestSpec, session: activeSession });
+        if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        if (first.status === 'alive') return first.data;
+        if (first.status !== 'api-rejected') {
+          throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+        }
+      }
+
+      // Confirm session rejection via canonical JSON ping for non-JSON endpoints (e.g. readMessage.jsp).
+      if (requestSpec.path !== '/coremail/s/json') {
+        const probe = await rawCoremailPost('mbox:listMessages', PING_PAYLOAD, activeSession);
+        if (epoch !== sessionEpoch) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        if (probe.status !== 'api-rejected') {
+          throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+        }
+      }
+
+      const currentBeforeRenew = resolveBoundSession({ accountId: expectedAccountId });
+      if (currentBeforeRenew && currentBeforeRenew.sid !== activeSession.sid) {
+        const rotatedReplay = await rawCoremailRequest({ ...requestSpec, session: currentBeforeRenew });
+        if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        if (rotatedReplay.status === 'alive') return rotatedReplay.data;
+        if (rotatedReplay.status !== 'api-rejected') {
+          throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+        }
+        if (requestSpec.path !== '/coremail/s/json') {
+          const rotatedProbe = await rawCoremailPost('mbox:listMessages', PING_PAYLOAD, currentBeforeRenew);
+          if (epoch !== sessionEpoch) {
+            throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+          }
+          if (rotatedProbe.status !== 'api-rejected') {
+            throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+          }
+        }
+        clearStaleMemorySession(currentBeforeRenew);
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+
+      const renewed = await renewSilentSingleFlight(activeSession.accountHash, activeSession.canonicalEmail);
       if (epoch !== sessionEpoch) {
         throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
       }
       if (!renewed.ok) {
-        if (memorySession?.accountHash === session.accountHash) {
-          sessionVersion += 1;
-          memorySession = null;
-        }
+        clearStaleMemorySession(activeSession);
         if (renewed.code === 'AUTH_ACCOUNT_MISMATCH') {
           throw Object.assign(new Error('account mismatch'), { code: 'AUTH_ACCOUNT_MISMATCH' });
         }
@@ -929,6 +1007,18 @@ export function createHostCoremailTransport({
         throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
       }
       if (replay.status === 'alive') return replay.data;
+      if (replay.status !== 'api-rejected') {
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      if (requestSpec.path !== '/coremail/s/json') {
+        const replayProbe = await rawCoremailPost('mbox:listMessages', PING_PAYLOAD, replaySession);
+        if (epoch !== sessionEpoch) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        if (replayProbe.status !== 'api-rejected') {
+          throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+        }
+      }
       throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     }
     throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
@@ -1210,8 +1300,9 @@ export function createHostCoremailTransport({
         return Buffer.from(ab);
       };
 
-      const runOnce = async (session) => {
-        if (normalizedAtt.startsWith('trs:')) {
+      const isTrs = normalizedAtt.startsWith('trs:');
+      const runOnce = async (session, source = 'mbox-data') => {
+        if (isTrs) {
           const params = new URLSearchParams(normalizedAtt.slice(4));
           const key = params.get('key') ?? '';
           const code = params.get('code') ?? '';
@@ -1220,94 +1311,248 @@ export function createHostCoremailTransport({
           }
           const viewUrl = `${baseUrl}/coremail/viewDownloadFile.jsp?sid=${encodeURIComponent(session.sid)}&key=${encodeURIComponent(key)}&code=${encodeURIComponent(code)}&locale=zh_CN`;
           assertAllowedOrigin(viewUrl);
-          const viewResp = await fetchImpl(viewUrl, {
-            method: 'GET',
-            redirect: 'manual',
-            headers: {
-              cookie: session.cookieString,
-              referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
-            },
+          const viewOutcome = await withSlot(async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 60_000);
+            timer.unref?.();
+            try {
+              const viewResp = await fetchImpl(viewUrl, {
+                method: 'GET',
+                redirect: 'manual',
+                headers: {
+                  cookie: session.cookieString,
+                  referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+                },
+                signal: controller.signal,
+              });
+              if (viewResp.status >= 300 && viewResp.status < 400) return { status: 'suspect-auth' };
+              if (viewResp.status === 401 || viewResp.status === 403) return { status: 'suspect-auth' };
+              if (!viewResp.ok) return { status: 'request-error' };
+              const viewText = await viewResp.text();
+              if (looksLikeLoginHtml(viewText, viewResp.headers?.get?.('content-type') ?? '')) {
+                return { status: 'suspect-auth' };
+              }
+              const setCookies = typeof viewResp.headers?.getSetCookie === 'function'
+                ? viewResp.headers.getSetCookie()
+                : [viewResp.headers?.get?.('set-cookie')].filter(Boolean);
+              let combinedCookies = session.cookieString;
+              for (const rawCookie of setCookies) {
+                const pair = String(rawCookie).split(';')[0].trim();
+                if (pair) combinedCookies += `; ${pair}`;
+              }
+              return { status: 'ok', combinedCookies };
+            } catch (error) {
+              if (error?.code === 'AUTH_ORIGIN_MISMATCH') throw error;
+              return { status: 'request-error' };
+            } finally {
+              clearTimeout(timer);
+            }
           });
-          if (viewResp.status >= 300 && viewResp.status < 400) return { status: 'api-rejected' };
-          if (viewResp.status === 401 || viewResp.status === 403) return { status: 'api-rejected' };
-          if (!viewResp.ok) return { status: 'request-error' };
-          const viewText = await viewResp.text();
-          if (looksLikeLoginHtml(viewText, viewResp.headers?.get?.('content-type') ?? '')) {
-            return { status: 'api-rejected' };
-          }
-          const setCookies = typeof viewResp.headers?.getSetCookie === 'function'
-            ? viewResp.headers.getSetCookie()
-            : [viewResp.headers?.get?.('set-cookie')].filter(Boolean);
-          let combinedCookies = session.cookieString;
-          for (const rawCookie of setCookies) {
-            const pair = String(rawCookie).split(';')[0].trim();
-            if (pair) combinedCookies += `; ${pair}`;
-          }
+          if (viewOutcome.status !== 'ok') return viewOutcome;
+
           const dlUrl = `${baseUrl}/coremail/downloadFile.jsp?code=${encodeURIComponent(code)}&key=${encodeURIComponent(key)}&drct=`;
           assertAllowedOrigin(dlUrl);
-          const dlResp = await fetchImpl(dlUrl, {
-            method: 'GET',
-            redirect: 'manual',
-            headers: {
-              cookie: combinedCookies,
-              referer: viewUrl,
-            },
+          return withSlot(async () => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 60_000);
+            timer.unref?.();
+            try {
+              const dlResp = await fetchImpl(dlUrl, {
+                method: 'GET',
+                redirect: 'manual',
+                headers: {
+                  cookie: viewOutcome.combinedCookies,
+                  referer: viewUrl,
+                },
+                signal: controller.signal,
+              });
+              if (dlResp.status >= 300 && dlResp.status < 400) return { status: 'suspect-auth' };
+              if (dlResp.status === 401 || dlResp.status === 403) return { status: 'suspect-auth' };
+              if (!dlResp.ok) return { status: 'request-error' };
+              const ct = String(dlResp.headers?.get?.('content-type') ?? 'application/octet-stream');
+              if (ct.toLowerCase().includes('text/html')) {
+                const html = await readBoundedText(dlResp);
+                return looksLikeLoginHtml(html, ct)
+                  ? { status: 'suspect-auth' }
+                  : { status: 'request-error' };
+              }
+              const buffer = await readBoundedBinary(dlResp);
+              return { status: 'ok', buffer, contentType: ct, byteSize: buffer.byteLength };
+            } catch (error) {
+              if (error?.code === 'INVALID_INPUT' || error?.code === 'TRANSPORT_UNAVAILABLE' || error?.code === 'AUTH_ORIGIN_MISMATCH') {
+                throw error;
+              }
+              return { status: 'request-error' };
+            } finally {
+              clearTimeout(timer);
+            }
           });
-          if (dlResp.status >= 300 && dlResp.status < 400) return { status: 'api-rejected' };
-          if (dlResp.status === 401 || dlResp.status === 403) return { status: 'api-rejected' };
-          if (!dlResp.ok) return { status: 'request-error' };
-          const ct = String(dlResp.headers?.get?.('content-type') ?? 'application/octet-stream');
-          if (ct.toLowerCase().includes('text/html')) {
-            return { status: 'request-error' };
-          }
-          const buffer = await readBoundedBinary(dlResp);
-          return { status: 'ok', buffer, contentType: ct, byteSize: buffer.byteLength };
         }
 
-        const targetUrl = `${baseUrl}/coremail/mbox-data?sid=${encodeURIComponent(session.sid)}&mid=${encodeURIComponent(normalizedMid)}&part=${encodeURIComponent(normalizedAtt)}`;
+        const targetUrl = source === 'getMessageData'
+          ? `${baseUrl}/coremail/s?func=mbox%3AgetMessageData&sid=${encodeURIComponent(session.sid)}&mid=${encodeURIComponent(normalizedMid)}&part=${encodeURIComponent(normalizedAtt)}`
+          : `${baseUrl}/coremail/mbox-data?sid=${encodeURIComponent(session.sid)}&mid=${encodeURIComponent(normalizedMid)}&part=${encodeURIComponent(normalizedAtt)}`;
         assertAllowedOrigin(targetUrl);
-        const resp = await fetchImpl(targetUrl, {
-          method: 'GET',
-          redirect: 'manual',
-          headers: {
-            cookie: session.cookieString,
-            referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
-          },
+        return withSlot(async () => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 60_000);
+          timer.unref?.();
+          try {
+            const resp = await fetchImpl(targetUrl, {
+              method: 'GET',
+              redirect: 'manual',
+              headers: {
+                cookie: session.cookieString,
+                referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+              },
+              signal: controller.signal,
+            });
+            if (resp.status >= 300 && resp.status < 400) return { status: 'suspect-auth' };
+            if (resp.status === 401 || resp.status === 403) return { status: 'suspect-auth' };
+            const ct = String(resp.headers?.get?.('content-type') ?? 'application/octet-stream');
+            const ctLower = ct.toLowerCase();
+            if (resp.status === 202 || ctLower.includes('xml')) {
+              const errText = await readBoundedText(resp);
+              return hasSessionRejectionCode(errText)
+                ? { status: 'suspect-auth' }
+                : { status: 'request-error' };
+            }
+            if (!resp.ok) return { status: 'request-error' };
+            if (ctLower.includes('text/html')) {
+              return { status: 'suspect-auth' };
+            }
+            const buffer = await readBoundedBinary(resp);
+            return { status: 'ok', buffer, contentType: ct, byteSize: buffer.byteLength };
+          } catch (error) {
+            if (error?.code === 'INVALID_INPUT' || error?.code === 'TRANSPORT_UNAVAILABLE' || error?.code === 'AUTH_ORIGIN_MISMATCH') {
+              throw error;
+            }
+            return { status: 'request-error' };
+          } finally {
+            clearTimeout(timer);
+          }
         });
-        if (resp.status >= 300 && resp.status < 400) return { status: 'api-rejected' };
-        if (resp.status === 401 || resp.status === 403) return { status: 'api-rejected' };
-        if (!resp.ok) return { status: 'request-error' };
-        const ct = String(resp.headers?.get?.('content-type') ?? 'application/octet-stream');
-        if (ct.toLowerCase().includes('text/html')) {
-          return { status: 'api-rejected' };
-        }
-        const buffer = await readBoundedBinary(resp);
-        return { status: 'ok', buffer, contentType: ct, byteSize: buffer.byteLength };
       };
 
       const epoch = sessionEpoch;
-      const session = resolveBoundSession({ accountId });
-      if (!session) throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      let activeSession = resolveBoundSession({ accountId });
+      if (!activeSession) throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      const expectedAccountId = accountId || `acc_${activeSession.accountHash}`;
 
-      await acquireSlot();
-      try {
-        const first = await runOnce(session);
-        if (first.status === 'ok') return { buffer: first.buffer, contentType: first.contentType, byteSize: first.byteSize };
-        if (first.status === 'api-rejected') {
-          const renewed = await renewSilentSingleFlight(session.accountHash, session.canonicalEmail);
-          if (epoch !== sessionEpoch || !renewed.ok) {
+      const toResult = (res) => ({ buffer: res.buffer, contentType: res.contentType, byteSize: res.byteSize });
+      const tryFallbackGetMessageData = async (sess) => {
+        if (isTrs) return null;
+        const fb = await runOnce(sess, 'getMessageData');
+        if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        return fb.status === 'ok' ? toResult(fb) : null;
+      };
+
+      let attempt = await runOnce(activeSession, 'mbox-data');
+      if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (attempt.status === 'ok') return toResult(attempt);
+      if (attempt.status === 'request-error') {
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+
+      // If a concurrent login already rotated sid, retry once with the fresh session without silent auth.
+      const currentAfterFirst = resolveBoundSession({ accountId: expectedAccountId });
+      if (!currentAfterFirst) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (currentAfterFirst.sid !== activeSession.sid) {
+        activeSession = currentAfterFirst;
+        attempt = await runOnce(activeSession, 'mbox-data');
+        if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        if (attempt.status === 'ok') return toResult(attempt);
+        if (attempt.status === 'request-error') {
+          throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+        }
+      }
+
+      // Confirm session rejection with canonical JSON RPC outside the binary slot to prevent deadlocks.
+      const probe = await rawCoremailPost('mbox:listMessages', PING_PAYLOAD, activeSession);
+      if (epoch !== sessionEpoch) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (probe.status === 'alive') {
+        const fallback = await tryFallbackGetMessageData(activeSession);
+        if (fallback) return fallback;
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      if (probe.status !== 'api-rejected') {
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+
+      const currentBeforeRenew = resolveBoundSession({ accountId: expectedAccountId });
+      if (currentBeforeRenew && currentBeforeRenew.sid !== activeSession.sid) {
+        const rotatedAttempt = await runOnce(currentBeforeRenew, 'mbox-data');
+        if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+          throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+        }
+        if (rotatedAttempt.status === 'ok') return toResult(rotatedAttempt);
+        if (rotatedAttempt.status === 'suspect-auth') {
+          const rotatedProbe = await rawCoremailPost('mbox:listMessages', PING_PAYLOAD, currentBeforeRenew);
+          if (epoch !== sessionEpoch) {
             throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
           }
-          const replaySession = resolveBoundSession({ accountId });
-          if (!replaySession) throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
-          const second = await runOnce(replaySession);
-          if (second.status === 'ok') return { buffer: second.buffer, contentType: second.contentType, byteSize: second.byteSize };
+          if (rotatedProbe.status === 'alive') {
+            const fallback = await tryFallbackGetMessageData(currentBeforeRenew);
+            if (fallback) return fallback;
+            throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+          }
+          if (rotatedProbe.status !== 'api-rejected') {
+            throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+          }
+          clearStaleMemorySession(currentBeforeRenew);
           throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
         }
         throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
-      } finally {
-        releaseSlot();
       }
+
+      const renewed = await renewSilentSingleFlight(activeSession.accountHash, activeSession.canonicalEmail);
+      if (epoch !== sessionEpoch) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (!renewed.ok) {
+        clearStaleMemorySession(activeSession);
+        if (renewed.code === 'AUTH_ACCOUNT_MISMATCH') {
+          throw Object.assign(new Error('account mismatch'), { code: 'AUTH_ACCOUNT_MISMATCH' });
+        }
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      const replaySession = resolveBoundSession({ accountId: expectedAccountId });
+      if (!replaySession) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      const second = await runOnce(replaySession, 'mbox-data');
+      if (epoch !== sessionEpoch || !resolveBoundSession({ accountId: expectedAccountId })) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (second.status === 'ok') return toResult(second);
+      if (second.status === 'request-error') {
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+
+      const replayProbe = await rawCoremailPost('mbox:listMessages', PING_PAYLOAD, replaySession);
+      if (epoch !== sessionEpoch) {
+        throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+      }
+      if (replayProbe.status === 'alive') {
+        const fallback = await tryFallbackGetMessageData(replaySession);
+        if (fallback) return fallback;
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      if (replayProbe.status !== 'api-rejected') {
+        throw Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      clearStaleMemorySession(replaySession);
+      throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
     },
 
     /**
