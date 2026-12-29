@@ -224,6 +224,18 @@ test("a failing enterprise scope is reported beside local results and only a tot
   assert.deepEqual(denied, { ok: false, reason: "error.nacos.auth", detail: "企业技能库认证失败或只读账号权限不足", action: "contact-admin" });
 });
 
+test("search mode rejects the enterprise and git source values and points at scope instead", async () => {
+  for (const [args, scope] of [[{ source: "enterprise" }, "enterprise"], [{ query: "review", source: "git" }, "git"], [{ scope: "all", source: "enterprise" }, "enterprise"]]) {
+    const h = harness({ snapshot: catalog });
+    const outcome = await h.search.execute(args, exec());
+    assert.equal(outcome.ok, false, JSON.stringify(args));
+    assert.equal(outcome.reason, INVALID);
+    assert.equal(outcome.params.field, "source");
+    assert.match(outcome.detail, new RegExp(`scope: "${scope}"`, "u"), "the hint names the scope that replaces the misused source");
+    assert.equal(h.calls.state.length + h.calls.list.length, 0, "rejected before any read");
+  }
+});
+
 test("arguments are admitted by a fixed character set: paths, unknown fields and bad enums are rejected before any read", async () => {
   const rejected = async (tool, args, field, spy) => {
     const outcome = await tool.execute(Object.freeze(args), exec());
@@ -235,6 +247,7 @@ test("arguments are admitted by a fixed character set: paths, unknown fields and
     [{ name: "weekly-report" }, "name"], [{ version: "1.0.0" }, "version"], [{ repoId: "r1" }, "repoId"], [{ path: "SKILL.md" }, "path"],
     [{ query: 1 }, "query"], [{ query: "a".repeat(201) }, "query"], [{ query: "a\nb" }, "query"],
     [{ scope: "web" }, "scope"], [{ source: "../etc" }, "source"], [{ source: "" }, "source"], [{ scope: "enterprise", source: "dsh" }, "source"],
+    [{ source: "enterprise" }, "source"], [{ source: "git" }, "source"], [{ query: "x", source: "enterprise" }, "source"], [{ scope: "all", source: "git" }, "source"],
     [{ state: "on" }, "state"], [{ scope: "enterprise", state: "enabled" }, "state"],
     [{ limit: 0 }, "limit"], [{ limit: 51 }, "limit"], [{ limit: "10" }, "limit"], [{ limit: 1.5 }, "limit"],
     [{ page: 0 }, "page"], [{ page: 10001 }, "page"],

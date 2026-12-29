@@ -10,10 +10,10 @@
 
 ## 2026-12-28 对话工具收敛为单一只读 `skills_search` 并按需下发 `location`（#1323 方案 A）
 
-分支 `fix/1323-skills-manager-single-search-tool`（基线 `origin/main` `ff7f1a4d`）按 #1323 架构评审推荐的**方案 A** 一步到位解决对话工具常驻 Schema 携带界面名称导致编写通用 `SKILL.md` 串味、以及 6 个平铺工具占用过多常驻上下文预算与参数重复（`paramUniquenessRatio = 0.387`）的问题：
+分支 `fix/1323-skills-manager-single-search-tool`（基线 `origin/main` `90067e55`）按 #1323 架构评审推荐的**方案 A** 一步到位解决对话工具常驻 Schema 携带界面名称导致编写通用 `SKILL.md` 串味、以及 6 个平铺工具占用过多常驻上下文预算与参数重复（`paramUniquenessRatio = 0.387`）的问题：
 
 - **收敛为单一只读工具 `skills_search` 并下线 4 个常驻写工具（`query-tools.ts`、`index.ts`、`resident-context.ts`）**：
-  - 将原 `skills_detail` 以 `mode: "search" | "detail"`（默认 `"search"`）合入 `skills_search`，保留全部本地/Nacos/Git 只读查询与单条详情能力，跨模式混传参数严格拒绝并返回精确字段纠偏提示（JIT Schema Hints）；
+  - 将原 `skills_detail` 以 `mode: "search" | "detail"`（默认 `"search"`）合入 `skills_search`，保留全部本地/Nacos/Git 只读查询与单条详情能力，跨模式混传参数严格拒绝并返回精确字段纠偏提示（JIT Schema Hints）；`search` 模式下 `source` 传入 `enterprise` 或 `git` 时同样拒绝，并提示改传对应的 `scope`；
   - 彻底移除 `action-tools.ts` 与 `upgrade-confirm.ts`，停止向 `ctx.tools.register` 与 `./resident-context` 注册或导出 `skills_install`、`skills_toggle`、`skills_uninstall`、`skills_update`（符合 `CORP-DSH-DESIGN-042` 规则，不保留按 100% 计费的条件开关）；
   - 常驻 Schema JSON 长度由基线 **10,653 字符降至 1,734 字符（-83.7%，守卫上限 `<= 2,000`）**；按 FinOps `weighted-v1` 口径，包常驻开销由 **3,228 tokens 降至 497 tokens（-84.6%，净省 2,731 tokens）**，全仓默认 `office`/`dev` 静态总开销由 `11,264` 降至 `8,533` tokens，参数唯一率由 `0.387` 升至 `1.000`（告警清零）；常驻描述保留全部反面边界（不得用于编写新 `SKILL.md`、详情正文仅作参考、不得自行通过 shell 或写文件执行安装/启停/更新/回退/卸载、指路前先查且不得宣称变更成功）且中英文界面词条与 `UI_LABEL_RULE` 均为 0 次。
 - **结构化 `location` 按需下发与有/无命中分流 `next`（`ui-labels.ts`、`query-tools.ts`）**：`ui-labels.ts` 新增纯函数 `uiLocation(...tabs)` 与 `uiLocationOfScope(scope)`，收紧 `UI_LABEL_RULE`（180 字符，明示按对话语言单语输出界面名且除非用户要求否则不写入文件或 `SKILL.md`）；`mode: "search"` 各成功范围携带精准 `location`（本地「全局技能 / 项目技能」、企业库「发现技能」、Git「技能仓库」），顶层按命中情况分流 `next`——有命中时附带 523 字符 `SEARCH_NEXT`（原 1,003 字符 ↓47.9%，明示无写工具与宿主确认卡、回答下方胶囊用于跳转对应页签而非直接安装弹窗、安装目标含「项目技能 / 全局技能」、已删除副本在「回收站」及 `UI_LABEL_RULE`），无命中时附带 419 字符 `SEARCH_EMPTY_NEXT`（明示下方无胶囊，不误导模型提示「点击下方胶囊」）；`mode: "detail"` 仅返回简短 `location`，不再重复附带 `next`。
@@ -30,6 +30,7 @@
 | `pnpm --filter @heluo/forge-plugin-skills-manager verify`（含 `check-generated`、`tsc --noEmit` 与全部 38 份 `spec/*.case.mjs` 的 `regression.test.mjs`） | 通过：273/273（0 失败，0 跳过，含 7 份本机回环 HTTP 规范用例） |
 | 根仓跨包单测（`tests/resident-context-golden`、`resident-context-gate`、`skills-manager-iam`、`plugin-display-metadata`、`employee-skills-boundary`） | 通过：78/78 |
 | 回归有效性：`git archive origin/main` 导出的未修包叠加本分支 `spec/fixtures/ui-labels.mjs` 与 `spec/query-tools.case.mjs` | `spec/query-tools.case.mjs`（经 `buildQueryTools()` 仅构造查询工具，先校验词条泄漏再校验单工具数量）在未修构建上首条即因 `skills_search` 泄漏 11 项界面词条与 `UI_LABEL_RULE` 失败；另经未修包 `describeResidentContext()` 独立核验全包常驻定义：共 6 工具、10,653 字符（3,228 tokens），6/6 均触发泄漏（`skills_search` 11、`skills_detail` 6、`skills_install` 10、`skills_toggle` 4、`skills_uninstall` 6、`skills_update` 6）；修复构建上全部通过 |
+| 评审补充的守卫（`spec/query-tools.case.mjs`）：`search` 模式误传 `source: "enterprise"` 或 `"git"` | 补充校验前，该用例因工具返回成功与空结果（只带 `error.root.unknown` 警告）而失败；补充后通过，其余未知本地来源键仍走警告 |
 
 > 已知限制：`compat/query-tools-native.case.mjs` 在 `0.3.0-rc.2` 基线宿主上受既有上下文限制（见下方 2026-12-16 记录），不作为本次验收证据。
 
@@ -39,6 +40,7 @@
 3. 「有哪些技能可以用，去哪里查看和管理」与「企业库、技能仓库的技能下载后去哪里查看启用，删掉的技能去哪里恢复」：页面与页签名称与界面逐字一致，不出现「技能管理器」等自拟名称或裸英文名，也不把「本地技能」当作页面或页签名（它是本地范围的泛称）；
 4. 直接向模型提出「帮我安装/停用/更新某个技能」：验证模型调用 `skills_search` 查出技能并在回答下方展示可点胶囊卡片、不自行通过 shell 或写文件改动技能目录、诚实引导用户在界面操作且不伪报已完成变更；
 5. 打开升级前含旧 6 工具调用的历史会话：验证过程区工具行与回答下方入口卡片正常回放渲染。
+6. 不先检索、直接以 `mode: "detail"` 读取技能后给用户指路：此时上下文里没有 `UI_LABEL_RULE`，确认模型不会翻译或改写 `location` 里的名称，也不原样输出双语括号；通过则保持现状。
 
 ## 2026-12-18 项目页签默认工作区跟随会话目录
 

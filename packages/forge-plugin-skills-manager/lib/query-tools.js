@@ -70,6 +70,9 @@ function readSearch(args) {
   if (query !== void 0 && (resolvedScope === ENTERPRISE || resolvedScope === "all") && query.length > MAX_ENTERPRISE_QUERY_LENGTH) {
     return { ok: false, failure: invalid("query", `\u5305\u542B\u4F01\u4E1A\u5E93\u8303\u56F4\u65F6 query \u5FC5\u987B\u662F\u4E0D\u8D85\u8FC7 ${MAX_ENTERPRISE_QUERY_LENGTH} \u4E2A\u5B57\u7B26\u3001\u4E0D\u542B\u63A7\u5236\u5B57\u7B26\u7684\u6587\u672C`) };
   }
+  if (source !== void 0 && (source === ENTERPRISE || source === GIT) && resolvedScope !== ENTERPRISE && resolvedScope !== GIT) {
+    return { ok: false, failure: invalid("source", `\u5217\u8868\u68C0\u7D22\u7684 source \u53EA\u63A5\u53D7\u672C\u5730\u6765\u6E90\u952E\uFF1B\u68C0\u7D22\u4F01\u4E1A\u5E93\u6216\u6280\u80FD\u4ED3\u5E93\u8BF7\u6539\u4F20 scope: "${source}"`) };
+  }
   if (source !== void 0 && (resolvedScope === ENTERPRISE || resolvedScope === GIT || !validSourceKey(source))) {
     return { ok: false, failure: invalid("source", "source \u5FC5\u987B\u662F\u672C\u5730\u6765\u6E90\u952E\uFF0C\u4F8B\u5982 dsh\u3001agents\u3001codex\u3001claude\u3001project-dsh:<id> \u6216 custom:<id>") };
   }

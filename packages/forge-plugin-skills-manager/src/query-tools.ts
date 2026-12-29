@@ -307,6 +307,9 @@ function readSearch(args: Record<string, unknown>): Read<SearchArgs> {
   if (query !== undefined && (resolvedScope === ENTERPRISE || resolvedScope === "all") && (query as string).length > MAX_ENTERPRISE_QUERY_LENGTH) {
     return { ok: false, failure: invalid("query", `包含企业库范围时 query 必须是不超过 ${MAX_ENTERPRISE_QUERY_LENGTH} 个字符、不含控制字符的文本`) };
   }
+  if (source !== undefined && (source === ENTERPRISE || source === GIT) && resolvedScope !== ENTERPRISE && resolvedScope !== GIT) {
+    return { ok: false, failure: invalid("source", `列表检索的 source 只接受本地来源键；检索企业库或技能仓库请改传 scope: "${source}"`) };
+  }
   if (source !== undefined && (resolvedScope === ENTERPRISE || resolvedScope === GIT || !validSourceKey(source))) {
     return { ok: false, failure: invalid("source", "source 必须是本地来源键，例如 dsh、agents、codex、claude、project-dsh:<id> 或 custom:<id>") };
   }
