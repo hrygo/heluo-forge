@@ -195,6 +195,8 @@ test('CLI repair labels cover every outcome and mark only abnormal states urgent
     assert.equal(repair.label, label, `${status} label`);
     assert.equal(repair.meta.cliStatus, status, `${status} status metadata`);
     assert.equal(repair.meta.urgent, urgent, `${status} urgency`);
+    const updating = resolveDesktopCommands(baseSnapshot({ cliOutcome: { status }, updateOperation: true }));
+    assert.equal(updating.byId.get(COMMAND_IDS.CLI_REPAIR).enabled, false);
   }
 });
 

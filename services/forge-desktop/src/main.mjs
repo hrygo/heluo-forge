@@ -16,7 +16,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
-import { COMPILE_CACHE_VARIABLE, compileCacheDirectory, compileCacheEnvironment, pruneStaleCompileCaches, requestCacheFlush } from './compile-cache.mjs';
+import { COMPILE_CACHE_VARIABLE, compileCacheDirectory, compileCacheEnvironment, observeHostStartup, pruneStaleCompileCaches, requestCacheFlush } from './compile-cache.mjs';
 import { INSTALL_TIMING_FILE, diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
@@ -162,7 +162,7 @@ let notifyChannel;
  * terminal `dsh web` can run at the same time and the window's origin stays put.
  */
 function spawnProfile(env) {
-  return (foundation = false) => {
+  return (foundation = false, onHostLoaded) => {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
       env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1', HELUO_FORGE_IAM_URL: `http://${BIND_HOST}:${PORT}` },
@@ -175,10 +175,12 @@ function spawnProfile(env) {
     iamChannel?.attach(child);
     coremailChannel?.attach(child);
     notifyChannel?.attach(child);
+    const flushOnLoad = process.platform === 'win32' && Boolean(env[COMPILE_CACHE_VARIABLE]);
+    observeHostStartup(child, onHostLoaded, flushOnLoad ? (fields) => SHELL_LOG.info('runtime.cache-flush', fields) : null);
     return {
       pid: child.pid,
       workspaceLoaded: () => {
-        if (process.platform === 'win32' && env[COMPILE_CACHE_VARIABLE]) requestCacheFlush(child);
+        if (flushOnLoad) requestCacheFlush(child);
       },
       kill: (signal) => child.kill(signal),
       exited: new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))),
@@ -488,7 +490,7 @@ async function main() {
       });
     },
     createRuntime,
-    spawnProfile: (foundation) => spawnProfile(requireResolvedEnv())(foundation),
+    spawnProfile: (foundation, onHostLoaded) => spawnProfile(requireResolvedEnv())(foundation, onHostLoaded),
     port: PORT,
     runtimePidStore,
     orphanReclaim,

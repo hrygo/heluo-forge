@@ -5430,6 +5430,23 @@ test('Discovery 预取：在写包期间并行发出且只请求一次；演练�
   assert.equal(deferredFetches, 1);
 });
 
+test('paired verification preserves an early nonzero exit without exposing the configuration', async (t) => {
+  const fx = foundationFixture(t);
+  assert.equal((await fx.run(writeFoundationRelease(fx.root))).code, 0);
+  const verify = (code) => verifyInstalledFoundation({
+    profile: 'heluo-desktop', env: fx.env, dsh: writeDsh(fx.root), pairedProbe: true,
+    exec: async () => ({ code, stdout: 'partial configuration', stderr: 'host unavailable' }),
+  });
+  await assert.rejects(verify(19), (error) => {
+    assert.equal(error.code, 'VERIFY_FAILED');
+    assert.match(error.message, /退出码 19/u);
+    assert.equal(error.reason, 'host unavailable');
+    assert.doesNotMatch(error.message, /partial configuration|host unavailable/u);
+    return true;
+  });
+  await assert.rejects(verify(0), { code: 'HOST_VERSION_UNVERIFIED' });
+});
+
 test('desktop verification uses one paired process and still rejects mismatches, incomplete dumps and changed trees', async (t) => {
   const fx = foundationFixture(t);
   assert.equal((await fx.run(writeFoundationRelease(fx.root))).code, 0);
@@ -5444,10 +5461,14 @@ test('desktop verification uses one paired process and still rejects mismatches,
     },
   });
   const header = DEFAULT_HOST_VERSION + '\nheluo-version-ms=2\n';
-  await verify(header + foundationDump());
+  await verify(header + foundationDump() + '\nheluo-dump-ms=137\n');
   assert.deepEqual(calls, [['--heluo-verify', '--profile', 'heluo-desktop', '--dump-config']]);
   assert.equal(timings.hostVersionMs, 2);
-  for (const field of ['treeHashMs', 'dumpConfigMs']) assert.ok(Number.isInteger(timings[field]), field);
+  assert.ok(Number.isInteger(timings.treeHashMs));
+  assert.equal(timings.dumpConfigMs, 137, 'dump timing comes from the child even when the parent completes immediately');
+  delete timings.dumpConfigMs;
+  await verify(header + foundationDump());
+  assert.equal(timings.dumpConfigMs, undefined, 'do not synthesize missing timing from another clock');
   await assert.rejects(verify('0.0.1\nheluo-version-ms=2\n' + foundationDump()), { code: 'HOST_VERSION_UNVERIFIED' });
   await assert.rejects(verify(DEFAULT_HOST_VERSION + '\n' + foundationDump()), { code: 'HOST_VERSION_UNVERIFIED' });
   await assert.rejects(verify(header + '[]'), { code: 'VERIFY_FAILED' });

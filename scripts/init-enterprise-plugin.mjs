@@ -2672,15 +2672,23 @@ function dropSuiteMemberLinks(profile) {
 
 async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, inactiveStandalone = [], env, runtimePatch, pairedProbe = false, onTiming }) {
   const args = ['--profile', profile.name, ...(runtimePatch === undefined ? [] : ['--patch', runtimePatch]), '--dump-config'];
-  const started = performance.now();
   const result = await runStep(exec, launch, pairedProbe ? ['--heluo-verify', ...args] : args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
   if (pairedProbe) {
     const header = /^([^\r\n]+)\r?\nheluo-version-ms=(\d{1,9})\r?\n/u.exec(result.stdout);
+    if (!header && result.code !== 0) {
+      throw new InitError('VERIFY_FAILED', `init: 宿主核验在返回版本前失败（退出码 ${result.code}）`,
+        '核对内嵌宿主能否正常启动。', { reason: reasonTail({ stderr: result.stderr, stdout: '' }) });
+    }
     assertHostVersion(header?.[1], foundation);
-    const versionMs = Number(header[2]);
-    onTiming?.('hostVersionMs', versionMs);
-    onTiming?.('dumpConfigMs', Math.max(0, Math.round(performance.now() - started) - versionMs));
+    onTiming?.('hostVersionMs', Number(header[2]));
     result.stdout = result.stdout.slice(header[0].length);
+    // Only the child knows where the dump begins and ends. A missing measurement
+    // does not change the version, exit status or effective configuration checks.
+    const trailer = /\r?\nheluo-dump-ms=(\d{1,9})\r?\n$/u.exec(result.stdout);
+    if (trailer) {
+      onTiming?.('dumpConfigMs', Number(trailer[1]));
+      result.stdout = result.stdout.slice(0, trailer.index);
+    }
   }
   let credentialStoreUsesDefaults = false;
   if (result.code !== 0) {

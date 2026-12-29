@@ -304,6 +304,7 @@ export function createWorkspaceController({ electron, options, context, log, now
 
   async function reclaimLeaseOrphan() {
     if (orphanReclaim === null) return;
+    const started = performance.now();
     const outcome = await Promise.resolve()
       .then(() => orphanReclaim.reclaimFromLease())
       .catch((error) => {
@@ -313,6 +314,7 @@ export function createWorkspaceController({ electron, options, context, log, now
         });
         return null;
       });
+    timing.stage('orphanReclaimMs', started);
     reportOrphanOutcome(outcome);
   }
 
@@ -426,7 +428,7 @@ export function createWorkspaceController({ electron, options, context, log, now
       },
       spawn: (foundation) => {
         const spawnStart = performance.now();
-        const handle = spawnProfile(foundation);
+        const handle = spawnProfile(foundation, timing.hostLoaded);
         host = handle;
         spawnedAt = performance.now();
         timing.stage('hostSpawnMs', spawnStart);

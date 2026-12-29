@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ShellError } from '../src/errors.mjs';
 import { locateEnterpriseAssetsAsync } from '../src/first-run.mjs';
 import { guidanceFor } from '../src/shell.mjs';
-import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf, findTrayItem } from './helpers/fake-electron.mjs';
+import { ORIGIN, tick, temp, employeePackage, asInstallerModule, recordingLog, webProfile, world, told, toldOf, findTrayItem, until } from './helpers/fake-electron.mjs';
 
 test('a missing embedded runtime is said before anything is touched', async (t) => {
   const fx = world(t, {
@@ -282,8 +282,10 @@ test('daily startup publishes the CLI binding before spawn and exposes PATH only
       repairCli: async () => { events.push('blocking repair'); },
     }),
     verifyWorkspace: async () => ({ foundation: true }),
-    spawnProfile: () => {
+    orphanReclaim: { reclaimFromLease: async () => ({ status: 'absent' }) },
+    spawnProfile: (_foundation, onHostLoaded) => {
       events.push('host');
+      onHostLoaded?.({ hostModuleLoadMs: 37, compileCacheEnabled: false, path: 'not-for-logs' });
       return { ...webProfile().handle, workspaceLoaded: () => events.push('flush') };
     },
   });
@@ -297,13 +299,67 @@ test('daily startup publishes the CLI binding before spawn and exposes PATH only
   await settled(() => events.includes('path'));
   assert.equal((await fx.shell.outcome).started, true);
   const timing = timingOf(fx);
-  for (const field of ['cliPrepareMs', 'verifyWaitMs', 'hostSpawnMs', 'hostReadyMs', 'handoffMs']) {
+  for (const field of ['cliPrepareMs', 'verifyWaitMs', 'hostSpawnMs', 'hostReadyMs', 'handoffMs', 'orphanReclaimMs']) {
     assert.ok(Number.isInteger(timing[field]) && timing[field] >= 0, field);
   }
+  assert.equal(timing.hostModuleLoadMs, 37);
+  assert.equal(timing.compileCacheEnabled, false);
+  assert.equal(timing.path, undefined);
   assert.equal(toldOf(fx, 'cli.path').length, 0);
   path.resolve();
   await settled(() => toldOf(fx, 'cli.path').length === 1);
   assert.deepEqual(events, ['binding', 'host', 'flush', 'path']);
+});
+
+test('Windows update waits for pending PATH before handing off and quits once', async (t) => {
+  const setup = await initializedDesktop(t);
+  const path = Promise.withResolvers();
+  const events = [];
+  const available = { version: '0.3.0', force: false };
+  const fx = world(t, {
+    ...setup, assets: setup.pkg.directory, electron: { platform: 'win32' },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['iam-cli-registration', 'startup-cli'],
+      prepareStartupCli: async () => async () => {
+        events.push('path');
+        await path.promise;
+        events.push('released');
+        return { status: 'registered' };
+      },
+    }),
+    verifyWorkspace: async () => ({ foundation: true }),
+    updater: {
+      getAction: () => 'install-nsis', getScopeKey: () => 'example-feed-stable',
+      getState: () => ({ currentVersion: '0.2.0' }),
+      checkForUpdates: async () => ({ status: 'available', available }),
+      downloadUpdate: async () => ({ status: 'ready', available }),
+      applyUpdate: async ({ stopRuntime, spawnInstaller }) => {
+        await stopRuntime();
+        await spawnInstaller('setup.exe', ['--updated']);
+        return { action: 'nsis-install' };
+      },
+    },
+    prepareDesktopRollback: async () => events.push('rollback'),
+    spawnInstaller: () => events.push('installer'),
+  });
+  // The fake app normally records quit without dispatching Electron's vetoable event.
+  fx.electron.app.quit = () => {
+    let prevented = false;
+    fx.handlers['before-quit'][0]({ preventDefault() { prevented = true; } });
+    events.push(prevented ? 'blocked' : 'quit');
+  };
+  assert.equal((await fx.shell.outcome).started, true);
+  const install = () => fx.trays[0].menu.find(item => item.label?.includes('安装更新 0.3.0'));
+  await until(() => events.includes('path') && install(), 'PATH and staged installer');
+  fx.answerNext(0);
+  install().click();
+  await until(() => fx.processes[0].kills.length, 'stop requested');
+  fx.processes[0].exit();
+  await tick();
+  assert.deepEqual(events, ['path']);
+  path.resolve();
+  await until(() => events.includes('quit'), 'handoff and quit');
+  assert.deepEqual(events, ['path', 'released', 'rollback', 'installer', 'quit']);
 });
 
 test('daily startup does not publish PATH when the profile is refused', async (t) => {

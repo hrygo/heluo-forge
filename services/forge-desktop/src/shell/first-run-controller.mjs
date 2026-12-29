@@ -113,7 +113,7 @@ export function createFirstRunController({ electron, options, context, log, now,
   }
 
   function repairCli({ notify = false, freshEnv = notify } = {}) {
-    if (context.lifecycle.quitting || context.firstRun.firstRunInstall !== null) return;
+    if (context.lifecycle.quitting || context.update.updateOperation || context.firstRun.firstRunInstall !== null) return;
     if (context.cli.cliRepair !== null) return context.cli.cliRepair;
     pendingPath = null;
     context.firstRun.deferredCliRepair = false;
@@ -171,7 +171,8 @@ export function createFirstRunController({ electron, options, context, log, now,
   /** PATH changes only run after a successful workspace load. Keep quit, manual
    * repair and the deferred toolchain coordinated with the same ownership slot. */
   function exposePendingCli(installation) {
-    if (!pendingPath || context.lifecycle.quitting || context.cli.cliRepair !== null) return;
+    if (!pendingPath || context.lifecycle.quitting || context.cli.cliRepair !== null
+      || context.update.updateFeedback?.phase === 'installing') return;
     const expose = pendingPath;
     pendingPath = null;
     const start = performance.now();

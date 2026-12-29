@@ -679,6 +679,7 @@ export function createUpdateController({ electron, options, context, log, now, r
     }
     context.update.updateOperation = true;
     try {
+      bridge.refreshTray();
       if (primary === 'install' || primary === 'retry-install') await applyPendingUpdate(model.version);
       else if (primary === 'exit') await bridge.quit({ fromUpdate: true });
       else {
@@ -702,6 +703,7 @@ export function createUpdateController({ electron, options, context, log, now, r
       }
     } finally {
       context.update.updateOperation = false;
+      if (!context.lifecycle.quitting) bridge.refreshTray();
       // A crash during the confirmation waited for this flow; recover it if the app stayed.
       bridge.resumeRendererRecovery();
     }
@@ -757,6 +759,9 @@ export function createUpdateController({ electron, options, context, log, now, r
           }
           stopped = await bridge.stopRuntimeBounded((completion) => { lateStop = completion; });
           if (!stopped) fail('UPDATE_STOP_FAILED', 'the workspace is still running');
+          // before-quit vetoes exit while registration holds the lease. Wait before
+          // handing off, while we still own the app and can recover from a failure.
+          if (context.cli.cliRepair !== null) await context.cli.cliRepair;
           if (options.prepareDesktopRollback !== undefined) await options.prepareDesktopRollback();
         },
         spawnInstaller: options.spawnInstaller && ((...args) => {

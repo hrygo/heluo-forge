@@ -319,7 +319,7 @@ export function resolveDesktopCommands(snapshot) {
     commands.push({
       id: COMMAND_IDS.CLI_REPAIR,
       label: cliRepairLabel(cliOutcome),
-      enabled: !cliRepairActive && !firstRunInstallActive && !quitting,
+      enabled: !cliRepairActive && !firstRunInstallActive && !updateOperation && !quitting,
       visible: true,
       surfaces: ['tray', 'fallbackHelp', 'appMenuHelp'],
       group: 'recovery',
