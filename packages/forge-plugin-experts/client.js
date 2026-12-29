@@ -1961,9 +1961,15 @@ window.__ModuleLoader__.load({
       return enabled ? '停用' : '启用';
     }
 
+    const CARD_BINARY_FIELDS = new Set([
+      'contentbase64', 'base64', 'base64content', 'content', 'bytes', 'data', 'body', 'buffer', 'binary', 'rawbytes', 'rawcontent', 'rawdata',
+    ]);
+
     function filterAuthorizedCardItems(items) {
       if (!Array.isArray(items)) return [];
-      return items.filter((item) => Boolean(item) && typeof item === 'object' && !Array.isArray(item) && item.authorized === true);
+      return items.filter((item) => Boolean(item) && typeof item === 'object' && !Array.isArray(item) && item.authorized === true)
+        .map((item) => Object.fromEntries(Object.entries(item)
+          .filter(([key]) => !CARD_BINARY_FIELDS.has(key.replace(/[_-]/gu, '').toLowerCase()))));
     }
 
     function normalizeCardId(value) {
@@ -2619,7 +2625,7 @@ window.__ModuleLoader__.load({
         void pollSessionTasks(state.sessionId, { all: false });
       }
       const autoOpenKey = `${key}:${merged.runGeneration ?? ''}`;
-      if (autoOpen && active && !state.autoOpenedTaskIds.has(autoOpenKey)) {
+      if (autoOpen && !state.autoOpenedTaskIds.has(autoOpenKey)) {
         state.autoOpenedTaskIds.add(autoOpenKey);
         openExpertTasksTab(state.sessionId);
       }
@@ -2650,9 +2656,12 @@ window.__ModuleLoader__.load({
         const existing = (normalized.taskId && state.tasks.get(normalized.taskId))
           || Array.from(state.tasks.values()).find((item) => item.taskId === normalized.taskId
             || (normalized.requestId && item.requestId === normalized.requestId)) || null;
-        // 历史工具结果重放只更新已存在于当前面板的任务；新的任务只接受本次页面实时委派观察，
-        // 避免刷新/回放旧工具结果时自动弹右侧栏或写回陈旧状态。
-        if (!existing && !live) return;
+        // 历史工具结果重放可以初始化/更新本会话任务状态（含已完成任务），但绝不自动弹右侧栏；
+        // 实时委派仍按 autoOpen 规则打开右侧任务面板。
+        if (!existing && !live) {
+          mergeSessionTask(state, normalized, { source: 'tool', autoOpen: false });
+          return;
+        }
         mergeSessionTask(state, normalized, { source: 'tool', autoOpen: Boolean(autoOpen && live) });
       };
       if (typeof queueMicrotask === 'function') queueMicrotask(apply);
@@ -2926,7 +2935,7 @@ window.__ModuleLoader__.load({
       }
     });
 
-    function useSessionTaskState(sessionId) {
+    function useSessionTaskState(sessionId, { autoOpen = false } = {}) {
       const sid = normalizeCardId(sessionId);
       const [, setVersion] = React.useState(0);
       React.useEffect(() => {
@@ -2935,7 +2944,7 @@ window.__ModuleLoader__.load({
         if (!state) return undefined;
         const bump = () => setVersion((value) => value + 1);
         state.listeners.add(bump);
-        void ensureSessionTasks(sid);
+        void ensureSessionTasks(sid, { autoOpen });
         return () => {
           state.listeners.delete(bump);
           stopSessionTaskActivityIfUnused(state);
@@ -3049,7 +3058,7 @@ window.__ModuleLoader__.load({
       const sessionId = normalizeCardId(typeof props.useSession === 'function'
         ? props.useSession((snapshot) => snapshot.sessionId)
         : props.sessionId);
-      const { state } = useSessionTaskState(sessionId);
+      const { state } = useSessionTaskState(sessionId, { autoOpen: true });
       const tasks = state ? Array.from(state.tasks.values()) : [];
       if (!sessionId || !state || tasks.length === 0) return null;
       const activeCount = tasks.filter((task) => isActiveSessionTaskStatus(task.status)).length;
@@ -3557,12 +3566,6 @@ window.__ModuleLoader__.load({
         model.result !== null ? h('div', { className: 'fexp-task-result', 'data-testid': 'fexp-task-result' }, typeof model.result === 'string' ? model.result : JSON.stringify(model.result)) : null,
         model.sources.length > 0 ? h('ul', { className: 'fexp-task-list', 'data-testid': 'fexp-task-sources' },
           ...model.sources.map((src, idx) => h('li', { key: src?.id ?? idx }, src?.title ?? src?.uri ?? '已授权来源')),
-        ) : null,
-        model.artifacts.length > 0 ? h('ul', { className: 'fexp-task-list', 'data-testid': 'fexp-task-artifacts' },
-          ...model.artifacts.map((art, idx) => h('li', { key: art?.id ?? idx },
-            art.downloadable && model.taskId && art.id
-              ? h('a', { href: `${API_BASE}/tasks/${encodeURIComponent(model.taskId)}/attachments/${encodeURIComponent(art.id)}`, download: '' }, `下载 ${art.label || '附件'}`)
-              : art?.label ?? art?.name ?? art?.id ?? '产物')),
         ) : null,
         model.rawResult ? h('div', { className: 'fexp-raw-drawer', 'data-testid': 'fexp-raw-drawer' },
           h('button', {
@@ -6478,51 +6481,6 @@ window.__ModuleLoader__.load({
       }, '取回任务草稿') : null)));
     }
 
-    // The host folds tool results into the step trace. Keep the visible links
-    // on the matching reply, including when the host remounts a paged turn.
-    function mountReplyDownloads(marker) {
-      const turn = marker.closest('[data-chat-turn]')?.dataset.chatTurn;
-      const flow = marker.closest('[data-step-process]')?.parentElement
-        ?? marker.closest('[data-chat-flow]');
-      if (!flow || !turn) return;
-      const group = document.createElement('div');
-      group.dataset.testid = 'fexp-reply-downloads';
-      group.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:8px 0';
-      const place = () => {
-        const reply = Array.from(flow.querySelectorAll('[data-chat-flow-kind="assistant-step"]'))
-          .filter(node => node.dataset.chatTurn === turn && !node.closest('[data-step-process]') && !node.hidden).pop();
-        if (!reply) {
-          group.remove();
-          return;
-        }
-        if (group.parentElement !== reply) reply.append(group);
-        const links = Array.from(marker.querySelectorAll('a'));
-        const key = JSON.stringify(links.map(link => [link.href, link.textContent]));
-        if (group.dataset.files === key) return;
-        group.dataset.files = key;
-        group.replaceChildren(...links.map(link => {
-          const button = link.cloneNode(true);
-          button.dataset.testid = 'fexp-reply-download';
-          button.style.cssText = 'display:inline-flex;align-items:center;max-width:100%;overflow-wrap:anywhere;padding:7px 12px;border-radius:8px;background:rgba(65,113,235,.11);color:inherit;text-decoration:none;cursor:pointer';
-          button.textContent = '↓ ' + link.textContent;
-          return button;
-        }));
-      };
-      const observer = new MutationObserver(place);
-      observer.observe(flow, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-chat-turn'] });
-      place();
-      return () => {
-        observer.disconnect();
-        group.remove();
-      };
-    }
-
-    function ReplyFiles({ children }) {
-      const ref = React.useRef(null);
-      React.useEffect(() => ref.current ? mountReplyDownloads(ref.current) : undefined, []);
-      return h('div', { ref, hidden: true, 'data-testid': 'fexp-chat-files' }, children);
-    }
-
     function BackgroundWaitNotice({ timedOutAt }) {
       // Tool results are replayed when reopening a conversation.
       const [expires] = React.useState(() => Math.min(Date.now(), timedOutAt) + 6000);
@@ -6550,7 +6508,7 @@ window.__ModuleLoader__.load({
       return label ? h('span', { role: 'status', className: 'fexp-task-callout' }, label) : null;
     }
 
-    function NativeExpertFiles(props = {}) {
+    function NativeExpertWaitResult(props = {}) {
       if (props.phase !== 'result' || props.block?.isError) return null;
       for (const part of props.block?.content ?? []) {
         if (part.type !== 'text') continue;
@@ -6570,14 +6528,9 @@ window.__ModuleLoader__.load({
           });
         }
         if (!['completed', 'succeeded'].includes(result.status)) continue;
-        const files = filterAuthorizedCardItems(result.artifacts).filter(file => file.downloadable === true && file.id);
-        if (!files.length) continue;
-        return h(ReplyFiles, null,
-          ...files.map(file => h('a', {
-            key: file.id, download: '',
-            href: `${API_BASE}/tasks/${encodeURIComponent(result.taskId)}/attachments/${encodeURIComponent(file.id)}`,
-            style: { display: 'block', padding: '8px 12px', textDecoration: 'underline' },
-          }, `下载 ${file.label || '附件'}`)));
+        // The delegate card is the primary status card for this task. Wait/result
+        // views still observe state above but must not render a duplicate card.
+        return null;
       }
       return null;
     }
@@ -6594,7 +6547,7 @@ window.__ModuleLoader__.load({
         if (task && typeof task === 'object' && (normalizeCardId(task.taskId) || normalizeCardId(task.requestId))) break;
         task = null;
       }
-      if (task) observeToolTask(props.sessionId, task, { autoOpen: true });
+      if (task) observeToolTask(props.sessionId, task, { autoOpen: props.autoOpen !== false });
       return task ? h(ExpertTaskStatusCard, { initialTask: task }) : null;
     }
 
@@ -6956,12 +6909,13 @@ window.__ModuleLoader__.load({
               ['forge_experts.get_status', 'forge-experts-status-read'],
               ['forge_experts_get_status', 'forge-experts-native-status-read'],
               ['forge_experts_wait_result', 'forge-experts-native-wait'],
-              ['forge_experts.get_result', 'forge-experts-result-files'],
-              ['forge_experts_get_result', 'forge-experts-native-result-files'],
+              ['forge_experts.get_result', 'forge-experts-result-view'],
+              ['forge_experts_get_result', 'forge-experts-native-result-view'],
             ]) {
               const disposeView = ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
                 name: 'tool.call.toolview', key, id, order: 25, label: () => '专家任务状态',
-              }, key.endsWith('get_status') ? () => null : key.endsWith('result') ? NativeExpertFiles : NativeExpertToolCard));
+              }, key.endsWith('get_status') ? () => null
+                : (key.endsWith('wait_result') || key.endsWith('get_result')) ? NativeExpertWaitResult : NativeExpertToolCard));
               if (typeof disposeView === 'function') disposers.push(disposeView);
             }
             const disposeSummon = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({

@@ -449,6 +449,18 @@ test('native task presentation registers supported keyed tool views and reads ac
       const notice = wait.component({ phase: 'result', block: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       assert.equal(notice.type(notice.props).props.role, 'status');
     }
+    const waitDone = wait.component({ phase: 'result', sessionId: 'session-1', block: { isError: false, content: [{
+      type: 'text',
+      text: JSON.stringify({ taskId: 'task-1', status: 'completed', artifacts: [{ id: 'a1', label: 'report.pdf', authorized: true, downloadable: true }] }),
+    }] } });
+    assert.equal(waitDone, null, 'wait_result must not render a duplicate status card');
+    const resultView = harness.registered.find(({ meta }) => meta.key === 'forge_experts.get_result');
+    assert.ok(resultView);
+    const getDone = resultView.component({ phase: 'result', sessionId: 'session-1', block: { isError: false, content: [{
+      type: 'text',
+      text: JSON.stringify({ taskId: 'task-1', status: 'completed', summary: 'done' }),
+    }] } });
+    assert.equal(getDone, null, 'get_result must not render a duplicate status card');
     const rendered = view.component({ phase: 'result', block: { isError: false, content: [
       { type: 'text', text: JSON.stringify({ taskId: 'task-1', requestId: 'request-1', status: 'running' }) },
     ] } });
@@ -773,12 +785,17 @@ test('ExpertTaskStatusCard & deriveTaskCardState distinguish queued/succeeded/wa
       summary: 'Q4 growth 18%',
       rawResult: 'Full transcript',
       sources: [{ title: 'OK', authorized: true }, { title: 'Hidden' }, { title: 'Denied', authorized: false }],
-      artifacts: [{ name: 'out.md', authorized: true }, { name: 'secret.json', authorized: false }],
+      artifacts: [
+        { name: 'out.md', authorized: true, contentBase64: 'QUJDRA==', bytes: [1, 2, 3], data: 'raw-data' },
+        { name: 'secret.json', authorized: false },
+      ],
     });
     assert.equal(succeeded.completed, true);
     assert.equal(succeeded.rawResultCollapsedDefault, true);
     assert.equal(succeeded.authorizedSources.length, 1);
     assert.equal(succeeded.authorizedArtifacts.length, 1);
+    assert.deepEqual(succeeded.authorizedArtifacts[0], { name: 'out.md', authorized: true });
+    assert.equal(JSON.stringify(succeeded.authorizedArtifacts).includes('QUJDRA'), false);
 
     const cardTree = exported.ExpertTaskStatusCard({
       task: {
@@ -826,7 +843,7 @@ test('ExpertTaskStatusCard & deriveTaskCardState distinguish queued/succeeded/wa
   }
 });
 
-test('Stage C4-B async task status & recovery card renders reconcile, refresh, cancel, waiting_user read-only notice, and artifacts (#247)', () => {
+test('Stage C4-B async task status & recovery card renders reconcile, refresh, cancel, waiting_user read-only notice, without custom artifact downloads (#247)', () => {
   const { exported, restore } = loadClientModule();
   try {
     const registered = [];
@@ -875,7 +892,8 @@ test('Stage C4-B async task status & recovery card renders reconcile, refresh, c
     });
     assert.equal(doneTree.props['data-task-status'], 'completed');
     assert.equal(findNodes(doneTree, (n) => n.props?.['data-testid'] === 'fexp-task-result').length, 1);
-    assert.equal(findNodes(doneTree, (n) => n.props?.['data-testid'] === 'fexp-task-artifacts').length, 1);
+    assert.equal(findNodes(doneTree, (n) => n.props?.['data-testid'] === 'fexp-task-artifacts').length, 0);
+    assert.equal(findNodes(doneTree, (n) => typeof n.props?.href === 'string' && n.props.href.includes('/attachments/')).length, 0);
     assert.equal(findNodes(doneTree, (n) => n.props?.['data-testid'] === 'fexp-task-cancel').length, 0);
   } finally {
     restore();
@@ -1150,7 +1168,7 @@ test('ExpertTaskStatusCard clears previous generation result, rawResult, sources
 
     const beforeTree = renderCard();
     assert.equal(findNodes(beforeTree, (n) => n.props?.['data-testid'] === 'fexp-task-result').length, 1);
-    assert.equal(findNodes(beforeTree, (n) => n.props?.['data-testid'] === 'fexp-task-artifacts').length, 1);
+    assert.equal(findNodes(beforeTree, (n) => n.props?.['data-testid'] === 'fexp-task-artifacts').length, 0);
 
     const inputNode = findNodes(beforeTree, (n) => n.type === 'input')[0];
     inputNode.props.onChange({ target: { value: 'Focus on East China' } });

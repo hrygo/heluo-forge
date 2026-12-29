@@ -635,3 +635,25 @@ test('apply() wires iam.exchangeAudienceCredential through createDelegraClient i
     if (typeof cleanup === 'function') await cleanup();
   }
 });
+
+test('employee result fetch with attachmentId forwards the attachment query and disposes its credential handle', async () => {
+  const attachmentId = '11111111-1111-4111-8111-111111111111';
+  const contentBase64 = Buffer.from([0x50, 0x4b, 0x03, 0x04]).toString('base64');
+  const factory = createOpaqueHandleFactory((url, init) => {
+    const parsedUrl = new URL(url);
+    assert.equal(init.method, 'GET');
+    assert.equal(parsedUrl.pathname, '/api/v1/employee/expert-tasks/task_1/result');
+    assert.equal(parsedUrl.searchParams.get('orgId'), BASE_SCOPE.orgId);
+    assert.equal(parsedUrl.searchParams.get('attachmentId'), attachmentId);
+    return jsonResponse(200, {
+      scope: BASE_SCOPE,
+      taskId: 'task_1',
+      status: 'completed',
+      artifacts: [{ id: attachmentId, label: 'report.txt', authorized: true, downloadable: true, contentBase64 }],
+    });
+  });
+  const client = createDelegraClient({ exchangeCredential: factory.exchangeCredential });
+  const result = await client.getTaskResult({ scope: BASE_SCOPE, taskId: 'task_1', attachmentId });
+  assert.equal(result.artifacts[0].contentBase64, contentBase64);
+  assert.equal(factory.activeHandles, 0);
+});

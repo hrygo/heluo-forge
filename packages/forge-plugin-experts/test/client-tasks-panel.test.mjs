@@ -170,6 +170,42 @@ test('right sidebar tab, body, title, and trigger are registered with session-sc
   }
 });
 
+test('get_result tool view observes running results without auto-opening the right sidebar', async () => {
+  const fetchImpl = async (url) => {
+    const href = String(url);
+    if (href.includes('/session-tasks')) return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    if (href.includes('/tasks/')) return { ok: true, status: 200, json: async () => ({ taskId: 'task_0000000000000001', status: 'running', runGeneration: 1 }) };
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const { mod, React } = loadWithReact(fetchImpl);
+  const { ctx, registered, openCalls, outerDisposers, scopedEffects } = makeCtx();
+  mod.apply(ctx, { legacyNativeClaims: true, managementEnabled: true });
+  try {
+    const getResultView = registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts_get_result');
+    assert.ok(getResultView, 'get_result tool view must be registered');
+    mod.markSessionDelegationActivity('s1');
+    getResultView.component({ phase: 'result', sessionId: 's1', block: { isError: false, content: [{
+      type: 'text', text: JSON.stringify({ taskId: 'task_0000000000000001', status: 'running', runGeneration: 1 }),
+    }] } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(openCalls.includes('forge-experts-tasks'), false, 'get_result view must not auto-open the task sidebar');
+
+    const delegateView = registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts.delegate');
+    assert.ok(delegateView, 'delegate tool view must be registered');
+    delegateView.component({ phase: 'result', sessionId: 's1', block: { isError: false, content: [{
+      type: 'text', text: JSON.stringify({ taskId: 'task_0000000000000002', status: 'running', runGeneration: 1 }),
+    }] } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(openCalls.includes('forge-experts-tasks'), 'delegate view still auto-opens the task sidebar for live running tasks');
+  } finally {
+    for (const dispose of outerDisposers.splice(0)) dispose();
+    for (const dispose of scopedEffects.splice(0)) dispose();
+    React._dispose();
+  }
+});
+
 test('panel renders current session tasks, handles session isolation, polled status, tool observations, and cancel', async () => {
   const calls = [];
   const fetchImpl = async (url, options = {}) => {
@@ -329,6 +365,95 @@ test('empty ordinary conversation performs one load and never schedules polling 
     assert.equal(calls.length, 1, 'no polling request after empty load');
     const node = React._render(trigger.component, { sessionId: 'plain-session' });
     assert.equal(node, null, 'no trigger button is rendered for an empty conversation');
+  } finally {
+    React._dispose();
+    for (const dispose of outerDisposers.splice(0)) dispose();
+    for (const dispose of scopedEffects.splice(0)) dispose();
+  }
+});
+
+test('replayed completed wait/result tool results seed the task trigger and panel without auto-opening or polling', async () => {
+  const calls = [];
+  const { mod, React, timers } = loadWithReact(async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('/session-tasks?sessionId=replay-session')) {
+      return { ok: true, status: 200, json: async () => ({ items: [] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({}) };
+  }, { fakeTimers: true });
+  const { ctx, registered, outerDisposers, scopedEffects, openCalls } = makeCtx();
+  mod.apply(ctx, { legacyNativeClaims: true, managementEnabled: true });
+  try {
+    const wait = registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts_wait_result');
+    const resultView = registered.find(({ meta }) => meta.name === 'tool.call.toolview' && meta.key === 'forge_experts_get_result');
+    assert.ok(wait && resultView);
+    const completed = { taskId: 'task_replay_done', requestId: 'req-replay', expertName: 'NoWarmPool ZT-Off Tester', status: 'completed', runGeneration: 1 };
+    for (const view of [wait, resultView]) {
+      const rendered = view.component({ phase: 'result', sessionId: 'replay-session', block: { isError: false, content: [{ type: 'text', text: JSON.stringify(completed) }] } });
+      assert.equal(rendered, null, 'wait/result views must not render duplicate status cards');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(openCalls.length, 0, 'historical replay must never auto-open the right sidebar');
+
+    const panel = mod.ExpertTasksPanel;
+    React._render(panel, { sessionId: 'replay-session' });
+    React._flushEffects();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tree = React._render(panel, { sessionId: 'replay-session' });
+    assert.match(textOf(tree), /NoWarmPool ZT-Off Tester/);
+    assert.match(textOf(tree), /已完成/);
+    const trigger = registered.find(({ meta }) => meta.id === 'forge-experts-tasks-trigger');
+    React._render(trigger.component, { sessionId: 'replay-session' });
+    React._flushEffects();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const triggerNode = React._render(trigger.component, { sessionId: 'replay-session' });
+    assert.ok(triggerNode && textOf(triggerNode).includes('专家任务'));
+    assert.deepEqual(timers.delays(), [], 'completed-task replay must not schedule polling');
+    assert.ok(calls.some((url) => url.includes('/session-tasks?sessionId=replay-session')));
+  } finally {
+    React._dispose();
+    for (const dispose of outerDisposers.splice(0)) dispose();
+    for (const dispose of scopedEffects.splice(0)) dispose();
+  }
+});
+
+test('opening a session with completed tasks shows the trigger and opens the task tab once without polling', async () => {
+  const calls = [];
+  const { mod, React, timers } = loadWithReact(async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('/session-tasks?sessionId=done-session')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({ items: [{
+          taskId: 'task_done_0001', requestId: 'req-done', expertId: 'exp-1', expertName: 'NoWarmPool ZT-Off Tester',
+          status: 'completed', runGeneration: 1, createdAt: '2026-12-29T10:36:21.722Z', updatedAt: '2026-12-29T10:36:54.661Z',
+        }] }),
+      };
+    }
+    throw new Error('unexpected fetch ' + String(url));
+  }, { fakeTimers: true });
+  const { ctx, registered, outerDisposers, scopedEffects, openCalls } = makeCtx('done-session');
+  mod.apply(ctx, { dispatchEnabled: true, managementEnabled: true });
+  try {
+    const trigger = registered.find(({ meta }) => meta.id === 'forge-experts-tasks-trigger');
+    assert.ok(trigger);
+    React._render(trigger.component, { sessionId: 'done-session' });
+    React._flushEffects();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const node = React._render(trigger.component, { sessionId: 'done-session' });
+    assert.ok(node && textOf(node).includes('专家任务'));
+    assert.ok(openCalls.includes('forge-experts-tasks'), 'session task tab should be revealed once');
+    assert.equal(openCalls.filter((kind) => kind === 'forge-experts-tasks').length, 1);
+    assert.deepEqual(timers.delays(), [], 'completed task sessions must not poll');
+    const panel = mod.ExpertTasksPanel;
+    React._render(panel, { sessionId: 'done-session' });
+    React._flushEffects();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tree = React._render(panel, { sessionId: 'done-session' });
+    assert.match(textOf(tree), /已完成/);
+    assert.equal(openCalls.filter((kind) => kind === 'forge-experts-tasks').length, 1, 'trigger/tab open is idempotent');
   } finally {
     React._dispose();
     for (const dispose of outerDisposers.splice(0)) dispose();

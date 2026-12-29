@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createNativeHostAdapter, encodeNativeSelection } from '../src/native-host.mjs';
 import { createPreStepGuard } from '../src/prestep.mjs';
@@ -11,7 +15,7 @@ import {
   MAX_TASK_TEXT_CHARS,
 } from '../src/context.mjs';
 
-function makeHarness({ send, prepareTurn, readStatus, readResult, readEventsTimeoutMs } = {}) {
+function makeHarness({ send, prepareTurn, readStatus, readResult, readEventsTimeoutMs, waitTimeoutMs } = {}) {
   let scope = { instanceId: 'inst-1', orgId: 'org-1', issuer: 'https://iam.corp.example', subject: 'employee-a', scopeEpoch: 1 };
   let signedIn = true;
   const agents = new Map();
@@ -42,7 +46,7 @@ function makeHarness({ send, prepareTurn, readStatus, readResult, readEventsTime
       return () => group.delete(listener);
     },
   };
-  const adapter = createNativeHostAdapter({ ctx, onRejected: (event) => rejected.push(event), readEventsTimeoutMs });
+  const adapter = createNativeHostAdapter({ ctx, onRejected: (event) => rejected.push(event), readEventsTimeoutMs, waitTimeoutMs });
   const selection = createSelectionService({
     isDispatchEnabled: () => true,
     resolveScope: async () => scope,
@@ -1123,4 +1127,202 @@ test('alternating @ experts labels previous expert material and warns against at
     assert.ok(material.some(item => item.role === 'assistant' && item.text === '[主助手] 主助手向用户复述 A 的结果'));
     assert.equal(material.some(item => item.expertName === 'CEO'), false, 'other expert result must not be attributed to CEO');
   } finally { harness.dispose(); }
+});
+
+test('native get_result and wait_result auto-save verified deliverables into the session workspace', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-experts-native-save-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0xfe, 0xff, 0x2a]);
+  const id = '11111111-1111-4111-8111-111111111111';
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = { id, label: '专家交付.xlsx', authorized: true, downloadable: true, byteSize: bytes.length, sha256 };
+  const attachmentCalls = [];
+  const harness = makeHarness({
+    readStatus: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1 }),
+    readResult: async ({ taskId, attachmentId }) => {
+      if (attachmentId) {
+        attachmentCalls.push(attachmentId);
+        return { taskId, status: 'completed', artifacts: [{ ...meta, contentBase64: bytes.toString('base64') }] };
+      }
+      return {
+        taskId, status: 'completed', runId: 'run-1', runGeneration: 1, resultVersion: 1,
+        summary: '已完成并生成文件', artifacts: [meta],
+      };
+    },
+  });
+  try {
+    const agent = await harness.createAgent('session-save', { header: { cwd: root } });
+    const waited = await harness.execute(agent, { taskId: 'task-wait-save' }, 'forge_experts_wait_result');
+    assert.deepEqual(waited.savedFiles, [{
+      name: '专家交付.xlsx',
+      localPath: 'experts/task-wait-save/专家交付.xlsx',
+      size: bytes.length,
+      sha256,
+      artifactId: id,
+    }]);
+    assert.deepEqual(attachmentCalls, [id]);
+    assert.equal(Buffer.compare(readFileSync(path.join(root, waited.savedFiles[0].localPath)), bytes), 0);
+    assert.ok(!JSON.stringify(waited).includes(bytes.toString('base64')));
+
+    const got = await harness.execute(agent, { taskId: 'task-wait-save' }, 'forge_experts_get_result');
+    assert.deepEqual(got.savedFiles, waited.savedFiles);
+    assert.deepEqual(attachmentCalls, [id], 'later get_result reuses the already saved file');
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('non-completed wait_result does not download deliverables; a later completed get_result saves them', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-experts-native-later-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.from('later report', 'utf8');
+  const id = '22222222-2222-4222-8222-222222222222';
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = { id, label: 'later.txt', authorized: true, downloadable: true, byteSize: bytes.length, sha256 };
+  let status = 'waiting_user';
+  const attachmentCalls = [];
+  const harness = makeHarness({
+    readStatus: async ({ taskId }) => ({ taskId, status, runGeneration: 1 }),
+    readResult: async ({ taskId, attachmentId }) => {
+      if (attachmentId) {
+        attachmentCalls.push(attachmentId);
+        return { taskId, status: 'completed', artifacts: [{ ...meta, contentBase64: bytes.toString('base64') }] };
+      }
+      return { taskId, status, runId: 'run-1', runGeneration: 1, resultVersion: 1, summary: '状态', artifacts: [meta] };
+    },
+  });
+  try {
+    const agent = await harness.createAgent('session-later', { header: { cwd: root } });
+    const waiting = await harness.execute(agent, { taskId: 'task-later' }, 'forge_experts_wait_result');
+    assert.equal(waiting.status, 'waiting_user');
+    assert.equal(Object.hasOwn(waiting, 'savedFiles'), false);
+    assert.equal(attachmentCalls.length, 0);
+
+    status = 'completed';
+    const result = await harness.execute(agent, { taskId: 'task-later' }, 'forge_experts_get_result');
+    assert.equal(result.savedFiles.length, 1);
+    assert.equal(result.savedFiles[0].localPath, 'experts/task-later/later.txt');
+    assert.deepEqual(attachmentCalls, [id]);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('native expert instruction directs present for savedFiles and background handling for wait timeouts', async () => {
+  const harness = makeHarness();
+  try {
+    const agent = await harness.createAgent();
+    const picked = await harness.pick(agent, '请分析并生成文件');
+    const decision = await harness.step(agent, [harness.message(picked, '请分析并生成文件')]);
+    const instruction = decision.messages.at(-1).content[0].text;
+    assert.ok(instruction.includes('savedFiles'));
+    assert.ok(instruction.includes('DSH native present tool'));
+    assert.ok(instruction.includes('present({ files: [{ path: localPath, description: "..." }] })'));
+    assert.ok(instruction.includes('at most 4 files per call'));
+    assert.ok(instruction.includes('Only claim a file was delivered when it appears in savedFiles'));
+    assert.ok(instruction.includes('If waitTimedOut'));
+    assert.ok(instruction.includes('do not call present'));
+    assert.ok(instruction.includes('expert task panel or the task card'));
+    assert.doesNotMatch(instruction, /The UI shows status and downloads/iu);
+    assert.doesNotMatch(instruction, /download/iu);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('wait_result timeout leaves files unsaved; a later completed get_result saves them', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-experts-native-timeout-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.from('timeout report', 'utf8');
+  const id = '33333333-3333-4333-8333-333333333333';
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = { id, label: 'timeout.txt', authorized: true, downloadable: true, byteSize: bytes.length, sha256 };
+  let status = 'running';
+  const attachmentCalls = [];
+  const harness = makeHarness({
+    waitTimeoutMs: 20,
+    readStatus: async ({ taskId }) => ({ taskId, status, runGeneration: 1 }),
+    readResult: async ({ taskId, attachmentId }) => {
+      if (attachmentId) {
+        attachmentCalls.push(attachmentId);
+        return { taskId, status: 'completed', artifacts: [{ ...meta, contentBase64: bytes.toString('base64') }] };
+      }
+      return { taskId, status, runId: 'run-1', runGeneration: 1, resultVersion: 1, summary: '报告', artifacts: [meta] };
+    },
+  });
+  try {
+    const agent = await harness.createAgent('session-timeout', { header: { cwd: root } });
+    const timedOut = await harness.execute(agent, { taskId: 'task-timeout' }, 'forge_experts_wait_result');
+    assert.equal(timedOut.status, 'running');
+    assert.equal(timedOut.waitTimedOut, true);
+    assert.equal(Object.hasOwn(timedOut, 'savedFiles'), false);
+    assert.deepEqual(attachmentCalls, []);
+    assert.equal(existsSync(path.join(root, 'experts', 'task-timeout', 'timeout.txt')), false);
+
+    status = 'completed';
+    const result = await harness.execute(agent, { taskId: 'task-timeout' }, 'forge_experts_get_result');
+    assert.equal(result.savedFiles.length, 1);
+    assert.equal(result.savedFiles[0].localPath, 'experts/task-timeout/timeout.txt');
+    assert.deepEqual(attachmentCalls, [id]);
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('ordinary turn get_result still auto-saves without injecting expert instructions', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-experts-native-ordinary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bytes = Buffer.from('ordinary fetch', 'utf8');
+  const id = '44444444-4444-4444-8444-444444444444';
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = { id, label: 'ordinary.txt', authorized: true, downloadable: true, byteSize: bytes.length, sha256 };
+  const harness = makeHarness({
+    readResult: async ({ taskId, attachmentId }) => {
+      if (attachmentId) {
+        return { taskId, status: 'completed', artifacts: [{ ...meta, contentBase64: bytes.toString('base64') }] };
+      }
+      return { taskId, status: 'completed', runId: 'run-1', runGeneration: 1, resultVersion: 1, summary: 'done', artifacts: [meta] };
+    },
+  });
+  try {
+    const agent = await harness.createAgent('session-ordinary', { header: { cwd: root } });
+    const plain = { id: 'plain-message', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '普通对话，不选专家' }] };
+    const downstream = { kind: 'enter', messages: [plain] };
+    const decision = await harness.step(agent, [plain], { next: async () => downstream });
+    assert.equal(decision, downstream);
+    assert.deepEqual(decision.messages, [plain]);
+
+    const result = await harness.execute(agent, { taskId: 'task-ordinary' }, 'forge_experts_get_result');
+    assert.equal(result.savedFiles.length, 1);
+    assert.equal(result.savedFiles[0].localPath, 'experts/task-ordinary/ordinary.txt');
+    assert.equal(readFileSync(path.join(root, result.savedFiles[0].localPath), 'utf8'), 'ordinary fetch');
+  } finally {
+    harness.dispose();
+  }
+});
+
+test('native get_result without a session cwd reports workspace fileErrors instead of silently skipping', async () => {
+  const bytes = Buffer.from('no cwd', 'utf8');
+  const id = '55555555-5555-4555-8555-555555555555';
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = { id, label: 'no-cwd.txt', authorized: true, downloadable: true, byteSize: bytes.length, sha256 };
+  let attachmentCalls = 0;
+  const harness = makeHarness({
+    readResult: async ({ taskId, attachmentId }) => {
+      if (attachmentId) attachmentCalls += 1;
+      return { taskId, status: 'completed', runId: 'run-1', runGeneration: 1, resultVersion: 1, summary: 'done', artifacts: [meta] };
+    },
+  });
+  try {
+    const agent = await harness.createAgent('session-no-cwd');
+    const result = await harness.execute(agent, { taskId: 'task-no-cwd' }, 'forge_experts_get_result');
+    assert.deepEqual(result.savedFiles, []);
+    assert.equal(result.fileErrors.length, 1);
+    assert.equal(result.fileErrors[0].artifactId, id);
+    assert.equal(result.fileErrors[0].name, 'no-cwd.txt');
+    assert.match(result.fileErrors[0].error, /Workspace root is unavailable/u);
+    assert.equal(attachmentCalls, 0);
+  } finally {
+    harness.dispose();
+  }
 });

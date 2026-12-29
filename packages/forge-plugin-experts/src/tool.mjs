@@ -10,6 +10,7 @@
  * and marks cancellations with `externalActionsNotReverted: true`.
  */
 import { ExpertsError } from './errors.mjs';
+import { saveTaskDeliverables } from './deliverables.mjs';
 
 export const EXPERT_TOOL_NAMES = Object.freeze({
   DELEGATE: 'forge_experts.delegate',
@@ -91,19 +92,34 @@ function pickFirstString(candidates, fallback = null) {
   return fallback;
 }
 
+const ARTIFACT_BINARY_FIELDS = new Set([
+  'contentbase64', 'base64', 'base64content', 'content', 'bytes', 'data', 'body', 'buffer', 'binary', 'rawbytes', 'rawcontent', 'rawdata',
+]);
+
+function projectAuthorizedItem(item, { stripBinary = false } = {}) {
+  const out = {};
+  for (const [key, value] of Object.entries(item)) {
+    if (stripBinary && ARTIFACT_BINARY_FIELDS.has(key.replace(/[_-]/gu, '').toLowerCase())) continue;
+    out[key] = value;
+  }
+  return Object.freeze(out);
+}
+
 /**
  * Fail-closed projection filter for `sources` and `artifacts` (#247):
  * only plain objects explicitly marked `authorized === true` are exposed to the
  * main assistant. Untagged objects, non-boolean flags, and bare strings are dropped
  * so unauthorized references cannot leak when an upstream projector omits the flag.
+ * Artifact projections also drop download-only binary payload fields so file bytes
+ * never enter tool results or task-card state.
  */
-function filterAuthorizedItems(items) {
+function filterAuthorizedItems(items, options = {}) {
   if (!Array.isArray(items)) return Object.freeze([]);
   const out = [];
   for (const item of items) {
     if (!isPlainObject(item)) continue;
     if (item.authorized !== true) continue;
-    out.push(Object.freeze({ ...item }));
+    out.push(projectAuthorizedItem(item, options));
   }
   return Object.freeze(out);
 }
@@ -181,7 +197,7 @@ export function projectExpertResultEnvelope(rawResult) {
     rawResult: rawOutput,
     rawResultCollapsed: true,
     sources: filterAuthorizedItems(rawResult.sources),
-    artifacts: filterAuthorizedItems(rawResult.artifacts),
+    artifacts: filterAuthorizedItems(rawResult.artifacts, { stripBinary: true }),
     waitingUserNotice,
     synthesizedByMainAssistant: false,
     attribution: Object.freeze({
@@ -197,13 +213,47 @@ export function projectExpertResultEnvelope(rawResult) {
   });
 }
 
+function workspaceRootFromExecution(context) {
+  if (!context || typeof context !== 'object') return null;
+  if (typeof context.workspaceRoot === 'string' && context.workspaceRoot.trim()) return context.workspaceRoot.trim();
+  const cwd = context.agent?.session?.header?.cwd;
+  return typeof cwd === 'string' && cwd.trim() ? cwd.trim() : null;
+}
+
+async function withSavedDeliverables(envelope, context, ports) {
+  if (!['completed', 'succeeded'].includes(envelope.status)) return envelope;
+  const downloadable = envelope.artifacts.filter((item) =>
+    item && typeof item === 'object' && item.authorized === true && item.downloadable === true && typeof item.id === 'string');
+  if (!downloadable.length) return envelope;
+  const workspaceRoot = workspaceRootFromExecution(context);
+  let outcome;
+  try {
+    outcome = await saveTaskDeliverables({
+      workspaceRoot,
+      taskId: envelope.taskId,
+      artifacts: downloadable,
+      fetchArtifact: async (artifactId) => ports.getTaskResult({ taskId: envelope.taskId, attachmentId: artifactId }),
+    });
+  } catch (error) {
+    outcome = {
+      savedFiles: [],
+      fileErrors: [{ artifactId: null, name: null, error: error?.message ? String(error.message) : 'Failed to save deliverables' }],
+    };
+  }
+  return Object.freeze({
+    ...envelope,
+    savedFiles: Object.freeze(outcome.savedFiles),
+    ...(outcome.fileErrors.length ? { fileErrors: Object.freeze(outcome.fileErrors) } : {}),
+  });
+}
+
 /**
  * @param {{
  *   isDispatchEnabled: () => boolean,
  *   dispatchTask: (body: object) => Promise<object>,
  *   reconcileByRequest: (params: { requestId: string }) => Promise<object>,
  *   getTask: (params: { taskId: string }) => Promise<object>,
- *   getTaskResult: (params: { taskId: string }) => Promise<object>,
+ *   getTaskResult: (params: { taskId: string, attachmentId?: string }) => Promise<object>,
  *   followupTask: (params: object) => Promise<object>,
  *   cancelTask: (params: { taskId: string }) => Promise<object>,
  * }} ports
@@ -255,7 +305,7 @@ export function createExpertToolBridge(ports) {
     return Object.freeze({ ...task });
   }
 
-  async function getResult(rawInput) {
+  async function getResult(rawInput, execution = {}) {
     if (!isPlainObject(rawInput) || !isNonEmptyString(rawInput.taskId)) {
       throw new ExpertsError('EXPERT_REQUEST_INVALID', 'taskId is required');
     }
@@ -263,7 +313,7 @@ export function createExpertToolBridge(ports) {
     if (raw === null || raw === undefined) {
       throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Expert task result not found');
     }
-    return projectExpertResultEnvelope(raw);
+    return withSavedDeliverables(projectExpertResultEnvelope(raw), execution, ports);
   }
 
   async function reconcile(rawInput) {

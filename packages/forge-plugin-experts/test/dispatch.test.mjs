@@ -205,6 +205,29 @@ test('dispatch receipts and task status/result lookups carry expert id and displ
   assert.equal(result.expertName, '财务分析专家');
 });
 
+test('dispatch getTaskResult forwards attachmentId to fetch verified deliverable content', async (t) => {
+  const attachmentId = '11111111-1111-4111-8111-111111111111';
+  const seen = [];
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    getDelegraTaskResult: async (params) => {
+      seen.push(params);
+      return {
+        taskId: params.taskId, status: 'completed',
+        artifacts: [{
+          id: attachmentId, label: 'report.txt', authorized: true, downloadable: true,
+          byteSize: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+          ...(params.attachmentId ? { contentBase64: Buffer.from('abc').toString('base64') } : {}),
+        }],
+      };
+    },
+  });
+  const result = await host.dispatch.getTaskResult({ taskId: 'task-attach-1', attachmentId });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].taskId, 'task-attach-1');
+  assert.equal(seen[0].attachmentId, attachmentId);
+  assert.equal(result.artifacts[0].contentBase64, Buffer.from('abc').toString('base64'));
+});
+
 function createMemoryStorage({ asyncGet = false, failPutPredicate = null, beforeGet, beforePut, onPut } = {}) {
   const domains = new Map();
   return {

@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {
   DEFAULT_WAITING_USER_NOTICE,
@@ -688,4 +692,174 @@ test('expert attribution fields are preserved by status and result envelopes', a
   assert.equal(result.expertName, 'CEO');
   assert.equal(result.attribution.expertId, 'expert-ceo');
   assert.equal(result.attribution.expertName, 'CEO');
+});
+
+function deliverableFixture(label = '报告.xlsx') {
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x01, 0xfe, 0xff, 0x2a]);
+  const id = '11111111-1111-4111-8111-111111111111';
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const meta = { id, label, authorized: true, downloadable: true, byteSize: bytes.length, sha256 };
+  return { bytes, id, meta, sha256 };
+}
+
+test('getResult auto-saves verified deliverables into the execution workspace and returns savedFiles', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-experts-tool-save-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { bytes, id, meta, sha256 } = deliverableFixture('../报告/分析.xlsx');
+  const fetchCalls = [];
+  const { bridge } = makeBridge({
+    dispatchEnabled: true,
+    overrides: {
+      getTaskResult: async (params) => {
+        if (params.attachmentId) {
+          fetchCalls.push(params.attachmentId);
+          return {
+            taskId: params.taskId,
+            status: 'completed',
+            artifacts: [{ ...meta, contentBase64: bytes.toString('base64') }],
+          };
+        }
+        return {
+          taskId: params.taskId, runId: 'run-save', runGeneration: 2, resultVersion: 3,
+          status: 'completed', summary: '已生成报告', artifacts: [meta],
+        };
+      },
+    },
+  });
+  const envelope = await bridge.getResult({ taskId: 'task-save-1' }, { workspaceRoot: root });
+  assert.deepEqual(envelope.savedFiles, [{
+    name: '报告_分析.xlsx',
+    localPath: 'experts/task-save-1/报告_分析.xlsx',
+    size: bytes.length,
+    sha256,
+    artifactId: id,
+  }]);
+  assert.deepEqual(fetchCalls, [id]);
+  assert.equal(Buffer.compare(readFileSync(path.join(root, envelope.savedFiles[0].localPath)), bytes), 0);
+  assert.equal(envelope.artifacts.length, 1);
+  assert.equal(envelope.artifacts[0].contentBase64, undefined);
+  assert.ok(!JSON.stringify(envelope).includes(bytes.toString('base64')));
+
+  // Legacy execution object shape with the session working directory is also accepted.
+  const again = await bridge.getResult({ taskId: 'task-save-1' }, {
+    agent: { session: { header: { cwd: root } } },
+  });
+  assert.deepEqual(again.savedFiles, envelope.savedFiles);
+  assert.deepEqual(fetchCalls, [id], 'identical existing file is reused without another download');
+});
+
+test('getResult does not auto-save running results or results without downloadable artifacts, and reports partial download failures', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'forge-experts-tool-skip-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { bytes, meta } = deliverableFixture('report.txt');
+  let status = 'running';
+  const fetchCalls = [];
+  const { bridge } = makeBridge({
+    dispatchEnabled: true,
+    overrides: {
+      getTaskResult: async (params) => {
+        if (params.attachmentId) {
+          fetchCalls.push(params.attachmentId);
+          return { taskId: params.taskId, status: 'completed', artifacts: [{ ...meta, contentBase64: bytes.toString('base64') }] };
+        }
+        return { taskId: params.taskId, status, summary: 'progress', artifacts: [meta] };
+      },
+    },
+  });
+  const running = await bridge.getResult({ taskId: 'task-skip-1' }, { workspaceRoot: root });
+  assert.equal(Object.hasOwn(running, 'savedFiles'), false);
+  assert.equal(fetchCalls.length, 0);
+
+  status = 'completed';
+  const completed = await bridge.getResult({ taskId: 'task-skip-1' }, { workspaceRoot: root });
+  assert.equal(completed.savedFiles.length, 1);
+  assert.equal(fetchCalls.length, 1);
+
+  const { bridge: emptyBridge } = makeBridge({
+    dispatchEnabled: true,
+    overrides: {
+      getTaskResult: async (params) => ({ taskId: params.taskId, status: 'completed', summary: 'none', artifacts: [] }),
+    },
+  });
+  const empty = await emptyBridge.getResult({ taskId: 'task-empty' }, { workspaceRoot: root });
+  assert.equal(Object.hasOwn(empty, 'savedFiles'), false);
+
+  const failing = makeBridge({
+    dispatchEnabled: true,
+    overrides: {
+      getTaskResult: async (params) => {
+        if (params.attachmentId) throw new ExpertsError('EXPERT_TASK_NOT_FOUND', 'Attachment unavailable');
+        return { taskId: params.taskId, status: 'completed', artifacts: [meta] };
+      },
+    },
+  });
+  const failed = await failing.bridge.getResult({ taskId: 'task-failed-save' }, { workspaceRoot: root });
+  assert.deepEqual(failed.savedFiles, []);
+  assert.equal(failed.fileErrors.length, 1);
+  assert.equal(failed.fileErrors[0].artifactId, meta.id);
+  assert.match(failed.fileErrors[0].error, /Attachment unavailable/u);
+});
+
+test('projectExpertResultEnvelope strips download-only binary fields from authorized artifacts', () => {
+  const sha256 = 'a'.repeat(64);
+  const envelope = projectExpertResultEnvelope({
+    taskId: 'task-strip-binary',
+    status: 'completed',
+    artifacts: [{
+      id: '11111111-1111-4111-8111-111111111111',
+      label: 'report.xlsx',
+      authorized: true,
+      downloadable: true,
+      byteSize: 123,
+      sha256,
+      mimeType: 'application/vnd.ms-excel',
+      contentBase64: 'QUJDRA==',
+      content_base64: 'QUJDRA==',
+      base64: 'QUJDRA==',
+      base64Content: 'QUJDRA==',
+      bytes: [1, 2, 3],
+      data: 'raw-data',
+      content: 'raw-content',
+      body: 'raw-body',
+      buffer: 'raw-buffer',
+      binary: 'raw-binary',
+      rawBytes: 'raw-bytes',
+      rawContent: 'raw-content',
+      rawData: 'raw-data',
+    }],
+  });
+  assert.deepEqual(envelope.artifacts, [{
+    id: '11111111-1111-4111-8111-111111111111',
+    label: 'report.xlsx',
+    authorized: true,
+    downloadable: true,
+    byteSize: 123,
+    sha256,
+    mimeType: 'application/vnd.ms-excel',
+  }]);
+  const serialized = JSON.stringify(envelope);
+  for (const forbidden of ['contentBase64', 'QUJDRA', 'raw-data', 'raw-content', 'raw-body', 'raw-buffer', 'raw-binary', 'raw-bytes']) {
+    assert.equal(serialized.includes(forbidden), false, forbidden);
+  }
+});
+
+test('getResult reports fileErrors per deliverable when no execution workspaceRoot is available', async () => {
+  const { id, meta } = deliverableFixture('no-cwd-report.txt');
+  let downloadCalls = 0;
+  const { bridge } = makeBridge({
+    dispatchEnabled: true,
+    overrides: {
+      getTaskResult: async (params) => {
+        if (params.attachmentId) downloadCalls += 1;
+        return { taskId: params.taskId, status: 'completed', summary: 'done', artifacts: [meta] };
+      },
+    },
+  });
+  const result = await bridge.getResult({ taskId: 'task-no-cwd' });
+  assert.deepEqual(result.savedFiles, []);
+  assert.equal(result.fileErrors.length, 1);
+  assert.equal(result.fileErrors[0].artifactId, id);
+  assert.equal(result.fileErrors[0].name, 'no-cwd-report.txt');
+  assert.match(result.fileErrors[0].error, /Workspace root is unavailable/u);
+  assert.equal(downloadCalls, 0, 'must not download when no workspace root is available');
 });
