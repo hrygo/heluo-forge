@@ -1407,9 +1407,8 @@ window.__ModuleLoader__.load({
         text-overflow: ellipsis;
       }
       .fiam-launcher-subtitle {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
+        display: block;
+        max-width: 100%;
         font: var(--dsw-font-xxxs-11);
         color: var(--dsw-alias-label-secondary);
         white-space: nowrap;
@@ -1448,23 +1447,24 @@ window.__ModuleLoader__.load({
       }
       .fiam-launcher-menu {
         position: fixed;
-        bottom: 72px;
+        bottom: 68px;
         left: 12px;
         right: auto;
-        width: 356px;
-        max-width: min(364px, calc(100vw - 24px));
+        width: 248px;
+        max-width: calc(100vw - 8px);
         max-height: calc(100vh - 24px);
         overflow-y: auto;
+        overflow-x: hidden;
         overscroll-behavior: contain;
         box-sizing: border-box;
-        background: var(--dsw-alias-bg-layer-2);
+        background: var(--dsw-alias-bg-layer-1);
         border: 0.5px solid var(--dsw-alias-border-l3);
-        border-radius: var(--dsw-radius-xl, 18px);
+        border-radius: var(--dsw-radius-xl, 14px);
         box-shadow: var(--dsw-elevation-prominent, 0 18px 44px -10px color-mix(in srgb, var(--dsw-alias-label-primary) 20%, transparent), 0 4px 12px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent));
-        padding: 10px;
+        padding: 8px;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 0;
         z-index: 1200;
         font: var(--dsw-font-xs-13);
         color: var(--dsw-alias-label-primary);
@@ -1475,12 +1475,9 @@ window.__ModuleLoader__.load({
       .fiam-launcher-menu-header {
         display: flex;
         align-items: center;
-        gap: 11px;
-        padding: 12px 14px;
-        background: var(--dsw-alias-bg-layer-1);
-        border: 0.5px solid var(--dsw-alias-border-l4);
-        border-radius: var(--dsw-radius-lg, 13px);
-        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+        gap: 9px;
+        padding: 4px 4px 6px;
+        min-width: 0;
       }
       .fiam-launcher-header-avatar-btn {
         position: relative;
@@ -1502,10 +1499,10 @@ window.__ModuleLoader__.load({
       }
       .fiam-launcher-header-edit-dot {
         position: absolute;
-        right: -2px;
-        bottom: -2px;
-        width: 17px;
-        height: 17px;
+        right: -1px;
+        bottom: -1px;
+        width: 14px;
+        height: 14px;
         border-radius:50%;corner-shape:round;
         background: var(--dsw-alias-bg-layer-1);
         border: 1px solid var(--dsw-alias-border-l3);
@@ -1515,23 +1512,6 @@ window.__ModuleLoader__.load({
         justify-content: center;
         box-shadow: 0 1px 4px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);
         pointer-events: none;
-      }
-      .fiam-launcher-zodiac-pill {
-        border: none;
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
-        color: var(--dsw-alias-state-business-primary);
-        font: var(--dsw-font-xxs-12);
-        font-size: 11px;
-        font-weight: 600;
-        padding: 3px 9px;
-        border-radius:999px;corner-shape:round;
-        white-space: nowrap;
-        flex-shrink: 0;
-        cursor: pointer;
-        transition: background-color 140ms ease;
-      }
-      .fiam-launcher-zodiac-pill:hover {
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
       }
       @keyframes fiam-picker-in {
         from { opacity: 0; transform: translateY(-4px); }
@@ -1560,12 +1540,14 @@ window.__ModuleLoader__.load({
       .fiam-avatar-picker {
         background: var(--dsw-alias-bg-layer-2);
         border: 0.5px solid var(--dsw-alias-border-l4);
-        border-radius: var(--dsw-radius-lg, 12px);
-        padding: 11px;
-        margin: 4px 4px 6px;
+        border-radius: var(--dsw-radius-md, 10px);
+        padding: 7px;
+        margin: 3px 1px 5px;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 7px;
+        min-width: 0;
+        box-sizing: border-box;
         animation: fiam-picker-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
         transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
       }
@@ -1574,90 +1556,65 @@ window.__ModuleLoader__.load({
         background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-2));
         box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
       }
-      .fiam-avatar-preview-bar {
+      .fiam-avatar-caption-row {
         display: flex;
         align-items: center;
-        gap: 11px;
-        padding: 8px 10px;
-        border-radius: var(--dsw-radius-md, 10px);
-        background: var(--dsw-alias-bg-layer-1);
-        border: 0.5px solid var(--dsw-alias-border-l4);
-      }
-      .fiam-avatar-preview-thumb {
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
-        flex-shrink: 0;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: 0 2px 8px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
-      }
-      .fiam-avatar-preview-meta {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-        min-width: 0;
-        flex: 1;
-      }
-      .fiam-avatar-preview-title-row {
-        display: flex;
-        align-items: center;
+        justify-content: space-between;
         gap: 6px;
+        padding: 0 2px;
         min-width: 0;
       }
-      .fiam-avatar-preview-title {
-        font-size: 13px;
-        font-weight: 700;
-        color: var(--dsw-alias-label-primary);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .fiam-avatar-preview-badge {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 6px;
-        border-radius:999px;corner-shape:round;
-        font-size: 10px;
-        font-weight: 600;
-        line-height: 1.3;
-        color: var(--dsw-alias-state-business-primary);
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
-        flex-shrink: 0;
-      }
-      .fiam-avatar-preview-hint {
+      .fiam-avatar-caption-title {
         font-size: 11px;
-        color: var(--dsw-alias-label-secondary);
-        line-height: 1.3;
+        font-weight: 600;
+        color: var(--dsw-alias-label-primary);
+        line-height: 1.25;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        min-width: 0;
+      }
+      .fiam-avatar-caption-hint {
+        font-size: 10px;
+        color: var(--dsw-alias-label-tertiary);
+        line-height: 1.25;
+        white-space: nowrap;
+        flex-shrink: 0;
       }
       .fiam-avatar-grid {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 7px;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 4px;
+        width: 100%;
+        min-width: 0;
       }
       .fiam-avatar-option {
         position: relative;
         display: flex;
-        flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 4px;
-        padding: 6px 4px 5px;
-        border-radius: var(--dsw-radius-md, 11px);
+        width: 100%;
+        min-width: 0;
+        aspect-ratio: 1 / 1;
+        padding: 2px;
+        box-sizing: border-box;
+        border-radius: var(--dsw-radius-md, 8px);
         border: 1.5px solid transparent;
         background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-secondary);
         cursor: pointer;
         transition: border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms ease, background-color 140ms ease, color 140ms ease;
       }
+      .fiam-avatar-option .fiam-mosaic-avatar {
+        width: 100%;
+        height: 100%;
+        max-width: 28px;
+        max-height: 28px;
+      }
       .fiam-avatar-option:hover:not(:disabled) {
         border-color: var(--dsw-alias-border-l2);
         color: var(--dsw-alias-label-primary);
-        transform: translateY(-1.5px);
+        transform: translateY(-1px);
         box-shadow: 0 3px 8px color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent);
       }
       .fiam-avatar-option:disabled {
@@ -1670,22 +1627,16 @@ window.__ModuleLoader__.load({
       }
       .fiam-avatar-option.is-active {
         border-color: var(--dsw-alias-state-business-primary);
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 6%, var(--dsw-alias-bg-layer-1));
-        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-1));
+        box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--dsw-alias-state-business-primary) 20%, transparent);
         color: var(--dsw-alias-state-business-primary);
-      }
-      .fiam-avatar-option-label {
-        font-size: 10.5px;
-        font-weight: 600;
-        line-height: 1.1;
-        letter-spacing: 0.02em;
       }
       .fiam-avatar-option-check {
         position: absolute;
-        top: 3px;
-        right: 3px;
-        width: 14px;
-        height: 14px;
+        top: -3px;
+        right: -3px;
+        width: 12px;
+        height: 12px;
         border-radius:50%;corner-shape:round;
         background: var(--dsw-alias-state-business-primary);
         color: var(--dsw-alias-bg-layer-1);
@@ -1695,27 +1646,38 @@ window.__ModuleLoader__.load({
         box-shadow: 0 1px 3px color-mix(in srgb, var(--dsw-alias-label-primary) 22%, transparent);
         pointer-events: none;
       }
+      .fiam-avatar-picker-actions {
+        display: grid;
+        grid-template-columns: 1.3fr 1fr 1fr;
+        gap: 4px;
+        width: 100%;
+        min-width: 0;
+      }
       .fiam-avatar-upload-btn {
         width: 100%;
-        height: 34px;
-        border-radius: var(--dsw-radius-md, 9px);
-        border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 46%, var(--dsw-alias-border-l2));
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 6%, var(--dsw-alias-bg-layer-1));
+        min-width: 0;
+        height: 26px;
+        box-sizing: border-box;
+        border-radius: var(--dsw-radius-sm, 7px);
+        border: 1px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 48%, var(--dsw-alias-border-l2));
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-1));
         color: var(--dsw-alias-state-business-primary);
-        font: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxxs-11);
         font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
-        padding: 0 10px;
+        gap: 4px;
+        padding: 0 5px;
         transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
       }
       .fiam-avatar-upload-btn:hover:not(:disabled) {
         border-style: solid;
         border-color: var(--dsw-alias-state-business-primary);
-        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
+        background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, var(--dsw-alias-bg-layer-1));
       }
       .fiam-avatar-upload-btn:focus-visible {
         outline: 2px solid var(--dsw-alias-state-business-primary);
@@ -1725,26 +1687,25 @@ window.__ModuleLoader__.load({
         opacity: 0.6;
         cursor: wait;
       }
-      .fiam-avatar-picker-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
       .fiam-avatar-picker-btn {
-        flex: 1;
-        height: 31px;
-        border-radius: var(--dsw-radius-sm, 8px);
+        width: 100%;
+        min-width: 0;
+        height: 26px;
+        box-sizing: border-box;
+        border-radius: var(--dsw-radius-sm, 7px);
         border: 0.5px solid var(--dsw-alias-border-l3);
         background: var(--dsw-alias-bg-layer-1);
         color: var(--dsw-alias-label-primary);
-        font: var(--dsw-font-xxs-12);
+        font: var(--dsw-font-xxxs-11);
         font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 5px;
-        padding: 0 8px;
+        gap: 4px;
+        padding: 0 5px;
         transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
       }
       .fiam-avatar-picker-btn:hover:not(:disabled) {
@@ -1775,8 +1736,15 @@ window.__ModuleLoader__.load({
         min-width: 0;
         flex: 1;
       }
+      .fiam-launcher-menu-name-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        max-width: 100%;
+      }
       .fiam-launcher-menu-username {
-        font-size: 15px;
+        font-size: 13.5px;
         font-weight: 700;
         letter-spacing: -0.01em;
         color: var(--dsw-alias-label-primary);
@@ -1784,133 +1752,132 @@ window.__ModuleLoader__.load({
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+        min-width: 0;
+        flex: 0 1 auto;
       }
-      .fiam-launcher-menu-subtitle {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 11.5px;
-        color: var(--dsw-alias-label-secondary);
-        line-height: 1.2;
-      }
-      .fiam-launcher-identity-section {
-        background: var(--dsw-alias-bg-layer-1);
-        border: 0.5px solid var(--dsw-alias-border-l4);
-        border-radius: var(--dsw-radius-lg, 13px);
-        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
-        padding: 10px 14px;
-        display: flex;
-        flex-direction: column;
-        gap: 7px;
-      }
-      .fiam-launcher-identity-value {
+      .fiam-launcher-workno-badge {
+        font-size: 10.5px;
         font-weight: 500;
         font-variant-numeric: tabular-nums;
-        color: var(--dsw-alias-label-primary);
-        text-align: right;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        color: var(--dsw-alias-label-secondary);
+        background: var(--dsw-alias-bg-layer-2);
+        border: 0.5px solid var(--dsw-alias-border-l4);
+        padding: 1px 5px;
+        border-radius: var(--dsw-radius-sm, 5px);
+        line-height: 1.25;
+        flex-shrink: 0;
+        max-width: min(92px, 46%);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .fiam-launcher-menu-subtitle {
+        display: flex;
+        align-items: flex-start;
+        gap: 5px;
+        font-size: 11px;
+        color: var(--dsw-alias-label-secondary);
+        line-height: 1.35;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .fiam-launcher-menu-subtitle-dot {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        margin-top: 4px;
+        border-radius: 50%;
+        corner-shape: round;
+        background: var(--dsw-alias-label-tertiary);
+        flex-shrink: 0;
+      }
+      .fiam-launcher-menu-subtitle-dot.is-signed-in {
+        background: var(--dsw-alias-state-success-primary);
+      }
+      .fiam-launcher-menu-subtitle-text {
+        flex: 1 1 auto;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .fiam-launcher-card-section {
-        background: var(--dsw-alias-bg-layer-1);
+      .fiam-launcher-menu-dept {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      .fiam-launcher-identity-section {
+        margin: 2px 0 6px;
+        padding: 5px 8px;
+        width: 100%;
+        box-sizing: border-box;
+        overflow: hidden;
+        background: var(--dsw-alias-bg-layer-2);
         border: 0.5px solid var(--dsw-alias-border-l4);
-        border-radius: var(--dsw-radius-lg, 13px);
-        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
-        padding: 12px 14px;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-      .fiam-launcher-metrics-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 12px;
-      }
-      .fiam-launcher-metric {
+        border-radius: var(--dsw-radius-md, 8px);
         display: flex;
         flex-direction: column;
         gap: 3px;
         min-width: 0;
       }
-      .fiam-launcher-metric-label {
-        font-size: 11px;
-        color: var(--dsw-alias-label-secondary);
-        line-height: 1.3;
-      }
-      .fiam-launcher-metric-value {
-        font-size: 13.5px;
-        font-weight: 700;
-        font-variant-numeric: tabular-nums;
-        color: var(--dsw-alias-label-primary);
-        line-height: 1.3;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .fiam-launcher-device-row {
+      .fiam-launcher-identity-row {
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        gap: 8px;
-        padding-top: 8px;
-        border-top: 0.5px solid var(--dsw-alias-border-l4);
-        font: var(--dsw-font-xxs-12);
+        gap: 5px;
+        min-width: 0;
+        font-size: 10.5px;
         line-height: 1.35;
-        min-width: 0;
-      }
-      .fiam-launcher-menu-actions-card {
-        background: var(--dsw-alias-bg-layer-1);
-        border: 0.5px solid var(--dsw-alias-border-l4);
-        border-radius: var(--dsw-radius-lg, 13px);
-        box-shadow: 0 1px 2px color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
-        padding: 6px;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-      }
-      .fiam-launcher-menu-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 8px;
-        font: var(--dsw-font-xxs-12);
-        line-height: 1.4;
-        min-width: 0;
-      }
-      .fiam-launcher-menu-label {
         color: var(--dsw-alias-label-secondary);
-        flex-shrink: 0;
-        white-space: nowrap;
       }
-      .fiam-launcher-menu-value {
+      .fiam-launcher-identity-icon {
+        flex-shrink: 0;
+        color: var(--dsw-alias-label-tertiary);
+      }
+      .fiam-launcher-identity-value {
         font-weight: 500;
         font-variant-numeric: tabular-nums;
-        color: var(--dsw-alias-label-primary);
-        text-align: right;
+        color: var(--dsw-alias-label-secondary);
+        text-align: left;
         min-width: 0;
+        max-width: 100%;
+        letter-spacing: -0.01em;
+        flex: 1;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      .fiam-launcher-menu-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
       }
       .fiam-launcher-menu-divider {
         height: 0.5px;
-        margin: 4px 10px;
+        margin: 4px 4px;
         background: var(--dsw-alias-border-l4);
       }
       .fiam-launcher-menu-item {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
         width: 100%;
         box-sizing: border-box;
-        padding: 9px 10px;
+        padding: 7px 9px;
         border: none;
         background: transparent;
-        border-radius: var(--dsw-radius-md, 9px);
+        border-radius: var(--dsw-radius-md, 8px);
         color: var(--dsw-alias-label-primary);
         font: var(--dsw-font-xs-13);
+        font-size: 12.5px;
         font-weight: 500;
         cursor: pointer;
         text-align: left;
@@ -1938,10 +1905,18 @@ window.__ModuleLoader__.load({
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 400;
         color: var(--dsw-alias-label-tertiary);
         flex-shrink: 0;
+        max-width: 84px;
+        min-width: 0;
+      }
+      .fiam-launcher-item-meta > span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .fiam-launcher-item-icon {
         display: flex;
@@ -2312,7 +2287,7 @@ window.__ModuleLoader__.load({
         if (choice.startsWith(CUSTOM_AVATAR_PREFIX)) {
           const dataUrl = choice.slice(CUSTOM_AVATAR_PREFIX.length);
           if (isValidCustomAvatarDataUrl(dataUrl)) {
-            return { id: 'custom', kind: 'custom', label: '自定义图片', src: dataUrl, choice };
+            return { id: 'custom', kind: 'custom', short: '自定义', label: '自定义图片', src: dataUrl, choice };
           }
         }
         if (choice.startsWith('preset:')) {
@@ -2791,13 +2766,18 @@ window.__ModuleLoader__.load({
       return fallback;
     }
 
-    /** 浮层头部身份展示名：同时有姓名与工号时展示「姓名（工号）」，否则回退主身份名。 */
-    function identityHeaderName(view, fallback = '企业账号') {
-      const fields = identityFields(view);
-      if (fields?.name && fields?.workNo && fields.name !== fields.workNo) {
-        return `${fields.name}（${fields.workNo}）`;
-      }
-      return identityPrimaryName(view, fallback);
+    const DEPARTMENT_LEVEL_SEP_RE = /[/\\>›→|｜·]+|\s+[-–—]+\s+|(?<=[\u4e00-\u9fff）)])[-–—]+(?=[\u4e00-\u9fff])/u;
+
+    /** 部门展示只取最后一层（二级部）：若 IAM 返回多级串联路径，保留末级部门名，避免窄菜单溢出或截断。 */
+    function formatLeafDepartment(raw) {
+      if (typeof raw !== 'string') return '';
+      const trimmed = raw.trim();
+      if (!trimmed) return '';
+      const segments = trimmed
+        .split(DEPARTMENT_LEVEL_SEP_RE)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      return segments.length > 0 ? segments[segments.length - 1] : trimmed;
     }
 
     /** 菜单信息区明细行：只列已采集到的字段，没有就不渲染这一段。 */
@@ -2806,7 +2786,11 @@ window.__ModuleLoader__.load({
       if (!fields) return [];
       return IDENTITY_FIELD_LABELS
         .filter(([key]) => fields[key])
-        .map(([key, label]) => ({ key, label, value: fields[key] }));
+        .map(([key, label]) => ({
+          key,
+          label,
+          value: key === 'department' ? formatLeafDepartment(fields[key]) : fields[key],
+        }));
     }
 
     /** 收起态 tooltip 与无障碍名称里附带的明细。 */
@@ -6765,19 +6749,35 @@ window.__ModuleLoader__.load({
     }
     function IamLauncherMenu(props) {
       const {
-        view, onCopyDiagnostics, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose,
+        view, onSignOut, confirmSignOut, signingOut, notice, openSettings, onClose,
         menuRef, menuStyle,
         avatarSpec, avatarPickerOpen, avatarError, avatarUploading, avatarDragging, avatarFileInputRef,
+        hoveredAvatarLabel, onHoverAvatar,
         onToggleAvatarPicker, onSelectAvatar, onRandomAvatar, onUploadAvatarFile,
         onTriggerAvatarUpload, onAvatarDragOver, onAvatarDragLeave, onAvatarDrop,
       } = props;
       const isSignedIn = deriveSessionUi(view).ready;
+      const fields = identityFields(view);
       const principalName = identityPrimaryName(view);
-      const headerName = identityHeaderName(view);
-      // 菜单头部已直接展示「姓名（工号）」，明细区去掉「姓名」与独立「工号」行。
-      const identityRows = identityDetailRows(view).filter(
-        (row) => row.key !== 'workNo' && !(row.key === 'name' && row.value === principalName),
+      const showWorkNoBadge = Boolean(isSignedIn && fields?.name && fields?.workNo && fields.name !== fields.workNo);
+      const rawDepartment = isSignedIn && fields?.department ? fields.department : '';
+      const department = formatLeafDepartment(rawDepartment);
+      // 姓名、工号与部门已融合在头部展示，补充信息块仅保留邮箱与 OA 账号。
+      const extraIdentityRows = identityDetailRows(view).filter(
+        (row) => row.key === 'email' || row.key === 'oaAccount',
       );
+      const uploadLabel = avatarUploading
+        ? '正在处理图片…'
+        : (avatarSpec?.kind === 'custom' ? '更换自定义图片' : '上传自定义图片');
+      const uploadShortLabel = avatarUploading
+        ? '处理中…'
+        : (avatarSpec?.kind === 'custom' ? '更换' : '上传');
+      const captionTitle = avatarDragging
+        ? '松开设为当前头像'
+        : (hoveredAvatarLabel || avatarSpec?.label || '默认头像');
+      const captionHint = avatarDragging
+        ? '松开即可上传'
+        : (avatarSpec?.kind === 'custom' ? '自定义' : '支持拖入图片');
 
       // Professional Feather/Lucide-style micro SVGs
       const avatarGridSvg = h('svg', {
@@ -6794,12 +6794,17 @@ window.__ModuleLoader__.load({
         h('circle', { cx: 8, cy: 8, r: 2.5 }),
         h('path', { d: 'M13.2 9.8l-.9-.5c-.1-.1-.2-.2-.2-.4.1-.4.1-.7 0-1.1 0-.2.1-.3.2-.4l.9-.5c.4-.2.5-.7.3-1.1l-.8-1.4c-.2-.4-.7-.5-1.1-.3l-.9.5c-.2.1-.3.1-.5 0-.3-.2-.7-.4-1.1-.5-.2 0-.3-.2-.3-.3l-.1-1c0-.4-.4-.8-.9-.8H6.8c-.5 0-.9.4-.9.8l-.1 1c0 .2-.1.3-.3.3-.4.1-.8.3-1.1.5-.2.1-.3.1-.5 0l-.9-.5c-.4-.2-.9-.1-1.1.3l-.8 1.4c-.2.4-.1.9.3 1.1l.9.5c.1.1.2.2.2.4 0 .4-.1.7 0 1.1 0 .2-.1.3-.2.4l-.9.5c-.4.2-.5.7-.3 1.1l.8 1.4c.2.4.7.5 1.1.3l.9-.5c.2-.1.3-.1.5 0 .3.2.7.4 1.1.5.2 0 .3.2.3.3l.1 1c0 .4.4.8.9.8h1.6c.5 0 .9-.4.9-.8l.1-1c0-.2.1-.3.3-.3.4-.1.8-.3 1.1-.5.2-.1.3-.1.5 0l.9.5c.4.2.9.1 1.1-.3l.8-1.4c.2-.4.1-.9-.3-1.1z' })
       );
-
-      const copySvg = h('svg', {
-        viewBox: '0 0 16 16', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', className: 'fiam-launcher-item-icon',
+      const emailSvg = h('svg', {
+        viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', className: 'fiam-launcher-identity-icon', 'aria-hidden': 'true',
       },
-        h('rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.5 }),
-        h('path', { d: 'M3.5 10.5h-1a1 1 0 01-1-1v-6a1 1 0 011-1h6a1 1 0 011 1v1' })
+        h('rect', { x: 2, y: 3.5, width: 12, height: 9, rx: 1.5 }),
+        h('path', { d: 'M2.5 4.5L8 8.8l5.5-4.3' }),
+      );
+      const accountSvg = h('svg', {
+        viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', className: 'fiam-launcher-identity-icon', 'aria-hidden': 'true',
+      },
+        h('circle', { cx: 8, cy: 5.5, r: 2.3 }),
+        h('path', { d: 'M3.5 13c.7-2.2 2.4-3.3 4.5-3.3s3.8 1.1 4.5 3.3' }),
       );
 
       const logoutSvg = h('svg', {
@@ -6809,12 +6814,6 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M10.5 11l3-3-3-3M13.5 8H6' })
       );
 
-      const dotSvg = (color) => h('span', {
-        style: {
-          display: 'inline-block', width: 6, height: 6, borderRadius: '50%', backgroundColor: color, flexShrink: 0,
-        },
-      });
-
       return h('div', {
         ref: menuRef,
         className: 'fiam-launcher-menu forge-iam-ui',
@@ -6823,7 +6822,7 @@ window.__ModuleLoader__.load({
         'aria-label': '企业身份与控制台',
         onClick: (e) => e.stopPropagation(),
       },
-        // 卡片 1：顶部身份卡（参考 WorkBuddy 分层头部）
+        // 一体化身份头部（工号徽章与部门次行直接融入）
         h('div', { className: 'fiam-launcher-menu-header' },
           isSignedIn ? h('button', {
             type: 'button',
@@ -6832,37 +6831,46 @@ window.__ModuleLoader__.load({
             'aria-label': '设置头像',
             onClick: onToggleAvatarPicker,
           },
-            h(UserMosaicAvatar, { spec: avatarSpec, size: 42, circle: true }),
+            h(UserMosaicAvatar, { spec: avatarSpec, size: 38, circle: true }),
             h('span', { className: 'fiam-launcher-header-edit-dot', 'aria-hidden': 'true' },
-              h('svg', { viewBox: '0 0 16 16', width: 9, height: 9, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
+              h('svg', { viewBox: '0 0 16 16', width: 8.5, height: 8.5, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
                 h('path', { d: 'M11.2 2.8l2 2L5.8 12.2l-2.6.6.6-2.6z' }),
               ),
             ),
           ) : null,
           h('div', { className: 'fiam-launcher-menu-userinfo' },
-            h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? headerName : '企业账号' },
-              isSignedIn ? headerName : '企业账号'),
-            h('div', { className: 'fiam-launcher-menu-subtitle' },
-              dotSvg(isSignedIn ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-tertiary)'),
-              h('span', null, isSignedIn ? '小原守护 · 企业账号已登录' : '小原守护 · 未登录企业账号'),
+            h('div', { className: 'fiam-launcher-menu-name-row' },
+              h('div', { className: 'fiam-launcher-menu-username', title: isSignedIn ? principalName : '企业账号' },
+                isSignedIn ? principalName : '企业账号'),
+              showWorkNoBadge ? h('span', { className: 'fiam-launcher-workno-badge', title: fields.workNo }, fields.workNo) : null,
+            ),
+            h('div', {
+              className: 'fiam-launcher-menu-subtitle',
+              title: isSignedIn && rawDepartment ? `企业账号已登录 · ${rawDepartment}` : undefined,
+            },
+              h('span', {
+                className: `fiam-launcher-menu-subtitle-dot${isSignedIn ? ' is-signed-in' : ''}`,
+                'aria-hidden': 'true',
+              }),
+              department
+                ? h('span', { className: 'fiam-launcher-menu-dept', title: rawDepartment }, department)
+                : h('span', { className: 'fiam-launcher-menu-subtitle-text' }, isSignedIn ? '企业账号已登录' : '未登录企业账号'),
             ),
           ),
-          isSignedIn && avatarSpec?.label ? h('button', {
-            type: 'button',
-            className: 'fiam-launcher-zodiac-pill',
-            title: '点击展开设置头像',
-            onClick: onToggleAvatarPicker,
-          }, avatarSpec.label) : null,
         ),
-        // 已采集到的身份明细；只列实际拿到的其余字段（工号已并入头部），未登录或为空时整段不渲染。
-        isSignedIn && identityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
-          ...identityRows.map((row) => h('div', { className: 'fiam-launcher-menu-row', key: row.key },
-            h('span', { className: 'fiam-launcher-menu-label' }, row.label),
-            h('span', { className: 'fiam-launcher-identity-value', title: row.value }, row.value),
-          )),
+        // 补充联系方式（仅在采集到邮箱或 OA 账号时渲染紧凑图标块）
+        isSignedIn && extraIdentityRows.length > 0 ? h('div', { className: 'fiam-launcher-identity-section' },
+          ...extraIdentityRows.map((row) => {
+            const displayValue = row.key === 'oaAccount' ? `OA: ${row.value}` : row.value;
+            return h('div', { className: 'fiam-launcher-identity-row', key: row.key },
+              row.key === 'email' ? emailSvg : accountSvg,
+              h('span', { className: 'fiam-launcher-identity-value', title: row.value }, displayValue),
+            );
+          }),
         ) : null,
-        // 卡片 3：分组功能菜单卡
-        h('div', { className: 'fiam-launcher-menu-actions-card' },
+        h('div', { className: 'fiam-launcher-menu-divider', 'aria-hidden': 'true' }),
+        // 单层功能菜单区
+        h('div', { className: 'fiam-launcher-menu-actions' },
           isSignedIn ? h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
@@ -6872,7 +6880,7 @@ window.__ModuleLoader__.load({
             avatarGridSvg,
             h('span', { className: 'fiam-launcher-item-label' }, '设置头像'),
             h('span', { className: 'fiam-launcher-item-meta' },
-              h('span', null, avatarSpec?.label || '默认头像'),
+              h('span', null, avatarSpec?.short || avatarSpec?.label || '默认'),
               h('svg', {
                 viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
                 strokeLinecap: 'round', strokeLinejoin: 'round',
@@ -6902,21 +6910,9 @@ window.__ModuleLoader__.load({
                 if (file) onUploadAvatarFile?.(file);
               },
             }),
-            h('div', { className: 'fiam-avatar-preview-bar' },
-              h('div', { className: 'fiam-avatar-preview-thumb', 'aria-hidden': 'true' },
-                h(UserMosaicAvatar, { spec: avatarSpec, size: 44 }),
-              ),
-              h('div', { className: 'fiam-avatar-preview-meta' },
-                h('div', { className: 'fiam-avatar-preview-title-row' },
-                  h('span', { className: 'fiam-avatar-preview-title' }, avatarSpec?.label || '默认头像'),
-                  avatarSpec?.isDefault ? h('span', { className: 'fiam-avatar-preview-badge' }, '默认生肖')
-                    : avatarSpec?.kind === 'custom' ? h('span', { className: 'fiam-avatar-preview-badge' }, '自定义')
-                      : avatarSpec?.kind === 'seed' ? h('span', { className: 'fiam-avatar-preview-badge' }, '随机生肖')
-                        : h('span', { className: 'fiam-avatar-preview-badge' }, '生肖预设'),
-                ),
-                h('span', { className: 'fiam-avatar-preview-hint' },
-                  avatarDragging ? '松开即可设为当前头像' : '支持生肖头像、随机或拖入图片'),
-              ),
+            h('div', { className: 'fiam-avatar-caption-row' },
+              h('span', { className: 'fiam-avatar-caption-title' }, captionTitle),
+              h('span', { className: 'fiam-avatar-caption-hint' }, captionHint),
             ),
             h('div', { className: 'fiam-avatar-grid' },
               ...MOSAIC_AVATAR_PRESETS.map((preset) => {
@@ -6926,57 +6922,67 @@ window.__ModuleLoader__.load({
                   key: preset.id,
                   type: 'button',
                   className: `fiam-avatar-option${active ? ' is-active' : ''}`,
+                  'data-zodiac-short': preset.short,
                   title: `${preset.label} · ${preset.blessing}`,
                   'aria-label': `选择头像：${preset.label}`,
                   'aria-pressed': active,
                   disabled: Boolean(avatarUploading),
+                  onMouseEnter: () => onHoverAvatar?.(preset.label),
+                  onMouseLeave: () => onHoverAvatar?.(null),
+                  onFocus: () => onHoverAvatar?.(preset.label),
+                  onBlur: () => onHoverAvatar?.(null),
                   onClick: () => onSelectAvatar?.(choice),
                 },
-                  h(UserMosaicAvatar, { spec: preset, size: 38 }),
-                  h('span', { className: 'fiam-avatar-option-label' }, preset.short),
+                  h(UserMosaicAvatar, { spec: preset, size: 28 }),
                   active ? h('span', { className: 'fiam-avatar-option-check', 'aria-hidden': 'true' },
-                    h('svg', { viewBox: '0 0 12 12', width: 8, height: 8, fill: 'none', stroke: 'currentColor', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                    h('svg', { viewBox: '0 0 12 12', width: 7.5, height: 7.5, fill: 'none', stroke: 'currentColor', strokeWidth: 2.3, strokeLinecap: 'round', strokeLinejoin: 'round' },
                       h('path', { d: 'M2.5 6.2L5 8.7L9.5 3.5' }),
                     ),
                   ) : null,
                 );
               }),
             ),
-            h('button', {
-              type: 'button',
-              className: 'fiam-avatar-upload-btn',
-              disabled: Boolean(avatarUploading),
-              onClick: onTriggerAvatarUpload,
-            },
-              h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
-                h('path', { d: 'M8 10.5V3.5M5.2 6.2L8 3.4l2.8 2.8' }),
-                h('path', { d: 'M2.5 11.2v1.3a1 1 0 001 1h9a1 1 0 001-1v-1.3' }),
-              ),
-              h('span', null, avatarUploading ? '正在处理图片…' : (avatarSpec?.kind === 'custom' ? '更换自定义图片' : '上传自定义图片')),
-            ),
             h('div', { className: 'fiam-avatar-picker-actions' },
               h('button', {
                 type: 'button',
-                className: 'fiam-avatar-picker-btn',
+                className: 'fiam-avatar-upload-btn',
+                title: uploadLabel,
+                'aria-label': uploadLabel,
                 disabled: Boolean(avatarUploading),
-                onClick: onRandomAvatar,
+                onClick: onTriggerAvatarUpload,
               },
-                h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
-                  h('path', { d: 'M11.5 2.5h2v2M2.5 11.5h2.2l5.8-7H13.5M11.5 13.5h2v-2M2.5 4.5h2.2l1.6 2M9.2 9.8l1.3 1.7H13.5' }),
+                h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                  h('path', { d: 'M8 10.5V3.5M5.2 6.2L8 3.4l2.8 2.8' }),
+                  h('path', { d: 'M2.5 11.2v1.3a1 1 0 001 1h9a1 1 0 001-1v-1.3' }),
                 ),
-                h('span', null, '随机换一个'),
+                h('span', null, uploadShortLabel),
               ),
               h('button', {
                 type: 'button',
                 className: 'fiam-avatar-picker-btn',
+                title: '随机换一个',
+                'aria-label': '随机换一个',
+                disabled: Boolean(avatarUploading),
+                onClick: onRandomAvatar,
+              },
+                h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                  h('path', { d: 'M11.5 2.5h2v2M2.5 11.5h2.2l5.8-7H13.5M11.5 13.5h2v-2M2.5 4.5h2.2l1.6 2M9.2 9.8l1.3 1.7H13.5' }),
+                ),
+                h('span', null, '随机'),
+              ),
+              h('button', {
+                type: 'button',
+                className: 'fiam-avatar-picker-btn',
+                title: '恢复默认',
+                'aria-label': '恢复默认',
                 disabled: Boolean(avatarSpec?.isDefault || avatarUploading),
                 onClick: () => onSelectAvatar?.(null),
               },
-                h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
+                h('svg', { viewBox: '0 0 16 16', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true' },
                   h('path', { d: 'M3.2 7.5A4.8 4.8 0 118 12.8a4.7 4.7 0 01-3.3-1.4' }),
                   h('path', { d: 'M3.2 4.2v3.3h3.3' }),
                 ),
-                h('span', null, '恢复默认'),
+                h('span', null, '默认'),
               ),
             ),
             avatarError ? h('div', { className: 'fiam-avatar-picker-feedback', role: 'alert' }, avatarError) : null,
@@ -6985,7 +6991,6 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'fiam-launcher-menu-item',
             onClick: () => { onClose(); openSettings('forge-my-stats'); },
           }, h(StatsIcon, { size: 15 }), h('span', { className: 'fiam-launcher-item-label' }, statsLabel)) : null,
-          isSignedIn ? h('div', { className: 'fiam-launcher-menu-divider', 'aria-hidden': 'true' }) : null,
           h('button', {
             type: 'button',
             className: 'fiam-launcher-menu-item',
@@ -6994,11 +6999,6 @@ window.__ModuleLoader__.load({
               if (openSettings) openSettings();
             },
           }, settingsSvg, h('span', { className: 'fiam-launcher-item-label' }, '进入企业设置')),
-          h('button', {
-            type: 'button',
-            className: 'fiam-launcher-menu-item',
-            onClick: onCopyDiagnostics,
-          }, copySvg, h('span', { className: 'fiam-launcher-item-label' }, '复制排障诊断信息')),
           isSignedIn ? h('div', { className: 'fiam-launcher-menu-divider', 'aria-hidden': 'true' }) : null,
           isSignedIn ? h('button', {
             type: 'button',
@@ -7011,7 +7011,7 @@ window.__ModuleLoader__.load({
           role: 'status',
           'aria-live': 'polite',
           className: `fiam-notice ${/失败|无法|请/.test(notice) ? 'fiam-notice-warn' : 'fiam-notice-success'}`,
-          style: { width: '100%', boxSizing: 'border-box', justifyContent: 'center' },
+          style: { marginTop: 6, width: '100%', boxSizing: 'border-box', justifyContent: 'center' },
         }, notice) : null,
       );
     }
@@ -7025,6 +7025,7 @@ window.__ModuleLoader__.load({
       };
       const [menuOpen, setMenuOpen] = React.useState(false);
       const [avatarPickerOpen, setAvatarPickerOpen] = React.useState(false);
+      const [hoveredAvatarLabel, setHoveredAvatarLabel] = React.useState(null);
       const [avatarMap, setAvatarMap] = React.useState(() => clientStore.avatar.read());
       const avatarMapRef = React.useRef(avatarMap);
       const [avatarError, setAvatarError] = React.useState('');
@@ -7094,6 +7095,7 @@ window.__ModuleLoader__.load({
         if (isSignedIn) return;
         setMenuOpen(false);
         setAvatarPickerOpen(false);
+        setHoveredAvatarLabel(null);
         setConfirmSignOut(false);
       }, [isSignedIn]);
 
@@ -7104,27 +7106,36 @@ window.__ModuleLoader__.load({
           const rect = rootRef.current.getBoundingClientRect();
           const vw = window.innerWidth || 1280;
           const vh = window.innerHeight || 800;
-          const margin = 12;
-          const menuWidth = Math.min(356, Math.max(240, vw - margin * 2));
+          const edgeMargin = 4;
+          const verticalMargin = 12;
           if (wide) {
-            const left = Math.max(margin, Math.min(rect.left, vw - menuWidth - margin));
-            const bottom = Math.max(margin, vh - rect.top + 10);
-            const maxHeight = Math.max(220, vh - bottom - margin);
-            setMenuStyle({ left, bottom, maxHeight });
+            const measuredWidth = Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 248;
+            const width = Math.min(Math.max(200, vw - edgeMargin * 2), Math.max(208, Math.round(measuredWidth)));
+            const left = Math.max(edgeMargin, Math.min(Math.round(rect.left), vw - width - edgeMargin));
+            const bottom = Math.max(verticalMargin, Math.round(vh - rect.top + 8));
+            const maxHeight = Math.max(220, vh - bottom - verticalMargin);
+            setMenuStyle({ left, bottom, width, maxHeight });
           } else {
-            const left = Math.max(margin, Math.min(rect.right + 10, vw - menuWidth - margin));
-            const bottom = Math.max(margin, vh - rect.bottom);
-            const maxHeight = Math.max(220, vh - bottom - margin);
-            setMenuStyle({ left, bottom, maxHeight });
+            const width = Math.min(Math.max(200, vw - verticalMargin * 2), 248);
+            const left = Math.max(verticalMargin, Math.min(Math.round(rect.right + 10), vw - width - verticalMargin));
+            const bottom = Math.max(verticalMargin, Math.round(vh - rect.bottom));
+            const maxHeight = Math.max(220, vh - bottom - verticalMargin);
+            setMenuStyle({ left, bottom, width, maxHeight });
           }
         };
         updateMenuPosition();
+        let resizeObserver = null;
+        if (typeof ResizeObserver === 'function' && rootRef.current) {
+          resizeObserver = new ResizeObserver(updateMenuPosition);
+          resizeObserver.observe(rootRef.current);
+        }
         const onDocClick = (e) => {
           const inRoot = rootRef.current?.contains?.(e.target);
           const inMenu = menuRef.current?.contains?.(e.target);
           if (!inRoot && !inMenu) {
             setMenuOpen(false);
             setAvatarPickerOpen(false);
+            setHoveredAvatarLabel(null);
             setConfirmSignOut(false);
           }
         };
@@ -7132,6 +7143,7 @@ window.__ModuleLoader__.load({
           if (e.key === 'Escape') {
             setMenuOpen(false);
             setAvatarPickerOpen(false);
+            setHoveredAvatarLabel(null);
             setConfirmSignOut(false);
             mainBtnRef.current?.focus?.();
           }
@@ -7145,6 +7157,7 @@ window.__ModuleLoader__.load({
           window.addEventListener('scroll', updateMenuPosition, true);
         }
         return () => {
+          resizeObserver?.disconnect?.();
           if (typeof document !== 'undefined') {
             document.removeEventListener('mousedown', onDocClick);
             document.removeEventListener('keydown', onKey);
@@ -7169,18 +7182,8 @@ window.__ModuleLoader__.load({
           return;
         }
         setMenuOpen((current) => !current);
+        setHoveredAvatarLabel(null);
         setConfirmSignOut(false);
-      };
-
-      const onCopyDiagnostics = async (e) => {
-        e?.stopPropagation();
-        const payload = diagnosticSnapshot({ phase: 'ready', view });
-        try {
-          await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
-          showNotice('脱敏诊断信息已复制', 2500);
-        } catch {
-          showNotice('复制失败', 2000);
-        }
       };
 
       const onSignOut = async (e) => {
@@ -7195,6 +7198,7 @@ window.__ModuleLoader__.load({
           if (result.ok) {
             setView(result.body?.view ?? null);
             setMenuOpen(false);
+            setHoveredAvatarLabel(null);
             setConfirmSignOut(false);
             // The catalogue cache is per person; a launcher sign-out is the
             // shortcut people use, so it must clear it exactly like the panel's.
@@ -7318,7 +7322,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'fiam-launcher-title', title: isSignedIn ? principalName : undefined },
               isSignedIn ? principalName : '企业账号'),
             // 副标题只显示登录状态（issue #1112）：工号·部门摘要与明细区重复，不再展示。
-            h('span', { className: 'fiam-launcher-subtitle' }, status.label),
+            h('span', { className: 'fiam-launcher-subtitle', title: status.label }, status.label),
           ) : null,
         ),
         wide ? h('span', { className: 'fiam-launcher-sep', 'aria-hidden': 'true' }) : null,
@@ -7343,7 +7347,6 @@ window.__ModuleLoader__.load({
             view,
             menuRef,
             menuStyle,
-            onCopyDiagnostics,
             onSignOut,
             confirmSignOut,
             signingOut,
@@ -7355,7 +7358,9 @@ window.__ModuleLoader__.load({
             avatarUploading,
             avatarDragging,
             avatarFileInputRef,
-            onToggleAvatarPicker: () => { setAvatarError(''); setAvatarDragging(false); setAvatarPickerOpen((open) => !open); },
+            hoveredAvatarLabel,
+            onHoverAvatar: setHoveredAvatarLabel,
+            onToggleAvatarPicker: () => { setAvatarError(''); setAvatarDragging(false); setHoveredAvatarLabel(null); setAvatarPickerOpen((open) => !open); },
             onSelectAvatar,
             onRandomAvatar,
             onUploadAvatarFile,
@@ -7363,7 +7368,7 @@ window.__ModuleLoader__.load({
             onAvatarDragOver,
             onAvatarDragLeave,
             onAvatarDrop,
-            onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); setAvatarError(''); setAvatarDragging(false); },
+            onClose: () => { setMenuOpen(false); setAvatarPickerOpen(false); setHoveredAvatarLabel(null); setAvatarError(''); setAvatarDragging(false); },
           });
           if (typeof document !== 'undefined' && document.body) {
             let portal = null;

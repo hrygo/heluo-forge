@@ -98,45 +98,58 @@ test('全部字段缺失时回退到占位文案，不渲染空的身份明细�
   assert.equal(find(tree, (node) => node.props?.className === 'fiam-launcher-identity-section'), undefined);
 });
 
-test('展开菜单头部合并展示姓名与工号，明细区去掉姓名与独立工号行，未采集字段不出现', async (t) => {
+test('展开菜单头部以徽章区分姓名与工号，仅采集邮箱/OA 时才渲染补充联系块', async (t) => {
   const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', email: EMAIL } }));
   const menu = openMenuTree(panel);
   const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
-  assert.match(panel.text(header), /张三（A0001）/);
+  const username = find(header, (node) => node.props?.className === 'fiam-launcher-menu-username');
+  const badge = find(header, (node) => node.props?.className === 'fiam-launcher-workno-badge');
+  assert.equal(panel.text(username), '张三');
+  assert.equal(panel.text(badge), 'A0001');
+  assert.doesNotMatch(panel.text(header), /张三（A0001）|小原守护/);
   const section = identitySection(menu);
-  assert.ok(section, '有其余画像字段时应渲染明细区');
+  assert.ok(section, '有邮箱或 OA 账号时应渲染紧凑联系块');
   const text = panel.text(section);
-  // 姓名与工号已在菜单头部合并展示，明细区不得出现独立工号行或重复姓名。
-  assert.doesNotMatch(text, /姓名|张三|工号|A0001/);
-  assert.match(text, /邮箱/);
+  // 姓名与工号已在菜单头部展示，联系块不得出现重复姓名、工号或标签。
+  assert.doesNotMatch(text, /姓名|张三|工号|A0001|邮箱/);
   assert.match(text, EMAIL_RE);
-  // 没有采集到的字段既不留空行也不显示标签。
-  assert.doesNotMatch(text, /部门|OA 账号/);
+  // 没有采集到的字段不出现。
+  assert.doesNotMatch(text, /部门|OA/);
 });
 
-test('仅有姓名与工号且无其余明细字段时，头部展示姓名（工号）且不渲染独立身份明细区', async (t) => {
+test('仅有姓名与工号且无补充联系字段时，头部以徽章展示工号且不渲染补充联系块', async (t) => {
   const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: '001234' } }));
   const menu = openMenuTree(panel);
   const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
-  assert.match(panel.text(header), /张三（001234）/);
+  assert.equal(panel.text(find(header, (node) => node.props?.className === 'fiam-launcher-menu-username')), '张三');
+  assert.equal(panel.text(find(header, (node) => node.props?.className === 'fiam-launcher-workno-badge')), '001234');
   assert.equal(identitySection(menu), undefined);
 
   const onlyWorkNo = await launcher(t, baseView({ identity: { workNo: 'E1001' } }));
   const onlyWorkNoMenu = openMenuTree(onlyWorkNo);
   const onlyWorkNoHeader = find(onlyWorkNoMenu, (node) => node.props?.className === 'fiam-launcher-menu-header');
-  assert.match(onlyWorkNo.text(onlyWorkNoHeader), /E1001/);
-  assert.doesNotMatch(onlyWorkNo.text(onlyWorkNoHeader), /E1001（E1001）/);
+  assert.equal(panel.text(find(onlyWorkNoHeader, (node) => node.props?.className === 'fiam-launcher-menu-username')), 'E1001');
+  assert.equal(find(onlyWorkNoHeader, (node) => node.props?.className === 'fiam-launcher-workno-badge'), undefined);
   assert.equal(identitySection(onlyWorkNoMenu), undefined);
 });
 
-test('明细区不再展示部门路径，即使已采集（#1112）', async (t) => {
+test('部门融入头部次行且不展示部门路径，补充联系块仅展示邮箱与 OA 账号（#1112）', async (t) => {
   const panel = await launcher(t, baseView({ identity: { ...fullIdentity } }));
-  const text = panel.text(identitySection(openMenuTree(panel)));
-  assert.match(text, /部门审计部/);
-  // 部门路径无论是否采集到都不渲染（#1112）。
-  assert.doesNotMatch(text, /部门路径|示例集团/);
-  // IAM 没有岗位声明，界面不得出现岗位行。
-  assert.doesNotMatch(text, /岗位/);
+  const menu = openMenuTree(panel);
+  const header = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-header');
+  const dept = find(header, (node) => node.props?.className === 'fiam-launcher-menu-dept');
+  assert.ok(dept, '采集到部门时应直接融入头部次行');
+  assert.equal(panel.text(dept), '审计部');
+  assert.equal(dept.props.title, '审计部');
+  assert.doesNotMatch(panel.text(header), /小原守护|示例集团|部门路径/);
+
+  const section = identitySection(menu);
+  assert.ok(section, '有邮箱与 OA 账号时应渲染补充联系块');
+  const text = panel.text(section);
+  assert.match(text, EMAIL_RE);
+  assert.match(text, /OA: zhangsan/);
+  // 姓名、工号与部门已在头部展示，部门路径无论是否采集到都不渲染（#1112）。
+  assert.doesNotMatch(text, /姓名|张三|工号|A0001|审计部|部门路径|示例集团|岗位/);
 });
 
 test('收起态把身份明细放进 tooltip 与无障碍名称', async (t) => {
@@ -235,6 +248,40 @@ test('只有工号没有姓名时，主标题回退工号，副标题不展示�
   assert.doesNotMatch(panel.text(subtitle), /A0001|审计部/);
 });
 
+test('多级部门名称仅提取最后一层（二级部）展示，且不误拆含 ASCII 连字符或括号的单级部门', async (t) => {
+  const splitCases = [
+    ['示例集团/示例研发中心/智能研发部', '智能研发部'],
+    ['/示例集团/研发中心/平台部/', '平台部'],
+    ['示例研发中心·智能研发部', '智能研发部'],
+    ['示例研发中心-智能研发部', '智能研发部'],
+    ['示例研发中心（总部）-智能研发部', '智能研发部'],
+    ['示例研发中心 - 智能研发部', '智能研发部'],
+    ['示例研发中心——智能研发部', '智能研发部'],
+    ['示例集团 > 研发中心 > 审计部', '审计部'],
+    ['示例集团\\研发中心\\数据智能部', '数据智能部'],
+    ['研发中心｜风控部', '风控部'],
+    ['AI-平台部', 'AI-平台部'],
+    ['研发一部-A组', '研发一部-A组'],
+    ['科技开发部（一区）', '科技开发部（一区）'],
+    ['///', '///'],
+  ];
+  for (const [raw, expected] of splitCases) {
+    const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', department: raw } }));
+    const menu = openMenuTree(panel);
+    const dept = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-dept');
+    assert.ok(dept, `应渲染部门节点: ${raw}`);
+    assert.equal(panel.text(dept), expected, `展示文案应取最后一层二级部: ${raw}`);
+    assert.equal(dept.props.title, raw, `title 应保留原始部门串: ${raw}`);
+  }
+
+  const rail = await launcher(t, baseView({
+    identity: { name: '张三', workNo: 'A0001', department: '示例研发中心/智能研发部' },
+  }), { wide: false });
+  const railBtn = launcherButton(rail.render());
+  assert.match(railBtn.props.title, /部门 智能研发部/);
+  assert.doesNotMatch(railBtn.props.title, /示例研发中心/);
+});
+
 test('长文本走省略排版且不撑破布局', async (t) => {
   const longDepartment = `${'示例集团/'.repeat(40)}审计部`;
   const panel = await launcher(t, baseView({ identity: { name: '张三', workNo: 'A0001', department: longDepartment } }));
@@ -245,10 +292,42 @@ test('长文本走省略排版且不撑破布局', async (t) => {
   const subtitle = find(tree, (node) => node.props?.className === 'fiam-launcher-subtitle');
   assert.match(panel.text(subtitle), /^已登录/);
   assert.doesNotMatch(panel.text(subtitle), /A0001|审计部/);
-  // 长部门名进明细区，整条以 title 兜底，悬停可看全称。
-  const value = find(identitySection(openMenuTree(panel)), (node) => node.props?.className === 'fiam-launcher-identity-value'
+  // 多级长部门名只展示最后一层（审计部），整条以 title 兜底。
+  const menu = openMenuTree(panel);
+  const dept = find(menu, (node) => node.props?.className === 'fiam-launcher-menu-dept'
     && node.props?.title === longDepartment);
-  assert.ok(value, '明细值应带完整内容的 title');
+  assert.ok(dept, '头部部门次行应带完整内容的 title');
+  assert.equal(panel.text(dept), '审计部');
+  assert.equal(identitySection(menu), undefined, '仅姓名/工号/部门时不应渲染空补充联系块');
+
+  // 单级超长二级部（无分隔符）完整保留并带 title，交由样式最多 2 行折行与省略。
+  const longLeafDepartment = '人工智能大模型工程化与平台创新治理综合研发部';
+  const leafPanel = await launcher(t, baseView({
+    identity: { name: '张三', workNo: 'A0001', department: longLeafDepartment },
+  }));
+  const leafDept = find(openMenuTree(leafPanel), (node) => node.props?.className === 'fiam-launcher-menu-dept');
+  assert.equal(leafPanel.text(leafDept), longLeafDepartment);
+  assert.equal(leafDept.props.title, longLeafDepartment);
+
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  const cssBlock = (selector) => {
+    const start = source.indexOf(selector);
+    assert.ok(start > 0, `应存在样式 ${selector}`);
+    return source.slice(start, source.indexOf('}', start));
+  };
+  const deptBlock = cssBlock('.fiam-launcher-menu-dept');
+  assert.match(deptBlock, /-webkit-line-clamp:\s*2/);
+  assert.match(deptBlock, /overflow:\s*hidden/);
+  assert.match(deptBlock, /text-overflow:\s*ellipsis/);
+  assert.match(deptBlock, /overflow-wrap:\s*anywhere/);
+  const worknoBlock = cssBlock('.fiam-launcher-workno-badge');
+  assert.match(worknoBlock, /max-width:\s*min\(92px,\s*46%\)/);
+  const sectionBlock = cssBlock('.fiam-launcher-identity-section');
+  assert.match(sectionBlock, /overflow:\s*hidden/);
+  const subtitleBlock = cssBlock('.fiam-launcher-subtitle {');
+  assert.match(subtitleBlock, /display:\s*block/);
+  assert.match(subtitleBlock, /text-overflow:\s*ellipsis/);
 });
 
 test('身份展示遵循宿主 --dsw-* Token，不写死颜色', async () => {
