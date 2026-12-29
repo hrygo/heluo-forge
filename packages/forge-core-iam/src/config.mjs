@@ -241,6 +241,7 @@ export function validateConfig(input) {
     const validMethod = ['client_secret_basic', 'client_secret_post'].includes(method);
     const validRef = typeof source.clientSecretRef === 'string' && /^[a-z][a-z0-9-]*$/u.test(source.clientSecretRef);
     if (!validMethod || !validRef) {
+      issues.push(issue('authMode', 'confidential authentication requires an explicit supported method and record selector'));
       if (!validMethod) issues.push(issue('clientAuthMethod', 'confidential authentication requires an explicit supported method'));
       if (!validRef) issues.push(issue('clientSecretRef', 'confidential authentication requires a record selector matching ^[a-z][a-z0-9-]*$'));
     } else {
