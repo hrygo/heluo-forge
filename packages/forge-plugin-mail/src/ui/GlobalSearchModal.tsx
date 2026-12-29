@@ -138,6 +138,7 @@ export function GlobalSearchModal({
       setActiveIndex(0);
       return undefined;
     }
+    let cancelled = false;
     const timer = window.setTimeout(async () => {
       setLoading(true);
       try {
@@ -151,16 +152,20 @@ export function GlobalSearchModal({
         if (since) params.set('since', since);
         if (until) params.set('until', until);
         const res = await store.apiFetch<GlobalSearchResult>(`/search?${params.toString()}`);
+        if (cancelled) return;
         if (res.ok) {
           setResult(res.data);
           setActiveIndex(0);
           if (trimmed) setRecentList(recordRecentSearch(trimmed));
         }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }, 200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [direction, hasAttachment, hasFilters, open, priority, query, scope, sender, since, store, unreadOnly, until]);
 
   const flatEntries = React.useMemo<FlatResultEntry[]>(() => {

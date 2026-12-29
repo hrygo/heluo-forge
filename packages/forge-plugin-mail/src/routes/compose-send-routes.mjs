@@ -56,7 +56,7 @@ export async function handleComposeSendRoutes({
       employeeScope: identity.employeeScope,
       fromEmail: identity.canonicalEmail,
       selfEmails,
-      signatureText: getSettings(db, accountId).signatureText,
+      signatureText: body?.includeSignature === false ? '' : getSettings(db, accountId).signatureText,
       input: body,
       nowIso: toIsoUtc(clock()),
     });

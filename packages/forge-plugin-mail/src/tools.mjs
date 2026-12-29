@@ -23,6 +23,7 @@ import { classifySenderDomain, extractSafeEntities } from './domain/entities.mjs
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
 import { listPriorityRules } from './domain/priority-rules.mjs';
+import { queryInboxUnreadStats } from './domain/unread.mjs';
 import { getLatestRecallForMessage } from './domain/recall.mjs';
 import { unifiedSearch } from './domain/search.mjs';
 import { getSettings } from './domain/settings.mjs';
@@ -30,7 +31,7 @@ import { listAllTemplates } from './domain/templates.mjs';
 import { buildTodaySnapshot, computeRepliedMessageIds } from './domain/today.mjs';
 import { listTodos } from './domain/todos.mjs';
 import { getMessageThread } from './domain/triage.mjs';
-import { safeJsonArray, sanitizeAttachmentList } from './routes/helpers.mjs';
+import { queryActiveDraftCount, safeJsonArray, sanitizeAttachmentList } from './routes/helpers.mjs';
 
 export const MAIL_TOOL_NAMES = Object.freeze([
   'forge_mail_status',
@@ -117,25 +118,17 @@ function authMetaOf(value) {
 }
 
 function queryQuickCounts(db, accountId, nowIso, nowMs) {
-  const unreadClean = Number(db.prepare(
-    "SELECT COUNT(*) AS c FROM mail_message WHERE account_id = ? AND spam_state = 'clean' AND is_read = 0",
-  ).get(accountId)?.c ?? 0);
-  const activeDrafts = Number(db.prepare(
-    `SELECT COUNT(*) AS c FROM mail_draft d
-     WHERE d.account_id = ? AND d.state = 'active'
-       AND NOT EXISTS (
-         SELECT 1 FROM mail_send_job j
-         WHERE j.account_id = d.account_id AND j.draft_id = d.draft_id
-           AND j.state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown')
-       )`,
-  ).get(accountId)?.c ?? 0);
+  const unreadStats = queryInboxUnreadStats(db, accountId);
+  const inboxUnread = unreadStats.inboxUnread;
+  const unreadClean = inboxUnread;
+  const activeDrafts = queryActiveDraftCount(db, accountId);
   const pendingSends = Number(db.prepare(
     "SELECT COUNT(*) AS c FROM mail_send_job WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')",
   ).get(accountId)?.c ?? 0) + Number(db.prepare(
     "SELECT COUNT(*) AS c FROM mail_send_confirmation WHERE account_id = ? AND state = 'valid' AND expires_at > ?",
   ).get(accountId, nowIso)?.c ?? 0);
   const outstandingCommitments = listCommitments(db, { accountId, status: 'outstanding', nowMs }).length;
-  return { unreadClean, activeDrafts, pendingSends, outstandingCommitments };
+  return { inboxUnread, unreadClean, unreadSource: unreadStats.source, activeDrafts, pendingSends, outstandingCommitments };
 }
 
 /**
@@ -313,6 +306,7 @@ export function buildMailTools({
           unreadOnly: typeof args?.unreadOnly === 'boolean' ? args.unreadOnly : undefined,
           sender: typeof args?.sender === 'string' ? args.sender : null,
           confirmedKnowledgeOnly: true,
+          includeBodyExcerpt: false,
           limit: Math.min(20, Math.max(1, Number(args?.limit) || 10)),
         });
         return { ok: true, ...result };

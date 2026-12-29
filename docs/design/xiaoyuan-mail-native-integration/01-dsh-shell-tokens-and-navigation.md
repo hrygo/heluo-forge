@@ -112,7 +112,7 @@
 ## 6. 失败处理、验收映射与待确认表
 
 - **失败处理**：可选槽位缺失平滑降级，必需槽位注册失败显式隔离。连接状态优先于邮件列表；`auth.state` 为 `needs-login`/`authorizing`/`unavailable` 时显示[模块 11 §8](11-desktop-auth-and-session-bridge.md#8-原生连接体验与用户旅程) 的连接视图，不显示空白邮件列表或通用报错。`SESSION_EXPIRED` 清空正文内存视图并展示顶部内联「重新验证」横幅；`IAM_DENIED` 走 DSH 身份登录，不显示邮箱登录按钮；`MAIL_NOT_BOUND` 仅作异常兜底，不面向普通用户展示。
-- **验收映射**：对应[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-01`（槽位、TSX+`esbuild` 构建与静态守卫、`.fmail-root` 隔离、`order: 58`）与 `V1-M1-02`（空间布局、键盘/IME/焦点与邮箱连接旅程）。
+- **验收映射**：对应[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标) 的 `V1-M1-01`（槽位、TSX+`esbuild` 构建与静态守卫、`.fmail-root` 隔离、`order: 58`）与 `V1-M1-02`（空间布局、键盘/IME/焦点与邮箱连接旅程）。
 
 ### 待确认表
 

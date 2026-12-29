@@ -274,6 +274,8 @@ export async function handleWorkbenchRoutes({
   }
   const cmReconcileMatch = /^\/commitments\/([^/]+)\/reconcile$/u.exec(pathname);
   if (cmReconcileMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
     writeJson(res, 200, reconcileCommitmentReceipts(db, { accountId, commitmentId: safeDecodeParam(cmReconcileMatch[1]), clock }));
     return true;
   }
@@ -321,7 +323,7 @@ export async function handleWorkbenchRoutes({
     const qVer = rawUrl.searchParams.get('expectedVersion');
     let expectedVersion;
     if (qVer !== null && qVer !== '') {
-      expectedVersion = Number.parseInt(qVer, 10);
+      expectedVersion = parsePositiveIntParam(qVer, { min: 1, max: Number.MAX_SAFE_INTEGER, field: 'expectedVersion' });
     } else {
       const body = await readJsonBody(req);
       assertOnlyKeys(body, new Set(['expectedVersion']));
@@ -436,7 +438,7 @@ export async function handleWorkbenchRoutes({
     const qVer = rawUrl.searchParams.get('expectedVersion');
     let expectedVersion;
     if (qVer !== null && qVer !== '') {
-      expectedVersion = Number.parseInt(qVer, 10);
+      expectedVersion = parsePositiveIntParam(qVer, { min: 1, max: Number.MAX_SAFE_INTEGER, field: 'expectedVersion' });
     } else {
       const body = await readJsonBody(req);
       assertOnlyKeys(body, new Set(['expectedVersion']));
@@ -478,17 +480,62 @@ export async function handleWorkbenchRoutes({
   if (method === 'POST' && pathname === '/templates/apply') {
     const body = await readJsonBody(req);
     assertOnlyKeys(body, new Set(['templateId', 'text', 'includeSignature', 'context', 'mode']));
-    if (body.mode !== undefined && body.mode !== 'replace' && body.mode !== 'insert') {
+    if (body.mode !== undefined && body.mode !== 'replace' && body.mode !== 'insert' && body.mode !== 'preview') {
       throw new MailError('INVALID_INPUT', { details: { field: 'mode' } });
     }
+    if (body.text !== undefined && typeof body.text !== 'string') {
+      throw new MailError('INVALID_INPUT', { details: { field: 'text' } });
+    }
+    let safeContext = {};
+    if (body.context !== undefined) {
+      if (!body.context || typeof body.context !== 'object' || Array.isArray(body.context)) {
+        throw new MailError('INVALID_INPUT', { details: { field: 'context' } });
+      }
+      assertOnlyKeys(body.context, new Set(['date', 'sender']));
+      safeContext = {
+        ...(typeof body.context.date === 'string' ? { date: body.context.date } : {}),
+        ...(typeof body.context.sender === 'string' ? { sender: body.context.sender } : {}),
+      };
+    }
+    if (!safeContext.sender || !safeContext.sender.trim()) {
+      safeContext.sender = identity?.canonicalEmail ?? '';
+    }
     const sig = body.includeSignature === false ? '' : getSettings(db, accountId).signatureText;
+    const mode = body.mode ?? 'replace';
+    if (mode === 'preview') {
+      const replaceApplied = applyTemplateById(db, {
+        accountId,
+        templateId: String(body.templateId ?? ''),
+        text: body.text ?? '',
+        signatureText: sig,
+        context: safeContext,
+        mode: 'replace',
+        clock,
+      });
+      if (replaceApplied === null) throw new MailError('INVALID_INPUT', { details: { field: 'templateId' } });
+      const insertApplied = applyTemplateById(db, {
+        accountId,
+        templateId: String(body.templateId ?? ''),
+        text: '',
+        signatureText: '',
+        context: safeContext,
+        mode: 'insert',
+        clock,
+      });
+      writeJson(res, 200, {
+        ...replaceApplied,
+        replaceText: replaceApplied.text,
+        insertText: insertApplied?.text ?? '',
+      });
+      return true;
+    }
     const applied = applyTemplateById(db, {
       accountId,
       templateId: String(body.templateId ?? ''),
-      text: String(body.text ?? ''),
+      text: body.text ?? '',
       signatureText: sig,
-      context: body.context && typeof body.context === 'object' ? body.context : {},
-      mode: body.mode ?? 'replace',
+      context: safeContext,
+      mode,
       clock,
     });
     if (applied === null) throw new MailError('INVALID_INPUT', { details: { field: 'templateId' } });

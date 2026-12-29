@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 
-import { createDraft, reviseDraft, softCancelDraft } from '../../src/domain/drafts.mjs';
+import { createDraft, listDrafts, reviseDraft, softCancelDraft } from '../../src/domain/drafts.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from '../../src/domain/protected-recipients.mjs';
-import { cancelSendJob, createSendCoordinator, getSendJob, recoverOnStartup, resolveSendJob } from '../../src/domain/send-coordinator.mjs';
+import { cancelSendJob, createSendCoordinator, getSendJob, listSendJobs, recoverOnStartup, resolveSendJob } from '../../src/domain/send-coordinator.mjs';
 import { confirmSend, submitDraftSend } from '../../src/domain/send-gate.mjs';
 import { reconcileSendJob } from '../../src/domain/sent-reconciler.mjs';
 import { updateSettings } from '../../src/domain/settings.mjs';
@@ -520,6 +520,153 @@ test('issue #1410 A1: resolveSendJob handles mark_sent, unlock_draft, retry_edit
     const unlockedFail = resolveSendJob(db, { accountId: 'acc_res', jobId: failTarget.jobId, resolution: 'unlock_draft', confirm: true, clock });
     assert.equal(unlockedFail.state, 'cancelled');
     assert.equal(unlockedFail.draftUnlocked, true);
+
+    // 5. listDrafts(state='active') excludes mark_sent/sent and discarded drafts while preserving unlocked and sent_unknown drafts.
+    const stillUnknown = makeUnknown('k_still_unknown');
+    const activeList = listDrafts(db, { accountId: 'acc_res', state: 'active' });
+    const activeIds = new Set(activeList.items.map((item) => item.draftId));
+    assert.equal(activeIds.has(recTarget.draftId), false, 'mark_sent draft must not remain in active unsent drafts');
+    assert.equal(activeIds.has(discTarget.draftId), false, 'discarded draft must not remain in active unsent drafts');
+    assert.equal(activeIds.has(retryTarget.draftId), true, 'unlocked retry_edit draft remains editable');
+    assert.equal(activeIds.has(failTarget.draftId), true, 'unlocked failed_known draft remains editable');
+    assert.equal(activeIds.has(stillUnknown.draftId), true, 'sent_unknown draft remains visible for manual resolution');
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('EGM P1-1 & send-coordinator regressions: mark_sent evidence honesty, reconcile race guard, confirmation cancel on discard_draft, and listSendJobs active-first ordering', async () => {
+  const db = openMailDatabase(':memory:');
+  let now = Date.parse('2026-12-29T04:00:00.000Z');
+  const clock = () => now;
+  const policy = makePolicy();
+  const transport = createFakeTransport();
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_egm',
+      employeeScope: 'iss:egm',
+      mailboxEmail: addr('alice'),
+      nowIso: toIsoUtc(now),
+    });
+    updateSettings(db, { accountId: 'acc_egm', patch: { undoDelayMs: 0 }, nowIso: toIsoUtc(now) });
+
+    const makeUnknown = (key, subj) => {
+      const d = createDraft(db, {
+        accountId: 'acc_egm',
+        employeeScope: 'iss:egm',
+        fromEmail: addr('alice'),
+        input: { kind: 'new', to: [addr('bob')], subject: subj, text: 'Body' },
+        nowIso: toIsoUtc(now),
+      });
+      const sub = submitDraftSend(db, {
+        accountId: 'acc_egm',
+        draftId: d.draftId,
+        expectedRevision: d.revision,
+        expectedDigest: d.draftDigest,
+        idempotencyKey: key,
+        policy,
+        nowMs: now,
+      });
+      db.prepare("UPDATE mail_send_job SET state = 'sent_unknown', error_code = 'SENT_UNKNOWN' WHERE job_id = ?").run(sub.sendJobId);
+      db.prepare(
+        `INSERT INTO mail_send_attempt (account_id, job_id, attempt_no, claimed_at, claim_token, attempt_correlation_id, outcome, updated_at)
+         VALUES ('acc_egm', ?, 1, ?, ?, ?, 'unknown', ?)`,
+      ).run(sub.sendJobId, toIsoUtc(now), `ct_${key}`, `corr_${key}`, toIsoUtc(now));
+      return { draftId: d.draftId, jobId: sub.sendJobId, revision: d.revision, digest: d.draftDigest };
+    };
+
+    // P1-1 (a): reconcile after manual mark_sent must report evidence: null (never fabricate 'server_ack').
+    const markedJob = makeUnknown('k_p11_mark', 'Manual sent');
+    resolveSendJob(db, { accountId: 'acc_egm', jobId: markedJob.jobId, resolution: 'mark_sent', confirm: true, clock });
+    const afterMark = await reconcileSendJob({
+      db,
+      accountId: 'acc_egm',
+      jobId: markedJob.jobId,
+      transport: { capabilities: { supportsSentLookup: true }, async lookupSentByCorrelation() { throw new Error('must not call lookup'); } },
+      clock,
+    });
+    assert.equal(afterMark.state, 'sent');
+    assert.equal(afterMark.evidence, null);
+
+    // P1-1 (b1): concurrent resolveSendJob(unlock_draft) during lookupSentByCorrelation prevents overwrite & still_unknown audit.
+    const raceCancelJob = makeUnknown('k_p11_race_cancel', 'Race cancel');
+    let releaseLookup1;
+    let enteredLookup1;
+    const enteredPromise1 = new Promise((r) => { enteredLookup1 = r; });
+    const lookupPromise1 = reconcileSendJob({
+      db,
+      accountId: 'acc_egm',
+      jobId: raceCancelJob.jobId,
+      transport: {
+        capabilities: { supportsSentLookup: true },
+        lookupSentByCorrelation: () => new Promise((resolve) => {
+          enteredLookup1();
+          releaseLookup1 = resolve;
+        }),
+      },
+      clock,
+    });
+    await enteredPromise1;
+    resolveSendJob(db, { accountId: 'acc_egm', jobId: raceCancelJob.jobId, resolution: 'unlock_draft', confirm: true, clock });
+    releaseLookup1({ uniqueMatch: false });
+    const raceCancelRes = await lookupPromise1;
+    assert.equal(raceCancelRes.state, 'cancelled');
+    assert.equal(raceCancelRes.evidence, null);
+    assert.equal(db.prepare('SELECT state FROM mail_send_job WHERE job_id = ?').get(raceCancelJob.jobId).state, 'cancelled');
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS c FROM mail_audit_event WHERE job_id = ? AND action = 'send_job.reconcile' AND outcome = 'still_unknown'").get(raceCancelJob.jobId).c,
+      0,
+    );
+
+    // P1-1 (b2): concurrent resolveSendJob(mark_sent) during lookupSentByCorrelation returns sent with evidence: null.
+    const raceSentJob = makeUnknown('k_p11_race_sent', 'Race sent');
+    let releaseLookup2;
+    let enteredLookup2;
+    const enteredPromise2 = new Promise((r) => { enteredLookup2 = r; });
+    const lookupPromise2 = reconcileSendJob({
+      db,
+      accountId: 'acc_egm',
+      jobId: raceSentJob.jobId,
+      transport: {
+        capabilities: { supportsSentLookup: true },
+        lookupSentByCorrelation: () => new Promise((resolve) => {
+          enteredLookup2();
+          releaseLookup2 = resolve;
+        }),
+      },
+      clock,
+    });
+    await enteredPromise2;
+    resolveSendJob(db, { accountId: 'acc_egm', jobId: raceSentJob.jobId, resolution: 'mark_sent', confirm: true, clock });
+    releaseLookup2({ uniqueMatch: false });
+    const raceSentRes = await lookupPromise2;
+    assert.equal(raceSentRes.state, 'sent');
+    assert.equal(raceSentRes.evidence, null);
+
+    // discard_draft cancels any lingering valid mail_send_confirmation on the same draft.
+    const discWithConf = makeUnknown('k_disc_conf', 'Discard confirmation');
+    db.prepare(
+      `INSERT INTO mail_send_confirmation (
+         confirmation_id, account_id, draft_id, revision, digest,
+         protected_version, rule_set_version, challenges_json, state, expires_at, created_at
+       ) VALUES ('conf_stale_1', 'acc_egm', ?, ?, ?, 1, ?, '[]', 'valid', ?, ?)`,
+    ).run(discWithConf.draftId, discWithConf.revision, discWithConf.digest, RULE_VER, toIsoUtc(now + 600_000), toIsoUtc(now));
+    resolveSendJob(db, { accountId: 'acc_egm', jobId: discWithConf.jobId, resolution: 'discard_draft', confirm: true, clock });
+    assert.equal(
+      db.prepare("SELECT state FROM mail_send_confirmation WHERE confirmation_id = 'conf_stale_1'").get().state,
+      'cancelled',
+    );
+
+    // listSendJobs places older active/attention jobs ahead of newer terminal jobs.
+    const olderActive = makeUnknown('k_order_active', 'Older unknown');
+    const newerTerm = makeUnknown('k_order_term', 'Newer sent');
+    db.prepare("UPDATE mail_send_job SET updated_at = '2026-12-29T01:00:00.000Z' WHERE job_id = ?").run(olderActive.jobId);
+    db.prepare("UPDATE mail_send_job SET state = 'sent', updated_at = '2026-12-29T09:00:00.000Z' WHERE job_id = ?").run(newerTerm.jobId);
+    const listed = listSendJobs(db, { accountId: 'acc_egm', limit: 10 });
+    const idxActive = listed.items.findIndex((i) => i.id === olderActive.jobId);
+    const idxTerm = listed.items.findIndex((i) => i.id === newerTerm.jobId);
+    assert.ok(idxActive >= 0 && idxTerm >= 0 && idxActive < idxTerm, 'active/sent_unknown job must sort ahead of newer terminal sent job');
+    assert.equal(transport.getDeliveryCalls().length, 0);
   } finally {
     closeMailDatabase(db);
   }

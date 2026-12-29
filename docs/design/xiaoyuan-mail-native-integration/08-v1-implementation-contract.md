@@ -158,24 +158,25 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | `POST /auth/start` | `{revalidate?: boolean}` → `202 {auth}`（`state:'authorizing'`）；已连接默认返回 `200 {auth}`，`revalidate: true` 时重新进入 `authorizing` | 仅 IAM 主体当前唯一账号；从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；其他 `unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对其提供登录按钮 |
 | `POST /auth/cancel` | `{}` → `200 {auth}` | 幂等取消当前 `authorizing` attempt；仅影响当前 IAM 主体的连接，不改变 `needs-login`/`connected` 的已落盘会话 |
 | `POST /sync` | `{folderId?,cursor?}` → `{started,syncToken,folderCount,messageCount,nextCursor?,updatedAt}` | 每账号单在途；传入 `cursor` 时必须同时提供 `folderId`，用于增量翻页拉取服务端更早邮件并更新 `mail_folder.sync_cursor`；不替代读取授权 |
-| `GET /folders` | → `{folders:[{id,name,role,depth,cachedCount,unreadCount?,totalCount?,syncCursor?}]}` | 只返回当前 account，按用户心智顺序（收件箱 → 草稿箱 → 已发送 → 归档/自定义 → 已删除 → 垃圾/病毒）及组内 `sort_order ASC, display_name ASC` 排序；`syncCursor` 非空表示服务端仍有更早分页 |
-| `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=&priority=&triageState=` | → `{items:[{id,folderId,spamState,direction,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml,priority,prioritySource,triageState,threadId,threadCount,replied}],totalCount,nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符；`priority` 支持逗号分隔 `P0,P1,P2` 多值筛选；`totalCount` 为当前筛选匹配总数 |
+| `GET /folders` | → `{inboxUnreadCount,folders:[{id,name,role,depth,cachedCount,unreadCount?,totalCount?,syncCursor?}]}` | 只返回当前 account，按用户心智顺序（收件箱 → 草稿箱 → 已发送 → 归档/自定义 → 已删除 → 垃圾/病毒）及组内 `sort_order ASC, display_name ASC` 排序；`syncCursor` 非空表示服务端仍有更早分页；`inboxUnreadCount` 为收件箱权威未读合计数（未知时为 `null`） |
+| `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=&priority=&triageState=&excludeArchived=` | → `{items:[{id,folderId,spamState,direction,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml,priority,prioritySource,triageState,snoozeUntil?,threadId,threadCount,replied}],totalCount,nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符；`priority` 支持逗号分隔 `P0,P1,P2` 多值筛选；未传 `triageState` 且 `excludeArchived=1` 时隐藏已归档；`totalCount` 为当前筛选匹配总数 |
 | `GET /messages/:id` | → `{id,folderId,spamState,direction,isRead,headersWhitelist,from,to,cc,subject,receivedAt,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind,contentId?}],priority,prioritySource,triageState,snoozeUntil,undoExpiresAt,threadId,replied,recall}` | `clean` 邮件在线读取/重读采用 `rich` 沙箱模式（离线旧缓存仅返回兼容视图而不覆写库）；`spam`/`unknown` 在 Host 侧强制重清洗为 `strict` 模式（仅 `spam` 锁定正文选择），绝不下发含可点 `href` 或富媒体图片占位的缓存 HTML |
 | `GET /messages/:id/attachments/:attachmentId/download?inline=` | 二进制字节流（`x-content-type-options: nosniff`、`cache-control: no-store`） | 仅 `clean` 邮件可用（`spam`/`unknown` 返回 `400`）；经 `attachment-preview.mjs` 与魔数/主动标记校验决定是否放行 `inline`，不匹配或超 2 MB 文本强制 `attachment` + `application/octet-stream` + 沙箱 CSP；桌面直传上限 `25 MB`；审计零文件名 |
 | `GET /messages/:id/remote-image?url=` | 光栅图片字节流（`x-content-type-options: nosniff`、`content-security-policy: sandbox; default-src 'none'`） | 仅 `clean` 邮件可用；固定已校验解析 IP 防 DNS rebinding、IPv6 仅放行 `2000::/3`、3 跳逐跳重校验、`10s`/`10 MB`/6 类光栅 MIME；所有拒绝统一 `400 INVALID_INPUT (remote-image-blocked)` |
-| `POST /messages/:id/read-state` | `{isRead:boolean}` → `{id,isRead,folderId,folderUnreadCount,inboxUnreadCount}` | 同源 + CSRF；经传输端口写回服务端已读状态并原子更新本地 `mail_message.is_read` 与 `mail_folder.unread_count`、记零正文审计；传输不支持时返回 `503 TRANSPORT_UNAVAILABLE` |
-| `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,subject,toSummary,snippet,updatedAt}],nextCursor}` | 列出当前账号草稿摘要（`toSummary` 仅含 `to`、不含 `bcc`），供恢复未发草稿与状态展示 |
-| `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text}` → `{draftId,revision,draftDigest}` | 纯文本；支持 `reply_all`；地址规范化且重复拒绝；来源为 `spam` 拒绝 |
-| `GET /drafts/:id` | → Host 快照含 `revision`、`draftDigest`、`lockedByJobId?` 与可编辑字段 | 仅当前账号草稿 |
-| `PATCH /drafts/:id` | `{expectedRevision,patch:{...}}` → `{revision,draftDigest}` | 原子 CAS；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝修改 |
-| `POST /drafts/:id/cancel` | `{expectedRevision}` → `{state:'cancelled',revision}` | 可恢复软取消；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝取消 |
+| `POST /messages/:id/read-state` | `{isRead:boolean}` → `{id,isRead,folderId,folderUnreadCount,inboxUnreadCount}` | 同源 + CSRF；经传输端口写回服务端已读状态并以条件更新 `is_read != ?` 原子维护本地 `mail_message.is_read` 与 `mail_folder.unread_count`、记零正文审计；传输不支持时返回 `503 TRANSPORT_UNAVAILABLE` |
+| `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,lockedByJobState?,subject,toSummary,snippet,updatedAt}],nextCursor}` | 列出当前账号草稿摘要（`toSummary` 仅含 `to`、不含 `bcc`；`state=active` 时排除已关联终态 `sent` 作业的草稿），供恢复未发草稿与锁定状态展示 |
+| `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text,includeSignature?}` → `{draftId,revision,draftDigest}` | 纯文本；支持 `reply_all`；地址规范化且重复拒绝；来源为 `spam` 拒绝；`includeSignature === false` 时跳过个人签名追加 |
+| `GET /drafts/:id` | → Host 快照含 `revision`、`draftDigest`、`lockedByJobId?`、`lockedByJobState?` 与可编辑字段 | 仅当前账号草稿 |
+| `PATCH /drafts/:id` | `{expectedRevision,patch:{...}}` → `{revision,draftDigest}` | 原子 CAS；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝修改；同时作废同草稿残留的 `valid` 确认单 |
+| `POST /drafts/:id/cancel` | `{expectedRevision}` → `{state:'cancelled',revision}` | 可恢复软取消；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝取消；同时作废同草稿残留的 `valid` 确认单 |
 | `POST /drafts/:id/send` | `{expectedRevision,expectedDigest,idempotencyKey}` → `{kind:'job',sendJobId,state,cancelBefore?}` 或 `{kind:'confirmation',confirmationId,challenges:[{kind:'dlp_confirm'\|'protected_recipients',ruleIds?,redactedExcerpts?,matchedAddresses?}],expiresAt}` | 首次提交发送入口；**不接受 `confirmationId`**；无需确认时按 `idempotencyKey` 幂等建作业并按 `cancelBefore` 注册单次自动到期调度，需确认时返回挑战明细供 UI 展示 |
 | `POST /confirmations/:id/confirm` | `{expectedDigest,idempotencyKey}` → `{sendJobId,state,cancelBefore?}` | **确认后建作业的唯一入口**；仅本人当前账号；单次消费并同事务创建 `mail_send_job`（`confirmation_id UNIQUE`），按 `cancelBefore` 注册单次自动到期调度；重放同 `idempotencyKey` 幂等返回已建作业 |
 | `POST /confirmations/:id/cancel` | `{}` → `{state:'cancelled'}` | 幂等 |
-| `GET /send-jobs?state=&limit=&cursor=` | → `{items:[{id,state,cancelBefore?,dispatchBefore?,draftId,revision,errorCode?,updatedAt,subject,recipientCount}],nextCursor}` | 列出当前账号发送作业摘要（仅返回主题与总收件人数，不返回地址或正文），供面板恢复发送状态与对账入口 |
-| `GET /send-jobs/:id` | → `{id,state,cancelBefore?,dispatchBefore?,draftId,revision,digest,errorCode?,subject,recipientCount,reconcile?}` | 只读；不返回地址或正文；遇 `pending_undo` / `ready` 时幂等补挂到期调度兜底 |
+| `GET /send-jobs?state=&limit=&cursor=` | → `{items:[{id,state,cancelBefore?,dispatchBefore?,draftId,revision,errorCode?,updatedAt,subject,recipientCount}],nextCursor}` | 列出当前账号发送作业摘要（仅返回主题与总收件人数，不返回地址或正文），按活跃/待确认态（`pending_undo\|ready\|sending\|sent_unknown`）优先、更新时间倒序排列 |
+| `GET /send-jobs/:id` | → `{id,state,cancelBefore?,dispatchBefore?,draftId,revision,digest,errorCode?,sentAt?,subject,recipientCount,reconcile?}` | 只读；不返回地址或正文；遇 `pending_undo` / `ready` 时幂等补挂到期调度兜底 |
 | `POST /send-jobs/:id/cancel` | `{}` → `{id,state}` | 仅 `pending_undo` 且 Host 时钟早于 `cancelBefore`；与到期领取竞态原子并清理已挂调度定时器 |
-| `POST /send-jobs/:id/reconcile` | `{}` → `{state:"sent\|sent_unknown",evidence?:"server_ack\|sent_lookup",checkedAt}` | 只读、限频（30s 超时/5 分钟一次/单账号单在途）；绝不调用投递端口 |
+| `POST /send-jobs/:id/reconcile` | `{}` → `200`/`202 {state:"sent\|sent_unknown",evidence?:"server_ack\|sent_lookup\|null",reason?:"lookup_unsupported\|lookup_error\|not_found",checkedAt}` | 只读、限频（30s 超时/5 分钟一次/单账号单在途）；未收敛返回 `202` 与 `reason`；人工 `mark_sent` 作业返回 `evidence: null`（不伪造服务端强回执）；并发终态保护绝不覆写已处置作业 |
+| `POST /send-jobs/:id/resolve` | `{resolution:"mark_sent\|unlock_draft\|retry_edit\|discard_draft",confirm:true}` → `{...SendJobSnapshot,draftUnlocked,draftDiscarded}` | 仅允许 `sent_unknown`（四类处置）或 `failed_known`（禁 `mark_sent`）；`confirm !== true` 返回 `400 INVALID_INPUT`，跨账号返回 `404 NOT_FOUND`，其余状态返回 `409 STALE_REVISION`；`unlock_draft` / `retry_edit` / `discard_draft` 分别以 `MANUAL_UNLOCK` / `MANUAL_RETRY_UNLOCK` / `MANUAL_DISCARD` 转 `cancelled`（`discard_draft` 同事务软删活跃草稿并取消残留 `valid` 确认单）；绝不自动重投、绝不伪造 `mail_sent_evidence` |
 | `GET /contacts/suggest?query=&limit=&context=` | → `{candidates,total,selfDept,frequentEmails,boundEmails,cooccurringEmails}` | `limit` 范围 `1..20`，`context` 最多 20 个邮箱；`Cache-Control: no-store`；仅扫描 `spam_state = 'clean'` 邮件与本账号本地发件记录；`candidates[]` Schema 见 §5.3 |
 | `GET /contact-bindings` | → `{bindings:[{normalizedName,displayName,email,updatedAt}]}` | 仅返回当前账号显式绑定 |
 | `PUT /contact-bindings` | `{displayName,email}` → `{normalizedName,displayName,email,replaced}` | NFKC 规范化与邮箱校验；同事务写零正文审计 |
@@ -563,15 +564,15 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `pending_undo` | 待发送（可撤销） | 建作业且 `cancelBefore > now` | `ready` / `cancelled` / `expired_unsent` | 不产生网络请求；`cancelBefore = created_at + undoDelayMs`，`dispatch_before = cancelBefore + 60s`（防系统休眠唤醒后静默延迟补发） |
 | `ready` | 准备投递 | 初始窗口为 0 或到期事务 | `sending` / `failed_known` / `expired_unsent` | 领取前校验 `now <= dispatch_before`（超时转 `expired_unsent`）并实时复核 IAM、账号绑定、组织策略与规则版本（任一不通过直接转 `failed_known`，不调用投递） |
 | `sending` | 投递中 | 领取事务原子更新并写入 `mail_send_attempt`（含 `account_id`、`claim_token` 与预生成 `attempt_correlation_id`）后调用投递 | `sent` / `failed_known` / `sent_unknown` | 写回结果必须携带 `WHERE account_id = ? AND job_id = ? AND state = 'sending'` 并校验 `claim_token` 匹配；进程崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown` |
-| `cancelled` | 已取消发送 | 仅从 `pending_undo` 且 `now < cancelBefore` 原子迁移 | 终态 | 与到期任务竞态至多一方成功；草稿解锁 |
+| `cancelled` | 已取消发送 | 从 `pending_undo` 且 `now < cancelBefore` 原子迁移，或经 `POST /send-jobs/:id/resolve` 对 `sent_unknown` / `failed_known` 执行人工解锁/舍弃 | 终态 | 与到期任务竞态至多一方成功；`unlock_draft` / `retry_edit` 解锁原草稿，`discard_draft` 同步将原草稿置为 `cancelled` |
 | `expired_unsent` | 已过期未发送 | 重启时遗留未领取的 `pending_undo`/`ready`，或休眠唤醒超过 `dispatch_before` | 终态 | 证明从未调用投递端口；草稿解锁，由用户显式重新发起 |
-| `failed_known` | 发送失败（未发出） | 投递前实时复核不通过，或传输明确返回服务器未接受且证明未提交 | 终态 | 不掩盖超时/断连；用户可新建草稿重发 |
+| `failed_known` | 发送失败（未发出） | 投递前实时复核不通过，或传输明确返回服务器未接受且证明未提交 | 人工二次确认 `POST /send-jobs/:id/resolve`（不含 `mark_sent`）→ `cancelled`（解锁或舍弃草稿） | 不掩盖超时/断连；允许经二次确认解锁原草稿继续编辑或舍弃（写入 `MANUAL_UNLOCK` / `MANUAL_RETRY_UNLOCK` / `MANUAL_DISCARD`），绝不自动重发 |
 | `sent` | 已交邮件服务器 | 投递明确接受并持久化，或对账强证据命中 | 终态 | 仅代表服务器已接受，不代表收件人已读 |
 | `sent_unknown` | 发送结果待确认 | 超时、断连、响应损坏、写回失败或重启遗留 `sending` | 强证据 → `sent`；人工二次确认 `POST /send-jobs/:id/resolve` → `sent`（不伪造证据）或 `cancelled`（解锁/删稿） | 绝不自动重投、绝不静默转 `failed_known`；只读对账返回未收敛原因（`lookup_unsupported` / `lookup_error` / `not_found`），允许人工二次确认处置并写零正文审计 |
 
 - 投递调用前，Host 在同一 `BEGIN IMMEDIATE` 事务内插入带 `account_id` 的 `mail_send_attempt`（预生成 `attempt_correlation_id` 与唯一 `claim_token`）并将 `mail_send_job` 更新为 `sending`，提交后再调用 `DeliveryPort` 一次（透传 `attempt_correlation_id`）。
 - 投递完成后，Host 在同一 `BEGIN IMMEDIATE` 事务中按 `account_id` 与 `claim_token` 原子写回 `mail_send_attempt.outcome`、`mail_send_job.state`、`mail_sent_evidence`（如有）与审计记录；写回失败不得凭内存补写 `sent`，重启恢复统一按 `sent_unknown` 处理。
-- 低风险发送默认保留 `4500ms` 可撤销窗（`0–10000ms` 可调）与 `dispatch_before = cancelBefore + 60s` 宽限窗，无需额外发送确认页；命中受保护收件人或 DLP 确认规则时须经唯一确认入口。`POST /send-jobs/:id/resolve` 仅接受 `{ resolution: 'mark_sent' | 'unlock_draft' | 'retry_edit' | 'discard_draft', confirm: true }`，`failed_known` 禁止 `mark_sent`。
+- 低风险发送默认保留 `4500ms` 可撤销窗（`0–10000ms` 可调）与 `dispatch_before = cancelBefore + 60s` 宽限窗，无需额外发送确认页；命中受保护收件人或 DLP 确认规则时须经唯一确认入口。`POST /send-jobs/:id/resolve` 仅接受 `{ resolution: 'mark_sent' | 'unlock_draft' | 'retry_edit' | 'discard_draft', confirm: true }`，`failed_known` 禁止 `mark_sent`；`unlock_draft`、`retry_edit`、`discard_draft` 统一转 `cancelled` 并分别记录 `errorCode` 为 `MANUAL_UNLOCK`、`MANUAL_RETRY_UNLOCK`、`MANUAL_DISCARD`。
 
 ## 9. 配置契约（Host 持久化并下发只读快照）
 
@@ -587,7 +588,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `mail.protectedPolicy` | Host 内置（`mail_protected_policy`），默认 `ready` 空名单 | 无 TTL | 损坏即阻断，仅经 `reset` 恢复 |
 | `settings.section order` | 固定 `58`（位于 `xiaoyuan: 55` 与 `devops: 60` 之间） | 整数，唯一 | 冲突即显式报错，不静默覆盖 |
 
-## 10. Stage 1（V1.0）验收目标（待建包后执行）
+## 10. Stage 1（V1.0）验收目标
 
 | ID | 里程碑 | 可观察通过标准 |
 | --- | --- | --- |
@@ -596,7 +597,7 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `V1-M1-02` | M1 | `1280×800` 同屏 ≥5 行且阅读区 ≥68%；`clean` 邮件采用无 `allow-scripts`/`allow-same-origin` 的 `srcdoc` 富媒体沙箱（外部图片默认拦截并支持按需代理，安全 `http(s)`/`mailto:` 链接受桌面壳白名单约束），`spam`/`unknown` 保持 `strict` 沙箱（`sandbox=""`、`img-src 'none'`、零可点链接与 Host 侧重清洗兜底；`spam` 锁交互并禁附件，`unknown` 保留正文可选中）；IME/焦点/纯键盘闭环；主面板连接引导、`authorizing` 等待、过期 banner、`unavailable` 指引与设置页「邮箱连接」卡片消费同一 `auth` 快照，成功自动进入收件箱且无登录页闪烁或弹窗轰炸 |
 | `V1-M1-03` | M1 | 草稿 CAS 与锁定不变量、`draftDigest` 固定向量、受保护默认 `ready` 空策略与 409/reset、`ctx.policy.scanContent` 的 `invalid`/`unavailable` fail-closed、DLP `hard`/`confirm`/`binary-skipped`/`truncated`/`redaction-unknown`、单一确认入口与 `confirmation_id UNIQUE` |
 | `V1-M1-04` | M1 | `undoDelayMs = 0/4500/10000` 取消竞态、`dispatch_before` 防休眠补发、投递前实时复核失败转 `failed_known`、重启不补发、`sending` 崩溃投影 `sent_unknown`、`claim_token` 写回保护、只读对账强证据转 `sent`、软解绑与逆拓扑清理、零正文审计 |
-| `V1-M1-05` | M1 | 全部 15 个错误码 HTTP 状态码映射、输入校验、错误不泄原文/凭据、无真实网络依赖；29 个 `/mail/v1` 端点（含 `bootstrap.auth`、`POST /auth/start`、`POST /auth/cancel`）契约覆盖 |
+| `V1-M1-05` | M1 | 全部 15 个错误码 HTTP 状态码映射、输入校验、错误不泄原文/凭据、无真实网络依赖；全部 `/mail/v1` 核心与增量端点（含 `bootstrap.auth`、`POST /auth/start`、`POST /auth/cancel`、`POST /send-jobs/:id/resolve`）契约覆盖 |
 | `V1-M1-06` | M1 | 14 级排序确定性（含第 10 级 `orgOrder` 与第 14 级 `order`）、30 天半衰期/共现/零输入/组织亲近度、`pinyin-pro` 与 `highlightRanges`、显式绑定、全量判歧义后截断、最小化 OAB 落盘、IAM 登出/失效清缓存与无 OAB 降级 |
 | `V1-M1-07` | M1 | M1-P 公开内容扫描端口契约测试通过；邮件插件源码、产物与 `package.json` 无 `@heluo/forge-core-policy` 导入/依赖；`ctx.inject(['policy'])` 缺失或未就绪时拒绝发送且不回退本地规则 |
 | `V1-M2-01` | M2 | 通过[模块 11 §7.2](11-desktop-auth-and-session-bridge.md#72-v1-m0-01-细化验收断言) 的 `M2-A1`–`M2-A2`，方案 P2 `host-coremail.mjs` / `session-store.mjs` / `keepalive.mjs` 通过受控企业账号同步/读取/发送/取消/未知核对/低频 `ping` 保活（及可选 OAB 同步）实测；`deploy/build.json` 随员工包交付（未达正式默认启用红线前处于 `disabledExtensions` 默认禁用）并通过安全审批 |
@@ -612,11 +613,11 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 
 ## 12. 附录：Stage 1.5 增量接口契约（引用 CORP-DSH-PLAN-051）
 
-本附录登记[`dsh-mail` 插件整合吸收与全局统筹规划方案](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）在 Stage 1 冻结基表（SQLite `v1` 零变更）之上新增的只读端点与响应字段，不修改 §5 已冻结的 29 个 Stage 1 端点语义：
+本附录登记[`dsh-mail` 插件整合吸收与全局统筹规划方案](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）在 Stage 1 冻结基表（SQLite `v1` 零变更）之上新增的只读端点与响应字段：
 
 | Method & path | 请求 / 响应关键字段 | 约束与安全红线 |
 | --- | --- | --- |
-| `POST /mail/v1/quick-summary` | Request：`{ q?: string }` → Response：`{ counts: { unreadClean, activeDrafts, pendingConfirmations, activeJobs }, relayBanner: { kind, id, draftId, state, label, cancelBefore } \| null, items: [{ id, folderId, subject, from: { name, email }, receivedAt, isRead }] }` | 逐请求实时校验 IAM 与 `x-heluo-mail: 1`，严禁接受客户端 `accountId`；未登录/无权返回 `401`/`403`（`IAM_DENIED`）。`q` 经 `trim()` 后最大 64 字符（超长、非字符串或非法 JSON 返回 `400 INVALID_INPUT`），服务端转义 SQL `LIKE` 通配符（`%`/`_`/`\\`），仅匹配当前账号 `spam_state === 'clean'` 邮件的 `subject` 与 `from` 元数据且不落入 URL 访问日志。`items` 上限 `8` 条并固定按 `is_read ASC, received_at DESC, id DESC` 排序，**严禁返回 `snippet`、`body_text` 或 `body_html`**。`counts`（`unreadClean` 仅计 `clean`，`activeJobs` 计 `pending_undo \| ready \| sending \| sent_unknown`）与 `relayBanner` 为账号级全局统计，不受 `q` 过滤影响；`relayBanner` 按 `pending_undo > sent_unknown > 其余按更新时间倒序` 取首条只读展示 |
+| `POST /mail/v1/quick-summary` | Request：`{ q?: string }` → Response：`{ counts: { inboxUnread, unreadClean, cachedInboxUnread, unreadSource, inboxHasMore, priorityUnread, activeDrafts, pendingConfirmations, activeJobs, outstandingCommitments }, briefingHeadline, relayBanner: { kind, id, draftId, state, label, cancelBefore } \| null, items: [{ id, folderId, direction, subject, from: { name, email }, toSummary, receivedAt, isRead, priority, hasAttachment, replied }] }` | 逐请求实时校验 IAM 与 `x-heluo-mail: 1`，严禁接受客户端 `accountId`；未登录/无权返回 `401`/`403`（`IAM_DENIED`）。`q` 经 `trim()` 后最大 64 字符（超长、非字符串或非法 JSON 返回 `400 INVALID_INPUT`），服务端转义 SQL `LIKE` 通配符（`%`/`_`/`\\`），仅匹配当前账号 `spam_state === 'clean' AND direction === 'inbound'` 邮件的 `subject` 与 `from` 元数据且不落入 URL 访问日志。`items` 上限 `8` 条并固定按 `is_read ASC, received_at DESC, id DESC` 排序，**严禁返回 `snippet`、`body_text` 或 `body_html`**。`counts`（`inboxUnread` 与 `unreadClean` 统一取 `unread.mjs` 收件箱权威未读口径，`activeJobs` 计 `pending_undo \| ready \| sending \| sent_unknown`）与 `relayBanner` 为账号级全局统计，不受 `q` 过滤影响；`relayBanner` 按 `pending_undo > sent_unknown > 其余按更新时间倒序` 取首条只读展示 |
 | `GET /mail/v1/bootstrap`（增量字段） | 既有 `BootstrapSnapshot` 原样保留，增量追加 `legacyConflict: { detected: boolean, pluginId: string \| null }` | Host 逐请求只读调用 `ctx.get('zymail')` 动态探测旧版 `dsh-mail` 冲突（规避延迟注册竞态）；探测到服务且无显式包名时固定回填 `pluginId: 'dsh-mail'` |
 
 - **验收映射**：对应 `CORP-DSH-PLAN-051 §6.2` 的 `ABS-03`（运行期双活防重与动态探测）、`ABS-04`（对话胶囊与轻浮窗合规）与 `ABS-05`（安全、账号隔离、参数校验、通配符转义与垃圾过滤）。

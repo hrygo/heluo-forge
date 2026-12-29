@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { CountText, UnifiedBannerSlot, type BannerItem } from '@heluo/forge-ui/patterns';
+import { applySignatureToText } from '../domain/signature.mjs';
 import { BriefingDrawer } from './BriefingDrawer.tsx';
 import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
@@ -163,7 +164,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
   const [batchBusy, setBatchBusy] = React.useState(false);
   const [triageBusy, setTriageBusy] = React.useState(false);
-  const [undoState, setUndoState] = React.useState<{ messageId: string; label: string } | null>(null);
+  const [undoState, setUndoState] = React.useState<{ messageId: string; label: string; targetState: MailTriageState; removedFromList: boolean } | null>(null);
+  const [resolvingDraftId, setResolvingDraftId] = React.useState<string | null>(null);
+  const resolvingDraftRef = React.useRef<string | null>(null);
   const [threadItems, setThreadItems] = React.useState<MailThreadItem[]>([]);
   const [handoffBusy, setHandoffBusy] = React.useState(false);
   const [handoffConfirmState, setHandoffConfirmState] = React.useState<{ message: MailDetail; hitCodes: string[] } | null>(null);
@@ -197,6 +200,18 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   React.useEffect(() => {
     void store.refreshBootstrap();
   }, [store]);
+
+  React.useEffect(() => {
+    if (activeTab !== 'today' && highlightedCommitmentId !== null) {
+      setHighlightedCommitmentId(null);
+    }
+  }, [activeTab, highlightedCommitmentId]);
+
+  React.useEffect(() => {
+    if (!highlightedCommitmentId) return undefined;
+    const timer = window.setTimeout(() => setHighlightedCommitmentId(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedCommitmentId]);
 
   React.useEffect(() => {
     if (!snap.statusMessage) return undefined;
@@ -378,13 +393,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   const loadMailbox = React.useCallback(async (): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
-      store.apiFetch<{ folders: MailFolder[] }>('/folders'),
+      store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders'),
       store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5'),
     ]);
     if (fRes.ok) {
       foldersRef.current = fRes.data.folders;
       setFolders(fRes.data.folders);
-      store.setUnreadCount?.(computeInboxUnreadCount(fRes.data.folders));
+      const nextUnread = fRes.data.inboxUnreadCount !== undefined
+        ? fRes.data.inboxUnreadCount
+        : computeInboxUnreadCount(fRes.data.folders);
+      store.setUnreadCount?.(nextUnread);
       const currentFolderId = activeFolderIdRef.current;
       const preferred = fRes.data.folders.find((f) => f.id === currentFolderId)
         ?? fRes.data.folders.find((f) => f.role === 'inbox')
@@ -518,6 +536,21 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         body: JSON.stringify({ messageIds: selectedBatchIds, action }),
       });
       if (res.ok) {
+        const isReadMutation = action === 'mark_read' || action === 'mark_unread';
+        if (isReadMutation) {
+          const nextIsRead = action === 'mark_read';
+          const okIds = new Set(res.data.succeeded);
+          setDetail((prev) => (prev && okIds.has(prev.id) ? { ...prev, isRead: nextIsRead } : prev));
+          const fRes = await store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders');
+          if (fRes.ok) {
+            foldersRef.current = fRes.data.folders;
+            setFolders(fRes.data.folders);
+            const nextUnread = fRes.data.inboxUnreadCount !== undefined
+              ? fRes.data.inboxUnreadCount
+              : computeInboxUnreadCount(fRes.data.folders);
+            store.setUnreadCount?.(nextUnread);
+          }
+        }
         setSelectedBatchIds([]);
         await loadFolderMessages(activeFolderIdRef.current);
         store.announce(`批量处理完成：成功 ${res.data.succeeded.length} 封`);
@@ -541,16 +574,29 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       });
       if (res.ok) {
         const currentFolder = foldersRef.current.find((f) => f.id === activeFolderIdRef.current);
-        const shouldRemoveArchived = nextState === 'archived'
-          && !triageFilterRef.current
-          && currentFolder?.role !== 'archive'
-          && currentFolder?.role !== 'spam';
-        setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: res.data.triageState } : prev));
-        setMessages((prev) => (shouldRemoveArchived
-          ? prev.filter((m) => m.id !== message.id)
-          : prev.map((m) => (m.id === message.id ? { ...m, triageState: res.data.triageState } : m))));
-        const label = nextState === 'done' ? '已标为已完成' : nextState === 'archived' ? '已归档' : nextState === 'snoozed' ? '已延后 4 小时' : '已恢复待处理';
-        setUndoState({ messageId: message.id, label });
+        const effectiveState = res.data.triageState ?? nextState;
+        const activeTriageFilter = triageFilterRef.current;
+        const shouldRemoveFromCurrentList = activeTriageFilter
+          ? effectiveState !== activeTriageFilter
+          : (effectiveState === 'archived' && currentFolder?.role !== 'archive' && currentFolder?.role !== 'spam');
+        setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: effectiveState } : prev));
+        setMessages((prev) => {
+          if (!shouldRemoveFromCurrentList) {
+            return prev.map((m) => (m.id === message.id ? { ...m, triageState: effectiveState } : m));
+          }
+          const filtered = prev.filter((m) => m.id !== message.id);
+          if (filtered.length < prev.length) {
+            setMatchedTotal((mt) => (mt !== null ? Math.max(filtered.length, mt - 1) : mt));
+            if (nextCursorRef.current !== null && /^\d+$/u.test(nextCursorRef.current)) {
+              const adjusted = String(Math.max(0, Number(nextCursorRef.current) - 1));
+              nextCursorRef.current = adjusted;
+              setNextCursor(adjusted);
+            }
+          }
+          return filtered;
+        });
+        const label = effectiveState === 'done' ? '已标为已完成' : effectiveState === 'archived' ? '已归档' : effectiveState === 'snoozed' ? '已延后 4 小时' : '已恢复待处理';
+        setUndoState({ messageId: message.id, label, targetState: effectiveState, removedFromList: shouldRemoveFromCurrentList });
         store.announce?.(`${label}（15 秒内可撤销，也可随时在筛选中恢复）`);
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
         undoTimerRef.current = setTimeout(() => setUndoState(null), 15_000);
@@ -575,7 +621,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         setUndoState(null);
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
         store.announce('已撤销状态变更');
-        void loadFolderMessages(activeFolderIdRef.current);
+        const reloadLimit = Math.min(100, Math.max(50, messagesRef.current.length + 1));
+        void loadFolderMessages(activeFolderIdRef.current, null, false, reloadLimit);
       } else {
         setUndoState(null);
         store.announce('撤销窗口已过期');
@@ -597,7 +644,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
         store.announce(
           outcome === 'draft'
-            ? '已填入主对话草稿箱，确认后发送'
+            ? '已填入主对话输入框，确认后发送'
             : outcome === 'clipboard'
               ? '已复制分析提示语到剪贴板'
               : '请手动复制内容前往主对话',
@@ -668,7 +715,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       store.announce('草稿加载失败，请稍后重试');
       return false;
     }
-    if (res.data.state !== 'active' || res.data.lockedByJobId) {
+    if (res.data.state !== 'active') {
+      store.announce('该草稿已取消或已舍弃，无法继续编辑');
+      return false;
+    }
+    if (res.data.lockedByJobId) {
       store.announce('该草稿正在发送处理中，暂不可编辑');
       return false;
     }
@@ -683,6 +734,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     }
     if (kind === 'new' && !sourceMessageId) {
       // Lazy creation: never persist blank drafts on opening compose via button or 'c' shortcut.
+      const sigText = (store.getSnapshot?.().bootstrap?.settings?.signatureText ?? '').trim();
       setComposeDraft({
         draftId: '',
         kind: 'new',
@@ -693,7 +745,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         cc: [],
         bcc: [],
         subject: '',
-        text: '',
+        text: sigText ? applySignatureToText('', sigText) : '',
         draftDigest: '',
       });
       return;
@@ -852,11 +904,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             body: JSON.stringify({ folderId, cursor: serverCursor }),
           });
           if (syncRes.ok && reqId === listReqIdRef.current) {
-            const fRes = await store.apiFetch<{ folders: MailFolder[] }>('/folders');
+            const fRes = await store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders');
             if (fRes.ok && reqId === listReqIdRef.current) {
               foldersRef.current = fRes.data.folders;
               setFolders(fRes.data.folders);
-              store.setUnreadCount?.(computeInboxUnreadCount(fRes.data.folders));
+              const nextUnread = fRes.data.inboxUnreadCount !== undefined
+                ? fRes.data.inboxUnreadCount
+                : computeInboxUnreadCount(fRes.data.folders);
+              store.setUnreadCount?.(nextUnread);
             }
             const nextOffset = startLen + firstLocal.count;
             await loadFolderMessages(folderId, String(nextOffset), true, remaining);
@@ -1012,6 +1067,45 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     }
   }, [store]);
 
+  const loadMoreUnreadMessages = React.useCallback(async () => {
+    if (loadingMoreRef.current || !isConnected) return;
+    const folderId = activeFolderIdRef.current;
+    const currentFolder = foldersRef.current.find((f) => f.id === folderId);
+    if (!folderId) return;
+    if (nextCursorRef.current) {
+      await loadMoreMessages();
+      return;
+    }
+    if (!currentFolder?.syncCursor || syncingRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    syncingRef.current = true;
+    try {
+      const syncRes = await store.apiFetch('/sync', {
+        method: 'POST',
+        body: JSON.stringify({ folderId, cursor: currentFolder.syncCursor }),
+      });
+      if (syncRes.ok) {
+        const fRes = await store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders');
+        if (fRes.ok) {
+          foldersRef.current = fRes.data.folders;
+          setFolders(fRes.data.folders);
+          const nextUnread = fRes.data.inboxUnreadCount !== undefined
+            ? fRes.data.inboxUnreadCount
+            : computeInboxUnreadCount(fRes.data.folders);
+          store.setUnreadCount?.(nextUnread);
+        }
+        await loadFolderMessages(folderId, null, false, Math.min(100, Math.max(50, messagesRef.current.length + 50)));
+      } else {
+        store.announce('拉取更多未读邮件失败，请稍后重试');
+      }
+    } finally {
+      syncingRef.current = false;
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [isConnected, loadFolderMessages, loadMoreMessages, store]);
+
   const handleSnoozeWithPreset = React.useCallback(async (msg: MailDetail, snoozeUntilIso: string) => {
     setTriageBusy(true);
     try {
@@ -1020,10 +1114,25 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         body: JSON.stringify({ state: 'snoozed', snoozeUntil: snoozeUntilIso }),
       });
       if (res.ok) {
+        const shouldRemoveSnoozed = Boolean(triageFilterRef.current && triageFilterRef.current !== 'snoozed');
         setDetail((prev) => (prev && prev.id === msg.id ? { ...prev, triageState: 'snoozed', snoozeUntil: snoozeUntilIso } : prev));
-        setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, triageState: 'snoozed' } : m)));
+        setMessages((prev) => {
+          if (!shouldRemoveSnoozed) {
+            return prev.map((m) => (m.id === msg.id ? { ...m, triageState: 'snoozed' } : m));
+          }
+          const filtered = prev.filter((m) => m.id !== msg.id);
+          if (filtered.length < prev.length) {
+            setMatchedTotal((mt) => (mt !== null ? Math.max(filtered.length, mt - 1) : mt));
+            if (nextCursorRef.current !== null && /^\d+$/u.test(nextCursorRef.current)) {
+              const adjusted = String(Math.max(0, Number(nextCursorRef.current) - 1));
+              nextCursorRef.current = adjusted;
+              setNextCursor(adjusted);
+            }
+          }
+          return filtered;
+        });
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
-        setUndoState({ messageId: msg.id, label: '已延后提醒' });
+        setUndoState({ messageId: msg.id, label: '已延后提醒', targetState: 'snoozed', removedFromList: shouldRemoveSnoozed });
         undoTimerRef.current = setTimeout(() => setUndoState(null), 15_000);
         store.announce('已延后提醒（15 秒内可撤销，也可在阅读区取消延后）');
       } else {
@@ -1351,12 +1460,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         onJobResolved={async () => {
           const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5');
           if (jRes.ok) setJobs(jRes.data.items);
+          setSyncVersion((v) => v + 1);
           void refreshDrafts();
           void store.refreshBootstrap();
         }}
         onDraftReopen={openDraftById}
         onOpenSentFolder={folders.some((f) => f.role === 'sent') ? () => void syncSentFolderSilently(true) : undefined}
         onJobSettledSent={() => {
+          setSyncVersion((v) => v + 1);
           void syncSentFolderSilently(false);
           void store.refreshBootstrap();
         }}
@@ -1370,14 +1481,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           highlightedCommitmentId={highlightedCommitmentId}
           onOpenMessage={openMessageFromOtherView}
           onOpenDraft={(draftId, context) => {
-            if (context?.commitmentId) {
-              setComposeReturnContext({ tab: 'today', todaySubTab: 'waiting', commitmentId: context.commitmentId });
-              setHighlightedCommitmentId(context.commitmentId);
-            } else {
-              setComposeReturnContext(null);
-              setActiveTab('mail');
-            }
-            void openDraftById(draftId);
+            void openDraftById(draftId).then((opened) => {
+              if (!opened) return;
+              if (context?.commitmentId) {
+                setComposeReturnContext({ tab: 'today', todaySubTab: 'waiting', commitmentId: context.commitmentId });
+              } else {
+                setComposeReturnContext(null);
+              }
+            });
           }}
           onOpenBriefing={() => setBriefingOpen(true)}
           onOpenTodos={() => setActiveTab('todos')}
@@ -1607,7 +1718,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           ) : null}
           {undoState && (!detail || detail.id !== undoState.messageId) ? (
             <div className="fmail-undo-bar" role="status" data-testid="fmail-list-triage-undo-bar">
-              <span>{undoState.label}（已移出当前列表）</span>
+              <span>{undoState.label}{undoState.removedFromList || !messages.some((m) => m.id === undoState.messageId) ? '（已移出当前列表）' : ''}</span>
               <div className="fmail-batch-actions">
                 <button
                   type="button"
@@ -1616,13 +1727,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 >
                   撤销（15 秒）
                 </button>
-                <button
-                  type="button"
-                  className="fmail-inline-link"
-                  onClick={() => setTriageFilter('archived')}
-                >
-                  查看已归档
-                </button>
+                {undoState.targetState === 'archived' && triageFilter !== 'archived' ? (
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    onClick={() => setTriageFilter('archived')}
+                  >
+                    查看已归档
+                  </button>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -1658,8 +1771,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 ? {
                   loaded: messages.filter((m) => !m.isRead).length,
                   total: activeFolder.unreadCount,
-                  canLoadMore: hasMoreMessages,
-                  onLoadMore: () => void loadMoreMessages(),
+                  canLoadMore: Boolean(nextCursor || activeFolder?.syncCursor),
+                  onLoadMore: () => void loadMoreUnreadMessages(),
                   onSync: () => void handleSync(false),
                 }
                 : null
@@ -1786,18 +1899,23 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           store={store}
           sessionExpired={!isConnected}
           supportsOab={snap.bootstrap?.capabilities?.supportsOab}
+          panelActive={panelActive}
+          hasSiblingModal={draftsOpen || briefingOpen || globalSearchOpen || shortcutsOpen || filterMenuOpen || Boolean(handoffConfirmState)}
           onClose={() => {
             setComposeDraft(null);
             if (composeReturnContext) {
               setActiveTab(composeReturnContext.tab);
               if (composeReturnContext.todaySubTab) setTodaySubTab(composeReturnContext.todaySubTab);
-              if (composeReturnContext.commitmentId) setHighlightedCommitmentId(composeReturnContext.commitmentId);
+              if (composeReturnContext.commitmentId) {
+                setHighlightedCommitmentId(composeReturnContext.commitmentId);
+              }
               setComposeReturnContext(null);
             }
             void store.refreshBootstrap();
           }}
           onJobCreated={(job) => {
             setJobs((prev) => [job, ...prev]);
+            setSyncVersion((v) => v + 1);
             void store.refreshBootstrap();
           }}
         />
@@ -1809,6 +1927,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           loading={loadingDrafts}
           error={draftsError}
           discardingId={discardingDraftId}
+          resolvingId={resolvingDraftId}
           onOpen={(draftId) => {
             void openDraftById(draftId).then((opened) => {
               if (opened) setDraftsOpen(false);
@@ -1816,28 +1935,38 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           }}
           onDiscard={(draft) => void discardDraftFromPanel(draft)}
           onResolveLockedDraft={async (draft, resolution) => {
-            if (!draft.lockedByJobId) return;
-            const res = await store.apiFetch<SendJobSnapshot>(
-              `/send-jobs/${encodeURIComponent(draft.lockedByJobId)}/resolve`,
-              { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
-            );
-            if (res.ok) {
-              setJobs((prev) => prev.map((j) => (j.id === res.data.id ? { ...j, ...res.data } : j)));
-              await refreshDrafts();
-              void store.refreshBootstrap();
-              if (resolution === 'retry_edit') {
-                const opened = await openDraftById(draft.draftId);
-                if (opened) setDraftsOpen(false);
-              }
-              store.announce(
-                resolution === 'mark_sent'
-                  ? '已标记为已发送'
-                  : resolution === 'discard_draft'
-                    ? '已关闭作业并删除本地草稿'
-                    : '已解锁草稿（不会自动重发）',
+            if (!draft.lockedByJobId || resolvingDraftRef.current) return;
+            resolvingDraftRef.current = draft.draftId;
+            setResolvingDraftId(draft.draftId);
+            try {
+              const res = await store.apiFetch<SendJobSnapshot>(
+                `/send-jobs/${encodeURIComponent(draft.lockedByJobId)}/resolve`,
+                { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
               );
-            } else {
-              store.announce('处置失败，请刷新草稿列表重试');
+              if (res.ok) {
+                const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5');
+                if (jRes.ok) setJobs(jRes.data.items);
+                else setJobs((prev) => prev.map((j) => (j.id === res.data.id ? { ...j, ...res.data } : j)));
+                setSyncVersion((v) => v + 1);
+                await refreshDrafts();
+                void store.refreshBootstrap();
+                if (resolution === 'retry_edit') {
+                  const opened = await openDraftById(draft.draftId);
+                  if (opened) setDraftsOpen(false);
+                }
+                store.announce(
+                  resolution === 'mark_sent'
+                    ? '已标记为已发送'
+                    : resolution === 'discard_draft'
+                      ? '已关闭作业并舍弃本地草稿'
+                      : '已解锁草稿（不会自动重发）',
+                );
+              } else {
+                store.announce('处置失败，请刷新草稿列表重试');
+              }
+            } finally {
+              resolvingDraftRef.current = null;
+              setResolvingDraftId(null);
             }
           }}
           onNewDraft={() => {

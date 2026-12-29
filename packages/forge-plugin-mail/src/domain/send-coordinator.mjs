@@ -41,7 +41,10 @@ export function listSendJobs(db, { accountId, state = null, limit = 50, cursor =
      FROM mail_send_job j
      LEFT JOIN mail_draft d ON d.account_id = j.account_id AND d.draft_id = j.draft_id
      WHERE ${where}
-     ORDER BY j.updated_at DESC, j.job_id ASC
+     ORDER BY
+       CASE WHEN j.state IN ('pending_undo', 'ready', 'sending', 'sent_unknown') THEN 0 ELSE 1 END ASC,
+       j.updated_at DESC,
+       j.job_id ASC
      LIMIT ? OFFSET ?`,
   ).all(...params, safeLimit + 1, offset);
   const hasMore = rows.length > safeLimit;
@@ -238,6 +241,10 @@ export function resolveSendJob(db, {
           draftDiscarded = true;
         }
       }
+      db.prepare(
+        `UPDATE mail_send_confirmation SET state = 'cancelled'
+         WHERE account_id = ? AND draft_id = ? AND state = 'valid'`,
+      ).run(accountId, row.draft_id);
       appendAuditEvent(db, {
         at: nowIso,
         accountId,

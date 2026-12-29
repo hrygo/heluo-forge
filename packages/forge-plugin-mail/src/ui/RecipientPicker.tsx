@@ -74,23 +74,61 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const requestSeqRef = React.useRef(0);
   const blurTimerRef = React.useRef<number | null>(null);
 
-  const dedupedCandidates = React.useMemo(() => {
+  const visibleCandidates = React.useMemo(() => {
+    const selectedKeys = new Set(values.map((v) => String(v ?? '').trim().toLowerCase()));
     const seen = new Set<string>();
     const out: SuggestCandidate[] = [];
     for (const cand of candidates) {
       const key = String(cand.email ?? '').trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
+      if (!key || seen.has(key) || selectedKeys.has(key)) continue;
       seen.add(key);
       out.push(cand);
     }
     return out;
-  }, [candidates]);
+  }, [candidates, values]);
 
   React.useEffect(() => {
-    if (!open || dedupedCandidates.length === 0) {
+    if (activeIndex >= visibleCandidates.length) {
+      setActiveIndex(0);
+    }
+  }, [activeIndex, visibleCandidates.length]);
+
+  const showEmptyHint = open && query.trim() !== '' && !loading && visibleCandidates.length === 0;
+
+  React.useEffect(() => {
+    if (!open || (visibleCandidates.length === 0 && !showEmptyHint)) {
       setMenuStyle(undefined);
       return undefined;
     }
+    const resolveFixedContainingBlock = (el: HTMLElement): HTMLElement | null => {
+      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        let anc = el.parentElement;
+        while (anc && anc !== document.documentElement) {
+          const cs = window.getComputedStyle(anc);
+          if (cs) {
+            const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
+            const hasPerspective = Boolean(cs.perspective && cs.perspective !== 'none');
+            const hasFilter = Boolean(cs.filter && cs.filter !== 'none');
+            const backdrop = (cs as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter;
+            const hasBackdrop = Boolean(backdrop && backdrop !== 'none');
+            const containerType = (cs as CSSStyleDeclaration & { containerType?: string }).containerType;
+            const hasContainer = Boolean(containerType && containerType !== 'normal');
+            const contain = cs.contain ?? '';
+            const hasContain = /\b(layout|paint|strict|content)\b/u.test(contain);
+            const willChange = cs.willChange ?? '';
+            const hasWillChange = /\b(transform|perspective|filter|backdrop-filter)\b/u.test(willChange);
+            if (hasTransform || hasPerspective || hasFilter || hasBackdrop || hasContainer || hasContain || hasWillChange) {
+              return anc;
+            }
+          }
+          anc = anc.parentElement;
+        }
+      }
+      if (typeof el.closest === 'function') {
+        return (el.closest('.fmail-root') as HTMLElement | null) ?? null;
+      }
+      return null;
+    };
     const updatePosition = () => {
       const el = pickerWrapRef.current;
       if (!el || typeof el.getBoundingClientRect !== 'function') {
@@ -102,35 +140,70 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
         setMenuStyle(undefined);
         return;
       }
-      const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760;
-      const spaceBelow = Math.max(0, vh - rect.bottom - 12);
-      const spaceAbove = Math.max(0, rect.top - 12);
+      // Compute coordinates relative to the actual `position: fixed` containing block
+      // (animating `.fmail-compose-panel` or `.fmail-root` container-type: inline-size)
+      // so the suggestion menu never double-offsets or clips inside the DSH desktop shell.
+      const fixedBlock = resolveFixedContainingBlock(el);
+      const blockRect = fixedBlock && typeof fixedBlock.getBoundingClientRect === 'function'
+        ? fixedBlock.getBoundingClientRect()
+        : null;
+      const hasBlockRect = Boolean(blockRect && (blockRect.width > 0 || blockRect.height > 0));
+      const offsetX = hasBlockRect ? blockRect!.left : 0;
+      const offsetY = hasBlockRect ? blockRect!.top : 0;
+      const containerWidth = hasBlockRect
+        ? blockRect!.width
+        : (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280);
+      const containerHeight = hasBlockRect
+        ? blockRect!.height
+        : (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
+      const menuWidth = Math.min(Math.max(200, rect.width), Math.max(200, containerWidth - 16));
+      const relLeft = Math.max(8, Math.min(rect.left - offsetX, Math.max(8, containerWidth - menuWidth - 8)));
+      const relTop = rect.top - offsetY;
+      const relBottom = rect.bottom - offsetY;
+      const spaceBelow = Math.max(0, containerHeight - relBottom - 12);
+      const spaceAbove = Math.max(0, relTop - 12);
       const openUpward = spaceBelow < 160 && spaceAbove > spaceBelow;
       const avail = openUpward ? spaceAbove : spaceBelow;
       const maxHeight = Math.max(96, Math.min(260, avail));
       setMenuStyle({
         position: 'fixed',
-        left: `${Math.max(8, rect.left)}px`,
-        width: `${Math.max(200, rect.width)}px`,
+        left: `${relLeft}px`,
+        width: `${menuWidth}px`,
         right: 'auto',
+        marginTop: 0,
         ...(openUpward
-          ? { top: 'auto', bottom: `${Math.max(8, vh - rect.top + 4)}px` }
-          : { top: `${rect.bottom + 4}px`, bottom: 'auto' }),
+          ? { top: 'auto', bottom: `${Math.max(8, containerHeight - relTop + 4)}px` }
+          : { top: `${relBottom + 4}px`, bottom: 'auto' }),
         maxHeight: `${maxHeight}px`,
         zIndex: 60,
       });
     };
     updatePosition();
+    const cleanups: Array<() => void> = [];
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', updatePosition);
       window.addEventListener('scroll', updatePosition, true);
-      return () => {
+      cleanups.push(() => {
         window.removeEventListener('resize', updatePosition);
         window.removeEventListener('scroll', updatePosition, true);
-      };
+      });
     }
-    return undefined;
-  }, [dedupedCandidates.length, open]);
+    const panelEl = pickerWrapRef.current && typeof pickerWrapRef.current.closest === 'function'
+      ? pickerWrapRef.current.closest('.fmail-compose-panel')
+      : null;
+    if (panelEl && typeof panelEl.addEventListener === 'function') {
+      panelEl.addEventListener('animationend', updatePosition);
+      cleanups.push(() => panelEl.removeEventListener('animationend', updatePosition));
+    }
+    if (typeof ResizeObserver === 'function' && pickerWrapRef.current) {
+      const ro = new ResizeObserver(updatePosition);
+      ro.observe(pickerWrapRef.current);
+      cleanups.push(() => ro.disconnect());
+    }
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [open, showEmptyHint, values.length, visibleCandidates.length]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -206,15 +279,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
       if (seq !== requestSeqRef.current) return;
       if (res.ok) {
-        const seen = new Set<string>();
-        const unique: SuggestCandidate[] = [];
-        for (const c of res.data.candidates ?? []) {
-          const emailKey = String(c.email ?? '').trim().toLowerCase();
-          if (!emailKey || seen.has(emailKey) || values.includes(c.email)) continue;
-          seen.add(emailKey);
-          unique.push(c);
-        }
-        setCandidates(unique);
+        setCandidates(res.data.candidates ?? []);
         setActiveIndex(0);
       }
     } finally {
@@ -242,7 +307,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       setOpen(false);
       return;
     }
-    if (!values.includes(email)) onChange([...values, email]);
+    if (!values.some((item) => item.trim().toLowerCase() === email)) onChange([...values, email]);
     setQuery('');
     queryRef.current = '';
     setError('');
@@ -255,24 +320,30 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     setError('');
   }
 
+  const listboxId = `${inputId}-listbox`;
+  const errorId = `${inputId}-error`;
+  const safeActiveIndex = activeIndex < visibleCandidates.length ? activeIndex : 0;
+  const activeCandidate = open && visibleCandidates[safeActiveIndex] ? visibleCandidates[safeActiveIndex] : null;
+  const menuVisible = Boolean(activeCandidate) || showEmptyHint;
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (composing || (event.nativeEvent as KeyboardEvent).isComposing) return;
-    if (event.key === 'ArrowDown' && candidates.length > 0) {
+    if (event.key === 'ArrowDown' && visibleCandidates.length > 0) {
       event.preventDefault();
       setOpen(true);
-      setActiveIndex((prev) => (prev + 1) % candidates.length);
-    } else if (event.key === 'ArrowUp' && candidates.length > 0) {
+      setActiveIndex((prev) => (prev + 1) % visibleCandidates.length);
+    } else if (event.key === 'ArrowUp' && visibleCandidates.length > 0) {
       event.preventDefault();
       setOpen(true);
-      setActiveIndex((prev) => (prev - 1 + candidates.length) % candidates.length);
+      setActiveIndex((prev) => (prev - 1 + visibleCandidates.length) % visibleCandidates.length);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (open && candidates[activeIndex]) {
-        addAddress(candidates[activeIndex].email);
+      if (open && visibleCandidates[safeActiveIndex]) {
+        addAddress(visibleCandidates[safeActiveIndex].email);
       } else {
         commitText(queryRef.current, true);
       }
-    } else if (event.key === 'Escape' && open) {
+    } else if (event.key === 'Escape' && menuVisible) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
@@ -280,7 +351,6 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       removeAddress(values[values.length - 1]);
     }
   }
-
   function handlePaste(event: React.ClipboardEvent<HTMLInputElement>) {
     const pasted = event.clipboardData?.getData('text') ?? '';
     if (!pasted) return;
@@ -290,10 +360,6 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
     }
   }
 
-  const listboxId = `${inputId}-listbox`;
-  const errorId = `${inputId}-error`;
-  const activeCandidate = open && candidates[activeIndex] ? candidates[activeIndex] : null;
-  const showEmptyHint = open && query.trim() !== '' && !loading && candidates.length === 0;
   const shouldCollapseChips = values.length > CHIP_COLLAPSE_THRESHOLD && !chipsExpanded && !open;
   const visibleValues = shouldCollapseChips ? values.slice(0, CHIP_PREVIEW_COUNT) : values;
   const hiddenCount = values.length - visibleValues.length;
@@ -352,9 +418,9 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             role="combobox"
             aria-haspopup="listbox"
             aria-autocomplete="list"
-            aria-expanded={open && candidates.length > 0}
+            aria-expanded={open && visibleCandidates.length > 0}
             aria-controls={listboxId}
-            aria-activedescendant={activeCandidate ? `${inputId}-option-${activeIndex}` : undefined}
+            aria-activedescendant={activeCandidate ? `${inputId}-option-${safeActiveIndex}` : undefined}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
             onFocus={() => setOpen(true)}
@@ -394,7 +460,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
 
         {activeCandidate ? (
           <div ref={menuRef} className="fmail-suggest-menu" style={menuStyle} id={listboxId} role="listbox" aria-label={`${label}候选`}>
-            {dedupedCandidates.map((cand, index) => {
+            {visibleCandidates.map((cand, index) => {
               const trimmedName = cand.name?.trim() ?? '';
               const trimmedEmail = cand.email?.trim() ?? '';
               const hasDistinctName = Boolean(trimmedName && trimmedName.toLowerCase() !== trimmedEmail.toLowerCase());
@@ -410,8 +476,8 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
                 key={trimmedEmail.toLowerCase()}
                 id={`${inputId}-option-${index}`}
                 role="option"
-                aria-selected={index === activeIndex}
-                data-active={index === activeIndex ? 'true' : 'false'}
+                aria-selected={index === safeActiveIndex}
+                data-active={index === safeActiveIndex ? 'true' : 'false'}
                 className="fmail-suggest-item fmail-suggest-item-single"
                 title={fullTitle}
                 onMouseDown={(event) => {
@@ -442,7 +508,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             })}
           </div>
         ) : showEmptyHint ? (
-          <div className="fmail-suggest-menu fmail-suggest-empty" role="status">
+          <div className="fmail-suggest-menu fmail-suggest-empty" style={menuStyle} role="status">
             未找到匹配联系人，可直接输入完整邮箱后回车
             {supportsOab === false ? '（当前仅联想最近协作联系人）' : ''}
           </div>

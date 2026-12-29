@@ -79,7 +79,7 @@ export interface QuickSummarySnapshot {
     inboxUnread?: number;
     unreadClean: number;
     cachedInboxUnread?: number;
-    unreadSource?: 'folder' | 'local';
+    unreadSource?: 'folder' | 'mixed' | 'local';
     inboxHasMore?: boolean;
     priorityUnread?: number;
     activeDrafts: number;

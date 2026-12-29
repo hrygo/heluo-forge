@@ -100,7 +100,11 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
   }, [store]);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setHandoffFeedback(null);
+      return;
+    }
+    setHandoffFeedback(null);
     void loadHistory();
     if (selectedRunId === 'live') void loadPreview(sinceHours);
     else void loadRun(selectedRunId);
@@ -165,15 +169,15 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
     const summaryLines = [
       '请结合以下小原邮件晨报摘要帮我梳理今日优先行动：',
       data.headline,
-      ...data.actions.slice(0, 6).map((a) => `- [${a.level}] ${a.title}${a.deadlineDisplay.deadline ? `（截止 ${a.deadlineDisplay.deadline}）` : ''}`),
+      ...data.actions.slice(0, 6).map((a) => `- [${formatPriorityLabel(a.level)}] ${a.title}${a.deadlineDisplay.deadline ? `（截止 ${a.deadlineDisplay.deadline}）` : ''}`),
     ];
     const text = summaryLines.join('\n');
     const outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
     const notice = outcome === 'draft'
-      ? '已填入主对话草稿箱（不自动发送）。'
+      ? '已填入主对话输入框（不自动发送）。'
       : outcome === 'clipboard'
-        ? '当前无法直写输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
-        : '当前无法直接填入主对话，请复制下方摘要文本后前往主对话粘贴。';
+        ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
+        : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
     setHandoffFeedback({ outcome, text, notice });
     store.announce(notice);
   };

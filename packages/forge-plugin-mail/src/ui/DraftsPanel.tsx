@@ -8,6 +8,7 @@ export interface DraftsPanelProps {
   loading: boolean;
   error: string;
   discardingId?: string | null;
+  resolvingId?: string | null;
   onOpen: (draftId: string) => void;
   onDiscard?: (draft: DraftListItem) => void;
   onResolveLockedDraft?: (draft: DraftListItem, resolution: SendJobResolution) => Promise<void> | void;
@@ -33,6 +34,7 @@ export function DraftsPanel({
   loading,
   error,
   discardingId = null,
+  resolvingId = null,
   onOpen,
   onDiscard,
   onResolveLockedDraft,
@@ -42,6 +44,8 @@ export function DraftsPanel({
 }: DraftsPanelProps) {
   const [expandedRecipients, setExpandedRecipients] = React.useState<Record<string, boolean>>({});
   const [pendingResolve, setPendingResolve] = React.useState<{ draftId: string; resolution: SendJobResolution } | null>(null);
+  const [localResolvingId, setLocalResolvingId] = React.useState<string | null>(null);
+  const resolveInFlightRef = React.useRef<string | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
   useModalFocus(true, dialogRef, closeRef, onClose);
@@ -101,7 +105,9 @@ export function DraftsPanel({
                   : lockState === 'sent'
                     ? '已发送'
                     : '发送处理中';
-              const busyDiscard = discardingId === item.draftId;
+              const busyDiscard = discardingId === item.draftId
+                || resolvingId === item.draftId
+                || localResolvingId === item.draftId;
               const multiRecipients = Boolean(item.toSummary && /\s等\s\d+\s人/u.test(item.toSummary));
               const recipientsOpen = Boolean(expandedRecipients[item.draftId]);
               const activeConfirm = pendingResolve?.draftId === item.draftId ? pendingResolve.resolution : null;
@@ -163,7 +169,7 @@ export function DraftsPanel({
                           disabled={busyDiscard}
                           onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'discard_draft' })}
                         >
-                          删除草稿
+                          舍弃草稿
                         </button>
                       </>
                     ) : null}
@@ -176,7 +182,7 @@ export function DraftsPanel({
                         aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
                         onClick={() => onDiscard(item)}
                       >
-                        {busyDiscard ? '舍弃中…' : '舍弃'}
+                        {discardingId === item.draftId ? '舍弃中…' : '舍弃草稿'}
                       </button>
                     ) : null}
                   </div>
@@ -186,8 +192,10 @@ export function DraftsPanel({
                         {activeConfirm === 'mark_sent'
                           ? '请确认邮件已在「已发送」或对方处送达，标记后将关闭该作业。'
                           : activeConfirm === 'discard_draft'
-                            ? '将关闭关联作业并删除此本地草稿。'
-                            : '警示：若原邮件已发出，再次发送可能导致重复投递。仅解锁不自动重发。'}
+                            ? '将关闭关联作业并舍弃此本地草稿。'
+                            : isFailedLock
+                              ? '上次投递已确认未发出，解锁后可继续编辑并重新发起发送（不会自动重发）。'
+                              : '警示：若原邮件已发出，再次发送可能导致重复投递。仅解锁不自动重发。'}
                       </span>
                       <div className="fmail-batch-actions">
                         <button
@@ -196,15 +204,23 @@ export function DraftsPanel({
                           data-variant={activeConfirm === 'discard_draft' ? 'danger' : 'primary'}
                           disabled={busyDiscard}
                           onClick={() => {
-                            setPendingResolve(null);
-                            void onResolveLockedDraft(item, activeConfirm);
+                            if (resolveInFlightRef.current) return;
+                            resolveInFlightRef.current = item.draftId;
+                            setLocalResolvingId(item.draftId);
+                            void Promise.resolve(onResolveLockedDraft(item, activeConfirm))
+                              .finally(() => {
+                                resolveInFlightRef.current = null;
+                                setLocalResolvingId(null);
+                                setPendingResolve((prev) => (prev?.draftId === item.draftId ? null : prev));
+                              });
                           }}
                         >
-                          确认执行
+                          {busyDiscard ? '处理中…' : '确认执行'}
                         </button>
                         <button
                           type="button"
                           className="fmail-btn fmail-btn-compact"
+                          disabled={busyDiscard}
                           onClick={() => setPendingResolve(null)}
                         >
                           取消

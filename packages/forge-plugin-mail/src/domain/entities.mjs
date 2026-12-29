@@ -163,6 +163,8 @@ export async function lookupGiteeReference(giteeAdapter, { repo, number, kind = 
       const missing = new Set(Array.isArray(res.missing_fields) ? res.missing_fields.map(String) : []);
       const pick = (field, value) => (missing.has(field) || value === undefined || value === null || value === '' ? '未提供' : String(value));
       const payload = res.data && typeof res.data === 'object' ? res.data : res;
+      const missingLabel = { title: '标题', state: '状态', author: '负责人' };
+      const missingText = [...missing].map((f) => missingLabel[f] ?? f).join('、');
       return {
         found: true,
         available: true,
@@ -171,7 +173,7 @@ export async function lookupGiteeReference(giteeAdapter, { repo, number, kind = 
         title: pick('title', payload.title),
         status: pick('state', payload.state ?? payload.status),
         owner: pick('author', payload.author?.name ?? payload.author ?? payload.user?.login),
-        partialErrors: missing.size > 0 ? [`缺失字段：${[...missing].join('、')}`] : [],
+        partialErrors: missing.size > 0 ? [`缺少 ${missingText}`] : [],
         source: 'giteeAdapter',
       };
     } catch {

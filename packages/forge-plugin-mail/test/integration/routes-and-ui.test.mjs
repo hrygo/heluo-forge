@@ -1096,6 +1096,9 @@ test('bootstrap activeDraftCount, draft/job summaries exclude Bcc & body, and se
     const settled = await invoke(mounted.handler, 'GET', `/send-jobs/${sent.body.sendJobId}`);
     assert.equal(settled.body.state, 'sent');
     assert.equal(transport.getDeliveryCalls().length, 1);
+
+    const listAfterSent = await invoke(mounted.handler, 'GET', '/drafts?state=active');
+    assert.equal(listAfterSent.body.items.length, 0, 'delivered draft must be excluded from active unsent drafts list');
   } finally {
     mounted.teardown();
   }
@@ -1656,6 +1659,44 @@ test('issue #1410 routes: resolve sent_unknown, unified inbox unread, quick-summ
     const kcDeleted = await invoke(mounted.handler, 'DELETE', `/knowledge/${kc.body.id}?expectedVersion=${kcRestored.body.version}`);
     assert.equal(kcDeleted.status, 200);
     assert.equal(kcDeleted.body.deleted, true);
+
+    // EGM PR #1415 route contract guards:
+    // 1) GET /folders returns authoritative inboxUnreadCount.
+    const foldersRes = await invoke(mounted.handler, 'GET', '/folders');
+    assert.equal(foldersRes.status, 200);
+    assert.equal(foldersRes.body.inboxUnreadCount, 3);
+    // 2) DELETE rejects loose expectedVersion like "1abc".
+    assert.equal((await invoke(mounted.handler, 'DELETE', `/commitments/cm_x?expectedVersion=1abc`)).status, 400);
+    assert.equal((await invoke(mounted.handler, 'DELETE', `/knowledge/kc_x?expectedVersion=1abc`)).status, 400);
+    // 3) POST /templates/apply mode=preview returns replaceText + insertText in a single call and fills {{sender}}.
+    const customTpl = await invoke(mounted.handler, 'POST', '/templates', {
+      name: '发件人模板',
+      bodyTemplate: '你好，来自 {{sender}}',
+    });
+    assert.equal(customTpl.status, 201);
+    const tplPreview = await invoke(mounted.handler, 'POST', '/templates/apply', {
+      templateId: customTpl.body.id,
+      text: '原稿',
+      mode: 'preview',
+    });
+    assert.equal(tplPreview.status, 200);
+    assert.ok(tplPreview.body.replaceText.includes(addr('owner')));
+    assert.ok(tplPreview.body.insertText.includes(addr('owner')));
+    // 4) POST /drafts honors includeSignature:false even when signatureText is configured.
+    await invoke(mounted.handler, 'PATCH', '/settings', { signatureText: 'MY SIGNATURE' });
+    const noSigDraft = await invoke(mounted.handler, 'POST', '/drafts', {
+      kind: 'new',
+      to: [addr('bob')],
+      subject: 'No sig',
+      text: 'Plain body',
+      includeSignature: false,
+    });
+    assert.equal(noSigDraft.status, 201);
+    const fetchedNoSig = await invoke(mounted.handler, 'GET', `/drafts/${noSigDraft.body.draftId}`);
+    assert.equal(fetchedNoSig.body.text.includes('MY SIGNATURE'), false);
+    // 5) POST /commitments/:id/reconcile & /messages/:id/triage/undo reject unknown body fields.
+    assert.equal((await invoke(mounted.handler, 'POST', `/commitments/cm_x/reconcile`, { unexpected: 1 })).status, 400);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${in1Id}/triage/undo`, { unexpected: 1 })).status, 400);
   } finally {
     mounted.teardown();
   }

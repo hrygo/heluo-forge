@@ -255,6 +255,14 @@ test('today 3-view partitions todos exclusively, flags replied messages, and edi
     assert.deepEqual(patched.receipts.map((r) => r.recipientEmail).sort(), [addr('b'), addr('c')]);
     const cancelled = cancelCommitment(db, { accountId: 'acc_s5', commitmentId: cm.id, expectedVersion: patched.version, clock: () => nowMs });
     assert.equal(cancelled.status, 'cancelled');
+    assert.throws(
+      () => completeCommitment(db, { accountId: 'acc_s5', commitmentId: cm.id, expectedVersion: cancelled.version, clock: () => nowMs }),
+      (e) => e.code === 'STALE_REVISION',
+    );
+    assert.throws(
+      () => updateCommitmentReceipt(db, { accountId: 'acc_s5', commitmentId: cm.id, receiptId: patched.receipts[0].id, status: 'confirmed', clock: () => nowMs }),
+      (e) => e.code === 'STALE_REVISION',
+    );
     assert.deepEqual(deleteCommitment(db, { accountId: 'acc_s5', commitmentId: cm.id, expectedVersion: cancelled.version, clock: () => nowMs }), { deleted: true, id: cm.id });
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM mail_commitment_receipt WHERE commitment_id = ?').get(cm.id).c, 0);
   } finally {

@@ -470,6 +470,11 @@ export function TodayWorkbench({
               placeholder="派单标题"
               value={cmTitle}
               onChange={(e) => setCmTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
             />
             <input
               className="fmail-wb-input"
@@ -477,6 +482,11 @@ export function TodayWorkbench({
               placeholder="收件人邮箱（逗号或空格分隔）"
               value={cmRecipients}
               onChange={(e) => setCmRecipients(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                  e.preventDefault();
+                }
+              }}
             />
             <input
               type="date"
@@ -526,12 +536,22 @@ export function TodayWorkbench({
                       aria-label="编辑派单标题"
                       value={editCmTitle}
                       onChange={(e) => setEditCmTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
                     />
                     <input
                       className="fmail-wb-input"
                       aria-label="编辑派单收件人邮箱"
                       value={editCmRecipients}
                       onChange={(e) => setEditCmRecipients(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
+                          e.preventDefault();
+                        }
+                      }}
                     />
                     <input
                       type="date"

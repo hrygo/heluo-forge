@@ -143,9 +143,28 @@ export function MailList({
     );
   }
 
+  const renderUnreadReconcileBanner = () => (unreadReconcileBanner ? (
+    <div className="fmail-batch-bar" role="status" data-testid="fmail-unread-reconcile-banner">
+      <span>已加载未读 {unreadReconcileBanner.loaded} 封，收件箱共 {unreadReconcileBanner.total} 封未读</span>
+      <div className="fmail-batch-actions">
+        {unreadReconcileBanner.canLoadMore && unreadReconcileBanner.onLoadMore ? (
+          <button type="button" className="fmail-btn fmail-btn-compact" onClick={unreadReconcileBanner.onLoadMore}>
+            加载更多
+          </button>
+        ) : null}
+        {unreadReconcileBanner.onSync ? (
+          <button type="button" className="fmail-btn fmail-btn-compact" disabled={syncing} onClick={unreadReconcileBanner.onSync}>
+            刷新同步
+          </button>
+        ) : null}
+      </div>
+    </div>
+  ) : null);
+
   if (items.length === 0) {
     return (
       <div className="fmail-list-scroll">
+        {renderUnreadReconcileBanner()}
         <div className="fmail-empty fmail-empty-state">
           <IconInbox size={26} className="fmail-empty-icon" />
           <strong className="fmail-empty-title">
@@ -186,23 +205,7 @@ export function MailList({
 
   return (
     <div className="fmail-list-scroll" ref={listRef}>
-      {unreadReconcileBanner ? (
-        <div className="fmail-batch-bar" role="status" data-testid="fmail-unread-reconcile-banner">
-          <span>已加载未读 {unreadReconcileBanner.loaded} 封，收件箱共 {unreadReconcileBanner.total} 封未读</span>
-          <div className="fmail-batch-actions">
-            {unreadReconcileBanner.canLoadMore && unreadReconcileBanner.onLoadMore ? (
-              <button type="button" className="fmail-btn fmail-btn-compact" onClick={unreadReconcileBanner.onLoadMore}>
-                加载更多
-              </button>
-            ) : null}
-            {unreadReconcileBanner.onSync ? (
-              <button type="button" className="fmail-btn fmail-btn-compact" disabled={syncing} onClick={unreadReconcileBanner.onSync}>
-                刷新同步
-              </button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+      {renderUnreadReconcileBanner()}
       {selectedBatchIds.length > 0 && onBatchAction ? (
         <div className="fmail-batch-bar" role="status" data-testid="fmail-batch-bar">
           <span>已选 {selectedBatchIds.length} 封</span>

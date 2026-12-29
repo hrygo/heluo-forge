@@ -21,7 +21,7 @@ import {
   previewPriorityRecalculation,
   reorderPriorityRules,
 } from '../../src/domain/priority-rules.mjs';
-import { syncMessageFtsRow, unifiedSearch } from '../../src/domain/search.mjs';
+import { buildMatchExcerpt, syncMessageFtsRow, unifiedSearch } from '../../src/domain/search.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from '../../src/domain/triage.mjs';
 import { closeMailDatabase, ensureAccountBinding, openMailDatabase, purgeAccountData } from '../../src/store/sqlite.mjs';
 
@@ -257,4 +257,71 @@ test('workbench.css satisfies live DSH token, bare color, and geometry/elevation
   assertLiveDswTokens(css);
   assertZeroBareColors(css);
   assertGeometryAndElevation(css);
+});
+
+test('EGM regressions: buildMatchExcerpt length/Bidi guard, CST since/until boundaries, and batch read-state guards', async () => {
+  // 1. buildMatchExcerpt strips Bidi controls and clamps strictly <= maxChars even when query > maxChars.
+  const longToken = 'A'.repeat(250);
+  const excerpt = buildMatchExcerpt({
+    bodyText: `prefix\u202E${longToken}\u2066suffix`,
+    query: longToken,
+    maxChars: 80,
+  });
+  assert.equal(excerpt.includes('\u202E'), false);
+  assert.equal(excerpt.includes('\u2066'), false);
+  assert.ok(excerpt.length <= 80, `excerpt length ${excerpt.length} must be <= 80`);
+
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccountAndFolder(db, 'acc_cst', addr('alice'));
+    // 2026-12-27T17:00:00.000Z === 2026-12-28 01:00:00 CST (+08:00).
+    seedMsg(db, {
+      accountId: 'acc_cst',
+      id: 'm_cst_early',
+      seq: 1,
+      subject: '凌晨跨日邮件',
+      receivedAt: '2026-12-27T17:00:00.000Z',
+    });
+    db.prepare(
+      "UPDATE mail_folder SET unread_count = 1 WHERE account_id = 'acc_cst' AND folder_id = 'inbox'",
+    ).run();
+
+    // 2. unifiedSearch since/until use Asia/Shanghai (+08:00) calendar day boundaries.
+    const hit28 = unifiedSearch(db, { accountId: 'acc_cst', q: '跨日', scope: 'mail', since: '2026-12-28', until: '2026-12-28' });
+    assert.deepEqual(hit28.mail.map((m) => m.id), ['m_cst_early']);
+    const miss27 = unifiedSearch(db, { accountId: 'acc_cst', q: '跨日', scope: 'mail', until: '2026-12-27' });
+    assert.equal(miss27.mail.length, 0);
+
+    // 3. batchOperateMessages rejects mark_read when transport lacks supportsReadState.
+    await assert.rejects(
+      () => batchOperateMessages(db, {
+        accountId: 'acc_cst',
+        messageIds: ['m_cst_early'],
+        action: 'mark_read',
+        transport: { capabilities: { available: true, supportsReadState: false } },
+      }),
+      (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+    );
+
+    // 4. Concurrent mark_read calls on the same unread message decrement unread_count only once.
+    const readTransport = {
+      capabilities: { available: true, supportsReadState: true },
+      async updateReadState() {
+        await new Promise((r) => setTimeout(r, 15));
+        return { ok: true };
+      },
+    };
+    const [r1, r2] = await Promise.all([
+      batchOperateMessages(db, { accountId: 'acc_cst', messageIds: ['m_cst_early'], action: 'mark_read', transport: readTransport }),
+      batchOperateMessages(db, { accountId: 'acc_cst', messageIds: ['m_cst_early'], action: 'mark_read', transport: readTransport }),
+    ]);
+    assert.deepEqual(r1.succeeded, ['m_cst_early']);
+    assert.deepEqual(r2.succeeded, ['m_cst_early']);
+    const folder = db.prepare(
+      "SELECT unread_count FROM mail_folder WHERE account_id = 'acc_cst' AND folder_id = 'inbox'",
+    ).get();
+    assert.equal(folder.unread_count, 0, 'concurrent mark_read must never double-decrement unread_count');
+  } finally {
+    closeMailDatabase(db);
+  }
 });

@@ -1758,7 +1758,7 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
     assert.ok(draftsText.includes('Quick preview line'));
     assert.ok(draftsText.includes('致：Bob'));
     await act(async () => {
-      buttonByText(draftsRenderer, '舍弃').props.onClick();
+      buttonByText(draftsRenderer, '舍弃草稿').props.onClick();
     });
     assert.deepEqual(discarded, ['dr_list_1']);
   } finally {
@@ -2692,5 +2692,523 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
   assert.equal(options.length, 1);
   const optText = textOf(options[0]);
   assert.equal(optText.split(addr('dup')).length - 1, 1, 'email must appear only once in single-row suggestion');
+  await act(async () => r.unmount());
+});
+
+test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, unread banner, archive paging, template preview, recipient picker', async () => {
+  const textOf = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return textOf(node.children ?? node.props?.children);
+  };
+  const mem = new Map();
+  const storageStub = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  const docListeners = new Map();
+  const docStub = {
+    hidden: false,
+    body: { tagName: 'BODY' },
+    activeElement: null,
+    addEventListener(t, fn) {
+      if (!docListeners.has(t)) docListeners.set(t, new Set());
+      docListeners.get(t).add(fn);
+    },
+    removeEventListener(t, fn) { docListeners.get(t)?.delete(fn); },
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub, { sessionStorage: storageStub });
+
+  // P1-3: discard_draft cancelled job must NOT render 重新编辑; failed_known unlock warning must NOT say 重复投递.
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+      jobs: [{ id: 'sj_disc', state: 'cancelled', errorCode: 'MANUAL_DISCARD', cancelBefore: null, draftId: 'dr_d', revision: 1 }],
+      store: { apiFetch: async () => ({ ok: true, status: 200, data: {} }), announce: () => {} },
+      onJobUpdated: () => {},
+      onDraftReopen: () => true,
+    }));
+  });
+  assert.ok(textOf(r.toJSON()).includes('已关闭并舍弃草稿'));
+  assert.equal(buttonByText(r, '重新编辑'), undefined);
+  await act(async () => r.unmount());
+
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+      jobs: [{ id: 'sj_fk', state: 'failed_known', errorCode: 'TRANSPORT_UNAVAILABLE', cancelBefore: null, draftId: 'dr_f', revision: 1 }],
+      store: { apiFetch: async () => ({ ok: true, status: 200, data: {} }), announce: () => {} },
+      onJobUpdated: () => {},
+    }));
+  });
+  await act(async () => { buttonByText(r, '解锁并重新编辑').props.onClick(); });
+  const fkConfirm = textOf(r.root.findByProps({ 'data-testid': 'fmail-job-resolve-confirm' }));
+  assert.ok(fkConfirm.includes('已确认未发出'));
+  assert.equal(fkConfirm.includes('重复投递'), false);
+  await act(async () => r.unmount());
+
+  // P1-5 & P1-4: lazy unsaved draft never writes empty backup key and sends explicit includeSignature.
+  const sentBodies = [];
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Compose, {
+      draft: { ...draft, draftId: '', revision: 0, to: [addr('bob')], subject: '无签名', text: '', draftDigest: '' },
+      store: {
+        getSnapshot: () => ({ bootstrap: { auth: { email: addr('alice') }, settings: { signatureText: 'Alice Sig', undoDelayMs: 4500 } } }),
+        apiFetch: async (path, init = {}) => {
+          if (init.body) sentBodies.push({ path, body: JSON.parse(init.body) });
+          return { ok: true, status: 201, data: { draftId: 'dr_new_1', revision: 1, draftDigest: 'sha256:n' } };
+        },
+        announce: () => {},
+      },
+      onClose: () => {},
+      onJobCreated: () => {},
+    }));
+  });
+  await act(async () => {
+    r.root.findByProps({ 'aria-label': '邮件正文' }).props.onChange({ target: { value: '正文无签名' } });
+  });
+  assert.equal(mem.has('fmail_draft_backup:'), false, 'lazy draft must never write empty sessionStorage backup key');
+  await act(async () => {
+    await buttonByText(r, '保存草稿').props.onClick();
+    await settle();
+  });
+  const postDraft = sentBodies.find((c) => c.path === '/drafts');
+  assert.ok(postDraft);
+  assert.equal(postDraft.body.includeSignature, false);
+  await act(async () => r.unmount());
+
+  // P1-6: panelActive=false disables document Escape listener.
+  let collapsed = 0;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Compose, {
+      draft: { ...draft, draftId: '', revision: 0, to: [], subject: '', text: '', draftDigest: '' },
+      panelActive: false,
+      store: { apiFetch: async () => ({ ok: true, status: 200, data: { candidates: [] } }), announce: () => {} },
+      onClose: () => { collapsed += 1; },
+      onJobCreated: () => {},
+    }));
+  });
+  assert.equal((docListeners.get('keydown')?.size ?? 0), 0, 'inactive Compose must not attach global Escape listener');
+  await act(async () => r.unmount());
+  assert.equal(collapsed, 0);
+
+  // P1-9: A8 single preview request, no insertText fallback when missing, and manual edit clears templateUndo.
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Compose, {
+      draft: { ...draft, draftId: 'dr_tpl', revision: 1, to: [addr('bob')], subject: '周报', text: '原正文' },
+      store: {
+        apiFetch: async (path, init = {}) => {
+          if (path === '/templates') {
+            return { ok: true, status: 200, data: { builtin: [{ id: 'office-standard', name: '日常正式办公', description: '', source: 'builtin' }], custom: [] } };
+          }
+          if (path === '/templates/apply') {
+            const b = JSON.parse(init.body);
+            assert.equal(b.mode, 'preview');
+            return { ok: true, status: 200, data: { templateId: 'office-standard', subjectPrefix: '', text: '替换全文', replaceText: '替换全文', insertText: '' } };
+          }
+          return { ok: true, status: 200, data: { revision: 2, draftDigest: 'sha256:t' } };
+        },
+        announce: () => {},
+      },
+      onClose: () => {},
+      onJobCreated: () => {},
+    }));
+  });
+  const tplSelect = r.root.findByProps({ 'aria-label': '套用办公模板' });
+  await act(async () => { tplSelect.props.onFocus(); await settle(); });
+  await act(async () => { tplSelect.props.onChange({ target: { value: 'office-standard' } }); await settle(); });
+  const insertBtn = buttonByText(r, '插入 / 追加');
+  assert.equal(insertBtn.props.disabled, true, 'must not fall back insertText to replaceText when insertText missing');
+  await act(async () => { buttonByText(r, '替换正文').props.onClick(); });
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-template-undo-bar' }));
+  await act(async () => {
+    r.root.findByProps({ 'aria-label': '邮件正文' }).props.onChange({ target: { value: '手工续写' } });
+  });
+  assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-template-undo-bar' }).length, 0, 'manual edit clears stale templateUndo');
+  await act(async () => r.unmount());
+
+  // P1-7: MailList renders unreadReconcileBanner even when items.length === 0.
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.MailList, {
+      items: [],
+      selectedId: null,
+      onSelect: () => {},
+      loading: false,
+      hasActiveFilter: true,
+      unreadReconcileBanner: { loaded: 0, total: 5, canLoadMore: true, onLoadMore: () => {}, onSync: () => {} },
+    }));
+  });
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-unread-reconcile-banner' }));
+  await act(async () => r.unmount());
+
+  // P1-10: RecipientPicker filters already-selected addresses case-insensitively and Escape does not swallow when menu hidden.
+  let escPrevented = false;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.RecipientPicker, {
+      label: '收件人',
+      inputId: 'fmail-to-ci',
+      values: [addr('dup')],
+      contextEmails: [],
+      onChange: () => {},
+      store: {
+        apiFetch: async () => ({
+          ok: true,
+          status: 200,
+          data: {
+            candidates: [
+              { email: addr('dup').toUpperCase(), name: 'Dup Upper', dept: '研发部', orgRelation: 'internal', badges: [], highlightRanges: { name: [], email: [] } },
+              { email: addr('other'), name: 'Other', dept: '研发部', orgRelation: 'internal', badges: [], highlightRanges: { name: [], email: [] } },
+            ],
+          },
+        }),
+      },
+    }));
+  });
+  await act(async () => { r.root.findByType('input').props.onFocus(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 160)); await settle(); });
+  const ciOpts = r.root.findAllByProps({ role: 'option' });
+  assert.equal(ciOpts.length, 1);
+  assert.ok(textOf(ciOpts[0]).includes(addr('other')));
+  await act(async () => r.unmount());
+
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.RecipientPicker, {
+      label: '收件人',
+      inputId: 'fmail-to-empty',
+      values: [],
+      contextEmails: [],
+      onChange: () => {},
+      store: { apiFetch: async () => ({ ok: true, status: 200, data: { candidates: [] } }) },
+    }));
+  });
+  await act(async () => { r.root.findByType('input').props.onFocus(); });
+  await act(async () => {
+    r.root.findByType('input').props.onKeyDown({
+      key: 'Escape',
+      nativeEvent: { isComposing: false },
+      preventDefault() { escPrevented = true; },
+      stopPropagation() {},
+    });
+  });
+  assert.equal(escPrevented, false, 'Escape must bubble when suggestion menu is not visible');
+  await act(async () => r.unmount());
+});
+
+test('PR #1415 review-fix UI regressions: relative fixed RecipientPicker menu, discard_draft dismissal, and list undo bar', async () => {
+  const textOf = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return textOf(node.children ?? node.props?.children);
+  };
+  const docStub = {
+    hidden: false,
+    body: {},
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub);
+  let r = null;
+  // Review Fix 1: RecipientPicker anchors fixed menu relative to offset .fmail-root containing block (and empty hint shares menuStyle).
+  const mockRootEl = {
+    getBoundingClientRect: () => ({ left: 240, top: 48, width: 1040, height: 752, right: 1280, bottom: 800 }),
+  };
+  let suggestCandidates = [
+    { email: addr('colleague'), name: '张同事', dept: '平台组', orgRelation: 'internal', badges: [], highlightRanges: { name: [], email: [] } },
+  ];
+  const offsetPickerStore = {
+    apiFetch: async () => ({
+      ok: true,
+      status: 200,
+      data: { candidates: suggestCandidates },
+    }),
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.RecipientPicker, {
+      label: '收件人',
+      inputId: 'fmail-to-offset',
+      values: [],
+      contextEmails: [],
+      onChange: () => {},
+      store: offsetPickerStore,
+    }), {
+      createNodeMock: (el) => {
+        if (el.type === 'div' && el.props.className === 'fmail-picker') {
+          return {
+            getBoundingClientRect: () => ({ left: 740, top: 260, width: 480, height: 34, right: 1220, bottom: 294 }),
+            closest: (sel) => (sel === '.fmail-root' ? mockRootEl : null),
+          };
+        }
+        return null;
+      },
+    });
+  });
+  await act(async () => {
+    r.root.findByType('input').props.onFocus();
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    await settle();
+  });
+  const listboxMenu = r.root.findByProps({ role: 'listbox' });
+  assert.equal(listboxMenu.props.style?.position, 'fixed');
+  assert.equal(listboxMenu.props.style?.left, '500px', 'left must subtract .fmail-root offset (740 - 240)');
+  assert.equal(listboxMenu.props.style?.top, '250px', 'top must subtract .fmail-root offset (294 - 48 + 4)');
+  assert.equal(listboxMenu.props.style?.width, '480px');
+  assert.equal(listboxMenu.props.style?.marginTop, 0);
+
+  suggestCandidates = [];
+  await act(async () => {
+    r.root.findByType('input').props.onChange({ target: { value: 'nobody-match' } });
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    await settle();
+  });
+  const emptyMenu = r.root.find((n) => n.type === 'div' && String(n.props.className ?? '').includes('fmail-suggest-empty'));
+  assert.equal(emptyMenu.props.style?.left, '500px', 'empty hint menu must also receive relative fixed menuStyle');
+  assert.equal(emptyMenu.props.style?.top, '250px');
+  await act(async () => r.unmount());
+
+  // Review Fix 2: SendJobStatus auto-dismisses discard_draft jobs and suppresses 重新编辑 on MANUAL_DISCARD.
+  let trackedJobs = [
+    { id: 'job_disc_1', state: 'sent_unknown', cancelBefore: null, draftId: 'drf_disc_1', revision: 1, errorCode: 'SENT_UNKNOWN', subject: '待处置邮件' },
+  ];
+  const discardJobStore = {
+    apiFetch: async (path, init = {}) => {
+      if (path === '/send-jobs/job_disc_1/resolve' && init.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            id: 'job_disc_1',
+            state: 'cancelled',
+            errorCode: 'MANUAL_DISCARD',
+            draftId: 'drf_disc_1',
+            revision: 1,
+            draftUnlocked: true,
+            draftDiscarded: true,
+          },
+        };
+      }
+      return { ok: true, status: 200, data: {} };
+    },
+    announce: () => {},
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+      jobs: trackedJobs,
+      store: discardJobStore,
+      onJobUpdated: (next) => { trackedJobs = [next]; },
+      onDraftReopen: async () => true,
+    }));
+  });
+  await act(async () => { buttonByText(r, '关闭并舍弃草稿').props.onClick(); });
+  await act(async () => {
+    await buttonByText(r, '确认关闭并舍弃').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    r.update(React.createElement(ui.SendJobStatus, {
+      jobs: trackedJobs,
+      store: discardJobStore,
+      onJobUpdated: (next) => { trackedJobs = [next]; },
+      onDraftReopen: async () => true,
+    }));
+  });
+  assert.equal(
+    r.root.findAll((n) => n.type === 'div' && n.props.className === 'fmail-job-bar').length,
+    0,
+    'discard_draft resolution must immediately dismiss the job bar',
+  );
+  await act(async () => r.unmount());
+
+  // Even on fresh mount with historical cancelled jobs, MANUAL_DISCARD must not show 重新编辑 while undo-cancelled still does.
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+      jobs: [
+        { id: 'job_manual_disc', state: 'cancelled', cancelBefore: null, draftId: 'd1', revision: 1, errorCode: 'MANUAL_DISCARD', subject: '已删草稿' },
+        { id: 'job_undo_cancel', state: 'cancelled', cancelBefore: null, draftId: 'd2', revision: 1, errorCode: null, subject: '撤销草稿' },
+      ],
+      store: discardJobStore,
+      onJobUpdated: () => {},
+      onDraftReopen: async () => true,
+    }));
+  });
+  const bars = r.root.findAll((n) => n.type === 'div' && n.props.className === 'fmail-job-bar');
+  assert.equal(bars.length, 2);
+  assert.equal(textOf(bars[0]).includes('重新编辑'), false, 'MANUAL_DISCARD job must never offer 重新编辑');
+  assert.equal(textOf(bars[1]).includes('重新编辑'), true, 'normal cancelled job still offers 重新编辑');
+  await act(async () => r.unmount());
+
+  // Review Fix 2b & Fix 5: App distinguishes cancelled draft from locked draft, and list triage undo bar renders accurate text/actions.
+  const announcements = [];
+  let pendingNav = { draftId: 'drf_dead' };
+  const listMessages = [
+    {
+      id: 'm_u1',
+      folderId: 'inbox',
+      spamState: 'clean',
+      direction: 'inbound',
+      isRead: true,
+      from: { name: 'Sender1', email: addr('s1') },
+      toSummary: addr('alice'),
+      hasAttachment: false,
+      subject: '第一封待办邮件',
+      snippet: 's1',
+      receivedAt: '2026-12-29T01:00:00.000Z',
+      hasHtml: false,
+      priority: 'P1',
+      prioritySource: 'auto',
+      triageState: 'inbox',
+      threadId: 'th_u1',
+      threadCount: 1,
+      replied: false,
+    },
+    {
+      id: 'm_u2',
+      folderId: 'inbox',
+      spamState: 'clean',
+      direction: 'inbound',
+      isRead: true,
+      from: { name: 'Sender2', email: addr('s2') },
+      toSummary: addr('alice'),
+      hasAttachment: false,
+      subject: '第二封归档邮件',
+      snippet: 's2',
+      receivedAt: '2026-12-29T00:30:00.000Z',
+      hasHtml: false,
+      priority: 'P2',
+      prioritySource: 'auto',
+      triageState: 'inbox',
+      threadId: 'th_u2',
+      threadCount: 1,
+      replied: false,
+    },
+  ];
+  const reviewAppStore = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      statusMessage: '',
+      pendingNavigation: pendingNav,
+      bootstrap: {
+        bound: true,
+        account: { accountId: 'acc_1', email: addr('alice') },
+        auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+        policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true, supportsReadState: true, supportsAttachmentDownload: true, supportsRecall: false },
+        settings: { syncIntervalSec: 60, undoDelayMs: 4500 },
+        sync: { inFlight: false },
+        unreadCount: 0,
+        activeDraftCount: 0,
+      },
+    }),
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    announce: (msg) => { announcements.push(msg); },
+    setUnreadCount: () => {},
+    setActiveDraftCount: () => {},
+    consumeNavigation: () => {
+      const n = pendingNav;
+      pendingNav = null;
+      return n;
+    },
+    apiFetch: async (path, init = {}) => {
+      if (path === '/drafts/drf_dead') {
+        return {
+          ok: true,
+          status: 200,
+          data: { draftId: 'drf_dead', kind: 'new', revision: 2, state: 'cancelled', lockedByJobId: null, to: [], cc: [], bcc: [], subject: 'Dead', text: '', draftDigest: 'sha256:0' },
+        };
+      }
+      if (path === '/folders') {
+        return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox', unreadCount: 0, totalCount: 2 }] } };
+      }
+      if (path.startsWith('/messages?')) {
+        return { ok: true, status: 200, data: { items: listMessages, totalCount: 2, nextCursor: null } };
+      }
+      if (path === '/messages/m_u1' || path === '/messages/m_u2') {
+        const found = listMessages.find((m) => `/messages/${m.id}` === path);
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            ...found,
+            headersWhitelist: {},
+            to: [{ name: 'Alice', email: addr('alice') }],
+            cc: [],
+            bodyView: { kind: 'text', text: '正文' },
+            attachments: [],
+            snoozeUntil: null,
+            undoExpiresAt: null,
+            recall: null,
+          },
+        };
+      }
+      if (path.endsWith('/triage') && init.method === 'PATCH') {
+        const parsed = JSON.parse(init.body);
+        return { ok: true, status: 200, data: { triageState: parsed.state } };
+      }
+      if (path === '/today') {
+        return { ok: true, status: 200, data: { generatedAt: '2026-12-29T01:00:00.000Z', todayDate: '2026-12-29', counts: { inboxUnread: 0, unreadClean: 0, snoozedCount: 0, openTodoCount: 0, waitingTodoCount: 0, followingTodoCount: 0, todayTodoCount: 0, pendingSends: 0, outstandingCommitments: 0 }, focusMessages: [], pendingConfirmations: [], outstandingCommitments: [], views: { today: { focusMessages: [], todos: [], urgentCommitments: [], pendingConfirmations: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } }, latestRecalcReceipt: null, briefingSummary: { headline: '', emptyWindow: true } } };
+      }
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      return { ok: true, status: 200, data: { items: [], entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } } };
+    },
+  };
+
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.App, { store: reviewAppStore }));
+    await settle();
+  });
+  assert.ok(announcements.includes('该草稿已取消或已舍弃，无法继续编辑'), 'cancelled draft must report deleted/invalid instead of sending');
+  assert.equal(r.root.findAll((n) => n.type === 'section' && n.props.className === 'fmail-compose-panel').length, 0);
+
+  // Switch to mail list, open m_u1, mark done, then switch to m_u2 -> list undo bar must NOT claim 已移出当前列表 or 查看已归档.
+  await act(async () => {
+    buttonByText(r, '收发箱').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    r.root.findByProps({ 'data-mail-row-id': 'm_u1' }).props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(r, '已完成').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    r.root.findByProps({ 'data-mail-row-id': 'm_u2' }).props.onClick();
+    await settle();
+  });
+  const doneUndoBar = r.root.findByProps({ 'data-testid': 'fmail-list-triage-undo-bar' });
+  const doneUndoText = textOf(doneUndoBar);
+  assert.equal(doneUndoText.includes('已标为已完成'), true);
+  assert.equal(doneUndoText.includes('已移出当前列表'), false, 'done item still in list must not claim removed');
+  assert.equal(doneUndoText.includes('查看已归档'), false, 'done item must not show 查看已归档 button');
+
+  // Archive m_u2, then switch back to m_u1 -> list undo bar MUST show（已移出当前列表）and 查看已归档.
+  await act(async () => {
+    buttonByText(r, '归档').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    r.root.findByProps({ 'data-mail-row-id': 'm_u1' }).props.onClick();
+    await settle();
+  });
+  const archUndoBar = r.root.findByProps({ 'data-testid': 'fmail-list-triage-undo-bar' });
+  const archUndoText = textOf(archUndoBar);
+  assert.equal(archUndoText.includes('已归档（已移出当前列表）'), true);
+  assert.equal(archUndoText.includes('查看已归档'), true);
   await act(async () => r.unmount());
 });

@@ -115,6 +115,7 @@ export async function handleMailboxRoutes({
          f.display_name ASC`,
     ).all(accountId);
     writeJson(res, 200, {
+      inboxUnreadCount: queryInboxUnreadCount(db, accountId),
       folders: rows.map((r) => ({
         id: r.id,
         name: r.name,
@@ -279,7 +280,8 @@ export async function handleMailboxRoutes({
   const triageUndoMatch = /^\/messages\/([^/]+)\/triage\/undo$/u.exec(pathname);
   if (method === 'POST' && triageUndoMatch) {
     const messageId = safeDecodeParam(triageUndoMatch[1]);
-    await readJsonBody(req);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
     writeJson(res, 200, undoMessageTriage(db, { accountId, messageId, clock }));
     return true;
   }
@@ -374,10 +376,10 @@ export async function handleMailboxRoutes({
     }
     const nowIso = toIsoUtc(clock());
     const result = withImmediateTransaction(db, () => {
-      db.prepare(
-        'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ?',
-      ).run(body.isRead ? 1 : 0, nowIso, accountId, messageId);
-      if (changed) {
+      const upd = db.prepare(
+        'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ? AND is_read != ?',
+      ).run(body.isRead ? 1 : 0, nowIso, accountId, messageId, body.isRead ? 1 : 0);
+      if (Number(upd.changes ?? 0) === 1) {
         const delta = body.isRead ? -1 : 1;
         db.prepare(
           `UPDATE mail_folder

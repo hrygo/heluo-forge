@@ -313,7 +313,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   onClick={() => navigateMail(act as { messageId?: string; folderId?: string })}
                 >
                   <span className="fmail-chat-row-title">{String(act.title ?? '')}</span>
-                  <span>{act.hasConflict ? '期限冲突' : String(act.deadline ?? act.level ?? '')}</span>
+                  <span>{act.hasConflict ? '期限冲突' : String(act.deadline ?? (act.level ? formatPriorityLabel(String(act.level)) : ''))}</span>
                 </button>
               </li>
             ))}

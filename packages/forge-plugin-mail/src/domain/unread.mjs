@@ -4,16 +4,18 @@
  */
 
 export function queryInboxUnreadStats(db, accountId) {
-  const folderRow = db.prepare(
-    `SELECT COUNT(*) AS folderCount,
-            COUNT(unread_count) AS knownCount,
-            COALESCE(SUM(unread_count), 0) AS totalUnread,
-            SUM(CASE WHEN sync_cursor IS NOT NULL AND sync_cursor != '' THEN 1 ELSE 0 END) AS hasMoreCount
-     FROM mail_folder
-     WHERE account_id = ? AND role = 'inbox'`,
-  ).get(accountId);
+  const inboxFolders = db.prepare(
+    `SELECT f.folder_id AS folderId,
+            f.unread_count AS unreadCount,
+            f.sync_cursor AS syncCursor,
+            (SELECT COUNT(*) FROM mail_message m
+             WHERE m.account_id = f.account_id AND m.folder_id = f.folder_id
+               AND m.spam_state = 'clean' AND m.direction = 'inbound' AND m.is_read = 0) AS localUnread
+     FROM mail_folder f
+     WHERE f.account_id = ? AND f.role = 'inbox'`,
+  ).all(accountId);
 
-  const cachedInboxRow = db.prepare(
+  const orphanUnreadRow = db.prepare(
     `SELECT COUNT(*) AS count
      FROM mail_message m
      LEFT JOIN mail_folder f ON f.account_id = m.account_id AND f.folder_id = m.folder_id
@@ -21,7 +23,7 @@ export function queryInboxUnreadStats(db, accountId) {
        AND m.spam_state = 'clean'
        AND m.direction = 'inbound'
        AND m.is_read = 0
-       AND (f.role = 'inbox' OR f.folder_id IS NULL)`,
+       AND f.folder_id IS NULL`,
   ).get(accountId);
 
   const cachedCleanRow = db.prepare(
@@ -33,19 +35,35 @@ export function queryInboxUnreadStats(db, accountId) {
        AND is_read = 0`,
   ).get(accountId);
 
-  const hasInboxFolder = Number(folderRow?.folderCount ?? 0) > 0;
-  const hasServerUnread = Number(folderRow?.knownCount ?? 0) > 0;
-  const cachedInboxUnread = Number(cachedInboxRow?.count ?? 0);
+  const orphanUnread = Number(orphanUnreadRow?.count ?? 0);
   const cachedCleanUnread = Number(cachedCleanRow?.count ?? 0);
-  const inboxUnread = hasServerUnread ? Number(folderRow?.totalUnread ?? 0) : cachedInboxUnread;
+  const hasInboxFolder = inboxFolders.length > 0;
+  let knownCount = 0;
+  let coalescedUnread = orphanUnread;
+  let cachedInboxUnread = orphanUnread;
+  let inboxHasMore = false;
+
+  for (const folder of inboxFolders) {
+    const local = Number(folder?.localUnread ?? 0);
+    cachedInboxUnread += local;
+    if (folder?.syncCursor && String(folder.syncCursor) !== '') inboxHasMore = true;
+    if (folder?.unreadCount !== null && folder?.unreadCount !== undefined) {
+      knownCount += 1;
+      coalescedUnread += Number(folder.unreadCount);
+    } else {
+      coalescedUnread += local;
+    }
+  }
+
+  const allServerKnown = hasInboxFolder && knownCount === inboxFolders.length;
 
   return {
     hasInboxFolder,
-    inboxUnread,
+    inboxUnread: hasInboxFolder ? coalescedUnread : cachedInboxUnread,
     cachedInboxUnread,
     cachedCleanUnread,
-    inboxHasMore: Number(folderRow?.hasMoreCount ?? 0) > 0,
-    source: hasServerUnread ? 'folder' : 'local',
+    inboxHasMore,
+    source: allServerKnown ? 'folder' : (knownCount > 0 ? 'mixed' : 'local'),
   };
 }
 

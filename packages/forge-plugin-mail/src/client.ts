@@ -391,6 +391,7 @@ export function apply(ctx: SlotContext): void {
   let sidebarRightRef: { mounted?: { getSnapshot?: () => string | null } } | null = null;
   let activeInputActions: ComposerInputFace | null = null;
   let activeSessionIdFromCapsule: string | null = null;
+  let lastCapsuleSessionId: string | null = null;
   let turnTailReady = false;
   let uiConversationReady = false;
   const toolShowsLoginButton = () => !(turnTailReady && uiConversationReady);
@@ -444,11 +445,13 @@ export function apply(ctx: SlotContext): void {
         return 'draft';
       }
       const inputSvc = conversationRef?.input;
+      const liveHostSid = typeof sessionsRef?.getActiveSessionId === 'function'
+        ? sessionsRef.getActiveSessionId()
+        : (sessionsRef?.activeSessionId ?? null);
       const activeSid = activeSessionIdFromCapsule
         ?? sidebarRightRef?.mounted?.getSnapshot?.()
-        ?? (typeof sessionsRef?.getActiveSessionId === 'function'
-          ? sessionsRef.getActiveSessionId()
-          : (sessionsRef?.activeSessionId ?? null));
+        ?? liveHostSid
+        ?? lastCapsuleSessionId;
       if (inputSvc && activeSid) {
         const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(activeSid) : null;
         if (binding?.ctx && typeof inputSvc.for === 'function') {
@@ -497,7 +500,15 @@ export function apply(ctx: SlotContext): void {
 
   const store = createMailStore(API_PREFIX, { openMailPanel, openChatView, openPeerPanel, handoffToChatDraft });
   const openSettings = settingsOpenerFor(ctx);
-  const cleanupListeners: Array<() => void> = [];
+  const cleanupListeners: Array<() => void> = [
+    store.subscribe(() => {
+      if (store.getSnapshot().iamDenied) {
+        activeInputActions = null;
+        activeSessionIdFromCapsule = null;
+        lastCapsuleSessionId = null;
+      }
+    }),
+  ];
   if (typeof ctx.inject === 'function') {
     try {
       const disposeLayout = ctx.inject(['layout'], (scope) => {
@@ -639,7 +650,10 @@ export function apply(ctx: SlotContext): void {
     const sessionId = typeof props?.sessionId === 'string' && props.sessionId ? props.sessionId : null;
     React.useEffect(() => {
       if (inputActions) activeInputActions = inputActions;
-      if (sessionId) activeSessionIdFromCapsule = sessionId;
+      if (sessionId) {
+        activeSessionIdFromCapsule = sessionId;
+        lastCapsuleSessionId = sessionId;
+      }
       return () => {
         if (inputActions && activeInputActions === inputActions) activeInputActions = null;
         if (sessionId && activeSessionIdFromCapsule === sessionId) activeSessionIdFromCapsule = null;
@@ -767,6 +781,9 @@ export function apply(ctx: SlotContext): void {
   function unmountSlots(): void {
     if (!mounted) return;
     mounted = false;
+    activeInputActions = null;
+    activeSessionIdFromCapsule = null;
+    lastCapsuleSessionId = null;
     const toDispose = slotDisposers.splice(0).reverse();
     for (const dispose of toDispose) {
       try {
@@ -857,6 +874,9 @@ export function apply(ctx: SlotContext): void {
 
   const teardown = () => {
     disposed = true;
+    activeInputActions = null;
+    activeSessionIdFromCapsule = null;
+    lastCapsuleSessionId = null;
     clearRetry();
     for (const cleanup of cleanupListeners.splice(0)) {
       try {

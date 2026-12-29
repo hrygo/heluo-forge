@@ -130,7 +130,7 @@ export function computeReportSignals({ messages = [], actions = [], counts = nul
   const total = messages.length;
   const headline = total === 0
     ? '本窗口无新增正常邮件'
-    : `共研判 ${total} 封邮件：P0 ${p0} 封、P1 ${p1} 封，识别 ${actionCreateCount + actionRelateCount + actionSuggestCount} 项行动、${riskCount} 项风险提示`;
+    : `共研判 ${total} 封邮件：紧急 ${p0} 封、重要 ${p1} 封，识别 ${actionCreateCount + actionRelateCount + actionSuggestCount} 项行动、${riskCount} 项风险提示`;
 
   return {
     headline,

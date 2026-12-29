@@ -139,6 +139,7 @@ export function updateKnowledgeCard(db, { accountId, cardId, expectedVersion, pa
       'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
     ).get(accountId, cardId);
     if (!existing) throw new MailError('NOT_FOUND');
+    if (existing.status === 'archived') throw new MailError('STALE_REVISION');
     if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
 
     const kind = patch.kind !== undefined ? patch.kind : existing.kind;

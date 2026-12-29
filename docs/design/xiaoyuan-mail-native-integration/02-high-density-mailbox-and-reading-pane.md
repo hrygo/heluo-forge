@@ -87,7 +87,7 @@
 ## 4. 失败处理、验收映射与待确认表
 
 - 连接态优先于邮件列表：`GET /bootstrap` 的 `auth.state` 不是 `connected` 时显示[模块 11 §8](11-desktop-auth-and-session-bridge.md#8-原生连接体验与用户旅程) 的连接视图，不显示空列表或通用错误。收到 `SESSION_EXPIRED` 时清空正文内存视图，并在面板顶部显示内联「重新验证」横幅（仅保留可恢复的文件夹/邮件选择 ID）；`IAM_DENIED` 显示「请先登录企业账号」并走 DSH 登录，不提供邮箱登录按钮；连接状态和失败文案见模块 11 §8.4。上述状态均不写入 `localStorage` / `IndexedDB`。
-- 验收映射[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标待建包后执行) 的 `V1-M1-01` 与 `V1-M1-02`，覆盖脚本/事件属性/`javascript:`/CSS `url()`/SVG/表单注入、`srcdoc` 白名单 CSP `<meta>` 注入、`clean` 安全富媒体（无 `allow-scripts`/`allow-same-origin`、外部图片默认拦截按需代理、安全外链与 `mailto:` 白名单）、`spam`/`unknown` strict 隔离与 Host 侧重清洗兜底（`spam` 锁交互，`unknown` 保留可选中复制）及净化失败回退。
+- 验收映射[模块 8 §10](08-v1-implementation-contract.md#10-stage-1v10验收目标) 的 `V1-M1-01` 与 `V1-M1-02`，覆盖脚本/事件属性/`javascript:`/CSS `url()`/SVG/表单注入、`srcdoc` 白名单 CSP `<meta>` 注入、`clean` 安全富媒体（无 `allow-scripts`/`allow-same-origin`、外部图片默认拦截并支持按需代理，安全 `http(s)`/`mailto:` 链接受桌面壳白名单约束）、`spam`/`unknown` strict 隔离与 Host 侧重清洗兜底（`spam` 锁交互，`unknown` 保留可选中复制）及净化失败回退。
 
 ### 待确认表
 

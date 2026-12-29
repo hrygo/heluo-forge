@@ -144,6 +144,7 @@ export function migrateDatabase(db) {
       migrateV4ToV5(db);
       migrateV5ToV6(db);
       ensureFtsTable(db);
+      backfillFtsIfEmpty(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
@@ -156,10 +157,33 @@ export function migrateDatabase(db) {
       migrateV4ToV5(db);
       migrateV5ToV6(db);
       ensureFtsTable(db);
+      backfillFtsIfEmpty(db);
     }
 
     return SCHEMA_VERSION;
   });
+}
+
+function backfillFtsIfEmpty(db) {
+  try {
+    const ftsTable = db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mail_message_fts'",
+    ).get();
+    if (!ftsTable) return;
+    const ftsCount = Number(db.prepare('SELECT COUNT(*) AS c FROM mail_message_fts').get()?.c ?? 0);
+    if (ftsCount > 0) return;
+    const cleanCount = Number(db.prepare("SELECT COUNT(*) AS c FROM mail_message WHERE spam_state = 'clean'").get()?.c ?? 0);
+    if (cleanCount === 0) return;
+    db.prepare(
+      `INSERT INTO mail_message_fts (account_id, message_id, subject, from_name, from_addr, snippet, body_text)
+       SELECT account_id, message_id, COALESCE(subject, ''), COALESCE(from_name, ''),
+              COALESCE(from_addr, ''), COALESCE(snippet, ''), COALESCE(body_text, '')
+       FROM mail_message
+       WHERE spam_state = 'clean'`,
+    ).run();
+  } catch {
+    // FTS5 unavailable in runtime SQLite build; search degrades cleanly to LIKE.
+  }
 }
 
 /**

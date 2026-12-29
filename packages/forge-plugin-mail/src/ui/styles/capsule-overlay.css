@@ -249,6 +249,7 @@
 .fmail-capsule-main:focus-visible,
 .fmail-capsule-open:focus-visible,
 .fmail-quick-search:focus-visible,
+.fmail-quick-handoff-text:focus-visible,
 .fmail-quick-item:focus-visible {
   outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
@@ -378,6 +379,7 @@
   .fmail-capsule,
   .fmail-quick-btn,
   .fmail-quick-search,
+  .fmail-quick-handoff-text,
   .fmail-legacy-banner {
     border-width: 1px;
   }
@@ -404,21 +406,6 @@
 .fmail-capsule-badge-danger {
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 16%, transparent);
   color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
-}
-
-.fmail-quick-head-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.fmail-quick-metrics {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .fmail-quick-minimal-tabs {

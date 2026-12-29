@@ -197,10 +197,10 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       const outcome = await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable';
       setActionNote(
         outcome === 'draft'
-          ? '已填入对话草稿，确认后发送'
+          ? '已填入主对话输入框，确认后发送'
           : outcome === 'clipboard'
             ? '已复制提问到剪贴板，可点击下方按钮前往主对话粘贴'
-            : '当前未能直接填入对话，请复制下方内容后前往主对话提问',
+            : '当前未能直接填入主对话输入框，请复制下方内容后前往主对话提问',
       );
       if (outcome !== 'draft') setHandoffDraftText(card.prompt);
       if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
@@ -271,6 +271,8 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         return;
       }
       if (event.key === 'Enter' && visibleItems[selectedIndex] && insideCard && event.target !== searchRef.current) {
+        const tag = (event.target as { tagName?: string } | null)?.tagName?.toUpperCase() ?? '';
+        if (tag === 'BUTTON' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || tag === 'A') return;
         event.preventDefault();
         openItem(visibleItems[selectedIndex]);
         return;
@@ -416,7 +418,11 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                   type="button"
                   className="fmail-quick-btn"
                   onClick={() => {
-                    store.requestNavigation?.({ view: 'mail', draftId: summary.relayBanner?.draftId });
+                    if (summary.relayBanner?.kind === 'job') {
+                      store.requestNavigation?.({ view: 'mail', openDrafts: true });
+                    } else {
+                      store.requestNavigation?.({ view: 'mail', draftId: summary.relayBanner?.draftId });
+                    }
                     store.openMailPanel?.();
                     if (!pinned) store.setQuickOverlayOpen?.(false);
                   }}

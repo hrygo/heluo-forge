@@ -382,6 +382,13 @@ export function updateCommitmentReceipt(db, {
   const nowMs = clock();
   const nowIso = toIsoUtc(nowMs);
   return withImmediateTransaction(db, () => {
+    const parent = db.prepare(
+      'SELECT status, version FROM mail_commitment WHERE account_id = ? AND commitment_id = ?',
+    ).get(accountId, commitmentId);
+    if (!parent) throw new MailError('NOT_FOUND');
+    if (parent.status !== 'active' && parent.status !== 'waiting') {
+      throw new MailError('STALE_REVISION');
+    }
     const existing = db.prepare(
       'SELECT * FROM mail_commitment_receipt WHERE account_id = ? AND commitment_id = ? AND receipt_id = ?',
     ).get(accountId, commitmentId, receiptId);
@@ -393,6 +400,9 @@ export function updateCommitmentReceipt(db, {
        SET status = ?, note = ?, matched_by = CASE WHEN ? = 'manual' THEN 'manual' ELSE matched_by END, updated_at = ?
        WHERE account_id = ? AND commitment_id = ? AND receipt_id = ?`,
     ).run(status, nextNote, status === 'pending' ? 'manual' : existing.matched_by, nowIso, accountId, commitmentId, receiptId);
+    db.prepare(
+      'UPDATE mail_commitment SET version = ?, updated_at = ? WHERE account_id = ? AND commitment_id = ?',
+    ).run(Number(parent.version) + 1, nowIso, accountId, commitmentId);
 
     appendAuditEvent(db, {
       at: nowIso,
@@ -599,6 +609,7 @@ export function completeCommitment(db, { accountId, commitmentId, expectedVersio
       'SELECT * FROM mail_commitment WHERE account_id = ? AND commitment_id = ?',
     ).get(accountId, commitmentId);
     if (!existing) throw new MailError('NOT_FOUND');
+    if (existing.status !== 'active' && existing.status !== 'waiting') throw new MailError('STALE_REVISION');
     if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
 
     const openCount = Number(db.prepare(
@@ -609,11 +620,12 @@ export function completeCommitment(db, { accountId, commitmentId, expectedVersio
       throw new MailError('INVALID_INPUT', { details: { reason: 'receipts_incomplete', openCount } });
     }
 
-    db.prepare(
+    const upd = db.prepare(
       `UPDATE mail_commitment
        SET status = 'completed', version = ?, updated_at = ?
-       WHERE account_id = ? AND commitment_id = ?`,
-    ).run(Number(existing.version) + 1, nowIso, accountId, commitmentId);
+       WHERE account_id = ? AND commitment_id = ? AND version = ? AND status IN ('active', 'waiting')`,
+    ).run(Number(existing.version) + 1, nowIso, accountId, commitmentId, expectedVersion);
+    if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
 
     appendAuditEvent(db, {
       at: nowIso,

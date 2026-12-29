@@ -250,6 +250,17 @@ test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DL
       const res = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_eg' });
       assert.equal(res.ok, false, label);
       assert.equal(res.code, expectedCode, label);
+
+      // EGM P0-1: forge_mail_search must never leak body_text excerpts (bypassing ContextEgressGate).
+      const searchRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sub', scope: 'mail' });
+      assert.equal(searchRes.ok, true, label);
+      const hit = (searchRes.mail ?? []).find((m) => m.id === 'm_eg');
+      if (hit) {
+        assert.equal('excerpt' in hit, false, label);
+        assert.equal(JSON.stringify(searchRes).includes('Sensitive text'), false, label);
+      }
+      const sensitiveQueryRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sensitive', scope: 'mail' });
+      assert.equal(JSON.stringify(sensitiveQueryRes).includes('Sensitive text'), false, label);
     } finally {
       mounted.teardown();
     }
@@ -389,15 +400,24 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
     const acct = identity.accountId;
     mounted.db.prepare(
       `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
-       VALUES (?, 'inbox', '收件箱', 'inbox', 1, '2026-12-29T00:00:00.000Z')`,
-    ).run(acct);
+       VALUES (?, 'inbox', '收件箱', 'inbox', 3, '2026-12-29T00:00:00.000Z'),
+              (?, 'sent', '已发送', 'sent', 0, '2026-12-29T00:00:00.000Z')`,
+    ).run(acct, acct);
     mounted.db.prepare(
       `INSERT INTO mail_message (
          account_id, message_id, ingest_seq, server_mid, folder_id, direction, thread_id,
          spam_state, spam_source, spam_rule_version, from_addr, from_name, to_json, cc_json,
          subject, snippet, body_text, received_at, is_read, raw_headers_whitelist_json, updated_at
-       ) VALUES (?, 'm_ctx', 1, 'sm_ctx', 'inbox', 'inbound', 'th_ctx', 'clean', 'folder_role', 'v1', ?, 'Boss', '[]', '[]', '需求 REQ-2026-7777', 'snippet', '参考 team/demo#12', '2026-12-29T00:00:00.000Z', 0, '{}', '2026-12-29T00:00:00.000Z')`,
-    ).run(acct, addr('boss'));
+       ) VALUES
+         (?, 'm_ctx', 1, 'sm_ctx', 'inbox', 'inbound', 'th_ctx', 'clean', 'folder_role', 'v1', ?, 'Boss', '[]', '[]', '需求 REQ-2026-7777', 'snippet', '参考 team/demo#12', '2026-12-29T00:00:00.000Z', 0, '{}', '2026-12-29T00:00:00.000Z'),
+         (?, 'm_out_unread', 2, 'sm_out_unread', 'sent', 'outbound', 'th_out', 'clean', 'folder_role', 'v1', ?, 'Alice', '[]', '[]', '已发回执', 'out', 'outbound body', '2026-12-29T00:05:00.000Z', 0, '{}', '2026-12-29T00:05:00.000Z')`,
+    ).run(acct, addr('boss'), acct, addr('alice'));
+
+    const statusSynced = await harness.registeredTools.get('forge_mail_status').execute({});
+    assert.equal(statusSynced.ok, true);
+    assert.equal(statusSynced.counts.inboxUnread, 3, 'forge_mail_status must follow authoritative inbox unread count');
+    assert.equal(statusSynced.counts.unreadClean, 3, 'unread outbound mail must not inflate unreadClean');
+    assert.equal(statusSynced.counts.unreadSource, 'folder');
 
     const ctxRes = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_ctx' });
     assert.equal(ctxRes.ok, true);

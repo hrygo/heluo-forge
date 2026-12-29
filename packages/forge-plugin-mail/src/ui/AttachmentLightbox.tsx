@@ -280,7 +280,18 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
               <IconPaperclip size={15} />
               <span>{attachment.fileName}</span>
             </h3>
-            <span className="fmail-attachment-meta">{[resolvedMime || '未知类型', sizeLabel].filter(Boolean).join(' · ')}</span>
+            <span className="fmail-attachment-meta">
+              {[
+                resolvedMime === 'application/pdf'
+                  ? 'PDF 文档'
+                  : resolvedMime.startsWith('image/')
+                    ? '图片'
+                    : resolvedMime === 'text/plain'
+                      ? '纯文本'
+                      : (resolvedMime ? '文件' : '未知类型'),
+                sizeLabel,
+              ].filter(Boolean).join(' · ')}
+            </span>
           </div>
           <div className="fmail-topbar-right">
             {isImage ? (

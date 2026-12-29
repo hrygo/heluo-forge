@@ -141,14 +141,16 @@ function makeRuntime() {
   };
 }
 
-function fakeReact() {
+function fakeReact(effectLog = null) {
   const base = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     Fragment: Symbol.for('react.fragment'),
     forwardRef: (render) => render,
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
     useRef: (initial) => ({ current: initial }),
-    useEffect: () => {},
+    useEffect: (fn) => {
+      if (Array.isArray(effectLog)) effectLog.push(fn);
+    },
     useLayoutEffect: () => {},
     useCallback: (callback) => callback,
     useMemo: (factory) => factory(),
@@ -162,7 +164,7 @@ function fakeReact() {
   });
 }
 
-function loadMailClient() {
+function loadMailClient({ effectLog = null } = {}) {
   const source = readFileSync(CLIENT_FILE, 'utf8');
   const win = makeWindow();
   const doc = makeDocument();
@@ -217,7 +219,7 @@ function loadMailClient() {
 
   vm.runInNewContext(source, sandbox, { filename: CLIENT_FILE });
   assert.ok(captured, 'client bundle must call window.__ModuleLoader__.load');
-  const react = fakeReact();
+  const react = fakeReact(effectLog);
   const exported = captured.factory((name) => {
     if (name === 'react') return react;
     throw new Error(`unexpected browser import: ${name}`);
@@ -476,4 +478,116 @@ test('A3 handoffToChatDraft prefers CapsuleEntry inputActions, then sessions.bin
   assert.equal(calls.some((c) => c.kind === 'persistDraft'), true);
 
   for (const cleanup of runtime.effects) cleanup();
+});
+
+test('CapsuleEntry unmount clears stale inputActions while preserving lastCapsuleSessionId fallback until IAM denial or teardown', async () => {
+  const effectLog = [];
+  const { exported, runtime, setFetch } = loadMailClient({ effectLog });
+  const calls = [];
+  let hostActiveSid = null;
+  let boundForReturn = true;
+  const bindingCtx = { id: 'ctx-last-chat' };
+  const binding = { ctx: bindingCtx };
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('conversation') && services.includes('sessions')) {
+      const cleanup = cb({
+        conversation: {
+          input: {
+            for: (target) => {
+              calls.push({ kind: 'for', target });
+              if (boundForReturn && target === bindingCtx) {
+                return {
+                  setDraft: (text) => calls.push({ kind: 'boundSetDraft', text }),
+                  persistDraft: () => calls.push({ kind: 'persistDraft' }),
+                };
+              }
+              return null;
+            },
+            requestDraftInitialization: (b, payload) => {
+              calls.push({ kind: 'init', binding: b, payload });
+              return 'scheduled';
+            },
+          },
+        },
+        sessions: {
+          getActiveSessionId: () => hostActiveSid,
+          binding: (sid) => (sid === 'sid-last-chat' ? binding : null),
+        },
+      });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
+    }
+    return origInject?.(services, cb);
+  };
+
+  exported.apply(runtime.ctx);
+  await flush();
+  runtime.declare('conversation.input.left');
+  runtime.declare('shell.overlay');
+  const capsuleReg = runtime.registrations.find((e) => e.name === 'conversation.input.left');
+  const overlayReg = runtime.registrations.find((e) => e.name === 'shell.overlay');
+  const mailStore = overlayReg.component({}).children[0].props.store;
+
+  // 1. Mounted CapsuleEntry inputActions takes priority over sessions.binding.
+  let activeFaceWrites = 0;
+  effectLog.length = 0;
+  capsuleReg.component({
+    sessionId: 'sid-last-chat',
+    inputActions: {
+      setDraft: () => { activeFaceWrites += 1; },
+    },
+  });
+  const cleanups = effectLog.map((fn) => fn()).filter((fn) => typeof fn === 'function');
+  const resWhileMounted = await mailStore.handoffToChatDraft('优先写当前输入框');
+  assert.equal(resWhileMounted, 'draft');
+  assert.equal(activeFaceWrites, 1, 'mounted inputActions must take priority');
+  assert.equal(calls.length, 0, 'sessions.binding must not be touched when inputActions succeeds');
+
+  // 2. Unmount clears stale inputActions while preserving lastCapsuleSessionId fallback.
+  for (const cleanup of cleanups) cleanup();
+  const resAfterUnmount = await mailStore.handoffToChatDraft('请帮我起草回复');
+  assert.equal(resAfterUnmount, 'draft');
+  assert.equal(activeFaceWrites, 1, 'unmounted inputActions must not be invoked');
+  assert.equal(calls.some((c) => c.kind === 'boundSetDraft' && c.text === '请帮我起草回复'), true);
+
+  // 3. When conversation.input.for(binding.ctx) returns null, fall back to requestDraftInitialization.
+  calls.length = 0;
+  boundForReturn = false;
+  const resInitFallback = await mailStore.handoffToChatDraft('降级初始化起草');
+  assert.equal(resInitFallback, 'draft');
+  assert.equal(calls.some((c) => c.kind === 'init' && c.binding === binding && c.payload?.prompt === '降级初始化起草'), true);
+
+  // 4. IAM 401 wipes lastCapsuleSessionId so cross-user session fallback cannot survive.
+  calls.length = 0;
+  setFetch(async () => ({
+    ok: false,
+    status: 401,
+    text: async () => JSON.stringify({ error: { code: 'IAM_DENIED', message: 'denied' } }),
+  }));
+  await mailStore.apiFetch('/messages');
+  const resAfterIamDeny = await mailStore.handoffToChatDraft('不应写入旧会话');
+  assert.equal(resAfterIamDeny, 'unavailable');
+  assert.equal(calls.length, 0);
+
+  // 5. Re-mount capsule, then plugin teardown() clears all three cached refs.
+  setFetch(async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ visible: true, reachable: true, reason: 'ok' }),
+  }));
+  boundForReturn = true;
+  effectLog.length = 0;
+  capsuleReg.component({
+    sessionId: 'sid-last-chat',
+    inputActions: {
+      setDraft: () => { activeFaceWrites += 1; },
+    },
+  });
+  effectLog.forEach((fn) => fn());
+  for (const cleanup of runtime.effects) cleanup();
+  calls.length = 0;
+  const resAfterTeardown = await mailStore.handoffToChatDraft('卸载后不应写入');
+  assert.equal(resAfterTeardown, 'unavailable');
+  assert.equal(activeFaceWrites, 1);
+  assert.equal(calls.length, 0);
 });
