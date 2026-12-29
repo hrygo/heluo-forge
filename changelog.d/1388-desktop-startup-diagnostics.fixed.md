@@ -1,1 +1,0 @@
-- 桌面端启动校验与故障诊断增强：为 WORKSPACE_FOUNDATION_UNVERIFIED 记录脱敏子原因、启动超时/异常退出时补充自装插件摘要，并在 Host 停止或退出后自动断开 IAM 事件流重连
