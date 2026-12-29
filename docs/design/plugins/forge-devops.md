@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-009 |
 | 文档名称 | DevOps 接入详细设计 |
-| 版本 | V0.15.3 |
+| 版本 | V0.15.4 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-28 |
 | 门禁 | G1 |
 | 模块状态 | 可用（四个工具：只读 runner（`change.read` / `change.list`）、上下文卡、受控写回（`change update`）、产物落盘（含 clarify/plan 机检）；新会话编辑器提供变更选择器（只读清单 + 模板插入）；写回默认关闭，企业 dop CLI 未联调，见设计索引 §2.2） |
 
@@ -175,6 +175,7 @@ Windows `dop` 1.0.4 实测接受 `--api-endpoint` 但仍向默认端点发送请
 - 选中一项后调用 `inputActions.setDraft(prompt)` **整体替换**当前草稿（并触发 `persistDraft`）；连续切换多个变更时编辑器里只保留最后一次的模板，不首尾相接。`inputActions` 没有草稿读取面（`captureInsertion` 只给光标位点，拿不到全段长度），构造不出覆盖全段的 `insertText` span，所以整段写入只能走 `setDraft`；宿主抛错（正在发送 / 装配已卸载）时就地报错，不重试、不改草稿。缺 `setDraft` 的宿主退回位点插入（两次重取 span），保证能力不整体失效。位点写入被拒（草稿已变更或编辑器被锁）时重取一次 span，仍失败就地报错，不以覆盖草稿兜底；宿主抛错（正在发送 / 装配已卸载）同样报错不重试。
 - 模板：内置默认值与 r19 口径逐字一致（结构化的「读变更 → 建 issue → issue-delivery → 工作区交付 → 建 PR」指令），由维护者在补丁层配置（见 §5.4）；填充时只把 `{code}` 替换为所选变更号（`split/join`，变更号里的 `$&` 之类保持字面）。模板不随语言切换，面板文案走 `devops` 命名空间。
 - 替换不会自动发送：用户仍可编辑、追加或再选一次整体覆盖。
+- 筛选、键盘导航与防裁切定位：条目数 `> 6` 时在浮层头部下方自适应展示轻量关键词筛选框（`<= 6` 条隐藏以减少视觉噪声），按变更号与概要大小写不敏感实时匹配并区分无匹配空态；任意条目数下均支持 `ArrowUp` / `ArrowDown` / `Home` / `End` / `Enter` 选择（含 `aria-activedescendant` 与激活项滚动可视区）及 `Escape` 关闭并归还触发器焦点（空列表与错误态不抢占焦点）；浮层优先经宿主全局 `ReactDOM.createPortal` 挂载至 `document.body`（缺席时回落就地渲染），并基于触发器矩形与视口边界自动向上翻转、横向钳制及窄视口缩宽，外部点击判定同时排除触发器与面板子树。
 - 贴靠只读宿主几何：组件只调 `getBoundingClientRect` 与观察器，不读写宿主状态、不复制节点，也不依赖宿主的哈希类名；宿主的 `display:contents` 槽位壳（零盒）在测量时被跳过，模式选择器右缘通过下钻壳的首个有盒元素取得。
 
 模板实测（同日、同 profile）：补丁层写入 `config.promptTemplate` 后，`GET /api/forge-devops/prompt` 返回 `source: config` 与该正文；改回默认值后返回 `source: config` 的结构化默认正文；未配置时 `source: default`。`POST` 等写方法一律 405 + `allow: GET`。页面选中变更后写入的是配置值，说明「维护者配置 → 选择器使用」闭环成立；设置页不存在该分区的编辑入口。
@@ -271,7 +272,7 @@ flowchart TD
 | 集成 | 未授权、超时、非 JSON 三类 | 本地仿 CLI |
 | 设置页（r15） | 两个分区的 id/order（容器在场时合并为 `heluo.engineering.tab` 一个条目，`order` 10，容器塌陷时回退到两个独立分区）与两段式挂载、九种状态词、六行互不推导、`?refresh=1` 只由检查触发、保存/应用/检查三行互不覆盖、`applied` 透传与 `CLI_REBUILD_FAILED` 降级 | `node --test "packages/forge-plugin-devops/test/*.test.mjs"`（`client-shape.test.mjs`、`save-applied.test.mjs`）、`node scripts/check-client-module.mjs packages/forge-plugin-devops/client.js`、`node --test tests/ui-contract.test.mjs` |
 | 提示词模板（r20） | 默认正文与产品口径逐字一致、两端字面量一致、`{code}` 校验与 CRLF/trim 归一、非法配置回落默认值、端点只读（POST/PUT/DELETE→405 + `allow: GET`）、响应头与错误体口径、客户端不存在编辑入口 | `node --test packages/forge-plugin-devops/test/prompt-template.test.mjs packages/forge-plugin-devops/test/prompt-api.test.mjs` |
-| 会话起始选择器（r19） | 注册槽位/id/order 与 `locale`、`inject` 面、端点路径与「只读 GET」、失败体复用、prompt 模板逐字一致、插入走 `captureInsertion` + `insertText` 且失败不回写 `setDraft`、清单投影（去空/去重/上限） | `node --test packages/forge-plugin-devops/test/changes-api.test.mjs packages/forge-plugin-devops/test/client-picker.test.mjs packages/forge-plugin-devops/test/client-shape.test.mjs` |
+| 会话起始选择器（r19） | 注册槽位/id/order 与 `locale`、`inject` 面、端点路径与「只读 GET」、失败体复用、prompt 模板逐字一致、插入走 `setDraft` 整段替换与位点兜底、清单投影（去空/去重/上限）、`> 6` 自适应本地筛选与无匹配空态、`Arrow`/`Home`/`End`/`Enter`/`Escape` 键盘导航与焦点归还、Portal 挂载与低位翻转/横向钳制/外部点击 | `node --test packages/forge-plugin-devops/test/changes-api.test.mjs packages/forge-plugin-devops/test/client-picker.test.mjs packages/forge-plugin-devops/test/client-shape.test.mjs` |
 | 端到端 | 双端各完成一次只读查询 | 手工 |
 
 离线用例还覆盖：两条读动作各自路由、清单 `@me` 之外拒绝且零下游调用、`facts` 透传、归一失败只记 `normalize_error`、clarify 零选项与 plan 缺验证方式被拒且不落盘。

@@ -88,23 +88,27 @@ test('装载形态：id 固定 @heluo/forge-plugin-devops，factory(require) 只
     'DevopsCredentialItem',
     'DevopsEngineeringTab',
     'DevopsSection',
+    'PICKER_CHEVRON_PATH',
+    'PICKER_FILTER_THRESHOLD',
     'ReadinessSection',
     'StatusLine',
+    'anchorHolder',
     'apply',
     'buildChangePrompt',
+    'computePickerPanelPosition',
+    'elementBox',
     'fetchChangeList',
     'fetchPromptTemplate',
-    'anchorHolder',
-    'elementBox',
+    'filterChangeItems',
     'hostEdgeRight',
     'inject',
     'insertPrompt',
-    'PICKER_CHEVRON_PATH',
     'pickerRowShift',
   ].sort());
   assert.deepEqual(CLIENT.module.inject, ['slots', 'locale'], 'inject 缺一项宿主就不装配客户端半');
   assert.equal(typeof CLIENT.module.apply, 'function');
-  for (const name of ['DevopsSection', 'ReadinessSection', 'DevopsEngineeringTab', 'DevopsCredentialItem', 'CliEntryField', 'StatusLine', 'CandidateList', 'ChangePicker', 'buildChangePrompt', 'insertPrompt', 'fetchChangeList', 'fetchPromptTemplate', 'pickerRowShift', 'elementBox', 'hostEdgeRight', 'anchorHolder']) {
+  assert.equal(CLIENT.module.PICKER_FILTER_THRESHOLD, 6, '筛选框阈值常量必须固定为 6');
+  for (const name of ['DevopsSection', 'ReadinessSection', 'DevopsEngineeringTab', 'DevopsCredentialItem', 'CliEntryField', 'StatusLine', 'CandidateList', 'ChangePicker', 'buildChangePrompt', 'insertPrompt', 'fetchChangeList', 'fetchPromptTemplate', 'pickerRowShift', 'elementBox', 'hostEdgeRight', 'anchorHolder', 'filterChangeItems', 'computePickerPanelPosition']) {
     assert.equal(typeof CLIENT.module[name], 'function', `${name} 必须是可渲染的组件函数`);
   }
   // 段控件随「事实来源」一起下线：导出面不允许留一个没人能填的控件（页面收窄到三键）。
