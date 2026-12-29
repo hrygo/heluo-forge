@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { CAPSULE_ORDER, ComposerEntry, SHARE_BAR_ORDER, ShareBarLayer, createBarState } from './composer.ts';
 import { captureAvailable, captureDisplay, connectSocket, createMediasoupDevice } from './adapters.ts';
 import { en, zh } from './locales.ts';
 import { createMeetingEngine, type MeetingEngine } from './room.ts';
@@ -67,23 +68,63 @@ export function accountSettingsOpener(ctx: ClientContext): (() => void) | undefi
   return undefined;
 }
 
+/**
+ * Opens the meeting's panel in the main area, when the Host has a layout
+ * service to select it with; the bar offers the panel only when it can.
+ */
+function panelOpener(ctx: ClientContext): (() => void) | undefined {
+  let layout: unknown = null;
+  try {
+    layout = typeof ctx.get === 'function' ? ctx.get('layout') : null;
+  } catch {
+    // No layout service here: the bar does without the panel.
+  }
+  if (layout === null || typeof layout !== 'object') return undefined;
+  const select = (layout as Record<string, unknown>).selectPanel;
+  if (typeof select !== 'function') return undefined;
+  return () => {
+    try {
+      (select as (id: string) => void).call(layout, PANEL_ID);
+    } catch {
+      // The Host did not select the panel: opening it is a best effort.
+    }
+  };
+}
+
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NAMESPACE);
+  const engine = meetingEngine({
+    connect: connectSocket,
+    createDevice: createMediasoupDevice,
+    displayMedia: captureDisplay,
+    captureAvailable,
+    openAccountSettings: accountSettingsOpener(ctx),
+  });
+  // Whether the bar over the conversation input is up: the capsule and the bar read it together.
+  const bar = createBarState();
+  const openPanel = panelOpener(ctx);
+  // A place the Host may not offer is tried for: without that slot the meeting has no entry there, and nothing else changes.
+  const optional = (name: string, register: () => unknown, label: string) => ctx.effect(() => {
+    try {
+      return ctx.slots.inject(name, register);
+    } catch {
+      return undefined;
+    }
+  }, label);
   ctx.effect(() => ctx.locale.register(NAMESPACE, { zh, en }), 'forge-meeting: copy');
   ctx.effect(() => ensureStyles(), 'forge-meeting: styles');
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: PANEL_ID, order: PANEL_ORDER, label: () => t('title'), locale: NAMESPACE,
   }, (props?: { size?: number }) => h(MeetingIcon, props ?? {}))), 'forge-meeting: sidebar entry');
+  // The conversation input's entry: one press starts a meeting and shares a screen.
+  optional('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: PANEL_ID, order: CAPSULE_ORDER, label: () => t('capsule.share'), locale: NAMESPACE,
+  }, () => h(ComposerEntry, { engine, bar, t })), 'forge-meeting: conversation entry');
+  // What the press leads to, and the meeting while it lasts: a bar over the input, in the shell's overlay.
+  optional('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay', id: PANEL_ID, order: SHARE_BAR_ORDER,
+  }, () => h(ShareBarLayer, { engine, bar, t, openPanel })), 'forge-meeting: share bar');
   ctx.effect(() => ctx.slots.register({
     name: 'main', key: PANEL_ID, locale: NAMESPACE, inject: () => ({ t }),
-  }, () => h(MeetingPanel, {
-    engine: meetingEngine({
-      connect: connectSocket,
-      createDevice: createMediasoupDevice,
-      displayMedia: captureDisplay,
-      captureAvailable,
-      openAccountSettings: accountSettingsOpener(ctx),
-    }),
-    t,
-  })), 'forge-meeting: panel');
+  }, () => h(MeetingPanel, { engine, t })), 'forge-meeting: panel');
 }

@@ -21,12 +21,12 @@ export function MeetingIcon({ size = 16 }: { size?: number }) {
 }
 
 /** What the lobby says about itself: the employee when one is proved, otherwise why no meeting can start. */
-function lobbyStatus(state: Snapshot, t: Translate): string {
+export function lobbyStatus(state: Snapshot, t: Translate): string {
   if (state.lobby === 'ready') return t('lobby.account', { name: state.account ?? '' });
   return t(`lobby.${state.lobby}`);
 }
 
-function NoticeView({ notice, t }: { notice: Notice | null; t: Translate }) {
+export function NoticeView({ notice, t }: { notice: Notice | null; t: Translate }) {
   if (notice === null) return null;
   return h('p', {
     className: `fmeet-notice fmeet-notice-${notice.tone}`,

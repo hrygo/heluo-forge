@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { FAILURE_CODES } from '../src/client/failures.ts';
 import { en, zh } from '../src/client/locales.ts';
 import { ROOM_ID_EXAMPLE } from '../src/client/protocol.ts';
+import { CAPSULE_ORDER, Capsule, ComposerEntry, SHARE_BAR_ORDER, ShareBar, ShareBarLayer, createBarState, pressCapsule, startAndShare } from '../src/client/composer.ts';
 import { STYLE_ID, ensureStyles, styles } from '../src/client/styles.ts';
 import { InMeetingView, Lobby, LobbyView, MeetingIcon, MeetingPanel, PANEL_ID, Room } from '../src/client/views.ts';
 
@@ -288,6 +289,222 @@ test('the style is the Host\x27s tokens under the plugin\x27s own names, put on 
   }
 });
 
+test('the conversation entry says what one press does, or where the meeting stands, and is pressed only when there is something to do', () => {
+  const capsule = (state, expanded = false) => Capsule({ state, t, expanded, actions: { press() {} } });
+  const face = (state) => {
+    const tree = capsule(state);
+    return {
+      text: textOf(renderToStaticMarkup(tree)),
+      disabled: byType(tree, 'button')[0].props.disabled,
+      tone: byType(tree, 'span').at(-1).props['data-tone'],
+    };
+  };
+  assert.deepEqual(face(snap({ lobby: 'ready' })), { text: '共享屏幕', disabled: false, tone: 'idle' });
+  assert.deepEqual(face(snap({ lobby: 'checking', account: null })), { text: '小原会议', disabled: true, tone: 'idle' }, 'nothing is known yet');
+  for (const lobby of ['iam-required', 'config-incomplete', 'host-unavailable', 'forbidden']) {
+    const blocked = face(snap({ lobby, account: null }));
+    assert.equal(blocked.text, '小原会议', lobby);
+    assert.equal(blocked.disabled, false, `${lobby}: a press says what is missing`);
+    assert.equal(blocked.tone, 'warn', lobby);
+  }
+  assert.deepEqual(face(snap({ busy: 'join' })), { text: '正在发起…', disabled: true, tone: 'idle' });
+  assert.deepEqual(face(meeting()), { text: '会议中', disabled: false, tone: 'ok' });
+  assert.deepEqual(face(meeting({ localSharing: true })), { text: '共享中', disabled: false, tone: 'live' });
+  const [button] = byType(capsule(meeting(), true), 'button');
+  assert.equal(button.props['aria-expanded'], true);
+  assert.equal(button.type, 'button');
+  const english = (state) => textOf(renderToStaticMarkup(Capsule({ state, t: translate(en), expanded: false, actions: { press() {} } })));
+  assert.equal(english(snap({ lobby: 'ready' })), 'Share screen');
+  assert.equal(english(meeting()), 'In a meeting');
+  assert.equal(english(meeting({ localSharing: true })), 'Sharing');
+  assert.equal(english(snap({ busy: 'join' })), 'Starting…');
+});
+
+/** An engine whose state moves as its actions are answered: `start` reaches the meeting, `share` puts a share on. */
+function steppingEngine(state, { startReaches = true } = {}) {
+  const calls = [];
+  const lobby = state;
+  let current = state;
+  const reached = () => ({ ...state, phase: 'in-meeting', roomId: 'ABC-123-DEF', me: 'socket-1' });
+  return {
+    calls,
+    getSnapshot: () => current,
+    subscribe: () => () => {},
+    refreshAccount: async () => { calls.push('refreshAccount'); },
+    start: async () => { calls.push('start'); if (startReaches) current = reached(); },
+    join: async () => { calls.push('join'); },
+    share: async () => { calls.push('share'); current = { ...current, localSharing: true }; },
+    stopShare: async () => { calls.push('stopShare'); },
+    copyInvite: async () => { calls.push('copyInvite'); },
+    leave: async () => { calls.push('leave'); current = lobby; },
+    dispose() { calls.push('dispose'); },
+    remoteStream: () => null, localStream: () => null,
+    inviteLink: () => (current.phase === 'in-meeting' ? 'http://meeting.corp.example:3000/?roomId=ABC-123-DEF' : ''),
+    openAccountSettings: undefined,
+    lobby,
+  };
+}
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test('one press starts a meeting and shares at once; in a meeting it shows or hides the bar, and otherwise it only says what is missing', async () => {
+  const engine = steppingEngine(snap({ lobby: 'ready' }));
+  const bar = createBarState();
+  pressCapsule(engine, bar);
+  assert.equal(bar.getOpen(), true, 'the bar is up before anything is answered');
+  assert.deepEqual(engine.calls, ['start']);
+  await settled();
+  assert.deepEqual(engine.calls, ['start', 'share'], 'the share is asked for as soon as the meeting is reached');
+  assert.equal(bar.getOpen(), true, 'the bar stays up to say the meeting is under way');
+
+  const inMeeting = steppingEngine(meeting());
+  pressCapsule(inMeeting, bar);
+  assert.equal(bar.getOpen(), false, 'a press in a meeting hides the bar that was up');
+  pressCapsule(inMeeting, bar);
+  assert.equal(bar.getOpen(), true);
+  assert.deepEqual(inMeeting.calls, [], 'a meeting already under way is left alone');
+
+  for (const state of [snap({ lobby: 'iam-required', account: null }), snap({ busy: 'join' }), snap({ lobby: 'config-incomplete', account: null })]) {
+    const blocked = steppingEngine(state);
+    const closed = createBarState();
+    pressCapsule(blocked, closed);
+    await settled();
+    assert.equal(closed.getOpen(), true, 'the bar says what is missing');
+    assert.deepEqual(blocked.calls, [], 'nothing is started');
+  }
+});
+
+test('starting and sharing keeps a meeting already under way, asks for no share twice, and shares nothing after a start that failed', async () => {
+  const fromLobby = steppingEngine(snap({ lobby: 'ready' }));
+  await startAndShare(fromLobby);
+  assert.deepEqual(fromLobby.calls, ['start', 'share']);
+
+  const ongoing = steppingEngine(meeting());
+  await startAndShare(ongoing);
+  assert.deepEqual(ongoing.calls, ['share'], 'a meeting already under way is not started again');
+
+  const sharing = steppingEngine(meeting({ localSharing: true }));
+  await startAndShare(sharing);
+  assert.deepEqual(sharing.calls, [], 'a share already on is not asked for again');
+
+  const failed = steppingEngine(snap({ lobby: 'ready' }), { startReaches: false });
+  await startAndShare(failed);
+  assert.deepEqual(failed.calls, ['start'], 'nothing is shared outside a meeting');
+});
+
+const barCalls = () => {
+  const calls = [];
+  const actions = ['copyInvite', 'share', 'startShare', 'stopShare', 'leave', 'recheck', 'openSettings', 'openPanel', 'close'];
+  return { calls, actions: Object.fromEntries(actions.map((name) => [name, () => calls.push(name)])) };
+};
+const renderBar = (state, { calls = [], canOpenSettings = false, canOpenPanel = false, over = {} } = {}) => {
+  const made = barCalls();
+  for (const call of calls) made.calls.push(call);
+  const tree = ShareBar({ state, engine: fakeEngine(state), t, canOpenSettings, canOpenPanel, actions: made.actions, ...over });
+  return { tree, calls: made.calls };
+};
+const barHtml = (state, options) => renderToStaticMarkup(renderBar(state, options).tree);
+const buttonTexts = (tree) => byType(tree, 'button').map((button) => textOf(renderToStaticMarkup(button)));
+
+test('the bar says where the meeting stands, and offers the invite, the share, the way out and the panel', () => {
+  const idle = renderBar(meeting(), { canOpenPanel: true });
+  has(barHtml(meeting(), { canOpenPanel: true }), '小原会议');
+  has(barHtml(meeting(), { canOpenPanel: true }), '会议号 ABC-123-DEF');
+  has(barHtml(meeting(), { canOpenPanel: true }), '还没有共享。点「共享屏幕」选择要共享的屏幕或窗口。');
+  has(barHtml(meeting(), { canOpenPanel: true }), '把会议号或邀请链接发给同事，对方在「小原会议」里加入即可观看。');
+  assert.deepEqual(buttonTexts(idle.tree), ['×', '复制邀请链接', '共享屏幕', '离开会议', '展开面板']);
+  assert.deepEqual(buttonTexts(renderBar(meeting()).tree), ['×', '复制邀请链接', '共享屏幕', '离开会议'], 'no panel to open, no button for it');
+  // The close button is named for what it does, not for the sign it shows.
+  assert.equal(byType(renderBar(meeting()).tree, 'button')[0].props['aria-label'], '收起');
+
+  has(barHtml(meeting({ localSharing: true })), '你正在共享所选的屏幕或窗口。');
+  assert.deepEqual(buttonTexts(renderBar(meeting({ localSharing: true }), { canOpenPanel: true }).tree), ['×', '复制邀请链接', '停止共享', '离开会议', '展开面板']);
+  assert.match(barHtml(meeting({ localSharing: true })), /fmeet-capsule-dot" data-tone="live"/u);
+  assert.match(barHtml(meeting()), /fmeet-capsule-dot" data-tone="idle"/u, 'in a meeting where nothing is shared');
+  assert.match(barHtml(meeting({ sharer: { id: 'socket-2', name: '李四' } })), /fmeet-capsule-dot" data-tone="ok"/u, 'someone else is sharing');
+  has(barHtml(meeting({ connection: 'reconnecting' })), '正在重连…');
+  assert.match(barHtml(meeting({ connection: 'reconnecting' })), /fmeet-status-warning" role="status"/u);
+  has(barHtml(meeting({ media: false })), '当前环境无法收发共享画面。');
+  has(barHtml(meeting({ sharer: { id: 'socket-2', name: '李四' } })), '李四 正在共享');
+  has(barHtml(meeting({ sharer: { id: 'socket-9', name: '' } })), '参会人 正在共享');
+  has(barHtml(meeting({ busy: 'share' })), '请选择要共享的内容…');
+  has(barHtml(meeting({ invite: 'copied' })), '已复制');
+  const manual = barHtml(meeting({ invite: 'manual' }));
+  has(manual, '复制失败，请选中下面的链接手动复制。');
+  assert.match(manual, /readOnly=""[^>]*value="http:\/\/meeting\.corp\.example:3000\/\?roomId=ABC-123-DEF"/u);
+  assert.equal(barHtml(meeting()).includes('fmeet-bar-manual'), false);
+  // A share is offered only when it can start, as in the panel.
+  const shareButton = (state) => byType(renderBar(state).tree, 'button').find((button) => textOf(renderToStaticMarkup(button)) === '共享屏幕')?.props.disabled;
+  assert.equal(shareButton(meeting()), false);
+  assert.equal(shareButton(meeting({ media: false })), true);
+  assert.equal(shareButton(meeting({ connection: 'reconnecting' })), true);
+  assert.equal(shareButton(meeting({ busy: 'share' })), undefined, 'the share on its way is named, not offered');
+});
+
+test('outside a meeting the bar says what is missing and offers the way past it', () => {
+  const signedOut = renderBar(snap({ lobby: 'iam-required', account: null }), { canOpenPanel: true });
+  has(barHtml(snap({ lobby: 'iam-required', account: null })), '请先在「设置 → 企业账号」登录后使用会议。');
+  assert.deepEqual(buttonTexts(signedOut.tree), ['×', '重新检查', '展开面板'], 'no settings to open, no share to start');
+  const withSettings = renderBar(snap({ lobby: 'iam-required', account: null }), { canOpenSettings: true });
+  assert.deepEqual(buttonTexts(withSettings.tree), ['×', '打开设置', '重新检查']);
+  const ready = renderBar(snap({ lobby: 'ready' }), { canOpenPanel: true });
+  has(barHtml(snap({ lobby: 'ready' })), '当前账号：张三');
+  assert.deepEqual(buttonTexts(ready.tree), ['×', '共享屏幕', '展开面板'], 'outside a meeting the share starts one');
+  assert.deepEqual(buttonTexts(renderBar(snap({ lobby: 'checking', account: null })).tree), ['×'], 'nothing is known yet');
+  assert.equal(barHtml(snap({ lobby: 'ready' })).includes('fmeet-bar-code'), false, 'no meeting, no code');
+});
+
+test('every button of the bar does the one thing it says', () => {
+  const ongoing = renderBar(meeting({ localSharing: true }), { canOpenPanel: true, canOpenSettings: true });
+  for (const button of byType(ongoing.tree, 'button')) button.props.onClick(event());
+  assert.deepEqual(ongoing.calls, ['close', 'copyInvite', 'stopShare', 'leave', 'openPanel']);
+
+  const outside = renderBar(snap({ lobby: 'iam-required', account: null }), { canOpenPanel: true, canOpenSettings: true });
+  for (const button of byType(outside.tree, 'button')) button.props.onClick(event());
+  assert.deepEqual(outside.calls, ['close', 'openSettings', 'recheck', 'openPanel']);
+
+  const ready = renderBar(snap({ lobby: 'ready' }), { canOpenPanel: true });
+  for (const button of byType(ready.tree, 'button')) button.props.onClick(event());
+  assert.deepEqual(ready.calls, ['close', 'startShare', 'openPanel']);
+});
+
+test('the bar layer is nothing while the bar is closed, and the bar over the input while it is open', () => {
+  const engine = steppingEngine(meeting());
+  const bar = createBarState();
+  const layer = () => renderToStaticMarkup(h(ShareBarLayer, { engine, bar, t, openPanel: () => {} }));
+  assert.equal(layer(), '');
+  let changed = 0;
+  const off = bar.subscribe(() => { changed += 1; });
+  bar.setOpen(true);
+  assert.equal(changed, 1);
+  assert.equal(bar.getOpen(), true);
+  assert.match(layer(), /^<div class="fmeet-bar-layer"><div class="fmeet-sharebar" role="dialog" aria-label="小原会议">/u);
+  has(layer(), '还没有共享');
+  has(layer(), '展开面板');
+  bar.setOpen(false);
+  assert.equal(changed, 2);
+  assert.equal(layer(), '');
+  off();
+  bar.setOpen(true);
+  assert.equal(changed, 2, 'a listener that is let go hears no more');
+
+  // Without a layout service there is no panel to open, and the bar does without the button.
+  const bare = renderToStaticMarkup(h(ShareBarLayer, { engine, bar, t }));
+  assert.equal(bare.includes('展开面板'), false);
+});
+
+test('the capsule on the page follows the engine and the bar', () => {
+  const engine = steppingEngine(snap({ lobby: 'ready' }));
+  const bar = createBarState();
+  const html = () => renderToStaticMarkup(h(ComposerEntry, { engine, bar, t }));
+  assert.match(html(), /^<button type="button" class="fmeet-capsule" aria-expanded="false" title="共享屏幕">/u);
+  assert.match(html(), /<svg[^>]*width="14" height="14"[^>]*aria-hidden="true"[^>]*>/u);
+  assert.match(html(), /<\/svg><span>共享屏幕<\/span><span class="fmeet-capsule-dot" data-tone="idle" aria-hidden="true"><\/span><\/button>$/u);
+  bar.setOpen(true);
+  assert.match(html(), /aria-expanded="true"/u);
+  assert.equal(CAPSULE_ORDER, 26);
+  assert.equal(SHARE_BAR_ORDER, 85);
+});
+
 test('the words exist in both languages, with the same placeholders, and every one the views ask for', () => {
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
   const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/gu)].map(([, name]) => name).sort();
@@ -296,8 +513,8 @@ test('the words exist in both languages, with the same placeholders, and every o
     assert.equal(en[key].trim().length > 0, true, key);
     assert.deepEqual(placeholders(en[key]), placeholders(chinese), key);
   }
-  const views = readFileSync(new URL('../src/client/views.ts', import.meta.url), 'utf8');
-  const asked = new Set([...views.matchAll(/\bt\('([^']+)'/gu)].map(([, key]) => key));
+  const sources = ['views.ts', 'composer.ts'].map((name) => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8'));
+  const asked = new Set(sources.flatMap((source) => [...source.matchAll(/\bt\('([^']+)'/gu)].map(([, key]) => key)));
   for (const lobby of ['checking', 'iam-required', 'config-incomplete', 'host-unavailable', 'forbidden']) asked.add(`lobby.${lobby}`);
   for (const code of FAILURE_CODES) asked.add(`notice.${code}`);
   for (const key of asked) assert.equal(typeof zh[key], 'string', `${key} is in the dictionaries`);

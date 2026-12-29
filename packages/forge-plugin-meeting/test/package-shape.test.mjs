@@ -135,9 +135,10 @@ function clientContext({ settings, getThrows = false } = {}) {
   return { ctx, state };
 }
 
-test('the client bundle registers its words, its style, the sidebar entry and the main panel, and asks the Host for nothing but React', async () => {
+test('the client bundle registers its words, its style, the sidebar entry, the conversation entry, the bar and the main panel, and asks the Host for nothing but React', async () => {
   const { exported, required } = loadClientModule();
-  assert.deepEqual(required.sort(), ['react', 'react']);
+  // One for each file that builds elements: the entry, the panel's views and the conversation's entry.
+  assert.deepEqual(required.sort(), ['react', 'react', 'react']);
   assert.deepEqual(Object.keys(exported).sort(), ['NAMESPACE', 'PANEL_ORDER', 'accountSettingsOpener', 'apply', 'inject', 'meetingEngine']);
   assert.deepEqual(exported.inject, ['slots', 'locale']);
   assert.equal(exported.NAMESPACE, 'forge-meeting');
@@ -147,12 +148,14 @@ test('the client bundle registers its words, its style, the sidebar entry and th
 
   const { ctx, state } = clientContext();
   assert.equal(exported.apply(ctx), undefined, 'apply returns no business face');
-  assert.deepEqual(state.effects.map(([label]) => label), ['forge-meeting: copy', 'forge-meeting: styles', 'forge-meeting: sidebar entry', 'forge-meeting: panel']);
+  assert.deepEqual(state.effects.map(([label]) => label), [
+    'forge-meeting: copy', 'forge-meeting: styles', 'forge-meeting: sidebar entry', 'forge-meeting: conversation entry', 'forge-meeting: share bar', 'forge-meeting: panel',
+  ]);
   assert.equal(state.dictionaries.namespace, 'forge-meeting');
   assert.equal(state.dictionaries.zh.title, '小原会议');
   assert.equal(state.dictionaries.en.title, 'XiaoYuan Meeting');
 
-  // The main panel is there at once; the sidebar entry when its list is declared.
+  // The main panel is there at once; the sidebar entry, the conversation entry and the bar when their places are declared.
   assert.deepEqual(state.registrations.map((one) => one.name), ['main']);
   const [panel] = state.registrations;
   assert.equal(panel.key, 'meeting');
@@ -160,20 +163,32 @@ test('the client bundle registers its words, its style, the sidebar entry and th
   assert.deepEqual(Object.keys(panel.inject()), ['t']);
   assert.equal(panel.inject().t('title'), 'forge-meeting:title');
   assert.equal(typeof panel.component, 'function');
-  assert.equal(state.injections.has('sidebar.panellist'), true);
+  assert.deepEqual([...state.injections.keys()].sort(), ['conversation.input.left', 'shell.overlay', 'sidebar.panellist']);
   const offEntry = state.injections.get('sidebar.panellist')();
   const entry = state.registrations.find((one) => one.name === 'sidebar.panellist');
   assert.deepEqual([entry.id, entry.order, entry.locale], ['meeting', 3, 'forge-meeting']);
   assert.equal(entry.label(), 'forge-meeting:title');
   assert.equal(typeof entry.component, 'function');
+  const offCapsule = state.injections.get('conversation.input.left')();
+  const capsule = state.registrations.find((one) => one.name === 'conversation.input.left');
+  assert.deepEqual([capsule.id, capsule.order, capsule.locale], ['meeting', 26, 'forge-meeting'], 'after the mail capsule');
+  assert.equal(capsule.label(), 'forge-meeting:capsule.share', 'the entry is named for what one press does');
+  assert.equal(typeof capsule.component, 'function');
+  const offBar = state.injections.get('shell.overlay')();
+  const bar = state.registrations.find((one) => one.name === 'shell.overlay');
+  assert.deepEqual([bar.id, bar.order], ['meeting', 85], 'after the mail quick view');
+  assert.equal('locale' in bar, false);
+  assert.equal(typeof bar.component, 'function');
 
   // Taking the plugin down takes its registrations with it.
   for (const [, dispose] of state.effects) if (typeof dispose === 'function') dispose();
-  assert.deepEqual(state.registrations.map((one) => one.name), ['sidebar.panellist'], 'what the declared list holds stays until the list lets it go');
+  assert.deepEqual(state.registrations.map((one) => one.name), ['sidebar.panellist', 'conversation.input.left', 'shell.overlay'], 'what a declared place holds stays until the place lets it go');
   offEntry();
+  offCapsule();
+  offBar();
   assert.equal(state.registrations.length, 0);
   assert.equal(state.unregistered, true);
-  assert.equal(state.injectedOff, 'sidebar.panellist');
+  assert.equal(state.injectedOff, 'shell.overlay');
 });
 
 test('the registered panel and entry render with the Host\x27s React without a document', async () => {
@@ -226,7 +241,7 @@ test('the bundle keeps to its boundaries: no dialog boxes, no HTML of its own, n
   // A home directory of a person's machine, under either of the two roots the supported systems use.
   assert.doesNotMatch(bundle, /\/(?:Users|home)\/[A-Za-z0-9._-]+\//u);
   // The only module taken from outside is React; the two libraries are inside.
-  assert.deepEqual([...bundle.matchAll(/require\("([^"]+)"\)/gu)].map(([, id]) => id).sort(), ['react', 'react']);
+  assert.deepEqual([...bundle.matchAll(/require\("([^"]+)"\)/gu)].map(([, id]) => id).sort(), ['react', 'react', 'react']);
   for (const [name, version] of [['mediasoup-client', '3.18.3'], ['socket.io-client', '4.8.1']]) {
     assert.ok(read('lib', 'THIRD-PARTY-NOTICES.txt').includes(`${name}@${version}`), `the notices name ${name}`);
   }
