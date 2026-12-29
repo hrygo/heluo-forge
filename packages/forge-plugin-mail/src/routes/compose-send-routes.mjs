@@ -3,6 +3,7 @@
  */
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from '../domain/contact-bindings.mjs';
 import { suggestRecipients } from '../domain/contacts-ranking.mjs';
+import { addDraftAttachment, getDraftAttachmentBlob, removeDraftAttachment } from '../domain/draft-attachments.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from '../domain/drafts.mjs';
 import { syncOabContacts } from '../domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from '../domain/protected-recipients.mjs';
@@ -12,14 +13,18 @@ const VALID_SEND_JOB_STATE_SET = new Set(ALL_SEND_JOB_STATES);
 import { cancelConfirmation, confirmSend, submitDraftSend } from '../domain/send-gate.mjs';
 import { reconcileSendJob } from '../domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from '../domain/settings.mjs';
+import { readBinaryBody, readHeader } from '../http-utils.mjs';
 import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import {
   assertOnlyKeys,
+  buildSafeContentDisposition,
   parseNonNegativeIntParam,
   parsePositiveIntParam,
   readJsonBody,
   safeDecodeParam,
+  safeJsonArray,
+  sanitizeAttachmentList,
   writeJson,
 } from './helpers.mjs';
 
@@ -97,6 +102,121 @@ export async function handleComposeSendRoutes({
       accountId,
       draftId,
       expectedRevision: body.expectedRevision,
+      nowIso: toIsoUtc(clock()),
+    }));
+    return true;
+  }
+
+  // POST /drafts/:id/attachments/from-message (forward clean source attachment)
+  const draftAttFromMsgMatch = /^\/drafts\/([^/]+)\/attachments\/from-message$/u.exec(pathname);
+  if (method === 'POST' && draftAttFromMsgMatch) {
+    const draftId = safeDecodeParam(draftAttFromMsgMatch[1]);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedRevision', 'sourceMessageId', 'sourceAttachmentId']));
+    const sourceMessageId = typeof body.sourceMessageId === 'string' ? body.sourceMessageId.trim() : '';
+    const sourceAttachmentId = typeof body.sourceAttachmentId === 'string' ? body.sourceAttachmentId.trim() : '';
+    if (!sourceMessageId || !sourceAttachmentId) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'sourceAttachmentId' } });
+    }
+    const msgRow = db.prepare(
+      'SELECT message_id, server_mid, spam_state, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, sourceMessageId);
+    if (!msgRow) throw new MailError('NOT_FOUND');
+    if (msgRow.spam_state !== 'clean') {
+      throw new MailError('INVALID_INPUT', { details: { field: 'sourceMessageId', reason: 'spam-blocked' } });
+    }
+    const meta = sanitizeAttachmentList(safeJsonArray(msgRow.attachments_json))
+      .find((item) => item.id === sourceAttachmentId);
+    if (!meta) throw new MailError('NOT_FOUND');
+    if (typeof transport?.downloadAttachment !== 'function') {
+      throw new MailError('TRANSPORT_UNAVAILABLE');
+    }
+    const dl = await transport.downloadAttachment({
+      accountId,
+      serverMid: msgRow.server_mid,
+      attachmentId: meta.id,
+    });
+    const added = addDraftAttachment(db, {
+      accountId,
+      employeeScope: identity.employeeScope,
+      draftId,
+      expectedRevision: body.expectedRevision,
+      fileName: meta.fileName,
+      mimeType: dl?.contentType || meta.mimeType,
+      buffer: dl.buffer,
+      sourceKind: 'forward_source',
+      sourceMessageId: msgRow.message_id,
+      sourceAttachmentId: meta.id,
+      nowIso: toIsoUtc(clock()),
+    });
+    writeJson(res, 201, added);
+    return true;
+  }
+
+  // POST /drafts/:id/attachments (raw binary upload)
+  const draftAttsMatch = /^\/drafts\/([^/]+)\/attachments$/u.exec(pathname);
+  if (method === 'POST' && draftAttsMatch) {
+    const draftId = safeDecodeParam(draftAttsMatch[1]);
+    const expectedRevision = parsePositiveIntParam(rawUrl.searchParams.get('expectedRevision'), {
+      fallback: 0,
+      min: 1,
+      max: 1_000_000,
+      field: 'expectedRevision',
+    });
+    const rawFileName = readHeader(req, 'x-fmail-filename');
+    const fileName = safeDecodeParam(rawFileName);
+    const mimeType = readHeader(req, 'x-fmail-mime') || 'application/octet-stream';
+    const buffer = await readBinaryBody(req);
+    const added = addDraftAttachment(db, {
+      accountId,
+      employeeScope: identity.employeeScope,
+      draftId,
+      expectedRevision,
+      fileName,
+      mimeType,
+      buffer,
+      sourceKind: 'upload',
+      nowIso: toIsoUtc(clock()),
+    });
+    writeJson(res, 201, added);
+    return true;
+  }
+
+  // GET /drafts/:id/attachments/:attachmentId/download
+  const draftAttDlMatch = /^\/drafts\/([^/]+)\/attachments\/([^/]+)\/download$/u.exec(pathname);
+  if (method === 'GET' && draftAttDlMatch) {
+    const draftId = safeDecodeParam(draftAttDlMatch[1]);
+    const attachmentId = safeDecodeParam(draftAttDlMatch[2]);
+    const blob = getDraftAttachmentBlob(db, { accountId, draftId, attachmentId });
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'content-length': String(blob.buffer.byteLength),
+      'content-disposition': buildSafeContentDisposition('attachment', blob.fileName),
+      'content-security-policy': "sandbox; default-src 'none'",
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+    });
+    res.end(blob.buffer);
+    return true;
+  }
+
+  // DELETE /drafts/:id/attachments/:attachmentId
+  const draftAttDelMatch = /^\/drafts\/([^/]+)\/attachments\/([^/]+)$/u.exec(pathname);
+  if (method === 'DELETE' && draftAttDelMatch) {
+    const draftId = safeDecodeParam(draftAttDelMatch[1]);
+    const attachmentId = safeDecodeParam(draftAttDelMatch[2]);
+    const expectedRevision = parsePositiveIntParam(rawUrl.searchParams.get('expectedRevision'), {
+      fallback: 0,
+      min: 1,
+      max: 1_000_000,
+      field: 'expectedRevision',
+    });
+    writeJson(res, 200, removeDraftAttachment(db, {
+      accountId,
+      employeeScope: identity.employeeScope,
+      draftId,
+      attachmentId,
+      expectedRevision,
       nowIso: toIsoUtc(clock()),
     }));
     return true;

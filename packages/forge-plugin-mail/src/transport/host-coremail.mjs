@@ -448,7 +448,7 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, h
     clearPartition(accountHash) {
       return request({ type: 'clear-partition', accountHash });
     },
-    httpRequest({ kind, method, url, headers, body, timeoutMs: reqTimeout, maxResponseBytes }, { signal } = {}) {
+    httpRequest({ kind, method, url, headers, body, bodyBase64, timeoutMs: reqTimeout, maxResponseBytes }, { signal } = {}) {
       const effectiveTimeout = typeof reqTimeout === 'number' && Number.isFinite(reqTimeout) && reqTimeout > 0
         ? Math.min(Math.trunc(reqTimeout) + 5_000, httpTimeoutMs)
         : httpTimeoutMs;
@@ -460,6 +460,7 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, h
           url,
           ...(headers !== undefined ? { headers } : {}),
           ...(body !== undefined ? { body } : {}),
+          ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
           ...(reqTimeout !== undefined ? { timeoutMs: reqTimeout } : {}),
           ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
         },
@@ -1618,7 +1619,8 @@ export function createHostCoremailTransport({
     },
 
     /**
-     * DeliveryPort: two-step Coremail XT5 compose + deliver, strictly single-attempt, NEVER auto-retries!
+     * DeliveryPort: two-step Coremail XT5 compose + optional multipart attachment
+     * upload + single-shot deliver. NEVER auto-retries `deliver`!
      */
     async deliver({ accountId, draftSnapshot }) {
       const session = resolveBoundSession({ accountId });
@@ -1638,14 +1640,97 @@ export function createHostCoremailTransport({
         return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
       }
 
+      // Step 1.5: upload staged attachments sequentially via `upload.jsp?func=directData`.
+      // Any upload failure happens BEFORE `deliver`, so returning `rejected_known` is exact.
+      const uploadedRefs = [];
+      const draftAttachments = Array.isArray(draftSnapshot?.attachments) ? draftSnapshot.attachments : [];
+      for (const att of draftAttachments) {
+        if (!att || (!Buffer.isBuffer(att.buffer) && !(att.buffer instanceof Uint8Array))) {
+          return { outcome: 'rejected_known', errorCode: 'INVALID_INPUT' };
+        }
+        const safeBuf = Buffer.isBuffer(att.buffer) ? att.buffer : Buffer.from(att.buffer);
+        const safeName = String(att.fileName ?? 'attachment').replace(/[\r\n"\\/\u0000-\u001f\u007f]/gu, '_').slice(0, 200) || 'attachment';
+        const safeMime = String(att.mimeType ?? 'application/octet-stream').split(';', 1)[0].trim().toLowerCase();
+        const contentType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/u.test(safeMime) ? safeMime : 'application/octet-stream';
+        const boundary = `----HeluoMailBoundary${randomUUID().replace(/-/gu, '')}`;
+        const multipartBody = buildMultipartUploadBody({
+          boundary,
+          fieldName: 'file',
+          fileName: safeName,
+          mimeType: contentType,
+          buffer: safeBuf,
+        });
+        const uploadUrl = `${baseUrl}/coremail/XT5/jsp/upload.jsp?func=directData&sid=${encodeURIComponent(session.sid)}&composeId=${encodeURIComponent(composeId)}`;
+        const uploadHeaders = {
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          cookie: session.cookieString,
+          referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+        };
+        let uploadRaw = '';
+        let uploadOk = false;
+        try {
+          if (ipcClient && typeof ipcClient.httpRequest === 'function') {
+            const upRes = await ipcClient.httpRequest({
+              kind: 'upload',
+              method: 'POST',
+              url: uploadUrl,
+              headers: uploadHeaders,
+              bodyBase64: multipartBody.toString('base64'),
+              timeoutMs: 60_000,
+              maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
+            });
+            if (upRes?.ok === true && upRes.status >= 200 && upRes.status < 300) {
+              uploadRaw = String(upRes.bodyText ?? '');
+              uploadOk = true;
+            }
+          } else {
+            const upResp = await fetchImpl(uploadUrl, {
+              method: 'POST',
+              headers: uploadHeaders,
+              body: multipartBody,
+              redirect: 'manual',
+            });
+            if (upResp && upResp.ok) {
+              uploadRaw = await upResp.text();
+              uploadOk = true;
+            }
+          }
+        } catch {
+          return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
+        }
+        if (!uploadOk) {
+          return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
+        }
+        let parsedUpload = null;
+        try {
+          parsedUpload = JSON.parse(uploadRaw);
+        } catch {
+          parsedUpload = null;
+        }
+        const attId = typeof parsedUpload?.var?.attachmentId === 'string' ? parsedUpload.var.attachmentId.trim() : '';
+        if (!parsedUpload || parsedUpload.code !== 'S_OK' || !attId) {
+          return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
+        }
+        uploadedRefs.push({
+          id: attId,
+          type: 'upload',
+          name: typeof parsedUpload.var.fileName === 'string' && parsedUpload.var.fileName.trim()
+            ? parsedUpload.var.fileName.trim()
+            : safeName,
+          size: Number.isFinite(Number(parsedUpload.var.size)) ? Number(parsedUpload.var.size) : safeBuf.byteLength,
+        });
+      }
+
       // Step 2: deliver via XT5 compose.jsp — single shot, never retry.
+      const isHtml = typeof draftSnapshot?.html === 'string' && draftSnapshot.html.trim() !== '';
       const attrs = {
         to: draftSnapshot.to,
         ...(Array.isArray(draftSnapshot.cc) && draftSnapshot.cc.length > 0 ? { cc: draftSnapshot.cc } : {}),
         ...(Array.isArray(draftSnapshot.bcc) && draftSnapshot.bcc.length > 0 ? { bcc: draftSnapshot.bcc } : {}),
         subject: draftSnapshot.subject,
-        content: draftSnapshot.text,
-        isHtml: false,
+        content: isHtml ? draftSnapshot.html : draftSnapshot.text,
+        isHtml,
+        ...(uploadedRefs.length > 0 ? { attachments: uploadedRefs } : {}),
       };
       const res = await rawCoremailRequest({
         path: '/coremail/common/mbox/compose.jsp',
@@ -1670,6 +1755,19 @@ export function createHostCoremailTransport({
       return { outcome: 'unknown', errorCode: 'SENT_UNKNOWN' };
     },
   };
+}
+
+export function buildMultipartUploadBody({ boundary, fieldName = 'file', fileName, mimeType, buffer }) {
+  const safeField = String(fieldName).replace(/[\r\n"\\]/gu, '_');
+  const safeFile = String(fileName).replace(/[\r\n"\\/\u0000-\u001f\u007f]/gu, '_');
+  const head = Buffer.from(
+    `--${boundary}\r\n`
+    + `Content-Disposition: form-data; name="${safeField}"; filename="${safeFile}"\r\n`
+    + `Content-Type: ${mimeType || 'application/octet-stream'}\r\n\r\n`,
+    'utf8',
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  return Buffer.concat([head, buffer, tail]);
 }
 
 function pickDeliveredMessageId(data, composeId) {

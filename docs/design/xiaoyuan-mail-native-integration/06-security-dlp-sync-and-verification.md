@@ -13,9 +13,9 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-29 |
+| 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 桌面壳 Coremail 融合登录桥、受控 `kind: 'binary'` GET 二进制代理（≤25 MB 过渡桥）、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
+| 门禁 | 桌面壳 Coremail 融合登录桥、受控 `kind: 'binary'` GET 二进制代理（≤25 MB 过渡桥）、受控 `kind: 'upload'` POST 附件上传代理（`/coremail/XT5/jsp/upload.jsp?func=directData`，`<= 26 MB`）、`parse5` AST 出站 HTML 净化、DLP 附件名/文本扫描、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 离线实现与单测通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 当前内容规则引擎（`src/content-rules.mjs`、`src/org-policy.mjs`，作为策略服务实现依据；邮件插件不直接导入）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
@@ -80,7 +80,7 @@
 | `DeliveryPort` | `POST /common/mbox/compose.jsp?func=mbox:compose`（`action: "deliver"`） | Stage 1（M2 起）：单次投递，透传预生成 `attempt_correlation_id`，禁止自动重试 |
 | `MailFlagPort` / `AttachmentDownloadPort` / `InlineImagePort` | `updateMessageInfos`、`GET /coremail/mbox-data`、`GET /coremail/s?func=mbox:getMessageData`、`viewDownloadFile.jsp`、`downloadFile.jsp` | 已落地过渡实现（离线单测通过、企业实机待验）：桌面壳 `coremail-http-proxy.mjs` 对受控 `kind: 'binary'` GET 白名单路径强制同源 HTTPS 锁定与单值参数校验，仅允许最多 `3` 跳同源非登录/非脚本路径重定向跟跳（拒绝跨源、登录/认证路径、`;` 矩阵参数、危险编码、`/coremail/s/*` 与非白名单 `*.jsp` 及循环跳转），按 `Domain`/`Path`/`Max-Age`/`Expires` 合并并回传 `Set-Cookie`，上限 `25 MB` / `60s`（支持 `Content-Length` 预检）；仅在 `suspect-auth`（3xx / 401 / 403 / 登录或无附件头 HTML / 含会话拒绝码的 202·XML·JSON）时经单飞 JSON `ping` 探活，存活时对非 TRS 附件回退一次 `mbox:getMessageData`，`request-error`（如 404/500）直接抛 `TRANSPORT_UNAVAILABLE`；后续由 `#1408` 本机静默流式落盘存储替代直传 |
 | `RemoteImageProxyPort` | Host `GET /messages/:id/remote-image`（直连外部公网光栅图） | 已落地（离线单测通过、企业实机待验）：仅限 `clean` 邮件，防 SSRF / DNS rebinding 与统一失败码（详下） |
-| `ComposeInitPort` / `AttachmentUploadPort` | `compose`、`upload.jsp` | 预留（跟踪 `#1409`）：启用前须完成 `#1408` 本机附件库与安全评审 |
+| `ComposeInitPort` / `AttachmentUploadPort` | `mbox:compose`、`POST /coremail/XT5/jsp/upload.jsp?func=directData`（`multipart/form-data`） | 已落地离线实现（桌面端受控 `kind: 'upload'` 代理离线单测通过、重建 `.app` 与企业实机待验）：桌面壳 `coremail-http-proxy.mjs` 仅放行单值 `sid` 与 `composeId` 的 `upload.jsp?func=directData` POST，强制 `multipart/form-data; boundary=...` 请求头、`bodyBase64` 解码上限 `26 MB`、`redirect: 'manual'` 禁止跟跳；`host-coremail.mjs` 在 `compose.jsp` `deliver` 之前顺序上传附件，任一上传失败即失败关闭返回 `rejected_known`，且 `deliver` 透传 `isHtml` 与 `attrs.attachments` 单次不重试 |
 | `RecallExecutorPort` | `json:mbox:recallMessage2` | 已落地离线契约：仅消费 UI 独占人工批准且至多尝试一次，未知落 `recall_unverified` |
 
 明确不迁入 `pab:searchContacts`（由本地 `mail_contact_binding` 替代）与无调用者的 `mbox:searchMessages`。
@@ -109,7 +109,7 @@
 - **唯一消费面（M1-P 前置）**：邮件插件不导入 `@heluo/forge-core-policy` 任何子路径，也不在 `package.json` 声明该内件依赖；只在 `forgeEnterpriseBase` 组门内通过 `ctx.inject(['policy'], ...)` 使用底座提供的 `ctx.policy` 服务。公开方法契约见[模块 8 §7.1](08-v1-implementation-contract.md#71-draftdigest-与-rulesetversion唯一实现)。
 - **组织策略接入与 fail-closed**：
   - `ctx.policy.contentScanInfo()` 返回 `state`（`verified` / `absent` / `invalid` / `unavailable`）、`ruleSetVersion` 与 `maxPayloadBytes`；
-  - `state === 'verified'` 或 `'absent'` → 调用 `ctx.policy.scanContent([{ field: 'subject', text: subject }, { field: 'text', text: text }])`；
+  - `state === 'verified'` 或 `'absent'` → 调用 `ctx.policy.scanContent(...)` 覆盖 `subject`、`text`、非空净化 `html`、暂存附件名（`attachment_name`）及 `<= 256 KB` UTF-8 可读附件正文（`attachment_text`）；
   - `state === 'invalid'` 或 `'unavailable'` → **强制 fail-closed**，立即返回 `SAFETY_UNAVAILABLE` 并阻断发送；服务缺失、未就绪或调用异常同样按 `SAFETY_UNAVAILABLE` 处理，不得回退到本地规则或空规则。
 - **版本指纹与字节预算**：`ruleSetVersion` 由策略服务计算并作为不透明 `sha256:` 值返回（公式见模块 8 §7.1），邮件插件不读取编译后的正则对象。扫描前先校验 `Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') <= contentScanInfo().maxPayloadBytes`（当前 `262144`），超限直接拒绝；`scanContent` 自身也按同一预算截断并报告 `skipped`/`truncated`。
 - **结果裁决**：`state` 非 `verified`/`absent` → `SAFETY_UNAVAILABLE`；`hard` → `DLP_BLOCKED`；`skipped` 非空（规范枚举 `'binary-skipped' | 'truncated' | 'redaction-unknown'`）或 `truncated === true` 或执行异常 → `SAFETY_UNAVAILABLE`（fail-closed）；`confirm` → 合并进入唯一 `mail_send_confirmation`（仅向 UI 返回 `findings[].excerpt` 或 `ctx.policy.redactExcerpt` 脱敏摘录）；`soft` → 仅记分类计数。

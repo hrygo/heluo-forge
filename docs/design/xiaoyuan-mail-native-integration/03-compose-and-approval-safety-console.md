@@ -13,21 +13,21 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-29 |
+| 最后更新 | 2026-12-30 |
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-29 |
 | 确认事项 | `040C-Q1`：低风险发送保持默认 `4500ms` 可撤销窗、不加额外确认页；仅命中受保护收件人或 DLP 确认规则时弹确认窗 |
 | 适用范围 | `@heluo/forge-plugin-mail` 写信与发送流程 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 本地实现包与离线单测已落地（见模块 8 §10）；目标企业邮箱实机发送/撤回仍待验收。 |
+| 门禁 | 本地实现包、富文本与草稿附件撰写工作台及离线单测已落地（见模块 8 §10）；目标企业邮箱实机发送/附件上传/撤回仍待验收。 |
 | 模块状态 | 已实现（离线已验，实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 既有内容规则引擎（经公开 `ctx.policy` 服务消费）。Stage 1 API、数据表、摘要、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
 
 ## 1. 范围与安全红线
 
-- **Stage 1 交付范围**：纯文本新写、回复、全部回复与转发（纯文本引用）；基于 14 级多信号排序的智能收件人选择器（历史衰减、同组共现、零输入推荐、最小化 OAB 组织亲近度与显式绑定）；Host 托管草稿修订与发送锁定；用户显式点击发送；Host `SendGate` 综合校验；受保护收件人额外确认；共享引擎 DLP（经 `ctx.policy.scanContent` 公开端口）；可配置 4.5s 延迟窗口内本地取消；结果未知作业的有界只读对账。
-- **留待 Stage 2–4 的能力**：富文本写信、附件上传与引用、主对话草稿交接（Stage 3）、发后撤回审批与邮件模板库（Stage 4）。
+- **交付范围**：安全 HTML 富文本与纯文本双模新写、回复、全部回复与转发（支持携带原邮件 `clean` 非内联附件）；基于 14 级多信号排序的智能收件人选择器（历史衰减、同组共现、零输入推荐、最小化 OAB 组织亲近度与显式绑定）；Host 托管草稿修订、本地草稿切换与发送锁定；本地及转发附件暂存（单封 `<= 20` 个、单文件与总体积 `<= 25 MB`，SQLite `mail_draft_attachment` 原子暂存并绑定 `draftDigest` SHA-256）；用户显式点击发送；Host `SendGate` 综合校验；受保护收件人额外确认；共享引擎 DLP（经 `ctx.policy.scanContent` 公开端口扫描主题、纯文本、净化 HTML、附件名与 UTF-8 可读附件正文）；可配置 4.5s 延迟窗口内本地取消；结果未知作业的有界只读对账。
+- **留待后续阶段与独立跟踪的能力**：主对话草稿交接与深度跨模块工作流（Stage 3）、本机静默流式附件归档存储（跟踪 `#1408`）。
 - **Host 唯一权威**：草稿修订、`draftDigest`、受保护策略版本、DLP 结果、发送确认、作业状态、取消/投递截止时间与投递结果全部由 Host 产生；Client 只展示快照并提交期望版本与 `idempotencyKey`。
 - **唯一发送路径**：用户显式点击「发送」或「确认并发送」按钮 → Host `SendGate` 校验 → 创建 `mail_send_job`。`⌘Enter`/`Ctrl+Enter` **只保存草稿**，不触发发送。
 
@@ -35,7 +35,8 @@
 
 ### 2.1 窗口形态、草稿生命周期与发送锁定
 
-- 写信窗在 `forge-mail` 面板内支持右侧悬浮窗与全屏专注模式（`≤ 920px` 自动降级单栏）；切换形态不丢失内容，IME 合成态下不拦截快捷键。
+- 写信窗在 `forge-mail` 面板内提供 `780×700` 居中撰写工作台，支持「本地草稿」内联切换器、全屏与「专注模式」（Zen Mode，`≤ 920px` 自动降级单栏）；切换形态不丢失内容，IME 合成态下不拦截快捷键。
+- 写信工具栏与提效组件对齐小原 Mail App：主题快捷标签（`【通知】`/`【汇报】`/`【会议】`/`【请批示】`/`【提醒】`/`【加急】`）与一键清除、分类可视「办公模板画廊」（`ComposeTemplateGallery`，经 `/templates/apply` `mode: 'preview'` 实时预览并区分「插入片段」与「替换正文」）、分类常用语浮层、快捷键 `?` 浮层以及「发后追踪回执」选项。
 - 「发送」按钮默认不获初始焦点，不绑定 `Enter`/`⌘Enter`/`Ctrl+Enter`；`Esc` 严格按[模块 1 §5.2](01-dsh-shell-tokens-and-navigation.md#52-快捷键stage-1-唯一列表) 顺序收口。
 - Host 通过 `POST /drafts`（`kind: "new" | "reply" | "reply_all" | "forward"`）创建草稿；停顿 `1000ms` 后携带 `expectedRevision` 串行自动保存。版本冲突（`STALE_REVISION`）时保留用户本地文本供复制或重载，不强行覆盖。
 - **草稿发送锁定**：一旦草稿存在处于 `pending_undo | ready | sending | sent | failed_known | sent_unknown` 的发送作业，Host 锁定该草稿，拒绝任何 `PATCH /drafts/:id` 或 `POST /drafts/:id/cancel`；仅当作业转为 `cancelled` 或 `expired_unsent` 时自动解锁。
@@ -49,10 +50,11 @@
 - **显式绑定管理**：用户可在设置页或重名消歧后经 `GET/PUT/DELETE /contact-bindings` 维护当前账号的首选姓名-邮箱绑定，仅作用于当前账号。
 - 主题为单行纯文本并剥离控制字符；回复/全部回复/转发的纯文本引用由 Host 从本账号已读邮件构造，不拉取附件。
 
-### 2.3 纯文本正文与发前体验提示
+### 2.3 安全富文本正文、草稿附件暂存与发前体验提示
 
-- Stage 1 正文严格为纯文本，经 Unicode NFC 与 LF 行尾规范化；`Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') > 262144` 时 Host 直接拒绝保存与发送。
-- 主题或正文包含常见附件提示词（如「附件」「附上」「请查收」「attached」「attachment」）时，Client 仅弹出非阻塞提示「当前版本不支持附件，请核对后继续」，不作为安全放行依据。
+- **安全富文本编辑（`ComposeRichEditor`）**：提供紧凑富文本工具栏（撤销/重做、B/I/U/S、H2/H3、列表、引用、「更多」格式溢出菜单：内联代码/代码块/高光提示块/分割线/清除格式）、安全链接插框、`/` 斜杠命令菜单、安全粘贴与 HTML 个人签名切换；同时保留纯文本与预览模式。所有入库与外发 HTML 均在 Host 端经 `sanitizeComposeHtml`（`parse5` AST 白名单，禁用正则清洗）剥离 `<script>`、`on*` 事件、`javascript:` URL 与不安全样式，仅保留受控格式、`data-mail-block="signature|callout|quote"` 与 `class="ReferenceQuote"`。
+- **本地与转发附件暂存**：支持文件选择器与全窗口拖拽遮罩上传本地附件，以及在转发/回复 `clean` 邮件时一键携带非内联原附件（`POST /drafts/:id/attachments/from-message`）。单草稿上限 `20` 个附件、单文件与总体积上限 `25 MB`；附件二进制以 `mail_draft_attachment.content_blob` 原子暂存并计算 `sha256`，每次增删附件均递增 `revision`、重算 `draftDigest`、自动失效已存在的 `valid` 发送确认单，并写入零文件名审计事件。
+- **字节预算与发前提示**：纯文本经 Unicode NFC 与 LF 行尾规范化；`Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') > 262144`（HTML 净化上限 `512 KB`）时 Host 直接拒绝保存与发送。主题或正文包含常见附件提示词且当前未暂存附件时，Client 弹出非阻塞提示引导上传，不作为安全放行依据。
 
 ## 3. 受保护收件人（单一本地策略）
 
@@ -62,7 +64,7 @@
 ## 4. 唯一发送闸门与单一确认入口
 
 1. 用户点击「发送」后，Client 冻结草稿快照并提交 `POST /drafts/:id/send`（携带 `expectedRevision`、`expectedDigest`、`idempotencyKey`；该路由不接受 `confirmationId`）。
-2. Host 顺序执行 IAM 复核、草稿 CAS 与锁定检查、纯文本与 `maxPayloadBytes` 字节上限校验、受保护收件人求交以及共享引擎 DLP 扫描（经 `ctx.policy.contentScanInfo()` + `ctx.policy.scanContent()`）。
+2. Host 顺序执行 IAM 复核、草稿 CAS 与锁定检查、纯文本/HTML 与附件字节上限校验、受保护收件人求交以及共享引擎 DLP 扫描（经 `ctx.policy.contentScanInfo()` + `ctx.policy.scanContent()` 覆盖 `subject`、`text`、净化 `html`、附件名 `attachment_name` 及 `<= 256 KB` UTF-8 可读附件文本 `attachment_text`）。
 3. 无需确认时，Host 同事务按 `idempotencyKey` 幂等创建 `mail_send_job` 并返回作业快照；命中 `dlp_confirm` 或 `protected_recipients` 时，Host 创建唯一 `mail_send_confirmation`（TTL 5 分钟、绑定全部版本与摘要）并返回合并后的 `challenges[]` 明细（受保护地址与 `ctx.policy.redactExcerpt` 脱敏摘录）。
 4. 用户在 Host UI 单一确认面板点击「确认并发送」后，Client 调用**唯一确认建作业入口** `POST /confirmations/:id/confirm`（携带 `expectedDigest` 与 `idempotencyKey`）；Host 在单个 `BEGIN IMMEDIATE` 事务中消费该确认并创建绑定 `confirmation_id UNIQUE` 的 `mail_send_job`。任何字段变更、超时、跨账号或重复消费均返回 `CONFIRMATION_STALE`。
 

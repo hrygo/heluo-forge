@@ -37,14 +37,34 @@ export function readPolicyScanInfo(policy) {
   return { available: true, state, ruleSetVersion, maxPayloadBytes };
 }
 
+const TEXT_SCAN_EXTENSIONS = new Set([
+  '.txt', '.md', '.csv', '.json', '.xml', '.log', '.yml', '.yaml', '.ini', '.sql', '.js', '.ts', '.py', '.html', '.htm',
+]);
+const MAX_TEXT_ATTACHMENT_SCAN_BYTES = 256 * 1024;
+
+function isTextScannableAttachment(att) {
+  const mime = String(att?.mimeType ?? '').split(';', 1)[0].trim().toLowerCase();
+  if (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/xml') return true;
+  const name = String(att?.fileName ?? '').trim().toLowerCase();
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && TEXT_SCAN_EXTENSIONS.has(name.slice(dot));
+}
+
 /**
- * Evaluate a draft's subject and plain-text body against `ctx.policy.scanContent`.
+ * Evaluate a draft's subject, plain-text body, optional HTML text, and staged
+ * attachment names/text payloads against `ctx.policy.scanContent`.
  * Fails closed (`SAFETY_UNAVAILABLE`) on missing service, `invalid`/`unavailable`
  * org policy, budget overrun, `skipped`, `truncated`, or thrown exception.
  *
- * @param {{policy: object | null, subject: string, text: string}} input
+ * @param {{
+ *   policy: object | null,
+ *   subject: string,
+ *   text: string,
+ *   html?: string,
+ *   attachments?: Array<{ fileName: string, mimeType?: string, byteSize?: number, buffer?: Uint8Array | Buffer }>,
+ * }} input
  */
-export function evaluateDraftDlp({ policy, subject, text }) {
+export function evaluateDraftDlp({ policy, subject, text, html = '', attachments = [] }) {
   const info = readPolicyScanInfo(policy);
   if (!info.available) {
     return {
@@ -59,7 +79,30 @@ export function evaluateDraftDlp({ policy, subject, text }) {
 
   const subjectStr = String(subject ?? '');
   const textStr = String(text ?? '');
-  const totalBytes = Buffer.byteLength(subjectStr, 'utf8') + Buffer.byteLength(textStr, 'utf8');
+  const entries = [
+    { field: 'subject', text: subjectStr },
+    { field: 'text', text: textStr },
+  ];
+  let totalBytes = Buffer.byteLength(subjectStr, 'utf8') + Buffer.byteLength(textStr, 'utf8');
+  if (typeof html === 'string' && html.trim() !== '') {
+    entries.push({ field: 'html', text: html });
+    totalBytes += Buffer.byteLength(html, 'utf8');
+  }
+  const attList = Array.isArray(attachments) ? attachments : [];
+  for (const att of attList) {
+    const fname = String(att?.fileName ?? '');
+    if (fname) {
+      entries.push({ field: 'attachment_name', text: fname });
+      totalBytes += Buffer.byteLength(fname, 'utf8');
+    }
+    const rawBuf = att?.buffer;
+    const size = Number(att?.byteSize ?? rawBuf?.byteLength ?? 0);
+    if (rawBuf && size > 0 && size <= MAX_TEXT_ATTACHMENT_SCAN_BYTES && isTextScannableAttachment(att)) {
+      const decoded = Buffer.from(rawBuf).toString('utf8');
+      entries.push({ field: 'attachment_text', text: decoded });
+      totalBytes += Buffer.byteLength(decoded, 'utf8');
+    }
+  }
   if (totalBytes > info.maxPayloadBytes) {
     return {
       outcome: 'unavailable',
@@ -73,10 +116,7 @@ export function evaluateDraftDlp({ policy, subject, text }) {
 
   let result;
   try {
-    result = policy.scanContent([
-      { field: 'subject', text: subjectStr },
-      { field: 'text', text: textStr },
-    ]);
+    result = policy.scanContent(entries);
   } catch {
     return {
       outcome: 'unavailable',

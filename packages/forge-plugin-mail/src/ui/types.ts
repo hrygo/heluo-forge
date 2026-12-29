@@ -339,17 +339,33 @@ export interface SendJobSnapshot {
   reconcile?: { checkedAt: string | null; evidence: string | null; reason?: string | null } | null;
 }
 
+export interface DraftAttachmentMeta {
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  sha256: string;
+  sourceKind: 'upload' | 'forward_source';
+  sourceMessageId?: string;
+  sourceAttachmentId?: string;
+  createdAt?: string;
+}
+
 export interface DraftSnapshot {
   draftId: string;
   kind: 'new' | 'reply' | 'reply_all' | 'forward';
   revision: number;
   state: 'active' | 'cancelled';
+  sourceMessageId?: string | null;
   from?: string;
   to: string[];
   cc: string[];
   bcc: string[];
   subject: string;
   text: string;
+  html?: string;
+  attachments?: DraftAttachmentMeta[];
+  sourceAttachments?: MailAttachmentMeta[];
   draftDigest: string;
   lockedByJobId?: string | null;
   lockedByJobState?: SendJobSnapshot['state'] | null;
@@ -365,6 +381,7 @@ export interface DraftListItem {
   subject: string;
   toSummary?: string;
   snippet?: string;
+  attachmentCount?: number;
   updatedAt: string;
 }
 
@@ -478,5 +495,9 @@ export interface MailSharedStore {
   apiFetch<T>(
     path: string,
     init?: RequestInit,
+  ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string; details?: Record<string, unknown> }>;
+  apiUpload?<T>(
+    path: string,
+    file: { name: string; type?: string; data: Blob | ArrayBuffer | Uint8Array },
   ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string; details?: Record<string, unknown> }>;
 }

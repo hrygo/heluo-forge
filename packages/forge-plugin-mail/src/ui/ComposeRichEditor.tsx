@@ -1,0 +1,538 @@
+import * as React from 'react';
+import {
+  composeHtmlToPlainText,
+  escapeHtmlBasic,
+  isSafeLinkUrl,
+  plainTextToComposeHtml,
+} from './compose-helpers.ts';
+import {
+  IconBold,
+  IconChevronDown,
+  IconCode,
+  IconItalic,
+  IconKeyboard,
+  IconLayoutTemplate,
+  IconLink,
+  IconListBullet,
+  IconListOrdered,
+  IconMessageText,
+  IconPaperclip,
+  IconQuote,
+  IconRedo,
+  IconStrike,
+  IconUnderline,
+  IconUndo,
+} from './icons.tsx';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
+
+export interface ComposeRichEditorProps {
+  html: string;
+  text: string;
+  editorRef?: React.RefObject<HTMLDivElement | null>;
+  disabled?: boolean;
+  signatureText?: string;
+  includeSignature?: boolean;
+  onToggleSignature?: (checked: boolean) => void;
+  onChange: (next: { html: string; text: string }) => void;
+  onOpenTemplates: () => void;
+  onOpenSnippets: (anchorRef: React.RefObject<HTMLButtonElement | null>) => void;
+  onPickAttachments: () => void;
+  onToggleShortcuts: (anchorRef: React.RefObject<HTMLButtonElement | null>) => void;
+  viewMode: 'write' | 'preview';
+  onViewModeChange: (mode: 'write' | 'preview') => void;
+  snippetsTriggerRef: React.RefObject<HTMLButtonElement | null>;
+  shortcutsTriggerRef: React.RefObject<HTMLButtonElement | null>;
+  snippetsOpen: boolean;
+  shortcutsOpen: boolean;
+}
+
+const SLASH_ITEMS: ReadonlyArray<{ id: string; title: string; desc: string }> = [
+  { id: 'template', title: '办公模板画廊', desc: '浏览并套用内置与自定义模板' },
+  { id: 'snippet', title: '插入常用语', desc: '快速插入高频办公短句' },
+  { id: 'h2', title: '二级标题', desc: '插入结构化小节标题' },
+  { id: 'quote', title: '引用块', desc: '插入强调引用段落' },
+  { id: 'callout', title: '高光提示块', desc: '插入重点提醒信息框' },
+  { id: 'hr', title: '分割线', desc: '插入段落分隔横线' },
+  { id: 'sig', title: '切换个人签名', desc: '在正文末尾附带或移除签名' },
+];
+
+export function ComposeRichEditor({
+  html,
+  text,
+  editorRef: externalEditorRef,
+  disabled = false,
+  signatureText = '',
+  includeSignature = false,
+  onToggleSignature,
+  onChange,
+  onOpenTemplates,
+  onOpenSnippets,
+  onPickAttachments,
+  onToggleShortcuts,
+  viewMode,
+  onViewModeChange,
+  snippetsTriggerRef,
+  shortcutsTriggerRef,
+  snippetsOpen,
+  shortcutsOpen,
+}: ComposeRichEditorProps) {
+  const internalRef = React.useRef<HTMLDivElement | null>(null);
+  const editableRef = externalEditorRef ?? internalRef;
+  const moreBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const linkBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const linkMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const [linkOpen, setLinkOpen] = React.useState(false);
+  const [linkLabel, setLinkLabel] = React.useState('');
+  const [linkUrl, setLinkUrl] = React.useState('https://');
+  const [linkError, setLinkError] = React.useState('');
+  const [slashOpen, setSlashOpen] = React.useState(false);
+  const [slashIndex, setSlashIndex] = React.useState(0);
+  const savedRangeRef = React.useRef<Range | null>(null);
+  const lastHtmlRef = React.useRef<string>('');
+
+  const { style: moreStyle, placement: morePlacement } = useFixedPopoverStyle(moreOpen, moreBtnRef, {
+    align: 'left',
+    minWidth: 168,
+    maxWidth: 220,
+    zIndex: 140,
+    gap: 4,
+    popoverRef: moreMenuRef,
+  });
+  const { style: linkStyle, placement: linkPlacement } = useFixedPopoverStyle(linkOpen, linkBtnRef, {
+    align: 'left',
+    minWidth: 272,
+    maxWidth: 320,
+    zIndex: 140,
+    gap: 4,
+    popoverRef: linkMenuRef,
+  });
+
+  // Hydrate contentEditable only when external state diverges from latest DOM write.
+  React.useEffect(() => {
+    const el = editableRef.current;
+    if (!el || viewMode !== 'write') return;
+    const desired = html || plainTextToComposeHtml(text);
+    if (desired !== lastHtmlRef.current && el.innerHTML !== desired) {
+      el.innerHTML = desired;
+      lastHtmlRef.current = desired;
+    }
+  }, [editableRef, html, text, viewMode]);
+
+  React.useEffect(() => {
+    if (!moreOpen && !linkOpen) return undefined;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (moreOpen && !moreMenuRef.current?.contains(target) && !moreBtnRef.current?.contains(target)) {
+        setMoreOpen(false);
+      }
+      if (linkOpen && !linkMenuRef.current?.contains(target) && !linkBtnRef.current?.contains(target)) {
+        setLinkOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [linkOpen, moreOpen]);
+
+  function captureSelection() {
+    if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+    }
+  }
+
+  function restoreSelection() {
+    const el = editableRef.current;
+    if (!el) return;
+    el.focus?.();
+    if (savedRangeRef.current && typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(savedRangeRef.current);
+      }
+    }
+  }
+
+  function emitFromEditable(e?: React.FormEvent<HTMLDivElement>) {
+    const el = editableRef.current;
+    let nextHtml: string | null = el ? (el.innerHTML ?? '') : null;
+    if (nextHtml === null && e) {
+      const target = (e.currentTarget ?? e.target) as { innerHTML?: unknown; value?: unknown } | null;
+      if (typeof target?.innerHTML === 'string') {
+        nextHtml = target.innerHTML;
+      } else if (typeof target?.value === 'string') {
+        nextHtml = plainTextToComposeHtml(target.value);
+      } else {
+        const rawTarget = e.target as { innerHTML?: unknown } | null;
+        if (typeof rawTarget?.innerHTML === 'string') nextHtml = rawTarget.innerHTML;
+      }
+    }
+    if (nextHtml === null) return;
+    lastHtmlRef.current = nextHtml;
+    const nextText = composeHtmlToPlainText(nextHtml);
+    onChange({ html: nextHtml, text: nextText });
+  }
+
+  function runCommand(cmd: string, value?: string) {
+    if (disabled || viewMode !== 'write') return;
+    editableRef.current?.focus?.();
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      document.execCommand(cmd, false, value);
+    }
+    emitFromEditable();
+  }
+
+  function insertSnippetHtml(snippetHtml: string, fallbackText = '') {
+    if (disabled || viewMode !== 'write') return;
+    const el = editableRef.current;
+    if (el && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      restoreSelection();
+      document.execCommand('insertHTML', false, snippetHtml);
+      emitFromEditable();
+      return;
+    }
+    const baseHtml = html || plainTextToComposeHtml(text);
+    const nextHtml = `${baseHtml}${snippetHtml}`;
+    const nextText = text ? `${text}\n${fallbackText}` : fallbackText;
+    onChange({ html: nextHtml, text: nextText });
+  }
+
+  function handleApplyLink() {
+    const trimmedUrl = linkUrl.trim();
+    if (!isSafeLinkUrl(trimmedUrl)) {
+      setLinkError('请输入有效的 http(s):// 或 mailto: 链接');
+      return;
+    }
+    const safeText = escapeHtmlBasic(linkLabel.trim() || trimmedUrl);
+    const safeHref = escapeHtmlBasic(trimmedUrl);
+    insertSnippetHtml(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${safeText}</a>`, linkLabel.trim() || trimmedUrl);
+    setLinkError('');
+    setLinkLabel('');
+    setLinkUrl('https://');
+    setLinkOpen(false);
+  }
+
+  function runSlashAction(id: string) {
+    setSlashOpen(false);
+    if (id === 'template') {
+      onOpenTemplates();
+    } else if (id === 'snippet') {
+      onOpenSnippets(snippetsTriggerRef);
+    } else if (id === 'h2') {
+      insertSnippetHtml('<h2>小节标题</h2><p><br /></p>', '小节标题');
+    } else if (id === 'quote') {
+      insertSnippetHtml('<blockquote>引用内容</blockquote><p><br /></p>', '引用内容');
+    } else if (id === 'callout') {
+      insertSnippetHtml('<div data-mail-block="callout" style="padding:8px 12px;border-left:3px solid;margin:8px 0;"><strong>提示：</strong>填写需要重点关注的事项</div><p><br /></p>', '提示：填写需要重点关注的事项');
+    } else if (id === 'hr') {
+      insertSnippetHtml('<hr /><p><br /></p>', '---');
+    } else if (id === 'sig' && onToggleSignature) {
+      onToggleSignature(!includeSignature);
+    }
+  }
+
+  function handleEditableKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
+    if (slashOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashOpen(false);
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((prev) => (prev + 1) % SLASH_ITEMS.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((prev) => (prev - 1 + SLASH_ITEMS.length) % SLASH_ITEMS.length);
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const item = SLASH_ITEMS[slashIndex];
+        if (item) runSlashAction(item.id);
+        return;
+      }
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      e.stopPropagation();
+      captureSelection();
+      setLinkOpen(true);
+      return;
+    }
+    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      setSlashIndex(0);
+      setSlashOpen(true);
+    } else if (slashOpen && e.key === 'Backspace') {
+      setSlashOpen(false);
+    }
+  }
+
+  function handlePaste(e: React.ClipboardEvent<HTMLDivElement>) {
+    if (disabled) return;
+    e.preventDefault();
+    const plain = e.clipboardData?.getData('text/plain') ?? '';
+    if (!plain) return;
+    const htmlFrag = plain
+      .replace(/\r\n?/gu, '\n')
+      .split('\n')
+      .map((line) => escapeHtmlBasic(line))
+      .join('<br />');
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      document.execCommand('insertHTML', false, htmlFrag);
+      emitFromEditable();
+    } else {
+      onChange({ html: `${html || plainTextToComposeHtml(text)}${htmlFrag}`, text: `${text}${plain}` });
+    }
+  }
+
+  const preventBlur = (e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault();
+
+  return (
+    <div className="fmail-rich-wrap">
+      <div className="fmail-rich-toolbar" role="toolbar" aria-label="正文格式工具栏">
+        <div className="fmail-rich-toolbar-group">
+          <button type="button" className="fmail-rich-btn" aria-label="撤销" title="撤销" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('undo')}>
+            <IconUndo size={13} />
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="重做" title="重做" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('redo')}>
+            <IconRedo size={13} />
+          </button>
+          <span className="fmail-rich-sep" aria-hidden="true" />
+          <button type="button" className="fmail-rich-btn" aria-label="加粗" title="加粗 (⌘/Ctrl+B)" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('bold')}>
+            <IconBold size={13} />
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="斜体" title="斜体 (⌘/Ctrl+I)" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('italic')}>
+            <IconItalic size={13} />
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="下划线" title="下划线 (⌘/Ctrl+U)" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('underline')}>
+            <IconUnderline size={13} />
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="删除线" title="删除线" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('strikeThrough')}>
+            <IconStrike size={13} />
+          </button>
+          <span className="fmail-rich-sep" aria-hidden="true" />
+          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="二级标题" title="二级标题" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h2')}>
+            H2
+          </button>
+          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="三级标题" title="三级标题" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h3')}>
+            H3
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="项目符号" title="项目符号" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('insertUnorderedList')}>
+            <IconListBullet size={13} />
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="编号列表" title="编号列表" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('insertOrderedList')}>
+            <IconListOrdered size={13} />
+          </button>
+          <button type="button" className="fmail-rich-btn" aria-label="引用块" title="引用块" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'blockquote')}>
+            <IconQuote size={13} />
+          </button>
+          <button
+            ref={linkBtnRef}
+            type="button"
+            className="fmail-rich-btn"
+            aria-label="插入超链接"
+            aria-haspopup="dialog"
+            aria-expanded={linkOpen}
+            title="插入超链接 (⌘/Ctrl+K)"
+            disabled={disabled || viewMode !== 'write'}
+            onMouseDown={preventBlur}
+            onClick={() => {
+              captureSelection();
+              setMoreOpen(false);
+              setLinkOpen((prev) => !prev);
+            }}
+          >
+            <IconLink size={13} />
+          </button>
+          <button
+            ref={moreBtnRef}
+            type="button"
+            className="fmail-rich-btn fmail-rich-btn-text"
+            aria-label="更多格式选项"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            disabled={disabled || viewMode !== 'write'}
+            onMouseDown={preventBlur}
+            onClick={() => {
+              captureSelection();
+              setLinkOpen(false);
+              setMoreOpen((prev) => !prev);
+            }}
+          >
+            <span>更多</span>
+            <IconChevronDown size={11} />
+          </button>
+        </div>
+
+        <div className="fmail-rich-toolbar-group fmail-rich-toolbar-right">
+          <button type="button" className="fmail-rich-pill-btn" onClick={onOpenTemplates}>
+            <IconLayoutTemplate size={12} />
+            <span>办公模板</span>
+          </button>
+          <button
+            ref={snippetsTriggerRef}
+            type="button"
+            className="fmail-rich-pill-btn"
+            aria-haspopup="dialog"
+            aria-expanded={snippetsOpen}
+            onClick={() => onOpenSnippets(snippetsTriggerRef)}
+          >
+            <IconMessageText size={12} />
+            <span>常用语</span>
+          </button>
+          <button type="button" className="fmail-rich-pill-btn" disabled={disabled} onClick={onPickAttachments}>
+            <IconPaperclip size={12} />
+            <span>添加附件</span>
+          </button>
+          <div className="fmail-workspace-tabs" role="tablist" aria-label="正文编辑模式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'write'}
+              className="fmail-workspace-tab"
+              data-active={viewMode === 'write' ? 'true' : 'false'}
+              onClick={() => onViewModeChange('write')}
+            >
+              编辑
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'preview'}
+              className="fmail-workspace-tab"
+              data-active={viewMode === 'preview' ? 'true' : 'false'}
+              onClick={() => onViewModeChange('preview')}
+            >
+              预览
+            </button>
+          </div>
+          <button
+            ref={shortcutsTriggerRef}
+            type="button"
+            className="fmail-rich-btn"
+            aria-label="写邮件快捷键"
+            aria-haspopup="dialog"
+            aria-expanded={shortcutsOpen}
+            title="写邮件快捷键"
+            onClick={() => onToggleShortcuts(shortcutsTriggerRef)}
+          >
+            <IconKeyboard size={13} />
+          </button>
+        </div>
+      </div>
+
+      {moreOpen ? (
+        <div
+          ref={moreMenuRef}
+          className="fmail-more-menu"
+          style={moreStyle}
+          data-placement={morePlacement}
+          role="menu"
+          aria-label="更多格式选项"
+        >
+          <button type="button" role="menuitem" className="fmail-more-option" onClick={() => { setMoreOpen(false); insertSnippetHtml('<code>代码片段</code>', '代码片段'); }}>
+            <IconCode size={13} />
+            <span>内联代码</span>
+          </button>
+          <button type="button" role="menuitem" className="fmail-more-option" onClick={() => { setMoreOpen(false); insertSnippetHtml('<pre><code>在此输入代码</code></pre><p><br /></p>', '在此输入代码'); }}>
+            <IconCode size={13} />
+            <span>代码块</span>
+          </button>
+          <button type="button" role="menuitem" className="fmail-more-option" onClick={() => { setMoreOpen(false); insertSnippetHtml('<div data-mail-block="callout" style="padding:8px 12px;border-left:3px solid;margin:8px 0;"><strong>提示：</strong>重点说明</div><p><br /></p>', '提示：重点说明'); }}>
+            <IconQuote size={13} />
+            <span>高光提示块</span>
+          </button>
+          <button type="button" role="menuitem" className="fmail-more-option" onClick={() => { setMoreOpen(false); insertSnippetHtml('<hr /><p><br /></p>', '---'); }}>
+            <span>分割线</span>
+          </button>
+          <button type="button" role="menuitem" className="fmail-more-option" onClick={() => { setMoreOpen(false); runCommand('removeFormat'); }}>
+            <span>清除格式</span>
+          </button>
+        </div>
+      ) : null}
+
+      {linkOpen ? (
+        <div
+          ref={linkMenuRef}
+          className="fmail-rich-popover"
+          style={linkStyle}
+          data-placement={linkPlacement}
+          role="dialog"
+          aria-label="插入链接"
+        >
+          <label className="fmail-rich-popover-label">
+            <span>显示文字</span>
+            <input type="text" className="fmail-input" value={linkLabel} onChange={(e) => setLinkLabel(e.target.value)} placeholder="如：查看评审文档" />
+          </label>
+          <label className="fmail-rich-popover-label">
+            <span>网址</span>
+            <input type="url" className="fmail-input" value={linkUrl} onChange={(e) => { setLinkUrl(e.target.value); setLinkError(''); }} placeholder="https://corp.example/..." />
+          </label>
+          {linkError ? <div className="fmail-field-error" role="alert">{linkError}</div> : null}
+          <div className="fmail-rich-popover-actions">
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLinkOpen(false)}>取消</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" data-variant="primary" onClick={handleApplyLink}>插入</button>
+          </div>
+        </div>
+      ) : null}
+
+      {viewMode === 'write' ? (
+        <div className="fmail-rich-stage">
+          <div
+            ref={editableRef}
+            className="fmail-rich-editable"
+            contentEditable={!disabled}
+            suppressContentEditableWarning
+            role="textbox"
+            aria-multiline="true"
+            aria-label="邮件正文"
+            data-placeholder="输入邮件正文，输入 / 可唤起快捷命令…"
+            data-testid="fmail-compose-rich-editor"
+            data-text={text}
+            onInput={emitFromEditable}
+            onPaste={handlePaste}
+            onKeyDown={handleEditableKeyDown}
+          />
+          {slashOpen ? (
+            <div className="fmail-slash-menu" role="menu" aria-label="命令菜单" data-testid="fmail-slash-menu">
+              {SLASH_ITEMS.map((item, idx) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  className="fmail-slash-item"
+                  data-active={idx === slashIndex ? 'true' : 'false'}
+                  onMouseDown={preventBlur}
+                  onClick={() => runSlashAction(item.id)}
+                >
+                  <span className="fmail-slash-title">{item.title}</span>
+                  <span className="fmail-slash-desc">{item.desc}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {signatureText && onToggleSignature ? (
+            <div className="fmail-rich-sig-bar">
+              <label className="fmail-compose-sig-toggle">
+                <input
+                  type="checkbox"
+                  checked={includeSignature}
+                  onChange={(e) => onToggleSignature(e.target.checked)}
+                />
+                <span>附带签名</span>
+              </label>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

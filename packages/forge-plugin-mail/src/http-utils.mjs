@@ -126,6 +126,30 @@ export function assertOnlyKeys(obj, allowedKeys) {
   }
 }
 
+export async function readBinaryBody(req, { maxBytes = 25 * 1024 * 1024 } = {}) {
+  const clRaw = readHeader(req, 'content-length').trim();
+  if (/^\d+$/u.test(clRaw)) {
+    const declared = Number.parseInt(clRaw, 10);
+    if (Number.isSafeInteger(declared) && declared > maxBytes) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'file', reason: 'too-large' } });
+    }
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'file', reason: 'too-large' } });
+    }
+    chunks.push(buf);
+  }
+  if (total === 0) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'file', reason: 'empty' } });
+  }
+  return Buffer.concat(chunks, total);
+}
+
 export function safeJsonArray(raw) {
   try {
     const parsed = JSON.parse(raw);

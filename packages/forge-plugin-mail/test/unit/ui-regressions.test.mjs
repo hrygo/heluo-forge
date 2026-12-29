@@ -132,9 +132,9 @@ test('Compose collapse auto-saves dirty text before closing and never closes whe
       onJobCreated: () => {},
     }));
   });
-  const textarea = renderer.root.findByType('textarea');
+  const editor = renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' });
   await act(async () => {
-    textarea.props.onChange({ target: { value: 'edited but unsaved' } });
+    editor.props.onInput({ currentTarget: { innerHTML: '<p>edited but unsaved</p>' } });
     renderer.root.find((node) => node.type === 'input' && node.props.id === 'fmail-to')
       .props.onChange({ target: { value: addr('bob') } });
   });
@@ -152,6 +152,7 @@ test('Compose collapse auto-saves dirty text before closing and never closes whe
     bcc: [],
     subject: '',
     text: 'edited but unsaved',
+    html: '<p>edited but unsaved</p>',
   });
   assert.equal(closes, 1);
   await act(async () => renderer.unmount());
@@ -169,14 +170,14 @@ test('Compose collapse auto-saves dirty text before closing and never closes whe
     }));
   });
   await act(async () => {
-    renderer.root.findByType('textarea').props.onChange({ target: { value: 'keep me' } });
+    renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props.onInput({ currentTarget: { innerHTML: '<p>keep me</p>' } });
   });
   await act(async () => {
     await buttonByText(renderer, '收起').props.onClick();
     await settle();
   });
   assert.equal(failedClose, 0, 'failed auto-save must keep the compose panel mounted');
-  assert.ok(renderer.root.findAllByType('textarea').length === 1);
+  assert.ok(renderer.root.findAllByProps({ 'data-testid': 'fmail-compose-rich-editor' }).length === 1);
   await act(async () => renderer.unmount());
 });
 
@@ -297,9 +298,9 @@ test('App keeps an open dirty Compose mounted across an authorizing re-authentic
       writeButton.props.onClick();
       await settle();
     });
-    const textarea = renderer.root.findByType('textarea');
+    const editor = renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' });
     await act(async () => {
-      textarea.props.onChange({ target: { value: 'kept across reauth' } });
+      editor.props.onInput({ currentTarget: { innerHTML: '<p>kept across reauth</p>' } });
     });
 
     await act(async () => {
@@ -330,8 +331,8 @@ test('App keeps an open dirty Compose mounted across an authorizing re-authentic
     });
 
     assert.equal(startAuthCalls, 1);
-    const keptTextarea = renderer.root.findByType('textarea');
-    assert.equal(keptTextarea.props.value, 'kept across reauth');
+    const keptEditor = renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' });
+    assert.equal(keptEditor.props['data-text'], 'kept across reauth');
     assert.ok(buttonByText(renderer, '取消'), 'authorizing state is visible while the draft stays mounted');
 
     await act(async () => {
@@ -345,7 +346,7 @@ test('App keeps an open dirty Compose mounted across an authorizing re-authentic
       };
       emit();
     });
-    assert.equal(renderer.root.findByType('textarea').props.value, 'kept across reauth');
+    assert.equal(renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props['data-text'], 'kept across reauth');
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }
@@ -851,7 +852,7 @@ test('D-01 & D-09 regression: Cmd/Ctrl+Enter only saves draft, floating compose 
 
   // 1000ms idle auto-save after edit.
   await act(async () => {
-    renderer.root.findByType('textarea').props.onChange({ target: { value: 'auto saved text' } });
+    renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props.onInput({ currentTarget: { innerHTML: '<p>auto saved text</p>' } });
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 1150));
@@ -2142,10 +2143,12 @@ test('review-fix UI regression: >25MB/2MB attachment guards, controlled download
     await settle();
   });
   await act(async () => {
-    buttonByText(appRenderer, '重要及以上').props.onClick();
+    buttonByText(appRenderer, '重要').props.onClick();
     await settle();
   });
-  assert.equal(buttonText(appRenderer.root.findByProps({ className: 'fmail-filter-trigger-badge' })), '1');
+  const filterBadges = appRenderer.root.findAllByProps({ className: 'fmail-filter-trigger-badge' });
+  assert.ok(filterBadges.length >= 1);
+  assert.equal(buttonText(filterBadges[0]), '1');
   await act(async () => appRenderer.unmount());
 
   // 4. AttachmentLightbox rejects spoofed PDF downgraded to application/octet-stream, and sets referrerPolicy="no-referrer" on valid PDF iframe.
@@ -2781,7 +2784,7 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
     }));
   });
   await act(async () => {
-    r.root.findByProps({ 'aria-label': '邮件正文' }).props.onChange({ target: { value: '正文无签名' } });
+    r.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props.onInput({ currentTarget: { innerHTML: '<p>正文无签名</p>' } });
   });
   assert.equal(mem.has('fmail_draft_backup:'), false, 'lazy draft must never write empty sessionStorage backup key');
   assert.equal(mem.has(unsavedKey), true, 'lazy draft must persist under stable account-scoped backup key');
@@ -2798,7 +2801,7 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
   });
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-compose-restore-banner' }));
   await act(async () => { buttonByText(r, '恢复本地暂存').props.onClick(); });
-  assert.equal(r.root.findByProps({ 'aria-label': '邮件正文' }).props.value, '正文无签名');
+  assert.equal(r.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props['data-text'], '正文无签名');
   assert.equal(r.root.findByProps({ placeholder: '填写邮件主题' }).props.value, '无签名');
   await act(async () => {
     await buttonByText(r, '保存草稿').props.onClick();
@@ -2832,13 +2835,11 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
       onJobCreated: () => {},
     }));
   });
-  const tplPrevSelect = r.root.findByProps({ 'aria-label': '套用办公模板' });
-  await act(async () => { tplPrevSelect.props.onFocus(); await settle(); });
-  await act(async () => { tplPrevSelect.props.onChange({ target: { value: 'tpl-dual' } }); await settle(); });
-  const prevBar = () => r.root.findByProps({ 'data-testid': 'fmail-template-preview-bar' });
-  assert.ok(textOf(prevBar()).includes('插入片段内容'), 'non-empty compose defaults to insert preview');
-  await act(async () => { buttonByText(r, '替换全文预览').props.onClick(); });
-  assert.ok(textOf(prevBar()).includes('完整替换正文'), 'switching preview shows replaceText');
+  const openTplGalleryBtn = buttonByText(r, '办公模板');
+  await act(async () => { openTplGalleryBtn.props.onClick(); await settle(); });
+  const gallery = () => r.root.findByProps({ 'data-testid': 'fmail-template-gallery' });
+  assert.ok(textOf(gallery()).includes('完整替换正文'), 'template gallery shows preview text');
+  assert.equal(buttonByText(r, '插入片段').props.disabled, false, 'insert button enabled when insertText is present');
   await act(async () => {
     r.root.find((n) => n.type === 'section' && n.props.className === 'fmail-compose-panel').props.onKeyDown({
       key: 'Escape',
@@ -2846,9 +2847,11 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
       nativeEvent: { isComposing: false },
       preventDefault() {},
     });
+    await new Promise((res) => setTimeout(res, 150));
+    await settle();
   });
-  assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-template-preview-bar' }).length, 0, 'Escape dismisses template preview');
-  assert.equal(tplEscapeClosed, 0, 'Escape in preview must not collapse compose panel');
+  assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-template-gallery' }).length, 0, 'Escape dismisses template gallery');
+  assert.equal(tplEscapeClosed, 0, 'Escape in gallery must not collapse compose panel');
   await act(async () => r.unmount());
 
   // P1-6: panelActive=false disables document Escape listener.
@@ -2888,15 +2891,13 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
       onJobCreated: () => {},
     }));
   });
-  const tplSelect = r.root.findByProps({ 'aria-label': '套用办公模板' });
-  await act(async () => { tplSelect.props.onFocus(); await settle(); });
-  await act(async () => { tplSelect.props.onChange({ target: { value: 'office-standard' } }); await settle(); });
-  const insertBtn = buttonByText(r, '插入 / 追加');
+  await act(async () => { buttonByText(r, '办公模板').props.onClick(); await settle(); });
+  const insertBtn = buttonByText(r, '插入片段');
   assert.equal(insertBtn.props.disabled, true, 'must not fall back insertText to replaceText when insertText missing');
-  await act(async () => { buttonByText(r, '替换正文').props.onClick(); });
+  await act(async () => { buttonByText(r, '替换正文').props.onClick(); await settle(); });
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-template-undo-bar' }));
   await act(async () => {
-    r.root.findByProps({ 'aria-label': '邮件正文' }).props.onChange({ target: { value: '手工续写' } });
+    r.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props.onInput({ currentTarget: { innerHTML: '<p>手工续写</p>' } });
   });
   assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-template-undo-bar' }).length, 0, 'manual edit clears stale templateUndo');
   await act(async () => r.unmount());

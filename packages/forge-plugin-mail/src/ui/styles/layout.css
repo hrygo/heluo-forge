@@ -273,21 +273,19 @@
 }
 
 .fmail-root .fmail-filter-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
   z-index: var(--fui-z-popover, 100);
-  width: 248px;
+  width: 296px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 12px;
+  padding: 12px 14px;
   border: 0;
-  border-radius: var(--fmail-radius-md);
+  border-radius: var(--fmail-radius-lg);
   background: var(--fmail-overlay);
-  box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
+  box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
   transform-origin: top right;
@@ -308,6 +306,26 @@
   animation-name: fmail-popover-in-up;
 }
 
+.fmail-root .fmail-filter-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+}
+
+.fmail-root .fmail-filter-popover-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fmail-root .fmail-filter-popover-title {
+  font: var(--fmail-font-ui-strong);
+  color: var(--fmail-text);
+}
+
 .fmail-root .fmail-filter-section {
   display: flex;
   flex-direction: column;
@@ -319,17 +337,150 @@
   color: var(--fmail-text-tertiary);
 }
 
-.fmail-root .fmail-filter-section-chips {
-  display: flex;
-  flex-wrap: wrap;
+.fmail-root .fmail-filter-seg-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--fmail-radius-sm);
+  background: var(--fmail-surface-recessed);
+  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+}
+
+.fmail-root .fmail-filter-state-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
+}
+
+.fmail-root .fmail-filter-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: var(--fmail-hairline) solid transparent;
+  border-radius: var(--fmail-radius-xs);
+  background: var(--fmail-surface);
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-meta);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), border-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-root .fmail-filter-seg-grid .fmail-filter-seg-btn {
+  background: transparent;
+}
+
+.fmail-root .fmail-filter-state-grid .fmail-filter-seg-btn {
+  border-color: var(--fmail-border);
+}
+
+.fmail-root .fmail-filter-seg-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-filter-seg-btn:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
+}
+
+.fmail-root .fmail-filter-seg-btn[data-active="true"] {
+  background: var(--fmail-accent-bg);
+  border-color: var(--fmail-accent-border);
+  color: var(--fmail-accent-fg);
+  font-weight: 500;
+}
+
+.fmail-root .fmail-filter-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  flex-shrink: 0;
+}
+
+.fmail-root .fmail-filter-dot[data-tone="danger"] {
+  background: var(--fmail-danger-text);
+}
+
+.fmail-root .fmail-filter-dot[data-tone="warn"] {
+  background: var(--fmail-warn-text);
+}
+
+.fmail-root .fmail-filter-dot[data-tone="muted"] {
+  background: var(--fmail-text-tertiary);
+}
+
+.fmail-root .fmail-filter-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fmail-root .fmail-filter-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--fmail-radius-xs);
+  background: transparent;
+  color: var(--fmail-text);
+  font: var(--fmail-font-meta);
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-filter-switch-row:hover {
+    background: var(--fmail-hover);
+  }
+}
+
+.fmail-root .fmail-switch-track {
+  position: relative;
+  width: 30px;
+  height: 17px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-border-strong);
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-root .fmail-filter-switch-row[data-checked="true"] .fmail-switch-track {
+  background: var(--fmail-accent);
+}
+
+.fmail-root .fmail-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--fmail-surface);
+  transition: transform var(--fmail-dur-fast) var(--fmail-ease-enter);
+}
+
+.fmail-root .fmail-filter-switch-row[data-checked="true"] .fmail-switch-thumb {
+  transform: translateX(13px);
 }
 
 .fmail-root .fmail-filter-popover-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
 }
 

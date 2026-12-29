@@ -389,6 +389,52 @@ export function createMailStore(
       return 'unavailable';
     },
     apiFetch,
+    async apiUpload<T>(
+      path: string,
+      file: { name: string; type?: string; data: Blob | ArrayBuffer | Uint8Array },
+    ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string; details?: Record<string, unknown> }> {
+      if (snapshot.iamDenied) return { ok: false, status: 401, code: 'IAM_DENIED' };
+      const headers = new Headers();
+      headers.set('x-heluo-mail', '1');
+      headers.set('content-type', 'application/octet-stream');
+      headers.set('x-fmail-filename', encodeURIComponent(file.name || 'attachment'));
+      if (file.type) headers.set('x-fmail-mime', file.type);
+      let body: BodyInit;
+      if (typeof Blob !== 'undefined' && file.data instanceof Blob) {
+        body = file.data;
+      } else if (file.data instanceof Uint8Array) {
+        body = new Uint8Array(file.data);
+      } else {
+        body = file.data;
+      }
+      let response: Response;
+      try {
+        response = await fetch(`${API_PREFIX}${path}`, {
+          method: 'POST',
+          headers,
+          body,
+          credentials: 'same-origin',
+        });
+      } catch {
+        emit({ offline: true });
+        return { ok: false, status: 0, code: 'TRANSPORT_UNAVAILABLE' };
+      }
+      let parsed: unknown = null;
+      try {
+        parsed = await response.json();
+      } catch {
+        parsed = null;
+      }
+      if (!response.ok) {
+        const errObj = (parsed && typeof parsed === 'object' && 'error' in parsed)
+          ? (parsed as { error?: { code?: string; details?: Record<string, unknown> } }).error
+          : null;
+        const code = typeof errObj?.code === 'string' ? errObj.code : `HTTP_${response.status}`;
+        const details = errObj?.details && typeof errObj.details === 'object' ? errObj.details : undefined;
+        return { ok: false, status: response.status, code, ...(details ? { details } : {}) };
+      }
+      return { ok: true, status: response.status, data: parsed as T };
+    },
   };
 }
 

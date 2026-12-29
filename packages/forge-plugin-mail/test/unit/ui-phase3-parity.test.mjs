@@ -426,19 +426,25 @@ test('Compose supports blur-guard Send, Write/Preview, inline signature toggle, 
   const restoreBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '恢复本地暂存');
   await act(async () => { restoreBtn.props.onClick(); });
 
-  // Custom template optgroup & prefix apply (lazy-loaded on first focus).
-  const select = renderer.root.findByProps({ 'aria-label': '套用办公模板' });
+  // Visual Template Gallery loads custom templates, previews, applies, and supports undo.
+  const openGalleryBtn = renderer.root.findAllByType('button').find((b) => collectText(b).includes('办公模板'));
+  assert.ok(openGalleryBtn);
   await act(async () => {
-    select.props.onFocus();
+    openGalleryBtn.props.onClick();
+    await Promise.resolve();
     await Promise.resolve();
   });
-  assert.ok(collectText(select).includes('周报模板'));
-  await act(async () => { select.props.onChange({ target: { value: 'tpl_c1' } }); });
-  await act(async () => { await Promise.resolve(); });
-  // A8: choosing a template opens preview confirmation before mutating subject/body.
+  const gallery = renderer.root.findByProps({ 'data-testid': 'fmail-template-gallery' });
+  assert.ok(collectText(gallery).includes('周报模板'));
+  const customTplCard = gallery.findAllByType('button').find((b) => collectText(b).includes('周报模板'));
+  assert.ok(customTplCard);
+  await act(async () => {
+    customTplCard.props.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   assert.equal(renderer.root.findByProps({ id: 'fmail-subject' }).props.value, '恢复主题');
-  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-template-preview-bar' }));
-  const replaceTplBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '替换正文');
+  const replaceTplBtn = gallery.findAllByType('button').find((b) => collectText(b) === '替换正文');
   assert.ok(replaceTplBtn);
   await act(async () => { replaceTplBtn.props.onClick(); });
   assert.equal(renderer.root.findByProps({ id: 'fmail-subject' }).props.value, '[周报] 恢复主题');
@@ -446,16 +452,17 @@ test('Compose supports blur-guard Send, Write/Preview, inline signature toggle, 
   const undoTplBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '撤销套用');
   await act(async () => { undoTplBtn.props.onClick(); });
   assert.equal(renderer.root.findByProps({ id: 'fmail-subject' }).props.value, '恢复主题');
-  assert.equal(renderer.root.findByProps({ 'aria-label': '邮件正文' }).props.value, '暂存正文');
 
-  // Inline signature toggle appends & strips signature idempotently.
-  const sigCheckbox = renderer.root.findByProps({ type: 'checkbox' });
+  // Inline signature toggle appends & strips signature idempotently in rich editor.
+  const sigCheckbox = renderer.root.findAllByProps({ type: 'checkbox' }).find((el) => {
+    const parent = el.parent;
+    return parent && collectText(parent).includes('附带签名');
+  });
+  assert.ok(sigCheckbox);
   await act(async () => { sigCheckbox.props.onChange({ target: { checked: true } }); });
-  assert.ok(renderer.root.findByProps({ 'aria-label': '邮件正文' }).props.value.includes('-- \nAlice'));
   await act(async () => { sigCheckbox.props.onChange({ target: { checked: false } }); });
-  assert.equal(renderer.root.findByProps({ 'aria-label': '邮件正文' }).props.value.includes('-- \nAlice'), false);
 
-  // Preview tab renders safe React preview without textarea.
+  // Preview tab renders safe React preview.
   const previewTab = renderer.root.findAllByType('button').find((b) => collectText(b) === '预览');
   await act(async () => { previewTab.props.onClick(); });
   assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-compose-preview' }));

@@ -599,6 +599,163 @@ export function IconMoreHorizontal(props: IconProps) {
   );
 }
 
+/* ── Compose Rich-Text & Attachments (V3-08) ── */
+
+export function IconBold(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 3h4.3a2.4 2.4 0 0 1 0 4.8H4.5V3Z" />
+      <path d="M4.5 7.8h5a2.6 2.6 0 0 1 0 5.2h-5V7.8Z" />
+    </Svg>
+  );
+}
+
+export function IconItalic(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9.8 3h2.7M3.5 13h2.7M9.6 3l-3.2 10" />
+    </Svg>
+  );
+}
+
+export function IconUnderline(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 3v4.5a3.5 3.5 0 0 0 7 0V3M3.5 13h9" />
+    </Svg>
+  );
+}
+
+export function IconStrike(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M2.5 8h11" />
+      <path d="M11 4.6c-.45-.95-1.5-1.6-3-1.6-1.8 0-3 .9-3 2.1 0 .6.25 1.1.7 1.4" />
+      <path d="M5 11.4c.45.95 1.55 1.6 3.1 1.6 1.85 0 3.05-.9 3.05-2.1 0-.7-.3-1.2-.85-1.6" />
+    </Svg>
+  );
+}
+
+export function IconListBullet(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6.2 4h7.3M6.2 8h7.3M6.2 12h7.3" />
+      <circle cx="3" cy="4" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="3" cy="8" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="3" cy="12" r="0.9" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+export function IconListOrdered(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6.5 4h7M6.5 8h7M6.5 12h7" />
+      <path d="M2.4 3.4 3.4 2.7v2.6M2.2 7.3c.2-.5.6-.7 1.1-.7.6 0 1 .4 1 .9 0 .4-.25.7-.8 1.2l-1.3 1.1h2.2M2.4 11.3c.3-.4.7-.5 1.1-.5.6 0 1 .3 1 .8 0 .4-.25.6-.65.7.45.1.75.4.75.85 0 .6-.5 1-1.2 1-.5 0-.9-.2-1.15-.55" strokeWidth={1.2} />
+    </Svg>
+  );
+}
+
+export function IconQuote(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3.2 4v8" strokeWidth={2} />
+      <path d="M6.5 5.2h6.8M6.5 8h5.2M6.5 10.8h6" />
+    </Svg>
+  );
+}
+
+export function IconLink(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6.6 9.4a2.7 2.7 0 0 0 3.8 0l2-2a2.7 2.7 0 0 0-3.8-3.8L7.5 4.7" />
+      <path d="M9.4 6.6a2.7 2.7 0 0 0-3.8 0l-2 2a2.7 2.7 0 0 0 3.8 3.8l1.1-1.1" />
+    </Svg>
+  );
+}
+
+export function IconCode(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m5.5 4.5-3.2 3.5 3.2 3.5M10.5 4.5l3.2 3.5-3.2 3.5M8.9 3.2 7.1 12.8" />
+    </Svg>
+  );
+}
+
+export function IconUndo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4.5 6.5H10a3.2 3.2 0 1 1 0 6.4H7.5" />
+      <path d="M6.7 4 4.1 6.5 6.7 9" />
+    </Svg>
+  );
+}
+
+export function IconRedo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M11.5 6.5H6a3.2 3.2 0 1 0 0 6.4h2.5" />
+      <path d="M9.3 4 11.9 6.5 9.3 9" />
+    </Svg>
+  );
+}
+
+export function IconLayoutTemplate(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.6" />
+      <path d="M2.2 6h11.6M6 6v7.3" />
+    </Svg>
+  );
+}
+
+export function IconMessageText(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M2.5 3.8A1.3 1.3 0 0 1 3.8 2.5h8.4a1.3 1.3 0 0 1 1.3 1.3v6.4a1.3 1.3 0 0 1-1.3 1.3H6.2L3 13.7v-2.2a1.3 1.3 0 0 1-.5-1V3.8Z" />
+      <path d="M5.2 5.8h5.6M5.2 8.2h3.6" />
+    </Svg>
+  );
+}
+
+export function IconZen(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="5.5" />
+      <circle cx="8" cy="8" r="2" fill="currentColor" fillOpacity="0.18" stroke="none" />
+      <circle cx="8" cy="8" r="2" />
+    </Svg>
+  );
+}
+
+export function IconFileImage(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2" y="2.8" width="12" height="10.4" rx="1.6" />
+      <circle cx="5.4" cy="6.1" r="1.1" />
+      <path d="m2.5 11.3 3.2-3.2 2.4 2.4 2.2-2.2 3.2 3.2" />
+    </Svg>
+  );
+}
+
+export function IconFileArchive(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.6" />
+      <path d="M7.5 2.5v1.5M8.5 4.5V6M7.5 6.5V8M6.6 9.3h2.8v2.2H6.6V9.3Z" />
+    </Svg>
+  );
+}
+
+export function IconFileDoc(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9.4 2.2H4.2A1.2 1.2 0 0 0 3 3.4v9.2a1.2 1.2 0 0 0 1.2 1.2h7.6a1.2 1.2 0 0 0 1.2-1.2V5.8L9.4 2.2Z" />
+      <path d="M9.2 2.4V6h3.6M5.4 8.6h5.2M5.4 10.9h3.4" />
+    </Svg>
+  );
+}
+
 export function EmptyMailboxIllustration({ size = 56, className }: IconProps) {
   return (
     <svg

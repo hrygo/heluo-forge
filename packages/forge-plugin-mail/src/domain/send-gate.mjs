@@ -10,6 +10,7 @@ import { MailError } from '../transport/error-map.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { evaluateDraftDlp, readPolicyScanInfo, safeRedactExcerpt } from './dlp.mjs';
+import { listDraftAttachments } from './draft-attachments.mjs';
 import { getLockingJobId } from './drafts.mjs';
 import { getProtectedPolicy } from './protected-recipients.mjs';
 import { getSettings } from './settings.mjs';
@@ -161,10 +162,13 @@ export function submitDraftSend(db, {
       return { throwError: new MailError('SAFETY_UNAVAILABLE') };
     }
 
+    const draftAttachments = listDraftAttachments(db, { accountId, draftId, includeBlob: true });
     const dlp = evaluateDraftDlp({
       policy,
       subject: draft.subject,
       text: draft.text_body,
+      html: typeof draft.html_body === 'string' ? draft.html_body : '',
+      attachments: draftAttachments,
     });
 
     db.prepare(

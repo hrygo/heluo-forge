@@ -568,3 +568,84 @@ export function extractPlainTextFromHtml(rawHtml, { maxChars = 256 * 1024 } = {}
 export function renderPlainTextAsHtml(text) {
   return sanitizeEmailHtml(`<pre>${escapeHtmlText(text)}</pre>`);
 }
+
+const COMPOSE_ALLOWED_TAGS = new Set([
+  'p', 'div', 'br', 'hr', 'h2', 'h3', 'strong', 'b', 'em', 'i', 'u', 's', 'del',
+  'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'span', 'a',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td',
+]);
+const COMPOSE_ALLOWED_BLOCKS = new Set(['signature', 'callout', 'quote']);
+const COMPOSE_ALLOWED_CLASSES = new Set(['ReferenceQuote']);
+
+function sanitizeComposeNodes(nodes) {
+  const out = [];
+  for (const node of nodes ?? []) {
+    if (!node) continue;
+    if (node.nodeName === '#text') {
+      out.push(makeText(String(node.value ?? '')));
+      continue;
+    }
+    if (String(node.nodeName ?? '').startsWith('#')) continue;
+    const tag = String(node.tagName ?? node.nodeName ?? '').toLowerCase();
+    if (DROP_SUBTREE_TAGS.has(tag)) continue;
+    if (!COMPOSE_ALLOWED_TAGS.has(tag)) {
+      out.push(...sanitizeComposeNodes(node.childNodes));
+      continue;
+    }
+    const attrs = [];
+    const safeStyle = sanitizeStyle(getAttr(node.attrs, 'style'));
+    if (safeStyle) attrs.push({ name: 'style', value: safeStyle });
+    const dataBlock = getAttr(node.attrs, 'data-mail-block').trim();
+    if (COMPOSE_ALLOWED_BLOCKS.has(dataBlock)) {
+      attrs.push({ name: 'data-mail-block', value: dataBlock });
+    }
+    const classTokens = getAttr(node.attrs, 'class')
+      .split(/\s+/u)
+      .filter((tok) => COMPOSE_ALLOWED_CLASSES.has(tok));
+    if (classTokens.length > 0) {
+      attrs.push({ name: 'class', value: classTokens.join(' ') });
+    }
+    if (tag === 'a') {
+      const safeHref = sanitizeSafeAnchorHref(getAttr(node.attrs, 'href'));
+      if (safeHref) {
+        attrs.push({ name: 'href', value: safeHref });
+        attrs.push({ name: 'target', value: '_blank' });
+        attrs.push({ name: 'rel', value: 'noopener noreferrer' });
+      }
+      const title = getAttr(node.attrs, 'title').trim().slice(0, 200);
+      if (title) attrs.push({ name: 'title', value: title });
+    }
+    if (tag === 'th' || tag === 'td') {
+      for (const spanAttr of ['colspan', 'rowspan']) {
+        const val = getAttr(node.attrs, spanAttr).trim();
+        if (/^\d{1,2}$/u.test(val)) attrs.push({ name: spanAttr, value: val });
+      }
+    }
+    if (tag === 'br' || tag === 'hr') {
+      out.push(makeElement(tag, attrs, []));
+      continue;
+    }
+    out.push(makeElement(tag, attrs, sanitizeComposeNodes(node.childNodes)));
+  }
+  return out;
+}
+
+/**
+ * Sanitize outbound rich-text compose HTML via `parse5` AST traversal.
+ * Strips dangerous tags, event handlers, javascript:/data: URLs, and unsafe CSS.
+ *
+ * @param {string} rawHtml
+ * @returns {{ html: string, text: string }}
+ */
+export function sanitizeComposeHtml(rawHtml) {
+  const input = typeof rawHtml === 'string' ? rawHtml : '';
+  if (input.trim() === '') return { html: '', text: '' };
+  const parsed = parse(input);
+  const safeNodes = sanitizeComposeNodes(findBodyNodes(parsed));
+  const fragment = { nodeName: '#document-fragment', childNodes: safeNodes };
+  const html = serialize(fragment).trim();
+  return {
+    html,
+    text: extractPlainTextFromHtml(html),
+  };
+}

@@ -13,9 +13,9 @@
 | 负责 | 小原 Work 桌面壳组 / 邮件插件实施组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-29 |
+| 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 已落地 `@heluo/forge-plugin-mail` Stage 1 实现包、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
+| 门禁 | 已落地 `@heluo/forge-plugin-mail` 收发与富文本附件撰写闭环（SQLite v7）、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与受控 `kind: 'binary'`/`kind: 'upload'` 代理及 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 当前内容规则引擎（`content-rules.mjs`、`org-policy.mjs`，作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
@@ -165,10 +165,14 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | `GET /messages/:id/remote-image?url=` | 光栅图片字节流（`x-content-type-options: nosniff`、`content-security-policy: sandbox; default-src 'none'`） | 仅 `clean` 邮件可用；固定已校验解析 IP 防 DNS rebinding、IPv6 仅放行 `2000::/3`、3 跳逐跳重校验、`10s`/`10 MB`/6 类光栅 MIME；所有拒绝统一 `400 INVALID_INPUT (remote-image-blocked)` |
 | `POST /messages/:id/read-state` | `{isRead:boolean}` → `{id,isRead,folderId,folderUnreadCount,inboxUnreadCount}` | 同源 + CSRF；经传输端口写回服务端已读状态并以条件更新 `is_read != ?` 原子维护本地 `mail_message.is_read` 与 `mail_folder.unread_count`、记零正文审计；传输不支持时返回 `503 TRANSPORT_UNAVAILABLE` |
 | `GET /drafts?state=&limit=&cursor=` | → `{items:[{draftId,kind,revision,state,lockedByJobId?,lockedByJobState?,subject,toSummary,snippet,updatedAt}],nextCursor}` | 列出当前账号草稿摘要（`toSummary` 仅含 `to`、不含 `bcc`；`state=active` 时排除已关联终态 `sent` 作业的草稿），供恢复未发草稿与锁定状态展示 |
-| `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text,includeSignature?}` → `{draftId,revision,draftDigest}` | 纯文本；支持 `reply_all`；地址规范化且重复拒绝；来源为 `spam` 拒绝；`includeSignature === false` 时跳过个人签名追加 |
-| `GET /drafts/:id` | → Host 快照含 `revision`、`draftDigest`、`lockedByJobId?`、`lockedByJobState?` 与可编辑字段 | 仅当前账号草稿 |
-| `PATCH /drafts/:id` | `{expectedRevision,patch:{...}}` → `{revision,draftDigest}` | 原子 CAS；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝修改；同时作废同草稿残留的 `valid` 确认单 |
-| `POST /drafts/:id/cancel` | `{expectedRevision}` → `{state:'cancelled',revision}` | 可恢复软取消；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝取消；同时作废同草稿残留的 `valid` 确认单 |
+| `POST /drafts` | `{kind:"new\|reply\|reply_all\|forward",sourceMessageId?,to:[],cc:[],bcc:[],subject,text,html?,includeSignature?}` → `{draftId,revision,draftDigest}` | `html` 经 `sanitizeComposeHtml`（`parse5` 白名单，上限 `512 KB`）净化；地址规范化且重复拒绝；来源为 `spam` 拒绝；`includeSignature === false` 时跳过个人签名追加 |
+| `GET /drafts/:id` | → Host 快照含 `revision`、`draftDigest`、`html?`、`attachments[]`、`sourceAttachments[]`、`lockedByJobId?`、`lockedByJobState?` 与可编辑字段 | 仅当前账号草稿；`sourceAttachments` 仅暴露 `clean` 非内联可携带原附件元数据 |
+| `PATCH /drafts/:id` | `{expectedRevision,patch:{...}}` → `{revision,draftDigest}` | 原子 CAS（含可选 `html` 净化）；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝修改；同时作废同草稿残留的 `valid` 确认单 |
+| `POST /drafts/:id/attachments` | 原始二进制体 + `?expectedRevision=` + `x-fmail-filename` / `x-fmail-mime` → `201 {attachment,revision,draftDigest,attachments}` | 同源 + CSRF；单草稿 `<= 20` 个、单文件与总体积 `<= 25 MB`；原子写入 `mail_draft_attachment` 并递增修订、重算 `draftDigest`（绑定附件元数据与 `sha256`）、失效 `valid` 确认单，审计零文件名 |
+| `POST /drafts/:id/attachments/from-message` | `{expectedRevision,sourceMessageId,sourceAttachmentId}` → `201 {attachment,revision,draftDigest,attachments}` | 仅允许 `spam_state === 'clean'` 源邮件附件；服务端经传输层拉取后原子暂存至草稿并更新修订/摘要/确认失效 |
+| `GET /drafts/:id/attachments/:attachmentId/download` | 二进制字节流（`x-content-type-options: nosniff`、`content-security-policy: sandbox; default-src 'none'`、`content-disposition: attachment`、`cache-control: no-store`） | 仅当前账号草稿暂存附件下载，禁止内联渲染 |
+| `DELETE /drafts/:id/attachments/:attachmentId` | `?expectedRevision=` → `200 {revision,draftDigest,attachments}` | 同源 + CSRF；删除暂存附件并递增修订、重算 `draftDigest`、失效 `valid` 确认单 |
+| `POST /drafts/:id/cancel` | `{expectedRevision}` → `{state:'cancelled',revision}` | 可恢复软取消并清理关联 `mail_draft_attachment`；若草稿存在有效/已发 `mail_send_job`，返回 `STALE_REVISION` 拒绝取消；同时作废同草稿残留的 `valid` 确认单 |
 | `POST /drafts/:id/send` | `{expectedRevision,expectedDigest,idempotencyKey}` → `{kind:'job',sendJobId,state,cancelBefore?}` 或 `{kind:'confirmation',confirmationId,challenges:[{kind:'dlp_confirm'\|'protected_recipients',ruleIds?,redactedExcerpts?,matchedAddresses?}],expiresAt}` | 首次提交发送入口；**不接受 `confirmationId`**；无需确认时按 `idempotencyKey` 幂等建作业并按 `cancelBefore` 注册单次自动到期调度，需确认时返回挑战明细供 UI 展示 |
 | `POST /confirmations/:id/confirm` | `{expectedDigest,idempotencyKey}` → `{sendJobId,state,cancelBefore?}` | **确认后建作业的唯一入口**；仅本人当前账号；单次消费并同事务创建 `mail_send_job`（`confirmation_id UNIQUE`），按 `cancelBefore` 注册单次自动到期调度；重放同 `idempotencyKey` 幂等返回已建作业 |
 | `POST /confirmations/:id/cancel` | `{}` → `{state:'cancelled'}` | 幂等 |
@@ -228,7 +232,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 ## 6. SQLite Stage 1 核心 Schema（`node:sqlite` + 全量 `STRICT`）
 
-全套规划统一采用以下基表命名与约束：`STRICT`、JSON 列强制 `CHECK(json_valid(...) = 1)`、所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。下方 DDL 为 Stage 1 `v1` 核心基表；当前实装库按 `v1 → v2 → v3 → v4 → v5 → v6` 顺序前向幂等迁移至 `schema_version = 6`（含 `v6` 在 `mail_folder` 新增 `total_count`/`depth`/`sort_order`、在 `mail_settings` 新增 `trusted_image_senders_json` 共 4 列），完整增量演进见[模块 9](09-sqlite-data-model.md) 与[模块 10](10-native-daily-briefing.md)。
+全套规划统一采用以下基表命名与约束：`STRICT`、JSON 列强制 `CHECK(json_valid(...) = 1)`、所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。下方 DDL 为 Stage 1 `v1` 核心基表；当前实装库按 `v1 → v2 → v3 → v4 → v5 → v6 → v7` 顺序前向幂等迁移至 `schema_version = 7`（含 `v6` 在 `mail_folder`/`mail_settings` 新增 4 列，以及 `v7` 在 `mail_draft` 新增 `html_body TEXT` 并新增 `mail_draft_attachment` 暂存表），完整增量演进见[模块 9](09-sqlite-data-model.md) 与[模块 10](10-native-daily-briefing.md)。
 
 ```sql
 PRAGMA journal_mode = WAL;

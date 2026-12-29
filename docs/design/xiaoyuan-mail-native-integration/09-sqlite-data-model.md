@@ -13,10 +13,10 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-29 |
+| 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：当前 `@heluo/forge-plugin-mail` 实装 `schema_version = 6`（27 张 `STRICT` 表 + 19 条索引 + 可选 FTS5 trigram），Stage 1 基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准。 |
-| 模块状态 | 离线实现与单测通过（v1→v6 迁移已验证；企业实机待验） |
+| 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：当前 `@heluo/forge-plugin-mail` 实装 `schema_version = 7`（28 张 `STRICT` 表 + 20 条索引 + 可选 FTS5 trigram），Stage 1 基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准。 |
+| 模块状态 | 离线实现与单测通过（v1→v7 迁移已验证；企业实机待验） |
 
 > **编制依据**：[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`），以及上游 Zy-Mail `v2.0.11`（`src/db/schema-v2.sql`，实测 48 张表）盘点。
 
@@ -202,14 +202,17 @@ CREATE INDEX idx_mail_rules_ordinal ON mail_priority_rule(account_id, enabled, o
 
 ## 6. Stage 4 增量表（发后撤回确认与模板库）
 
-Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`schema_version = 6`，共 27 张 `STRICT` 表 + 19 条索引 + 可选 `FTS5` trigram）通过前向幂等迁移 `v1 → v2 → v3 → v4 → v5 → v6` 演进：
+Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`schema_version = 7`，共 28 张 `STRICT` 表 + 20 条索引 + 可选 `FTS5` trigram）通过前向幂等迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7` 演进：
 
 - **`v5`**：新增发后撤回与模板库表（下文规划蓝图为 `mail_recall_confirmation` / `mail_template`，当前实装表名为 `mail_recall_request` / `mail_template`）。
-- **`v6`（当前实装，增量 4 列）**：不新增表，仅按 `PRAGMA table_info(...)` 幂等追加：
+- **`v6`（增量 4 列）**：不新增表，仅按 `PRAGMA table_info(...)` 幂等追加：
   - `mail_folder.total_count`：`INTEGER CHECK(total_count IS NULL OR total_count >= 0)`（服务端文件夹真实总封数，供头部展示与平滑分页）
   - `mail_folder.depth`：`INTEGER NOT NULL DEFAULT 0 CHECK(depth >= 0 AND depth <= 8)`（嵌套文件夹缩进层级）
   - `mail_folder.sort_order`：`INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0)`（服务端文件夹树顺序）
   - `mail_settings.trusted_image_senders_json`：`TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(trusted_image_senders_json) = 1)`（每账号外部图片信任发件人邮箱列表）
+- **`v7`（当前实装，富文本与草稿附件暂存）**：
+  - 按 `PRAGMA table_info('mail_draft')` 幂等追加 `mail_draft.html_body TEXT`（存储经 `sanitizeComposeHtml` 净化的安全 HTML 正文）；
+  - 新增 `mail_draft_attachment` `STRICT` 暂存表（`content_blob BLOB`、`byte_size <= 26214400`、`sha256 GLOB 'sha256:*'`，并建索引 `idx_mail_draft_att_acct_draft`）。投递 `sent` 成功、草稿 `softCancelDraft` 软取消或账号逆拓扑清理时均原子清除对应暂存行。
 
 ```sql
 CREATE TABLE mail_recall_confirmation (
@@ -248,7 +251,7 @@ CREATE TABLE mail_template (
 
 | 门禁 ID | 阶段 | 可判定断言 |
 | --- | --- | --- |
-| `M9-01` | Stage 1–4 | 全表 `STRICT` 与 `json_valid` 约束生效；前向迁移 `v1 → v2 → v3 → v4 → v5 → v6` 幂等且高版本库拒绝启动 |
+| `M9-01` | Stage 1–4 | 全表 `STRICT` 与 `json_valid` 约束生效；前向迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7` 幂等且高版本库拒绝启动 |
 | `M9-02` | Stage 1–4 | 跨 `account_id` 复合外键阻断与查询零串号；软解绑与逆拓扑清理无外键死锁 |
 | `M9-03` | Stage 3 | `spam_state IN ('spam', 'unknown')` 邮件写入后 `mail_message_fts` 命中为 `0`；状态变为非 `clean` 时同事务清理索引 |
 | `M9-04` | Stage 3–4 | 乐观锁旧 `version`/`revision` 返回 `409`；`mail_audit_event` 全链路零正文、零主题、零凭据 |

@@ -288,32 +288,67 @@ function isFixedContainingBlock(el: HTMLElement): boolean {
   if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false;
   const cs = window.getComputedStyle(el);
   if (!cs) return false;
-  const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
-  const hasPerspective = Boolean(cs.perspective && cs.perspective !== 'none');
-  const hasFilter = Boolean(cs.filter && cs.filter !== 'none');
-  const backdrop = (cs as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter;
-  const hasBackdrop = Boolean(backdrop && backdrop !== 'none');
-  const containerType = (cs as CSSStyleDeclaration & { containerType?: string }).containerType;
-  const hasContainer = Boolean(containerType && containerType !== 'normal');
-  const contain = cs.contain ?? '';
+  const style = cs as CSSStyleDeclaration & {
+    backdropFilter?: string;
+    webkitBackdropFilter?: string;
+    translate?: string;
+    rotate?: string;
+    scale?: string;
+    contentVisibility?: string;
+  };
+  const hasTransform = Boolean(style.transform && style.transform !== 'none');
+  const hasTranslate = Boolean(style.translate && style.translate !== 'none');
+  const hasRotate = Boolean(style.rotate && style.rotate !== 'none');
+  const hasScale = Boolean(style.scale && style.scale !== 'none');
+  const hasPerspective = Boolean(style.perspective && style.perspective !== 'none');
+  const hasFilter = Boolean(style.filter && style.filter !== 'none');
+  const hasBackdrop = Boolean(
+    (style.backdropFilter && style.backdropFilter !== 'none')
+    || (style.webkitBackdropFilter && style.webkitBackdropFilter !== 'none'),
+  );
+  // Note: CSS `container-type: inline-size` / `size` does NOT establish a `position: fixed`
+  // containing block in Chromium or per W3C CSS Containment Level 3.
+  const contain = style.contain ?? '';
   const hasContain = /\b(layout|paint|strict|content)\b/u.test(contain);
-  const willChange = cs.willChange ?? '';
-  const hasWillChange = /\b(transform|perspective|filter|backdrop-filter)\b/u.test(willChange);
-  return hasTransform || hasPerspective || hasFilter || hasBackdrop || hasContainer || hasContain || hasWillChange;
+  const contentVis = style.contentVisibility ?? '';
+  const hasContentVis = contentVis === 'auto' || contentVis === 'hidden';
+  const willChange = style.willChange ?? '';
+  const hasWillChange = /\b(transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/u.test(willChange);
+  return hasTransform || hasTranslate || hasRotate || hasScale || hasPerspective
+    || hasFilter || hasBackdrop || hasContain || hasContentVis || hasWillChange;
+}
+
+function getParentAcrossShadow(node: Element | null): HTMLElement | null {
+  if (!node) return null;
+  if (node.parentElement) return node.parentElement;
+  const root = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+  if (root && typeof (root as ShadowRoot).host === 'object' && (root as ShadowRoot).host) {
+    return (root as ShadowRoot).host as HTMLElement;
+  }
+  return null;
 }
 
 function resolveFixedContainingBlock(el: HTMLElement): HTMLElement | null {
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-    let anc = el.parentElement;
+    let anc = getParentAcrossShadow(el);
     while (anc && anc !== document.documentElement) {
       if (isFixedContainingBlock(anc)) return anc;
-      anc = anc.parentElement;
+      anc = getParentAcrossShadow(anc);
     }
+    return null;
   }
   if (typeof el.closest === 'function') {
     return (el.closest('.fmail-root') ?? el.closest('[data-fui-scope]')) as HTMLElement | null;
   }
   return null;
+}
+
+function resolvePluginBoundaryRect(el: HTMLElement): DOMRect | null {
+  if (typeof el.closest !== 'function') return null;
+  const boundary = (el.closest('.fmail-root') ?? el.closest('[data-fui-scope]')) as HTMLElement | null;
+  if (!boundary || typeof boundary.getBoundingClientRect !== 'function') return null;
+  const rect = boundary.getBoundingClientRect();
+  return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
 }
 
 /**
@@ -371,17 +406,26 @@ export function useFixedPopoverStyle(
         ? blockRect!.height
         : (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
 
-      const maxAllowedWidth = Math.max(minWidth, Math.min(maxWidth, containerWidth - 16));
+      const boundaryRect = resolvePluginBoundaryRect(el);
+      const minBoundX = boundaryRect ? boundaryRect.left - offsetX + 8 : 8;
+      const maxBoundX = boundaryRect ? boundaryRect.right - offsetX - 8 : containerWidth - 8;
+      const maxSpanWidth = Math.max(minWidth, maxBoundX - minBoundX);
+      const maxAllowedWidth = Math.max(minWidth, Math.min(maxWidth, Math.min(containerWidth - 16, maxSpanWidth)));
       const matchedWidth = Math.min(Math.max(minWidth, rect.width), maxAllowedWidth);
       const popEl = popoverRef?.current ?? null;
       const popRect = !matchAnchorWidth && popEl && typeof popEl.getBoundingClientRect === 'function'
         ? popEl.getBoundingClientRect()
         : null;
+      // Prefer layout `offsetWidth` so entry-animation `scale(0.97)` does not skew right-aligned anchoring.
+      const unscaledPopWidth = popEl && Number.isFinite(popEl.offsetWidth) && popEl.offsetWidth > 0
+        ? popEl.offsetWidth
+        : (popRect && popRect.width > 0 ? popRect.width : 0);
       const effectiveWidth = matchAnchorWidth
         ? matchedWidth
-        : (popRect && popRect.width > 0 ? Math.min(popRect.width, maxAllowedWidth) : matchedWidth);
+        : (unscaledPopWidth > 0 ? Math.min(unscaledPopWidth, maxAllowedWidth) : Math.max(minWidth, Math.min(maxAllowedWidth, matchedWidth)));
       const rawLeft = align === 'right' ? rect.right - offsetX - effectiveWidth : rect.left - offsetX;
-      const relLeft = Math.max(8, Math.min(rawLeft, Math.max(8, containerWidth - effectiveWidth - 8)));
+      const maxAllowedLeft = Math.max(minBoundX, maxBoundX - effectiveWidth);
+      const relLeft = Math.max(minBoundX, Math.min(rawLeft, maxAllowedLeft));
       const relTop = rect.top - offsetY;
       const relBottom = rect.bottom - offsetY;
       const spaceBelow = Math.max(0, containerHeight - relBottom - 12);

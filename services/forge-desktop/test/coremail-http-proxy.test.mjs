@@ -708,3 +708,89 @@ test('coremail-http-proxy: kind=binary follows bounded same-origin non-login 302
   assert.equal(apiRes.status, 302);
   assert.equal(apiRedirectNet.calls.length, 1);
 });
+
+test('coremail-http-proxy: upload enforces path, multipart content-type, size cap, and never follows redirects', async () => {
+  const payload = Buffer.from('--b1\r\nContent-Disposition: form-data; name="file"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b1--\r\n', 'utf8');
+  const uploadNet = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'application/json' };
+    req.emit('response', res);
+    res.emit('data', Buffer.from('{"code":"S_OK","var":{"attachmentId":"att_1","fileName":"a.txt","size":5}}'));
+    res.emit('end');
+  });
+  const okRes = await executeCoremailHttpRequest(
+    {
+      kind: 'upload',
+      method: 'POST',
+      url: `${BASE}/coremail/XT5/jsp/upload.jsp?func=directData&sid=s1&composeId=c1`,
+      headers: {
+        'Content-Type': 'multipart/form-data; boundary=b1',
+        Cookie: 'Coremail=xyz',
+        Referer: `${BASE}/coremail/XT5/index.jsp?sid=s1`,
+      },
+      bodyBase64: payload.toString('base64'),
+    },
+    { netModule: uploadNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, 200);
+  assert.match(okRes.bodyText, /att_1/u);
+  assert.equal(uploadNet.calls[0].options.redirect, 'manual');
+  assert.equal(uploadNet.calls[0].req.written.length, 1);
+
+  const badCt = await executeCoremailHttpRequest(
+    {
+      kind: 'upload',
+      method: 'POST',
+      url: `${BASE}/coremail/XT5/jsp/upload.jsp?func=directData&sid=s1&composeId=c1`,
+      headers: { 'Content-Type': 'application/json' },
+      bodyBase64: payload.toString('base64'),
+    },
+    { netModule: uploadNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(badCt.ok, false);
+  assert.equal(badCt.code, COREMAIL_HTTP_CODES.INVALID_REQUEST);
+
+  const badPath = await executeCoremailHttpRequest(
+    {
+      kind: 'upload',
+      method: 'POST',
+      url: `${BASE}/coremail/XT5/jsp/other.jsp?func=directData&sid=s1&composeId=c1`,
+      headers: { 'Content-Type': 'multipart/form-data; boundary=b1' },
+      bodyBase64: payload.toString('base64'),
+    },
+    { netModule: uploadNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(badPath.ok, false);
+  assert.equal(badPath.code, COREMAIL_HTTP_CODES.INVALID_REQUEST);
+
+  const tooBig = await executeCoremailHttpRequest(
+    {
+      kind: 'upload',
+      method: 'POST',
+      url: `${BASE}/coremail/XT5/jsp/upload.jsp?func=directData&sid=s1&composeId=c1`,
+      headers: { 'Content-Type': 'multipart/form-data; boundary=b1' },
+      bodyBase64: Buffer.alloc(26 * 1024 * 1024 + 16, 65).toString('base64'),
+    },
+    { netModule: uploadNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(tooBig.ok, false);
+  assert.equal(tooBig.code, COREMAIL_HTTP_CODES.INVALID_REQUEST);
+
+  const redirNet = createMockNet((req) => {
+    req.emit('redirect', 302, 'POST', `${BASE}/coremail/XT5/jsp/upload.jsp?func=directData&sid=s2&composeId=c1`, {});
+  });
+  const redirRes = await executeCoremailHttpRequest(
+    {
+      kind: 'upload',
+      method: 'POST',
+      url: `${BASE}/coremail/XT5/jsp/upload.jsp?func=directData&sid=s1&composeId=c1`,
+      headers: { 'Content-Type': 'multipart/form-data; boundary=b1' },
+      bodyBase64: payload.toString('base64'),
+    },
+    { netModule: redirNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(redirRes.status, 302);
+  assert.equal(redirNet.calls.length, 1);
+});

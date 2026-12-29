@@ -366,9 +366,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     filterTriggerRef,
     {
       align: 'right',
-      minWidth: 248,
-      maxWidth: 280,
-      maxHeight: 360,
+      minWidth: 296,
+      maxWidth: 316,
+      maxHeight: 420,
       zIndex: 100,
       gap: 6,
       popoverRef: filterMenuRef,
@@ -1943,45 +1943,54 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                       aria-label="更多筛选条件"
                       data-testid="fmail-filter-popover"
                     >
+                      <div className="fmail-filter-popover-head">
+                        <div className="fmail-filter-popover-title-group">
+                          <span className="fmail-filter-popover-title">筛选条件</span>
+                          {secondaryFilterCount > 0 ? (
+                            <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          className="fmail-search-clear"
+                          aria-label="关闭筛选条件"
+                          onClick={() => {
+                            setFilterMenuOpen(false);
+                            filterTriggerRef.current?.focus();
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+
                       <div className="fmail-filter-section">
                         <span className="fmail-filter-section-title">重要程度</span>
-                        <div className="fmail-filter-section-chips">
+                        <div className="fmail-filter-seg-grid" role="group" aria-label="重要程度">
                           {([
-                            ['', '全部'],
-                            ['P0', '紧急'],
-                            ['P0,P1', '重要及以上'],
-                            ['P1', '重要'],
-                            ['P2', '普通'],
-                          ] as const).map(([val, label]) => (
+                            ['', '全部', ''],
+                            ['P0', '紧急', 'danger'],
+                            ['P1', '重要', 'warn'],
+                            ['P2', '普通', 'muted'],
+                          ] as const).map(([val, label, dotTone]) => (
                             <button
                               key={val || 'all'}
                               type="button"
-                              className="fmail-filter-pill"
+                              className="fmail-filter-seg-btn"
+                              aria-pressed={priorityFilter === val}
                               data-active={priorityFilter === val ? 'true' : 'false'}
                               onClick={() => setPriorityFilter(val)}
                             >
-                              {label}
+                              {dotTone ? <span className="fmail-filter-dot" data-tone={dotTone} aria-hidden="true" /> : null}
+                              <span>{label}</span>
                             </button>
                           ))}
                         </div>
                       </div>
-                      <div className="fmail-filter-section">
-                        <span className="fmail-filter-section-title">附件</span>
-                        <div className="fmail-filter-section-chips">
-                          <button
-                            type="button"
-                            className="fmail-filter-pill"
-                            data-active={hasAttachmentOnly ? 'true' : 'false'}
-                            onClick={() => setHasAttachmentOnly((prev) => !prev)}
-                          >
-                            仅看含附件
-                          </button>
-                        </div>
-                      </div>
+
                       {!isSentFolder ? (
                         <div className="fmail-filter-section">
                           <span className="fmail-filter-section-title">处理状态</span>
-                          <div className="fmail-filter-section-chips">
+                          <div className="fmail-filter-state-grid" role="group" aria-label="处理状态">
                             {([
                               ['', '全部'],
                               ['open', '待处理'],
@@ -1992,7 +2001,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                               <button
                                 key={val || 'all'}
                                 type="button"
-                                className="fmail-filter-pill"
+                                className="fmail-filter-seg-btn"
+                                aria-pressed={triageFilter === val}
                                 data-active={triageFilter === val ? 'true' : 'false'}
                                 onClick={() => setTriageFilter(val)}
                               >
@@ -2002,6 +2012,41 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                           </div>
                         </div>
                       ) : null}
+
+                      <div className="fmail-filter-section">
+                        <span className="fmail-filter-section-title">快速开关</span>
+                        <div className="fmail-filter-switches">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={hasAttachmentOnly}
+                            className="fmail-filter-switch-row"
+                            data-checked={hasAttachmentOnly ? 'true' : 'false'}
+                            onClick={() => setHasAttachmentOnly((prev) => !prev)}
+                          >
+                            <span>仅看含附件</span>
+                            <span className="fmail-switch-track" aria-hidden="true">
+                              <span className="fmail-switch-thumb" />
+                            </span>
+                          </button>
+                          {!isSentFolder ? (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={unreadOnly}
+                              className="fmail-filter-switch-row"
+                              data-checked={unreadOnly ? 'true' : 'false'}
+                              onClick={() => setUnreadOnly((prev) => !prev)}
+                            >
+                              <span>仅看未读</span>
+                              <span className="fmail-switch-track" aria-hidden="true">
+                                <span className="fmail-switch-thumb" />
+                              </span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
                       <div className="fmail-filter-popover-footer">
                         <button
                           type="button"
@@ -2017,6 +2062,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                         <button
                           type="button"
                           className="fmail-btn fmail-btn-compact"
+                          data-variant="primary"
                           onClick={() => {
                             setFilterMenuOpen(false);
                             filterTriggerRef.current?.focus();
@@ -2229,6 +2275,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             setKnowledgeInitialSubTab('templates');
             setActiveTab('knowledge');
           }}
+          onSwitchDraft={(nextDraftId) => {
+            void store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(nextDraftId)}`).then((res) => {
+              if (!res.ok) {
+                store.announce('切换草稿失败，请稍后重试');
+                return;
+              }
+              if (res.data.state !== 'active' || res.data.lockedByJobId) {
+                store.announce('该草稿已取消或正在发送处理中');
+                return;
+              }
+              setComposeDraft(res.data);
+            });
+          }}
           onClose={() => {
             setComposeDraft(null);
             if (composeReturnContext) {
@@ -2244,10 +2303,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             }
             void store.refreshBootstrap();
           }}
-          onJobCreated={(job) => {
+          onJobCreated={(job, options) => {
             sessionJobIdsRef.current.add(job.id);
             setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
             setSyncVersion((v) => v + 1);
+            if (options?.trackReceipt) {
+              store.announce('已加入发送队列，投递完成后可在已发送邮件中开启「回执追踪」');
+            }
             void store.refreshBootstrap();
           }}
         />

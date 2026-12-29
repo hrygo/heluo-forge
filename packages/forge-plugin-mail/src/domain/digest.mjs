@@ -67,13 +67,27 @@ export function normalizeBodyText(text) {
  *   bcc: string[],
  *   subject: string,
  *   text: string,
+ *   html?: string,
  *   kind: 'new' | 'reply' | 'reply_all' | 'forward',
  *   sourceMessageId?: string | null,
  *   thread?: { inReplyTo?: string | null, references?: string[] } | null,
+ *   attachments?: Array<{ attachmentId: string, fileName: string, mimeType: string, byteSize: number, sha256: string }>,
  * }} input
  * @returns {string}
  */
 export function computeDraftDigest(input) {
+  const normalizedAttachments = Array.isArray(input.attachments)
+    ? input.attachments
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => ({
+        attachmentId: String(item.attachmentId ?? ''),
+        fileName: String(item.fileName ?? ''),
+        mimeType: String(item.mimeType ?? ''),
+        byteSize: Number(item.byteSize ?? 0),
+        sha256: String(item.sha256 ?? ''),
+      }))
+      .sort((a, b) => (a.attachmentId < b.attachmentId ? -1 : a.attachmentId > b.attachmentId ? 1 : 0))
+    : [];
   const payload = {
     schema: DRAFT_DIGEST_SCHEMA,
     employeeScope: String(input.employeeScope ?? ''),
@@ -84,6 +98,9 @@ export function computeDraftDigest(input) {
     bcc: (Array.isArray(input.bcc) ? input.bcc : []).map(normalizeMailbox),
     subject: normalizeSubject(input.subject),
     text: normalizeBodyText(input.text),
+    ...(typeof input.html === 'string' && input.html.trim() !== ''
+      ? { html: normalizeBodyText(input.html) }
+      : {}),
     kind: String(input.kind ?? 'new'),
     sourceMessageId: input.sourceMessageId ? String(input.sourceMessageId) : null,
     thread: {
@@ -92,7 +109,7 @@ export function computeDraftDigest(input) {
         ? input.thread.references.map((item) => String(item))
         : [],
     },
-    attachments: [],
+    attachments: normalizedAttachments,
   };
   const canonical = canonicalizeJcs(payload);
   return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`;

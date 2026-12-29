@@ -8,9 +8,12 @@ import { MailError } from '../transport/error-map.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { computeDraftDigest, normalizeBodyText, normalizeSubject } from './digest.mjs';
-import { applySignatureToText } from './templates.mjs';
+import { deleteAllDraftAttachments, listDraftAttachments } from './draft-attachments.mjs';
+import { sanitizeComposeHtml } from './html-sanitizer.mjs';
+import { applySignatureToHtml, applySignatureToText } from './signature.mjs';
 
 export const MAX_DRAFT_BYTES = 262_144;
+export const MAX_DRAFT_HTML_BYTES = 524_288;
 export const EFFECTIVE_JOB_STATES = Object.freeze([
   'pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown',
 ]);
@@ -49,11 +52,36 @@ function assertNoCrossFieldDuplicates(to, cc, bcc) {
   }
 }
 
-function assertBodyBudget(subject, text) {
+function assertBodyBudget(subject, text, html = '') {
   const bytes = Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8');
   if (bytes > MAX_DRAFT_BYTES) {
     throw new MailError('INVALID_INPUT', { details: { field: 'body', reason: 'too-large' } });
   }
+  if (typeof html === 'string' && Buffer.byteLength(html, 'utf8') > MAX_DRAFT_HTML_BYTES) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'html', reason: 'too-large' } });
+  }
+}
+
+function getSourceAttachmentsForDraft(db, accountId, kind, sourceMessageId) {
+  if (kind !== 'forward' || !sourceMessageId) return [];
+  const msg = db.prepare(
+    'SELECT spam_state, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
+  ).get(accountId, sourceMessageId);
+  if (!msg || msg.spam_state !== 'clean') return [];
+  const raw = safeParseJson(msg.attachments_json, []);
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item) => item && typeof item === 'object' && item.isInline !== true && item.kind !== 'inline')
+    .slice(0, 50)
+    .map((item) => ({
+      id: String(item.id ?? ''),
+      fileName: String(item.fileName ?? '未命名附件').slice(0, 200),
+      mimeType: String(item.mimeType ?? 'application/octet-stream').slice(0, 128),
+      byteSize: Math.max(0, Number(item.byteSize ?? 0) || 0),
+      isInline: false,
+      kind: item.kind === 'trs' ? 'trs' : 'attachment',
+    }))
+    .filter((item) => item.id !== '');
 }
 
 export function getLockingJob(db, accountId, draftId) {
@@ -80,6 +108,8 @@ function safeParseJson(raw, fallback) {
 
 function formatDraftRow(db, row) {
   const lock = getLockingJob(db, row.account_id, row.draft_id);
+  const attachments = listDraftAttachments(db, { accountId: row.account_id, draftId: row.draft_id, includeBlob: false });
+  const sourceAttachments = getSourceAttachmentsForDraft(db, row.account_id, row.kind, row.source_message_id ?? null);
   return {
     draftId: row.draft_id,
     kind: row.kind,
@@ -92,6 +122,9 @@ function formatDraftRow(db, row) {
     bcc: safeParseJson(row.bcc_json, []),
     subject: row.subject,
     text: row.text_body,
+    html: typeof row.html_body === 'string' ? row.html_body : '',
+    attachments,
+    ...(sourceAttachments.length > 0 ? { sourceAttachments } : {}),
     thread: safeParseJson(row.thread_json, { inReplyTo: null, references: [] }),
     draftDigest: row.draft_digest,
     lockedByJobId: lock?.jobId ?? null,
@@ -140,7 +173,8 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
     }
   }
   const rows = db.prepare(
-    `SELECT draft_id, account_id, kind, revision, state, subject, to_json, text_body, updated_at
+    `SELECT draft_id, account_id, kind, revision, state, subject, to_json, text_body, updated_at,
+            (SELECT COUNT(*) FROM mail_draft_attachment a WHERE a.account_id = mail_draft.account_id AND a.draft_id = mail_draft.draft_id) AS attachment_count
      FROM mail_draft
      WHERE ${where}
      ORDER BY updated_at DESC, draft_id ASC
@@ -161,6 +195,7 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
         subject: row.subject,
         toSummary: formatDraftToSummary(row.to_json),
         snippet: formatDraftSnippet(row.text_body),
+        attachmentCount: Number(row.attachment_count ?? 0),
         updatedAt: row.updated_at,
       };
     }),
@@ -202,9 +237,12 @@ export function createDraft(db, {
   if (Array.isArray(input.attachments) && input.attachments.length > 0) {
     throw new MailError('INVALID_INPUT', { details: { field: 'attachments' } });
   }
-  const allowed = new Set(['kind', 'sourceMessageId', 'to', 'cc', 'bcc', 'subject', 'text', 'attachments', 'includeSignature']);
+  const allowed = new Set(['kind', 'sourceMessageId', 'to', 'cc', 'bcc', 'subject', 'text', 'html', 'attachments', 'includeSignature']);
   for (const key of Object.keys(input)) {
     if (!allowed.has(key)) throw new MailError('INVALID_INPUT', { details: { field: key } });
+  }
+  if (input.html !== undefined && typeof input.html !== 'string') {
+    throw new MailError('INVALID_INPUT', { details: { field: 'html' } });
   }
   if (input.includeSignature !== undefined && typeof input.includeSignature !== 'boolean') {
     throw new MailError('INVALID_INPUT', { details: { field: 'includeSignature' } });
@@ -228,7 +266,14 @@ export function createDraft(db, {
   let cc = normalizeRecipientList(input.cc, 'cc');
   const bcc = normalizeRecipientList(input.bcc, 'bcc');
   let subject = normalizeSubject(input.subject ?? '');
-  let text = normalizeBodyText(input.text ?? '');
+  let html = typeof input.html === 'string' && input.html.trim() !== ''
+    ? sanitizeComposeHtml(input.html).html
+    : '';
+  let text = normalizeBodyText(
+    (input.text ?? '') !== ''
+      ? input.text
+      : (html ? sanitizeComposeHtml(html).text : ''),
+  );
   let sourceMessageId = null;
   let thread = { inReplyTo: null, references: [] };
 
@@ -284,10 +329,13 @@ export function createDraft(db, {
 
     if (input.includeSignature !== false && signatureText && String(signatureText).trim() !== '') {
       text = normalizeBodyText(applySignatureToText(text, signatureText));
+      if (html) {
+        html = sanitizeComposeHtml(applySignatureToHtml(html, signatureText)).html;
+      }
     }
 
     assertNoCrossFieldDuplicates(to, cc, bcc);
-    assertBodyBudget(subject, text);
+    assertBodyBudget(subject, text, html);
 
     const draftId = `dr_${randomUUID()}`;
     const draftDigest = computeDraftDigest({
@@ -299,9 +347,11 @@ export function createDraft(db, {
       bcc,
       subject,
       text,
+      html,
       kind,
       sourceMessageId,
       thread,
+      attachments: [],
     });
 
     const snapshot = {
@@ -314,15 +364,17 @@ export function createDraft(db, {
       bcc,
       subject,
       text,
+      ...(html ? { html } : {}),
       thread,
+      attachments: [],
     };
 
     db.prepare(
       `INSERT INTO mail_draft (
          draft_id, account_id, revision, state, kind, source_message_id,
-         from_addr, to_json, cc_json, bcc_json, subject, text_body, thread_json,
+         from_addr, to_json, cc_json, bcc_json, subject, text_body, html_body, thread_json,
          draft_digest, created_at, updated_at
-       ) VALUES (?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       draftId,
       accountId,
@@ -334,6 +386,7 @@ export function createDraft(db, {
       JSON.stringify(bcc),
       subject,
       text,
+      html || null,
       JSON.stringify(thread),
       draftDigest,
       nowIso,
@@ -377,9 +430,12 @@ export function reviseDraft(db, {
   if (Array.isArray(patch.attachments) && patch.attachments.length > 0) {
     throw new MailError('INVALID_INPUT', { details: { field: 'attachments' } });
   }
-  const allowed = new Set(['to', 'cc', 'bcc', 'subject', 'text', 'attachments']);
+  const allowed = new Set(['to', 'cc', 'bcc', 'subject', 'text', 'html', 'attachments']);
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw new MailError('INVALID_INPUT', { details: { field: `patch.${key}` } });
+  }
+  if (Object.hasOwn(patch, 'html') && patch.html !== null && typeof patch.html !== 'string') {
+    throw new MailError('INVALID_INPUT', { details: { field: 'patch.html' } });
   }
 
   return withImmediateTransaction(db, () => {
@@ -398,9 +454,19 @@ export function reviseDraft(db, {
     assertNoCrossFieldDuplicates(to, cc, bcc);
 
     const subject = Object.hasOwn(patch, 'subject') ? normalizeSubject(patch.subject ?? '') : row.subject;
-    const text = Object.hasOwn(patch, 'text') ? normalizeBodyText(patch.text ?? '') : row.text_body;
-    assertBodyBudget(subject, text);
+    let html = typeof row.html_body === 'string' ? row.html_body : '';
+    let derivedTextFromHtml = null;
+    if (Object.hasOwn(patch, 'html')) {
+      const sanitized = patch.html ? sanitizeComposeHtml(patch.html) : { html: '', text: '' };
+      html = sanitized.html;
+      derivedTextFromHtml = sanitized.text;
+    }
+    const text = Object.hasOwn(patch, 'text')
+      ? normalizeBodyText(patch.text ?? '')
+      : (derivedTextFromHtml !== null && row.text_body === '' ? normalizeBodyText(derivedTextFromHtml) : row.text_body);
+    assertBodyBudget(subject, text, html);
 
+    const attachments = listDraftAttachments(db, { accountId, draftId, includeBlob: false });
     const thread = safeParseJson(row.thread_json, { inReplyTo: null, references: [] });
     const nextRevision = expectedRevision + 1;
     const draftDigest = computeDraftDigest({
@@ -412,9 +478,11 @@ export function reviseDraft(db, {
       bcc,
       subject,
       text,
+      html,
       kind: row.kind,
       sourceMessageId: row.source_message_id ?? null,
       thread,
+      attachments,
     });
 
     const snapshot = {
@@ -427,12 +495,21 @@ export function reviseDraft(db, {
       bcc,
       subject,
       text,
+      ...(html ? { html } : {}),
       thread,
+      attachments: attachments.map(({ attachmentId, fileName, mimeType, byteSize, sha256, sourceKind }) => ({
+        attachmentId,
+        fileName,
+        mimeType,
+        byteSize,
+        sha256,
+        sourceKind,
+      })),
     };
 
     const res = db.prepare(
       `UPDATE mail_draft
-       SET revision = ?, to_json = ?, cc_json = ?, bcc_json = ?, subject = ?, text_body = ?,
+       SET revision = ?, to_json = ?, cc_json = ?, bcc_json = ?, subject = ?, text_body = ?, html_body = ?,
            draft_digest = ?, updated_at = ?
        WHERE account_id = ? AND draft_id = ? AND revision = ? AND state = 'active'`,
     ).run(
@@ -442,6 +519,7 @@ export function reviseDraft(db, {
       JSON.stringify(bcc),
       subject,
       text,
+      html || null,
       draftDigest,
       nowIso,
       accountId,
@@ -512,6 +590,8 @@ export function softCancelDraft(db, { accountId, draftId, expectedRevision, nowI
       `UPDATE mail_send_confirmation SET state = 'cancelled'
        WHERE account_id = ? AND draft_id = ? AND state = 'valid'`,
     ).run(accountId, draftId);
+
+    deleteAllDraftAttachments(db, { accountId, draftId });
 
     appendAuditEvent(db, {
       at: nowIso,
