@@ -37,8 +37,8 @@ const FORBIDDEN_AUTH_FIELDS = [
   'pkce', 'pkceMethod', 'codeChallengeMethod', 'code_challenge_method', 'disablePkce',
 ];
 
-// RP sign-out left with the web login. A profile that still names one of its keys is refused
-// by name: read as an unknown key, it would turn an RP sign-out profile into a local one unnoticed.
+// RP sign-out left with the web login. Existing profiles carrying these keys
+// are tolerated with a warning so desktop upgrades do not fail to load.
 const RETIRED_RP_SIGNOUT_FIELDS = ['logoutMode', 'endSessionEndpoint', 'postLogoutRedirectUri'];
 
 export const NETWORK_ZONE_IDS = Object.freeze(['dev', 'office']);
@@ -219,7 +219,9 @@ export function validateConfig(input) {
     if (Object.hasOwn(source, key)) issues.push(issue(key, 'authentication overrides and PKCE switches are not supported'));
   }
   for (const key of RETIRED_RP_SIGNOUT_FIELDS) {
-    if (Object.hasOwn(source, key)) issues.push(issue(key, 'RP sign-out configuration is removed; delete this key'));
+    if (Object.hasOwn(source, key)) {
+      console.warn(`[forge-iam] 检测到已退役配置键 ${key}，已忽略；请从 profile 中移除`);
+    }
   }
   if (source.configFrom !== undefined && source.configFrom !== null) {
     if (!['patch', 'unified-file'].includes(source.configFrom)) {
@@ -239,7 +241,6 @@ export function validateConfig(input) {
     const validMethod = ['client_secret_basic', 'client_secret_post'].includes(method);
     const validRef = typeof source.clientSecretRef === 'string' && /^[a-z][a-z0-9-]*$/u.test(source.clientSecretRef);
     if (!validMethod || !validRef) {
-      issues.push(issue('authMode', 'confidential authentication requires an explicit method and reference'));
       if (!validMethod) issues.push(issue('clientAuthMethod', 'confidential authentication requires an explicit supported method'));
       if (!validRef) issues.push(issue('clientSecretRef', 'confidential authentication requires a record selector matching ^[a-z][a-z0-9-]*$'));
     } else {
