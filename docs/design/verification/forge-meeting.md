@@ -4,7 +4,7 @@
 
 ## 固定代码基线
 
-离线验证日期 2026-12-25，工作区基线 `origin/main`（`b100debb`）加本次变更。结果栏写明「12-29 复跑」的行，是分支重放到 `origin/main`（`81a208d9`）之后于 2026-12-29 重跑的结果；其余行没有在该基线上单独重跑（全量验收覆盖其用例）。例外是真实 Electron 屏幕采集探针：它在重放到上一个基线 `393f9290` 之后复跑三次，重放到 `81a208d9` 之后没有再跑。目标 DSH 基线为仓库 `.dsh-version` 锁定的 `0.3.0-rc.2`，桌面壳为仓库锁定的 Electron `44.11.5`。
+离线验证日期 2026-12-25，工作区基线 `origin/main`（`b100debb`）加本次变更。结果栏写明「12-29 复跑」的行，是分支重放到 `origin/main`（`81a208d9`）之后于 2026-12-29 重跑的结果；写明「12-30」的行与全量验收，是分支再次重放到 `origin/main`（`ad591202`）之后于 2026-12-30 重跑的结果；其余行没有在这两个基线上单独重跑（全量验收覆盖其用例）。例外是真实 Electron 屏幕采集探针：它在重放到上一个基线 `393f9290` 之后复跑三次，重放到 `81a208d9` 与 `ad591202` 之后没有再跑。目标 DSH 基线为仓库 `.dsh-version` 锁定的 `0.3.0-rc.2`，桌面壳为仓库锁定的 Electron `44.11.5`。
 
 ## Electron 屏幕采集探针（实现前取证）
 
@@ -46,7 +46,7 @@
 | 发布配置声明与出包 | `node scripts/env-contract.mjs report`、`node scripts/env-contract.mjs schema`、`node --test tests/env-contract.test.mjs tests/build-employee-package.test.mjs tests/build-employee-package/extensions-and-config.test.mjs tests/upload-draft-release.test.mjs` | 117/117 通过；12-29 复跑 114/114 通过（主干合入邮件插件的登记并退役非壳登录的配置键之后，这几份用例的数量有变化） | 登记表含 `meeting`（可限定网络）；`plugin.meeting.serverUrl` 进报告与 JSON Schema；列出插件而缺键按路径拒绝，地址带路径、查询或片段被插件校验器拒绝，限定网络后同一地址照常随包；未列出时该键不交付；仓库 `deploy/build.json` 列出它并列入默认禁用 |
 | 随包范围与默认禁用 | 与上一行同批运行 `tests/build-employee-package/extensions-and-config.test.mjs`、`tests/env-contract.test.mjs` | 12-29 通过（计入上一行的 114/114） | 仓库 `deploy/build.json` 把 `forge-plugin-meeting` 写进 `build.desktopExtensions` 与 `build.disabledExtensions`：按仓库构建配置出包，员工包带会议插件、清单行带 `disabled: true`，统一配置文件带 `config.meeting.serverUrl`；文档缺该键时在第一次构建之前按路径拒绝，默认禁用不免除必填。默认禁用只让安装器装入归档依赖而不写入 `dsh.profile.bundles`；在内网手动开启尚未实测 |
 | 提交前团队敏感扫描 | 团队提交钩子 | 插件提交首轮 17 处命中，处理后 0 命中并签名 | 命中都是规则落在普通文本上：bundle 里第三方库注释中的地址样示例、一个以 local 作顶级域的文案键被读作主机名（已改名）、测试夹具里的口令地址与路径字面量。处理在内容一侧——构建只去空白与注释、文案键改名、夹具按仓库惯例在运行时构造——不使用豁免标记 |
-| 全量验收 | `pnpm check`（Node 24.22.3） | 通过；12-29 复跑通过（9524 项：9467 通过、57 跳过、0 失败） | 静态检查（含 `check:meeting`）、changelog 预检（两个碎片）、全量单测 0 失败 |
+| 全量验收 | `pnpm check`（Node 24.22.3） | 通过；12-29 复跑通过（9524 项：9467 通过、57 跳过、0 失败）；12-30 重放后复跑通过（9580 项：9522 通过、58 跳过、0 失败） | 静态检查（含 `check:mail`、`check:meeting`）、changelog 预检（两个碎片）、全量单测 0 失败 |
 
 用例在编写时抓出六处缺陷，均在本页证据产生之前修复：信令把数组当成事件对象、标识为空的事件也被派发；socket 已连接时没有记下「曾经连上」；进入已有人共享的房间时把共享者清空；入会超时被报成「已离开会议」；SFU 打开失败后留下半开的传输；共享可用性只判断 `getDisplayMedia` 是否存在，在浏览器里会打开系统自己的选择器。这些缺陷没有进入任何提交，因此没有保留「未修版本上失败」的对照记录；插件侧也没有像桌面壳那样逐条规则做变异验证，只有包形状用例自带一组变异证明。
 
