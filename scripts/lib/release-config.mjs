@@ -380,7 +380,7 @@ export const IAM_RELEASE_KEYS = pathsOf(({ namespace, ci }) => namespace === 'ia
  * The secret the maker reads, by path: the IAM client secret. It is carried beside the plugin
  * tarball for first-run provisioning and never enters the patch layer.
  */
-export const SECRET_RELEASE_PATHS = pathsOf(({ namespace, sensitivity }) => namespace === 'iam' && sensitivity === 'secret');
+export const SECRET_RELEASE_PATHS = pathsOf(({ namespace, sensitivity, refField }) => namespace === 'iam' && sensitivity === 'secret' && refField !== undefined);
 
 /**
  * The Xiaoyuan connection keys: the seven that are not tokens. They fill the package's unified configuration file.

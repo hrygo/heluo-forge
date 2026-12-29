@@ -145,7 +145,11 @@ export function unifiedIamConfig(read, rowConfig, directory) {
     return { issues: [{ path: ['networkZones'], message: 'missing or outdated network zone record, rerun the employee installer' }] };
   }
   const { dev, office, ...shared } = section;
-  return { config: mergeConfig({ ...shared, ...groups.value[zone] }, rowConfig) };
+  const resolvedZone = groups.value[zone];
+  const zoneClaimTokenRef = resolvedZone.gatewayClaimUrl && !Object.hasOwn(shared, 'gatewayClaimTokenRef')
+    ? { gatewayClaimTokenRef: `iam_${zone}_gateway_claim_token` }
+    : {};
+  return { config: mergeConfig({ ...shared, ...resolvedZone, ...zoneClaimTokenRef }, rowConfig) };
 }
 
 export function readProfileIamConfig(directory, rowConfig = {}) {

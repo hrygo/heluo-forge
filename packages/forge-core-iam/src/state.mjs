@@ -139,6 +139,7 @@ export function createView(state, details = {}) {
     renewal: details.renewal ?? 'none',
     refreshExpiresAt: details.refreshExpiresAt ?? null,
     gatewayCredential: details.gatewayCredential ?? null,
+    gatewayClaim: details.gatewayClaim ?? null,
     gatewayConsoleUrl: details.gatewayConsoleUrl ?? null,
     gatewayCredentialGuideUrl: details.gatewayCredentialGuideUrl ?? null,
     modelAccess: details.modelAccess ?? null,

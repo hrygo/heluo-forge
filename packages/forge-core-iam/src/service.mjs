@@ -104,6 +104,7 @@ export function createIamService(rawConfig, options = {}) {
     monotonic,
     logRenewal,
     getGatewaySummary: () => provider.gatewaySummary,
+    getGatewayClaim: () => gateway?.getClaimStatus() ?? null,
     getMetadataIssuer: () => grants.cachedIssuer(),
     isRefreshRefused: (grant) => token.pendingRefused(grant),
     scheduleReconcile: () => selection.schedule(),
@@ -291,6 +292,8 @@ export function createIamService(rawConfig, options = {}) {
     grants,
     now,
     selection,
+    fetchImpl,
+    profileFields,
     configured,
     getAuthEpoch: () => authEpoch,
     isSigningOut: () => signout.signingOut,
@@ -301,6 +304,9 @@ export function createIamService(rawConfig, options = {}) {
     syncSession: () => reconcile.syncFromStore(),
     pendingObservationFor: (store, credentials) => reconcile.pendingObservationFor(store, credentials),
     captureModelSession: () => token.captureModelSession(),
+    getIdentityProfile: () => readIdentityProfile(),
+    resolveIdentityProfile: () => resolveIdentityProfile(),
+    claimOptions: options.claimOptions,
   });
 
   // Token refresh: the flight records its own provider, so it is created after
@@ -576,6 +582,8 @@ saveGatewayCredential: gateway.saveCredential,
 
 clearGatewayCredential: gateway.clearCredential,
 
+claimGatewayCredential: gateway.claimCredential,
+
     /** Minimal principal for Host policy/audit; never tokens. */
     getPrincipal() {
       if (!ctx.lastGrant || token.pendingRefused(ctx.lastGrant)) return undefined;
@@ -687,6 +695,7 @@ clearGatewayCredential: gateway.clearCredential,
       cachedProfile = null;
       cachedProfileIdentity = null;
       hydratedIdentity = null;
+      gateway.resetClaimState();
       provider.gatewaySummary = null;
       ctx.state = 'signed-out';
       ctx.error = null;

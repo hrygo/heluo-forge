@@ -3768,6 +3768,21 @@ window.__ModuleLoader__.load({
       IAM_GATEWAY_URL_MISMATCH: '网关地址与企业配置不一致，凭证未保存。',
       IAM_GATEWAY_BINDING_INCOMPLETE: '缺少可信的企业身份或网关地址，凭证未保存。',
       IAM_GATEWAY_URL_INVALID: '请输入有效的 HTTP 或 HTTPS 网关地址。',
+      // 自动获取网关凭证（换票服务）
+      IAM_GATEWAY_CLAIM_UNCONFIGURED: '未配置自动获取凭证服务，请前往企业 AI 网关手动创建并粘贴个人访问凭证。',
+      IAM_GATEWAY_CLAIM_IDENTITY_MISSING: '无法获取当前企业账号信息，无法自动获取凭证，请重新登录后重试或手动填写。',
+      IAM_GATEWAY_CLAIM_NOT_WHITELISTED: '当前账号暂未开通自动获取凭证权限，请联系管理员加入白名单，或前往企业 AI 网关手动创建凭证。',
+      IAM_GATEWAY_CLAIM_TEAM_NOT_BOUND: '当前账号尚未绑定可用团队，无法自动获取凭证，请联系管理员配置团队归属，或手动填写凭证。',
+      IAM_GATEWAY_CLAIM_KEY_UNAVAILABLE: '系统检测到已有凭证但无法再次下发明文，请使用此前保存的凭证，或联系管理员重置后重新获取。',
+      IAM_GATEWAY_CLAIM_EMPTY_KEY: '自动获取凭证服务未返回可用凭证，请稍后重试或前往企业 AI 网关手动创建凭证。',
+      IAM_GATEWAY_CLAIM_USER_CONFLICT: '当前账号在网关侧存在身份冲突，请联系管理员处理，或手动填写个人访问凭证。',
+      IAM_GATEWAY_CLAIM_UNAUTHORIZED: '自动获取凭证服务鉴权失败，请联系管理员核对客户端配置，或手动填写个人访问凭证。',
+      IAM_GATEWAY_CLAIM_GATEWAY_AUTH_FAILED: '自动获取凭证服务访问上游网关鉴权失败，请联系管理员排查，或手动填写个人访问凭证。',
+      IAM_GATEWAY_CLAIM_REQUEST_INVALID: '自动获取凭证请求参数不合规，请联系管理员核对配置，或手动填写个人访问凭证。',
+      IAM_GATEWAY_CLAIM_IN_PROGRESS: '正在为当前账号生成个人访问凭证，请稍后重试。',
+      IAM_GATEWAY_CLAIM_RATE_LIMITED: '自动获取凭证请求过于频繁，请稍后重试或手动填写个人访问凭证。',
+      IAM_GATEWAY_CLAIM_UNAVAILABLE: '暂时无法连接自动获取凭证服务，请检查网络后重试，或前往企业 AI 网关手动创建凭证。',
+      IAM_GATEWAY_CLAIM_FAILED: '自动获取个人访问凭证未成功，请重试或前往企业 AI 网关手动创建凭证。',
       // 模型门禁与网关：与宿主 MESSAGES 同码同句
       ENTERPRISE_GATEWAY_CREDENTIAL_REJECTED: '网关未接受个人访问凭证，请在“设置 → 企业账号”检查或更换凭证。',
       ENTERPRISE_GATEWAY_CREDENTIAL_UNSENDABLE: '保存的网关凭证无法用于发送请求，请重新粘贴网关提供的凭证。',
@@ -4304,11 +4319,51 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function renderGatewayClaimBanner(h, { claim, busy, disabled, onClaim }) {
+      if (!claim?.enabled) return null;
+      if (busy || claim.state === 'claiming') {
+        return h('div', { className: 'fiam-auth-progress', role: 'status', 'aria-live': 'polite', style: { marginTop: 10 } },
+          h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 8 } },
+            h('div', { className: 'fiam-spinner', style: { width: 16, height: 16 } }),
+            h('span', null, '正在自动获取个人访问凭证…'),
+          ),
+        );
+      }
+      if (claim.state === 'failed') {
+        return h('div', { role: 'status', 'aria-live': 'polite', className: 'fiam-notice fiam-notice-warn', style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+          h('span', null, errorNotice(claim.code || 'IAM_GATEWAY_CLAIM_FAILED')),
+          typeof onClaim === 'function'
+            ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              h('button', {
+                type: 'button',
+                style: { ...secondaryButton, minHeight: 28, height: 28, padding: '0 10px', fontSize: 12 },
+                disabled,
+                onClick: onClaim,
+              }, '重新自动获取'),
+            )
+            : null,
+        );
+      }
+      if (claim.state === 'idle' && typeof onClaim === 'function') {
+        return h('div', { style: { marginTop: 10, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button',
+            className: 'forge-iam-primary',
+            style: { ...primaryButton, minHeight: 30, height: 30, padding: '0 12px', fontSize: 12 },
+            disabled,
+            onClick: onClaim,
+          }, '自动获取凭证'),
+          h('span', { style: muted }, '也可在下方手动粘贴个人访问凭证。'),
+        );
+      }
+      return null;
+    }
+
     // §12.1 网关卡
     function renderGatewayCard(ctx) {
       const { h, ui: input, actions } = ctx;
       const { view, gateway, gatewayStatus, gatewayDetails, storageWarning, credential, collapsed, canCollapse } = input;
-      const { setCredential, saveCredential, clearCredential, viewBarrier, onToggleExpand } = actions;
+      const { setCredential, saveCredential, clearCredential, claimCredential, viewBarrier, onToggleExpand } = actions;
       const gatewayUi = deriveGatewayUi(gateway);
       // A credential the person has to supply: the first one, or the one that
       // replaces a stored value this device can no longer use (issue #910).
@@ -4411,6 +4466,14 @@ window.__ModuleLoader__.load({
               onClick: () => setCredential((current) => ({ ...current, value: '', baseURL: undefined })),
             }, '重置输入'),
           ) : null,
+        needsCredential && view?.gatewayClaim?.enabled
+          ? renderGatewayClaimBanner(h, {
+            claim: view.gatewayClaim,
+            busy: Boolean(credential.claiming),
+            disabled: credential.blocked || credential.saving || viewBarrier.current.pending,
+            onClaim: claimCredential,
+          })
+          : null,
         h('div', { className: 'fiam-callout' },
           h('svg', { className: 'fiam-callout-icon', viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6 },
             h('circle', { cx: 8, cy: 8, r: 6 }),
@@ -4483,7 +4546,7 @@ window.__ModuleLoader__.load({
           ? h('div', {
             role: 'status',
             'aria-live': 'polite',
-            className: `fiam-notice fiam-notice-${credential.notice.includes('已保存') || credential.notice.includes('已清除') ? 'success' : 'warn'}`,
+            className: `fiam-notice fiam-notice-${credential.notice.includes('已保存') || credential.notice.includes('已清除') || credential.notice.includes('已自动获取') || credential.notice.includes('已存在有效') ? 'success' : 'warn'}`,
           }, credential.notice)
           : null,
       );
@@ -5887,10 +5950,11 @@ window.__ModuleLoader__.load({
         if (live.current) setCredential((current) => ({ ...current, value: '', deviceLabel: '', baseURL: undefined, notice: null }));
       }
 
+      const claimPendingNotice = '已自动获取并保存个人访问凭证，正在获取模型列表。';
       // 保存后目录同步完成时，把「正在获取」换成结果；其余提示原样保留。
       function noteModelsSynced(nextView) {
         setCredential((current) => {
-          if (current.notice !== pendingNotice) return current;
+          if (current.notice !== pendingNotice && current.notice !== claimPendingNotice) return current;
           const models = deriveModelUi(nextView);
           if (models.ready) return { ...current, notice: '网关地址和个人访问凭证已保存，模型目录已同步。' };
           if (models.failed) return { ...current, notice: catalogueErrorNotice(models.error) };
@@ -6006,6 +6070,37 @@ window.__ModuleLoader__.load({
         }
       };
 
+      const claimCredential = async () => {
+        if (viewBarrier.current.pending || localMutation.current || credentialWrite.state !== 'idle') return;
+        localMutation.current = true;
+        advanceViewEpoch(viewBarrier);
+        const epoch = viewBarrier.current.epoch;
+        setCredential((current) => ({ ...current, saving: true, claiming: true, notice: null }));
+        try {
+          const result = await postJson('/api/forge-iam/credential/claim', { payload: {} });
+          if (!live.current || !isCurrentEpoch(epoch)) return;
+          if (result.body?.view) setView(result.body.view);
+          if (!result.ok) {
+            setCredential((current) => ({ ...current, saving: false, claiming: false, notice: resultNotice(result) }));
+            return;
+          }
+          setCredential((current) => ({
+            ...current,
+            value: '',
+            saving: false,
+            claiming: false,
+            notice: result.body?.skipped ? '已存在有效个人访问凭证，无需重复获取。' : claimPendingNotice,
+          }));
+        } catch {
+          if (live.current && isCurrentEpoch(epoch)) {
+            setCredential((current) => ({ ...current, saving: false, claiming: false, notice: '暂时无法连接自动获取凭证服务，请稍后重试。' }));
+          }
+        } finally {
+          localMutation.current = false;
+          if (viewBarrier.current.epoch === epoch) advanceViewEpoch(viewBarrier);
+          if (live.current) setCredential((current) => ({ ...current, saving: false, claiming: false }));
+        }
+      };
 
       return {
         credential: { ...credential, blocked: writeState !== 'idle', uncertain: writeState === 'unknown',
@@ -6013,6 +6108,7 @@ window.__ModuleLoader__.load({
         setCredential,
         observeView,
         save: saveCredential,
+        claim: claimCredential,
         refresh: refreshModels,
         clear: clearCredential,
         noteModelsSynced,
@@ -6417,7 +6513,7 @@ window.__ModuleLoader__.load({
       const gatewayCard = renderGatewayCard({
         h,
         ui: { view, gateway, gatewayStatus, gatewayDetails, storageWarning, credential: form.credential, collapsed: gatewayCollapsed, canCollapse: canCollapseGateway },
-        actions: { setCredential: form.setCredential, saveCredential: form.save, clearCredential: form.clear, viewBarrier, onToggleExpand: setExpandGateway },
+        actions: { setCredential: form.setCredential, saveCredential: form.save, clearCredential: form.clear, claimCredential: form.claim, viewBarrier, onToggleExpand: setExpandGateway },
       });
 
       // 收起/展开入口在未登录时必须一直在：回执可见时卡片会临时展开，但入口不能跟着消失，
@@ -7825,7 +7921,7 @@ window.__ModuleLoader__.load({
 
     // §16.2 引导步骤详情
     function renderOnboardingStepDetail(ctx) {
-      const { h, state, setState, onSelectDefaultModel, onRefreshModels, onCheckModelSelection, onCopyPrompt, onCopyTroubleshoot } = ctx;
+      const { h, state, setState, onSelectDefaultModel, onRefreshModels, onCheckModelSelection, onCopyPrompt, onCopyTroubleshoot, onClaimCredential } = ctx;
       if (state.step === 0) {
         return h('div', { style: { marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
           h('div', { className: 'fiam-onboarding-preview' },
@@ -7980,6 +8076,14 @@ window.__ModuleLoader__.load({
           // link below is where its replacement comes from (issue #910).
           gatewayUi.rebindRequired
             ? h('div', { role: 'status', className: 'fiam-notice fiam-notice-warn' }, rebindNotice(gatewayUi.rebindReason))
+            : null,
+          !gatewayUi.configured && state.view?.gatewayClaim?.enabled
+            ? renderGatewayClaimBanner(h, {
+              claim: state.view.gatewayClaim,
+              busy: Boolean(state.claiming),
+              disabled: state.closing || state.saving || Boolean(state.claiming) || !keyPrincipal || gatewayUi.unknown || credentialWrite.state !== 'idle',
+              onClaim: onClaimCredential,
+            })
             : null,
           (state.view?.gatewayConsoleUrl || state.view?.gatewayCredentialGuideUrl)
             ? (() => {
@@ -8576,6 +8680,45 @@ window.__ModuleLoader__.load({
         if (saved) void refreshModels();
       };
 
+      const claimCredential = async () => {
+        if (savingRef.current || closingRef.current || credentialWrite.state !== 'idle') return;
+        const { epoch, view: currentView } = sessionRef.current;
+        if (!presentSession(currentView).ready) return;
+        savingRef.current = true;
+        advanceViewEpoch(viewBarrier);
+        const viewEpoch = viewBarrier.current.epoch;
+        const isCurrent = () => live.current && sessionRef.current.epoch === epoch && !closingRef.current;
+        let readyForModels = false;
+        setState((current) => ({ ...current, claiming: true, notice: null }));
+        try {
+          const result = await postJson('/api/forge-iam/credential/claim', { payload: {} });
+          if (!isCurrent()) return;
+          const nextView = result.body?.view;
+          if (nextView) {
+            observeOnboardingView(nextView);
+            noteSessionView(nextView);
+          }
+          if (!result.ok) {
+            setState((current) => ({ ...current, claiming: false, ...(nextView ? { view: nextView } : {}), notice: resultNotice(result) }));
+            return;
+          }
+          readyForModels = Boolean(nextView && deriveGatewayUi(nextView.gatewayCredential).configured);
+          setState((current) => ({
+            ...current,
+            claiming: false,
+            ...(nextView ? { view: nextView } : {}),
+            ...(readyForModels ? { step: 2, notice: null, ...EMPTY_ONBOARDING_CREDENTIAL_DRAFT } : {}),
+          }));
+        } catch {
+          if (isCurrent()) setState((current) => ({ ...current, claiming: false, notice: '暂时无法连接自动获取凭证服务，请稍后重试。' }));
+        } finally {
+          savingRef.current = false;
+          if (viewBarrier.current.epoch === viewEpoch) advanceViewEpoch(viewBarrier);
+          if (live.current) setState((current) => ({ ...current, claiming: false }));
+        }
+        if (readyForModels) void refreshModels();
+      };
+
       const runModelAction = async (action, run) => {
         if (!live.current || closingRef.current || modelRequestRef.current
           || savingRef.current || credentialWrite.state !== 'idle' || modelBindingRef.current === null) return;
@@ -8899,6 +9042,7 @@ window.__ModuleLoader__.load({
           renderOnboardingStepDetail({
             h, state, setState, onSelectDefaultModel: selectDefaultModel, onRefreshModels: refreshModels,
             onCheckModelSelection: checkModelSelection, onCopyPrompt: copyPrompt, onCopyTroubleshoot: copyTroubleshoot,
+            onClaimCredential: claimCredential,
           }),
           (writeState === 'unknown' || state.notice) ? h('p', { role: 'status', 'aria-live': 'polite', style: { margin: '12px 0 0', color: 'var(--dsw-alias-state-warn-primary)' } }, writeState === 'unknown' ? CREDENTIAL_SAVE_UNKNOWN_NOTICE : state.notice) : null,
           state.authorizationUrl && !state.closing

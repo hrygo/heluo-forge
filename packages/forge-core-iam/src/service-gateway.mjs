@@ -4,6 +4,7 @@ import { assertClientAuthCurrent } from './client-auth.mjs';
 import { isConfigured } from './config.mjs';
 import { IamError } from './errors.mjs';
 import { evaluateGatewayBinding, resolveTargetBaseURL } from './gateway-binding.mjs';
+import { claimGatewayKey } from './gateway-claim.mjs';
 import { normalizeGatewayBaseURL } from './model-options.mjs';
 import { isAccessExpired, isRefreshUsable } from './record.mjs';
 import { modelPreferenceSessionBinding } from './session-identity.mjs';
@@ -24,14 +25,31 @@ const MODEL_PREFERENCE_HISTORY_LIMIT = 16;
  */
 export function createServiceGateway(env) {
   const {
-    config, ctx, provider, grants, now, selection,
+    config, ctx, provider, grants, now, selection, fetchImpl, profileFields,
     configured, getAuthEpoch, isSigningOut, resolveToken, bumpGeneration, getManagedModelRuntime, logGatewayStage, syncSession, pendingObservationFor, captureModelSession,
+    getIdentityProfile, resolveIdentityProfile, claimOptions,
   } = env;
   let cancelConfirmation = null;
   let summaryRead = null;
   let sessionSummaryRead = null;
   let preferenceScope;
   const preferenceAttempts = new Map();
+  const claimEnabled = Boolean(config.gatewayClaimUrl);
+  const initialClaimStatus = () => ({
+    enabled: claimEnabled,
+    state: 'idle',
+    code: null,
+    requestId: null,
+    keyHint: null,
+    credentialId: null,
+    teamName: null,
+    updatedAt: null,
+  });
+  let claimStatus = initialClaimStatus();
+  let claimFlight = null;
+  let claimFlightKey = null;
+  let autoAttemptedKey = null;
+  let claimAbortController = null;
 
   /**
    * Normalized enterprise address. `undefined` means this deployment has no
@@ -723,6 +741,9 @@ export function createServiceGateway(env) {
     }
     trace('confirmation-start');
     try {
+      if (claimStatus.state === 'failed') {
+        claimStatus = initialClaimStatus();
+      }
       const view = await confirmMutation({
         assertCurrent, authentication, targetStore, targetGatewayStore, targetCredentials, mutationEpoch,
         expectedIdentity: sessionIdentity(record.grant),
@@ -776,8 +797,222 @@ export function createServiceGateway(env) {
     });
   }
 
+  function getClaimStatus() {
+    return { ...claimStatus };
+  }
+
+  function resetClaimState() {
+    claimAbortController?.abort();
+    claimAbortController = null;
+    claimFlight = null;
+    claimFlightKey = null;
+    autoAttemptedKey = null;
+    claimStatus = initialClaimStatus();
+  }
+
+  function currentClaimSessionKey() {
+    const grant = ctx.lastGrant;
+    if (!grant?.subject) return null;
+    return `${getAuthEpoch()}:${grant.subject}:${grant.sessionInstanceId ?? ''}`;
+  }
+
+  async function resolveClaimBearerToken() {
+    const credentials = provider.storeCredentials;
+    if (typeof credentials?.resolve !== 'function' && typeof credentials?.getSecret !== 'function') return undefined;
+    const configuredRef = typeof config.gatewayClaimTokenRef === 'string' ? config.gatewayClaimTokenRef.trim() : '';
+    const candidates = [];
+    if (configuredRef) {
+      candidates.push(configuredRef);
+      if ((configuredRef === 'iam_dev_gateway_claim_token' || configuredRef === 'iam_office_gateway_claim_token')
+        && !candidates.includes('iam_gateway_claim_token')) {
+        candidates.push('iam_gateway_claim_token');
+      }
+    } else {
+      candidates.push('iam_gateway_claim_token');
+    }
+    for (const ref of candidates) {
+      try {
+        const raw = typeof credentials.resolve === 'function'
+          ? (await credentials.resolve(ref))?.value
+          : await credentials.getSecret(ref);
+        if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+      } catch {
+        // Absent or unreadable optional token falls back to the next candidate or intranet-trust mode.
+      }
+    }
+    return undefined;
+  }
+
+  async function claimCredential({ manual = false } = {}) {
+    if (!claimEnabled) {
+      if (manual) throw new IamError('IAM_GATEWAY_CLAIM_UNCONFIGURED', '未配置自动获取凭证服务，请手动输入个人访问凭证。');
+      return { claimed: false, skipped: 'unconfigured', view: ctx.view() };
+    }
+    ctx.assertExclusive();
+    if (ctx.disposed) throw new IamError('IAM_DISPOSED', 'IAM service is disposed');
+    if (isSigningOut() || ctx.state !== 'ready' || !ctx.lastGrant?.subject) {
+      if (manual) throw new IamError('IAM_NOT_SIGNED_IN', '请先登录企业账号后再获取个人访问凭证。');
+      return { claimed: false, skipped: 'not-ready', view: ctx.view() };
+    }
+    const sessionKey = currentClaimSessionKey();
+    if (claimFlight && claimFlightKey === sessionKey) {
+      return claimFlight;
+    }
+    const epoch = getAuthEpoch();
+    const grant = ctx.lastGrant;
+    const subject = grant.subject;
+    const expectedSessionBinding = modelPreferenceSessionBinding(grant);
+    const isStillCurrent = () => !ctx.disposed && !isSigningOut()
+      && getAuthEpoch() === epoch && ctx.state === 'ready' && ctx.lastGrant?.subject === subject;
+
+    const clearFlight = () => {
+      if (claimFlight === run) {
+        claimFlight = null;
+        claimFlightKey = null;
+      }
+    };
+
+    const run = (async () => {
+      // Step 1: check whether the user already has a valid local gateway token.
+      const summary = await load({ force: true });
+      if (!isStillCurrent()) {
+        if (manual) throw new IamError('IAM_REAUTH_REQUIRED', safeMessage('IAM_REAUTH_REQUIRED'));
+        return { claimed: false, skipped: 'session-changed', view: ctx.view() };
+      }
+      if (summary?.state === 'configured' && summary.matchesAccount === true) {
+        if (claimStatus.state === 'failed') {
+          claimStatus = initialClaimStatus();
+          ctx.notify();
+        }
+        return { claimed: false, skipped: 'already-configured', view: ctx.view() };
+      }
+      if (!manual && autoAttemptedKey === sessionKey) {
+        return { claimed: false, skipped: 'already-attempted', view: ctx.view() };
+      }
+      autoAttemptedKey = sessionKey;
+
+      // Step 2: resolve employee identity (workNo + display_name).
+      const controller = new AbortController();
+      claimAbortController = controller;
+      claimStatus = {
+        enabled: true,
+        state: 'claiming',
+        code: null,
+        requestId: null,
+        keyHint: null,
+        credentialId: null,
+        teamName: null,
+        updatedAt: nowIso(now()),
+      };
+      ctx.notify();
+
+      try {
+        let profile = getIdentityProfile?.();
+        if (!profile?.workNo && typeof resolveIdentityProfile === 'function') {
+          profile = await resolveIdentityProfile().catch(() => profile);
+        }
+        if (!isStillCurrent()) {
+          if (manual) throw new IamError('IAM_REAUTH_REQUIRED', safeMessage('IAM_REAUTH_REQUIRED'));
+          return { claimed: false, skipped: 'session-changed', view: ctx.view() };
+        }
+        const hasWorkNoMapping = Boolean(profileFields && Object.hasOwn(profileFields, 'workNo'));
+        const username = (
+          (typeof profile?.workNo === 'string' && profile.workNo.trim())
+          || (!hasWorkNoMapping && typeof subject === 'string' ? subject.trim() : '')
+        );
+        const displayName = typeof profile?.name === 'string' ? profile.name.trim() : '';
+        const teamName = typeof profile?.department === 'string' ? profile.department.trim() : '';
+        const bearerToken = await resolveClaimBearerToken();
+        if (!isStillCurrent()) {
+          if (manual) throw new IamError('IAM_REAUTH_REQUIRED', safeMessage('IAM_REAUTH_REQUIRED'));
+          return { claimed: false, skipped: 'session-changed', view: ctx.view() };
+        }
+
+        // Step 3: call the ticket-exchange service.
+        const claimed = await claimGatewayKey({
+          claimUrl: config.gatewayClaimUrl,
+          username,
+          displayName,
+          teamName,
+          bearerToken,
+          fetchImpl,
+          timeoutMs: config.gatewayClaimTimeoutMs,
+          signal: controller.signal,
+          ...(claimOptions ?? {}),
+        });
+        if (!isStillCurrent()) {
+          if (manual) throw new IamError('IAM_REAUTH_REQUIRED', safeMessage('IAM_REAUTH_REQUIRED'));
+          return { claimed: false, skipped: 'session-changed', view: ctx.view() };
+        }
+
+        // Step 4: save claimed key locally.
+        const targetBaseURL = authoritativeBaseURL() ?? claimed.gatewayUrl ?? undefined;
+        await saveCredential({
+          key: claimed.apiKey,
+          deviceLabel: '自动获取',
+          ...(targetBaseURL ? { baseURL: targetBaseURL } : {}),
+          expectedPrincipal: subject,
+          expectedSessionBinding,
+        });
+        clearFlight();
+        if (!isStillCurrent()) {
+          return { claimed: true, view: ctx.view() };
+        }
+        claimStatus = {
+          enabled: true,
+          state: 'succeeded',
+          code: null,
+          requestId: claimed.requestId ?? null,
+          keyHint: claimed.keyHint ?? null,
+          credentialId: claimed.credentialId ?? null,
+          teamName: claimed.teamName ?? null,
+          updatedAt: nowIso(now()),
+        };
+        ctx.notify();
+        return { claimed: true, view: ctx.view() };
+      } catch (cause) {
+        clearFlight();
+        const iamError = cause instanceof IamError
+          ? cause
+          : new IamError('IAM_GATEWAY_CLAIM_FAILED', '自动获取个人访问凭证失败，请稍后重试或手动填写个人访问凭证。');
+        if (isStillCurrent()) {
+          claimStatus = {
+            enabled: true,
+            state: 'failed',
+            code: iamError.code,
+            requestId: typeof iamError.details?.requestId === 'string' ? iamError.details.requestId : null,
+            keyHint: typeof iamError.details?.keyHint === 'string' ? iamError.details.keyHint : null,
+            credentialId: typeof iamError.details?.credentialId === 'string' ? iamError.details.credentialId : null,
+            teamName: typeof iamError.details?.teamName === 'string' ? iamError.details.teamName : null,
+            updatedAt: nowIso(now()),
+          };
+          ctx.notify();
+        }
+        if (manual) throw iamError;
+        return { claimed: false, error: iamError.code, view: ctx.view() };
+      } finally {
+        clearFlight();
+        if (claimAbortController === controller) claimAbortController = null;
+      }
+    })();
+
+    claimFlightKey = sessionKey;
+    claimFlight = run;
+    void run.finally(clearFlight);
+    return claimFlight;
+  }
+
+  function scheduleAutoClaim() {
+    if (!claimEnabled || ctx.disposed || isSigningOut() || ctx.state !== 'ready' || !ctx.lastGrant?.subject) return;
+    const sessionKey = currentClaimSessionKey();
+    if (!sessionKey || autoAttemptedKey === sessionKey || (claimFlight && claimFlightKey === sessionKey)) return;
+    if (provider.gatewaySummary?.state === 'configured' && provider.gatewaySummary.matchesAccount === true) return;
+    void claimCredential({ manual: false }).catch(() => {});
+  }
+
   return {
     read, load, refreshSessionSummary, withModelSettings, refreshModels, updateModelOptions,
     readModelPreference, finishModelPreference, issueModelPreference, checkModelPreference, resolveConnection, saveCredential, clearCredential,
+    getClaimStatus, resetClaimState, claimCredential, scheduleAutoClaim,
   };
 }

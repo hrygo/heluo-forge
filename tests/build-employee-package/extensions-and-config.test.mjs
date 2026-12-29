@@ -536,6 +536,8 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.gatewayResource': 'heluo-forge-7f3a',
   'plugin.iam.gatewayConsoleUrl': 'https://gw-3e9b.corp.example/console',
   'plugin.iam.gatewayCredentialGuideUrl': 'https://docs-3e9b.corp.example/gateway-guide',
+  'plugin.iam.gatewayClaimUrl': 'https://claim-3e9b.corp.example:8080',
+  'plugin.iam.secrets.gatewayClaimToken': 'synthetic-claim-token-global',
   'plugin.iam.defaultModel': 'model-3e9b',
   'plugin.iam.modelStreamIdleTimeoutMs': '610000',
   'plugin.iam.modelStreamMaxRetries': '2',
@@ -547,6 +549,12 @@ const ZONED_GATEWAYS = {
   'plugin.iam.dev.gatewayConsoleUrl': 'https://dev-console.corp.example/?tab=keys#new',
   'plugin.iam.office.managedModels.baseURL': 'https://office-api.corp.example/api/v1',
   'plugin.iam.office.gatewayConsoleUrl': 'https://office-console.corp.example/keys',
+};
+const ZONED_OPTIONAL_GATEWAYS = {
+  'plugin.iam.dev.gatewayClaimUrl': 'https://dev-claim.corp.example:8080',
+  'plugin.iam.office.gatewayClaimUrl': 'https://office-claim.corp.example:8080',
+  'plugin.iam.dev.secrets.gatewayClaimToken': 'synthetic-claim-token-dev',
+  'plugin.iam.office.secrets.gatewayClaimToken': 'synthetic-claim-token-office',
 };
 const { 'plugin.iam.managedModels.baseURL': singleGateway, ...shared } = VALUES;
 const ZONED_IAM = { ...shared, ...ZONED_GATEWAYS };
@@ -597,24 +605,33 @@ test('zoned IAM gateways require two complete pairs, exclusive addressing and a 
 test('every IAM key reaches its field', () => {
   // A declared key needs a sample; adding a key means proving it lands.
   for (const key of IAM_RELEASE_KEYS) {
-    assert.equal(typeof (EVERY_KEY[key] ?? VALUES[key] ?? ZONED_GATEWAYS[key]), 'string', `${key} has no sample value`);
+    assert.equal(typeof (EVERY_KEY[key] ?? VALUES[key] ?? ZONED_GATEWAYS[key] ?? ZONED_OPTIONAL_GATEWAYS[key]), 'string', `${key} has no sample value`);
   }
   const explicit = resolveEmployeeConfig({ record: recordOf(EVERY_KEY) });
   const discovery = resolveEmployeeConfig({ record: recordOf(VALUES) });
-  const zoned = resolveEmployeeConfig({ record: recordOf(ZONED_IAM) });
+  const zoned = resolveEmployeeConfig({ record: recordOf({ ...ZONED_IAM, ...ZONED_OPTIONAL_GATEWAYS }) });
   // The same keys in a release configuration document, which also states the build's license.
   assert.deepEqual(
     readReleaseConfiguration({ document: releaseConfigFromJsonText(JSON.stringify(documentOf({ ...EVERY_KEY, 'common.build.publicLicense': 'UNLICENSED' }))), buildConfig: {} }).config,
     explicit,
   );
 
+  const explicitRelease = readReleaseConfiguration({ document: recordOf(EVERY_KEY), buildConfig: {} });
+  const zonedRelease = readReleaseConfiguration({ document: recordOf({ ...ZONED_IAM, ...ZONED_OPTIONAL_GATEWAYS }), buildConfig: {} });
   for (const key of IAM_RELEASE_KEYS) {
     const entry = IAM_PRIVATE_CONFIG[key];
-    const sample = EVERY_KEY[key] ?? VALUES[key] ?? ZONED_GATEWAYS[key];
-    const config = ZONED_GATEWAYS[key] ? zoned : EVERY_KEY[key] === undefined ? discovery : explicit;
+    const sample = EVERY_KEY[key] ?? VALUES[key] ?? ZONED_GATEWAYS[key] ?? ZONED_OPTIONAL_GATEWAYS[key];
+    const config = (ZONED_GATEWAYS[key] || ZONED_OPTIONAL_GATEWAYS[key]) ? zoned : EVERY_KEY[key] === undefined ? discovery : explicit;
     if (entry.refField !== undefined) {
       // The client secret is carried beside the configuration, not inside it.
       assert.equal(config.secret.clientSecret, sample);
+      continue;
+    }
+    if (entry.sensitivity === 'secret' && entry.ref !== undefined) {
+      const release = ZONED_OPTIONAL_GATEWAYS[key] ? zonedRelease : explicitRelease;
+      const delivered = release.tokens.find((token) => token.namespace === entry.namespace && token.field === entry.field);
+      assert.equal(delivered?.value, sample, `${key} did not reach delivered secret ${entry.ref}`);
+      assert.equal(JSON.stringify(config.iam).includes(sample), false, `${key} must not enter config.iam`);
       continue;
     }
     // A key lands in the configuration field of its own name.

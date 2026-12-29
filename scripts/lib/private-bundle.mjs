@@ -214,6 +214,14 @@ export function buildConfig(record) {
       else put(iam, sectionPath, raw.replace(/\/+$/u, ''));
       continue;
     }
+    if (sectionPath === 'gatewayClaimUrl' || sectionPath.endsWith('.gatewayClaimUrl')) {
+      if (!isHttpUrl(raw, { allowInsecureHttp })) {
+        problems.push(`${path} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo/query/hash`);
+        continue;
+      }
+      put(iam, sectionPath, raw.replace(/\/+$/u, ''));
+      continue;
+    }
     if (sectionPath === 'gatewayConsoleUrl' || sectionPath.endsWith('.gatewayConsoleUrl') || path === IAM.gatewayCredentialGuideUrl) {
       if (!isHttpUrl(raw, { allowInsecureHttp, allowQueryOrHash: true })) {
         problems.push(`${path} must be an https URL (or http with ${IAM.allowInsecureHttp}=true) without userinfo`);
