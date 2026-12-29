@@ -1,5 +1,5 @@
 // Copied beside init-enterprise-plugin.mjs in the employee package. Node stdlib only.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   accessSync, chmodSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync,
@@ -249,9 +249,18 @@ function acquire(root, name, startedAt = processStartedAt) {
   };
 }
 
+// The maintenance API is synchronous. The desktop's background PATH operation
+// holds the same leases until the asynchronous registry command has finished.
+function withRelease(release, action) {
+  let result;
+  try { result = action(); } finally {
+    if (!(result instanceof Promise)) release();
+  }
+  return result instanceof Promise ? result.finally(release) : result;
+}
+
 function withLock(root, name, action, startedAt = processStartedAt) {
-  const release = acquire(root, name, startedAt);
-  try { return action(); } finally { release(); }
+  return withRelease(acquire(root, name, startedAt), action);
 }
 
 function assertSession({ session, profileDir }) {
@@ -639,25 +648,52 @@ public static class HeluoCliEnvironment {
 } finally { $key.Dispose() }
 `;
 
-function editWindowsPath(bin, env, operation) {
+function windowsPathCommand(bin, env, operation) {
   const systemRoot = windowsEnv(env, 'SYSTEMROOT');
   if (!isFullyQualifiedWindowsPath(systemRoot)) return null;
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const command = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(WINDOWS_PATH, 'utf16le').toString('base64')];
   const scriptEnv = { ...env, HELUO_CLI_PATH_BIN: bin, HELUO_CLI_PATH_OPERATION: operation };
+  return { powershell, command, options: { env: scriptEnv, windowsHide: true, timeout: 15000, encoding: 'utf8' } };
+}
+
+function editWindowsPath(bin, env, operation) {
+  const request = windowsPathCommand(bin, env, operation);
+  if (!request) return null;
+  const { powershell, command, options } = request;
   try {
-    return execFileSync(powershell, command, {
-      env: scriptEnv, windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
+    return execFileSync(powershell, command, { ...options, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   } catch (error) {
     // A cold Add-Type compile can miss the deadline on a loaded host; the persisted registry
     // fallback performs the same probe/add/remove without compiling a helper assembly.
     if (error?.code !== 'ETIMEDOUT') throw error;
     return execFileSync(powershell, command, {
-      env: { ...scriptEnv, HELUO_CLI_PATH_TEST_FALLBACK: '1' },
-      windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      ...options, env: { ...options.env, HELUO_CLI_PATH_TEST_FALLBACK: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
   }
+}
+
+async function editWindowsPathAsync(bin, env, operation) {
+  const request = windowsPathCommand(bin, env, operation);
+  if (!request) return null;
+  const { powershell, command, options } = request;
+  const run = (env) => new Promise((resolve, reject) => {
+    execFile(powershell, command, { ...options, env }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout.trim());
+    });
+  });
+  try {
+    return await run(options.env);
+  } catch (error) {
+    if (!error.killed && error.code !== 'ETIMEDOUT') throw error;
+    // The fallback reads the current registry again before any edit.
+    return run({ ...options.env, HELUO_CLI_PATH_TEST_FALLBACK: '1' });
+  }
+}
+
+function afterResult(value, next) {
+  return value instanceof Promise ? value.then(next) : next(value);
 }
 
 function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath }) {
@@ -665,19 +701,22 @@ function exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath
     // A raw Path value cannot round-trip a segment with separators or expansion.
     if (/[;"%\x00-\x1f]/u.test(bin)) return false;
     try {
-      const probe = editPath(bin, env, 'probe');
-      if (probe === 'exact' || probe === 'present') {
-        if (owner.windowsPathPending) owner.windowsPathOwned ||= probe === 'exact';
-        owner.windowsPathPending = false;
-        return true;
-      }
-      if (probe !== 'missing') return false;
-      owner.windowsPathPending = true;
-      saveOwner();
-      const result = editPath(bin, env, 'add');
-      if (result === 'changed') owner.windowsPathOwned = true;
-      owner.windowsPathPending = false;
-      return result === 'changed' || result === 'present';
+      const exposed = afterResult(editPath(bin, env, 'probe'), (probe) => {
+        if (probe === 'exact' || probe === 'present') {
+          if (owner.windowsPathPending) owner.windowsPathOwned ||= probe === 'exact';
+          owner.windowsPathPending = false;
+          return true;
+        }
+        if (probe !== 'missing') return false;
+        owner.windowsPathPending = true;
+        saveOwner();
+        return afterResult(editPath(bin, env, 'add'), (result) => {
+          if (result === 'changed') owner.windowsPathOwned = true;
+          owner.windowsPathPending = false;
+          return result === 'changed' || result === 'present';
+        });
+      });
+      return exposed instanceof Promise ? exposed.catch(() => false) : exposed;
     } catch { return false; } // Managed registry policy or a missing PowerShell.
   }
   if (hasPosixPathConflict(env, bin, commandPath)) return false;
@@ -792,9 +831,7 @@ function withRegistrationLease(input, action) {
   assertSession({ session, profileDir });
   const layout = cliLayout(env, home);
   const release = leaseHeld ? () => {} : acquire(layout.root, session, startedAt);
-  try {
-    return action({ ...layout, env, home, startedAt });
-  } finally { release(); }
+  return withRelease(release, () => action({ ...layout, env, home, startedAt }));
 }
 
 /** Publish the registration and promote the launcher without touching PATH. */
@@ -895,8 +932,10 @@ function exposeRegistrationLocked(input, layout) {
     const owner = { ...ownership };
     const saveOwner = () => publish(ownerPath, json(owner));
     const onPath = exposeCommand({ env, home, bin, commandPath, owner, saveOwner, editPath, loginPath: judgedLoginPath({ loginPath, env, loginPathVerified }) });
-    saveOwner();
-    return { status: onPath && (windows || loginPathVerified) ? 'registered' : 'path-manual', session, commandPath };
+    return afterResult(onPath, (available) => {
+      saveOwner();
+      return { status: available && (windows || loginPathVerified) ? 'registered' : 'path-manual', session, commandPath };
+    });
   }, startedAt);
 }
 
@@ -916,6 +955,14 @@ export function prepareCliRegistration(input = {}) {
 /** Expose PATH after the registration was published; never rewrites the registration copies. */
 export function exposeCliRegistration(input = {}) {
   return withRegistrationLease(input, (layout) => exposeRegistrationLocked(input, layout));
+}
+
+/** The shell calls this only after the paired workspace verification and load. */
+export async function exposeStartupPath(input) {
+  return withRegistrationLease(input, (layout) => {
+    if (!cliRegistrationCurrent(input)) fail('IAM_CLI_TARGET_INCOMPATIBLE');
+    return exposeRegistrationLocked({ ...input, editPath: editWindowsPathAsync }, layout);
+  });
 }
 
 /** Whether a later registerCli would leave both the published registration and installed launcher untouched. */

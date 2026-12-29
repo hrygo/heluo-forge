@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { fork } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { EventEmitter, once } from 'node:events';
 
 import {
   COMPILE_CACHE_VARIABLE,
@@ -10,9 +12,61 @@ import {
   compileCacheDirectory,
   compileCacheEnvironment,
   compileCacheKey,
+  listenForCacheFlush,
   pruneStaleCompileCaches,
+  requestCacheFlush,
   resolveCompileCacheRoot,
 } from '../src/compile-cache.mjs';
+
+test('the Host flushes the compile cache once on workspace load, isolated from unrelated IPC and failures', () => {
+  const channel = new EventEmitter();
+  let flushed = 0;
+  listenForCacheFlush(channel, () => { flushed++; throw new Error('unavailable'); });
+  channel.emit('message', { channel: 'other', type: 'workspace-loaded' });
+  assert.equal(flushed, 0);
+  channel.connected = true;
+  channel.send = (message, callback) => { channel.emit('message', message); callback(); };
+  requestCacheFlush(channel);
+  requestCacheFlush(channel);
+  assert.equal(flushed, 1);
+  assert.equal(channel.listenerCount('message'), 0);
+  listenForCacheFlush(channel, () => flushed++);
+  channel.emit('disconnect');
+  assert.equal(channel.listenerCount('message'), 0);
+  assert.equal(channel.listenerCount('disconnect'), 0);
+  channel.send = () => { throw Error('closed'); };
+  assert.doesNotThrow(() => requestCacheFlush(channel));
+});
+
+test('the loaded Host keeps new bytecode on disk even after forced termination', { timeout: 15_000 }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-host-cache-'));
+  const dir = join(root, 'compile');
+  const script = join(root, 'child.mjs');
+  const entries = () => existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter(d => d.isFile()).length : 0;
+  writeFileSync(script, `
+    import { listenForCacheFlush } from '${new URL('../src/compile-cache.mjs', import.meta.url).href}';
+    listenForCacheFlush(process);
+    process.on('message', () => process.send('handled'));
+    process.send('ready');
+  `);
+  const child = fork(script, [], { execArgv: [], cwd: root,
+    env: { SystemRoot: process.env.SystemRoot, NODE_COMPILE_CACHE: dir } });
+  const exited = once(child, 'exit');
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await exited;
+    rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal((await once(child, 'message'))[0], 'ready');
+  const before = entries();
+  const handled = once(child, 'message');
+  requestCacheFlush(child);
+  assert.equal((await handled)[0], 'handled');
+  assert.ok(entries() > before);
+  child.kill('SIGKILL');
+  await exited;
+  assert.ok(entries() > before);
+});
 
 test('Windows prefers LOCALAPPDATA non-roaming directory when absolute', () => {
   assert.equal(

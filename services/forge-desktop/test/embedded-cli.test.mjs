@@ -71,6 +71,34 @@ test('the dsh command line is run once, with the package manager as its only opt
   }]);
 });
 
+test('the paired workspace probe loads DSH once and runs both real CLI invocations in order', async (t) => {
+  const argv = process.argv;
+  const exitCode = process.exitCode;
+  t.after(() => { process.argv = argv; process.exitCode = exitCode; });
+  const dump = ['--profile', 'heluo-desktop', '--patch', '/fixture/web.yml', '--dump-config'];
+  const incoming = [...argv.slice(0, 2), '--heluo-verify', ...dump];
+  process.argv = incoming;
+  const calls = [];
+  let loads = 0;
+  const input = {
+    dshEntry: '/apps/Resources/dsh/lib/bin.js', nodeEntry: 'node', pnpmEntry: 'pnpm',
+    load: async () => {
+      loads++;
+      return { runCli() { calls.push(process.argv.slice(2)); } };
+    },
+    writeProbe: (marker) => assert.match(marker, /^heluo-version-ms=\d+\n$/u),
+  };
+  await runEmbeddedCli(input);
+  assert.equal(loads, 1);
+  assert.deepEqual(calls, [['--version'], dump]);
+  assert.equal(process.argv, incoming);
+  input.load = async () => ({ runCli() { process.exitCode = 1; } });
+  await assert.rejects(runEmbeddedCli(input), { code: 'HOST_VERSION_UNVERIFIED' });
+  assert.equal(process.argv, incoming);
+  process.argv = [...argv.slice(0, 2), '--heluo-verify', 'plugin', 'add'];
+  await assert.rejects(runEmbeddedCli(input), { code: 'BAD_ARGUMENT' });
+});
+
 test('反向：dsh 入口加载失败或不提供命令行入口时拒绝；dsh 自己的失败原样上抛，不被改写', async () => {
   const input = {
     dshEntry: '/apps/Resources/dsh/lib/bin.js',

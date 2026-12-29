@@ -28,6 +28,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto';
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFile, readlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -185,7 +186,7 @@ export const PNPM_STORE_LINE = '预检：--pnpm-store 由拥有该 pnpm 的调�
  * 调用方以它们作回退判据——由此，比调用方更旧的安装器得到的是「能力缺失」的准确结论，
  * 而不是「未知参数」。新增面向调用方的参数时同步本清单与调用方的探测。
  */
-export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec']);
+export const CAPABILITIES = Object.freeze(['pnpm-from-host', 'reinstall-on-store-mismatch', 'pnpm-store', 'engineering', 'maintenance', 'preserve-engineering-state', 'reinstall-without-rollback', 'iam-cli-registration', 'login-path', 'defer-iam-discovery', 'defer-cli', 'split-cli-registration', 'defer-toolchain', 'runtime-patch', 'timings', 'desktop-xiaoyuan', 'extensions', 'network-zone', 'progress', 'toolchain-exec', 'startup-cli']);
 
 export const USAGE = [
   '用法：node scripts/init-enterprise-plugin.mjs --release <交付目录> --profile heluo-desktop --dsh <path>',
@@ -1877,7 +1878,7 @@ const installedPackageDir = (profile, packageName = ENTRY_PACKAGE) => join(profi
  * 符号链接只喂链接目标文本（不跟随），避免跟随到目录外或漏算被替换的链接。
  * 只用于判断"安装后有没有被改动"，同一份内容必得同一摘要。
  */
-function installedTreeSha256(dir) {
+function installedTreeEntries(dir) {
   const entries = [];
   const walk = (current) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -1890,11 +1891,38 @@ function installedTreeSha256(dir) {
   };
   walk(dir);
   entries.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+  return entries;
+}
+
+function hashInstalledEntry(hash, dir, { path, kind }, content) {
+  hash.update(`${kind}\0${relative(dir, path).split(sep).join('/')}\0`);
+  hash.update(content);
+  hash.update('\0');
+}
+
+function installedTreeSha256(dir) {
   const hash = createHash('sha256');
-  for (const { path, kind } of entries) {
-    hash.update(`${kind}\0${relative(dir, path).split(sep).join('/')}\0`);
-    hash.update(kind === 'link' ? readlinkSync(path) : readFileSync(path));
-    hash.update('\0');
+  for (const entry of installedTreeEntries(dir)) {
+    hashInstalledEntry(hash, dir, entry, entry.kind === 'link' ? readlinkSync(entry.path) : readFileSync(entry.path));
+  }
+  return hash.digest('hex');
+}
+
+// Keep the same canonical bytes as the installer, but leave the shell's event
+// loop free while the installed files are read. Never follow a symlink.
+async function workspaceTreeSha256(dir, signal) {
+  const entries = installedTreeEntries(dir);
+  const hash = createHash('sha256');
+  const batchSize = 8;
+  for (let i = 0; i < entries.length; i += batchSize) {
+    signal?.throwIfAborted();
+    const batch = entries.slice(i, i + batchSize);
+    const contents = await Promise.all(batch.map(({ path, kind }) => {
+      if (kind === 'link') return readlink(path);
+      if (kind !== 'file') throw verifyFailure('底座目录含特殊文件');
+      return readFile(path, { signal });
+    }));
+    batch.forEach((entry, index) => hashInstalledEntry(hash, dir, entry, contents[index]));
   }
   return hash.digest('hex');
 }
@@ -2642,9 +2670,18 @@ function dropSuiteMemberLinks(profile) {
   if (changed) writeProfileManifest(profile, { dependencies, optionalDependencies });
 }
 
-async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, inactiveStandalone = [], env, runtimePatch }) {
+async function verifyInstall({ exec, launch, profile, lines, packages = [ENTRY_PACKAGE], foundation = null, version, standalone, inactiveStandalone = [], env, runtimePatch, pairedProbe = false, onTiming }) {
   const args = ['--profile', profile.name, ...(runtimePatch === undefined ? [] : ['--patch', runtimePatch]), '--dump-config'];
-  const result = await runStep(exec, launch, args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
+  const started = performance.now();
+  const result = await runStep(exec, launch, pairedProbe ? ['--heluo-verify', ...args] : args, VERIFY_TIMEOUT_MS, 'VERIFY_FAILED', { env });
+  if (pairedProbe) {
+    const header = /^([^\r\n]+)\r?\nheluo-version-ms=(\d{1,9})\r?\n/u.exec(result.stdout);
+    assertHostVersion(header?.[1], foundation);
+    const versionMs = Number(header[2]);
+    onTiming?.('hostVersionMs', versionMs);
+    onTiming?.('dumpConfigMs', Math.max(0, Math.round(performance.now() - started) - versionMs));
+    result.stdout = result.stdout.slice(header[0].length);
+  }
   let credentialStoreUsesDefaults = false;
   if (result.code !== 0) {
     throw new InitError(
@@ -3745,7 +3782,11 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
 
 async function verifyFoundationHost(exec, launch, env, foundation) {
   const result = await runStep(exec, launch, ['--version'], VERIFY_TIMEOUT_MS, 'HOST_VERSION_UNVERIFIED', { env });
-  if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedDsh) {
+  assertHostVersion(result.code === 0 ? result.stdout.trim() : null, foundation);
+}
+
+function assertHostVersion(version, foundation) {
+  if (typeof version !== 'string' || version !== foundation.verifiedDsh) {
     throw new InitError('HOST_VERSION_UNVERIFIED', `init: 实际宿主版本未通过底座锁定版本 ${foundation.verifiedDsh} 的核验`, '核对 --dsh 指向的实际宿主，不以兼容版本下限代替。');
   }
 }
@@ -3774,7 +3815,7 @@ async function verifyFoundationPnpm(exec, launch, env, profile, foundation, line
 // Desktop can recheck an already initialized profile without the original tgz
 // or secret files. Only the base requires a managed receipt here; a selected
 // optional suite still needs its exact peer, nested modules and effective gates.
-export async function verifyInstalledFoundation({ profile, dsh, env = process.env, exec, allowLegacy = false, runtimePatch }) {
+export async function verifyInstalledFoundation({ profile, dsh, env = process.env, exec, allowLegacy = false, runtimePatch, pairedProbe = false, onTiming, signal }) {
   const loaded = inspectProfile({ profile, env });
   if (existsSync(foundationLockPath(loaded))) throw verifyFailure('安装事务尚未结束');
   const root = installedManifestOf(loaded);
@@ -3797,11 +3838,25 @@ export async function verifyInstalledFoundation({ profile, dsh, env = process.en
   const packages = current.bundles.includes(ENGINEERING_PACKAGE) ? [ENTRY_PACKAGE, ENGINEERING_PACKAGE] : [ENTRY_PACKAGE];
   const record = readInstallRecord(loaded);
   if (record?.schema !== 1 || !SHA256.test(record.tarballSha256) || !SHA256.test(record.installedTreeSha256)
-    || record.version !== version || !isDeepStrictEqual(record.forgeEnterprise, foundation)
-    || installedTreeSha256(installedPackageDir(loaded)) !== record.installedTreeSha256) {
+    || record.version !== version || !isDeepStrictEqual(record.forgeEnterprise, foundation)) {
     throw verifyFailure(`安装证据与 profile 当前的 ${ENTRY_PACKAGE} 不一致`);
   }
+  const treeStart = performance.now();
+  const tree = pairedProbe
+    ? await workspaceTreeSha256(installedPackageDir(loaded), signal)
+    : installedTreeSha256(installedPackageDir(loaded));
+  onTiming?.('treeHashMs', Math.round(performance.now() - treeStart));
+  if (tree !== record.installedTreeSha256) throw verifyFailure(`安装证据与 profile 当前的 ${ENTRY_PACKAGE} 不一致`);
   if (runtimePatch !== undefined && (typeof runtimePatch !== 'string' || !isAbsolute(runtimePatch))) throw verifyFailure('桌面运行门禁补丁路径无效');
+  if (pairedProbe) {
+    signal?.throwIfAborted();
+    const verified = await verifyInstall({ exec: cli, launch, profile: loaded, lines: [], packages, foundation, version,
+      standalone, inactiveStandalone, env, runtimePatch, pairedProbe, onTiming });
+    if (existsSync(foundationLockPath(loaded)) || !isDeepStrictEqual(readInstallRecord(loaded), record)) {
+      throw verifyFailure('核验期间底座安装状态发生变化');
+    }
+    return { ...verified, installation: record };
+  }
   // 宿主版本与有效配置互不依赖，两条只读命令并行发出，省掉一次宿主进程的启动。
   // 两条都等到底再裁定：一条先失败时另一条还在跑，调用方取消后要等它 close；
   // 结论仍以宿主版本为先，与串行时同一个错误码。
@@ -4849,6 +4904,40 @@ async function runCliTool(assetsRoot, profileDir, expectedTarballSha256, selectT
   }
   const tools = await loadCliTools(assetsRoot);
   return { tool: selectTool(tools), expectedTarballSha256: release.sha256 };
+}
+
+/**
+ * A matching registration needs no write before startup. The shell's own
+ * verifier will read the whole installed tree regardless of this answer.
+ * Any repair that publishes a target must still verify the tree first.
+ */
+export async function prepareStartupCli({ assetsRoot, node, session, profileDir, env = process.env, home = homedir(),
+  loginPathVerified = true, loginPath = null, expectedTarballSha256 }) {
+  const profile = { dir: profileDir, name: DESKTOP_PROFILE };
+  const refuse = () => {
+    throw Object.assign(new Error('desktop installation changed'), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' });
+  };
+  if (!SHA256.test(expectedTarballSha256) || existsSync(foundationLockPath(profile))) refuse();
+  const release = readPrivateRelease(join(assetsRoot, 'enterprise-plugin'), { verifyTarball: false, readSecrets: false });
+  const receipt = readInstallRecord(profile);
+  if (release.sha256 !== expectedTarballSha256 || receipt?.tarballSha256 !== release.sha256 || receipt.version !== release.version) refuse();
+  const tools = await loadCliTools(assetsRoot);
+  const input = { assetsRoot, node, session, profileDir, env, home, loginPathVerified, loginPath, expectedTarballSha256 };
+  if (!tools.cliRegistrationCurrent(input)) {
+    if (artifactIdentityOf(profile, release).identity !== 'confirmed' || existsSync(foundationLockPath(profile))) refuse();
+    tools.prepareCliRegistration(input);
+  }
+  let consumed = false;
+  return async (installation) => {
+    if (consumed) refuse();
+    consumed = true;
+    if (existsSync(foundationLockPath(profile)) || !isDeepStrictEqual(readInstallRecord(profile), receipt)) refuse();
+    // A seeded first-run verdict and legacy profiles carry no paired receipt.
+    if (installation === undefined) {
+      if (artifactIdentityOf(profile, release).identity !== 'confirmed') refuse();
+    } else if (!isDeepStrictEqual(installation, receipt)) refuse();
+    return tools.exposeStartupPath(input);
+  };
 }
 
 /** Reconcile the launcher without installing packages, using the same artifact evidence as init. */

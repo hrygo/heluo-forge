@@ -1,8 +1,34 @@
 import { readdir, rm } from 'node:fs/promises';
+import { flushCompileCache } from 'node:module';
 import { join, posix, win32 } from 'node:path';
 
 export const COMPILE_CACHE_VARIABLE = 'NODE_COMPILE_CACHE';
 export const DISABLE_COMPILE_CACHE_VARIABLE = 'HELUO_DESKTOP_DISABLE_COMPILE_CACHE';
+const CACHE_CHANNEL = 'heluo-compile-cache/1';
+
+// Windows terminates the child without giving Node its normal exit-time flush.
+// No directory, code or user data travels on this one-shot IPC message.
+export function requestCacheFlush(child) {
+  if (!child.connected) return;
+  try {
+    child.send({ channel: CACHE_CHANNEL, type: 'workspace-loaded' }, () => {});
+  } catch { /* A Host closing during navigation no longer needs this hint. */ }
+}
+
+export function listenForCacheFlush(child, flush = flushCompileCache) {
+  function detach() {
+    child.off('message', receive);
+    child.off('disconnect', detach);
+  }
+  function receive(message) {
+    if (message?.channel !== CACHE_CHANNEL || message.type !== 'workspace-loaded') return;
+    detach();
+    try { flush(); } catch { /* An unavailable cache never fails the Host. */ }
+  }
+  child.on('message', receive);
+  child.once('disconnect', detach);
+  return detach;
+}
 
 const WINDOWS_LOCAL_APP_DIR = 'HeluoWork';
 const COMPILE_CACHE_DIR_NAME = 'node-compile-cache';

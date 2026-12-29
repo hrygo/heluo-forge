@@ -16,13 +16,12 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as electron from 'electron';
 
-import { COMPILE_CACHE_VARIABLE, compileCacheDirectory, compileCacheEnvironment, pruneStaleCompileCaches } from './compile-cache.mjs';
+import { COMPILE_CACHE_VARIABLE, compileCacheDirectory, compileCacheEnvironment, pruneStaleCompileCaches, requestCacheFlush } from './compile-cache.mjs';
 import { INSTALL_TIMING_FILE, diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
-import { EMBEDDED_ENTRY } from './embedded-cli.mjs';
 import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts } from './layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, EMBEDDED_ENTRY, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, embeddedToolchainExec, runCommand } from './process.mjs';
 import { createOrphanReclaimer } from './orphan-reclaim.mjs';
@@ -178,6 +177,9 @@ function spawnProfile(env) {
     notifyChannel?.attach(child);
     return {
       pid: child.pid,
+      workspaceLoaded: () => {
+        if (process.platform === 'win32' && env[COMPILE_CACHE_VARIABLE]) requestCacheFlush(child);
+      },
       kill: (signal) => child.kill(signal),
       exited: new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))),
       output: child.stdout,
@@ -471,7 +473,7 @@ async function main() {
     installerMatchesBundled: (path) => installerMatchesBundled(path, BUNDLED_INSTALLER),
     // The packaged shell owns revalidation. First run provides no cancellation
     // (quit waits for the transaction); its read-only commands still wait for close.
-    verifyWorkspace: (signal = new AbortController().signal) => {
+    verifyWorkspace: (signal = new AbortController().signal, onTiming) => {
       const env = requireResolvedEnv();
       return verifyProfileForWorkspace({
         profileDir: profileDirectory(env), profile: PROFILE, dsh: process.execPath, env,
@@ -481,7 +483,7 @@ async function main() {
           signal.throwIfAborted();
           const { verifyInstalledFoundation } = await loadBundledInstaller();
           signal.throwIfAborted();
-          return verifyInstalledFoundation(input);
+          return verifyInstalledFoundation({ ...input, pairedProbe: true, signal, onTiming });
         },
       });
     },

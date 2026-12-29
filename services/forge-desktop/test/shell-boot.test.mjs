@@ -261,6 +261,85 @@ test('a first launch checks the profile once after the installer and registers t
   assert.equal(toldOf(fx, 'update.check').length, 1);
 });
 
+test('daily startup publishes the CLI binding before spawn and exposes PATH only after the workspace loads', async (t) => {
+  const setup = await initializedDesktop(t);
+  const events = [];
+  const page = Promise.withResolvers();
+  const path = Promise.withResolvers();
+  const fx = world(t, {
+    ...setup, assets: setup.pkg.directory,
+    electron: { platform: 'win32', workspaceLoad: page.promise },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['iam-cli-registration', 'split-cli-registration', 'startup-cli'],
+      prepareStartupCli: async () => {
+        events.push('binding');
+        return async () => {
+          events.push('path');
+          await path.promise;
+          return { status: 'registered' };
+        };
+      },
+      repairCli: async () => { events.push('blocking repair'); },
+    }),
+    verifyWorkspace: async () => ({ foundation: true }),
+    spawnProfile: () => {
+      events.push('host');
+      return { ...webProfile().handle, workspaceLoaded: () => events.push('flush') };
+    },
+  });
+  await settled(() => fx.windows[0]?.page.webContents.loads.length > 0);
+  assert.deepEqual(events, ['binding', 'host']);
+  const wc = fx.windows[0].page.webContents;
+  wc.currentUrl = wc.loads[0];
+  wc.emit('did-navigate', {}, wc.currentUrl, 200);
+  wc.emit('did-finish-load');
+  page.resolve();
+  await settled(() => events.includes('path'));
+  assert.equal((await fx.shell.outcome).started, true);
+  const timing = timingOf(fx);
+  for (const field of ['cliPrepareMs', 'verifyWaitMs', 'hostSpawnMs', 'hostReadyMs', 'handoffMs']) {
+    assert.ok(Number.isInteger(timing[field]) && timing[field] >= 0, field);
+  }
+  assert.equal(toldOf(fx, 'cli.path').length, 0);
+  path.resolve();
+  await settled(() => toldOf(fx, 'cli.path').length === 1);
+  assert.deepEqual(events, ['binding', 'host', 'flush', 'path']);
+});
+
+test('daily startup does not publish PATH when the profile is refused', async (t) => {
+  const setup = await initializedDesktop(t);
+  const events = [];
+  const fx = world(t, {
+    ...setup, assets: setup.pkg.directory, electron: { platform: 'win32' },
+    loadInstaller: async () => ({
+      CAPABILITIES: ['iam-cli-registration', 'split-cli-registration', 'startup-cli'],
+      prepareStartupCli: async () => { events.push('binding'); return () => events.push('path'); },
+      repairCli: async () => { events.push('blocking repair'); },
+    }),
+    verifyWorkspace: async () => { throw new Error('refuse'); },
+  });
+  assert.equal((await fx.shell.outcome).started, false);
+  assert.deepEqual(events, ['binding']);
+  assert.equal(fx.processes.length, 0);
+});
+
+test('the Windows status page can paint before automatic login item registration', async (t) => {
+  const status = Promise.withResolvers();
+  const env = Promise.withResolvers();
+  const fx = world(t, {
+    electron: { platform: 'win32', isPackaged: true, statusLoad: status.promise },
+    resolveEnv: () => env.promise,
+  });
+  await settled(() => fx.windows[0]?.page.webContents.fileLoads?.length);
+  assert.equal(fx.loginItems.length, 0);
+  status.resolve();
+  await settled(() => fx.loginItems.length === 1);
+  assert.equal(fx.windows[0].visible, true);
+  env.resolve({ PATH: '' });
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.loginItems.length, 1);
+});
+
 test('a daily launch publishes a missing CLI registration before the workspace starts', async (t) => {
   const setup = await initializedDesktop(t);
   const repairGate = Promise.withResolvers();

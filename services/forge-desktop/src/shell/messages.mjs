@@ -37,6 +37,7 @@ const GUIDANCE = Object.freeze({
   RENDERER_GONE: '工作台页面意外结束。请点「重新加载工作台」。',
   RENDERER_CRASH_LOOP: '工作台页面多次异常中断。请点「重新加载工作台」；如果仍然频繁发生，请把诊断信息发给管理员。',
   EMBEDDED_RUNTIME_MISSING: '请用完整的小原 Work 安装包重新安装。',
+  HOST_VERSION_UNVERIFIED: '无法确认内置运行环境版本。请使用完整的小原 Work 安装包重新安装。',
   INSTALLER_CAPABILITY_MISSING: '安装文件与当前版本不匹配。请向管理员获取新的小原 Work 安装包。',
   IAM_SECRET_DELIVERY_NOT_WRITABLE: '请联系管理员检查安装文件的权限，处理后重试。',
   IAM_SECRET_DELIVERY_CHANGED: '请联系管理员核对安装文件，处理后重试。',

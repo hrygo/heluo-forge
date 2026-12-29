@@ -25,6 +25,12 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
     timings[name] = elapsedMs(startedAt);
   }
 
+  function verificationStage(name, ms) {
+    if (['treeHashMs', 'hostVersionMs', 'dumpConfigMs'].includes(name) && Number.isSafeInteger(ms) && ms >= 0) {
+      timings[name] = ms;
+    }
+  }
+
   /** First time the window was shown, measured from process start. */
   function windowReady() {
     timings.windowReadyMs ??= Math.round(performance.now());
@@ -42,8 +48,12 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
       outcome, bootMs, windowReadyMs, envMs,
       ...(source == null ? {} : { envSource: source }),
       firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs,
+      cliPrepareMs: timings.cliPrepareMs, treeHashMs: timings.treeHashMs,
+      hostVersionMs: timings.hostVersionMs, dumpConfigMs: timings.dumpConfigMs,
+      verifyWaitMs: timings.verifyWaitMs, hostSpawnMs: timings.hostSpawnMs,
+      hostReadyMs: timings.hostReadyMs, handoffMs: timings.handoffMs,
     });
   }
 
-  return { begin, stage, windowReady, tell };
+  return { begin, stage, verificationStage, windowReady, tell };
 }

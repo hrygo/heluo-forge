@@ -1,8 +1,9 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 import { fail } from './errors.mjs';
+import { listenForCacheFlush } from './compile-cache.mjs';
 import { APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { installLazyOfficeEngine } from './office-engine.mjs';
 import { archiveRootOf, installPhysicalPaths } from './physical-paths.mjs';
@@ -12,7 +13,7 @@ import { archiveRootOf, installPhysicalPaths } from './physical-paths.mjs';
  * profile's service, and every command the installer runs. It executes as Node (`ELECTRON_RUN_AS_NODE`),
  * so nothing here imports `electron`; the real Electron process is `main.mjs`.
  */
-export const EMBEDDED_ENTRY = fileURLToPath(import.meta.url);
+export { EMBEDDED_ENTRY } from './layout.mjs';
 
 /**
  * How dsh reaches pnpm for every package operation: the Node and the pnpm of
@@ -37,11 +38,11 @@ export function packageManagerFor({ nodeEntry, pnpmEntry }) {
 const loadEntry = (path) => import(pathToFileURL(path).href);
 
 /**
- * Run the dsh command line (`process.argv`, unchanged) with the app's package
+ * Run the dsh command line with the app's package
  * manager. dsh's public entry takes the package manager as an option, which is
  * how the install reaches pnpm: nothing of dsh is modified or wrapped.
  *
- * @param {{dshEntry: string, nodeEntry: string, pnpmEntry: string, resourcesPath?: string, install?: Function, installOfficeEngine?: Function, load?: Function}} input
+ * @param {{dshEntry: string, nodeEntry: string, pnpmEntry: string, resourcesPath?: string, install?: Function, installOfficeEngine?: Function, load?: Function, writeProbe?: Function}} input
  *   `install`, `installOfficeEngine`, and `load` are injection points for tests.
  */
 export async function runEmbeddedCli({
@@ -52,6 +53,7 @@ export async function runEmbeddedCli({
   install = installPhysicalPaths,
   installOfficeEngine = installLazyOfficeEngine,
   load = loadEntry,
+  writeProbe = (line) => process.stdout.write(line),
 }) {
   // Before any of dsh is linked. A builtin's named exports are bound to the
   // functions an importer finds at that moment, so a runtime loaded from inside
@@ -64,7 +66,34 @@ export async function runEmbeddedCli({
   }
   const entry = await load(dshEntry);
   if (typeof entry?.runCli !== 'function') fail('EMBEDDED_RUNTIME_MISSING', 'the embedded runtime does not provide the command line entry');
-  await entry.runCli({ packageManager: packageManagerFor({ nodeEntry, pnpmEntry }) });
+  const options = { packageManager: packageManagerFor({ nodeEntry, pnpmEntry }) };
+  if (process.argv[2] !== '--heluo-verify') {
+    if (process.platform === 'win32' && process.connected && process.env.NODE_COMPILE_CACHE
+        && process.argv[2] === '--profile' && process.argv.includes('--no-open')) {
+      const detach = listenForCacheFlush(process);
+      try { return await entry.runCli(options); } catch (error) { detach(); throw error; }
+    }
+    return entry.runCli(options);
+  }
+
+  // Only the shell's read-only preflight shares a process. The pinned CLI returns
+  // from --version after printing its real version, leaving the loader unstarted.
+  const argv = process.argv;
+  const dump = argv.slice(3);
+  if (dump[0] !== '--profile' || dump[1] !== 'heluo-desktop' || dump.at(-1) !== '--dump-config'
+      || !(dump.length === 3 || (dump.length === 5 && dump[2] === '--patch'))) {
+    fail('BAD_ARGUMENT', 'invalid desktop verification command');
+  }
+  try {
+    process.argv = [...argv.slice(0, 2), '--version'];
+    await entry.runCli(options);
+    if (process.exitCode) fail('HOST_VERSION_UNVERIFIED', 'embedded host version check failed');
+    writeProbe(`heluo-version-ms=${Math.round(performance.now())}\n`);
+    process.argv = [...argv.slice(0, 2), ...dump];
+    await entry.runCli(options);
+  } finally {
+    process.argv = argv;
+  }
 }
 
 /**
