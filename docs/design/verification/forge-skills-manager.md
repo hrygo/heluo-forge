@@ -10,7 +10,7 @@
 
 ## 2026-12-28 对话工具收敛为单一只读 `skills_search` 并按需下发 `location`（#1323 方案 A）
 
-分支 `fix/1323-skills-manager-single-search-tool`（基线 `origin/main` `64639fed`）按 #1323 架构评审推荐的**方案 A** 一步到位解决对话工具常驻 Schema 携带界面名称导致编写通用 `SKILL.md` 串味、以及 6 个平铺工具占用过多常驻上下文预算与参数重复（`paramUniquenessRatio = 0.387`）的问题：
+分支 `fix/1323-skills-manager-single-search-tool`（基线 `origin/main` `ff7f1a4d`）按 #1323 架构评审推荐的**方案 A** 一步到位解决对话工具常驻 Schema 携带界面名称导致编写通用 `SKILL.md` 串味、以及 6 个平铺工具占用过多常驻上下文预算与参数重复（`paramUniquenessRatio = 0.387`）的问题：
 
 - **收敛为单一只读工具 `skills_search` 并下线 4 个常驻写工具（`query-tools.ts`、`index.ts`、`resident-context.ts`）**：
   - 将原 `skills_detail` 以 `mode: "search" | "detail"`（默认 `"search"`）合入 `skills_search`，保留全部本地/Nacos/Git 只读查询与单条详情能力，跨模式混传参数严格拒绝并返回精确字段纠偏提示（JIT Schema Hints）；
@@ -20,14 +20,14 @@
 - **客户端历史回放零成本兼容与文案同步（`query-tool-rows.ts`、`locale/*.json`、`docs/DETAIL*.md`）**：`queryRowModel` 支持 `skills_search` 按 `mode` / `meta.kind` 区分「搜索技能」与「读取技能」；客户端 `CHAT_ROW_TOOL_NAMES` 与 `queryTurnDefinition` 保留对旧 6 个工具名的只读历史会话回放（不注册进 `ctx.tools`，零模型 Token 开销）；移除不再触发的 `conversation.composer` 专属升级确认卡注册，并将入口卡片提示更新为引导通过上方胶囊或「技能管理」页面完成操作。
 - **FinOps 基线、门禁与文档同步**：更新 `config/resident-context.baseline.json` 与 `config/resident-context-budget.json`（`forge-plugin-skills-manager` 预算棘轮下调至 `497`）、`tests/resident-context-golden.test.mjs`（18 条黄金契约、4 组易混淆工具对，断言单工具与已退役工具不常驻），并同步[需求基线](../../requirements/requirements-baseline.md)、[模块设计](../plugins/forge-skills-manager.md)、包内 `README.md` 与 `changelog.d/1323-skills-manager-single-search-tool.changed.md`。
 
-本地离线验证（macOS arm64，Node `v24.22.3`，开发依赖 DSH `0.3.0-rc.2`，2026-12-28）：
+本地离线验证（macOS arm64，Node `v24.22.3`，开发依赖 DSH `0.3.0-rc.2`，2026-12-29）：
 
 | 命令与范围 | 结果 |
 |---|---|
 | `node packages/forge-plugin-skills-manager/scripts/build.mjs`、`check-generated.mjs`、`tsc --noEmit` | 通过：32 个生成文件与源码逐字节一致，零类型错误 |
 | `node scripts/check-resident-context.mjs`（全仓 FinOps 静态门禁） | 通过：`office=8533`、`dev=8533`（`Delta = -2731`），`forge-plugin-skills-manager` 降至 `497` tokens 且无参数唯一率告警 |
-| 静态门禁全项（`check-docs`、`check-repo`、`check-docs-lane-guard`、`check-skills`、`check-bundle-tarballs`、`changelog check`、`check-pr-local`；`dsh-version check` 仅在本机 `.claude/settings.local.json` 权限配置上报错，与本分支无关） | 全部通过（`bundles: 20 packed, 746 files`） |
-| `pnpm --filter @heluo/forge-plugin-skills-manager verify`（含 `check-generated`、`tsc --noEmit` 与全部 38 份 `spec/*.case.mjs` 的 `regression.test.mjs`） | 通过：272/272（0 失败，0 跳过，含 7 份本机回环 HTTP 规范用例） |
+| 静态门禁全项（`check-docs`、`check-repo`、`check-docs-lane-guard`、`check-skills`、`check-bundle-tarballs`、`changelog check`、`check-pr-local`；`dsh-version check` 仅在本机 `.claude/settings.local.json` 权限配置上报错，与本分支无关） | 全部通过（`bundles: 21 packed, 812 files`） |
+| `pnpm --filter @heluo/forge-plugin-skills-manager verify`（含 `check-generated`、`tsc --noEmit` 与全部 38 份 `spec/*.case.mjs` 的 `regression.test.mjs`） | 通过：273/273（0 失败，0 跳过，含 7 份本机回环 HTTP 规范用例） |
 | 根仓跨包单测（`tests/resident-context-golden`、`resident-context-gate`、`skills-manager-iam`、`plugin-display-metadata`、`employee-skills-boundary`） | 通过：78/78 |
 | 回归有效性：`git archive origin/main` 导出的未修包叠加本分支 `spec/fixtures/ui-labels.mjs` 与 `spec/query-tools.case.mjs` | `spec/query-tools.case.mjs`（经 `buildQueryTools()` 仅构造查询工具，先校验词条泄漏再校验单工具数量）在未修构建上首条即因 `skills_search` 泄漏 11 项界面词条与 `UI_LABEL_RULE` 失败；另经未修包 `describeResidentContext()` 独立核验全包常驻定义：共 6 工具、10,653 字符（3,228 tokens），6/6 均触发泄漏（`skills_search` 11、`skills_detail` 6、`skills_install` 10、`skills_toggle` 4、`skills_uninstall` 6、`skills_update` 6）；修复构建上全部通过 |
 
