@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Build-time helper: download the private GitHub Release asset named by a
- * compact pointer on stdin, confirm it is not publicly reachable, verify it,
+ * compact pointer on stdin, confirm the owning repository is private, verify it,
  * and materialize the plugin snapshot.
  *
  * Input on stdin (JSON):

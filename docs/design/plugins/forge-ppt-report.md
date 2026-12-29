@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-041 |
 | 文档名称 | Forge PPT 汇报随包技能插件详细设计 |
-| 版本 | V0.8 |
+| 版本 | V0.9 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-27 |
+| 最后更新 | 2026-12-29 |
 | 门禁 | 通用插件壳、构建期资产下载与物化、最小快照加载、员工包与单测通过；真实 `v*` tag 构建与四端实机验收待完成 |
 | 模块状态 | 离线实现与合成资产验证完成；真实发布与本机安装待验 |
 
@@ -46,7 +46,7 @@
 1. **单一技能可用**：运行时 catalog 恰有一个条目，provider id 固定为 `ppt-report`；条目的 `name`、`description`、`metadata.version` 来自注入的 `SKILL.md` 与 `VERSION`；`source: 'bundled'`、`provider: 'ppt-report'`、`rank: 600`；项目（100/200）和用户（400/500）同名技能继续优先。
 2. **原版资源可解析**：`resourceBase` 指向包内 `upstream/`，原版 `references/`、`scripts/`、`assets/` 与运行时数据目录按原相对路径可读；provider 只在正文前附加简短运行提示，正文和其余归档文件逐字节保留。
 3. **离线可运行**：运行时不联网、不执行 `pip install`、不创建 `.venv`；桌面内置 Python 提供 `python-pptx`、`lxml`、`Pillow`，原版归档自带其脚本所需的其余 Python 依赖与资源，构建期不注入第三方包。
-4. **构建期受控下载**：只有 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-ppt-report` 时才消费五个私有构建输入。仓库坐标、资产指针与只读令牌缺失或格式非法时在第一次构建前按路径拒绝且不回显取值。下载前匿名确认资产返回 404，确认后仅由构建子进程携带只读令牌下载，日志、错误和路径中均不输出令牌。
+4. **构建期受控下载**：只有 `deploy/build.json` 的 `build.desktopExtensions` 列出 `forge-plugin-ppt-report` 时才消费五个私有构建输入。仓库坐标、资产指针与只读令牌缺失或格式非法时在第一次构建前按路径拒绝且不回显取值。下载资产前，构建子进程携带只读令牌调用 `GET /repos/<owner>/<repo>`（`Accept: application/vnd.github+json`、`redirect: 'manual'`）在字节预算内校验仓库元数据，仅当 HTTP `200` 且 `private === true`（`visibility` 若存在须为 `private`、`full_name` 若存在须与配置仓库一致）时继续下载；日志、错误和路径中均不输出令牌。
 5. **原版保真**：归档内所有普通文件按原相对路径、原字节写入物化目录，不新增、删除或改写任何文件；不校验或改写某一版本的文件目录清单、正文、版式规则、品牌素材或原版自带的依赖目录（如 `scripts/fontTools/`）。
 6. **最小准入失败即拒绝**：快照根、`SKILL.md` 或 `VERSION` 缺失、根或 `SKILL.md` 为符号链接、frontmatter 缺少合法 `name`/`description`、归档版本与指针不符时，构建或 provider 直接拒绝，不注册残缺技能。
 7. **随包交付与停用一致**：员工包在 `deploy/build.json` 的 `build.desktopExtensions` 中列出本插件时构建并随四端交付；停用扩展后 provider 撤销，技能从目录消失，用户个人技能目录不受影响；重新启用后恢复。
@@ -68,7 +68,7 @@
 - **安装后核验**：`scripts/init-enterprise-plugin.mjs` 将 `heluo-ppt-report-gate` / `heluo-ppt-report-skills` 纳入有效配置核验，底座版本不匹配或门禁缺失时按既有事务回滚。
 - **P12**：安装、首启和 `apply` 主路径零联网、零外部 CLI 安装、零伴随包准备；全部运行时校验都是本地只读文件操作。
 - **凭据边界**：下载使用发布配置 `HELUO_RELEASE_CONFIG` 中的 `common.build.secrets.pptReportReadToken`，建议使用仅授予该私有仓库 `Contents: Read` 的 fine-grained PAT。令牌只经构建子进程环境变量 `PPT_REPORT_ASSET_TOKEN` 交给下载器（本机调试时才回落到 `GH_TOKEN` / `GITHUB_TOKEN`），不进入日志、产物或运行时。
-- **私有性边界**：公开仓库的 Release Asset 对所有人可达，不能承载原版归档。构建器在携带令牌下载前按 `common.build.pptReportRepository` 匿名请求该资产，只有返回 404 才继续；公开可达或无法确认即 fail-closed。
+- **私有性边界**：公开仓库的 Release Asset 对所有人可达，不能承载原版归档。构建子进程在下载资产前携带只读令牌调用 `GET /repos/<owner>/<repo>`（`Accept: application/vnd.github+json`、`redirect: 'manual'`）在字节预算内校验仓库元数据，仅当 HTTP `200` 且 `private === true`（`visibility` 若存在须为 `private`、`full_name` 若存在须与配置仓库一致）时继续下载；仓库公开、重定向、限流或元数据异常均 fail-closed 且不发送资产下载请求，避免无鉴权请求受共享构建节点 IP 限流误伤并拦截公开仓库草稿资产。
 
 ## 4. 包结构与接口
 
@@ -119,7 +119,7 @@ candidate:
 | `common.build.secrets.pptReportReadToken` | 非空且不含空白的 GitHub 令牌 | 构建专用只读令牌，建议仅授予该私有仓库 `Contents: Read` 的 fine-grained PAT，不随员工包交付 |
 
 - `scripts/lib/ppt-report-upstream.mjs` 的 `parsePptReportRepository` 与 `parsePptReportArchivePointer` 严格校验坐标和指针字段；`fetch-ppt-report-upstream.mjs` 是构建子进程入口。
-- `downloadGithubReleaseAsset` 先匿名请求资产 URL，只有 404 才继续；随后带 `Authorization: Bearer <token>` 下载。流式读取设置归档上限，HTTP、网络、令牌与响应体失败均不回显敏感值。
+- `downloadGithubReleaseAsset` 先携带 `Authorization: Bearer <token>` 调用 `GET /repos/<owner>/<repo>`（`Accept: application/vnd.github+json`、`redirect: 'manual'`）在字节预算内确认仓库为私有，随后带 `Authorization: Bearer <token>` 下载资产。流式读取设置归档上限，HTTP（含限流 `429` 或 `x-ratelimit-remaining: 0` 的 `403`）、网络、令牌与响应体失败均不回显敏感值。
 - 解包复用 `scripts/lib/zip-archive.mjs`，拒绝 ZIP64、加密、符号链接、路径穿越、重复路径、绝对路径与 CRC 错误；解压总量、单文件与条目数各有预算。
 - 归档允许 `SKILL.md` 位于根目录，或位于唯一顶层目录下。除 ZIP 安全规则外，不按版本硬编码必需目录、文件名、测试路径或缓存路径，也不新增或改写原版文件；`tests/` 等上游目录与原版自带的脚本运行依赖按原路径保留。
 - 物化到临时目录后调用 `validateAndLoadPptReportSnapshot` 核对最小技能契约与 `VERSION`，与配置的 `pptReportVersion` 不符即失败；通过后原子 rename 到目标并清理失败临时目录。
@@ -151,7 +151,7 @@ candidate:
 
 | 风险 | 缓解 | 残余 |
 |---|---|---|
-| 公开渠道泄露原版内容 | 原版只存于专用私有仓库 Release Asset；源码、测试和通用壳不含原版归档或真实仓库坐标；匿名 404 探测后才带令牌下载 | 发布管理员须保证该仓库持续私有并控制访问权限 |
+| 公开渠道泄露原版内容 | 原版只存于专用私有仓库 Release Asset；源码、测试和通用壳不含原版归档或真实仓库坐标；下载前携带只读令牌校验目标仓库元数据确认私有（拦截公开仓库及公开仓库草稿资产） | 发布管理员须保证该仓库持续私有并控制访问权限 |
 | 构建专用只读令牌泄露到日志、制品或终端 | 令牌只在 `HELUO_RELEASE_CONFIG` 与构建进程内存中；仅经子进程环境变量传给下载器；日志和错误不回显；`assertNoSecretValues` 扫描全部产物；build-only secret 不进入 delivered secrets | 发布管理员须限制 `release-bundle` 环境权限、使用最小权限 PAT 并及时轮换 |
 | 私有资产被替换或篡改 | 指针钉住 `assetId` 与 `archiveSha256`；下载后核对摘要、版本、大小和 ZIP 完整性 | 发布管理员须保护 `HELUO_RELEASE_CONFIG` 与私有仓库 |
 | 上游升级导致目录布局变化 | 不硬编码文件清单、链接全集或整棵快照摘要；只要求 `SKILL.md`、`VERSION` 与合法的 provider 字段 | 上游若移除 `VERSION` 或改变 frontmatter 契约，需要更新适配器 |
@@ -166,7 +166,7 @@ candidate:
 |---|---|---|---|
 | 列出插件但缺少构建输入 | `CONFIG_INVALID`，点名五个 `common.build.*pptReport*` 路径 | 第一次构建前中止；不回显取值 | 补齐文档后重跑 |
 | 仓库坐标或指针形状非法 | `PPT_REPORT_POINTER_INVALID` 包装为 `CONFIG_INVALID`，按字段路径报错 | 第一次构建前中止；不回显原值 | 修正坐标或指针后重跑 |
-| 资产公开可达或私有性无法确认 | `PPT_REPORT_DOWNLOAD_FAILED` → `PPT_REPORT_UPSTREAM_FAILED` | 不发送带令牌的下载请求 | 将资产放到专用私有仓库 Release 后重跑 |
+| 资产所在仓库公开或私有性无法确认（含重定向、限流、元数据异常） | `PPT_REPORT_DOWNLOAD_FAILED` → `PPT_REPORT_UPSTREAM_FAILED`（限流响应额外标注 `rate limited`） | 不发送资产下载请求，不输出令牌或响应体 | 将资产放到专用私有仓库 Release 或等待限流配额恢复后重跑 |
 | 令牌缺失、过期、无权限或 HTTP 失败 | `PPT_REPORT_DOWNLOAD_FAILED` → `PPT_REPORT_UPSTREAM_FAILED` | 构建中止；不输出令牌或响应体 | 修复权限、网络或令牌后重跑 |
 | 摘要不符、归档超限、ZIP64/加密/链接/穿越/重复路径 | `PPT_REPORT_ARCHIVE_INVALID` → `PPT_REPORT_UPSTREAM_FAILED` | 构建中止；不留 staging 或半成品 | 核对资产与指针后重跑 |
 | 缺 `SKILL.md`、缺 `VERSION`、frontmatter 非法或版本不符 | `PPT_REPORT_VALIDATION_FAILED` → `PPT_REPORT_UPSTREAM_FAILED` | 构建中止；清理临时目录 | 修复归档或配置后重跑 |
@@ -179,14 +179,14 @@ candidate:
 | 层级 | 覆盖范围 | 入口 |
 |---|---|---|
 | 插件壳单测 | 最小快照加载、frontmatter、动态 provider、资源基准、装配幂等与 teardown、包形状与变异反证 | `node --test packages/forge-plugin-ppt-report/test/*.test.mjs` |
-| 构建期资产模块 | 仓库坐标与指针严格校验、匿名私有性探测、带令牌下载、大小预算、令牌与响应体不回显、逐字节解包与保真、source.json、ZIP 安全拒绝与 CLI 失败 | `node --test tests/ppt-report-upstream.test.mjs` |
+| 构建期资产模块 | 仓库坐标与指针严格校验、带令牌仓库元数据私有性校验与限流区分、带令牌下载、大小预算、令牌与响应体不回显、逐字节解包与保真、source.json、ZIP 安全拒绝与 CLI 失败 | `node --test tests/ppt-report-upstream.test.mjs` |
 | 员工包与安装器 | `deploy/build.json` 登记、合成 Release Asset 物化进插件归档、原版树保留、令牌不进入归档/清单、未列出时不消费输入、安装后门禁、发布配置与文档门禁 | `node --test tests/build-employee-package.test.mjs tests/build-employee-package/extensions-and-config.test.mjs tests/env-contract.test.mjs tests/bundle-verify.test.mjs tests/init-enterprise-plugin.test.mjs tests/upload-draft-release.test.mjs` |
 | 全仓 | 格式、文档、技能、依赖、全部单测 | `pnpm check` |
 
 ### 实现与验证记录
 
 - 插件壳最小加载、provider 与装配测试通过；原版目录布局不参与运行时校验。
-- 构建期资产模块与员工包合成测试通过：匿名探测、下载、SHA-256/版本校验、原文件逐字节保留且无额外新增、source.json 与 ZIP 安全拒绝均已覆盖。
+- 构建期资产模块与员工包合成测试通过：带令牌仓库元数据私有性校验（含限流诊断与公开/异常 fail-closed）、下载、SHA-256/版本校验、原文件逐字节保留且无额外新增、source.json 与 ZIP 安全拒绝均已覆盖。
 - `pnpm check:static`、`sensitive-scan/verify.mjs` 与托管 CI 必需检查作为交付门禁执行；真实 `v*` tag 构建与四端安装验收待发布环境执行。
 
 ## 9. 未决事项与最迟处理门禁
