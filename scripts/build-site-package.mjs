@@ -86,14 +86,13 @@ import { ASSET_NAME, GITHUB_API, MANAGED_TARBALL } from './upload-draft-release.
 export const SITE_PACKAGE_SCHEMA = 'heluo-site-package/1';
 /**
  * Every row the employee manifest may hold: the install unit, then each registered desktop
- * extension under its role. An extension travels inside the package; only the install unit may
- * also lie on the Release as an asset of its own.
+ * extension under its role. An extension travels inside the package, as does the install unit:
+ * no row of the manifest is ever an asset of the Release.
  */
 const ROLE_ENTRIES = Object.freeze({
   enterprise: '@heluo/forge-enterprise-bundle',
   ...Object.fromEntries(DESKTOP_EXTENSION_REGISTRY.map(({ role, package: packageName }) => [role, packageName])),
 });
-const STANDALONE_ROLES = Object.freeze(['enterprise']);
 const PER_PAGE = 100;
 const MAX_PAGES = 50;
 
@@ -481,11 +480,11 @@ export async function buildSitePackage(input) {
       declared.set(pkg.role, { fileName: parts[1], sha256: digest });
     }
     if (!declared.has('enterprise')) fail('PACKAGE_INCOMPLETE', `the employee package declares no ${ROLE_ENTRIES.enterprise} install unit`);
-    // A plugin tarball on the Release is this release's to publish only as the standalone install
-    // unit. An extension's tarball is never an asset, whoever put it there.
-    const standalone = STANDALONE_ROLES.flatMap((role) => (declared.has(role) ? [declared.get(role).fileName] : []));
+    // No plugin tarball is an asset of the draft: the enterprise base and every
+    // extension travel only inside the employee package, so a managed tarball
+    // is a leftover, whoever put it there.
     for (const name of source.names()) {
-      if (MANAGED_TARBALL.test(name) && !standalone.includes(name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which is not a standalone asset of this release`);
+      if (MANAGED_TARBALL.test(name)) fail('ASSET_UNEXPECTED', `the release carries ${name}, which is not an asset of this release`);
     }
 
     // The update channel is the `config.desktop.update` section of the employee package's

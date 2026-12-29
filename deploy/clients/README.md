@@ -1,6 +1,6 @@
 # 双端客户端分发
 
-状态：开发中（已有四端统一构建 CI 草稿包、下载站示例配置与独立 App 集成指南；目标终端安装、签名与真实企业网络验收待完成）。产品仅以带壳桌面应用发布（2026-12-09 裁决，[需求基线 N11](../../docs/requirements/requirements-baseline.md#22-不做一期)）：本机 Web 版与员工包启动器自装方式已退役。
+状态：开发中（已有四端统一构建 CI 草稿包与下载站示例配置；目标终端安装、签名与真实企业网络验收待完成）。产品仅以带壳桌面应用发布（2026-12-09 裁决，[需求基线 N11](../../docs/requirements/requirements-baseline.md#22-不做一期)）：本机 Web 版、员工包启动器自装方式与独立宿主 App 集成插件包的交付形态均已退役。
 
 > 汇总 Windows、macOS 与银河麒麟客户端分发形态、内网下载站部署方案及 IAM 终端安装准入要求。
 
@@ -9,7 +9,6 @@
 | 文件 | 用途 | 状态 |
 |---|---|---|
 | [download-site.nginx.conf](download-site.nginx.conf) | 内网下载站 nginx 静态服务示例配置（监听 443，默认 `deny all;`） | 代拟。已通过 nginx 1.31.8 本机 HTTPS 下载核对，目标内网待验 |
-| [enterprise-plugin-quickstart.md](enterprise-plugin-quickstart.md) | 独立 DSH 宿主 App 集成 Forge 企业插件 TGZ 的接入指南 | 去留待定（[需求基线 §8](../../docs/requirements/requirements-baseline.md#8-待确认)）；裁定前供第三方自有宿主 App 团队接入参考 |
 
 ## 客户端分发矩阵
 
@@ -53,7 +52,7 @@ Windows 安装包基于 electron-builder NSIS（`oneClick: false`、`allowToChan
 
 ## 统一构建与取件
 
-交付前对照远端 `v*` tag 提交，核对同一 `headSha` 上的 `repository checks` 全量检查、员工包、插件、四端制品和草稿终检（Apple Silicon 定向冒烟属于 DMG 门禁）。终端安装与首启按目标环境取证，流程见[打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
+交付前对照远端 `v*` tag 提交，核对同一 `headSha` 上的 `repository checks` 全量检查、员工包、四端制品和草稿终检（Apple Silicon 定向冒烟属于 DMG 门禁）。终端安装与首启按目标环境取证，流程见[打包计划 §4.0](../../docs/plans/2026-11-19-desktop-bundle-packaging.md#40-统一构建与发布流水线贯穿-p1p4)。
 
 ## 内网下载站
 
