@@ -8,6 +8,26 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-9.2] - 2026-12-29
+
+本版完成小原邮件的 DSH 原生化跨代际升级与统一插件 UI 框架落地：新增对话输入区邮件胶囊与快捷浮窗、7 个只读原生工具、SQLite v5、安全附件预览、人工二步撤回、今日驾驶舱、模板库与结构化全局检索等核心能力，全面修复发信快捷键误发、收件人截断及双主题对比度问题，并上线 @heluo/forge-ui 静态 UI SDK 与全局 UI 登记表以统一双主题视觉、消除设置页冲突与样式泄漏，同时优化本地模拟挡板的深浅色体验。
+
+### Added
+
+- 小原邮件吸收小原 Mail 高价值能力并完成 DSH 原生化跨代际升级：支持安装期旧版 dsh-mail 冲突停用治理、对话输入区胶囊与三区快捷浮窗（实时指标、5 项快捷提问与 5 视图原生导航）；提供零前置一键登录引导卡、7 个只读原生工具（常驻上下文 812 / 1000 tokens）与冷热分层 xiaoyuan-mail 技能及增强对话卡片；升级 SQLite v5（27 张 STRICT 表与 19 索引）并落地安全附件下载与按需 Blob 预览、人工二步确认发后撤回（recall_unverified 保守态且不自动重试）、自定义模板 CRUD 与占位符实时预览、NFKC 与内联语法结构化全局检索、写信编辑/预览切换与签名开关及崩溃暂存恢复、已发送文件夹筛选适配、今日驾驶舱（待人工确认提醒、排期容量 N/5、延后预设、新建派单追踪/自动核对/免回）、确定性优先级规则/分诊与 5 秒撤销、严格线索富时间线、持久化多批晨报与读信研判卡、多口径截止日冲突识别，以及安全实体货架与可选 DOP/Gitee 只读联动，并完成全量 CSS/无障碍/架构守卫与 UnifiedBannerSlot 收敛（离线单测与本地 mock-host Playwright 双主题预览通过；真实企业 IAM/Coremail M2 联调、桌面端二进制附件代理与真实桌面宿主目视验收待完成；#1311）。
+- 建立插件统一 UI 框架与公共组件规范（`CORP-DSH-DESIGN-043`）及构建期静态 SDK `@heluo/forge-ui`，同步落地全局静态 UI 登记表、标杆迁移与存量高风险 UI 债务治理（关联 issue #884）。
+
+- 新增 `@heluo/forge-ui`（`devDependencies` 零运行时依赖）：提供 `--fui-*` 双主题 WCAG 2.1 AA 语义令牌、DSH `ui-primitives` 统一门面与降级、14 个企业级高阶模式组件、运行时辅助、共享 `esbuild` 构建预设及 8 项自动化设计守卫。
+- 新增 `scripts/lib/ui-registry.mjs` 与 `tests/ui-registry.test.mjs`，登记全部 13 个带 UI 插件包的槽位顺序、图标覆盖、CSS 前缀与 `<style>` 清理生命周期。
+- 修复 `forge-experts` 与 `forge-docs` 两处设置侧栏 `order` 冲突（`25→26` 并补齐侧栏图标、`60→56`），修复 `experts`、`devops-workbench`、`skills-manager` 共 5 处 `<style>` 永久泄漏。
+- 将 `@heluo/forge-plugin-mail` 迁移为首个消费 `@heluo/forge-ui` 的标杆插件，复用构建预设、双主题运行态、焦点圈定、错误边界、`AvatarBadge`、`CountText` 与共享守卫。
+- 治理 `forge-core-iam`、`forge-plugin-experts`、`forge-plugin-skills-manager`、`forge-plugin-xiaoyuan` 与 `forge-plugin-wps` 的存量高风险 UI 债务（废弃 Token、裸色值、`font-size` 简写误用、骨架屏层色、`corner-shape: round`、原生 `window.confirm` 替换为页面内无障碍确认对话框、引导弹窗焦点恢复、JSX 运行时数组展开与 `jsxDEV` 导出）。
+
+### Fixed
+
+- 修复小原邮件 ⌘Enter/Ctrl+Enter 误发、收件人截断与同步回覆盖、宽屏返回死按钮、浮层灰雾与拦截图片空白问题，并优化写信浮窗、自动保存、快捷键面板、后台同步、设置页、已发送收件人摘要、附件元数据展示、远端翻页、已读回写、顶栏搜索筛选及侧栏未读角标（#1311）。
+- 优化小原邮件收发件箱闭环、双模式视觉与可读性：为发送作业补齐自动到期调度与取消清理闭环，扩展草稿/发件队列摘要与活跃草稿计数；重构设计 Token 以真实 DSH 浅/暗色板满足双模式 WCAG AA 对比度并消除暗色投影泛白光；阅读器实时跟随宿主 `data-ds-dark-theme` 切换亮/暗纸面与暗色内联样式纠偏；并上线列表独立筛选子栏、列表行快捷已读切换、关键词高亮、上下封步进、联系人首字头像与复制邮箱、跨栏收件人去重提示、草稿原地舍弃及发送成功直达发件箱（#1311）。
+
 ## [0.3.2-alpha-9.1] - 2026-12-28
 
 本 alpha 测试版打通小原邮件在企业邮箱登录后从归属校验、目录同步、正文查看到回复发信的完整使用链路：支持工号邮箱与主邮箱自动识别归属、2FA 页面自动勾选 30 天设备信任、多地址账号在全部回复与联系人建议中自动排除本人邮箱，并修复邮件摘要、北京时间解析、正文按需加载及投递协议兼容问题；同时优化小原 AI 助手设置页的分组布局与扫码交互，在窄窗口下也能清晰查看连接状态与完整设备编号。
@@ -517,7 +537,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.1...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.2...HEAD
+[0.3.2-alpha-9.2]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.1...v0.3.2-alpha-9.2
 [0.3.2-alpha-9.1]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9...v0.3.2-alpha-9.1
 [0.3.2-alpha-9]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-8...v0.3.2-alpha-9
 [0.3.2-alpha-8]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-7...v0.3.2-alpha-8
