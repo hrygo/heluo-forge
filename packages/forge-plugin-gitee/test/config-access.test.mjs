@@ -13,8 +13,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { ENTRY_FORMS } from '../src/entry-form.mjs';
-import { RESOLVE_REASONS } from '../src/entry-resolve.mjs';
+import { ENTRY_FORMS } from '@heluo/forge-enterprise-bundle/cli-entry/form';
+import { RESOLVE_REASONS } from '@heluo/forge-enterprise-bundle/cli-entry/resolve';
 
 import {
   GITEE_ACCESS_REASONS,

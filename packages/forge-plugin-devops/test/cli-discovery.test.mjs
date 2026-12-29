@@ -583,15 +583,15 @@ test('零外部程序：模块源码没有子进程通道，只依赖 node:path 
   const imports = [...text.matchAll(/from\s+'([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(imports, [
     'node:path',
-    './entry-path.mjs',
-    './entry-form.mjs',
-    './entry-resolve.mjs',
-  ], '发现只能依赖 node:path 与本包三个纯函数模块；文件系统必须由调用方注入');
-  // 形态判定/解析必须是"再导出"而不是重新声明：实现只有一份（r18 留在本包 entry-form.mjs）。
+    '@heluo/forge-enterprise-bundle/cli-entry/path',
+    '@heluo/forge-enterprise-bundle/cli-entry/form',
+    '@heluo/forge-enterprise-bundle/cli-entry/resolve',
+  ], '发现只能依赖 node:path 与企业底座三个纯函数子路径；文件系统必须由调用方注入');
+  // 形态判定/解析必须是"再导出"而不是重新声明：唯一真源在 @heluo/forge-enterprise-bundle/cli-entry/*。
   assert.match(text, /export\s*\{[^}]*\bisSpawnableEntry\b[^}]*\}/, '能启动的判定必须再导出');
   assert.match(text, /export\s*\{[^}]*\bisStorableEntry\b[^}]*\}/, '存得下的判定必须再导出（保存侧共用）');
   assert.ok(!/export\s+(?:function|const)\s+isSpawnableEntry\b/.test(text), '不得在发现模块重新声明 isSpawnableEntry');
   assert.ok(!/export\s+(?:function|const)\s+isStorableEntry\b/.test(text), '不得在发现模块重新声明 isStorableEntry');
-  assert.ok(!/export\s+const\s+WRAPPER_SUFFIXES\b/.test(text), 'WRAPPER_SUFFIXES 不得在发现模块重新声明（实现只在 entry-form.mjs）');
+  assert.ok(!/export\s+const\s+WRAPPER_SUFFIXES\b/.test(text), 'WRAPPER_SUFFIXES 不得在发现模块重新声明（唯一真源在底座 cli-entry/form）');
   assert.ok(!/export\s+function\s+wrapperSuffixOf\b/.test(text), 'wrapperSuffixOf 同样只转发');
 });

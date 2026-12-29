@@ -1,5 +1,5 @@
 /**
- * CLI 入口路径工具（r18 从 `@heluo/forge-plugin-devops` 的 `cli-discovery.mjs` 提升为共享模块）。
+ * CLI 入口路径工具（`@heluo/forge-enterprise-bundle/cli-entry/path`，唯一真源）。
  *
  * 这里只放三类纯工具，没有任何策略：
  *   1. `candidateExecutableNames(tool, platform)`：某个工具在一台机器上可能出现的**文件名表**，

@@ -31,7 +31,7 @@
  * 变成"静默放行"，只会回落到默认值。
  */
 
-import { wrapperSuffixOf } from './entry-form.mjs';
+import { wrapperSuffixOf } from '@heluo/forge-enterprise-bundle/cli-entry/form';
 
 /** 五个配置键。顺序即文档表格与 issue 输出顺序，别处不再复制一份。 */
 export const CONFIG_KEYS = Object.freeze(['cliPath', 'host', 'timeoutMs', 'authEnv', 'persistentToken']);

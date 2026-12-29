@@ -1,19 +1,16 @@
 /**
- * npm 包装脚本（shim）→ 包内原生可执行文件：**解析单点**（r18 新建）。
+ * npm 包装脚本（shim）→ 包内原生可执行文件：**解析单点**（`@heluo/forge-enterprise-bundle/cli-entry/resolve`，唯一真源）。
  *
- * 背景（r8 现场的根因）：`npm i -g @cli-tools/dop` 在 Windows 上只在 `<prefix>` 里留下三件
- * 包装物——`dop`（sh shim）、`dop.cmd`、`dop.ps1`；真正的原生程序是 **包内** 的
- * `node_modules\@cli-tools\dop\bin\dop.exe`，它从来不在 `PATH` 里。因此"按名字表在 PATH 目录里
- * 找 `.exe`"永远找不到原生入口，只能命中 shim；而 shim 在 `execFile(..., {shell:false})`
- * 下起不来（无后缀 shim 连 CreateProcess 都到不了，`.cmd` 需要 cmd.exe 解释）。
+ * 背景：`npm i -g @cli-tools/dop` 在 Windows 上只在 `<prefix>` 里留下三件包装物——`dop`
+ * （sh shim）、`dop.cmd`、`dop.ps1`；真正的原生程序是包内的 `node_modules\@cli-tools\dop\bin\dop.exe`，
+ * 它从来不在 `PATH` 里。`execFile(..., {shell:false})` 无法直接启动无后缀 shim 或 `.cmd`。
  *
- * 这个模块补的正是缺的那一步：**顺着 shim 的内容找到它要转发的包内脚本，再回到包目录里找
- * 原生可执行文件**。npm 生成的三种 shim 文本里都含有 `<...>/node_modules/<包>/<脚本>.js`
- * 这一段，取它即可定位包根；包根下优先 `<bin>\<tool>.exe`，其次 `bin` 里唯一的 `*.exe`。
+ * 本模块顺着 shim 内容找到转发的包内脚本，回到包目录定位原生可执行文件：
+ * 优先 `<bin>\<tool>.exe`，其次 `bin` 里唯一的 `*.exe`，最后包根同名或唯一 `*.exe`。
  *
  * 纪律：
  *   1. **只读**：只用注入的 `readFileSync` / `statSync` / `readdirSync`，不写盘、不改环境。
- *   2. **零子进程**：绝不"试跑一下 shim"来问它指向谁——那等于在装配期执行一个任意文件。
+ *   2. **零子进程**：绝不试跑 shim。
  *   3. **有界**：单文件读取上限 `SHIM_READ_LIMIT`；读不到、超界、解析不出、跑出包外一律返回
  *      `{ ok: false, reason }`，**不抛**（解析失败是正常结果，不是异常）。
  *   4. **不拼 shell**：解析出的是绝对路径，交给 `execFile(bin, fixedArgv, {shell:false})`。
@@ -274,7 +271,6 @@ export function resolveNpmShim(options = {}) {
   });
 }
 
-/** 包装/无后缀形态 → "解析不到包内原生入口"时的原因码。 */
 /**
  * 命令名去掉包装后缀（`dop.cmd` → `dop`）：`nativeEntryOf` 要找的是包内的 `bin/<name>.exe`，
  * 拿带后缀的名字去比对永远命中不了。只在没有 `tool` 提示时用作原生名。
@@ -286,6 +282,7 @@ function wrapperFreeNameOf(name) {
   return suffix === null ? value : value.slice(0, -suffix.length);
 }
 
+/** 包装/无后缀形态 → "解析不到包内原生入口"时的原因码。 */
 function unresolvedReasonOf(form) {
   if (form === ENTRY_FORMS.WRAPPER) return RESOLVE_REASONS.WRAPPER_ENTRY;
   if (form === ENTRY_FORMS.EXTENSIONLESS) return RESOLVE_REASONS.SHIM_UNRESOLVED;

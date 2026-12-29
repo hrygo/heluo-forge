@@ -15,8 +15,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { ENTRY_FORMS } from '../src/entry-form.mjs';
-import { RESOLVE_REASONS } from '../src/entry-resolve.mjs';
+import { ENTRY_FORMS } from '@heluo/forge-enterprise-bundle/cli-entry/form';
+import { RESOLVE_REASONS } from '@heluo/forge-enterprise-bundle/cli-entry/resolve';
 
 import { ENTRY_REASONS, entryFactsOf, resolveCliEntry, runtimeBinOf } from '../src/cli-entry.mjs';
 import { NPM_PKG_ROOT, NPM_PREFIX, fakeFs, npmLayout } from './helpers/fake-cli-fs.mjs';
@@ -118,9 +118,12 @@ test('⑥ 固定约束：模块文本零子进程、零 shell、零隐式环境�
   for (const [pattern, label] of banned) {
     assert.doesNotMatch(SOURCE, pattern, `cli-entry.mjs 不得出现 ${label}`);
   }
-  // 只有两个导入，且都在本包内：形态判定与解析各一个（C 方案：两包各自实现）。
+  // 只有两个导入，均指向企业底座 CLI 入口解析单一真源：形态判定与解析各一个。
   const imports = [...SOURCE.matchAll(/from '([^']+)'/gu)].map((match) => match[1]);
-  assert.deepEqual(imports, ['./entry-form.mjs', './entry-resolve.mjs']);
+  assert.deepEqual(imports, [
+    '@heluo/forge-enterprise-bundle/cli-entry/form',
+    '@heluo/forge-enterprise-bundle/cli-entry/resolve',
+  ]);
 });
 
 test('快照事实：成功给 candidate / spawnable，失败给 rejected / reason / guidance', () => {

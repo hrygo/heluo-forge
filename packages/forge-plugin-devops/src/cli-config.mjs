@@ -40,7 +40,7 @@ import {
 // 入口形态的唯一真源（AC-4 / r18）：保存侧只问"存不存得下"（`isStorableEntry`），
 // "能不能按本插件方式启动"（`isSpawnableEntry` / 沿 shim 解析）不在这里重算：
 // 自动发现由 `cli-discovery` 收口，显式入口由注入的 `resolveEntry` 收口。
-import { ENTRY_FORMS, entryFormOf, isStorableEntry } from './entry-form.mjs';
+import { ENTRY_FORMS, entryFormOf, isStorableEntry } from '@heluo/forge-enterprise-bundle/cli-entry/form';
 
 /** 四个逻辑字段，顺序即配置面字段顺序（与 `ENV_KEYS` 同键，不另立词表）。 */
 export const CLI_FIELDS = Object.freeze(['dopBin', 'dopEndpoint', 'sourceType', 'timeoutMs']);

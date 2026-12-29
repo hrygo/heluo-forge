@@ -38,7 +38,12 @@
     "./icon": "./icon.svg",
     "./iam-cli-readiness": "./src/iam-cli-readiness.mjs",
     "./cli-auth-sync": "./src/cli-auth-sync.mjs",
-    "./cli-auth-failure": "./src/cli-auth-failure.mjs"
+    "./cli-auth-failure": "./src/cli-auth-failure.mjs",
+    "./cli-entry": "./src/cli-entry/index.mjs",
+    "./cli-entry/path": "./src/cli-entry/entry-path.mjs",
+    "./cli-entry/form": "./src/cli-entry/entry-form.mjs",
+    "./cli-entry/resolve": "./src/cli-entry/entry-resolve.mjs",
+    "./cli-selfcheck": "./src/cli-entry/selfcheck.mjs"
   },
   "files": [
     "src",

@@ -888,8 +888,8 @@ test('源码静态纪律：无 node:fs 导入、无子进程、无 URL 字面量
   // 内网现场的 `dop.cmd` 会在配置页就被拒收，r8 AC-1 的老回归立刻重演。
   assert.match(
     source,
-    /import \{[^}]*\bisStorableEntry\b[^}]*\} from '\.\/entry-form\.mjs'/u,
-    '判定必须来自单点模块，且用的是保存侧谓词',
+    /import \{[^}]*\bisStorableEntry\b[^}]*\} from '@heluo\/forge-enterprise-bundle\/cli-entry\/form'/u,
+    '判定必须来自底座单点模块，且用的是保存侧谓词',
   );
   assert.match(source, /isStorableEntry\(\{ path: value/u, '读盘末审只调一次：存在 + 是普通文件（win32 即"存得下"）');
   // 只匹配"调用形态"：注释里提到某个符号名不算使用（`src/cli-config.mjs:10` 还留着旧名注释，

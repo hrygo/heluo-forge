@@ -20,7 +20,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import * as entryFormModule from '../src/entry-form.mjs';
+import * as entryFormModule from '@heluo/forge-enterprise-bundle/cli-entry/form';
 import {
   ENTRY_FORMS,
   WRAPPER_SUFFIXES,
@@ -28,11 +28,19 @@ import {
   isSpawnableEntry,
   isStorableEntry,
   wrapperSuffixOf,
-} from '../src/entry-form.mjs';
+} from '@heluo/forge-enterprise-bundle/cli-entry/form';
 
 const WIN = 'win32';
 const POSIX = 'linux';
-const MODULE_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'entry-form.mjs');
+const MODULE_FILE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'forge-enterprise-bundle',
+  'src',
+  'cli-entry',
+  'entry-form.mjs',
+);
 
 /** 假 stat：`mode` 只在 POSIX 有意义，但两个平台都带上，避免用例随宿主不同而漂移。 */
 const asFile = (mode = 0o644) => ({ isFile: () => true, mode });
@@ -179,10 +187,10 @@ test('r18：单一谓词 isDirectlyExecutable 已删除（不再从转发点导�
 // 未启动归因与脱敏（原 describeSpawnFailure / redactPathLike 用例）已随实现迁到
 // test/failure-face.test.mjs（r9 / AC-5：渲染只一处）。本文件只证形态与两个可执行谓词。
 
-test('零 IO / 零子进程 / 本包自带实现（AC-2 / AC-4 静态守门，r18 两包各自实现）', () => {
+test('零 IO / 零子进程 / 底座唯一真源实现（AC-2 / AC-4 静态守门）', () => {
   const text = readFileSync(MODULE_FILE, 'utf8');
   const imports = [...text.matchAll(/from\s+'([^']+)'/gu)].map((match) => match[1]);
-  assert.deepEqual(imports, ['node:path'], '本包自己实现形态判定：不得再依赖任何共享包或跨界模块');
+  assert.deepEqual(imports, ['node:path'], '底座形态判定模块只能依赖 node:path');
   const banned = [
     [/\bchild_process\b/u, 'child_process'],
     [/\b(?:readFileSync|statSync|existsSync|readdirSync)\s*\(/u, '文件系统读取'],

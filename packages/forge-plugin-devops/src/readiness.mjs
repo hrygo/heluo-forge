@@ -30,7 +30,7 @@
 import { CLI_FIELDS, deriveSourceType } from './cli-config.mjs';
 // r18：本层判的是"本插件能不能启动它"，不是"这串字符存不存得下"（后者是保存侧的
 // `isStorableEntry`）。两者共用一个谓词的后果，就是内网现场"装配期 PASS、业务命令失败"。
-import { isSpawnableEntry } from './entry-form.mjs';
+import { isSpawnableEntry } from '@heluo/forge-enterprise-bundle/cli-entry/form';
 import { validateConfigField } from './runtime-config.mjs';
 
 /** 契约版本：页面按它判断"这份 readiness 是不是我认识的形状"。 */

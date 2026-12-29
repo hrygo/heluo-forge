@@ -62,25 +62,8 @@ const MODULE_CONTRACTS = [
   { file: 'plan.mjs', task: 'T4', exports: ['buildDeliveryPlan', 'validatePlan', 'renderPlan'] },
   { file: 'artifacts.mjs', task: 'T7', exports: ['ARTIFACT_KINDS', 'artifactPath', 'renderFrontMatter', 'writeArtifact'] },
   { file: 'entry.mjs', task: 'T7', exports: ['ENTRY_NAME', 'ENTRY_HELP', 'parseChangeId', 'registerEntry'] },
-  // r8 增量：入口形态单点模块。它被保存侧、发现侧与两个适配器共读，成员名一旦漂移，
-  // 最先崩的是运行期（适配器起不来），所以这里按蓝图 §3.1 逐字核对。
-  // r9：`describeSpawnFailure` / `redactPathLike` 迁到 `failure-face.mjs`（失败面单点，AC-5）。
-  // r18：本包自带实现（裁决 C：两包各自实现，等价性由根目录 `tests/cli-entry-parity.test.mjs` 守）；
-  // `isDirectlyExecutable` 被两个谓词取代——保存侧问"存得下"（`isStorableEntry`），
-  // 启动侧问"起得来"（`isSpawnableEntry`）。只有一个布尔时，"能存"会被误当"能跑"，
-  // 这就是内网现场页面变绿、调用失败的直接原因。
-  {
-    file: 'entry-form.mjs',
-    task: 'T1(r18)',
-    exports: [
-      'WRAPPER_SUFFIXES',
-      'ENTRY_FORMS',
-      'wrapperSuffixOf',
-      'entryFormOf',
-      'isSpawnableEntry',
-      'isStorableEntry',
-    ],
-  },
+  // 入口形态单点模块已收敛至 `@heluo/forge-enterprise-bundle/cli-entry/form`（issue #758），
+  // devops 不再保留本地副本；由下方单源守门与根目录 `tests/cli-entry-parity.test.mjs` 核验。
   // r9 增量：失败面唯一渲染点。三出口（读信封 / 写动作 / 变更卡片）共用，成员名漂移
   // 会让 spawn 失败文案分叉或直接崩，所以按 r9 蓝图 §3.1 逐字核对。
   {
@@ -582,42 +565,35 @@ test('r3 字段规则唯一出口：cli-config 复用 runtime-config 的校验�
   }
 });
 
-test('r18 入口形态每个包各自实现：devops 内只有一份，且不引任何共享包（AC-4）', (t) => {
-  const gate = 'entry-form.mjs';
-  if (!existsSync(pkgPath('src', gate))) return deferred(t, gate, 'T1(r18)', '入口形态模块尚未产出');
-
-  // r18 的裁决是"两包各自实现 + 根目录交叉对齐"（`tests/cli-entry-parity.test.mjs`）。
-  // 本条只守本包的一半：实现留在 devops 内、只有一份、不再指向任何共享包。
+test('r18/issue #758 入口形态收敛至企业底座单一真源：devops 不留重复副本（AC-4）', () => {
+  // 入口形态与双谓词已收敛至 `@heluo/forge-enterprise-bundle/cli-entry/form`；
+  // devops src 内不得重新声明词表、双谓词或旧单布尔谓词，也不得保留本地 `entry-form.mjs`。
+  assert.equal(existsSync(pkgPath('src', 'entry-form.mjs')), false, 'devops src 不得保留重复的 entry-form.mjs');
   const declaredIn = srcFiles().filter((name) => /export\s+const\s+WRAPPER_SUFFIXES\b/.test(srcText(name)));
-  assert.deepEqual(declaredIn, [gate], `WRAPPER_SUFFIXES 在 devops 内必须恰好声明一次：${declaredIn.join(', ')}`);
+  assert.deepEqual(declaredIn, [], `WRAPPER_SUFFIXES 不得在 devops 内重新声明：${declaredIn.join(', ')}`);
 
   const predicates = ['isStorableEntry', 'isSpawnableEntry'];
   for (const name of predicates) {
     const declared = srcFiles().filter((file) =>
       new RegExp(`export\\s+(?:function|const)\\s+${name}\\b`).test(srcText(file)),
     );
-    assert.deepEqual(declared, [gate], `${name} 在 devops 内必须恰好声明一次：${declared.join(', ')}`);
-    assert.ok(srcText(gate).includes(`function ${name}`), `${gate} 必须真的实现 ${name}，不是转发`);
+    assert.deepEqual(declared, [], `${name} 不得在 devops 内重新声明：${declared.join(', ')}`);
   }
   const legacyIn = srcFiles().filter((file) =>
     /export\s+(?:function|const)\s+isDirectlyExecutable\b/.test(srcText(file)),
   );
   assert.deepEqual(legacyIn, [], '只保留"存得下/起得来"两个谓词，单布尔判定不得回流');
 
-  // C 方案：devops 的 src 不许再出现指向共享包的裸模块名（出现即回到被否决的 A 方案）。
+  // 禁止引入独立共享入口包（延续底座 peer 导出模型）。
   const sharedRefs = srcFiles().filter((file) => /from\s+'@heluo\/forge-cli-entry/u.test(srcText(file)));
-  assert.deepEqual(sharedRefs, [], `devops src 不得依赖共享入口包：${sharedRefs.join(', ')}`);
-
-  const gateText = srcText(gate);
-  const gateImports = [...gateText.matchAll(/from\s+'([^']+)'/g)].map((match) => match[1]);
-  assert.deepEqual(gateImports, ['node:path'], `形态模块只能依赖 node:path：${gateImports.join(', ')}`);
+  assert.deepEqual(sharedRefs, [], `devops src 不得依赖独立共享入口包：${sharedRefs.join(', ')}`);
 
   // 保存侧只消费"存得下"：改用"起得来"会把 npm shim 在配置页就拒收（r8 AC-1 立刻回归）。
   const configText = srcText('cli-config.mjs');
   assert.match(
     configText,
-    /import\s*\{[^}]*\bisStorableEntry\b[^}]*\}\s*from\s*'\.\/entry-form\.mjs'/,
-    'cli-config 必须 import 保存侧谓词，不得自带一份副本',
+    /import\s*\{[^}]*\bisStorableEntry\b[^}]*\}\s*from\s*'@heluo\/forge-enterprise-bundle\/cli-entry\/form'/,
+    'cli-config 必须从底座 import 保存侧谓词，不得自带一份副本',
   );
   assert.ok(!/isSpawnableEntry\s*\(/.test(configText), 'cli-config 不得用启动侧谓词判"存得下"');
   assert.ok(
@@ -625,20 +601,20 @@ test('r18 入口形态每个包各自实现：devops 内只有一份，且不引
     'cli-config 不得再内联一张 .cmd/.bat 后缀表',
   );
 
-  // 发现侧必须再导出形态符号（契约面仍在 cli-discovery），实现仍只有一份。
+  // 发现侧必须再导出形态符号（契约面仍在 cli-discovery），唯一真源在企业底座。
   const discoveryText = srcText('cli-discovery.mjs');
   for (const name of predicates) {
     assert.match(
       discoveryText,
-      new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'\\.\\/entry-form\\.mjs'`),
-      `cli-discovery 必须从本包 entry-form 取 ${name}（契约面不变，实现只有一份）`,
+      new RegExp(`import\\s*\\{[^}]*\\b${name}\\b[^}]*\\}\\s*from\\s*'@heluo\\/forge-enterprise-bundle\\/cli-entry\\/form'`),
+      `cli-discovery 必须从企业底座 cli-entry/form 取 ${name}（契约面不变，实现只有一份）`,
     );
     assert.match(discoveryText, new RegExp(`export\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`), `cli-discovery 必须再导出 ${name}`);
     assert.ok(!new RegExp(`export\\s+function\\s+${name}\\b`).test(discoveryText), `${name} 不得在发现模块重新实现`);
   }
   assert.ok(
     !/export\s+function\s+wrapperSuffixOf\b/.test(discoveryText),
-    'wrapperSuffixOf 也不得在发现模块重新实现（实现只在 entry-form.mjs）',
+    'wrapperSuffixOf 也不得在发现模块重新实现（唯一真源在底座 cli-entry/form）',
   );
 });
 

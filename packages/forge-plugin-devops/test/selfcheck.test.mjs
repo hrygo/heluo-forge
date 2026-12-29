@@ -238,8 +238,18 @@ test('装配期零执行：createSelfCheck / createSelfCheckRunner 不启动任�
   assert.equal(fake.calls.length, 1, '只有显式 check() 才动');
 });
 
-test('源码纪律：只经 cli-runner 这一条子进程通道，argv 写死，不自带 shell', () => {
+test('源码纪律：只经 cli-runner 这一条子进程通道，argv 写死在底座内核，不自带 shell', () => {
   const text = readFileSync(MODULE_FILE, 'utf8');
+  const kernelFile = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..',
+    '..',
+    'forge-enterprise-bundle',
+    'src',
+    'cli-entry',
+    'selfcheck.mjs',
+  );
+  const kernelText = readFileSync(kernelFile, 'utf8');
   const banned = [
     [/from\s*'node:child_process'/, 'node:child_process'],
     [/\bexecSync\s*\(/, 'execSync'],
@@ -247,10 +257,16 @@ test('源码纪律：只经 cli-runner 这一条子进程通道，argv 写死，
     [/\bspawn(?:Sync)?\s*\(/, 'spawn'],
     [/\bshell\s*:\s*true/, 'shell:true'],
   ];
-  const hits = banned.filter(([pattern]) => pattern.test(text)).map(([, label]) => label);
-  assert.deepEqual(hits, [], `自检不得自己开子进程通道（必须复用 cli-runner）：${hits.join('; ')}`);
+  for (const [label, source] of [['selfcheck.mjs', text], ['enterprise cli-selfcheck', kernelText]]) {
+    const hits = banned.filter(([pattern]) => pattern.test(source)).map(([, name]) => name);
+    assert.deepEqual(hits, [], `${label} 不得自己开子进程通道（必须复用 cli-runner）：${hits.join('; ')}`);
+  }
   const imports = [...text.matchAll(/from\s+'([^']+)'/g)].map((match) => match[1]);
-  assert.deepEqual(imports, ['./cli-runner.mjs'], `唯一依赖是本包的唯一子进程通道：${imports.join(', ')}`);
-  assert.match(text, /export const SELFCHECK_ARGS = Object\.freeze\(\['--version'\]\)/, '固定 argv 必须是写死的常量');
-  assert.equal(/args\s*:\s*\[\.\.\.(?!SELFCHECK_ARGS)/.test(text), false, '不得把调用方传入的数组当命令');
+  assert.deepEqual(
+    imports,
+    ['@heluo/forge-enterprise-bundle/cli-selfcheck', './cli-runner.mjs'],
+    `依赖只能是底座自检内核与本包唯一子进程通道：${imports.join(', ')}`,
+  );
+  assert.match(kernelText, /export const SELFCHECK_ARGS = Object\.freeze\(\['--version'\]\)/, '固定 argv 必须是写死的常量');
+  assert.equal(/args\s*:\s*\[\.\.\.(?!SELFCHECK_ARGS)/.test(kernelText), false, '不得把调用方传入的数组当命令');
 });

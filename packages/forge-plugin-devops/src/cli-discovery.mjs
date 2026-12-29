@@ -56,7 +56,7 @@ import {
   parsePathVar,
   pathKey,
   pathModuleFor,
-} from './entry-path.mjs';
+} from '@heluo/forge-enterprise-bundle/cli-entry/path';
 import {
   ENTRY_FORMS,
   WRAPPER_SUFFIXES,
@@ -64,8 +64,8 @@ import {
   isSpawnableEntry,
   isStorableEntry,
   wrapperSuffixOf,
-} from './entry-form.mjs';
-import { resolveNpmShim } from './entry-resolve.mjs';
+} from '@heluo/forge-enterprise-bundle/cli-entry/form';
+import { resolveNpmShim } from '@heluo/forge-enterprise-bundle/cli-entry/resolve';
 
 // 再导出（不是重新声明）：调用方与既有测试仍从 cli-discovery 取这批符号，但定义只有一份。
 export {

@@ -21,12 +21,12 @@
 |---|---|
 | `src/index.mjs` | 唯一 Host 装配点：配置三层合并 → 子进程出口 → `dop` 适配器 → 策略门禁 → 流程协作者 → 工具/路由注册 |
 | `src/cli-access.mjs` / `src/cli-config.mjs` / `src/runtime-config.mjs` | 三层配置合并、校验唯一真源（`validateConfigField`）、脱敏状态输出（`describeRuntimeConfig`） |
-| `src/cli-discovery.mjs` / `src/entry-form.mjs` / `src/entry-path.mjs` / `src/entry-resolve.mjs` | 只读有界 `dop` 自动发现、保存侧（`isStorableEntry`）与启动侧（`isSpawnableEntry`）双谓词判定、npm shim 原生解析 |
+| `src/cli-discovery.mjs` | 只读有界 `dop` 自动发现（保存侧 `isStorableEntry`、启动侧 `isSpawnableEntry` 与 npm shim 原生解析复用 `@heluo/forge-enterprise-bundle/cli-entry/*`） |
 | `src/cli-runner.mjs` / `src/dop-adapter.mjs` / `src/failure-face.mjs` | 唯一子进程出口（`execFile` + `shell: false` + 固定 argv + 超时/单流上限）、`dop` 适配与脱敏失败归因 |
 | `src/read.mjs` / `src/change-context.mjs` / `src/flow.mjs` / `src/policy-guard.mjs` | 变更枚举只读端口（`change.read`/`change.list`）、上下文卡聚合、流程组合根与策略门禁包装 |
 | `src/tools.mjs` / `src/artifacts.mjs` / `src/clarify.mjs` / `src/plan.mjs` | 4 个模型可见工具及 `clarify`/`plan` 纯函数机检与产物落盘 |
 | `src/http.mjs` / `src/changes-api.mjs` / `src/prompt-api.mjs` / `src/prompt-template.mjs` / `src/readiness.mjs` | 同源 HTTP API（`/api/forge-devops/*`）、变更选择器接口、提示词模板唯一真源与本机就绪检查 |
-| `src/employee-session.mjs` / `src/credential-descriptor.mjs` / `src/selfcheck.mjs` | IAM 会话连续性校验、内置凭据条目描述与固定 `dop --version` 启动自检 |
+| `src/employee-session.mjs` / `src/credential-descriptor.mjs` / `src/selfcheck.mjs` | IAM 会话连续性校验、内置凭据条目描述与固定 `dop --version` 启动自检（薄适配 `@heluo/forge-enterprise-bundle/cli-selfcheck`） |
 | `client.js` / `cordis.patch.yml` | Web 设置分区、就绪面板与新会话变更选择器单 bundle，以及随包补丁层 |
 
 ## 安装与装配
@@ -64,7 +64,7 @@
 ### 自动发现与「存得下 ≠ 能启动」
 
 - **只读有界发现**：零子进程，扫描 `PATH` 及少量固定候选目录（上限 200 目录、250 ms）。Windows 候选名优先级：`dop.exe` → `dop` → `dop.cmd` → `dop.ps1` → `dop.bat` → `dop.com`；POSIX 要求无后缀 `dop` 且具执行位。
-- **保存与启动双谓词（`src/entry-form.mjs`）**：
+- **保存与启动双谓词（`@heluo/forge-enterprise-bundle/cli-entry/form`）**：
   - `isStorableEntry`（保存侧）：存在且为普通文件（POSIX 另需执行位）；Windows 上不按后缀拦截，方便用户直接粘贴路径。
   - `isSpawnableEntry`（启动侧）：唯一出口 `execFile` + `shell: false`，Windows 仅认原生 `.exe`；包装脚本（`.cmd`/`.ps1`/`.bat`/无后缀 shim）会先尝试沿 shim 文本（≤16 KiB，拒路径穿越）解析出包内原生 `.exe`，解析成功以原生路径入候选并标 `resolvedFrom`，解析失败入 `rejected` 且不冒充就绪（`ready=false`、`CLI_NOT_FOUND`）。
 - **未就绪语义**：只读工具以 `NO_READER` 失败并在 `detail` 中返回脱敏细因（`CLI_NOT_FOUND`/`CLI_CONFIG_INVALID`）、已查类别与配置页指引；流程面产出 `blocked` 卡且零子进程调用。信封不含盘符、绝对路径与平台地址。
