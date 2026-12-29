@@ -3297,3 +3297,215 @@ test('PR #1415 review-fix UI regressions: relative fixed RecipientPicker menu, d
   assert.equal(archUndoText.includes('查看已归档'), true);
   await act(async () => r.unmount());
 });
+
+test('App requests 4-state activeOnly send jobs, preserves live session banners across sync, and SendJobStatus stays SQLite-driven without localStorage', async () => {
+  const storageMap = new Map();
+  const localStorageStub = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+    removeItem: (k) => { storageMap.delete(k); },
+  };
+  const docStub = {
+    hidden: false,
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub, { localStorage: localStorageStub });
+  const calls = [];
+  const accountSnap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      bound: true,
+      account: { accountId: 'acc_banner_1', email: addr('alice') },
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: true, supportsReadState: true, supportsAttachmentDownload: true, supportsRecall: false },
+      settings: { syncIntervalSec: 60, undoDelayMs: 4500 },
+      sync: { inFlight: false },
+      unreadCount: 0,
+      activeDraftCount: 0,
+    },
+  };
+  let serverActiveJobs = [
+    { id: 'hist_sent_1', state: 'sent', cancelBefore: null, draftId: 'd_hist', revision: 1, errorCode: null, subject: '历史已发送' },
+    { id: 'hist_failed_1', state: 'failed_known', cancelBefore: null, draftId: 'd_fk_hist', revision: 1, errorCode: 'TRANSPORT_UNAVAILABLE', subject: '历史失败' },
+    { id: 'hist_cancel_1', state: 'cancelled', cancelBefore: null, draftId: 'd_canc', revision: 1, errorCode: null, subject: '历史已取消' },
+  ];
+  let liveDetailState = 'sent';
+  let synced = false;
+  const appStore = {
+    getSnapshot: () => accountSnap,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => {},
+    announce: () => {},
+    setUnreadCount: () => {},
+    setActiveDraftCount: () => {},
+    consumeNavigation: () => null,
+    apiFetch: async (path, init = {}) => {
+      calls.push(path);
+      if (path === '/folders') {
+        return { ok: true, status: 200, data: { folders: [{ id: '1', name: '收件箱', role: 'inbox', totalCount: 0 }] } };
+      }
+      if (path === '/sync' && init.method === 'POST') {
+        synced = true;
+        return { ok: true, status: 200, data: {} };
+      }
+      if (path === '/today') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            generatedAt: '2026-12-29T01:00:00.000Z',
+            todayDate: '2026-12-29',
+            counts: { inboxUnread: 0, unreadClean: 0, snoozedCount: 0, openTodoCount: 0, waitingTodoCount: 0, followingTodoCount: 0, todayTodoCount: 0, pendingSends: 0, outstandingCommitments: 0 },
+            focusMessages: [],
+            pendingConfirmations: [],
+            outstandingCommitments: [],
+            views: { today: { focusMessages: [], todos: [], urgentCommitments: [], pendingConfirmations: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } },
+            latestRecalcReceipt: null,
+            briefingSummary: { headline: '', emptyWindow: true },
+          },
+        };
+      }
+      if (path.startsWith('/send-jobs?')) {
+        return { ok: true, status: 200, data: { items: serverActiveJobs } };
+      }
+      if (path === '/send-jobs/sj_vanish_1') {
+        return {
+          ok: true,
+          status: 200,
+          data: { id: 'sj_vanish_1', state: liveDetailState, cancelBefore: null, draftId: 'd_v', revision: 2, errorCode: null, subject: '刚落定的邮件' },
+        };
+      }
+      return { ok: true, status: 200, data: { items: [], totalCount: 0, nextCursor: null } };
+    },
+  };
+  let r = null;
+  try {
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.App, { store: appStore }));
+      await settle();
+    });
+    assert.ok(calls.includes('/send-jobs?activeOnly=1&limit=5'), 'App must request activeOnly send jobs on login');
+    assert.equal(r.root.findAll((n) => n.type === 'div' && n.props.className === 'fmail-job-bar').length, 0);
+    await act(async () => r.unmount());
+    r = null;
+
+    // Vanished pending_undo during sync/refresh backfills detail via GET /send-jobs/:id and keeps sent banner alive.
+    serverActiveJobs = [
+      { id: 'sj_vanish_1', state: 'pending_undo', cancelBefore: new Date(Date.now() + 5000).toISOString(), draftId: 'd_v', revision: 1, errorCode: null, subject: '刚落定的邮件' },
+    ];
+    calls.length = 0;
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.App, { store: appStore }));
+      await settle();
+    });
+    assert.equal(r.root.findAll((n) => n.type === 'div' && n.props.className === 'fmail-job-bar').length, 1);
+    // Server transitions sj_vanish_1 to sent before next refresh.
+    serverActiveJobs = [];
+    liveDetailState = 'sent';
+    const syncBtn = r.root.findAll((n) => n.type === 'button' && n.props['aria-label'] === '刷新同步')[0];
+    assert.ok(syncBtn, 'expected 刷新同步 button');
+    await act(async () => {
+      await syncBtn.props.onClick();
+      await settle();
+    });
+    assert.equal(synced, true);
+    assert.ok(calls.includes('/send-jobs/sj_vanish_1'));
+    assert.equal(buttonText(r.root.findByProps({ className: 'fmail-job-bar' })).includes('已交邮件服务器'), true);
+    await act(async () => r.unmount());
+    r = null;
+
+    // mark_sent auto-dismisses even if onJobResolved/onDraftReopen rejects, without touching localStorage.
+    let jobs = [{ id: 'sj_mark_1', state: 'sent_unknown', cancelBefore: null, draftId: 'd_mark', revision: 1, errorCode: 'SENT_UNKNOWN', subject: '待标记邮件' }];
+    const announcements = [];
+    const jobStore = {
+      getSnapshot: () => accountSnap,
+      announce: (m) => announcements.push(m),
+      apiFetch: async (path, init = {}) => {
+        if (path === '/send-jobs/sj_mark_1/resolve' && init.method === 'POST') {
+          return { ok: true, status: 200, data: { id: 'sj_mark_1', state: 'sent', draftId: 'd_mark', revision: 1, errorCode: null } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+    };
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+        jobs,
+        store: jobStore,
+        supportsSentLookup: false,
+        onJobUpdated: (next) => { jobs = [next]; },
+        onJobResolved: async () => { throw new Error('refresh boom'); },
+      }));
+    });
+    await act(async () => { buttonByText(r, '标记已发送').props.onClick(); });
+    await act(async () => {
+      await buttonByText(r, '确认标记已发送').props.onClick();
+      await settle();
+    });
+    await act(async () => {
+      r.update(React.createElement(ui.SendJobStatus, {
+        jobs,
+        store: jobStore,
+        supportsSentLookup: false,
+        onJobUpdated: (next) => { jobs = [next]; },
+      }));
+    });
+    assert.equal(r.root.findAll((n) => n.type === 'div' && n.props.className === 'fmail-job-bar').length, 0);
+    assert.equal(announcements.includes('已人工标记为已发送'), true);
+    assert.equal(storageMap.size, 0, 'SendJobStatus must not persist dismissed IDs to localStorage');
+    await act(async () => r.unmount());
+    r = null;
+
+    // Priority ordering keeps non-dismissible sent_unknown visible ahead of dismissible terminal bars when >3 jobs exist.
+    const mixedJobs = [
+      { id: 't1', state: 'sent', cancelBefore: null, draftId: 'd1', revision: 1, errorCode: null, subject: '已发1' },
+      { id: 't2', state: 'sent', cancelBefore: null, draftId: 'd2', revision: 1, errorCode: null, subject: '已发2' },
+      { id: 't3', state: 'failed_known', cancelBefore: null, draftId: 'd3', revision: 1, errorCode: 'TRANSPORT_UNAVAILABLE', subject: '失败3' },
+      { id: 'u1', state: 'sent_unknown', cancelBefore: null, draftId: 'd4', revision: 1, errorCode: 'SENT_UNKNOWN', subject: '待确认4' },
+    ];
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+        jobs: mixedJobs,
+        store: jobStore,
+        supportsSentLookup: false,
+        onJobUpdated: () => {},
+      }));
+    });
+    const bars = r.root.findAll((n) => n.type === 'div' && n.props.className === 'fmail-job-bar');
+    assert.equal(bars.length, 3);
+    assert.equal(buttonText(bars[0]).includes('待确认4'), true);
+    await act(async () => r.unmount());
+    r = null;
+
+    // Current-session pending_undo -> sent transition still renders 已交邮件服务器.
+    const liveUndoJob = { id: 'sj_live_1', state: 'pending_undo', cancelBefore: new Date(Date.now() + 5000).toISOString(), draftId: 'd_live', revision: 1, errorCode: null, subject: '刚发出的邮件' };
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+        jobs: [liveUndoJob],
+        store: jobStore,
+        onJobUpdated: () => {},
+      }));
+    });
+    await act(async () => {
+      r.update(React.createElement(ui.SendJobStatus, {
+        jobs: [{ ...liveUndoJob, state: 'sent', cancelBefore: null }],
+        store: jobStore,
+        onJobUpdated: () => {},
+      }));
+    });
+    assert.equal(buttonText(r.root.findByProps({ className: 'fmail-job-bar' })).includes('已交邮件服务器'), true);
+  } finally {
+    if (r) {
+      await act(async () => r.unmount());
+      r = null;
+    }
+  }
+});

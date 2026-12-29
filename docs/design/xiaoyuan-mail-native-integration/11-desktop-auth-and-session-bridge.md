@@ -125,24 +125,24 @@ flowchart TD
 
 - **请求（Host → 桌面壳）**：
   - 认证控制：`{ channel: 'heluo-coremail-auth', type: 'authenticate' | 'abort' | 'clear-partition', id, mode?: 'silent' | 'interactive', accountHash, canonicalEmail }`；
-  - 受控 HTTP 代理（经桌面壳 Chromium 网络栈 `electron.net.request` 转发）：`{ channel: 'heluo-coremail-auth', type: 'http-request', id, kind: 'probe' | 'api', method, url, headers?, body?, timeoutMs?, maxResponseBytes? }` 与 `{ channel: 'heluo-coremail-auth', type: 'http-abort', id }`。
+  - 受控 HTTP 代理（经桌面壳 Chromium 网络栈 `electron.net.request` 转发）：`{ channel: 'heluo-coremail-auth', type: 'http-request', id, kind: 'probe' | 'api' | 'binary', method, url, headers?, body?, timeoutMs?, maxResponseBytes? }` 与 `{ channel: 'heluo-coremail-auth', type: 'http-abort', id }`。
 - **响应（桌面壳 → Host）**：
   - 认证成功：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: true, sid, cookieString, auth, finalUrl }`；
   - 认证失败：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: false, code }`，其中 `code` 闭集为 `AUTH_INTERACTIVE_REQUIRED`、`AUTH_CANCELLED`、`AUTH_TIMEOUT`、`AUTH_ORIGIN_MISMATCH`、`AUTH_NETWORK_UNREACHABLE`、`AUTH_UNAVAILABLE`、`AUTH_INVALID_REQUEST`；
-  - HTTP 代理响应：`{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: true, status, headers, bodyText }` 或 `{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: false, code }`（仅限 `HTTP_*` 闭集错误码）。
+  - HTTP 代理响应：`{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: true, status, headers, bodyText?, bodyBase64?, setCookies?, redirectHops? }`（其中 `kind: 'binary'` 返回 `bodyBase64`、按需附带累积 `setCookies` 与实际跟跳数 `redirectHops`）或 `{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: false, code }`（仅限 `HTTP_*` 闭集错误码）。
 - **隔离硬约束**：消息仅走父子进程内部 IPC，绝不经由渲染进程、WebUI、回环 HTTP 或 `postMessage`；桌面壳对 `canonicalEmail` 校验域名后缀与 `plugin.mail.emailDomain` 一致，异常直接拒绝。
 
 ### 5.2 Host 会话持久化与受控传输边界
 
-- **受控 HTTP 代理白名单（`services/forge-desktop/src/coremail-http-proxy.mjs`）**：`kind: 'api'` 仅放行精确 HTTPS 同源、无片段的三条 Coremail XT5 `POST` 端点：`/coremail/s/json`（须带非空 `func`）、`/coremail/XT5/jsp/readMessage.jsp`（须带非空 `sid`）与 `/coremail/common/mbox/compose.jsp`（须带非空 `sid` 且 `func=mbox:compose`）；其余一律返回 `HTTP_INVALID_REQUEST`。
+- **受控 HTTP 代理白名单（`services/forge-desktop/src/coremail-http-proxy.mjs`）**：`kind: 'api'` 仅放行精确 HTTPS 同源、无片段、单值必选参数的三条 Coremail XT5 `POST` 端点：`/coremail/s/json`（须带单值非空 `func`）、`/coremail/XT5/jsp/readMessage.jsp`（须带单值非空 `sid`）与 `/coremail/common/mbox/compose.jsp`（须带单值非空 `sid` 且 `func=mbox:compose`），严格零跟跳；`kind: 'binary'` 仅放行四条 `GET` 端点：`/coremail/mbox-data`（`sid`/`mid`/`part`）、`/coremail/s`（`func=mbox:getMessageData` 且 `sid`/`mid`/`part`）、`/coremail/viewDownloadFile.jsp`（`sid`/`key`/`code`）与 `/coremail/downloadFile.jsp`（`key`/`code`），支持最多 `3` 跳同源非登录/非脚本路径重定向跟跳（拒绝 `;`、`//`、危险编码、`/coremail/s/*` 与非白名单 `*.jsp`）及按属性 `Set-Cookie` 合并回传，上限 `25 MB` / `60s` 并预检 `Content-Length`；其余一律返回 `HTTP_INVALID_REQUEST`。桌面壳控制器 `services/forge-desktop/src/shell/coremail-controller.mjs` 仅输出闭集 `func`、`redirectTarget`（绝不输出原始路径或 `;jsessionid`）与 `redirectHops` 脱敏日志。
 - **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 对接 DSH 唯一权威凭据接口 `resolve(ref)`、`set(ref, value)` 与 `unset(ref)`，将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt, ownerEmails? }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下；可选 `ownerEmails` 为 `1..16` 个规范化去重邮箱数组，缺失时保持向后兼容，非法值按 `schema-invalid` fail-closed 处理。缺失 `resolve`/`set` 接口、返回非字符串值、缺版本、未知版本、JSON 损坏或解密失败均 fail-closed 视为不可用，不自动清空已存凭据。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
 - **引用名不是访问控制**：`accountHash` 与引用名只做数据分区；同一 Host 进程的同权插件可通过共享 `ctx.credentials` 按引用名读取或覆盖该会话值。本设计保证 Client 渲染层、日志、审计、错误体与工具面不接触 `sid`/Cookie，不宣称对同权 Host 插件隔离；须在威胁模型中接受并复核该残余风险。
 - **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] }`。归属判定遍历全部权威邮箱属性（`var.email`、`var.primary_email`、`var.dn_email`、`var.dnemail`、`var.user_at_domain`、`var.mainEmail`、`var.primaryEmail`、`data.email`），任意一项规范化后与 `canonicalEmail` 精确相等即通过（支持工号推导的 `canonicalEmail` 命中 Coremail 工号目录邮箱 `dn_email` 并与拼音主邮箱共存），并收集全部同域权威地址为 `ownerEmails` 供 `reply_all` 与联系人排序排除本人多地址及匹配部门，严禁采信 `alt_email` 等非权威外部邮箱属性。全部缺失或均不一致时一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`；脱敏诊断事件仅记录命中的字段名或已返回字段名列表，不记录任何邮箱地址或凭据。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
 - **受控传输层与 XT5 协议适配（`src/transport/host-coremail.mjs`）**：
   - 所有 Coremail HTTP 请求统一在此发起，插件领域层、路由层、Client 渲染层、日志、审计与后续工具面严禁接触 `sid` 或 `cookieString`；
   - 强制锁死请求 Origin === `plugin.mail.webmailUrl` Origin；
-  - 严格禁止跟随跨域 `3xx` 重定向（遇登录页 HTML 或跨域跳转归类为 `SESSION_EXPIRED`）；
-  - 强制配置并发上限、请求超时与响应体字节上限；
+  - `probe`/`api` 严格禁止跟随 `3xx` 重定向；`binary` 仅在桌面代理内允许有界同源非登录/非脚本跟跳，遇 `suspect-auth` 时先经单飞 JSON `ping` 探活确认；仅 `AUTH_INTERACTIVE_REQUIRED` 触发 `SESSION_EXPIRED`，瞬时续期错误映射 `TRANSPORT_UNAVAILABLE` 且受连接代际保护避免反杀新会话；
+  - 强制配置并发上限（控制面/RPC 高优调度、直接槽位交接）、请求超时与响应体字节上限；
   - 遇明确 `api-rejected` 时经单飞锁触发一次 `mode: 'silent'` 刷新，刷新成功则**仅对幂等只读请求**（含 `readMessage.jsp`）重放一次；
   - **目录、列表与正文协议**：`syncFolders` 递归展开 `children`（收件箱子夹继承 `inbox` 角色）并将病毒文件夹 `id: 6` 归类为 `spam`；`syncMessages` 传入 `summaryWindowSize: 50` 与完整查询字段，规范化解析 `"Name <email>"` 地址列表、裸 CST 时间戳（`+08:00` → ISO UTC）与白名单头；`readMessage` 走 `POST /coremail/XT5/jsp/readMessage.jsp` 表单协议，`GET /messages/:id` 对空缓存行懒加载并经 `parse5` 清洗 HTML、`extractPlainTextFromHtml` 提取纯文本后落库缓存；`sync-runner` 冲突更新补齐发件人/时间/地址/头字段而不覆盖已缓存正文；
   - **两步投递（`DeliveryPort`）**：先 `POST /coremail/s/json?func=mbox:compose` 分配 `composeId`，再单次 `POST /coremail/common/mbox/compose.jsp?func=mbox:compose` 提交 `action: 'deliver'`；遇超时/断连/会话异常一律落 `sent_unknown`，绝不自动重投。

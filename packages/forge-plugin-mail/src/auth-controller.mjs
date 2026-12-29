@@ -32,6 +32,7 @@ export function createAuthStateController({
   let lastVerifiedAt = null;
   let revalidatingFromConnected = false;
   let authAttemptSeq = 0;
+  let connectionSeq = 0;
   let inFlightPromise = null;
   let restoreInFlight = null;
   let restoredAttemptedForKey = null;
@@ -43,6 +44,7 @@ export function createAuthStateController({
     lastVerifiedAt = null;
     revalidatingFromConnected = false;
     authAttemptSeq += 1;
+    connectionSeq += 1;
     inFlightPromise = null;
     restoreInFlight = null;
     restoredAttemptedForKey = null;
@@ -131,6 +133,7 @@ export function createAuthStateController({
           revalidatingFromConnected = false;
           state = 'connected';
           reason = null;
+          connectionSeq += 1;
           lastVerifiedAt = res.verifiedAt ?? toIsoUtc(clock());
           ensureAccountBinding(db, {
             accountId: identity.accountId,
@@ -221,6 +224,7 @@ export function createAuthStateController({
         if (loaded?.status === 'ok' && loaded.session) {
           state = 'connected';
           reason = null;
+          connectionSeq += 1;
           lastVerifiedAt = loaded.session.updatedAt ?? toIsoUtc(clock());
           ensureAccountBinding(db, {
             accountId: identity.accountId,
@@ -242,6 +246,9 @@ export function createAuthStateController({
 
   return {
     getAuthSnapshot,
+    getConnectionSeq() {
+      return connectionSeq;
+    },
     ensureRestored,
     startLogin,
     cancelLogin,
@@ -249,17 +256,22 @@ export function createAuthStateController({
       revalidatingFromConnected = false;
       state = 'connected';
       reason = null;
+      connectionSeq += 1;
       lastVerifiedAt = verifiedAt;
       onConnected();
     },
-    markSessionExpired() {
+    markSessionExpired({ expectedConnectionSeq } = {}) {
       if (state === 'authorizing') {
         revalidatingFromConnected = false;
+        return;
+      }
+      if (Number.isInteger(expectedConnectionSeq) && expectedConnectionSeq !== connectionSeq) {
         return;
       }
       revalidatingFromConnected = false;
       state = 'needs-login';
       reason = 'session-expired';
+      connectionSeq += 1;
       clearAllContactsCaches();
       onSessionExpired();
       onEvent({ type: 'coremail.auth.state', state, reason, code: 'SESSION_EXPIRED' });
@@ -267,6 +279,7 @@ export function createAuthStateController({
     markAccountMismatch() {
       revalidatingFromConnected = false;
       authAttemptSeq += 1;
+      connectionSeq += 1;
       inFlightPromise = null;
       state = 'unavailable';
       reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;

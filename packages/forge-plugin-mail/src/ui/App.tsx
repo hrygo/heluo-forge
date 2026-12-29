@@ -54,6 +54,22 @@ export interface AppProps {
   onOpenSettings?: () => void;
 }
 
+const SERVER_ACTIVE_JOB_STATES = new Set<SendJobSnapshot['state']>([
+  'pending_undo',
+  'ready',
+  'sending',
+  'sent_unknown',
+]);
+const NON_TERMINAL_JOB_STATES = new Set<SendJobSnapshot['state']>([
+  'pending_undo',
+  'ready',
+  'sending',
+]);
+
+function isServerActiveJob(job: SendJobSnapshot): boolean {
+  return SERVER_ACTIVE_JOB_STATES.has(job.state);
+}
+
 const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
   { keys: 'j / ↓', desc: '下一封邮件' },
   { keys: 'k / ↑', desc: '上一封邮件' },
@@ -256,11 +272,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   useAuthorizingPolling(auth?.state, store);
 
+  const sessionJobIdsRef = React.useRef<Set<string>>(new Set());
+  const jobsRef = React.useRef<SendJobSnapshot[]>(jobs);
+  jobsRef.current = jobs;
+
   // Clear in-memory message body & workspace lists when session expires or IAM is denied.
   React.useEffect(() => {
     if (!isConnected) {
       detailReqIdRef.current += 1;
       listReqIdRef.current += 1;
+      sessionJobIdsRef.current.clear();
       setSelectedId(null);
       setDetail(null);
       setMessages([]);
@@ -391,10 +412,59 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     void loadFolderMessages(activeFolderIdRef.current);
   }, [debouncedQuery, hasAttachmentOnly, isConnected, loadFolderMessages, priorityFilter, triageFilter, unreadOnly]);
 
+  const mergeActiveJobsFromServer = React.useCallback((
+    serverItems: SendJobSnapshot[],
+    { resolvedJobId }: { resolvedJobId?: string } = {},
+  ) => {
+    const filteredServer = serverItems.filter((j) => isServerActiveJob(j) && j.id !== resolvedJobId);
+    for (const item of filteredServer) {
+      if (NON_TERMINAL_JOB_STATES.has(item.state)) {
+        sessionJobIdsRef.current.add(item.id);
+      }
+    }
+    const serverIds = new Set(filteredServer.map((j) => j.id));
+    const vanishedNonTerminalIds = jobsRef.current
+      .filter((job) => (
+        !serverIds.has(job.id)
+        && job.id !== resolvedJobId
+        && sessionJobIdsRef.current.has(job.id)
+        && NON_TERMINAL_JOB_STATES.has(job.state)
+      ))
+      .map((job) => job.id);
+
+    setJobs((prev) => {
+      const keptSession = prev.filter((job) => (
+        !serverIds.has(job.id)
+        && job.id !== resolvedJobId
+        && sessionJobIdsRef.current.has(job.id)
+      ));
+      return [...filteredServer, ...keptSession];
+    });
+    for (const jobId of vanishedNonTerminalIds) {
+      void store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(jobId)}`).then((detailRes) => {
+        if (!detailRes.ok) return;
+        const settled = detailRes.data;
+        if (!sessionJobIdsRef.current.has(jobId)) return;
+        setJobs((prev) => prev.map((j) => (j.id === jobId ? { ...j, ...settled } : j)));
+      }).catch(() => {
+        // Ignore transient detail fetch failures during background refresh.
+      });
+    }
+  }, [store]);
+
+  const refreshActiveJobs = React.useCallback(async ({ resolvedJobId }: { resolvedJobId?: string } = {}): Promise<boolean> => {
+    const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5');
+    if (jRes.ok) {
+      mergeActiveJobsFromServer(jRes.data.items, { resolvedJobId });
+      return true;
+    }
+    return false;
+  }, [mergeActiveJobsFromServer, store]);
+
   const loadMailbox = React.useCallback(async (): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders'),
-      store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5'),
+      store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5'),
     ]);
     if (fRes.ok) {
       foldersRef.current = fRes.data.folders;
@@ -411,12 +481,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
       await loadFolderMessages(nextId);
-      if (jRes.ok) setJobs(jRes.data.items);
+      if (jRes.ok) mergeActiveJobsFromServer(jRes.data.items);
       return fRes.data.folders.length;
     }
     store.announce('文件夹加载失败，请稍后重试');
     return null;
-  }, [loadFolderMessages, store]);
+  }, [loadFolderMessages, mergeActiveJobsFromServer, store]);
 
   React.useEffect(() => {
     if (!isConnected) {
@@ -1453,13 +1523,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       <UnifiedBannerSlot items={banners} />
 
       <SendJobStatus
+        key={snap.bootstrap?.account?.accountId ?? 'none'}
         jobs={jobs}
         store={store}
         supportsSentLookup={snap.bootstrap?.capabilities?.supportsSentLookup}
-        onJobUpdated={(updated) => setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)))}
-        onJobResolved={async () => {
-          const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5');
-          if (jRes.ok) setJobs(jRes.data.items);
+        onJobUpdated={(updated) => {
+          if (NON_TERMINAL_JOB_STATES.has(updated.state)) {
+            sessionJobIdsRef.current.add(updated.id);
+          }
+          setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+        }}
+        onJobResolved={async (resolvedJob) => {
+          sessionJobIdsRef.current.delete(resolvedJob.id);
+          await refreshActiveJobs({ resolvedJobId: resolvedJob.id });
           setSyncVersion((v) => v + 1);
           void refreshDrafts();
           void store.refreshBootstrap();
@@ -1914,7 +1990,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             void store.refreshBootstrap();
           }}
           onJobCreated={(job) => {
-            setJobs((prev) => [job, ...prev]);
+            sessionJobIdsRef.current.add(job.id);
+            setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
             setSyncVersion((v) => v + 1);
             void store.refreshBootstrap();
           }}
@@ -1944,9 +2021,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
               );
               if (res.ok) {
-                const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?limit=5');
-                if (jRes.ok) setJobs(jRes.data.items);
-                else setJobs((prev) => prev.map((j) => (j.id === res.data.id ? { ...j, ...res.data } : j)));
+                sessionJobIdsRef.current.delete(res.data.id);
+                const refreshed = await refreshActiveJobs({ resolvedJobId: res.data.id });
+                if (!refreshed) {
+                  setJobs((prev) => prev.filter((j) => j.id !== res.data.id));
+                }
                 setSyncVersion((v) => v + 1);
                 await refreshDrafts();
                 void store.refreshBootstrap();

@@ -165,3 +165,118 @@ test('coremail-controller logs sanitized coremail.http events without leaking cr
     assets.cleanup();
   }
 });
+
+test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:getMessageData', async () => {
+  const assets = makeTempAssets({
+    webmailUrl: 'https://mail.corp.example',
+    emailDomain: 'corp.example',
+  });
+  try {
+    let served = null;
+    const logs = [];
+    const secretSid = 'SECRET_REDIR_SID_777';
+
+    createCoremailController({
+      electron: {
+        net: makeFakeNet((opts, req) => {
+          if (opts.url.includes('mid=login-redir')) {
+            req.emit('redirect', 302, 'GET', `https://mail.corp.example/coremail/index.jsp;jsessionid=SECRET_JSID_99?sid=${secretSid}`, {});
+            return;
+          }
+          if (opts.url.includes('mid=sensitive-path')) {
+            req.emit('redirect', 302, 'GET', `https://mail.corp.example/coremail/dl/tok123/2026薪酬.pdf;jsessionid=SECRET_JSID_88`, {});
+            return;
+          }
+          if (opts.url.includes('mid=hop1-then-login') && opts.url.includes('/coremail/mbox-data')) {
+            req.emit('redirect', 302, 'GET', '/coremail/dl/step1', {});
+            return;
+          }
+          if (opts.url.includes('/coremail/dl/step1')) {
+            req.emit('redirect', 302, 'GET', `/coremail/login.jsp;jsessionid=SECRET_JSID_77?sid=${secretSid}`, {});
+            return;
+          }
+          if (opts.url.includes('mid=cross-redir')) {
+            req.emit('redirect', 302, 'GET', `https://other.example/login?sid=${secretSid}`, {});
+            return;
+          }
+          if (opts.url.includes('mid=hop-ok') && opts.url.includes('/coremail/mbox-data')) {
+            req.emit('redirect', 302, 'GET', `/coremail/s?func=mbox%3AgetMessageData&sid=${secretSid}&mid=hop-ok&part=2`, {});
+            return;
+          }
+          const resp = new EventEmitter();
+          resp.statusCode = 200;
+          resp.headers = { 'content-type': 'image/png' };
+          req.emit('response', resp);
+          resp.emit('data', Buffer.from([1, 2, 3]));
+          resp.emit('end');
+        }),
+      },
+      coremailChannel: {
+        serve(svc) { served = svc; },
+      },
+      getVerifiedAssets: () => ({
+        verify: async () => ({ directory: assets.dir }),
+      }),
+      getOwnerWindow: () => null,
+      platform: 'darwin',
+      log: {
+        info(name, detail) { logs.push({ name, detail }); },
+      },
+    });
+
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=login-redir&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=sensitive-path&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=hop1-then-login&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=cross-redir&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=hop-ok&part=2`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/s?func=mbox%3AgetMessageData&sid=${secretSid}&mid=direct&part=2`,
+    });
+
+    const httpLogs = logs.filter((l) => l.name === 'coremail.http');
+    assert.equal(httpLogs.length, 6);
+    assert.equal(httpLogs[0].detail.func, 'bin:mbox-data');
+    assert.equal(httpLogs[0].detail.status, 302);
+    assert.equal(httpLogs[0].detail.redirectTarget, 'same-origin:login-or-auth');
+    assert.equal(httpLogs[1].detail.redirectTarget, 'same-origin:other');
+    assert.equal(httpLogs[2].detail.status, 302);
+    assert.equal(httpLogs[2].detail.redirectHops, 1);
+    assert.equal(httpLogs[2].detail.redirectTarget, 'same-origin:login-or-auth');
+    assert.equal(httpLogs[3].detail.redirectTarget, 'cross-origin');
+    assert.equal(httpLogs[4].detail.status, 200);
+    assert.equal(httpLogs[4].detail.redirectHops, 1);
+    assert.equal(httpLogs[5].detail.func, 'bin:getMessageData');
+
+    const dumped = JSON.stringify(logs);
+    assert.ok(!dumped.includes(secretSid));
+    assert.ok(!dumped.includes('SECRET_JSID'));
+    assert.ok(!dumped.includes('tok123'));
+    assert.ok(!dumped.includes('薪酬'));
+    assert.ok(!dumped.includes('other.example'));
+    assert.ok(!dumped.includes('mail.corp.example'));
+  } finally {
+    assets.cleanup();
+  }
+});

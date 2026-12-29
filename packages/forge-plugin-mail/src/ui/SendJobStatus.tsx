@@ -120,6 +120,11 @@ export function SendJobStatus({
   const prevStateByJobRef = React.useRef<Map<string, SendJobSnapshot['state']>>(new Map());
   const undoDurationRef = React.useRef<Map<string, number>>(new Map());
 
+  const dismissJob = React.useCallback((jobId: string) => {
+    if (!jobId) return;
+    setDismissedIds((prev) => (prev.includes(jobId) ? prev : [...prev, jobId]));
+  }, []);
+
   React.useEffect(() => {
     const prevMap = prevStateByJobRef.current;
     for (const job of jobs) {
@@ -194,7 +199,8 @@ export function SendJobStatus({
   const visibleJobs = jobs.filter((j) => !dismissedIds.includes(j.id));
   const prioritized = [
     ...visibleJobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
-    ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state)),
+    ...visibleJobs.filter((j) => j.state === 'sent_unknown'),
+    ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state) && j.state !== 'sent_unknown'),
   ];
   const activeJobs = prioritized.slice(0, 3);
   if (activeJobs.length === 0) return null;
@@ -283,14 +289,20 @@ export function SendJobStatus({
       );
       if (res.ok) {
         setPendingResolve(null);
-        if (resolution === 'discard_draft') {
-          setDismissedIds((prev) => (prev.includes(job.id) ? prev : [...prev, job.id]));
-        }
+        dismissJob(job.id);
         onJobUpdated({ ...job, ...res.data });
         if (resolution === 'retry_edit' && typeof onDraftReopen === 'function') {
-          await onDraftReopen(job.draftId);
+          try {
+            await onDraftReopen(job.draftId);
+          } catch {
+            // Keep announcement visible even if draft reopen fails; user can retry from DraftsPanel.
+          }
         }
-        await onJobResolved?.({ ...job, ...res.data }, resolution);
+        try {
+          await onJobResolved?.({ ...job, ...res.data }, resolution);
+        } catch {
+          // Keep announcement visible if follow-up refresh fails.
+        }
         const msg = resolution === 'mark_sent'
           ? '已人工标记为已发送'
           : resolution === 'discard_draft'
@@ -432,7 +444,7 @@ export function SendJobStatus({
                   className="fmail-btn fmail-btn-compact"
                   data-variant="ghost"
                   aria-label="关闭此条发送状态"
-                  onClick={() => setDismissedIds((prev) => (prev.includes(job.id) ? prev : [...prev, job.id]))}
+                  onClick={() => dismissJob(job.id)}
                 >
                   关闭
                 </button>

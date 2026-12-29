@@ -183,9 +183,13 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   if (typeof activeTransport?.ping === 'function' && typeof activeTransport?.renewSilent === 'function') {
+    let keepaliveConnectionSeq = null;
     keepaliveRunner = createKeepaliveRunner({
       intervalSec: rawConfig?.keepaliveIntervalSec,
       ping: () => {
+        keepaliveConnectionSeq = typeof authController.getConnectionSeq === 'function'
+          ? authController.getConnectionSeq()
+          : null;
         const live = resolveLiveIamAccount();
         if (!live || (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)) {
           return Promise.resolve({ status: 'api-rejected', code: 'SESSION_EXPIRED' });
@@ -207,7 +211,9 @@ export function apply(ctx, rawConfig = {}) {
         authController.markAccountMismatch();
       },
       onSessionExpired: () => {
-        authController.markSessionExpired();
+        authController.markSessionExpired(
+          Number.isInteger(keepaliveConnectionSeq) ? { expectedConnectionSeq: keepaliveConnectionSeq } : undefined,
+        );
       },
     });
   }
