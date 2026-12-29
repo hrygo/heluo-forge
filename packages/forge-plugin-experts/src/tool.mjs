@@ -23,6 +23,10 @@ export const EXPERT_TOOL_NAMES = Object.freeze({
 export const DEFAULT_WAITING_USER_NOTICE =
   'Expert task is waiting for additional user input. This notice is read-only; send an explicit follow-up to continue.';
 
+// Direct (non-native agentHooks) registration keeps the host-bound input
+// contract: the bridge handler consumes selectionToken + sessionId + taskText.
+// The native DSH adapter overrides this model-facing schema with its
+// selectionToken + optional contextSummary contract.
 const DELEGATE_INPUT_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,

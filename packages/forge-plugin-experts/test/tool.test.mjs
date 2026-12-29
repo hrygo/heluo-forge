@@ -320,6 +320,10 @@ test('apply() registers restricted expert tools when dispatchEnabled is true and
   assert.ok(registered.has(EXPERT_TOOL_NAMES.DELEGATE));
   assert.ok(registered.has(EXPERT_TOOL_NAMES.RESULT));
   assert.ok(registered.has(EXPERT_TOOL_NAMES.CANCEL));
+  const legacyDelegate = registered.get(EXPERT_TOOL_NAMES.DELEGATE);
+  assert.deepEqual([...legacyDelegate.inputSchema.required].sort(), ['selectionToken', 'sessionId', 'taskText']);
+  assert.equal(legacyDelegate.inputSchema.properties.contextSummary, undefined);
+  assert.equal(typeof legacyDelegate.handler, 'function');
 
   await effectCleanup();
   assert.equal(registered.size, 0);
@@ -521,24 +525,57 @@ async function nativeWiringHarness(context, { missing, dispatchEnabled = true } 
     agents.set(id, agent);
     return agent;
   }
-  async function delegate(agent) {
+  async function delegate(agent, { taskText = 'Approved task', contextSummary, priorEvents = [], messageId = 'message-1' } = {}) {
     const resolved = await host.scope.resolveForRequest();
     const preference = await host.preferences.get({ scope: resolved, scopeEpoch: resolved.scopeEpoch, expertId: 'expert-1', authContinuityDigest: 'continuity-1' });
     if (!preference.enabled) {
       await host.preferences.setEnabled({ scope: resolved, scopeEpoch: resolved.scopeEpoch, expertId: 'expert-1', enabled: true, editToken: preference.editToken });
     }
-    const taskText = 'Approved task';
+    for (const event of priorEvents) await listeners.get('session/event')(agent.session, event);
     const picked = await host.selection.prepare({ sessionId: agent.id, expertId: 'expert-1', taskText, scopeEpoch: resolved.scopeEpoch });
-    const messages = [{ id: 'message-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: encodeNativeSelection({ ...picked, taskText }) }] }];
+    const message = { id: messageId, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: encodeNativeSelection({ ...picked, taskText }) }] };
+    const messages = [message];
     const signal = new AbortController().signal;
     await listeners.get('agent/pre-step')({ agent, turn: 1, step: 1, messages, signal }, async () => ({ kind: 'enter', messages }));
-    const receipt = await registered.get('forge_experts_delegate').execute({ selectionToken: picked.selectionToken, taskPrompt: taskText }, { agent, signal });
+    await listeners.get('session/event')(agent.session, { type: 'user/message', data: message });
+    const delegateArgs = { selectionToken: picked.selectionToken, ...(contextSummary === undefined ? {} : { contextSummary }) };
+    const receipt = await registered.get('forge_experts_delegate').execute(delegateArgs, { agent, signal });
     await listeners.get('session/event')(agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
     return receipt;
   }
   return { host, agents, registered, services, policyCalls, sends, createAgent, delegate, routeActive: () => routeActive,
     switchEmployee(subject) { scope = { ...scope, subject }; } };
 }
+
+test('native delegate sends the user original verbatim plus optional context_summary without adding Delegra fields', async (context) => {
+  const h = await nativeWiringHarness(context);
+  const agent = await h.createAgent('session-1');
+  const priorEvents = [
+    { seq: 0, type: 'user/message', data: { id: 'old-user', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '此前决定：不投高风险产品。' }] } },
+    { seq: 1, type: 'assistant/message', data: { turn: 1, step: 1, message: { id: 'old-assistant', role: 'assistant', content: [{ type: 'text', text: '已确认风险偏好为稳健。' }] } } },
+  ];
+  await h.delegate(agent, { taskText: '请给出80万元的短期建议', contextSummary: '用户风险偏好稳健，此前决定不投高风险产品。', priorEvents });
+  assert.equal(h.sends.length, 1);
+  const sent = h.sends[0];
+  assert.ok(sent.taskText.startsWith('请给出80万元的短期建议\n\n<context_summary read_only="true">\n'));
+  assert.ok(sent.taskText.endsWith('\n</context_summary>'));
+  assert.match(sent.taskText, /用户风险偏好稳健/u);
+  assert.equal(Object.hasOwn(sent, 'contextSummary'), false);
+  assert.equal(Object.hasOwn(sent, 'taskPrompt'), false);
+  assert.deepEqual(Object.keys(sent).sort(), [
+    'delegationScope', 'expertId', 'originSessionRef', 'payloadDigest', 'requestId', 'reuseRefs', 'scope', 'taskText',
+  ]);
+});
+
+test('native delegate drops contextSummary when no background material exists or current message only is requested', async (context) => {
+  for (const taskText of ['没有历史材料', '仅当前消息，不用历史']) {
+    const h = await nativeWiringHarness(context);
+    const agent = await h.createAgent(`session-${taskText}`);
+    await h.delegate(agent, { taskText, contextSummary: '不应被附加的摘要' });
+    assert.equal(h.sends.length, 1);
+    assert.equal(h.sends[0].taskText, taskText);
+  }
+});
 
 test('same native chat after IAM switch requires fresh preferences and rejects previous employee followup', async (context) => {
   const h = await nativeWiringHarness(context);

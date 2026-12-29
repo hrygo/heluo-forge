@@ -10,13 +10,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { computeCanonicalDigest } from './digest.mjs';
 import { ExpertsError } from './errors.mjs';
+import { MAX_TASK_TEXT_CHARS, isValidExpertTaskText } from './context.mjs';
 
 export const REQUEST_CORRELATIONS_DOMAIN_NAME = 'forge_experts_requests';
 export const REQUEST_CORRELATIONS_DOMAIN_VERSION = 1;
 export const REQUEST_CORRELATIONS_TABLE = 'correlations';
 export const REQUEST_PENDING_INDEX_TABLE = 'pending_index';
 
-const MAX_TASK_TEXT_CHARS = 32_000;
 const MAX_REUSE_REFS = 20;
 const MAX_PENDING_INDEX_IDS = 100;
 const VALID_CORRELATION_STATUSES = new Set([
@@ -640,7 +640,7 @@ export function createDispatchService(ports) {
     });
   }
 
-  async function dispatchTask(rawInput, { signal, taskPrompt, continuation } = {}) {
+  async function dispatchTask(rawInput, { signal, finalTaskText, continuation, disableHistory = false } = {}) {
     if (!ports.isDispatchEnabled?.()) {
       throw new ExpertsError('EXPERT_DISPATCH_DISABLED', 'Expert dispatch is disabled');
     }
@@ -651,11 +651,11 @@ export function createDispatchService(ports) {
     const input = parsed.data;
 
     const scope = await ports.resolveScope();
-    const send = () => dispatchSelected(input, scope, signal, taskPrompt, continuation);
+    const send = () => dispatchSelected(input, scope, signal, finalTaskText, continuation, disableHistory);
     return ports.runBoundDelegation ? ports.runBoundDelegation(input.selectionToken, send) : send();
   }
 
-  async function dispatchSelected(input, scope, signal, taskPrompt, continuation) {
+  async function dispatchSelected(input, scope, signal, finalTaskText, continuation, disableHistory = false) {
     const startEpoch = scope.scopeEpoch;
 
     // 1. Consume single-use selection binding (verifies scope, session, expiry, and draft digest).
@@ -669,19 +669,23 @@ export function createDispatchService(ports) {
       reuseRefs: input.reuseRefs,
     });
 
-    // Verify the original draft first. Hash, review and send the exact same
-    // host-supplied prompt. HTTP clients cannot set this out-of-band option.
-    if (taskPrompt !== undefined) {
-      if (!ports.runBoundDelegation || typeof taskPrompt !== 'string' || !taskPrompt.trim()
-        || taskPrompt.length > MAX_TASK_TEXT_CHARS) {
-        throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Invalid expert task prompt');
+    // Verify the original draft first. The host may only send the bound user
+    // original plus an optional read-only context_summary block; no model-authored
+    // replacement prompt is accepted. HTTP clients cannot set this out-of-band option.
+    if (finalTaskText !== undefined) {
+      if (!ports.runBoundDelegation || typeof finalTaskText !== 'string'
+        || finalTaskText.length > MAX_TASK_TEXT_CHARS
+        || !isValidExpertTaskText(binding.taskText ?? input.taskText, finalTaskText, {
+          selectionToken: binding.selectionToken,
+        })) {
+        throw new ExpertsError('EXPERT_REQUEST_INVALID', 'Invalid expert task text');
       }
-      input = { ...input, taskText: taskPrompt };
+      input = { ...input, taskText: finalTaskText };
     }
 
     // Only the host may attach prior receipts. Bind them to the outbound
     // policy decision and digest without changing the employee's draft.
-    if (ports.runBoundDelegation && input.reuseRefs.length === 0 && binding.sessionId) {
+    if (ports.runBoundDelegation && !disableHistory && input.reuseRefs.length === 0 && binding.sessionId) {
       const history = [...taskContextById.values()].filter((entry) =>
         entry.originSessionRef === binding.sessionId &&
         entry.expertId === binding.expertId &&

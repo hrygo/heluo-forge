@@ -6,6 +6,7 @@ import { createExpertsHost } from '../src/index.mjs';
 import { API_PREFIX, REQUEST_HEADER, createExpertsRoutes } from '../src/routes.mjs';
 import { ExpertsError } from '../src/errors.mjs';
 import { createDispatchService } from '../src/dispatch.mjs';
+import { CONTEXT_SUMMARY_PREFIX, CONTEXT_SUMMARY_SUFFIX } from '../src/context.mjs';
 
 async function executionGateHarness(t, executeEgress, overrides = {}) {
   const storage = createMemoryStorage();
@@ -2688,4 +2689,32 @@ test('LOCKED_BOUND turn 2+ follow-up enforces Forge Policy decideEgress and HITL
   assert.equal(denied.status, 403);
   assert.equal(denied.body.error.code, 'EXPERT_POLICY_DENIED');
   assert.equal(h.followupCalls.length, 1);
+});
+
+
+test('host final task text accepts only original or original plus read-only summary and disableHistory skips auto reuseRefs', async (t) => {
+  const delivered = [];
+  const host = await executionGateHarness(t, async (_, operation) => operation(() => {}), {
+    runBoundDelegation: (_, send) => send(),
+    consumeSelection: () => ({ expertId: 'expert-1', delegationScope: 'project-1', sessionId: 'session-1',
+      taskText: 'Approved task', selectionToken: 'selection-1', reuseRefs: [] }),
+    createDelegraTask: async (input) => {
+      delivered.push(input);
+      return { taskId: 'task_' + String(delivered.length).padStart(16, '0'), status: 'accepted' };
+    },
+    getDelegraTask: async ({ taskId }) => ({ taskId, status: 'completed', runGeneration: 1 }),
+  });
+  const composed = `Approved task${CONTEXT_SUMMARY_PREFIX}背景摘要${CONTEXT_SUMMARY_SUFFIX}`;
+  await host.send({ finalTaskText: composed });
+  assert.equal(delivered.at(-1).taskText, composed);
+  assert.equal(delivered.at(-1).reuseRefs.length, 0);
+
+  await assert.rejects(() => host.send({ finalTaskText: '模型改写的任务' }), { code: 'EXPERT_REQUEST_INVALID' });
+  assert.equal(delivered.length, 1);
+
+  await host.send();
+  assert.deepEqual(delivered.at(-1).reuseRefs, ['dsh-turn:task_0000000000000001']);
+  await host.send({ disableHistory: true });
+  assert.equal(delivered.at(-1).taskText, 'Approved task');
+  assert.deepEqual(delivered.at(-1).reuseRefs, []);
 });
