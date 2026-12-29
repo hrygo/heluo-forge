@@ -31,9 +31,15 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
     }
   }
 
-  function hostLoaded({ hostModuleLoadMs, compileCacheEnabled }) {
+  function hostLoaded({ hostModuleLoadMs, compileCacheEnabled, hostProcessInitMs, hostHookSetupMs }) {
     timings.hostModuleLoadMs = hostModuleLoadMs;
     timings.compileCacheEnabled = compileCacheEnabled;
+    if (Number.isSafeInteger(hostProcessInitMs) && hostProcessInitMs >= 0) {
+      timings.hostProcessInitMs = hostProcessInitMs;
+    }
+    if (Number.isSafeInteger(hostHookSetupMs) && hostHookSetupMs >= 0) {
+      timings.hostHookSetupMs = hostHookSetupMs;
+    }
   }
 
   /** First time the window was shown, measured from process start. */
@@ -55,7 +61,8 @@ export function createStartupTiming({ log, elapsedMs, envSource, telemetry }) {
       firstRunMs, verifyMs, assetsVerifyMs, updateCheckMs, runtimeMs, loadMs,
       cliPrepareMs: timings.cliPrepareMs, treeHashMs: timings.treeHashMs,
       hostVersionMs: timings.hostVersionMs, dumpConfigMs: timings.dumpConfigMs,
-      orphanReclaimMs: timings.orphanReclaimMs, hostModuleLoadMs: timings.hostModuleLoadMs,
+      orphanReclaimMs: timings.orphanReclaimMs, hostProcessInitMs: timings.hostProcessInitMs,
+      hostHookSetupMs: timings.hostHookSetupMs, hostModuleLoadMs: timings.hostModuleLoadMs,
       compileCacheEnabled: timings.compileCacheEnabled,
       verifyWaitMs: timings.verifyWaitMs, hostSpawnMs: timings.hostSpawnMs,
       hostReadyMs: timings.hostReadyMs, handoffMs: timings.handoffMs,

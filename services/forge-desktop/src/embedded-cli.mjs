@@ -59,12 +59,15 @@ export async function runEmbeddedCli({
   // Before any of dsh is linked. A builtin's named exports are bound to the
   // functions an importer finds at that moment, so a runtime loaded from inside
   // the archive must have the physical path layer in place first.
+  const hostProcessInitMs = Math.max(0, Math.round(process.uptime() * 1000));
+  const hookStart = performance.now();
   const archiveRoot = archiveRootOf(dshEntry);
   if (archiveRoot !== null) install({ archiveRoot });
   const resolvedResources = resourcesPath ?? (archiveRoot !== null ? dirname(archiveRoot) : process.resourcesPath);
   if (typeof resolvedResources === 'string' && resolvedResources !== '') {
     installOfficeEngine({ resourcesPath: resolvedResources });
   }
+  const hostHookSetupMs = Math.max(0, Math.round(performance.now() - hookStart));
   const loadStart = performance.now();
   const entry = await load(dshEntry);
   // The pinned entry can load in under one millisecond. The imports inside
@@ -74,7 +77,7 @@ export async function runEmbeddedCli({
   const options = { packageManager: packageManagerFor({ nodeEntry, pnpmEntry }) };
   if (process.argv[2] !== '--heluo-verify') {
     if (ipc.connected && process.argv[2] === '--profile' && process.argv.includes('--no-open')) {
-      const enabled = reportHostStartup(ipc, hostModuleLoadUs);
+      const enabled = reportHostStartup(ipc, hostModuleLoadUs, { hostProcessInitMs, hostHookSetupMs });
       if (process.platform === 'win32' && enabled) {
         const detach = listenForCacheFlush(ipc);
         try { return await entry.runCli(options); } catch (error) { detach(); throw error; }

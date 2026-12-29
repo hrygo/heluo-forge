@@ -53,7 +53,10 @@ test('Host timing IPC accepts only bounded measurements once and drops untrusted
   const received = [];
   const capture = fields => received.push(fields);
   observeHostStartup(child, capture, capture);
-  const loaded = { channel: 'heluo-compile-cache/1', type: 'module-loaded', compileCacheEnabled: true, hostModuleLoadUs: 345, path: 'ignored' };
+  const loaded = {
+    channel: 'heluo-compile-cache/1', type: 'module-loaded',
+    compileCacheEnabled: true, hostModuleLoadUs: 345, hostProcessInitMs: 120, hostHookSetupMs: 4, path: 'ignored',
+  };
   const flushed = { channel: loaded.channel, type: 'cache-flushed', status: 'ok', cacheFlushMs: 9, path: 'ignored' };
   child.emit('message', { ...loaded, channel: 'other' });
   child.emit('message', { ...loaded, compileCacheEnabled: 'yes' });
@@ -62,10 +65,13 @@ test('Host timing IPC accepts only bounded measurements once and drops untrusted
   child.emit('message', { ...flushed, status: 'arbitrary text' });
   assert.deepEqual(received, []);
   for (const message of [loaded, loaded, flushed, flushed]) child.emit('message', message);
-  assert.deepEqual(received, [{ compileCacheEnabled: true, hostModuleLoadMs: 0.345 }, { status: 'ok', cacheFlushMs: 9 }]);
+  assert.deepEqual(received, [
+    { compileCacheEnabled: true, hostModuleLoadMs: 0.345, hostProcessInitMs: 120, hostHookSetupMs: 4 },
+    { status: 'ok', cacheFlushMs: 9 },
+  ]);
   assert.equal(child.listenerCount('message'), 0);
   observeHostStartup(child, capture, capture);
-  child.emit('message', { ...loaded, compileCacheEnabled: false });
+  child.emit('message', { ...loaded, compileCacheEnabled: false, hostProcessInitMs: -5, hostHookSetupMs: 'bad' });
   assert.deepEqual(received.at(-1), { compileCacheEnabled: false, hostModuleLoadMs: 0.345 });
   assert.equal(child.listenerCount('message'), 0);
   observeHostStartup(child, capture, capture);
