@@ -13,7 +13,7 @@
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-29 |
 | 门禁 | 修改取值入口、发布配置文档、仓库构建配置文件 `deploy/build.json`、统一配置文件的结构、安装器的预置步骤或底座公布命名空间的方式时对照复核；各环节是否已实现以[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)为准 |
 
 > 编制依据：2026-12-10 与 2026-12-11 对统一构建、员工安装器、桌面壳、站点包构建、企业底座、IAM、小原插件与凭据存储的现行代码的核验。取值入口只有 GitHub CI、没有发布机，以及所有扩展都依赖企业底座，是项目负责人 2026-12-10 确认的；取值入口是环境里的一个 Secret、一份 JSON 文档，桌面扩展开关并入，是项目负责人 2026-12-13 确认的（[#783](https://github.com/hrygo/heluo-forge/issues/783)，[ADR-39](platform-architecture.md#14-架构决策记录)）；文档分 `common` 与 `plugin` 两部分、每个命名空间在所属部分里有一段、段里按路径写取值，是项目负责人 2026-12-14 确认的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；插件的段直接用这份 JSON 传递、去掉各分组里的 `secrets` 后原样进统一配置文件，是项目负责人同日裁定的；密钥只写在所属分组的 `secrets` 里、引用名由路径推出，是同日裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；发布配置键只以它在文档里的路径为名、没有 `HELUO_` 键名，文档的形状由入库的 JSON Schema 给出，是项目负责人 2026-12-15 裁定的（[#966](https://github.com/hrygo/heluo-forge/issues/966)）；除企业底座外随包交付的插件都归桌面扩展、终端资产只含企业底座、密钥只随包交付，是项目负责人 2026-12-13 裁定的（[#955](https://github.com/hrygo/heluo-forge/issues/955)、[#956](https://github.com/hrygo/heluo-forge/issues/956)，[ADR-40](platform-architecture.md#14-架构决策记录)）；哪些包进最终员工包不再由 CI 的文档决定、改由仓库的配置文件给出，是项目负责人 2026-12-16 裁定的（[#1042](https://github.com/hrygo/heluo-forge/issues/1042)，[ADR-41](platform-architecture.md#14-架构决策记录)），文件是 `deploy/build.json`、各扩展适用的网络一并移入，是随 ADR-41 落地的解读；列表没列的扩展，它在文档里的键不交付也不报错，是项目负责人 2026-12-16 确认的；独立制包器与本机专用的配置入口退役、不设读合成取值的 CI 演练入口，制包只经统一构建并以 `--config-json` 读文档，是项目负责人 2026-12-19 裁定的（[#901](https://github.com/hrygo/heluo-forge/issues/901)）。各环节已有的证据见[企业配置声明与读取机制 §9](enterprise-config.md#9-实现状态)。发布工作流没有带这些改动实跑，目标机的安装、首启与首次企业登录未验证。
@@ -363,7 +363,7 @@ IAM 的非密钥键落进 `config.iam`，字段名与 IAM 插件的配置字段�
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `skills-manager`）：4 个连接键进统一配置文件，4 个账号密码进密钥清单 |
 | `packageSources` | 无 | 4 | 进，只供安装器；在文档的 `common` 部分，段名是 `packageSources`，必填并要求 `common.networkZones` |
 | `docs` | `@heluo/forge-plugin-wps` | 6 | 两网各自的站点和应用标识进统一配置文件，两个应用密钥进密钥清单 |
-| `meeting` | `@heluo/forge-plugin-meeting` | 1 | 可选：会议服务的根地址进统一配置文件，两个网络同一个地址；插件不需要密钥 |
+| `meeting` | `@heluo/forge-plugin-meeting` | 1 | 必填（仓库构建配置文件已列出该插件并默认禁用）：会议服务的根地址进统一配置文件，两个网络同一个地址；插件不需要密钥 |
 | `runtimeDependencies` | `@heluo/forge-enterprise-bundle` | 2 | 两网的托管依赖包名映射进统一配置文件 |
 | `build` | 无 | 13 | 不进：构建自身的输入 6 个在文档里（许可、4 个原版资产键与 1 个构建专用只读令牌，其中后五项只在列出 `forge-plugin-ppt-report` 时必填，令牌不随包交付）；扩展列表、禁用列表与区域键 7 个在仓库的构建配置文件 `deploy/build.json`，写进员工包清单的行 |
 

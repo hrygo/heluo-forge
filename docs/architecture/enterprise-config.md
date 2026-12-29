@@ -83,7 +83,7 @@
 | `packageSources` | 无 | 4 | 终端取包的企业源：开发测试网与办公网各一个 npm 源与一个 Python 包索引，必填，并要求给出 `network` 的两个入口；不属于任何插件，只进统一配置文件的 `install.packageSources` |
 | `skillsManager` | `@heluo/forge-plugin-skills-manager` | 8 | 可选（文档段 `plugin.skills-manager`）：两个环境各 2 个非密钥连接键进统一配置文件，各 2 个只读账号密码进密钥清单 |
 | `docs` | `@heluo/forge-plugin-wps` | 6 | 两网各自的站点和应用标识进统一配置文件，两个应用密钥进密钥清单 |
-| `meeting` | `@heluo/forge-plugin-meeting` | 1 | 可选：会议服务的根地址进统一配置文件，两个网络同一个地址；插件不需要密钥 |
+| `meeting` | `@heluo/forge-plugin-meeting` | 1 | 必填（仓库构建配置文件已列出该插件并默认禁用）：会议服务的根地址进统一配置文件，两个网络同一个地址；插件不需要密钥 |
 | `runtimeDependencies` | `@heluo/forge-enterprise-bundle` | 2 | 两网的托管依赖包名映射进统一配置文件 |
 | `build` | 无 | 13 | 构建自身的输入由构建从发布配置文档读取：许可（普通配置）、PPT 汇报原版资产的仓库坐标与三个指针（私有配置）、构建专用只读令牌（`common.build.secrets.pptReportReadToken`，不随员工包交付）；后五项只在列出 `forge-plugin-ppt-report` 时必填。扩展列表、禁用列表与五个区域键从仓库的构建配置文件读取（`ci: false`），类别是普通配置；另有扩展登记表 |
 
@@ -94,7 +94,7 @@
 `packageSources` 同样不属于任何插件。它按网络分组，每组一个 `npmRegistry` 与一个 `pythonIndex`；四个键必填，因为每一份员工包都会装到这两个网络里的某一个。统一构建把两个网络的值原样写进统一配置文件的 `install.packageSources`；员工安装器在判定区域后取当前网络那一组，写进 profile 的 `.npmrc`、用户级 `~/.npmrc` 与 pip 的用户配置，见[安装期网络区域判定与消费机制 §5.5](network-zone.md#55-包源规则与包管理器配置)。文档给了它就必须给出 `network` 的两个入口，否则安装器选不出当前网络。它与 `pluginMarket` 无关：插件可以来自 npm，也可以不是。
 
 登录页显示名由桌面壳读取，所以归 `desktop`：它写在统一配置文件的 `config.desktop.presentation` 里，IAM 插件看不到这个键。员工包里的研发套件保持配置中性，企业底座没有 Gitee 行，所以没有 Gitee 的发布配置键。
-`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写实现它的包、它在员工包里的短名（角色）与能否限定网络，现在是研发套件、小原、技能管理器、专家、DOP 工作台、EGM、PPT 汇报、桌面右键菜单与云文档九项。哪些随包、哪些安装后不启用、各自适用哪个网络由仓库的构建配置文件 `deploy/build.json` 给出（`build.desktopExtensions`、`build.disabledExtensions`，以及可以限定网络的每个插件一个 `build.extensionZones.<插件目录名>`），不进 Secret 文档：它说明这个 tag 出什么包，随代码评审。构建配置文件按插件在 `packages/` 下的目录名称呼插件，目录名由包名去掉作用域得出；角色只是员工包清单的行与包内目录用的短名，写配置的人用不到它，包与角色的对应留在声明里。
+`build` 命名空间另有一张登记表 `extensions`：除企业底座外每个可随员工包交付的插件，即桌面扩展，每项写实现它的包、它在员工包里的短名（角色）与能否限定网络，现在是研发套件、小原、技能管理器、专家、DOP 工作台、EGM、PPT 汇报、桌面右键菜单、云文档、邮件与小原会议十一项。哪些随包、哪些安装后不启用、各自适用哪个网络由仓库的构建配置文件 `deploy/build.json` 给出（`build.desktopExtensions`、`build.disabledExtensions`，以及可以限定网络的每个插件一个 `build.extensionZones.<插件目录名>`），不进 Secret 文档：它说明这个 tag 出什么包，随代码评审。构建配置文件按插件在 `packages/` 下的目录名称呼插件，目录名由包名去掉作用域得出；角色只是员工包清单的行与包内目录用的短名，写配置的人用不到它，包与角色的对应留在声明里。
 
 ### 5.2 属性
 

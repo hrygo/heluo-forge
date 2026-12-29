@@ -32,7 +32,7 @@
     serverUrl: http://meeting.corp.example:3000
 ```
 
-本插件不需要密钥。它当前未列入 `deploy/build.json`：可以进包，但不随员工包交付。
+本插件不需要密钥。它列入 `deploy/build.json` 并默认禁用：随员工包交付、安装依赖但不启用，由管理员在内网手动开启；出包前必须给出 `plugin.meeting.serverUrl`。
 
 ## 开发
 

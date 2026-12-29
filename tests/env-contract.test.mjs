@@ -72,7 +72,7 @@ import { ENVIRONMENT_TOKEN_REFS } from '../packages/forge-plugin-xiaoyuan/src/co
 import { CONFIG_FIELDS } from '../packages/forge-core-iam/src/config.mjs';
 import { judgeReleaseConfiguration } from '../scripts/build-employee-package.mjs';
 import {
-  DOCS, MAIL, PACKAGE_SOURCES, VALUES, XIAOYUAN, XIAOYUAN_LISTED, withoutZoneMechanism,
+  DOCS, MAIL, MEETING, PACKAGE_SOURCES, VALUES, XIAOYUAN, XIAOYUAN_LISTED, withoutZoneMechanism,
 } from './support/employee-package-fixture.mjs';
 
 const REPO = fileURLToPath(new URL('../', import.meta.url));
@@ -138,7 +138,7 @@ const PPT_REPORT_SOURCE = Object.freeze({
  * against the checkout's list and no other, so this is every document a command accepts.
  */
 const acceptedOf = (extra = {}) => releaseDocumentOf({
-  ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...XIAOYUAN, ...DOCS, ...MAIL, ...PPT_REPORT_SOURCE, ...extra,
+  ...VALUES, 'common.build.publicLicense': 'UNLICENSED', ...ZONES, ...XIAOYUAN, ...DOCS, ...MAIL, ...MEETING, ...PPT_REPORT_SOURCE, ...extra,
 });
 
 /** The same document with one leaf added or replaced, at its path: `withLeaf(source, 'plugin.xiaoyuan.dev.secrets.pulsarToken', 'x')`. */
@@ -1434,7 +1434,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), source);
   assert.deepEqual(Object.keys(source), ['common', 'plugin']);
   assert.deepEqual(Object.keys(source.common), ['networkZones', 'packageSources', 'build']);
-  assert.deepEqual(Object.keys(source.plugin), ['iam', 'xiaoyuan', 'docs', 'mail']);
+  assert.deepEqual(Object.keys(source.plugin), ['iam', 'xiaoyuan', 'docs', 'mail', 'meeting']);
   // The job summary names the keys the document gave, at their paths, and none of their values.
   const text = readFileSync(summary, 'utf8');
   assert.match(text, /^## Release configuration\n/u);
@@ -1473,7 +1473,7 @@ test('staging reads the Secret, masks each value and writes the document for the
   });
   assert.equal(noticed.status, 0, noticed.stderr);
   const noticedText = readFileSync(leftSummary, 'utf8');
-  const notDelivered = [...devKeys, ...Object.keys(DOCS), ...Object.keys(MAIL), ...Object.keys(PPT_REPORT_SOURCE)];
+  const notDelivered = [...devKeys, ...Object.keys(DOCS), ...Object.keys(MAIL), ...Object.keys(MEETING), ...Object.keys(PPT_REPORT_SOURCE)];
   assert.match(noticedText, new RegExp(`\\nNot delivered, their extension not listed or limited to other networks: ${notDelivered.map((path) => path.replaceAll('.', '\\.')).join(', ')}\\.\\n`, 'u'));
   for (const value of Object.values(XIAOYUAN)) assert.equal(noticedText.includes(value), false, 'the summary names the keys left out, never a value');
 });

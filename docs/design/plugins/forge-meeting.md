@@ -6,15 +6,15 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-044 |
 | 文档名称 | 小原会议插件（@heluo/forge-plugin-meeting）详细设计 |
-| 版本 | V0.1.0 |
+| 版本 | V0.2.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
-| 门禁 | 设计：索引登记与评审；实机：已部署会议服务联调与三端桌面壳屏幕采集；发布：列入 `deploy/build.json` 与 `plugin.meeting.serverUrl` 取值（见 §11、§12） |
+| 最后更新 | 2026-12-29 |
+| 门禁 | 设计：索引登记与评审；实机：已部署会议服务联调与三端桌面壳屏幕采集；发布：`plugin.meeting.serverUrl` 取值与内网手动开启（见 §11、§12） |
 | 模块状态 | 可用（Host 与 Client 已实现，包内离线用例 89 项通过，引擎已对同源码会议服务在本机实测；已部署会议服务联调与三端桌面壳采集待验，见[小原会议实现与验证记录](../verification/forge-meeting.md)） |
 
 > 编制依据：目标宿主 DSH 以仓库根 `.dsh-version` 锁定的 `0.3.0-rc.2` 为准。2026-12-25 在同版本安装产物中核验了客户端注册面（`slots` 的 `main` 键控全幅面板、`sidebar.panellist` 列表项、`layout.selectPanel` 与 `panelInfo`）与页面内容安全策略（宿主前端与桌面壳均未设置，渲染端可直连内网会议服务）；Host 侧 `webServer.register`、`connection.admit` 与 `forgeEnterpriseBase` 的用法取自同版本已在用的下游插件（[小原AI助手通道](forge-xiaoyuan.md)、[云文档接入](forge-docs.md)）。会议服务协议取自已部署服务端的源码与现有网页端（Socket.IO 信令与 mediasoup SFU），未在真实服务上验证的部分登记于 §12。
@@ -255,7 +255,7 @@ flowchart TD
 - 图标 `icon.svg` 与品牌资产 `docs/assets/branding/cyber-long/components/forge-meeting-symbol-on-light.svg` 逐字节一致，由 `tests/brand-assets-closure.test.mjs` 校验。
 - `mediasoup-client` 直接依赖 `supports-color@10`，仓库其他依赖用的是 `@7`。pnpm 据此把打包工具链中 36 条依赖 `debug` 等包的快照从 `supports-color@7` 改记到 `@10` 下——这些包的版本没有变化，桌面打包脚本在 Node 24 下加载正常；`pnpm install --frozen-lockfile` 通过。
 - `cordis.patch.yml` 在源码树恒为中性（子行 `config: {}`）。统一构建只复制 `package.json` 的 `files` 并以 `npm pack --ignore-scripts` 打包，插件 `scripts` 不在出包时执行。
-- 扩展登记表（`services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS`）登记 `{ role: 'meeting', package: '@heluo/forge-plugin-meeting', zoneKey: true }`，并声明 `meeting` 命名空间的单键 `serverUrl`。**当前未列入 `deploy/build.json`**：插件可进包但不随员工包交付，是否随包由项目负责人决定（§12）。
+- 扩展登记表（`services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS`）登记 `{ role: 'meeting', package: '@heluo/forge-plugin-meeting', zoneKey: true }`，并声明 `meeting` 命名空间的单键 `serverUrl`。`deploy/build.json` 把它列入 `build.desktopExtensions` 与 `build.disabledExtensions`（项目负责人 2026-12-29 决定）：随员工包交付，安装器装入归档依赖但不写入 `dsh.profile.bundles`，安装后不启用；由项目负责人在内网手动开启。出包前 `plugin.meeting.serverUrl` 必须已有取值——默认禁用不免除必填，文档缺它时统一构建在第一次构建之前以 `CONFIG_INVALID` 停止。
 - 升级：替换安装包并重启 DSH；本插件无持久化数据，无迁移。
 - 回退：停用或卸载插件；进行中的会议随插件卸载而断开。
 
@@ -264,7 +264,6 @@ flowchart TD
 | 问题 | 需要谁回答 | 影响 |
 |---|---|---|
 | 已部署会议服务的地址与网络可达范围（开发测试网 / 办公网） | 项目负责人 / 会议服务运维 | 决定 `plugin.meeting.serverUrl` 的取值与是否限定网络；未定前只能在开发 profile 联调 |
-| 是否随员工包交付（列入 `deploy/build.json`） | 项目负责人 | 当前只登记不随包；列入后出包前必须填好 `serverUrl` |
 | 真实会议服务联调：两端互看共享、多人观看、房间满员、断线重连后的重新入会 | 目标环境验证人 | 离线用例以模拟信令与替身设备覆盖；实际 SFU 行为（编解码协商、ICE、码率）待实测 |
 | 传输层中断而信令未断（如服务端媒体端口不通）时的表现，以及是否需要插件自行重建传输 | 目标环境验证人 | 当前不单独监听传输状态，画面停住时需离开后重新加入；是否加自愈取决于真实服务上的复现结果 |
 | 会议服务端不校验身份 | 会议服务负责人 | 插件侧 IAM 门禁不构成服务端鉴权；如需服务端鉴权属服务端范围变更，不在本设计内 |
