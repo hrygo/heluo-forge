@@ -180,7 +180,19 @@ test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:g
       electron: {
         net: makeFakeNet((opts, req) => {
           if (opts.url.includes('mid=login-redir')) {
-            req.emit('redirect', 302, 'GET', `https://mail.corp.example/coremail/index.jsp?sid=${secretSid}`, {});
+            req.emit('redirect', 302, 'GET', `https://mail.corp.example/coremail/index.jsp;jsessionid=SECRET_JSID_99?sid=${secretSid}`, {});
+            return;
+          }
+          if (opts.url.includes('mid=sensitive-path')) {
+            req.emit('redirect', 302, 'GET', `https://mail.corp.example/coremail/dl/tok123/2026薪酬.pdf;jsessionid=SECRET_JSID_88`, {});
+            return;
+          }
+          if (opts.url.includes('mid=hop1-then-login') && opts.url.includes('/coremail/mbox-data')) {
+            req.emit('redirect', 302, 'GET', '/coremail/dl/step1', {});
+            return;
+          }
+          if (opts.url.includes('/coremail/dl/step1')) {
+            req.emit('redirect', 302, 'GET', `/coremail/login.jsp;jsessionid=SECRET_JSID_77?sid=${secretSid}`, {});
             return;
           }
           if (opts.url.includes('mid=cross-redir')) {
@@ -220,6 +232,16 @@ test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:g
     await served.httpRequest({
       kind: 'binary',
       method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=sensitive-path&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=hop1-then-login&part=1`,
+    });
+    await served.httpRequest({
+      kind: 'binary',
+      method: 'GET',
       url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=cross-redir&part=1`,
     });
     await served.httpRequest({
@@ -234,17 +256,24 @@ test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:g
     });
 
     const httpLogs = logs.filter((l) => l.name === 'coremail.http');
-    assert.equal(httpLogs.length, 4);
+    assert.equal(httpLogs.length, 6);
     assert.equal(httpLogs[0].detail.func, 'bin:mbox-data');
     assert.equal(httpLogs[0].detail.status, 302);
-    assert.equal(httpLogs[0].detail.redirectTarget, '/coremail/index.jsp');
-    assert.equal(httpLogs[1].detail.redirectTarget, 'cross-origin');
-    assert.equal(httpLogs[2].detail.status, 200);
+    assert.equal(httpLogs[0].detail.redirectTarget, 'same-origin:login-or-auth');
+    assert.equal(httpLogs[1].detail.redirectTarget, 'same-origin:other');
+    assert.equal(httpLogs[2].detail.status, 302);
     assert.equal(httpLogs[2].detail.redirectHops, 1);
-    assert.equal(httpLogs[3].detail.func, 'bin:getMessageData');
+    assert.equal(httpLogs[2].detail.redirectTarget, 'same-origin:login-or-auth');
+    assert.equal(httpLogs[3].detail.redirectTarget, 'cross-origin');
+    assert.equal(httpLogs[4].detail.status, 200);
+    assert.equal(httpLogs[4].detail.redirectHops, 1);
+    assert.equal(httpLogs[5].detail.func, 'bin:getMessageData');
 
     const dumped = JSON.stringify(logs);
     assert.ok(!dumped.includes(secretSid));
+    assert.ok(!dumped.includes('SECRET_JSID'));
+    assert.ok(!dumped.includes('tok123'));
+    assert.ok(!dumped.includes('薪酬'));
     assert.ok(!dumped.includes('other.example'));
     assert.ok(!dumped.includes('mail.corp.example'));
   } finally {

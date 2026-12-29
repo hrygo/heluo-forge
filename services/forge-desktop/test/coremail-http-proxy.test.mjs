@@ -520,14 +520,33 @@ test('coremail-http-proxy: kind=binary follows bounded same-origin non-login 302
     'finalTag=ok; Path=/',
   ]);
 
-  // Block cross-origin, login pages, non-HTTPS, loops, and >3 hops.
+  // Block cross-origin, login/auth/script pages, matrix params, encoded bypasses, non-HTTPS, loops, and >3 hops.
   const blockedTargets = [
     'https://evil.example/coremail/dl?part=2',
+    '//evil.example/coremail/dl?part=2',
+    ['https://', 'user', ':', 'pass', '@mail.corp.example/coremail/dl?part=2'].join(''),
+    `${BASE}/coremail/dl?part=2#frag`,
     `${BASE}/coremail/index.jsp`,
+    `${BASE}/coremail/index.jsp;jsessionid=SECRET`,
     `${BASE}/coremail/XT5/index.jsp?sid=s1`,
+    `${BASE}/coremail/XT5/index_cmxt50.jsp`,
+    `${BASE}/coremail/XT5/main.jsp`,
+    `${BASE}/coremail/XT5/jsp/readMessage.jsp?sid=s1`,
     `${BASE}/coremail/login.jsp`,
+    `${BASE}/coremail/cas_login.jsp`,
+    `${BASE}/coremail/auth/callback`,
+    `${BASE}/coremail/sso_login/step`,
+    `${BASE}/coremail/loginPage/step`,
+    `${BASE}/coremail//main.jsp`,
+    `${BASE}/coremail/%69ndex.jsp`,
+    `${BASE}/coremail/index.%6Asp`,
+    `${BASE}/coremail/%2e%2e/admin`,
+    '../login.jsp',
     `http://mail.corp.example/coremail/dl?part=2`,
     `${BASE}/coremail/s/json?func=mbox:listMessages`,
+    `${BASE}/coremail/s/json;x=1?func=mbox:listMessages`,
+    `${BASE}/coremail/s?func=user:logout&sid=s1`,
+    `${BASE}/coremail/s?func=mbox%3AgetMessageData&func=user%3Alogout&sid=s1`,
   ];
   for (const target of blockedTargets) {
     const blockedNet = createMockNet((req) => {
@@ -571,6 +590,107 @@ test('coremail-http-proxy: kind=binary follows bounded same-origin non-login 302
   assert.equal(manyRes.status, 302);
   assert.equal(manyRes.redirectHops, 3);
   assert.equal(manyNet.calls.length, 4);
+
+  // Redirect status 303/307/308, relative path without leading '/', single/mixed-case Set-Cookie,
+  // Max-Age=0 & expired Expires deletion, Domain/Path mismatch skip, and invalid control char skip.
+  const cookieEdgeNet = createMockNet((req, options) => {
+    if (options.url.startsWith(`${BASE}/coremail/mbox-data`)) {
+      req.emit(
+        'redirect',
+        307,
+        'GET',
+        's?func=mbox%3AgetMessageData&sid=s1&mid=m1&part=2',
+        {
+          'Set-Cookie': [
+            'keepMe=v2; Path=/coremail; Domain=corp.example',
+            'dropMaxAge=gone; Max-Age=0; Path=/',
+            'dropExp=old; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/',
+            'wrongPath=skip; Path=/other',
+            'wrongDomain=skip; Domain=other.example',
+            'badVal=a\x01b; Path=/',
+          ],
+        },
+      );
+      return;
+    }
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'image/png', 'Set-Cookie': 'finalOne=1; Path=/' };
+    req.emit('response', res);
+    res.emit('data', payload);
+    res.emit('end');
+  });
+  const cookieEdgeRes = await executeCoremailHttpRequest(
+    {
+      kind: 'binary',
+      method: 'GET',
+      url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`,
+      headers: { cookie: 'keepMe=v1; dropMaxAge=stay; dropExp=stay' },
+    },
+    { netModule: cookieEdgeNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(cookieEdgeRes.ok, true);
+  assert.equal(cookieEdgeRes.status, 200);
+  assert.equal(cookieEdgeRes.redirectHops, 1);
+  assert.equal(cookieEdgeNet.calls[1].req.headers.cookie, 'keepMe=v2');
+
+  // Hop 1 follows, hop 2 blocked by login check -> returns 302 with redirectHops: 1.
+  const hop2BlockNet = createMockNet((req, options) => {
+    if (options.url.startsWith(`${BASE}/coremail/mbox-data`)) {
+      req.emit('redirect', 303, 'GET', '/coremail/dl/part2', {});
+      return;
+    }
+    req.emit('redirect', 302, 'GET', '/coremail/index.jsp;jsessionid=SECRET', {});
+  });
+  const hop2BlockRes = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2` },
+    { netModule: hop2BlockNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(hop2BlockRes.ok, true);
+  assert.equal(hop2BlockRes.status, 302);
+  assert.equal(hop2BlockRes.redirectHops, 1);
+  assert.equal(hop2BlockNet.calls.length, 2);
+
+  // Abort on hop 2 cancels calls[1].req.
+  const ac = new AbortController();
+  const hop2AbortNet = createMockNet((req, options) => {
+    if (options.url.startsWith(`${BASE}/coremail/mbox-data`)) {
+      req.emit('redirect', 308, 'GET', '/coremail/dl/slow', {});
+      return;
+    }
+    queueMicrotask(() => ac.abort());
+  });
+  const hop2AbortRes = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2` },
+    { netModule: hop2AbortNet.netModule, allowedOrigin: BASE, signal: ac.signal },
+  );
+  assert.equal(hop2AbortRes.ok, false);
+  assert.equal(hop2AbortRes.code, COREMAIL_HTTP_CODES.ABORTED);
+  assert.equal(hop2AbortNet.calls.length, 2);
+  assert.equal(hop2AbortNet.calls[1].req.aborted, true);
+
+  // Content-Length pre-check rejects oversized attachments before buffering body.
+  const bigClNet = createMockNet((req) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.headers = { 'content-type': 'application/octet-stream', 'content-length': String(30 * 1024 * 1024) };
+    req.emit('response', res);
+  });
+  const bigClRes = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`, maxResponseBytes: 1024 * 1024 },
+    { netModule: bigClNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(bigClRes.ok, false);
+  assert.equal(bigClRes.code, COREMAIL_HTTP_CODES.RESPONSE_TOO_LARGE);
+  assert.equal(bigClNet.calls[0].req.aborted, true);
+
+  // HPP duplicate required query parameter rejected on initial request.
+  const hppRes = await executeCoremailHttpRequest(
+    { kind: 'binary', method: 'GET', url: `${BASE}/coremail/s?func=mbox%3AgetMessageData&func=other&sid=s1&mid=m1&part=2` },
+    { netModule: bigClNet.netModule, allowedOrigin: BASE },
+  );
+  assert.equal(hppRes.ok, false);
+  assert.equal(hppRes.code, COREMAIL_HTTP_CODES.INVALID_REQUEST);
 
   // Regression: kind=api strictly refuses to follow even same-origin non-login 302.
   const apiRedirectNet = createMockNet((req) => {

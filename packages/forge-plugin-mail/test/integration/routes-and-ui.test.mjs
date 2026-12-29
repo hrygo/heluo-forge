@@ -249,6 +249,18 @@ test('V1-M1-05: covers all 15 stable error codes and all 29 /mail/v1 endpoints w
     const activeAfterCancel = await invoke(mounted.handler, 'GET', '/send-jobs?activeOnly=1&limit=5');
     assert.equal(activeAfterCancel.status, 200);
     assert.equal(activeAfterCancel.body.items.some((j) => j.id === jobId), false);
+    const activeTrueAfterCancel = await invoke(mounted.handler, 'GET', '/send-jobs?activeOnly=true&limit=5');
+    assert.equal(activeTrueAfterCancel.status, 200);
+    assert.equal(activeTrueAfterCancel.body.items.some((j) => j.id === jobId), false);
+    const activeFalseAfterCancel = await invoke(mounted.handler, 'GET', '/send-jobs?activeOnly=0&limit=5');
+    assert.equal(activeFalseAfterCancel.status, 200);
+    assert.equal(activeFalseAfterCancel.body.items.some((j) => j.id === jobId), true);
+    const intersectCancelled = await invoke(mounted.handler, 'GET', '/send-jobs?activeOnly=1&state=cancelled');
+    assert.equal(intersectCancelled.status, 200);
+    assert.equal(intersectCancelled.body.items.length, 0);
+    const invalidState = await invoke(mounted.handler, 'GET', '/send-jobs?state=bogus');
+    assert.equal(invalidState.status, 400);
+    assert.equal(invalidState.body.error.code, 'INVALID_INPUT');
     const fullHistoryAfterCancel = await invoke(mounted.handler, 'GET', '/send-jobs');
     assert.equal(fullHistoryAfterCancel.status, 200);
     assert.equal(fullHistoryAfterCancel.body.items.some((j) => j.id === jobId), true);
@@ -601,6 +613,16 @@ test('SESSION_EXPIRED from protected API transitions Host auth state to needs-lo
     const recovered = await invoke(mounted.handler, 'GET', '/bootstrap');
     assert.equal(recovered.body.bound, true);
     assert.equal(recovered.body.auth.state, 'connected');
+
+    // Generation guard: stale SESSION_EXPIRED must not expire a newer connected session.
+    const seqBefore = mounted.authController.getConnectionSeq();
+    mounted.authController.markConnected('2026-12-29T12:00:00.000Z');
+    const seqAfter = mounted.authController.getConnectionSeq();
+    assert.ok(seqAfter > seqBefore);
+    mounted.authController.markSessionExpired({ expectedConnectionSeq: seqBefore });
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.auth.state, 'connected');
+    mounted.authController.markSessionExpired({ expectedConnectionSeq: seqAfter });
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.auth.state, 'needs-login');
   } finally {
     mounted.teardown();
   }

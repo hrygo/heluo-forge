@@ -88,6 +88,7 @@ export function createMailApiHandler({
   }
 
   return async function handleMailApi(req, res) {
+    let requestConnectionSeq = null;
     try {
       const rejected = connectionRejection(req, getConnection);
       if (rejected !== undefined) {
@@ -219,6 +220,9 @@ export function createMailApiHandler({
 
       // All remaining endpoints require a bound & connected account.
       const accountId = requireBoundAccount(identity);
+      requestConnectionSeq = typeof authController.getConnectionSeq === 'function'
+        ? authController.getConnectionSeq()
+        : null;
       const shared = {
         req,
         res,
@@ -252,8 +256,10 @@ export function createMailApiHandler({
         const mapped = toErrorResponse(new MailError('MAIL_NOT_BOUND', { details: { reason: 'account-mismatch' } }));
         return writeJson(res, mapped.status, mapped.body);
       }
-      if (error?.code === 'SESSION_EXPIRED') {
-        authController.markSessionExpired();
+      if (error?.code === 'SESSION_EXPIRED' && error?.staleSession !== true) {
+        authController.markSessionExpired(
+          Number.isInteger(requestConnectionSeq) ? { expectedConnectionSeq: requestConnectionSeq } : undefined,
+        );
       }
       const mapped = toErrorResponse(error);
       return writeJson(res, mapped.status, mapped.body);

@@ -25,12 +25,23 @@ function countRecipients(toJson, ccJson, bccJson) {
   return count;
 }
 
+export const ALL_SEND_JOB_STATES = Object.freeze([
+  'pending_undo',
+  'ready',
+  'sending',
+  'sent',
+  'cancelled',
+  'failed_known',
+  'expired_unsent',
+  'sent_unknown',
+]);
+
+// Matches listSendJobs ORDER BY priority and queryQuickSummary.activeJobs (single source of truth).
 export const ACTIVE_SEND_JOB_STATES = Object.freeze([
   'pending_undo',
   'ready',
   'sending',
   'sent_unknown',
-  'failed_known',
 ]);
 
 export function listSendJobs(db, { accountId, state = null, activeOnly = false, limit = 50, cursor = null }) {
@@ -41,7 +52,8 @@ export function listSendJobs(db, { accountId, state = null, activeOnly = false, 
   if (typeof state === 'string' && state !== '') {
     where += ' AND j.state = ?';
     params.push(state);
-  } else if (activeOnly === true) {
+  }
+  if (activeOnly === true) {
     where += ` AND j.state IN (${ACTIVE_SEND_JOB_STATES.map(() => '?').join(', ')})`;
     params.push(...ACTIVE_SEND_JOB_STATES);
   }

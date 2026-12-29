@@ -6,7 +6,9 @@ import { suggestRecipients } from '../domain/contacts-ranking.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from '../domain/drafts.mjs';
 import { syncOabContacts } from '../domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from '../domain/protected-recipients.mjs';
-import { cancelSendJob, getSendJob, listSendJobs, resolveSendJob } from '../domain/send-coordinator.mjs';
+import { ALL_SEND_JOB_STATES, cancelSendJob, getSendJob, listSendJobs, resolveSendJob } from '../domain/send-coordinator.mjs';
+
+const VALID_SEND_JOB_STATE_SET = new Set(ALL_SEND_JOB_STATES);
 import { cancelConfirmation, confirmSend, submitDraftSend } from '../domain/send-gate.mjs';
 import { reconcileSendJob } from '../domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from '../domain/settings.mjs';
@@ -160,11 +162,16 @@ export async function handleComposeSendRoutes({
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 50, min: 1, max: 100, field: 'limit' });
     const cursorRaw = rawUrl.searchParams.get('cursor');
     const cursor = cursorRaw === null ? null : String(parseNonNegativeIntParam(cursorRaw, { fallback: 0, field: 'cursor' }));
+    const stateRaw = rawUrl.searchParams.get('state');
+    const state = typeof stateRaw === 'string' && stateRaw !== '' ? stateRaw : null;
+    if (state !== null && !VALID_SEND_JOB_STATE_SET.has(state)) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'state' } });
+    }
     const activeOnlyParam = rawUrl.searchParams.get('activeOnly');
     const activeOnly = activeOnlyParam === '1' || activeOnlyParam === 'true';
     writeJson(res, 200, listSendJobs(db, {
       accountId,
-      state: rawUrl.searchParams.get('state'),
+      state,
       activeOnly,
       limit,
       cursor,

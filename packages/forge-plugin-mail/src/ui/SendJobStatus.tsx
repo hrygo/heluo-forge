@@ -14,44 +14,6 @@ export interface SendJobStatusProps {
 
 const NON_TERMINAL_STATES = new Set<SendJobSnapshot['state']>(['pending_undo', 'ready', 'sending']);
 const DISMISSIBLE_STATES = new Set<SendJobSnapshot['state']>(['sent', 'cancelled', 'failed_known', 'expired_unsent']);
-const DISMISSED_JOBS_STORAGE_PREFIX = 'fmail_dismissed_send_jobs:';
-const MAX_PERSISTED_DISMISSED_JOBS = 50;
-
-function readAccountIdFromStore(store: MailSharedStore): string {
-  try {
-    const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId;
-    return typeof accountId === 'string' ? accountId.trim() : '';
-  } catch {
-    return '';
-  }
-}
-
-function readPersistedDismissedJobIds(accountId: string): string[] {
-  if (!accountId || typeof localStorage === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(`${DISMISSED_JOBS_STORAGE_PREFIX}${accountId}`);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
-      .slice(-MAX_PERSISTED_DISMISSED_JOBS);
-  } catch {
-    return [];
-  }
-}
-
-function writePersistedDismissedJobIds(accountId: string, ids: string[]): void {
-  if (!accountId || typeof localStorage === 'undefined') return;
-  try {
-    localStorage.setItem(
-      `${DISMISSED_JOBS_STORAGE_PREFIX}${accountId}`,
-      JSON.stringify(ids.slice(-MAX_PERSISTED_DISMISSED_JOBS)),
-    );
-  } catch {
-    // Ignore storage quota or sandbox access errors.
-  }
-}
 
 function jobTone(state: SendJobSnapshot['state']): 'success' | 'warn' | 'danger' | 'pending' {
   if (state === 'sent') return 'success';
@@ -143,13 +105,11 @@ export function SendJobStatus({
   onOpenSentFolder,
   onJobSettledSent,
 }: SendJobStatusProps) {
-  const accountId = readAccountIdFromStore(store);
   const [busyId, setBusyId] = React.useState<string | null>(null);
-  const [dismissedIds, setDismissedIds] = React.useState<string[]>(() => readPersistedDismissedJobIds(accountId));
+  const [dismissedIds, setDismissedIds] = React.useState<string[]>([]);
   const [reconcileReasonById, setReconcileReasonById] = React.useState<Record<string, string>>({});
   const [pendingResolve, setPendingResolve] = React.useState<{ jobId: string; resolution: SendJobResolution } | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
-  const prevAccountIdRef = React.useRef(accountId);
   const busyRef = React.useRef<string | null>(null);
   const jobsRef = React.useRef(jobs);
   jobsRef.current = jobs;
@@ -160,21 +120,10 @@ export function SendJobStatus({
   const prevStateByJobRef = React.useRef<Map<string, SendJobSnapshot['state']>>(new Map());
   const undoDurationRef = React.useRef<Map<string, number>>(new Map());
 
-  React.useEffect(() => {
-    if (prevAccountIdRef.current === accountId) return;
-    prevAccountIdRef.current = accountId;
-    setDismissedIds(readPersistedDismissedJobIds(accountId));
-  }, [accountId]);
-
   const dismissJob = React.useCallback((jobId: string) => {
     if (!jobId) return;
-    setDismissedIds((prev) => {
-      if (prev.includes(jobId)) return prev;
-      const next = [...prev, jobId].slice(-MAX_PERSISTED_DISMISSED_JOBS);
-      writePersistedDismissedJobIds(accountId, next);
-      return next;
-    });
-  }, [accountId]);
+    setDismissedIds((prev) => (prev.includes(jobId) ? prev : [...prev, jobId]));
+  }, []);
 
   React.useEffect(() => {
     const prevMap = prevStateByJobRef.current;
@@ -250,7 +199,8 @@ export function SendJobStatus({
   const visibleJobs = jobs.filter((j) => !dismissedIds.includes(j.id));
   const prioritized = [
     ...visibleJobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
-    ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state)),
+    ...visibleJobs.filter((j) => j.state === 'sent_unknown'),
+    ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state) && j.state !== 'sent_unknown'),
   ];
   const activeJobs = prioritized.slice(0, 3);
   if (activeJobs.length === 0) return null;
@@ -342,9 +292,17 @@ export function SendJobStatus({
         dismissJob(job.id);
         onJobUpdated({ ...job, ...res.data });
         if (resolution === 'retry_edit' && typeof onDraftReopen === 'function') {
-          await onDraftReopen(job.draftId);
+          try {
+            await onDraftReopen(job.draftId);
+          } catch {
+            // Keep announcement visible even if draft reopen fails; user can retry from DraftsPanel.
+          }
         }
-        await onJobResolved?.({ ...job, ...res.data }, resolution);
+        try {
+          await onJobResolved?.({ ...job, ...res.data }, resolution);
+        } catch {
+          // Keep announcement visible if follow-up refresh fails.
+        }
         const msg = resolution === 'mark_sent'
           ? '已人工标记为已发送'
           : resolution === 'discard_draft'

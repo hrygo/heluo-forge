@@ -683,18 +683,30 @@ test('EGM P1-1 & send-coordinator regressions: mark_sent evidence honesty, recon
     const idxTerm = listed.items.findIndex((i) => i.id === newerTerm.jobId);
     assert.ok(idxActive >= 0 && idxTerm >= 0 && idxActive < idxTerm, 'active/sent_unknown job must sort ahead of newer terminal sent job');
 
-    // listSendJobs({ activeOnly: true }) filters out terminal sent/cancelled/expired_unsent while keeping active/attention states.
+    // listSendJobs({ activeOnly: true }) uses the canonical 4-state active set and intersects with state.
     const failedJob = makeUnknown('k_active_failed', 'Failed known');
     const expiredJob = makeUnknown('k_expired_unsent', 'Expired unsent');
+    const readyJob = makeUnknown('k_active_ready', 'Ready job');
+    const sendingJob = makeUnknown('k_active_sending', 'Sending job');
+    const undoJob = makeUnknown('k_active_undo', 'Pending undo job');
     db.prepare("UPDATE mail_send_job SET state = 'failed_known' WHERE job_id = ?").run(failedJob.jobId);
     db.prepare("UPDATE mail_send_job SET state = 'expired_unsent' WHERE job_id = ?").run(expiredJob.jobId);
+    db.prepare("UPDATE mail_send_job SET state = 'ready' WHERE job_id = ?").run(readyJob.jobId);
+    db.prepare("UPDATE mail_send_job SET state = 'sending' WHERE job_id = ?").run(sendingJob.jobId);
+    db.prepare("UPDATE mail_send_job SET state = 'pending_undo' WHERE job_id = ?").run(undoJob.jobId);
     const activeOnlyList = listSendJobs(db, { accountId: 'acc_egm', activeOnly: true, limit: 20 });
     const activeOnlyIds = new Set(activeOnlyList.items.map((i) => i.id));
+    assert.equal(activeOnlyIds.has(undoJob.jobId), true);
+    assert.equal(activeOnlyIds.has(readyJob.jobId), true);
+    assert.equal(activeOnlyIds.has(sendingJob.jobId), true);
     assert.equal(activeOnlyIds.has(olderActive.jobId), true);
-    assert.equal(activeOnlyIds.has(failedJob.jobId), true);
+    assert.equal(activeOnlyIds.has(failedJob.jobId), false);
     assert.equal(activeOnlyIds.has(newerTerm.jobId), false);
     assert.equal(activeOnlyIds.has(discWithConf.jobId), false);
     assert.equal(activeOnlyIds.has(expiredJob.jobId), false);
+    // Intersection: state=sent + activeOnly=true must return empty instead of silently ignoring activeOnly.
+    const intersectList = listSendJobs(db, { accountId: 'acc_egm', state: 'sent', activeOnly: true, limit: 20 });
+    assert.equal(intersectList.items.length, 0);
     assert.equal(transport.getDeliveryCalls().length, 0);
   } finally {
     closeMailDatabase(db);
