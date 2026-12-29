@@ -1287,7 +1287,11 @@
           : '上次初始化未完成，需要清理后重装',
         summary: '点击「重置并重试」将自动备份旧配置并重新准备运行环境，不会删除你的个人文档和云端数据。',
       }],
-      ['retry-workspace', {
+      ['retry-workspace', code === 'WORKSPACE_FOUNDATION_UNVERIFIED' && reason && remedy ? {
+        label: '重试',
+        title: reason,
+        summary: remedy,
+      } : {
         label: '重试',
         title: '工作台没能打开',
         summary: code === 'WORKSPACE_FOUNDATION_UNVERIFIED'

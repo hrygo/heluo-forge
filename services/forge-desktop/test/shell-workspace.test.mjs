@@ -1315,6 +1315,31 @@ test('WORKSPACE_FOUNDATION_UNVERIFIED emits sanitized reason into shell.failure 
   assert.match(entry, /错误码：WORKSPACE_FOUNDATION_UNVERIFIED\n说明：managed profile check failed\n子原因：receipt_or_tree_mismatch\n/u);
 });
 
+test('profile encoding: the workspace reports only a safe configuration hint and permits retry', async (t) => {
+  const rejected = "config: this profile's .heluo-enterprise-config.json cannot be trusted";
+  for (const [diagnostic, reason, hint] of [
+    [rejected + ' (encoding)', 'profile_config_encoding', /UTF-8/u],
+    [rejected + ' (invalid)', 'profile_config_invalid', /JSON/u],
+    [rejected + ' (too-large)', 'profile_config_too_large', /256 KiB/u],
+    ['office.managedModels.baseURL: a valid gateway baseURL is required', 'iam_gateway_invalid', /baseURL/u],
+    ['managedModels.baseURL: managedModels.baseURL is required', 'iam_gateway_invalid', /baseURL/u],
+  ]) {
+    const profile = stuckProfile({ stderr: [
+      '  heluo-iam\n    Package: @heluo/forge-core-iam\n    IamError: IAM configuration is invalid: ',
+      diagnostic + '; private-sentinel\n  web-runtime (required)  webServer, forgeEnterpriseBase\n',
+    ] });
+    const fx = world(t, { verifyWorkspace: async () => ({ foundation: true }), spawnProfile: () => profile.handle });
+    profile.exit({ code: 1 });
+    assert.deepEqual(await fx.shell.outcome, { started: false, code: 'WORKSPACE_FOUNDATION_UNVERIFIED', retryable: true });
+    const query = fx.windows[0].page.webContents.fileLoads.at(-1).query;
+    assert.equal(query.action, 'retry-workspace');
+    assert.ok(toldOf(fx, 'shell.failure')[0].includes('"' + reason + '"'));
+    assert.match(query.reason, /配置|网关/u);
+    assert.match(query.remedy, hint);
+    assert.doesNotMatch(JSON.stringify([query, toldOf(fx, 'shell.failure')]), /private-sentinel|IamError/u);
+  }
+});
+
 test('START_TIMEOUT records sanitized user-installed plugins in shell.failure and first-run.log', async (t) => {
   const root = temp(t);
   const diagnosticLog = join(root, 'timeout-plugins.log');

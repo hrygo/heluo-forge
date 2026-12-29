@@ -22,7 +22,7 @@ import { createRendererHealth } from '../renderer-health.mjs';
 import { summarizeUserPluginsForLog } from '../user-plugins.mjs';
 import { WINDOW_STATE_DEFAULT, createWindowStateStore, isWindowVisible, resolveInitialBounds } from '../window-state.mjs';
 import { chromeInjectionCss, chromeInjectionScript, contentBounds, themeBackgroundColor, titleBarOverlayOptions, workspaceDesktopBridgeScript, workspaceThemeSyncScript } from '../window-chrome.mjs';
-import { TITLE, guidanceFor } from './messages.mjs';
+import { TITLE, guidanceFor, workspaceConfigGuidance } from './messages.mjs';
 
 /** The origin of an address, or null: an address itself can carry what the log must not. */
 const originOf = (target) => {
@@ -370,6 +370,7 @@ export function createWindowController({ electron, options, context, log, now, r
       && (code === 'WORKSPACE_FOUNDATION_UNVERIFIED' || code === 'START_TIMEOUT');
     showStatus({
       ...statusQuery({ state: 'failed', code, verdict, fallback, log: options.diagnosticLog, action }),
+      ...(code === 'WORKSPACE_FOUNDATION_UNVERIFIED' ? workspaceConfigGuidance(reason) : null),
       ...(code === 'PROFILE_INCOMPATIBLE' ? { retryable: '0' } : {}),
       ...(offerSecondaryReset ? { resetOption: '1' } : {}),
     }, diagnosisTarget);

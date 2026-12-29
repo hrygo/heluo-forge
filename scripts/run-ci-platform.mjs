@@ -52,6 +52,9 @@ const windowsCredentials = [
 ];
 
 const windowsIam = [
+  casesIn(`${iamPath}/test/enterprise-config.test.mjs`,
+    'profile encoding: IAM uses the edited gateway without rewriting a BOM-marked file',
+    'profile encoding: malformed bytes, extra markers and oversized files fail closed'),
   casesIn('services/forge-desktop/test/compile-cache.test.mjs',
     'Host timing IPC accepts only bounded measurements once and drops untrusted fields',
     'the loaded Host keeps new bytecode on disk even after forced termination'),
