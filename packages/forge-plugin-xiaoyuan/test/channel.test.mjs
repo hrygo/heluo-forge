@@ -635,7 +635,17 @@ test('小原直接复用 WPS 改名后的卡片，同轮 deliver_file、present 
   const save = { name: 'forge_docs_upload', args: { filePath } };
   const value = { ok: true, status: 'uploaded', fileName: 'report (1).md', url: 'https://docs.corp.example/report' };
   env.tool(prompt, 'saved', turn, save).finish({ isError: false, value });
-  await env.registerFile(prompt.sessionId, './report.md');
+  const result = await env.registerFile(prompt.sessionId, './report.md');
+  assert.deepEqual(result, { uploaded: true, display: value.fileName, url: value.url });
+  const { output } = env.fileTool(prompt.sessionId);
+  assert.deepEqual(output.schema.required, ['uploaded', 'display', 'url']);
+  assert.equal(output.schema.properties.display.type, 'string');
+  assert.equal(output.schema.properties.url.type, 'string');
+  const [rendered] = output.render({ path: './report.md' }, result);
+  assert.equal(rendered.type, 'text');
+  assert.ok(rendered.text.includes(value.fileName));
+  assert.ok(rendered.text.includes(value.url));
+  assert.match(rendered.text, /文件卡片/u);
   env.emit(prompt.sessionId, 'deliverables/presented', { turn, files: [{ path: 'report.md' }] });
   env.setSend(false);
   env.complete(prompt, '', turn);
@@ -738,6 +748,7 @@ test('小原拒绝上传 present 声明的工作区外文件', async (t) => {
 test('旧版配置指定 HTTP 时仍通过云文档交付，Agent 在本轮取得上传结果', async (t) => {
   const uploads = [];
   const url = 'https://wps.corp.example/documents/weekly';
+  const authGuidance = /发送文件需要云文档授权.*绑定的电脑.*小原 Work → 设置 → 云文档.*云文档授权.*重新授权.*已连接.*重新发送文件/su;
   const cloudDocs = {
     async publish({ root, path, signal }) {
       assert.equal(signal.aborted, false);
@@ -762,9 +773,10 @@ test('旧版配置指定 HTTP 时仍通过云文档交付，Agent 在本轮取�
     const prompt = env.submitted.at(-1);
     const deliver = () => env.registerFile(prompt.sessionId, 'weekly.md');
     if (id === 10) {
-      assert.deepEqual(await Promise.all([deliver(), deliver()]), [{ uploaded: true }, { uploaded: true }]);
+      const expected = { uploaded: true, display: 'weekly.md', url };
+      assert.deepEqual(await Promise.all([deliver(), deliver()]), [expected, expected]);
     } else {
-      const message = id === 11 ? /申请上传.*HTTP 403.*403008059/u : /请先连接云文档/u;
+      const message = id === 11 ? /申请上传.*HTTP 403.*403008059/u : authGuidance;
       await assert.rejects(deliver(), { code: 'FILE_DELIVERY_FAILED', message });
       await assert.rejects(deliver(), { code: 'FILE_DELIVERY_FAILED', message });
       assert.match(env.diagnostics.at(-1).message, message);
@@ -781,7 +793,10 @@ test('旧版配置指定 HTTP 时仍通过云文档交付，Agent 在本轮取�
   assert.equal(env.deliveries[1].data.status, 'FAILED');
   assert.equal(env.deliveries[1].data.files, undefined);
   assert.match(env.deliveries[1].data.error.message, /申请上传.*HTTP 403.*403008059/u);
-  assert.match(env.deliveries[2].data.error.message, /请先连接云文档/u);
+  assert.equal(env.deliveries[2].data.status, 'FAILED');
+  assert.equal(env.deliveries[2].data.files, undefined);
+  assert.match(env.deliveries[2].data.error.message, /手机上查看和下载文件.*上传到你的个人云盘/u);
+  assert.match(env.deliveries[2].data.error.message, authGuidance);
 });
 
 test('缺少云文档时旧版配置仍可接单和回文本，文件交付返回失败原因', async (t) => {
