@@ -32,6 +32,11 @@
  */
 
 import { wrapperSuffixOf } from '@heluo/forge-enterprise-bundle/cli-entry/form';
+import {
+  DEFAULT_PERSISTENT_TOKEN_POLICY,
+  PERSISTENT_TOKEN_BLOCK_MESSAGE,
+  PERSISTENT_TOKEN_POLICIES,
+} from './persistent-token-policy.mjs';
 
 /** 五个配置键。顺序即文档表格与 issue 输出顺序，别处不再复制一份。 */
 export const CONFIG_KEYS = Object.freeze(['cliPath', 'host', 'timeoutMs', 'authEnv', 'persistentToken']);
@@ -48,18 +53,11 @@ export const MAX_TIMEOUT_MS = 600_000;
  */
 export const DEFAULT_AUTH_ENV = Object.freeze([]);
 
-/**
- * 落盘凭据（CLI 配置目录里的令牌文件）的处置策略。
- *
- * - `warn`（默认）：检测到只告警，照常执行——企业环境常由 CLI 自己管理凭据，
- *   落盘凭据自检只是诊断信息；
- * - `block`：检测到即拒绝（合规场景），`GITEE_PERSISTENT_TOKEN` 仍是固定 reason。
- */
-export const PERSISTENT_TOKEN_POLICIES = Object.freeze(['warn', 'block']);
-export const DEFAULT_PERSISTENT_TOKEN_POLICY = 'warn';
-
-/** block 策略唯一的用户可见拦截文案：适配器预检与 CLI 拒绝共用，避免两处漂移。 */
-export const PERSISTENT_TOKEN_BLOCK_MESSAGE = '检测到 CLI 配置目录存在持久令牌：当前策略为 block，已停止执行；请删除该明文令牌，然后在终端运行 gh auth login 存入系统凭据库';
+export {
+  DEFAULT_PERSISTENT_TOKEN_POLICY,
+  PERSISTENT_TOKEN_BLOCK_MESSAGE,
+  PERSISTENT_TOKEN_POLICIES,
+};
 
 /** 失败原因码（TECHNICAL §8.3 固定枚举，不新增自由文本）。 */
 export const CONFIG_REASONS = Object.freeze({

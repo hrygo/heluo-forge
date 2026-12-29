@@ -45,7 +45,7 @@ import {
   DEFAULT_PERSISTENT_TOKEN_POLICY,
   PERSISTENT_TOKEN_BLOCK_MESSAGE,
   PERSISTENT_TOKEN_POLICIES,
-} from './runtime-config.mjs';
+} from './persistent-token-policy.mjs';
 
 /**
  * 平台常量：信封、工具返回、动作名都靠它自证来源，不从调用点推断（AC-12）。
