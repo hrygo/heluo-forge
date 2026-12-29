@@ -160,6 +160,384 @@ export function useModalFocus(
   }, [active, containerRef, initialFocusRef]);
 }
 
+export type MotionPhase = 'open' | 'closing';
+
+export interface AnimatedPresenceOptions {
+  exitMs?: number;
+  elementRef?: React.RefObject<HTMLElement | null>;
+}
+
+export interface AnimatedPresenceResult {
+  mounted: boolean;
+  phase: MotionPhase;
+}
+
+const useIsoLayoutEffect = typeof window !== 'undefined' && typeof React.useLayoutEffect === 'function'
+  ? React.useLayoutEffect
+  : React.useEffect;
+
+/**
+ * Zero-dependency mount/exit coordinator for animated overlays.
+ * Derives `mounted = open || state` so stateless hook mocks stay synchronous,
+ * and unmounts in 0ms under `prefers-reduced-motion: reduce` or headless envs.
+ */
+export function useAnimatedPresence(
+  open: boolean,
+  options: AnimatedPresenceOptions = {},
+): AnimatedPresenceResult {
+  const exitMs = options.exitMs ?? 120;
+  const elementRef = options.elementRef;
+  const [mounted, setMounted] = React.useState(open);
+
+  useIsoLayoutEffect(() => {
+    if (open) {
+      if (!mounted) setMounted(true);
+      return undefined;
+    }
+    if (!mounted) return undefined;
+
+    const prefersReduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const el = elementRef?.current ?? null;
+    if (prefersReduced || !el || typeof el.getAnimations !== 'function') {
+      setMounted(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    let rafId: number | null = null;
+    let timerId: number | null = null;
+    const finish = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (timerId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      setMounted(false);
+    };
+
+    const scheduleCheck = () => {
+      if (cancelled) return;
+      let animations: Animation[] = [];
+      try {
+        animations = el.getAnimations({ subtree: true });
+      } catch {
+        try {
+          animations = el.getAnimations();
+        } catch {
+          animations = [];
+        }
+      }
+      const active = animations.filter((anim) => anim.playState !== 'finished' && anim.playState !== 'idle');
+      if (active.length === 0) {
+        finish();
+        return;
+      }
+      void Promise.allSettled(active.map((anim) => anim.finished)).then(() => finish());
+      if (typeof window !== 'undefined') {
+        timerId = window.setTimeout(finish, exitMs + 40);
+      }
+    };
+
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(scheduleCheck);
+    } else if (typeof window !== 'undefined') {
+      timerId = window.setTimeout(scheduleCheck, 0);
+    } else {
+      finish();
+    }
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (timerId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [elementRef, exitMs, mounted, open]);
+
+  return {
+    mounted: open || mounted,
+    phase: open ? 'open' : 'closing',
+  };
+}
+
+export type PopoverPlacement = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+
+export interface FixedPopoverOptions {
+  align?: 'left' | 'right';
+  minWidth?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  zIndex?: number;
+  gap?: number;
+  matchAnchorWidth?: boolean;
+  popoverRef?: React.RefObject<HTMLElement | null>;
+}
+
+export interface FixedPopoverResult {
+  style: React.CSSProperties | undefined;
+  placement: PopoverPlacement;
+}
+
+function isFixedContainingBlock(el: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false;
+  const cs = window.getComputedStyle(el);
+  if (!cs) return false;
+  const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
+  const hasPerspective = Boolean(cs.perspective && cs.perspective !== 'none');
+  const hasFilter = Boolean(cs.filter && cs.filter !== 'none');
+  const backdrop = (cs as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter;
+  const hasBackdrop = Boolean(backdrop && backdrop !== 'none');
+  const containerType = (cs as CSSStyleDeclaration & { containerType?: string }).containerType;
+  const hasContainer = Boolean(containerType && containerType !== 'normal');
+  const contain = cs.contain ?? '';
+  const hasContain = /\b(layout|paint|strict|content)\b/u.test(contain);
+  const willChange = cs.willChange ?? '';
+  const hasWillChange = /\b(transform|perspective|filter|backdrop-filter)\b/u.test(willChange);
+  return hasTransform || hasPerspective || hasFilter || hasBackdrop || hasContainer || hasContain || hasWillChange;
+}
+
+function resolveFixedContainingBlock(el: HTMLElement): HTMLElement | null {
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    let anc = el.parentElement;
+    while (anc && anc !== document.documentElement) {
+      if (isFixedContainingBlock(anc)) return anc;
+      anc = anc.parentElement;
+    }
+  }
+  if (typeof el.closest === 'function') {
+    return (el.closest('.fmail-root') ?? el.closest('[data-fui-scope]')) as HTMLElement | null;
+  }
+  return null;
+}
+
+/**
+ * Compute containing-block-safe `position: fixed` coordinates and placement
+ * for popovers so menus escape `overflow: hidden/auto` parents inside
+ * container-queried or animated plugin roots without first-frame flash.
+ */
+export function useFixedPopoverStyle(
+  open: boolean,
+  anchorRef: React.RefObject<HTMLElement | null>,
+  {
+    align = 'left',
+    minWidth = 140,
+    maxWidth = 320,
+    maxHeight = 280,
+    zIndex = 100,
+    gap = 4,
+    matchAnchorWidth = false,
+    popoverRef,
+  }: FixedPopoverOptions = {},
+): FixedPopoverResult {
+  const defaultPlacement: PopoverPlacement = `bottom-${align}`;
+  const [state, setState] = React.useState<FixedPopoverResult>({
+    style: undefined,
+    placement: defaultPlacement,
+  });
+
+  useIsoLayoutEffect(() => {
+    if (!open) {
+      setState({ style: undefined, placement: defaultPlacement });
+      return undefined;
+    }
+    const updatePosition = () => {
+      const el = anchorRef.current;
+      if (!el || typeof el.getBoundingClientRect !== 'function') {
+        setState({ style: undefined, placement: defaultPlacement });
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        setState({ style: undefined, placement: defaultPlacement });
+        return;
+      }
+      const fixedBlock = resolveFixedContainingBlock(el);
+      const blockRect = fixedBlock && typeof fixedBlock.getBoundingClientRect === 'function'
+        ? fixedBlock.getBoundingClientRect()
+        : null;
+      const hasBlockRect = Boolean(blockRect && (blockRect.width > 0 || blockRect.height > 0));
+      const offsetX = hasBlockRect ? blockRect!.left : 0;
+      const offsetY = hasBlockRect ? blockRect!.top : 0;
+      const containerWidth = hasBlockRect
+        ? blockRect!.width
+        : (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280);
+      const containerHeight = hasBlockRect
+        ? blockRect!.height
+        : (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
+
+      const maxAllowedWidth = Math.max(minWidth, Math.min(maxWidth, containerWidth - 16));
+      const matchedWidth = Math.min(Math.max(minWidth, rect.width), maxAllowedWidth);
+      const popEl = popoverRef?.current ?? null;
+      const popRect = !matchAnchorWidth && popEl && typeof popEl.getBoundingClientRect === 'function'
+        ? popEl.getBoundingClientRect()
+        : null;
+      const effectiveWidth = matchAnchorWidth
+        ? matchedWidth
+        : (popRect && popRect.width > 0 ? Math.min(popRect.width, maxAllowedWidth) : matchedWidth);
+      const rawLeft = align === 'right' ? rect.right - offsetX - effectiveWidth : rect.left - offsetX;
+      const relLeft = Math.max(8, Math.min(rawLeft, Math.max(8, containerWidth - effectiveWidth - 8)));
+      const relTop = rect.top - offsetY;
+      const relBottom = rect.bottom - offsetY;
+      const spaceBelow = Math.max(0, containerHeight - relBottom - 12);
+      const spaceAbove = Math.max(0, relTop - 12);
+      const openUpward = spaceBelow < 160 && spaceAbove > spaceBelow;
+      const placement: PopoverPlacement = `${openUpward ? 'top' : 'bottom'}-${align}`;
+      const availMaxHeight = Math.max(96, Math.min(maxHeight, openUpward ? spaceAbove : spaceBelow));
+
+      setState({
+        placement,
+        style: {
+          position: 'fixed',
+          left: `${relLeft}px`,
+          right: 'auto',
+          ...(matchAnchorWidth
+            ? { width: `${matchedWidth}px` }
+            : { minWidth: `${minWidth}px`, maxWidth: `${maxAllowedWidth}px` }),
+          marginTop: 0,
+          ...(openUpward
+            ? { top: 'auto', bottom: `${Math.max(8, containerHeight - relTop + gap)}px` }
+            : { top: `${relBottom + gap}px`, bottom: 'auto' }),
+          maxHeight: `${availMaxHeight}px`,
+          zIndex,
+        },
+      });
+    };
+
+    updatePosition();
+    const cleanups: Array<() => void> = [];
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', updatePosition);
+      window.addEventListener('scroll', updatePosition, true);
+      cleanups.push(() => {
+        window.removeEventListener('resize', updatePosition);
+        window.removeEventListener('scroll', updatePosition, true);
+      });
+    }
+
+    const anchorEl = anchorRef.current;
+    const popoverEl = popoverRef?.current ?? null;
+    const fixedBlock = anchorEl ? resolveFixedContainingBlock(anchorEl) : null;
+    const rootEl = anchorEl && typeof anchorEl.closest === 'function'
+      ? ((anchorEl.closest('.fmail-root') ?? anchorEl.closest('[data-fui-scope]')) as HTMLElement | null)
+      : null;
+
+    if (anchorEl && typeof document !== 'undefined' && typeof anchorEl.parentElement === 'object') {
+      const animatedAncestors = new Set<HTMLElement>();
+      let anc = anchorEl.parentElement;
+      while (anc && anc !== document.documentElement) {
+        let shouldListen = anc === fixedBlock || (typeof anc.classList?.contains === 'function' && anc.classList.contains('fmail-compose-panel'));
+        if (!shouldListen && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+          const cs = window.getComputedStyle(anc);
+          if (cs && ((cs.transform && cs.transform !== 'none') || (cs.animationName && cs.animationName !== 'none'))) {
+            shouldListen = true;
+          }
+        }
+        if (shouldListen && typeof anc.addEventListener === 'function') {
+          animatedAncestors.add(anc);
+        }
+        anc = anc.parentElement;
+      }
+      for (const node of animatedAncestors) {
+        node.addEventListener('animationend', updatePosition);
+        cleanups.push(() => node.removeEventListener('animationend', updatePosition));
+      }
+    }
+
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(updatePosition);
+      const observed = new Set<Element>();
+      for (const node of [anchorEl, popoverEl, fixedBlock, rootEl]) {
+        if (node && !observed.has(node)) {
+          observed.add(node);
+          ro.observe(node);
+        }
+      }
+      if (observed.size > 0) {
+        cleanups.push(() => ro.disconnect());
+      } else {
+        ro.disconnect();
+      }
+    }
+
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [align, anchorRef, defaultPlacement, gap, matchAnchorWidth, maxHeight, maxWidth, minWidth, open, popoverRef, zIndex]);
+
+  return open ? state : { style: undefined, placement: defaultPlacement };
+}
+
+export interface InlineConfirmState<T = string> {
+  armed: T | null;
+  arm: (target: T) => void;
+  disarm: () => void;
+  isArmed: (target: T) => boolean;
+}
+
+/**
+ * Shared auto-disarming inline confirmation controller:
+ * arms a target for destructive action confirmation, auto-disarms after `timeoutMs`
+ * or on Escape (IME-safe), and cleans up timers/listeners on disarm or unmount.
+ */
+export function useInlineConfirm<T = string>(timeoutMs = 6000): InlineConfirmState<T> {
+  const [armed, setArmed] = React.useState<T | null>(null);
+
+  const arm = React.useCallback((target: T) => {
+    setArmed(target);
+  }, []);
+
+  const disarm = React.useCallback(() => {
+    setArmed(null);
+  }, []);
+
+  const isArmed = React.useCallback((target: T) => {
+    if (armed === null) return false;
+    if (Object.is(armed, target)) return true;
+    if (typeof armed === 'object' && typeof target === 'object' && target !== null) {
+      const a = armed as Record<string, unknown>;
+      const b = target as Record<string, unknown>;
+      const aKeys = Object.keys(a);
+      const bKeys = Object.keys(b);
+      return aKeys.length === bKeys.length && aKeys.every((key) => Object.is(a[key], b[key]));
+    }
+    return false;
+  }, [armed]);
+
+  React.useEffect(() => {
+    if (armed === null) return undefined;
+    let timerId: number | null = null;
+    if (timeoutMs > 0 && typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
+      timerId = window.setTimeout(() => setArmed(null), timeoutMs);
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeEvent(event)) return;
+      if (event.key === 'Escape') {
+        setArmed(null);
+      }
+    };
+    const hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
+    if (hasDoc) {
+      document.addEventListener('keydown', onKeyDown);
+    }
+    return () => {
+      if (timerId !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(timerId);
+      }
+      if (hasDoc) {
+        document.removeEventListener('keydown', onKeyDown);
+      }
+    };
+  }, [armed, timeoutMs]);
+
+  return { armed, arm, disarm, isArmed };
+}
+
 const RESERVED_HOST_COMBOS = new Set(['mod+k', 'mod+b']);
 
 export interface HotkeyBinding {

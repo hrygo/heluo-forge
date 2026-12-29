@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { IconSearch } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailPriority, MailSharedStore, MailTriageState } from './types.ts';
 
@@ -119,9 +120,11 @@ export function GlobalSearchModal({
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [recentList, setRecentList] = React.useState<string[]>(recentSearchesMemory);
 
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const activeOptionRef = React.useRef<HTMLElement | null>(null);
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
   useModalFocus(open, dialogRef, inputRef, onClose);
 
@@ -217,7 +220,7 @@ export function GlobalSearchModal({
     }
   };
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   let mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
@@ -225,7 +228,10 @@ export function GlobalSearchModal({
 
   return (
     <div
+      ref={backdropRef}
       className="fmail-modal-backdrop"
+      data-align="top"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
       aria-label="全局检索"
@@ -235,125 +241,130 @@ export function GlobalSearchModal({
     >
       <div
         className="fmail-modal fmail-search-modal"
+        data-motion={presence.phase}
         ref={dialogRef}
         tabIndex={-1}
         data-testid="fmail-global-search-modal"
         onKeyDown={handleKeyDown}
       >
-        <div className="fmail-wb-card-head">
-          <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
-            <IconSearch size={15} />
-            <span>全局检索（邮件 · 待办 · 知识）</span>
-          </h3>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
-        </div>
-
-        <div className="fmail-search-box">
-          <IconSearch size={13} className="fmail-search-icon" />
-          <input
-            ref={inputRef}
-            type="search"
-            className="fmail-search-input"
-            placeholder="搜索邮件、待办或知识…"
-            aria-label="全局检索关键词"
-            value={query}
-            maxLength={100}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query ? (
-            <button type="button" className="fmail-search-clear" aria-label="清空检索词" onClick={() => setQuery('')}>
-              ×
-            </button>
-          ) : null}
-        </div>
-
-        <div className="fmail-search-controls">
-          <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
-            {([
-              ['all', '全部'],
-              ['mail', '邮件'],
-              ['todo', '待办'],
-              ['knowledge', '知识'],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={scope === key}
-                className="fmail-workspace-tab"
-                data-active={scope === key ? 'true' : 'false'}
-                onClick={() => setScope(key)}
-              >
-                {label}
-              </button>
-            ))}
+        <div className="fmail-modal-head fmail-modal-head-stack">
+          <div className="fmail-wb-card-head">
+            <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+              <IconSearch size={15} />
+              <span>全局检索（邮件 · 待办 · 知识）</span>
+            </h3>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
           </div>
-          {showMailFilters ? (
-            <div className="fmail-list-filter-pills" role="group" aria-label="快捷检索筛选">
-              <button type="button" className="fmail-prio-chip" data-active={unreadOnly ? 'true' : 'false'} onClick={() => setUnreadOnly((v) => !v)}>未读</button>
-              <button type="button" className="fmail-prio-chip" data-active={hasAttachment ? 'true' : 'false'} onClick={() => setHasAttachment((v) => !v)}>有附件</button>
-              <button type="button" className="fmail-prio-chip" data-active={priority === 'P0' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P0' ? '' : 'P0'))}>紧急</button>
-              <button type="button" className="fmail-prio-chip" data-active={priority === 'P1' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P1' ? '' : 'P1'))}>重要</button>
-              <button type="button" className="fmail-prio-chip" data-active={direction === 'inbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'inbound' ? '' : 'inbound'))}>来信</button>
-              <button type="button" className="fmail-prio-chip" data-active={direction === 'outbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'outbound' ? '' : 'outbound'))}>已发送</button>
-              <button type="button" className="fmail-prio-chip" data-active={triageState === 'open' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'open' ? '' : 'open'))}>待处理</button>
-              <button type="button" className="fmail-prio-chip" data-active={triageState === 'archived' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'archived' ? '' : 'archived'))}>已归档</button>
-              <button type="button" className="fmail-inline-link" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
-                {showAdvanced ? '收起高级' : '高级筛选'}
+
+          <div className="fmail-search-box">
+            <IconSearch size={13} className="fmail-search-icon" />
+            <input
+              ref={inputRef}
+              type="search"
+              className="fmail-search-input"
+              placeholder="搜索邮件、待办或知识…"
+              aria-label="全局检索关键词"
+              value={query}
+              maxLength={100}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query ? (
+              <button type="button" className="fmail-search-clear" aria-label="清空检索词" onClick={() => setQuery('')}>
+                ×
               </button>
-              {(hasFilters || query.trim() !== '') ? (
+            ) : null}
+          </div>
+
+          <div className="fmail-search-controls">
+            <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
+              {([
+                ['all', '全部'],
+                ['mail', '邮件'],
+                ['todo', '待办'],
+                ['knowledge', '知识'],
+              ] as const).map(([key, label]) => (
                 <button
+                  key={key}
                   type="button"
-                  className="fmail-inline-link"
-                  onClick={() => {
-                    setQuery('');
-                    setUnreadOnly(false);
-                    setHasAttachment(false);
-                    setPriority('');
-                    setDirection('');
-                    setTriageState('');
-                    setSender('');
-                    setSince('');
-                    setUntil('');
-                  }}
+                  role="tab"
+                  aria-selected={scope === key}
+                  className="fmail-workspace-tab"
+                  data-active={scope === key ? 'true' : 'false'}
+                  onClick={() => setScope(key)}
                 >
-                  清空筛选
+                  {label}
                 </button>
-              ) : null}
+              ))}
+            </div>
+            {showMailFilters ? (
+              <div className="fmail-list-filter-pills" role="group" aria-label="快捷检索筛选">
+                <button type="button" className="fmail-prio-chip" data-active={unreadOnly ? 'true' : 'false'} onClick={() => setUnreadOnly((v) => !v)}>未读</button>
+                <button type="button" className="fmail-prio-chip" data-active={hasAttachment ? 'true' : 'false'} onClick={() => setHasAttachment((v) => !v)}>有附件</button>
+                <button type="button" className="fmail-prio-chip" data-active={priority === 'P0' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P0' ? '' : 'P0'))}>紧急</button>
+                <button type="button" className="fmail-prio-chip" data-active={priority === 'P1' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P1' ? '' : 'P1'))}>重要</button>
+                <button type="button" className="fmail-prio-chip" data-active={direction === 'inbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'inbound' ? '' : 'inbound'))}>来信</button>
+                <button type="button" className="fmail-prio-chip" data-active={direction === 'outbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'outbound' ? '' : 'outbound'))}>已发送</button>
+                <button type="button" className="fmail-prio-chip" data-active={triageState === 'open' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'open' ? '' : 'open'))}>待处理</button>
+                <button type="button" className="fmail-prio-chip" data-active={triageState === 'archived' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'archived' ? '' : 'archived'))}>已归档</button>
+                <button type="button" className="fmail-inline-link" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
+                  {showAdvanced ? '收起高级' : '高级筛选'}
+                </button>
+                {(hasFilters || query.trim() !== '') ? (
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    onClick={() => {
+                      setQuery('');
+                      setUnreadOnly(false);
+                      setHasAttachment(false);
+                      setPriority('');
+                      setDirection('');
+                      setTriageState('');
+                      setSender('');
+                      setSince('');
+                      setUntil('');
+                    }}
+                  >
+                    清空筛选
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <p className="fmail-wb-item-meta">
+            支持快捷筛选或语法参考：from: / has:attachment / is:unread / p:0 / after:YYYY-MM-DD
+          </p>
+
+          {showMailFilters && showAdvanced ? (
+            <div className="fmail-wb-form" data-testid="fmail-search-advanced">
+              <input
+                type="text"
+                className="fmail-wb-input"
+                placeholder="发件人关键词或邮箱"
+                aria-label="发件人筛选"
+                value={sender}
+                onChange={(e) => setSender(e.target.value)}
+              />
+              <input
+                type="date"
+                className="fmail-wb-input"
+                aria-label="开始日期"
+                value={since}
+                onChange={(e) => setSince(e.target.value)}
+              />
+              <input
+                type="date"
+                className="fmail-wb-input"
+                aria-label="结束日期"
+                value={until}
+                onChange={(e) => setUntil(e.target.value)}
+              />
             </div>
           ) : null}
         </div>
 
-        <p className="fmail-wb-item-meta">
-          支持快捷筛选或语法参考：from: / has:attachment / is:unread / p:0 / after:YYYY-MM-DD
-        </p>
-
-        {showMailFilters && showAdvanced ? (
-          <div className="fmail-wb-form" data-testid="fmail-search-advanced">
-            <input
-              type="text"
-              className="fmail-wb-input"
-              placeholder="发件人关键词或邮箱"
-              aria-label="发件人筛选"
-              value={sender}
-              onChange={(e) => setSender(e.target.value)}
-            />
-            <input
-              type="date"
-              className="fmail-wb-input"
-              aria-label="开始日期"
-              value={since}
-              onChange={(e) => setSince(e.target.value)}
-            />
-            <input
-              type="date"
-              className="fmail-wb-input"
-              aria-label="结束日期"
-              value={until}
-              onChange={(e) => setUntil(e.target.value)}
-            />
-          </div>
-        ) : null}
+        <div className="fmail-modal-body">
 
         {!query.trim() && !hasFilters && recentList.length > 0 ? (
           <div className="fmail-list-filter-pills" aria-label="最近检索">
@@ -497,6 +508,7 @@ export function GlobalSearchModal({
             支持按主题、发件人、正文关键词检索，也可配合上方筛选快速缩小范围（仅检索正常邮件、待办与知识卡片）。
           </p>
         )}
+        </div>
       </div>
     </div>
   );

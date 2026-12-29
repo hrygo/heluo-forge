@@ -10,9 +10,9 @@
   border: 0;
   border-radius: var(--fmail-radius-xl);
   background: var(--fmail-overlay);
-  box-shadow: var(--dsw-elevation-prominent);
+  box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
   overflow: hidden;
-  animation: fmail-modal-in 140ms var(--fmail-ease);
+  animation: fmail-modal-in var(--fmail-dur-base) var(--fmail-ease-enter);
 }
 
 .fmail-root .fmail-compose-panel[data-fullscreen="true"] {
@@ -75,6 +75,7 @@
   padding: 12px 14px;
   max-height: 45%;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border);
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
@@ -370,13 +371,21 @@
   margin-top: 4px;
   max-height: 240px;
   overflow: auto;
+  overscroll-behavior: contain;
   z-index: var(--fui-z-popover, 100);
   border: 0;
   border-radius: var(--fmail-radius-md);
   background: var(--fmail-overlay);
-  box-shadow: var(--dsw-elevation-panel);
+  box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   scrollbar-width: thin;
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+  transform-origin: top left;
+  animation: fmail-popover-in-down var(--fmail-dur-fast) var(--fmail-ease-enter);
+}
+
+.fmail-root .fmail-suggest-menu[data-placement="top-left"] {
+  transform-origin: bottom left;
+  animation-name: fmail-popover-in-up;
 }
 
 .fmail-root .fmail-suggest-item {
@@ -503,6 +512,7 @@
   flex: 1;
   min-height: 140px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 14px 16px;
   background: var(--fmail-surface);
   color: var(--fmail-text);

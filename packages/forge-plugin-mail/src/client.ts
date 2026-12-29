@@ -4,6 +4,7 @@ import fuiTokensCss from '@heluo/forge-ui/tokens.css';
 import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
 import { AttachmentLightbox } from './ui/AttachmentLightbox.tsx';
+import { BriefingDrawer } from './ui/BriefingDrawer.tsx';
 import { Compose } from './ui/Compose.tsx';
 import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
@@ -30,6 +31,9 @@ import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
 import { TemplatesPanel } from './ui/TemplatesPanel.tsx';
 import { TodayWorkbench } from './ui/TodayWorkbench.tsx';
+import { useAnimatedPresence } from './ui/use-animated-presence.ts';
+import { useFixedPopoverStyle } from './ui/use-fixed-popover-style.ts';
+import { useInlineConfirm } from './ui/use-inline-confirm.ts';
 import type { BootstrapSnapshot, MailPendingNavigation, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
@@ -109,6 +113,7 @@ export function createMailStore(
     offline: false,
     bootstrap: null,
     statusMessage: '',
+    statusNonce: 0,
     quickOverlayOpen: false,
     pendingNavigation: null,
     globalToastMounted: false,
@@ -274,7 +279,7 @@ export function createMailStore(
     startAuth,
     cancelAuth,
     announce(message) {
-      emit({ statusMessage: message });
+      emit({ statusMessage: message, statusNonce: (snapshot.statusNonce ?? 0) + 1 });
     },
     setOffline(offline) {
       if (snapshot.offline !== offline) emit({ offline });
@@ -1217,11 +1222,13 @@ export function apply(ctx: SlotContext): void {
 export {
   App,
   AttachmentLightbox,
+  BriefingDrawer,
   Compose,
   ComposerCapsule,
   DraftsPanel,
   FolderPicker,
   GlobalSearchModal,
+  GlobalToast,
   KnowledgeWorkbench,
   MailAuthOnboardingCard,
   MailAuthTurnCard,
@@ -1238,4 +1245,7 @@ export {
   TemplatesPanel,
   TodayWorkbench,
   mailAuthTurnDefinition,
+  useAnimatedPresence,
+  useFixedPopoverStyle,
+  useInlineConfirm,
 };

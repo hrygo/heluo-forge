@@ -2,6 +2,7 @@ import * as React from 'react';
 import { IconBookRules, IconCard, IconPlus } from './icons.tsx';
 import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
 import { TemplatesPanel } from './TemplatesPanel.tsx';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailSharedStore } from './types.ts';
 
 interface KnowledgeCard {
@@ -50,7 +51,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
   const [editTitle, setEditTitle] = React.useState('');
   const [editSummary, setEditSummary] = React.useState('');
   const [editTagsRaw, setEditTagsRaw] = React.useState('');
-  const [confirmDeleteCardId, setConfirmDeleteCardId] = React.useState<string | null>(null);
+  const confirmDelete = useInlineConfirm<string>(6000);
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
 
@@ -191,7 +192,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
         method: 'DELETE',
       });
       if (res.ok) {
-        setConfirmDeleteCardId(null);
+        confirmDelete.disarm();
         await loadCards();
         store.announce('已删除知识卡片');
       } else {
@@ -444,17 +445,17 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                             </>
                           )}
                           {card.status === 'archived' || card.status === 'draft' ? (
-                            confirmDeleteCardId === card.id ? (
+                            confirmDelete.isArmed(card.id) ? (
                               <>
                                 <button type="button" className="fmail-btn fmail-btn-compact" data-variant="danger" disabled={busy} onClick={() => void handleDelete(card)}>
                                   确认删除
                                 </button>
-                                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setConfirmDeleteCardId(null)}>
+                                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => confirmDelete.disarm()}>
                                   取消
                                 </button>
                               </>
                             ) : (
-                              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="ghost" disabled={busy} onClick={() => setConfirmDeleteCardId(card.id)}>
+                              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="ghost" disabled={busy} onClick={() => confirmDelete.arm(card.id)}>
                                 删除
                               </button>
                             )

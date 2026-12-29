@@ -59,7 +59,7 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
   };
 
   return (
-    <div className="fmail-capsule" data-testid="fmail-composer-capsule">
+    <div className="fmail-capsule" data-fmail-capsule-anchor="true" data-testid="fmail-composer-capsule">
       <button
         type="button"
         className="fmail-capsule-main"

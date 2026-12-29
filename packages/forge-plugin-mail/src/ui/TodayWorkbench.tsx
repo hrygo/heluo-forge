@@ -12,6 +12,7 @@ import {
   IconSunFocus,
   IconTrackReceipt,
 } from './icons.tsx';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
 interface TodoItem {
@@ -188,7 +189,7 @@ export function TodayWorkbench({
   const [editCmRecipients, setEditCmRecipients] = React.useState('');
   const [editCmDeadline, setEditCmDeadline] = React.useState('');
   const [editCmNotes, setEditCmNotes] = React.useState('');
-  const [pendingCmAction, setPendingCmAction] = React.useState<{ id: string; kind: 'cancel' | 'delete' } | null>(null);
+  const pendingCmConfirm = useInlineConfirm<{ id: string; kind: 'cancel' | 'delete' }>(6000);
 
   React.useEffect(() => {
     setSubTab(initialSubTab);
@@ -422,7 +423,7 @@ export function TodayWorkbench({
     setEditCmRecipients(item.receipts.map((r) => r.recipientEmail).join(', '));
     setEditCmDeadline(item.deadlineDate ?? '');
     setEditCmNotes(item.notes ?? '');
-    setPendingCmAction(null);
+    pendingCmConfirm.disarm();
     setErrorText('');
   };
 
@@ -474,7 +475,7 @@ export function TodayWorkbench({
           method: 'DELETE',
         });
       if (res.ok) {
-        setPendingCmAction(null);
+        pendingCmConfirm.disarm();
         store.announce(kind === 'cancel' ? '已取消派单' : '已删除派单');
         await loadToday();
       } else {
@@ -566,7 +567,7 @@ export function TodayWorkbench({
           {list.map((item) => {
             const isHighlighted = Boolean(highlightedCommitmentId && highlightedCommitmentId === item.id);
             const isEditing = editingCmId === item.id;
-            const confirmKind = pendingCmAction?.id === item.id ? pendingCmAction.kind : null;
+            const confirmKind = pendingCmConfirm.armed?.id === item.id ? pendingCmConfirm.armed.kind : null;
             return (
             <li
               key={item.id}
@@ -695,7 +696,7 @@ export function TodayWorkbench({
                     className="fmail-btn fmail-btn-compact"
                     data-variant="ghost"
                     disabled={Boolean(busyId)}
-                    onClick={() => setPendingCmAction({ id: item.id, kind: 'cancel' })}
+                    onClick={() => pendingCmConfirm.arm({ id: item.id, kind: 'cancel' })}
                   >
                     取消派单
                   </button>
@@ -704,7 +705,7 @@ export function TodayWorkbench({
                     className="fmail-btn fmail-btn-compact"
                     data-variant="ghost"
                     disabled={Boolean(busyId)}
-                    onClick={() => setPendingCmAction({ id: item.id, kind: 'delete' })}
+                    onClick={() => pendingCmConfirm.arm({ id: item.id, kind: 'delete' })}
                   >
                     删除
                   </button>
@@ -727,7 +728,7 @@ export function TodayWorkbench({
                     >
                       {confirmKind === 'cancel' ? '确认取消派单' : '确认删除'}
                     </button>
-                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setPendingCmAction(null)}>
+                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => pendingCmConfirm.disarm()}>
                       返回
                     </button>
                   </div>

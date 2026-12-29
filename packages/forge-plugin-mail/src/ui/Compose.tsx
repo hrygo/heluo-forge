@@ -4,6 +4,7 @@ import { IconCompose, IconMaximize, IconMinimize, IconSend, IconX } from './icon
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
 import { applySignatureToText, SIGNATURE_DELIMITER, stripSignatureFromText } from '../domain/signature.mjs';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { DraftSnapshot, MailSharedStore, MailTemplateItem, SendChallenge, SendJobSnapshot } from './types.ts';
 
@@ -222,8 +223,16 @@ export function Compose({
   const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const panelRef = React.useRef<HTMLElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const confirmBackdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const lastConfirmRef = React.useRef<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
+  if (confirmation) lastConfirmRef.current = confirmation;
+  const confirmPresence = useAnimatedPresence(Boolean(confirmation), {
+    exitMs: 110,
+    elementRef: confirmBackdropRef,
+  });
+  const displayConfirmation = confirmation ?? lastConfirmRef.current;
   const mountedRef = React.useRef(true);
   const initialBodyRef = React.useRef(initialDraft.text);
 
@@ -666,7 +675,7 @@ export function Compose({
         return;
       }
       if (target && typeof target.closest === 'function') {
-        if (target.closest('[role="dialog"], .fmail-filter-popover, .fmail-snooze-popover')) return;
+        if (target.closest('[role="dialog"], .fmail-filter-popover, .fmail-snooze-popover, .fmail-more-menu, .fmail-folder-menu')) return;
         const rootEl = panelRef.current && typeof panelRef.current.closest === 'function'
           ? panelRef.current.closest('.fmail-root')
           : null;
@@ -1159,33 +1168,47 @@ export function Compose({
       </div>
     </section>
 
-      {confirmation ? (
-        <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="发送前确认">
-          <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
-            <h3 className="fmail-title">发送前请确认</h3>
-            <div className="fmail-confirm-summary">
-              <span>主题：<strong>{subject || '（无主题）'}</strong></span>
-              <span>收件人：共 {totalRecipients} 位（收件 {to.length}{cc.length > 0 ? ` · 抄送 ${cc.length}` : ''}{bcc.length > 0 ? ` · 密送 ${bcc.length}` : ''}）</span>
+      {confirmPresence.mounted && displayConfirmation ? (
+        <div
+          ref={confirmBackdropRef}
+          className="fmail-modal-backdrop"
+          data-motion={confirmPresence.phase}
+          role="dialog"
+          aria-modal="true"
+          aria-label="发送前确认"
+          onClick={(event) => {
+            if (!submitting && event.target === event.currentTarget) void handleCancelConfirmation();
+          }}
+        >
+          <div className="fmail-modal" data-motion={confirmPresence.phase} ref={dialogRef} tabIndex={-1}>
+            <div className="fmail-modal-head">
+              <h3 className="fmail-title">发送前请确认</h3>
             </div>
-            {confirmation.challenges.map((ch, idx) => (
-              <div key={`${ch.kind}-${idx}`} className="fmail-banner fmail-confirm-challenge">
-                {ch.kind === 'protected_recipients' ? (
-                  <>
-                    <strong>包含受保护收件人（{ch.count ?? ch.matchedAddresses?.length ?? 0} 位）</strong>
-                    <span>{(ch.matchedAddresses ?? []).join('、')}</span>
-                  </>
-                ) : (
-                  <>
-                    <strong>内容风险提醒</strong>
-                    <span>命中规则：{(ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、')}</span>
-                    {(ch.redactedExcerpts ?? []).length > 0 ? (
-                      <span>脱敏摘录：{(ch.redactedExcerpts ?? []).join('；')}</span>
-                    ) : null}
-                  </>
-                )}
+            <div className="fmail-modal-body">
+              <div className="fmail-confirm-summary">
+                <span>主题：<strong>{subject || '（无主题）'}</strong></span>
+                <span>收件人：共 {totalRecipients} 位（收件 {to.length}{cc.length > 0 ? ` · 抄送 ${cc.length}` : ''}{bcc.length > 0 ? ` · 密送 ${bcc.length}` : ''}）</span>
               </div>
-            ))}
-            <div className="fmail-modal-actions">
+              {displayConfirmation.challenges.map((ch, idx) => (
+                <div key={`${ch.kind}-${idx}`} className="fmail-banner fmail-confirm-challenge">
+                  {ch.kind === 'protected_recipients' ? (
+                    <>
+                      <strong>包含受保护收件人（{ch.count ?? ch.matchedAddresses?.length ?? 0} 位）</strong>
+                      <span>{(ch.matchedAddresses ?? []).join('、')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>内容风险提醒</strong>
+                      <span>命中规则：{(ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、')}</span>
+                      {(ch.redactedExcerpts ?? []).length > 0 ? (
+                        <span>脱敏摘录：{(ch.redactedExcerpts ?? []).join('；')}</span>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="fmail-modal-foot">
               <button
                 ref={cancelButtonRef}
                 type="button"

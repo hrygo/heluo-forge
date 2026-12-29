@@ -7,6 +7,7 @@ import {
   type MailSharedStore,
 } from './types.ts';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 
 export interface SettingsProps {
   store: MailSharedStore;
@@ -91,8 +92,7 @@ export function Settings({ store }: SettingsProps) {
   });
   const [newName, setNewName] = React.useState('');
   const [newEmail, setNewEmail] = React.useState('');
-  const [confirmClearTrusted, setConfirmClearTrusted] = React.useState(false);
-  const [confirmResetProtected, setConfirmResetProtected] = React.useState(false);
+  const inlineConfirm = useInlineConfirm<'reset_protected' | 'clear_trusted'>(6000);
   const [pendingDeleteBinding, setPendingDeleteBinding] = React.useState<string | null>(null);
   const [showCustomUndoMs, setShowCustomUndoMs] = React.useState(false);
   const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings'; text: string; tone: 'ok' | 'error' } | null>(null);
@@ -263,7 +263,7 @@ export function Settings({ store }: SettingsProps) {
       if (res.ok) {
         setSettings((prev) => ({ ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList }));
         setSavedSettings((prev) => (prev ? { ...prev, trustedImageSenders: res.data.trustedImageSenders ?? nextList } : res.data));
-        setConfirmClearTrusted(false);
+        inlineConfirm.disarm();
         showNotice(noticeMessage, 'ok', 'trusted');
         void store.refreshBootstrap();
       } else {
@@ -334,7 +334,7 @@ export function Settings({ store }: SettingsProps) {
       });
       if (!mountedRef.current) return;
       if (res.ok) {
-        setConfirmResetProtected(false);
+        inlineConfirm.disarm();
         setProtectedList({
           status: res.data.status,
           version: res.data.version,
@@ -593,17 +593,17 @@ export function Settings({ store }: SettingsProps) {
             {!protectedList.available ? (
               <div className="fmail-danger-note">
                 当前受保护收件人策略不可用，发送已被阻止。
-                {confirmResetProtected ? (
+                {inlineConfirm.isArmed('reset_protected') ? (
                   <>
                     <button type="button" className="fmail-btn fmail-inline-action" data-variant="danger" disabled={busy} onClick={() => void resetProtected()}>
                       确认重置为空名单
                     </button>
-                    <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => setConfirmResetProtected(false)}>
+                    <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => inlineConfirm.disarm()}>
                       取消
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => setConfirmResetProtected(true)}>
+                  <button type="button" className="fmail-btn fmail-inline-action" disabled={busy} onClick={() => inlineConfirm.arm('reset_protected')}>
                     重置为空名单
                   </button>
                 )}
@@ -648,7 +648,7 @@ export function Settings({ store }: SettingsProps) {
                 <span className="fmail-settings-hint">打开以下发件人的正常邮件时，将自动通过安全代理加载外部图片。</span>
               </div>
               {(settings.trustedImageSenders?.length ?? 0) > 0 ? (
-                confirmClearTrusted ? (
+                inlineConfirm.isArmed('clear_trusted') ? (
                   <div className="fmail-settings-actions">
                     <button
                       type="button"
@@ -663,7 +663,7 @@ export function Settings({ store }: SettingsProps) {
                       type="button"
                       className="fmail-btn fmail-btn-compact"
                       disabled={busy}
-                      onClick={() => setConfirmClearTrusted(false)}
+                      onClick={() => inlineConfirm.disarm()}
                     >
                       取消
                     </button>
@@ -673,7 +673,7 @@ export function Settings({ store }: SettingsProps) {
                     type="button"
                     className="fmail-btn fmail-btn-compact"
                     disabled={busy}
-                    onClick={() => setConfirmClearTrusted(true)}
+                    onClick={() => inlineConfirm.arm('clear_trusted')}
                   >
                     清空全部
                   </button>

@@ -41,6 +41,12 @@
   color: inherit;
   font: inherit;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-capsule-main:active:not(:disabled),
+.fmail-capsule-open:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-capsule-open {
@@ -97,9 +103,17 @@
   display: flex;
   align-items: flex-end;
   justify-content: flex-start;
-  padding: 16px 16px 68px clamp(16px, 4vw, 48px);
+  padding: 16px 16px 68px 16px;
+  overflow: hidden;
+  overscroll-behavior: contain;
   pointer-events: auto;
   background: color-mix(in srgb, var(--dsw-alias-bg-mask-1) 24%, transparent);
+  animation: fmail-fade-in var(--fmail-dur-base) var(--fmail-ease-enter);
+}
+
+.fmail-quick-overlay-layer[data-motion="closing"] {
+  pointer-events: none;
+  animation: fmail-fade-out var(--fmail-dur-fast) var(--fmail-ease-exit) forwards;
 }
 
 @media (max-width: 720px) {
@@ -115,6 +129,7 @@
 .fmail-quick-overlay-layer[data-pinned="true"] {
   pointer-events: none;
   background: transparent;
+  animation: none;
 }
 
 .fmail-quick-handoff-box {
@@ -156,13 +171,19 @@
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
-  box-shadow: var(--dsw-elevation-panel);
+  box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   font: var(--dsw-font-xs-13);
+  transform-origin: bottom left;
+  animation: fmail-quick-in var(--fmail-dur-base) var(--fmail-ease-enter);
+}
+
+.fmail-quick-overlay-card[data-motion="closing"] {
+  animation: fmail-quick-out var(--fmail-dur-fast) var(--fmail-ease-exit) forwards;
 }
 
 .fmail-quick-overlay-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   flex-wrap: nowrap;
   gap: 8px;
@@ -177,15 +198,14 @@
   gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
-  flex-wrap: nowrap;
-  overflow: hidden;
+  flex-wrap: wrap;
 }
 
 .fmail-quick-metrics {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
@@ -222,6 +242,11 @@
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-quick-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-quick-btn-icon {
@@ -289,6 +314,8 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   margin: 0;
   padding: 6px;
   list-style: none;
@@ -310,6 +337,11 @@
   color: var(--dsw-alias-label-primary);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-quick-prompt-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-quick-item[data-selected="true"] {
@@ -396,10 +428,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fmail-capsule *,
-  .fmail-quick-overlay-layer * {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .fmail-quick-overlay-layer,
+  .fmail-quick-overlay-card {
+    animation-duration: var(--fmail-dur-instant);
   }
 }
 
@@ -492,6 +523,11 @@
   font: var(--dsw-font-xxs-12);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-quick-prompt-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-quick-action-note {
@@ -540,7 +576,11 @@
   font: var(--dsw-font-xxxs-11);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 100ms var(--ds-ease-in-out), color 100ms var(--ds-ease-in-out);
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-quick-dock-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-quick-prompt-btn:focus-visible,

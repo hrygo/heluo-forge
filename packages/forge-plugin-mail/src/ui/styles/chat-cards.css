@@ -124,6 +124,11 @@
   font: var(--dsw-font-xxs-12);
   font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-chat-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-chat-btn[data-variant="primary"] {
@@ -167,6 +172,11 @@
   font: var(--dsw-font-xxs-12);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-chat-row-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-chat-row-title {
@@ -216,6 +226,11 @@
   font: var(--dsw-font-xxxs-strong-11);
   font-weight: 500;
   cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-chat-pill-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .fmail-chat-pill-btn:focus-visible {
@@ -246,7 +261,6 @@
 @media (prefers-reduced-motion: reduce) {
   .fmail-chat-card *,
   .fmail-auth-card * {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
+    animation: none;
   }
 }

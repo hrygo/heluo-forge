@@ -6,6 +6,7 @@ import {
   MAX_TEXT_PREVIEW_BYTES,
 } from '../domain/attachment-preview.mjs';
 import { IconDownload, IconPaperclip } from './icons.tsx';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailAttachmentMeta } from './types.ts';
 
@@ -116,26 +117,38 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
   const [textContent, setTextContent] = React.useState<string | null>(null);
 
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const lastDisplayRef = React.useRef<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
+  const activeObjectUrlRef = React.useRef<string | null>(null);
   const open = Boolean(attachment);
+  if (attachment) {
+    lastDisplayRef.current = { messageId, attachment };
+  }
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
   useModalFocus(open, dialogRef, closeRef, onClose);
 
-  const classification = attachment ? classifyAttachmentPreview(attachment) : null;
-  const resolvedMime = attachment ? inferPreviewMime(attachment) : '';
+  const displayAttachment = attachment ?? lastDisplayRef.current?.attachment ?? null;
+  const displayMessageId = attachment ? messageId : (lastDisplayRef.current?.messageId ?? messageId);
+  const classification = displayAttachment ? classifyAttachmentPreview(displayAttachment) : null;
+  const resolvedMime = displayAttachment ? inferPreviewMime(displayAttachment) : '';
   const isImage = resolvedMime.startsWith('image/');
   const isPdf = resolvedMime === 'application/pdf';
   const exceedsDownloadLimit = classification?.reason === 'exceeds_download_limit';
 
   React.useEffect(() => {
+    if (!attachment) {
+      return undefined;
+    }
     setZoom(100);
     setErrorText('');
     setTextContent(null);
     setDownloading(false);
-    if (!attachment) {
-      setBlobUrl(null);
-      return undefined;
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
     }
 
     const previewInfo = classifyAttachmentPreview(attachment);
@@ -157,7 +170,6 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
     const kindPdf = previewInfo.kind === 'pdf';
     const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download?inline=1`;
     const controller = new AbortController();
-    let createdObjectUrl: string | null = null;
     let cancelled = false;
 
     setLoading(true);
@@ -204,7 +216,8 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
           const typedBlob = targetMime && (!rawBlob.type || rawBlob.type === 'application/octet-stream' || rawBlob.type !== targetMime)
             ? new Blob([rawBlob], { type: targetMime })
             : rawBlob;
-          createdObjectUrl = URL.createObjectURL(typedBlob);
+          const createdObjectUrl = URL.createObjectURL(typedBlob);
+          activeObjectUrlRef.current = createdObjectUrl;
           setBlobUrl(createdObjectUrl);
         } else {
           const buf = typeof res.arrayBuffer === 'function'
@@ -239,21 +252,37 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
     return () => {
       cancelled = true;
       controller.abort();
-      if (createdObjectUrl) {
-        URL.revokeObjectURL(createdObjectUrl);
-      }
     };
   }, [attachment, messageId]);
 
-  if (!attachment) return null;
+  React.useEffect(() => {
+    if (presence.mounted) return;
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+    setBlobUrl(null);
+    setTextContent(null);
+    setErrorText('');
+    setLoading(false);
+  }, [presence.mounted]);
 
-  const sizeLabel = formatPreviewByteSize(attachment.byteSize);
+  React.useEffect(() => () => {
+    if (activeObjectUrlRef.current) {
+      URL.revokeObjectURL(activeObjectUrlRef.current);
+      activeObjectUrlRef.current = null;
+    }
+  }, []);
+
+  if (!presence.mounted || !displayAttachment) return null;
+
+  const sizeLabel = formatPreviewByteSize(displayAttachment.byteSize);
 
   const handleDownload = async () => {
-    if (downloading || exceedsDownloadLimit) return;
+    if (downloading || exceedsDownloadLimit || !attachment) return;
     setDownloading(true);
     try {
-      const outcome = await downloadAttachmentSafely({ messageId, attachment });
+      const outcome = await downloadAttachmentSafely({ messageId: displayMessageId, attachment });
       if (!outcome.ok) {
         setErrorText(outcome.message);
       }
@@ -264,21 +293,23 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
 
   return (
     <div
+      ref={backdropRef}
       className="fmail-modal-backdrop fmail-lightbox-backdrop"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
-      aria-label={`附件预览：${attachment.fileName}`}
+      aria-label={`附件预览：${displayAttachment.fileName}`}
       data-testid="fmail-attachment-lightbox"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="fmail-modal fmail-lightbox-modal" ref={dialogRef} tabIndex={-1}>
-        <div className="fmail-drafts-head">
+      <div className="fmail-modal fmail-lightbox-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-modal-head">
           <div className="fmail-lightbox-title-group">
-            <h3 className="fmail-title fmail-title-brand fmail-lightbox-title" title={attachment.fileName}>
+            <h3 className="fmail-title fmail-title-brand fmail-lightbox-title" title={displayAttachment.fileName}>
               <IconPaperclip size={15} />
-              <span>{attachment.fileName}</span>
+              <span>{displayAttachment.fileName}</span>
             </h3>
             <span className="fmail-attachment-meta">
               {[
@@ -327,7 +358,7 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
             <button
               type="button"
               className="fmail-btn fmail-btn-compact"
-              disabled={downloading || exceedsDownloadLimit}
+              disabled={downloading || exceedsDownloadLimit || !attachment}
               title={exceedsDownloadLimit ? '超过 25 MB 暂不支持直传' : undefined}
               onClick={() => void handleDownload()}
             >
@@ -339,33 +370,35 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
             </button>
           </div>
         </div>
-        <div className="fmail-lightbox-body" data-kind={isPdf ? 'pdf' : (isImage ? 'image' : 'text')}>
-          {loading ? (
-            <div className="fmail-empty" role="status">正在安全加载预览…</div>
-          ) : errorText ? (
-            <div className="fmail-danger-note" role="alert">{errorText}</div>
-          ) : isImage && blobUrl ? (
-            <img
-              className="fmail-lightbox-img"
-              data-zoom={zoom}
-              src={blobUrl}
-              alt={attachment.fileName}
-              style={{ width: `${zoom}%` }}
-            />
-          ) : isPdf && blobUrl ? (
-            // Intentionally omit `sandbox` on the PDF viewer iframe: Chromium/Electron's built-in
-            // MimeHandlerView blocks blob: PDFs inside opaque-origin sandboxed frames, while
-            // `allow-scripts allow-same-origin` would neutralize sandboxing. Defense-in-depth relies
-            // on Host %PDF magic-byte + active-markup checks, Client Content-Type check, and forced Blob MIME.
-            <iframe
-              className="fmail-lightbox-pdf"
-              title={attachment.fileName}
-              src={blobUrl}
-              referrerPolicy="no-referrer"
-            />
-          ) : textContent !== null ? (
-            <pre className="fmail-lightbox-text">{textContent}</pre>
-          ) : null}
+        <div className="fmail-modal-body fmail-lightbox-body-wrap">
+          <div className="fmail-lightbox-body" data-kind={isPdf ? 'pdf' : (isImage ? 'image' : 'text')}>
+            {loading ? (
+              <div className="fmail-empty" role="status">正在安全加载预览…</div>
+            ) : errorText ? (
+              <div className="fmail-danger-note" role="alert">{errorText}</div>
+            ) : isImage && blobUrl ? (
+              <img
+                className="fmail-lightbox-img"
+                data-zoom={zoom}
+                src={blobUrl}
+                alt={displayAttachment.fileName}
+                style={{ width: `${zoom}%` }}
+              />
+            ) : isPdf && blobUrl ? (
+              // Intentionally omit `sandbox` on the PDF viewer iframe: Chromium/Electron's built-in
+              // MimeHandlerView blocks blob: PDFs inside opaque-origin sandboxed frames, while
+              // `allow-scripts allow-same-origin` would neutralize sandboxing. Defense-in-depth relies
+              // on Host %PDF magic-byte + active-markup checks, Client Content-Type check, and forced Blob MIME.
+              <iframe
+                className="fmail-lightbox-pdf"
+                title={displayAttachment.fileName}
+                src={blobUrl}
+                referrerPolicy="no-referrer"
+              />
+            ) : textContent !== null ? (
+              <pre className="fmail-lightbox-text">{textContent}</pre>
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

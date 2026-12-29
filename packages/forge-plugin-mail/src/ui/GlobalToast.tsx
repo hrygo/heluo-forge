@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import type { MailSharedStore } from './types.ts';
 
 export interface GlobalToastProps {
@@ -11,6 +12,8 @@ export interface GlobalToastProps {
  */
 export function GlobalToast({ store }: GlobalToastProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  const toastRef = React.useRef<HTMLDivElement | null>(null);
+  const lastMessageRef = React.useRef('');
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   React.useEffect(() => {
@@ -24,12 +27,26 @@ export function GlobalToast({ store }: GlobalToastProps) {
     if (!snap.statusMessage) return undefined;
     const timer = setTimeout(() => store.announce(''), 3500);
     return () => clearTimeout(timer);
-  }, [snap.statusMessage, store]);
+  }, [snap.statusMessage, snap.statusNonce, store]);
 
-  if (!snap.statusMessage) return null;
+  if (snap.statusMessage) lastMessageRef.current = snap.statusMessage;
+  const presence = useAnimatedPresence(Boolean(snap.statusMessage), {
+    exitMs: 100,
+    elementRef: toastRef,
+  });
+  const displayMessage = snap.statusMessage || lastMessageRef.current;
+
+  if (!presence.mounted || !displayMessage) return null;
   return (
-    <div className="fmail-global-toast" role="status" aria-live="polite" data-testid="fmail-global-toast">
-      {snap.statusMessage}
+    <div
+      ref={toastRef}
+      className="fmail-global-toast"
+      data-motion={presence.phase}
+      role="status"
+      aria-live="polite"
+      data-testid="fmail-global-toast"
+    >
+      {displayMessage}
     </div>
   );
 }

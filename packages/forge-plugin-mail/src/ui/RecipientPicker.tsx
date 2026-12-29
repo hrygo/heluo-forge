@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { IconX } from './icons.tsx';
 import { mergeRecipientValues, normalizeRecipientAddress, parseRecipientInput } from './recipient-utils.ts';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import type { MailSharedStore, SuggestCandidate } from './types.ts';
 
 export interface RecipientPickerProps {
@@ -71,7 +72,6 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const pickerWrapRef = React.useRef<HTMLDivElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
-  const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties | undefined>(undefined);
   const requestSeqRef = React.useRef(0);
   const blurTimerRef = React.useRef<number | null>(null);
 
@@ -95,125 +95,20 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   }, [activeIndex, visibleCandidates.length]);
 
   const showEmptyHint = open && query.trim() !== '' && !loading && visibleCandidates.length === 0;
-
-  React.useEffect(() => {
-    if (!open || (visibleCandidates.length === 0 && !showEmptyHint)) {
-      setMenuStyle(undefined);
-      return undefined;
-    }
-    const resolveFixedContainingBlock = (el: HTMLElement): HTMLElement | null => {
-      if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-        let anc = el.parentElement;
-        while (anc && anc !== document.documentElement) {
-          const cs = window.getComputedStyle(anc);
-          if (cs) {
-            const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
-            const hasPerspective = Boolean(cs.perspective && cs.perspective !== 'none');
-            const hasFilter = Boolean(cs.filter && cs.filter !== 'none');
-            const backdrop = (cs as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter;
-            const hasBackdrop = Boolean(backdrop && backdrop !== 'none');
-            const containerType = (cs as CSSStyleDeclaration & { containerType?: string }).containerType;
-            const hasContainer = Boolean(containerType && containerType !== 'normal');
-            const contain = cs.contain ?? '';
-            const hasContain = /\b(layout|paint|strict|content)\b/u.test(contain);
-            const willChange = cs.willChange ?? '';
-            const hasWillChange = /\b(transform|perspective|filter|backdrop-filter)\b/u.test(willChange);
-            if (hasTransform || hasPerspective || hasFilter || hasBackdrop || hasContainer || hasContain || hasWillChange) {
-              return anc;
-            }
-          }
-          anc = anc.parentElement;
-        }
-      }
-      if (typeof el.closest === 'function') {
-        return (el.closest('.fmail-root') as HTMLElement | null) ?? null;
-      }
-      return null;
-    };
-    const updatePosition = () => {
-      const el = pickerWrapRef.current;
-      if (!el || typeof el.getBoundingClientRect !== 'function') {
-        setMenuStyle(undefined);
-        return;
-      }
-      const rect = el.getBoundingClientRect();
-      if (!rect || (rect.width === 0 && rect.height === 0)) {
-        setMenuStyle(undefined);
-        return;
-      }
-      // Compute coordinates relative to the actual `position: fixed` containing block
-      // (animating `.fmail-compose-panel` or `.fmail-root` container-type: inline-size)
-      // so the suggestion menu never double-offsets or clips inside the DSH desktop shell.
-      const fixedBlock = resolveFixedContainingBlock(el);
-      const blockRect = fixedBlock && typeof fixedBlock.getBoundingClientRect === 'function'
-        ? fixedBlock.getBoundingClientRect()
-        : null;
-      const hasBlockRect = Boolean(blockRect && (blockRect.width > 0 || blockRect.height > 0));
-      const offsetX = hasBlockRect ? blockRect!.left : 0;
-      const offsetY = hasBlockRect ? blockRect!.top : 0;
-      const containerWidth = hasBlockRect
-        ? blockRect!.width
-        : (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280);
-      const containerHeight = hasBlockRect
-        ? blockRect!.height
-        : (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
-      const menuWidth = Math.min(Math.max(200, rect.width), Math.max(200, containerWidth - 16));
-      const relLeft = Math.max(8, Math.min(rect.left - offsetX, Math.max(8, containerWidth - menuWidth - 8)));
-      const relTop = rect.top - offsetY;
-      const relBottom = rect.bottom - offsetY;
-      const spaceBelow = Math.max(0, containerHeight - relBottom - 12);
-      const spaceAbove = Math.max(0, relTop - 12);
-      const openUpward = spaceBelow < 160 && spaceAbove > spaceBelow;
-      const avail = openUpward ? spaceAbove : spaceBelow;
-      const maxHeight = Math.max(96, Math.min(260, avail));
-      setMenuStyle({
-        position: 'fixed',
-        left: `${relLeft}px`,
-        width: `${menuWidth}px`,
-        right: 'auto',
-        marginTop: 0,
-        ...(openUpward
-          ? { top: 'auto', bottom: `${Math.max(8, containerHeight - relTop + 4)}px` }
-          : { top: `${relBottom + 4}px`, bottom: 'auto' }),
-        maxHeight: `${maxHeight}px`,
-        zIndex: 100,
-      });
-    };
-    updatePosition();
-    const cleanups: Array<() => void> = [];
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', updatePosition);
-      window.addEventListener('scroll', updatePosition, true);
-      cleanups.push(() => {
-        window.removeEventListener('resize', updatePosition);
-        window.removeEventListener('scroll', updatePosition, true);
-      });
-    }
-    const panelEl = pickerWrapRef.current && typeof pickerWrapRef.current.closest === 'function'
-      ? pickerWrapRef.current.closest('.fmail-compose-panel')
-      : null;
-    if (panelEl && typeof panelEl.addEventListener === 'function') {
-      panelEl.addEventListener('animationend', updatePosition);
-      cleanups.push(() => panelEl.removeEventListener('animationend', updatePosition));
-    }
-    if (typeof ResizeObserver === 'function' && pickerWrapRef.current) {
-      const ro = new ResizeObserver(updatePosition);
-      const observed = new Set<Element>();
-      const rootEl = typeof pickerWrapRef.current.closest === 'function'
-        ? pickerWrapRef.current.closest('.fmail-root')
-        : null;
-      for (const node of [pickerWrapRef.current, panelEl, rootEl]) {
-        if (node && !observed.has(node)) {
-          observed.add(node);
-          ro.observe(node);
-        }
-      }
-      cleanups.push(() => ro.disconnect());
-    }
-    return () => {
-      for (const fn of cleanups) fn();
-    };
-  }, [open, showEmptyHint, values.length, visibleCandidates.length]);
+  const { style: menuStyle, placement: menuPlacement } = useFixedPopoverStyle(
+    open && (visibleCandidates.length > 0 || showEmptyHint),
+    pickerWrapRef,
+    {
+      align: 'left',
+      minWidth: 200,
+      maxWidth: 640,
+      maxHeight: 260,
+      zIndex: 100,
+      gap: 4,
+      matchAnchorWidth: true,
+      popoverRef: menuRef,
+    },
+  );
 
   React.useEffect(() => {
     if (!open) return;
@@ -470,7 +365,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
         </div>
 
         {activeCandidate ? (
-          <div ref={menuRef} className="fmail-suggest-menu" style={menuStyle} id={listboxId} role="listbox" aria-label={`${label}候选`}>
+          <div ref={menuRef} className="fmail-suggest-menu" style={menuStyle} data-placement={menuPlacement} id={listboxId} role="listbox" aria-label={`${label}候选`}>
             {visibleCandidates.map((cand, index) => {
               const trimmedName = cand.name?.trim() ?? '';
               const trimmedEmail = cand.email?.trim() ?? '';
@@ -519,7 +414,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             })}
           </div>
         ) : showEmptyHint ? (
-          <div className="fmail-suggest-menu fmail-suggest-empty" style={menuStyle} role="status">
+          <div ref={menuRef} className="fmail-suggest-menu fmail-suggest-empty" style={menuStyle} data-placement={menuPlacement} role="status">
             未找到匹配联系人，可直接输入完整邮箱后回车
             {supportsOab === false ? '（当前仅联想最近协作联系人）' : ''}
           </div>

@@ -437,6 +437,7 @@ export interface MailStoreSnapshot {
   offline: boolean;
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
+  statusNonce?: number;
   quickOverlayOpen?: boolean;
   pendingNavigation?: MailPendingNavigation | null;
   priorityUnreadCount?: number;

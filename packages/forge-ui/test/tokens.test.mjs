@@ -26,6 +26,23 @@ test('forge-ui tokens.css and patterns.css pass live token, zero bare color, geo
   assert.equal(FUI_Z_INDEX.modal, 1000);
   assert.equal(FUI_Z_INDEX.toast, 1100);
   assert.equal(FUI_Z_INDEX.lightbox, 1200);
+  for (const token of [
+    '--fui-dur-instant',
+    '--fui-dur-fast',
+    '--fui-dur-base',
+    '--fui-dur-sheet',
+    '--fui-dur-skeleton',
+    '--fui-dur-spin',
+    '--fui-dur-delay-loader',
+    '--fui-elevated-rim',
+    '--fui-ease-enter',
+    '--fui-ease-exit',
+    '--fui-ease-state',
+  ]) {
+    assert.ok(tokensCss.includes(`${token}:`), `missing motion token ${token}`);
+  }
+  assert.ok(tokensCss.includes('interpolate-size: allow-keywords;'));
+  assert.ok(patternsCss.includes('overscroll-behavior: contain;'));
 });
 
 test('forge-ui tokens clear WCAG 2.1 AA contrast and light-mode surface separation in both palettes', () => {

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { IconBriefing, IconSend, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailCommitmentItem, MailSharedStore } from './types.ts';
 
@@ -69,8 +70,10 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
     text: string;
     notice: string;
   } | null>(null);
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const presence = useAnimatedPresence(open, { exitMs: 130, elementRef: backdropRef });
 
   useModalFocus(open, drawerRef, closeRef, onClose);
 
@@ -114,7 +117,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
     else void loadRun(selectedRunId);
   }, [loadHistory, loadPreview, loadRun, open, selectedRunId, sinceHours]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   const latestRunId = history[0]?.runId ?? null;
   const isHistoricalArchive = selectedRunId !== 'live' && latestRunId !== null && selectedRunId !== latestRunId;
@@ -227,7 +230,9 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
 
   return (
     <div
+      ref={backdropRef}
       className="fmail-wb-drawer-backdrop"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
       aria-label="邮件晨报"
@@ -235,88 +240,92 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="fmail-wb-drawer" ref={drawerRef} tabIndex={-1} data-testid="fmail-briefing-drawer">
-        <div className="fmail-wb-card-head fmail-wb-head-top">
-          <div>
-            <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
-              <IconBriefing size={16} />
-              <span>邮件晨报</span>
-            </h3>
-            <p className="fmail-wb-item-meta">本地即时汇总，不消耗模型额度 · 自动排除垃圾与未判级邮件</p>
+      <div className="fmail-wb-drawer" data-motion={presence.phase} ref={drawerRef} tabIndex={-1} data-testid="fmail-briefing-drawer">
+        <div className="fmail-wb-drawer-head">
+          <div className="fmail-wb-card-head fmail-wb-head-top">
+            <div>
+              <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
+                <IconBriefing size={16} />
+                <span>邮件晨报</span>
+              </h3>
+              <p className="fmail-wb-item-meta">本地即时汇总，不消耗模型额度 · 自动排除垃圾与未判级邮件</p>
+            </div>
+            <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
           </div>
-          <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
-        </div>
 
-        <div className="fmail-batch-actions">
-          <div className="fmail-workspace-tabs" role="tablist" aria-label="晨报视图模式">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedRunId === 'live'}
-              className="fmail-workspace-tab"
-              data-active={selectedRunId === 'live' ? 'true' : 'false'}
-              onClick={() => setSelectedRunId('live')}
-            >
-              实时窗口预览
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedRunId !== 'live'}
-              className="fmail-workspace-tab"
-              data-active={selectedRunId !== 'live' ? 'true' : 'false'}
-              disabled={history.length === 0}
-              onClick={() => {
-                if (history[0]?.runId) setSelectedRunId(history[0].runId);
-              }}
-            >
-              归档批次
-            </button>
-          </div>
-          <select
-            className="fmail-wb-select"
-            aria-label="切换历史晨报"
-            value={selectedRunId}
-            onChange={(e) => setSelectedRunId(e.target.value)}
-          >
-            <option value="live">实时窗口预览</option>
-            {history.map((item) => (
-              <option key={item.runId} value={item.runId}>
-                {item.reportDate}{item.batchSeq > 1 ? `（第 ${item.batchSeq} 批）` : ''} · {item.status === 'empty' ? '空窗口' : `${item.counts.total} 封`}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="fmail-btn" data-variant="accent" disabled={running} onClick={() => void handleRunPersist()}>
-            <IconSparkles size={13} />
-            <span>{running ? '生成中…' : '生成新一期晨报'}</span>
-          </button>
-          <button type="button" className="fmail-btn" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
-            <IconSend size={13} />
-            <span>填入对话草稿深挖</span>
-          </button>
-        </div>
-
-        <p className="fmail-wb-item-meta">
-          {selectedRunId === 'live'
-            ? '实时窗口仅按时间范围即时预览，不推进归档游标；点击「生成新一期晨报」才会按增量游标落档。'
-            : '归档批次按增量游标记录新增邮件快照，避免重复统计。'}
-        </p>
-
-        {selectedRunId === 'live' ? (
           <div className="fmail-batch-actions">
-            {([24, 72, 168] as const).map((h) => (
+            <div className="fmail-workspace-tabs" role="tablist" aria-label="晨报视图模式">
               <button
-                key={h}
                 type="button"
-                className="fmail-prio-chip"
-                data-active={sinceHours === h ? 'true' : 'false'}
-                onClick={() => setSinceHours(h)}
+                role="tab"
+                aria-selected={selectedRunId === 'live'}
+                className="fmail-workspace-tab"
+                data-active={selectedRunId === 'live' ? 'true' : 'false'}
+                onClick={() => setSelectedRunId('live')}
               >
-                近 {h} 小时
+                实时窗口预览
               </button>
-            ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedRunId !== 'live'}
+                className="fmail-workspace-tab"
+                data-active={selectedRunId !== 'live' ? 'true' : 'false'}
+                disabled={history.length === 0}
+                onClick={() => {
+                  if (history[0]?.runId) setSelectedRunId(history[0].runId);
+                }}
+              >
+                归档批次
+              </button>
+            </div>
+            <select
+              className="fmail-wb-select"
+              aria-label="切换历史晨报"
+              value={selectedRunId}
+              onChange={(e) => setSelectedRunId(e.target.value)}
+            >
+              <option value="live">实时窗口预览</option>
+              {history.map((item) => (
+                <option key={item.runId} value={item.runId}>
+                  {item.reportDate}{item.batchSeq > 1 ? `（第 ${item.batchSeq} 批）` : ''} · {item.status === 'empty' ? '空窗口' : `${item.counts.total} 封`}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="fmail-btn" data-variant="accent" disabled={running} onClick={() => void handleRunPersist()}>
+              <IconSparkles size={13} />
+              <span>{running ? '生成中…' : '生成新一期晨报'}</span>
+            </button>
+            <button type="button" className="fmail-btn" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
+              <IconSend size={13} />
+              <span>填入对话草稿深挖</span>
+            </button>
           </div>
-        ) : null}
+
+          <p className="fmail-wb-item-meta">
+            {selectedRunId === 'live'
+              ? '实时窗口仅按时间范围即时预览，不推进归档游标；点击「生成新一期晨报」才会按增量游标落档。'
+              : '归档批次按增量游标记录新增邮件快照，避免重复统计。'}
+          </p>
+
+          {selectedRunId === 'live' ? (
+            <div className="fmail-batch-actions">
+              {([24, 72, 168] as const).map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  className="fmail-prio-chip"
+                  data-active={sinceHours === h ? 'true' : 'false'}
+                  onClick={() => setSinceHours(h)}
+                >
+                  近 {h} 小时
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="fmail-wb-drawer-body">
 
         {isHistoricalArchive ? (
           <div className="fmail-wb-conflict" role="status" data-testid="fmail-briefing-archive-banner">
@@ -485,6 +494,7 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
             ) : null}
           </section>
         ) : null}
+        </div>
       </div>
     </div>
   );

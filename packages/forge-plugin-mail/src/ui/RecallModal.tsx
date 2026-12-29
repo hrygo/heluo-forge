@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconAlertTriangle, IconUndoRecall } from './icons.tsx';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailDetail, MailRecallRequest, MailSharedStore } from './types.ts';
 
@@ -51,10 +52,12 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
   const [errorText, setErrorText] = React.useState('');
   const [result, setResult] = React.useState<MailRecallRequest | null>(message.recall ?? null);
 
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelRef = React.useRef<HTMLButtonElement | null>(null);
   const onRecallUpdatedRef = React.useRef(onRecallUpdated);
   onRecallUpdatedRef.current = onRecallUpdated;
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -83,7 +86,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
     if (!submitting) onClose();
   });
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   const isTerminal = isRecallTerminalState(result?.state);
   const hasPendingApproval = result?.state === 'pending_approval' && Boolean(result.id);
@@ -158,7 +161,9 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
 
   return (
     <div
+      ref={backdropRef}
       className="fmail-modal-backdrop"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
       aria-label="撤回已发送邮件确认"
@@ -167,49 +172,53 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
         if (!submitting && event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
-        <h3 className="fmail-title fmail-title-brand"><IconUndoRecall size={16} /><span>撤回已发送邮件</span></h3>
-        <div className="fmail-confirm-summary">
-          <span>主题：<strong>{message.subject || '（无主题）'}</strong></span>
-          <span>收件人：{toList.length > 0 ? toList.join('、') : '已发送收件人'}</span>
+      <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-modal-head">
+          <h3 className="fmail-title fmail-title-brand"><IconUndoRecall size={16} /><span>撤回已发送邮件</span></h3>
         </div>
-
-        <div className="fmail-banner fmail-confirm-challenge" role="note">
-          <strong className="fmail-wb-card-title-row"><IconAlertTriangle size={14} /><span>请了解撤回限制（不可逆操作）</span></strong>
-          <span>仅同域企业邮箱且对方尚未阅读的邮件可能撤回成功；发往外部域的邮件通常无法撤回。网络异常时系统不会自动重试，避免重复触发。</span>
-        </div>
-
-        {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
-
-        {result && stateMeta ? (
-          <div
-            className={
-              isRecallFailureState(result.state)
-                ? 'fmail-danger-note'
-                : result.state === 'recalled'
-                  ? 'fmail-confirm-summary'
-                  : 'fmail-banner fmail-confirm-challenge'
-            }
-            role="status"
-            data-testid="fmail-recall-result"
-          >
-            <span className="fmail-status-pill" data-tone={stateMeta.tone === 'idle' ? undefined : stateMeta.tone}>
-              <span className="fmail-status-dot" aria-hidden="true" />
-              {stateMeta.label}
-            </span>
-            {result.recipientsResult.length > 0 ? (
-              <div className="fmail-recall-recipients">
-                {result.recipientsResult.map((rc) => (
-                  <span key={rc.emailAddress} className="fmail-status-pill">
-                    {rc.emailAddress} · {recipientStatusText(rc.status, rc.label)}
-                  </span>
-                ))}
-              </div>
-            ) : null}
+        <div className="fmail-modal-body">
+          <div className="fmail-confirm-summary">
+            <span>主题：<strong>{message.subject || '（无主题）'}</strong></span>
+            <span>收件人：{toList.length > 0 ? toList.join('、') : '已发送收件人'}</span>
           </div>
-        ) : null}
 
-        <div className="fmail-modal-actions">
+          <div className="fmail-banner fmail-confirm-challenge" role="note">
+            <strong className="fmail-wb-card-title-row"><IconAlertTriangle size={14} /><span>请了解撤回限制（不可逆操作）</span></strong>
+            <span>仅同域企业邮箱且对方尚未阅读的邮件可能撤回成功；发往外部域的邮件通常无法撤回。网络异常时系统不会自动重试，避免重复触发。</span>
+          </div>
+
+          {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+
+          {result && stateMeta ? (
+            <div
+              className={
+                isRecallFailureState(result.state)
+                  ? 'fmail-danger-note'
+                  : result.state === 'recalled'
+                    ? 'fmail-confirm-summary'
+                    : 'fmail-banner fmail-confirm-challenge'
+              }
+              role="status"
+              data-testid="fmail-recall-result"
+            >
+              <span className="fmail-status-pill" data-tone={stateMeta.tone === 'idle' ? undefined : stateMeta.tone}>
+                <span className="fmail-status-dot" aria-hidden="true" />
+                {stateMeta.label}
+              </span>
+              {result.recipientsResult.length > 0 ? (
+                <div className="fmail-recall-recipients">
+                  {result.recipientsResult.map((rc) => (
+                    <span key={rc.emailAddress} className="fmail-status-pill">
+                      {rc.emailAddress} · {recipientStatusText(rc.status, rc.label)}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="fmail-modal-foot">
           <button
             ref={cancelRef}
             type="button"

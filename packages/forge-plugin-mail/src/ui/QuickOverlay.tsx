@@ -13,7 +13,21 @@ import {
 } from './icons.tsx';
 import { MailAuthOnboardingCard } from './MailAuthOnboardingCard.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { type MailSharedStore, type QuickSummaryItem, type QuickSummarySnapshot } from './types.ts';
+
+const QUICK_FOCUSABLE_SELECTOR = [
+  'button:not([disabled])',
+  '[href]',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+const useQuickIsoLayoutEffect = typeof window !== 'undefined' && typeof React.useLayoutEffect === 'function'
+  ? React.useLayoutEffect
+  : React.useEffect;
 
 export interface QuickOverlayProps {
   store: MailSharedStore;
@@ -69,10 +83,12 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const [selectedIndex, setSelectedIndex] = React.useState(0);
   const [minimalTab, setMinimalTab] = React.useState<'mail' | 'prompts'>('mail');
 
+  const layerRef = React.useRef<HTMLDivElement | null>(null);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const searchRef = React.useRef<HTMLInputElement | null>(null);
   const fetchAbortRef = React.useRef<AbortController | null>(null);
   const reqSeqRef = React.useRef(0);
+  const [anchorPos, setAnchorPos] = React.useState<{ left: number; bottom: number; maxHeight: number } | null>(null);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
@@ -158,7 +174,67 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const height = viewportHeight ?? (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
   const bannerCount = summary?.relayBanner ? 1 : 0;
   const layout = resolveQuickOverlayLayout(height, bannerCount);
+  const presence = useAnimatedPresence(visible, { exitMs: 110, elementRef: layerRef });
   const visibleItems: QuickSummaryItem[] = (summary?.items ?? []).slice(0, MAX_ITEMS_BY_TIER[layout.tier]);
+
+  // Anchor QuickOverlay directly above the composer capsule on desktop viewports so it never overlaps the host left sidebar.
+  useQuickIsoLayoutEffect(() => {
+    if (!visible || typeof document === 'undefined' || typeof document.querySelector !== 'function') {
+      setAnchorPos(null);
+      return undefined;
+    }
+    const updateAnchor = () => {
+      const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+      const vh = viewportHeight ?? (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
+      if (vw <= 720) {
+        setAnchorPos(null);
+        return;
+      }
+      const anchorEl = document.querySelector('[data-fmail-capsule-anchor="true"]') as HTMLElement | null;
+      if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') {
+        setAnchorPos(null);
+        return;
+      }
+      const rect = anchorEl.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        setAnchorPos(null);
+        return;
+      }
+      const cardWidth = Math.min(440, vw - 24);
+      const left = Math.max(12, Math.min(rect.left, Math.max(12, vw - cardWidth - 12)));
+      const bottom = Math.max(12, vh - rect.top + 8);
+      const availAbove = Math.max(220, rect.top - 24);
+      setAnchorPos({ left, bottom, maxHeight: Math.min(layout.maxHeight, availAbove) });
+    };
+    updateAnchor();
+    const cleanups: Array<() => void> = [];
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', updateAnchor);
+      cleanups.push(() => window.removeEventListener('resize', updateAnchor));
+    }
+    const anchorEl = document.querySelector('[data-fmail-capsule-anchor="true"]') as HTMLElement | null;
+    if (anchorEl && typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(updateAnchor);
+      ro.observe(anchorEl);
+      cleanups.push(() => ro.disconnect());
+    }
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [layout.maxHeight, viewportHeight, visible]);
+
+  // Move focus into non-pinned QuickOverlay and restore previous focus when closed.
+  React.useEffect(() => {
+    if (!visible || pinned || typeof document === 'undefined') return undefined;
+    const previous = typeof HTMLElement === 'function' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    const initial = searchRef.current ?? cardRef.current;
+    initial?.focus?.();
+    return () => {
+      if (previous?.isConnected) previous.focus();
+    };
+  }, [pinned, visible]);
 
   const openItem = React.useCallback((item: QuickSummaryItem) => {
     store.requestNavigation?.({ view: 'mail', folderId: item.folderId, messageId: item.id });
@@ -269,6 +345,25 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         store.setQuickOverlayOpen?.(false);
         return;
       }
+      if (event.key === 'Tab' && !pinned && cardRef.current && typeof cardRef.current.querySelectorAll === 'function') {
+        const focusable = Array.from(cardRef.current.querySelectorAll<HTMLElement>(QUICK_FOCUSABLE_SELECTOR));
+        if (focusable.length === 0) {
+          event.preventDefault();
+          cardRef.current.focus?.();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const current = document.activeElement as Node | null;
+        if (event.shiftKey && (current === first || !cardRef.current.contains(current))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (current === last || !cardRef.current.contains(current))) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
       if ((event.key === '/' && !isEditableTarget(event.target)) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && insideCard)) {
         event.preventDefault();
         searchRef.current?.focus();
@@ -327,7 +422,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [debouncedQuery, isConnected, loadSummary, openItem, pinned, query, runQuickPrompt, selectedIndex, store, triggerDockAction, visible, visibleItems]);
 
-  if (!visible) return null;
+  if (!presence.mounted) return null;
 
   const isMinimal = layout.tier === 'minimal';
   const showMailZone = !isMinimal || minimalTab === 'mail';
@@ -335,12 +430,22 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const unreadClean = summary?.counts.inboxUnread ?? summary?.counts.unreadClean ?? 0;
   const priorityUnread = summary?.counts.priorityUnread ?? 0;
   const outstandingCommitments = summary?.counts.outstandingCommitments ?? 0;
+  const cardStyle: React.CSSProperties = anchorPos
+    ? {
+        position: 'fixed',
+        left: `${anchorPos.left}px`,
+        bottom: `${anchorPos.bottom}px`,
+        maxHeight: `${anchorPos.maxHeight}px`,
+      }
+    : { maxHeight: `${layout.maxHeight}px` };
 
   return (
     <div
+      ref={layerRef}
       className="fmail-quick-overlay-layer"
       data-pinned={pinned ? 'true' : 'false'}
       data-tier={layout.tier}
+      data-motion={presence.phase}
       data-testid="fmail-quick-overlay"
       onClick={(event) => {
         if (!pinned && event.target === event.currentTarget) {
@@ -351,10 +456,12 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       <div
         ref={cardRef}
         className="fmail-quick-overlay-card"
+        data-motion={presence.phase}
         role="dialog"
         aria-modal={pinned ? 'false' : 'true'}
         aria-label="小原邮件速览"
-        style={{ maxHeight: `${layout.maxHeight}px` }}
+        tabIndex={-1}
+        style={cardStyle}
       >
         {/* Zone 1: Header + live metrics + Pin / Refresh / Close */}
         <div className="fmail-quick-overlay-head">
@@ -362,7 +469,9 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
             <h3 className="fmail-quick-overlay-title"><IconMail size={14} /><span>小原邮件速览</span></h3>
             {isConnected && summary ? (
               <div className="fmail-quick-metrics" aria-label="实时指标">
-                <span className="fmail-capsule-badge">收件箱未读 {unreadClean}</span>
+                <span className="fmail-capsule-badge" title={`收件箱未读 ${unreadClean} 封`} aria-label={`收件箱未读 ${unreadClean} 封`}>
+                  未读 {unreadClean}
+                </span>
                 {priorityUnread > 0 ? (
                   <span className="fmail-capsule-badge fmail-capsule-badge-danger">重点 {priorityUnread}</span>
                 ) : null}

@@ -40,9 +40,15 @@ test('resolveQuickOverlayLayout returns three tiers', () => {
 test('runtime & pattern sources pass lifecycle, accessibility, and jargon guards', () => {
   const runtimeSrc = readFileSync(join(PKG_ROOT, 'src/runtime.ts'), 'utf8');
   const patternsSrc = readFileSync(join(PKG_ROOT, 'src/patterns.tsx'), 'utf8');
+  const buildSrc = readFileSync(join(PKG_ROOT, 'src/build.mjs'), 'utf8');
   assertStyleLifecycleDisposal(runtimeSrc);
   assertAccessibilityAndIme(runtimeSrc, { requireImeGuard: true });
   assertAccessibilityAndIme(patternsSrc, { requireImeGuard: true });
+  assert.ok(runtimeSrc.includes('export function useAnimatedPresence'));
+  assert.ok(runtimeSrc.includes('export function useFixedPopoverStyle'));
+  assert.ok(runtimeSrc.includes('export function useInlineConfirm'));
+  assert.ok(buildSrc.includes('forge-ui-webkit-backdrop'));
+  assert.ok(buildSrc.includes('rewriteWebkitBackdropFallback(await readFile(args.path'));
   assertNoTechnicalJargon('小原邮件连接正常，已同步 12 封邮件');
 });
 

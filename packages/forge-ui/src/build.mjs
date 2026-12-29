@@ -163,6 +163,16 @@ export async function buildPluginClientBundle(options) {
     },
   };
 
+  const webkitBackdropPlugin = {
+    name: 'forge-ui-webkit-backdrop',
+    setup(builder) {
+      builder.onLoad({ filter: /\.css$/ }, async (args) => ({
+        contents: rewriteWebkitBackdropFallback(await readFile(args.path, 'utf8')),
+        loader: 'text',
+      }));
+    },
+  };
+
   const result = await esbuild.build({
     absWorkingDir: root,
     entryPoints: [entry],
@@ -178,7 +188,7 @@ export async function buildPluginClientBundle(options) {
     legalComments: 'none',
     jsx: 'automatic',
     jsxImportSource: 'react',
-    plugins: [hostReactPlugin, ...plugins],
+    plugins: [hostReactPlugin, webkitBackdropPlugin, ...plugins],
     define: { 'process.env.NODE_ENV': '"production"' },
     logLevel: 'silent',
     banner: {

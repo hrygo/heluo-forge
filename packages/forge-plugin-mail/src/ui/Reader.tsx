@@ -89,6 +89,8 @@ export interface ReaderProps {
   onNotify?: (message: string) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
+  onRequestPreviewAttachment?: (messageId: string, attachment: MailAttachmentMeta) => void;
+  onRequestRecall?: (message: MailDetail) => void;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -276,6 +278,8 @@ export function Reader({
   onNotify,
   onBack,
   onReply,
+  onRequestPreviewAttachment,
+  onRequestRecall,
 }: ReaderProps) {
   const hostTheme = useHostTheme();
   const [threadExpanded, setThreadExpanded] = React.useState(false);
@@ -284,23 +288,28 @@ export function Reader({
   const [moreOpen, setMoreOpen] = React.useState(false);
   const snoozeWrapRef = React.useRef<HTMLDivElement | null>(null);
   const snoozeTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const snoozeMenuRef = React.useRef<HTMLDivElement | null>(null);
   const moreWrapRef = React.useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const snoozePopoverStyle = useFixedPopoverStyle(snoozeOpen, snoozeTriggerRef, {
+  const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const { style: snoozePopoverStyle, placement: snoozePlacement } = useFixedPopoverStyle(snoozeOpen, snoozeTriggerRef, {
     align: 'left',
     minWidth: 148,
-    maxWidth: 220,
+    maxWidth: 260,
     zIndex: 100,
     gap: 4,
+    popoverRef: snoozeMenuRef,
   });
-  const morePopoverStyle = useFixedPopoverStyle(moreOpen, moreTriggerRef, {
+  const { style: morePopoverStyle, placement: morePlacement } = useFixedPopoverStyle(moreOpen, moreTriggerRef, {
     align: 'right',
     minWidth: 144,
-    maxWidth: 200,
+    maxWidth: 240,
     zIndex: 100,
     gap: 4,
+    popoverRef: moreMenuRef,
   });
   const [activeEntity, setActiveEntity] = React.useState<{ entity: MailSafeEntity; loading: boolean; data: Record<string, unknown> | null } | null>(null);
+  const entityReqSeqRef = React.useRef(0);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
@@ -330,6 +339,7 @@ export function Reader({
   );
 
   React.useEffect(() => {
+    entityReqSeqRef.current += 1;
     setThreadExpanded(false);
     setInsightExpanded(false);
     setSnoozeOpen(false);
@@ -349,10 +359,17 @@ export function Reader({
 
   React.useEffect(() => {
     if (!snoozeOpen) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      const menu = snoozeMenuRef.current;
+      if (menu && !menu.contains?.(document.activeElement)) {
+        menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      }
+    }, 0);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setSnoozeOpen(false);
+        snoozeTriggerRef.current?.focus();
       }
     };
     const onPointerDown = (e: PointerEvent) => {
@@ -363,6 +380,7 @@ export function Reader({
     window.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onPointerDown);
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onPointerDown);
     };
@@ -370,10 +388,17 @@ export function Reader({
 
   React.useEffect(() => {
     if (!moreOpen) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      const menu = moreMenuRef.current;
+      if (menu && !menu.contains?.(document.activeElement)) {
+        menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      }
+    }, 0);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setMoreOpen(false);
+        moreTriggerRef.current?.focus();
       }
     };
     const onPointerDown = (e: PointerEvent) => {
@@ -384,10 +409,50 @@ export function Reader({
     window.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onPointerDown);
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onPointerDown);
     };
   }, [moreOpen]);
+
+  function handleMenuKeyDown(
+    event: React.KeyboardEvent<HTMLDivElement>,
+    menuRef: React.RefObject<HTMLDivElement | null>,
+    closeMenu: () => void,
+    triggerRef: React.RefObject<HTMLButtonElement | null>,
+  ): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
+      triggerRef.current?.focus();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    let nextIndex = 0;
+    if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = items.length - 1;
+    else if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % items.length;
+    else nextIndex = (currentIndex - 1 + items.length) % items.length;
+    event.preventDefault();
+    items[nextIndex]?.focus();
+  }
+
+  React.useEffect(() => {
+    if (!activeEntity) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        entityReqSeqRef.current += 1;
+        setActiveEntity(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeEntity]);
 
   // Automatically hydrate authenticated inline CID / Coremail images for clean mail.
   React.useEffect(() => {
@@ -577,17 +642,30 @@ export function Reader({
                     type="button"
                     className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                     disabled={triageBusy || disableNonSafetyActions}
+                    aria-haspopup="menu"
                     aria-expanded={snoozeOpen}
                     onClick={() => {
-                      if (onSnoozePreset) setSnoozeOpen((prev) => !prev);
-                      else onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
+                      if (onSnoozePreset) {
+                        setMoreOpen(false);
+                        setSnoozeOpen((prev) => !prev);
+                      } else {
+                        onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
+                      }
                     }}
                   >
                     <IconClock size={13} />
                     {message.triageState === 'snoozed' ? '已延后' : '延后'}
                   </button>
                   {snoozeOpen && onSnoozePreset ? (
-                    <div className="fmail-snooze-popover" style={snoozePopoverStyle} role="menu" aria-label="选择延后时间">
+                    <div
+                      ref={snoozeMenuRef}
+                      className="fmail-snooze-popover"
+                      style={snoozePopoverStyle}
+                      data-placement={snoozePlacement}
+                      role="menu"
+                      aria-label="选择延后时间"
+                      onKeyDown={(e) => handleMenuKeyDown(e, snoozeMenuRef, () => setSnoozeOpen(false), snoozeTriggerRef)}
+                    >
                       {message.triageState === 'snoozed' ? (
                         <button
                           type="button"
@@ -635,7 +713,10 @@ export function Reader({
                 className="fmail-btn fmail-btn-compact"
                 data-variant={message.recall?.state === 'recalled' ? undefined : 'danger'}
                 disabled={message.recall?.state === 'recalled' || message.recall?.state === 'recall_unverified'}
-                onClick={() => setRecallOpen(true)}
+                onClick={() => {
+                  if (onRequestRecall) onRequestRecall(message);
+                  else setRecallOpen(true);
+                }}
               >
                 <IconUndoRecall size={13} />
                 撤回邮件
@@ -661,13 +742,24 @@ export function Reader({
                   aria-haspopup="menu"
                   aria-expanded={moreOpen}
                   aria-label="更多操作"
-                  onClick={() => setMoreOpen((prev) => !prev)}
+                  onClick={() => {
+                    setSnoozeOpen(false);
+                    setMoreOpen((prev) => !prev);
+                  }}
                 >
                   <IconMoreHorizontal size={13} />
                   <span>更多</span>
                 </button>
                 {moreOpen ? (
-                  <div className="fmail-more-menu" style={morePopoverStyle} role="menu" aria-label="更多邮件操作">
+                  <div
+                    ref={moreMenuRef}
+                    className="fmail-more-menu"
+                    style={morePopoverStyle}
+                    data-placement={morePlacement}
+                    role="menu"
+                    aria-label="更多邮件操作"
+                    onKeyDown={(e) => handleMenuKeyDown(e, moreMenuRef, () => setMoreOpen(false), moreTriggerRef)}
+                  >
                     {onCreateTodo ? (
                       <button
                         type="button"
@@ -864,8 +956,10 @@ export function Reader({
                   title="点击发起单次只读查询"
                   onClick={async () => {
                     if (!onLookupEntity) return;
+                    const seq = ++entityReqSeqRef.current;
                     setActiveEntity({ entity, loading: true, data: null });
                     const data = await onLookupEntity(entity);
+                    if (seq !== entityReqSeqRef.current) return;
                     setActiveEntity({ entity, loading: false, data });
                   }}
                 >
@@ -1048,7 +1142,10 @@ export function Reader({
                         <button
                           type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"
-                          onClick={() => setLightboxAttachment(att)}
+                          onClick={() => {
+                            if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, att);
+                            else setLightboxAttachment(att);
+                          }}
                         >
                           <IconEye size={12} />
                           <span>预览</span>
@@ -1159,7 +1256,7 @@ export function Reader({
         )}
       </div>
 
-      {supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
+      {!onRequestPreviewAttachment && supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
         <AttachmentLightbox
           messageId={message.id}
           attachment={lightboxAttachment}
@@ -1167,7 +1264,7 @@ export function Reader({
         />
       ) : null}
 
-      {supportsRecall && store && onRecallUpdated ? (
+      {!onRequestRecall && supportsRecall && store && onRecallUpdated ? (
         <RecallModal
           open={recallOpen}
           message={message}

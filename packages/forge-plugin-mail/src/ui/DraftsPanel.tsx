@@ -1,9 +1,12 @@
 import * as React from 'react';
 import { IconDrafts } from './icons.tsx';
+import { useAnimatedPresence } from './use-animated-presence.ts';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { DraftListItem, SendJobResolution } from './types.ts';
 
 export interface DraftsPanelProps {
+  open?: boolean;
   items: DraftListItem[];
   loading: boolean;
   error: string;
@@ -30,6 +33,7 @@ function formatUpdatedAt(iso: string): string {
 }
 
 export function DraftsPanel({
+  open = true,
   items,
   loading,
   error,
@@ -44,16 +48,22 @@ export function DraftsPanel({
 }: DraftsPanelProps) {
   const [expandedRecipients, setExpandedRecipients] = React.useState<Record<string, boolean>>({});
   const [pendingResolve, setPendingResolve] = React.useState<{ draftId: string; resolution: SendJobResolution } | null>(null);
-  const [pendingDiscardId, setPendingDiscardId] = React.useState<string | null>(null);
+  const confirmDiscard = useInlineConfirm<string>(6000);
   const [localResolvingId, setLocalResolvingId] = React.useState<string | null>(null);
   const resolveInFlightRef = React.useRef<string | null>(null);
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
-  useModalFocus(true, dialogRef, closeRef, onClose);
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
+  useModalFocus(open, dialogRef, closeRef, onClose);
+
+  if (!presence.mounted) return null;
 
   return (
     <div
+      ref={backdropRef}
       className="fmail-modal-backdrop"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
       aria-label="本地草稿列表"
@@ -61,14 +71,15 @@ export function DraftsPanel({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="fmail-modal fmail-drafts-modal" ref={dialogRef} tabIndex={-1}>
-        <div className="fmail-drafts-head">
+      <div className="fmail-modal fmail-drafts-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-modal-head">
           <div>
             <h3 className="fmail-title fmail-title-brand"><IconDrafts size={16} /><span>本地草稿</span></h3>
             <p className="fmail-drafts-subtitle">暂存于本机的未发送草稿，独立于企业邮箱“草稿箱”。</p>
           </div>
           <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
         </div>
+        <div className="fmail-modal-body">
         {loading ? (
           <div className="fmail-drafts-skeleton" aria-busy="true" aria-label="正在加载草稿">
             <div className="fmail-skeleton-line" />
@@ -175,7 +186,7 @@ export function DraftsPanel({
                       </>
                     ) : null}
                     {!locked && onDiscard ? (
-                      pendingDiscardId === item.draftId ? (
+                      confirmDiscard.isArmed(item.draftId) ? (
                         <>
                           <button
                             type="button"
@@ -183,7 +194,7 @@ export function DraftsPanel({
                             data-variant="danger"
                             disabled={busyDiscard}
                             onClick={() => {
-                              setPendingDiscardId(null);
+                              confirmDiscard.disarm();
                               onDiscard(item);
                             }}
                           >
@@ -193,7 +204,7 @@ export function DraftsPanel({
                             type="button"
                             className="fmail-btn fmail-btn-compact"
                             disabled={busyDiscard}
-                            onClick={() => setPendingDiscardId(null)}
+                            onClick={() => confirmDiscard.disarm()}
                           >
                             取消
                           </button>
@@ -205,7 +216,7 @@ export function DraftsPanel({
                           data-variant="ghost"
                           disabled={busyDiscard}
                           aria-label={`舍弃草稿：${item.subject || '（无主题）'}`}
-                          onClick={() => setPendingDiscardId(item.draftId)}
+                          onClick={() => confirmDiscard.arm(item.draftId)}
                         >
                           {discardingId === item.draftId ? '舍弃中…' : '舍弃草稿'}
                         </button>
@@ -259,6 +270,7 @@ export function DraftsPanel({
             })}
           </ul>
         )}
+        </div>
       </div>
     </div>
   );

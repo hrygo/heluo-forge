@@ -478,7 +478,12 @@ export function SendJobStatus({
               </div>
             ) : null}
             {canCancel ? (
-              <div className="fmail-job-progress" style={{ width: `${progressPct}%` }} aria-hidden="true" />
+              <div
+                className="fmail-job-progress"
+                data-progress={Math.round(progressPct)}
+                style={{ transform: `scaleX(${(progressPct / 100).toFixed(4)})` }}
+                aria-hidden="true"
+              />
             ) : null}
           </div>
         );

@@ -72,6 +72,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
   } | null>(null);
   const reqSeqRef = React.useRef(0);
   const replyBaseQuoteRef = React.useRef('');
+  const replyTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
@@ -124,6 +125,12 @@ export function MailRightPane({ store }: MailRightPaneProps) {
     }
     void loadMessage(target.messageId, target.mode === 'reply');
   }, [isConnected, loadMessage, target?.messageId, target?.mode]);
+
+  React.useEffect(() => {
+    if (replyOpen && detail && detail.spamState !== 'spam') {
+      replyTextareaRef.current?.focus();
+    }
+  }, [detail, replyOpen]);
 
   const ensureReplyDraft = async (): Promise<DraftSnapshot | null> => {
     if (!detail) return null;
@@ -407,6 +414,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
           {replyOpen && detail.spamState !== 'spam' ? (
             <div className="fmail-right-pane-reply" data-testid="fmail-right-pane-reply">
               <textarea
+                ref={replyTextareaRef}
                 className="fmail-wb-textarea"
                 aria-label="快速回复正文"
                 placeholder="输入回复内容（⌘Enter / Ctrl+Enter 仅保存草稿）…"

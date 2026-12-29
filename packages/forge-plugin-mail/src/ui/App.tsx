@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { CountText, UnifiedBannerSlot, type BannerItem } from '@heluo/forge-ui/patterns';
 import { applySignatureToText } from '../domain/signature.mjs';
+import { AttachmentLightbox } from './AttachmentLightbox.tsx';
 import { BriefingDrawer } from './BriefingDrawer.tsx';
 import { Compose } from './Compose.tsx';
 import { ConnectCard } from './ConnectCard.tsx';
@@ -27,15 +28,19 @@ import { KnowledgeWorkbench } from './KnowledgeWorkbench.tsx';
 import { MailList } from './MailList.tsx';
 import { type MailPriorityFilter } from './priority-labels.ts';
 import { Reader } from './Reader.tsx';
+import { RecallModal } from './RecallModal.tsx';
 import { SendJobStatus } from './SendJobStatus.tsx';
 import { TodayWorkbench } from './TodayWorkbench.tsx';
 import { TodosPanel } from './TodosPanel.tsx';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useAuthorizingPolling } from './use-authorizing-polling.ts';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import {
   authCopyFor,
   type DraftListItem,
   type DraftSnapshot,
+  type MailAttachmentMeta,
   type MailBriefingInsight,
   type MailDetail,
   type MailFolder,
@@ -124,27 +129,48 @@ function saveActiveTab(accountId: string | undefined, tab: MailWorkspaceTab): vo
   }
 }
 
+function InlineToast({ message }: { message: string }) {
+  const toastRef = React.useRef<HTMLDivElement | null>(null);
+  const lastMessageRef = React.useRef('');
+  if (message) lastMessageRef.current = message;
+  const presence = useAnimatedPresence(Boolean(message), { exitMs: 100, elementRef: toastRef });
+  const display = message || lastMessageRef.current;
+  if (!presence.mounted || !display) return null;
+  return (
+    <div ref={toastRef} className="fmail-toast" data-motion={presence.phase} role="status" aria-live="polite">
+      {display}
+    </div>
+  );
+}
+
 function HandoffConfirmDialog({
+  open,
   hitCodes,
   findings,
   busy,
   onCancel,
   onConfirm,
 }: {
+  open: boolean;
   hitCodes: string[];
   findings: Array<Record<string, unknown>>;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelRef = React.useRef<HTMLButtonElement | null>(null);
-  useModalFocus(true, dialogRef, cancelRef, () => {
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
+  useModalFocus(open, dialogRef, cancelRef, () => {
     if (!busy) onCancel();
   });
+  if (!presence.mounted) return null;
   return (
     <div
+      ref={backdropRef}
       className="fmail-modal-backdrop"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
       aria-label="敏感内容交接确认"
@@ -152,22 +178,26 @@ function HandoffConfirmDialog({
         if (!busy && event.target === event.currentTarget) onCancel();
       }}
     >
-      <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
-        <h3 className="fmail-title">敏感内容交接确认</h3>
-        <p className="fmail-auth-copy">该邮件命中内容安全确认规则。确认后仅将脱敏纯文本填入主对话输入框，不会自动发送。</p>
-        {hitCodes.length > 0 || findings.length > 0 ? (
-          <div className="fmail-banner fmail-confirm-challenge">
-            {hitCodes.length > 0 ? (
-              <span>命中规则：{hitCodes.map(formatDlpRuleLabel).join('、')}</span>
-            ) : null}
-            {findings.length > 0 ? (
-              <span>
-                命中摘要：{findings.slice(0, 4).map((f) => String(f.ruleId ? formatDlpRuleLabel(String(f.ruleId)) : (f.label ?? f.code ?? '敏感项'))).join('、')}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="fmail-modal-actions">
+      <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-modal-head">
+          <h3 className="fmail-title">敏感内容交接确认</h3>
+        </div>
+        <div className="fmail-modal-body">
+          <p className="fmail-auth-copy">该邮件命中内容安全确认规则。确认后仅将脱敏纯文本填入主对话输入框，不会自动发送。</p>
+          {hitCodes.length > 0 || findings.length > 0 ? (
+            <div className="fmail-banner fmail-confirm-challenge">
+              {hitCodes.length > 0 ? (
+                <span>命中规则：{hitCodes.map(formatDlpRuleLabel).join('、')}</span>
+              ) : null}
+              {findings.length > 0 ? (
+                <span>
+                  命中摘要：{findings.slice(0, 4).map((f) => String(f.ruleId ? formatDlpRuleLabel(String(f.ruleId)) : (f.label ?? f.code ?? '敏感项'))).join('、')}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <div className="fmail-modal-foot">
           <button
             ref={cancelRef}
             type="button"
@@ -193,13 +223,18 @@ function HandoffConfirmDialog({
   );
 }
 
-function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
-  useModalFocus(true, dialogRef, closeRef, onClose);
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
+  useModalFocus(open, dialogRef, closeRef, onClose);
+  if (!presence.mounted) return null;
   return (
     <div
+      ref={backdropRef}
       className="fmail-modal-backdrop"
+      data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
       aria-label="快捷键说明"
@@ -207,19 +242,21 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="fmail-modal fmail-shortcuts-modal" ref={dialogRef} tabIndex={-1}>
-        <div className="fmail-drafts-head">
+      <div className="fmail-modal fmail-shortcuts-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-modal-head">
           <h3 className="fmail-title fmail-title-brand"><IconKeyboard size={16} /><span>快捷键</span></h3>
           <button ref={closeRef} type="button" className="fmail-btn" onClick={onClose}>关闭</button>
         </div>
-        <dl className="fmail-shortcuts-list">
-          {SHORTCUT_ITEMS.map((item) => (
-            <div key={item.keys} className="fmail-shortcuts-row">
-              <dt><kbd className="fmail-kbd">{item.keys}</kbd></dt>
-              <dd>{item.desc}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className="fmail-modal-body">
+          <dl className="fmail-shortcuts-list">
+            {SHORTCUT_ITEMS.map((item) => (
+              <div key={item.keys} className="fmail-shortcuts-row">
+                <dt><kbd className="fmail-kbd">{item.keys}</kbd></dt>
+                <dd>{item.desc}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
       </div>
     </div>
   );
@@ -281,6 +318,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React.useState('');
   const [briefingOpen, setBriefingOpen] = React.useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
+  const [lightboxState, setLightboxState] = React.useState<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
+  const [recallOpen, setRecallOpen] = React.useState(false);
   const [priorityFilter, setPriorityFilter] = React.useState<MailPriorityFilter>('');
   const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
@@ -312,8 +351,29 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   const headingRef = React.useRef<HTMLHeadingElement | null>(null);
   const loginButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const lastHandoffConfirmRef = React.useRef<{
+    message: MailDetail;
+    hitCodes: string[];
+    findings: Array<Record<string, unknown>>;
+  } | null>(null);
+  if (handoffConfirmState) lastHandoffConfirmRef.current = handoffConfirmState;
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const filterPopoverRef = React.useRef<HTMLDivElement | null>(null);
+  const filterTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const filterMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const { style: filterPopoverStyle, placement: filterPopoverPlacement } = useFixedPopoverStyle(
+    filterMenuOpen,
+    filterTriggerRef,
+    {
+      align: 'right',
+      minWidth: 248,
+      maxWidth: 280,
+      maxHeight: 360,
+      zIndex: 100,
+      gap: 6,
+      popoverRef: filterMenuRef,
+    },
+  );
   const loadingMoreRef = React.useRef(false);
   const messagesRef = React.useRef<MailListItem[]>(messages);
   messagesRef.current = messages;
@@ -1150,6 +1210,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (event.key === 'Escape') {
         event.preventDefault();
         setFilterMenuOpen(false);
+        filterTriggerRef.current?.focus();
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -1373,6 +1434,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
 
   React.useEffect(() => {
+    setLightboxState(null);
+    setRecallOpen(false);
+  }, [detail?.id]);
+
+  React.useEffect(() => {
     if (
       !panelActive
       || !isConnected
@@ -1381,6 +1447,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       || briefingOpen
       || globalSearchOpen
       || Boolean(handoffConfirmState)
+      || Boolean(lightboxState)
+      || recallOpen
       || filterMenuOpen
     ) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1456,10 +1524,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     globalSearchOpen,
     handoffConfirmState,
     isConnected,
+    lightboxState,
     messages,
     openDraftFor,
     openMessage,
     panelActive,
+    recallOpen,
     selectedId,
     shortcutsOpen,
     supportsReadState,
@@ -1558,9 +1628,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const todayAlertCount = (snap.priorityUnreadCount ?? 0) + (snap.outstandingCommitmentsCount ?? 0);
   return (
     <div className="fmail-root" data-fui-scope="">
-      {snap.statusMessage && !snap.globalToastMounted ? (
-        <div className="fmail-toast" role="status" aria-live="polite">{snap.statusMessage}</div>
-      ) : null}
+      {!snap.globalToastMounted ? <InlineToast message={snap.statusMessage} /> : null}
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
@@ -1851,9 +1919,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 </div>
                 <div className="fmail-filter-popover-wrap" ref={filterPopoverRef}>
                   <button
+                    ref={filterTriggerRef}
                     type="button"
                     className="fmail-filter-trigger"
-                    aria-haspopup="menu"
+                    aria-haspopup="dialog"
                     aria-expanded={filterMenuOpen}
                     data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
                     onClick={() => setFilterMenuOpen((prev) => !prev)}
@@ -1865,7 +1934,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                     ) : null}
                   </button>
                   {filterMenuOpen ? (
-                    <div className="fmail-filter-popover" role="region" aria-label="更多筛选条件" data-testid="fmail-filter-popover">
+                    <div
+                      ref={filterMenuRef}
+                      className="fmail-filter-popover"
+                      style={filterPopoverStyle}
+                      data-placement={filterPopoverPlacement}
+                      role="dialog"
+                      aria-label="更多筛选条件"
+                      data-testid="fmail-filter-popover"
+                    >
                       <div className="fmail-filter-section">
                         <span className="fmail-filter-section-title">重要程度</span>
                         <div className="fmail-filter-section-chips">
@@ -1932,6 +2009,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                           onClick={() => {
                             clearFilters();
                             setFilterMenuOpen(false);
+                            filterTriggerRef.current?.focus();
                           }}
                         >
                           重置全部筛选
@@ -1939,7 +2017,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                         <button
                           type="button"
                           className="fmail-btn fmail-btn-compact"
-                          onClick={() => setFilterMenuOpen(false)}
+                          onClick={() => {
+                            setFilterMenuOpen(false);
+                            filterTriggerRef.current?.focus();
+                          }}
                         >
                           完成
                         </button>
@@ -2090,6 +2171,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onNotify={(msg) => store.announce(msg)}
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
+            onRequestPreviewAttachment={(messageId, attachment) => setLightboxState({ messageId, attachment })}
+            onRequestRecall={() => setRecallOpen(true)}
           />
         </section>
       </main>
@@ -2120,15 +2203,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         onOpenKnowledge={() => setActiveTab('knowledge')}
       />
 
-      {handoffConfirmState ? (
-        <HandoffConfirmDialog
-          hitCodes={handoffConfirmState.hitCodes}
-          findings={handoffConfirmState.findings}
-          busy={handoffBusy}
-          onCancel={() => setHandoffConfirmState(null)}
-          onConfirm={() => void handleHandoffToChat(handoffConfirmState.message, true)}
-        />
-      ) : null}
+      <HandoffConfirmDialog
+        open={Boolean(handoffConfirmState)}
+        hitCodes={handoffConfirmState?.hitCodes ?? lastHandoffConfirmRef.current?.hitCodes ?? []}
+        findings={handoffConfirmState?.findings ?? lastHandoffConfirmRef.current?.findings ?? []}
+        busy={handoffBusy}
+        onCancel={() => setHandoffConfirmState(null)}
+        onConfirm={() => {
+          const target = handoffConfirmState?.message;
+          if (target) void handleHandoffToChat(target, true);
+        }}
+      />
 
       {composeDraft ? (
         <Compose
@@ -2138,7 +2223,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           sessionExpired={!isConnected}
           supportsOab={snap.bootstrap?.capabilities?.supportsOab}
           panelActive={panelActive}
-          hasSiblingModal={draftsOpen || briefingOpen || globalSearchOpen || shortcutsOpen || filterMenuOpen || Boolean(handoffConfirmState)}
+          hasSiblingModal={draftsOpen || briefingOpen || globalSearchOpen || shortcutsOpen || filterMenuOpen || Boolean(handoffConfirmState) || Boolean(lightboxState) || recallOpen}
           onManageTemplates={() => {
             setComposeDraft(null);
             setKnowledgeInitialSubTab('templates');
@@ -2168,67 +2253,82 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         />
       ) : null}
 
-      {draftsOpen ? (
-        <DraftsPanel
-          items={drafts}
-          loading={loadingDrafts}
-          error={draftsError}
-          discardingId={discardingDraftId}
-          resolvingId={resolvingDraftId}
-          onOpen={(draftId) => {
-            void openDraftById(draftId).then((opened) => {
-              if (opened) setDraftsOpen(false);
-            });
-          }}
-          onDiscard={(draft) => void discardDraftFromPanel(draft)}
-          onResolveLockedDraft={async (draft, resolution) => {
-            if (!draft.lockedByJobId || resolvingDraftRef.current) return;
-            resolvingDraftRef.current = draft.draftId;
-            setResolvingDraftId(draft.draftId);
-            try {
-              const res = await store.apiFetch<SendJobSnapshot>(
-                `/send-jobs/${encodeURIComponent(draft.lockedByJobId)}/resolve`,
-                { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
-              );
-              if (res.ok) {
-                sessionJobIdsRef.current.delete(res.data.id);
-                const refreshed = await refreshActiveJobs({ resolvedJobId: res.data.id });
-                if (!refreshed) {
-                  setJobs((prev) => prev.filter((j) => j.id !== res.data.id));
-                }
-                setSyncVersion((v) => v + 1);
-                await refreshDrafts();
-                void store.refreshBootstrap();
-                if (resolution === 'retry_edit') {
-                  const opened = await openDraftById(draft.draftId);
-                  if (opened) setDraftsOpen(false);
-                }
-                store.announce(
-                  resolution === 'mark_sent'
-                    ? '已标记为已发送'
-                    : resolution === 'discard_draft'
-                      ? '已关闭作业并舍弃本地草稿'
-                      : '已解锁草稿（不会自动重发）',
-                );
-              } else {
-                store.announce('处置失败，请刷新草稿列表重试');
+      <DraftsPanel
+        open={draftsOpen}
+        items={drafts}
+        loading={loadingDrafts}
+        error={draftsError}
+        discardingId={discardingDraftId}
+        resolvingId={resolvingDraftId}
+        onOpen={(draftId) => {
+          void openDraftById(draftId).then((opened) => {
+            if (opened) setDraftsOpen(false);
+          });
+        }}
+        onDiscard={(draft) => void discardDraftFromPanel(draft)}
+        onResolveLockedDraft={async (draft, resolution) => {
+          if (!draft.lockedByJobId || resolvingDraftRef.current) return;
+          resolvingDraftRef.current = draft.draftId;
+          setResolvingDraftId(draft.draftId);
+          try {
+            const res = await store.apiFetch<SendJobSnapshot>(
+              `/send-jobs/${encodeURIComponent(draft.lockedByJobId)}/resolve`,
+              { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
+            );
+            if (res.ok) {
+              sessionJobIdsRef.current.delete(res.data.id);
+              const refreshed = await refreshActiveJobs({ resolvedJobId: res.data.id });
+              if (!refreshed) {
+                setJobs((prev) => prev.filter((j) => j.id !== res.data.id));
               }
-            } finally {
-              resolvingDraftRef.current = null;
-              setResolvingDraftId(null);
+              setSyncVersion((v) => v + 1);
+              await refreshDrafts();
+              void store.refreshBootstrap();
+              if (resolution === 'retry_edit') {
+                const opened = await openDraftById(draft.draftId);
+                if (opened) setDraftsOpen(false);
+              }
+              store.announce(
+                resolution === 'mark_sent'
+                  ? '已标记为已发送'
+                  : resolution === 'discard_draft'
+                    ? '已关闭作业并舍弃本地草稿'
+                    : '已解锁草稿（不会自动重发）',
+              );
+            } else {
+              store.announce('处置失败，请刷新草稿列表重试');
             }
-          }}
-          onNewDraft={() => {
-            setDraftsOpen(false);
-            void openDraftFor('new');
-          }}
-          onClose={() => setDraftsOpen(false)}
-          onRetry={() => void refreshDrafts()}
-        />
-      ) : null}
+          } finally {
+            resolvingDraftRef.current = null;
+            setResolvingDraftId(null);
+          }
+        }}
+        onNewDraft={() => {
+          setDraftsOpen(false);
+          void openDraftFor('new');
+        }}
+        onClose={() => setDraftsOpen(false)}
+        onRetry={() => void refreshDrafts()}
+      />
 
-      {shortcutsOpen ? (
-        <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <AttachmentLightbox
+        messageId={lightboxState?.messageId ?? ''}
+        attachment={lightboxState?.attachment ?? null}
+        onClose={() => setLightboxState(null)}
+      />
+
+      {supportsRecall && detail ? (
+        <RecallModal
+          open={recallOpen}
+          message={detail}
+          store={store}
+          onClose={() => setRecallOpen(false)}
+          onRecallUpdated={(recall) => {
+            setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
+          }}
+        />
       ) : null}
     </div>
   );
