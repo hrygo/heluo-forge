@@ -354,7 +354,19 @@ test('Compose supports blur-guard Send, Write/Preview, inline signature toggle, 
   });
   assert.ok(collectText(select).includes('周报模板'));
   await act(async () => { select.props.onChange({ target: { value: 'tpl_c1' } }); });
-  assert.ok(renderer.root.findByProps({ id: 'fmail-subject' }).props.value.startsWith('[周报] '));
+  await act(async () => { await Promise.resolve(); });
+  // A8: choosing a template opens preview confirmation before mutating subject/body.
+  assert.equal(renderer.root.findByProps({ id: 'fmail-subject' }).props.value, '恢复主题');
+  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-template-preview-bar' }));
+  const replaceTplBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '替换正文');
+  assert.ok(replaceTplBtn);
+  await act(async () => { replaceTplBtn.props.onClick(); });
+  assert.equal(renderer.root.findByProps({ id: 'fmail-subject' }).props.value, '[周报] 恢复主题');
+  assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-template-undo-bar' }));
+  const undoTplBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '撤销套用');
+  await act(async () => { undoTplBtn.props.onClick(); });
+  assert.equal(renderer.root.findByProps({ id: 'fmail-subject' }).props.value, '恢复主题');
+  assert.equal(renderer.root.findByProps({ 'aria-label': '邮件正文' }).props.value, '暂存正文');
 
   // Inline signature toggle appends & strips signature idempotently.
   const sigCheckbox = renderer.root.findByProps({ type: 'checkbox' });

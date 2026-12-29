@@ -69,7 +69,7 @@
 - `pending_undo`（待发送，可撤销）：`mail.send.undoDelayMs > 0`（默认 `4500ms`，范围 `0–10000`）时进入，Client 仅做只读倒计时展示；点击取消调用 `POST /send-jobs/:id/cancel`，与到期领取在单事务内竞争。
 - `ready`（准备投递）：领取前 Host 校验 `dispatch_before`（防休眠唤醒静默补发，超时转 `expired_unsent`）并实时复核 IAM、绑定与策略版本，不通过直接转 `failed_known`。
 - `sending`（投递中）：写入唯一 `mail_send_attempt`（含 `claim_token` 与预生成 `attempt_correlation_id`）后仅调用投递端口一次；崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown`。
-- `sent_unknown`（发送结果待确认）：绝不自动重投，绝不改为 `failed_known`；仅当传输层声明支持已发送箱关联查询时，提供「核对发送结果」按钮调用有界只读 `POST /send-jobs/:id/reconcile`，仅强证据命中才转为 `sent`。
+- `sent_unknown`（发送结果待确认）：绝不自动重投，绝不静默改为 `failed_known`；仅当传输层声明支持已发送箱关联查询时，提供「核对发送结果」按钮调用有界只读 `POST /send-jobs/:id/reconcile`，仅强证据命中才转为 `sent`。核对未收敛或不支持自动关联核对时，明确说明原因并开放经二次确认的人工处置入口（`POST /send-jobs/:id/resolve`）：`mark_sent`（人工确认已送达并关闭作业，不伪造 `mail_sent_evidence`）、`unlock_draft` / `retry_edit`（关闭作业、解锁草稿并警示重复投递风险，不自动重发）、`discard_draft`（关闭作业并取消对应本地草稿），均写入零正文审计。
 
 ## 6. 失败处理、验收映射与待确认表
 
@@ -78,6 +78,6 @@
 
 ### 待确认表
 
-| 编号 | 具体问题 | 回答责任方 | 截止门禁 |
+| 编号 | 具体问题 | 状态 / 结论 | 责任方 |
 | --- | --- | --- | --- |
-| `040C-Q1` | 默认撤销延迟 `4500ms` 与 `dispatch_before` 宽限窗（当前 `cancelBefore + 60s`）在低配终端唤醒场景下的体验阈值 | DSH 平台组 / 产品负责人 | M1 集成测试前 |
+| `040C-Q1` | 默认撤销延迟 `4500ms` 与 `dispatch_before` 宽限窗（`cancelBefore + 60s`）及低风险发送是否加确认页 | **已闭合（2026-12-29 产品负责人确认）**：低风险发送保持默认 `4500ms` 撤销窗、不增加额外确认页（设置页支持 `0–10000ms` 调整）；仅命中受保护收件人或 DLP 确认规则时弹确认窗；`pending_undo` 撤销条使用 `role="alert"` / `aria-live="assertive"` 提升可发现性。`dispatch_before = cancelBefore + 60s` 宽限窗保持不变，低配终端休眠唤醒超时保守转 `expired_unsent`，绝不静默补发。 | DSH 平台组 / 产品负责人 |

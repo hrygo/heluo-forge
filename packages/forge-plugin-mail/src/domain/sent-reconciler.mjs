@@ -59,11 +59,15 @@ export async function reconcileSendJob({
   inFlightByAccount.add(accountId);
   try {
     let matchedServerMessageId = null;
-    if (
+    let unknownReason = 'not_found';
+    const supportsLookup = Boolean(
       attempt?.attempt_correlation_id
       && transport?.capabilities?.supportsSentLookup === true
-      && typeof transport.lookupSentByCorrelation === 'function'
-    ) {
+      && typeof transport.lookupSentByCorrelation === 'function',
+    );
+    if (!supportsLookup) {
+      unknownReason = 'lookup_unsupported';
+    } else {
       try {
         const res = await withTimeout(
           transport.lookupSentByCorrelation({
@@ -78,10 +82,13 @@ export async function reconcileSendJob({
           && res.serverMessageId.trim() !== ''
         ) {
           matchedServerMessageId = res.serverMessageId.trim();
+        } else {
+          unknownReason = 'not_found';
         }
       } catch {
         // Timeout or error keeps `sent_unknown`; never derives "unsent".
         matchedServerMessageId = null;
+        unknownReason = 'lookup_error';
       }
     }
 
@@ -129,7 +136,7 @@ export async function reconcileSendJob({
         draftId: job.draft_id,
         digest: job.digest.slice(0, 23),
       });
-      return { state: 'sent_unknown', checkedAt };
+      return { state: 'sent_unknown', reason: unknownReason, checkedAt };
     });
   } finally {
     inFlightByAccount.delete(accountId);

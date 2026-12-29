@@ -56,14 +56,18 @@ function assertBodyBudget(subject, text) {
   }
 }
 
-export function getLockingJobId(db, accountId, draftId) {
+export function getLockingJob(db, accountId, draftId) {
   const row = db.prepare(
-    `SELECT job_id FROM mail_send_job
+    `SELECT job_id AS jobId, state FROM mail_send_job
      WHERE account_id = ? AND draft_id = ?
        AND state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown')
      LIMIT 1`,
   ).get(accountId, draftId);
-  return row ? row.job_id : null;
+  return row ? { jobId: row.jobId, state: row.state } : null;
+}
+
+export function getLockingJobId(db, accountId, draftId) {
+  return getLockingJob(db, accountId, draftId)?.jobId ?? null;
 }
 
 function safeParseJson(raw, fallback) {
@@ -75,7 +79,7 @@ function safeParseJson(raw, fallback) {
 }
 
 function formatDraftRow(db, row) {
-  const lockedByJobId = getLockingJobId(db, row.account_id, row.draft_id);
+  const lock = getLockingJob(db, row.account_id, row.draft_id);
   return {
     draftId: row.draft_id,
     kind: row.kind,
@@ -90,7 +94,8 @@ function formatDraftRow(db, row) {
     text: row.text_body,
     thread: safeParseJson(row.thread_json, { inReplyTo: null, references: [] }),
     draftDigest: row.draft_digest,
-    lockedByJobId,
+    lockedByJobId: lock?.jobId ?? null,
+    lockedByJobState: lock?.state ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -141,17 +146,21 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
   const hasMore = rows.length > safeLimit;
   const page = hasMore ? rows.slice(0, safeLimit) : rows;
   return {
-    items: page.map((row) => ({
-      draftId: row.draft_id,
-      kind: row.kind,
-      revision: Number(row.revision),
-      state: row.state,
-      lockedByJobId: getLockingJobId(db, row.account_id, row.draft_id),
-      subject: row.subject,
-      toSummary: formatDraftToSummary(row.to_json),
-      snippet: formatDraftSnippet(row.text_body),
-      updatedAt: row.updated_at,
-    })),
+    items: page.map((row) => {
+      const lock = getLockingJob(db, row.account_id, row.draft_id);
+      return {
+        draftId: row.draft_id,
+        kind: row.kind,
+        revision: Number(row.revision),
+        state: row.state,
+        lockedByJobId: lock?.jobId ?? null,
+        lockedByJobState: lock?.state ?? null,
+        subject: row.subject,
+        toSummary: formatDraftToSummary(row.to_json),
+        snippet: formatDraftSnippet(row.text_body),
+        updatedAt: row.updated_at,
+      };
+    }),
     nextCursor: hasMore ? String(offset + safeLimit) : null,
   };
 }

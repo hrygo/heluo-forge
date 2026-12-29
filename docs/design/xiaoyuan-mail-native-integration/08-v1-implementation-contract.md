@@ -567,10 +567,11 @@ Host `ContactsRankingEngine` 为 `GET /contacts/suggest` 提供唯一排序权�
 | `expired_unsent` | 已过期未发送 | 重启时遗留未领取的 `pending_undo`/`ready`，或休眠唤醒超过 `dispatch_before` | 终态 | 证明从未调用投递端口；草稿解锁，由用户显式重新发起 |
 | `failed_known` | 发送失败（未发出） | 投递前实时复核不通过，或传输明确返回服务器未接受且证明未提交 | 终态 | 不掩盖超时/断连；用户可新建草稿重发 |
 | `sent` | 已交邮件服务器 | 投递明确接受并持久化，或对账强证据命中 | 终态 | 仅代表服务器已接受，不代表收件人已读 |
-| `sent_unknown` | 发送结果待确认 | 超时、断连、响应损坏、写回失败或重启遗留 `sending` | 仅强证据 → `sent` | 绝不转 `failed_known`、绝不自动重投；仅在传输支持关联查询时执行有界只读对账 |
+| `sent_unknown` | 发送结果待确认 | 超时、断连、响应损坏、写回失败或重启遗留 `sending` | 强证据 → `sent`；人工二次确认 `POST /send-jobs/:id/resolve` → `sent`（不伪造证据）或 `cancelled`（解锁/删稿） | 绝不自动重投、绝不静默转 `failed_known`；只读对账返回未收敛原因（`lookup_unsupported` / `lookup_error` / `not_found`），允许人工二次确认处置并写零正文审计 |
 
 - 投递调用前，Host 在同一 `BEGIN IMMEDIATE` 事务内插入带 `account_id` 的 `mail_send_attempt`（预生成 `attempt_correlation_id` 与唯一 `claim_token`）并将 `mail_send_job` 更新为 `sending`，提交后再调用 `DeliveryPort` 一次（透传 `attempt_correlation_id`）。
 - 投递完成后，Host 在同一 `BEGIN IMMEDIATE` 事务中按 `account_id` 与 `claim_token` 原子写回 `mail_send_attempt.outcome`、`mail_send_job.state`、`mail_sent_evidence`（如有）与审计记录；写回失败不得凭内存补写 `sent`，重启恢复统一按 `sent_unknown` 处理。
+- 低风险发送默认保留 `4500ms` 可撤销窗（`0–10000ms` 可调）与 `dispatch_before = cancelBefore + 60s` 宽限窗，无需额外发送确认页；命中受保护收件人或 DLP 确认规则时须经唯一确认入口。`POST /send-jobs/:id/resolve` 仅接受 `{ resolution: 'mark_sent' | 'unlock_draft' | 'retry_edit' | 'discard_draft', confirm: true }`，`failed_known` 禁止 `mark_sent`。
 
 ## 9. 配置契约（Host 持久化并下发只读快照）
 

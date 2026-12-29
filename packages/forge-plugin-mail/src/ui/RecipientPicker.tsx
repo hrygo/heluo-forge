@@ -68,9 +68,69 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const [error, setError] = React.useState('');
   const queryRef = React.useRef(query);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const pickerWrapRef = React.useRef<HTMLDivElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const [menuStyle, setMenuStyle] = React.useState<React.CSSProperties | undefined>(undefined);
   const requestSeqRef = React.useRef(0);
   const blurTimerRef = React.useRef<number | null>(null);
+
+  const dedupedCandidates = React.useMemo(() => {
+    const seen = new Set<string>();
+    const out: SuggestCandidate[] = [];
+    for (const cand of candidates) {
+      const key = String(cand.email ?? '').trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(cand);
+    }
+    return out;
+  }, [candidates]);
+
+  React.useEffect(() => {
+    if (!open || dedupedCandidates.length === 0) {
+      setMenuStyle(undefined);
+      return undefined;
+    }
+    const updatePosition = () => {
+      const el = pickerWrapRef.current;
+      if (!el || typeof el.getBoundingClientRect !== 'function') {
+        setMenuStyle(undefined);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        setMenuStyle(undefined);
+        return;
+      }
+      const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760;
+      const spaceBelow = Math.max(0, vh - rect.bottom - 12);
+      const spaceAbove = Math.max(0, rect.top - 12);
+      const openUpward = spaceBelow < 160 && spaceAbove > spaceBelow;
+      const avail = openUpward ? spaceAbove : spaceBelow;
+      const maxHeight = Math.max(96, Math.min(260, avail));
+      setMenuStyle({
+        position: 'fixed',
+        left: `${Math.max(8, rect.left)}px`,
+        width: `${Math.max(200, rect.width)}px`,
+        right: 'auto',
+        ...(openUpward
+          ? { top: 'auto', bottom: `${Math.max(8, vh - rect.top + 4)}px` }
+          : { top: `${rect.bottom + 4}px`, bottom: 'auto' }),
+        maxHeight: `${maxHeight}px`,
+        zIndex: 60,
+      });
+    };
+    updatePosition();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', updatePosition);
+      window.addEventListener('scroll', updatePosition, true);
+      return () => {
+        window.removeEventListener('resize', updatePosition);
+        window.removeEventListener('scroll', updatePosition, true);
+      };
+    }
+    return undefined;
+  }, [dedupedCandidates.length, open]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -146,7 +206,15 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
       const res = await store.apiFetch<{ candidates: SuggestCandidate[] }>(`/contacts/suggest?${params.toString()}`);
       if (seq !== requestSeqRef.current) return;
       if (res.ok) {
-        setCandidates(res.data.candidates.filter((c) => !values.includes(c.email)));
+        const seen = new Set<string>();
+        const unique: SuggestCandidate[] = [];
+        for (const c of res.data.candidates ?? []) {
+          const emailKey = String(c.email ?? '').trim().toLowerCase();
+          if (!emailKey || seen.has(emailKey) || values.includes(c.email)) continue;
+          seen.add(emailKey);
+          unique.push(c);
+        }
+        setCandidates(unique);
         setActiveIndex(0);
       }
     } finally {
@@ -233,7 +301,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   return (
     <div className="fmail-field-row">
       <label className="fmail-field-label" htmlFor={inputId}>{label}</label>
-      <div className="fmail-picker">
+      <div className="fmail-picker" ref={pickerWrapRef}>
         <div
           className="fmail-chip-list"
           onClick={(event) => {
@@ -325,42 +393,53 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
         </div>
 
         {activeCandidate ? (
-          <div ref={menuRef} className="fmail-suggest-menu" id={listboxId} role="listbox" aria-label={`${label}候选`}>
-            {candidates.map((cand, index) => (
+          <div ref={menuRef} className="fmail-suggest-menu" style={menuStyle} id={listboxId} role="listbox" aria-label={`${label}候选`}>
+            {dedupedCandidates.map((cand, index) => {
+              const trimmedName = cand.name?.trim() ?? '';
+              const trimmedEmail = cand.email?.trim() ?? '';
+              const hasDistinctName = Boolean(trimmedName && trimmedName.toLowerCase() !== trimmedEmail.toLowerCase());
+              const tagText = otherFieldMap.has(trimmedEmail.toLowerCase())
+                ? `已在${otherFieldMap.get(trimmedEmail.toLowerCase())}`
+                : cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ');
+              const metaText = cand.ambiguousName && cand.disambiguationLabel
+                ? cand.disambiguationLabel
+                : (ORG_LABEL[cand.orgRelation] || cand.dept);
+              const fullTitle = [hasDistinctName ? `${trimmedName} <${trimmedEmail}>` : trimmedEmail, tagText, metaText].filter(Boolean).join(' · ');
+              return (
               <div
-                key={cand.email}
+                key={trimmedEmail.toLowerCase()}
                 id={`${inputId}-option-${index}`}
                 role="option"
                 aria-selected={index === activeIndex}
                 data-active={index === activeIndex ? 'true' : 'false'}
-                className="fmail-suggest-item"
+                className="fmail-suggest-item fmail-suggest-item-single"
+                title={fullTitle}
                 onMouseDown={(event) => {
                   event.preventDefault();
                   addAddress(cand.email);
                 }}
               >
-                <div className="fmail-list-row-head">
-                  <strong>
-                    {cand.name ? renderHighlighted(cand.name, cand.highlightRanges.name) : cand.email}
-                  </strong>
-                  <span>
-                    {otherFieldMap.has(cand.email.toLowerCase()) ? (
-                      <span className="fmail-suggest-tag-existing">已在{otherFieldMap.get(cand.email.toLowerCase())}</span>
-                    ) : (
-                      cand.badges.map((b) => BADGE_LABEL[b]).filter(Boolean).join(' · ')
-                    )}
-                  </span>
-                </div>
-                <div className="fmail-list-row-head">
-                  <span>{renderHighlighted(cand.email, cand.highlightRanges.email)}</span>
-                  <span>
-                    {cand.ambiguousName && cand.disambiguationLabel
-                      ? cand.disambiguationLabel
-                      : (ORG_LABEL[cand.orgRelation] || cand.dept)}
-                  </span>
-                </div>
+                <span className="fmail-suggest-primary">
+                  {hasDistinctName ? (
+                    <>
+                      <strong>{renderHighlighted(trimmedName, cand.highlightRanges.name)}</strong>
+                      <span className="fmail-suggest-email">{renderHighlighted(trimmedEmail, cand.highlightRanges.email)}</span>
+                    </>
+                  ) : (
+                    <strong>{renderHighlighted(trimmedEmail, cand.highlightRanges.email)}</strong>
+                  )}
+                </span>
+                <span className="fmail-suggest-meta">
+                  {otherFieldMap.has(trimmedEmail.toLowerCase()) ? (
+                    <span className="fmail-suggest-tag-existing">{tagText}</span>
+                  ) : tagText ? (
+                    <span>{tagText}</span>
+                  ) : null}
+                  {metaText ? <span>{metaText}</span> : null}
+                </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         ) : showEmptyHint ? (
           <div className="fmail-suggest-menu fmail-suggest-empty" role="status">

@@ -1390,7 +1390,15 @@ export function createHostCoremailTransport({
         session,
       });
       if (res.status === 'alive') {
-        const serverMessageId = String(res.data?.var?.savedSent?.mid ?? res.data?.var?.mid ?? res.data?.var?.id ?? '');
+        const serverMessageId = String(
+          res.data?.savedSent?.mid
+            ?? res.data?.var?.savedSent?.mid
+            ?? res.data?.mid
+            ?? res.data?.var?.mid
+            ?? res.data?.id
+            ?? res.data?.var?.id
+            ?? '',
+        ).trim();
         if (serverMessageId) {
           return { outcome: 'accepted', serverMessageId };
         }

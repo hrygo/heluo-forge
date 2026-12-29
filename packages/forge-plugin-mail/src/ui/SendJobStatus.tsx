@@ -1,10 +1,12 @@
 import * as React from 'react';
-import { SEND_JOB_LABELS, type MailSharedStore, type SendJobSnapshot } from './types.ts';
+import { SEND_JOB_LABELS, type MailSharedStore, type SendJobResolution, type SendJobSnapshot } from './types.ts';
 
 export interface SendJobStatusProps {
   jobs: SendJobSnapshot[];
   store: MailSharedStore;
+  supportsSentLookup?: boolean;
   onJobUpdated: (job: SendJobSnapshot) => void;
+  onJobResolved?: (job: SendJobSnapshot, resolution: SendJobResolution) => Promise<void> | void;
   onDraftReopen?: (draftId: string) => Promise<boolean> | boolean;
   onOpenSentFolder?: () => void;
   onJobSettledSent?: (job: SendJobSnapshot) => void;
@@ -40,16 +42,56 @@ function sendFailureHint(errorCode: string | null): string {
   }
 }
 
+function reconcileReasonHint(reason: string | null | undefined): string {
+  switch (reason) {
+    case 'lookup_unsupported':
+      return '当前邮件服务不支持自动关联核对，请先查看「已发送」文件夹，再选择下方人工处置方式';
+    case 'lookup_error':
+      return '核对时连接邮件服务超时或失败，请先查看「已发送」文件夹，再选择人工处置方式';
+    case 'not_found':
+      return '未在已发送记录中找到唯一匹配邮件，请人工核实后再处置';
+    default:
+      return '邮件服务未返回确认回执，系统不会自动重发；请先核实「已发送」后再选择人工处置方式';
+  }
+}
+
+const RESOLUTION_CONFIRM_COPY: Record<SendJobResolution, { label: string; detail: string; confirmLabel: string }> = {
+  mark_sent: {
+    label: '标记已发送',
+    detail: '仅在您已于「已发送」或收件人处确认邮件送达后执行；确认后本条作业将关闭并保留审计记录。',
+    confirmLabel: '确认标记已发送',
+  },
+  unlock_draft: {
+    label: '解锁草稿',
+    detail: '将关闭当前发送作业并解除草稿锁定，不会自动重发。',
+    confirmLabel: '确认解锁',
+  },
+  retry_edit: {
+    label: '解锁并重新编辑',
+    detail: '警示：若原邮件已发出，再次发送可能导致重复投递。系统不会自动重发，仅解除锁定并打开草稿。',
+    confirmLabel: '确认解锁并编辑',
+  },
+  discard_draft: {
+    label: '关闭并删除草稿',
+    detail: '将关闭本条发送作业并取消/删除对应本地草稿，不会自动撤回或重发邮件。',
+    confirmLabel: '确认关闭并删除',
+  },
+};
+
 export function SendJobStatus({
   jobs,
   store,
+  supportsSentLookup = true,
   onJobUpdated,
+  onJobResolved,
   onDraftReopen,
   onOpenSentFolder,
   onJobSettledSent,
 }: SendJobStatusProps) {
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [dismissedIds, setDismissedIds] = React.useState<string[]>([]);
+  const [reconcileReasonById, setReconcileReasonById] = React.useState<Record<string, string>>({});
+  const [pendingResolve, setPendingResolve] = React.useState<{ jobId: string; resolution: SendJobResolution } | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   const jobsRef = React.useRef(jobs);
   jobsRef.current = jobs;
@@ -170,22 +212,57 @@ export function SendJobStatus({
   async function handleReconcile(job: SendJobSnapshot) {
     setBusyId(job.id);
     try {
-      const res = await store.apiFetch<{ state: SendJobSnapshot['state'] }>(
+      const res = await store.apiFetch<{ state: SendJobSnapshot['state']; reason?: string | null; checkedAt?: string }>(
         `/send-jobs/${encodeURIComponent(job.id)}/reconcile`,
         { method: 'POST', body: JSON.stringify({}) },
       );
       if (res.ok) {
         onJobUpdated({ ...job, ...res.data });
         if (res.data.state === 'sent_unknown') {
-          store.announce('仍无法确认发送结果，请稍后再核对');
+          const reason = res.data.reason ?? 'not_found';
+          setReconcileReasonById((prev) => ({ ...prev, [job.id]: reason }));
+          store.announce(reconcileReasonHint(reason));
         } else if (res.data.state === 'sent') {
+          setPendingResolve((prev) => (prev?.jobId === job.id ? null : prev));
           store.announce('已确认邮件发送成功');
         } else {
           store.announce('已更新发送结果');
         }
       } else {
         const refreshed = await refreshSingleJob(job);
-        store.announce(refreshed ? '暂无法核对发送结果，请稍后重试' : '暂时无法刷新发送状态，请稍后重试');
+        const message = res.code === 'RATE_LIMITED'
+          ? '核对过于频繁，请稍后再试或直接选择人工处置'
+          : (refreshed ? '暂无法自动核对发送结果，请查看「已发送」后人工处置' : '暂时无法刷新发送状态，请稍后重试');
+        store.announce(message);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleResolve(job: SendJobSnapshot, resolution: SendJobResolution) {
+    setBusyId(job.id);
+    try {
+      const res = await store.apiFetch<SendJobSnapshot & { draftUnlocked?: boolean; draftDiscarded?: boolean }>(
+        `/send-jobs/${encodeURIComponent(job.id)}/resolve`,
+        { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
+      );
+      if (res.ok) {
+        setPendingResolve(null);
+        onJobUpdated({ ...job, ...res.data });
+        if (resolution === 'retry_edit' && typeof onDraftReopen === 'function') {
+          await onDraftReopen(job.draftId);
+        }
+        await onJobResolved?.({ ...job, ...res.data }, resolution);
+        const msg = resolution === 'mark_sent'
+          ? '已人工标记为已发送'
+          : resolution === 'discard_draft'
+            ? '已关闭作业并删除本地草稿'
+            : '已关闭作业并解锁草稿（不会自动重发）';
+        store.announce(msg);
+      } else {
+        await refreshSingleJob(job);
+        store.announce('人工处置失败，请刷新状态后重试');
       }
     } finally {
       setBusyId(null);
@@ -203,9 +280,24 @@ export function SendJobStatus({
         const progressPct = canCancel ? Math.max(0, Math.min(100, (remainMs / totalUndoMs) * 100)) : 0;
         const canDismiss = DISMISSIBLE_STATES.has(job.state);
         const canReedit = (job.state === 'cancelled' || job.state === 'expired_unsent') && typeof onDraftReopen === 'function';
-        const failureHint = job.state === 'failed_known' ? sendFailureHint(job.errorCode) : '';
+        const isUnknown = job.state === 'sent_unknown';
+        const isFailedKnown = job.state === 'failed_known';
+        const failureHint = isFailedKnown
+          ? sendFailureHint(job.errorCode)
+          : isUnknown
+            ? reconcileReasonHint(reconcileReasonById[job.id] ?? job.reconcile?.reason)
+            : canCancel
+              ? '撤销窗口结束后将提交投递'
+              : '';
+        const activeConfirm = pendingResolve?.jobId === job.id ? pendingResolve.resolution : null;
         return (
-          <div key={job.id} className="fmail-job-bar" data-tone={jobTone(job.state)} role="status">
+          <div
+            key={job.id}
+            className="fmail-job-bar"
+            data-tone={jobTone(job.state)}
+            role={canCancel ? 'alert' : 'status'}
+            aria-live={canCancel ? 'assertive' : 'polite'}
+          >
             <span className="fmail-job-copy">
               <span>
                 {SEND_JOB_LABELS[job.state] ?? job.state}
@@ -216,11 +308,17 @@ export function SendJobStatus({
             </span>
             <div className="fmail-topbar-right">
               {canCancel ? (
-                <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === job.id} onClick={() => void handleCancel(job)}>
-                  撤销发送
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  data-variant="accent"
+                  disabled={busyId === job.id}
+                  onClick={() => void handleCancel(job)}
+                >
+                  撤销发送（{remainSec} 秒）
                 </button>
               ) : null}
-              {job.state === 'sent' && onOpenSentFolder ? (
+              {(job.state === 'sent' || isUnknown) && onOpenSentFolder ? (
                 <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenSentFolder}>
                   查看已发送
                 </button>
@@ -230,10 +328,60 @@ export function SendJobStatus({
                   重新编辑
                 </button>
               ) : null}
-              {job.state === 'sent_unknown' ? (
+              {isUnknown && supportsSentLookup !== false ? (
                 <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === job.id} onClick={() => void handleReconcile(job)}>
                   核对发送结果
                 </button>
+              ) : null}
+              {isUnknown ? (
+                <>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busyId === job.id}
+                    onClick={() => setPendingResolve({ jobId: job.id, resolution: 'mark_sent' })}
+                  >
+                    标记已发送
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busyId === job.id}
+                    onClick={() => setPendingResolve({ jobId: job.id, resolution: 'retry_edit' })}
+                  >
+                    解锁并重新编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="ghost"
+                    disabled={busyId === job.id}
+                    onClick={() => setPendingResolve({ jobId: job.id, resolution: 'discard_draft' })}
+                  >
+                    关闭并删除草稿
+                  </button>
+                </>
+              ) : null}
+              {isFailedKnown ? (
+                <>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busyId === job.id}
+                    onClick={() => setPendingResolve({ jobId: job.id, resolution: 'retry_edit' })}
+                  >
+                    解锁并重新编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="ghost"
+                    disabled={busyId === job.id}
+                    onClick={() => setPendingResolve({ jobId: job.id, resolution: 'discard_draft' })}
+                  >
+                    关闭并删除草稿
+                  </button>
+                </>
               ) : null}
               {canDismiss ? (
                 <button
@@ -247,6 +395,30 @@ export function SendJobStatus({
                 </button>
               ) : null}
             </div>
+            {activeConfirm ? (
+              <div className="fmail-job-confirm" role="group" aria-label="人工处置二次确认" data-testid="fmail-job-resolve-confirm">
+                <span>{RESOLUTION_CONFIRM_COPY[activeConfirm].detail}</span>
+                <div className="fmail-batch-actions">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant={activeConfirm === 'discard_draft' ? 'danger' : 'primary'}
+                    disabled={busyId === job.id}
+                    onClick={() => void handleResolve(job, activeConfirm)}
+                  >
+                    {RESOLUTION_CONFIRM_COPY[activeConfirm].confirmLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busyId === job.id}
+                    onClick={() => setPendingResolve(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {canCancel ? (
               <div className="fmail-job-progress" style={{ width: `${progressPct}%` }} aria-hidden="true" />
             ) : null}

@@ -1,12 +1,12 @@
 /**
- * Mail triage lifecycle, 5-second undo window, bounded batch operations (`<= 50`),
+ * Mail triage lifecycle, 15-second undo window, bounded batch operations (`<= 50`),
  * and strict `thread_id` conversation timeline (never merges by subject).
  */
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
-export const TRIAGE_UNDO_WINDOW_MS = 5_000;
+export const TRIAGE_UNDO_WINDOW_MS = 15_000;
 export const MAX_BATCH_SIZE = 50;
 
 const VALID_TRIAGE_STATES = new Set(['open', 'done', 'snoozed', 'archived']);

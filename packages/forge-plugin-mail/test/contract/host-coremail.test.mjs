@@ -1368,3 +1368,54 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
   assert.deepEqual(unvRecall, { outcome: 'unknown', errorCode: 'RECALL_UNVERIFIED' });
   assert.equal(recallCalls, 2);
 });
+
+test('issue #1410 A1: deliver parses top-level savedSent.mid returned by Coremail XT5 compose.jsp', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  const ipcClient = {
+    async authenticate() {
+      return {
+        ok: true,
+        sid: 'sid_top_mid',
+        cookieString: 'Coremail.sid=sid_top_mid',
+        auth: 'sid_top_mid',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_top_mid`,
+      };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+  };
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl: async (url) => {
+      const parsed = new URL(String(url));
+      if (parsed.searchParams.get('func') === 'user:getAttrs') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (parsed.pathname === '/coremail/s/json' && parsed.searchParams.get('func') === 'mbox:compose') {
+        return new Response(JSON.stringify({ code: 'S_OK', var: 'cmp_123' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (parsed.pathname === '/coremail/common/mbox/compose.jsp') {
+        return new Response(JSON.stringify({ code: 'S_OK', savedSent: { mid: '1:xtb_top_mid_01' } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    },
+  });
+  await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+  const res = await transport.deliver({
+    accountId: `acc_${HASH}`,
+    draftSnapshot: { to: [addr('bob')], cc: [], bcc: [], subject: 'XT5', text: 'hello' },
+  });
+  assert.deepEqual(res, { outcome: 'accepted', serverMessageId: '1:xtb_top_mid_01' });
+});

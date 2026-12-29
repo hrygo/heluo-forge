@@ -56,6 +56,7 @@ export interface QuickSummaryItem {
   folderId: string;
   subject: string;
   from: { name: string; email: string };
+  toSummary?: string;
   receivedAt: string;
   isRead: boolean;
   priority?: MailPriority;
@@ -75,7 +76,11 @@ export interface RelayBannerSnapshot {
 
 export interface QuickSummarySnapshot {
   counts: {
+    inboxUnread?: number;
     unreadClean: number;
+    cachedInboxUnread?: number;
+    unreadSource?: 'folder' | 'local';
+    inboxHasMore?: boolean;
     priorityUnread?: number;
     activeDrafts: number;
     pendingConfirmations: number;
@@ -197,6 +202,7 @@ export interface MailListItem {
   priority?: MailPriority;
   prioritySource?: string;
   triageState?: MailTriageState;
+  snoozeUntil?: string | null;
   threadId?: string | null;
   threadCount?: number;
   replied?: boolean;
@@ -313,6 +319,8 @@ export interface SendChallenge {
   count?: number;
 }
 
+export type SendJobResolution = 'mark_sent' | 'unlock_draft' | 'retry_edit' | 'discard_draft';
+
 export interface SendJobSnapshot {
   id: string;
   state: 'pending_undo' | 'ready' | 'cancelled' | 'expired_unsent' | 'sending' | 'failed_known' | 'sent' | 'sent_unknown';
@@ -323,6 +331,7 @@ export interface SendJobSnapshot {
   errorCode: string | null;
   subject?: string;
   recipientCount?: number;
+  reconcile?: { checkedAt: string | null; evidence: string | null; reason?: string | null } | null;
 }
 
 export interface DraftSnapshot {
@@ -338,6 +347,7 @@ export interface DraftSnapshot {
   text: string;
   draftDigest: string;
   lockedByJobId?: string | null;
+  lockedByJobState?: SendJobSnapshot['state'] | null;
 }
 
 export interface DraftListItem {
@@ -346,6 +356,7 @@ export interface DraftListItem {
   revision: number;
   state: 'active' | 'cancelled';
   lockedByJobId?: string | null;
+  lockedByJobState?: SendJobSnapshot['state'] | null;
   subject: string;
   toSummary?: string;
   snippet?: string;
@@ -441,6 +452,7 @@ export interface MailSharedStore {
   requestNavigation?(nav: MailPendingNavigation): void;
   consumeNavigation?(): MailPendingNavigation | null;
   openMailPanel?(): boolean;
+  openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;

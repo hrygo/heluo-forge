@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { createDraft, reviseDraft, softCancelDraft } from '../../src/domain/drafts.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from '../../src/domain/protected-recipients.mjs';
-import { cancelSendJob, createSendCoordinator, getSendJob, recoverOnStartup } from '../../src/domain/send-coordinator.mjs';
+import { cancelSendJob, createSendCoordinator, getSendJob, recoverOnStartup, resolveSendJob } from '../../src/domain/send-coordinator.mjs';
 import { confirmSend, submitDraftSend } from '../../src/domain/send-gate.mjs';
 import { reconcileSendJob } from '../../src/domain/sent-reconciler.mjs';
 import { updateSettings } from '../../src/domain/settings.mjs';
@@ -427,6 +427,100 @@ test('send coordinator schedules automatic dispatch after cancelBefore and cance
     assert.equal(transport.getDeliveryCalls().length, 1);
   } finally {
     coordinator.dispose();
+    closeMailDatabase(db);
+  }
+});
+
+test('issue #1410 A1: resolveSendJob handles mark_sent, unlock_draft, retry_edit, discard_draft without auto-resend or fake evidence', async () => {
+  const db = openMailDatabase(':memory:');
+  const transport = createFakeTransport();
+  const ruleVer = `sha256:${createHash('sha256').update('resolve-rules').digest('hex')}`;
+  const policy = makePolicy({ ruleSetVersion: ruleVer });
+  let nowMs = Date.parse('2026-12-29T06:00:00.000Z');
+  const clock = () => nowMs;
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_res',
+      employeeScope: 'iss:res',
+      mailboxEmail: addr('alice'),
+      nowIso: toIsoUtc(nowMs),
+    });
+    updateSettings(db, { accountId: 'acc_res', patch: { undoDelayMs: 0 }, nowIso: toIsoUtc(nowMs) });
+
+    const makeUnknown = (key) => {
+      const d = createDraft(db, {
+        accountId: 'acc_res',
+        employeeScope: 'iss:res',
+        fromEmail: addr('alice'),
+        input: { kind: 'new', to: [addr('bob')], subject: `Job ${key}`, text: 'Body' },
+        nowIso: toIsoUtc(nowMs),
+      });
+      const j = submitDraftSend(db, {
+        accountId: 'acc_res',
+        draftId: d.draftId,
+        expectedRevision: d.revision,
+        expectedDigest: d.draftDigest,
+        idempotencyKey: key,
+        policy,
+        nowMs,
+      });
+      db.prepare("UPDATE mail_send_job SET state = 'sent_unknown', error_code = 'SENT_UNKNOWN' WHERE job_id = ?").run(j.sendJobId);
+      return { draftId: d.draftId, jobId: j.sendJobId };
+    };
+
+    // reconcile returns explicit lookup_unsupported reason when transport lacks sent lookup.
+    const recTarget = makeUnknown('k_rec');
+    const noLookupRes = await reconcileSendJob({
+      db,
+      accountId: 'acc_res',
+      jobId: recTarget.jobId,
+      transport: { capabilities: { supportsSentLookup: false } },
+      clock,
+    });
+    assert.equal(noLookupRes.state, 'sent_unknown');
+    assert.equal(noLookupRes.reason, 'lookup_unsupported');
+
+    // confirm !== true rejected; cross-account NOT_FOUND.
+    assert.throws(
+      () => resolveSendJob(db, { accountId: 'acc_res', jobId: recTarget.jobId, resolution: 'mark_sent', confirm: false, clock }),
+      (e) => e.code === 'INVALID_INPUT',
+    );
+    assert.throws(
+      () => resolveSendJob(db, { accountId: 'acc_other', jobId: recTarget.jobId, resolution: 'mark_sent', confirm: true, clock }),
+      (e) => e.code === 'NOT_FOUND',
+    );
+
+    // 1. mark_sent transitions to sent without fabricating mail_sent_evidence.
+    const marked = resolveSendJob(db, { accountId: 'acc_res', jobId: recTarget.jobId, resolution: 'mark_sent', confirm: true, clock });
+    assert.equal(marked.state, 'sent');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM mail_sent_evidence WHERE job_id = ?').get(recTarget.jobId).c, 0);
+
+    // 2. retry_edit unlocks draft with zero delivery calls.
+    const retryTarget = makeUnknown('k_retry');
+    const retried = resolveSendJob(db, { accountId: 'acc_res', jobId: retryTarget.jobId, resolution: 'retry_edit', confirm: true, clock });
+    assert.equal(retried.state, 'cancelled');
+    assert.equal(retried.errorCode, 'MANUAL_RETRY_UNLOCK');
+    assert.equal(retried.draftUnlocked, true);
+    assert.equal(transport.getDeliveryCalls().length, 0);
+
+    // 3. discard_draft cancels both job and active draft.
+    const discTarget = makeUnknown('k_disc');
+    const discarded = resolveSendJob(db, { accountId: 'acc_res', jobId: discTarget.jobId, resolution: 'discard_draft', confirm: true, clock });
+    assert.equal(discarded.state, 'cancelled');
+    assert.equal(discarded.draftDiscarded, true);
+    assert.equal(db.prepare('SELECT state FROM mail_draft WHERE draft_id = ?').get(discTarget.draftId).state, 'cancelled');
+
+    // 4. failed_known forbids mark_sent but permits unlock_draft.
+    const failTarget = makeUnknown('k_fail');
+    db.prepare("UPDATE mail_send_job SET state = 'failed_known', error_code = 'TRANSPORT_UNAVAILABLE' WHERE job_id = ?").run(failTarget.jobId);
+    assert.throws(
+      () => resolveSendJob(db, { accountId: 'acc_res', jobId: failTarget.jobId, resolution: 'mark_sent', confirm: true, clock }),
+      (e) => e.code === 'STALE_REVISION',
+    );
+    const unlockedFail = resolveSendJob(db, { accountId: 'acc_res', jobId: failTarget.jobId, resolution: 'unlock_draft', confirm: true, clock });
+    assert.equal(unlockedFail.state, 'cancelled');
+    assert.equal(unlockedFail.draftUnlocked, true);
+  } finally {
     closeMailDatabase(db);
   }
 });

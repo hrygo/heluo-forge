@@ -168,9 +168,14 @@ test('triage 5s undo window, bounded batch <= 50, cross-account isolation, and s
     const undone = undoMessageTriage(db, { accountId: 'acc_1', messageId: 't1', clock });
     assert.equal(undone.triageState, 'open');
 
-    // Undo after 5s fails closed with STALE_REVISION.
+    // Undo after 15s fails closed with STALE_REVISION (while 6s is still valid).
     updateMessageTriage(db, { accountId: 'acc_1', messageId: 't1', state: 'archived', clock });
     now += 6_000;
+    const stillValid = undoMessageTriage(db, { accountId: 'acc_1', messageId: 't1', clock });
+    assert.equal(stillValid.triageState, 'open');
+
+    updateMessageTriage(db, { accountId: 'acc_1', messageId: 't1', state: 'archived', clock });
+    now += 16_000;
     assert.throws(() => undoMessageTriage(db, { accountId: 'acc_1', messageId: 't1', clock }), (err) => err?.code === 'STALE_REVISION');
 
     // Batch rejects > 50 items.
@@ -197,11 +202,14 @@ test('unified search uses FTS5 trigram for 3+ chars, LIKE fallback for short que
     const longHit = unifiedSearch(db, { accountId: 'acc_1', q: '预算审批', scope: 'mail' });
     assert.equal(longHit.mail.length, 1);
     assert.equal(longHit.mail[0].id, 's1');
+    assert.ok(longHit.mail[0].receivedAt);
+    assert.ok(longHit.mail[0].excerpt.includes('预算'));
     assert.ok(['fts5_trigram', 'like'].includes(longHit.engine));
 
     const shortHit = unifiedSearch(db, { accountId: 'acc_1', q: '核对', scope: 'mail' });
     assert.equal(shortHit.engine, 'like');
     assert.equal(shortHit.mail.length, 1);
+    assert.ok(shortHit.mail[0].excerpt.includes('核对'));
 
     const purged = purgeAccountData(db, 'acc_1');
     assert.ok(purged.mail_message >= 2);

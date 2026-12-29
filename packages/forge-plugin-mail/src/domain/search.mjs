@@ -192,6 +192,58 @@ function buildMailFilterClauses(filters) {
   return { clauses, params };
 }
 
+function formatSearchToSummary(toJson) {
+  let list = [];
+  try {
+    const parsed = JSON.parse(String(toJson ?? '[]'));
+    if (Array.isArray(parsed)) list = parsed;
+  } catch {
+    list = [];
+  }
+  if (list.length === 0) return '';
+  const first = String(list[0] ?? '').trim();
+  const lt = first.lastIndexOf('<');
+  const gt = first.lastIndexOf('>');
+  let label = first;
+  if (lt > 0 && gt > lt) {
+    label = first.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || first.slice(lt + 1, gt).trim();
+  } else if (lt === 0 && gt > lt) {
+    label = first.slice(1, gt).trim();
+  }
+  return list.length > 1 ? `${label} 等 ${list.length} 人` : label;
+}
+
+/**
+ * Produce a bounded, single-line hit excerpt prioritizing context around `query`.
+ */
+export function buildMatchExcerpt({ snippet = '', bodyText = '', query = '', maxChars = 140 }) {
+  const clean = (raw) => String(raw ?? '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  const cleanSnippet = clean(snippet);
+  const cleanBody = clean(bodyText);
+  const needle = clean(query).toLowerCase();
+  if (needle) {
+    for (const candidate of [cleanBody, cleanSnippet]) {
+      if (!candidate) continue;
+      const idx = candidate.toLowerCase().indexOf(needle);
+      if (idx >= 0) {
+        const half = Math.max(16, Math.floor((maxChars - needle.length) / 2));
+        const start = Math.max(0, idx - half);
+        const end = Math.min(candidate.length, idx + needle.length + half);
+        const prefix = start > 0 ? '…' : '';
+        const suffix = end < candidate.length ? '…' : '';
+        return `${prefix}${candidate.slice(start, end).trim()}${suffix}`;
+      }
+    }
+  }
+  const fallback = cleanSnippet || cleanBody;
+  if (!fallback) return '';
+  return fallback.length > maxChars ? `${fallback.slice(0, maxChars).trim()}…` : fallback;
+}
+
 function searchMail(db, { accountId, freeText, filters, limit }) {
   const trimmed = freeText.trim();
   const useFts = trimmed.length >= 3 && hasFtsTable(db);
@@ -211,8 +263,8 @@ function searchMail(db, { accountId, freeText, filters, limit }) {
       rows = db.prepare(
         `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
                 m.direction, m.has_attachment AS hasAttachment, m.subject,
-                m.from_name AS fromName, m.from_addr AS fromAddr,
-                m.snippet, m.received_at AS receivedAt, m.is_read AS isRead,
+                m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
+                m.snippet, m.body_text AS bodyText, m.received_at AS receivedAt, m.is_read AS isRead,
                 COALESCE(t.priority, 'P2') AS priority,
                 COALESCE(t.triage_state, 'open') AS triageState
          FROM mail_message_fts f
@@ -242,8 +294,8 @@ function searchMail(db, { accountId, freeText, filters, limit }) {
     rows = db.prepare(
       `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
               m.direction, m.has_attachment AS hasAttachment, m.subject,
-              m.from_name AS fromName, m.from_addr AS fromAddr,
-              m.snippet, m.received_at AS receivedAt, m.is_read AS isRead,
+              m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
+              m.snippet, m.body_text AS bodyText, m.received_at AS receivedAt, m.is_read AS isRead,
               COALESCE(t.priority, 'P2') AS priority,
               COALESCE(t.triage_state, 'open') AS triageState
        FROM mail_message m
@@ -262,7 +314,9 @@ function searchMail(db, { accountId, freeText, filters, limit }) {
       folderId: r.folderId,
       subject: r.subject,
       from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+      toSummary: formatSearchToSummary(r.toJson),
       snippet: r.snippet ?? '',
+      excerpt: buildMatchExcerpt({ snippet: r.snippet, bodyText: r.bodyText, query: trimmed }),
       receivedAt: r.receivedAt,
       isRead: r.isRead === 1,
       hasAttachment: r.hasAttachment === 1,

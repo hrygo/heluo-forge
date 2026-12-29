@@ -413,3 +413,67 @@ test('createMailStore exposes offline state and maps network failure to a stable
   assert.equal(result.status, 0);
   assert.equal(result.code, 'TRANSPORT_UNAVAILABLE');
 });
+
+test('A3 handoffToChatDraft prefers CapsuleEntry inputActions, then sessions.binding(sid) + requestDraftInitialization, without submit', async () => {
+  const { exported, runtime } = loadMailClient();
+  const calls = [];
+  const bindingCtx = { id: 'ctx-1' };
+  const binding = { ctx: bindingCtx };
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('conversation') && services.includes('sessions')) {
+      const cleanup = cb({
+        conversation: {
+          input: {
+            for: (target) => {
+              calls.push({ kind: 'for', target });
+              if (target === bindingCtx) {
+                return {
+                  setDraft: (text) => calls.push({ kind: 'boundSetDraft', text }),
+                  persistDraft: () => calls.push({ kind: 'persistDraft' }),
+                  focus: () => calls.push({ kind: 'focus' }),
+                  submit: () => { throw new Error('submit must never be called'); },
+                };
+              }
+              return null;
+            },
+            requestDraftInitialization: (b, payload) => {
+              calls.push({ kind: 'init', binding: b, payload });
+              return 'scheduled';
+            },
+          },
+        },
+        sessions: {
+          getActiveSessionId: () => 'sid-bound',
+          binding: (sid) => (sid === 'sid-bound' ? binding : null),
+        },
+      });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
+    }
+    return origInject?.(services, cb);
+  };
+
+  exported.apply(runtime.ctx);
+  await flush();
+  runtime.declare('conversation.input.left');
+  runtime.declare('shell.overlay');
+  const capsuleReg = runtime.registrations.find((e) => e.name === 'conversation.input.left');
+  assert.ok(capsuleReg);
+  const overlayReg = runtime.registrations.find((e) => e.name === 'shell.overlay');
+  assert.ok(overlayReg);
+
+  // Extract store passed to QuickOverlay inside ErrorBoundary.
+  const overlayTree = overlayReg.component({});
+  const mailStore = overlayTree.children[0].props.store;
+  assert.equal(typeof mailStore.handoffToChatDraft, 'function');
+  assert.equal(typeof mailStore.openChatView, 'function');
+
+  // Without mounted capsule inputActions, uses sessions.binding(sid) -> conversation.input.for(binding.ctx).
+  const res1 = await mailStore.handoffToChatDraft('分析这封邮件');
+  assert.equal(res1, 'draft');
+  assert.equal(calls.some((c) => c.kind === 'for' && c.target === bindingCtx), true);
+  assert.equal(calls.some((c) => c.kind === 'boundSetDraft' && c.text === '分析这封邮件'), true);
+  assert.equal(calls.some((c) => c.kind === 'persistDraft'), true);
+
+  for (const cleanup of runtime.effects) cleanup();
+});

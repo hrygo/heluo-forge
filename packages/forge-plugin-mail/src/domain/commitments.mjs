@@ -412,6 +412,182 @@ export function updateCommitmentReceipt(db, {
   });
 }
 
+export function updateCommitment(db, {
+  accountId,
+  commitmentId,
+  expectedVersion,
+  patch = {},
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'patch' } });
+  }
+  const nowMs = clock();
+  const nowIso = toIsoUtc(nowMs);
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_commitment WHERE account_id = ? AND commitment_id = ?',
+    ).get(accountId, commitmentId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    if (existing.status !== 'active' && existing.status !== 'waiting') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'commitment_closed' } });
+    }
+
+    const nextTitle = Object.hasOwn(patch, 'title')
+      ? String(patch.title ?? '').trim()
+      : existing.title;
+    if (!nextTitle || nextTitle.length > 200) {
+      throw new MailError('INVALID_INPUT', { details: { field: 'title' } });
+    }
+    const nextDeadline = Object.hasOwn(patch, 'deadlineDate')
+      ? normalizeDeadlineDate(patch.deadlineDate)
+      : existing.deadline_date;
+    const nextFollowUp = Object.hasOwn(patch, 'nextFollowUpAt')
+      ? normalizeNextFollowUpAt(patch.nextFollowUpAt)
+      : existing.next_follow_up_at;
+    const nextNotes = Object.hasOwn(patch, 'notes')
+      ? String(patch.notes ?? '').trim().slice(0, 1000)
+      : existing.notes;
+
+    let nextStatus = existing.status;
+    if (Object.hasOwn(patch, 'recipients')) {
+      const normalized = normalizeRecipients(patch.recipients);
+      if (!normalized || normalized.length === 0) {
+        throw new MailError('INVALID_INPUT', { details: { field: 'recipients' } });
+      }
+      const existingReceipts = db.prepare(
+        'SELECT receipt_id, recipient_email FROM mail_commitment_receipt WHERE account_id = ? AND commitment_id = ?',
+      ).all(accountId, commitmentId);
+      const keepMap = new Map(existingReceipts.map((r) => [String(r.recipient_email).toLowerCase(), r.receipt_id]));
+      const nextEmails = new Set(normalized.map((r) => r.email));
+
+      const deleteStmt = db.prepare(
+        'DELETE FROM mail_commitment_receipt WHERE account_id = ? AND commitment_id = ? AND receipt_id = ?',
+      );
+      for (const old of existingReceipts) {
+        if (!nextEmails.has(String(old.recipient_email).toLowerCase())) {
+          deleteStmt.run(accountId, commitmentId, old.receipt_id);
+        }
+      }
+      const insertStmt = db.prepare(
+        `INSERT INTO mail_commitment_receipt (
+           receipt_id, account_id, commitment_id, recipient_email, recipient_name,
+           status, receipt_message_id, matched_by, note, updated_at
+         ) VALUES (?, ?, ?, ?, ?, 'pending', NULL, 'manual', '', ?)`,
+      );
+      for (const rec of normalized) {
+        if (!keepMap.has(rec.email)) {
+          insertStmt.run(`rc_${randomUUID().slice(0, 12)}`, accountId, commitmentId, rec.email, rec.name, nowIso);
+        }
+      }
+      nextStatus = normalized.length > 0 ? 'waiting' : 'active';
+    }
+
+    db.prepare(
+      `UPDATE mail_commitment
+       SET title = ?, status = ?, deadline_date = ?, next_follow_up_at = ?, notes = ?, version = ?, updated_at = ?
+       WHERE account_id = ? AND commitment_id = ? AND version = ?`,
+    ).run(nextTitle, nextStatus, nextDeadline, nextFollowUp, nextNotes, expectedVersion + 1, nowIso, accountId, commitmentId, expectedVersion);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'commitment.update',
+      outcome: 'ok',
+    });
+
+    const full = db.prepare(
+      `SELECT c.*, m.subject AS source_subject, m.folder_id AS source_folder_id
+       FROM mail_commitment c
+       LEFT JOIN mail_message m ON m.account_id = c.account_id AND m.message_id = c.source_message_id
+       WHERE c.account_id = ? AND c.commitment_id = ?`,
+    ).get(accountId, commitmentId);
+    return hydrateCommitment(db, full, nowMs);
+  });
+}
+
+export function cancelCommitment(db, {
+  accountId,
+  commitmentId,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowMs = clock();
+  const nowIso = toIsoUtc(nowMs);
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_commitment WHERE account_id = ? AND commitment_id = ?',
+    ).get(accountId, commitmentId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    if (existing.status !== 'active' && existing.status !== 'waiting') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'commitment_closed' } });
+    }
+    db.prepare(
+      `UPDATE mail_commitment
+       SET status = 'cancelled', version = ?, updated_at = ?
+       WHERE account_id = ? AND commitment_id = ? AND version = ?`,
+    ).run(expectedVersion + 1, nowIso, accountId, commitmentId, expectedVersion);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'commitment.cancel',
+      outcome: 'ok',
+    });
+
+    const full = db.prepare(
+      `SELECT c.*, m.subject AS source_subject, m.folder_id AS source_folder_id
+       FROM mail_commitment c
+       LEFT JOIN mail_message m ON m.account_id = c.account_id AND m.message_id = c.source_message_id
+       WHERE c.account_id = ? AND c.commitment_id = ?`,
+    ).get(accountId, commitmentId);
+    return hydrateCommitment(db, full, nowMs);
+  });
+}
+
+export function deleteCommitment(db, {
+  accountId,
+  commitmentId,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT commitment_id, version FROM mail_commitment WHERE account_id = ? AND commitment_id = ?',
+    ).get(accountId, commitmentId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+
+    // Remove child receipt rows first to satisfy ON DELETE RESTRICT foreign keys.
+    db.prepare('DELETE FROM mail_commitment_receipt WHERE account_id = ? AND commitment_id = ?').run(accountId, commitmentId);
+    db.prepare('DELETE FROM mail_commitment WHERE account_id = ? AND commitment_id = ?').run(accountId, commitmentId);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'commitment.delete',
+      outcome: 'ok',
+    });
+
+    return { deleted: true, id: commitmentId };
+  });
+}
+
 export function completeCommitment(db, { accountId, commitmentId, expectedVersion, clock = () => Date.now() }) {
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
     throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });

@@ -13,4 +13,4 @@ Connect your enterprise mailbox to read messages, track follow-ups, compose repl
 
 1. After signing in to your corporate account, open XiaoYuan Mail or mention mail in chat and complete official page verification.
 2. Switch between Inbox/Sent, Today Focus, Todos, and Knowledge & Rules, or expand the composer capsule to triage priority messages and hand off draft prompts safely.
-3. Confirm any safety prompts before sending or recalling messages, and manage sync preferences, signatures, internal domains, and contact settings in Settings.
+3. Standard sends provide a configurable short undo window (4.5 seconds by default); protected recipients or content safety hits always require manual confirmation before sending, and post-send recall always requires two-step confirmation. Manage undo duration, sync preferences, signatures, internal domains, and contact settings in Settings.

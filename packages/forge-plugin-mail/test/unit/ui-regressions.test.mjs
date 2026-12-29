@@ -513,7 +513,7 @@ test('SendJobStatus reports still-unknown reconcile honestly and restores draft 
     await buttonByText(renderer, '核对发送结果').props.onClick();
     await settle();
   });
-  assert.deepEqual(messages, ['仍无法确认发送结果，请稍后再核对']);
+  assert.deepEqual(messages, ['未在已发送记录中找到唯一匹配邮件，请人工核实后再处置']);
   await act(async () => renderer.unmount());
 
   messages.length = 0;
@@ -527,13 +527,22 @@ test('SendJobStatus reports still-unknown reconcile honestly and restores draft 
       onDraftReopen: async (draftId) => { reopenedDraft = draftId; return true; },
     }));
   });
-  await act(async () => {
-    await buttonByText(renderer, '撤销发送').props.onClick();
-    await settle();
-  });
-  assert.equal(reopenedDraft, 'dr_undo');
-  assert.equal(messages[0], '已撤销发送，草稿已恢复到编辑框');
-  await act(async () => renderer.unmount());
+  try {
+    const undoBar = renderer.root.findByProps({ className: 'fmail-job-bar' });
+    assert.equal(undoBar.props.role, 'alert');
+    assert.equal(undoBar.props['aria-live'], 'assertive');
+    const undoBtn = buttons(renderer).find((b) => buttonText(b.props.children).trim().startsWith('撤销发送'));
+    assert.ok(undoBtn, 'undo button must render');
+    assert.ok(buttonText(undoBtn.props.children).includes('秒'), 'undo button displays countdown seconds');
+    await act(async () => {
+      await undoBtn.props.onClick();
+      await settle();
+    });
+    assert.equal(reopenedDraft, 'dr_undo');
+    assert.equal(messages[0], '已撤销发送，草稿已恢复到编辑框');
+  } finally {
+    await act(async () => renderer.unmount());
+  }
 });
 
 test('Settings keeps Save disabled until dirty and maps a service failure to a precise notice', async () => {
@@ -2186,4 +2195,502 @@ test('review-fix UI regression: >25MB/2MB attachment guards, controlled download
   assert.equal(pdfFrame.props.referrerPolicy, 'no-referrer');
   assert.equal(createdUrls.length, 1);
   await act(async () => validPdfRenderer.unmount());
+});
+
+test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () => {
+  const textOf = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return textOf(node.children ?? node.props?.children);
+  };
+  const docListeners = new Map();
+  const docStub = {
+    hidden: false,
+    body: {},
+    activeElement: null,
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      docListeners.get(type)?.delete(fn);
+    },
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub);
+
+  // A1: SendJobStatus requires inline confirmation before calling POST /send-jobs/:id/resolve
+  // and DraftsPanel surfaces lockedByJobState=sent_unknown resolution actions.
+  const resolveCalls = [];
+  const jobStore = {
+    apiFetch: async (path, init = {}) => {
+      resolveCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+      return { ok: true, status: 200, data: { id: 'sj_u1', state: 'cancelled', draftId: 'dr_u1', revision: 1, errorCode: 'resolved_retry_edit' } };
+    },
+    announce: () => {},
+  };
+  let reopened = null;
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+      jobs: [{
+        id: 'sj_u1',
+        state: 'sent_unknown',
+        cancelBefore: null,
+        draftId: 'dr_u1',
+        revision: 1,
+        errorCode: null,
+        reconcile: { reason: 'lookup_unsupported' },
+      }],
+      supportsSentLookup: false,
+      store: jobStore,
+      onJobUpdated: () => {},
+      onDraftReopen: async (id) => { reopened = id; return true; },
+    }));
+  });
+  assert.equal(buttonByText(r, '核对发送结果'), undefined);
+  assert.ok(textOf(r.toJSON()).includes('当前邮件服务不支持自动关联核对'));
+  await act(async () => { buttonByText(r, '解锁并重新编辑').props.onClick(); });
+  assert.equal(resolveCalls.length, 0, 'first click only opens confirmation');
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-job-resolve-confirm' }));
+  await act(async () => {
+    await buttonByText(r, '确认解锁并编辑').props.onClick();
+    await settle();
+  });
+  assert.equal(resolveCalls.length, 1);
+  assert.equal(resolveCalls[0].path, '/send-jobs/sj_u1/resolve');
+  assert.deepEqual(resolveCalls[0].body, { resolution: 'retry_edit', confirm: true });
+  assert.equal(reopened, 'dr_u1');
+  await act(async () => r.unmount());
+
+  const draftResolutions = [];
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.DraftsPanel, {
+      items: [{
+        draftId: 'dr_lock',
+        kind: 'new',
+        revision: 2,
+        subject: '锁死草稿',
+        snippet: '',
+        toSummary: addr('bob'),
+        updatedAt: '2026-12-29T01:00:00.000Z',
+        lockedByJobId: 'sj_lock',
+        lockedByJobState: 'sent_unknown',
+      }],
+      loading: false,
+      error: '',
+      onOpen: () => {},
+      onResolveLockedDraft: (d, res) => draftResolutions.push({ id: d.draftId, res }),
+      onClose: () => {},
+      onRetry: () => {},
+    }));
+  });
+  assert.ok(textOf(r.toJSON()).includes('发送结果待确认（需人工处置）'));
+  await act(async () => { buttonByText(r, '解锁并编辑').props.onClick(); });
+  await act(async () => { buttonByText(r, '确认执行').props.onClick(); });
+  assert.deepEqual(draftResolutions, [{ id: 'dr_lock', res: 'retry_edit' }]);
+  await act(async () => r.unmount());
+
+  // A3: BriefingDrawer (opened via App's 晨报 button) shows inline handoff feedback, manual textarea on unavailable, and openChatView button.
+  let chatOpened = 0;
+  const briefingStore = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      statusMessage: '',
+      bootstrap: {
+        bound: true,
+        account: { accountId: 'acc_1', email: addr('alice') },
+        auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+        policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true, supportsReadState: true, supportsAttachmentDownload: true, supportsRecall: false },
+        settings: { syncIntervalSec: 60, undoDelayMs: 4500 },
+        sync: { inFlight: false },
+        unreadCount: 0,
+        activeDraftCount: 0,
+      },
+    }),
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    setUnreadCount: () => {},
+    setActiveDraftCount: () => {},
+    consumeNavigation: () => null,
+    apiFetch: async (path) => {
+      if (path.startsWith('/briefings?')) return { ok: true, status: 200, data: { items: [] } };
+      if (path.startsWith('/briefing-preview')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            mode: 'live',
+            sinceHours: 24,
+            emptyWindow: false,
+            headline: '今日 1 封紧急来信',
+            counts: { total: 1, p0: 1, p1: 0, p2: 0 },
+            signals: { risk_count: 1, action_create_count: 1, action_relate_count: 0, action_suggest_count: 0, gap_count: 0 },
+            promotedP2Risks: [],
+            actions: [{ messageId: 'm_b1', folderId: 'inbox', title: '确认方案', level: 'P0', priority: 'P0', deadlineDisplay: { deadline: '2026-12-30', hasConflict: false, conflicts: [] } }],
+          },
+        };
+      }
+      if (path === '/folders') return { ok: true, status: 200, data: { folders: [] } };
+      if (path === '/today') return { ok: true, status: 200, data: { generatedAt: '2026-12-29T01:00:00.000Z', todayDate: '2026-12-29', counts: { inboxUnread: 0, unreadClean: 0, snoozedCount: 0, openTodoCount: 0, waitingTodoCount: 0, followingTodoCount: 0, todayTodoCount: 0, pendingSends: 0, outstandingCommitments: 0 }, focusMessages: [], pendingConfirmations: [], outstandingCommitments: [], views: { today: { focusMessages: [], todos: [], urgentCommitments: [], pendingConfirmations: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } }, latestRecalcReceipt: null, briefingSummary: { headline: '', emptyWindow: true } } };
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      return { ok: true, status: 200, data: { items: [], totalCount: 0, nextCursor: null } };
+    },
+    handoffToChatDraft: async () => 'unavailable',
+    openChatView: () => { chatOpened += 1; return true; },
+    announce: () => {},
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.App, { store: briefingStore }));
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(r, '晨报').props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    await buttonByText(r, '填入对话草稿深挖').props.onClick();
+    await settle();
+  });
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-briefing-handoff-status' }));
+  assert.ok(r.root.findByProps({ 'aria-label': '待复制晨报摘要' }));
+  await act(async () => { buttonByText(r, '前往主对话').props.onClick(); });
+  assert.equal(chatOpened, 1);
+  await act(async () => r.unmount());
+
+  // A6: MailList and Reader render persistent 已归档 / 已延后 badges and cancel controls with 15s undo label.
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.MailList, {
+      items: [
+        { id: 'ma', folderId: 'inbox', spamState: 'clean', isRead: true, triageState: 'archived', from: { name: 'A', email: addr('a') }, subject: '已归档邮件', snippet: '', receivedAt: '2026-12-29T01:00:00.000Z', hasHtml: false },
+        { id: 'ms', folderId: 'inbox', spamState: 'clean', isRead: true, triageState: 'snoozed', from: { name: 'B', email: addr('b') }, subject: '已延后邮件', snippet: '', receivedAt: '2026-12-29T01:00:00.000Z', hasHtml: false },
+      ],
+      selectedId: null,
+      onSelect: () => {},
+      loading: false,
+    }));
+  });
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-list-archived-badge' }));
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-list-snoozed-badge' }));
+  await act(async () => r.unmount());
+
+  const triageChanges = [];
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Reader, {
+      message: {
+        id: 'ms',
+        folderId: 'inbox',
+        spamState: 'clean',
+        isRead: true,
+        triageState: 'snoozed',
+        headersWhitelist: {},
+        from: { name: 'B', email: addr('b') },
+        to: [addr('alice')],
+        cc: [],
+        subject: '已延后主题',
+        receivedAt: '2026-12-29T01:00:00.000Z',
+        bodyView: { kind: 'text', text: '正文' },
+        attachments: [],
+      },
+      loading: false,
+      undoVisible: true,
+      undoLabel: '已归档邮件',
+      onUndoTriage: () => {},
+      onUpdateTriage: (m, state) => triageChanges.push({ id: m.id, state }),
+      onSnoozePreset: () => {},
+      onBack: () => {},
+      onReply: () => {},
+    }));
+  });
+  assert.ok(buttonByText(r, '撤销（15 秒）'));
+  await act(async () => { buttonByText(r, '已延后').props.onClick(); });
+  await act(async () => { buttonByText(r, '取消延后（恢复收件箱）').props.onClick(); });
+  assert.deepEqual(triageChanges, [{ id: 'ms', state: 'open' }]);
+  await act(async () => r.unmount());
+
+  // A7 & A10: TodayWorkbench shows briefing drill-down, 建议上限, commitment highlight, and edit/cancel/delete confirmations.
+  const cmCalls = [];
+  let briefingOpened = 0;
+  const todayStore = {
+    apiFetch: async (path, init = {}) => {
+      cmCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (path === '/today') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            generatedAt: '2026-12-29T01:00:00.000Z',
+            todayDate: '2026-12-29',
+            counts: { inboxUnread: 3, unreadClean: 3, snoozedCount: 0, openTodoCount: 1, waitingTodoCount: 0, followingTodoCount: 0, todayTodoCount: 1, pendingSends: 0, outstandingCommitments: 1 },
+            focusMessages: [],
+            pendingConfirmations: [],
+            outstandingCommitments: [{
+              id: 'cm_1',
+              title: '回执追踪项',
+              version: 1,
+              deadlineDate: '2026-12-30',
+              notes: '',
+              reminderTier: 'd1',
+              canComplete: false,
+              counts: { total: 1, confirmed: 0, pending: 1, pendingConfirmation: 0, waived: 0 },
+              receipts: [{ id: 'rc_1', recipientEmail: addr('bob'), recipientName: 'Bob', status: 'pending' }],
+            }],
+            views: {
+              today: { focusMessages: [], todos: [{ id: 'td_1', messageId: null, messageSubject: null, messageFolderId: null, title: '事项一', status: 'open', priority: 'high', dueDate: null, lifecycleBucket: 'active', waitingOn: '', waitingSince: null, plannedFor: '2026-12-29', snoozedUntil: null, version: 1 }], urgentCommitments: [], pendingConfirmations: [] },
+              waiting: {
+                todos: [],
+                commitments: [{
+                  id: 'cm_1',
+                  title: '回执追踪项',
+                  version: 1,
+                  deadlineDate: '2026-12-30',
+                  notes: '',
+                  reminderTier: 'd1',
+                  canComplete: false,
+                  counts: { total: 1, confirmed: 0, pending: 1, pendingConfirmation: 0, waived: 0 },
+                  receipts: [{ id: 'rc_1', recipientEmail: addr('bob'), recipientName: 'Bob', status: 'pending' }],
+                }],
+              },
+              following: { todos: [] },
+            },
+            latestRecalcReceipt: null,
+            briefingSummary: { headline: '重点关注预算', emptyWindow: false, signals: { risk_count: 2, action_create_count: 1, action_relate_count: 0, action_suggest_count: 0 } },
+          },
+        };
+      }
+      return { ok: true, status: 200, data: { ok: true } };
+    },
+    announce: () => {},
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.TodayWorkbench, {
+      store: todayStore,
+      initialSubTab: 'today',
+      highlightedCommitmentId: 'cm_1',
+      onOpenMessage: () => {},
+      onOpenBriefing: () => { briefingOpened += 1; },
+      onOpenTodos: () => {},
+    }));
+    await settle();
+  });
+  const todayText = textOf(r.toJSON());
+  assert.ok(todayText.includes('建议上限'));
+  assert.ok(todayText.includes('近 24 小时研判：'));
+  await act(async () => { buttonByText(r, '查看 1 项行动 / 2 项风险').props.onClick(); });
+  assert.equal(briefingOpened, 1);
+  await act(async () => { r.root.findAllByType('button').find((b) => buttonText(b).includes('等待中')).props.onClick(); });
+  assert.equal(r.root.findByProps({ 'data-commitment-id': 'cm_1' }).props['data-highlighted'], 'true');
+  await act(async () => { buttonByText(r, '取消派单').props.onClick(); });
+  await act(async () => {
+    await buttonByText(r, '确认取消派单').props.onClick();
+    await settle();
+  });
+  assert.ok(cmCalls.some((c) => c.path === '/commitments/cm_1/cancel' && c.method === 'POST'));
+  await act(async () => r.unmount());
+
+  // A11: KnowledgeWorkbench archived card supports restore to draft/confirmed and confirmed delete.
+  const kwCalls = [];
+  const kwStore = {
+    apiFetch: async (path, init = {}) => {
+      kwCalls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (path.startsWith('/knowledge') && (!init.method || init.method === 'GET')) {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            items: [{ id: 'kc_arch', kind: 'summary', title: '归档知识', summary: '内容', tags: [], status: 'archived', version: 2 }],
+          },
+        };
+      }
+      return { ok: true, status: 200, data: { ok: true } };
+    },
+    announce: () => {},
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: kwStore }));
+    await settle();
+  });
+  await act(async () => {
+    await buttonByText(r, '恢复并确认').props.onClick();
+    await settle();
+  });
+  assert.ok(kwCalls.some((c) => c.path === '/knowledge/kc_arch/restore' && c.body?.targetStatus === 'confirmed'));
+  await act(async () => { buttonByText(r, '删除').props.onClick(); });
+  await act(async () => {
+    await buttonByText(r, '确认删除').props.onClick();
+    await settle();
+  });
+  assert.ok(kwCalls.some((c) => c.path.startsWith('/knowledge/kc_arch?') && c.method === 'DELETE'));
+  await act(async () => r.unmount());
+
+  // A9: GlobalSearchModal renders time label, outbound To summary, and match excerpt.
+  const searchStore = {
+    apiFetch: async () => ({
+      ok: true,
+      status: 200,
+      data: {
+        engine: 'fts5',
+        mail: [{
+          id: 'm_out',
+          folderId: 'sent',
+          direction: 'outbound',
+          toSummary: '张三',
+          subject: '季度预算复核',
+          excerpt: '请核对预算附件',
+          receivedAt: '2025-11-15T01:30:00.000Z',
+          from: { name: 'Alice', email: addr('alice') },
+          priority: 'P1',
+          hasAttachment: false,
+        }],
+        todos: [],
+        knowledge: [],
+      },
+    }),
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.GlobalSearchModal, {
+      open: true,
+      initialQuery: '预算',
+      store: searchStore,
+      onClose: () => {},
+      onOpenMessage: () => {},
+      onOpenTodos: () => {},
+      onOpenKnowledge: () => {},
+    }));
+    await settle();
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await settle();
+  });
+  const searchText = textOf(r.toJSON());
+  assert.ok(searchText.includes('致：张三'));
+  assert.ok(searchText.includes('请核对预算附件'));
+  assert.ok(searchText.includes('2025/11/15'));
+  await act(async () => r.unmount());
+
+  // A12 & A13: App labels button 本地草稿, shows server drafts emptyHint, and lazy-creates blank compose without POST /drafts.
+  const appCalls = [];
+  const appStore = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      statusMessage: '',
+      bootstrap: {
+        bound: true,
+        account: { accountId: 'acc_1', email: addr('alice') },
+        auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+        policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+        capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true, supportsReadState: true, supportsAttachmentDownload: true, supportsRecall: false },
+        settings: { syncIntervalSec: 60, undoDelayMs: 4500 },
+        sync: { inFlight: false },
+        unreadCount: 0,
+        activeDraftCount: 1,
+      },
+    }),
+    subscribe: () => () => {},
+    refreshBootstrap: async () => null,
+    announce: () => {},
+    setUnreadCount: () => {},
+    setActiveDraftCount: () => {},
+    consumeNavigation: () => null,
+    apiFetch: async (path, init = {}) => {
+      appCalls.push({ path, method: init.method ?? 'GET' });
+      if (path === '/folders') {
+        return { ok: true, status: 200, data: { folders: [{ id: '2', name: '草稿箱', role: 'other', totalCount: 0 }] } };
+      }
+      if (path === '/today') {
+        return { ok: true, status: 200, data: { generatedAt: '2026-12-29T01:00:00.000Z', todayDate: '2026-12-29', counts: { inboxUnread: 0, unreadClean: 0, snoozedCount: 0, openTodoCount: 0, waitingTodoCount: 0, followingTodoCount: 0, todayTodoCount: 0, pendingSends: 0, outstandingCommitments: 0 }, focusMessages: [], pendingConfirmations: [], outstandingCommitments: [], views: { today: { focusMessages: [], todos: [], urgentCommitments: [], pendingConfirmations: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } }, latestRecalcReceipt: null, briefingSummary: { headline: '', emptyWindow: true } } };
+      }
+      if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+      return { ok: true, status: 200, data: { items: [], totalCount: 0, nextCursor: null } };
+    },
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.App, { store: appStore }));
+    await settle();
+  });
+  assert.ok(r.root.findAllByType('button').some((b) => buttonText(b).includes('本地草稿')));
+  await act(async () => {
+    buttonByText(r, '收发箱').props.onClick();
+    await settle();
+  });
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-server-drafts-hint' }));
+  await act(async () => {
+    buttonByText(r, '写邮件').props.onClick();
+    await settle();
+  });
+  assert.equal(appCalls.some((c) => c.path === '/drafts' && c.method === 'POST'), false, 'opening blank compose must not POST /drafts');
+  await act(async () => r.unmount());
+
+  // A13: Compose focuses recipient picker on mount and collapses on outside Escape keydown.
+  let toFocused = 0;
+  let closed = 0;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Compose, {
+      draft: { ...draft, draftId: '', revision: 0, to: [], subject: '', text: '', draftDigest: '' },
+      store: { apiFetch: async () => ({ ok: true, status: 200, data: { candidates: [] } }), announce: () => {} },
+      onClose: () => { closed += 1; },
+      onJobCreated: () => {},
+    }), {
+      createNodeMock: (el) => {
+        if (el.type === 'input' && el.props.id === 'fmail-to') return { focus: () => { toFocused += 1; } };
+        if (el.type === 'section' && el.props.className === 'fmail-compose-panel') return { contains: () => false };
+        return null;
+      },
+    });
+    await settle();
+  });
+  assert.equal(toFocused, 1);
+  const escHandlers = [...(docListeners.get('keydown') ?? [])];
+  assert.ok(escHandlers.length > 0);
+  await act(async () => {
+    escHandlers[0]({ key: 'Escape', isComposing: false, keyCode: 27, defaultPrevented: false, target: {}, preventDefault() {} });
+    await settle();
+  });
+  assert.equal(closed, 1);
+  await act(async () => r.unmount());
+
+  // A14: RecipientPicker deduplicates suggestions case-insensitively and avoids duplicate email display.
+  const pickerStore = {
+    apiFetch: async () => ({
+      ok: true,
+      status: 200,
+      data: {
+        candidates: [
+          { email: addr('dup'), name: addr('dup'), dept: '研发部', orgRelation: 'internal', badges: [], highlightRanges: { name: [], email: [] } },
+          { email: addr('dup').toUpperCase(), name: 'Dup User', dept: '研发部', orgRelation: 'internal', badges: [], highlightRanges: { name: [], email: [] } },
+        ],
+      },
+    }),
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.RecipientPicker, {
+      label: '收件人',
+      inputId: 'fmail-to-dup',
+      values: [],
+      contextEmails: [],
+      onChange: () => {},
+      store: pickerStore,
+    }));
+  });
+  await act(async () => {
+    r.root.findByType('input').props.onFocus();
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    await settle();
+  });
+  const options = r.root.findAllByProps({ role: 'option' });
+  assert.equal(options.length, 1);
+  const optText = textOf(options[0]);
+  assert.equal(optText.split(addr('dup')).length - 1, 1, 'email must appear only once in single-row suggestion');
+  await act(async () => r.unmount());
 });

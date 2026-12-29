@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { IconDrafts } from './icons.tsx';
 import { useModalFocus } from './use-modal-focus.ts';
-import type { DraftListItem } from './types.ts';
+import type { DraftListItem, SendJobResolution } from './types.ts';
 
 export interface DraftsPanelProps {
   items: DraftListItem[];
@@ -10,6 +10,7 @@ export interface DraftsPanelProps {
   discardingId?: string | null;
   onOpen: (draftId: string) => void;
   onDiscard?: (draft: DraftListItem) => void;
+  onResolveLockedDraft?: (draft: DraftListItem, resolution: SendJobResolution) => Promise<void> | void;
   onNewDraft?: () => void;
   onClose: () => void;
   onRetry: () => void;
@@ -34,11 +35,13 @@ export function DraftsPanel({
   discardingId = null,
   onOpen,
   onDiscard,
+  onResolveLockedDraft,
   onNewDraft,
   onClose,
   onRetry,
 }: DraftsPanelProps) {
   const [expandedRecipients, setExpandedRecipients] = React.useState<Record<string, boolean>>({});
+  const [pendingResolve, setPendingResolve] = React.useState<{ draftId: string; resolution: SendJobResolution } | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
   useModalFocus(true, dialogRef, closeRef, onClose);
@@ -87,11 +90,23 @@ export function DraftsPanel({
           <ul className="fmail-drafts-list" role="list">
             {items.map((item) => {
               const locked = Boolean(item.lockedByJobId);
+              const lockState = item.lockedByJobState ?? null;
+              const isUnknownLock = locked && lockState === 'sent_unknown';
+              const isFailedLock = locked && lockState === 'failed_known';
+              const canResolveLock = Boolean((isUnknownLock || isFailedLock) && onResolveLockedDraft);
+              const lockLabel = lockState === 'sent_unknown'
+                ? '发送结果待确认（需人工处置）'
+                : lockState === 'failed_known'
+                  ? '上次发送失败（未发出）'
+                  : lockState === 'sent'
+                    ? '已发送'
+                    : '发送处理中';
               const busyDiscard = discardingId === item.draftId;
               const multiRecipients = Boolean(item.toSummary && /\s等\s\d+\s人/u.test(item.toSummary));
               const recipientsOpen = Boolean(expandedRecipients[item.draftId]);
+              const activeConfirm = pendingResolve?.draftId === item.draftId ? pendingResolve.resolution : null;
               return (
-                <li key={item.draftId} className="fmail-draft-row">
+                <li key={item.draftId} className="fmail-draft-row fmail-draft-row-wrap">
                   <button
                     type="button"
                     className="fmail-draft-item"
@@ -105,9 +120,9 @@ export function DraftsPanel({
                     {item.snippet ? <span className="fmail-draft-snippet">{item.snippet}</span> : null}
                     <span className="fmail-draft-meta">
                       <span className="fmail-badge">{KIND_LABEL[item.kind] ?? item.kind}</span>{' '}
-                      {locked ? <span className="fmail-badge" data-tone="warn">发送处理中</span> : null}
+                      {locked ? <span className="fmail-badge" data-tone={isFailedLock ? 'danger' : 'warn'}>{lockLabel}</span> : null}
                       {item.toSummary && (!multiRecipients || recipientsOpen) ? ` 致：${item.toSummary}` : ''}
-                      {locked ? ' · 暂不可编辑' : ' · 点击继续编辑'}
+                      {locked ? (canResolveLock ? ' · 可人工解锁或清理' : ' · 暂不可编辑') : ' · 点击继续编辑'}
                     </span>
                   </button>
                   <div className="fmail-batch-actions">
@@ -120,6 +135,37 @@ export function DraftsPanel({
                       >
                         {recipientsOpen ? '收起收件人' : item.toSummary?.match(/等\s\d+\s人/u)?.[0] ?? '收件人'}
                       </button>
+                    ) : null}
+                    {canResolveLock ? (
+                      <>
+                        {isUnknownLock ? (
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            disabled={busyDiscard}
+                            onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'mark_sent' })}
+                          >
+                            标记已发送
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={busyDiscard}
+                          onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'retry_edit' })}
+                        >
+                          解锁并编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="ghost"
+                          disabled={busyDiscard}
+                          onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'discard_draft' })}
+                        >
+                          删除草稿
+                        </button>
+                      </>
                     ) : null}
                     {!locked && onDiscard ? (
                       <button
@@ -134,6 +180,38 @@ export function DraftsPanel({
                       </button>
                     ) : null}
                   </div>
+                  {activeConfirm && onResolveLockedDraft ? (
+                    <div className="fmail-job-confirm" role="group" aria-label="锁定草稿处置确认">
+                      <span>
+                        {activeConfirm === 'mark_sent'
+                          ? '请确认邮件已在「已发送」或对方处送达，标记后将关闭该作业。'
+                          : activeConfirm === 'discard_draft'
+                            ? '将关闭关联作业并删除此本地草稿。'
+                            : '警示：若原邮件已发出，再次发送可能导致重复投递。仅解锁不自动重发。'}
+                      </span>
+                      <div className="fmail-batch-actions">
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant={activeConfirm === 'discard_draft' ? 'danger' : 'primary'}
+                          disabled={busyDiscard}
+                          onClick={() => {
+                            setPendingResolve(null);
+                            void onResolveLockedDraft(item, activeConfirm);
+                          }}
+                        >
+                          确认执行
+                        </button>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          onClick={() => setPendingResolve(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

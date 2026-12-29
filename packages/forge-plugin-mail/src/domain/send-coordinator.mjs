@@ -134,6 +134,131 @@ export function cancelSendJob(db, { accountId, jobId, clock = () => Date.now() }
   });
 }
 
+const MANUAL_RESOLUTIONS = new Set(['mark_sent', 'unlock_draft', 'retry_edit', 'discard_draft']);
+
+/**
+ * Explicit user-confirmed resolution for `sent_unknown` (or unlocking `failed_known`) jobs.
+ * Never re-delivers automatically and never fabricates `mail_sent_evidence`.
+ */
+export function resolveSendJob(db, {
+  accountId,
+  jobId,
+  resolution,
+  confirm = false,
+  clock = () => Date.now(),
+}) {
+  if (confirm !== true) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'confirm' } });
+  }
+  if (!MANUAL_RESOLUTIONS.has(resolution)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'resolution' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const row = db.prepare(
+      'SELECT * FROM mail_send_job WHERE account_id = ? AND job_id = ?',
+    ).get(accountId, jobId);
+    if (!row) throw new MailError('NOT_FOUND');
+
+    const isUnknown = row.state === 'sent_unknown';
+    const isFailedKnown = row.state === 'failed_known';
+    if (!isUnknown && !(isFailedKnown && resolution !== 'mark_sent')) {
+      throw new MailError('STALE_REVISION');
+    }
+
+    let draftUnlocked = false;
+    let draftDiscarded = false;
+    if (resolution === 'mark_sent') {
+      const upd = db.prepare(
+        `UPDATE mail_send_job
+         SET state = 'sent', error_code = NULL, sent_at = COALESCE(sent_at, ?), updated_at = ?
+         WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
+      ).run(nowIso, nowIso, accountId, jobId);
+      if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
+      appendAuditEvent(db, {
+        at: nowIso,
+        accountId,
+        actorEvent: 'user',
+        action: 'send_job.manual_resolve',
+        outcome: 'manual_sent',
+        jobId,
+        draftId: row.draft_id,
+        digest: row.digest.slice(0, 23),
+      });
+    } else if (resolution === 'unlock_draft' || resolution === 'retry_edit') {
+      const errorCode = resolution === 'retry_edit' ? 'MANUAL_RETRY_UNLOCK' : 'MANUAL_UNLOCK';
+      const upd = db.prepare(
+        `UPDATE mail_send_job
+         SET state = 'cancelled', error_code = ?, updated_at = ?
+         WHERE account_id = ? AND job_id = ? AND state IN ('sent_unknown', 'failed_known')`,
+      ).run(errorCode, nowIso, accountId, jobId);
+      if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
+      draftUnlocked = true;
+      appendAuditEvent(db, {
+        at: nowIso,
+        accountId,
+        actorEvent: 'user',
+        action: 'send_job.manual_resolve',
+        outcome: resolution,
+        code: errorCode,
+        jobId,
+        draftId: row.draft_id,
+        digest: row.digest.slice(0, 23),
+      });
+    } else if (resolution === 'discard_draft') {
+      const upd = db.prepare(
+        `UPDATE mail_send_job
+         SET state = 'cancelled', error_code = 'MANUAL_DISCARD', updated_at = ?
+         WHERE account_id = ? AND job_id = ? AND state IN ('sent_unknown', 'failed_known')`,
+      ).run(nowIso, accountId, jobId);
+      if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
+      draftUnlocked = true;
+
+      const draftRow = db.prepare(
+        'SELECT revision, state, draft_digest FROM mail_draft WHERE account_id = ? AND draft_id = ?',
+      ).get(accountId, row.draft_id);
+      if (draftRow && draftRow.state === 'active') {
+        const nextRevision = Number(draftRow.revision) + 1;
+        const dUpd = db.prepare(
+          `UPDATE mail_draft SET state = 'cancelled', revision = ?, updated_at = ?
+           WHERE account_id = ? AND draft_id = ? AND state = 'active'`,
+        ).run(nextRevision, nowIso, accountId, row.draft_id);
+        if (Number(dUpd.changes ?? 0) === 1) {
+          db.prepare(
+            `INSERT INTO mail_draft_revision (account_id, draft_id, revision, digest, snapshot_json, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          ).run(
+            accountId,
+            row.draft_id,
+            nextRevision,
+            draftRow.draft_digest,
+            JSON.stringify({ state: 'cancelled', revision: nextRevision, reason: 'manual_discard' }),
+            nowIso,
+          );
+          draftDiscarded = true;
+        }
+      }
+      appendAuditEvent(db, {
+        at: nowIso,
+        accountId,
+        actorEvent: 'user',
+        action: 'send_job.manual_resolve',
+        outcome: 'manual_discard',
+        code: 'MANUAL_DISCARD',
+        jobId,
+        draftId: row.draft_id,
+        digest: row.digest.slice(0, 23),
+      });
+    }
+
+    return {
+      ...getSendJob(db, { accountId, jobId }),
+      draftUnlocked,
+      draftDiscarded,
+    };
+  });
+}
+
 /**
  * Startup crash recovery:
  * - Leftover `sending` -> `sent_unknown` (never resent!)

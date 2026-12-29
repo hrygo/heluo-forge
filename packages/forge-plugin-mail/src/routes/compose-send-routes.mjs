@@ -6,7 +6,7 @@ import { suggestRecipients } from '../domain/contacts-ranking.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from '../domain/drafts.mjs';
 import { syncOabContacts } from '../domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from '../domain/protected-recipients.mjs';
-import { cancelSendJob, getSendJob, listSendJobs } from '../domain/send-coordinator.mjs';
+import { cancelSendJob, getSendJob, listSendJobs, resolveSendJob } from '../domain/send-coordinator.mjs';
 import { cancelConfirmation, confirmSend, submitDraftSend } from '../domain/send-gate.mjs';
 import { reconcileSendJob } from '../domain/sent-reconciler.mjs';
 import { getSettings, updateSettings } from '../domain/settings.mjs';
@@ -201,6 +201,24 @@ export async function handleComposeSendRoutes({
     assertOnlyKeys(body, new Set());
     const result = await reconcileSendJob({ db, accountId, jobId, transport, clock });
     writeJson(res, result.state === 'sent_unknown' ? 202 : 200, result);
+    return true;
+  }
+
+  // POST /send-jobs/:id/resolve
+  const jobResolveMatch = /^\/send-jobs\/([^/]+)\/resolve$/u.exec(pathname);
+  if (method === 'POST' && jobResolveMatch) {
+    const jobId = safeDecodeParam(jobResolveMatch[1]);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['resolution', 'confirm']));
+    const result = resolveSendJob(db, {
+      accountId,
+      jobId,
+      resolution: body.resolution,
+      confirm: body.confirm,
+      clock,
+    });
+    coordinator?.cancelScheduledJob?.(jobId);
+    writeJson(res, 200, result);
     return true;
   }
 

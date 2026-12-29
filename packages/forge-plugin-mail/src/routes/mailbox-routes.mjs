@@ -156,6 +156,8 @@ export async function handleMailboxRoutes({
     if (triageFilter !== '' && !new Set(['open', 'done', 'snoozed', 'archived']).has(triageFilter)) {
       throw new MailError('INVALID_INPUT', { details: { field: 'triageState' } });
     }
+    const excludeArchivedParam = rawUrl.searchParams.get('excludeArchived');
+    const excludeArchived = excludeArchivedParam === '1' || excludeArchivedParam === 'true';
 
     const params = [accountId];
     let where = 'm.account_id = ?';
@@ -180,6 +182,8 @@ export async function handleMailboxRoutes({
     if (triageFilter !== '') {
       where += " AND COALESCE(t.triage_state, 'open') = ?";
       params.push(triageFilter);
+    } else if (excludeArchived) {
+      where += " AND COALESCE(t.triage_state, 'open') != 'archived'";
     }
     const countRow = db.prepare(
       `SELECT COUNT(*) AS total
@@ -197,6 +201,7 @@ export async function handleMailboxRoutes({
               COALESCE(t.priority, 'P2') AS priority,
               COALESCE(t.priority_source, 'system_default') AS prioritySource,
               COALESCE(t.triage_state, 'open') AS triageState,
+              t.snooze_until AS snoozeUntil,
               CASE
                 WHEN m.thread_id IS NULL OR m.thread_id = '' THEN 1
                 ELSE (SELECT COUNT(*) FROM mail_message m2 WHERE m2.account_id = m.account_id AND m2.thread_id = m.thread_id)
@@ -227,6 +232,7 @@ export async function handleMailboxRoutes({
         priority: r.priority,
         prioritySource: r.prioritySource,
         triageState: r.triageState,
+        snoozeUntil: r.snoozeUntil ?? null,
         threadId: r.threadId ?? null,
         threadCount: Number(r.threadCount ?? 1),
         replied: repliedIds.has(r.id),

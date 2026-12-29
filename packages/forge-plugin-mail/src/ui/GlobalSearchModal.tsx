@@ -13,12 +13,54 @@ interface GlobalSearchResult {
     folderId: string;
     subject: string;
     from: { name: string; email: string };
+    toSummary?: string;
+    snippet?: string;
+    excerpt?: string;
+    receivedAt?: string;
     priority: string;
     hasAttachment?: boolean;
     direction?: string;
   }>;
   todos: Array<{ id: string; title: string; status: string; dueDate: string | null }>;
   knowledge: Array<{ id: string; title: string; kind: string; status: string }>;
+}
+
+function formatSearchTime(iso: string | undefined): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear()
+    && d.getMonth() === now.getMonth()
+    && d.getDate() === now.getDate();
+  const hhmm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (sameDay) return hhmm;
+  const sameYear = d.getFullYear() === now.getFullYear();
+  if (sameYear) {
+    return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${hhmm}`;
+  }
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function highlightSearchText(text: string, query: string): React.ReactNode {
+  const needle = query.trim();
+  if (!needle || !text) return text;
+  const lower = text.toLowerCase();
+  const lowerNeedle = needle.toLowerCase();
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const idx = lower.indexOf(lowerNeedle, cursor);
+    if (idx < 0) {
+      parts.push(text.slice(cursor));
+      break;
+    }
+    if (idx > cursor) parts.push(text.slice(cursor, idx));
+    parts.push(<mark key={idx} className="fmail-match-mark">{text.slice(idx, idx + needle.length)}</mark>);
+    cursor = idx + needle.length;
+  }
+  return parts;
 }
 
 interface FlatResultEntry {
@@ -304,6 +346,11 @@ export function GlobalSearchModal({
               <ul className="fmail-wb-list" role="list">
                 {result.mail.map((m, idx) => {
                   const isActive = activeIndex === mailOffset + idx;
+                  const excerpt = m.excerpt || m.snippet || '';
+                  const timeLabel = formatSearchTime(m.receivedAt);
+                  const peerLabel = m.direction === 'outbound' && m.toSummary
+                    ? `致：${m.toSummary}`
+                    : (m.from.name || m.from.email);
                   return (
                     <li key={m.id} className="fmail-wb-item" data-active={isActive ? 'true' : 'false'}>
                       <div className="fmail-wb-item-main">
@@ -314,12 +361,16 @@ export function GlobalSearchModal({
                             </>
                           ) : null}
                           {m.direction === 'outbound' ? <span className="fmail-badge">已发送</span> : null}{' '}
-                          {m.subject || '（无主题）'}
+                          {highlightSearchText(m.subject || '（无主题）', query)}
                         </span>
                         <span className="fmail-wb-item-meta">
-                          {m.from.name || m.from.email}
-                          {m.hasAttachment ? ' · 含附件' : ''}
+                          {[peerLabel, timeLabel, m.hasAttachment ? '含附件' : ''].filter(Boolean).join(' · ')}
                         </span>
+                        {excerpt ? (
+                          <span className="fmail-wb-item-meta fmail-search-excerpt">
+                            {highlightSearchText(excerpt, query)}
+                          </span>
+                        ) : null}
                       </div>
                       <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => { onOpenMessage(m.folderId, m.id); onClose(); }}>打开</button>
                     </li>

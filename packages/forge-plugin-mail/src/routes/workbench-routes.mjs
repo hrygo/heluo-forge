@@ -11,10 +11,13 @@ import {
   runAndPersistBriefing,
 } from '../domain/briefing-prep.mjs';
 import {
+  cancelCommitment,
   completeCommitment,
   createCommitment,
+  deleteCommitment,
   listCommitments,
   reconcileCommitmentReceipts,
+  updateCommitment,
   updateCommitmentReceipt,
 } from '../domain/commitments.mjs';
 import {
@@ -27,8 +30,10 @@ import { extractPlainTextFromHtml } from '../domain/html-sanitizer.mjs';
 import {
   createCardFromMessage,
   createKnowledgeCard,
+  deleteKnowledgeCard,
   getKnowledgeCard,
   listKnowledgeCards,
+  restoreKnowledgeCard,
   transitionKnowledgeCardStatus,
   updateKnowledgeCard,
 } from '../domain/knowledge.mjs';
@@ -286,6 +291,50 @@ export async function handleWorkbenchRoutes({
     }));
     return true;
   }
+  const cmCancelMatch = /^\/commitments\/([^/]+)\/cancel$/u.exec(pathname);
+  if (cmCancelMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion']));
+    writeJson(res, 200, cancelCommitment(db, {
+      accountId,
+      commitmentId: safeDecodeParam(cmCancelMatch[1]),
+      expectedVersion: body.expectedVersion,
+      clock,
+    }));
+    return true;
+  }
+  const cmMatch = /^\/commitments\/([^/]+)$/u.exec(pathname);
+  if (cmMatch && method === 'PATCH') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'recipients', 'deadlineDate', 'nextFollowUpAt', 'notes']));
+    const { expectedVersion, ...patch } = body;
+    writeJson(res, 200, updateCommitment(db, {
+      accountId,
+      commitmentId: safeDecodeParam(cmMatch[1]),
+      expectedVersion,
+      patch,
+      clock,
+    }));
+    return true;
+  }
+  if (cmMatch && method === 'DELETE') {
+    const qVer = rawUrl.searchParams.get('expectedVersion');
+    let expectedVersion;
+    if (qVer !== null && qVer !== '') {
+      expectedVersion = Number.parseInt(qVer, 10);
+    } else {
+      const body = await readJsonBody(req);
+      assertOnlyKeys(body, new Set(['expectedVersion']));
+      expectedVersion = body.expectedVersion;
+    }
+    writeJson(res, 200, deleteCommitment(db, {
+      accountId,
+      commitmentId: safeDecodeParam(cmMatch[1]),
+      expectedVersion,
+      clock,
+    }));
+    return true;
+  }
   const cmCompleteMatch = /^\/commitments\/([^/]+)\/complete$/u.exec(pathname);
   if (cmCompleteMatch && method === 'POST') {
     const body = await readJsonBody(req);
@@ -358,6 +407,19 @@ export async function handleWorkbenchRoutes({
     }));
     return true;
   }
+  const kcRestoreMatch = /^\/knowledge\/([^/]+)\/restore$/u.exec(pathname);
+  if (kcRestoreMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion', 'targetStatus']));
+    writeJson(res, 200, restoreKnowledgeCard(db, {
+      accountId,
+      cardId: safeDecodeParam(kcRestoreMatch[1]),
+      expectedVersion: body.expectedVersion,
+      targetStatus: body.targetStatus ?? 'draft',
+      clock,
+    }));
+    return true;
+  }
   const kcMatch = /^\/knowledge\/([^/]+)$/u.exec(pathname);
   if (kcMatch && method === 'GET') {
     writeJson(res, 200, getKnowledgeCard(db, { accountId, cardId: safeDecodeParam(kcMatch[1]) }));
@@ -368,6 +430,24 @@ export async function handleWorkbenchRoutes({
     assertOnlyKeys(body, new Set(['expectedVersion', 'kind', 'title', 'summary', 'tags']));
     const { expectedVersion, ...patch } = body;
     writeJson(res, 200, updateKnowledgeCard(db, { accountId, cardId: safeDecodeParam(kcMatch[1]), expectedVersion, patch, clock }));
+    return true;
+  }
+  if (kcMatch && method === 'DELETE') {
+    const qVer = rawUrl.searchParams.get('expectedVersion');
+    let expectedVersion;
+    if (qVer !== null && qVer !== '') {
+      expectedVersion = Number.parseInt(qVer, 10);
+    } else {
+      const body = await readJsonBody(req);
+      assertOnlyKeys(body, new Set(['expectedVersion']));
+      expectedVersion = body.expectedVersion;
+    }
+    writeJson(res, 200, deleteKnowledgeCard(db, {
+      accountId,
+      cardId: safeDecodeParam(kcMatch[1]),
+      expectedVersion,
+      clock,
+    }));
     return true;
   }
 
@@ -397,7 +477,10 @@ export async function handleWorkbenchRoutes({
   }
   if (method === 'POST' && pathname === '/templates/apply') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['templateId', 'text', 'includeSignature', 'context']));
+    assertOnlyKeys(body, new Set(['templateId', 'text', 'includeSignature', 'context', 'mode']));
+    if (body.mode !== undefined && body.mode !== 'replace' && body.mode !== 'insert') {
+      throw new MailError('INVALID_INPUT', { details: { field: 'mode' } });
+    }
     const sig = body.includeSignature === false ? '' : getSettings(db, accountId).signatureText;
     const applied = applyTemplateById(db, {
       accountId,
@@ -405,6 +488,7 @@ export async function handleWorkbenchRoutes({
       text: String(body.text ?? ''),
       signatureText: sig,
       context: body.context && typeof body.context === 'object' ? body.context : {},
+      mode: body.mode ?? 'replace',
       clock,
     });
     if (applied === null) throw new MailError('INVALID_INPUT', { details: { field: 'templateId' } });

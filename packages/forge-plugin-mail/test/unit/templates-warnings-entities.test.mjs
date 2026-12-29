@@ -226,6 +226,19 @@ test('custom templates support CRUD, CAS updates, account isolation, safe placeh
 
     assert.deepEqual(deleteCustomTemplate(db, { accountId: 'acc_t1', templateId: created.id }), { deleted: true, id: created.id });
     assert.equal(listAllTemplates(db, 'acc_t1').custom.length, 0);
+
+    // A8: inline greeting dedup and mode: 'insert' vs 'replace'.
+    const merged = applyOfficeTemplate({ templateId: 'office-standard', text: '各位好，请查阅附件进展。', signatureText: '李工' });
+    assert.equal((merged.match(/各位好/gu) ?? []).length, 1);
+    assert.equal(merged.includes('您好：'), false);
+    const inserted = applyTemplateById(db, {
+      accountId: 'acc_t1',
+      templateId: 'office-notice',
+      text: '不要覆盖我的原文',
+      mode: 'insert',
+    });
+    assert.equal(inserted.text.includes('不要覆盖我的原文'), false);
+    assert.ok(inserted.text.includes('【核心事项与时间节点】'));
   } finally {
     closeMailDatabase(db);
   }

@@ -71,6 +71,7 @@ export function createMailStore(
   apiBase = API_PREFIX,
   hooks: {
     openMailPanel?: () => boolean;
+    openChatView?: () => boolean;
     openPeerPanel?: (panelId: string) => boolean;
     handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
   } = {},
@@ -276,6 +277,11 @@ export function createMailStore(
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
       return false;
     },
+    openChatView() {
+      if (typeof hooks.openChatView === 'function' && hooks.openChatView()) return true;
+      emit({ statusMessage: '请点击左侧栏主对话入口返回' });
+      return false;
+    },
     openPeerPanel(panelId: string) {
       if (typeof hooks.openPeerPanel === 'function' && hooks.openPeerPanel(panelId)) return true;
       emit({ statusMessage: '目标工作台暂未启用或无法跳转' });
@@ -362,13 +368,34 @@ export function apply(ctx: SlotContext): void {
   if (typeof ctx?.slots?.register !== 'function' || typeof ctx?.slots?.inject !== 'function') return;
 
   let layoutRef: SlotContext['layout'] | null = null;
-  let conversationRef: { input?: { for?: (sid: string) => unknown; requestDraftInitialization?: (binding: unknown, payload: { prompt: string }) => unknown; setDraft?: (text: string) => unknown } } | null = null;
-  let sessionsRef: { getActiveSessionId?: () => string | null; activeSessionId?: string | null } | null = null;
+  type ComposerInputFace = {
+    setDraft?: (text: string) => unknown;
+    persistDraft?: () => unknown;
+    focus?: () => unknown;
+    captureInsertion?: () => unknown;
+    insertText?: (text: string, span: unknown) => boolean;
+    requestDraftInitialization?: (p: { prompt: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => unknown;
+  };
+  let conversationRef: {
+    input?: {
+      for?: (target: unknown) => unknown;
+      requestDraftInitialization?: (binding: unknown, payload: { prompt: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => unknown;
+      setDraft?: (text: string) => unknown;
+    };
+  } | null = null;
+  let sessionsRef: {
+    getActiveSessionId?: () => string | null;
+    activeSessionId?: string | null;
+    binding?: (sid: string) => { ctx?: unknown } | null | undefined;
+  } | null = null;
+  let sidebarRightRef: { mounted?: { getSnapshot?: () => string | null } } | null = null;
+  let activeInputActions: ComposerInputFace | null = null;
+  let activeSessionIdFromCapsule: string | null = null;
   let turnTailReady = false;
   let uiConversationReady = false;
   const toolShowsLoginButton = () => !(turnTailReady && uiConversationReady);
 
-  const openPeerPanel = (panelId: string): boolean => {
+  const openPeerPanel = (panelId: string | null): boolean => {
     const candidate = layoutRef ?? (typeof ctx.get === 'function' ? (() => {
       try {
         return ctx.get('layout') as SlotContext['layout'] | null;
@@ -387,25 +414,67 @@ export function apply(ctx: SlotContext): void {
     return false;
   };
   const openMailPanel = (): boolean => openPeerPanel(MAIN_PANEL_KEY);
+  const openChatView = (): boolean => openPeerPanel(null);
+
+  const tryWriteFace = (face: ComposerInputFace | null | undefined, payload: string): boolean => {
+    if (!face) return false;
+    if (typeof face.setDraft === 'function') {
+      face.setDraft(payload);
+      if (typeof face.persistDraft === 'function') face.persistDraft();
+      if (typeof face.focus === 'function') face.focus();
+      return true;
+    }
+    if (typeof face.captureInsertion === 'function' && typeof face.insertText === 'function') {
+      const span = face.captureInsertion();
+      if (face.insertText(payload, span) === true) {
+        if (typeof face.persistDraft === 'function') face.persistDraft();
+        if (typeof face.focus === 'function') face.focus();
+        return true;
+      }
+    }
+    return false;
+  };
 
   // Draft-only handoff: strictly forbidden to call .submit() / requestSubmit() / send().
   const handoffToChatDraft = async (text: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
     const payload = String(text ?? '');
     if (!payload) return 'unavailable';
     try {
+      if (tryWriteFace(activeInputActions, payload)) {
+        return 'draft';
+      }
       const inputSvc = conversationRef?.input;
-      const activeSid = typeof sessionsRef?.getActiveSessionId === 'function'
-        ? sessionsRef.getActiveSessionId()
-        : (sessionsRef?.activeSessionId ?? null);
-      if (inputSvc && activeSid && typeof inputSvc.for === 'function') {
-        const target = inputSvc.for(activeSid) as { setDraft?: (t: string) => unknown; requestDraftInitialization?: (p: { prompt: string }) => unknown } | null;
-        if (target && typeof target.setDraft === 'function') {
-          target.setDraft(payload);
-          return 'draft';
+      const activeSid = activeSessionIdFromCapsule
+        ?? sidebarRightRef?.mounted?.getSnapshot?.()
+        ?? (typeof sessionsRef?.getActiveSessionId === 'function'
+          ? sessionsRef.getActiveSessionId()
+          : (sessionsRef?.activeSessionId ?? null));
+      if (inputSvc && activeSid) {
+        const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(activeSid) : null;
+        if (binding?.ctx && typeof inputSvc.for === 'function') {
+          const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
+          if (tryWriteFace(boundFace, payload)) {
+            return 'draft';
+          }
         }
-        if (target && typeof target.requestDraftInitialization === 'function') {
-          target.requestDraftInitialization({ prompt: payload });
-          return 'draft';
+        if (binding && typeof inputSvc.requestDraftInitialization === 'function') {
+          const initResult = inputSvc.requestDraftInitialization(binding, {
+            prompt: payload,
+            whenDraftExists: 'replace',
+          });
+          if (initResult !== 'blocked') {
+            return 'draft';
+          }
+        }
+        if (typeof inputSvc.for === 'function') {
+          const target = inputSvc.for(activeSid) as ComposerInputFace | null;
+          if (tryWriteFace(target, payload)) {
+            return 'draft';
+          }
+          if (target && typeof target.requestDraftInitialization === 'function') {
+            target.requestDraftInitialization({ prompt: payload, whenDraftExists: 'replace' });
+            return 'draft';
+          }
         }
       }
       if (inputSvc && typeof inputSvc.setDraft === 'function') {
@@ -426,7 +495,7 @@ export function apply(ctx: SlotContext): void {
     return 'unavailable';
   };
 
-  const store = createMailStore(API_PREFIX, { openMailPanel, openPeerPanel, handoffToChatDraft });
+  const store = createMailStore(API_PREFIX, { openMailPanel, openChatView, openPeerPanel, handoffToChatDraft });
   const openSettings = settingsOpenerFor(ctx);
   const cleanupListeners: Array<() => void> = [];
   if (typeof ctx.inject === 'function') {
@@ -440,6 +509,18 @@ export function apply(ctx: SlotContext): void {
       if (typeof disposeLayout === 'function') cleanupListeners.push(disposeLayout as () => void);
     } catch {
       // Optional layout service missing: keep graceful fallback.
+    }
+    try {
+      const disposeSidebarRight = ctx.inject(['sidebarRight'], (scope) => {
+        const s = scope as unknown as { sidebarRight?: typeof sidebarRightRef };
+        sidebarRightRef = s?.sidebarRight ?? null;
+        return () => {
+          if (sidebarRightRef === (s?.sidebarRight ?? null)) sidebarRightRef = null;
+        };
+      });
+      if (typeof disposeSidebarRight === 'function') cleanupListeners.push(disposeSidebarRight as () => void);
+    } catch {
+      // Optional sidebarRight service unavailable.
     }
     try {
       const disposeConv = ctx.inject(['conversation', 'sessions'], (scope) => {
@@ -553,7 +634,17 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
-  function CapsuleEntry() {
+  function CapsuleEntry(props: { inputActions?: ComposerInputFace; sessionId?: string | null }) {
+    const inputActions = props?.inputActions ?? null;
+    const sessionId = typeof props?.sessionId === 'string' && props.sessionId ? props.sessionId : null;
+    React.useEffect(() => {
+      if (inputActions) activeInputActions = inputActions;
+      if (sessionId) activeSessionIdFromCapsule = sessionId;
+      return () => {
+        if (inputActions && activeInputActions === inputActions) activeInputActions = null;
+        if (sessionId && activeSessionIdFromCapsule === sessionId) activeSessionIdFromCapsule = null;
+      };
+    }, [inputActions, sessionId]);
     return React.createElement(
       PluginErrorBoundary,
       { title: '小原邮件' },

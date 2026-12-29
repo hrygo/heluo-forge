@@ -207,6 +207,76 @@ export function transitionKnowledgeCardStatus(db, {
   });
 }
 
+export function restoreKnowledgeCard(db, {
+  accountId,
+  cardId,
+  expectedVersion,
+  targetStatus = 'draft',
+  clock = () => Date.now(),
+}) {
+  if (targetStatus !== 'draft' && targetStatus !== 'confirmed') {
+    throw new MailError('INVALID_INPUT', { details: { field: 'targetStatus' } });
+  }
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    if (existing.status !== 'archived') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'not_archived' } });
+    }
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET status = ?, version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ? AND version = ?`,
+    ).run(targetStatus, expectedVersion + 1, nowIso, accountId, cardId, expectedVersion);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.restore',
+      outcome: targetStatus,
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function deleteKnowledgeCard(db, {
+  accountId,
+  cardId,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT card_id, version FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+
+    db.prepare('DELETE FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').run(accountId, cardId);
+
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.delete',
+      outcome: 'ok',
+    });
+    return { deleted: true, id: cardId };
+  });
+}
+
 export function createCardFromMessage(db, { accountId, messageId, kind = 'summary', clock = () => Date.now() }) {
   const row = db.prepare(
     'SELECT message_id, spam_state, subject, snippet, body_text FROM mail_message WHERE account_id = ? AND message_id = ?',
