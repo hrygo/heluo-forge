@@ -69,6 +69,9 @@ export function createNotificationController({ electron, options, context, log, 
       const notification = new Notification({
         title: title || `${TITLE} · 等待确认`,
         body,
+        // Keep confirmation notices visible until dismissed by settle/focus/quit or the user on platforms that honor it
+        // (Windows/Linux). Electron ignores `timeoutType` on macOS, where Banner vs Alert is governed by System Settings.
+        timeoutType: 'never',
         ...(typeof options.windowIcon === 'string' && options.windowIcon !== '' ? { icon: options.windowIcon } : {}),
       });
       active.set(id, { notification, sessionId });
