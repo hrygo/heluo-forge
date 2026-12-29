@@ -98,7 +98,7 @@ test('release asset pointer and repository coordinates are strictly validated', 
   }
 });
 
-test('download probes anonymously for 404, then streams with a private bearer token', async () => {
+test('download verifies private repository with bearer token instead of anonymous probe', async () => {
   const calls = [];
   const archiveBytes = Buffer.from('synthetic-release-asset-bytes');
   const token = 'synthetic-bearer-token-9c2e';
@@ -109,60 +109,257 @@ test('download probes anonymously for 404, then streams with a private bearer to
     apiBase: 'https://api.github.example/',
     fetchImpl: async (url, init) => {
       calls.push({ url, init });
+      if (!init?.headers?.authorization) {
+        return new Response('API rate limit exceeded', {
+          status: 403,
+          headers: { 'x-ratelimit-remaining': '0' },
+        });
+      }
       return calls.length === 1
-        ? new Response('', { status: 404 })
+        ? new Response(JSON.stringify({ private: true, visibility: 'private', full_name: 'Corp/Heluo' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
         : new Response(archiveBytes, { status: 200 });
     },
   });
   assert.deepEqual(received, archiveBytes);
   assert.equal(DEFAULT_GITHUB_API, 'https://api.github.com');
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].init.headers.authorization, undefined);
+  assert.equal(calls[0].url, 'https://api.github.example/repos/corp/heluo');
+  assert.equal(calls[0].init.headers.authorization, `Bearer ${token}`);
+  assert.equal(calls[0].init.headers.accept, 'application/vnd.github+json');
+  assert.equal(calls[0].init.headers['x-github-api-version'], '2022-11-28');
   assert.equal(calls[0].init.redirect, 'manual');
+  assert.equal(calls[1].url, 'https://api.github.example/repos/corp/heluo/releases/assets/77');
   assert.equal(calls[1].init.headers.authorization, `Bearer ${token}`);
-  assert.equal(calls[1].url.includes(token), false);
+  assert.equal(calls[1].init.headers.accept, 'application/octet-stream');
+  assert.equal(calls[1].init.redirect, 'follow');
+  assert.equal(calls.every((call) => !call.url.includes(token)), true);
 });
 
-test('download refuses public assets and never echoes tokens or response bodies', async () => {
+test('download refuses public repositories and never echoes tokens or response bodies', async () => {
   const token = 'synthetic-bearer-token-9c2e';
   const bodySentinel = 'synthetic-response-body-4f7a';
-  let callbackCalls = 0;
-  await assert.rejects(
-    () => downloadGithubReleaseAsset({
-      assetId: '77', repository: 'corp/heluo', token,
-      fetchImpl: async () => {
-        callbackCalls += 1;
-        return new Response('{}', { status: 200 });
-      },
-    }),
-    (error) => error instanceof PptReportUpstreamError
-      && error.code === codes.DOWNLOAD_FAILED
-      && /publicly reachable/u.test(error.message)
-      && !error.message.includes(token),
-  );
-  assert.equal(callbackCalls, 1, 'the authenticated request must not run after a public-asset refusal');
-
-  for (const response of [new Response(bodySentinel, { status: 403 }), new Response(bodySentinel, { status: 404 })]) {
+  for (const metadata of [
+    { private: false, visibility: 'public', full_name: 'corp/heluo', description: bodySentinel },
+    { private: false, description: bodySentinel },
+    { private: true, visibility: 'public', full_name: 'corp/heluo', description: bodySentinel },
+  ]) {
+    let callbackCalls = 0;
     await assert.rejects(
       () => downloadGithubReleaseAsset({
-        assetId: '5', repository: 'corp/heluo', token, fetchImpl: async () => response,
+        assetId: '77',
+        repository: 'corp/heluo',
+        token,
+        fetchImpl: async () => {
+          callbackCalls += 1;
+          return new Response(JSON.stringify(metadata), { status: 200 });
+        },
+      }),
+      (error) => error instanceof PptReportUpstreamError
+        && error.code === codes.DOWNLOAD_FAILED
+        && /publicly reachable/u.test(error.message)
+        && !error.message.includes(token)
+        && !error.message.includes(bodySentinel),
+    );
+    assert.equal(callbackCalls, 1, 'the asset request must not run after a public-repository refusal');
+  }
+
+  for (const [response, expected] of [
+    [new Response(bodySentinel, { status: 403 }), /HTTP 403(?! \(rate limited\))/u],
+    [new Response(bodySentinel, { status: 404 }), /HTTP 404/u],
+    [new Response(bodySentinel, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }), /HTTP 403 \(rate limited\)/u],
+    [new Response(bodySentinel, { status: 429 }), /HTTP 429 \(rate limited\)/u],
+  ]) {
+    await assert.rejects(
+      () => downloadGithubReleaseAsset({
+        assetId: '5',
+        repository: 'corp/heluo',
+        token,
+        fetchImpl: async () => response,
         requirePrivate: false,
       }),
       (error) => error instanceof PptReportUpstreamError
         && error.code === codes.DOWNLOAD_FAILED
-        && /HTTP (?:403|404)/u.test(error.message)
+        && expected.test(error.message)
         && !error.message.includes(token)
         && !error.message.includes(bodySentinel),
     );
   }
   await assert.rejects(
     () => downloadGithubReleaseAsset({
-      assetId: '5', repository: 'corp/heluo', token,
+      assetId: '5',
+      repository: 'corp/heluo',
+      token,
       requirePrivate: false,
       fetchImpl: async () => undefined,
     }),
     (error) => error.code === codes.DOWNLOAD_FAILED && !error.message.includes(token),
   );
+});
+
+test('download fails closed when repository privacy cannot be confirmed', async () => {
+  const token = 'synthetic-bearer-token-9c2e';
+  const bodySentinel = 'synthetic-response-body-4f7a';
+
+  for (const body of [
+    JSON.stringify({ private: true, visibility: 'internal', full_name: 'corp/heluo', note: bodySentinel }),
+    JSON.stringify({ private: 'true', visibility: 'private', full_name: 'corp/heluo', note: bodySentinel }),
+    JSON.stringify({ note: bodySentinel }),
+    `{invalid-json-${bodySentinel}`,
+    JSON.stringify({ private: true, visibility: 'private', full_name: 'other/repo', note: bodySentinel }),
+  ]) {
+    let callbackCalls = 0;
+    await assert.rejects(
+      () => downloadGithubReleaseAsset({
+        assetId: '77',
+        repository: 'corp/heluo',
+        token,
+        fetchImpl: async () => {
+          callbackCalls += 1;
+          return new Response(body, { status: 200 });
+        },
+      }),
+      (error) => error instanceof PptReportUpstreamError
+        && error.code === codes.DOWNLOAD_FAILED
+        && /privacy could not be confirmed/u.test(error.message)
+        && !error.message.includes(token)
+        && !error.message.includes(bodySentinel),
+    );
+    assert.equal(callbackCalls, 1);
+  }
+
+  let redirectCancelled = false;
+  let redirectCalls = 0;
+  await assert.rejects(
+    () => downloadGithubReleaseAsset({
+      assetId: '77',
+      repository: 'corp/heluo',
+      token,
+      fetchImpl: async () => {
+        redirectCalls += 1;
+        return {
+          status: 301,
+          ok: false,
+          headers: new Headers(),
+          body: { cancel: async () => { redirectCancelled = true; } },
+        };
+      },
+    }),
+    (error) => error instanceof PptReportUpstreamError
+      && error.code === codes.DOWNLOAD_FAILED
+      && /privacy could not be confirmed \(HTTP 301\)/u.test(error.message)
+      && !error.message.includes(token),
+  );
+  assert.equal(redirectCalls, 1);
+  assert.equal(redirectCancelled, true);
+
+  for (const [status, headers, pattern, forbidRateLimited] of [
+    [403, { 'x-ratelimit-remaining': '0' }, /privacy could not be confirmed \(HTTP 403, rate limited\)/u, false],
+    [429, {}, /privacy could not be confirmed \(HTTP 429, rate limited\)/u, false],
+    [401, {}, /privacy could not be confirmed \(HTTP 401\)/u, true],
+    [404, {}, /privacy could not be confirmed \(HTTP 404\)/u, true],
+  ]) {
+    let callbackCalls = 0;
+    await assert.rejects(
+      () => downloadGithubReleaseAsset({
+        assetId: '77',
+        repository: 'corp/heluo',
+        token,
+        fetchImpl: async () => {
+          callbackCalls += 1;
+          return new Response(bodySentinel, { status, headers });
+        },
+      }),
+      (error) => error instanceof PptReportUpstreamError
+        && error.code === codes.DOWNLOAD_FAILED
+        && pattern.test(error.message)
+        && (!forbidRateLimited || !error.message.includes('rate limited'))
+        && !error.message.includes(token)
+        && !error.message.includes(bodySentinel),
+    );
+    assert.equal(callbackCalls, 1);
+  }
+
+  let oversizedCancelled = false;
+  let oversizedCalls = 0;
+  await assert.rejects(
+    () => downloadGithubReleaseAsset({
+      assetId: '77',
+      repository: 'corp/heluo',
+      token,
+      fetchImpl: async () => {
+        oversizedCalls += 1;
+        return {
+          status: 200,
+          ok: true,
+          body: {
+            getReader() {
+              let sent = false;
+              return {
+                async read() {
+                  if (sent) return { done: true, value: undefined };
+                  sent = true;
+                  return { done: false, value: new Uint8Array(1024 * 1024 + 1) };
+                },
+                async cancel() { oversizedCancelled = true; },
+                releaseLock() {},
+              };
+            },
+          },
+        };
+      },
+    }),
+    (error) => error instanceof PptReportUpstreamError
+      && error.code === codes.DOWNLOAD_FAILED
+      && /privacy could not be confirmed/u.test(error.message)
+      && !error.message.includes(token),
+  );
+  assert.equal(oversizedCalls, 1);
+  assert.equal(oversizedCancelled, true);
+
+  let networkCalls = 0;
+  await assert.rejects(
+    () => downloadGithubReleaseAsset({
+      assetId: '77',
+      repository: 'corp/heluo',
+      token,
+      fetchImpl: async () => {
+        networkCalls += 1;
+        throw new Error(`network failure containing ${token}`);
+      },
+    }),
+    (error) => error instanceof PptReportUpstreamError
+      && error.code === codes.DOWNLOAD_FAILED
+      && /privacy could not be confirmed/u.test(error.message)
+      && !error.message.includes(token),
+  );
+  assert.equal(networkCalls, 1);
+
+  let stubCancelled = false;
+  let stubCalls = 0;
+  await assert.rejects(
+    () => downloadGithubReleaseAsset({
+      assetId: '77',
+      repository: 'corp/heluo',
+      token,
+      fetchImpl: async () => {
+        stubCalls += 1;
+        return {
+          status: 200,
+          ok: true,
+          body: { cancel: async () => { stubCancelled = true; } },
+        };
+      },
+    }),
+    (error) => error instanceof PptReportUpstreamError
+      && error.code === codes.DOWNLOAD_FAILED
+      && /privacy could not be confirmed/u.test(error.message)
+      && !error.message.includes(token),
+  );
+  assert.equal(stubCalls, 1);
+  assert.equal(stubCancelled, true);
 });
 
 test('download enforces archive budgets and token presence', async () => {
@@ -338,10 +535,13 @@ test('extract rejects case-colliding paths and ignores sibling source.json when 
 test('download passes AbortSignal and cancels response body on HTTP error', async () => {
   let cancelled = false;
   const signals = [];
-  const fetchImpl = async (_url, init) => {
+  const fetchImpl = async (url, init) => {
     signals.push(init.signal);
-    if (!init.headers.authorization) {
-      return { status: 404, ok: false, body: { cancel: async () => {} } };
+    if (String(url).endsWith('/repos/corp/private-assets')) {
+      return new Response(JSON.stringify({ private: true, visibility: 'private' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }
     return {
       status: 500,

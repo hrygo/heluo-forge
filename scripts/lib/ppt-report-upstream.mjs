@@ -52,6 +52,7 @@ const ASSET_ID_PATTERN = /^[1-9][0-9]{0,19}$/u;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 const VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:\.r[1-9][0-9]*)?(?:[-+][0-9A-Za-z.-]+)?$/u;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const REPOSITORY_METADATA_MAX_BYTES = 1024 * 1024;
 
 function fail(code, message, details = undefined) {
   throw new PptReportUpstreamError(code, message, details);
@@ -99,16 +100,38 @@ export function parsePptReportArchivePointer(value) {
   return Object.freeze({ assetId: value.assetId, sha256: value.sha256, version: value.version });
 }
 
-async function readCappedBody(response, maxBytes, assetId) {
+function isRateLimitedResponse(status, response) {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  try {
+    const remaining = response?.headers?.get?.('x-ratelimit-remaining');
+    return typeof remaining === 'string' && remaining.trim() === '0';
+  } catch {
+    return false;
+  }
+}
+
+async function readResponseBytesCapped(
+  response,
+  maxBytes,
+  { onReadError, onSizeError, allowTextFallback = false },
+) {
   if (response?.body === null || response?.body === undefined || typeof response.body.getReader !== 'function') {
     let bytes;
     try {
-      bytes = Buffer.from(await response.arrayBuffer());
+      if (typeof response?.arrayBuffer === 'function') {
+        bytes = Buffer.from(await response.arrayBuffer());
+      } else if (allowTextFallback && typeof response?.text === 'function') {
+        bytes = Buffer.from(await response.text(), 'utf8');
+      } else {
+        try { await response?.body?.cancel?.(); } catch { /* refusal is the outcome */ }
+        return onReadError();
+      }
     } catch {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} could not be read`);
+      return onReadError();
     }
     if (bytes.length === 0 || bytes.length > maxBytes) {
-      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `GitHub Release asset ${assetId} is empty or exceeds the ${maxBytes}-byte budget`);
+      return onSizeError('empty-or-oversized');
     }
     return bytes;
   }
@@ -123,29 +146,59 @@ async function readCappedBody(response, maxBytes, assetId) {
       total += chunk.length;
       if (total > maxBytes) {
         try { await reader.cancel(); } catch { /* size refusal is the outcome */ }
-        fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `GitHub Release asset ${assetId} exceeds the ${maxBytes}-byte budget`);
+        return onSizeError('oversized');
       }
       chunks.push(chunk);
     }
   } catch (error) {
     if (error instanceof PptReportUpstreamError) throw error;
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} could not be read`);
+    return onReadError();
   } finally {
     try { reader.releaseLock?.(); } catch { /* already released */ }
   }
   if (total === 0) {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, `GitHub Release asset ${assetId} is empty`);
+    return onSizeError('empty');
   }
   return Buffer.concat(chunks, total);
 }
 
-async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS }) {
-  const url = `${apiBase.replace(/\/$/u, '')}/repos/${repository}/releases/assets/${assetId}`;
+async function readCappedBody(response, maxBytes, assetId) {
+  return readResponseBytesCapped(response, maxBytes, {
+    onReadError: () => {
+      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} could not be read`);
+    },
+    onSizeError: (kind) => {
+      const message = kind === 'empty'
+        ? `GitHub Release asset ${assetId} is empty`
+        : kind === 'oversized'
+          ? `GitHub Release asset ${assetId} exceeds the ${maxBytes}-byte budget`
+          : `GitHub Release asset ${assetId} is empty or exceeds the ${maxBytes}-byte budget`;
+      fail(PPT_REPORT_UPSTREAM_ERROR_CODES.ARCHIVE_INVALID, message);
+    },
+  });
+}
+
+async function assertRepositoryPrivate({
+  assetId,
+  repository,
+  token,
+  fetchImpl,
+  apiBase,
+  timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS,
+}) {
+  const unconfirmed = (detail = '') => {
+    fail(
+      PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED,
+      `GitHub Release asset ${assetId} privacy could not be confirmed${detail}`,
+    );
+  };
+  const url = `${apiBase.replace(/\/+$/u, '')}/repos/${repository}`;
   let response;
   try {
     response = await fetchImpl(url, {
       headers: {
-        accept: 'application/octet-stream',
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
         'user-agent': 'heluo-forge-release-bundle',
         'x-github-api-version': '2022-11-28',
       },
@@ -153,24 +206,53 @@ async function assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase, t
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} privacy could not be confirmed`);
+    unconfirmed();
   }
   const status = Number.isInteger(response?.status) ? response.status : 'unknown';
-  if (status >= 200 && status < 400) {
-    try { await response.body?.cancel?.(); } catch { /* refusal is the outcome */ }
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} is publicly reachable; store it in a private repository`);
-  }
-  if (status !== 404) {
+  if (status !== 200) {
+    const rateLimited = isRateLimitedResponse(status, response);
     try { await response?.body?.cancel?.(); } catch { /* refusal is the outcome */ }
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} privacy could not be confirmed (HTTP ${status})`);
+    unconfirmed(` (HTTP ${status}${rateLimited ? ', rate limited' : ''})`);
   }
-  try { await response?.body?.cancel?.(); } catch { /* already consumed */ }
+  const bytes = await readResponseBytesCapped(response, REPOSITORY_METADATA_MAX_BYTES, {
+    allowTextFallback: true,
+    onReadError: () => unconfirmed(),
+    onSizeError: () => unconfirmed(),
+  });
+  let metadata;
+  try {
+    metadata = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    unconfirmed();
+  }
+  if (!isRecord(metadata)) {
+    unconfirmed();
+  }
+  if (
+    metadata.full_name !== undefined
+    && (typeof metadata.full_name !== 'string' || metadata.full_name.toLowerCase() !== repository.toLowerCase())
+  ) {
+    unconfirmed();
+  }
+  if (metadata.private === false || metadata.visibility === 'public') {
+    fail(
+      PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED,
+      `GitHub Release asset ${assetId} is publicly reachable; store it in a private repository`,
+    );
+  }
+  if (
+    metadata.private !== true
+    || (metadata.visibility !== undefined && metadata.visibility !== 'private')
+  ) {
+    unconfirmed();
+  }
 }
 
 /**
- * Download one private GitHub Release asset. A token-free probe must answer 404
- * before the authenticated download runs; token and response bodies never
- * appear in errors.
+ * Download one private GitHub Release asset. Repository metadata is checked
+ * with the bearer token first so privacy verification uses the token's rate
+ * limit quota and covers draft releases; token and response bodies never appear
+ * in errors.
  */
 export async function downloadGithubReleaseAsset({
   assetId,
@@ -190,8 +272,9 @@ export async function downloadGithubReleaseAsset({
   if (typeof token !== 'string' || token === '') {
     fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, 'a GitHub token is unavailable for the private release asset download');
   }
-  if (requirePrivate) await assertAssetNotPublic({ assetId, repository, fetchImpl, apiBase, timeoutMs });
-  const url = `${apiBase.replace(/\/$/u, '')}/repos/${repository}/releases/assets/${assetId}`;
+  const base = apiBase.replace(/\/+$/u, '');
+  if (requirePrivate) await assertRepositoryPrivate({ assetId, repository, token, fetchImpl, apiBase: base, timeoutMs });
+  const url = `${base}/repos/${repository}/releases/assets/${assetId}`;
   let response;
   try {
     response = await fetchImpl(url, {
@@ -209,8 +292,12 @@ export async function downloadGithubReleaseAsset({
   }
   if (response?.ok !== true) {
     const status = Number.isInteger(response?.status) ? response.status : 'unknown';
+    const rateLimited = isRateLimitedResponse(status, response);
     try { await response?.body?.cancel?.(); } catch { /* refusal is the outcome */ }
-    fail(PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED, `GitHub Release asset ${assetId} returned HTTP ${status}`);
+    fail(
+      PPT_REPORT_UPSTREAM_ERROR_CODES.DOWNLOAD_FAILED,
+      `GitHub Release asset ${assetId} returned HTTP ${status}${rateLimited ? ' (rate limited)' : ''}`,
+    );
   }
   return readCappedBody(response, maxBytes, assetId);
 }
