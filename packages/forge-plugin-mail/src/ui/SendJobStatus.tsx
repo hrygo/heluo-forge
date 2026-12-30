@@ -4,6 +4,7 @@ import { SEND_JOB_LABELS, type MailSharedStore, type SendJobResolution, type Sen
 export interface SendJobStatusProps {
   jobs: SendJobSnapshot[];
   store: MailSharedStore;
+  readOnly?: boolean;
   supportsSentLookup?: boolean;
   onJobUpdated: (job: SendJobSnapshot) => void;
   onJobResolved?: (job: SendJobSnapshot, resolution: SendJobResolution) => Promise<void> | void;
@@ -98,6 +99,7 @@ function sendJobDisplayLabel(job: SendJobSnapshot): string {
 export function SendJobStatus({
   jobs,
   store,
+  readOnly = false,
   supportsSentLookup = true,
   onJobUpdated,
   onJobResolved,
@@ -139,14 +141,14 @@ export function SendJobStatus({
       prevMap.set(job.id, job.state);
     }
     setPendingResolve((prev) => {
-      if (!prev) return null;
+      if (readOnly || !prev) return null;
       const target = jobs.find((j) => j.id === prev.jobId);
       if (!target) return null;
       if (target.state === 'sent_unknown') return prev;
       if (target.state === 'failed_known' && prev.resolution !== 'mark_sent') return prev;
       return null;
     });
-  }, [jobs]);
+  }, [jobs, readOnly]);
 
   const nonTerminalIds = jobs
     .filter((j) => NON_TERMINAL_STATES.has(j.state))
@@ -161,7 +163,7 @@ export function SendJobStatus({
   }, [jobs]);
 
   React.useEffect(() => {
-    if (!nonTerminalIds) return;
+    if (!nonTerminalIds || readOnly) return;
     let disposed = false;
     let polling = false;
     const poll = async () => {
@@ -194,7 +196,7 @@ export function SendJobStatus({
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [nonTerminalIds, store]);
+  }, [nonTerminalIds, readOnly, store]);
 
   const visibleJobs = jobs.filter((j) => !dismissedIds.includes(j.id));
   const prioritized = [
@@ -365,7 +367,7 @@ export function SendJobStatus({
               {failureHint ? <span className="fmail-job-hint">{failureHint}</span> : null}
             </span>
             <div className="fmail-job-actions">
-              {canCancel ? (
+              {!readOnly && canCancel ? (
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
@@ -381,17 +383,17 @@ export function SendJobStatus({
                   查看已发送
                 </button>
               ) : null}
-              {canReedit ? (
+              {!readOnly && canReedit ? (
                 <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void onDraftReopen?.(job.draftId)}>
                   重新编辑
                 </button>
               ) : null}
-              {isUnknown && supportsSentLookup !== false ? (
+              {!readOnly && isUnknown && supportsSentLookup !== false ? (
                 <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === job.id} onClick={() => void handleReconcile(job)}>
                   核对发送结果
                 </button>
               ) : null}
-              {isUnknown ? (
+              {!readOnly && isUnknown ? (
                 <>
                   <button
                     type="button"
@@ -420,7 +422,7 @@ export function SendJobStatus({
                   </button>
                 </>
               ) : null}
-              {isFailedKnown ? (
+              {!readOnly && isFailedKnown ? (
                 <>
                   <button
                     type="button"

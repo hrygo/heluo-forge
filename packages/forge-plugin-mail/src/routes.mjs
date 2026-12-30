@@ -34,6 +34,7 @@ import { handleRecallAttachmentRoutes } from './routes/recall-attachment-routes.
 import { handleWorkbenchRoutes } from './routes/workbench-routes.mjs';
 import {
   createLocalOnlyTransport,
+  hasOfflineLocalBinding,
   isLocalReadOnlyEligible,
   isLocalReadOnlyRoute,
 } from './routes/local-readonly.mjs';
@@ -104,10 +105,10 @@ export function createMailApiHandler({
       });
       return { accountId: identity.accountId, localOnly: false };
     }
-    if (isLocalReadOnlyEligible(db, identity, auth) && isLocalReadOnlyRoute(method, pathname)) {
+    if (isLocalReadOnlyEligible(db, identity, auth, { mismatchBlocked: Boolean(authController.isMismatchBlocked?.()) }) && isLocalReadOnlyRoute(method, pathname)) {
       return { accountId: identity.accountId, localOnly: true };
     }
-    throw new MailError('MAIL_NOT_BOUND', { details: { reason: auth.reason ?? auth.state } });
+    throw new MailError('MAIL_NOT_BOUND', { details: { reason: auth.reason ?? auth.state, authState: auth.state } });
   }
 
   return async function handleMailApi(req, res) {
@@ -135,13 +136,9 @@ export function createMailApiHandler({
 
       // 0. GET /availability — lightweight reachability gate (no IAM required, zero URL/PII leak).
       if (method === 'GET' && pathname === '/availability') {
-        const force = rawUrl.searchParams.get('refresh') === '1';
-        const availability = await checkAvailability({ force });
-        return writeJson(res, 200, {
-          visible: availability.visible === true,
-          reachable: availability.reachable === true,
-          reason: availability.reason,
-        });
+        const availability = await checkAvailability({ force: rawUrl.searchParams.get('refresh') === '1' });
+        const visible = availability.visible === true || (availability.reason !== 'config-missing' && hasOfflineLocalBinding({ db, getIam, getMailConfig, clock }));
+        return writeJson(res, 200, { visible, reachable: availability.reachable === true, reason: availability.reason });
       }
 
       // Live IAM check on EVERY request.
@@ -162,7 +159,7 @@ export function createMailApiHandler({
         }
         const auth = authController.getAuthSnapshot(identity);
         const bound = auth.state === 'connected';
-        const localReadOnly = !bound && isLocalReadOnlyEligible(db, identity, auth);
+        const localReadOnly = !bound && isLocalReadOnlyEligible(db, identity, auth, { mismatchBlocked: Boolean(authController.isMismatchBlocked?.()) });
         const canReadLocal = bound || localReadOnly;
         if (bound && identity.ok) {
           ensureAccountBinding(db, {
@@ -172,9 +169,9 @@ export function createMailApiHandler({
             nowIso: toIsoUtc(clock()),
           });
         }
-        const settings = identity.ok ? getSettings(db, identity.accountId) : null;
+        const settings = canReadLocal && identity.ok ? getSettings(db, identity.accountId) : null;
         const nowMs = clock();
-        const capsule = canReadLocal && identity.ok
+        const capsule = bound && identity.ok
           ? queryCapsuleSummary(db, { accountId: identity.accountId, nowIso: toIsoUtc(nowMs), nowMs })
           : { priorityUnread: 0, outstandingCommitments: 0, relayBanner: null };
         const effectiveInternalDomains = resolveInternalDomains({
@@ -187,7 +184,7 @@ export function createMailApiHandler({
           try { return detectLegacyConflict(); } catch { return null; }
         })();
         return writeJson(res, 200, {
-          visible: availability.visible === true,
+          visible: availability.visible === true || localReadOnly,
           reachability: { reachable: availability.reachable === true, reason: availability.reason },
           account: canReadLocal && identity.ok ? { accountId: identity.accountId, email: identity.canonicalEmail } : null,
           bound,
@@ -210,7 +207,7 @@ export function createMailApiHandler({
           priorityUnreadCount: capsule.priorityUnread,
           outstandingCommitmentsCount: capsule.outstandingCommitments,
           relayBanner: capsule.relayBanner,
-          activeDraftCount: canReadLocal && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
+          activeDraftCount: bound && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
           legacyConflict: legacyRaw?.detected === true
             ? { detected: true, pluginId: typeof legacyRaw.pluginId === 'string' && legacyRaw.pluginId ? legacyRaw.pluginId : 'dsh-mail' }
             : { detected: false, pluginId: null },
@@ -259,7 +256,7 @@ export function createMailApiHandler({
       const effectiveTransport = localOnly ? createLocalOnlyTransport(transport) : transport;
       const shared = {
         req, res, method, pathname, rawUrl, db, accountId, identity,
-        transport: effectiveTransport, localOnly,
+        transport: effectiveTransport, localOnly, networkOffline: reachabilityMonitor?.getCached?.()?.reachable === false,
         attachmentStore: effectiveAttachmentStore, bodyPrefetcher, syncAccountMailbox, coordinator,
         getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),

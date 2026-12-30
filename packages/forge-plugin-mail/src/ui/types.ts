@@ -18,6 +18,8 @@ export interface AuthSnapshot {
 }
 
 export interface BootstrapSnapshot {
+  visible?: boolean;
+  reachability?: { reachable: boolean; reason?: string };
   account: { accountId: string; email: string } | null;
   bound: boolean;
   localReadOnly?: boolean;
@@ -555,6 +557,38 @@ export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { te
     default:
       return { text: '邮箱连接服务暂不可用，请稍后重试。', actionLabel: '重试状态', mode: 'refresh' };
   }
+}
+
+export interface MailAccessState {
+  mode: 'connected' | 'local-readonly' | 'locked';
+  isConnected: boolean;
+  isLocalReadOnly: boolean;
+  canBrowseLocal: boolean;
+  isHardUnavailable: boolean;
+  accountId: string | null;
+}
+
+export function resolveMailAccess(
+  snap: Pick<MailStoreSnapshot, 'iamDenied' | 'bootstrap'>,
+): MailAccessState {
+  const auth = snap.bootstrap?.auth ?? null;
+  const isHardUnavailable = Boolean(
+    auth?.state === 'unavailable' && auth.reason !== 'transport-unavailable',
+  );
+  const isConnected = !snap.iamDenied && auth?.state === 'connected';
+  const isLocalReadOnly = !snap.iamDenied
+    && !isConnected
+    && snap.bootstrap?.localReadOnly === true
+    && !isHardUnavailable;
+  const canBrowseLocal = isConnected || isLocalReadOnly;
+  return {
+    mode: isConnected ? 'connected' : (isLocalReadOnly ? 'local-readonly' : 'locked'),
+    isConnected,
+    isLocalReadOnly,
+    canBrowseLocal,
+    isHardUnavailable,
+    accountId: canBrowseLocal ? (snap.bootstrap?.account?.accountId ?? null) : null,
+  };
 }
 
 export interface MailStoreSnapshot {

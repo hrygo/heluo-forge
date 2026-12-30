@@ -42,6 +42,7 @@ export async function handleMailboxRoutes({
   accountId,
   transport,
   localOnly = false,
+  networkOffline = false,
   attachmentStore = null,
   bodyPrefetcher = null,
   syncAccountMailbox,
@@ -481,7 +482,7 @@ export async function handleMailboxRoutes({
     let bodyHydrated = row.body_html_sanitized !== null || row.body_text !== null;
     let bodyUnavailableReason = null;
     let remoteDeleted = isRowRemoteDeleted;
-    if (localOnly) {
+    if (localOnly || networkOffline) {
       if (needsBody) {
         bodyUnavailableReason = isRowRemoteDeleted ? 'remote_deleted' : 'offline_uncached';
       }
@@ -556,7 +557,7 @@ export async function handleMailboxRoutes({
       };
     const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
     const isRemoteDeleted = remoteDeleted || (typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '');
-    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0 && !isRemoteDeleted && !localOnly) {
+    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0 && !isRemoteDeleted && !localOnly && !networkOffline) {
       attachmentStore.scheduleRegisterMessageAttachments({
         accountId,
         messageId: row.message_id,

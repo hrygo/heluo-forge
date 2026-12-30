@@ -359,6 +359,7 @@ export async function handleRecallAttachmentRoutes({
     rawUrl,
     db,
     accountId,
+    transport,
     attachmentStore,
     localOnly,
     clock,

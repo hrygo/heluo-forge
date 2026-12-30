@@ -83,6 +83,7 @@ export async function handleAttachmentCacheRoutes({
   rawUrl,
   db,
   accountId,
+  transport = null,
   attachmentStore,
   localOnly = false,
   clock,
@@ -429,6 +430,7 @@ export async function handleAttachmentCacheRoutes({
       action,
       confirmDangerous: body.confirmDangerous === true,
       localOnly,
+      transport,
     });
     if (action !== 'save-as' || result.cancelled !== true) {
       const auditAction = action === 'save-as' ? 'attachment.save_as' : `attachment.${action}`;

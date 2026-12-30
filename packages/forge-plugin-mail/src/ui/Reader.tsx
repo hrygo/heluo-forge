@@ -831,7 +831,7 @@ export function Reader({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                  disabled={triageBusy}
+                  disabled={triageBusy || disableWriteActions}
                   onClick={() => onUpdateTriage(message, message.triageState === 'archived' ? 'open' : 'archived')}
                 >
                   <IconArchive size={13} />
@@ -1085,7 +1085,7 @@ export function Reader({
                   type="button"
                   className="fmail-entity-pill"
                   disabled={!onLookupEntity}
-                  title="点击发起单次只读查询"
+                  title={onLookupEntity ? '点击发起单次只读查询' : '本机只读模式下暂不支持外部协同查询'}
                   onClick={async () => {
                     if (!onLookupEntity) return;
                     const seq = ++entityReqSeqRef.current;

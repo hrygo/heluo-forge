@@ -175,6 +175,10 @@ export function createAttachmentStore({
   db,
   getTransport,
   isIamActive = null,
+  isConnected = null,
+  getConnectionSeq = null,
+  onSessionExpired = null,
+  onAccountMismatch = null,
   onEvent = null,
   rootDir = null,
   dbPath = ':memory:',
@@ -221,6 +225,12 @@ export function createAttachmentStore({
 
   function isIamAdmitted(accountId) {
     return isAttachmentDownloadAdmitted({ accountId, isIamActive });
+  }
+
+  function isDownloadConnected(accountId) {
+    if (!isIamAdmitted(accountId)) return false;
+    if (typeof isConnected === 'function') return Boolean(isConnected(accountId));
+    return true;
   }
 
   function getProgressStatements() {
@@ -559,12 +569,16 @@ export function createAttachmentStore({
       let lastPersistAt = 0;
       let renamedFinalAbsPath = null;
       const nowIsoStart = toIsoUtc(clock());
+      const seqAtStart = typeof getConnectionSeq === 'function' ? getConnectionSeq() : null;
       try {
         if (disposed || controller.signal.aborted) {
           throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
         }
         if (!isIamAdmitted(task.accountId)) {
           throw Object.assign(new Error('iam inactive'), { code: 'IAM_INACTIVE' });
+        }
+        if (!isDownloadConnected(task.accountId)) {
+          throw Object.assign(new Error('mail not connected'), { code: 'HTTP_ABORTED', name: 'AbortError' });
         }
         const msgCheck = db.prepare(
           'SELECT server_mid, spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
@@ -627,6 +641,9 @@ export function createAttachmentStore({
         }
         if (!isIamAdmitted(task.accountId)) {
           throw Object.assign(new Error('iam inactive'), { code: 'IAM_INACTIVE' });
+        }
+        if (!isDownloadConnected(task.accountId)) {
+          throw Object.assign(new Error('mail not connected'), { code: 'HTTP_ABORTED', name: 'AbortError' });
         }
         const postCheck = db.prepare(
           'SELECT spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
@@ -741,7 +758,7 @@ export function createAttachmentStore({
             ).get(task.accountId, task.messageId, task.attachmentId);
             if (exists) {
               const failIso = toIsoUtc(clock());
-              if (errCode === 'ABORTED' || errCode === 'IAM_DENIED') {
+              if (errCode === 'ABORTED' || errCode === 'IAM_DENIED' || errCode === 'SESSION_EXPIRED' || errCode === 'AUTH_ACCOUNT_MISMATCH') {
                 db.prepare(
                   `UPDATE mail_attachment_cache
                    SET status = 'pending', received_bytes = 0, error_code = NULL, updated_at = ?
@@ -758,6 +775,13 @@ export function createAttachmentStore({
           } catch {
             // DB may be closing during teardown.
           }
+        }
+        if (errCode === 'SESSION_EXPIRED') {
+          abortAccountTasks(task.accountId);
+          onSessionExpired?.(Number.isInteger(seqAtStart) ? { expectedConnectionSeq: seqAtStart } : undefined);
+        } else if (errCode === 'AUTH_ACCOUNT_MISMATCH') {
+          abortAccountTasks(task.accountId);
+          onAccountMismatch?.();
         }
         if (errCode === 'IAM_DENIED') {
           emitEvent({ type: 'attachment.store.aborted', reason: 'iam-inactive' });
@@ -816,6 +840,11 @@ export function createAttachmentStore({
       if (!isIamAdmitted(task.accountId)) {
         emitEvent({ type: 'attachment.store.aborted', reason: 'iam-inactive' });
         settleWaiters(task.waiters, new MailError('IAM_DENIED', { status: 401 }));
+        continue;
+      }
+      if (!isDownloadConnected(task.accountId)) {
+        emitEvent({ type: 'attachment.store.aborted', reason: 'mail-not-connected' });
+        settleWaiters(task.waiters, new MailError('MAIL_NOT_BOUND', { details: { reason: 'session-expired' } }));
         continue;
       }
       if (task.priority === 'low') {
@@ -958,7 +987,7 @@ export function createAttachmentStore({
         && effectiveStatus === 'pending'
         && transport?.capabilities?.available
         && transport?.capabilities?.supportsAttachmentDownload
-        && isIamAdmitted(accountId)
+        && isDownloadConnected(accountId)
       ) {
         const { usedBytes, reservedBytes } = getAccountReadyAndReservedBytes(accountId, { includeQueuedLow: true });
         if (hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes, incomingBytes: meta.byteSize, quotaBytes })) {
@@ -1028,6 +1057,33 @@ export function createAttachmentStore({
       throw new MailError('IAM_DENIED', { status: 401 });
     }
     const { meta } = assertCleanMessageAndMeta(accountId, messageId, attachmentId);
+    if (localOnly) {
+      const cachedRow = readCacheRow(accountId, messageId, attachmentId);
+      if (cachedRow?.status === 'ready' && cachedRow.rel_path) {
+        let absPath = null;
+        try {
+          const resolved = resolveAnchoredPath(accountId, cachedRow.rel_path);
+          if (isRegularFilePresent(resolved.absPath)) absPath = resolved.absPath;
+        } catch {
+          absPath = null;
+        }
+        if (absPath) {
+          return {
+            ready: true,
+            cache: formatCacheState(cachedRow, { accountId, kind: meta.kind, fileName: meta.fileName, declaredSize: meta.byteSize }),
+            relPath: cachedRow.rel_path,
+            absPath,
+            byteSize: Number(cachedRow.byte_size ?? 0),
+            sha256: cachedRow.sha256,
+            sniffedMime: cachedRow.sniffed_mime || inferAttachmentMime(meta.fileName, meta.mimeType),
+            fileName: meta.fileName,
+          };
+        }
+      }
+      throw new MailError('TRANSPORT_UNAVAILABLE', {
+        details: { reason: 'offline-attachment-not-cached' },
+      });
+    }
     const nowIso = toIsoUtc(clock());
     let row = upsertAttachmentMetaRow({ accountId, messageId, meta, nowIso });
     if (row?.status === 'ready' && row.rel_path) {
@@ -1175,7 +1231,7 @@ export function createAttachmentStore({
     }
   }
 
-  async function performNativeFileAction({ accountId, messageId, attachmentId, action, confirmDangerous = false, localOnly = false }) {
+  async function performNativeFileAction({ accountId, messageId, attachmentId, action, confirmDangerous = false, localOnly = false, transport: overrideTransport = null }) {
     if (!isIamAdmitted(accountId)) {
       throw new MailError('IAM_DENIED', { status: 401 });
     }
@@ -1186,7 +1242,7 @@ export function createAttachmentStore({
         details: { reason: 'dangerous-extension-confirm-required' },
       });
     }
-    const transport = getTransport?.();
+    const transport = overrideTransport ?? getTransport?.();
     if (
       transport?.capabilities?.supportsNativeFileActions !== true
       || typeof transport?.performFileAction !== 'function'

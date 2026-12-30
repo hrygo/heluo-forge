@@ -9,7 +9,7 @@ import {
 } from './icons.tsx';
 import { MailAuthOnboardingCard, type MailAuthOnboardingMeta } from './MailAuthOnboardingCard.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
-import type { MailSharedStore } from './types.ts';
+import { resolveMailAccess, type MailSharedStore } from './types.ts';
 
 const MAIL_TOOL_NAME_SET = new Set([
   'forge_mail_status',
@@ -184,6 +184,9 @@ function openRightPaneOrFallback(
 }
 
 function MailBriefingCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
+  const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const { isConnected } = resolveMailAccess(snap);
   const topActions = Array.isArray(meta.topActions) ? meta.topActions as Array<Record<string, unknown>> : [];
   const signals = Array.isArray(meta.signals) ? meta.signals as Array<Record<string, unknown>> : [];
   const promotedRiskCount = Number(meta.promotedRiskCount ?? 0);
@@ -307,6 +310,8 @@ function MailBriefingCard({ store, meta }: { store: MailSharedStore; meta: Recor
                     <button
                       type="button"
                       className="fmail-chat-btn"
+                      disabled={!isConnected}
+                      title={!isConnected ? '重新验证邮箱后可用' : undefined}
                       onClick={() => setConfirmingId(msgId)}
                     >
                       转待办
@@ -333,6 +338,9 @@ function formatEntityLookupFact(data: Record<string, unknown>): string {
 }
 
 function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
+  const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const { isConnected } = resolveMailAccess(snap);
   const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
   const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
   const entities = Array.isArray(meta.entities) ? meta.entities as Array<Record<string, unknown>> : [];
@@ -402,7 +410,8 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
               <button
                 type="button"
                 className="fmail-chat-btn"
-                disabled={savingDraft || savedDraft}
+                disabled={!isConnected || savingDraft || savedDraft}
+                title={!isConnected ? '重新验证邮箱后可用' : undefined}
                 onClick={() => void handleSaveKnowledgeDraft()}
               >
                 {savedDraft ? '已存为草稿' : savingDraft ? '保存中…' : '存为知识草稿'}
@@ -410,6 +419,8 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
               <button
                 type="button"
                 className="fmail-chat-btn"
+                disabled={!isConnected}
+                title={!isConnected ? '重新验证邮箱后可用' : undefined}
                 onClick={() => openRightPaneOrFallback(store, 'reply', messageId, folderId)}
               >
                 起草回复
@@ -450,7 +461,8 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
                 key={key}
                 type="button"
                 className="fmail-chat-pill-btn"
-                disabled={lookupBusyKey === key}
+                disabled={!isConnected || lookupBusyKey === key}
+                title={!isConnected ? '重新验证邮箱后可用' : undefined}
                 onClick={() => void handleLookupEntity(ent, key)}
               >
                 {String(ent.value ?? ent.label ?? '')}

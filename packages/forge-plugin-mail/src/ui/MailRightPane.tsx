@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
 import { EmptyReaderIllustration, IconMail, IconSend } from './icons.tsx';
-import type { DraftSnapshot, MailDetail, MailSharedStore, SendChallenge, SendJobSnapshot } from './types.ts';
+import { resolveMailAccess, type DraftSnapshot, type MailDetail, type MailSharedStore, type SendChallenge, type SendJobSnapshot } from './types.ts';
 
 export interface MailRightPaneProps {
   store: MailSharedStore;
@@ -85,12 +85,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   const target = snap.rightPaneTarget ?? null;
-  const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === 'connected';
-  const canBrowseLocal = isConnected || (
-    !snap.iamDenied
-    && snap.bootstrap?.localReadOnly === true
-    && !(snap.bootstrap?.auth?.state === 'unavailable' && snap.bootstrap?.auth?.reason !== 'transport-unavailable')
-  );
+  const { isConnected, isLocalReadOnly, canBrowseLocal } = resolveMailAccess(snap);
 
   const loadMessage = React.useCallback(async (messageId: string, openReply: boolean) => {
     const seq = ++reqSeqRef.current;
@@ -371,7 +366,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
         <div className="fmail-wb-empty" role="alert">
           <span>{errorText}</span>
           <div className="fmail-batch-actions">
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void loadMessage(target.messageId, target.mode === 'reply')}>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void loadMessage(target.messageId, isConnected && target.mode === 'reply')}>
               重试
             </button>
             <button type="button" className="fmail-btn fmail-btn-compact" onClick={openFullWorkbench}>
@@ -388,6 +383,12 @@ export function MailRightPane({ store }: MailRightPaneProps) {
             </span>
           </div>
 
+          {isLocalReadOnly ? (
+            <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-right-pane-readonly-bar">
+              <span>本机只读模式：可查阅已缓存邮件，重新验证后恢复回复与关联操作。</span>
+            </div>
+          ) : null}
+
           <div className="fmail-batch-actions">
             {isConnected && detail.spamState !== 'spam' ? (
               <button
@@ -399,21 +400,23 @@ export function MailRightPane({ store }: MailRightPaneProps) {
                 {replyOpen ? '收起回复' : '快速回复'}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="fmail-btn fmail-btn-compact"
-              onClick={() => {
-                store.setLinkedContext?.({
-                  messageId: detail.id,
-                  folderId: detail.folderId,
-                  subject: detail.subject || '（无主题）',
-                  spamState: detail.spamState,
-                });
-                store.announce('已设为对话关联上下文');
-              }}
-            >
-              设为关联上下文
-            </button>
+            {isConnected ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                onClick={() => {
+                  store.setLinkedContext?.({
+                    messageId: detail.id,
+                    folderId: detail.folderId,
+                    subject: detail.subject || '（无主题）',
+                    spamState: detail.spamState,
+                  });
+                  store.announce('已设为对话关联上下文');
+                }}
+              >
+                设为关联上下文
+              </button>
+            ) : null}
           </div>
 
           {detail.bodyUnavailableReason === 'remote_deleted' ? (

@@ -38,6 +38,7 @@ import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import {
   authCopyFor,
+  resolveMailAccess,
   type DraftListItem,
   type DraftSnapshot,
   type MailAttachmentMeta,
@@ -408,14 +409,36 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   composeDraftRef.current = composeDraft;
 
   const auth = snap.bootstrap?.auth ?? null;
-  const isConnected = !snap.iamDenied && auth?.state === 'connected';
-  const isLocalReadOnly = !snap.iamDenied
-    && !isConnected
-    && snap.bootstrap?.localReadOnly === true
-    && !(auth?.state === 'unavailable' && auth.reason !== 'transport-unavailable');
-  const canBrowseLocal = isConnected || isLocalReadOnly;
-  const currentAccountId = snap.bootstrap?.account?.accountId ?? null;
+  const access = resolveMailAccess(snap);
+  const { isConnected, isLocalReadOnly, canBrowseLocal, isHardUnavailable } = access;
+  const currentAccountId = access.accountId;
+  const rawAccountId = snap.bootstrap?.account?.accountId ?? null;
+  const rawAuthEmail = (snap.bootstrap?.auth?.email ?? snap.bootstrap?.account?.email ?? '').trim().toLowerCase() || null;
+  const composeOwnerRef = React.useRef<{ accountId: string | null; email: string | null } | null>(null);
+  if (!composeDraft) {
+    composeOwnerRef.current = null;
+  } else if (!composeOwnerRef.current) {
+    composeOwnerRef.current = { accountId: currentAccountId ?? rawAccountId, email: rawAuthEmail };
+  }
+  const draftOwnerSwitched = Boolean(
+    composeOwnerRef.current
+    && (
+      (composeOwnerRef.current.accountId && rawAccountId && composeOwnerRef.current.accountId !== rawAccountId)
+      || (composeOwnerRef.current.email && rawAuthEmail && composeOwnerRef.current.email !== rawAuthEmail)
+    ),
+  );
+  const draftMustWipe = snap.iamDenied
+    || isHardUnavailable
+    || draftOwnerSwitched
+    || (auth?.state === 'needs-login' && auth.reason === 'initial' && !isLocalReadOnly);
+  const canBrowseLocalRef = React.useRef(canBrowseLocal);
+  canBrowseLocalRef.current = canBrowseLocal;
+  const selectedIdRef = React.useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+  const prevConnectedRef = React.useRef(isConnected);
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
+  const isReachabilityOffline = snap.offline || snap.bootstrap?.reachability?.reachable === false;
+  const effectiveTab: MailWorkspaceTab = isConnected ? activeTab : 'mail';
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
   const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
@@ -441,7 +464,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     ? `匹配 ${displayFolderTotal} 封`
     : `共 ${displayFolderTotal} 封`;
   const hasMoreMessages = Boolean(nextCursor)
-    || (!hasActiveFilter && Boolean(activeFolder?.syncCursor) && (
+    || (isConnected && !hasActiveFilter && Boolean(activeFolder?.syncCursor) && (
       activeFolder?.totalCount == null || messages.length < activeFolder.totalCount
     ));
   const selectedIndex = selectedId ? messages.findIndex((m) => m.id === selectedId) : -1;
@@ -480,18 +503,28 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setThreadItems([]);
       setUndoState(null);
       setHandoffConfirmState(null);
+      setDrafts([]);
+      setDraftsOpen(false);
+      setBriefingOpen(false);
+      setGlobalSearchOpen(false);
+      setLightboxState(null);
+      setRecallOpen(false);
       clearRecentGlobalSearches();
     } else if (isLocalReadOnly) {
       setSelectedBatchIds([]);
       setUndoState(null);
       setHandoffConfirmState(null);
+      setDraftsOpen(false);
+      setBriefingOpen(false);
+      setRecallOpen(false);
       setActiveTabState((prev) => (prev === 'mail' ? prev : 'mail'));
     }
-    if (snap.iamDenied || auth?.reason === 'account-mismatch') {
+    if (draftMustWipe || switchedAccount) {
+      composeOwnerRef.current = null;
       setComposeDraft(null);
       clearRecentGlobalSearches();
     }
-  }, [auth?.reason, canBrowseLocal, currentAccountId, isLocalReadOnly, snap.iamDenied]);
+  }, [auth?.reason, canBrowseLocal, currentAccountId, draftMustWipe, isLocalReadOnly, snap.iamDenied]);
 
   // Focus & screen-reader announcements on auth state transitions (040K §8.3).
   React.useEffect(() => {
@@ -598,11 +631,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       filterMountedRef.current = true;
       return;
     }
-    if (!isConnected) return;
+    if (!canBrowseLocalRef.current) return;
     nextCursorRef.current = null;
     setNextCursor(null);
     void loadFolderMessages(activeFolderIdRef.current);
-  }, [debouncedQuery, hasAttachmentOnly, isConnected, loadFolderMessages, priorityFilter, triageFilter, unreadOnly]);
+  }, [debouncedQuery, hasAttachmentOnly, loadFolderMessages, priorityFilter, triageFilter, unreadOnly]);
 
   const mergeActiveJobsFromServer = React.useCallback((
     serverItems: SendJobSnapshot[],
@@ -789,6 +822,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [isConnected, store, supportsReadState, toggleReadState]);
+
+  React.useEffect(() => {
+    const wasConnected = prevConnectedRef.current;
+    prevConnectedRef.current = isConnected;
+    if (!wasConnected && isConnected && selectedIdRef.current && loadedAccountIdRef.current === currentAccountId) {
+      void openMessage(selectedIdRef.current);
+    }
+  }, [currentAccountId, isConnected, openMessage]);
 
   const clearFilters = React.useCallback(() => {
     setSearchInput('');
@@ -1438,9 +1479,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // Panel-scoped keyboard shortcuts (040A §5.2 & 040D §5: never hijack host Cmd/Ctrl+K).
   // One-shot navigation consumer from capsule / quick overlay / chat cards.
   React.useEffect(() => {
-    if (!isConnected || !snap.pendingNavigation) return;
+    if (!canBrowseLocal || !snap.pendingNavigation) return;
     const nav = store.consumeNavigation?.() ?? null;
     if (!nav) return;
+    if (!isConnected) {
+      if (nav.messageId && !nav.composeReplyMessageId && !nav.openComposeNew && !nav.openDrafts && !nav.draftId && !nav.openBriefing && (!nav.view || nav.view === 'mail')) {
+        openMessageFromOtherView(nav.folderId ?? '', nav.messageId);
+      } else {
+        store.announce('当前为本机只读模式，重新验证邮箱后可使用该功能');
+      }
+      return;
+    }
     if (nav.view) setActiveTab(nav.view);
     if (nav.todaySubTab) {
       setTodaySubTab(nav.todaySubTab);
@@ -1470,7 +1519,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     if (nav.messageId) {
       openMessageFromOtherView(nav.folderId ?? '', nav.messageId);
     }
-  }, [isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
+  }, [canBrowseLocal, isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
 
   React.useEffect(() => {
     setLightboxState(null);
@@ -1511,7 +1560,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
       if (event.key === '/') {
         event.preventDefault();
-        if (activeTab === 'mail' && searchInputRef.current) {
+        if (effectiveTab === 'mail' && searchInputRef.current) {
           searchInputRef.current.focus();
         } else {
           setGlobalSearchOpen(true);
@@ -1526,7 +1575,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         return;
       }
       // List/reader single-key navigation and mutations only apply inside the mail tab.
-      if (activeTab !== 'mail') return;
+      if (effectiveTab !== 'mail') return;
       if ((key === 'j' || key === 'arrowdown') && messages.length > 0) {
         event.preventDefault();
         const idx = messages.findIndex((m) => m.id === selectedId);
@@ -1554,12 +1603,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    activeTab,
     briefingOpen,
     canBrowseLocal,
     composeDraft,
     detail,
     draftsOpen,
+    effectiveTab,
     filterMenuOpen,
     globalSearchOpen,
     handoffConfirmState,
@@ -1596,7 +1645,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // Non-connected view (first login, authorizing, unavailable, IAM denied).
   // Keep the workspace mounted whenever a local draft is open so a re-auth /
   // authorizing transition can never discard unsaved text.
-  const keepWorkspaceForDraft = Boolean(composeDraft);
+  const keepWorkspaceForDraft = Boolean(composeDraft) && !draftMustWipe;
   if (!canBrowseLocal && !keepWorkspaceForDraft) {
     return (
       <ConnectCard
@@ -1617,14 +1666,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
   const banners: BannerItem[] = [];
   if (!isConnected) {
+    const offlineReadOnlyMode = isLocalReadOnly && isReachabilityOffline;
     const bannerMessage = isLocalReadOnly
       ? (
         <span data-testid="fmail-local-readonly-banner">
           {auth?.state === 'authorizing'
             ? '已打开登录窗口，请在官方页面完成验证（验证期间可继续只读浏览本机邮件）。'
-            : isExpired
-              ? '邮箱连接已过期，当前处于本机只读模式（可查阅已缓存邮件与附件），重新验证后恢复同步与收发。'
-              : `${authCopy.text} 当前处于本机只读模式，可查阅已缓存邮件与附件。`}
+            : offlineReadOnlyMode
+              ? '当前无法连接企业邮箱服务，已进入本机只读模式（可查阅已缓存邮件与附件）。'
+              : isExpired
+                ? '邮箱连接已过期，当前处于本机只读模式（可查阅已缓存邮件与附件），重新验证后恢复同步与收发。'
+                : `${authCopy.text} 当前处于本机只读模式，可查阅已缓存邮件与附件。`}
         </span>
       )
       : authCopy.text;
@@ -1635,6 +1687,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       action: auth?.state === 'authorizing' ? (
         <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
           取消
+        </button>
+      ) : offlineReadOnlyMode ? (
+        <button type="button" className="fmail-btn" onClick={() => void store.refreshBootstrap()}>
+          重新检测连接
         </button>
       ) : authCopy.mode === 'start' && authCopy.actionLabel ? (
         <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
@@ -1807,7 +1863,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         key={snap.bootstrap?.account?.accountId ?? 'none'}
         jobs={jobs}
         store={store}
-        supportsSentLookup={snap.bootstrap?.capabilities?.supportsSentLookup}
+        readOnly={isLocalReadOnly}
+        supportsSentLookup={isConnected && snap.bootstrap?.capabilities?.supportsSentLookup === true}
         onJobUpdated={(updated) => {
           if (NON_TERMINAL_JOB_STATES.has(updated.state)) {
             sessionJobIdsRef.current.add(updated.id);
@@ -1821,7 +1878,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           void refreshDrafts();
           void store.refreshBootstrap();
         }}
-        onDraftReopen={openDraftById}
+        onDraftReopen={isConnected ? openDraftById : undefined}
         onOpenSentFolder={folders.some((f) => f.role === 'sent') ? () => void syncSentFolderSilently(true) : undefined}
         onJobSettledSent={() => {
           setSyncVersion((v) => v + 1);
@@ -1830,7 +1887,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         }}
       />
 
-      {activeTab === 'today' && isConnected ? (
+      {effectiveTab === 'today' ? (
         <TodayWorkbench
           store={store}
           initialSubTab={todaySubTab}
@@ -1853,9 +1910,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           onGoMail={() => setActiveTab('mail')}
           onGoDrafts={showDrafts}
         />
-      ) : activeTab === 'todos' && isConnected ? (
+      ) : effectiveTab === 'todos' ? (
         <TodosPanel store={store} onOpenMessage={openMessageFromOtherView} />
-      ) : activeTab === 'knowledge' && isConnected ? (
+      ) : effectiveTab === 'knowledge' ? (
         <KnowledgeWorkbench
           store={store}
           initialSubTab={knowledgeInitialSubTab}
@@ -1865,7 +1922,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>
         <section className="fmail-list-col" aria-label="邮件列表栏">
-          {activeTab === 'mail' && folders.length > 0 ? (
+          {effectiveTab === 'mail' && folders.length > 0 ? (
             <div className="fmail-list-header">
               <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
               {(messages.length > 0 || displayFolderTotal > 0) ? (
@@ -2175,6 +2232,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onSync={isConnected ? (() => void handleSync()) : undefined}
             syncing={syncing}
             connected={isConnected}
+            readOnly={isLocalReadOnly}
             unreadReconcileBanner={
               unreadOnly
               && activeFolder?.role === 'inbox'
@@ -2183,14 +2241,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
                 ? {
                   loaded: messages.filter((m) => !m.isRead).length,
                   total: activeFolder.unreadCount,
-                  canLoadMore: Boolean(nextCursor || activeFolder?.syncCursor),
-                  onLoadMore: () => void loadMoreUnreadMessages(),
-                  onSync: () => void handleSync(false),
+                  canLoadMore: isConnected ? Boolean(nextCursor || activeFolder?.syncCursor) : Boolean(nextCursor),
+                  onLoadMore: isConnected ? () => void loadMoreUnreadMessages() : (nextCursor ? () => void loadMoreMessages() : undefined),
+                  onSync: isConnected ? () => void handleSync(false) : undefined,
                 }
                 : null
             }
             emptyHint={
-              activeFolder && (activeFolder.id === '2' || activeFolder.name === '草稿箱') ? (
+              isConnected && activeFolder && (activeFolder.id === '2' || activeFolder.name === '草稿箱') ? (
                 <div className="fmail-empty-local-draft-hint" data-testid="fmail-server-drafts-hint">
                   <span>此处为企业邮箱服务器「草稿箱」，未发送草稿保存在顶栏「本地草稿」中。</span>
                   <button type="button" className="fmail-inline-link" onClick={showDrafts}>
@@ -2293,6 +2351,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       <GlobalSearchModal
         open={globalSearchOpen}
         store={store}
+        readOnly={isLocalReadOnly}
         initialQuery={globalSearchInitialQuery}
         onClose={() => {
           setGlobalSearchOpen(false);
@@ -2321,6 +2380,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           draft={composeDraft}
           store={store}
           sessionExpired={!isConnected}
+          clearBackup={draftMustWipe}
           supportsOab={snap.bootstrap?.capabilities?.supportsOab}
           panelActive={panelActive}
           hasSiblingModal={draftsOpen || briefingOpen || globalSearchOpen || shortcutsOpen || filterMenuOpen || Boolean(handoffConfirmState) || Boolean(lightboxState) || recallOpen}
@@ -2446,7 +2506,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         onClose={() => setLightboxState(null)}
       />
 
-      {supportsRecall && detail ? (
+      {isConnected && supportsRecall && detail ? (
         <RecallModal
           open={recallOpen}
           message={detail}

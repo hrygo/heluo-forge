@@ -87,6 +87,7 @@ function recordRecentSearch(raw: string): string[] {
 export interface GlobalSearchModalProps {
   open: boolean;
   store: MailSharedStore;
+  readOnly?: boolean;
   initialQuery?: string;
   onClose: () => void;
   onOpenMessage: (folderId: string, messageId: string) => void;
@@ -97,6 +98,7 @@ export interface GlobalSearchModalProps {
 export function GlobalSearchModal({
   open,
   store,
+  readOnly = false,
   initialQuery = '',
   onClose,
   onOpenMessage,
@@ -134,7 +136,8 @@ export function GlobalSearchModal({
     if (initialQuery.trim()) setQuery(initialQuery.trim());
   }, [initialQuery, open]);
 
-  const showMailFilters = scope === 'all' || scope === 'mail';
+  const effectiveScope: SearchScope = readOnly ? 'mail' : scope;
+  const showMailFilters = effectiveScope === 'all' || effectiveScope === 'mail';
   const hasFilters = (showMailFilters && (unreadOnly || hasAttachment || priority !== '' || direction !== '' || triageState !== '' || sender.trim() !== '' || since !== '' || until !== ''));
 
   React.useEffect(() => {
@@ -151,7 +154,7 @@ export function GlobalSearchModal({
       setLoading(true);
       setErrorText('');
       try {
-        const params = new URLSearchParams({ scope, limit: '12' });
+        const params = new URLSearchParams({ scope: effectiveScope, limit: '12' });
         if (trimmed) params.set('q', trimmed);
         if (showMailFilters) {
           if (unreadOnly) params.set('unreadOnly', '1');
@@ -180,7 +183,7 @@ export function GlobalSearchModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [direction, hasAttachment, hasFilters, open, priority, query, scope, sender, showMailFilters, since, store, triageState, unreadOnly, until]);
+  }, [direction, effectiveScope, hasAttachment, hasFilters, open, priority, query, sender, showMailFilters, since, store, triageState, unreadOnly, until]);
 
   React.useEffect(() => {
     if (open) activeOptionRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -190,17 +193,19 @@ export function GlobalSearchModal({
     if (!result) return [];
     const list: FlatResultEntry[] = [];
     for (const m of result.mail) list.push({ kind: 'mail', id: m.id, folderId: m.folderId });
-    for (const t of result.todos) list.push({ kind: 'todo', id: t.id });
-    for (const k of result.knowledge) list.push({ kind: 'knowledge', id: k.id });
+    if (!readOnly) {
+      for (const t of result.todos) list.push({ kind: 'todo', id: t.id });
+      for (const k of result.knowledge) list.push({ kind: 'knowledge', id: k.id });
+    }
     return list;
-  }, [result]);
+  }, [readOnly, result]);
 
   const openEntry = (entry: FlatResultEntry | undefined) => {
     if (!entry) return;
     if (query.trim()) setRecentList(recordRecentSearch(query));
     if (entry.kind === 'mail') onOpenMessage(entry.folderId ?? '', entry.id);
-    else if (entry.kind === 'todo') onOpenTodos();
-    else onOpenKnowledge();
+    else if (!readOnly && entry.kind === 'todo') onOpenTodos();
+    else if (!readOnly && entry.kind === 'knowledge') onOpenKnowledge();
     onClose();
   };
 
@@ -251,7 +256,7 @@ export function GlobalSearchModal({
           <div className="fmail-wb-card-head">
             <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
               <IconSearch size={15} />
-              <span>全局检索（邮件 · 待办 · 知识）</span>
+              <span>{readOnly ? '全局检索（本机邮件）' : '全局检索（邮件 · 待办 · 知识）'}</span>
             </h3>
             <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
           </div>
@@ -276,26 +281,28 @@ export function GlobalSearchModal({
           </div>
 
           <div className="fmail-search-controls">
-            <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
-              {([
-                ['all', '全部'],
-                ['mail', '邮件'],
-                ['todo', '待办'],
-                ['knowledge', '知识'],
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={scope === key}
-                  className="fmail-workspace-tab"
-                  data-active={scope === key ? 'true' : 'false'}
-                  onClick={() => setScope(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {!readOnly ? (
+              <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
+                {([
+                  ['all', '全部'],
+                  ['mail', '邮件'],
+                  ['todo', '待办'],
+                  ['knowledge', '知识'],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={scope === key}
+                    className="fmail-workspace-tab"
+                    data-active={scope === key ? 'true' : 'false'}
+                    onClick={() => setScope(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {showMailFilters ? (
               <div className="fmail-list-filter-pills" role="group" aria-label="快捷检索筛选">
                 <button type="button" className="fmail-prio-chip" data-active={unreadOnly ? 'true' : 'false'} onClick={() => setUnreadOnly((v) => !v)}>未读</button>
@@ -439,7 +446,7 @@ export function GlobalSearchModal({
                 })}
               </ul>
             ) : null}
-            {result.todos.length > 0 ? (
+            {!readOnly && result.todos.length > 0 ? (
               <div className="fmail-wb-card">
                 <div className="fmail-wb-card-head">
                   <strong className="fmail-wb-item-meta">匹配待办（{result.todos.length}）</strong>
@@ -468,7 +475,7 @@ export function GlobalSearchModal({
                 </ul>
               </div>
             ) : null}
-            {result.knowledge.length > 0 ? (
+            {!readOnly && result.knowledge.length > 0 ? (
               <div className="fmail-wb-card">
                 <div className="fmail-wb-card-head">
                   <strong className="fmail-wb-item-meta">匹配知识（{result.knowledge.length}）</strong>
@@ -499,7 +506,7 @@ export function GlobalSearchModal({
             {result.mail.length >= 12 || result.todos.length >= 12 || result.knowledge.length >= 12 ? (
               <p className="fmail-wb-item-meta">结果已截断，每类最多展示前 12 条，可增加关键词或日期范围缩小检索。</p>
             ) : null}
-            {result.mail.length === 0 && result.todos.length === 0 && result.knowledge.length === 0 ? (
+            {result.mail.length === 0 && (readOnly || (result.todos.length === 0 && result.knowledge.length === 0)) ? (
               <p className="fmail-wb-item-meta">未找到匹配内容。</p>
             ) : null}
           </div>

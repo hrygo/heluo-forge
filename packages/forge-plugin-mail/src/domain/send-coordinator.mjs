@@ -359,9 +359,13 @@ export function createSendCoordinator({
   deliveryPort,
   getPolicy,
   isIamActive = () => true,
+  isMailConnected = () => true,
   clock = () => Date.now(),
 }) {
   async function dispatchJob({ accountId, jobId }) {
+    if (typeof isMailConnected === 'function' && !isMailConnected(accountId)) {
+      return { action: 'deferred', reason: 'mail_not_connected' };
+    }
     const claimNowMs = clock();
     const claimNowIso = toIsoUtc(claimNowMs);
 
@@ -649,13 +653,17 @@ export function createSendCoordinator({
     scheduledTimers.set(jobId, timer);
   }
 
-  function dispose() {
-    disposed = true;
+  function pauseAll() {
     for (const timer of scheduledTimers.values()) {
       clearTimeout(timer);
     }
     scheduledTimers.clear();
   }
 
-  return { dispatchJob, processDueJobs, scheduleJob, cancelScheduledJob, dispose };
+  function dispose() {
+    disposed = true;
+    pauseAll();
+  }
+
+  return { dispatchJob, processDueJobs, scheduleJob, cancelScheduledJob, pauseAll, dispose };
 }

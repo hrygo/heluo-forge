@@ -4,34 +4,24 @@
  *
  * Security invariants:
  * - Eligible ONLY when live `ctx.iam` is valid, an active local `account_binding`
- *   matches `(accountId, employeeScope, mailboxEmail)`, and `auth.state !== 'connected'`
- *   excluding `account-mismatch`, `config-missing`, and `email-unmapped`.
- * - Strictly allowlists local read-only routes and already-cached `ready` attachment
- *   reads / OS file actions; every remote/mutating route fails closed (`409 MAIL_NOT_BOUND`).
- * - The local-only transport wrapper omits every remote method so no accidental
- *   Coremail network call can occur even inside shared helpers.
+ *   matches `(accountId, employeeScope, mailboxEmail)`, `mismatchBlocked` is false,
+ *   and `auth.state !== 'connected'` excluding `account-mismatch`, `config-missing`,
+ *   and `email-unmapped`.
+ * - Strictly allowlists the minimal local read-only routes consumed by the read-only
+ *   workbench UI and already-cached `ready` attachment reads / OS file actions; every
+ *   other route (including `/send-jobs*`, `/drafts*`, `/quick-summary`, and all writes)
+ *   fails closed (`409 MAIL_NOT_BOUND`).
+ * - `createLocalOnlyTransport` restricts the route-level `transport` passed to sub-routers
+ *   and native file actions so no remote Coremail method is exposed; `attachmentStore`,
+ *   `bodyPrefetcher`, and `sendCoordinator` enforce their own `isConnected` gates directly.
  */
+import { resolveLiveIamAccount } from '../identity.mjs';
 import { hasActiveLocalBinding } from '../store/sqlite.mjs';
 
 const LOCAL_READ_ONLY_GET_EXACT = new Set([
   '/folders',
   '/messages',
-  '/attachments/cache/stats',
   '/search',
-  '/today',
-  '/briefing-preview',
-  '/briefings',
-  '/todos',
-  '/commitments',
-  '/knowledge',
-  '/priority-rules',
-  '/templates',
-  '/settings',
-  '/contact-bindings',
-  '/protected-recipients',
-  '/drafts',
-  '/send-jobs',
-  '/recall-requests',
 ]);
 
 const LOCAL_READ_ONLY_GET_PATTERNS = [
@@ -39,12 +29,8 @@ const LOCAL_READ_ONLY_GET_PATTERNS = [
   /^\/messages\/[^/]+\/thread$/u,
   /^\/messages\/[^/]+\/attachments$/u,
   /^\/messages\/[^/]+\/attachments\/[^/]+\/(?:preview|download)$/u,
-  /^\/briefings\/[^/]+$/u,
   /^\/messages\/[^/]+\/briefing-insight$/u,
   /^\/messages\/[^/]+\/entities$/u,
-  /^\/knowledge\/[^/]+$/u,
-  /^\/drafts\/[^/]+$/u,
-  /^\/send-jobs\/[^/]+$/u,
 ];
 
 const LOCAL_READ_ONLY_POST_PATTERNS = [
@@ -58,13 +44,13 @@ export function isLocalReadOnlyRoute(method, pathname) {
     return LOCAL_READ_ONLY_GET_PATTERNS.some((re) => re.test(pathname));
   }
   if (method === 'POST') {
-    if (pathname === '/quick-summary') return true;
     return LOCAL_READ_ONLY_POST_PATTERNS.some((re) => re.test(pathname));
   }
   return false;
 }
 
-export function isLocalReadOnlyEligible(db, identity, auth) {
+export function isLocalReadOnlyEligible(db, identity, auth, { mismatchBlocked = false } = {}) {
+  if (mismatchBlocked === true) return false;
   if (!identity?.ok || !auth || auth.state === 'connected') return false;
   if (auth.state === 'unavailable' && auth.reason !== 'transport-unavailable') return false;
   return hasActiveLocalBinding(db, {
@@ -72,6 +58,20 @@ export function isLocalReadOnlyEligible(db, identity, auth) {
     employeeScope: identity.employeeScope,
     mailboxEmail: identity.canonicalEmail,
   });
+}
+
+export function hasOfflineLocalBinding({ db, getIam, getMailConfig, clock }) {
+  try {
+    const live = resolveLiveIamAccount({ iam: getIam?.(), mailConfig: getMailConfig?.(), clock });
+    if (!live) return false;
+    return hasActiveLocalBinding(db, {
+      accountId: live.accountId,
+      employeeScope: live.employeeScope,
+      mailboxEmail: live.canonicalEmail,
+    });
+  } catch {
+    return false;
+  }
 }
 
 export function createLocalOnlyTransport(transport) {

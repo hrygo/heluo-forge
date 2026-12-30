@@ -373,7 +373,7 @@ export function ComposeRichEditor({
         </div>
 
         <div className="fmail-rich-toolbar-group fmail-rich-toolbar-right">
-          <button type="button" className="fmail-rich-pill-btn" onClick={onOpenTemplates}>
+          <button type="button" className="fmail-rich-pill-btn" disabled={disabled} onClick={onOpenTemplates}>
             <IconLayoutTemplate size={12} />
             <span>办公模板</span>
           </button>
@@ -381,6 +381,7 @@ export function ComposeRichEditor({
             ref={snippetsTriggerRef}
             type="button"
             className="fmail-rich-pill-btn"
+            disabled={disabled}
             aria-haspopup="dialog"
             aria-expanded={snippetsOpen}
             onClick={() => onOpenSnippets(snippetsTriggerRef)}

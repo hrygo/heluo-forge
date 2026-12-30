@@ -35,7 +35,7 @@ import { TodosPanel } from './ui/TodosPanel.tsx';
 import { useAnimatedPresence } from './ui/use-animated-presence.ts';
 import { useFixedPopoverStyle } from './ui/use-fixed-popover-style.ts';
 import { useInlineConfirm } from './ui/use-inline-confirm.ts';
-import type { BootstrapSnapshot, MailPendingNavigation, MailSharedStore, MailStoreSnapshot } from './ui/types.ts';
+import { resolveMailAccess, type BootstrapSnapshot, type MailPendingNavigation, type MailSharedStore, type MailStoreSnapshot } from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
 import listReaderCss from './ui/styles/list-reader.css';
@@ -128,6 +128,170 @@ export function createMailStore(
     for (const listener of listeners) listener();
   }
 
+  function clampRemoteCapabilities(caps: BootstrapSnapshot['capabilities']): BootstrapSnapshot['capabilities'] {
+    return {
+      ...caps,
+      supportsSentLookup: false,
+      supportsOab: false,
+      supportsReadState: false,
+      supportsAttachmentDownload: false,
+      supportsRecall: false,
+    };
+  }
+
+  let bootstrapInFlight: Promise<BootstrapSnapshot | null> | null = null;
+
+  function applyApiErrorState(code: string, details?: Record<string, unknown>) {
+    if (code === 'IAM_DENIED') {
+      emit({
+        iamDenied: true,
+        linkedContext: null,
+        rightPaneTarget: null,
+        pendingNavigation: null,
+        quickOverlayOpen: false,
+        priorityUnreadCount: 0,
+        outstandingCommitmentsCount: 0,
+        relayBanner: null,
+        ...(snapshot.bootstrap
+          ? {
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              localReadOnly: false,
+              account: null,
+              settings: null,
+              unreadCount: null,
+              activeDraftCount: 0,
+              capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
+              auth: {
+                state: 'needs-login',
+                email: null,
+                reason: 'initial',
+                lastVerifiedAt: null,
+              },
+            },
+          }
+          : {}),
+      });
+      return;
+    }
+    if (!snapshot.bootstrap) return;
+    if (code === 'SESSION_EXPIRED') {
+      emit({
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
+          capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
+          auth: {
+            ...snapshot.bootstrap.auth,
+            state: 'needs-login',
+            reason: 'session-expired',
+          },
+        },
+      });
+      void refreshBootstrap();
+      return;
+    }
+    if (code === 'MAIL_NOT_BOUND') {
+      const reason = typeof details?.reason === 'string' ? details.reason : null;
+      if (
+        reason === 'account-mismatch'
+        || reason === 'email-unmapped'
+        || reason === 'config-missing'
+      ) {
+        emit({
+          linkedContext: null,
+          rightPaneTarget: null,
+          pendingNavigation: null,
+          quickOverlayOpen: false,
+          priorityUnreadCount: 0,
+          outstandingCommitmentsCount: 0,
+          relayBanner: null,
+          bootstrap: {
+            ...snapshot.bootstrap,
+            bound: false,
+            localReadOnly: false,
+            account: null,
+            settings: null,
+            unreadCount: null,
+            activeDraftCount: 0,
+            capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
+            auth: {
+              ...snapshot.bootstrap.auth,
+              state: 'unavailable',
+              reason,
+              lastVerifiedAt: null,
+            },
+          },
+        });
+      } else if (reason === 'initial') {
+        emit({
+          linkedContext: null,
+          rightPaneTarget: null,
+          pendingNavigation: null,
+          quickOverlayOpen: false,
+          priorityUnreadCount: 0,
+          outstandingCommitmentsCount: 0,
+          relayBanner: null,
+          bootstrap: {
+            ...snapshot.bootstrap,
+            bound: false,
+            localReadOnly: false,
+            account: null,
+            settings: null,
+            unreadCount: null,
+            activeDraftCount: 0,
+            capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
+            auth: {
+              ...snapshot.bootstrap.auth,
+              state: 'needs-login',
+              reason: 'initial',
+            },
+          },
+        });
+        void refreshBootstrap();
+      } else if (reason === 'transport-unavailable') {
+        const nextState = details?.authState === 'needs-login' ? 'needs-login' : 'unavailable';
+        emit({
+          bootstrap: {
+            ...snapshot.bootstrap,
+            bound: false,
+            localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
+            capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
+            auth: {
+              ...snapshot.bootstrap.auth,
+              state: nextState,
+              reason,
+              lastVerifiedAt: null,
+            },
+          },
+        });
+        void refreshBootstrap();
+      } else if (
+        reason === 'session-expired'
+        || reason === 'cancelled'
+        || reason === 'timeout'
+        || reason === 'network'
+      ) {
+        emit({
+          bootstrap: {
+            ...snapshot.bootstrap,
+            bound: false,
+            localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
+            capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
+            auth: {
+              ...snapshot.bootstrap.auth,
+              state: 'needs-login',
+              reason,
+            },
+          },
+        });
+        void refreshBootstrap();
+      }
+    }
+  }
+
   async function apiFetch<T>(
     path: string,
     init: RequestInit = {},
@@ -165,122 +329,54 @@ export function createMailStore(
       const errObj = parsed.error as { code?: string; details?: Record<string, unknown> } | undefined;
       const code = typeof errObj?.code === 'string' ? errObj.code : 'TRANSPORT_UNAVAILABLE';
       const details = errObj?.details && typeof errObj.details === 'object' ? errObj.details : undefined;
-      if (code === 'IAM_DENIED') {
-        emit({
-          iamDenied: true,
-          linkedContext: null,
-          rightPaneTarget: null,
-          ...(snapshot.bootstrap
-            ? {
-              bootstrap: {
-                ...snapshot.bootstrap,
-                bound: false,
-                localReadOnly: false,
-                account: null,
-              },
-            }
-            : {}),
-        });
-      } else if (code === 'SESSION_EXPIRED' && snapshot.bootstrap) {
-        emit({
-          bootstrap: {
-            ...snapshot.bootstrap,
-            bound: false,
-            localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
-            capabilities: {
-              ...snapshot.bootstrap.capabilities,
-              supportsSentLookup: false,
-              supportsOab: false,
-              supportsReadState: false,
-              supportsAttachmentDownload: false,
-              supportsRecall: false,
-            },
-            auth: {
-              ...snapshot.bootstrap.auth,
-              state: 'needs-login',
-              reason: 'session-expired',
-            },
-          },
-        });
-      } else if (code === 'MAIL_NOT_BOUND' && snapshot.bootstrap) {
-        const reason = typeof errObj?.details?.reason === 'string' ? errObj.details.reason : null;
-        if (
-          reason === 'account-mismatch'
-          || reason === 'email-unmapped'
-          || reason === 'config-missing'
-        ) {
-          emit({
-            bootstrap: {
-              ...snapshot.bootstrap,
-              bound: false,
-              localReadOnly: false,
-              account: null,
-              auth: {
-                ...snapshot.bootstrap.auth,
-                state: 'unavailable',
-                reason,
-                lastVerifiedAt: null,
-              },
-            },
-          });
-        } else if (reason === 'transport-unavailable') {
-          emit({
-            bootstrap: {
-              ...snapshot.bootstrap,
-              bound: false,
-              localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
-              auth: {
-                ...snapshot.bootstrap.auth,
-                state: 'unavailable',
-                reason,
-                lastVerifiedAt: null,
-              },
-            },
-          });
-        } else if (
-          reason === 'initial'
-          || reason === 'session-expired'
-          || reason === 'cancelled'
-          || reason === 'timeout'
-          || reason === 'network'
-        ) {
-          emit({
-            bootstrap: {
-              ...snapshot.bootstrap,
-              bound: false,
-              localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
-              auth: {
-                ...snapshot.bootstrap.auth,
-                state: 'needs-login',
-                reason,
-              },
-            },
-          });
-        }
-      }
+      applyApiErrorState(code, details);
       return { ok: false, status: response.status, code, ...(details ? { details } : {}) };
     }
     return { ok: true, status: response.status, data: parsed as T };
   }
 
   async function refreshBootstrap(): Promise<BootstrapSnapshot | null> {
-    const res = await apiFetch<BootstrapSnapshot>('/bootstrap');
-    if (!res.ok) {
-      emit({ initialized: true });
-      return null;
+    if (bootstrapInFlight) return bootstrapInFlight;
+    const run = (async (): Promise<BootstrapSnapshot | null> => {
+      const prevAccountId = snapshot.bootstrap?.account?.accountId ?? null;
+      const res = await apiFetch<BootstrapSnapshot>('/bootstrap');
+      if (!res.ok) {
+        emit({ initialized: true });
+        return null;
+      }
+      const nextAccess = resolveMailAccess({ iamDenied: false, bootstrap: res.data });
+      const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
+      const nextPatch: Partial<MailStoreSnapshot> = {
+        initialized: true,
+        iamDenied: false,
+        bootstrap: res.data,
+        ...(!nextAccess.canBrowseLocal || accountChanged
+          ? {
+            linkedContext: null,
+            rightPaneTarget: null,
+            pendingNavigation: null,
+            quickOverlayOpen: false,
+          }
+          : {}),
+      };
+      if (typeof res.data.priorityUnreadCount === 'number') {
+        nextPatch.priorityUnreadCount = Math.max(0, Math.trunc(res.data.priorityUnreadCount));
+      }
+      if (typeof res.data.outstandingCommitmentsCount === 'number') {
+        nextPatch.outstandingCommitmentsCount = Math.max(0, Math.trunc(res.data.outstandingCommitmentsCount));
+      }
+      if (res.data.relayBanner !== undefined) {
+        nextPatch.relayBanner = res.data.relayBanner ?? null;
+      }
+      emit(nextPatch);
+      return res.data;
+    })();
+    bootstrapInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (bootstrapInFlight === run) bootstrapInFlight = null;
     }
-    const nextPatch: Partial<MailStoreSnapshot> = { initialized: true, iamDenied: false, bootstrap: res.data };
-    if (typeof res.data.priorityUnreadCount === 'number') {
-      nextPatch.priorityUnreadCount = Math.max(0, Math.trunc(res.data.priorityUnreadCount));
-    }
-    if (typeof res.data.outstandingCommitmentsCount === 'number') {
-      nextPatch.outstandingCommitmentsCount = Math.max(0, Math.trunc(res.data.outstandingCommitmentsCount));
-    }
-    if (res.data.relayBanner !== undefined) {
-      nextPatch.relayBanner = res.data.relayBanner ?? null;
-    }
-    emit(nextPatch);
-    return res.data;
   }
 
   async function postAuthAction(path: '/auth/start' | '/auth/cancel', body: Record<string, unknown> = {}): Promise<void> {
@@ -291,19 +387,47 @@ export function createMailStore(
     if (res.ok && snapshot.bootstrap) {
       const nextAuth = res.data.auth;
       const isHardUnavailable = nextAuth.state === 'unavailable' && nextAuth.reason !== 'transport-unavailable';
-      const nextLocalReadOnly = nextAuth.state === 'connected'
-        ? false
-        : (isHardUnavailable ? false : Boolean(snapshot.bootstrap.localReadOnly || snapshot.bootstrap.bound));
+      if (nextAuth.state === 'connected') {
+        emit({
+          bootstrap: {
+            ...snapshot.bootstrap,
+            bound: true,
+            localReadOnly: false,
+            auth: nextAuth,
+          },
+        });
+        await refreshBootstrap();
+        return;
+      }
       emit({
+        ...(isHardUnavailable
+          ? {
+            linkedContext: null,
+            rightPaneTarget: null,
+            pendingNavigation: null,
+            quickOverlayOpen: false,
+            priorityUnreadCount: 0,
+            outstandingCommitmentsCount: 0,
+            relayBanner: null,
+          }
+          : {}),
         bootstrap: {
           ...snapshot.bootstrap,
-          bound: nextAuth.state === 'connected',
-          localReadOnly: nextLocalReadOnly,
-          ...(isHardUnavailable ? { account: null } : {}),
+          bound: false,
+          localReadOnly: isHardUnavailable ? false : Boolean(snapshot.bootstrap.localReadOnly),
+          ...(isHardUnavailable ? { account: null, settings: null, unreadCount: null, activeDraftCount: 0 } : {}),
+          capabilities: clampRemoteCapabilities(snapshot.bootstrap.capabilities),
           auth: nextAuth,
         },
       });
+      await refreshBootstrap();
     } else {
+      if (!res.ok && path === '/auth/start' && res.code === 'TRANSPORT_UNAVAILABLE') {
+        emit({
+          statusMessage: '当前网络或邮件服务暂不可用，请检查办公网络或 VPN 后重试。',
+          statusNonce: (snapshot.statusNonce ?? 0) + 1,
+        });
+      }
       await refreshBootstrap();
     }
   }
@@ -478,6 +602,7 @@ export function createMailStore(
           : null;
         const code = typeof errObj?.code === 'string' ? errObj.code : `HTTP_${response.status}`;
         const details = errObj?.details && typeof errObj.details === 'object' ? errObj.details : undefined;
+        applyApiErrorState(code, details);
         return { ok: false, status: response.status, code, ...(details ? { details } : {}) };
       }
       return { ok: true, status: response.status, data: parsed as T };
@@ -956,8 +1081,10 @@ export function apply(ctx: SlotContext): void {
   function SidebarTrailingBadge() {
     const [snap, setSnap] = React.useState(() => store.getSnapshot());
     React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const access = resolveMailAccess(snap);
+    if (snap.iamDenied || access.isHardUnavailable) return null;
     const auth = snap.bootstrap?.auth;
-    if (auth?.state === 'needs-login' && auth.reason === 'session-expired') {
+    if (auth?.state === 'needs-login' && (auth.reason === 'session-expired' || access.isLocalReadOnly)) {
       return React.createElement(
         'span',
         { className: 'fmail-sidebar-badge', 'data-tone': 'warn' },
@@ -965,7 +1092,7 @@ export function apply(ctx: SlotContext): void {
       );
     }
     const unread = snap.bootstrap?.unreadCount;
-    if (auth?.state === 'connected' && typeof unread === 'number' && unread > 0) {
+    if (access.isConnected && typeof unread === 'number' && unread > 0) {
       return React.createElement(
         'span',
         {
@@ -1221,16 +1348,24 @@ export function apply(ctx: SlotContext): void {
     checking = true;
     let reachable = false;
     try {
+      const wasOffline = store.getSnapshot().offline;
       const res = await store.apiFetch<AvailabilitySnapshot>(
         force ? '/availability?refresh=1' : '/availability',
       );
       if (disposed) return;
-      reachable = res.ok && res.data.visible === true && res.data.reachable === true;
+      const visible = res.ok && res.data.visible === true;
+      reachable = visible && res.data.reachable === true;
       store.setOffline(!reachable);
       if (reachable) {
         retryAttempt = 0;
         clearRetry();
-        mountSlots();
+      }
+      if (visible) {
+        if (!mounted) {
+          mountSlots();
+        } else if (reachable && wasOffline) {
+          void store.refreshBootstrap();
+        }
       }
     } finally {
       checking = false;
