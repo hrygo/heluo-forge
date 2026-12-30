@@ -188,14 +188,16 @@ interface TodayPlanSnapshot {
 export interface BriefingDrawerProps {
   open: boolean;
   store: MailSharedStore;
+  initialMode?: 'briefing' | 'plan';
   onClose: () => void;
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenWaiting?: () => void;
   onPlanChanged?: () => void;
 }
 
-export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting, onPlanChanged }: BriefingDrawerProps) {
-  const [drawerMode, setDrawerMode] = React.useState<'briefing' | 'plan'>('briefing');
+export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose, onOpenMessage, onOpenWaiting, onPlanChanged }: BriefingDrawerProps) {
+  const [drawerMode, setDrawerMode] = React.useState<'briefing' | 'plan'>(initialMode);
+  const prevOpenRef = React.useRef(false);
   const [sinceHours, setSinceHours] = React.useState(24);
   const [history, setHistory] = React.useState<BriefingHistoryItem[]>([]);
   const [selectedRunId, setSelectedRunId] = React.useState<string>('live');
@@ -260,6 +262,13 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
       setLoadingPlan(false);
     }
   }, [store]);
+
+  React.useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setDrawerMode(initialMode);
+    }
+    prevOpenRef.current = open;
+  }, [initialMode, open]);
 
   React.useEffect(() => {
     if (!open) {

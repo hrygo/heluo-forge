@@ -5288,11 +5288,13 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
       apiFetch: async () => ({ ok: true, status: 200, data: todayData }),
     };
     let openedBriefing = 0;
+    let openedPlan = 0;
     await act(async () => {
       renderer = TestRenderer.create(React.createElement(ui.TodayWorkbench, {
         store: todayStore,
         onOpenMessage() {},
         onOpenBriefing: () => { openedBriefing += 1; },
+        onOpenPlan: () => { openedPlan += 1; },
         onOpenTodos() {},
         onGoMail() {},
       }));
@@ -5300,6 +5302,9 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     });
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-today-signal-strip' }).length, 0);
     assert.ok(treeText(renderer.toJSON()).includes('今日必办已清空'));
+    await act(async () => { buttonByText(renderer, '查看晨报').props.onClick(); });
+    assert.equal(openedBriefing, 1);
+    assert.equal(openedPlan, 0);
     await act(async () => { renderer.unmount(); renderer = null; });
 
     todayData = {
@@ -5311,6 +5316,7 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
         store: todayStore,
         onOpenMessage() {},
         onOpenBriefing: () => { openedBriefing += 1; },
+        onOpenPlan: () => { openedPlan += 1; },
         onOpenTodos() {},
         onGoMail() {},
       }));
@@ -5325,7 +5331,9 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     assert.ok(emptyText.includes('今日必办已清空'));
     assert.ok(emptyText.includes('待阅 3 封 · 待办池 4 件'));
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-today-capacity-meter' })).includes('今日已承载 0 / 5'));
+    assert.equal(treeText(renderer.toJSON()).includes('今日已排期'), false);
     await act(async () => { buttonByText(renderer, '去规划今天').props.onClick(); });
+    assert.equal(openedPlan, 1);
     assert.equal(openedBriefing, 1);
     await act(async () => { renderer.unmount(); renderer = null; });
 
@@ -5396,18 +5404,44 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
       renderer = TestRenderer.create(React.createElement(ui.BriefingDrawer, {
         open: true,
         store: briefingStore,
+        initialMode: 'plan',
         onClose() {},
         onOpenMessage() {},
         onPlanChanged: () => { planChangedCount += 1; },
       }));
       await settle();
     });
+    assert.equal(buttonByText(renderer, '规划今天').props['aria-selected'], true);
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-schedule-guide' })).includes('暂不支持自动定时调度'));
-    await act(async () => { buttonByText(renderer, '规划今天').props.onClick(); await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-capacity' })).includes('今日已承载 1 / 5'));
-    await act(async () => { buttonByText(renderer, '+ 加入今天').props.onClick(); await settle(); });
+    await act(async () => { buttonByText(renderer, '+ 加入今天').props.onClick(); });
+    await act(async () => { await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-capacity' })).includes('今日已承载 2 / 5'));
     assert.equal(planChangedCount, 1);
+    // Re-open with initialMode='briefing' should reset to 晨报重点.
+    await act(async () => {
+      renderer.update(React.createElement(ui.BriefingDrawer, {
+        open: false,
+        store: briefingStore,
+        initialMode: 'plan',
+        onClose() {},
+        onOpenMessage() {},
+        onPlanChanged: () => { planChangedCount += 1; },
+      }));
+      await settle();
+    });
+    await act(async () => {
+      renderer.update(React.createElement(ui.BriefingDrawer, {
+        open: true,
+        store: briefingStore,
+        initialMode: 'briefing',
+        onClose() {},
+        onOpenMessage() {},
+        onPlanChanged: () => { planChangedCount += 1; },
+      }));
+      await settle();
+    });
+    assert.equal(buttonByText(renderer, '晨报重点').props['aria-selected'], true);
     await act(async () => { renderer.unmount(); renderer = null; });
 
     // 5. QuickOverlay: hides 0 unread badge and renders IconPaperclip SVG

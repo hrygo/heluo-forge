@@ -99,6 +99,7 @@ export interface TodayWorkbenchProps {
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenDraft?: (draftId: string, context?: { commitmentId?: string }) => void;
   onOpenBriefing: () => void;
+  onOpenPlan?: () => void;
   onOpenTodos: () => void;
   onGoMail?: () => void;
   onGoDrafts?: () => void;
@@ -163,6 +164,7 @@ export function TodayWorkbench({
   onOpenMessage,
   onOpenDraft,
   onOpenBriefing,
+  onOpenPlan,
   onOpenTodos,
   onGoMail,
   onGoDrafts,
@@ -950,7 +952,7 @@ export function TodayWorkbench({
                 <>
                   <span>{emptyTodayParts.join(' · ')}</span>
                   <div className="fmail-batch-actions">
-                    <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" onClick={onOpenBriefing}>
+                    <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" onClick={onOpenPlan ?? onOpenBriefing}>
                       去规划今天
                     </button>
                     {openTodoCount > 0 ? (
@@ -1051,16 +1053,14 @@ export function TodayWorkbench({
             <div className="fmail-wb-card-head">
               <div className="fmail-batch-actions">
                 <h4 className="fmail-wb-card-title">今日与逾期待办</h4>
-                <span
-                  className="fmail-badge"
-                  data-tone={plannedTodayCount >= 5 ? 'warn' : undefined}
-                  title="每日建议排期上限为 5 项，超出可移至持续跟踪"
-                  aria-label={`今日已排期 ${plannedTodayCount} / 5，每日建议排期上限 5 项`}
+                <div
+                  className="fmail-capacity-meter"
+                  data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'}
+                  data-testid="fmail-today-capacity-meter"
+                  title={`每日建议上限 5 项，含手动排期 ${plannedTodayCount} 项，超出可移回持续跟踪`}
+                  aria-label={`今日已承载 ${todayLoadCount} / 5，含手动排期 ${plannedTodayCount} 项，每日建议上限 5 项`}
                 >
-                  今日已排期 {plannedTodayCount} / 5（建议上限）
-                </span>
-                <div className="fmail-capacity-meter" data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'} data-testid="fmail-today-capacity-meter">
-                  <span>今日已承载 {todayLoadCount} / 5</span>
+                  <span>今日已承载 {todayLoadCount} / 5（建议上限）</span>
                   <span className="fmail-capacity-track" aria-hidden="true">
                     <span className="fmail-capacity-fill" style={{ width: `${todayCapacityPct}%` }} />
                   </span>

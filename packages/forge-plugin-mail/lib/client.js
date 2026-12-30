@@ -2521,8 +2521,9 @@ function normalizeBriefingConnections(connections) {
   }
   return out;
 }
-function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting, onPlanChanged }) {
-  const [drawerMode, setDrawerMode] = React4.useState("briefing");
+function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpenMessage, onOpenWaiting, onPlanChanged }) {
+  const [drawerMode, setDrawerMode] = React4.useState(initialMode);
+  const prevOpenRef = React4.useRef(false);
   const [sinceHours, setSinceHours] = React4.useState(24);
   const [history, setHistory] = React4.useState([]);
   const [selectedRunId, setSelectedRunId] = React4.useState("live");
@@ -2578,6 +2579,12 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting, on
       setLoadingPlan(false);
     }
   }, [store]);
+  React4.useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setDrawerMode(initialMode);
+    }
+    prevOpenRef.current = open;
+  }, [initialMode, open]);
   React4.useEffect(() => {
     if (!open) {
       setHandoffFeedback(null);
@@ -11067,6 +11074,7 @@ function TodayWorkbench({
   onOpenMessage,
   onOpenDraft,
   onOpenBriefing,
+  onOpenPlan,
   onOpenTodos,
   onGoMail,
   onGoDrafts
@@ -11810,7 +11818,7 @@ function TodayWorkbench({
         emptyTodayParts.length > 0 ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
           /* @__PURE__ */ jsx("span", { children: emptyTodayParts.join(" \xB7 ") }),
           /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
-            /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", "data-variant": "accent", onClick: onOpenBriefing, children: "\u53BB\u89C4\u5212\u4ECA\u5929" }),
+            /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", "data-variant": "accent", onClick: onOpenPlan ?? onOpenBriefing, children: "\u53BB\u89C4\u5212\u4ECA\u5929" }),
             openTodoCount > 0 ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", onClick: onOpenTodos, children: "\u67E5\u770B\u5F85\u529E\u6C60" }) : null,
             unreadCleanCount > 0 ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", onClick: () => onGoMail?.(), children: "\u67E5\u770B\u6536\u53D1\u7BB1" }) : null
           ] })
@@ -11878,27 +11886,23 @@ function TodayWorkbench({
           /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
             /* @__PURE__ */ jsx("h4", { className: "fmail-wb-card-title", children: "\u4ECA\u65E5\u4E0E\u903E\u671F\u5F85\u529E" }),
             /* @__PURE__ */ jsxs(
-              "span",
+              "div",
               {
-                className: "fmail-badge",
-                "data-tone": plannedTodayCount >= 5 ? "warn" : void 0,
-                title: "\u6BCF\u65E5\u5EFA\u8BAE\u6392\u671F\u4E0A\u9650\u4E3A 5 \u9879\uFF0C\u8D85\u51FA\u53EF\u79FB\u81F3\u6301\u7EED\u8DDF\u8E2A",
-                "aria-label": `\u4ECA\u65E5\u5DF2\u6392\u671F ${plannedTodayCount} / 5\uFF0C\u6BCF\u65E5\u5EFA\u8BAE\u6392\u671F\u4E0A\u9650 5 \u9879`,
+                className: "fmail-capacity-meter",
+                "data-tone": todayLoadCount >= 5 ? "warn" : "ok",
+                "data-testid": "fmail-today-capacity-meter",
+                title: `\u6BCF\u65E5\u5EFA\u8BAE\u4E0A\u9650 5 \u9879\uFF0C\u542B\u624B\u52A8\u6392\u671F ${plannedTodayCount} \u9879\uFF0C\u8D85\u51FA\u53EF\u79FB\u56DE\u6301\u7EED\u8DDF\u8E2A`,
+                "aria-label": `\u4ECA\u65E5\u5DF2\u627F\u8F7D ${todayLoadCount} / 5\uFF0C\u542B\u624B\u52A8\u6392\u671F ${plannedTodayCount} \u9879\uFF0C\u6BCF\u65E5\u5EFA\u8BAE\u4E0A\u9650 5 \u9879`,
                 children: [
-                  "\u4ECA\u65E5\u5DF2\u6392\u671F ",
-                  plannedTodayCount,
-                  " / 5\uFF08\u5EFA\u8BAE\u4E0A\u9650\uFF09"
+                  /* @__PURE__ */ jsxs("span", { children: [
+                    "\u4ECA\u65E5\u5DF2\u627F\u8F7D ",
+                    todayLoadCount,
+                    " / 5\uFF08\u5EFA\u8BAE\u4E0A\u9650\uFF09"
+                  ] }),
+                  /* @__PURE__ */ jsx("span", { className: "fmail-capacity-track", "aria-hidden": "true", children: /* @__PURE__ */ jsx("span", { className: "fmail-capacity-fill", style: { width: `${todayCapacityPct}%` } }) })
                 ]
               }
-            ),
-            /* @__PURE__ */ jsxs("div", { className: "fmail-capacity-meter", "data-tone": todayLoadCount >= 5 ? "warn" : "ok", "data-testid": "fmail-today-capacity-meter", children: [
-              /* @__PURE__ */ jsxs("span", { children: [
-                "\u4ECA\u65E5\u5DF2\u627F\u8F7D ",
-                todayLoadCount,
-                " / 5"
-              ] }),
-              /* @__PURE__ */ jsx("span", { className: "fmail-capacity-track", "aria-hidden": "true", children: /* @__PURE__ */ jsx("span", { className: "fmail-capacity-fill", style: { width: `${todayCapacityPct}%` } }) })
-            ] })
+            )
           ] }),
           /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-inline-link", onClick: onOpenTodos, children: "\u5168\u90E8\u5F85\u529E" })
         ] }),
@@ -12619,6 +12623,11 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const [filterMenuOpen, setFilterMenuOpen] = React24.useState(false);
   const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React24.useState("");
   const [briefingOpen, setBriefingOpen] = React24.useState(false);
+  const [briefingInitialMode, setBriefingInitialMode] = React24.useState("briefing");
+  const openBriefingDrawer = React24.useCallback((mode = "briefing") => {
+    setBriefingInitialMode(mode);
+    setBriefingOpen(true);
+  }, []);
   const [globalSearchOpen, setGlobalSearchOpen] = React24.useState(false);
   const [lightboxState, setLightboxState] = React24.useState(null);
   const [recallOpen, setRecallOpen] = React24.useState(false);
@@ -13641,7 +13650,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       setTodaySubTab(nav.todaySubTab);
       setTodaySubTabNonce((n) => n + 1);
     }
-    if (nav.openBriefing) setBriefingOpen(true);
+    if (nav.openBriefing) openBriefingDrawer("briefing");
     if (nav.openComposeNew) {
       setActiveTab("mail");
       void openDraftFor("new");
@@ -13866,7 +13875,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
             className: "fmail-btn fmail-btn-toolbar",
             "aria-label": "\u6668\u62A5\u6458\u8981",
             title: "\u6668\u62A5\u6458\u8981",
-            onClick: () => setBriefingOpen(true),
+            onClick: () => openBriefingDrawer("briefing"),
             children: [
               /* @__PURE__ */ jsx(IconBriefing, { size: 14 }),
               /* @__PURE__ */ jsx("span", { children: "\u6668\u62A5" })
@@ -14003,7 +14012,8 @@ function App({ store, panelActive = true, onOpenSettings }) {
             }
           });
         },
-        onOpenBriefing: () => setBriefingOpen(true),
+        onOpenBriefing: () => openBriefingDrawer("briefing"),
+        onOpenPlan: () => openBriefingDrawer("plan"),
         onOpenTodos: () => setActiveTab("todos"),
         onGoMail: () => setActiveTab("mail"),
         onGoDrafts: showDrafts
@@ -14390,7 +14400,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
           onCreateKnowledge: isConnected ? (msg) => void handleCreateKnowledgeFromMessage(msg) : void 0,
           onCreateCommitment: isConnected ? (msg) => void handleCreateCommitmentFromMessage(msg) : void 0,
           briefingInsight,
-          onOpenBriefing: isConnected ? () => setBriefingOpen(true) : void 0,
+          onOpenBriefing: isConnected ? () => openBriefingDrawer("briefing") : void 0,
           senderDomain: entityShelf.senderDomain,
           entities: entityShelf.entities,
           entitiesTruncated: entityShelf.truncated,
@@ -14432,6 +14442,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       {
         open: briefingOpen,
         store,
+        initialMode: briefingInitialMode,
         onClose: () => setBriefingOpen(false),
         onOpenMessage: openMessageFromOtherView,
         onPlanChanged: () => setSyncVersion((v) => v + 1),

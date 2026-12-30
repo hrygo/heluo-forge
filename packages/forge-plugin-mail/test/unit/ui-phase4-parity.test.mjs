@@ -243,7 +243,8 @@ test('TodayWorkbench renders pending confirmations, plan capacity N/5, waiting c
 
   const todayText = collectText(renderer.toJSON());
   assert.ok(todayText.includes('待人工确认发送（1）'));
-  assert.ok(todayText.includes('今日已排期 1 / 5'));
+  assert.ok(todayText.includes('今日已承载 1 / 5'));
+  assert.equal(todayText.includes('今日已排期'), false);
   assert.ok(todayText.includes('最近规则重算：评估 12 封 · 变更 3 封'));
 
   const goConfirm = renderer.root.findAllByType('button').find((b) => collectText(b) === '前往确认');

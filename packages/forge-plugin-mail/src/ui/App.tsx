@@ -319,6 +319,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [filterMenuOpen, setFilterMenuOpen] = React.useState(false);
   const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React.useState('');
   const [briefingOpen, setBriefingOpen] = React.useState(false);
+  const [briefingInitialMode, setBriefingInitialMode] = React.useState<'briefing' | 'plan'>('briefing');
+  const openBriefingDrawer = React.useCallback((mode: 'briefing' | 'plan' = 'briefing') => {
+    setBriefingInitialMode(mode);
+    setBriefingOpen(true);
+  }, []);
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
   const [lightboxState, setLightboxState] = React.useState<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
@@ -1507,7 +1512,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setTodaySubTab(nav.todaySubTab);
       setTodaySubTabNonce((n) => n + 1);
     }
-    if (nav.openBriefing) setBriefingOpen(true);
+    if (nav.openBriefing) openBriefingDrawer('briefing');
     if (nav.openComposeNew) {
       setActiveTab('mail');
       void openDraftFor('new');
@@ -1811,7 +1816,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               className="fmail-btn fmail-btn-toolbar"
               aria-label="晨报摘要"
               title="晨报摘要"
-              onClick={() => setBriefingOpen(true)}
+              onClick={() => openBriefingDrawer('briefing')}
             >
               <IconBriefing size={14} />
               <span>晨报</span>
@@ -1936,7 +1941,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               }
             });
           }}
-          onOpenBriefing={() => setBriefingOpen(true)}
+          onOpenBriefing={() => openBriefingDrawer('briefing')}
+          onOpenPlan={() => openBriefingDrawer('plan')}
           onOpenTodos={() => setActiveTab('todos')}
           onGoMail={() => setActiveTab('mail')}
           onGoDrafts={showDrafts}
@@ -2329,7 +2335,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onCreateKnowledge={isConnected ? ((msg) => void handleCreateKnowledgeFromMessage(msg)) : undefined}
             onCreateCommitment={isConnected ? ((msg) => void handleCreateCommitmentFromMessage(msg)) : undefined}
             briefingInsight={briefingInsight}
-            onOpenBriefing={isConnected ? (() => setBriefingOpen(true)) : undefined}
+            onOpenBriefing={isConnected ? (() => openBriefingDrawer('briefing')) : undefined}
             senderDomain={entityShelf.senderDomain}
             entities={entityShelf.entities}
             entitiesTruncated={entityShelf.truncated}
@@ -2371,6 +2377,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       <BriefingDrawer
         open={briefingOpen}
         store={store}
+        initialMode={briefingInitialMode}
         onClose={() => setBriefingOpen(false)}
         onOpenMessage={openMessageFromOtherView}
         onPlanChanged={() => setSyncVersion((v) => v + 1)}
