@@ -198,7 +198,7 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
   return { priorityUnread, outstandingCommitments, relayBanner };
 }
 
-export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.now() }) {
+export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIso, nowMs = Date.now() }) {
   const unreadStats = queryInboxUnreadStats(db, accountId);
   const inboxUnread = unreadStats.inboxUnread;
   const unreadClean = inboxUnread;
@@ -223,6 +223,11 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
   const trimmed = q.trim();
   const params = [accountId];
   let where = "m.account_id = ? AND m.spam_state = 'clean' AND m.direction = 'inbound'";
+  if (filter === 'unread') {
+    where += ' AND m.is_read = 0';
+  } else if (filter === 'urgent') {
+    where += " AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')";
+  }
   if (trimmed !== '') {
     const pattern = `%${escapeSqlLike(trimmed)}%`;
     where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')";

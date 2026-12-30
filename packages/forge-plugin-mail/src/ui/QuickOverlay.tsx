@@ -42,17 +42,44 @@ const MAX_ITEMS_BY_TIER: Record<'normal' | 'compact' | 'minimal', number> = {
 };
 
 const QUICK_PROMPTS: Array<{ key: string; label: string; prompt: string; kind: 'prompt' | 'handoff_selected' }> = [
-  { key: '1', label: '梳理今日重点与待处理邮件', prompt: '请梳理我今天小原邮件的紧急与重要来信和待处理事项。', kind: 'prompt' },
-  { key: '2', label: '生成最近 24 小时未读晨报', prompt: '请读取小原邮件最近 24 小时的邮件晨报摘要并归纳风险与截止日。', kind: 'prompt' },
-  { key: '3', label: '核对外发派单回执进度', prompt: '请核对我小原邮件中等待他人回复的外发派单回执进度。', kind: 'prompt' },
-  { key: '4', label: '检索紧急与重要邮件', prompt: '请检索我小原邮件中的紧急与重要未处理邮件。', kind: 'prompt' },
-  { key: '5', label: '将选中邮件安全交接起草回复', prompt: '', kind: 'handoff_selected' },
+  { key: '1', label: '梳理今日重点', prompt: '请梳理我今天小原邮件的紧急与重要来信和待处理事项。', kind: 'prompt' },
+  { key: '2', label: '24 小时未读', prompt: '请读取小原邮件最近 24 小时的邮件晨报摘要并归纳风险与截止日。', kind: 'prompt' },
+  { key: '3', label: '核对外发回执', prompt: '请核对我小原邮件中等待他人回复的外发派单回执进度。', kind: 'prompt' },
+  { key: '4', label: '检索重要来信', prompt: '请检索我小原邮件中的紧急与重要未处理邮件。', kind: 'prompt' },
+  { key: '5', label: '帮我起草回复', prompt: '', kind: 'handoff_selected' },
 ];
+
+const TIER_LABELS: Record<'normal' | 'compact' | 'minimal', string> = {
+  normal: '常规密度',
+  compact: '紧凑密度',
+  minimal: '极简密度',
+};
 
 function formatTime(iso: string): string {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return '';
-  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const date = new Date(ts);
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()
+  ) {
+    return '昨天';
+  }
+  return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function avatarInitial(name: string): string {
+  const clean = name.trim();
+  return clean ? [...clean][0].toUpperCase() : '?';
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -73,6 +100,10 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [pinned, setPinned] = React.useState(false);
+  const [filterMode, setFilterMode] = React.useState<'all' | 'unread' | 'urgent'>('all');
+  const [windowHeight, setWindowHeight] = React.useState(() => (
+    typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760
+  ));
   const [query, setQuery] = React.useState('');
   const [debouncedQuery, setDebouncedQuery] = React.useState('');
   const [summary, setSummary] = React.useState<QuickSummarySnapshot | null>(null);
@@ -108,6 +139,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       setSummary(null);
       setQuery('');
       setDebouncedQuery('');
+      setFilterMode('all');
       setErrorText('');
       setActionNote('');
       setActionTarget(null);
@@ -135,7 +167,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     return () => window.clearTimeout(timer);
   }, [query, visible]);
 
-  const loadSummary = React.useCallback(async (q: string) => {
+  const loadSummary = React.useCallback(async (q: string, filter: 'all' | 'unread' | 'urgent' = filterMode) => {
     if (!isConnected || snap.offline) return;
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
@@ -144,9 +176,12 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     setLoading(true);
     setErrorText('');
     try {
+      const payload: Record<string, string> = {};
+      if (q) payload.q = q;
+      if (filter !== 'all') payload.filter = filter;
       const res = await store.apiFetch<QuickSummarySnapshot>('/quick-summary', {
         method: 'POST',
-        body: JSON.stringify(q ? { q } : {}),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
       if (controller.signal.aborted || seq !== reqSeqRef.current) return;
@@ -166,23 +201,34 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     } finally {
       if (seq === reqSeqRef.current) setLoading(false);
     }
-  }, [isConnected, snap.offline, store]);
+  }, [filterMode, isConnected, snap.offline, store]);
 
   React.useEffect(() => {
     if (!visible || !isConnected || snap.offline) return undefined;
-    void loadSummary(debouncedQuery);
+    void loadSummary(debouncedQuery, filterMode);
     const intervalMs = (summary?.counts.activeJobs ?? 0) > 0 ? 5_000 : 60_000;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      void loadSummary(debouncedQuery);
+      void loadSummary(debouncedQuery, filterMode);
     }, intervalMs);
     return () => {
       window.clearInterval(timer);
       fetchAbortRef.current?.abort();
     };
-  }, [debouncedQuery, isConnected, loadSummary, snap.offline, summary?.counts.activeJobs, visible]);
+  }, [debouncedQuery, filterMode, isConnected, loadSummary, snap.offline, summary?.counts.activeJobs, visible]);
 
-  const height = viewportHeight ?? (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
+  React.useEffect(() => {
+    if (viewportHeight !== undefined || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+      return undefined;
+    }
+    const onResize = () => {
+      if (Number.isFinite(window.innerHeight)) setWindowHeight(window.innerHeight);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [viewportHeight]);
+
+  const height = viewportHeight ?? windowHeight;
   const bannerCount = summary?.relayBanner ? 1 : 0;
   const layout = resolveQuickOverlayLayout(height, bannerCount);
   const presence = useAnimatedPresence(visible, { exitMs: 110, elementRef: layerRef });
@@ -387,7 +433,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         }
         return;
       }
-      if ((event.key === '/' && !isEditableTarget(event.target)) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f' && insideCard)) {
+      if ((event.key === '/' && !isEditableTarget(event.target)) || ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'f' && insideCard)) {
         event.preventDefault();
         searchRef.current?.focus();
         return;
@@ -451,16 +497,20 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const showMailZone = !isMinimal || minimalTab === 'mail';
   const showPromptZone = !isMinimal || minimalTab === 'prompts';
   const unreadClean = summary?.counts.inboxUnread ?? summary?.counts.unreadClean ?? 0;
+  const activeDrafts = summary?.counts.activeDrafts ?? 0;
   const priorityUnread = summary?.counts.priorityUnread ?? 0;
   const outstandingCommitments = summary?.counts.outstandingCommitments ?? 0;
-  const cardStyle: React.CSSProperties = anchorPos
-    ? {
-        position: 'fixed',
-        left: `${anchorPos.left}px`,
-        bottom: `${anchorPos.bottom}px`,
-        maxHeight: `${anchorPos.maxHeight}px`,
-      }
-    : { maxHeight: `${layout.maxHeight}px` };
+  const totalAvailableItems = summary?.items?.length ?? 0;
+  const cardStyle: React.CSSProperties = pinned
+    ? { maxHeight: `${layout.maxHeight}px` }
+    : (anchorPos
+      ? {
+          position: 'fixed',
+          left: `${anchorPos.left}px`,
+          bottom: `${anchorPos.bottom}px`,
+          maxHeight: `${anchorPos.maxHeight}px`,
+        }
+      : { maxHeight: `${layout.maxHeight}px` });
 
   return (
     <div
@@ -490,12 +540,18 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         <div className="fmail-quick-overlay-head">
           <div className="fmail-quick-head-left">
             <h3 className="fmail-quick-overlay-title"><IconMail size={14} /><span>小原邮件速览</span></h3>
-            {isConnected && summary && (unreadClean > 0 || priorityUnread > 0 || outstandingCommitments > 0) ? (
+            {pinned ? (
+              <span className="fmail-quick-pinned-badge">已固定右侧</span>
+            ) : null}
+            {!pinned && isConnected && summary && (unreadClean > 0 || activeDrafts > 0 || priorityUnread > 0 || outstandingCommitments > 0) ? (
               <div className="fmail-quick-metrics" aria-label="实时指标">
                 {unreadClean > 0 ? (
                   <span className="fmail-capsule-badge" title={`收件箱未读 ${unreadClean} 封`} aria-label={`收件箱未读 ${unreadClean} 封`}>
                     未读 {unreadClean}
                   </span>
+                ) : null}
+                {activeDrafts > 0 ? (
+                  <span className="fmail-capsule-badge" data-tone="draft">草稿 {activeDrafts}</span>
                 ) : null}
                 {priorityUnread > 0 ? (
                   <span className="fmail-capsule-badge fmail-capsule-badge-danger">重点 {priorityUnread}</span>
@@ -509,14 +565,15 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
           <div className="fmail-quick-overlay-tools">
             <button
               type="button"
-              className="fmail-quick-btn fmail-quick-btn-icon"
+              className="fmail-quick-btn fmail-quick-pin-btn"
               data-active={pinned ? 'true' : 'false'}
               aria-pressed={pinned}
               aria-label={pinned ? '取消固定速览' : '固定速览'}
-              title={pinned ? '已固定（P 取消）' : '固定（P）'}
+              title={pinned ? '已固定右侧（P 取消）' : '固定右侧（P）'}
               onClick={() => setPinned((prev) => !prev)}
             >
               <IconPin size={13} />
+              <span>{pinned ? '取消固定' : '固定'}</span>
             </button>
             {isConnected ? (
               <button
@@ -605,26 +662,78 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
               </div>
             ) : null}
 
-            {/* Zone 2A: briefingHeadline + search + metadata-only email list */}
+            {/* Zone 2A: briefingHeadline + filter/search + metadata-only email list */}
             {showMailZone ? (
               <div className="fmail-quick-zone-mail">
-                {summary?.briefingHeadline ? (
-                  <div className="fmail-quick-headline" data-testid="fmail-quick-headline">
-                    {summary.briefingHeadline}
+                {pinned ? (
+                  <div className="fmail-quick-filter-bar" role="tablist" aria-label="速览筛选">
+                    <div className="fmail-quick-filter-pills">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={filterMode === 'all'}
+                        className="fmail-quick-filter-pill"
+                        data-active={filterMode === 'all' ? 'true' : 'false'}
+                        onClick={() => setFilterMode('all')}
+                      >
+                        全部
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={filterMode === 'unread'}
+                        className="fmail-quick-filter-pill"
+                        data-active={filterMode === 'unread' ? 'true' : 'false'}
+                        onClick={() => setFilterMode('unread')}
+                      >
+                        未读{unreadClean > 0 ? ` ${unreadClean}` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={filterMode === 'urgent'}
+                        className="fmail-quick-filter-pill"
+                        data-active={filterMode === 'urgent' ? 'true' : 'false'}
+                        onClick={() => setFilterMode('urgent')}
+                      >
+                        紧急
+                      </button>
+                    </div>
+                    <span className="fmail-quick-sync-note">与工作台同步</span>
                   </div>
-                ) : null}
-                <div className="fmail-quick-search-wrap">
-                  <input
-                    ref={searchRef}
-                    type="search"
-                    className="fmail-quick-search"
-                    aria-label="搜索邮件主题或发件人"
-                    placeholder="筛选主题或发件人（/）"
-                    value={query}
-                    maxLength={64}
-                    onChange={(event) => setQuery(event.target.value)}
-                  />
-                </div>
+                ) : (
+                  <>
+                    {summary?.briefingHeadline ? (
+                      <div className="fmail-quick-headline" data-testid="fmail-quick-headline">
+                        <span className="fmail-quick-headline-text">{summary.briefingHeadline}</span>
+                        <button
+                          type="button"
+                          className="fmail-quick-headline-link"
+                          onClick={() => {
+                            store.requestNavigation?.({ view: 'mail' });
+                            store.openMailPanel?.();
+                            store.setQuickOverlayOpen?.(false);
+                          }}
+                        >
+                          进工作台 ↗
+                        </button>
+                      </div>
+                    ) : null}
+                    <div className="fmail-quick-search-wrap">
+                      <input
+                        ref={searchRef}
+                        type="search"
+                        className="fmail-quick-search"
+                        aria-label="搜索邮件主题或发件人"
+                        placeholder="搜索发件人或主题…"
+                        value={query}
+                        maxLength={64}
+                        onChange={(event) => setQuery(event.target.value)}
+                      />
+                      <kbd className="fmail-quick-kbd fmail-quick-search-kbd">⇧⌘F</kbd>
+                    </div>
+                  </>
+                )}
 
                 {errorText ? (
                   <div className="fmail-quick-empty" role="alert">{errorText}</div>
@@ -634,50 +743,56 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                   <div className="fmail-quick-empty">{query.trim() ? '未找到匹配邮件' : '暂无可展示邮件'}</div>
                 ) : (
                   <ul className="fmail-quick-list" role="list">
-                    {visibleItems.map((item, idx) => (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          className="fmail-quick-item"
-                          data-unread={item.isRead ? 'false' : 'true'}
-                          data-selected={idx === selectedIndex ? 'true' : 'false'}
-                          onClick={() => openItem(item)}
-                        >
-                          <span className="fmail-quick-item-head">
-                            <span className="fmail-quick-item-sender">
-                              {item.direction === 'outbound' ? (
-                                <span className="fmail-quick-replied">已发送</span>
-                              ) : null}
-                              {item.priority === 'P0' || item.priority === 'P1' ? (
-                                <span className="fmail-quick-prio" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
-                              ) : null}
-                              <span>
-                                {item.direction === 'outbound'
-                                  ? `致：${item.toSummary || '收件人'}`
-                                  : (item.from.name || item.from.email || '未知发件人')}
+                    {visibleItems.map((item, idx) => {
+                      const senderLabel = item.direction === 'outbound'
+                        ? `致：${item.toSummary || '收件人'}`
+                        : (item.from.name || item.from.email || '未知发件人');
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className="fmail-quick-item"
+                            data-unread={item.isRead ? 'false' : 'true'}
+                            data-selected={idx === selectedIndex ? 'true' : 'false'}
+                            onClick={() => openItem(item)}
+                          >
+                            <span className="fmail-quick-avatar" aria-hidden="true">
+                              {avatarInitial(item.direction === 'outbound' ? (item.toSummary || '收') : (item.from.name || item.from.email || '邮'))}
+                            </span>
+                            <span className="fmail-quick-item-content">
+                              <span className="fmail-quick-item-head">
+                                <span className="fmail-quick-item-subject">{item.subject || '（无主题）'}</span>
+                                <span className="fmail-quick-item-time">{formatTime(item.receivedAt)}</span>
+                              </span>
+                              <span className="fmail-quick-item-sub">
+                                <span className="fmail-quick-item-sender">
+                                  {item.hasAttachment ? (
+                                    <span className="fmail-quick-attach-icon" role="img" aria-label="含附件" title="含附件">
+                                      <IconPaperclip size={16} />
+                                    </span>
+                                  ) : null}
+                                  <span>{senderLabel}</span>
+                                  {item.direction === 'outbound' ? (
+                                    <span className="fmail-quick-replied">已发送</span>
+                                  ) : null}
+                                  {item.priority === 'P0' || item.priority === 'P1' ? (
+                                    <span className="fmail-quick-prio" data-prio={item.priority}>· {formatPriorityLabel(item.priority)}</span>
+                                  ) : null}
+                                  {item.replied ? <span className="fmail-quick-replied">已回复</span> : null}
+                                </span>
                               </span>
                             </span>
-                            <span className="fmail-quick-item-meta">
-                              {item.hasAttachment ? (
-                                <span className="fmail-quick-attach-icon" role="img" aria-label="含附件" title="含附件">
-                                  <IconPaperclip size={12} />
-                                </span>
-                              ) : null}
-                              {item.replied ? <span className="fmail-quick-replied">已回复</span> : null}
-                              <span>{formatTime(item.receivedAt)}</span>
-                            </span>
-                          </span>
-                          <span className="fmail-quick-item-subject">{item.subject || '（无主题）'}</span>
-                        </button>
-                      </li>
-                    ))}
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
             ) : null}
 
-            {/* Zone 2B: 5 quick-action prompt cards */}
-            {showPromptZone ? (
+            {/* Zone 2B: 5 quick-action prompt cards (hidden in compact pinned rail) */}
+            {!pinned && showPromptZone ? (
               <div className="fmail-quick-prompts" aria-label="快捷提问与安全交接">
                 {QUICK_PROMPTS.map((card) => (
                   <button
@@ -686,7 +801,6 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                     className="fmail-quick-prompt-btn"
                     onClick={() => void runQuickPrompt(card)}
                   >
-                    <kbd className="fmail-quick-kbd">{card.key}</kbd>
                     <span>{card.label}</span>
                   </button>
                 ))}
@@ -738,24 +852,42 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
               </div>
             ) : null}
 
-            {/* Zone 3: 5-view native Dock */}
-            <nav className="fmail-quick-dock" aria-label="邮件工作台快捷导航">
-              <button type="button" className="fmail-quick-dock-btn" title="收发箱（O）" onClick={() => triggerDockAction('O')}>
-                <IconInbox size={15} /><span>收发箱</span>
-              </button>
-              <button type="button" className="fmail-quick-dock-btn" title="写邮件（C）" onClick={() => triggerDockAction('C')}>
-                <IconCompose size={15} /><span>写邮件</span>
-              </button>
-              <button type="button" className="fmail-quick-dock-btn" title="草稿（D）" onClick={() => triggerDockAction('D')}>
-                <IconDrafts size={15} /><span>草稿</span>
-              </button>
-              <button type="button" className="fmail-quick-dock-btn" title="晨报（A）" onClick={() => triggerDockAction('A')}>
-                <IconBriefing size={15} /><span>晨报</span>
-              </button>
-              <button type="button" className="fmail-quick-dock-btn" title="知识规则（K）" onClick={() => triggerDockAction('K')}>
-                <IconBookRules size={15} /><span>知识规则</span>
-              </button>
-            </nav>
+            {/* Zone 3: Pinned footer or 5-view native Dock */}
+            {pinned ? (
+              <footer className="fmail-quick-pinned-footer">
+                <span className="fmail-quick-density-meta">
+                  {TIER_LABELS[layout.tier]} · 当前展示 {visibleItems.length} / {totalAvailableItems} 封
+                </span>
+                <button
+                  type="button"
+                  className="fmail-quick-headline-link"
+                  onClick={() => {
+                    store.requestNavigation?.({ view: 'mail' });
+                    store.openMailPanel?.();
+                  }}
+                >
+                  打开工作台 ↗
+                </button>
+              </footer>
+            ) : (
+              <nav className="fmail-quick-dock" aria-label="邮件工作台快捷导航">
+                <button type="button" className="fmail-quick-dock-btn" title="收发箱（O）" onClick={() => triggerDockAction('O')}>
+                  <IconInbox size={16} /><span>收发箱</span>
+                </button>
+                <button type="button" className="fmail-quick-dock-btn" title="写邮件（C）" onClick={() => triggerDockAction('C')}>
+                  <IconCompose size={16} /><span>写邮件</span>
+                </button>
+                <button type="button" className="fmail-quick-dock-btn" title="草稿（D）" onClick={() => triggerDockAction('D')}>
+                  <IconDrafts size={16} /><span>草稿</span>
+                </button>
+                <button type="button" className="fmail-quick-dock-btn" title="晨报（A）" onClick={() => triggerDockAction('A')}>
+                  <IconBriefing size={16} /><span>晨报</span>
+                </button>
+                <button type="button" className="fmail-quick-dock-btn" title="知识（K）" onClick={() => triggerDockAction('K')}>
+                  <IconBookRules size={16} /><span>知识</span>
+                </button>
+              </nav>
+            )}
           </>
         )}
       </div>

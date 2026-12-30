@@ -65,12 +65,36 @@
   background: var(--dsw-alias-state-idle-primary);
 }
 
+.fmail-capsule[data-state="unread"] {
+  background: var(--fmail-ref-chip-bg);
+  border-color: var(--fmail-ref-chip-border);
+}
+
 .fmail-capsule-dot[data-tone="ok"] {
   background: var(--dsw-alias-state-success-primary);
 }
 
 .fmail-capsule-dot[data-tone="warn"] {
   background: var(--dsw-alias-state-warn-primary);
+}
+
+.fmail-capsule-dot[data-tone="accent"] {
+  background: var(--dsw-alias-state-business-primary);
+}
+
+.fmail-capsule-state {
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.fmail-capsule-state[data-tone="warn"] {
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
+}
+
+.fmail-capsule-state[data-tone="accent"] {
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
 }
 
 .fmail-capsule-badge {
@@ -127,9 +151,99 @@
 }
 
 .fmail-quick-overlay-layer[data-pinned="true"] {
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: calc(var(--dsh-frame-overlay-top, 0px) + 18px) 20px 18px 20px;
   pointer-events: none;
   background: transparent;
   animation: none;
+}
+
+.fmail-quick-overlay-layer[data-pinned="true"] .fmail-quick-overlay-card {
+  width: min(356px, calc(100% - 32px));
+  transform-origin: top right;
+}
+
+.fmail-quick-pinned-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-ref-chip-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.fmail-quick-pin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.fmail-quick-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  flex-shrink: 0;
+}
+
+.fmail-quick-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fmail-quick-filter-pill {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.fmail-quick-filter-pill[data-active="true"] {
+  background: var(--fmail-ref-chip-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.fmail-quick-sync-note {
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.fmail-quick-pinned-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  flex-shrink: 0;
+}
+
+.fmail-quick-density-meta {
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .fmail-quick-handoff-box {
@@ -461,15 +575,99 @@
 }
 
 .fmail-quick-headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 12px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xxs-12);
+  flex-shrink: 0;
+}
+
+.fmail-quick-headline-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fmail-quick-headline-link {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fmail-quick-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.fmail-quick-search-kbd {
+  position: absolute;
+  right: 18px;
+  pointer-events: none;
+}
+
+.fmail-quick-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.fmail-quick-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
   flex-shrink: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--fmail-ref-chip-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+}
+
+.fmail-quick-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fmail-quick-item-time {
+  flex-shrink: 0;
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fmail-quick-item-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fmail-quick-meta-text {
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
 }
 
 .fmail-quick-item-sender,
@@ -512,9 +710,9 @@
 }
 
 .fmail-quick-prompts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
   padding: 8px 10px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-1);
@@ -523,35 +721,22 @@
 
 .fmail-quick-prompt-btn {
   box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  display: flex;
+  flex: 0 0 auto;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
   border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
+  border-radius: 999px;
+  corner-shape: round;
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
-  font: var(--dsw-font-xxs-12);
-  text-align: left;
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
-}
-
-.fmail-quick-prompt-btn > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fmail-quick-prompt-btn:last-of-type:nth-child(odd),
-.fmail-quick-action-note {
-  grid-column: 1 / -1;
 }
 
 .fmail-quick-prompt-btn:active:not(:disabled) {
@@ -559,6 +744,7 @@
 }
 
 .fmail-quick-action-note {
+  width: 100%;
   padding: 4px 6px;
   font: var(--dsw-font-xxxs-11);
   color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
@@ -581,27 +767,31 @@
 }
 
 .fmail-quick-dock {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: 38px;
+  padding: 0 8px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-layer-2);
   flex-shrink: 0;
 }
 
 .fmail-quick-dock-btn {
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  padding: 6px 2px;
+  gap: 4px;
+  flex: 1;
+  height: 28px;
+  padding: 0 4px;
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font: var(--dsw-font-xxxs-11);
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
@@ -635,12 +825,14 @@
   }
 
   .fmail-quick-prompts {
+    flex-wrap: nowrap;
+    overflow-x: auto;
     padding: 6px 8px;
-    gap: 3px;
+    gap: 4px;
   }
 
   .fmail-quick-prompt-btn {
-    padding: 4px 7px;
+    padding: 0 8px;
   }
 
   .fmail-quick-dock {

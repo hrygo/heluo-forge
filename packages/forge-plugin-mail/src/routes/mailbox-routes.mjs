@@ -53,7 +53,7 @@ export async function handleMailboxRoutes({
   // POST /quick-summary (pure metadata summary for conversation overlay)
   if (method === 'POST' && pathname === '/quick-summary') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['q']));
+    assertOnlyKeys(body, new Set(['q', 'filter']));
     let q = '';
     if (body.q !== undefined && body.q !== null) {
       if (typeof body.q !== 'string') {
@@ -64,10 +64,18 @@ export async function handleMailboxRoutes({
         throw new MailError('INVALID_INPUT', { details: { field: 'q' } });
       }
     }
+    let filter = 'all';
+    if (body.filter !== undefined && body.filter !== null) {
+      if (body.filter !== 'all' && body.filter !== 'unread' && body.filter !== 'urgent') {
+        throw new MailError('INVALID_INPUT', { details: { field: 'filter' } });
+      }
+      filter = body.filter;
+    }
     const nowMs = clock();
     writeJson(res, 200, queryQuickSummary(db, {
       accountId,
       q,
+      filter,
       nowIso: toIsoUtc(nowMs),
       nowMs,
     }));

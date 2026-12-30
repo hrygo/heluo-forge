@@ -140,10 +140,12 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
     return { ok: false, status: 404, code: 'NOT_FOUND' };
   });
 
-  // Capsule shows priorityUnread danger badge.
+  // Capsule stays synced with total unreadCount (priorityUnread stays in tooltip per F6).
   let capRenderer;
   await act(async () => { capRenderer = TestRenderer.create(React.createElement(exports.ComposerCapsule, { store })); });
-  assert.ok(capRenderer.root.findByProps({ className: 'fmail-capsule-badge fmail-capsule-badge-danger' }));
+  const capBadge = capRenderer.root.findByProps({ className: 'fmail-capsule-badge' });
+  assert.equal(collectText(capBadge.children), '5');
+  assert.ok(capRenderer.root.findByProps({ className: 'fmail-capsule-main' }).props.title.includes('重点未读 2 封'));
   await act(async () => { capRenderer.unmount(); });
 
   let renderer;
@@ -160,7 +162,7 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
   assert.ok(renderer.root.findByProps({ className: 'fmail-quick-attach-icon', role: 'img', 'aria-label': '含附件' }));
   assert.equal(text.includes('附件'), false);
   assert.ok(text.includes('已回复'));
-  assert.ok(text.includes('将选中邮件安全交接起草回复'));
+  assert.ok(text.includes('帮我起草回复'));
 
   // Dock C dispatches openComposeNew (test while overlay is open & pinned or before auto-close).
   const dockCompose = renderer.root.findAllByType('button').find((b) => collectText(b).includes('写邮件'));
@@ -174,7 +176,7 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
     renderer = TestRenderer.create(React.createElement(exports.QuickOverlay, { store, viewportHeight: 820 }));
   });
   await act(async () => { await Promise.resolve(); });
-  const card5 = renderer.root.findAllByType('button').find((b) => collectText(b).includes('将选中邮件安全交接起草回复'));
+  const card5 = renderer.root.findAllByType('button').find((b) => collectText(b).includes('帮我起草回复'));
   await act(async () => { card5.props.onClick(); });
   assert.ok(apiCalls.some((c) => c.path === '/messages/m_q1/handoff-draft' && c.method === 'POST'));
   assert.deepEqual(store.handoffs, ['SAFE_HANDOFF_DRAFT']);
