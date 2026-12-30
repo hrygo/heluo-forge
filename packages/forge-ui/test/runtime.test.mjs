@@ -13,6 +13,7 @@ const {
   NEXT_SESSION_HANDOFF_KEY,
   PluginErrorBoundary,
   RESERVED_HOST_COMBOS,
+  useFixedPopoverStyle,
   writeComposerDraft,
 } = await import('../src/runtime.ts');
 
@@ -286,4 +287,11 @@ test('PluginErrorBoundary isolates child render crashes and renders accessible d
   assert.match(fallbackHtml, /role="alert"/);
   assert.match(fallbackHtml, /模块加载失败，请重试/);
   assert.match(fallbackHtml, /Error: boom/);
+});
+
+test('useFixedPopoverStyle resolves individual selectors across compound DEFAULT_SCOPE_BOUNDARY mocks', () => {
+  assert.equal(typeof useFixedPopoverStyle, 'function');
+  const closed = useFixedPopoverStyle(false, { current: null });
+  assert.equal(closed.style, undefined);
+  assert.equal(closed.placement, 'bottom-left');
 });

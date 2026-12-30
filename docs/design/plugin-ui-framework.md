@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-043 |
 | 文档名称 | 小原 Work 插件统一 UI 框架与公共组件规范 |
-| 版本 | V1.0.1 |
+| 版本 | V1.1.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | 平台组（代拟） |
@@ -48,9 +48,9 @@ flowchart TB
     subgraph L1["L1 构建期静态 SDK：@heluo/forge-ui（devDependency，esbuild Tree-Shake 内联）"]
         UI_TOK["tokens / tokens.css<br/>双主题 WCAG AA 衍生层 + 1x DPI + 作用域隔离"]
         UI_ADP["primitives<br/>DSH 原语统一类型声明与安全降级适配"]
-        UI_PAT["patterns / patterns.css<br/>14 个企业高阶模式组件"]
-        UI_RT["runtime<br/>样式生命周期 / useHostTheme / 焦点 / IME 热键 / 单错误口 / 错误边界"]
-        UI_ENG["build & testing<br/>共享 esbuild 预设 + 8 项 CI 守卫"]
+        UI_PAT["patterns / patterns.css<br/>18 个企业高阶模式组件与完整样式闭合"]
+        UI_RT["runtime & jsx-runtime<br/>样式生命周期 / 主题 / 焦点 / 5 层 Esc 退栈 / P13 会话交接 / R7 草稿桥 / 宿主安全 JSX"]
+        UI_ENG["build & testing<br/>共享 esbuild 预设 + 8 项 CI 聚合守卫"]
     end
 
     subgraph L0["L0 DSH 原生运行时基座（Runtime External，零包体成本，零修改宿主）"]
@@ -87,7 +87,7 @@ flowchart TB
 
 ### 2.2 令牌分层与核心映射表
 
-宿主内插件样式**禁止**裸写 Hex、`rgb()`/`rgba()` 与废弃/伪造变量（品牌图形常量块除外，须在守卫中显式白名单剥离）。核心 `--fui-*` 令牌由 `packages/forge-ui/src/tokens.css` 在 `.fui-scope` / `[data-fui-scope]` 下统一提供：
+宿主内插件样式**禁止**裸写 Hex、`rgb()`/`rgba()` 与废弃/伪造变量（品牌图形常量块除外，须在守卫中显式白名单剥离）。核心 `--fui-*` 令牌由 `packages/forge-ui/src/tokens.css` 在 `.fui-scope` / `[data-fui-scope]` 下统一提供（与 `@heluo/forge-ui/tokens` 导出的 `FUI_SEMANTIC_TOKENS` 逐项 1:1 校验，且同时导出类型声明供 TypeScript 直接默认导入）：
 
 - **表面层**：`--fui-surface-base`（主画布）、`--fui-surface-recessed`（凹陷工具/侧栏）、`--fui-surface-subtle`（弱强调）、`--fui-surface-card`（内容/设置卡片）、`--fui-surface-hover`、`--fui-surface-active`、`--fui-surface-elevated`（浮层，配 `border: 0` + elevation）、`--fui-surface-skeleton`。
 - **文字层**：`--fui-ink-primary`、`--fui-ink-secondary`、`--fui-ink-tertiary`（`72% secondary + 28% tertiary`，双模式正文元数据达标）、`--fui-ink-muted`（仅大号/禁用/装饰）、`--fui-ink-on-primary`。
@@ -121,40 +121,50 @@ flowchart TB
 
 统一 TypeScript 声明与安全降级适配壳，涵盖 18 类高频原语，**禁止**插件各自重造：
 
-- **操作与表单**：`Button`（`primary|outline|ghost|toolbar`，`md: 36px/R12`、`sm: 28px/R8`）、`Input`、`Checkbox`、`Switch`、`InlineEditor`。每张卡片/弹窗最多 1 个 `primary`；只读值优先 `readOnly` 而非 `disabled`。
+- **操作与表单**：`Button`（`primary|outline|ghost|toolbar|danger`，`md: 36px/R12`、`sm: 28px/R8`）、`Input`、`Checkbox`、`Switch`、`InlineEditor`（内建受控编辑草稿与 IME `Enter`/`Escape` 守卫）。每张卡片/弹窗最多 1 个 `primary`；只读值优先 `readOnly` 而非 `disabled`。
 - **分类与切换**：`Tag`（只读 11px 胶囊）、`Pill`（24px 可选芯片）、`SegmentedControl`（2–4 互斥模式滑块）、`SegmentedTabs`（顶层内容切换页签）、`StateDot`、`ConnectionIndicator`。四类切换与徽章语义不得混用。
 - **浮层与弹窗**：`Modal`（配 `useModalLayer`）、`RiskConfirmation`、`Menu`/`MenuSurface`/`MenuGroup`、`Tooltip`、`HoverCard`/`HoverCardGroup`、`Toast`、`ImageLightbox`、`ZoomControls`。所有菜单须经 `Menu`/`MenuSurface`；弹窗初始聚焦优先 `data-modal-autofocus`（禁 React `autoFocus`）。
 - **内容与图标**：`DisclosureRow`、`MarkdownText`、`DetailDocument`、`CodeBlock`、`DiffBlock`、`JsonTree`、`PathLabel`、`FileTypeIcon`、`LinkIconMedium`、`ShortcutKeys`、`icons/*`。
 
-### 4.2 第二层：`@heluo/forge-ui/patterns`（14 个企业级高阶公共组件）
+### 4.2 第二层：`@heluo/forge-ui/patterns`（18 个企业级高阶公共组件）
+
+全部模式组件及原语离线降级的 `.fui-*` 类名由 `@heluo/forge-ui/patterns.css` 提供 100% 样式闭合（由单测静态断言零未样式化类名）：
 
 | 组件 | 核心职责与契约 |
 |---|---|
 | `PluginPageShell` | S1 顶层壳：挂 `data-fui-scope`、`container-type: inline-size`、框体安全区、拖拽顶栏、`UnifiedBannerSlot`、`PluginErrorBoundary` |
-| `SplitWorkbench` | 主从双栏工作台：`clamp(276px, 26cqi, 328px)` 列表 + `flex: 1` 详情，`<920px` 自动单栏钻取并保留返回与状态 |
-| `CanvasWorkbench` | 居中流式画布：`sm (760) / md (920) / lg (960)`，可选 `triagePane`（`>=820px` 内联，`<820px` 降级 `SideDrawer`） |
+| `SplitWorkbench` | 主从双栏工作台：`clamp(276px, 26cqi, 328px)` 列表 + `flex: 1` 详情，`<920px` 自动单栏钻取并保留返回栏与状态 |
+| `CanvasWorkbench` | 居中流式画布：`sm (760) / md (920) / lg (960)`，可选 `triagePane`（`>=820px` 内联，`<820px` 自动降级为 `SideDrawer`） |
 | `SubToolbar` | 固定 `40px` 次级工具栏，支持 `leading` / `trailing` 及批量选择态 `batchBar` 原地互斥替换不增高 |
 | `FilterPopover` | 紧凑筛选浮层触发钮：`activeCount > 0` 高亮显示计数角标与一键清除 `×` 钮，支持外部点击/`Esc` 退栈 |
 | `SideDrawer` | 统一右侧滑出抽屉（`default` `340–440px` / `wide` `360–620px`），`z-index: var(--fui-z-drawer)`，内建 `useModalFocus` 与离页 `dirtyGuard` |
 | `UnifiedBannerSlot` | 单槽通知仲裁器：`P1 阻断/认证 > P2 失败 > P3 降级 > P4 轻提示`，多条折叠为 `+N` 队列切换，杜绝横幅堆叠 |
-| `WorkspaceState` | 6 态统一反馈容器（`loading`/`empty`/`error`/`degraded`/`auth-required`/`unavailable`），报错保留旧数据、`requestId` 收进折叠诊断 |
+| `WorkspaceState` | 6 态统一反馈容器（`loading`/`empty`/`error`/`degraded`/`auth-required`/`unavailable`），`empty` 采用 `0.5px dashed` 克制卡片，报错保留旧数据、`requestId` 收进折叠诊断 |
+| `SkeletonList` | 同构行骨架列表（`--dsw-alias-bg-skeleton` + `fui-skeleton-pulse`，`prefers-reduced-motion` 下自动静止），避免全页大旋转圈 |
 | `CountText` | 诚实计数原语：`{ scope: 'loaded' \| 'matching' \| 'total', value: number \| null, unit }`，`tabular-nums`，`value == null` 显式显示「数量未知」，绝不伪造 `0` |
 | `StatusPill` / `AvatarBadge` | 双主题 AA 达标状态胶囊（`--fui-ink-*` + `--fui-tint-*`）；确定性 6 色圆形联系人头像（`corner-shape: round`） |
-| `C3ConfirmModal` | C3 高危确认门禁（R7）：结构化呈现动作/影响范围/来源目标/确认人，可选显式勾选解锁，初始焦点落「取消」，提交锁定防重，`unknown` 诚实待核验 |
+| `MetricInlineStrip` | 单行紧凑数值指标条（`tabular-nums` + 语义强调态，`null` 诚实展示 `—`，替代首屏全 `0` 统计大卡） |
+| `FloatingBatchBar` | 底部居中悬浮多选动作岛（`border: 0` + `--fui-elevation-prominent`，显示已选计数、动作组与一键清空） |
+| `ActionToast` | 应用级瞬态反馈与一步撤销条（对 `'pending'` 态自动静默抑制，严守 S6 红线） |
+| `C3ConfirmModal` | C3 高危确认门禁（R7）：结构化呈现动作/影响范围/来源目标/确认人（`confirmer`），可选显式勾选解锁，初始焦点落「取消」，提交锁定防重，`unknown` 诚实待核验 |
 | `SettingsCard` / `DiagnosticDrawer` | S3 标准 `R20 + 0.5px` 设置卡；默认折叠 `<details>` 脱敏诊断抽屉 |
-| `SandboxedHtmlFrame` | 不可信 HTML `srcdoc` 沙箱阅读器：实时同步 `useHostTheme()`，支持「跟随主题 / 浅色纸面 / 深色纸面」对称切换 |
+| `SandboxedHtmlFrame` | 不可信 HTML `srcdoc` 沙箱阅读器：支持完整文档与 HTML 片段自动包裹、实时同步 `useHostTheme()` 及「跟随主题 / 浅色纸面 / 深色纸面」对称切换 |
 | `ComposerCapsule` / `QuickOverlay` | S4 对话分体胶囊 + 非阻塞 Pin 浮层（内置 `resolveQuickOverlayLayout(availableHeight, bannerCount)` 三档高度预算引擎） |
 
-### 4.3 第三层：`@heluo/forge-ui/runtime`
+### 4.3 第三层：`@heluo/forge-ui/runtime` 与 `@heluo/forge-ui/jsx-runtime`
 
 | 导出 | 职责 |
 |---|---|
 | `injectPluginStyles(pluginId, styleKey, cssText)` | 单实例 `<style data-plugin="..." data-plugin-css="...">` 注入，仅创建者返回可调用 `dispose()`（杜绝卸载泄漏与双挂载误删） |
 | `detectHostTheme()` / `useHostTheme()` | 观测 `document.body[data-ds-dark-theme]`（`MutationObserver`）+ `prefers-color-scheme` 兜底，零 RGB 亮度猜测 |
-| `useModalFocus(active, containerRef, initialFocusRef, onEscape)` | 模态/抽屉焦点圈定、`Escape` 关闭与触发控件焦点归还（兼容无 `HTMLElement` 的 Node 测试沙箱） |
-| `useScopedHotkeys(bindings, options)` | 作用域热键绑定：强制 `isComposing`/`keyCode === 229` IME 守卫、放行可编辑控件、拒绝劫持宿主保留键（`Mod+K`/`Mod+B`）、支持 5 层 `Esc` 退栈 |
+| `useModalFocus(active, containerRef, initialFocusRef, onEscape)` | 模态/抽屉焦点圈定（支持 `initialFocusRef` 与 `[data-modal-autofocus]`）、`Escape` 关闭与触发控件焦点归还（兼容无 `HTMLElement` 的 Node 测试沙箱） |
+| `useAnimatedPresence` / `useFixedPopoverStyle` / `useInlineConfirm` | 受控进退场生命周期；视口/插件根（`.fui-scope`、`[data-fui-scope]` 或自定义 `boundarySelector`）防裁剪定位；内联二次确认态 |
+| `RESERVED_HOST_COMBOS` / `useScopedHotkeys` / `createEscapeStack` / `useEscapeLayer` | 作用域热键绑定：强制 `isComposing`/`keyCode === 229` IME 守卫、放行可编辑控件、拒绝抢占 `@`/`/`/`Mod+K`/`Mod+B`；内建 5 层优先级 `Esc` 退栈协调器 |
+| `createSessionHandoffStore(options)` | `ENG-003 P13` 跨新会话来源子页面定位承接存储：通用透传任意子工作区路由载荷与待发送提示，覆盖显式 `sessionId` 与 `__next__` 双通道及 TTL 自动过期 |
+| `writeComposerDraft(face, text, options)` | `R7` 仅预填对话输入框草稿辅助：兼容多种宿主输入句柄并在无会话时自动回退剪贴板，绝不自动提交发送 |
 | `createSingleErrorReader(errorMap, fallback)` | `ENG-003 P5` 单一错误解包口：映射已知业务错误码，保留 `TypeError`/`ReferenceError` 等真实代码异常可见 |
 | `PluginErrorBoundary` | 插件槽位根节点错误边界：崩溃隔离不拖垮宿主，提供自然语言提示、重试与折叠诊断 |
+| `@heluo/forge-ui/jsx-runtime`（`Fragment` / `jsx` / `jsxs` / `jsxDEV`） | 宿主安全 JSX 运行时：将编译器静态 `children` 数组变参展开至宿主单例 `React.createElement`，不绑定 React 18/19 私有内部符号 |
 
 ## 5. 全局层级（Z-Index）、无障碍与文案规范
 
@@ -177,22 +187,21 @@ flowchart TB
 ## 6. 全局静态注册表、共享构建预设与 8 项 CI 守卫
 
 1. **全局 UI 注册表（`scripts/lib/ui-registry.mjs` + `tests/ui-registry.test.mjs`）**：登记仓库全部 14 个带 UI 的包，校验 `settings.section` 唯一 `id`/`order`（`-10` `forge-iam`、`-5` `forge-my-stats`、`10` `forge-models`、`25` `skills-manager`、`26` `forge-experts`、`29` `devops-readiness`、`30` `forge-engineering`、`50` `gitee`、`55` `xiaoyuan`、`56` `forge-docs`、`58` `forge-mail`、`60` `devops`）、必配 `settings.section.icon`、`sidebar.panellist` 唯一 `id`/`order`（`2/3/20/25/30`）、`cssPrefixes` 基线登记与新增零撞名，以及所有 `document.head` `<style>` 注入必须具备 disposer 清理。
-2. **共享构建预设（`@heluo/forge-ui/build`）**：导出 `DSH_PLATFORM_EXTERNALS`、`normalizeBuildOutput`、`rewriteWebkitBackdropFallback`、`collectThirdPartyNotices`、`buildPluginClientBundle`、`checkGeneratedArtifacts`，消除各包复制粘贴构建脚本与自定义 JSX shim 漂移。
-3. **8 项可失败自动化守卫（`@heluo/forge-ui/testing`）**：
-   - `assertLiveDswTokens`：仅允许实测活跃 `--dsw-*` / `--dsh-*` / `--fui-*` 变量；
+2. **共享构建预设（`@heluo/forge-ui/build`）**：导出 `DSH_PLATFORM_EXTERNALS`、`DEFAULT_JSX_RUNTIME_PATH`（支持 `jsxRuntimePath: true` 直接内联 `@heluo/forge-ui/jsx-runtime`）、`normalizeBuildOutput`（跨工作区软链与独立检出字节一致）、`sanitizeBundledDigitRuns`、`rewriteWebkitBackdropFallback`、`collectThirdPartyNotices`（穿透 `build/esm` 嵌套子清单提取根包许可证并脱敏作者邮箱）、`buildPluginClientBundle`（支持 `minifyWhitespace`）、`publishStagedDir`（原子同级换目录与异常回滚）与 `checkGeneratedArtifacts`，彻底消除各包复制粘贴构建脚本、许可证采集器与自定义 JSX shim 漂移。
+3. **8 项可失败自动化守卫与一键聚合运行器（`@heluo/forge-ui/testing`）**：提供 `runForgeUiDesignGuards` 一次性聚合执行以下 8 项校验（亦可按需单调）：
+   - `assertLiveDswTokens`：仅允许实测活跃 `--dsw-*` / `--dsh-*` / `--fui-*` / `--dsw-static-*` 及显式声明的插件私有前缀变量；
    - `assertZeroBareColors`：剥离注释与登记品牌白名单后零 Hex、零 `rgb()`/`rgba()`；
-   - `assertDualThemeWcagContrast`：基于真实 DSH 亮/暗 sRGB 色板与 Alpha 合成校验文字 `>= 4.5:1`、控件 `>= 3:1` 及浅色相邻表面分离；
-   - `assertGeometryAndElevation`：校验 `50%`/`999px`/`9999px` 配对 `corner-shape: round`、禁止中性 `border` 叠 `--dsw-elevation-*`、禁止 `100vw`/`100vh`/`100dvh`；
+   - `assertDualThemeWcagContrast`：隔离 `@media` 覆盖后基于真实 DSH 亮/暗 sRGB 色板与 Alpha 合成校验文字 `>= 4.5:1`、控件 `>= 3:1` 及浅色相邻表面分离；
+   - `assertGeometryAndElevation`：校验 `50%`/`100%`/`999px`/`9999px` 配对 `corner-shape: round`、禁止中性 `border` 叠 `--dsw-elevation-*`、禁止 `100vw`/`100vh`/`100dvh`、禁止 `font-size: var(--dsw-font-*)`、可选禁止自绘 `::-webkit-scrollbar` 与功能字重 `> 500`；
    - `assertStyleLifecycleDisposal`：校验 `<style>` 注入具备清理路径；
-   - `assertHoverAndReducedMotion`：校验 scoped `prefers-reduced-motion` 与 `@media (hover: hover)`；
+   - `assertHoverAndReducedMotion`：校验 scoped `prefers-reduced-motion`（拦截无作用域 `*` 通配）与 `@media (hover: hover)`；
    - `assertAccessibilityAndIme`：禁止原生 `confirm`/`alert`/`prompt`，校验键盘 `Enter` 处理器含 IME 保护；
    - `assertNoTechnicalJargon`：校验主视图可见文案零黑名单内部术语。
+4. **Agent 协作与工程路由联动**：本规范与 [AGENTS.md §3.2 / §5](../../AGENTS.md#32-专项规范深潜入口) 及项目技能（`plan-forge-change`、`add-forge-plugin`、`implement-forge-integration`、`review-forge-pr`）保持双向静态链接闭环，由 `tests/skills-standard.test.mjs` 守护。
 
-## 7. 标杆映射：小原邮件（`@heluo/forge-plugin-mail`）
+## 7. 已落地标杆插件映射
 
-| 阶段 | 对接本框架方式 |
+| 标杆插件 | 对接本框架方式 |
 |---|---|
-| **Stage 1（已落地标杆）** | 以 `devDependencies` 引入 `@heluo/forge-ui`，复用 `@heluo/forge-ui/build`、`@heluo/forge-ui/runtime`（`injectPluginStyles` / `useHostTheme` / `useModalFocus` / `PluginErrorBoundary`）、`@heluo/forge-ui/tokens.css`（`data-fui-scope`）、`AvatarBadge`、`CountText` 与 `@heluo/forge-ui/testing` 共享门禁 |
-| **Stage 1.5（吸收 `dsh-mail`）** | 直接装配 `ComposerCapsule` + `QuickOverlay`（3 档高度预算 + Pin 穿透 + 零 DOM 爬虫） |
-| **Stage 2（每日晨报）** | 复用 `SideDrawer(wide)` + `MarkdownText` + `UnifiedBannerSlot` + `DisclosureRow` |
-| **Stage 3（今日工作台 / 知识 / 联动）** | 复用 `CanvasWorkbench` + `SegmentedTabs` + `SubToolbar` + `sidebar.right.pane.tab` + S5 实体卡片 |
+| **小原邮件（`@heluo/forge-plugin-mail`）** | 以 `devDependencies` 引入 `@heluo/forge-ui`，全面复用 `@heluo/forge-ui/build`（`buildPluginClientBundle` + `jsxRuntimePath: true` + `sanitizeBundledDigitRuns` + `collectThirdPartyNotices` + `publishStagedDir` + `checkGeneratedArtifacts`，零私有 JSX shim）、`@heluo/forge-ui/runtime`（`injectPluginStyles` / `useHostTheme` / `useModalFocus` / `PluginErrorBoundary`）、`@heluo/forge-ui/tokens.css`（`data-fui-scope`）、`AvatarBadge`、`CountText` 及 `@heluo/forge-ui/testing` 8 项自动化守卫 |
+| **小原会议（`@heluo/forge-plugin-meeting`）** | 以 `devDependencies` 引入 `@heluo/forge-ui`，主面板直接基于 `PluginPageShell`、`@heluo/forge-ui/tokens.css` + `patterns.css` 与 `runtime` 构建；构建期全量收敛至 `@heluo/forge-ui/build`（`minifyWhitespace: true` + `collectThirdPartyNotices` 嵌套 `socket.io-client` 许可证解析 + `publishStagedDir` + `checkGeneratedArtifacts`，零私有许可证脚本）并通过 8 项双主题 WCAG AA 与 P9 变异守卫 |

@@ -1,6 +1,5 @@
 import { build } from 'esbuild';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,14 +8,11 @@ import {
   buildPluginClientBundle,
   collectThirdPartyNotices,
   normalizeBuildOutput,
+  publishStagedDir,
+  sanitizeBundledDigitRuns,
 } from '@heluo/forge-ui/build';
 
 export const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-
-/** Break accidental 10+ digit literal runs in bundled vendor data tables if needed. */
-function sanitizeVendorText(text) {
-  return text.replace(/^(\s*var\s+\w+\s*=\s*["'][^"']*)(\d{10,})([^"']*["'])/gm, (_m, pre, digits, post) => `${pre}${digits.slice(0, 5)}" + "${digits.slice(5)}${post}`);
-}
 
 export async function buildPlugin(output = join(packageRoot, 'lib'), root = packageRoot) {
   const source = join(root, 'src');
@@ -56,16 +52,16 @@ export async function buildPlugin(output = join(packageRoot, 'lib'), root = pack
     legalComments: 'none',
     logLevel: 'silent',
   });
-  await writeFile(pinyinOut, sanitizeVendorText(normalizeBuildOutput(await readFile(pinyinOut, 'utf8'), { ts })));
+  await writeFile(pinyinOut, sanitizeBundledDigitRuns(normalizeBuildOutput(await readFile(pinyinOut, 'utf8'), { ts })));
 
-  // 3. Client bundle via shared @heluo/forge-ui/build preset -> single lib/client.js.
+  // 3. Client bundle via shared @heluo/forge-ui/build preset & built-in @heluo/forge-ui/jsx-runtime -> single lib/client.js.
   const clientOut = join(output, 'client.js');
   const clientBuild = await buildPluginClientBundle({
     root,
     pluginId: '@heluo/forge-plugin-mail',
     entry: join(source, 'client.ts'),
     outfile: clientOut,
-    jsxRuntimePath: join(source, 'client-jsx-runtime.ts'),
+    jsxRuntimePath: true,
     externals: ['@deepseek-ai/dsh-client-ui-primitives'],
     esbuild: { build },
     ts,
@@ -81,28 +77,10 @@ export async function buildPlugin(output = join(packageRoot, 'lib'), root = pack
 }
 
 export async function publishBuild() {
-  const stage = join(packageRoot, `.build-${randomUUID()}`);
-  const previous = join(packageRoot, `.build-backup-${randomUUID()}`);
-  const output = join(packageRoot, 'lib');
-  let moved = false;
-  try {
-    await buildPlugin(stage);
-    try {
-      await rename(output, previous);
-      moved = true;
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    try {
-      await rename(stage, output);
-    } catch (error) {
-      if (moved) await rename(previous, output);
-      throw error;
-    }
-    if (moved) await rm(previous, { recursive: true, force: true });
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+  await publishStagedDir({
+    buildFn: (stage) => buildPlugin(stage, packageRoot),
+    targetDir: join(packageRoot, 'lib'),
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

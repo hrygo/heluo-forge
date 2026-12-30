@@ -73,6 +73,9 @@ function normalizeDependencyIds(text, ts) {
 export function normalizeBuildOutput(text, options = {}) {
   const ts = options.ts ?? (options.root ? loadConsumerDeps(options.root).getTs() : null);
   let out = text.replace(/^\/\/ [^\r\n]*\/node_modules\/[^\r\n]*\r?\n/gm, '');
+  if (!options.keepForgeUiComments) {
+    out = out.replace(/^\/\/ [^\r\n]*(?:^|[/\\])forge-ui[/\\]src[/\\][^\r\n]*\r?\n/gm, '');
+  }
   out = out.replace(
     /^\/\/ (?:.*[/\\])?((?:src|packages[/\\][^/\\]+[/\\]src)[/\\][^/\\]+(?:[/\\][^/\\]+)*\.(?:tsx?|css))\r?$/gm,
     (_m, rel) => `// ${rel.replace(/\\/g, '/')}`,

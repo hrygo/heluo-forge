@@ -17,7 +17,10 @@
       "types": "./src/tokens.d.ts",
       "default": "./src/tokens.mjs"
     },
-    "./tokens.css": "./src/tokens.css",
+    "./tokens.css": {
+      "types": "./src/css-text.d.ts",
+      "default": "./src/tokens.css"
+    },
     "./primitives": {
       "types": "./src/primitives.d.ts",
       "default": "./src/primitives.ts"
@@ -26,7 +29,10 @@
       "types": "./src/patterns.d.ts",
       "default": "./src/patterns.tsx"
     },
-    "./patterns.css": "./src/patterns.css",
+    "./patterns.css": {
+      "types": "./src/css-text.d.ts",
+      "default": "./src/patterns.css"
+    },
     "./runtime": {
       "types": "./src/runtime.d.ts",
       "default": "./src/runtime.ts"

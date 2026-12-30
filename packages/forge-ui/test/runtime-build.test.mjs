@@ -37,11 +37,20 @@ test('rewriteWebkitBackdropFallback adds literal webkit fallback once', () => {
   assert.equal(rewriteWebkitBackdropFallback(once), once);
 });
 
-test('normalizeBuildOutput strips absolute node_modules comment paths and sanitizeBundledDigitRuns splits 10+ digit runs', () => {
-  const input = '// ../../node_modules/pkg/index.js\n// /abs/src/client.ts\nvar x = 1;\n';
-  const out = normalizeBuildOutput(input);
-  assert.ok(!out.includes('node_modules/pkg'));
-  assert.ok(out.includes('// src/client.ts'));
+test('normalizeBuildOutput strips node_modules and workspace forge-ui comments identically and sanitizeBundledDigitRuns splits 10+ digit runs', () => {
+  const fromNodeModules = '// ../../node_modules/@heluo/forge-ui/src/jsx-runtime.ts\n// ../../node_modules/pkg/index.js\n// /abs/src/client.ts\nvar x = 1;\n';
+  const fromWorkspace = '// ../forge-ui/src/jsx-runtime.ts\n// ../../node_modules/pkg/index.js\n// /abs/src/client.ts\nvar x = 1;\n';
+  const outNm = normalizeBuildOutput(fromNodeModules);
+  const outWs = normalizeBuildOutput(fromWorkspace);
+  assert.equal(outNm, outWs, 'workspace symlink and node_modules layouts must emit byte-identical output');
+  assert.ok(!outNm.includes('node_modules/pkg'));
+  assert.ok(!outNm.includes('jsx-runtime.ts'));
+  assert.ok(outNm.includes('// src/client.ts'));
+
+  for (const sheet of ['tokens.css', 'patterns.css']) {
+    const resolved = fileURLToPath(import.meta.resolve(`@heluo/forge-ui/${sheet}`));
+    assert.ok(resolved.endsWith(`src/${sheet}`), `expected ${sheet} export to resolve to src/${sheet}, got ${resolved}`);
+  }
 
   const vendorTable = '  var table = "abc123456789012xyz";';
   const sanitized = sanitizeBundledDigitRuns(vendorTable);

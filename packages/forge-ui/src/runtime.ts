@@ -338,7 +338,17 @@ function getParentAcrossShadow(node: Element | null): HTMLElement | null {
 
 function resolveClosestBoundary(el: HTMLElement, selector = DEFAULT_SCOPE_BOUNDARY): HTMLElement | null {
   if (typeof el.closest !== 'function') return null;
-  return el.closest(selector) as HTMLElement | null;
+  const direct = el.closest(selector) as HTMLElement | null;
+  if (direct) return direct;
+  if (selector.includes(',')) {
+    for (const part of selector.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const hit = el.closest(trimmed) as HTMLElement | null;
+      if (hit) return hit;
+    }
+  }
+  return null;
 }
 
 function resolveFixedContainingBlock(el: HTMLElement, selector = DEFAULT_SCOPE_BOUNDARY): HTMLElement | null {
