@@ -104,7 +104,15 @@ export function MailRightPane({ store }: MailRightPaneProps) {
       if (res.ok) {
         setDetail(res.data);
       } else {
-        setErrorText(res.code === 'NOT_FOUND' ? '未找到指定邮件。' : '加载邮件失败，请稍后重试。');
+        const isSessionExpired = res.code === 'SESSION_EXPIRED'
+          || (res.code === 'MAIL_NOT_BOUND' && res.details?.reason === 'session-expired');
+        setErrorText(
+          isSessionExpired
+            ? '邮箱会话已过期，请重新登录企业邮箱。'
+            : res.code === 'NOT_FOUND'
+              ? '未找到指定邮件。'
+              : '加载邮件失败，请稍后重试。',
+        );
       }
     } finally {
       if (mountedRef.current && seq === reqSeqRef.current) setLoading(false);

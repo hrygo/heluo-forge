@@ -745,7 +745,15 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         }
       } else {
         setDetail(null);
-        store.announce(res.code === 'NOT_FOUND' ? '邮件不存在或已不可访问' : '打开邮件失败，请稍后重试');
+        const isSessionExpired = res.code === 'SESSION_EXPIRED'
+          || (res.code === 'MAIL_NOT_BOUND' && res.details?.reason === 'session-expired');
+        store.announce(
+          isSessionExpired
+            ? '邮箱会话已过期，请重新登录企业邮箱'
+            : res.code === 'NOT_FOUND'
+              ? '邮件不存在或已不可访问'
+              : '打开邮件失败，请稍后重试',
+        );
       }
     } finally {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);

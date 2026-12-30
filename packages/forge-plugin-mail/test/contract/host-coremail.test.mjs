@@ -2075,3 +2075,157 @@ test('host-coremail: reset() aborts in-flight streamDownload IPC calls and remov
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('host-coremail: readMessage.jsp HTTP 500 or non-JSON 202 routes through canonical ping to recover or expire session without false-expiring live sessions', async () => {
+  const runCase = async ({ readResponse, pingResponse, silentAuthResult }) => {
+    const creds = makeMemoryCredentials();
+    const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+    let silentCalls = 0;
+    let readCalls = 0;
+    let pingCalls = 0;
+    const ipcClient = {
+      async authenticate({ mode }) {
+        if (mode === 'interactive') {
+          return {
+            ok: true,
+            sid: 'sid_initial',
+            cookieString: 'Coremail.sid=sid_initial',
+            auth: 'sid_initial',
+            finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_initial`,
+          };
+        }
+        silentCalls += 1;
+        return silentAuthResult;
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition() {},
+    };
+    const transport = createHostCoremailTransport({
+      config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+      sessionStore,
+      ipcClient,
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        const sid = parsed.searchParams.get('sid');
+        if (parsed.pathname === '/coremail/s/json' && func === 'user:getAttrs') {
+          return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (parsed.pathname === '/coremail/s/json' && func === 'mbox:listMessages') {
+          pingCalls += 1;
+          return pingResponse(sid);
+        }
+        if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') {
+          readCalls += 1;
+          return readResponse(sid, readCalls);
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    const auth = await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    assert.equal(auth.ok, true);
+    return {
+      transport,
+      stats: () => ({ silentCalls, readCalls, pingCalls }),
+    };
+  };
+
+  // A. Expired session causes XT5 readMessage.jsp HTTP 500 -> canonical ping confirms FA_INVALID_SESSION -> silent renewal replays and succeeds.
+  {
+    const { transport, stats } = await runCase({
+      readResponse: (sid) => {
+        if (sid === 'sid_initial') return new Response('Internal Server Error', { status: 500 });
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: { mail: { subject: 'Recovered', text: { content: 'Recovered body' } }, mailInfo: { flags: { read: true } } },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+      pingResponse: () => new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      }),
+      silentAuthResult: {
+        ok: true,
+        sid: 'sid_renewed',
+        cookieString: 'Coremail.sid=sid_renewed',
+        auth: 'sid_renewed',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_renewed`,
+      },
+    });
+    const detail = await transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_500_recover' });
+    assert.equal(detail.subject, 'Recovered');
+    assert.equal(detail.bodyText, 'Recovered body');
+    assert.deepEqual(stats(), { silentCalls: 1, readCalls: 2, pingCalls: 1 });
+  }
+
+  // B. Expired session causes XT5 readMessage.jsp HTTP 500 -> canonical ping confirms FA_INVALID_SESSION -> silent renewal returns AUTH_INTERACTIVE_REQUIRED -> throws SESSION_EXPIRED and clears memory session.
+  {
+    const { transport, stats } = await runCase({
+      readResponse: () => new Response('Internal Server Error', { status: 500 }),
+      pingResponse: () => new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      }),
+      silentAuthResult: { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' },
+    });
+    await assert.rejects(
+      () => transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_500_expire' }),
+      (err) => err?.code === 'SESSION_EXPIRED',
+    );
+    assert.deepEqual(stats(), { silentCalls: 1, readCalls: 1, pingCalls: 1 });
+    assert.deepEqual(await transport.ping({ accountId: `acc_${HASH}` }), { status: 'api-rejected', code: 'SESSION_EXPIRED' });
+  }
+
+  // C. Expired session causes XT5 readMessage.jsp HTTP 202 non-JSON XML -> canonical ping confirms FA_INVALID_SESSION -> recovers via silent renewal.
+  {
+    const { transport, stats } = await runCase({
+      readResponse: (sid) => {
+        if (sid === 'sid_initial') {
+          return new Response('<result><code>FA_INVALID_SESSION</code></result>', {
+            status: 202,
+            headers: { 'content-type': 'text/xml' },
+          });
+        }
+        return new Response(JSON.stringify({
+          code: 'S_OK',
+          var: { mail: { subject: 'XML Recovered', text: { content: 'Body after 202 xml' } }, mailInfo: {} },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+      pingResponse: () => new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+        status: 202,
+        headers: { 'content-type': 'application/json' },
+      }),
+      silentAuthResult: {
+        ok: true,
+        sid: 'sid_renewed_xml',
+        cookieString: 'Coremail.sid=sid_renewed_xml',
+        auth: 'sid_renewed_xml',
+        finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_renewed_xml`,
+      },
+    });
+    const detail = await transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_202_xml' });
+    assert.equal(detail.subject, 'XML Recovered');
+    assert.deepEqual(stats(), { silentCalls: 1, readCalls: 2, pingCalls: 1 });
+  }
+
+  // D. Negative guardrail: real server HTTP 500 on readMessage.jsp while session IS alive -> canonical ping returns S_OK -> throws TRANSPORT_UNAVAILABLE with zero silent renewals and session stays alive.
+  {
+    const { transport, stats } = await runCase({
+      readResponse: () => new Response('Server error for malformed message', { status: 500 }),
+      pingResponse: () => new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+      silentAuthResult: { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' },
+    });
+    await assert.rejects(
+      () => transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_500_alive' }),
+      (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+    );
+    assert.deepEqual(stats(), { silentCalls: 0, readCalls: 1, pingCalls: 1 });
+    assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
+  }
+});

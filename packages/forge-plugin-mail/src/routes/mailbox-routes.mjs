@@ -466,7 +466,12 @@ export async function handleMailboxRoutes({
       && transport?.capabilities?.available
       && typeof transport.readMessage === 'function'
     ) {
-      const detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
+      let detail = null;
+      try {
+        detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
+      } catch (err) {
+        if (needsBody || err?.code !== 'TRANSPORT_UNAVAILABLE') throw err;
+      }
       if (detail && typeof detail === 'object') {
         const nextAttachments = Array.isArray(detail.attachments)
           ? sanitizeAttachmentList(detail.attachments)

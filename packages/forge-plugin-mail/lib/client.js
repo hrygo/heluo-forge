@@ -12514,7 +12514,10 @@ function App({ store, panelActive = true, onOpenSettings }) {
         }
       } else {
         setDetail(null);
-        store.announce(res.code === "NOT_FOUND" ? "\u90AE\u4EF6\u4E0D\u5B58\u5728\u6216\u5DF2\u4E0D\u53EF\u8BBF\u95EE" : "\u6253\u5F00\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+        const isSessionExpired = res.code === "SESSION_EXPIRED" || res.code === "MAIL_NOT_BOUND" && res.details?.reason === "session-expired";
+        store.announce(
+          isSessionExpired ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1" : res.code === "NOT_FOUND" ? "\u90AE\u4EF6\u4E0D\u5B58\u5728\u6216\u5DF2\u4E0D\u53EF\u8BBF\u95EE" : "\u6253\u5F00\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"
+        );
       }
     } finally {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
@@ -15329,7 +15332,10 @@ function MailRightPane({ store }) {
       if (res.ok) {
         setDetail(res.data);
       } else {
-        setErrorText(res.code === "NOT_FOUND" ? "\u672A\u627E\u5230\u6307\u5B9A\u90AE\u4EF6\u3002" : "\u52A0\u8F7D\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+        const isSessionExpired = res.code === "SESSION_EXPIRED" || res.code === "MAIL_NOT_BOUND" && res.details?.reason === "session-expired";
+        setErrorText(
+          isSessionExpired ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1\u3002" : res.code === "NOT_FOUND" ? "\u672A\u627E\u5230\u6307\u5B9A\u90AE\u4EF6\u3002" : "\u52A0\u8F7D\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002"
+        );
       }
     } finally {
       if (mountedRef.current && seq === reqSeqRef.current) setLoading(false);
