@@ -16,6 +16,8 @@ import { hasHydratedBody, hydrateMessageBodyIfNeeded } from './message-hydration
 const DEFAULT_MAX_PER_SYNC = 20;
 const DEFAULT_MAX_QUEUE_SIZE = 100;
 const DEFAULT_START_DELAY_MS = 1000;
+const MAX_REMOTE_DELETED_PER_ACCOUNT = 2000;
+const MAX_FALLBACK_SCAN_LIMIT = 500;
 
 function isProgrammingError(error) {
   return error instanceof TypeError || error instanceof ReferenceError;
@@ -75,6 +77,22 @@ export function createBodyPrefetcher({
     return set;
   }
 
+  function markRemoteDeleted(accountId, messageId) {
+    if (disposed || typeof accountId !== 'string' || !accountId || typeof messageId !== 'string' || !messageId) return;
+    const set = getRemoteDeletedSet(accountId);
+    if (set.has(messageId)) return;
+    if (set.size >= MAX_REMOTE_DELETED_PER_ACCOUNT) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(messageId);
+  }
+
+  function isRemoteDeleted(accountId, messageId) {
+    if (typeof accountId !== 'string' || !accountId || typeof messageId !== 'string' || !messageId) return false;
+    return remoteDeletedByAccount.get(accountId)?.has(messageId) === true;
+  }
+
   function resolveWebmailOrigin() {
     try {
       const rawUrl = getMailConfig?.()?.webmailUrl;
@@ -125,6 +143,7 @@ export function createBodyPrefetcher({
     if (!accountId) return;
     accountEpochs.set(accountId, getAccountEpoch(accountId) + 1);
     dropAccountTasks(accountId);
+    remoteDeletedByAccount.delete(accountId);
     settleIdleIfDone();
   }
 
@@ -132,6 +151,7 @@ export function createBodyPrefetcher({
     globalEpoch += 1;
     pendingQueue.length = 0;
     queuedKeys.clear();
+    remoteDeletedByAccount.clear();
     clearScheduledTimer();
     settleIdleIfDone();
   }
@@ -163,14 +183,42 @@ export function createBodyPrefetcher({
       candidates.push(msgId);
     };
 
-    if (Array.isArray(messageIds)) {
+    if (Array.isArray(messageIds) && messageIds.length > 0) {
+      let checkUnhydratedStmt = null;
+      try {
+        checkUnhydratedStmt = db.prepare(
+          `SELECT 1 FROM mail_message
+           WHERE account_id = ? AND message_id = ?
+             AND spam_state = 'clean'
+             AND body_html_sanitized IS NULL
+             AND body_text IS NULL
+             AND server_mid IS NOT NULL
+             AND server_mid != ''`,
+        );
+      } catch (err) {
+        if (isProgrammingError(err)) throw err;
+        return 0;
+      }
       for (const id of messageIds) {
         if (candidates.length >= limit) break;
+        if (typeof id !== 'string' || id === '') continue;
+        if (seenCandidates.has(id) || deletedSet.has(id)) continue;
+        if (queuedKeys.has(`${accountId}\0${id}`)) continue;
+        try {
+          if (!checkUnhydratedStmt.get(accountId, id)) continue;
+        } catch (err) {
+          if (isProgrammingError(err)) throw err;
+          return 0;
+        }
         tryPushCandidate(id);
       }
     }
 
     if (candidates.length < limit) {
+      const scanLimit = Math.min(
+        MAX_FALLBACK_SCAN_LIMIT,
+        Math.max(limit * 2, limit + deletedSet.size + pendingQueue.length),
+      );
       try {
         const rows = db.prepare(
           `SELECT message_id
@@ -183,7 +231,7 @@ export function createBodyPrefetcher({
              AND server_mid != ''
            ORDER BY received_at DESC, message_id ASC
            LIMIT ?`,
-        ).all(accountId, limit * 2);
+        ).all(accountId, scanLimit);
         for (const r of rows) {
           if (candidates.length >= limit) break;
           tryPushCandidate(r.message_id);
@@ -252,21 +300,23 @@ export function createBodyPrefetcher({
         }
 
         try {
-          const { row: updated, bodyHydrated } = await hydrateMessageBodyIfNeeded({
+          const canStillCommit = () => (
+            !disposed
+            && task.runEpoch === globalEpoch
+            && task.epoch === getAccountEpoch(task.accountId)
+            && isAdmitted(task.accountId)
+          );
+          const { row: updated, bodyHydrated, aborted } = await hydrateMessageBodyIfNeeded({
             db,
             accountId: task.accountId,
             row,
             transport,
             webmailOrigin: resolveWebmailOrigin(),
             rethrowErrors: true,
+            shouldCommit: canStillCommit,
             clock,
           });
-          if (
-            disposed
-            || task.runEpoch !== globalEpoch
-            || task.epoch !== getAccountEpoch(task.accountId)
-            || !isAdmitted(task.accountId)
-          ) {
+          if (aborted || !canStillCommit()) {
             continue;
           }
           if (bodyHydrated && updated && updated.spam_state === 'clean') {
@@ -282,18 +332,23 @@ export function createBodyPrefetcher({
           }
         } catch (err) {
           if (isProgrammingError(err)) {
-            emitEvent({
-              type: 'body.prefetch.error',
-              classification: 'programming_error',
-              errorName: err.name,
-            });
+            if (!disposed) {
+              emitEvent({
+                type: 'body.prefetch.error',
+                classification: 'programming_error',
+                errorName: err.name,
+              });
+            }
             if (typeof onEvent !== 'function') throw err;
             dropAccountTasks(task.accountId);
             continue;
           }
+          if (disposed || task.runEpoch !== globalEpoch || task.epoch !== getAccountEpoch(task.accountId)) {
+            continue;
+          }
           const code = typeof err?.code === 'string' ? err.code : 'UNKNOWN';
           if (code === 'NOT_FOUND') {
-            getRemoteDeletedSet(task.accountId).add(task.messageId);
+            markRemoteDeleted(task.accountId, task.messageId);
             continue;
           }
           if (
@@ -331,6 +386,8 @@ export function createBodyPrefetcher({
 
   return {
     scheduleAfterSync,
+    markRemoteDeleted,
+    isRemoteDeleted,
     abortAccount,
     abortAll,
     dispose,

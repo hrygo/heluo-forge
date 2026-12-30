@@ -1991,7 +1991,12 @@ test('GET /messages/:id degrades cleanly to cached snippet with bodyUnavailableR
       : [],
     nextCursor: null,
   });
+  let readCalls = 0;
   transport.readMessage = async () => {
+    readCalls += 1;
+    throw Object.assign(new Error('deleted on cloud'), { code: 'NOT_FOUND', remoteNotFound: true });
+  };
+  transport.updateReadState = async () => {
     throw Object.assign(new Error('deleted on cloud'), { code: 'NOT_FOUND', remoteNotFound: true });
   };
   const mounted = apply(ctx, {
@@ -2015,6 +2020,30 @@ test('GET /messages/:id degrades cleanly to cached snippet with bodyUnavailableR
     assert.equal(resUncached.body.bodyUnavailableReason, 'remote_deleted');
     assert.equal(resUncached.body.bodyView.kind, 'text');
     assert.equal(resUncached.body.bodyView.text, 'Cached preview snippet');
+    assert.equal(readCalls, 1);
+
+    // Local-first: reopening a known cloud-deleted message skips redundant upstream readMessage calls.
+    const resUncachedAgain = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncached.id)}`);
+    assert.equal(resUncachedAgain.status, 200);
+    assert.equal(resUncachedAgain.body.bodyUnavailableReason, 'remote_deleted');
+    assert.equal(readCalls, 1);
+
+    // Local-first: mark-read and batch mark-read succeed locally when remote returns NOT_FOUND.
+    // Unread count was 2 in folder '1' (1 uncached unread + 0 cached unread -> wait: check initial folder unread count).
+    const beforeFolderUnread = (await invoke(mounted.handler, 'GET', '/folders')).body.inboxUnreadCount;
+    const markRes = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(uncached.id)}/read-state`, { isRead: true });
+    assert.equal(markRes.status, 200);
+    assert.equal(markRes.body.isRead, true);
+    assert.equal(markRes.body.remoteSynced, false);
+    assert.equal(markRes.body.inboxUnreadCount, Math.max(0, (beforeFolderUnread ?? 1) - 1));
+
+    const batchRes = await invoke(mounted.handler, 'POST', '/messages/batch', {
+      messageIds: [uncached.id],
+      action: 'mark_unread',
+    });
+    assert.equal(batchRes.status, 200);
+    assert.deepEqual(batchRes.body.succeeded, [uncached.id]);
+    assert.equal(batchRes.body.failed.length, 0);
 
     const resCached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cached.id)}`);
     assert.equal(resCached.status, 200);

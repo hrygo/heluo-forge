@@ -44,6 +44,7 @@ export async function handleMailboxRoutes({
   accountId,
   transport,
   attachmentStore = null,
+  bodyPrefetcher = null,
   syncAccountMailbox,
   getPolicy,
   getMailConfig,
@@ -381,20 +382,34 @@ export async function handleMailboxRoutes({
       'SELECT message_id, folder_id, server_mid, is_read FROM mail_message WHERE account_id = ? AND message_id = ?',
     ).get(accountId, messageId);
     if (!row) throw new MailError('NOT_FOUND');
-    if (
-      !transport?.capabilities?.available
-      || !transport.capabilities.supportsReadState
-      || typeof transport.updateReadState !== 'function'
-    ) {
-      throw new MailError('TRANSPORT_UNAVAILABLE');
-    }
     const changed = (row.is_read === 1) !== body.isRead;
-    if (changed) {
-      await transport.updateReadState({
-        accountId,
-        serverMid: row.server_mid,
-        isRead: body.isRead,
-      });
+    let remoteSynced = !changed;
+    const knownRemoteDeleted = bodyPrefetcher?.isRemoteDeleted?.(accountId, messageId) === true;
+    if (changed && row.server_mid && !knownRemoteDeleted) {
+      if (
+        !transport?.capabilities?.available
+        || !transport.capabilities.supportsReadState
+        || typeof transport.updateReadState !== 'function'
+      ) {
+        throw new MailError('TRANSPORT_UNAVAILABLE');
+      }
+      try {
+        await transport.updateReadState({
+          accountId,
+          serverMid: row.server_mid,
+          isRead: body.isRead,
+        });
+        remoteSynced = true;
+      } catch (err) {
+        if (err?.code === 'NOT_FOUND') {
+          bodyPrefetcher?.markRemoteDeleted?.(accountId, messageId);
+          remoteSynced = false;
+        } else {
+          throw err;
+        }
+      }
+    } else if (changed) {
+      remoteSynced = false;
     }
     const nowIso = toIsoUtc(clock());
     const result = withImmediateTransaction(db, () => {
@@ -429,6 +444,7 @@ export async function handleMailboxRoutes({
           ? Number(folderRow.unreadCount)
           : null,
         inboxUnreadCount: queryInboxUnreadCount(db, accountId),
+        remoteSynced,
       };
     });
     writeJson(res, 200, result);
@@ -460,9 +476,11 @@ export async function handleMailboxRoutes({
     } catch {
       webmailOrigin = '';
     }
-    let bodyUnavailableReason = null;
+    const knownRemoteDeleted = bodyPrefetcher?.isRemoteDeleted?.(accountId, messageId) === true;
+    let bodyUnavailableReason = knownRemoteDeleted && needsBody ? 'remote_deleted' : null;
     if (
-      (needsBody || needsRichUpgrade || needsAddressRepair || needsAttachments)
+      !knownRemoteDeleted
+      && (needsBody || needsRichUpgrade || needsAddressRepair || needsAttachments)
       && row.server_mid
       && transport?.capabilities?.available
       && typeof transport.readMessage === 'function'
@@ -473,6 +491,7 @@ export async function handleMailboxRoutes({
       } catch (err) {
         if (err?.code === 'SESSION_EXPIRED' || err?.code === 'AUTH_ACCOUNT_MISMATCH') throw err;
         if (err?.code === 'NOT_FOUND') {
+          bodyPrefetcher?.markRemoteDeleted?.(accountId, messageId);
           if (needsBody) bodyUnavailableReason = 'remote_deleted';
         } else if (needsBody || err?.code !== 'TRANSPORT_UNAVAILABLE') {
           throw err;
@@ -601,7 +620,9 @@ export async function handleMailboxRoutes({
       ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
       : { kind: 'text', text: row.body_text ?? (bodyUnavailableReason === 'remote_deleted' ? (row.snippet ?? '') : '') };
     const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
-    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0) {
+    const isRemoteDeleted = bodyUnavailableReason === 'remote_deleted'
+      || bodyPrefetcher?.isRemoteDeleted?.(accountId, messageId) === true;
+    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0 && !isRemoteDeleted) {
       attachmentStore.scheduleRegisterMessageAttachments({
         accountId,
         messageId: row.message_id,

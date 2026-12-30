@@ -2368,6 +2368,68 @@ test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attac
         (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
       );
     }
+
+    // 5. HTTP 200 JSON with `errorCode: 'FA_MAIL_NOT_FOUND'` (without `code`) maps to NOT_FOUND.
+    {
+      const creds = makeMemoryCredentials();
+      const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+      const fileActionCalls = [];
+      const ipcClient = {
+        async authenticate() {
+          return {
+            ok: true,
+            sid: 'sid_errcode',
+            cookieString: 'Coremail.sid=sid_errcode',
+            auth: 'sid_errcode',
+            finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_errcode`,
+          };
+        },
+        async abort() { return { ok: true }; },
+        async clearPartition() {},
+        async fileAction(req) {
+          fileActionCalls.push(req);
+          return { ok: true };
+        },
+      };
+      const transport = createHostCoremailTransport({
+        config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+        sessionStore,
+        ipcClient,
+        fetchImpl: async (url) => {
+          const parsed = new URL(String(url));
+          const func = parsed.searchParams.get('func');
+          if (parsed.pathname === '/coremail/s/json' && func === 'user:getAttrs') {
+            return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (parsed.pathname === '/coremail/s/json' && func === 'mbox:updateMessageInfos') {
+            return new Response(JSON.stringify({ result: 'error', errorCode: 'FA_MAIL_NOT_FOUND' }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      });
+      // Local-first: performFileAction succeeds with validated `acc_<16-hex>` even BEFORE memorySession exists.
+      const localOpen = await transport.performFileAction({
+        accountId: `acc_${HASH}`,
+        action: 'open',
+        relPath: 'aabbccdd/file.pdf',
+        suggestedName: 'file.pdf',
+      });
+      assert.equal(localOpen.ok, true);
+      assert.equal(fileActionCalls.length, 1);
+      assert.equal(fileActionCalls[0].accountHash, HASH);
+
+      await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+      await assert.rejects(
+        () => transport.updateReadState({ accountId: `acc_${HASH}`, serverMid: 'm_gone_200', isRead: true }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

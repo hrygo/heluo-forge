@@ -111,7 +111,7 @@ export async function downloadAttachmentsArchive({
   messageId: string;
   attachmentIds?: string[];
   suggestedName?: string;
-}): Promise<{ ok: true } | { ok: false; message: string }> {
+}): Promise<{ ok: true } | { ok: false; code?: string; message: string }> {
   const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/archive`;
   let res: Response;
   try {
@@ -149,7 +149,7 @@ export async function downloadAttachmentsArchive({
     if (reason === 'spam-blocked') {
       return { ok: false, message: '出于安全策略，已禁止打包下载该邮件附件。' };
     }
-    return { ok: false, message: formatDownloadErrorMessage(res.status, code) };
+    return { ok: false, code: code || (res.status === 404 ? 'NOT_FOUND' : undefined), message: formatDownloadErrorMessage(res.status, code) };
   }
   try {
     const blob = await res.blob();
@@ -435,8 +435,8 @@ export async function performAttachmentAction({
   confirmDangerous?: boolean;
 }): Promise<
   | { ok: true; cancelled?: boolean }
-  | { ok: false; reason: 'dangerous-confirm'; message: string }
-  | { ok: false; reason?: string; message: string }
+  | { ok: false; reason: 'dangerous-confirm'; code?: string; message: string }
+  | { ok: false; reason?: string; code?: string; message: string }
 > {
   const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/${action}`;
   const body = action === 'open' ? { confirmDangerous } : {};
@@ -476,9 +476,9 @@ export async function performAttachmentAction({
     return { ok: true, ...(typeof res.data?.cancelled === 'boolean' ? { cancelled: res.data.cancelled } : {}) };
   }
   if (res.status === 409 && res.details?.reason === 'dangerous-extension-confirm-required') {
-    return { ok: false, reason: 'dangerous-confirm', message: '此文件为可执行程序或脚本，请确认来源可信后再打开。' };
+    return { ok: false, reason: 'dangerous-confirm', code: res.code, message: '此文件为可执行程序或脚本，请确认来源可信后再打开。' };
   }
-  return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+  return { ok: false, code: res.code, message: formatDownloadErrorMessage(res.status, res.code) };
 }
 
 export async function prepareAttachmentDownload({
@@ -489,14 +489,14 @@ export async function prepareAttachmentDownload({
   store?: MailSharedStore;
   messageId: string;
   attachmentId: string;
-}): Promise<{ ok: true; cache: MailAttachmentCacheState | null } | { ok: false; message: string }> {
+}): Promise<{ ok: true; cache: MailAttachmentCacheState | null } | { ok: false; code?: string; message: string }> {
   const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/prepare`;
   if (store?.apiFetch) {
     const res = await store.apiFetch<{ attachment?: MailAttachmentMeta }>(path, {
       method: 'POST',
       body: JSON.stringify({ wait: false }),
     });
-    if (!res.ok) return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+    if (!res.ok) return { ok: false, code: res.code, message: formatDownloadErrorMessage(res.status, res.code) };
     return { ok: true, cache: res.data?.attachment?.cache ?? null };
   }
   try {
@@ -553,7 +553,7 @@ export async function downloadAttachmentSafely({
 }: {
   messageId: string;
   attachment: MailAttachmentMeta;
-}): Promise<{ ok: true } | { ok: false; message: string }> {
+}): Promise<{ ok: true } | { ok: false; code?: string; message: string }> {
   const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
   let res: Response;
   try {
@@ -570,7 +570,7 @@ export async function downloadAttachmentSafely({
     } catch {
       code = '';
     }
-    return { ok: false, message: formatDownloadErrorMessage(res.status, code) };
+    return { ok: false, code: code || (res.status === 404 ? 'NOT_FOUND' : undefined), message: formatDownloadErrorMessage(res.status, code) };
   }
   try {
     const blob = await res.blob();
@@ -615,6 +615,7 @@ export interface AttachmentLightboxProps {
   supportsNativeFileActions?: boolean;
   hostTheme?: 'light' | 'dark';
   onNotify?: (message: string) => void;
+  onCacheStale?: (messageId: string) => void;
   onClose: () => void;
 }
 
@@ -632,6 +633,7 @@ export function AttachmentLightbox({
   supportsNativeFileActions = false,
   hostTheme,
   onNotify,
+  onCacheStale,
   onClose,
 }: AttachmentLightboxProps) {
   const detectedTheme = useHostTheme();
@@ -640,6 +642,7 @@ export function AttachmentLightbox({
   const [loading, setLoading] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
   const [confirmDangerOpen, setConfirmDangerOpen] = React.useState(false);
+  const [remoteDeleted, setRemoteDeleted] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [loadingLabel, setLoadingLabel] = React.useState('正在安全加载预览…');
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
@@ -682,6 +685,7 @@ export function AttachmentLightbox({
     setLoadingLabel(attachment.cache?.status === 'ready' ? '正在安全加载预览…' : '正在准备本机附件并解析预览…');
     setDownloading(false);
     setConfirmDangerOpen(false);
+    setRemoteDeleted(attachment.cache?.status === 'failed' && attachment.cache?.errorCode === 'NOT_FOUND');
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
       activeObjectUrlRef.current = null;
@@ -769,6 +773,10 @@ export function AttachmentLightbox({
           }
           if (cancelled) return;
           if (!payload.ok) {
+            if (payload.code === 'NOT_FOUND' || payload.status === 404) {
+              setRemoteDeleted(true);
+            }
+            onCacheStale?.(messageId);
             setErrorText(formatDocumentPreviewError(payload.status, payload.code, payload.reason));
             return;
           }
@@ -818,13 +826,11 @@ export function AttachmentLightbox({
             code = '';
           }
           if (!cancelled) {
-            if (code === 'SESSION_EXPIRED' || res.status === 401) {
-              setErrorText('邮箱会话已过期，请重新登录后再预览。');
-            } else if (code === 'INVALID_INPUT' || res.status === 400) {
-              setErrorText('该附件受安全策略限制或超出大小上限，暂无法预览。');
-            } else {
-              setErrorText('暂无法预览该附件，请尝试保存到本机查看。');
+            if (code === 'NOT_FOUND' || res.status === 404) {
+              setRemoteDeleted(true);
             }
+            onCacheStale?.(messageId);
+            setErrorText(formatDocumentPreviewError(res.status, code));
           }
           return;
         }
@@ -896,6 +902,7 @@ export function AttachmentLightbox({
     setDocPreview(null);
     setActiveSheetIdx(0);
     setErrorText('');
+    setRemoteDeleted(false);
     setLoading(false);
   }, [presence.mounted]);
 
@@ -913,7 +920,7 @@ export function AttachmentLightbox({
   const nativeAvailable = supportsNativeFileActions || displayAttachment.cache?.nativeActionsAvailable === true;
 
   const handleDownload = async () => {
-    if (downloading || exceedsDownloadLimit || !attachment) return;
+    if (downloading || exceedsDownloadLimit || remoteDeleted || !attachment) return;
     setDownloading(true);
     try {
       if (nativeAvailable) {
@@ -923,12 +930,19 @@ export function AttachmentLightbox({
           attachmentId: attachment.id,
           action: 'save-as',
         });
-        if (!outcome.ok) setErrorText(outcome.message);
-        else if (!outcome.cancelled) onNotify?.('附件已保存到本机');
+        if (!outcome.ok) {
+          if (outcome.code === 'NOT_FOUND') setRemoteDeleted(true);
+          onCacheStale?.(displayMessageId);
+          setErrorText(outcome.message);
+        } else if (!outcome.cancelled) {
+          onNotify?.('附件已保存到本机');
+        }
         return;
       }
       const outcome = await downloadAttachmentSafely({ messageId: displayMessageId, attachment });
       if (!outcome.ok) {
+        if (outcome.code === 'NOT_FOUND') setRemoteDeleted(true);
+        onCacheStale?.(displayMessageId);
         setErrorText(outcome.message);
       }
     } finally {
@@ -937,7 +951,7 @@ export function AttachmentLightbox({
   };
 
   const handleOpenSystem = async (confirmed = false) => {
-    if (downloading || !attachment) return;
+    if (downloading || remoteDeleted || !attachment) return;
     if (attachment.cache?.dangerousOpen && !confirmed) {
       setConfirmDangerOpen(true);
       return;
@@ -952,8 +966,13 @@ export function AttachmentLightbox({
         confirmDangerous: confirmed,
       });
       if (!outcome.ok) {
-        if (outcome.reason === 'dangerous-confirm') setConfirmDangerOpen(true);
-        else setErrorText(outcome.message);
+        if (outcome.reason === 'dangerous-confirm') {
+          setConfirmDangerOpen(true);
+        } else {
+          if (outcome.code === 'NOT_FOUND') setRemoteDeleted(true);
+          onCacheStale?.(displayMessageId);
+          setErrorText(outcome.message);
+        }
       } else {
         setConfirmDangerOpen(false);
       }
@@ -963,7 +982,7 @@ export function AttachmentLightbox({
   };
 
   const handleReveal = async () => {
-    if (downloading || !attachment) return;
+    if (downloading || remoteDeleted || !attachment) return;
     setDownloading(true);
     try {
       const outcome = await performAttachmentAction({
@@ -972,7 +991,11 @@ export function AttachmentLightbox({
         attachmentId: attachment.id,
         action: 'reveal',
       });
-      if (!outcome.ok) setErrorText(outcome.message);
+      if (!outcome.ok) {
+        if (outcome.code === 'NOT_FOUND') setRemoteDeleted(true);
+        onCacheStale?.(displayMessageId);
+        setErrorText(outcome.message);
+      }
     } finally {
       setDownloading(false);
     }
@@ -1041,7 +1064,7 @@ export function AttachmentLightbox({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
-                  disabled={downloading || exceedsDownloadLimit || !attachment}
+                  disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
                   onClick={() => void handleOpenSystem(false)}
                 >
                   <IconExternalLink size={13} />
@@ -1050,7 +1073,7 @@ export function AttachmentLightbox({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
-                  disabled={downloading || exceedsDownloadLimit || !attachment}
+                  disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
                   onClick={() => void handleReveal()}
                 >
                   <IconFolder size={13} />
@@ -1061,8 +1084,8 @@ export function AttachmentLightbox({
             <button
               type="button"
               className="fmail-btn fmail-btn-compact"
-              disabled={downloading || exceedsDownloadLimit || !attachment}
-              title={exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : undefined}
+              disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
+              title={remoteDeleted ? '原附件在云端已删除且本机未缓存' : (exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : undefined)}
               onClick={() => void handleDownload()}
             >
               <IconDownload size={13} />

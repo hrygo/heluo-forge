@@ -329,8 +329,7 @@ export function createAttachmentStore({
   function supportsNativeFileActions() {
     const transport = getTransport?.();
     return Boolean(
-      transport?.capabilities?.available
-      && transport?.capabilities?.supportsNativeFileActions === true
+      transport?.capabilities?.supportsNativeFileActions === true
       && typeof transport?.performFileAction === 'function',
     );
   }
@@ -1173,8 +1172,7 @@ export function createAttachmentStore({
     }
     const transport = getTransport?.();
     if (
-      !transport?.capabilities?.available
-      || transport?.capabilities?.supportsNativeFileActions !== true
+      transport?.capabilities?.supportsNativeFileActions !== true
       || typeof transport?.performFileAction !== 'function'
     ) {
       throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'native-actions-unavailable' } });

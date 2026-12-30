@@ -348,14 +348,17 @@ function looksLikeLoginHtml(text, contentType) {
 
 function classifyJsonBody(data) {
   if (!data || typeof data !== 'object') return { status: 'health-inconclusive' };
-  if (data.code === 'S_OK') return { status: 'alive', data };
-  if (typeof data.code === 'string' && SESSION_REJECTION_CODES.has(data.code)) {
-    return { status: 'api-rejected', code: data.code };
+  const rawCode = typeof data.code === 'string'
+    ? data.code
+    : (typeof data.errorCode === 'string' ? data.errorCode : null);
+  if (rawCode === 'S_OK') return { status: 'alive', data };
+  if (rawCode && SESSION_REJECTION_CODES.has(rawCode)) {
+    return { status: 'api-rejected', code: rawCode };
   }
-  if (typeof data.code === 'string' && REMOTE_NOT_FOUND_CODES.has(data.code)) {
-    return { status: 'not-found', code: data.code };
+  if (rawCode && REMOTE_NOT_FOUND_CODES.has(rawCode)) {
+    return { status: 'not-found', code: rawCode };
   }
-  return { status: 'health-inconclusive', code: typeof data.code === 'string' ? data.code : null };
+  return { status: 'health-inconclusive', code: rawCode };
 }
 
 /**
@@ -1911,12 +1914,17 @@ export function createHostCoremailTransport({
       if (!effectiveSupportsNativeFileActions || !ipcClient || typeof ipcClient.fileAction !== 'function') {
         return { ok: false, code: 'FILE_UNAVAILABLE' };
       }
+      // Local-first: OS file actions operate strictly on already-downloaded local files
+      // under `mail-attachments/acc_<accountHash>/` (IAM admission is enforced by attachmentStore),
+      // so derive `accountHash` from the live session OR the validated `acc_<16-hex>` accountId.
       const session = resolveBoundSession({ accountId });
-      if (!session) {
+      const accountHash = session?.accountHash
+        ?? (/^acc_([0-9a-f]{16})$/u.exec(String(accountId ?? ''))?.[1] ?? null);
+      if (!accountHash) {
         return { ok: false, code: 'FILE_UNAVAILABLE' };
       }
       return ipcClient.fileAction({
-        accountHash: session.accountHash,
+        accountHash,
         action,
         relPath,
         suggestedName,

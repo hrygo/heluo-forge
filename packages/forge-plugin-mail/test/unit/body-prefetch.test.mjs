@@ -242,3 +242,143 @@ test('body-prefetch: sync returns immediately without awaiting readMessage, hydr
     closeMailDatabase(db);
   }
 });
+
+test('body-prefetch: abortAll and dispose+closeDB prevent in-flight writes and late events; repeat sync advances past hydrated rows and preserves FTS body', async () => {
+  // Part A: in-flight readMessage aborted by abortAll() or dispose() + closeMailDatabase() must NOT write SQLite or throw.
+  for (const mode of ['abortAll', 'disposeAndClose']) {
+    const db = openMailDatabase(':memory:');
+    seedAccountAndMessages(db, 'acc_pf_abort');
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
+         direction, is_read, spam_state, spam_source, spam_rule_version,
+         from_name, from_addr, to_json, cc_json, subject, sent_at, received_at,
+         snippet, body_text, body_html_sanitized, raw_headers_whitelist_json,
+         has_attachment, attachments_json, updated_at
+       ) VALUES ('acc_pf_abort', 'm_inflight', 1, 'sm_inflight', '1', NULL, 'inbound', 0, 'clean', 'folder_role', 'v1', 'A', ?, '[]', '[]', 'Inflight', NULL, '2026-12-30T01:00:00.000Z', 'S', NULL, NULL, '{}', 0, '[]', '2026-12-30T01:00:00.000Z')`,
+    ).run(addr('a'));
+    let startedResolve;
+    let releaseRead;
+    const started = new Promise((r) => { startedResolve = r; });
+    const events = [];
+    const prefetcher = createBodyPrefetcher({
+      db,
+      getTransport: () => ({
+        capabilities: { available: true },
+        async readMessage() {
+          startedResolve();
+          await new Promise((r) => { releaseRead = r; });
+          return { bodyText: 'SHOULD_NOT_COMMIT', bodyHtml: '<p>SHOULD_NOT_COMMIT</p>', attachments: [] };
+        },
+      }),
+      isIamActive: () => true,
+      onEvent: (e) => events.push(e),
+      startDelayMs: 0,
+      maxPerSync: 5,
+    });
+    prefetcher.scheduleAfterSync({ accountId: 'acc_pf_abort', messageIds: ['m_inflight'] });
+    await started;
+    if (mode === 'abortAll') {
+      prefetcher.abortAll();
+      releaseRead();
+      await prefetcher.waitForIdle();
+      const row = db.prepare('SELECT body_text, body_html_sanitized FROM mail_message WHERE message_id = ?').get('m_inflight');
+      assert.equal(row.body_text, null, 'abortAll must prevent in-flight DB commit');
+      assert.equal(row.body_html_sanitized, null);
+      prefetcher.dispose();
+      closeMailDatabase(db);
+    } else {
+      prefetcher.dispose();
+      closeMailDatabase(db);
+      releaseRead();
+      await prefetcher.waitForIdle();
+      assert.equal(events.length, 0, 'dispose must suppress late events after DB close');
+    }
+  }
+
+  // Part B: repeated sync advances past already-hydrated rows & > 2*maxPerSync remote-deleted rows, and preserves FTS body.
+  const db2 = openMailDatabase(':memory:');
+  seedAccountAndMessages(db2, 'acc_pf_prog');
+  const maxPerSync = 2;
+  const totalUncached = 7; // > 2 * maxPerSync
+  const deletedMids = new Set(['sm_p1', 'sm_p2', 'sm_p3', 'sm_p4', 'sm_p5']);
+  const syncItems = Array.from({ length: totalUncached }, (_, i) => ({
+    serverMid: `sm_p${i + 1}`,
+    folderId: '1',
+    fromName: `S${i + 1}`,
+    fromAddr: addr(`s${i + 1}`),
+    to: [addr('owner')],
+    cc: [],
+    subject: `Mail ${i + 1}`,
+    snippet: `Snip ${i + 1}`,
+    receivedAt: `2026-12-30T0${totalUncached - i}:00:00.000Z`,
+    isRead: false,
+    hasAttachment: false,
+    attachments: [],
+    headersWhitelist: {},
+    bodyText: null,
+    bodyHtml: null,
+  }));
+  const transport2 = {
+    capabilities: { available: true, supportsFolderRole: true },
+    async syncFolders() {
+      return { folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: totalUncached, totalCount: totalUncached }] };
+    },
+    async syncMessages() {
+      return { items: syncItems, nextCursor: null, total: totalUncached };
+    },
+    async readMessage({ serverMid }) {
+      if (deletedMids.has(serverMid)) {
+        throw Object.assign(new Error('deleted'), { code: 'NOT_FOUND', remoteNotFound: true });
+      }
+      return {
+        bodyText: `FULL_BODY_${serverMid}`,
+        bodyHtml: null,
+        attachments: [],
+      };
+    },
+  };
+  const prefetcher2 = createBodyPrefetcher({
+    db: db2,
+    getTransport: () => transport2,
+    isIamActive: () => true,
+    startDelayMs: 0,
+    maxPerSync,
+  });
+  try {
+    const runner = createSyncRunner({ db: db2, getTransport: () => transport2, bodyPrefetcher: prefetcher2 });
+    // Wave 1: hits sm_p1, sm_p2 (deleted).
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_prog' });
+    await prefetcher2.waitForIdle();
+    // Wave 2: skips deleted sm_p1/sm_p2, hits sm_p3/sm_p4.
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_prog' });
+    await prefetcher2.waitForIdle();
+    // Wave 3: skips deleted sm_p1..sm_p4, hits sm_p5 (deleted) and sm_p6 (hydrated!).
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_prog' });
+    await prefetcher2.waitForIdle();
+    // Wave 4: skips deleted sm_p1..sm_p5 and hydrated sm_p6, hydrates sm_p7!
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_prog' });
+    await prefetcher2.waitForIdle();
+
+    const p6 = db2.prepare('SELECT body_text FROM mail_message WHERE server_mid = ?').get('sm_p6');
+    const p7 = db2.prepare('SELECT body_text FROM mail_message WHERE server_mid = ?').get('sm_p7');
+    assert.equal(p6.body_text, 'FULL_BODY_sm_p6');
+    assert.equal(p7.body_text, 'FULL_BODY_sm_p7');
+
+    // Sync again with bodyText: null MUST preserve existing FTS body_text.
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_prog' });
+    const ftsHit = db2.prepare(
+      "SELECT COUNT(*) AS c FROM mail_message_fts WHERE mail_message_fts MATCH 'FULL_BODY_sm_p6'",
+    ).get();
+    assert.equal(Number(ftsHit.c), 1, 'incremental sync must preserve hydrated body text in FTS');
+
+    // abortAccount clears remoteDeleted memory.
+    const p1Row = db2.prepare('SELECT message_id FROM mail_message WHERE server_mid = ?').get('sm_p1');
+    assert.equal(prefetcher2.isRemoteDeleted('acc_pf_prog', p1Row.message_id), true);
+    prefetcher2.abortAccount('acc_pf_prog');
+    assert.equal(prefetcher2.isRemoteDeleted('acc_pf_prog', p1Row.message_id), false);
+  } finally {
+    prefetcher2.dispose();
+    closeMailDatabase(db2);
+  }
+});

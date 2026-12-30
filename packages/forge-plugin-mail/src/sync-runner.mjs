@@ -211,7 +211,7 @@ export function createSyncRunner({
 
         for (const { folder, msg } of syncedMessages) {
           const existing = db.prepare(
-            'SELECT message_id, ingest_seq FROM mail_message WHERE account_id = ? AND server_mid = ?',
+            'SELECT message_id, ingest_seq, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND server_mid = ?',
           ).get(accountId, String(msg.serverMid));
           const messageId = existing?.message_id ?? `msg_${randomUUID()}`;
           const ingestSeq = existing ? Number(existing.ingest_seq) : (nextSeq += 1);
@@ -278,6 +278,14 @@ export function createSyncRunner({
             selfEmails,
             nowIso,
           });
+          const incomingBodyText = typeof msg.bodyText === 'string' && msg.bodyText !== '' ? msg.bodyText : null;
+          const preservedBodyText = incomingBodyText ?? (typeof existing?.body_text === 'string' ? existing.body_text : '');
+          const hasLocalBody = Boolean(
+            incomingBodyText
+            || sanitizedHtml
+            || (typeof existing?.body_text === 'string' && existing.body_text !== '')
+            || (typeof existing?.body_html_sanitized === 'string' && existing.body_html_sanitized !== ''),
+          );
           syncMessageFtsRow(db, {
             account_id: accountId,
             message_id: messageId,
@@ -286,10 +294,12 @@ export function createSyncRunner({
             from_name: msg.fromName ? String(msg.fromName) : '',
             from_addr: msg.fromAddr ? String(msg.fromAddr).trim().toLowerCase() : '',
             snippet: String(msg.snippet ?? '').slice(0, 240),
-            body_text: typeof msg.bodyText === 'string' ? msg.bodyText : '',
+            body_text: preservedBodyText,
           });
           if (spam.spamState === 'clean') {
-            syncedCleanMessageIds.push(messageId);
+            if (!hasLocalBody) {
+              syncedCleanMessageIds.push(messageId);
+            }
             if (attachmentsArr.length > 0) {
               syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
             }

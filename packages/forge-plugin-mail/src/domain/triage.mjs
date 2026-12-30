@@ -190,16 +190,20 @@ export async function batchOperateMessages(db, {
     }
 
     const nextIsRead = action === 'mark_read';
-    try {
-      await transport.updateReadState({
-        accountId,
-        folderId: row.folder_id,
-        serverMid: row.server_mid,
-        isRead: nextIsRead,
-      });
-    } catch (err) {
-      failed.push({ id, code: err instanceof MailError ? err.code : 'TRANSPORT_UNAVAILABLE' });
-      continue;
+    if (row.server_mid) {
+      try {
+        await transport.updateReadState({
+          accountId,
+          folderId: row.folder_id,
+          serverMid: row.server_mid,
+          isRead: nextIsRead,
+        });
+      } catch (err) {
+        if (err?.code !== 'NOT_FOUND') {
+          failed.push({ id, code: err instanceof MailError ? err.code : (typeof err?.code === 'string' ? err.code : 'TRANSPORT_UNAVAILABLE') });
+          continue;
+        }
+      }
     }
     withImmediateTransaction(db, () => {
       const upd = db.prepare(

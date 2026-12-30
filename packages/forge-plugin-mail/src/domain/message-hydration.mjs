@@ -71,6 +71,7 @@ export async function hydrateMessageBodyIfNeeded({
   forceAddressCheck = false,
   forceRichUpgrade = false,
   rethrowErrors = false,
+  shouldCommit = null,
   clock = () => Date.now(),
 }) {
   if (!row || typeof row !== 'object') {
@@ -105,6 +106,13 @@ export async function hydrateMessageBodyIfNeeded({
   if (!detail || typeof detail !== 'object') {
     const hydrated = hasHydratedBody(row);
     return { row, bodyHydrated: hydrated, snippetOnly: !hydrated };
+  }
+
+  // Re-verify caller admission / epoch / DB lifecycle BEFORE committing to SQLite
+  // so aborted or torn-down background tasks never persist stale data or hit closed DBs.
+  if (typeof shouldCommit === 'function' && !shouldCommit()) {
+    const hydrated = hasHydratedBody(row);
+    return { row, bodyHydrated: hydrated, snippetOnly: !hydrated, aborted: true };
   }
 
   const nextAttachments = Array.isArray(detail.attachments)

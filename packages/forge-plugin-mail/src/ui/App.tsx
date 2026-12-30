@@ -2391,6 +2391,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         attachment={lightboxState?.attachment ?? null}
         supportsNativeFileActions={supportsNativeFileActions}
         onNotify={(msg) => store.announce(msg)}
+        onCacheStale={(msgId) => {
+          void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(msgId)}/attachments`)
+            .then((res) => {
+              if (!res.ok || !Array.isArray(res.data?.attachments)) return;
+              setDetail((prev) => (prev && prev.id === msgId ? { ...prev, attachments: res.data.attachments } : prev));
+            })
+            .catch(() => {});
+        }}
         onClose={() => setLightboxState(null)}
       />
 

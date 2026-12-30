@@ -4047,3 +4047,252 @@ test('Reader & AttachmentLightbox distinguish cloud-deleted NOT_FOUND from trans
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions and onCacheStale; offline Reader serves ready attachments & excludes NOT_FOUND from zip; live 404 refreshes chip; MailRightPane shows remote-deleted banner', async () => {
+  const prevFetch = globalThis.fetch;
+  const docStub = {
+    hidden: false,
+    body: { appendChild() {} },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, style: {}, textContent: '', click() {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub, {
+    fetch: async () => new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  let renderer = null;
+  try {
+    // 1. Image AttachmentLightbox 404 NOT_FOUND -> unified wording, disabled action buttons, onCacheStale invoked.
+    const staleCalls = [];
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        messageId: 'm_img_404',
+        attachment: {
+          id: 'img1',
+          fileName: 'gone.png',
+          mimeType: 'image/png',
+          byteSize: 4096,
+          isInline: false,
+          kind: 'attachment',
+        },
+        supportsNativeFileActions: true,
+        onCacheStale: (id) => staleCalls.push(id),
+        onClose() {},
+      }));
+      await settle();
+    });
+    const imgJson = JSON.stringify(renderer.toJSON());
+    assert.ok(imgJson.includes('该邮件或附件在云端已删除或移动，无法从服务器下载'));
+    assert.deepEqual(staleCalls, ['m_img_404']);
+    const actionBtns = renderer.root.findAllByType('button').filter((b) => ['打开', '在文件夹中显示', '另存为'].some((lbl) => buttonText(b.props.children).includes(lbl)));
+    assert.equal(actionBtns.length, 3);
+    assert.ok(actionBtns.every((b) => b.props.disabled === true), 'all lightbox file/download buttons must disable on 404 NOT_FOUND');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 2. Reader with supportsAttachmentDownload=false still serves local `ready` attachments and excludes NOT_FOUND from zip.
+    const cacheRefreshCalls = [];
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Reader, {
+        store: {
+          async apiFetch(path) {
+            if (path.endsWith('/attachments')) {
+              cacheRefreshCalls.push(path);
+              return {
+                ok: true,
+                status: 200,
+                data: {
+                  attachments: [
+                    {
+                      id: 'p1',
+                      fileName: 'pending.pdf',
+                      mimeType: 'application/pdf',
+                      byteSize: 1024,
+                      isInline: false,
+                      kind: 'attachment',
+                      cache: { status: 'failed', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: 'NOT_FOUND', manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+                    },
+                  ],
+                },
+              };
+            }
+            return { ok: false, status: 404, code: 'NOT_FOUND' };
+          },
+          announce() {},
+        },
+        message: {
+          id: 'm_lf_ui',
+          folderId: '1',
+          spamState: 'clean',
+          isRead: true,
+          from: { name: 'Alice', email: addr('alice') },
+          to: [addr('owner')],
+          cc: [],
+          subject: '离线本地优先测试',
+          receivedAt: '2026-12-30T00:00:00.000Z',
+          bodyView: { kind: 'text', text: '本地正文' },
+          hasAttachment: true,
+          attachments: [
+            {
+              id: 'r1',
+              fileName: 'ready1.pdf',
+              mimeType: 'application/pdf',
+              byteSize: 2048,
+              isInline: false,
+              kind: 'attachment',
+              cache: { status: 'ready', receivedBytes: 2048, totalBytes: 2048, byteSize: 2048, sniffedMime: 'application/pdf', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+            },
+            {
+              id: 'r2',
+              fileName: 'ready2.pdf',
+              mimeType: 'application/pdf',
+              byteSize: 2048,
+              isInline: false,
+              kind: 'attachment',
+              cache: { status: 'ready', receivedBytes: 2048, totalBytes: 2048, byteSize: 2048, sniffedMime: 'application/pdf', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+            },
+            {
+              id: 'g1',
+              fileName: 'gone.pdf',
+              mimeType: 'application/pdf',
+              byteSize: 1024,
+              isInline: false,
+              kind: 'attachment',
+              cache: { status: 'failed', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: 'NOT_FOUND', manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+            },
+          ],
+        },
+        supportsAttachmentDownload: false,
+        supportsNativeFileActions: true,
+        supportsReadState: false,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const zipBtn = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-zip-btn' });
+    assert.ok(buttonText(zipBtn.props.children).includes('打包下载（2）'), 'zip button must include the 2 ready local files and exclude NOT_FOUND');
+    const readyChip = renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip' && JSON.stringify(node.props?.title ?? '').includes('ready1.pdf'))[0];
+    assert.ok(readyChip.findAllByType('button').length >= 3, 'ready local attachment must stay actionable offline');
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('已缓存本机的附件可直接预览与打开'));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 3. Clicking a pending attachment that fails with 404 immediately refreshes cacheOverrides into 云端已删除.
+    cacheRefreshCalls.length = 0;
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Reader, {
+        store: {
+          async apiFetch(path) {
+            if (path.endsWith('/attachments')) {
+              cacheRefreshCalls.push(path);
+              return {
+                ok: true,
+                status: 200,
+                data: {
+                  attachments: [
+                    {
+                      id: 'p1',
+                      fileName: 'pending.pdf',
+                      mimeType: 'application/pdf',
+                      byteSize: 1024,
+                      isInline: false,
+                      kind: 'attachment',
+                      cache: { status: 'failed', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: 'NOT_FOUND', manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+                    },
+                  ],
+                },
+              };
+            }
+            return { ok: false, status: 404, code: 'NOT_FOUND' };
+          },
+          announce() {},
+        },
+        message: {
+          id: 'm_live_404',
+          folderId: '1',
+          spamState: 'clean',
+          isRead: true,
+          from: { name: 'Bob', email: addr('bob') },
+          to: [addr('owner')],
+          cc: [],
+          subject: '实时404刷新测试',
+          receivedAt: '2026-12-30T00:00:00.000Z',
+          bodyView: { kind: 'text', text: '正文' },
+          hasAttachment: true,
+          attachments: [
+            {
+              id: 'p1',
+              fileName: 'pending.pdf',
+              mimeType: 'application/pdf',
+              byteSize: 1024,
+              isInline: false,
+              kind: 'attachment',
+              cache: { status: 'pending', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+            },
+          ],
+        },
+        supportsAttachmentDownload: true,
+        supportsNativeFileActions: true,
+        supportsReadState: false,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const openBtn = renderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('打开'));
+    assert.ok(openBtn);
+    await act(async () => {
+      openBtn.props.onClick();
+      await settle();
+    });
+    assert.deepEqual(cacheRefreshCalls, ['/messages/m_live_404/attachments']);
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('云端已删除'));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 4. MailRightPane renders remote-deleted banner when bodyUnavailableReason === 'remote_deleted'.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailRightPane, {
+        store: {
+          getSnapshot: () => ({
+            iamDenied: false,
+            bootstrap: { auth: { state: 'connected' }, capabilities: {} },
+            rightPaneTarget: { messageId: 'm_rp_del', mode: 'read' },
+          }),
+          subscribe: () => () => {},
+          announce() {},
+          refreshBootstrap: async () => {},
+          apiFetch: async () => ({
+            ok: true,
+            status: 200,
+            data: {
+              id: 'm_rp_del',
+              folderId: '1',
+              spamState: 'clean',
+              isRead: true,
+              from: { name: 'Alice', email: addr('alice') },
+              to: [addr('owner')],
+              cc: [],
+              subject: '右侧速览已删除',
+              receivedAt: '2026-12-30T00:00:00.000Z',
+              bodyView: { kind: 'text', text: '仅摘要' },
+              bodyUnavailableReason: 'remote_deleted',
+            },
+          }),
+        },
+      }));
+      await settle();
+    });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-right-pane-remote-deleted-bar' }));
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

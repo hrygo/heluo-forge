@@ -254,7 +254,7 @@ export function createMailApiHandler({
         : null;
       const shared = {
         req, res, method, pathname, rawUrl, db, accountId, identity, transport,
-        attachmentStore: effectiveAttachmentStore, syncAccountMailbox, coordinator,
+        attachmentStore: effectiveAttachmentStore, bodyPrefetcher, syncAccountMailbox, coordinator,
         getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),
         ...(remoteImageLookup ? { remoteImageLookup } : {}),

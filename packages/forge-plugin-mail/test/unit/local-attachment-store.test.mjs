@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 
@@ -695,6 +695,65 @@ test('attachment-store: remote-deleted NOT_FOUND records error_code NOT_FOUND an
     });
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(dlCalls, 1);
+  } finally {
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('attachment-store local-first: performNativeFileAction opens ready local file even when remote transport is unavailable', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'heluo-att-localfirst-'));
+  const db = openMailDatabase(':memory:');
+  const fileActionCalls = [];
+  let dlCalls = 0;
+  const att = {
+    id: '1',
+    fileName: 'local-report.pdf',
+    mimeType: 'application/pdf',
+    byteSize: 16,
+    kind: 'attachment',
+    isInline: false,
+  };
+  let online = true;
+  const store = createAttachmentStore({
+    db,
+    rootDir,
+    isIamActive: () => true,
+    getTransport: () => ({
+      capabilities: { available: online, supportsAttachmentDownload: online, supportsNativeFileActions: true },
+      async downloadAttachmentToFile({ destAccountDir, relTempPath }) {
+        dlCalls += 1;
+        const abs = join(destAccountDir, relTempPath);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, Buffer.from('%PDF-1.4\nhello!\n'));
+        return { byteSize: 16, sha256: 'sha256:mock', contentType: 'application/pdf' };
+      },
+      async performFileAction(req) {
+        fileActionCalls.push(req);
+        return { ok: true };
+      },
+    }),
+  });
+  try {
+    seedAccount(db, 'acc_lf');
+    seedMsg(db, { accountId: 'acc_lf', messageId: 'm_lf', seq: 1, attachments: [att] });
+    const prepared = await store.prepareAttachment({ accountId: 'acc_lf', messageId: 'm_lf', attachmentId: '1' });
+    assert.equal(prepared.ready, true);
+    assert.equal(dlCalls, 1);
+
+    // Go offline on remote transport: local-first native action MUST still succeed without touching network.
+    online = false;
+    const actionRes = await store.performNativeFileAction({
+      accountId: 'acc_lf',
+      messageId: 'm_lf',
+      attachmentId: '1',
+      action: 'open',
+    });
+    assert.equal(actionRes.ok, true);
+    assert.equal(dlCalls, 1);
+    assert.equal(fileActionCalls.length, 1);
+    assert.equal(fileActionCalls[0].action, 'open');
   } finally {
     store.dispose();
     closeMailDatabase(db);
