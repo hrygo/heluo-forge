@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040E |
 | 文档名称 | 模块 5：企业生态联动、发件人域名提示与主对话交接（Stage 3） |
-| 版本 | V1.0.0 |
+| 版本 | V1.0.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -51,7 +51,7 @@
 Host 经独立 `ctx.inject(['devopsWorkbench'], ...)` 可选绑定公开服务，`POST /mail/v1/entities/dop/lookup` 校验实时 IAM 与来源 `spam_state === 'clean'` 后调用 `lookupDopRequirement`：
 
 1. **单号查验与详情补充**：校验 `REQ-\d{4}-\d{3,6}` 格式后调用 `getRequirements({ view: 'managedByMe', search: reqId, pageNum: 1, pageSize: 20 })` 并精确匹配 `requirementNo` / `requirementId` / `code`；存在 `readRequirementDetail` 时按 `requirementId` 补充标题、状态与负责人。
-2. **白名单响应与零路径泄露**：仅返回 `{ found, available, reqId, title, status, owner, partialErrors, source: 'devopsWorkbench' }`，缺失字段统一显式标为「未提供」，异常或部分失败写入 `partialErrors`；严禁向 Client、日志、URL 或草稿透出 `localPath` 或令牌。
+2. **白名单响应与零路径泄露**：常规查询返回 `{ found, available, reqId, title, status, owner, partialErrors, source: 'devopsWorkbench' }`（服务未就绪与无效需求编号两个早退分支不含 `source` 字段），缺失字段统一显式标为「未提供」，异常或部分失败写入 `partialErrors`；严禁向 Client、日志、URL 或草稿透出 `localPath` 或令牌。
 3. **跨面板切换与审计**：查询记录零正文审计事件 `entity.dop.lookup`（仅记录 `ok` / `miss`）；跳转 DOP 工作台仅经宿主公开 `layout.selectPanel`。可选 DOP 附件受控复制带入草稿待 `040E-Q2` 核验后开放。
 
 ### 3.2 Gitee 只读 PR／Issue 事实（`giteeAdapter`）
@@ -84,7 +84,7 @@ Host 经独立 `ctx.inject(['giteeAdapter'], ...)` 可选绑定公开服务，`P
 
 | 编号 | 验收维度 | 可判定通过标准 | 当前状态 |
 | --- | --- | --- | --- |
-| `M5-01` | 实体识别与垃圾隔离 | 仅 `spam_state === 'clean'` 纯文本投影产出 `REQ-*` 与 `ns/repo#N` 胶囊；有界扫描 `32768` / 上限 `12`；零渲染预取 | 离线单测通过；企业实机待验 |
+| `M5-01` | 实体识别与垃圾隔离 | 仅 `spam_state === 'clean'` 纯文本投影产出 `REQ-*` 与 `ns/repo#N` 胶囊；有界扫描 `32768` / 上限 `12`；零渲染预取 | 实现已核对；垃圾隔离与上限 `12` 已单测，`32768` 扫描截断边界单测未覆盖；企业实机待验 |
 | `M5-02` | DOP 只读适配与零泄露 | `devopsWorkbench` 缺失不阻断主流程；`partialErrors` 如实提示；`localPath` 零泄露；仅调用公开面板切换 | 离线单测通过；企业实机待验 |
 | `M5-03` | Gitee 只读与字段诚实 | 仅调用 `giteeAdapter.read` 两只读动作；PR `iid` 与 Issue `id` 不混用；`missing_fields` 标「未提供」 | 离线单测通过；企业实机待验 |
 | `M5-04` | 主对话交接与出口 DLP | 零 `.submit()`/`requestSubmit()`/`send()`；`16384` UTF-16、Bidi 剥离与 `ctx.policy.scanContent` fail-closed；不可用时剪贴板兜底 | 离线单测通过；桌面宿主待验 |

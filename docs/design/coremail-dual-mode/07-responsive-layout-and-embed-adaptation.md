@@ -15,10 +15,9 @@
 | 最后更新 | 2026-12-30 |
 | 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
 
-> [!NOTE]
 > **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
 
-> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 衔接子方案：[子方案 4：小原 Work 内置融合、前端双态适配与安全隔离闭环](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 6：双制包流水线、门禁校验与三网全量验收矩阵](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F） · 阶段归属：**Phase 1**（核心响应式、Token、容器查询、融合态桥接与 `T-13..T-16` 门禁） + **Phase 2**（独立 APP 桌面壳 `window-chrome.mjs` 平台安全区联调） · 核心改造范围：上游 Coremail 套件 `webui/src/`（`embed-mode.ts`、`main.tsx`、`styles/tokens.css`、`index.css`、`styles/today.css`、`styles/mail-workspace.css`、`styles/search.css`、`App.tsx`、`navigation.ts`、`components/Header.tsx`）与 `HeLuoForge`（`scripts/lib/coremail-host/mail-panel-bridge.mjs`、`services/forge-desktop/src/window-chrome.mjs`）。
+> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.1.0） · 衔接子方案：[子方案 4：小原 Work 内置融合、前端双态适配与安全隔离闭环](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 6：双制包流水线、门禁校验与三网全量验收矩阵](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F） · 阶段归属：**Phase 1**（核心响应式、Token、容器查询、融合态桥接与 `T-13..T-16` 门禁） + **Phase 2**（独立 APP 桌面壳 `window-chrome.mjs` 平台安全区联调） · 核心改造范围：上游 Coremail 套件 `webui/src/`（`embed-mode.ts`、`main.tsx`、`styles/tokens.css`、`index.css`、`styles/today.css`、`styles/mail-workspace.css`、`styles/search.css`、`App.tsx`、`navigation.ts`、`components/Header.tsx`）与 `HeLuoForge`（`scripts/lib/coremail-host/mail-panel-bridge.mjs`、`services/forge-desktop/src/window-chrome.mjs`）。
 
 ---
 

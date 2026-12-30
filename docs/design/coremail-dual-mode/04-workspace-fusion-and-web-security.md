@@ -15,10 +15,9 @@
 | 最后更新 | 2026-12-30 |
 | 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
 
-> [!NOTE]
 > **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
 
-> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 1 · 核心改造范围：`scripts/lib/coremail-host/`、`services/forge-desktop/src/navigation.mjs`、`services/forge-desktop/src/shell/window-controller.mjs`、`services/forge-desktop/src/power-monitor.mjs`、上游 Coremail 套件（`src/managed/dsh-host.js` [Modify]、`src/managed/local-session.js` [Modify]、`packages/dsh-mail/client.js` [Modify]、`webui/src/navigation.ts` [Modify] 及 `webui/`）。
+> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.1.0） · 对应阶段：Phase 1 · 核心改造范围：`scripts/lib/coremail-host/`、`services/forge-desktop/src/navigation.mjs`、`services/forge-desktop/src/shell/window-controller.mjs`、`services/forge-desktop/src/power-monitor.mjs`、上游 Coremail 套件（`src/managed/dsh-host.js` [Modify]、`src/managed/local-session.js` [Modify]、`packages/dsh-mail/client.js` [Modify]、`webui/src/navigation.ts` [Modify] 及 `webui/`）。
 
 ---
 

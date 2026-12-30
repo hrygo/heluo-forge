@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040G |
 | 文档名称 | 模块 7：DSH 原生工具集、随包 Agent Skill 与 Zy-Mail CLI 剪裁（Stage 4） |
-| 版本 | V1.0.0 |
+| 版本 | V1.0.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -57,7 +57,7 @@
 | 序号 | 工具名 | 关键参数 | `presentationMeta.kind` | 返回摘要与安全禁止项 |
 | --- | --- | --- | --- | --- |
 | 1 | `forge_mail_status` | 无 | `mail-status` | 返回连接状态、规范邮箱、`webmailHost`、未读/草稿/待发/待回执计数、是否已设签名与 `peers` 可用性；不触发任何写操作 |
-| 2 | `forge_mail_today` | 无 | `mail-today` | 返回今日聚焦三视图计数（`today` / `waiting` / `following`）、前 `5` 封 P0/P1 来信（含 `replied`）与前 `5` 项临期外发承诺；排除 `spam`/`unknown` |
+| 2 | `forge_mail_today` | 无 | `mail-today` | 返回今日聚焦三视图计数（`today` / `waiting` / `following`）、最多 `10` 封 P0/P1 来信（卡片 `presentationMeta.items` 截断为前 `5` 封，含 `replied`）与前 `5` 项临期外发承诺；排除 `spam`/`unknown` |
 | 3 | `forge_mail_search` | `q?`、`scope?`（`all\|mail\|todo\|knowledge`）、`priority?`、`direction?`、`hasAttachment?`、`unreadOnly?`、`sender?`、`limit?`（1–20） | `mail-search` | 检索 `clean` 邮件、待办与**仅 `confirmed` 知识卡片**；强制 `includeBodyExcerpt: false`，不返正文全量、草稿或非 `clean` 邮件 |
 | 4 | `forge_mail_read_context` | `messageId`（必填）、`includeThread?` | `mail-context` | 经 `ContextEgressGate` 校验后返回单封或同线索（可选按需水合最多 3 封邻近信件）纯文本、`replied`、附件元数据、`recallStatus`、`entities`、`senderDomain`、`peers` 与晨报研判；严禁返附件字节、本机路径、原始 HTML 或 `spam`/`unknown` |
 | 5 | `forge_mail_briefing` | `sinceHours?`（1–168） | `mail-briefing` | 不传 `sinceHours` 时优先读取最新已持久化批次（否则实时确定性预览，零 LLM 调用）；传入时返回窗口预览；排除非 `clean` 邮件 |
@@ -86,11 +86,13 @@
 }
 ```
 
+其中错误码集为开放透传（遇未列举领域异常时保留原领域错误码）；`mail-auth-required` 场景下信封另含 `reason`、`email`、`webmailHost` 与 `canStartAuth` 供前端登录引导卡渲染。
+
 对话卡片层通过 7 个 `tool.call.toolview` 槽位与 `conversation.chat.turnTail` 读取 `presentationMeta.kind`（`mail-status`、`mail-today`、`mail-search`、`mail-context`、`mail-briefing`、`mail-todos`、`mail-knowledge`、`mail-auth-required`、`mail-error`）渲染原生只读卡片与一键登录引导卡。
 
 ## 4. 随包 Agent Skill（冷热分层）与旧插件冲突治理
 
-- **Provider 注入与幂等回收（`src/skill.mjs`）**：经独立 `ctx.inject(['skills'], ...)` 注册 `MAIL_SKILL_PROVIDER_NAME = 'forge-mail-skills'`（`source: 'bundled'`，`rank: 20`；宿主无 `registerProvider` 时兼容回退 `register`），按 `skillsSvc` 实例使用 `WeakMap` 保证幂等注册并在卸载时完整回收。
+- **Provider 注入与幂等回收（`src/skill.mjs`）**：经独立 `ctx.inject(['skills'], ...)` 注册 `MAIL_SKILL_PROVIDER_NAME = 'forge-mail-skills'`（`registerProvider` 路径为 `source: 'bundled'`、`rank: 20`；宿主无 `registerProvider` 时兼容回退 `register` 路径，`source: 'custom'` 且无 `rank`），按 `skillsSvc` 实例使用 `WeakMap` 保证幂等注册并在卸载时完整回收。
 - **冷热分层文件结构（`packages/forge-plugin-mail/skills/xiaoyuan-mail/`）**：
   - 热层：`SKILL.md`（`36` 行，frontmatter `112` tokens），声明零前置引导、7 工具选择顺序、只读边界与冷层指针。
   - 冷层（按需读取，不计入常驻预算）：`references/query-and-triage.md`、`references/briefing-and-commitments.md`、`references/security-and-drafting.md`。
@@ -101,10 +103,10 @@
 
 | 门禁 ID | 验证项 | 可判定断言 | 当前状态 |
 | --- | --- | --- | --- |
-| `M7-01` | 7 工具注册与物理隔离 | 恰好注册 `MAIL_TOOL_NAMES` 的 7 个只读工具，零写/发/撤回/OAB 批量导出工具；模块不导入发送审批与撤回执行器 | 离线单测通过；桌面宿主待验 |
-| `M7-02` | 零前置引导与卡片元数据 | 未登录/过期/错绑返回 `needs_user_action` + `mail-auth-required`；7 类 `presentationMeta.kind` 完整对齐 | 离线单测通过；桌面宿主待验 |
+| `M7-01` | 7 工具注册与物理隔离 | 恰好注册 `MAIL_TOOL_NAMES` 的 7 个只读工具，零写/发/撤回/OAB 批量导出工具；模块不导入发送审批与撤回执行器 | 实现已核对；7 工具注册与零写工具已单测，不导入发送/撤回执行器无自动化守卫测试；桌面宿主待验 |
+| `M7-02` | 零前置引导与卡片元数据 | 未登录/过期/错绑返回 `needs_user_action` + `mail-auth-required`；7 类 `presentationMeta.kind` 完整对齐 | 实现已核对；未登录引导与 `mail-briefing`/`mail-context`/`mail-todos`/`mail-knowledge` 4 类渲染已单测，`mail-status`/`mail-today`/`mail-search` 3 类渲染单测未覆盖；桌面宿主待验 |
 | `M7-03` | 出口 DLP、垃圾隔离与预算 | `spam_state !== 'clean'` 零返回；`forge_mail_read_context` 走 `evaluateContextEgress` fail-closed；`check:context` `812 / 1000` tokens（`office=0 dev=0`） | 离线单测与门禁通过 |
-| `M7-04` | 旧插件冲突阻断与随包 Skill | 检出旧 `zymail` 服务时跳过工具与 Skill 挂载；`SKILL.md` 与 3 份参考文档可读；卸载时完整调用 `dispose` | 离线单测通过；实机待验 |
+| `M7-04` | 旧插件冲突阻断与随包 Skill | 检出旧 `zymail` 服务时跳过工具与 Skill 挂载；`SKILL.md` 与 3 份参考文档可读；卸载时完整调用 `dispose` | 实现已核对；Skill 注册已单测，旧 `zymail` 冲突早退、3 份冷层文档读取与 teardown 后 `dispose` 断言未覆盖；实机待验 |
 
 ### 待确认表
 
