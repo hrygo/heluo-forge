@@ -28,6 +28,7 @@
     "./http": "./src/http.mjs",
     "./portal-links": "./src/portal-links.mjs",
     "./prompt-builder": "./src/prompt-builder.mjs",
+    "./resident-context": "./src/resident-context.mjs",
     "./tools": "./src/tools.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",

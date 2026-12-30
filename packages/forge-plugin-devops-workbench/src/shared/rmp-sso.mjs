@@ -947,6 +947,45 @@ export function createRmpClient(options) {
       });
     },
 
+    async listAllVerArts({
+      sessionKey = 'default',
+      reqCode = '',
+      quickSearch = '',
+      docName = '',
+      currentPage = 1,
+      numPerPage = 50,
+      signal,
+      requestId,
+    } = {}) {
+      try {
+        return await requestRmp({
+          method: 'POST',
+          path: '/rdp/vpgatway/vrmprovider/rms/api/listAllVerArts',
+          jsonBody: {
+            reqCode: String(reqCode ?? '').trim(),
+            quickSearch: String(quickSearch ?? '').trim(),
+            docName: String(docName ?? '').trim(),
+            currentPage: Number(currentPage) || 1,
+            numPerPage: Number(numPerPage) || 50,
+          },
+          sessionKey,
+          routeKey: 'rmp.listAllVerArts',
+          signal,
+          requestId,
+        });
+      } catch (err) {
+        // RDP 在分页越界（page > totalPages）时返回 HTTP 500 / VP300500，按空页容错避免阻断拆分流程
+        const msg = String(err?.message ?? '');
+        if ((Number(currentPage) || 1) > 1 && (msg.includes('VP300500') || err?.httpStatus === 503)) {
+          return {
+            infocode: 'VP000000',
+            data: { currentPage: Number(currentPage) || 1, numPerPage: Number(numPerPage) || 50, totalPages: 0, totalRows: 0, resultList: [] },
+          };
+        }
+        throw err;
+      }
+    },
+
     getOutlineTree({
       sessionKey = 'default',
       docId,

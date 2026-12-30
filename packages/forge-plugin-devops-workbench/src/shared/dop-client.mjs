@@ -331,9 +331,23 @@ export function createDopClient(options) {
         }
 
         if (response.status === 400 || response.status === 404) {
+          let bizMessage = '';
+          if (response.status === 400 && text && !HTML_BODY_RE.test(text)) {
+            try {
+              const errJson = JSON.parse(text);
+              const candidate = typeof errJson?.message === 'string'
+                ? errJson.message.trim()
+                : (typeof errJson?.msg === 'string' ? errJson.msg.trim() : '');
+              if (candidate && candidate.length <= 200 && !/\b(?:Exception|StackTrace|java\.|org\.springframework)\b/u.test(candidate)) {
+                bizMessage = candidate;
+              }
+            } catch {
+              // 忽略非 JSON 错误体
+            }
+          }
           throw new WorkbenchError(
             response.status === 404 ? ERROR_CODES.NOT_FOUND : ERROR_CODES.BAD_REQUEST,
-            `DOP 请求参数被拒绝（HTTP ${response.status}）`,
+            bizMessage || `DOP 请求参数被拒绝（HTTP ${response.status}）`,
             { httpStatus: response.status, upstream: 'dop-api', retryable: false, requestId },
           );
         }
@@ -520,9 +534,142 @@ export function createDopClient(options) {
     }
   }
 
+  async function requestDopMultipart({
+    path,
+    fieldName = 'file',
+    buffer,
+    fileName = 'image.png',
+    mimeType = 'application/octet-stream',
+    signal,
+    routeKey = path,
+    requestId = '',
+  }) {
+    if (!apiBaseUrl) {
+      throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, undefined, { upstream: 'dop-api', requestId });
+    }
+    if (typeof fetchImpl !== 'function') {
+      throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, '当前运行时缺少 fetch 支持', { upstream: 'dop-api', requestId });
+    }
+    const rawBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer ?? []);
+    if (rawBuf.length === 0) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '上传文件内容不能为空', { upstream: 'dop-api', requestId });
+    }
+
+    let attempt = 0;
+    while (attempt < 2) {
+      const forceRefresh = attempt > 0;
+      const rawToken = await getToken({ forceRefresh });
+      if (typeof rawToken !== 'string' || rawToken.trim() === '') {
+        throw new WorkbenchError(ERROR_CODES.UNAUTHORIZED, undefined, { upstream: 'dop-api', requestId });
+      }
+      const bareToken = rawToken.trim().replace(/^bearer\s+/iu, '');
+      const url = buildUrl(apiBaseUrl, path, null);
+      const form = new FormData();
+      const safeName = String(fileName || 'image.png').replace(/[\r\n"]/gu, '_');
+      form.append(fieldName, new Blob([rawBuf], { type: mimeType }), safeName);
+
+      const linked = linkAbortSignals(signal, Math.max(requestTimeoutMs, 30_000));
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            authorization: bareToken,
+            accept: 'application/json',
+          },
+          body: form,
+          redirect: 'manual',
+          signal: linked.signal,
+        });
+      } catch (err) {
+        linked.cleanup();
+        if (linked.wasOuterAborted()) {
+          throw new WorkbenchError(ERROR_CODES.CONFLICT_BUSY, '请求已被调用方取消', {
+            upstream: 'dop-api',
+            retryable: false,
+            requestId,
+            cause: err,
+          });
+        }
+        throw new WorkbenchError(
+          ERROR_CODES.UNAVAILABLE,
+          linked.wasTimedOut() ? `DOP 文件上传超时（${routeKey}）` : `DOP 文件上传连接失败（${routeKey}）`,
+          { upstream: 'dop-api', retryable: true, requestId, cause: err },
+        );
+      }
+
+      try {
+        if (response.status >= 300 && response.status < 400) {
+          throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, 'DOP 文件上传接口返回非预期重定向，已阻断转发认证头', {
+            httpStatus: 502,
+            upstream: 'dop-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        const text = await response.text();
+        if (response.status === 403) {
+          if (attempt === 0) {
+            attempt += 1;
+            continue;
+          }
+          throw new WorkbenchError(ERROR_CODES.UPSTREAM_AUTH_DENIED, undefined, {
+            httpStatus: 403,
+            upstream: 'dop-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status === 401) {
+          throw new WorkbenchError(ERROR_CODES.UNAUTHORIZED, undefined, {
+            httpStatus: 401,
+            upstream: 'dop-api',
+            retryable: false,
+            requestId,
+          });
+        }
+        if (response.status >= 500) {
+          throw new WorkbenchError(ERROR_CODES.UNAVAILABLE, `DOP 文件上传返回 HTTP ${response.status}（${routeKey}）`, {
+            httpStatus: 503,
+            upstream: 'dop-api',
+            retryable: true,
+            requestId,
+          });
+        }
+        if (response.status >= 400) {
+          let detailMsg = '';
+          try {
+            const errJson = JSON.parse(text);
+            detailMsg = String(errJson?.message ?? errJson?.msg ?? '').trim();
+          } catch { /* ignore */ }
+          throw new WorkbenchError(
+            ERROR_CODES.BAD_REQUEST,
+            detailMsg || `DOP 文件上传被拒绝（HTTP ${response.status}）`,
+            { httpStatus: response.status, upstream: 'dop-api', retryable: false, requestId },
+          );
+        }
+        try {
+          return text.trim() ? JSON.parse(text) : {};
+        } catch (err) {
+          throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, `DOP 文件上传响应非合法 JSON（${routeKey}）`, {
+            httpStatus: 502,
+            upstream: 'dop-api',
+            retryable: false,
+            requestId,
+            cause: err,
+          });
+        }
+      } finally {
+        linked.cleanup();
+      }
+    }
+    throw new WorkbenchError(ERROR_CODES.UPSTREAM_AUTH_DENIED, undefined, { httpStatus: 403, upstream: 'dop-api', requestId });
+  }
+
   return Object.freeze({
     requestDop,
     requestDopBinary,
+    requestDopMultipart,
     async getMyProfile({ signal, requestId } = {}) {
       const raw = await requestDop({
         method: 'GET',
