@@ -28,6 +28,7 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_BINARY_RESPONSE_BYTES = 25 * 1024 * 1024;
 export const MIN_MAX_RESPONSE_BYTES = 1024;
 export const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024;
+export const MAX_UPLOAD_BODY_BYTES = 26 * 1024 * 1024;
 
 const ALLOWED_API_HEADERS = new Set(['content-type', 'cookie', 'referer']);
 // eslint-disable-next-line no-control-regex
@@ -55,6 +56,18 @@ export const ALLOWED_BINARY_PATHS = Object.freeze({
   TRS_VIEW: '/coremail/viewDownloadFile.jsp',
   TRS_DOWNLOAD: '/coremail/downloadFile.jsp',
 });
+
+export const ALLOWED_UPLOAD_PATHS = Object.freeze({
+  DIRECT_DATA: '/coremail/XT5/jsp/upload.jsp',
+});
+
+function isAllowedUploadUrl(parsedUrl) {
+  if (parsedUrl.hash !== '') return false;
+  if (parsedUrl.pathname !== ALLOWED_UPLOAD_PATHS.DIRECT_DATA) return false;
+  return getSingleNonEmptyParam(parsedUrl.searchParams, 'func') === 'directData'
+    && getSingleNonEmptyParam(parsedUrl.searchParams, 'sid') !== null
+    && getSingleNonEmptyParam(parsedUrl.searchParams, 'composeId') !== null;
+}
 
 function getSingleNonEmptyParam(searchParams, key) {
   const values = searchParams.getAll(key);
@@ -357,14 +370,15 @@ export function executeCoremailHttpRequest(request, {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
   }
 
-  const { kind, method, url, body } = request;
-  if (kind !== 'probe' && kind !== 'api' && kind !== 'binary') {
+  const { kind, method, url, body, bodyBase64 } = request;
+  if (kind !== 'probe' && kind !== 'api' && kind !== 'binary' && kind !== 'upload') {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
   }
   if (
     (kind === 'probe' && method !== 'GET')
     || (kind === 'api' && method !== 'POST')
     || (kind === 'binary' && method !== 'GET')
+    || (kind === 'upload' && method !== 'POST')
   ) {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
   }
@@ -385,6 +399,7 @@ export function executeCoremailHttpRequest(request, {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.ORIGIN_MISMATCH });
   }
 
+  let uploadBuffer = null;
   if (kind === 'probe') {
     if (parsedUrl.pathname !== '/' || parsedUrl.search !== '' || parsedUrl.hash !== '') {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
@@ -397,6 +412,21 @@ export function executeCoremailHttpRequest(request, {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
     }
     if (body !== undefined && body !== null && body !== '') {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
+  } else if (kind === 'upload') {
+    if (!isAllowedUploadUrl(parsedUrl)) {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
+    if (typeof bodyBase64 !== 'string' || bodyBase64.length === 0) {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
+    const estBytes = Math.ceil((bodyBase64.length * 3) / 4);
+    if (estBytes > MAX_UPLOAD_BODY_BYTES + 16) {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
+    uploadBuffer = Buffer.from(bodyBase64, 'base64');
+    if (uploadBuffer.byteLength === 0 || uploadBuffer.byteLength > MAX_UPLOAD_BODY_BYTES) {
       return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
     }
   } else {
@@ -414,6 +444,12 @@ export function executeCoremailHttpRequest(request, {
   if (!headerCheck.ok) {
     return Promise.resolve({ ok: false, code: headerCheck.code });
   }
+  if (kind === 'upload') {
+    const ct = headerCheck.headers['content-type'] ?? '';
+    if (!/^multipart\/form-data;\s*boundary=[A-Za-z0-9'()+_,\-./:=?]{1,70}$/iu.test(ct)) {
+      return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+    }
+  }
 
   if (signal?.aborted) {
     return Promise.resolve({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
@@ -423,7 +459,7 @@ export function executeCoremailHttpRequest(request, {
     request.timeoutMs,
     DEFAULT_HTTP_TIMEOUT_MS,
     MIN_HTTP_TIMEOUT_MS,
-    kind === 'binary' ? MAX_BINARY_TIMEOUT_MS : MAX_HTTP_TIMEOUT_MS,
+    (kind === 'binary' || kind === 'upload') ? MAX_BINARY_TIMEOUT_MS : MAX_HTTP_TIMEOUT_MS,
   );
   const maxResponseBytes = clampInteger(
     request.maxResponseBytes,
@@ -651,7 +687,9 @@ export function executeCoremailHttpRequest(request, {
       });
 
       try {
-        if (kind === 'api' && typeof body === 'string' && body.length > 0) {
+        if (kind === 'upload' && uploadBuffer) {
+          req.write(uploadBuffer);
+        } else if (kind === 'api' && typeof body === 'string' && body.length > 0) {
           req.write(body);
         }
         req.end();

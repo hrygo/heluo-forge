@@ -51,7 +51,7 @@ export function evaluateDraftWarnings({
     warnings.push({
       code: 'MISSING_ATTACHMENT',
       severity: 'warn',
-      message: '正文或主题提及“附件”，当前写信暂不支持添加附件，请改用企业网盘链接或前往企业邮箱网页端发送。',
+      message: '正文或主题提及“附件”，但尚未添加附件，请确认是否需要点击回形针或拖拽文件补附。',
     });
   }
 

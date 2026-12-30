@@ -15,7 +15,7 @@
   --fmail-surface: var(--dsw-alias-bg-layer-1);
   --fmail-surface-recessed: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, var(--dsw-alias-bg-base));
   --fmail-surface-subtle: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-1));
-  --fmail-skeleton: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, var(--dsw-alias-bg-layer-1));
+  --fmail-skeleton: var(--dsw-alias-bg-skeleton);
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
   --fmail-backdrop: var(--dsw-alias-bg-mask-1);
   --fmail-border-subtle: var(--dsw-alias-border-l2);
@@ -34,16 +34,16 @@
   --fmail-accent-text: var(--dsw-alias-label-primary-foreground);
   --fmail-button-primary: var(--dsw-alias-button-primary-fill);
   --fmail-button-primary-hover: var(--dsw-alias-button-primary-hover);
-  --fmail-hover: var(--dsw-alias-button-floating-hover);
+  --fmail-hover: var(--dsw-alias-interactive-bg-hover);
   --fmail-focus-glow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
   --fmail-warn-bg: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
   --fmail-warn-text: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
   --fmail-warn-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
-  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
-  --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);
+  --fmail-danger-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  --fmail-danger-hover-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent);
   --fmail-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
   --fmail-danger-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, transparent);
-  --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
+  --fmail-success-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent);
   --fmail-success-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
   --fmail-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 50%, var(--dsw-alias-label-primary));
   --fmail-focus-width: var(--dsw-focus-ring-width);
@@ -54,6 +54,18 @@
   --fmail-radius-xl: var(--dsw-radius-xl);
   --fmail-hairline: 0.5px;
   --fmail-ease: var(--ds-ease-in-out);
+  --fmail-dur-instant: var(--fui-dur-instant, 80ms);
+  --fmail-dur-fast: var(--fui-dur-fast, 110ms);
+  --fmail-dur-base: var(--fui-dur-base, 150ms);
+  --fmail-dur-sheet: var(--fui-dur-sheet, 180ms);
+  --fmail-dur-skeleton: var(--fui-dur-skeleton, 1600ms);
+  --fmail-dur-spin: var(--fui-dur-spin, 800ms);
+  --fmail-dur-delay-loader: var(--fui-dur-delay-loader, 150ms);
+  --fmail-elevated-rim: var(--fui-elevated-rim, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent));
+  --fmail-ease-enter: var(--fui-ease-enter, cubic-bezier(0.16, 1, 0.3, 1));
+  --fmail-ease-exit: var(--fui-ease-exit, cubic-bezier(0.4, 0, 1, 1));
+  --fmail-ease-state: var(--fui-ease-state, var(--ds-ease-in-out));
+  interpolate-size: allow-keywords;
   --fmail-font-title: var(--dsw-font-m-18);
   --fmail-font-heading: var(--dsw-font-base-strong-16);
   --fmail-font: var(--dsw-font-s-14);
@@ -74,10 +86,206 @@
   font: var(--fmail-font);
 }
 
+.fmail-capsule,
+.fmail-quick-overlay-layer,
+.fmail-global-toast,
+.fmail-right-pane,
+.fmail-chat-card,
+.fmail-auth-card {
+  --fmail-dur-instant: var(--fui-dur-instant, 80ms);
+  --fmail-dur-fast: var(--fui-dur-fast, 110ms);
+  --fmail-dur-base: var(--fui-dur-base, 150ms);
+  --fmail-dur-sheet: var(--fui-dur-sheet, 180ms);
+  --fmail-dur-skeleton: var(--fui-dur-skeleton, 1600ms);
+  --fmail-dur-spin: var(--fui-dur-spin, 800ms);
+  --fmail-dur-delay-loader: var(--fui-dur-delay-loader, 150ms);
+  --fmail-elevated-rim: var(--fui-elevated-rim, inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent));
+  --fmail-ease-enter: var(--fui-ease-enter, cubic-bezier(0.16, 1, 0.3, 1));
+  --fmail-ease-exit: var(--fui-ease-exit, cubic-bezier(0.4, 0, 1, 1));
+  --fmail-ease-state: var(--fui-ease-state, var(--ds-ease-in-out));
+  interpolate-size: allow-keywords;
+}
+
+@keyframes fmail-disclosure-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fmail-indeterminate-slide {
+  0% {
+    transform: translateX(-100%) scaleX(0.32);
+  }
+  50% {
+    transform: translateX(65%) scaleX(0.55);
+  }
+  100% {
+    transform: translateX(220%) scaleX(0.32);
+  }
+}
+
+@keyframes fmail-highlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-state-business-primary) 32%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+  }
+  100% {
+    box-shadow: var(--fmail-focus-glow);
+  }
+}
+
+@keyframes fmail-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fmail-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fmail-popover-in-down {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fmail-popover-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fmail-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fmail-modal-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+}
+
+@keyframes fmail-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fmail-drawer-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@keyframes fmail-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fmail-toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes fmail-quick-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fmail-quick-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
 @media (max-resolution: 1.5dppx) {
   .fmail-root,
   .fmail-settings {
     --fmail-hairline: 1px;
+    --fmail-border: var(--dsw-alias-border-l2);
+    --fmail-border-strong: var(--dsw-alias-border-l3);
+  }
+}
+
+@media (pointer: coarse) {
+  .fmail-root .fmail-chip-remove,
+  .fmail-root .fmail-entity-pill,
+  .fmail-root .fmail-filter-pill,
+  .fmail-root .fmail-filter-trigger,
+  .fmail-root .fmail-prio-chip {
+    min-height: 44px;
+    min-width: 44px;
   }
 }
 
@@ -88,15 +296,104 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fmail-root,
+  .fmail-root[data-fui-scope],
+  .fmail-settings,
+  .fmail-capsule,
+  .fmail-quick-overlay-layer,
+  .fmail-global-toast,
+  .fmail-right-pane,
+  .fmail-chat-card,
+  .fmail-auth-card {
+    --fmail-dur-fast: 0.01ms;
+    --fmail-dur-base: 0.01ms;
+    --fmail-dur-sheet: 0.01ms;
+  }
+  .fmail-root,
   .fmail-root *,
-  .fmail-root *::before,
-  .fmail-root *::after,
+  .fmail-settings,
   .fmail-settings *,
-  .fmail-settings *::before,
-  .fmail-settings *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .fmail-capsule,
+  .fmail-capsule *,
+  .fmail-quick-overlay-layer,
+  .fmail-quick-overlay-layer *,
+  .fmail-global-toast,
+  .fmail-right-pane,
+  .fmail-right-pane *,
+  .fmail-chat-card,
+  .fmail-chat-card *,
+  .fmail-auth-card,
+  .fmail-auth-card * {
     scroll-behavior: auto !important;
+  }
+  .fmail-root .fmail-skeleton-line,
+  .fmail-root .fmail-skeleton-block,
+  .fmail-root .fmail-skeleton-btn,
+  .fmail-root .fmail-auth-live-dot,
+  .fmail-root .fmail-reader-loading-bar::after,
+  .fmail-root .fmail-wb-commitment[data-highlighted="true"] {
+    animation: none !important;
+  }
+  .fmail-root .fmail-reader-loading-bar {
+    opacity: 1 !important;
+    background: var(--fmail-accent);
+    animation: none !important;
+  }
+  .fmail-root .fmail-auth-brand-pulse {
+    animation: none !important;
+    display: none;
+  }
+  .fmail-root .fmail-btn:active:not(:disabled),
+  .fmail-root .fmail-filter-trigger:active:not(:disabled),
+  .fmail-root .fmail-workspace-tab:active:not(:disabled),
+  .fmail-root .fmail-prio-chip:active:not(:disabled),
+  .fmail-root .fmail-entity-pill:active:not(:disabled),
+  .fmail-root .fmail-thread-row:active:not(:disabled),
+  .fmail-root .fmail-snooze-option:active:not(:disabled),
+  .fmail-root .fmail-more-option:active:not(:disabled),
+  .fmail-capsule-main:active:not(:disabled),
+  .fmail-capsule-open:active:not(:disabled),
+  .fmail-quick-btn:active:not(:disabled),
+  .fmail-quick-prompt-btn:active:not(:disabled),
+  .fmail-quick-dock-btn:active:not(:disabled),
+  .fmail-chat-btn:active:not(:disabled),
+  .fmail-chat-row-btn:active:not(:disabled),
+  .fmail-chat-pill-btn:active:not(:disabled),
+  .fmail-dock-chip-btn:active:not(:disabled),
+  .fmail-dock-chip-remove:active:not(:disabled) {
+    transform: none !important;
+  }
+  .fmail-root .fmail-contact-drawer,
+  .fmail-root .fmail-thread-list,
+  .fmail-root .fmail-entity-popover,
+  .fmail-root .fmail-batch-bar,
+  .fmail-root .fmail-undo-bar,
+  .fmail-root .fmail-job-confirm,
+  .fmail-root .fmail-right-pane-reply,
+  .fmail-dock-chip {
+    animation: fmail-fade-in var(--fmail-dur-instant) ease-out !important;
+  }
+  .fmail-root .fmail-modal-backdrop,
+  .fmail-root .fmail-modal,
+  .fmail-root .fmail-wb-drawer-backdrop,
+  .fmail-root .fmail-wb-drawer,
+  .fmail-root .fmail-compose-panel,
+  .fmail-root .fmail-toast,
+  .fmail-root .fmail-folder-menu,
+  .fmail-root .fmail-filter-popover,
+  .fmail-root .fmail-snooze-popover,
+  .fmail-root .fmail-more-menu,
+  .fmail-root .fmail-suggest-menu,
+  .fmail-quick-overlay-layer,
+  .fmail-quick-overlay-card,
+  .fmail-global-toast {
+    animation: fmail-fade-in var(--fmail-dur-instant) ease-out !important;
+  }
+  .fmail-root [data-motion="closing"],
+  .fmail-quick-overlay-layer[data-motion="closing"],
+  .fmail-quick-overlay-layer[data-pinned="true"],
+  .fmail-quick-overlay-card[data-motion="closing"],
+  .fmail-global-toast[data-motion="closing"] {
+    animation: none !important;
   }
 }

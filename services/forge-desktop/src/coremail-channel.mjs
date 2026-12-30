@@ -122,6 +122,7 @@ export function createCoremailChannel({
         url: message.url,
         headers: message.headers,
         body: message.body,
+        ...(typeof message.bodyBase64 === 'string' ? { bodyBase64: message.bodyBase64 } : {}),
         timeoutMs: message.timeoutMs,
         maxResponseBytes: message.maxResponseBytes,
       }, { signal: controller.signal });

@@ -19,9 +19,10 @@ import {
 } from './domain/briefing-prep.mjs';
 import { listCommitments } from './domain/commitments.mjs';
 import { evaluateContextEgress } from './domain/context-egress.mjs';
-import { classifySenderDomain, extractSafeEntities } from './domain/entities.mjs';
+import { classifySenderDomain, extractSafeEntities, resolveInternalDomains } from './domain/entities.mjs';
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
+import { hydrateMessageBodyIfNeeded } from './domain/message-hydration.mjs';
 import { listPriorityRules } from './domain/priority-rules.mjs';
 import { queryInboxUnreadStats } from './domain/unread.mjs';
 import { getLatestRecallForMessage } from './domain/recall.mjs';
@@ -142,6 +143,7 @@ export function buildMailTools({
   getDevopsWorkbench = () => null,
   getGiteeAdapter = () => null,
   getMailConfig,
+  getTransport = () => null,
   ensureBinding,
   clock = () => Date.now(),
 }) {
@@ -291,6 +293,23 @@ export function buildMailTools({
             priority: m.priority,
             receivedAt: m.receivedAt,
           })),
+          todoItems: (value.todos ?? []).slice(0, PREVIEW_LIMIT).map((t) => ({
+            id: t.id,
+            title: t.title,
+            status: t.status,
+            priority: t.priority,
+            dueDate: t.dueDate,
+            lifecycleBucket: t.lifecycleBucket,
+            waitingOn: t.waitingOn,
+            messageId: t.messageId,
+            messageFolderId: t.messageFolderId,
+          })),
+          knowledgeItems: (value.knowledge ?? []).slice(0, PREVIEW_LIMIT).map((c) => ({
+            id: c.id,
+            title: c.title,
+            kind: c.kind,
+            tags: c.tags,
+          })),
         },
       },
       async execute(args) {
@@ -330,14 +349,20 @@ export function buildMailTools({
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-context',
           messageId: String(value.messageId ?? ''),
+          folderId: String(value.folderId ?? ''),
           subject: String(value.subject ?? ''),
           messageCount: Number(value.messageCount ?? 1),
           truncated: value.truncated === true,
           replied: value.replied === true,
+          bodyHydrated: value.bodyHydrated === true,
+          snippetOnly: value.snippetOnly === true,
           attachmentCount: Array.isArray(value.attachments) ? value.attachments.length : 0,
           senderDomain: value.senderDomain ?? null,
           recallStatus: value.recallStatus ?? null,
           entities: Array.isArray(value.entities) ? value.entities.slice(0, PREVIEW_LIMIT) : [],
+          peers: value.peers && typeof value.peers === 'object'
+            ? { dop: value.peers.dop === true, gitee: value.peers.gitee === true }
+            : { dop: false, gitee: false },
         },
       },
       async execute(args) {
@@ -349,28 +374,65 @@ export function buildMailTools({
         }
         let entries = [];
         let anchorRow = null;
+        let bodyHydrated = false;
+        let snippetOnly = false;
+        const transport = typeof getTransport === 'function' ? getTransport() : null;
+        let webmailOrigin = '';
+        try {
+          const rawUrlCfg = getMailConfig?.()?.webmailUrl;
+          if (rawUrlCfg) webmailOrigin = new URL(rawUrlCfg).origin;
+        } catch {
+          webmailOrigin = '';
+        }
         try {
           anchorRow = db.prepare(
-            'SELECT message_id, thread_id, direction, spam_state, subject, from_name, from_addr, received_at, snippet, body_text, body_html_sanitized, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
+            'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
           ).get(access.accountId, messageId);
           if (!anchorRow) return { ok: false, status: 'blocked', code: 'NOT_FOUND', message: '未找到指定邮件。' };
+          const anchorHydration = await hydrateMessageBodyIfNeeded({
+            db,
+            accountId: access.accountId,
+            row: anchorRow,
+            transport,
+            webmailOrigin,
+            clock,
+          });
+          anchorRow = anchorHydration.row ?? anchorRow;
+          bodyHydrated = anchorHydration.bodyHydrated;
+          snippetOnly = anchorHydration.snippetOnly;
           if (args?.includeThread === true) {
             const thread = getMessageThread(db, { accountId: access.accountId, messageId });
-            entries = thread.items
-              .filter((item) => item.spamState === 'clean')
-              .map((item) => {
-                const row = db.prepare(
-                  'SELECT body_text, body_html_sanitized, snippet FROM mail_message WHERE account_id = ? AND message_id = ?',
-                ).get(access.accountId, item.id);
-                return {
-                  id: item.id,
-                  spamState: item.spamState,
-                  subject: item.subject,
-                  from: item.from.name ? `${item.from.name} <${item.from.email}>` : item.from.email,
-                  receivedAt: item.receivedAt,
-                  text: row?.body_text || (row?.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : row?.snippet ?? ''),
-                };
+            let peerHydrationsUsed = 0;
+            entries = [];
+            for (const item of thread.items) {
+              if (item.spamState !== 'clean') continue;
+              let row = db.prepare(
+                'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
+              ).get(access.accountId, item.id);
+              if (row && item.id !== anchorRow.message_id && row.body_html_sanitized === null && row.body_text === null && peerHydrationsUsed < 3) {
+                peerHydrationsUsed += 1;
+                const peerHydration = await hydrateMessageBodyIfNeeded({
+                  db,
+                  accountId: access.accountId,
+                  row,
+                  transport,
+                  webmailOrigin,
+                  clock,
+                });
+                row = peerHydration.row ?? row;
+                if (peerHydration.snippetOnly) snippetOnly = true;
+              } else if (row && row.body_html_sanitized === null && row.body_text === null) {
+                snippetOnly = true;
+              }
+              entries.push({
+                id: item.id,
+                spamState: item.spamState,
+                subject: item.subject,
+                from: item.from.name ? `${item.from.name} <${item.from.email}>` : item.from.email,
+                receivedAt: item.receivedAt,
+                text: row?.body_text || (row?.body_html_sanitized ? extractPlainTextFromHtml(row.body_html_sanitized) : row?.snippet ?? ''),
               });
+            }
           } else {
             entries = [{
               id: anchorRow.message_id,
@@ -412,22 +474,35 @@ export function buildMailTools({
         }]).has(anchorRow.message_id);
         const { entities } = extractSafeEntities(`${anchorRow.subject ?? ''}\n${egress.text}`, { spamState: anchorRow.spam_state });
         const userSettings = getSettings(db, access.accountId);
-        const senderDomain = classifySenderDomain(anchorRow.from_addr, userSettings.internalDomains);
+        const effectiveInternalDomains = resolveInternalDomains({
+          mailConfig: getMailConfig?.(),
+          accountEmail: access.identity.canonicalEmail,
+          settingsInternalDomains: userSettings.internalDomains,
+        });
+        const senderDomain = classifySenderDomain(anchorRow.from_addr, effectiveInternalDomains);
         const briefingInsight = getMessageBriefingInsight(db, { accountId: access.accountId, messageId });
         const attachments = sanitizeAttachmentList(safeJsonArray(anchorRow.attachments_json));
         const recall = anchorRow.direction === 'outbound'
           ? getLatestRecallForMessage(db, { accountId: access.accountId, messageId })
           : null;
+        const peers = {
+          dop: Boolean(getDevopsWorkbench?.()),
+          gitee: Boolean(getGiteeAdapter?.()),
+        };
         return {
           ok: true,
           messageId,
+          folderId: anchorRow.folder_id ?? '',
           subject: entries[0]?.subject ?? '',
           messageCount: entries.length,
           truncated: egress.truncated,
           replied,
+          bodyHydrated,
+          snippetOnly,
           attachments,
           recallStatus: recall?.state ?? null,
           entities,
+          peers,
           senderDomain,
           briefingInsight,
           text: egress.text,
@@ -469,6 +544,14 @@ export function buildMailTools({
       async execute(args) {
         const access = gateAccess();
         if (!access.ok) return access.envelope;
+        if (args?.sinceHours !== undefined) {
+          const briefing = buildDeterministicBriefing(db, {
+            accountId: access.accountId,
+            sinceHours: args.sinceHours,
+            nowMs: clock(),
+          });
+          return { ok: true, ...briefing, mode: 'window_preview', persistedRunId: null, batchSeq: null };
+        }
         const latest = listBriefings(db, { accountId: access.accountId, limit: 1 })[0] ?? null;
         if (latest) {
           const persisted = getBriefingByRunId(db, { accountId: access.accountId, runId: latest.runId });
@@ -482,7 +565,7 @@ export function buildMailTools({
         }
         const briefing = buildDeterministicBriefing(db, {
           accountId: access.accountId,
-          sinceHours: args?.sinceHours ?? 24,
+          sinceHours: 24,
           nowMs: clock(),
         });
         return { ok: true, persistedRunId: null, batchSeq: null, ...briefing };

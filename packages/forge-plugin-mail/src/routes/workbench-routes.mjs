@@ -25,6 +25,7 @@ import {
   extractSafeEntities,
   lookupDopRequirement,
   lookupGiteeReference,
+  resolveInternalDomains,
 } from '../domain/entities.mjs';
 import { extractPlainTextFromHtml } from '../domain/html-sanitizer.mjs';
 import {
@@ -574,14 +575,11 @@ export async function handleWorkbenchRoutes({
     ).get(accountId, messageId);
     if (!row) throw new MailError('NOT_FOUND');
     const userSettings = getSettings(db, accountId);
-    const configuredDomain = String(getMailConfig?.()?.emailDomain ?? '').trim().toLowerCase().replace(/^\./u, '');
-    const accountEmail = String(identity?.canonicalEmail ?? '').trim().toLowerCase();
-    const accountDomain = accountEmail.includes('@') ? accountEmail.slice(accountEmail.lastIndexOf('@') + 1).trim() : '';
-    const effectiveInternalDomains = [...new Set([
-      ...(configuredDomain ? [configuredDomain] : []),
-      ...(accountDomain ? [accountDomain] : []),
-      ...(Array.isArray(userSettings.internalDomains) ? userSettings.internalDomains : []),
-    ])];
+    const effectiveInternalDomains = resolveInternalDomains({
+      mailConfig: getMailConfig?.(),
+      accountEmail: identity?.canonicalEmail ?? '',
+      settingsInternalDomains: userSettings.internalDomains,
+    });
     const senderDomain = classifySenderDomain(row.from_addr, effectiveInternalDomains);
     if (row.spam_state !== 'clean') {
       writeJson(res, 200, {

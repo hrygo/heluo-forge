@@ -4,8 +4,14 @@ import { resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { computeSkillMetrics, computeToolMetrics } from '../../../../scripts/lib/resident-context-meter.mjs';
+import {
+  computeSkillMetrics,
+  computeToolMetrics,
+  estimateWeightedV1Tokens,
+  stableStringify,
+} from '../../../../scripts/lib/resident-context-meter.mjs';
 import { describeResidentContext } from '../../src/resident-context.mjs';
+import { loadMailSkill } from '../../src/skill.mjs';
 import { buildMailTools } from '../../src/tools.mjs';
 
 const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -40,13 +46,19 @@ describe('forge-plugin-mail resident-context', () => {
     const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(skillText);
     const skillName = fmMatch ? (/^name:\s*(.+)$/mu.exec(fmMatch[1])?.[1]?.trim() ?? '') : '';
     const skillDesc = fmMatch ? (/^description:\s*(.+)$/mu.exec(fmMatch[1])?.[1]?.trim() ?? '') : '';
-    const skillTokens = computeSkillMetrics({ name: skillName, description: skillDesc }).tokens;
+    const loadedSkill = loadMailSkill();
+    assert.ok(loadedSkill.whenToUse && loadedSkill.whenToUse.length > 0, 'skill must declare whenToUse');
+    const baseSkillTokens = computeSkillMetrics({ name: skillName, description: skillDesc }).tokens;
+    const skillTokens = estimateWeightedV1Tokens(
+      stableStringify({ name: skillName, description: skillDesc, whenToUse: loadedSkill.whenToUse }),
+    );
+    assert.ok(skillTokens >= baseSkillTokens);
 
     const budgetCfg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'config/resident-context-budget.json'), 'utf8'));
     const maxBudget = Number(budgetCfg?.packageBudgets?.['forge-plugin-mail'] ?? 1000);
     assert.ok(
       toolTokens + skillTokens <= maxBudget,
-      `resident context ${toolTokens} (tools) + ${skillTokens} (skill) exceeds budget ${maxBudget}`,
+      `resident context ${toolTokens} (tools) + ${skillTokens} (skill including whenToUse) exceeds budget ${maxBudget}`,
     );
   });
 });

@@ -333,13 +333,16 @@ export function SendJobStatus({
           && typeof onDraftReopen === 'function';
         const isUnknown = job.state === 'sent_unknown';
         const isFailedKnown = job.state === 'failed_known';
+        const isSubmittingAfterUndo = job.state === 'pending_undo' && !canCancel;
         const failureHint = isFailedKnown
           ? sendFailureHint(job.errorCode)
           : isUnknown
-            ? reconcileReasonHint(reconcileReasonById[job.id] ?? job.reconcile?.reason)
-            : canCancel
-              ? '撤销窗口结束后将提交投递'
-              : '';
+            ? reconcileReasonHint(supportsSentLookup === false ? 'lookup_unsupported' : (reconcileReasonById[job.id] ?? job.reconcile?.reason))
+            : isSubmittingAfterUndo
+              ? '撤销窗口已结束，正在提交发送…'
+              : canCancel
+                ? '撤销窗口结束后将提交投递'
+                : '';
         const rawConfirm = pendingResolve?.jobId === job.id ? pendingResolve.resolution : null;
         const activeConfirm = rawConfirm && (isUnknown || (isFailedKnown && rawConfirm !== 'mark_sent'))
           ? rawConfirm
@@ -355,13 +358,13 @@ export function SendJobStatus({
           >
             <span className="fmail-job-copy">
               <span>
-                {sendJobDisplayLabel(job)}
+                {isSubmittingAfterUndo ? '正在提交发送…' : sendJobDisplayLabel(job)}
                 {canCancel ? <span aria-live="off">（剩余 {remainSec} 秒）</span> : null}
               </span>
               {job.subject ? <span className="fmail-job-subject">「{job.subject}」</span> : null}
               {failureHint ? <span className="fmail-job-hint">{failureHint}</span> : null}
             </span>
-            <div className="fmail-topbar-right">
+            <div className="fmail-job-actions">
               {canCancel ? (
                 <button
                   type="button"
@@ -475,7 +478,12 @@ export function SendJobStatus({
               </div>
             ) : null}
             {canCancel ? (
-              <div className="fmail-job-progress" style={{ width: `${progressPct}%` }} aria-hidden="true" />
+              <div
+                className="fmail-job-progress"
+                data-progress={Math.round(progressPct)}
+                style={{ transform: `scaleX(${(progressPct / 100).toFixed(4)})` }}
+                aria-hidden="true"
+              />
             ) : null}
           </div>
         );

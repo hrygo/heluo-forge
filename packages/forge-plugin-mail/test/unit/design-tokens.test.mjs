@@ -169,3 +169,37 @@ test('plugin metadata description stays within the 28-character product limit', 
   const en = JSON.parse(readFileSync(join(PKG_ROOT, 'locale/en.json'), 'utf8'));
   assert.equal(en.meta.title, 'XiaoYuan Mail');
 });
+
+test('bundled client CSS pairs -webkit-backdrop-filter and keeps L3 elevation + top-center toast rules', () => {
+  const clientJs = readFileSync(join(PKG_ROOT, 'lib/client.js'), 'utf8');
+  assert.ok(clientJs.includes('-webkit-backdrop-filter: blur(4px)'), 'missing webkit backdrop fallback for blur(4px)');
+  assert.ok(clientJs.includes('-webkit-backdrop-filter: blur(6px)'), 'missing webkit backdrop fallback for blur(6px)');
+  const listReaderCss = readFileSync(join(CSS_DIR, 'list-reader.css'), 'utf8');
+  const workbenchCss = readFileSync(join(CSS_DIR, 'workbench.css'), 'utf8');
+  const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
+  const overlaysCss = readFileSync(join(CSS_DIR, 'overlays.css'), 'utf8');
+  assert.match(listReaderCss, /\.fmail-lightbox-modal\s*\{[^}]*--dsw-elevation-prominent/u);
+  assert.doesNotMatch(listReaderCss, /max-height:\s*620px/u);
+  assert.match(workbenchCss, /\.fmail-search-modal\s*\{[^}]*--dsw-elevation-prominent/u);
+  assert.match(layoutCss, /\.fmail-toast\s*\{[^}]*margin-inline:\s*auto/u);
+  assert.match(workbenchCss, /\.fmail-global-toast\s*\{[^}]*margin-inline:\s*auto/u);
+  assert.match(overlaysCss, /\.fmail-job-progress\s*\{[^}]*transform-origin:\s*left/u);
+
+  const tokensCss = readFileSync(join(CSS_DIR, 'tokens.css'), 'utf8');
+  const capsuleCss = readFileSync(join(CSS_DIR, 'capsule-overlay.css'), 'utf8');
+  const overlaysFull = readFileSync(join(CSS_DIR, 'overlays.css'), 'utf8');
+  assert.ok(tokensCss.includes('interpolate-size: allow-keywords;'));
+  assert.ok(tokensCss.includes('--fmail-elevated-rim:'));
+  assert.ok(tokensCss.includes('fmail-indeterminate-slide'));
+  assert.ok(tokensCss.includes('--fmail-dur-delay-loader:'));
+  assert.ok(overlaysFull.includes('overscroll-behavior: contain;'));
+  assert.ok(overlaysFull.includes('scrollbar-gutter: stable;'));
+  assert.ok(overlaysFull.includes('var(--fmail-elevated-rim)'));
+  assert.ok(capsuleCss.includes('overscroll-behavior: contain;'));
+  assert.ok(listReaderCss.includes('overscroll-behavior: contain;'));
+  assert.ok(listReaderCss.includes('scrollbar-gutter: stable;'));
+  assert.match(listReaderCss, /:nth-child\(n \+ 16\)\s*\{[^}]*content-visibility:\s*auto/u);
+  assert.match(workbenchCss, /:nth-child\(n \+ 12\)\s*\{[^}]*content-visibility:\s*auto/u);
+  assert.match(listReaderCss, /@media\s*\(hover:\s*none\)\s*\{[\s\S]*fmail-list-check-slot[\s\S]*fmail-list-read-toggle[\s\S]*opacity:\s*1/u);
+  assert.ok(listReaderCss.includes('var(--fmail-dur-delay-loader)'));
+});

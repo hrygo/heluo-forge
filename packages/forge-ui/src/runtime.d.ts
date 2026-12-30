@@ -17,6 +17,56 @@ export declare function useModalFocus(
   onEscape: () => void,
 ): void;
 
+export type MotionPhase = 'open' | 'closing';
+
+export interface AnimatedPresenceOptions {
+  exitMs?: number;
+  elementRef?: React.RefObject<HTMLElement | null>;
+}
+
+export interface AnimatedPresenceResult {
+  mounted: boolean;
+  phase: MotionPhase;
+}
+
+export declare function useAnimatedPresence(
+  open: boolean,
+  options?: AnimatedPresenceOptions,
+): AnimatedPresenceResult;
+
+export type PopoverPlacement = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
+
+export interface FixedPopoverOptions {
+  align?: 'left' | 'right';
+  minWidth?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  zIndex?: number;
+  gap?: number;
+  matchAnchorWidth?: boolean;
+  popoverRef?: React.RefObject<HTMLElement | null>;
+}
+
+export interface FixedPopoverResult {
+  style: React.CSSProperties | undefined;
+  placement: PopoverPlacement;
+}
+
+export declare function useFixedPopoverStyle(
+  open: boolean,
+  anchorRef: React.RefObject<HTMLElement | null>,
+  options?: FixedPopoverOptions,
+): FixedPopoverResult;
+
+export interface InlineConfirmState<T = string> {
+  armed: T | null;
+  arm: (target: T) => void;
+  disarm: () => void;
+  isArmed: (target: T) => boolean;
+}
+
+export declare function useInlineConfirm<T = string>(timeoutMs?: number): InlineConfirmState<T>;
+
 export interface HotkeyBinding {
   combo: string;
   handler: (event: KeyboardEvent) => void;

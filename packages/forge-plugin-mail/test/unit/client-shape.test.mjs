@@ -591,3 +591,111 @@ test('CapsuleEntry unmount clears stale inputActions while preserving lastCapsul
   assert.equal(activeFaceWrites, 1);
   assert.equal(calls.length, 0);
 });
+
+test('Wave C: sidebarRightTabs/pane/title, conversation.composer.dock, locale, and GlobalToast sibling order mount and dispose cleanly', async () => {
+  const { exported, runtime, timers } = loadMailClient();
+  const openedTabs = [];
+  let tabDefDisposed = false;
+  let localeDisposed = false;
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.locale = {
+    register(ns, dict) {
+      assert.equal(ns, 'forge-mail');
+      assert.ok(dict.zh && dict.en);
+      return () => { localeDisposed = true; };
+    },
+  };
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
+      const cleanup = cb({
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sid-1' },
+          openTab: (kind) => { openedTabs.push(kind); },
+        },
+        sidebarRightTabs: {
+          register: (def) => {
+            assert.equal(def.id, '@heluo/forge-plugin-mail');
+            assert.equal(def.kind, 'forge-mail');
+            return () => { tabDefDisposed = true; };
+          },
+        },
+        slots: runtime.ctx.slots,
+      });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
+    }
+    if (Array.isArray(services) && services.includes('layout')) {
+      return cb({ layout: { selectPanel: () => {} } });
+    }
+    return origInject?.(services, cb);
+  };
+
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of [
+    'sidebar.panellist', 'main', 'settings.section', 'settings.section.icon', 'sidebar.panellist.trailing',
+    'conversation.input.left', 'conversation.composer.dock', 'shell.overlay',
+    'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title',
+  ]) {
+    runtime.declare(slot);
+  }
+  const active = () => runtime.registrations.filter((entry) => !entry.released);
+  assert.equal(active().filter((e) => e.name === 'conversation.composer.dock' && e.id === 'forge-mail-dock' && e.order === 28).length, 1);
+  assert.equal(active().filter((e) => e.name === 'sidebar.right.pane.tab' && e.key === '@heluo/forge-plugin-mail').length, 1);
+  assert.equal(active().filter((e) => e.name === 'sidebar.right.pane.tab.title' && e.key === '@heluo/forge-plugin-mail').length, 1);
+  assert.ok(timers.some((t) => !t.cleared && t.delay >= 120_000), 'low-freq bg refresh uses >=120s setTimeout');
+
+  const overlayReg = runtime.registrations.find((e) => e.name === 'shell.overlay');
+  const overlayTree = overlayReg.component({});
+  assert.equal(overlayTree.children[0].type, exported.QuickOverlay);
+  assert.equal(overlayTree.children[1].props.store, overlayTree.children[0].props.store);
+  const mailStore = overlayTree.children[0].props.store;
+  assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_1', folderId: 'inbox' }), true);
+  assert.deepEqual(openedTabs, ['forge-mail']);
+  assert.equal(mailStore.getSnapshot().rightPaneTarget?.messageId, 'm_1');
+
+  mailStore.setLinkedContext({ messageId: 'm_1', subject: 'Linked Subject', spamState: 'clean' });
+  assert.equal(mailStore.getSnapshot().linkedContext?.subject, 'Linked Subject');
+  mailStore.clearLinkedContext();
+  assert.equal(mailStore.getSnapshot().linkedContext, null);
+
+  for (const cleanup of runtime.effects) cleanup();
+  assert.equal(active().length, 0);
+  assert.equal(tabDefDisposed, true);
+  assert.equal(localeDisposed, true);
+});
+
+test('fail-closed: sidebarRightTabs and right-pane slots do not register when mailbox is unavailable', async () => {
+  const { exported, runtime } = loadMailClient();
+  runtime.setAvailable(false);
+  let tabRegisterCalls = 0;
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
+      const cleanup = cb({
+        sidebarRight: {
+          mounted: { getSnapshot: () => 'sid-1' },
+          openTab: () => {},
+        },
+        sidebarRightTabs: {
+          register: () => {
+            tabRegisterCalls += 1;
+            return () => {};
+          },
+        },
+        slots: runtime.ctx.slots,
+      });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
+    }
+    return origInject?.(services, cb);
+  };
+
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of ['sidebar.right.pane.tab', 'sidebar.right.pane.tab.title']) {
+    runtime.declare(slot);
+  }
+  assert.equal(tabRegisterCalls, 0, 'right-pane tab must not register before availability passes');
+  assert.equal(runtime.registrations.length, 0, 'zero UI slots must register when unavailable');
+
+  for (const cleanup of runtime.effects) cleanup();
+});

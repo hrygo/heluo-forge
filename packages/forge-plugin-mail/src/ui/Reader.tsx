@@ -3,6 +3,7 @@ import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { classifyAttachmentPreview, RASTER_IMAGE_MIMES } from '../domain/attachment-preview.mjs';
 import { AttachmentLightbox, downloadAttachmentSafely } from './AttachmentLightbox.tsx';
 import {
+  EmptyReaderIllustration,
   IconAlertTriangle,
   IconArchive,
   IconBookmark,
@@ -15,10 +16,10 @@ import {
   IconForward,
   IconImage,
   IconListPlus,
-  IconMail,
   IconMailRead,
   IconMailUnread,
   IconMoon,
+  IconMoreHorizontal,
   IconPaperclip,
   IconReply,
   IconReplyAll,
@@ -31,6 +32,7 @@ import {
 import { MailContactHeader } from './MailContactHeader.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { RecallModal } from './RecallModal.tsx';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useHostTheme } from './use-host-theme.ts';
 import type {
   MailAttachmentMeta,
@@ -87,6 +89,8 @@ export interface ReaderProps {
   onNotify?: (message: string) => void;
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
+  onRequestPreviewAttachment?: (messageId: string, attachment: MailAttachmentMeta) => void;
+  onRequestRecall?: (message: MailDetail) => void;
 }
 
 function escapeHtmlAttr(value: string): string {
@@ -226,6 +230,7 @@ const RECALL_BADGE_MAP: Record<MailRecallRequest['state'], { label: string; tone
   submitting: { label: '撤回中…', tone: 'warn' },
   recalled: { label: '已撤回', tone: 'ok' },
   failed: { label: '撤回失败', tone: 'danger' },
+  failed_known: { label: '撤回失败', tone: 'danger' },
   recall_unverified: { label: '撤回待核验', tone: 'warn' },
   cancelled: { label: '已取消撤回' },
 };
@@ -273,12 +278,38 @@ export function Reader({
   onNotify,
   onBack,
   onReply,
+  onRequestPreviewAttachment,
+  onRequestRecall,
 }: ReaderProps) {
   const hostTheme = useHostTheme();
   const [threadExpanded, setThreadExpanded] = React.useState(false);
   const [insightExpanded, setInsightExpanded] = React.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React.useState(false);
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const snoozeWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const snoozeTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const snoozeMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const moreWrapRef = React.useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const { style: snoozePopoverStyle, placement: snoozePlacement } = useFixedPopoverStyle(snoozeOpen, snoozeTriggerRef, {
+    align: 'left',
+    minWidth: 148,
+    maxWidth: 260,
+    zIndex: 100,
+    gap: 4,
+    popoverRef: snoozeMenuRef,
+  });
+  const { style: morePopoverStyle, placement: morePlacement } = useFixedPopoverStyle(moreOpen, moreTriggerRef, {
+    align: 'right',
+    minWidth: 144,
+    maxWidth: 240,
+    zIndex: 100,
+    gap: 4,
+    popoverRef: moreMenuRef,
+  });
   const [activeEntity, setActiveEntity] = React.useState<{ entity: MailSafeEntity; loading: boolean; data: Record<string, unknown> | null } | null>(null);
+  const entityReqSeqRef = React.useRef(0);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
@@ -308,9 +339,11 @@ export function Reader({
   );
 
   React.useEffect(() => {
+    entityReqSeqRef.current += 1;
     setThreadExpanded(false);
     setInsightExpanded(false);
     setSnoozeOpen(false);
+    setMoreOpen(false);
     setActiveEntity(null);
     setLightboxAttachment(null);
     setDownloadingAttId(null);
@@ -326,12 +359,100 @@ export function Reader({
 
   React.useEffect(() => {
     if (!snoozeOpen) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      const menu = snoozeMenuRef.current;
+      if (menu && !menu.contains?.(document.activeElement)) {
+        menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      }
+    }, 0);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSnoozeOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSnoozeOpen(false);
+        snoozeTriggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!snoozeWrapRef.current?.contains(e.target as Node)) {
+        setSnoozeOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [snoozeOpen]);
+
+  React.useEffect(() => {
+    if (!moreOpen) return undefined;
+    const focusTimer = window.setTimeout(() => {
+      const menu = moreMenuRef.current;
+      if (menu && !menu.contains?.(document.activeElement)) {
+        menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+      }
+    }, 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMoreOpen(false);
+        moreTriggerRef.current?.focus();
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!moreWrapRef.current?.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [moreOpen]);
+
+  function handleMenuKeyDown(
+    event: React.KeyboardEvent<HTMLDivElement>,
+    menuRef: React.RefObject<HTMLDivElement | null>,
+    closeMenu: () => void,
+    triggerRef: React.RefObject<HTMLButtonElement | null>,
+  ): void {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
+      triggerRef.current?.focus();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    let nextIndex = 0;
+    if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = items.length - 1;
+    else if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % items.length;
+    else nextIndex = (currentIndex - 1 + items.length) % items.length;
+    event.preventDefault();
+    items[nextIndex]?.focus();
+  }
+
+  React.useEffect(() => {
+    if (!activeEntity) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        entityReqSeqRef.current += 1;
+        setActiveEntity(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [snoozeOpen]);
+  }, [activeEntity]);
 
   // Automatically hydrate authenticated inline CID / Coremail images for clean mail.
   React.useEffect(() => {
@@ -423,7 +544,7 @@ export function Reader({
     return (
       <div className="fmail-reader-body">
         <div className="fmail-empty fmail-empty-reader">
-          <IconMail size={30} className="fmail-empty-icon" />
+          <EmptyReaderIllustration size={56} className="fmail-empty-icon" />
           <span>选择一封邮件查看内容</span>
           <p className="fmail-shortcut-hint">j / k 切换 · / 搜索 · u 已读 · c 写信 · r / a / f 回复转发 · ? 全部快捷键</p>
         </div>
@@ -515,22 +636,36 @@ export function Reader({
                   <IconCheck size={13} />
                   {message.triageState === 'done' ? '重新打开' : '已完成'}
                 </button>
-                <div className="fmail-snooze-wrap">
+                <div className="fmail-snooze-wrap" ref={snoozeWrapRef}>
                   <button
+                    ref={snoozeTriggerRef}
                     type="button"
                     className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                     disabled={triageBusy || disableNonSafetyActions}
+                    aria-haspopup="menu"
                     aria-expanded={snoozeOpen}
                     onClick={() => {
-                      if (onSnoozePreset) setSnoozeOpen((prev) => !prev);
-                      else onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
+                      if (onSnoozePreset) {
+                        setMoreOpen(false);
+                        setSnoozeOpen((prev) => !prev);
+                      } else {
+                        onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
+                      }
                     }}
                   >
                     <IconClock size={13} />
                     {message.triageState === 'snoozed' ? '已延后' : '延后'}
                   </button>
                   {snoozeOpen && onSnoozePreset ? (
-                    <div className="fmail-snooze-popover" role="menu" aria-label="选择延后时间">
+                    <div
+                      ref={snoozeMenuRef}
+                      className="fmail-snooze-popover"
+                      style={snoozePopoverStyle}
+                      data-placement={snoozePlacement}
+                      role="menu"
+                      aria-label="选择延后时间"
+                      onKeyDown={(e) => handleMenuKeyDown(e, snoozeMenuRef, () => setSnoozeOpen(false), snoozeTriggerRef)}
+                    >
                       {message.triageState === 'snoozed' ? (
                         <button
                           type="button"
@@ -572,43 +707,16 @@ export function Reader({
                 </button>
               </>
             ) : null}
-            {!isSpam && !isUnknown && onCreateTodo ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                onClick={() => onCreateTodo(message)}
-              >
-                <IconListPlus size={13} />
-                转待办
-              </button>
-            ) : null}
-            {!isSpam && !isUnknown && onCreateKnowledge ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                onClick={() => onCreateKnowledge(message)}
-              >
-                <IconBookmark size={13} />
-                沉淀知识
-              </button>
-            ) : null}
-            {!isSpam && !isUnknown && message.direction === 'outbound' && onCreateCommitment ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                onClick={() => onCreateCommitment(message)}
-              >
-                <IconTrackReceipt size={13} />
-                追踪回执
-              </button>
-            ) : null}
             {!isSpam && !isUnknown && message.direction === 'outbound' && supportsRecall && store ? (
               <button
                 type="button"
                 className="fmail-btn fmail-btn-compact"
                 data-variant={message.recall?.state === 'recalled' ? undefined : 'danger'}
                 disabled={message.recall?.state === 'recalled' || message.recall?.state === 'recall_unverified'}
-                onClick={() => setRecallOpen(true)}
+                onClick={() => {
+                  if (onRequestRecall) onRequestRecall(message);
+                  else setRecallOpen(true);
+                }}
               >
                 <IconUndoRecall size={13} />
                 撤回邮件
@@ -625,31 +733,118 @@ export function Reader({
                 {handoffBusy ? '检查中…' : '交给小原分析'}
               </button>
             ) : null}
+            {!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || (message.direction === 'outbound' && onCreateCommitment)) ? (
+              <div className="fmail-more-wrap" ref={moreWrapRef}>
+                <button
+                  ref={moreTriggerRef}
+                  type="button"
+                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
+                  aria-haspopup="menu"
+                  aria-expanded={moreOpen}
+                  aria-label="更多操作"
+                  onClick={() => {
+                    setSnoozeOpen(false);
+                    setMoreOpen((prev) => !prev);
+                  }}
+                >
+                  <IconMoreHorizontal size={13} />
+                  <span>更多</span>
+                </button>
+                {moreOpen ? (
+                  <div
+                    ref={moreMenuRef}
+                    className="fmail-more-menu"
+                    style={morePopoverStyle}
+                    data-placement={morePlacement}
+                    role="menu"
+                    aria-label="更多邮件操作"
+                    onKeyDown={(e) => handleMenuKeyDown(e, moreMenuRef, () => setMoreOpen(false), moreTriggerRef)}
+                  >
+                    {onCreateTodo ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="fmail-more-option"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onCreateTodo(message);
+                        }}
+                      >
+                        <IconListPlus size={13} />
+                        <span>转待办</span>
+                      </button>
+                    ) : null}
+                    {onCreateKnowledge ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="fmail-more-option"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onCreateKnowledge(message);
+                        }}
+                      >
+                        <IconBookmark size={13} />
+                        <span>沉淀知识</span>
+                      </button>
+                    ) : null}
+                    {message.direction === 'outbound' && onCreateCommitment ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="fmail-more-option"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onCreateCommitment(message);
+                        }}
+                      >
+                        <IconTrackReceipt size={13} />
+                        <span>追踪回执</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-          {(onPrev || onNext) ? (
-            <div className="fmail-reader-nav" aria-label="邮件步进">
+          <div className="fmail-reader-nav" aria-label="邮件步进与纸面">
+            {message.bodyView.kind === 'html' && !isSpam ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
-                aria-label="上一封"
-                title="上一封（k）"
-                disabled={!hasPrev}
-                onClick={onPrev}
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
+                aria-label={paperToggleLabel}
+                title={paperToggleLabel}
+                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
               >
-                <IconChevronUp size={14} />
+                {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+                <span>{paperToggleLabel}</span>
               </button>
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
-                aria-label="下一封"
-                title="下一封（j）"
-                disabled={!hasNext}
-                onClick={onNext}
-              >
-                <IconChevronDown size={14} />
-              </button>
-            </div>
-          ) : null}
+            ) : null}
+            {onPrev || onNext ? (
+              <>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+                  aria-label="上一封"
+                  title="上一封（k）"
+                  disabled={!hasPrev}
+                  onClick={onPrev}
+                >
+                  <IconChevronUp size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+                  aria-label="下一封"
+                  title="下一封（j）"
+                  disabled={!hasNext}
+                  onClick={onNext}
+                >
+                  <IconChevronDown size={14} />
+                </button>
+              </>
+            ) : null}
+          </div>
         </div>
         <h2 className="fmail-reader-subject">
           {message.subject || '（无主题）'}
@@ -694,6 +889,7 @@ export function Reader({
         </h2>
 
         <MailContactHeader
+          messageId={message.id}
           fromName={message.from.name}
           fromEmail={message.from.email}
           toList={toList}
@@ -743,29 +939,33 @@ export function Reader({
           </div>
         ) : null}
 
-        {!isSpam && !isUnknown && entities.length > 0 ? (
+        {(() => {
+          const visibleEntities = entities.filter((entity) => (
+            entity.kind === 'dop_req' ? peerAvailability.dop : peerAvailability.gitee
+          ));
+          if (isSpam || isUnknown || (visibleEntities.length === 0 && !activeEntity)) return null;
+          return (
           <div className="fmail-entity-shelf" data-testid="fmail-entity-shelf">
             <div className="fmail-entity-row">
-              {entities.map((entity) => {
-                const peerReady = entity.kind === 'dop_req' ? peerAvailability.dop : peerAvailability.gitee;
-                return (
-                  <button
-                    key={`${entity.kind}:${entity.value}`}
-                    type="button"
-                    className="fmail-entity-pill"
-                    disabled={!onLookupEntity || !peerReady}
-                    title={peerReady ? '点击发起单次只读查询' : '对应协同插件未启用'}
-                    onClick={async () => {
-                      if (!onLookupEntity) return;
-                      setActiveEntity({ entity, loading: true, data: null });
-                      const data = await onLookupEntity(entity);
-                      setActiveEntity({ entity, loading: false, data });
-                    }}
-                  >
-                    {entity.kind === 'dop_req' ? `查看 DOP：${entity.value}` : `查看 Gitee：${entity.value}`}
-                  </button>
-                );
-              })}
+              {visibleEntities.map((entity) => (
+                <button
+                  key={`${entity.kind}:${entity.value}`}
+                  type="button"
+                  className="fmail-entity-pill"
+                  disabled={!onLookupEntity}
+                  title="点击发起单次只读查询"
+                  onClick={async () => {
+                    if (!onLookupEntity) return;
+                    const seq = ++entityReqSeqRef.current;
+                    setActiveEntity({ entity, loading: true, data: null });
+                    const data = await onLookupEntity(entity);
+                    if (seq !== entityReqSeqRef.current) return;
+                    setActiveEntity({ entity, loading: false, data });
+                  }}
+                >
+                  {entity.kind === 'dop_req' ? `查看 DOP：${entity.value}` : `查看 Gitee：${entity.value}`}
+                </button>
+              ))}
               {entitiesTruncated ? <span className="fmail-wb-item-meta">仅检查了前段，未列出全部</span> : null}
             </div>
             {activeEntity ? (
@@ -818,7 +1018,8 @@ export function Reader({
               </div>
             ) : null}
           </div>
-        ) : null}
+          );
+        })()}
 
         {undoVisible && onUndoTriage ? (
           <div className="fmail-undo-bar" role="status" data-testid="fmail-triage-undo-bar">
@@ -941,7 +1142,10 @@ export function Reader({
                         <button
                           type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"
-                          onClick={() => setLightboxAttachment(att)}
+                          onClick={() => {
+                            if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, att);
+                            else setLightboxAttachment(att);
+                          }}
                         >
                           <IconEye size={12} />
                           <span>预览</span>
@@ -1027,30 +1231,12 @@ export function Reader({
                       重试
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
-                    aria-label={paperToggleLabel}
-                    title={paperToggleLabel}
-                    onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
-                  >
-                    {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                    <span>{paperToggleLabel}</span>
-                  </button>
                 </div>
               </div>
-            ) : !isSpam ? (
-              <div className="fmail-reader-paper-row">
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
-                  aria-label={paperToggleLabel}
-                  title={paperToggleLabel}
-                  onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
-                >
-                  {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                  <span>{paperToggleLabel}</span>
-                </button>
+            ) : null}
+            {!isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? (
+              <div className="fmail-reader-utility-bar" role="status">
+                <span>该邮件图片较多，出于性能保护仅自动加载前 24 张内联图与前 24 张外部图。</span>
               </div>
             ) : null}
             <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
@@ -1070,7 +1256,7 @@ export function Reader({
         )}
       </div>
 
-      {supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
+      {!onRequestPreviewAttachment && supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
         <AttachmentLightbox
           messageId={message.id}
           attachment={lightboxAttachment}
@@ -1078,7 +1264,7 @@ export function Reader({
         />
       ) : null}
 
-      {supportsRecall && store && onRecallUpdated ? (
+      {!onRequestRecall && supportsRecall && store && onRecallUpdated ? (
         <RecallModal
           open={recallOpen}
           message={message}

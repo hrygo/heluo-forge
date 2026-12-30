@@ -1,10 +1,57 @@
 import * as React from 'react';
-import { IconCompose, IconMaximize, IconMinimize, IconSend, IconX } from './icons.tsx';
+import {
+  attachmentFileKind,
+  calculateComposeStats,
+  COMPOSE_SHORTCUTS,
+  composeHtmlToPlainText,
+  FALLBACK_BUILTIN_TEMPLATES,
+  formatAttachmentSize,
+  MAX_COMPOSE_ATTACHMENT_BYTES,
+  MAX_COMPOSE_ATTACHMENTS,
+  plainTextToComposeHtml,
+  QUICK_SNIPPETS,
+  SUBJECT_QUICK_TAGS,
+} from './compose-helpers.ts';
+import { ComposeRichEditor } from './ComposeRichEditor.tsx';
+import { ComposeTemplateGallery } from './ComposeTemplateGallery.tsx';
+import { formatDlpRuleLabel } from './dlp-labels.ts';
+import {
+  IconChevronDown,
+  IconCompose,
+  IconDrafts,
+  IconFileArchive,
+  IconFileDoc,
+  IconFileImage,
+  IconMaximize,
+  IconMinimize,
+  IconPaperclip,
+  IconSend,
+  IconX,
+  IconZen,
+} from './icons.tsx';
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
-import { applySignatureToText, SIGNATURE_DELIMITER, stripSignatureFromText } from '../domain/signature.mjs';
+import {
+  applySignatureToHtml,
+  applySignatureToText,
+  SIGNATURE_DELIMITER,
+  stripSignatureFromHtml,
+  stripSignatureFromText,
+} from '../domain/signature.mjs';
+import { useAnimatedPresence } from './use-animated-presence.ts';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import { useModalFocus } from './use-modal-focus.ts';
-import type { DraftSnapshot, MailSharedStore, MailTemplateItem, SendChallenge, SendJobSnapshot } from './types.ts';
+import type {
+  DraftAttachmentMeta,
+  DraftListItem,
+  DraftSnapshot,
+  MailAttachmentMeta,
+  MailSharedStore,
+  MailTemplateItem,
+  SendChallenge,
+  SendJobSnapshot,
+} from './types.ts';
 
 export interface ComposeProps {
   draft: DraftSnapshot;
@@ -13,8 +60,10 @@ export interface ComposeProps {
   supportsOab?: boolean;
   panelActive?: boolean;
   hasSiblingModal?: boolean;
+  onManageTemplates?: () => void;
+  onSwitchDraft?: (draftId: string) => void;
   onClose: () => void;
-  onJobCreated: (job: SendJobSnapshot) => void;
+  onJobCreated: (job: SendJobSnapshot, options?: { trackReceipt?: boolean }) => void;
 }
 
 interface ComposeFields {
@@ -23,6 +72,7 @@ interface ComposeFields {
   bcc: string[];
   subject: string;
   text: string;
+  html: string;
 }
 
 const AUTOSAVE_IDLE_MS = 1000;
@@ -31,22 +81,6 @@ const DRAFT_BACKUP_PREFIX = 'fmail_draft_backup:';
 
 interface DraftBackupPayload extends ComposeFields {
   savedAt: string;
-}
-
-const DLP_RULE_LABELS: Record<string, string> = {
-  'BUILTIN-PRIVATE-KEY': '疑似私钥内容',
-  'BUILTIN-CLOUD-ACCESS-KEY': '疑似云服务密钥',
-  'BUILTIN-CREDENTIAL-URL': '含凭据的连接地址',
-  'BUILTIN-TOKEN': '疑似访问令牌',
-  'BUILTIN-ENV-COMMIT': '疑似环境配置提交',
-  'BUILTIN-INTERNAL-ADDRESS': '内部网络地址',
-  'BUILTIN-ABSOLUTE-HOME': '本机用户目录路径',
-  'BUILTIN-LONG-BASE64': '疑似长编码凭据',
-  'BUILTIN-ENV-FILE': '疑似环境配置文件',
-};
-
-function formatDlpRuleLabel(ruleId: string): string {
-  return DLP_RULE_LABELS[ruleId] ?? ruleId;
 }
 
 function readDraftBackup(draftId: string): DraftBackupPayload | null {
@@ -63,6 +97,7 @@ function readDraftBackup(draftId: string): DraftBackupPayload | null {
       bcc: parsed.bcc.map(String),
       subject: String(parsed.subject ?? ''),
       text: String(parsed.text ?? ''),
+      html: String(parsed.html ?? ''),
       savedAt: String(parsed.savedAt ?? ''),
     };
   } catch {
@@ -91,8 +126,8 @@ function clearDraftBackup(draftId: string): void {
   }
 }
 
-function renderSafePlainPreview(rawText: string): React.ReactNode {
-  const normalized = rawText.replace(/\r\n/gu, '\n');
+function renderSafeRichPreview(rawText: string, rawHtml: string): React.ReactNode {
+  const normalized = (rawText || composeHtmlToPlainText(rawHtml)).replace(/\r\n/gu, '\n');
   const quoteIdx = normalized.indexOf('\n\n---------- ');
   const mainPart = quoteIdx >= 0 ? normalized.slice(0, quoteIdx) : normalized;
   const quotePart = quoteIdx >= 0 ? normalized.slice(quoteIdx + 2) : '';
@@ -100,9 +135,13 @@ function renderSafePlainPreview(rawText: string): React.ReactNode {
   const bodyPart = sigIdx >= 0 ? mainPart.slice(0, sigIdx) : mainPart;
   const sigPart = sigIdx >= 0 ? mainPart.slice(sigIdx + SIGNATURE_DELIMITER.length) : '';
   const paragraphs = bodyPart.split(/\n{2,}/u).filter((p) => p.length > 0);
+  const hasRichMarkup = /<(?:h2|h3|strong|b|em|i|u|s|del|ul|ol|li|blockquote|pre|code|a|hr|div\s+data-mail-block)/iu.test(rawHtml);
 
   return (
     <div className="fmail-compose-preview" data-testid="fmail-compose-preview">
+      {hasRichMarkup ? (
+        <span className="fmail-compose-preview-badge">已包含富文本格式（发送前经白名单净化）</span>
+      ) : null}
       {paragraphs.length > 0 ? (
         paragraphs.map((para, idx) => (
           <p key={idx} className="fmail-compose-preview-para">{para}</p>
@@ -142,6 +181,7 @@ function fieldsOf(draft: DraftSnapshot): ComposeFields {
     bcc: [...draft.bcc],
     subject: draft.subject,
     text: draft.text,
+    html: draft.html ?? '',
   };
 }
 
@@ -149,6 +189,7 @@ function sameFields(left: ComposeFields, right: ComposeFields): boolean {
   const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
   return left.subject === right.subject
     && left.text === right.text
+    && left.html === right.html
     && sameList(left.to, right.to)
     && sameList(left.cc, right.cc)
     && sameList(left.bcc, right.bcc);
@@ -169,6 +210,13 @@ function saveErrorNotice(code: string): string {
   return '保存草稿失败，请稍后重试';
 }
 
+function AttachmentGlyph({ fileName }: { fileName: string }) {
+  const kind = attachmentFileKind(fileName);
+  if (kind === 'image') return <IconFileImage size={13} />;
+  if (kind === 'archive') return <IconFileArchive size={13} />;
+  return <IconFileDoc size={13} />;
+}
+
 export function Compose({
   draft: initialDraft,
   store,
@@ -176,20 +224,33 @@ export function Compose({
   supportsOab,
   panelActive = true,
   hasSiblingModal = false,
+  onManageTemplates,
+  onSwitchDraft,
   onClose,
   onJobCreated,
 }: ComposeProps) {
   const [draftId, setDraftId] = React.useState(initialDraft.draftId);
   const [revision, setRevision] = React.useState(initialDraft.revision);
+  const [latestDigest, setLatestDigest] = React.useState(initialDraft.draftDigest);
   const [to, setTo] = React.useState<string[]>(initialDraft.to);
   const [cc, setCc] = React.useState<string[]>(initialDraft.cc);
   const [bcc, setBcc] = React.useState<string[]>(initialDraft.bcc);
   const [showCc, setShowCc] = React.useState(initialDraft.cc.length > 0);
   const [showBcc, setShowBcc] = React.useState(initialDraft.bcc.length > 0);
   const [fullscreen, setFullscreen] = React.useState(false);
+  const [zenMode, setZenMode] = React.useState(false);
   const [subject, setSubject] = React.useState(initialDraft.subject);
+  const [subjectTouched, setSubjectTouched] = React.useState(false);
+  const [sendAttempted, setSendAttempted] = React.useState(false);
   const [text, setText] = React.useState(initialDraft.text);
-  const [savedFields, setSavedFields] = React.useState<ComposeFields>(() => fieldsOf(initialDraft));
+  const [html, setHtml] = React.useState(() => initialDraft.html ?? (initialDraft.text ? plainTextToComposeHtml(initialDraft.text) : ''));
+  const [attachments, setAttachments] = React.useState<DraftAttachmentMeta[]>(() => initialDraft.attachments ?? []);
+  const [uploadingAttachment, setUploadingAttachment] = React.useState(false);
+  const [draggingFiles, setDraggingFiles] = React.useState(false);
+  const [savedFields, setSavedFields] = React.useState<ComposeFields>(() => ({
+    ...fieldsOf(initialDraft),
+    html: initialDraft.html ?? (initialDraft.text ? plainTextToComposeHtml(initialDraft.text) : ''),
+  }));
   const [lastSavedLabel, setLastSavedLabel] = React.useState('');
   const [saving, setSaving] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
@@ -198,22 +259,23 @@ export function Compose({
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'success' | 'error'>('idle');
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
-  const [selectedTemplateId, setSelectedTemplateId] = React.useState('');
-  const [applyingTemplate, setApplyingTemplate] = React.useState(false);
-  const [pendingTemplate, setPendingTemplate] = React.useState<{
-    templateId: string;
-    templateName: string;
-    replaceText: string;
-    insertText: string;
-    subjectPrefix: string;
-  } | null>(null);
-  const [templateUndo, setTemplateUndo] = React.useState<{ text: string; subject: string } | null>(null);
-  const [templatePreviewMode, setTemplatePreviewMode] = React.useState<'insert' | 'replace'>('replace');
-  const [viewMode, setViewMode] = React.useState<'write' | 'preview'>('write');
-  const [includeSignature, setIncludeSignature] = React.useState(() => initialDraft.text.includes(SIGNATURE_DELIMITER));
+  const [galleryOpen, setGalleryOpen] = React.useState(false);
+  const [snippetsOpen, setSnippetsOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const [draftSwitcherOpen, setDraftSwitcherOpen] = React.useState(false);
+  const [switcherDrafts, setSwitcherDrafts] = React.useState<DraftListItem[]>([]);
+  const [switcherLoading, setSwitcherLoading] = React.useState(false);
+  const [templateUndo, setTemplateUndo] = React.useState<{ text: string; html: string; subject: string } | null>(null);
+  const [viewMode, setViewMode] = React.useState<'write' | 'plain' | 'preview'>('write');
+  const [includeSignature, setIncludeSignature] = React.useState(
+    () => initialDraft.text.includes(SIGNATURE_DELIMITER) || Boolean(initialDraft.html?.includes('data-mail-block="signature"')),
+  );
+  const [trackReceipt, setTrackReceipt] = React.useState(false);
   const [builtinTemplates, setBuiltinTemplates] = React.useState<MailTemplateItem[]>([]);
   const [customTemplates, setCustomTemplates] = React.useState<MailTemplateItem[]>([]);
   const templatesLoadedRef = React.useRef(false);
+  const discardConfirm = useInlineConfirm<'discard'>(6000);
+
   const unsavedBackupKey = React.useMemo(() => {
     const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId ?? '';
     const scope = String(accountId || initialDraft.from || 'default').trim().toLowerCase();
@@ -225,17 +287,66 @@ export function Compose({
     if (!initKey) return null;
     const existing = readDraftBackup(initKey);
     if (!existing) return null;
-    return sameFields(existing, fieldsOf(initialDraft)) ? null : existing;
+    const baseline = fieldsOf(initialDraft);
+    const matchesText = existing.text === baseline.text && existing.subject === baseline.subject;
+    const sameRcpt = existing.to.join(',') === baseline.to.join(',') && existing.cc.join(',') === baseline.cc.join(',') && existing.bcc.join(',') === baseline.bcc.join(',');
+    return matchesText && sameRcpt ? null : existing;
   });
+
   const toPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const ccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const bccPickerRef = React.useRef<RecipientPickerHandle | null>(null);
   const panelRef = React.useRef<HTMLElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const richEditorRef = React.useRef<HTMLDivElement | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+  const snippetsBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const snippetsMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const shortcutsBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const shortcutsMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const draftSwitchBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const draftSwitchMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const confirmBackdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const lastConfirmRef = React.useRef<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
+  if (confirmation) lastConfirmRef.current = confirmation;
+  const confirmPresence = useAnimatedPresence(Boolean(confirmation), {
+    exitMs: 110,
+    elementRef: confirmBackdropRef,
+  });
+  const displayConfirmation = confirmation ?? lastConfirmRef.current;
   const mountedRef = React.useRef(true);
   const initialBodyRef = React.useRef(initialDraft.text);
+  const dragDepthRef = React.useRef(0);
+
+  const { style: snippetsStyle, placement: snippetsPlacement } = useFixedPopoverStyle(snippetsOpen, snippetsBtnRef, {
+    align: 'right',
+    minWidth: 288,
+    maxWidth: 340,
+    maxHeight: 340,
+    zIndex: 140,
+    gap: 6,
+    popoverRef: snippetsMenuRef,
+  });
+  const { style: shortcutsStyle, placement: shortcutsPlacement } = useFixedPopoverStyle(shortcutsOpen, shortcutsBtnRef, {
+    align: 'right',
+    minWidth: 260,
+    maxWidth: 320,
+    maxHeight: 280,
+    zIndex: 140,
+    gap: 6,
+    popoverRef: shortcutsMenuRef,
+  });
+  const { style: draftSwitchStyle, placement: draftSwitchPlacement } = useFixedPopoverStyle(draftSwitcherOpen, draftSwitchBtnRef, {
+    align: 'left',
+    minWidth: 260,
+    maxWidth: 340,
+    maxHeight: 320,
+    zIndex: 140,
+    gap: 6,
+    popoverRef: draftSwitchMenuRef,
+  });
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -246,11 +357,30 @@ export function Compose({
 
   React.useEffect(() => {
     if (initialDraft.to.length === 0) toPickerRef.current?.focus();
-    else textareaRef.current?.focus();
+    else if (viewMode === 'plain') textareaRef.current?.focus();
+    else richEditorRef.current?.focus?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fields: ComposeFields = { to, cc, bcc, subject, text };
+  React.useEffect(() => {
+    if (!snippetsOpen && !shortcutsOpen && !draftSwitcherOpen) return undefined;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (snippetsOpen && !snippetsMenuRef.current?.contains(target) && !snippetsBtnRef.current?.contains(target)) {
+        setSnippetsOpen(false);
+      }
+      if (shortcutsOpen && !shortcutsMenuRef.current?.contains(target) && !shortcutsBtnRef.current?.contains(target)) {
+        setShortcutsOpen(false);
+      }
+      if (draftSwitcherOpen && !draftSwitchMenuRef.current?.contains(target) && !draftSwitchBtnRef.current?.contains(target)) {
+        setDraftSwitcherOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [draftSwitcherOpen, shortcutsOpen, snippetsOpen]);
+
+  const fields: ComposeFields = { to, cc, bcc, subject, text, html };
   const dirty = !sameFields(fields, savedFields);
   const bodyBytes = estimateUtf8Bytes(subject) + estimateUtf8Bytes(text);
   const overCapacity = bodyBytes > MAX_DRAFT_BYTES;
@@ -258,6 +388,10 @@ export function Compose({
   const fromAddress = initialDraft.from || store.getSnapshot?.().bootstrap?.auth?.email || '';
   const signatureText = (store.getSnapshot?.().bootstrap?.settings?.signatureText ?? '').trim();
   const totalRecipients = to.length + cc.length + bcc.length;
+  const totalAttachmentBytes = attachments.reduce((sum, a) => sum + (a.byteSize || 0), 0);
+  const activeDraftCount = Number(store.getSnapshot?.().bootstrap?.activeDraftCount ?? 0);
+  const composeStats = React.useMemo(() => calculateComposeStats(text), [text]);
+  const sourceAttachments: MailAttachmentMeta[] = initialDraft.kind === 'forward' ? (initialDraft.sourceAttachments ?? []) : [];
 
   const ensureTemplatesLoaded = React.useCallback(() => {
     if (templatesLoadedRef.current) return;
@@ -280,13 +414,35 @@ export function Compose({
     });
   }, [store]);
 
+  const openTemplateGallery = () => {
+    ensureTemplatesLoaded();
+    setSnippetsOpen(false);
+    setShortcutsOpen(false);
+    setDraftSwitcherOpen(false);
+    setGalleryOpen(true);
+  };
+
+  const loadDraftSwitcher = React.useCallback(async () => {
+    setSwitcherLoading(true);
+    try {
+      const res = await store.apiFetch<{ items: DraftListItem[] }>('/drafts?state=active&limit=20');
+      if (mountedRef.current && res.ok) {
+        setSwitcherDrafts(res.data.items ?? []);
+      }
+    } finally {
+      if (mountedRef.current) setSwitcherLoading(false);
+    }
+  }, [store]);
+
   const isBlankUnsaved = React.useCallback((f: ComposeFields) => (
     f.to.length === 0
     && f.cc.length === 0
     && f.bcc.length === 0
     && f.subject.trim() === ''
     && (f.text.trim() === '' || f.text === initialBodyRef.current)
-  ), []);
+    && f.html.trim() === ''
+    && attachments.length === 0
+  ), [attachments.length]);
 
   React.useEffect(() => {
     if (sessionExpired) {
@@ -296,11 +452,11 @@ export function Compose({
       return;
     }
     if (dirty && !pendingBackup && activeBackupKey) {
-      const current: ComposeFields = { to, cc, bcc, subject, text };
+      const current: ComposeFields = { to, cc, bcc, subject, text, html };
       if (!draftId && isBlankUnsaved(current)) return;
       writeDraftBackup(activeBackupKey, current);
     }
-  }, [activeBackupKey, bcc, cc, dirty, draftId, isBlankUnsaved, pendingBackup, sessionExpired, subject, text, to, unsavedBackupKey]);
+  }, [activeBackupKey, bcc, cc, dirty, draftId, html, isBlankUnsaved, pendingBackup, sessionExpired, subject, text, to, unsavedBackupKey]);
 
   function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
     setNotice(message);
@@ -323,6 +479,7 @@ export function Compose({
             bcc: fieldsToSave.bcc,
             subject: fieldsToSave.subject,
             text: fieldsToSave.text,
+            ...(fieldsToSave.html ? { html: fieldsToSave.html } : {}),
             includeSignature,
           }),
         });
@@ -341,6 +498,7 @@ export function Compose({
               bcc: fieldsToSave.bcc,
               subject: fieldsToSave.subject,
               text: fieldsToSave.text,
+              html: fieldsToSave.html || '',
             },
           }),
         });
@@ -349,12 +507,14 @@ export function Compose({
       if (res.ok) {
         if (!draftId && effectiveDraftId) setDraftId(effectiveDraftId);
         setRevision(res.data.revision);
+        setLatestDigest(res.data.draftDigest);
         setSavedFields({
           to: [...fieldsToSave.to],
           cc: [...fieldsToSave.cc],
           bcc: [...fieldsToSave.bcc],
           subject: fieldsToSave.subject,
           text: fieldsToSave.text,
+          html: fieldsToSave.html,
         });
         setLastSavedLabel(formatSavedTime(Date.now()));
         setAutoSavePaused(false);
@@ -372,22 +532,20 @@ export function Compose({
     }
   }, [draftId, includeSignature, initialDraft.kind, revision, saving, store, unsavedBackupKey]);
 
-  // Reset autosave backoff when the user edits any field.
   React.useEffect(() => {
     if (autoSavePaused) setAutoSavePaused(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [to, cc, bcc, subject, text]);
+  }, [to, cc, bcc, subject, text, html]);
 
-  // 1000ms idle auto-save (040C §2.1); skip creating empty backend drafts.
   React.useEffect(() => {
-    if (!dirty || saving || submitting || sessionExpired || confirmation || pendingTemplate || autoSavePaused) return undefined;
-    const snapshot: ComposeFields = { to: [...to], cc: [...cc], bcc: [...bcc], subject, text };
+    if (!dirty || saving || submitting || uploadingAttachment || sessionExpired || confirmation || galleryOpen || autoSavePaused) return undefined;
+    const snapshot: ComposeFields = { to: [...to], cc: [...cc], bcc: [...bcc], subject, text, html };
     if (!draftId && isBlankUnsaved(snapshot)) return undefined;
     const timer = window.setTimeout(() => {
       void saveDraft(snapshot, true);
     }, AUTOSAVE_IDLE_MS);
     return () => window.clearTimeout(timer);
-  }, [autoSavePaused, bcc, cc, confirmation, dirty, draftId, isBlankUnsaved, pendingTemplate, saveDraft, saving, sessionExpired, subject, submitting, text, to]);
+  }, [autoSavePaused, bcc, cc, confirmation, dirty, draftId, galleryOpen, html, isBlankUnsaved, saveDraft, saving, sessionExpired, subject, submitting, text, to, uploadingAttachment]);
 
   function invalidRecipientMessage(invalid: string[]): string {
     const first = invalid[0] ?? '';
@@ -406,9 +564,137 @@ export function Compose({
         bcc: bccResult.values,
         subject,
         text,
+        html,
       },
       invalid,
     };
+  }
+
+  async function ensurePersistedDraft(): Promise<{ draftId: string; revision: number; digest: string } | null> {
+    const collected = collectFieldsFromPickers();
+    if (collected.invalid.length > 0) {
+      setStatus(invalidRecipientMessage(collected.invalid), 'error');
+      return null;
+    }
+    if (draftId && !dirty) {
+      return { draftId, revision, digest: latestDigest };
+    }
+    const saved = await saveDraft(collected.fieldsToUse, true);
+    if (!saved.ok || !saved.draftId) return null;
+    return { draftId: saved.draftId, revision: saved.revision, digest: saved.digest };
+  }
+
+  async function handleUploadFiles(fileList: FileList | File[]) {
+    if (uploadingAttachment || sessionExpired) return;
+    if (typeof store.apiUpload !== 'function') {
+      setStatus('当前环境暂不支持上传附件', 'error');
+      return;
+    }
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    if (attachments.length + files.length > MAX_COMPOSE_ATTACHMENTS) {
+      setStatus(`单封邮件最多添加 ${MAX_COMPOSE_ATTACHMENTS} 个附件`, 'error');
+      return;
+    }
+    const extraBytes = files.reduce((s, f) => s + (f.size || 0), 0);
+    if (totalAttachmentBytes + extraBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+      setStatus('附件总大小超过 25 MB 上限，请精简后再添加', 'error');
+      return;
+    }
+    const persisted = await ensurePersistedDraft();
+    if (!persisted) return;
+
+    setUploadingAttachment(true);
+    let currentRev = persisted.revision;
+    try {
+      for (const file of files) {
+        if (file.size <= 0) {
+          setStatus(`跳过空文件：${file.name}`, 'error');
+          continue;
+        }
+        const res = await store.apiUpload<{
+          attachment: DraftAttachmentMeta;
+          revision: number;
+          draftDigest: string;
+          attachments: DraftAttachmentMeta[];
+        }>(`/drafts/${encodeURIComponent(persisted.draftId)}/attachments?expectedRevision=${currentRev}`, {
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          data: file,
+        });
+        if (!mountedRef.current) return;
+        if (!res.ok) {
+          setStatus(`上传「${file.name}」失败，请检查文件大小与格式`, 'error');
+          break;
+        }
+        currentRev = res.data.revision;
+        setRevision(res.data.revision);
+        setLatestDigest(res.data.draftDigest);
+        setAttachments(res.data.attachments ?? []);
+        setStatus(`已添加附件「${file.name}」`, 'success');
+      }
+    } finally {
+      if (mountedRef.current) setUploadingAttachment(false);
+    }
+  }
+
+  async function handleAttachSourceAttachment(att: MailAttachmentMeta) {
+    if (uploadingAttachment || sessionExpired || !initialDraft.sourceMessageId) return;
+    if (attachments.some((item) => item.sourceAttachmentId === att.id)) return;
+    const persisted = await ensurePersistedDraft();
+    if (!persisted) return;
+    setUploadingAttachment(true);
+    try {
+      const res = await store.apiFetch<{
+        attachment: DraftAttachmentMeta;
+        revision: number;
+        draftDigest: string;
+        attachments: DraftAttachmentMeta[];
+      }>(`/drafts/${encodeURIComponent(persisted.draftId)}/attachments/from-message`, {
+        method: 'POST',
+        body: JSON.stringify({
+          expectedRevision: persisted.revision,
+          sourceMessageId: initialDraft.sourceMessageId,
+          sourceAttachmentId: att.id,
+        }),
+      });
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        setStatus(`携带原附件「${att.fileName}」失败，请稍后重试`, 'error');
+        return;
+      }
+      setRevision(res.data.revision);
+      setLatestDigest(res.data.draftDigest);
+      setAttachments(res.data.attachments ?? []);
+      setStatus(`已携带原附件「${att.fileName}」`, 'success');
+    } finally {
+      if (mountedRef.current) setUploadingAttachment(false);
+    }
+  }
+
+  async function handleRemoveAttachment(attachmentId: string) {
+    if (uploadingAttachment || !draftId) return;
+    setUploadingAttachment(true);
+    try {
+      const res = await store.apiFetch<{
+        revision: number;
+        draftDigest: string;
+        attachments: DraftAttachmentMeta[];
+      }>(`/drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(attachmentId)}?expectedRevision=${revision}`, {
+        method: 'DELETE',
+      });
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        setStatus('移除附件失败，请稍后重试', 'error');
+        return;
+      }
+      setRevision(res.data.revision);
+      setLatestDigest(res.data.draftDigest);
+      setAttachments(res.data.attachments ?? []);
+      setStatus('已移除附件（原发送确认已自动失效）', 'success');
+    } finally {
+      if (mountedRef.current) setUploadingAttachment(false);
+    }
   }
 
   async function handleSaveDraft() {
@@ -447,7 +733,8 @@ export function Compose({
   }
 
   async function handleSend() {
-    if (submitting || saving || sessionExpired) return;
+    if (submitting || saving || uploadingAttachment || sessionExpired) return;
+    setSendAttempted(true);
     const collected = collectFieldsFromPickers();
     const { fieldsToUse: fieldsToSend, invalid } = collected;
     if (invalid.length > 0) {
@@ -484,7 +771,7 @@ export function Compose({
         }),
       });
       if (!res.ok) {
-        if (res.code === 'DLP_BLOCKED') setStatus('内容命中阻断规则，无法发送。', 'error');
+        if (res.code === 'DLP_BLOCKED') setStatus('内容或附件命中阻断规则，无法发送。', 'error');
         else if (res.code === 'SAFETY_UNAVAILABLE') setStatus('安全检查暂不可用，已阻断发送。', 'error');
         else setStatus('当前无法发起发送，请检查内容后重试。', 'error');
         return;
@@ -507,7 +794,7 @@ export function Compose({
           errorCode: null,
           subject: fieldsToSend.subject,
           recipientCount: fieldsToSend.to.length + fieldsToSend.cc.length + fieldsToSend.bcc.length,
-        });
+        }, { trackReceipt });
         onClose();
       }
     } finally {
@@ -540,7 +827,7 @@ export function Compose({
           errorCode: null,
           subject,
           recipientCount: totalRecipients,
-        });
+        }, { trackReceipt });
         onClose();
       } else {
         setConfirmation(null);
@@ -589,6 +876,7 @@ export function Compose({
       }
       clearDraftBackup(draftId);
       clearDraftBackup(unsavedBackupKey);
+      discardConfirm.disarm();
       onClose();
     } finally {
       if (mountedRef.current) setSubmitting(false);
@@ -597,9 +885,15 @@ export function Compose({
 
   function handlePanelKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (confirmation) return;
+    if (galleryOpen) {
+      if (event.key === 'Escape' && !event.defaultPrevented && !((event.nativeEvent as KeyboardEvent | undefined)?.isComposing || event.keyCode === 229)) {
+        event.preventDefault();
+        setGalleryOpen(false);
+      }
+      return;
+    }
     if ((event.nativeEvent as KeyboardEvent | undefined)?.isComposing || event.keyCode === 229) return;
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-      // 040A §5.2 & 040C §1: Cmd/Ctrl+Enter MUST only save draft, never send.
       event.preventDefault();
       void handleSaveDraft();
     } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
@@ -607,7 +901,10 @@ export function Compose({
       void handleSaveDraft();
     } else if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
-      if (pendingTemplate) setPendingTemplate(null);
+      if (snippetsOpen) setSnippetsOpen(false);
+      else if (shortcutsOpen) setShortcutsOpen(false);
+      else if (draftSwitcherOpen) setDraftSwitcherOpen(false);
+      else if (zenMode) setZenMode(false);
       else if (fullscreen) setFullscreen(false);
       else void handleCollapse();
     }
@@ -617,7 +914,17 @@ export function Compose({
     void handleCancelConfirmation();
   });
 
-  const internalDomains = store.getSnapshot?.().bootstrap?.settings?.internalDomains ?? [];
+  const bootstrapSnap = store.getSnapshot?.().bootstrap;
+  const fromDomain = (() => {
+    const clean = fromAddress.trim().toLowerCase();
+    const at = clean.lastIndexOf('@');
+    return at >= 0 ? clean.slice(at + 1).trim().replace(/^\./u, '') : '';
+  })();
+  const internalDomains = [...new Set([
+    ...(Array.isArray(bootstrapSnap?.effectiveInternalDomains) ? bootstrapSnap.effectiveInternalDomains : []),
+    ...(fromDomain ? [fromDomain] : []),
+    ...(Array.isArray(bootstrapSnap?.settings?.internalDomains) ? bootstrapSnap.settings.internalDomains : []),
+  ].map((d) => String(d ?? '').trim().toLowerCase().replace(/^\./u, '')).filter(Boolean))];
   const draftWarnings = evaluateDraftWarnings({
     to,
     cc,
@@ -625,26 +932,29 @@ export function Compose({
     subject,
     text,
     kind: initialDraft.kind,
-    hasAttachments: false,
+    hasAttachments: attachments.length > 0,
     internalDomains,
-  }).filter((w) => !(attachmentHintDismissed && w.code === 'MISSING_ATTACHMENT'));
+  }).filter((w) => {
+    if (attachmentHintDismissed && w.code === 'MISSING_ATTACHMENT') return false;
+    if (w.code === 'EMPTY_SUBJECT' && !subjectTouched && !sendAttempted) return false;
+    return true;
+  });
 
-  // Stable document Escape handler scoped to active panel without interfering with host or sibling dialogs.
   const escapeStateRef = React.useRef({
-    confirmation: false,
-    pendingTemplate: false,
+    blocked: false,
+    zenMode: false,
     fullscreen: false,
     panelActive: true,
-    hasSiblingModal: false,
+    onExitZen: () => {},
     onExitFullscreen: () => {},
     onCollapse: () => {},
   });
   escapeStateRef.current = {
-    confirmation: Boolean(confirmation),
-    pendingTemplate: Boolean(pendingTemplate),
+    blocked: Boolean(confirmation) || galleryOpen || hasSiblingModal || snippetsOpen || shortcutsOpen || draftSwitcherOpen,
+    zenMode,
     fullscreen,
     panelActive,
-    hasSiblingModal,
+    onExitZen: () => setZenMode(false),
     onExitFullscreen: () => setFullscreen(false),
     onCollapse: () => { void handleCollapse(); },
   };
@@ -655,110 +965,72 @@ export function Compose({
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const st = escapeStateRef.current;
-      if (!st.panelActive || st.hasSiblingModal || st.confirmation || st.pendingTemplate) return;
+      if (!st.panelActive || st.blocked) return;
       const target = event.target as (Node & { closest?: (sel: string) => Element | null }) | null;
       if (panelRef.current && target && typeof panelRef.current.contains === 'function' && panelRef.current.contains(target)) {
         return;
       }
       if (target && typeof target.closest === 'function') {
-        if (target.closest('[role="dialog"], .fmail-filter-popover, .fmail-snooze-popover')) return;
+        if (target.closest('[role="dialog"], .fmail-filter-popover, .fmail-snooze-popover, .fmail-more-menu, .fmail-folder-menu')) return;
         const rootEl = panelRef.current && typeof panelRef.current.closest === 'function'
           ? panelRef.current.closest('.fmail-root')
           : null;
         if (rootEl && target !== document.body && !rootEl.contains(target)) return;
       }
       event.preventDefault();
-      if (st.fullscreen) st.onExitFullscreen();
+      if (st.zenMode) st.onExitZen();
+      else if (st.fullscreen) st.onExitFullscreen();
       else st.onCollapse();
     };
     document.addEventListener('keydown', onDocKeyDown);
     return () => document.removeEventListener('keydown', onDocKeyDown);
   }, [hasSiblingModal, panelActive]);
 
-  async function handleApplyTemplate(templateId: string) {
-    setSelectedTemplateId('');
-    if (!templateId || applyingTemplate) return;
-    setApplyingTemplate(true);
-    try {
-      const res = await store.apiFetch<{
-        text: string;
-        replaceText?: string;
-        insertText?: string;
-        templateId: string;
-        subjectPrefix?: string;
-      }>('/templates/apply', {
-        method: 'POST',
-        body: JSON.stringify({
-          templateId,
-          text,
-          includeSignature,
-          mode: 'preview',
-          context: { sender: fromAddress },
-        }),
-      });
-      if (!mountedRef.current) return;
-      if (res.ok) {
-        const allTpls = [...builtinTemplates, ...customTemplates];
-        const tplName = allTpls.find((t) => t.id === templateId)?.name ?? '办公模板';
-        const replaceText = typeof res.data.replaceText === 'string' ? res.data.replaceText : res.data.text;
-        const insertText = typeof res.data.insertText === 'string' ? res.data.insertText : '';
-        setTemplatePreviewMode(insertText && text.trim() !== '' ? 'insert' : 'replace');
-        setPendingTemplate({
-          templateId,
-          templateName: tplName,
-          replaceText,
-          insertText,
-          subjectPrefix: res.data.subjectPrefix ?? '',
-        });
-      } else {
-        setStatus('加载模板预览失败，请稍后重试', 'error');
-      }
-    } finally {
-      if (mountedRef.current) setApplyingTemplate(false);
+  function handleApplyGalleryTemplate(choice: {
+    templateId: string;
+    templateName: string;
+    mode: 'insert' | 'replace';
+    replaceText: string;
+    insertText: string;
+    subjectPrefix: string;
+  }) {
+    setTemplateUndo({ text, html, subject });
+    if (choice.mode === 'replace') {
+      setText(choice.replaceText);
+      setHtml(plainTextToComposeHtml(choice.replaceText));
+    } else {
+      const nextText = text.trim() ? `${text.replace(/\s+$/u, '')}\n\n${choice.insertText}` : choice.insertText;
+      setText(nextText);
+      setHtml(plainTextToComposeHtml(nextText));
     }
+    if (choice.subjectPrefix && !subject.startsWith(choice.subjectPrefix)) {
+      setSubject(`${choice.subjectPrefix}${subject}`);
+    }
+    setStatus(choice.mode === 'replace' ? `已套用模板「${choice.templateName}」（可撤销）` : `已插入模板片段「${choice.templateName}」（可撤销）`, 'success');
   }
 
-  function applyPendingTemplateChoice(choice: 'insert' | 'replace') {
-    if (!pendingTemplate) return;
-    if (choice === 'insert' && !pendingTemplate.insertText) {
-      setStatus('当前无法生成插入片段，请改为替换正文或重试', 'error');
-      return;
-    }
-    setTemplateUndo({ text, subject });
-    if (choice === 'replace') {
-      setText(pendingTemplate.replaceText);
+  function handleInsertSnippet(snippetText: string) {
+    setSnippetsOpen(false);
+    const nextText = text.trim() ? `${text.replace(/\s+$/u, '')}\n${snippetText}` : snippetText;
+    setText(nextText);
+    setHtml(plainTextToComposeHtml(nextText));
+    setStatus('已插入常用语', 'success');
+  }
+
+  function handleToggleSubjectTag(tag: string) {
+    if (subject.startsWith(tag)) {
+      setSubject(subject.slice(tag.length).trimStart());
     } else {
-      const snippet = pendingTemplate.insertText;
-      const el = textareaRef.current;
-      const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : null;
-      const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : start;
-      const sigIdx = text.indexOf(SIGNATURE_DELIMITER);
-      const quoteIdx = text.indexOf('\n\n---------- ');
-      const tailCut = [sigIdx, quoteIdx].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? -1;
-      if (start !== null && end !== null && (tailCut < 0 || start <= tailCut)) {
-        const before = text.slice(0, start);
-        const after = text.slice(end);
-        const sepBefore = before && !before.endsWith('\n') ? '\n\n' : '';
-        const sepAfter = after && !after.startsWith('\n') ? '\n\n' : '';
-        setText(`${before}${sepBefore}${snippet}${sepAfter}${after}`);
-      } else if (tailCut >= 0) {
-        const head = text.slice(0, tailCut).replace(/\s+$/u, '');
-        const tail = text.slice(tailCut);
-        setText(head ? `${head}\n\n${snippet}\n\n${tail.replace(/^\n+/u, '')}` : `${snippet}\n\n${tail.replace(/^\n+/u, '')}`);
-      } else {
-        setText(text.trim() ? `${text.replace(/\s+$/u, '')}\n\n${snippet}` : snippet);
-      }
+      const stripped = SUBJECT_QUICK_TAGS.reduce((acc, t) => (acc.startsWith(t) ? acc.slice(t.length).trimStart() : acc), subject);
+      setSubject(`${tag} ${stripped}`.trimEnd());
     }
-    if (pendingTemplate.subjectPrefix && !subject.startsWith(pendingTemplate.subjectPrefix)) {
-      setSubject(`${pendingTemplate.subjectPrefix}${subject}`);
-    }
-    setPendingTemplate(null);
-    setStatus(choice === 'replace' ? '已替换正文并套用模板（可撤销）' : '已插入办公模板内容（可撤销）', 'success');
+    setSubjectTouched(true);
   }
 
   function handleUndoTemplate() {
     if (!templateUndo) return;
     setText(templateUndo.text);
+    setHtml(templateUndo.html);
     setSubject(templateUndo.subject);
     setTemplateUndo(null);
     setStatus('已撤销模板套用，恢复原有正文', 'success');
@@ -768,6 +1040,10 @@ export function Compose({
     setIncludeSignature(nextChecked);
     if (!signatureText) return;
     setText((prev) => (nextChecked ? applySignatureToText(prev, signatureText) : stripSignatureFromText(prev)));
+    setHtml((prev) => {
+      const base = prev || plainTextToComposeHtml(text);
+      return nextChecked ? applySignatureToHtml(base, signatureText) : stripSignatureFromHtml(base);
+    });
   }
 
   function handleRestoreBackup() {
@@ -779,393 +1055,617 @@ export function Compose({
     if (pendingBackup.bcc.length > 0) setShowBcc(true);
     setSubject(pendingBackup.subject);
     setText(pendingBackup.text);
-    setIncludeSignature(pendingBackup.text.includes(SIGNATURE_DELIMITER));
+    setHtml(pendingBackup.html || plainTextToComposeHtml(pendingBackup.text));
+    setIncludeSignature(pendingBackup.text.includes(SIGNATURE_DELIMITER) || pendingBackup.html.includes('data-mail-block="signature"'));
     setPendingBackup(null);
     setStatus('已恢复本地暂存内容', 'success');
+  }
+
+  function onDragEnter(e: React.DragEvent<HTMLElement>) {
+    if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDraggingFiles(true);
+  }
+
+  function onDragOver(e: React.DragEvent<HTMLElement>) {
+    if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+    e.preventDefault();
+  }
+
+  function onDragLeave(e: React.DragEvent<HTMLElement>) {
+    if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDraggingFiles(false);
+  }
+
+  function onDrop(e: React.DragEvent<HTMLElement>) {
+    if (!e.dataTransfer?.files || e.dataTransfer.files.length === 0) return;
+    e.preventDefault();
+    dragDepthRef.current = 0;
+    setDraggingFiles(false);
+    void handleUploadFiles(e.dataTransfer.files);
   }
 
   const contextEmails = [...to, ...cc];
   const footerTone = notice ? noticeTone : (dirty ? 'dirty' : 'idle');
   const statusText = saving
     ? '正在保存…'
-    : notice || (dirty ? '有未保存更改' : (lastSavedLabel ? `已保存 · ${lastSavedLabel}` : '草稿已就绪'));
+    : uploadingAttachment
+      ? '正在处理附件…'
+      : notice || (dirty ? '有未保存更改' : (lastSavedLabel ? `已保存 · ${lastSavedLabel}` : '草稿已就绪'));
   const composeTitle = COMPOSE_TITLE[initialDraft.kind] ?? '写邮件';
-
   const undoDelayMs = Number(store.getSnapshot?.().bootstrap?.settings?.undoDelayMs ?? 4500);
   const undoSecLabel = undoDelayMs > 0 ? `${Number((undoDelayMs / 1000).toFixed(1))} 秒` : '';
 
   return (
-    <section
-      ref={panelRef}
-      className="fmail-compose-panel"
-      data-fullscreen={fullscreen ? 'true' : 'false'}
-      aria-label={composeTitle}
-      onKeyDown={handlePanelKeyDown}
-    >
-      <div className="fmail-compose-head">
-        <div className="fmail-compose-title-group">
-          <h2 className="fmail-title fmail-title-brand"><IconCompose size={15} /><span>{composeTitle}</span></h2>
-        </div>
-        <div className="fmail-topbar-right">
-          <select
-            className="fmail-wb-select"
-            aria-label="套用办公模板"
-            value={selectedTemplateId}
-            disabled={applyingTemplate || saving || submitting || sessionExpired}
-            onFocus={ensureTemplatesLoaded}
-            onPointerDown={ensureTemplatesLoaded}
-            onChange={(e) => void handleApplyTemplate(e.target.value)}
-          >
-            <option value="">办公模板…</option>
-            <optgroup label="内置模板">
-              {(builtinTemplates.length > 0 ? builtinTemplates : [
-                { id: 'office-standard', name: '日常正式办公' },
-                { id: 'office-notice', name: '通知与提醒' },
-                { id: 'office-minutes', name: '会议纪要与进展' },
-                { id: 'business-formal', name: '正式商务邮件' },
-              ]).map((tpl) => (
-                <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
-              ))}
-            </optgroup>
-            {customTemplates.length > 0 ? (
-              <optgroup label="自定义模板">
-                {customTemplates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>{tpl.name}</option>
-                ))}
-              </optgroup>
-            ) : null}
-          </select>
-          <button
-            type="button"
-            className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-compose-expand-btn"
-            aria-pressed={fullscreen}
-            onClick={() => setFullscreen((prev) => !prev)}
-          >
-            {fullscreen ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
-            <span>{fullscreen ? '退出全屏' : '全屏'}</span>
-          </button>
-          <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
-            {saving ? '保存中…' : '保存草稿'}
-          </button>
-          <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting} onClick={() => void handleCollapse()}>
-            <IconX size={13} />
-            <span>收起</span>
-          </button>
-        </div>
-      </div>
-
-      {pendingTemplate ? (
-        <div className="fmail-compose-hint-bar fmail-compose-tpl-preview" role="region" aria-label="模板套用预览" data-testid="fmail-template-preview-bar">
-          <div className="fmail-compose-tpl-head">
-            <strong>模板预览：「{pendingTemplate.templateName}」</strong>
-            <span className="fmail-batch-actions">
-              {pendingTemplate.insertText ? (
-                <>
-                  <button
-                    type="button"
-                    className="fmail-inline-link"
-                    aria-pressed={templatePreviewMode === 'insert'}
-                    onClick={() => setTemplatePreviewMode('insert')}
-                  >
-                    插入片段预览
-                  </button>
-                  <button
-                    type="button"
-                    className="fmail-inline-link"
-                    aria-pressed={templatePreviewMode === 'replace'}
-                    onClick={() => setTemplatePreviewMode('replace')}
-                  >
-                    替换全文预览
-                  </button>
-                </>
-              ) : null}
-              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" disabled={!pendingTemplate.insertText} onClick={() => applyPendingTemplateChoice('insert')}>
-                插入 / 追加
-              </button>
-              <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => applyPendingTemplateChoice('replace')}>
-                替换正文
-              </button>
-              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="ghost" onClick={() => setPendingTemplate(null)}>
-                取消
-              </button>
-            </span>
+    <>
+      <section
+        ref={panelRef}
+        className="fmail-compose-panel"
+        data-fullscreen={fullscreen || zenMode ? 'true' : 'false'}
+        data-zen={zenMode ? 'true' : 'false'}
+        aria-label={composeTitle}
+        onKeyDown={handlePanelKeyDown}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
+        {draggingFiles ? (
+          <div className="fmail-compose-dropzone" aria-hidden="true">
+            <IconPaperclip size={22} />
+            <strong>松开即可添加附件</strong>
+            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个附件，总计不超过 25 MB</span>
           </div>
-          <pre className="fmail-compose-preview-pre">
-            {(() => {
-              const previewBody = templatePreviewMode === 'insert' && pendingTemplate.insertText
-                ? pendingTemplate.insertText
-                : pendingTemplate.replaceText;
-              return `${previewBody.slice(0, 220)}${previewBody.length > 220 ? '…' : ''}`;
-            })()}
-          </pre>
-        </div>
-      ) : null}
+        ) : null}
 
-      {templateUndo && !pendingTemplate ? (
-        <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-template-undo-bar">
-          <span>已套用办公模板，如需还原原有正文可立即撤销。</span>
-          <span className="fmail-batch-actions">
-            <button type="button" className="fmail-inline-link" onClick={handleUndoTemplate}>
-              撤销套用
-            </button>
-            <button type="button" className="fmail-inline-link" onClick={() => setTemplateUndo(null)}>
-              知道了
-            </button>
-          </span>
-        </div>
-      ) : null}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="fmail-sr-only"
+          aria-label="选择本地附件"
+          onChange={(e) => {
+            if (e.target.files) void handleUploadFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
 
-      {pendingBackup ? (
-        <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-compose-restore-banner">
-          <span>检测到未同步的本地暂存草稿，是否恢复？</span>
-          <span className="fmail-batch-actions">
-            <button type="button" className="fmail-inline-link" onClick={handleRestoreBackup}>
-              恢复本地暂存
-            </button>
+        <div className="fmail-compose-head">
+          <div className="fmail-compose-title-group">
+            <h2 className="fmail-title fmail-title-brand"><IconCompose size={15} /><span>{composeTitle}</span></h2>
+            {onSwitchDraft ? (
+              <button
+                ref={draftSwitchBtnRef}
+                type="button"
+                className="fmail-compose-draft-switch"
+                aria-haspopup="menu"
+                aria-expanded={draftSwitcherOpen}
+                onClick={() => {
+                  const next = !draftSwitcherOpen;
+                  setDraftSwitcherOpen(next);
+                  setSnippetsOpen(false);
+                  setShortcutsOpen(false);
+                  if (next) void loadDraftSwitcher();
+                }}
+              >
+                <IconDrafts size={12} />
+                <span>本地草稿{activeDraftCount > 0 ? ` · ${activeDraftCount}` : ''}</span>
+                <IconChevronDown size={11} />
+              </button>
+            ) : null}
+          </div>
+          <div className="fmail-topbar-right">
             <button
               type="button"
-              className="fmail-inline-link"
-              onClick={() => {
-                clearDraftBackup(activeBackupKey);
-                setPendingBackup(null);
-              }}
+              className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
+              aria-pressed={zenMode}
+              onClick={() => setZenMode((prev) => !prev)}
             >
-              忽略
+              <IconZen size={13} />
+              <span>{zenMode ? '退出专注' : '专注模式'}</span>
             </button>
-          </span>
-        </div>
-      ) : null}
-
-      {draftWarnings.length > 0 ? (
-        <div className="fmail-warning-banner" role="status" data-testid="fmail-compose-presend-warnings">
-          {draftWarnings.map((w) => (
-            <div key={w.code} className="fmail-wb-item-head">
-              <span>• {w.message}</span>
-              {w.code === 'MISSING_ATTACHMENT' ? (
-                <button
-                  type="button"
-                  className="fmail-inline-link"
-                  onClick={() => setAttachmentHintDismissed(true)}
-                >
-                  知道了
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="fmail-compose-fields">
-        {fromAddress ? (
-          <div className="fmail-compose-from-row">
-            <span className="fmail-compose-from">发件人：{fromAddress}</span>
-          </div>
-        ) : null}
-        <RecipientPicker
-          ref={toPickerRef}
-          label="收件人"
-          inputId="fmail-to"
-          values={to}
-          contextEmails={contextEmails}
-          otherFieldRecipients={[
-            ...cc.map((email) => ({ email, label: '抄送' })),
-            ...bcc.map((email) => ({ email, label: '密送' })),
-          ]}
-          supportsOab={supportsOab}
-          onChange={setTo}
-          store={store}
-        />
-        {showCc ? (
-          <RecipientPicker
-            ref={ccPickerRef}
-            label="抄送"
-            inputId="fmail-cc"
-            values={cc}
-            contextEmails={contextEmails}
-            otherFieldRecipients={[
-              ...to.map((email) => ({ email, label: '收件人' })),
-              ...bcc.map((email) => ({ email, label: '密送' })),
-            ]}
-            supportsOab={supportsOab}
-            onChange={setCc}
-            store={store}
-          />
-        ) : null}
-        {showBcc ? (
-          <RecipientPicker
-            ref={bccPickerRef}
-            label="密送"
-            inputId="fmail-bcc"
-            values={bcc}
-            contextEmails={contextEmails}
-            otherFieldRecipients={[
-              ...to.map((email) => ({ email, label: '收件人' })),
-              ...cc.map((email) => ({ email, label: '抄送' })),
-            ]}
-            supportsOab={supportsOab}
-            onChange={setBcc}
-            store={store}
-          />
-        ) : null}
-        {!showCc || !showBcc ? (
-          <div className="fmail-cc-toggle-row">
-            {!showCc ? (
-              <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>
-                添加抄送
+            {!zenMode ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-compose-expand-btn"
+                aria-pressed={fullscreen}
+                onClick={() => setFullscreen((prev) => !prev)}
+              >
+                {fullscreen ? <IconMinimize size={13} /> : <IconMaximize size={13} />}
+                <span>{fullscreen ? '退出全屏' : '全屏'}</span>
               </button>
             ) : null}
-            {!showBcc ? (
-              <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>
-                添加密送
+            <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting || sessionExpired} onClick={() => void handleSaveDraft()}>
+              {saving ? '保存中…' : '保存草稿'}
+            </button>
+            <button type="button" className="fmail-btn fmail-btn-compact fmail-btn-toolbar" disabled={saving || submitting} onClick={() => void handleCollapse()}>
+              <IconX size={13} />
+              <span>收起</span>
+            </button>
+          </div>
+        </div>
+
+        {draftSwitcherOpen ? (
+          <div
+            ref={draftSwitchMenuRef}
+            className="fmail-rich-popover fmail-draft-switcher-menu"
+            style={draftSwitchStyle}
+            data-placement={draftSwitchPlacement}
+            role="menu"
+            aria-label="本地未发草稿"
+          >
+            <div className="fmail-rich-popover-title">快速切换草稿</div>
+            {switcherLoading ? (
+              <div className="fmail-empty-copy">正在读取草稿…</div>
+            ) : switcherDrafts.length === 0 ? (
+              <div className="fmail-empty-copy">暂无其他本地草稿</div>
+            ) : switcherDrafts.map((item) => (
+              <button
+                key={item.draftId}
+                type="button"
+                role="menuitem"
+                className="fmail-draft-switch-item"
+                data-active={item.draftId === draftId ? 'true' : 'false'}
+                disabled={item.draftId === draftId || Boolean(item.lockedByJobId)}
+                onClick={() => {
+                  setDraftSwitcherOpen(false);
+                  onSwitchDraft?.(item.draftId);
+                }}
+              >
+                <span className="fmail-draft-switch-subject">{item.subject || '（无主题）'}</span>
+                <span className="fmail-draft-switch-meta">
+                  {item.toSummary || '未填收件人'}{(item.attachmentCount ?? 0) > 0 ? ` · ${item.attachmentCount} 个附件` : ''}
+                </span>
               </button>
-            ) : null}
+            ))}
           </div>
         ) : null}
-        <div className="fmail-field-row">
-          <label className="fmail-field-label" htmlFor="fmail-subject">主题</label>
-          <input
-            id="fmail-subject"
-            type="text"
-            className="fmail-input"
-            value={subject}
-            onChange={(event) => {
-              setSubject(event.target.value);
-              if (templateUndo) setTemplateUndo(null);
-              if (pendingTemplate) setPendingTemplate(null);
-            }}
-            placeholder="填写邮件主题"
-          />
-        </div>
-      </div>
 
-      <div className="fmail-compose-mode-bar">
-        <div className="fmail-workspace-tabs" role="tablist" aria-label="正文编辑模式">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'write'}
-            className="fmail-workspace-tab"
-            data-active={viewMode === 'write' ? 'true' : 'false'}
-            onClick={() => setViewMode('write')}
+        {snippetsOpen ? (
+          <div
+            ref={snippetsMenuRef}
+            className="fmail-rich-popover fmail-snippets-popover"
+            style={snippetsStyle}
+            data-placement={snippetsPlacement}
+            role="dialog"
+            aria-label="常用语"
           >
-            编辑
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={viewMode === 'preview'}
-            className="fmail-workspace-tab"
-            data-active={viewMode === 'preview' ? 'true' : 'false'}
-            onClick={() => setViewMode('preview')}
-          >
-            预览
-          </button>
-        </div>
-        <div className="fmail-compose-mode-right">
-          <span className="fmail-compose-char-count" aria-label="正文字数">{text.length} 字</span>
-          {signatureText ? (
-            <label className="fmail-compose-sig-toggle">
-              <input
-                type="checkbox"
-                checked={includeSignature}
-                onChange={(e) => handleToggleSignature(e.target.checked)}
-              />
-              附带签名
-            </label>
-          ) : null}
-        </div>
-      </div>
-
-      {viewMode === 'write' ? (
-        <textarea
-          ref={textareaRef}
-          className="fmail-compose-textarea"
-          aria-label="邮件正文"
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            if (templateUndo) setTemplateUndo(null);
-            if (pendingTemplate) setPendingTemplate(null);
-          }}
-          placeholder="输入纯文本正文…"
-        />
-      ) : renderSafePlainPreview(text)}
-
-      <div className="fmail-compose-foot">
-        <div className="fmail-compose-status-group">
-          <span role="status" aria-live="polite" className="fmail-compose-status" data-tone={footerTone}>
-            <span className="fmail-compose-status-dot" aria-hidden="true" />
-            {statusText}
-          </span>
-          {nearCapacity ? (
-            <span className="fmail-compose-capacity" data-tone={overCapacity ? 'danger' : 'warn'}>
-              {Math.ceil(bodyBytes / 1024)} / 256 KB
-            </span>
-          ) : null}
-          <span className="fmail-compose-shortcut-note">
-            {undoSecLabel ? `⌘/Ctrl+Enter 保存 · 发送后 ${undoSecLabel}内可撤销` : '⌘/Ctrl+Enter 保存草稿'}
-          </span>
-        </div>
-        <div className="fmail-topbar-right">
-          <button type="button" className="fmail-btn" disabled={saving || submitting || sessionExpired} onClick={() => void handleDiscardDraft()}>
-            舍弃草稿
-          </button>
-          <button
-            type="button"
-            className="fmail-btn"
-            data-variant="primary"
-            title={undoSecLabel ? `点击发送后 ${undoSecLabel}内可撤销；命中受保护收件人或安全规则将先确认` : '命中受保护收件人或安全规则将先确认'}
-            disabled={saving || submitting || sessionExpired || overCapacity}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => void handleSend()}
-          >
-            <IconSend size={13} />
-            <span>发送</span>
-          </button>
-        </div>
-      </div>
-
-      {confirmation ? (
-        <div className="fmail-modal-backdrop" role="dialog" aria-modal="true" aria-label="发送前确认">
-          <div className="fmail-modal" ref={dialogRef} tabIndex={-1}>
-            <h3 className="fmail-title">发送前请确认</h3>
-            <div className="fmail-confirm-summary">
-              <span>主题：<strong>{subject || '（无主题）'}</strong></span>
-              <span>收件人：共 {totalRecipients} 位（收件 {to.length}{cc.length > 0 ? ` · 抄送 ${cc.length}` : ''}{bcc.length > 0 ? ` · 密送 ${bcc.length}` : ''}）</span>
-            </div>
-            {confirmation.challenges.map((ch, idx) => (
-              <div key={`${ch.kind}-${idx}`} className="fmail-banner fmail-confirm-challenge">
-                {ch.kind === 'protected_recipients' ? (
-                  <>
-                    <strong>包含受保护收件人（{ch.count ?? ch.matchedAddresses?.length ?? 0} 位）</strong>
-                    <span>{(ch.matchedAddresses ?? []).join('、')}</span>
-                  </>
-                ) : (
-                  <>
-                    <strong>内容风险提醒</strong>
-                    <span>命中规则：{(ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、')}</span>
-                    {(ch.redactedExcerpts ?? []).length > 0 ? (
-                      <span>脱敏摘录：{(ch.redactedExcerpts ?? []).join('；')}</span>
-                    ) : null}
-                  </>
-                )}
+            <div className="fmail-rich-popover-title">高频常用语（点击插入）</div>
+            {QUICK_SNIPPETS.map((group) => (
+              <div key={group.category} className="fmail-snippet-group">
+                <span className="fmail-snippet-cat">{group.category}</span>
+                {group.items.map((item) => (
+                  <button
+                    key={item.title}
+                    type="button"
+                    className="fmail-snippet-item"
+                    onClick={() => handleInsertSnippet(item.text)}
+                  >
+                    {item.title}
+                  </button>
+                ))}
               </div>
             ))}
-            <div className="fmail-modal-actions">
+          </div>
+        ) : null}
+
+        {shortcutsOpen ? (
+          <div
+            ref={shortcutsMenuRef}
+            className="fmail-rich-popover fmail-compose-shortcuts-popover"
+            style={shortcutsStyle}
+            data-placement={shortcutsPlacement}
+            role="dialog"
+            aria-label="写邮件快捷键"
+          >
+            <div className="fmail-rich-popover-title">撰写快捷键</div>
+            {COMPOSE_SHORTCUTS.map((sc) => (
+              <div key={sc.keys} className="fmail-shortcuts-row">
+                <kbd className="fmail-kbd">{sc.keys}</kbd>
+                <span>{sc.desc}</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {templateUndo ? (
+          <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-template-undo-bar">
+            <span>已套用办公模板，如需还原原有正文可立即撤销。</span>
+            <span className="fmail-batch-actions">
+              <button type="button" className="fmail-inline-link" onClick={handleUndoTemplate}>
+                撤销套用
+              </button>
+              <button type="button" className="fmail-inline-link" onClick={() => setTemplateUndo(null)}>
+                知道了
+              </button>
+            </span>
+          </div>
+        ) : null}
+
+        {pendingBackup ? (
+          <div className="fmail-compose-hint-bar" role="status" data-testid="fmail-compose-restore-banner">
+            <span>检测到未同步的本地暂存草稿，是否恢复？</span>
+            <span className="fmail-batch-actions">
+              <button type="button" className="fmail-inline-link" onClick={handleRestoreBackup}>
+                恢复本地暂存
+              </button>
+              <button
+                type="button"
+                className="fmail-inline-link"
+                onClick={() => {
+                  clearDraftBackup(activeBackupKey);
+                  setPendingBackup(null);
+                }}
+              >
+                忽略
+              </button>
+            </span>
+          </div>
+        ) : null}
+
+        {draftWarnings.length > 0 ? (
+          <div className="fmail-warning-banner" role="status" data-testid="fmail-compose-presend-warnings">
+            {draftWarnings.map((w) => (
+              <div key={w.code} className="fmail-wb-item-head">
+                <span>• {w.message}</span>
+                {w.code === 'MISSING_ATTACHMENT' ? (
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    onClick={() => setAttachmentHintDismissed(true)}
+                  >
+                    知道了
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {!zenMode ? (
+          <div className="fmail-compose-fields">
+            {fromAddress ? (
+              <div className="fmail-compose-from-row">
+                <span className="fmail-compose-from">发件人：{fromAddress}</span>
+              </div>
+            ) : null}
+            <RecipientPicker
+              ref={toPickerRef}
+              label="收件人"
+              inputId="fmail-to"
+              values={to}
+              contextEmails={contextEmails}
+              otherFieldRecipients={[
+                ...cc.map((email) => ({ email, label: '抄送' })),
+                ...bcc.map((email) => ({ email, label: '密送' })),
+              ]}
+              supportsOab={supportsOab}
+              onChange={setTo}
+              store={store}
+            />
+            {showCc ? (
+              <div className="fmail-field-with-dismiss">
+                <RecipientPicker
+                  ref={ccPickerRef}
+                  label="抄送"
+                  inputId="fmail-cc"
+                  values={cc}
+                  contextEmails={contextEmails}
+                  otherFieldRecipients={[
+                    ...to.map((email) => ({ email, label: '收件人' })),
+                    ...bcc.map((email) => ({ email, label: '密送' })),
+                  ]}
+                  supportsOab={supportsOab}
+                  onChange={setCc}
+                  store={store}
+                />
+                {cc.length === 0 ? (
+                  <button type="button" className="fmail-link-btn" aria-label="收起抄送" onClick={() => setShowCc(false)}>收起</button>
+                ) : null}
+              </div>
+            ) : null}
+            {showBcc ? (
+              <div className="fmail-field-with-dismiss">
+                <RecipientPicker
+                  ref={bccPickerRef}
+                  label="密送"
+                  inputId="fmail-bcc"
+                  values={bcc}
+                  contextEmails={contextEmails}
+                  otherFieldRecipients={[
+                    ...to.map((email) => ({ email, label: '收件人' })),
+                    ...cc.map((email) => ({ email, label: '抄送' })),
+                  ]}
+                  supportsOab={supportsOab}
+                  onChange={setBcc}
+                  store={store}
+                />
+                {bcc.length === 0 ? (
+                  <button type="button" className="fmail-link-btn" aria-label="收起密送" onClick={() => setShowBcc(false)}>收起</button>
+                ) : null}
+              </div>
+            ) : null}
+            {!showCc || !showBcc ? (
+              <div className="fmail-cc-toggle-row">
+                {!showCc ? (
+                  <button type="button" className="fmail-link-btn" onClick={() => setShowCc(true)}>添加抄送</button>
+                ) : null}
+                {!showBcc ? (
+                  <button type="button" className="fmail-link-btn" onClick={() => setShowBcc(true)}>添加密送</button>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="fmail-field-row">
+              <label className="fmail-field-label" htmlFor="fmail-subject">主题</label>
+              <div className="fmail-subject-col">
+                <div className="fmail-subject-input-wrap">
+                  <input
+                    id="fmail-subject"
+                    type="text"
+                    className="fmail-input"
+                    value={subject}
+                    onBlur={() => setSubjectTouched(true)}
+                    onChange={(event) => {
+                      setSubject(event.target.value);
+                      if (templateUndo) setTemplateUndo(null);
+                    }}
+                    placeholder="填写邮件主题"
+                  />
+                  {subject ? (
+                    <button
+                      type="button"
+                      className="fmail-search-clear fmail-subject-clear"
+                      aria-label="清空主题"
+                      onClick={() => setSubject('')}
+                    >
+                      ×
+                    </button>
+                  ) : null}
+                </div>
+                <div className="fmail-subject-tags" role="group" aria-label="快捷主题标签">
+                  {SUBJECT_QUICK_TAGS.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className="fmail-subject-tag-chip"
+                      data-active={subject.startsWith(tag) ? 'true' : 'false'}
+                      onClick={() => handleToggleSubjectTag(tag)}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <ComposeRichEditor
+          html={html}
+          text={text}
+          editorRef={richEditorRef}
+          disabled={submitting || sessionExpired}
+          signatureText={signatureText}
+          includeSignature={includeSignature}
+          onToggleSignature={handleToggleSignature}
+          onChange={({ html: nextHtml, text: nextText }) => {
+            setHtml(nextHtml);
+            setText(nextText);
+            if (templateUndo) setTemplateUndo(null);
+          }}
+          onOpenTemplates={openTemplateGallery}
+          onOpenSnippets={() => {
+            setShortcutsOpen(false);
+            setDraftSwitcherOpen(false);
+            setSnippetsOpen((prev) => !prev);
+          }}
+          onPickAttachments={() => fileInputRef.current?.click()}
+          onToggleShortcuts={() => {
+            setSnippetsOpen(false);
+            setDraftSwitcherOpen(false);
+            setShortcutsOpen((prev) => !prev);
+          }}
+          viewMode={viewMode === 'preview' ? 'preview' : 'write'}
+          onViewModeChange={(mode) => setViewMode(mode === 'preview' ? 'preview' : 'write')}
+          snippetsTriggerRef={snippetsBtnRef}
+          shortcutsTriggerRef={shortcutsBtnRef}
+          snippetsOpen={snippetsOpen}
+          shortcutsOpen={shortcutsOpen}
+        />
+
+        {viewMode === 'preview' ? renderSafeRichPreview(text, html) : null}
+
+        {(attachments.length > 0 || sourceAttachments.length > 0 || viewMode === 'write') ? (
+          <div className="fmail-compose-attachments" data-testid="fmail-compose-attachments">
+            <div className="fmail-compose-attachments-row">
+              {attachments.map((att) => (
+                <span key={att.attachmentId} className="fmail-compose-att-pill">
+                  <AttachmentGlyph fileName={att.fileName} />
+                  <a
+                    className="fmail-compose-att-name"
+                    href={`/mail/v1/drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(att.attachmentId)}/download`}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={att.fileName}
+                  >
+                    {att.fileName}
+                  </a>
+                  <span className="fmail-compose-att-size">{formatAttachmentSize(att.byteSize)}</span>
+                  <button
+                    type="button"
+                    className="fmail-chip-remove"
+                    aria-label={`移除附件 ${att.fileName}`}
+                    disabled={uploadingAttachment}
+                    onClick={() => void handleRemoveAttachment(att.attachmentId)}
+                  >
+                    <IconX size={11} />
+                  </button>
+                </span>
+              ))}
+              {sourceAttachments.filter((sa) => !attachments.some((a) => a.sourceAttachmentId === sa.id)).map((sa) => (
+                <button
+                  key={sa.id}
+                  type="button"
+                  className="fmail-compose-att-source"
+                  disabled={uploadingAttachment}
+                  onClick={() => void handleAttachSourceAttachment(sa)}
+                >
+                  <IconPaperclip size={11} />
+                  <span>携带原附件：{sa.fileName}（{formatAttachmentSize(sa.byteSize)}）</span>
+                </button>
+              ))}
+            </div>
+            <div className="fmail-compose-att-meta">
+              {attachments.length > 0 ? (
+                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 25 MB</span>
+              ) : (
+                <span>支持点击「添加附件」或拖拽文件到此处（总计上限 25 MB）</span>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="fmail-compose-foot">
+          <div className="fmail-compose-status-group">
+            <span role="status" aria-live="polite" className="fmail-compose-status" data-tone={footerTone}>
+              <span className="fmail-compose-status-dot" aria-hidden="true" />
+              {statusText}
+            </span>
+            <span className="fmail-compose-char-count" aria-label="正文字数">
+              {composeStats.words} 字{composeStats.readingMinutes > 0 ? ` · 约 ${composeStats.readingMinutes} 分钟` : ''}
+            </span>
+            {nearCapacity ? (
+              <span className="fmail-compose-capacity" data-tone={overCapacity ? 'danger' : 'warn'}>
+                {Math.ceil(bodyBytes / 1024)} / 256 KB
+              </span>
+            ) : null}
+            <label className="fmail-compose-track-toggle">
+              <input
+                type="checkbox"
+                checked={trackReceipt}
+                onChange={(e) => setTrackReceipt(e.target.checked)}
+              />
+              <span>发后追踪回执</span>
+            </label>
+          </div>
+          <div className="fmail-topbar-right">
+            {undoSecLabel ? (
+              <span className="fmail-compose-shortcut-note">发送后 {undoSecLabel}内可撤销</span>
+            ) : null}
+            {discardConfirm.isArmed('discard') ? (
+              <>
+                <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => discardConfirm.disarm()}>取消</button>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  data-variant="danger"
+                  disabled={saving || submitting || sessionExpired}
+                  onClick={() => void handleDiscardDraft()}
+                >
+                  确认舍弃
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="fmail-btn"
+                disabled={saving || submitting || sessionExpired}
+                onClick={() => {
+                  if (!draftId) void handleDiscardDraft();
+                  else discardConfirm.arm('discard');
+                }}
+              >
+                舍弃草稿
+              </button>
+            )}
+            <button
+              type="button"
+              className="fmail-btn"
+              data-variant="primary"
+              title={undoSecLabel ? `点击发送后 ${undoSecLabel}内可撤销；命中受保护收件人或安全规则将先确认` : '命中受保护收件人或安全规则将先确认'}
+              disabled={saving || submitting || uploadingAttachment || sessionExpired || overCapacity}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void handleSend()}
+            >
+              <IconSend size={13} />
+              <span>发送</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <ComposeTemplateGallery
+        open={galleryOpen}
+        builtinTemplates={builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES}
+        customTemplates={customTemplates}
+        currentText={text}
+        includeSignature={includeSignature}
+        fromAddress={fromAddress}
+        store={store}
+        onClose={() => setGalleryOpen(false)}
+        onApply={handleApplyGalleryTemplate}
+        onManageTemplates={onManageTemplates}
+      />
+
+      {confirmPresence.mounted && displayConfirmation ? (
+        <div
+          ref={confirmBackdropRef}
+          className="fmail-modal-backdrop"
+          data-motion={confirmPresence.phase}
+          role="dialog"
+          aria-modal="true"
+          aria-label="发送前确认"
+          onClick={(event) => {
+            if (!submitting && event.target === event.currentTarget) void handleCancelConfirmation();
+          }}
+        >
+          <div className="fmail-modal" data-motion={confirmPresence.phase} ref={dialogRef} tabIndex={-1}>
+            <div className="fmail-modal-head">
+              <h3 className="fmail-title">发送前请确认</h3>
+            </div>
+            <div className="fmail-modal-body">
+              <div className="fmail-confirm-summary">
+                <span>主题：<strong>{subject || '（无主题）'}</strong></span>
+                <span>
+                  收件人：共 {totalRecipients} 位（收件 {to.length}{cc.length > 0 ? ` · 抄送 ${cc.length}` : ''}{bcc.length > 0 ? ` · 密送 ${bcc.length}` : ''}）
+                </span>
+                {attachments.length > 0 ? (
+                  <span>附件：共 {attachments.length} 个（{formatAttachmentSize(totalAttachmentBytes)}）</span>
+                ) : null}
+              </div>
+              {displayConfirmation.challenges.map((ch, idx) => (
+                <div key={`${ch.kind}-${idx}`} className="fmail-banner fmail-confirm-challenge">
+                  {ch.kind === 'protected_recipients' ? (
+                    <>
+                      <strong>包含受保护收件人（{ch.count ?? ch.matchedAddresses?.length ?? 0} 位）</strong>
+                      <span>{(ch.matchedAddresses ?? []).join('、')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>内容需人工复核（{(ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、')}）</strong>
+                      <span>{(ch.redactedExcerpts ?? []).join(' / ')}</span>
+                    </>
+                  )}
+                </div>
+              ))}
+              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。</p>
+            </div>
+            <div className="fmail-modal-foot">
               <button
                 ref={cancelButtonRef}
                 type="button"
                 className="fmail-btn"
-                data-variant="primary"
                 disabled={submitting}
                 onClick={() => void handleCancelConfirmation()}
               >
-                取消发送
+                返回修改
               </button>
               <button
                 type="button"
                 className="fmail-btn"
-                data-variant="danger"
+                data-variant="primary"
                 disabled={submitting}
                 onClick={() => void handleConfirmSend()}
               >
@@ -1175,6 +1675,6 @@ export function Compose({
           </div>
         </div>
       ) : null}
-    </section>
+    </>
   );
 }

@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -51,6 +51,10 @@ export const STAGE5_TABLES = Object.freeze([
   'mail_template',
 ]);
 
+export const STAGE7_TABLES = Object.freeze([
+  'mail_draft_attachment',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_recall_request',
@@ -70,6 +74,7 @@ export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_send_confirmation',
   'mail_dlp_eval',
   'mail_draft_revision',
+  'mail_draft_attachment',
   'mail_draft',
   'mail_message',
   'mail_folder',
@@ -596,6 +601,42 @@ export function migrateV5ToV6(db) {
   if (!settingsCols.has('trusted_image_senders_json')) {
     db.exec("ALTER TABLE mail_settings ADD COLUMN trusted_image_senders_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(trusted_image_senders_json) = 1)");
   }
+}
+
+export const SCHEMA_V7_DDL = `
+CREATE TABLE IF NOT EXISTS mail_draft_attachment (
+  attachment_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  byte_size INTEGER NOT NULL CHECK(byte_size >= 0 AND byte_size <= 26214400),
+  sha256 TEXT NOT NULL CHECK(sha256 GLOB 'sha256:*'),
+  source_kind TEXT NOT NULL CHECK(source_kind IN ('upload', 'forward_source')),
+  source_message_id TEXT,
+  source_attachment_id TEXT,
+  content_blob BLOB NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(account_id, attachment_id),
+  FOREIGN KEY(account_id, draft_id) REFERENCES mail_draft(account_id, draft_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_draft_att_acct_draft
+  ON mail_draft_attachment(account_id, draft_id, created_at ASC);
+`;
+
+/**
+ * Forward idempotent migration v6 -> v7: adds optional HTML compose body column
+ * on `mail_draft` and account-scoped `mail_draft_attachment` STRICT table.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV6ToV7(db) {
+  const draftCols = new Set(db.prepare('PRAGMA table_info(mail_draft)').all().map((c) => String(c.name)));
+  if (!draftCols.has('html_body')) {
+    db.exec('ALTER TABLE mail_draft ADD COLUMN html_body TEXT');
+  }
+  db.exec(SCHEMA_V7_DDL);
 }
 
 /**

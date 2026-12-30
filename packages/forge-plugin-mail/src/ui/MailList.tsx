@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { IconInbox, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
+import { AvatarBadge } from '@heluo/forge-ui/patterns';
+import { EmptyMailboxIllustration, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import type { MailListItem } from './types.ts';
 
@@ -166,7 +167,7 @@ export function MailList({
       <div className="fmail-list-scroll">
         {renderUnreadReconcileBanner()}
         <div className="fmail-empty fmail-empty-state">
-          <IconInbox size={26} className="fmail-empty-icon" />
+          <EmptyMailboxIllustration size={52} className="fmail-empty-icon" />
           <strong className="fmail-empty-title">
             {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
           </strong>
@@ -235,7 +236,20 @@ export function MailList({
               data-selected={selected ? 'true' : 'false'}
               data-unread={item.isRead ? 'false' : 'true'}
               data-has-read-toggle={showReadToggle ? 'true' : 'false'}
+              data-batch-mode={selectedBatchIds.length > 0 ? 'true' : 'false'}
             >
+              {showBatchCheck ? (
+                <label className="fmail-list-check-slot" data-checked={batchSet.has(item.id) ? 'true' : 'false'}>
+                  <input
+                    type="checkbox"
+                    className="fmail-list-check"
+                    aria-label={`选择邮件：${item.subject || '（无主题）'}`}
+                    checked={batchSet.has(item.id)}
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={() => onToggleBatchId?.(item.id)}
+                  />
+                </label>
+              ) : null}
               <button
                 type="button"
                 className="fmail-list-row"
@@ -248,16 +262,12 @@ export function MailList({
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
-                    {showBatchCheck ? (
-                      <input
-                        type="checkbox"
-                        className="fmail-list-check"
-                        aria-label={`选择邮件：${item.subject || '（无主题）'}`}
-                        checked={batchSet.has(item.id)}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={() => onToggleBatchId?.(item.id)}
-                      />
-                    ) : null}
+                    <AvatarBadge
+                      name={sender}
+                      seed={item.from.email || sender}
+                      size={20}
+                      className="fmail-list-avatar"
+                    />
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
                     {isImportantPriority(item.priority) ? (
                       <span className="fmail-prio-badge" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
@@ -280,12 +290,25 @@ export function MailList({
                   <span className="fmail-list-snippet">
                     {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
                   </span>
-                  {item.triageState === 'archived' ? <span className="fmail-badge" data-testid="fmail-list-archived-badge">已归档</span> : null}
-                  {item.triageState === 'snoozed' ? <span className="fmail-badge" data-tone="warn" data-testid="fmail-list-snoozed-badge">已延后</span> : null}
-                  {item.triageState === 'done' ? <span className="fmail-badge" data-tone="ok">已完成</span> : null}
-                  {item.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
-                  {item.spamState === 'spam' ? <span className="fmail-badge" data-tone="danger">垃圾邮件</span> : null}
-                  {item.spamState === 'unknown' ? <span className="fmail-badge" data-tone="warn">未判级</span> : null}
+                  {(() => {
+                    const badges: Array<{ key: string; label: string; tone?: 'ok' | 'warn' | 'danger'; testId?: string }> = [];
+                    if (item.spamState === 'spam') badges.push({ key: 'spam', label: '垃圾邮件', tone: 'danger' });
+                    if (item.spamState === 'unknown') badges.push({ key: 'unknown', label: '未判级', tone: 'warn' });
+                    if (item.triageState === 'archived') badges.push({ key: 'archived', label: '已归档', testId: 'fmail-list-archived-badge' });
+                    if (item.triageState === 'snoozed') badges.push({ key: 'snoozed', label: '已延后', tone: 'warn', testId: 'fmail-list-snoozed-badge' });
+                    if (item.triageState === 'done') badges.push({ key: 'done', label: '已完成', tone: 'ok' });
+                    if (item.replied) badges.push({ key: 'replied', label: '已回复', tone: 'ok' });
+                    const shown = badges.slice(0, 2);
+                    const overflow = badges.length - shown.length;
+                    return (
+                      <>
+                        {shown.map((b) => (
+                          <span key={b.key} className="fmail-badge" data-tone={b.tone} data-testid={b.testId}>{b.label}</span>
+                        ))}
+                        {overflow > 0 ? <span className="fmail-badge" title={badges.slice(2).map((b) => b.label).join('、')}>+{overflow}</span> : null}
+                      </>
+                    );
+                  })()}
                 </div>
               </button>
               {showReadToggle ? (

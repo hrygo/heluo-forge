@@ -9,6 +9,7 @@ import { MailError } from '../transport/error-map.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { readPolicyScanInfo } from './dlp.mjs';
+import { deleteAllDraftAttachments, listDraftAttachments } from './draft-attachments.mjs';
 import { getProtectedPolicy } from './protected-recipients.mjs';
 
 function countRecipients(toJson, ccJson, bccJson) {
@@ -448,6 +449,29 @@ export function createSendCoordinator({
         return failKnown('STALE_REVISION');
       }
 
+      const expectedAtts = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
+      let deliverySnapshot = snapshot;
+      if (expectedAtts.length > 0) {
+        const storedAtts = listDraftAttachments(db, { accountId, draftId: job.draft_id, includeBlob: true });
+        const byId = new Map(storedAtts.map((item) => [item.attachmentId, item]));
+        const hydrated = [];
+        for (const meta of expectedAtts) {
+          const matched = byId.get(meta.attachmentId);
+          if (!matched || matched.sha256 !== meta.sha256) {
+            return failKnown('STALE_REVISION');
+          }
+          hydrated.push({
+            attachmentId: matched.attachmentId,
+            fileName: matched.fileName,
+            mimeType: matched.mimeType,
+            byteSize: matched.byteSize,
+            sha256: matched.sha256,
+            buffer: matched.buffer,
+          });
+        }
+        deliverySnapshot = { ...snapshot, attachments: hydrated };
+      }
+
       const claimToken = `clm_${randomUUID()}`;
       const attemptCorrelationId = `att_${randomUUID()}`;
       db.prepare(
@@ -478,7 +502,7 @@ export function createSendCoordinator({
         draftId: job.draft_id,
         digest: job.digest,
         ruleSetVersion: job.rule_set_version,
-        snapshot,
+        snapshot: deliverySnapshot,
       };
     });
 
@@ -558,6 +582,7 @@ export function createSendCoordinator({
             `INSERT INTO mail_sent_evidence (account_id, job_id, kind, server_message_id, observed_at)
              VALUES (?, ?, 'server_ack', ?, ?)`,
           ).run(accountId, jobId, serverMessageId, doneIso);
+          deleteAllDraftAttachments(db, { accountId, draftId: claim.draftId });
         }
 
         appendAuditEvent(db, {

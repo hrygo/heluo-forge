@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { PluginErrorBoundary, useHostTheme, useModalFocus } from './runtime.ts';
+import { PluginErrorBoundary, useAnimatedPresence, useFixedPopoverStyle, useHostTheme, useModalFocus } from './runtime.ts';
 
 export type BannerLevel = 'p1' | 'p2' | 'p3' | 'p4';
 
@@ -142,6 +142,14 @@ export function FilterPopover(props: {
 }) {
   const [open, setOpen] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
+  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const popoverRef = React.useRef<HTMLDivElement | null>(null);
+  const popover = useFixedPopoverStyle(open, triggerRef, {
+    align: 'right',
+    minWidth: 220,
+    maxWidth: 320,
+    popoverRef,
+  });
 
   React.useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
@@ -153,6 +161,7 @@ export function FilterPopover(props: {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.isComposing && event.keyCode !== 229 && event.key === 'Escape') {
         setOpen(false);
+        triggerRef.current?.focus();
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -169,8 +178,10 @@ export function FilterPopover(props: {
     React.createElement(
       'button',
       {
+        ref: triggerRef,
         type: 'button',
         className: 'fui-btn',
+        'aria-haspopup': 'dialog',
         'aria-expanded': open,
         onClick: () => setOpen((prev) => !prev),
       },
@@ -190,7 +201,18 @@ export function FilterPopover(props: {
         )
       : null,
     open
-      ? React.createElement('div', { className: 'fui-filter-popover', role: 'dialog', 'aria-label': props.label ?? '筛选条件' }, props.children)
+      ? React.createElement(
+          'div',
+          {
+            ref: popoverRef,
+            className: 'fui-filter-popover',
+            style: popover.style,
+            'data-placement': popover.placement,
+            role: 'dialog',
+            'aria-label': props.label ?? '筛选条件',
+          },
+          props.children,
+        )
       : null,
   );
 }
@@ -203,8 +225,10 @@ export function SideDrawer(props: {
   onClose: () => void;
   children?: React.ReactNode;
 }) {
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const presence = useAnimatedPresence(props.open, { exitMs: 130, elementRef: backdropRef });
 
   const attemptClose = () => {
     if (props.dirtyGuard && !props.dirtyGuard()) return;
@@ -213,11 +237,13 @@ export function SideDrawer(props: {
 
   useModalFocus(props.open, drawerRef, closeRef, attemptClose);
 
-  if (!props.open) return null;
+  if (!presence.mounted) return null;
   return React.createElement(
     'div',
     {
+      ref: backdropRef,
       className: 'fui-drawer-backdrop',
+      'data-motion': presence.phase,
       onClick: (event: React.MouseEvent<HTMLDivElement>) => {
         if (event.target === event.currentTarget) attemptClose();
       },
@@ -228,6 +254,7 @@ export function SideDrawer(props: {
         ref: drawerRef,
         className: 'fui-drawer',
         'data-width': props.width ?? 'default',
+        'data-motion': presence.phase,
         role: 'dialog',
         'aria-modal': 'true',
         tabIndex: -1,
@@ -364,8 +391,10 @@ export interface C3ConfirmModalProps {
 
 export function C3ConfirmModal(props: C3ConfirmModalProps) {
   const [ack, setAck] = React.useState(false);
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const cancelRef = React.useRef<HTMLButtonElement | null>(null);
+  const presence = useAnimatedPresence(props.open, { exitMs: 110, elementRef: backdropRef });
 
   React.useEffect(() => {
     if (!props.open) setAck(false);
@@ -373,12 +402,14 @@ export function C3ConfirmModal(props: C3ConfirmModalProps) {
 
   useModalFocus(props.open, dialogRef, cancelRef, props.onCancel);
 
-  if (!props.open) return null;
+  if (!presence.mounted) return null;
   const blocked = Boolean(props.submitting || (props.requireAcknowledgement && !ack));
   return React.createElement(
     'div',
     {
+      ref: backdropRef,
       className: 'fui-modal-backdrop',
+      'data-motion': presence.phase,
       role: 'dialog',
       'aria-modal': 'true',
       'aria-label': typeof props.title === 'string' ? props.title : '确认高风险操作',
@@ -388,7 +419,7 @@ export function C3ConfirmModal(props: C3ConfirmModalProps) {
     },
     React.createElement(
       'div',
-      { ref: dialogRef, className: 'fui-modal', tabIndex: -1 },
+      { ref: dialogRef, className: 'fui-modal', 'data-motion': presence.phase, tabIndex: -1 },
       React.createElement('h3', { className: 'fui-modal-title' }, props.title),
       React.createElement('p', null, props.actionSummary),
       React.createElement('p', { className: 'fui-diagnostic' }, props.impactScope),
@@ -546,20 +577,23 @@ export function QuickOverlay(props: {
   onClose: () => void;
   children?: React.ReactNode;
 }) {
+  const layerRef = React.useRef<HTMLDivElement | null>(null);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const presence = useAnimatedPresence(props.open, { exitMs: 110, elementRef: layerRef });
   useModalFocus(props.open, cardRef, closeRef, props.onClose);
 
-  if (!props.open) return null;
+  if (!presence.mounted) return null;
   const layout = resolveQuickOverlayLayout(props.availableHeight ?? 720, props.bannerCount ?? 0);
   return React.createElement(
     'div',
-    { className: 'fui-quick-overlay-layer', 'data-tier': layout.tier },
+    { ref: layerRef, className: 'fui-quick-overlay-layer', 'data-tier': layout.tier, 'data-motion': presence.phase },
     React.createElement(
       'div',
       {
         ref: cardRef,
         className: 'fui-quick-overlay-card',
+        'data-motion': presence.phase,
         role: 'dialog',
         'aria-modal': 'false',
         tabIndex: -1,

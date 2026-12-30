@@ -31,8 +31,12 @@ export interface BootstrapSnapshot {
     supportsRecall?: boolean;
   };
   settings: MailSettings | null;
+  effectiveInternalDomains?: string[];
   sync: { inFlight: boolean };
   unreadCount?: number | null;
+  priorityUnreadCount?: number;
+  outstandingCommitmentsCount?: number;
+  relayBanner?: RelayBannerSnapshot | null;
   activeDraftCount?: number;
   legacyConflict?: { detected: boolean; pluginId: string | null };
 }
@@ -167,10 +171,11 @@ export interface MailRecallRecipientResult {
 export interface MailRecallRequest {
   id: string;
   messageId: string;
-  state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'recall_unverified' | 'cancelled';
+  state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'failed_known' | 'recall_unverified' | 'cancelled';
   recipientsResult: MailRecallRecipientResult[];
   errorCode: string | null;
-  requestedAt: string;
+  createdAt?: string;
+  requestedAt?: string;
   updatedAt: string;
 }
 
@@ -334,17 +339,33 @@ export interface SendJobSnapshot {
   reconcile?: { checkedAt: string | null; evidence: string | null; reason?: string | null } | null;
 }
 
+export interface DraftAttachmentMeta {
+  attachmentId: string;
+  fileName: string;
+  mimeType: string;
+  byteSize: number;
+  sha256: string;
+  sourceKind: 'upload' | 'forward_source';
+  sourceMessageId?: string;
+  sourceAttachmentId?: string;
+  createdAt?: string;
+}
+
 export interface DraftSnapshot {
   draftId: string;
   kind: 'new' | 'reply' | 'reply_all' | 'forward';
   revision: number;
   state: 'active' | 'cancelled';
+  sourceMessageId?: string | null;
   from?: string;
   to: string[];
   cc: string[];
   bcc: string[];
   subject: string;
   text: string;
+  html?: string;
+  attachments?: DraftAttachmentMeta[];
+  sourceAttachments?: MailAttachmentMeta[];
   draftDigest: string;
   lockedByJobId?: string | null;
   lockedByJobState?: SendJobSnapshot['state'] | null;
@@ -360,6 +381,7 @@ export interface DraftListItem {
   subject: string;
   toSummary?: string;
   snippet?: string;
+  attachmentCount?: number;
   updatedAt: string;
 }
 
@@ -432,10 +454,16 @@ export interface MailStoreSnapshot {
   offline: boolean;
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
+  statusNonce?: number;
   quickOverlayOpen?: boolean;
   pendingNavigation?: MailPendingNavigation | null;
   priorityUnreadCount?: number;
   outstandingCommitmentsCount?: number;
+  relayBanner?: RelayBannerSnapshot | null;
+  chatTurnTailReady?: boolean;
+  globalToastMounted?: boolean;
+  linkedContext?: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
+  rightPaneTarget?: { mode: 'read' | 'reply'; messageId: string; folderId?: string } | null;
 }
 
 export interface MailSharedStore {
@@ -448,12 +476,28 @@ export interface MailSharedStore {
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
   setActiveDraftCount?(count: number): void;
+  setSummaryCounts?(counts: {
+    priorityUnreadCount?: number;
+    outstandingCommitmentsCount?: number;
+    relayBanner?: RelayBannerSnapshot | null;
+  }): void;
   setQuickOverlayOpen?(open: boolean): void;
   requestNavigation?(nav: MailPendingNavigation): void;
   consumeNavigation?(): MailPendingNavigation | null;
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
+  openRightPane?(target: { mode: 'read' | 'reply'; messageId: string; folderId?: string }): boolean;
+  setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
+  clearLinkedContext?(): void;
+  setGlobalToastMounted?(mounted: boolean): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
-  apiFetch<T>(path: string, init?: RequestInit): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string }>;
+  apiFetch<T>(
+    path: string,
+    init?: RequestInit,
+  ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string; details?: Record<string, unknown> }>;
+  apiUpload?<T>(
+    path: string,
+    file: { name: string; type?: string; data: Blob | ArrayBuffer | Uint8Array },
+  ): Promise<{ ok: true; status: number; data: T } | { ok: false; status: number; code: string; details?: Record<string, unknown> }>;
 }

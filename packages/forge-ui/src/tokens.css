@@ -60,6 +60,8 @@
   --fui-elevation-panel: var(--dsw-elevation-panel);
   --fui-elevation-prominent: var(--dsw-elevation-prominent);
   --fui-elevation-soft: var(--dsw-elevation-soft);
+  --fui-elevated-rim: inset 0 1px 0 color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  interpolate-size: allow-keywords;
 
   --fui-radius-xs: var(--dsw-radius-xs);
   --fui-radius-sm: var(--dsw-radius-sm);
@@ -78,6 +80,16 @@
   --fui-z-lightbox: 1200;
 
   --fui-ease: var(--ds-ease-in-out);
+  --fui-dur-instant: 80ms;
+  --fui-dur-fast: 110ms;
+  --fui-dur-base: 150ms;
+  --fui-dur-sheet: 180ms;
+  --fui-dur-skeleton: 1600ms;
+  --fui-dur-spin: 800ms;
+  --fui-dur-delay-loader: 150ms;
+  --fui-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --fui-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --fui-ease-state: var(--ds-ease-in-out);
   --fui-font-title: var(--dsw-font-m-18);
   --fui-font-heading: var(--dsw-font-base-strong-16);
   --fui-font: var(--dsw-font-s-14);
@@ -92,6 +104,36 @@
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
 }
 
+@keyframes fui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes fui-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes fui-modal-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes fui-modal-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(4px) scale(0.985); }
+}
+
+@keyframes fui-drawer-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes fui-drawer-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(24px); }
+}
+
 @media (max-resolution: 1.5dppx) {
   .fui-scope,
   [data-fui-scope] {
@@ -102,15 +144,25 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .fui-scope,
+  [data-fui-scope] {
+    --fui-dur-fast: 0.01ms;
+    --fui-dur-base: 0.01ms;
+    --fui-dur-sheet: 0.01ms;
+  }
+  .fui-scope,
+  .fui-scope *,
+  [data-fui-scope],
+  [data-fui-scope] * {
+    scroll-behavior: auto !important;
+  }
   .fui-scope *,
   .fui-scope *::before,
   .fui-scope *::after,
   [data-fui-scope] *,
   [data-fui-scope] *::before,
   [data-fui-scope] *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
   }
 }

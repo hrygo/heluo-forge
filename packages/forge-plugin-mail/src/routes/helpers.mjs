@@ -123,10 +123,7 @@ export function sanitizeAttachmentList(raw) {
   return out;
 }
 
-export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.now() }) {
-  const unreadStats = queryInboxUnreadStats(db, accountId);
-  const inboxUnread = unreadStats.inboxUnread;
-  const unreadClean = inboxUnread;
+export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() }) {
   const prioRow = db.prepare(
     `SELECT COUNT(*) AS count
      FROM mail_message m
@@ -137,25 +134,8 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
        AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')`,
   ).get(accountId);
   const priorityUnread = Number(prioRow?.count ?? 0);
-  const activeDrafts = queryActiveDraftCount(db, accountId);
-
-  const confRow = db.prepare(
-    `SELECT COUNT(*) AS count
-     FROM mail_send_confirmation
-     WHERE account_id = ? AND state = 'valid' AND expires_at > ?`,
-  ).get(accountId, nowIso);
-  const pendingConfirmations = Number(confRow?.count ?? 0);
-
-  const jobCountRow = db.prepare(
-    `SELECT COUNT(*) AS count
-     FROM mail_send_job
-     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')`,
-  ).get(accountId);
-  const activeJobs = Number(jobCountRow?.count ?? 0);
   const outstandingCommitments = listCommitments(db, { accountId, status: 'outstanding', nowMs }).length;
-  const briefingHeadline = buildDeterministicBriefing(db, { accountId, sinceHours: 24, nowMs }).headline;
-
-  const jobRows = db.prepare(
+  const topJob = db.prepare(
     `SELECT job_id AS id, draft_id AS draftId, state, cancel_before AS cancelBefore, updated_at AS updatedAt
      FROM mail_send_job
      WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
@@ -167,17 +147,14 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
        END,
        updated_at DESC
      LIMIT 1`,
-  ).all(accountId);
-  const confRows = db.prepare(
+  ).get(accountId) ?? null;
+  const topConf = db.prepare(
     `SELECT confirmation_id AS id, draft_id AS draftId, state, created_at AS updatedAt
      FROM mail_send_confirmation
      WHERE account_id = ? AND state = 'valid' AND expires_at > ?
      ORDER BY created_at DESC
      LIMIT 1`,
-  ).all(accountId, nowIso);
-
-  const topJob = jobRows[0] ?? null;
-  const topConf = confRows[0] ?? null;
+  ).get(accountId, nowIso) ?? null;
   const JOB_LABELS = {
     pending_undo: '待发送（可撤销）',
     ready: '准备投递',
@@ -204,6 +181,30 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
       cancelBefore: null,
     };
   }
+  return { priorityUnread, outstandingCommitments, relayBanner };
+}
+
+export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.now() }) {
+  const unreadStats = queryInboxUnreadStats(db, accountId);
+  const inboxUnread = unreadStats.inboxUnread;
+  const unreadClean = inboxUnread;
+  const { priorityUnread, outstandingCommitments, relayBanner } = queryCapsuleSummary(db, { accountId, nowIso, nowMs });
+  const activeDrafts = queryActiveDraftCount(db, accountId);
+
+  const confRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_send_confirmation
+     WHERE account_id = ? AND state = 'valid' AND expires_at > ?`,
+  ).get(accountId, nowIso);
+  const pendingConfirmations = Number(confRow?.count ?? 0);
+
+  const jobCountRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_send_job
+     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')`,
+  ).get(accountId);
+  const activeJobs = Number(jobCountRow?.count ?? 0);
+  const briefingHeadline = buildDeterministicBriefing(db, { accountId, sinceHours: 24, nowMs }).headline;
 
   const trimmed = q.trim();
   const params = [accountId];

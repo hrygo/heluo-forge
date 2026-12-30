@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { IconAlertTriangle, IconInfo, IconLock, IconMail, IconShieldCheck, IconWifiOff, IconXCircle } from './icons.tsx';
 import { authCopyFor, type AuthSnapshot } from './types.ts';
 
 export interface ConnectCardProps {
@@ -37,6 +38,7 @@ function resolveStatusTone(auth: AuthSnapshot | null, iamDenied: boolean): Statu
 }
 
 function BrandMailMark({ authorizing = false }: { authorizing?: boolean }) {
+  const gradId = React.useId();
   return (
     <div className="fmail-auth-brand" data-authorizing={authorizing ? 'true' : undefined} aria-hidden="true">
       {authorizing ? <span className="fmail-auth-brand-pulse" /> : null}
@@ -49,10 +51,9 @@ function BrandMailMark({ authorizing = false }: { authorizing?: boolean }) {
         className="fmail-auth-brand-svg"
       >
         <defs>
-          <linearGradient id="fmailConnectBrandGrad" x1="15%" y1="10%" x2="85%" y2="90%">
-            <stop offset="0%" stopColor="#2563EB" />
-            <stop offset="70%" stopColor="#0284C7" />
-            <stop offset="100%" stopColor="#0891B2" />
+          <linearGradient id={gradId} x1="15%" y1="10%" x2="85%" y2="90%">
+            <stop offset="0%" style={{ stopColor: 'var(--dsw-alias-state-business-primary)' }} />
+            <stop offset="100%" style={{ stopColor: 'var(--dsw-alias-state-success-primary)' }} />
           </linearGradient>
         </defs>
         <rect
@@ -61,13 +62,13 @@ function BrandMailMark({ authorizing = false }: { authorizing?: boolean }) {
           width="252"
           height="188"
           rx="30"
-          stroke="url(#fmailConnectBrandGrad)"
+          stroke={`url(#${gradId})`}
           strokeWidth="24"
           strokeLinejoin="round"
         />
         <path
           d="M44 90L160 176L276 90"
-          stroke="url(#fmailConnectBrandGrad)"
+          stroke={`url(#${gradId})`}
           strokeWidth="24"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -77,69 +78,10 @@ function BrandMailMark({ authorizing = false }: { authorizing?: boolean }) {
   );
 }
 
-function IconMailSmall() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75" />
-      <path d="M2.25 4.25 8 8.4l5.75-4.15" />
-    </svg>
-  );
-}
-
-function IconLockSmall() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3.25" y="7.25" width="9.5" height="6.5" rx="1.5" />
-      <path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2" />
-    </svg>
-  );
-}
-
-function IconShieldSmall() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 1.75 13 3.6v4.15c0 3.05-2.08 5.42-5 6.5-2.92-1.08-5-3.45-5-6.5V3.6L8 1.75Z" />
-      <path d="m5.8 8.1 1.5 1.5 3-3.2" />
-    </svg>
-  );
-}
-
 function IconStatus({ tone }: { tone: StatusTone }) {
-  if (tone === 'info') {
-    return (
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" />
-        <path d="M8 7.3v3.2" />
-        <circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" />
-      </svg>
-    );
-  }
-  if (tone === 'danger') {
-    return (
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" />
-        <path d="m5.8 5.8 4.4 4.4m0-4.4-4.4 4.4" />
-      </svg>
-    );
-  }
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 2.1 14 13H2L8 2.1Z" />
-      <path d="M8 6.4v3" />
-      <circle cx="8" cy="11.2" r="0.55" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function IconWifiOff() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.2 2.2 13.8 13.8" />
-      <path d="M1.8 6.1a9.4 9.4 0 0 1 3.7-2m3.4-.3a9.4 9.4 0 0 1 5.3 2.3" />
-      <path d="M4.2 8.7a5.7 5.7 0 0 1 2.1-1.1m3.3.2a5.7 5.7 0 0 1 2.2 1" />
-      <circle cx="8" cy="12.2" r="0.9" fill="currentColor" stroke="none" />
-    </svg>
-  );
+  if (tone === 'info') return <IconInfo size={14} />;
+  if (tone === 'danger') return <IconXCircle size={14} />;
+  return <IconAlertTriangle size={14} />;
 }
 
 export function ConnectCard({
@@ -232,11 +174,11 @@ export function ConnectCard({
         {showIdentity && auth?.email ? (
           <div className="fmail-auth-identity" aria-label="已自动匹配的企业邮箱账号">
             <span className="fmail-auth-identity-icon">
-              <IconMailSmall />
+              <IconMail size={15} />
             </span>
             <span className="fmail-auth-identity-email">{auth.email}</span>
             <span className="fmail-auth-identity-tag">
-              <IconLockSmall />
+              <IconLock size={12} />
               <span>已自动匹配</span>
             </span>
           </div>
@@ -252,21 +194,25 @@ export function ConnectCard({
         ) : null}
 
         {isAuthorizing ? (
-          <ol className="fmail-auth-steps" aria-label="登录步骤">
+          <ol className="fmail-auth-steps fmail-auth-steps-horizontal" aria-label="登录步骤">
             <li className="fmail-auth-step">
               <span className="fmail-auth-step-dot">1</span>
-              <span>在官方页面输入密码并完成首登验证</span>
+              <span>打开官方登录页</span>
             </li>
             <li className="fmail-auth-step">
               <span className="fmail-auth-step-dot">2</span>
-              <span>完成后窗口自动关闭并进入邮箱</span>
+              <span>身份与二次验证</span>
+            </li>
+            <li className="fmail-auth-step">
+              <span className="fmail-auth-step-dot">3</span>
+              <span>自动返回邮箱</span>
             </li>
           </ol>
         ) : null}
 
         {offline ? (
           <p role="status" className="fmail-offline-note">
-            <IconWifiOff />
+            <IconWifiOff size={13} />
             <span>当前网络不可用，连接恢复后会自动重新检查。</span>
           </p>
         ) : null}
@@ -309,13 +255,13 @@ export function ConnectCard({
           <footer className="fmail-auth-trust" aria-label="安全说明">
             <div className="fmail-auth-trust-row">
               <span className="fmail-auth-trust-icon">
-                <IconShieldSmall />
+                <IconShieldCheck size={14} />
               </span>
               <span>邮箱账号由企业身份自动确定，登录只在官方页面进行</span>
             </div>
             <div className="fmail-auth-trust-row">
               <span className="fmail-auth-trust-icon">
-                <IconLockSmall />
+                <IconLock size={12} />
               </span>
               <span>
                 <span className="fmail-nowrap">小原 Work</span> 不读取、不传输也不保存你的邮箱密码

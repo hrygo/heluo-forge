@@ -10,6 +10,7 @@
  */
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
+import { resolveInternalDomains } from './domain/entities.mjs';
 import { getSettings } from './domain/settings.mjs';
 import {
   CSRF_HEADER,
@@ -22,6 +23,7 @@ import { handleComposeSendRoutes } from './routes/compose-send-routes.mjs';
 import {
   assertOnlyKeys,
   queryActiveDraftCount,
+  queryCapsuleSummary,
   queryInboxUnreadCount,
   readJsonBody,
   writeJson,
@@ -148,6 +150,15 @@ export function createMailApiHandler({
           });
         }
         const settings = identity.ok ? getSettings(db, identity.accountId) : null;
+        const nowMs = clock();
+        const capsule = bound && identity.ok
+          ? queryCapsuleSummary(db, { accountId: identity.accountId, nowIso: toIsoUtc(nowMs), nowMs })
+          : { priorityUnread: 0, outstandingCommitments: 0, relayBanner: null };
+        const effectiveInternalDomains = resolveInternalDomains({
+          mailConfig: getMailConfig?.(),
+          accountEmail: identity.ok ? identity.canonicalEmail : '',
+          settingsInternalDomains: settings?.internalDomains,
+        });
         return writeJson(res, 200, {
           visible: availability.visible === true,
           reachability: {
@@ -169,8 +180,12 @@ export function createMailApiHandler({
             supportsRecall: Boolean(transport?.capabilities?.supportsRecall),
           },
           settings,
+          effectiveInternalDomains,
           sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
           unreadCount: bound && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
+          priorityUnreadCount: capsule.priorityUnread,
+          outstandingCommitmentsCount: capsule.outstandingCommitments,
+          relayBanner: capsule.relayBanner,
           activeDraftCount: bound && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
           legacyConflict: (() => {
             try {

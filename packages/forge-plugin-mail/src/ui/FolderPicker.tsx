@@ -9,6 +9,7 @@ import {
   IconSpamShield,
   IconTrash,
 } from './icons.tsx';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import type { MailFolder } from './types.ts';
 
 export interface FolderPickerProps {
@@ -21,6 +22,10 @@ function folderLabel(folder: MailFolder): string {
   return typeof folder.unreadCount === 'number' && folder.unreadCount > 0
     ? `${folder.name} (${folder.unreadCount})`
     : folder.name;
+}
+
+function isPrimarySystemFolder(folder: MailFolder): boolean {
+  return folder.role === 'inbox' || folder.role === 'sent' || folder.id === '2' || folder.name === '草稿箱';
 }
 
 function isTrashOrSpam(folder: MailFolder): boolean {
@@ -42,14 +47,25 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
   const listboxId = React.useId();
+  const { style: menuStyle, placement: menuPlacement } = useFixedPopoverStyle(open, triggerRef, {
+    align: 'left',
+    minWidth: 232,
+    maxWidth: 320,
+    maxHeight: 340,
+    zIndex: 100,
+    gap: 6,
+    popoverRef: menuRef,
+  });
   const active = folders.find((folder) => folder.id === activeFolderId) ?? folders[0];
   const options = folders;
 
   React.useEffect(() => {
     if (!open) return undefined;
     const timer = window.setTimeout(() => {
-      const selected = menuRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
-      const first = menuRef.current?.querySelector<HTMLElement>('[role="option"]');
+      const menu = menuRef.current;
+      if (!menu || menu.contains?.(document.activeElement)) return;
+      const selected = menu.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+      const first = menu.querySelector<HTMLElement>('[role="option"]');
       (selected ?? first)?.focus();
     }, 0);
     const onPointerDown = (event: PointerEvent) => {
@@ -121,12 +137,17 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
           ref={menuRef}
           id={listboxId}
           className="fmail-folder-menu"
+          style={menuStyle}
+          data-placement={menuPlacement}
           role="listbox"
           aria-label="选择文件夹"
           onKeyDown={onMenuKeyDown}
         >
           {options.map((folder, index) => {
-            const showDivider = index > 0 && isTrashOrSpam(folder) && !isTrashOrSpam(options[index - 1]);
+            const prev = index > 0 ? options[index - 1] : null;
+            const showCustomDivider = prev !== null && !isPrimarySystemFolder(folder) && !isTrashOrSpam(folder) && isPrimarySystemFolder(prev);
+            const showTrashDivider = prev !== null && isTrashOrSpam(folder) && !isTrashOrSpam(prev);
+            const showDivider = showCustomDivider || showTrashDivider;
             const showUnread = typeof folder.unreadCount === 'number' && folder.unreadCount > 0;
             const selected = folder.id === activeFolderId;
             const depth = typeof folder.depth === 'number' && folder.depth > 0 ? Math.min(4, Math.trunc(folder.depth)) : 0;

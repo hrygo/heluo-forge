@@ -305,3 +305,31 @@ test('coremail-channel forwards bodyBase64 and setCookies for binary HTTP proxy 
   assert.deepEqual(Buffer.from(child.sent[0].bodyBase64, 'base64'), Buffer.from([1, 2, 3, 4]));
   assert.deepEqual(child.sent[0].setCookies, ['TrsDLKey=abc; Path=/']);
 });
+
+test('coremail-channel forwards request bodyBase64 for upload HTTP proxy requests', async () => {
+  let received = null;
+  const channel = createCoremailChannel({ getEmailDomain: () => 'corp.example' });
+  channel.serve({
+    async httpRequest(req) {
+      received = req;
+      return { ok: true, status: 200, headers: { 'content-type': 'application/json' }, bodyText: '{"code":"S_OK"}' };
+    },
+  });
+  const child = makeChildHandle();
+  channel.attach(child);
+  const b64 = Buffer.from('multipart-payload').toString('base64');
+  child.emit('message', {
+    channel: COREMAIL_CHANNEL,
+    type: 'http-request',
+    id: 'up-1',
+    kind: 'upload',
+    method: 'POST',
+    url: 'https://mail.corp.example/coremail/XT5/jsp/upload.jsp?func=directData&sid=s1&composeId=c1',
+    headers: { 'content-type': 'multipart/form-data; boundary=b1' },
+    bodyBase64: b64,
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(received?.kind, 'upload');
+  assert.equal(received?.bodyBase64, b64);
+  assert.equal(child.sent[0].ok, true);
+});

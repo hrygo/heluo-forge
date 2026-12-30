@@ -192,7 +192,24 @@ export function createFakeTransport(options = {}) {
     },
 
     async deliver({ accountId, draftSnapshot, attemptCorrelationId }) {
-      deliveryCalls.push({ accountId, attemptCorrelationId, subject: draftSnapshot?.subject ?? '' });
+      const isHtml = Boolean(typeof draftSnapshot?.html === 'string' && draftSnapshot.html.trim() !== '');
+      const attachments = Array.isArray(draftSnapshot?.attachments)
+        ? draftSnapshot.attachments.map((item) => ({
+          attachmentId: item.attachmentId,
+          fileName: item.fileName,
+          mimeType: item.mimeType,
+          byteSize: item.byteSize,
+          sha256: item.sha256,
+        }))
+        : [];
+      deliveryCalls.push({
+        accountId,
+        attemptCorrelationId,
+        subject: draftSnapshot?.subject ?? '',
+        isHtml,
+        ...(isHtml ? { html: draftSnapshot.html } : {}),
+        attachments,
+      });
       if (!capabilities.available) {
         return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };
       }
