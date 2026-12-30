@@ -7,6 +7,7 @@ import test from 'node:test';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { createDocInspector } from '../src/domains/requirement/doc-inspector.mjs';
+import { buildMinimalOle2DocBuffer } from '../src/domains/requirement/doc-ole2.mjs';
 import { writeZipBuffer } from '../src/domains/requirement/ooxml.mjs';
 import { ERROR_CODES } from '../src/shared/errors.mjs';
 import { createSessionRuntime } from '../src/shared/session-runtime.mjs';
@@ -319,7 +320,74 @@ test('doc-inspector: 解析 .pdf 中文 ToUnicode 文本、JPEG/Flate RGB/Predic
   assert.ok(out.warnings.some((w) => w.includes('第 2 页') && w.includes('扫描页')));
 });
 
-test('doc-inspector: 拒绝 .doc、非文档后缀、符号链接、越界路径、超大文件与伪造魔数（Fail-Closed）', async (t) => {
+test('doc-inspector: 原生零依赖解析 .doc（标准 OLE2 中文与表格、HTML/RTF 伪装 .doc 及改名 .docx）并拦截加密/损坏 .doc', async (t) => {
+  const workDir = mkdtempSync(join(os.tmpdir(), 'wb-inspect-doc-'));
+  t.after(() => rmSync(workDir, { recursive: true, force: true }));
+
+  const runtime = createSessionRuntime({ baseConfig: { enabled: true, apiBaseUrl: '', authMode: 'iam' } });
+  t.after(() => runtime.dispose());
+  const inspector = createDocInspector({ runtime, allowedRoots: [workDir] });
+
+  // 1. 标准 Word 97-2003 OLE2 二进制 .doc（中文章节、正文与表格）
+  const oleDocPath = join(workDir, 'legacy-cn.doc');
+  writeFileSync(oleDocPath, buildMinimalOle2DocBuffer({
+    title: '一、历史方案业务规则',
+    paragraphs: [
+      '1.1 日终核对与重试口径',
+      '支持中文正文精准提取，失败自动重试上限 3 次。',
+      '参数项\x07默认值\x07\x07回溯天数\x0790天\x07\x07',
+    ],
+  }));
+  const resOle = await inspector.inspectDocument({ filePath: oleDocPath });
+  assert.equal(resOle.ok, true);
+  assert.equal(resOle.format, 'doc');
+  assert.ok(resOle.sectionCount >= 2);
+  const fullOleText = resOle.sections.map((s) => `${s.sectionLabel}\n${s.text}`).join('\n');
+  assert.match(fullOleText, /历史方案业务规则/u);
+  assert.match(fullOleText, /失败自动重试上限 3 次/u);
+  assert.match(fullOleText, /\|\s*参数项\s*\|\s*默认值\s*\|/u);
+  assert.match(fullOleText, /\|\s*回溯天数\s*\|\s*90天\s*\|/u);
+
+  // 2. 伪装 .docx 后缀但实质为 OLE2 .doc：自动兼容解析
+  const disguisedPath = join(workDir, 'disguised.docx');
+  writeFileSync(disguisedPath, buildMinimalOle2DocBuffer({
+    title: '一、误命名文档',
+    paragraphs: ['实际为 Word 97-2003 格式内容'],
+  }));
+  const resDisguised = await inspector.inspectDocument({ filePath: disguisedPath });
+  assert.equal(resDisguised.ok, true);
+  assert.equal(resDisguised.format, 'doc');
+  assert.match(resDisguised.sections[0].text, /Word 97-2003/u);
+
+  // 3. HTML 伪装 .doc（老 OA / 平台导出常见）
+  const htmlDocPath = join(workDir, 'oa-export.doc');
+  writeFileSync(htmlDocPath, '<html><body><h1>一、需求背景</h1><p>导出统计口径说明</p><table><tr><th>字段</th><th>要求</th></tr><tr><td>工号</td><td>必填</td></tr></table></body></html>', 'utf8');
+  const resHtml = await inspector.inspectDocument({ filePath: htmlDocPath });
+  assert.equal(resHtml.ok, true);
+  assert.equal(resHtml.format, 'doc');
+  const fullHtmlText = resHtml.sections.map((s) => `${s.sectionLabel}\n${s.text}`).join('\n');
+  assert.match(fullHtmlText, /导出统计口径说明/u);
+  assert.match(fullHtmlText, /\|\s*工号\s*\|\s*必填\s*\|/u);
+
+  // 4. RTF 伪装 .doc（支持 \uN Unicode 中文）
+  const rtfDocPath = join(workDir, 'rtf-export.doc');
+  writeFileSync(rtfDocPath, '{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 SimSun;}}\\uc1\\u27979?\\u35797?\\u25991?\\u26723?\\par Hello RTF}', 'latin1');
+  const resRtf = await inspector.inspectDocument({ filePath: rtfDocPath });
+  assert.equal(resRtf.ok, true);
+  assert.equal(resRtf.format, 'doc');
+  assert.match(resRtf.sections[0].text, /测试文档/u);
+  assert.match(resRtf.sections[0].text, /Hello RTF/u);
+
+  // 5. 密码加密 .doc：Fail-Closed 清晰提示加密
+  const encPath = join(workDir, 'encrypted.doc');
+  writeFileSync(encPath, buildMinimalOle2DocBuffer({ title: '机密', paragraphs: ['内容'], encrypted: true }));
+  await assert.rejects(
+    () => inspector.inspectDocument({ filePath: encPath }),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('加密'),
+  );
+});
+
+test('doc-inspector: 拒绝损坏 .doc、非文档后缀、符号链接、越界路径、超大文件与伪造魔数（Fail-Closed）', async (t) => {
   const workDir = mkdtempSync(join(os.tmpdir(), 'wb-inspect-sec-'));
   const outsideDir = mkdtempSync(join(os.tmpdir(), 'wb-inspect-out-'));
   t.after(() => {
@@ -331,27 +399,28 @@ test('doc-inspector: 拒绝 .doc、非文档后缀、符号链接、越界路径
   t.after(() => runtime.dispose());
   const inspector = createDocInspector({ runtime, allowedRoots: [workDir], maxBytes: 1024 });
 
+  // 截断损坏的 OLE2 .doc（仅有 9 字节头）
   const oldDoc = join(workDir, 'legacy.doc');
   writeFileSync(oldDoc, Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00]));
   await assert.rejects(
     () => inspector.inspectDocument({ filePath: oldDoc }),
-    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('office_convert'),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && /OLE2|截断|文件头/u.test(err.message),
   );
 
-  // 伪装 .docx 后缀但实质为 OLE2 .doc
+  // 伪装 .docx 后缀但实质为损坏 OLE2 .doc
   const disguisedDoc = join(workDir, 'disguised.docx');
   writeFileSync(disguisedDoc, Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64)]));
   await assert.rejects(
     () => inspector.inspectDocument({ filePath: disguisedDoc }),
-    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('office_convert'),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && /OLE2|截断|文件头/u.test(err.message),
   );
 
-  // 非 .docx/.pdf 后缀
+  // 非 .docx/.doc/.pdf 后缀
   const txtPath = join(workDir, 'note.md');
   writeFileSync(txtPath, '# hello');
   await assert.rejects(
     () => inspector.inspectDocument({ filePath: txtPath }),
-    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('仅支持 .docx 与 .pdf'),
+    (err) => err.code === ERROR_CODES.BAD_REQUEST && err.message.includes('仅支持 .docx、.doc 与 .pdf'),
   );
 
   // 不存在与目录与 NUL 字符

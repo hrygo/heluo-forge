@@ -16,7 +16,7 @@
 | 适用范围 | 仓库内全部注册聊天工具的插件包、随员工制品分发的 `SKILL.md` frontmatter 及相关门禁配置 |
 | 最后更新 | 2026-12-26 |
 | 编制依据 | [常驻上下文 FinOps 门禁设计](../design/resident-context-finops-gate.md)（CORP-DSH-DESIGN-042） |
-| 关联文档 | [issue #1323](https://github.com/hrygo/heluo-forge/issues/1323) |
+| 关联文档 | [issue #1323](https://github.com/hrygo/heluo-forge/issues/1323)、[研发三插件常驻上下文开发规范与治理方案](engineering-plugins-token-conventions.md)（CORP-DSH-ENG-007） |
 | 门禁 | 配套 `scripts/check-resident-context.mjs` 与 `.agents/skills/review-forge-pr/SKILL.md` 执行；设计依据见 [CORP-DSH-DESIGN-042](../design/resident-context-finops-gate.md) |
 
 ## 1. 冷热分层写法

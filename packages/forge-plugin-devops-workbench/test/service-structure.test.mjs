@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { PROMPT_ACTION_KEYS } from '../src/prompt-builder.mjs';
 import { WORKBENCH_TOOLS } from '../src/tools.mjs';
+import { describeResidentContext } from '../src/resident-context.mjs';
 
 const PKG_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SRC_DIR = join(PKG_DIR, 'src');
@@ -152,14 +153,38 @@ test('包对外 exports 完整性与一期公开工具/提示词/前端注册契
     'forge_workbench_kb_search',
     'forge_workbench_requirement_attachments',
     'forge_workbench_doc_inspect',
-    'forge_workbench_template_fetch',
-    'forge_workbench_doc_render',
-    'forge_workbench_doc_deliver',
     'forge_workbench_oa_req_docs_list',
     'forge_workbench_oa_req_propose',
     'forge_workbench_docgen_sync',
+    'forge_workbench_req_items_read',
+    'forge_workbench_storygen_sync',
     'forge_workbench_todo_summary',
   ]);
+
+  // 常驻上下文 FinOps 守卫（CORP-DSH-ENG-006 / 007）：清单与运行期同源、无内部路径泄漏、无中文 UI 按钮词条、总预算受控
+  const manifest = describeResidentContext();
+  assert.deepEqual(manifest.tools.map((t) => t.name), [...WORKBENCH_TOOLS]);
+  const weightedV1 = (s) => {
+    let ascii = 0;
+    let nonAscii = 0;
+    for (const ch of String(s ?? '')) {
+      if (ch.codePointAt(0) <= 0x7f) ascii += 1;
+      else nonAscii += 1;
+    }
+    return Math.ceil(ascii / 3.5 + nonAscii * 1.2);
+  };
+  let totalToolTok = 0;
+  for (const t of manifest.tools) {
+    const serialized = JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters });
+    totalToolTok += weightedV1(serialized);
+    assert.doesNotMatch(
+      serialized,
+      /\/ekb\/api|\/rdp\/vpgatway|\/asd\/api|listPageByDocVer|listAllVerArts|getTabContent|OA 需求提出审批单|发送 OA 审批/u,
+      `常驻工具 ${t.name} 不得暴露内部路由路径或桌面 UI 按钮词条`,
+    );
+  }
+  assert.ok(totalToolTok <= 4000, `工作台常驻工具总预算必须 <= 4000 tokens，实际 ${totalToolTok}`);
+  assert.equal(existsSync(join(PKG_DIR, 'skills', 'req-clarify', 'SKILL.md')), false, '已退役旧技能 req-clarify 必须移除释放热层预算');
 
   assert.deepEqual(PROMPT_ACTION_KEYS, [
     'req.clarify.start',

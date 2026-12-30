@@ -164,6 +164,167 @@ export function createRequirementApi(getDopOrPorts, getRmpArg) {
       });
     },
 
+    listRequirementReqItemsLatest({ requirementId, pageNum = 1, pageSize = 100, signal, requestId } = {}) {
+      const cleanId = String(requirementId ?? '').trim();
+      if (cleanId === '') {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求标识 requirementId', { requestId });
+      }
+      return dop().requestDop({
+        method: 'GET',
+        path: `/asd/api/requirement/${encodeURIComponent(cleanId)}/req-items/latest-versions/query`,
+        query: { pageNum, pageSize },
+        routeKey: 'requirements.reqItemsLatest',
+        signal,
+        requestId,
+      });
+    },
+
+    controlAddStory({ requirementId, teamId, signal, requestId } = {}) {
+      const cleanReqId = String(requirementId ?? '').trim();
+      const cleanTeamId = String(teamId ?? '').trim();
+      if (!cleanReqId || !cleanTeamId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少 requirementId 或 teamId', { requestId });
+      }
+      return dop().requestDop({
+        method: 'GET',
+        path: `/asd/api/requirement/${encodeURIComponent(cleanReqId)}/team/${encodeURIComponent(cleanTeamId)}/control`,
+        routeKey: 'story.controlAdd',
+        signal,
+        requestId,
+      });
+    },
+
+    getStoryDefault({ teamId, signal, requestId } = {}) {
+      const cleanTeamId = String(teamId ?? '').trim();
+      if (!cleanTeamId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少分队标识 teamId', { requestId });
+      }
+      return dop().requestDop({
+        method: 'GET',
+        path: `/asd/api/team/${encodeURIComponent(cleanTeamId)}/story/default`,
+        routeKey: 'story.default',
+        signal,
+        requestId,
+      });
+    },
+
+    getStoryOptions({ signal, requestId } = {}) {
+      return dop().requestDop({
+        method: 'GET',
+        path: '/asd/api/story/options',
+        routeKey: 'story.options',
+        signal,
+        requestId,
+      });
+    },
+
+    getIssuePriorities({ signal, requestId } = {}) {
+      return dop().requestDop({
+        method: 'GET',
+        path: '/asd/api/issue/priority/all',
+        routeKey: 'story.priorities',
+        signal,
+        requestId,
+      });
+    },
+
+    createMainStory({ teamId, body, signal, requestId } = {}) {
+      const cleanTeamId = String(teamId ?? '').trim();
+      if (!cleanTeamId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少主办分队标识 teamId', { requestId });
+      }
+      return dop().requestDop({
+        method: 'PUT',
+        path: `/asd/api/team/${encodeURIComponent(cleanTeamId)}/story`,
+        body,
+        routeKey: 'story.createMain',
+        signal,
+        requestId,
+      });
+    },
+
+    listTeams({ archived = 0, signal, requestId } = {}) {
+      return dop().requestDop({
+        method: 'GET',
+        path: '/uam/api/team/list',
+        query: { archived: String(archived) },
+        routeKey: 'uam.teamList',
+        signal,
+        requestId,
+      });
+    },
+
+    listTeamUsers({ teamId, typeId = 'employee', signal, requestId } = {}) {
+      const cleanTeamId = String(teamId ?? '').trim();
+      if (!cleanTeamId) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少分队标识 teamId', { requestId });
+      }
+      return dop().requestDop({
+        method: 'GET',
+        path: `/uam/api/team/${encodeURIComponent(cleanTeamId)}/user/list`,
+        query: { typeId },
+        routeKey: 'uam.teamUsers',
+        signal,
+        requestId,
+      });
+    },
+
+    searchUsers({ search = '', pageNum = 1, pageSize = 20, typeId = 'employee', signal, requestId } = {}) {
+      return dop().requestDop({
+        method: 'GET',
+        path: '/uam/api/user/query',
+        query: {
+          pageNum,
+          pageSize,
+          search: String(search ?? '').trim(),
+          typeId,
+        },
+        routeKey: 'uam.userSearch',
+        signal,
+        requestId,
+      });
+    },
+
+    listUserTeams({ loginCode, archived = 0, signal, requestId } = {}) {
+      const cleanCode = String(loginCode ?? '').trim();
+      if (!cleanCode) {
+        throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少员工工号 loginCode', { requestId });
+      }
+      return dop().requestDop({
+        method: 'GET',
+        path: `/uam/api/user/${encodeURIComponent(cleanCode)}/team/list`,
+        query: { archived: String(archived) },
+        routeKey: 'uam.userTeams',
+        signal,
+        requestId,
+      });
+    },
+
+    uploadTempFile({ buffer, fileName = 'image.png', mimeType = 'image/png', signal, requestId } = {}) {
+      const client = dop();
+      if (typeof client.requestDopMultipart !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 DOP 客户端不支持 tempFile 图片上传', { upstream: 'dop-api', requestId });
+      }
+      return client.requestDopMultipart({
+        path: '/uam/api/tempFile',
+        fieldName: 'file',
+        buffer,
+        fileName,
+        mimeType,
+        routeKey: 'uam.tempFile',
+        signal,
+        requestId,
+      });
+    },
+
+    listAllVerArts(params = {}) {
+      const client = rmp();
+      if (typeof client.listAllVerArts !== 'function') {
+        throw new WorkbenchError(ERROR_CODES.CONFIG_MISSING, '当前 RDP 客户端不支持 listAllVerArts 查询', { upstream: 'rmp-api' });
+      }
+      return client.listAllVerArts(params);
+    },
+
     listAllVerDoc(params = {}) {
       return rmp().listAllVerDoc(params);
     },

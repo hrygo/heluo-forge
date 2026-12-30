@@ -58,4 +58,4 @@ description: 把用户选定的 Issue 变成可追溯的待验收交付：核验
 
 ## 加载指引
 
-主正文保持精简；动手前按需读取：`references/handoff.md`（关联核实、run 查询、交接与确认规则）、`references/evidence.md`（版本绑定、验证、审查与失效判定）。两者冲突时以企业读取结果与原生执行记录为准。
+主正文保持精简；按需读取：`references/handoff.md`（关联与交接）、`references/evidence.md`（版本与证据）、`references/artifacts.md`（产物与判定字段）。冲突时以企业读取与原生记录为准。

@@ -19,6 +19,7 @@ export const BUNDLED_SKILL_RANK = 600;
 export const LEGACY_REQ_CLARIFY_ENABLED = false;
 export const REQ_CLARIFY_SKILL_NAME = 'req-clarify';
 export const DOP_REQ_DOCGEN_SKILL_NAME = 'dop-req-docgen';
+export const DOP_STORY_SPLIT_SKILL_NAME = 'dop-story-split';
 export const REQ_CLARIFY_PROVIDER_NAME = 'forge-devops-workbench-skills';
 export const DEFAULT_SKILLS_ROOT = resolve(
   fileURLToPath(new URL('../../../skills', import.meta.url)),
@@ -167,6 +168,19 @@ export function loadDocgenSkill({ skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
   );
 }
 
+/**
+ * 从包内或指定目录读取并校验用户故事智能拆分 Skill `dop-story-split/SKILL.md`。
+ *
+ * @param {{ skillsRoot?: string }} [options]
+ */
+export function loadStorySplitSkill({ skillsRoot = DEFAULT_SKILLS_ROOT } = {}) {
+  return loadBundledSkillByName(
+    DOP_STORY_SPLIT_SKILL_NAME,
+    '当用户从工作台「我的需求」发起「拆解用户故事」4 步工作区（选范围与未关联条目 → 规划骨架 → 逐条细化 AC → 排期落库 DOP），或使用 /dop-story-split 时加载。',
+    { skillsRoot },
+  );
+}
+
 function matchesSkillRequest(request, expectedName) {
   if (typeof request === 'string') {
     return request === expectedName;
@@ -181,21 +195,26 @@ function matchesSkillRequest(request, expectedName) {
   return request.name === expectedName;
 }
 
-function registerLoadedSkill(skillsSvc, loaded, { logger } = {}) {
+function registerLoadedSkills(skillsSvc, loadedList, { logger } = {}) {
+  const list = Array.isArray(loadedList) ? loadedList.filter(Boolean) : [loadedList].filter(Boolean);
+  const primaryName = list[0]?.name || '';
   if (
     !skillsSvc
+    || list.length === 0
     || (typeof skillsSvc.registerProvider !== 'function' && typeof skillsSvc.register !== 'function')
   ) {
     return Object.freeze({
       registered: false,
       mode: 'unavailable',
-      skillName: loaded.name,
+      skillName: primaryName,
+      skillNames: list.map((it) => it.name),
       dispose: () => {},
     });
   }
 
+  const signature = list.map((it) => it.name).join(',');
   const existing = activeRegistrations.get(skillsSvc);
-  if (existing && existing.skillName === loaded.name) {
+  if (existing && existing.signature === signature) {
     return existing;
   }
 
@@ -213,34 +232,38 @@ function registerLoadedSkill(skillsSvc, loaded, { logger } = {}) {
 
   if (typeof skillsSvc.registerProvider === 'function') {
     mode = 'provider';
-    const candidate = Object.freeze({
-      name: loaded.name,
-      description: loaded.description,
-      whenToUse: loaded.whenToUse,
-      provider: REQ_CLARIFY_PROVIDER_NAME,
-      source: 'bundled',
-      rank: BUNDLED_SKILL_RANK,
-      invocation: policy,
-      locator: Object.freeze({ skill: loaded.name }),
-      resourceBase: loaded.resourceBase,
-      path: loaded.path,
-      metadata,
-    });
+    const candidates = list.map((loaded) => ({
+      loaded,
+      meta: Object.freeze({
+        name: loaded.name,
+        description: loaded.description,
+        whenToUse: loaded.whenToUse,
+        provider: REQ_CLARIFY_PROVIDER_NAME,
+        source: 'bundled',
+        rank: BUNDLED_SKILL_RANK,
+        invocation: policy,
+        locator: Object.freeze({ skill: loaded.name }),
+        resourceBase: loaded.resourceBase,
+        path: loaded.path,
+        metadata,
+      }),
+    }));
 
     rawDispose = skillsSvc.registerProvider(() => ({
       name: REQ_CLARIFY_PROVIDER_NAME,
-      list: async () => [candidate],
+      list: async () => candidates.map((c) => c.meta),
       get: async (request) => {
-        if (!matchesSkillRequest(request, loaded.name)) return undefined;
+        const hit = candidates.find((c) => matchesSkillRequest(request, c.loaded.name));
+        if (!hit) return undefined;
         return {
-          ...candidate,
-          content: loaded.body,
+          ...hit.meta,
+          content: hit.loaded.body,
         };
       },
     }));
   } else {
     mode = 'direct';
-    rawDispose = skillsSvc.register({
+    const disposers = list.map((loaded) => skillsSvc.register({
       name: loaded.name,
       description: loaded.description,
       whenToUse: loaded.whenToUse,
@@ -250,14 +273,21 @@ function registerLoadedSkill(skillsSvc, loaded, { logger } = {}) {
       resourceBase: loaded.resourceBase,
       path: loaded.path,
       metadata,
-    });
+    }));
+    rawDispose = () => {
+      for (const fn of disposers) {
+        try { fn?.(); } catch { /* ignore */ }
+      }
+    };
   }
 
   let disposed = false;
   const handle = Object.freeze({
     registered: true,
     mode,
-    skillName: loaded.name,
+    skillName: primaryName,
+    skillNames: Object.freeze(list.map((it) => it.name)),
+    signature,
     provider: REQ_CLARIFY_PROVIDER_NAME,
     dispose: () => {
       if (disposed) return;
@@ -274,13 +304,19 @@ function registerLoadedSkill(skillsSvc, loaded, { logger } = {}) {
   });
 
   activeRegistrations.set(skillsSvc, handle);
-  logger?.('workbench.skills.registered', {
-    skillName: loaded.name,
-    mode,
-    bytes: loaded.bytes,
-  });
+  for (const loaded of list) {
+    logger?.('workbench.skills.registered', {
+      skillName: loaded.name,
+      mode,
+      bytes: loaded.bytes,
+    });
+  }
 
   return handle;
+}
+
+function registerLoadedSkill(skillsSvc, loaded, options = {}) {
+  return registerLoadedSkills(skillsSvc, [loaded], options);
 }
 
 /**
@@ -321,9 +357,15 @@ export function registerDocgenSkill(skillsSvc, { skillsRoot = DEFAULT_SKILLS_ROO
       registered: false,
       mode: 'unavailable',
       skillName: DOP_REQ_DOCGEN_SKILL_NAME,
+      skillNames: [DOP_REQ_DOCGEN_SKILL_NAME, DOP_STORY_SPLIT_SKILL_NAME],
       dispose: () => {},
     });
   }
-  const loaded = loadDocgenSkill({ skillsRoot });
-  return registerLoadedSkill(skillsSvc, loaded, { logger });
+  const loadedList = [loadDocgenSkill({ skillsRoot })];
+  try {
+    loadedList.push(loadStorySplitSkill({ skillsRoot }));
+  } catch {
+    // 兼容仅挂载自定义目录单测场景（仅提供 dop-req-docgen 时不阻断）
+  }
+  return registerLoadedSkills(skillsSvc, loadedList, { logger });
 }

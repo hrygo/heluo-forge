@@ -16,8 +16,7 @@ export function buildOverviewTools(service) {
   return [
     {
       name: 'forge_workbench_todo_summary',
-      description:
-        'Read 5-tab pending workflow todos (oldFlow, newFlow, rmp, tmpFlow, itsm) and 3 progress boards (requirement, implementation, project) summary from workbench.',
+      description: 'Read-only summary of 5-tab pending todos and 3 progress boards (requirement, implementation, project). Never writes.',
       parameters: {
         type: 'object',
         properties: {

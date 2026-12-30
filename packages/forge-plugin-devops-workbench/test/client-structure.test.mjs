@@ -278,7 +278,7 @@ test('client.js static guard: single-file, zero mock/squad/auto-send, and struct
   for (const file of filesToScan) {
     const content = readFileSync(file, 'utf8');
     const name = basename(file);
-    assert.equal(/\/uam\/api\/team\/list|\/uam\/api\/group\/list/u.test(content), false, `Forbidden team/group API in ${file}`);
+    assert.equal(/\/uam\/api\/group\/list/u.test(content), false, `Forbidden group API in ${file}`);
     assert.equal(/mock-provider/u.test(content), false, `Forbidden mock provider in ${file}`);
     if (name !== 'config.mjs') {
       assert.equal(/allowMock|authMode['"\s:=]+['"]mock['"]/u.test(content), false, `Forbidden mock logic in ${file}`);
@@ -426,8 +426,9 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   );
   assert.equal(existsSync(join(PKG_DIR, 'icon.png')), false, '插件包禁止包含二进制 icon.png');
   assert.equal(readdirSync(PKG_DIR).some((f) => f.toLowerCase().endsWith('.png')), false, '插件包根不得残留 .png 二进制文件');
-  assert.match(clientSource, /function WorkbenchIcon\(/, '缺少玄螭中枢矢量图标组件 WorkbenchIcon');
-  assert.ok(clientSource.includes('CYBER_LONG_VIEWBOX_SCALE'), 'WorkbenchIcon 应使用命名缩放常量 CYBER_LONG_VIEWBOX_SCALE');
+  assert.match(clientSource, /function WorkbenchIcon\(/, '缺少侧栏小火箭矢量图标组件 WorkbenchIcon');
+  assert.ok(clientSource.includes("'data-icon': 'rocket'"), 'WorkbenchIcon 应使用单色线框小火箭图标');
+  assert.equal(clientSource.includes('linearGradient'), false, 'WorkbenchIcon 不应使用彩色渐变，应与同仓侧栏插件统一使用 currentColor 线框风格');
   assert.equal(clientSource.includes('#F97316'), false, 'client.js 不得残留旧版蓝橙火箭配色');
   assert.equal(clientSource.includes('data:image/png;base64,'), false, 'client.js 不得内嵌二进制 PNG Data URI');
   assert.ok(clientSource.includes('plugins.bundle.config'), '缺少插件详情页配置插槽');
@@ -467,7 +468,7 @@ test('client.js 还原极简双色轻轨原型样式并严守零原型假数据�
   }
 });
 
-test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部玄螭中枢唯一入口、插件配置槽及全屏页签切换防误弹抽屉', () => {
+test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部小火箭唯一入口、插件配置槽及全屏页签切换防误弹抽屉', () => {
   const source = readFileSync(CLIENT_PATH, 'utf8');
   const { plugin } = loadClientModule(source);
 
@@ -586,16 +587,21 @@ test('client.js 场景 D（新版 DSH 含 layout 服务）：顶部玄螭中枢�
   assert.ok(panelSlot, '新版 DSH 应注册 sidebar.panellist 顶部入口');
   assert.equal(panelSlot.meta.order, 20);
   assert.equal(panelSlot.meta.label(), 'DOP 工作台');
-  // 连续渲染两次 WorkbenchIcon，渐变 ID 必须唯一以避免同页双入口冲突
+  // 渲染 WorkbenchIcon，应输出与同仓侧栏插件风格一致的 24x24 currentColor 线框小火箭且响应 size 参数
   const iconEl1 = panelSlot.component({ size: 16 });
   const iconEl2 = panelSlot.component({ size: 20 });
   const wb1 = iconEl1.children[0];
   const wb2 = iconEl2.children[0];
-  const svg1 = JSON.stringify(wb1.type(wb1.props));
-  const svg2 = JSON.stringify(wb2.type(wb2.props));
-  const id1 = svg1.match(/heluoWbDragonGrad-\d+/)?.[0];
-  const id2 = svg2.match(/heluoWbDragonGrad-\d+/)?.[0];
-  assert.ok(id1 && id2 && id1 !== id2, '多实例挂载 WorkbenchIcon 应生成唯一 SVG 渐变 ID');
+  const svg1 = wb1.type(wb1.props);
+  const svg2 = wb2.type(wb2.props);
+  assert.equal(svg1.type, 'svg');
+  assert.equal(svg1.props.viewBox, '0 0 24 24');
+  assert.equal(svg1.props.fill, 'none');
+  assert.equal(svg1.props.stroke, 'currentColor');
+  assert.equal(svg1.props['data-icon'], 'rocket');
+  assert.equal(svg1.props.width, 16);
+  assert.equal(svg2.props.width, 20);
+  assert.equal(JSON.stringify(svg1).includes('linearGradient'), false, '侧栏小火箭图标不应使用彩色渐变');
 
   const activeFooterSlots = registeredSlots.filter((s) => s.meta.name === 'sidebar.footer.action' && !s.disposed);
   assert.equal(activeFooterSlots.length, 0, '具备顶部入口时不得保留底部重复入口');
@@ -3079,17 +3085,14 @@ test('RequirementDomain 默认激活最左侧「我的需求文档」子页签�
   assert.equal(firstText.includes('已入库'), false, '卡片不再展示「已入库」');
   assert.ok(findNodeByTestId(firstCard, 'wb-mydoc-pub-tag-ID-MOCK-3012'), '卡片应展示发版状态标签');
 
-  // 点击文档名与「需求平台 ↗」打开正确外链
+  // 点击文档名打开正确外链，顶部不再渲染冗余「需求平台 ↗」外链
   const docLink = findNodeByTestId(tree, 'wb-mydoc-link-ID-MOCK-3012');
   docLink.props.onClick({ preventDefault() {} });
-  const portalBtn = findNodeByTestId(tree, 'wb-mydoc-portal-btn');
-  assert.ok(portalBtn);
-  portalBtn.props.onClick({ preventDefault() {} });
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-portal-btn'), null, '顶部不再展示「需求平台 ↗」链接');
   assert.deepEqual(
     openedUrls.map((item) => item.url),
     [
       'https://dop.corp.example/rdp/#/createRequirement/detail?docId=ID-MOCK-3012',
-      'https://dop.corp.example/rdp/#/createRequirement',
     ],
   );
 
@@ -3285,13 +3288,16 @@ test('「我的需求文档」OA审批：单卡发起与多选合并发起写入
   assert.equal(pubTag1.children.join(''), '已发版');
   assert.ok(pubTag1.props.className.includes('heluo-wb-tag-blue'));
   assert.equal(findNodeByTestId(tree, 'wb-mydoc-publish-btn-ID-MOCK-4001'), null, '卡片不再展示「发版」按钮');
-  assert.ok(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001'));
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001'), null, '未点击顶部「批量OA审批」前不应显示卡片复选框');
+  const batchToggleBtn = findNodeByTestId(tree, 'wb-mydoc-batch-oa-toggle');
+  assert.ok(batchToggleBtn, '顶部应常驻「批量OA审批」按钮');
+  assert.equal(batchToggleBtn.children.join(''), '批量OA审批');
   const singleOaBtn = findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-MOCK-4001');
   assert.ok(singleOaBtn);
   assert.equal(singleOaBtn.children.join(''), 'OA审批');
   assert.equal(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4003'), null);
   assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-btn-ID-MOCK-4003'), null);
-  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar'), null, '未勾选文档时不应显示批量条');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-oa-batch-bar'), null, '未进入批量模式时不应显示批量条');
 
   // 2. 点击单卡「OA审批」直接写入当前会话左侧对话框（不新开页签/会话、不自动发送），并弹出左侧发送指引
   let openedNewSessionCount = 0;
@@ -3311,7 +3317,11 @@ test('「我的需求文档」OA审批：单卡发起与多选合并发起写入
   assert.ok(cardCue, '点击单卡「OA审批」后，浮层提示应紧邻该卡片「OA审批」按钮展示，不占顶部整行');
   assert.equal(cardCue.props['data-floating'], 'true', '按钮旁提示应以浮层方式呈现');
 
-  // 3. 勾选 2 份文档后出现批量条，点击批量「OA审批」打包送入对话并自动清空勾选
+  // 3. 点击顶部常驻「批量OA审批」进入批量模式才展示复选框，勾选 2 份文档后提交打包送入对话并退出批量模式
+  batchToggleBtn.props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001'), '进入批量模式后未提出文档应出现复选框');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4003'), null, '已提出文档不出现复选框');
   findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4001').props.onChange();
   tree = rerender();
   findNodeByTestId(tree, 'wb-mydoc-chk-ID-MOCK-4002').props.onChange();
@@ -3320,7 +3330,7 @@ test('「我的需求文档」OA审批：单卡发起与多选合并发起写入
   assert.ok(batchBar);
   assert.ok(JSON.stringify(batchBar).includes('已选 2 份文档'));
   const batchSubmitBtn = findNodeByTestId(tree, 'wb-mydoc-oa-batch-submit');
-  assert.equal(batchSubmitBtn.children.join(''), '批量OA审批');
+  assert.match(batchSubmitBtn.children.join(''), /提交批量OA审批.*2/u);
 
   await batchSubmitBtn.props.onClick();
   tree = rerender();
@@ -3831,6 +3841,30 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
         tables: [],
         images: [],
       },
+      {
+        id: 'g4',
+        level: 1,
+        heading: '4 产品范围',
+        status: 'done',
+        wordCount: 0,
+        revisionCount: 0,
+        updatedAtMs: 0,
+        paragraphs: [],
+        tables: [],
+        images: [],
+      },
+      {
+        id: 'g4-1',
+        level: 2,
+        heading: '4.1 覆盖范围与边界',
+        status: 'done',
+        wordCount: 20,
+        revisionCount: 0,
+        updatedAtMs: 1000,
+        paragraphs: ['覆盖企业客户与日终业务汇总报表。'],
+        tables: [],
+        images: [],
+      },
     ],
     pendingRevisions: {},
     egmReview: { status: 'idle', outlineStatus: 'idle', findingsSummary: '' },
@@ -4020,11 +4054,8 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
 
   assert.ok(findNodeByTestId(tree, 'wb-docgen-panel-draft'));
   assert.equal(findNodeByTestId(tree, 'wb-docgen-sticky-top')?.props?.className, 'heluo-wb-dg-sticky-top', '顶部标题栏、4 步导航与进度条应固定悬浮');
-  assert.ok(findNodeByTestId(tree, 'wb-docgen-role-badge'), '应展示大象/金鱼协作角色徽标');
-  // 大象/金鱼 2 处问号说明：点击可展开通俗中文含义解释
-  findNodeByTestId(tree, 'wb-docgen-egm-role-help').props.onClick({ stopPropagation() {} });
-  tree = rerender();
-  assert.ok(findNodeByTestId(tree, 'wb-docgen-egm-role-help-pop'), '顶部大象/金鱼徽标旁问号点击应展开含义说明');
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-role-badge'), null, '未触发金鱼评审时不展示多余的顶部大象徽标');
+  // 金鱼终审问号说明：点击可展开通俗中文含义解释
   findNodeByTestId(tree, 'wb-docgen-egm-review-help').props.onClick({ stopPropagation() {} });
   tree = rerender();
   assert.ok(findNodeByTestId(tree, 'wb-docgen-egm-review-help-pop'), '金鱼终审按钮旁问号点击应展开含义说明');
@@ -4047,6 +4078,11 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
     'heluo-wb-dg-sticky-foot',
     'STEP 4 底部操作条应固定悬浮',
   );
+  const draftRightActions = findNodeByTestId(tree, 'wb-docgen-draft-foot-actions');
+  assert.ok(draftRightActions, 'STEP 4 右侧操作按钮组应存在');
+  assert.ok(findNodeByTestId(draftRightActions, 'wb-docgen-egm-review-btn'), '金鱼终审按钮应靠右归入右侧操作组');
+  assert.ok(findNodeByTestId(draftRightActions, 'wb-docgen-download-docx-btn'), '下载 Word 按钮应靠右归入右侧操作组');
+  assert.ok(findNodeByTestId(draftRightActions, 'wb-docgen-land-submit'), '保存至需求平台按钮应位于右侧操作组');
   const bodyBlock = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
   assert.ok(bodyBlock && bodyBlock.props.contentEditable === true, '正文段落应使用支持加粗与光标定位的富文本块');
   assert.equal(
@@ -4095,29 +4131,114 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
   tree = rerender();
   assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1')?.props?.['data-value'], '旧正文段落', '撤销后应还原回旧正文');
   assert.equal(innerHtmlWriteCount, 2, '外部触发撤销还原值时应正常刷新 DOM innerHTML');
-  // 未生成的 pending 章节（c2）绝不能把上一步大纲的 guidance 填进 STEP 4 初稿正文框，且必须标出「待生成」
+
+  // 验证富文本工具栏自带「↶ 撤销」与「↷ 恢复」按钮及 Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z 快捷键
+  const undoBtn0 = findNodeByTestId(tree, 'wb-dg-editor-chapter-c1-undo-btn');
+  const redoBtn0 = findNodeByTestId(tree, 'wb-dg-editor-chapter-c1-redo-btn');
+  assert.ok(undoBtn0 && redoBtn0, '富文本工具栏应提供撤销(↶)与恢复(↷)按钮');
+  assert.equal(undoBtn0.props.disabled, true, '初始状态撤销按钮应置灰');
+  assert.equal(redoBtn0.props.disabled, true, '初始状态恢复按钮应置灰');
+  // 模拟一次内容变更（如贴图/改字），再用 Ctrl+Z 撤销、Ctrl+Y 恢复
+  const snapBeforeUndoTest = fakeInnerHtml;
+  fakeInnerHtml = `${snapBeforeUndoTest}<p><img data-img-id="img_paste_1" src="blob:p1" /></p>`;
+  fakeEditorEl.childNodes = [
+    { nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: '旧正文段落+新图' }] },
+  ];
+  findNodeByTestId(tree, 'wb-dg-body-chapter-c1').props.onCompositionEnd({ currentTarget: fakeEditorEl });
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-dg-editor-chapter-c1-undo-btn')?.props?.disabled, false, '有修改历史后撤销按钮应亮起');
+  let undoPrevented = false;
+  findNodeByTestId(tree, 'wb-dg-body-chapter-c1').props.onKeyDown({
+    ctrlKey: true,
+    key: 'z',
+    preventDefault() { undoPrevented = true; },
+  });
+  tree = rerender();
+  assert.equal(undoPrevented, true, 'Ctrl+Z 应触发编辑器自定义撤销栈');
+  assert.equal(fakeInnerHtml, snapBeforeUndoTest, 'Ctrl+Z 后应精准撤销回插入图片前的 HTML');
+  assert.equal(findNodeByTestId(tree, 'wb-dg-editor-chapter-c1-redo-btn')?.props?.disabled, false, '撤销后恢复按钮应亮起');
+  findNodeByTestId(tree, 'wb-dg-editor-chapter-c1-redo-btn').props.onClick();
+  tree = rerender();
+  assert.ok(fakeInnerHtml.includes('img_paste_1'), '点击恢复按钮(↷)应重新恢复刚才撤销的图片');
+  // 再按一次 Ctrl+Z 退回原状，不影响后续断言
+  findNodeByTestId(tree, 'wb-dg-body-chapter-c1').props.onKeyDown({
+    ctrlKey: true,
+    key: 'z',
+    preventDefault() {},
+  });
+  tree = rerender();
+  findNodeByTestId(tree, 'wb-dg-discard-chapter-c1')?.props?.onClick?.();
+  tree = rerender();
+  // 未生成的 pending 章节（c2）默认收起为单行占位条，点击「手工编写」展开后绝不能用上一步大纲 guidance 冒充正文
   assert.ok(findNodeByTestId(tree, 'wb-dg-pending-c2'), '未生成的章节必须展示「待生成」徽标');
+  assert.equal(findNodeByTestId(tree, 'wb-docgen-sec-chapter-c2')?.props?.['data-collapsed'], 'true', '未生成的空白章节默认应折叠为紧凑单行条，不展示突兀大空白框');
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c2'), null, '折叠态下不渲染空白富文本框');
+  const expandPendingBtn = findNodeByTestId(tree, 'wb-dg-expand-chapter-c2');
+  assert.ok(expandPendingBtn, '待生成章节折叠态应提供「手工编写」展开按钮');
+  expandPendingBtn.props.onClick();
+  tree = rerender();
   const pendingBody = findNodeByTestId(tree, 'wb-dg-body-chapter-c2');
-  assert.equal(pendingBody?.props?.['data-value'], '', '未生成初稿章节绝不得用上一步大纲编写说明冒充正文');
-  const cell01 = findNodeByTestId(tree, 'wb-dg-cell-chapter-c1-0-0-1');
-  assert.ok(cell01 && cell01.props.value === '≥98%', '表格单元格必须在画布内直接可编辑');
-  cell01.props.onChange({ target: { value: '≥99.5%' } });
+  assert.equal(pendingBody?.props?.['data-value'], '', '展开未生成初稿章节后绝不得用上一步大纲编写说明冒充正文');
+  const collapsePendingBtn = findNodeByTestId(tree, 'wb-dg-collapse-chapter-c2');
+  assert.ok(collapsePendingBtn, '空内容手动展开后应允许点击「收起」还原紧凑态');
+  collapsePendingBtn.props.onClick();
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c2'), null, '点击收起后应还原为紧凑单行态');
+
+  // 无内容的分组父标题（4 产品范围，下挂 4.1 子节）默认折叠为分节标题条，点击「+ 添加正文」可展开编辑并支持收起
+  const groupCard = findNodeByTestId(tree, 'wb-docgen-sec-chapter-g4');
+  assert.equal(groupCard?.props?.['data-collapsed'], 'true', '无正文内容的分组父标题应默认折叠为紧凑分节条');
+  assert.ok(String(groupCard?.props?.className || '').includes('group-heading'), '分组父标题应带分节视觉修饰类名');
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-g4'), null);
+  const addGroupBodyBtn = findNodeByTestId(tree, 'wb-dg-expand-chapter-g4');
+  assert.ok(addGroupBodyBtn && JSON.stringify(addGroupBodyBtn).includes('+ 添加正文'), '分组父标题应展示「+ 添加正文」按钮');
+  addGroupBodyBtn.props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-dg-body-chapter-g4'), '点击「+ 添加正文」后应原地展开富文本框供用户补充内容');
+  findNodeByTestId(tree, 'wb-dg-collapse-chapter-g4').props.onClick();
+  tree = rerender();
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-g4'), null, '未写内容时点「收起」应回到分节标题条');
+
+  // 统一连续富文本画布内联渲染表格与正文（不再割裂成多个输入框）
+  assert.ok(fakeInnerHtml.includes('<table') && fakeInnerHtml.includes('≥98%'), '表格必须在同一富文本画布内联直接可编辑');
+  // 模拟在画布内直接编辑表格单元格（≥98% -> ≥99.5%）并触发 onInput
+  const mkMockTextCell = (tag, text) => ({ nodeType: 1, tagName: tag, textContent: text, childNodes: [{ nodeType: 3, nodeValue: text }] });
+  const mkMockRow = (cells) => ({
+    nodeType: 1,
+    tagName: 'TR',
+    childNodes: cells,
+    querySelectorAll: (sel) => cells.filter((c) => sel.toUpperCase().split(',').map((s) => s.trim()).includes(c.tagName)),
+  });
+  const editedTableEl = {
+    nodeType: 1,
+    tagName: 'TABLE',
+    getAttribute: (k) => (k === 'data-tbl-caption' ? '核心指标' : ''),
+    querySelectorAll: (sel) => (sel === 'tr'
+      ? [
+        mkMockRow([mkMockTextCell('TH', '指标'), mkMockTextCell('TH', '目标')]),
+        mkMockRow([mkMockTextCell('TD', '准确率'), mkMockTextCell('TD', '≥99.5%')]),
+      ]
+      : []),
+  };
+  fakeEditorEl.childNodes = [
+    { nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: '旧正文段落' }] },
+    editedTableEl,
+  ];
+  findNodeByTestId(tree, 'wb-dg-body-chapter-c1').props.onInput({ currentTarget: fakeEditorEl });
   tree = rerender();
 
-  // 聚焦章节后在光标位置点击「+ 表格」，验证保存载荷携带完整有序 blocks
-  findNodeByTestId(tree, 'wb-docgen-sec-chapter-c1').props.onFocus();
-  tree = rerender();
+  // 点击顶部工具栏「⊞ 插入表格」，验证保存载荷携带完整有序 blocks（新表在原段落之后、原表之前）
   findNodeByTestId(tree, 'wb-dg-add-tbl-chapter-c1').props.onClick();
   tree = rerender();
 
   const savePill = findNodeByTestId(tree, 'wb-dg-save-chapter-c1');
-  assert.ok(savePill, '修改表格单元格后应立即亮出保存徽标');
+  assert.ok(savePill, '修改画布内表格单元格后应立即亮出保存徽标');
   await savePill.props.onClick();
   tree = rerender();
   assert.equal(savedPayloads.length, 1);
   assert.equal(savedPayloads[0].tables.length, 2, '光标处插入的新表格应随有序 blocks 一并保存');
-  assert.equal(savedPayloads[0].tables[1].rows[0][1], '≥99.5%', '新表格应精准插入光标所在段落之后、原有表格之前，且原表格修改无损保留');
-  assert.deepEqual(savedPayloads[0].blocks.map((b) => b.type), ['paragraph', 'table', 'table'], 'blocks 顺序应严格反映光标处插入位置');
+  assert.equal(savedPayloads[0].tables[1].rows[0][1], '≥99.5%', '新表格应精准插入段落之后、原有表格之前，且原表格修改无损保留');
+  assert.deepEqual(savedPayloads[0].blocks.map((b) => b.type), ['paragraph', 'table', 'table'], 'blocks 顺序应严格反映插入位置');
 
   // 2. 点击「重新生成」必须紧贴在目标章节标题/按钮行正下方、正文内容之前展开
   findNodeByTestId(tree, 'wb-dg-regen-chapter-c1').props.onClick();
@@ -4149,37 +4270,44 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
   assert.equal(findNodeByTestId(tree, 'wb-docgen-sticky-foot-analyze')?.props?.className, 'heluo-wb-dg-sticky-foot', 'STEP 2 底部操作条应固定悬浮');
   assert.ok(findNodeByTestId(tree, 'wb-docgen-to-outline-btn'));
 
-  // 点击「形成大纲文档 →」后，提示条必须就近渲染在 STEP 3 底部悬浮条内，紧贴按钮附近，而非顶部
+  // 点击「形成大纲文档 →」后，在用户尚未点击左侧发送前应停留在 STEP 2，并在 STEP 2 底部悬浮条就近渲染待发送提示（不提前跳步）
   await findNodeByTestId(tree, 'wb-docgen-to-outline-btn').props.onClick();
+  tree = rerender();
+  assert.ok(findNodeByTestId(tree, 'wb-docgen-analyze-paper'), '用户未点击发送前应停留在 STEP 2，不提前跳步');
+  const analyzeFoot = findNodeByTestId(tree, 'wb-docgen-sticky-foot-analyze');
+  const analyzeCue = findNodeByTestId(analyzeFoot, 'wb-docgen-awaiting-send');
+  assert.ok(analyzeCue, '待发送提示气泡应紧贴 STEP 2 底部操作按钮渲染');
+  assert.equal(analyzeCue?.props?.['data-floating'], 'true', '需求文档底部提交提示应与故事拆分统一为按钮左侧悬浮气泡样式');
+  assert.ok(JSON.stringify(analyzeCue).includes('heluo-wb-handoff-arrows'), '统一 DraftHandoffCue 应包含向左闪烁箭头动效');
+
+  // 切入 STEP 3 验证富大纲画布（统一连续编辑器内联展示参考示例表格）、悬浮底部条与金鱼审大纲入口
+  findNodeByTestId(tree, 'wb-docgen-step-outline').props.onClick();
   tree = rerender();
   assert.ok(findNodeByTestId(tree, 'wb-docgen-outline-paper'));
   const outlineFoot = findNodeByTestId(tree, 'wb-docgen-sticky-foot-outline');
   assert.equal(outlineFoot?.props?.className, 'heluo-wb-dg-sticky-foot', 'STEP 3 底部操作条应固定悬浮');
   assert.equal(findNodeByTestId(tree, 'wb-docgen-step-outline')?.props?.disabled, false);
   assert.ok(findNodeByTestId(tree, 'wb-docgen-outline-prev-btn'), 'STEP 3 底部应提供「← 上一步」返回需求分析');
-  assert.ok(findNodeByTestId(outlineFoot, 'wb-docgen-awaiting-send'), '待发送提示横幅应紧贴底部操作按钮渲染');
-  assert.ok(JSON.stringify(findNodeByTestId(outlineFoot, 'wb-docgen-awaiting-send')).includes('heluo-wb-handoff-arrows'), '统一 DraftHandoffCue 应包含向左闪烁箭头动效');
-  assert.ok(findNodeByTestId(tree, 'wb-dg-tbl-outline-c1-0'), 'STEP 3 大纲必须支持直接展示并编辑参考示例表格');
+  const outlineBody = findNodeByTestId(tree, 'wb-dg-body-outline-c1');
+  assert.ok(outlineBody && outlineBody.props.contentEditable === true, 'STEP 3 大纲应使用同一套连续富文本画布');
+  let outlineInitHtml = '';
+  outlineBody.props.ref({ nodeType: 1, childNodes: [], set innerHTML(v) { outlineInitHtml = String(v ?? ''); }, get innerHTML() { return outlineInitHtml; } });
+  assert.ok(outlineInitHtml.includes('<table') && outlineInitHtml.includes('触达率'), 'STEP 3 大纲画布必须内联渲染参考示例表格');
+  assert.ok(findNodeByTestId(tree, 'wb-dg-add-tbl-outline-c1'), 'STEP 3 大纲工具栏应提供插入表格入口');
   assert.ok(findNodeByTestId(tree, 'wb-docgen-egm-outline-btn'), 'STEP 3 应提供金鱼审大纲入口');
 
-  // 4. 切回 STEP 4，验证「← 上一步」按钮、空段落按 Backspace 可删，以及「确认落库 RDP」居中弹窗
+  // 4. 切回 STEP 4，验证「← 上一步」按钮、连续画布删空段落不会残留顽固空行，以及「保存至需求平台」居中弹窗
   findNodeByTestId(tree, 'wb-docgen-step-draft').props.onClick();
   tree = rerender();
   assert.ok(findNodeByTestId(tree, 'wb-docgen-draft-prev-btn'), 'STEP 4 底部应提供「← 上一步」返回大纲');
-  // 模拟清空某段文字后按 Backspace 删除多余空行（确保两张表之间的空行可删）
-  const pBlock = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
-  pBlock.props.onChange({ target: { value: '' } });
+  const step4Body = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
+  fakeEditorEl.childNodes = [
+    { nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: '   ' }] },
+    editedTableEl,
+  ];
+  step4Body.props.onInput({ currentTarget: fakeEditorEl });
   tree = rerender();
-  const rmEmptyBtn = findNodeByTestId(tree, 'wb-dg-rm-empty-chapter-c1-0');
-  assert.ok(rmEmptyBtn, '多块场景下的空段落聚焦时应展示「× 删空行」按钮');
-  let backspacePrevented = false;
-  findNodeByTestId(tree, 'wb-dg-body-chapter-c1').props.onKeyDown({
-    key: 'Backspace',
-    preventDefault() { backspacePrevented = true; },
-  });
-  tree = rerender();
-  assert.equal(backspacePrevented, true, '空段落按 Backspace 应触发删除空行');
-  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1'), null, '按 Backspace 后空段落块应从画布彻底移除');
+  assert.equal(findNodeByTestId(tree, 'wb-dg-body-chapter-c1')?.props?.['data-value'], '', '单一连续画布中清空段落文字后自动剥离空段落，不再产生无法删除的空行');
 
   // 切到新建会话状态，验证未完成前序步骤时 STEP 2/3/4 Tab 严格置灰禁用
   await findNodeByTestId(tree, 'wb-docgen-land-submit').props.onClick();
@@ -4517,14 +4645,19 @@ test('批量 OA 审批弹窗与会话内可编辑 OA 审批表单卡片：不新
   await new Promise((r) => setTimeout(r, 30));
   let tree = rerender();
 
-  assert.equal(findNodeByTestId(tree, 'wb-mydoc-batch-oa-btn'), null, '需求平台旁不再保留重复的批量 OA 审批按钮');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-portal-btn'), null, '顶部不再展示「需求平台 ↗」链接');
+  assert.equal(findNodeByTestId(tree, 'wb-mydoc-chk-ID-OA-1'), null, '未点击顶部「批量OA审批」前不应显示复选框');
+  const toggleBtn = findNodeByTestId(tree, 'wb-mydoc-batch-oa-toggle');
+  assert.ok(toggleBtn, '顶部应常驻「批量OA审批」切换按钮');
+  toggleBtn.props.onClick();
+  tree = rerender();
   findNodeByTestId(tree, 'wb-mydoc-chk-ID-OA-1').props.onChange();
   tree = rerender();
   findNodeByTestId(tree, 'wb-mydoc-chk-ID-OA-2').props.onChange();
   tree = rerender();
   const batchSubmit = findNodeByTestId(tree, 'wb-mydoc-oa-batch-submit');
   assert.ok(batchSubmit);
-  assert.equal(batchSubmit.children.join(''), '批量OA审批', '已选行按钮应更名为「批量OA审批」');
+  assert.match(batchSubmit.children.join(''), /提交批量OA审批.*2/u);
   await batchSubmit.props.onClick();
   tree = rerender();
 
@@ -4658,4 +4791,223 @@ test('批量 OA 审批弹窗与会话内可编辑 OA 审批表单卡片：不新
   for (const disposer of ctx.effects) {
     if (typeof disposer === 'function') disposer();
   }
+});
+
+test('P13 cross-session handoff guard: preserves storySplitTarget & future subview payloads across openWorkspace and startSession fallback', async () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const { plugin } = loadClientModule(source);
+
+  // 1. 直接验证 registerSessionHandoff -> consumeSessionHandoff 保留 storySplitTarget 与通用扩展路由字段
+  plugin.registerSessionHandoff('sess-story-new-1', {
+    domain: 'requirement',
+    subTab: 'reqs',
+    openDocgenWorkspace: false,
+    storySplitTarget: {
+      requirementId: 'req-1009',
+      requirementNo: 'REQ-MOCK-1009',
+      requirementName: '示例需求',
+      step: 'context',
+    },
+    customFutureSubView: 'defect-triage',
+    collapseProgress: true,
+    awaitingSendTip: '「生成故事摘要」已填入左侧对话框，请点击发送',
+  });
+  const consumed = plugin.consumeSessionHandoff('sess-story-new-1');
+  assert.ok(consumed, '新会话挂载时应能消费已登记的来源承接上下文');
+  assert.equal(consumed.domain, 'requirement');
+  assert.equal(consumed.subTab, 'reqs');
+  assert.equal(consumed.openDocgenWorkspace, false);
+  assert.deepEqual({ ...consumed.storySplitTarget }, {
+    requirementId: 'req-1009',
+    requirementNo: 'REQ-MOCK-1009',
+    requirementName: '示例需求',
+    step: 'context',
+  });
+  assert.equal(consumed.customFutureSubView, 'defect-triage', '未来新增子页面定位字段不得被白名单静默丢弃');
+  assert.equal(consumed.collapseProgress, true);
+  assert.equal(consumed.awaitingSendTip, '「生成故事摘要」已填入左侧对话框，请点击发送');
+
+  // 2. 验证 writeDraftInNewSession 在兜底 startSession 分支也登记了 __next__ 承接上下文
+  const startedPrompts = [];
+  const bridgeFallback = plugin.resolveDraftBridge({
+    sessionId: 'sess-origin',
+    uiWorkspace: {
+      startSession(_ws, opts) {
+        startedPrompts.push(opts?.prompt || '');
+      },
+    },
+  });
+  const resFallback = await bridgeFallback.writeDraftInNewSession('测试故事拆分提示词', [], {
+    domain: 'requirement',
+    subTab: 'reqs',
+    openDocgenWorkspace: false,
+    storySplitTarget: {
+      requirementId: 'req-1009',
+      requirementNo: 'REQ-MOCK-1009',
+      requirementName: '示例需求',
+      step: 'context',
+    },
+    awaitingSendTip: '「生成故事摘要」已填入左侧对话框，请点击发送',
+  });
+  assert.equal(resFallback.ok, true);
+  assert.equal(startedPrompts.length, 1);
+  const consumedFallback = plugin.consumeSessionHandoff('sess-brand-new-2');
+  assert.ok(consumedFallback?.storySplitTarget, '兜底 startSession 通道新会话也必须能还原 storySplitTarget');
+  assert.equal(consumedFallback.storySplitTarget.requirementId, 'req-1009');
+
+  // 3. 验证 writeDraftInNewSession 在 openWorkspace 主通道按新 sessionId 精准绑定 storySplitTarget
+  const openedDrafts = [];
+  const bridgeMain = plugin.resolveDraftBridge({
+    sessionId: 'sess-origin',
+    workspaces: {
+      list: {
+        getSnapshot: () => ({ items: [{ workspaceId: 'ws-1', sessionIds: ['sess-origin'] }] }),
+      },
+    },
+    sessions: {
+      binding: () => ({
+        ctx: {},
+      }),
+    },
+    conversation: {
+      input: {
+        for: () => ({
+          setDraft(text) {
+            openedDrafts.push(text);
+          },
+          focus() {},
+        }),
+      },
+    },
+    uiWorkspace: {
+      async openWorkspace(_wsId, cb) {
+        cb('sess-openws-3');
+      },
+    },
+  });
+  const resMain = await bridgeMain.writeDraftInNewSession('主通道故事拆分提示词', [], {
+    domain: 'requirement',
+    subTab: 'reqs',
+    openDocgenWorkspace: false,
+    storySplitTarget: {
+      requirementId: 'req-1005',
+      requirementNo: 'REQ-MOCK-1005',
+      requirementName: '无条目补拆需求',
+      step: 'context',
+    },
+    awaitingSendTip: '「生成故事摘要」已填入左侧对话框，请点击发送',
+  });
+  assert.equal(resMain.ok, true);
+  assert.equal(resMain.sessionId, 'sess-openws-3');
+  assert.equal(openedDrafts[0], '主通道故事拆分提示词');
+  const consumedMain = plugin.consumeSessionHandoff('sess-openws-3');
+  assert.ok(consumedMain?.storySplitTarget, 'openWorkspace 主通道新会话必须按 sessionId 精准还原 storySplitTarget');
+  assert.equal(consumedMain.storySplitTarget.requirementId, 'req-1005');
+});
+
+test('UnifiedRichEditor 需求文档双向转换：段落(加粗/小标题)+表格+带缩放尺寸图片无损往返', () => {
+  const source = readFileSync(CLIENT_PATH, 'utf8');
+  const { plugin } = loadClientModule(source);
+  assert.equal(typeof plugin.docgenBlocksToRichHtml, 'function');
+  assert.equal(typeof plugin.richDomToDocgenBlocks, 'function');
+
+  const inputBlocks = [
+    { type: 'paragraph', text: '**背景说明**\n\u3000\u3000覆盖日终对账与预警场景' },
+    {
+      type: 'table',
+      caption: '规则对照表',
+      headers: ['字段', '口径'],
+      rows: [['回溯天数', '90天'], ['导出格式', 'CSV/Excel']],
+    },
+    {
+      type: 'image',
+      assetId: 'asset-001',
+      caption: '架构示意图',
+      fileName: 'arch.png',
+      mimeType: 'image/png',
+      widthPx: 640,
+      heightPx: 360,
+      displayWidthPx: 320,
+      widthScale: '50%',
+    },
+  ];
+  const html = plugin.docgenBlocksToRichHtml(inputBlocks, { 'asset-001': 'blob:mock-arch' });
+  assert.ok(html.includes('<strong>背景说明</strong>'), '加粗语法应转为 <strong>');
+  assert.ok(html.includes('<p>\u3000\u3000覆盖日终对账与预警场景</p>'), '中文全角缩进 2 字符必须在富文本 HTML 内保持原样呈现，所见即所得');
+  assert.ok(html.includes('<table data-tbl-caption="规则对照表">'), '表格应保留 data-tbl-caption 与原生 table 结构');
+  assert.ok(html.includes('<th>字段</th><th>口径</th>') && html.includes('<td>90天</td>'), '表头与数据单元格应完整渲染');
+  assert.ok(
+    html.includes('data-img-id="asset-001"')
+    && html.includes('data-img-scale="50%"')
+    && html.includes('src="blob:mock-arch"')
+    && html.includes('style="width:320px;"'),
+    '图片应绑定 blobUrl、按真实像素宽度与缩放刻度渲染（而非画布百分比）',
+  );
+
+  // 验证图片缩放按图片自身真实尺寸计算：小图绝不拉满画布，超宽图按可见宽缩放
+  assert.equal(typeof plugin.computeImageScaleWidthPx, 'function');
+  assert.equal(plugin.computeImageScaleWidthPx(240, 530, '100%'), 240, '240px 小图 100% 应保持自身 240px，不得拉满 530px 画布');
+  assert.equal(plugin.computeImageScaleWidthPx(240, 530, '50%'), 120, '240px 小图 50% 应缩放到 120px');
+  assert.equal(plugin.computeImageScaleWidthPx(240, 530, '30%'), 72, '240px 小图 30% 应缩放到 72px');
+  assert.equal(plugin.computeImageScaleWidthPx(1200, 530, '100%'), 530, '1200px 超宽图 100% 应适配 530px 可见宽');
+  assert.equal(plugin.computeImageScaleWidthPx(1200, 530, '50%'), 265, '1200px 超宽图 50% 应立竿见影缩小为 265px');
+  assert.equal(plugin.computeImageScaleWidthPx(1200, 530, '30%'), 159, '1200px 超宽图 30% 应缩小为 159px');
+  assert.equal(plugin.computeImageScaleWidthPx(240, 530, ''), 0, '重置应返回 0 表示清除自定义宽度');
+
+  // 构造模拟 DOM 反向解析回 blocks，验证无损保序与小标题/图片像素缩放保留
+  const mkCell = (tag, text) => ({ nodeType: 1, tagName: tag, textContent: text, childNodes: [{ nodeType: 3, nodeValue: text }] });
+  const mkTr = (cells) => ({
+    nodeType: 1,
+    tagName: 'TR',
+    childNodes: cells,
+    querySelectorAll: (sel) => cells.filter((c) => sel.toUpperCase().split(',').map((s) => s.trim()).includes(c.tagName)),
+  });
+  const mockRoot = {
+    nodeType: 1,
+    childNodes: [
+      { nodeType: 1, tagName: 'H4', childNodes: [{ nodeType: 3, nodeValue: '背景说明' }] },
+      { nodeType: 1, tagName: 'P', childNodes: [{ nodeType: 3, nodeValue: '\u3000\u3000覆盖日终对账与预警场景' }] },
+      {
+        nodeType: 1,
+        tagName: 'TABLE',
+        getAttribute: (k) => (k === 'data-tbl-caption' ? '规则对照表' : ''),
+        querySelectorAll: (sel) => (sel === 'tr'
+          ? [
+            mkTr([mkCell('TH', '字段'), mkCell('TH', '口径')]),
+            mkTr([mkCell('TD', '回溯天数'), mkCell('TD', '90天')]),
+            mkTr([mkCell('TD', '导出格式'), mkCell('TD', 'CSV/Excel')]),
+          ]
+          : []),
+      },
+      {
+        nodeType: 1,
+        tagName: 'P',
+        querySelector: (sel) => (sel.includes('img') ? {} : null),
+        childNodes: [
+          {
+            nodeType: 1,
+            tagName: 'IMG',
+            style: { width: '192px' },
+            getAttribute: (k) => ({ 'data-img-id': 'asset-001', 'data-img-scale': '30%', alt: '架构示意图' }[k] || ''),
+          },
+        ],
+      },
+    ],
+  };
+
+  const parsed = plugin.richDomToDocgenBlocks(mockRoot, [{
+    assetId: 'asset-001',
+    fileName: 'arch.png',
+    mimeType: 'image/png',
+    widthPx: 640,
+    heightPx: 360,
+  }]);
+  assert.deepEqual(Array.from(parsed, (b) => b.type), ['paragraph', 'table', 'image'], '解析结果应严格保持 段落→表格→图片 顺序');
+  assert.equal(parsed[0].text, '**背景说明**\n\u3000\u3000覆盖日终对账与预警场景', 'H4 小标题与带 2 字符缩进正文应完整保留');
+  assert.equal(parsed[1].caption, '规则对照表');
+  assert.deepEqual(Array.from(parsed[1].headers), ['字段', '口径']);
+  assert.deepEqual(Array.from(parsed[1].rows, (r) => Array.from(r)), [['回溯天数', '90天'], ['导出格式', 'CSV/Excel']]);
+  assert.equal(parsed[2].assetId, 'asset-001');
+  assert.equal(parsed[2].displayWidthPx, 192, '用户点击 30% 缩放后应无损回写像素宽度 displayWidthPx');
+  assert.equal(parsed[2].widthScale, '30%', '用户点击 30% 缩放后应无损回写 widthScale');
 });

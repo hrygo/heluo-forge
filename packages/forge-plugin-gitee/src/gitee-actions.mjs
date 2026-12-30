@@ -1534,16 +1534,16 @@ export function settleActionVerdict(spec, verdict, { target, key }) {
 }
 
 const PARAMETERS = Object.freeze({
-  target: { type: 'string', description: '目标：仓库 命名空间/仓库（支持嵌套组，如 osc/ard/ard-sdk），或工作项 命名空间/仓库#12（PR 也可写 !12）' },
-  changeId: { type: 'string', description: '变更号（如 CHG-2026-001）。幂等键的第一段，必填。' },
+  target: { type: 'string', description: 'Repo "group/repo" (nested groups ok) or item "group/repo#12" (PR also "!12").' },
+  changeId: { type: 'string', description: 'Change ID (e.g. CHG-2026-001); idempotency key prefix.' },
   confirm: {
     type: 'object',
-    description: '确认块：{ repo: 命名空间/仓库, object: 本次写入的完整目标 }。两者必须与 target 逐字相符，否则直接拒绝。',
+    description: 'Must match target verbatim ({repo, object}); mismatch denied.',
     properties: { repo: { type: 'string' }, object: { type: 'string' } },
     required: ['repo', 'object'],
     additionalProperties: false,
   },
-  body: { type: 'string', description: '正文（Markdown）。空正文一律拒绝。' },
+  body: { type: 'string', description: 'Non-empty Markdown body.' },
 });
 
 /**
@@ -1572,14 +1572,14 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: issueWrite.tool,
       description:
-        '在 Gitee 仓库创建 Issue 或给既有 Issue 追加评论（受控写）。默认未登记即 denied；done 表示写入成功且回读一致；创建后立即回读不到编号时返回 READBACK_PENDING（不重放），稍后按标题核对。同一变更的同一对象重复调用会复用上一次结果（reused=true，零远端调用）。',
+        '受控写：创建 Gitee Issue 或追加评论。默认未登记即 denied；done 须回读一致，READBACK_PENDING 不重放；同变更同对象幂等复用（reused=true）。',
       parameters: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['create', 'comment'], description: 'create=建 Issue（target 为 owner/name）；comment=追加评论（target 为 owner/name#12）' },
+          op: { type: 'string', enum: ['create', 'comment'], description: 'create(repo) | comment(repo#12)' },
           target: PARAMETERS.target,
           changeId: PARAMETERS.changeId,
-          title: { type: 'string', description: 'Issue 标题（op=create 必填）' },
+          title: { type: 'string', description: 'Issue 标题（create 必填）' },
           body: PARAMETERS.body,
           confirm: PARAMETERS.confirm,
         },
@@ -1592,22 +1592,22 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: prWrite.tool,
       description:
-        '在 Gitee 创建 PR 或给既有 PR 追加评论（受控写）。创建必须带 head/base；正文要写关闭关键字（Closes #N）才会在合并时自动关闭来源 Issue，可用 closes 让工具补齐；done 表示写入成功且回读的标题与源分支都一致；创建后立即回读不到编号时返回 READBACK_PENDING（不重放）。',
+        '受控写：创建 Gitee PR 或追加评论。默认未登记即 denied；create 须带 head/base，done 须回读标题与源分支一致，READBACK_PENDING 不重放；可经 closes 自动补齐 Closes #N。',
       parameters: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['create', 'comment'], description: 'create=建 PR（target 为 owner/name）；comment=追加评论（target 为 owner/name#12 或 !12）' },
+          op: { type: 'string', enum: ['create', 'comment'], description: 'create(repo) | comment(repo#12 或 !12)' },
           target: PARAMETERS.target,
           changeId: PARAMETERS.changeId,
-          title: { type: 'string', description: 'PR 标题（op=create 必填）' },
+          title: { type: 'string', description: 'PR 标题（create 必填）' },
           body: PARAMETERS.body,
-          head: { type: 'string', description: '源分支（op=create 必填）' },
-          base: { type: 'string', description: '目标分支（op=create 必填）' },
-          draft: { type: 'boolean', description: '是否创建为草稿 PR' },
+          head: { type: 'string', description: '源分支（create 必填）' },
+          base: { type: 'string', description: '目标分支（create 必填）' },
+          draft: { type: 'boolean', description: '草稿 PR' },
           closes: {
             type: 'array',
             items: { type: 'integer' },
-            description: '要自动关闭的 Issue 编号（正整数，op=create）。正文缺少 Closes #N 时由工具补齐；已有则不重复追加；非法编号在动作层拒绝。',
+            description: '合并自动关闭的 Issue 正整数编号（create 自动补 Closes #N）',
           },
           confirm: PARAMETERS.confirm,
         },
@@ -1620,13 +1620,13 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: reviewPublish.tool,
       description:
-        '把 AI 审查结论发布为 PR 评论（受控写）。正文尾部会追加一行 AI 溯源（变更号 + 短 sha + "人工结论不在此处代写"）。人工结论只能人工自己写。',
+        '受控写：将 AI 审查结论发为 PR 评论并附 AI 溯源页脚。严禁代写人工结论（不接受 human 入参）。',
       parameters: {
         type: 'object',
         properties: {
-          target: { type: 'string', description: '目标 PR：owner/name#12 或 owner/name!12' },
+          target: { type: 'string', description: '目标 PR：group/repo#12 或 !12' },
           changeId: PARAMETERS.changeId,
-          commit: { type: 'string', description: '被审查、且能在本地仓库唯一解析的提交 sha（7..40 位十六进制）' },
+          commit: { type: 'string', description: '本地可唯一解析的提交 sha（7..40 hex）' },
           body: PARAMETERS.body,
           confirm: PARAMETERS.confirm,
         },
@@ -1639,18 +1639,18 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: reviewRecord.tool,
       description:
-        '把审查记录写成 review.md（AI 段由模型填，人工段留空待人工确认）。不接受 human 入参：人工确认只能人工自己写。',
+        '写本地 review.md（仅 AI 段，人工段留空）。严禁传 human：人工确认只能人工填写。',
       parameters: {
         type: 'object',
         properties: {
-          repoRoot: { type: 'string', description: '仓库根目录（review.md 落在其中）' },
+          repoRoot: { type: 'string', description: '仓库根目录' },
           changeId: PARAMETERS.changeId,
-          commit: { type: 'string', description: '被审查的提交 sha（7..40 位十六进制）' },
-          model: { type: 'string', description: '写这段结论的模型名（AI 段必须可追溯）' },
-          findings: { type: 'array', items: { type: 'string' }, description: '发现的问题' },
-          risks: { type: 'array', items: { type: 'string' }, description: '风险项' },
-          opinion: { type: 'string', description: '审查意见（approve / comment / request-changes 等，#gitee-review 定义）' },
-          conclusion: { type: 'string', description: '结论（pass / fail 等）' },
+          commit: { type: 'string', description: '被审查提交 sha（7..40 hex）' },
+          model: { type: 'string', description: '审查模型名' },
+          findings: { type: 'array', items: { type: 'string' }, description: '问题列表' },
+          risks: { type: 'array', items: { type: 'string' }, description: '风险列表' },
+          opinion: { type: 'string', description: '审查意见（approve/comment/request-changes）' },
+          conclusion: { type: 'string', description: '结论（pass/fail）' },
         },
         required: ['repoRoot', 'changeId', 'commit', 'model', 'opinion', 'conclusion'],
         additionalProperties: false,
@@ -1661,7 +1661,7 @@ export function writeToolDefinitions(service, resolveCwd) {
     {
       name: deliveryGate.tool,
       description:
-        '判定交付是否满足关闭条件（只判定，不关闭、不合并）：提交信息是否带 [变更号] + 关闭四项。随包默认登记、开箱可用（只读判定）；返回体 executed 恒为 false、remote_calls 恒为 0。有 unknown 项即返回 unknown（不计入通过）。不校验变更号是否真实存在：判定只表示四项条件成立，不是平台对变更真实性的背书（设计如此）。',
+        '只读交付关闭判定（仅判定，不关闭、不合并，executed=false，remote_calls=0）。校验 [变更号] 与关闭四项；含 unknown 即返 unknown；不校验变更号真实存在。',
       parameters: {
         type: 'object',
         properties: {
@@ -1671,7 +1671,7 @@ export function writeToolDefinitions(service, resolveCwd) {
           criteria: {
             type: 'object',
             description:
-              '关闭四项：{ acceptance, merged, pendingDelivery, humanConfirmed }。每项可写结论取值 pass|fail|unknown（四项通用，pendingDelivery 的 pass = 没有未完成交付），也可写对象事实：{ status: \'passed\'|\'failed\'|\'unknown\', evidence, sourceType }、pendingDelivery 的 { count }、humanConfirmed 的 { decision: \'confirmed\' }。缺项按 unknown（不计入通过）。',
+              '关闭四项 { acceptance, merged, pendingDelivery, humanConfirmed }，取值 pass|fail|unknown 或结构化事实对象；缺项按 unknown。',
             additionalProperties: true,
           },
         },

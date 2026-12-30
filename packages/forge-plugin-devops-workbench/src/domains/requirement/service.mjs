@@ -15,6 +15,7 @@ import { createDocRenderer } from './doc-renderer.mjs';
 import { createKbApi } from './kb-api.mjs';
 import { buildRequirementPrompt, REQUIREMENT_PROMPT_ACTION_KEYS } from './prompts.mjs';
 import { createRdpLandingService } from './rdp-landing.mjs';
+import { createStorygenSessionManager, plainAcToHtml, resolveAcHtmlForCommit } from './storygen-session.mjs';
 import { createTemplateStore } from './template-store.mjs';
 
 const MAX_LOCAL_CONTENT_BYTES = 32 * 1024;
@@ -333,6 +334,11 @@ export function createRequirementDomain({
   docRendererRef = docRenderer;
 
   const docgenSession = createDocgenSessionManager({
+    runtime,
+    logger,
+  });
+
+  const storygenSession = createStorygenSessionManager({
     runtime,
     logger,
   });
@@ -1640,6 +1646,672 @@ export function createRequirementDomain({
     }
   }
 
+  async function listRequirementItemsMerged({ requirementId = '', reqCode = '', signal } = {}) {
+    runtime.assertActive();
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = signal ? null : runtime.trackController();
+    const effSignal = signal || tracked.controller.signal;
+    try {
+      let cleanReqId = String(requirementId ?? '').trim();
+      let cleanReqCode = String(reqCode ?? '').trim();
+      if ((cleanReqId && !cleanReqCode) || (!cleanReqId && cleanReqCode)) {
+        try {
+          const detail = await api.getRequirementOne({ id: cleanReqId || cleanReqCode, signal: effSignal });
+          cleanReqCode = String(detail?.no ?? detail?.requirementNo ?? cleanReqCode).trim();
+          cleanReqId = String(detail?.id ?? cleanReqId).trim();
+        } catch {
+          // 忽略需求详情补查失败，按现有参数继续
+        }
+      }
+
+      // 1. 拉取 ASD 已关联需求条目最新版（带 storyId / storyCode / storyName）
+      const asdItems = [];
+      if (cleanReqId) {
+        for (let page = 1; page <= 5; page += 1) {
+          let raw;
+          try {
+            raw = await api.listRequirementReqItemsLatest({
+              requirementId: cleanReqId,
+              pageNum: page,
+              pageSize: 100,
+              signal: effSignal,
+            });
+          } catch {
+            break;
+          }
+          const rows = Array.isArray(raw?.items) ? raw.items : [];
+          asdItems.push(...rows);
+          const totalPages = Number(raw?.totalPages ?? 1) || 1;
+          if (rows.length < 100 || page >= totalPages) break;
+        }
+      }
+
+      // 2. 拉取 RDP 全量需求条目（含未关联故事的条目，自动容错越界页 500）
+      const rdpItems = [];
+      if (cleanReqCode) {
+        for (let page = 1; page <= 5; page += 1) {
+          let raw;
+          try {
+            raw = await api.listAllVerArts({
+              sessionKey: authState.sessionKey,
+              reqCode: cleanReqCode,
+              currentPage: page,
+              numPerPage: 50,
+              signal: effSignal,
+            });
+          } catch {
+            break;
+          }
+          const data = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+          const rows = Array.isArray(data.resultList) ? data.resultList : [];
+          rdpItems.push(...rows);
+          const totalPages = Number(data.totalPages ?? 1) || 1;
+          if (rows.length === 0 || rows.length < 50 || page >= totalPages) break;
+        }
+      }
+
+      // 3. 联合对账：按 initId / code / id 建立 ASD 已关联索引
+      const linkedByInitId = new Map();
+      const linkedByCode = new Map();
+      const linkedById = new Map();
+      for (const row of asdItems) {
+        if (!row || typeof row !== 'object') continue;
+        const initId = String(row.initId ?? '').trim();
+        const code = String(row.code ?? '').trim();
+        const id = String(row.id ?? '').trim();
+        if (initId) linkedByInitId.set(initId, row);
+        if (code) linkedByCode.set(code, row);
+        if (id) linkedById.set(id, row);
+      }
+
+      const merged = [];
+      const seenKeys = new Set();
+      for (const row of rdpItems) {
+        if (!row || typeof row !== 'object') continue;
+        const iid = String(row.iid ?? row.id ?? '').trim();
+        const initId = String(row.initid ?? row.initId ?? '').trim();
+        const code = String(row.code ?? '').trim();
+        const dedupKey = initId || code || iid;
+        if (!dedupKey || seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+
+        const asdMatch = (initId && linkedByInitId.get(initId))
+          || (code && linkedByCode.get(code))
+          || (iid && linkedById.get(iid))
+          || null;
+        const storyId = String(asdMatch?.storyId ?? '').trim();
+        merged.push({
+          id: String(asdMatch?.id ?? iid).trim() || iid,
+          code: code || String(asdMatch?.code ?? '').trim(),
+          name: String(row.docartname ?? asdMatch?.name ?? '').trim() || code || iid,
+          version: String(asdMatch?.version ?? row.docartver ?? '').trim(),
+          initId: initId || String(asdMatch?.initId ?? '').trim(),
+          docName: String(row.docname ?? '').trim(),
+          docVer: String(row.docver ?? '').trim(),
+          linked: Boolean(storyId),
+          linkedStoryId: storyId,
+          linkedStoryCode: String(asdMatch?.storyCode ?? '').trim(),
+          linkedStoryName: String(asdMatch?.storyName ?? '').trim(),
+        });
+      }
+
+      // 补充仅出现在 ASD 已关联列表里的条目（确保用户能看到全部历史关联全貌）
+      for (const row of asdItems) {
+        if (!row || typeof row !== 'object') continue;
+        const id = String(row.id ?? '').trim();
+        const initId = String(row.initId ?? '').trim();
+        const code = String(row.code ?? '').trim();
+        const dedupKey = initId || code || id;
+        if (!dedupKey || seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+        const storyId = String(row.storyId ?? '').trim();
+        merged.push({
+          id,
+          code,
+          name: String(row.name ?? '').trim() || code || id,
+          version: String(row.version ?? '').trim(),
+          initId,
+          docName: '',
+          docVer: '',
+          linked: Boolean(storyId),
+          linkedStoryId: storyId,
+          linkedStoryCode: String(row.storyCode ?? '').trim(),
+          linkedStoryName: String(row.storyName ?? '').trim(),
+        });
+      }
+
+      // 未关联条目排在前面，便于 STEP 1 默认勾选
+      merged.sort((a, b) => Number(a.linked) - Number(b.linked));
+      const unlinkedCount = merged.filter((it) => !it.linked).length;
+      return {
+        ok: true,
+        requirementId: cleanReqId,
+        reqCode: cleanReqCode,
+        totalItems: merged.length,
+        unlinkedCount,
+        linkedCount: merged.length - unlinkedCount,
+        items: merged,
+      };
+    } finally {
+      tracked?.release();
+    }
+  }
+
+  async function readRequirementItemContent({ itemId, signal } = {}) {
+    runtime.assertActive();
+    const cleanIid = String(itemId ?? '').trim();
+    if (!cleanIid) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求条目 itemId（19 位条目版本 ID）');
+    }
+    const authState = await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = signal ? null : runtime.trackController();
+    const effSignal = signal || tracked.controller.signal;
+    try {
+      const raw = await api.getTabContent({
+        sessionKey: authState.sessionKey,
+        iid: cleanIid,
+        entityid: '56',
+        signal: effSignal,
+      });
+      const data = raw?.data && typeof raw.data === 'object' ? raw.data : {};
+      const html = String(data.html ?? data.content ?? '').trim();
+      const stripped = stripHtmlToText(html);
+      const plain = typeof stripped === 'string' ? stripped : String(stripped?.text ?? '');
+      const { text: truncated, truncated: wasTruncated } = truncateUtf8Bytes(plain, MAX_DOC_INJECT_BYTES);
+      return {
+        ok: true,
+        itemId: cleanIid,
+        name: String(data.sname ?? '').trim(),
+        version: String(data.sbus_version ?? '').trim(),
+        contentText: truncated,
+        truncated: wasTruncated,
+        empty: truncated.length === 0,
+      };
+    } finally {
+      tracked?.release();
+    }
+  }
+
+  async function listUamTeams() {
+    runtime.assertActive();
+    await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    try {
+      const raw = await api.listTeams({ archived: 0, signal: tracked.controller.signal });
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : []);
+      const items = list
+        .filter((t) => t && typeof t === 'object' && String(t.id ?? '').trim())
+        .map((t) => ({
+          id: String(t.id).trim(),
+          name: String(t.name ?? t.id).trim(),
+          parentId: String(t.parent?.id ?? t.parentId ?? '').trim(),
+          parentName: String(t.parent?.name ?? t.parentName ?? '').trim(),
+        }));
+      return { ok: true, items };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function listUamTeamUsers({ teamId } = {}) {
+    runtime.assertActive();
+    await runtime.resolveAuthSession({ allowSignedOut: false });
+    const cleanTeamId = String(teamId ?? '').trim();
+    if (!cleanTeamId) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少分队标识 teamId');
+    }
+    const tracked = runtime.trackController();
+    try {
+      const raw = await api.listTeamUsers({ teamId: cleanTeamId, typeId: 'employee', signal: tracked.controller.signal });
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : []);
+      const items = list
+        .filter((u) => u && typeof u === 'object' && String(u.loginCode ?? '').trim())
+        .map((u) => ({
+          loginCode: String(u.loginCode).trim(),
+          name: String(u.name ?? u.loginCode).trim(),
+          typeId: String(u.type?.id ?? u.typeId ?? 'employee').trim() || 'employee',
+          secondOrgName: String(u.secondOrg?.name ?? '').trim(),
+        }));
+      return { ok: true, teamId: cleanTeamId, items };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function searchUamUsers({ search = '', pageNum = 1, pageSize = 20 } = {}) {
+    runtime.assertActive();
+    await runtime.resolveAuthSession({ allowSignedOut: false });
+    const tracked = runtime.trackController();
+    try {
+      const raw = await api.searchUsers({
+        search: String(search ?? '').trim(),
+        pageNum,
+        pageSize,
+        typeId: 'employee',
+        signal: tracked.controller.signal,
+      });
+      const list = Array.isArray(raw?.items) ? raw.items : (Array.isArray(raw) ? raw : []);
+      const items = list
+        .filter((u) => u && typeof u === 'object' && String(u.loginCode ?? '').trim())
+        .map((u) => ({
+          loginCode: String(u.loginCode).trim(),
+          name: String(u.name ?? u.loginCode).trim(),
+          typeId: String(u.type?.id ?? u.typeId ?? 'employee').trim() || 'employee',
+          secondOrgName: String(u.secondOrg?.name ?? '').trim(),
+        }));
+      return {
+        ok: true,
+        items,
+        totalItems: Number(raw?.totalItems ?? items.length) || items.length,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function listUamUserTeams({ loginCode } = {}) {
+    runtime.assertActive();
+    await runtime.resolveAuthSession({ allowSignedOut: false });
+    const cleanCode = String(loginCode ?? '').trim();
+    if (!cleanCode) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少员工工号 loginCode');
+    }
+    const tracked = runtime.trackController();
+    try {
+      const raw = await api.listUserTeams({ loginCode: cleanCode, archived: 0, signal: tracked.controller.signal });
+      const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : []);
+      const items = list
+        .filter((t) => t && typeof t === 'object' && String(t.id ?? '').trim())
+        .map((t) => ({
+          id: String(t.id).trim(),
+          name: String(t.name ?? t.id).trim(),
+          parentId: String(t.parent?.id ?? t.parentId ?? '').trim(),
+          parentName: String(t.parent?.name ?? t.parentName ?? '').trim(),
+        }));
+      return { ok: true, loginCode: cleanCode, items };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function getStorySplitContext({ requirementId, teamId = '' } = {}) {
+    runtime.assertActive();
+    await runtime.resolveAuthSession({ allowSignedOut: false });
+    const cleanReqId = String(requirementId ?? '').trim();
+    if (!cleanReqId) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '缺少需求标识 requirementId');
+    }
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    try {
+      const portalLinks = runtime.portalLinks;
+      const detail = await api.getRequirementOne({ id: cleanReqId, signal });
+      const resolvedReqId = String(detail?.id ?? cleanReqId).trim();
+      const reqNo = String(detail?.no ?? detail?.requirementNo ?? '').trim();
+      const reqName = String(detail?.name ?? detail?.summary ?? '').trim() || reqNo || resolvedReqId;
+      const preferredTeamId = String(teamId ?? detail?.team?.id ?? '').trim();
+
+      const [
+        itemsSettled,
+        storiesSettled,
+        attachmentsSettled,
+        optionsSettled,
+        prioritiesSettled,
+        controlSettled,
+        defaultTplSettled,
+        teamUsersSettled,
+      ] = await Promise.allSettled([
+        listRequirementItemsMerged({ requirementId: resolvedReqId, reqCode: reqNo, signal }),
+        api.getRequirementStoriesPaged({ id: resolvedReqId, pageSize: 100, signal }),
+        attachmentStage.listRequirementAttachments({ requirementId: resolvedReqId, signal }),
+        api.getStoryOptions({ signal }),
+        api.getIssuePriorities({ signal }),
+        preferredTeamId ? api.controlAddStory({ requirementId: resolvedReqId, teamId: preferredTeamId, signal }) : Promise.resolve({ ok: true }),
+        preferredTeamId ? api.getStoryDefault({ teamId: preferredTeamId, signal }) : Promise.resolve(null),
+        preferredTeamId ? api.listTeamUsers({ teamId: preferredTeamId, typeId: 'employee', signal }) : Promise.resolve([]),
+      ]);
+
+      const mergedItems = itemsSettled.status === 'fulfilled' ? itemsSettled.value.items : [];
+      const existingStoriesRaw = storiesSettled.status === 'fulfilled' ? (storiesSettled.value.items || []) : [];
+      const existingStories = existingStoriesRaw.map((st) => ({
+        id: String(st?.id ?? '').trim(),
+        code: String(st?.code ?? '').trim(),
+        summary: String(st?.summary ?? '').trim(),
+        stateName: String(st?.state?.name ?? '').trim(),
+        teamName: String(st?.team?.name ?? '').trim(),
+        managerName: String(st?.manager?.name ?? '').trim(),
+        planOnlineDate: String(st?.planOnlineDate ?? '').trim().slice(0, 10),
+        portalUrl: portalLinks.storyUrl(st?.id || st?.code),
+      }));
+
+      const rawAtts = attachmentsSettled.status === 'fulfilled'
+        ? (Array.isArray(attachmentsSettled.value?.items)
+          ? attachmentsSettled.value.items
+          : (Array.isArray(attachmentsSettled.value?.attachments) ? attachmentsSettled.value.attachments : []))
+        : [];
+      const attachments = rawAtts.map((a) => ({
+        id: String(a?.attachmentId ?? a?.id ?? '').trim(),
+        fileName: String(a?.fileName ?? a?.name ?? '').trim(),
+        type: String(a?.type ?? 'req_document').trim(),
+        fileSize: Number(a?.fileSize ?? a?.size ?? 0) || 0,
+        uploadDate: String(a?.uploadDate ?? '').trim(),
+      })).filter((a) => a.id);
+
+      const rawOpts = optionsSettled.status === 'fulfilled' && optionsSettled.value && typeof optionsSettled.value === 'object'
+        ? optionsSettled.value
+        : {};
+      const categories = Array.isArray(rawOpts.storyCategoryList) && rawOpts.storyCategoryList.length > 0
+        ? rawOpts.storyCategoryList.map((c) => ({ id: String(c.id), name: String(c.name) }))
+        : [{ id: 'requirement', name: '需求类' }];
+
+      const rawPriorities = prioritiesSettled.status === 'fulfilled' && Array.isArray(prioritiesSettled.value)
+        ? prioritiesSettled.value
+        : [];
+      const priorities = rawPriorities.length > 0
+        ? rawPriorities.map((p) => ({ id: String(p.id), name: String(p.name) }))
+        : [
+          { id: 'highest', name: '极高' },
+          { id: 'high', name: '高' },
+          { id: 'medium', name: '中' },
+          { id: 'low', name: '低' },
+          { id: 'lowest', name: '极低' },
+        ];
+
+      let controlCheck = { allowed: true, reason: '' };
+      if (!reqNo) {
+        controlCheck = { allowed: false, reason: '此需求暂无需求编号，暂不允许拆分用户故事' };
+      } else if (controlSettled.status === 'rejected') {
+        const err = controlSettled.reason;
+        const status = Number(err?.httpStatus ?? 0);
+        const msg = String(err?.message ?? '').trim();
+        // 仅当服务端明确返回业务门禁拒绝（HTTP 400 / 403）时才阻断；404/503（如接口未部署或旧版挡板）不误锁工作区，留待落库时由服务端最终校验
+        if (msg && (status === 400 || status === 403)) {
+          controlCheck = { allowed: false, reason: msg };
+        }
+      }
+
+      const defaultTpl = defaultTplSettled.status === 'fulfilled' ? defaultTplSettled.value : null;
+      const defaultTeam = defaultTpl?.team?.id
+        ? {
+          id: String(defaultTpl.team.id).trim(),
+          name: String(defaultTpl.team.name ?? defaultTpl.team.id).trim(),
+          parentName: String(defaultTpl.team.parent?.name ?? '').trim(),
+        }
+        : (preferredTeamId
+          ? { id: preferredTeamId, name: String(detail?.team?.name ?? preferredTeamId).trim(), parentName: '' }
+          : null);
+
+      const defaultManagerRaw = defaultTpl?.team?.managerUser ?? defaultTpl?.createUser ?? null;
+      const defaultManager = defaultManagerRaw?.loginCode
+        ? {
+          loginCode: String(defaultManagerRaw.loginCode).trim(),
+          name: String(defaultManagerRaw.name ?? defaultManagerRaw.loginCode).trim(),
+          typeId: String(defaultManagerRaw.type?.id ?? 'employee').trim() || 'employee',
+        }
+        : null;
+
+      const teamUsersRaw = teamUsersSettled.status === 'fulfilled'
+        ? (Array.isArray(teamUsersSettled.value) ? teamUsersSettled.value : (teamUsersSettled.value?.items || []))
+        : [];
+      const defaultTeamUsers = teamUsersRaw
+        .filter((u) => u && u.loginCode)
+        .map((u) => ({
+          loginCode: String(u.loginCode).trim(),
+          name: String(u.name ?? u.loginCode).trim(),
+          typeId: String(u.type?.id ?? 'employee').trim() || 'employee',
+        }));
+
+      const requirementMeta = {
+        stageName: String(detail?.stage?.name ?? '').trim(),
+        stateName: String(detail?.state?.name ?? '').trim(),
+        modeName: String(detail?.mode?.name ?? '').trim(),
+        managerName: String(detail?.manager?.name ?? detail?.managerUser?.name ?? '').trim(),
+        businessOwnerName: String(detail?.businessOwner?.name ?? detail?.businessOwnerUser?.name ?? '').trim(),
+        portalUrl: portalLinks.requirementUrl(resolvedReqId || reqNo),
+        backgroundSummary: String(stripHtmlToText(String(detail?.backGround ?? ''))?.text ?? '').slice(0, 800),
+        descriptionSummary: String(stripHtmlToText(String(detail?.description ?? ''))?.text ?? '').slice(0, 800),
+      };
+
+      const sessionRes = storygenSession.createSession({
+        requirementId: resolvedReqId,
+        requirementNo: reqNo,
+        requirementName: reqName,
+        requirementMeta,
+        controlCheck,
+        availableReqItems: mergedItems,
+        existingStories,
+        attachments,
+        defaultTeam,
+        defaultManager,
+        defaultPriority: priorities.find((p) => p.id === 'medium') || priorities[0] || { id: 'medium', name: '中' },
+        defaultCategory: categories.find((c) => c.id === 'requirement') || categories[0] || { id: 'requirement', name: '需求类' },
+      });
+
+      return {
+        ok: true,
+        session: sessionRes.session,
+        reused: sessionRes.reused,
+        options: {
+          categories,
+          priorities,
+          defaultTeamUsers,
+        },
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
+  async function commitStorygenSession(sessionId, input = {}) {
+    runtime.assertActive();
+    await runtime.resolveAuthSession({ allowSignedOut: false });
+    const pre = storygenSession.precheckSession(sessionId);
+    const snap = pre.session;
+
+    const filterKeys = Array.isArray(input.storyKeys) && input.storyKeys.length > 0
+      ? new Set(input.storyKeys.map((k) => String(k ?? '').trim()).filter(Boolean))
+      : null;
+
+    const targets = snap.stories.filter((st) => {
+      if (st.selected === false || st.commitStatus === 'created') return false;
+      if (filterKeys && !filterKeys.has(st.storyKey)) return false;
+      return true;
+    });
+
+    if (targets.length === 0) {
+      return {
+        ok: true,
+        createdCount: 0,
+        failedCount: 0,
+        results: [],
+        session: snap,
+      };
+    }
+
+    if (snap.controlCheck?.allowed === false) {
+      throw new WorkbenchError(ERROR_CODES.FORBIDDEN, snap.controlCheck.reason || '当前需求不满足新建用户故事条件');
+    }
+
+    // 检查目标子集本地预检
+    const blocking = [];
+    for (const st of targets) {
+      for (const iss of st.validation?.commitIssues || []) {
+        blocking.push(`${st.summary || st.storyKey}：${iss.message}`);
+      }
+    }
+    if (blocking.length > 0) {
+      throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `落库预检未通过：${blocking[0]}`);
+    }
+
+    const tracked = runtime.trackController();
+    const signal = tracked.controller.signal;
+    const portalLinks = runtime.portalLinks;
+    const defaultTplCache = new Map();
+    const results = [];
+    let createdCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (const st of targets) {
+        storygenSession.recordStoryCommitState(snap.sessionId, st.storyKey, {
+          commitStatus: 'creating',
+          commitError: '',
+        });
+        const mainTeamId = String(st.team?.id ?? '').trim();
+        try {
+          let tpl = defaultTplCache.get(mainTeamId);
+          if (!tpl) {
+            try {
+              tpl = await api.getStoryDefault({ teamId: mainTeamId, signal });
+            } catch {
+              tpl = {};
+            }
+            defaultTplCache.set(mainTeamId, tpl);
+          }
+
+          // 落库前按原 DOP EditorV4_index.vue 协议将 AC 配图逐张上传 POST /uam/api/tempFile 并原地嵌入 <img src="filePath" />（保留缩放比例）
+          const hasInlineHtml = Boolean(String(st.descriptionHtml ?? '').trim());
+          const inlineImgIds = new Set();
+          if (hasInlineHtml) {
+            for (const m of String(st.descriptionHtml).matchAll(/(?:data-img-id=["']|src=["']ac-img:\/\/)([a-zA-Z0-9_-]+)/giu)) {
+              inlineImgIds.add(m[1]);
+            }
+          }
+          const imagesToUpload = (st.acImages || []).filter((im) => (
+            !hasInlineHtml || inlineImgIds.has(im.id)
+          ));
+          const preparedImages = [];
+          for (const im of imagesToUpload) {
+            let remotePath = String(im.remoteFilePath ?? '').trim();
+            if (!remotePath) {
+              const mData = /^data:([^;]+);base64,(.+)$/u.exec(String(im.dataUrl ?? ''));
+              if (!mData) {
+                throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, `图片 ${im.fileName || im.id} 内容无效，请重新粘贴上传`);
+              }
+              const imgBuf = Buffer.from(mData[2], 'base64');
+              const uploaded = await api.uploadTempFile({
+                buffer: imgBuf,
+                fileName: im.fileName || `${im.id}.png`,
+                mimeType: im.mimeType || mData[1] || 'image/png',
+                signal,
+              });
+              remotePath = String(uploaded?.filePath ?? uploaded?.data?.filePath ?? '').trim();
+              if (!remotePath) {
+                throw new WorkbenchError(ERROR_CODES.UPSTREAM_SCHEMA_DRIFT, `图片 ${im.fileName || im.id} 上传成功但未返回 filePath`);
+              }
+              storygenSession.recordStoryImageRemotePath(snap.sessionId, st.storyKey, im.id, remotePath);
+            }
+            preparedImages.push({ ...im, remoteFilePath: remotePath });
+          }
+
+          const descriptionHtml = resolveAcHtmlForCommit(st, preparedImages);
+          const assistanceStories = (st.assistanceStories || [])
+            .filter((a) => a?.team?.id && a?.manager?.loginCode)
+            .map((a) => ({
+              team: { id: a.team.id, name: a.team.name || a.team.id },
+              manager: { loginCode: a.manager.loginCode, name: a.manager.name || a.manager.loginCode },
+            }));
+
+          const reqItems = (st.reqItems || [])
+            .filter((ri) => ri?.id)
+            .map((ri) => ({
+              id: ri.id,
+              code: ri.code || '',
+              name: ri.name || '',
+              version: ri.version || '',
+              initId: ri.initId || '',
+            }));
+
+          const payload = {
+            ...(tpl && typeof tpl === 'object' ? tpl : {}),
+            requirement: {
+              id: snap.requirementId,
+              ...(snap.requirementNo ? { no: snap.requirementNo } : {}),
+            },
+            summary: st.summary,
+            description: descriptionHtml,
+            descAsA: st.descAsA || '',
+            descIWant: st.descIWant || '',
+            descSoThat: st.descSoThat || '',
+            accountingRule: st.accountingRule || null,
+            team: {
+              ...(tpl?.team && typeof tpl.team === 'object' ? tpl.team : {}),
+              id: mainTeamId,
+              name: st.team?.name || tpl?.team?.name || mainTeamId,
+            },
+            manager: {
+              loginCode: st.manager.loginCode,
+              name: st.manager.name || st.manager.loginCode,
+            },
+            assignee: {
+              loginCode: st.manager.loginCode,
+              name: st.manager.name || st.manager.loginCode,
+            },
+            priority: st.priority?.id ? { id: st.priority.id, name: st.priority.name || st.priority.id } : null,
+            category: st.category?.id ? { id: st.category.id, name: st.category.name || st.category.id } : { id: 'requirement', name: '需求类' },
+            planOnlineDate: st.planOnlineDate || null,
+            storyPoint: st.storyPoint ?? null,
+            assistanceStories,
+            reqItems,
+          };
+
+          const created = await api.createMainStory({
+            teamId: mainTeamId,
+            body: payload,
+            signal,
+          });
+          const createdId = String(created?.id ?? '').trim();
+          const createdCode = String(created?.code ?? '').trim();
+          const createdUrl = portalLinks.storyUrl(createdId || createdCode);
+          storygenSession.recordStoryCommitState(snap.sessionId, st.storyKey, {
+            commitStatus: 'created',
+            createdStoryId: createdId,
+            createdStoryCode: createdCode,
+            createdPortalUrl: createdUrl,
+            commitError: '',
+          });
+          createdCount += 1;
+          results.push({
+            storyKey: st.storyKey,
+            ok: true,
+            storyId: createdId,
+            storyCode: createdCode,
+            portalUrl: createdUrl,
+          });
+        } catch (err) {
+          const msg = String(err?.message ?? '创建用户故事失败').trim();
+          storygenSession.recordStoryCommitState(snap.sessionId, st.storyKey, {
+            commitStatus: 'failed',
+            commitError: msg,
+          });
+          failedCount += 1;
+          results.push({
+            storyKey: st.storyKey,
+            ok: false,
+            error: msg,
+          });
+        }
+      }
+
+      logger?.('workbench.storygen.batch_commit', {
+        sessionId: snap.sessionId,
+        attempted: targets.length,
+        createdCount,
+        failedCount,
+      });
+
+      return {
+        ok: failedCount === 0,
+        createdCount,
+        failedCount,
+        results,
+        session: storygenSession.getSession(snap.sessionId).session,
+      };
+    } finally {
+      tracked.release();
+    }
+  }
+
   return Object.freeze({
     getRequirements,
     searchRmpDocs,
@@ -1684,6 +2356,30 @@ export function createRequirementDomain({
     renderDocgenSession,
     listRdpFolders,
     landDocgenSessionToRdp,
+    listRequirementItemsMerged,
+    readRequirementItemContent,
+    getStorySplitContext,
+    listUamTeams,
+    listUamTeamUsers,
+    searchUamUsers,
+    listUamUserTeams,
+    listStorygenSessions: storygenSession.listSessions,
+    createStorygenSession: storygenSession.createSession,
+    getStorygenSession: storygenSession.getSession,
+    updateStorygenContext: storygenSession.updateContext,
+    addManualStorygenStory: storygenSession.addManualStory,
+    removeStorygenStory: storygenSession.removeStory,
+    saveManualStorygenStory: storygenSession.saveManualStory,
+    addStorygenImage: storygenSession.addStoryImage,
+    removeStorygenImage: storygenSession.removeStoryImage,
+    batchAssignStorygenSchedule: storygenSession.batchAssignSchedule,
+    applyStorygenRevision: storygenSession.applyRevision,
+    dismissStorygenRevision: storygenSession.dismissRevision,
+    buildStorygenStepTransition: storygenSession.buildStepTransitionPrompt,
+    buildStorygenStoryAction: storygenSession.buildStoryActionPrompt,
+    precheckStorygenSession: storygenSession.precheckSession,
+    syncStorygenSession: storygenSession.syncFromAgent,
+    commitStorygenSession,
     _internal: Object.freeze({
       kbApi,
       attachmentStage,
@@ -1692,6 +2388,7 @@ export function createRequirementDomain({
       docRenderer,
       deliverableRegistry,
       docgenSession,
+      storygenSession,
       rdpLanding,
     }),
   });

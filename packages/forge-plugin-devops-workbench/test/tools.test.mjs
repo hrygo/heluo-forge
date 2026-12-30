@@ -120,7 +120,10 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   });
 
   assert.deepEqual(service.toolNames(), [...WORKBENCH_TOOLS]);
-  assert.equal(registered.size, 15);
+  assert.equal(registered.size, 14);
+  assert.equal(registered.has('forge_workbench_template_fetch'), false, '老单步工具 template_fetch 已从常驻模型工具下线');
+  assert.equal(registered.has('forge_workbench_doc_render'), false, '老单步工具 doc_render 已从常驻模型工具下线');
+  assert.equal(registered.has('forge_workbench_doc_deliver'), false, '老单步工具 doc_deliver 已从常驻模型工具下线');
   for (const name of WORKBENCH_TOOLS) {
     assert.ok(registered.has(name), `missing tool ${name}`);
   }
@@ -261,7 +264,7 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   assert.equal(attMissing.ok, false);
   assert.equal(attMissing.code, 'ITEM_NOT_FOUND');
 
-  // 8b. forge_workbench_doc_inspect（端到端解析刚刚下载的 .docx 附件 + 拦截老旧 .doc 引导 office_convert）
+  // 8b. forge_workbench_doc_inspect（端到端原生解析刚刚下载的 .docx 与老旧 OLE2 .doc 附件）
   const inspectDocx = parseToolJson(await registered.get('forge_workbench_doc_inspect').execute({
     filePath: attDocxDl.localPath,
   }));
@@ -272,14 +275,13 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   const inspectLegacyDoc = parseToolJson(await registered.get('forge_workbench_doc_inspect').execute({
     filePath: attDocDl.localPath,
   }));
-  assert.equal(inspectLegacyDoc.ok, false);
-  assert.equal(inspectLegacyDoc.code, 'BAD_REQUEST');
-  assert.ok(inspectLegacyDoc.message.includes('office_convert'));
+  assert.equal(inspectLegacyDoc.ok, true);
+  assert.equal(inspectLegacyDoc.format, 'doc');
+  assert.ok(inspectLegacyDoc.sectionCount >= 1);
+  assert.match(inspectLegacyDoc.sections.map((s) => `${s.sectionLabel}\n${s.text}`).join('\n'), /历史方案/u);
 
-  // 9. forge_workbench_template_fetch（常态固定 2 个语义模板 + cached-shell，支持 forceRefresh: true 走在线拉取）
-  const tplList = parseToolJson(await registered.get('forge_workbench_template_fetch').execute({
-    action: 'list',
-  }));
+  // 9. 后端模板、套壳渲染与交付服务 100% 无损保留（供工作区右侧按钮与 HTTP 接口直调，不再占用模型常驻 Tool Token）
+  const tplList = await service.listTemplates();
   assert.equal(tplList.ok, true);
   assert.equal(tplList.source, 'cached-shell');
   assert.equal(tplList.items.length, 2);
@@ -290,35 +292,25 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   assert.equal(tplList.items[1].templateId, 'business-req-initiation-v1.6');
   assert.ok(tplList.items[1].name.includes('项目立项阶段'));
 
-  const tplFetched = parseToolJson(await registered.get('forge_workbench_template_fetch').execute({
-    action: 'fetch',
-  }));
+  const tplFetched = await service.fetchTemplate({ templateId: '', includeOutline: true, forceRefresh: false });
   assert.equal(tplFetched.ok, true);
   assert.equal(tplFetched.source, 'cached-shell');
   assert.ok(tplFetched.headingCount >= 20);
   assert.ok(Array.isArray(tplFetched.outlineTree) && tplFetched.outlineTree.length > 0);
 
-  const tplFetchedInit = parseToolJson(await registered.get('forge_workbench_template_fetch').execute({
-    action: 'fetch',
-    templateId: tplList.items[1].templateId,
-  }));
+  const tplFetchedInit = await service.fetchTemplate({ templateId: tplList.items[1].templateId, includeOutline: true, forceRefresh: false });
   assert.equal(tplFetchedInit.ok, true);
   assert.equal(tplFetchedInit.source, 'cached-shell');
   assert.ok(tplFetchedInit.headingCount >= 12);
 
-  const tplFetchedOnline = parseToolJson(await registered.get('forge_workbench_template_fetch').execute({
-    action: 'fetch',
-    templateId: 'business-req-v1.6',
-    forceRefresh: true,
-  }));
+  const tplFetchedOnline = await service.fetchTemplate({ templateId: 'business-req-v1.6', includeOutline: true, forceRefresh: true });
   assert.equal(tplFetchedOnline.ok, true);
   assert.equal(tplFetchedOnline.source, 'online');
 
-  // 10b. forge_workbench_doc_render（一步母版套壳渲染 + 自动登记交付卡片）
   const renderDir = join(workspaceDir, 'render-out');
   mkdirSync(renderDir, { recursive: true });
   const renderOutPath = join(renderDir, 'rendered-initiation.docx');
-  const renderedRes = parseToolJson(await registered.get('forge_workbench_doc_render').execute({
+  const renderedRes = await service.renderDocument({
     docTitle: '端到端套壳渲染业务需求方案',
     templateId: 'business-req-initiation-v1.6',
     outputPath: renderOutPath,
@@ -343,7 +335,7 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
         }],
       },
     ],
-  }));
+  });
   assert.equal(renderedRes.ok, true);
   assert.equal(renderedRes.templateId, 'business-req-initiation-v1.6');
   assert.equal(renderedRes.docxPath, renderOutPath);
@@ -353,10 +345,8 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   const deliveredBin = service.readDeliveryBinary(renderedRes.delivery.deliveryId);
   assert.ok(deliveredBin.buffer.length > 1000);
 
-  // 10c. forge_workbench_doc_render 分段草稿累加（2 批 append + 1 批 render）端到端测试
   const chunkOutPath = join(renderDir, 'rendered-chunked.docx');
-  const renderTool = registered.get('forge_workbench_doc_render');
-  const app1 = parseToolJson(await renderTool.execute({
+  const app1 = await service.renderDocument({
     stage: 'append',
     docTitle: '工具端到端分段渲染文档',
     templateId: 'business-req-v1.6',
@@ -365,26 +355,26 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
     reqCode: 'REQ-MOCK-1009',
     sourceRefs: ['REQ-MOCK-1009'],
     sections: [{ level: 1, heading: '需求概述', paragraphs: ['第1批工具写入正文。'] }],
-  }));
+  });
   assert.equal(app1.ok, true);
   assert.equal(app1.stage, 'append');
   assert.match(app1.draftId, /^dft_[a-f0-9]{16}$/u);
 
-  const app2 = parseToolJson(await renderTool.execute({
+  const app2 = await service.renderDocument({
     stage: 'append',
     draftId: app1.draftId,
     sourceRefs: ['《工具分段补充参考》'],
     sections: [{ level: 1, heading: '业务功能', paragraphs: ['第2批工具追加功能。'] }],
-  }));
+  });
   assert.equal(app2.ok, true);
   assert.equal(app2.chunkIndex, 2);
 
-  const finRes = parseToolJson(await renderTool.execute({
+  const finRes = await service.renderDocument({
     stage: 'render',
     draftId: app1.draftId,
     autoDeliver: true,
     sections: [{ level: 1, heading: '非功能需求', paragraphs: ['第3批收尾成文。'] }],
-  }));
+  });
   assert.equal(finRes.ok, true);
   assert.equal(finRes.stage, 'render');
   assert.equal(finRes.chunksMerged, 3);
@@ -393,7 +383,6 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   assert.match(finRes.delivery.deliveryId, /^dlv_[a-f0-9]{24}$/u);
   assert.ok(service.readDeliveryBinary(finRes.delivery.deliveryId).buffer.length > 1000);
 
-  // 10. forge_workbench_doc_deliver（合法 .docx 交付 + 非法路径/扩展名拒绝 + 生产态白名单与受信任 exec 边界）
   const deliverDir = join(workspaceDir, 'deliver-out');
   mkdirSync(deliverDir, { recursive: true });
   const deliverDocPath = join(deliverDir, 'clarified-spec.docx');
@@ -406,24 +395,25 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
     }),
   );
 
-  const dlvOk = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
+  const dlvOk = await service.deliverDocument({
     docTitle: '端到端交付需求说明书',
     templateName: '业务需求说明书（V1.6）',
     docxPath: deliverDocPath,
     reqCode: 'REQ-MOCK-1009',
     sourceRefs: ['REQ-MOCK-1009'],
-  }));
+  });
   assert.equal(dlvOk.ok, true);
   assert.match(dlvOk.delivery.deliveryId, /^dlv_[a-f0-9]{24}$/u);
   assert.equal(dlvOk.delivery.sectionCount, 2);
 
-  const dlvBad = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
-    docTitle: '端到端交付需求说明书',
-    templateName: '业务需求说明书（V1.6）',
-    docxPath: join(deliverDir, 'not-exist.txt'),
-  }));
-  assert.equal(dlvBad.ok, false);
-  assert.equal(dlvBad.code, 'INVALID_DELIVERABLE');
+  await assert.rejects(
+    async () => service.deliverDocument({
+      docTitle: '端到端交付需求说明书',
+      templateName: '业务需求说明书（V1.6）',
+      docxPath: join(deliverDir, 'not-exist.txt'),
+    }),
+    (err) => err.code === 'INVALID_DELIVERABLE',
+  );
 
   // 生产态白名单越界回归：白名单外合法 .docx 对 deliver / inspect / render 一律 fail-closed 拒绝
   const outsideDir = mkdtempSync(join(os.tmpdir(), 'wb-tools-outside-'));
@@ -442,13 +432,10 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
     }),
   );
 
-  const dlvOutside = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
-    docTitle: '越界交付应拒绝',
-    templateName: 'V1.6',
-    docxPath: outsideDocx,
-  }));
-  assert.equal(dlvOutside.ok, false);
-  assert.equal(dlvOutside.code, 'INVALID_DELIVERABLE');
+  await assert.rejects(
+    async () => service.deliverDocument({ docTitle: '越界交付应拒绝', templateName: 'V1.6', docxPath: outsideDocx }),
+    (err) => err.code === 'INVALID_DELIVERABLE',
+  );
 
   const inspectOutside = parseToolJson(await registered.get('forge_workbench_doc_inspect').execute({
     filePath: outsideDocx,
@@ -456,17 +443,17 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
   assert.equal(inspectOutside.ok, false);
   assert.equal(inspectOutside.code, 'BAD_REQUEST');
 
-  const renderOutside = parseToolJson(await registered.get('forge_workbench_doc_render').execute({
-    docTitle: '越界写出应拒绝',
-    templateId: 'business-req-v1.6',
-    outputPath: join(outsideDir, 'forbidden', 'out.docx'),
-    sections: [{ level: 1, heading: '概述', paragraphs: ['正文章节'] }],
-  }));
-  assert.equal(renderOutside.ok, false);
-  assert.equal(renderOutside.code, 'BAD_REQUEST');
+  await assert.rejects(
+    async () => service.renderDocument({
+      docTitle: '越界写出应拒绝',
+      templateId: 'business-req-v1.6',
+      outputPath: join(outsideDir, 'forbidden', 'out.docx'),
+      sections: [{ level: 1, heading: '概述', paragraphs: ['正文章节'] }],
+    }),
+    (err) => err.code === 'BAD_REQUEST',
+  );
   assert.equal(existsSync(join(outsideDir, 'forbidden')), false);
 
-  // 受信任宿主 exec.cwd：支持会话跨工作区交付并记住 matchedRoot 供后续 HTTP 下载复核
   const customDocx = join(customWsDir, 'session-spec.docx');
   writeFileSync(
     customDocx,
@@ -476,21 +463,25 @@ test('workbench registers 12 read-only, inspect, render & delivery tools via ctx
       paragraphs: ['受信任工作区文档内容'],
     }),
   );
-  const dlvTrusted = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
+  const dlvTrusted = await service.deliverDocument({
     docTitle: '跨工作区交付文档',
     templateName: '业务需求说明书（V1.6）',
     docxPath: customDocx,
-  }, { cwd: customWsDir }));
+  }, { trustedWorkspaceRoots: [customWsDir] });
   assert.equal(dlvTrusted.ok, true);
   assert.ok(service.readDeliveryBinary(dlvTrusted.delivery.deliveryId).buffer.length > 500);
-  // 即使通过了其他受信任工作区，无 exec 且在白名单外的路径依然被拒绝
-  const dlvStillOutside = parseToolJson(await registered.get('forge_workbench_doc_deliver').execute({
-    docTitle: '仍越界路径',
-    templateName: 'V1.6',
-    docxPath: outsideDocx,
-  }, { cwd: customWsDir }));
-  assert.equal(dlvStillOutside.ok, false);
-  assert.equal(dlvStillOutside.code, 'INVALID_DELIVERABLE');
+  await assert.rejects(
+    async () => service.deliverDocument({ docTitle: '仍越界路径', templateName: 'V1.6', docxPath: outsideDocx }, { trustedWorkspaceRoots: [customWsDir] }),
+    (err) => err.code === 'INVALID_DELIVERABLE',
+  );
+
+  // 错误收敛与 JIT hint 测试：docgen_sync 缺参返回结构化 hint
+  const docgenErr = parseToolJson(await registered.get('forge_workbench_docgen_sync').execute({
+    action: 'upsert_chapter',
+    sessionId: 'non-existent',
+  }));
+  assert.equal(docgenErr.ok, false);
+  assert.ok(typeof docgenErr.hint === 'string' && docgenErr.hint.includes('chapterId'), 'docgen_sync 报错应携带 JIT action hint');
 
   // 错误收敛测试：读取不存在的需求不应抛错，返回脱敏 JSON
   const errOut = parseToolJson(await registered.get('forge_workbench_requirement_read').execute({
@@ -595,7 +586,7 @@ test('apply survives strict Cordis proxy throwing on uninjected properties and b
     }
   }
 
-  assert.equal(registeredTools.size, 15);
+  assert.equal(registeredTools.size, 14);
   assert.equal(registeredSkillProviders.length, 1);
   const asyncListed = await registeredSkillProviders[0].list();
   assert.equal(asyncListed[0].name, 'dop-req-docgen');

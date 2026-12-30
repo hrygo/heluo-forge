@@ -1,10 +1,10 @@
 /**
- * 需求域只读文档解析与内嵌图片隔离抽取引擎（`.docx` / `.pdf`）。
+ * 需求域只读文档解析与内嵌图片隔离抽取引擎（`.docx` / `.doc` / `.pdf`）。
  *
  * 严格安全与架构红线：
- *   1. 仅使用 Node.js 内置模块与同域 `./ooxml.mjs` 底座，零第三方依赖、零外部命令调用；
- *   2. 严禁未校验直读路径：拒绝符号链接、目录、含 NUL 路径、非 `.docx`/`.pdf` 扩展名、魔数不符及超体积文档（默认 20 MiB）；
- *   3. 检测到老旧 `.doc`（OLE2 魔数或 `.doc` 后缀）Fail-Closed 提示先调用宿主 `office_convert`；
+ *   1. 仅使用 Node.js 内置模块与同域 `./ooxml.mjs`、`./doc-ole2.mjs` 底座，零第三方依赖、零外部命令调用；
+ *   2. 严禁未校验直读路径：拒绝符号链接、目录、含 NUL 路径、非 `.docx`/`.doc`/`.pdf` 扩展名、魔数不符及超体积文档（默认 20 MiB）；
+ *   3. 原生解析老旧 `.doc`（标准 Word 97-2003 OLE2 Piece Table、RTF 与 HTML/WordML 伪装 `.doc`）；加密或损坏 `.doc` Fail-Closed 清晰提示；
  *   4. 提取的图片仅写入插件受控隔离临时目录，在 `runtime.onDispose` / `runtime.onConfigChange` 时全量删除。
  */
 import { Buffer } from 'node:buffer';
@@ -33,6 +33,7 @@ import {
   splitBodyTopLevelNodes,
 } from './ooxml.mjs';
 import { isWithinAllowedRoots, normalizeRootCompare } from './path-guard.mjs';
+import { parseLegacyDocBuffer, splitDocTextToSections } from './doc-ole2.mjs';
 
 export const DEFAULT_MAX_INSPECT_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_INSPECT_IMAGES = 24;
@@ -1427,6 +1428,88 @@ export function createDocInspector({
     };
   }
 
+  function inspectLegacyDoc(buffer, { extractImages, maxImagesCap }) {
+    const parsed = parseLegacyDocBuffer(buffer);
+    const rawSections = splitDocTextToSections(parsed.text);
+    const warnings = [];
+    if (parsed.subFormat === 'html-doc' || parsed.subFormat === 'wordml-doc') {
+      warnings.push(`检测到该 .doc 实际为 ${parsed.subFormat} 格式，已自动兼容提取正文与表格`);
+    } else if (parsed.subFormat === 'rtf-doc') {
+      warnings.push('检测到该 .doc 实际为 RTF 格式，已自动兼容提取中文正文');
+    }
+
+    let totalImageCount = 0;
+    let extractedImageCount = 0;
+    let unsupportedImageCount = 0;
+    let imagesTruncated = false;
+    const extractedImages = [];
+
+    for (const imgBuf of parsed.embeddedImages || []) {
+      totalImageCount += 1;
+      const info = detectImageInfo(imgBuf);
+      if (!info.readable) {
+        unsupportedImageCount += 1;
+        extractedImages.push({
+          index: totalImageCount,
+          sectionLabel: rawSections[0]?.sectionLabel || '文档正文',
+          format: 'unknown',
+          byteSize: imgBuf.length,
+          readableByVision: false,
+          extracted: false,
+          skippedReason: info.reason,
+        });
+        continue;
+      }
+      const baseMeta = {
+        index: totalImageCount,
+        sectionLabel: rawSections[0]?.sectionLabel || '文档正文',
+        format: info.format,
+        mimeType: info.mimeType,
+        widthPx: info.widthPx,
+        heightPx: info.heightPx,
+        byteSize: imgBuf.length,
+        readableByVision: true,
+      };
+      if (!extractImages) {
+        extractedImages.push({ ...baseMeta, extracted: false, skippedReason: 'extract_disabled' });
+      } else if (imgBuf.length > maxImageBytes) {
+        imagesTruncated = true;
+        extractedImages.push({ ...baseMeta, extracted: false, skippedReason: 'image_too_large' });
+      } else if (extractedImageCount >= maxImagesCap) {
+        imagesTruncated = true;
+        extractedImages.push({ ...baseMeta, extracted: false, skippedReason: 'max_images_exceeded' });
+      } else {
+        extractedImageCount += 1;
+        const savedPath = saveImageToStage(imgBuf, info.ext, extractedImageCount);
+        extractedImages.push({ ...baseMeta, extracted: true, filePath: savedPath });
+      }
+    }
+
+    const sections = rawSections.map((sec, idx) => {
+      const imgs = idx === 0 ? extractedImages : [];
+      return {
+        sectionIndex: idx + 1,
+        level: sec.level,
+        sectionLabel: sec.sectionLabel,
+        text: sec.text,
+        imageCount: imgs.length,
+        extractedCount: imgs.filter((im) => im.extracted).length,
+        unsupportedImageCount: imgs.filter((im) => !im.readableByVision).length,
+        images: imgs,
+      };
+    });
+
+    return {
+      format: 'doc',
+      sections,
+      totalImageCount,
+      extractedImageCount,
+      unsupportedImageCount,
+      imagesTruncated,
+      warnings,
+    };
+  }
+
   function applyTextBudget(sections, maxChars) {
     let remaining = maxChars;
     let textTruncated = false;
@@ -1545,28 +1628,33 @@ export function createDocInspector({
 
     const ext = extname(resolvedPath).toLowerCase();
     const isOle2 = buffer.length >= 8 && buffer.subarray(0, 8).equals(OLE2_MAGIC);
-    if (ext === '.doc' || isOle2) {
+
+    if (ext !== '.docx' && ext !== '.doc' && ext !== '.pdf') {
       throw new WorkbenchError(
         ERROR_CODES.BAD_REQUEST,
-        '检测到老旧二进制 .doc 格式，请先调用 office_convert 转换为 .docx 后再使用 forge_workbench_doc_inspect 解析文本与内嵌图片',
+        'forge_workbench_doc_inspect 仅支持 .docx、.doc 与 .pdf 文档；独立图片请调用 read_image，纯文本/Markdown 请调用 read',
       );
     }
 
-    if (ext !== '.docx' && ext !== '.pdf') {
-      throw new WorkbenchError(
-        ERROR_CODES.BAD_REQUEST,
-        'forge_workbench_doc_inspect 仅支持 .docx 与 .pdf 文档；独立图片请调用 read_image，纯文本/Markdown 请调用 read',
-      );
-    }
-
+    let effectiveKind = ext.slice(1); // 'docx' | 'doc' | 'pdf'
     if (ext === '.docx') {
-      if (buffer.length < 22 || buffer.readUInt32LE(0) !== ZIP_LOCAL_SIG) {
+      if (isOle2) {
+        // 兼容常见「旧版 OLE2 .doc 被人为改后缀为 .docx」的场景，直接原生解析
+        effectiveKind = 'doc';
+      } else if (buffer.length < 22 || buffer.readUInt32LE(0) !== ZIP_LOCAL_SIG) {
         throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '文件不是有效的 .docx（缺少 ZIP/PK 文件头）');
       }
-    } else {
+    } else if (ext === '.pdf') {
       const headLatin = buffer.subarray(0, Math.min(1024, buffer.length)).toString('latin1');
       if (!headLatin.includes('%PDF-')) {
         throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '文件不是有效的 .pdf（缺少 %PDF- 文件头）');
+      }
+    } else if (ext === '.doc') {
+      // 兼容少数「新版 OOXML .docx 被误命名为 .doc」的场景
+      if (buffer.length >= 22 && buffer.readUInt32LE(0) === ZIP_LOCAL_SIG) {
+        effectiveKind = 'docx';
+      } else {
+        effectiveKind = 'doc';
       }
     }
 
@@ -1577,9 +1665,11 @@ export function createDocInspector({
       ? Math.min(MAX_CHARS_LIMIT, Math.max(MIN_CHARS_LIMIT, rawMaxChars))
       : defaultMaxChars;
 
-    const rawResult = ext === '.docx'
+    const rawResult = effectiveKind === 'docx'
       ? inspectDocx(buffer, { extractImages: extractImages !== false, maxImagesCap })
-      : inspectPdf(buffer, { extractImages: extractImages !== false, maxImagesCap });
+      : (effectiveKind === 'doc'
+        ? inspectLegacyDoc(buffer, { extractImages: extractImages !== false, maxImagesCap })
+        : inspectPdf(buffer, { extractImages: extractImages !== false, maxImagesCap }));
 
     const { sections: cappedSections, textTruncated } = applyTextBudget(rawResult.sections, maxCharsCap);
     const { imageSummary, visionGuidance } = buildImageSummaryAndGuidance({

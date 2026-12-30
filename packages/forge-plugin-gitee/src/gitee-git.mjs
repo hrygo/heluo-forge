@@ -935,18 +935,17 @@ export function gitToolDefinitions(service, resolveCwd = async () => undefined) 
     {
       name: commit.tool,
       description:
-        '在本地工作区做一次提交：提交信息首行必须是 `[变更号] 描述`，变更号与 changeId 一致，描述不能为空。' +
-        '只提交已暂存的改动，不改写历史、不附加任何开关；返回提交 sha、当前分支与提交信息回读。',
+        '本地提交已暂存改动（不改写历史、无额外开关）：首行须为 [变更号] 描述且与 changeId 一致，返回 sha/branch 回读。',
       parameters: {
         type: 'object',
         properties: {
           changeId: {
             type: 'string',
-            description: '本变更的变更号（如 CHG-2026-0042）；必须与提交信息开头方括号内逐字一致。',
+            description: '变更号（须与首行 [变更号] 一致）',
           },
           message: {
             type: 'string',
-            description: '完整提交信息；首行形如 `[CHG-2026-0042] 修复登录超时`，正文可多行。',
+            description: '提交信息（首行 "[变更号] 说明"）',
           },
         },
         required: ['changeId', 'message'],
@@ -958,20 +957,19 @@ export function gitToolDefinitions(service, resolveCwd = async () => undefined) 
     {
       name: push.tool,
       description:
-        '把当前分支推送到远端：目标仓库必须是 owner/name，分支必须显式给出。默认未登记即拒绝，' +
-        '登记后仍需人工审批与 confirm{repo,object}；只推一个分支，不推标签、不强制、不删除远端分支。',
+        '受控远端写：推送指定本地分支至远端。默认未登记拒绝，须经审批与 confirm{repo,object}；只推单分支，不推标签、不强推、不删远端分支。',
       parameters: {
         type: 'object',
         properties: {
-          target: { type: 'string', description: '目标仓库 命名空间/仓库（支持嵌套组，如 osc/ard/ard-sdk；不含 #编号）。' },
-          branch: { type: 'string', description: '要推送的本地分支名。' },
-          remote: { type: 'string', description: '远端名，默认 origin。' },
-          changeId: { type: 'string', description: '关联变更号（可选，用于证据与台账关联）。' },
+          target: { type: 'string', description: '目标仓库 group/repo（不含 #编号）' },
+          branch: { type: 'string', description: '待推送本地分支名' },
+          remote: { type: 'string', description: '远端名（默认 origin）' },
+          changeId: { type: 'string', description: '关联变更号（可选）' },
           confirm: {
             type: 'object',
             properties: {
-              repo: { type: 'string', description: '与 target 逐字相同的仓库。' },
-              object: { type: 'string', description: '与 target 逐字相同的对象（推送时就是仓库本身）。' },
+              repo: { type: 'string', description: '同 target' },
+              object: { type: 'string', description: '同 target' },
             },
             required: ['repo', 'object'],
             additionalProperties: false,

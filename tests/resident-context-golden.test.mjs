@@ -164,4 +164,90 @@ describe('resident-context offline golden regression suite (>=15 contracts acros
     assert.notEqual(result.description, wait.description);
     assert.match(wait.description, /wait/iu);
   });
+
+  it('19. forge-plugin-devops: read vs aggregate vs controlled write preserve negative boundaries and typed schemas', () => {
+    const query = BY_NAME.get('forge_devops_query');
+    const context = BY_NAME.get('forge_devops_change_context');
+    const update = BY_NAME.get('forge_devops_change_update');
+    assert.ok(query && context && update);
+    assert.match(query.description, /Never writes/iu);
+    assert.match(context.description, /REPO_FACTS_EXTERNAL/u);
+    assert.match(update.description, /never retried/iu);
+    assert.deepEqual(update.parameters.properties.confirm.required, ['object']);
+    assert.equal(update.parameters.properties.confirm.additionalProperties, false);
+  });
+
+  it('20. forge-plugin-devops: forge_devops_artifact_write keeps typed data & meta without schema degradation', () => {
+    const artifact = BY_NAME.get('forge_devops_artifact_write');
+    assert.ok(artifact);
+    assert.equal(artifact.parameters.additionalProperties, false);
+    assert.equal(artifact.parameters.properties.data.type, 'object');
+    assert.deepEqual(
+      Object.keys(artifact.parameters.properties.data.properties).sort(),
+      ['criteria', 'findings', 'items'],
+    );
+    assert.equal(artifact.parameters.properties.data.additionalProperties, false);
+    assert.deepEqual(artifact.parameters.properties.meta.required, ['sourceType', 'sourceRevision']);
+    assert.match(artifact.description, /reject/iu);
+  });
+
+  it('21. Confused pair #5: forge_gitee_pr_read vs forge_gitee_pr_write preserve read-only vs controlled-write boundaries', () => {
+    const read = BY_NAME.get('forge_gitee_pr_read');
+    const write = BY_NAME.get('forge_gitee_pr_write');
+    assert.ok(read && write);
+    assert.match(read.description, /Never merges, closes or approves/iu);
+    assert.match(write.description, /受控写/u);
+    assert.match(write.description, /READBACK_PENDING/u);
+    assert.deepEqual(write.parameters.properties.confirm.required, ['repo', 'object']);
+    assert.equal(write.parameters.properties.closes.type, 'array');
+  });
+
+  it('22. Confused pair #6: forge_gitee_review_publish vs forge_gitee_review_record vs forge_gitee_delivery_gate keep anti-forgery & read-only judge boundaries', () => {
+    const publish = BY_NAME.get('forge_gitee_review_publish');
+    const record = BY_NAME.get('forge_gitee_review_record');
+    const gate = BY_NAME.get('forge_gitee_delivery_gate');
+    assert.ok(publish && record && gate);
+    assert.match(publish.description, /human/iu);
+    assert.match(record.description, /human/iu);
+    assert.match(gate.description, /executed=false/u);
+    assert.match(gate.parameters.properties.criteria.description, /取值\s*pass\|fail\|unknown/u);
+  });
+
+  it('23. Confused pair #7: forge_gitee_git_commit vs forge_gitee_git_push preserve local-only vs gated remote-push boundaries', () => {
+    const commit = BY_NAME.get('forge_gitee_git_commit');
+    const push = BY_NAME.get('forge_gitee_git_push');
+    assert.ok(commit && push);
+    assert.match(commit.description, /不改写历史/u);
+    assert.match(push.description, /不推标签|不强推/u);
+    assert.deepEqual(push.parameters.required, ['target', 'branch']);
+    assert.deepEqual(push.parameters.properties.confirm.required, ['repo', 'object']);
+  });
+
+  it('24. forge-plugin-devops-workbench: retired legacy single-step doc tools are not resident', () => {
+    for (const retired of ['forge_workbench_doc_render', 'forge_workbench_doc_deliver', 'forge_workbench_template_fetch']) {
+      assert.equal(BY_NAME.has(retired), false, `retired workbench tool must not be resident: ${retired}`);
+    }
+    assert.equal(describeWorkbench().tools.length, 14);
+  });
+
+  it('25. Confused pair #8: forge_workbench_docgen_sync vs forge_workbench_storygen_sync separate docgen from story split with no external write', () => {
+    const docgen = BY_NAME.get('forge_workbench_docgen_sync');
+    const storygen = BY_NAME.get('forge_workbench_storygen_sync');
+    assert.ok(docgen && storygen);
+    assert.notEqual(docgen.description, storygen.description);
+    assert.match(docgen.description, /Never writes to DOP\/RDP/iu);
+    assert.match(storygen.description, /NEVER creates stories in DOP/iu);
+    assert.equal(docgen.parameters.properties.action.type, 'string');
+    assert.equal(storygen.parameters.properties.action.type, 'string');
+    assert.notDeepEqual(docgen.parameters.properties.action.enum, storygen.parameters.properties.action.enum);
+  });
+
+  it('26. forge-plugin-devops-workbench: oa_req_propose keeps draft-first gate and kb_search avoids leaking internal routes', () => {
+    const oa = BY_NAME.get('forge_workbench_oa_req_propose');
+    const kb = BY_NAME.get('forge_workbench_kb_search');
+    assert.ok(oa && kb);
+    assert.deepEqual(oa.parameters.properties.mode.enum, ['draft', 'submit']);
+    assert.match(oa.description, /draft/iu);
+    assert.doesNotMatch(kb.description, /\/ekb\/api|\/rdp\/vpgatway|listPageByDocVer/u);
+  });
 });

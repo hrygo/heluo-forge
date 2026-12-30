@@ -243,8 +243,8 @@ export function createAttachmentStage({
         byteSize: binary.byteSize,
         needsDocConvert,
         hint: needsDocConvert
-          ? '检测到旧版 .doc（OLE2）文件，请先调用宿主 office_convert 工具转为 .docx 再读取完整内容。'
-          : '附件已就绪，可通过文件读取或 office 技能解析正文与表格。',
+          ? '旧版 .doc 附件已下载就绪，可直接调用 forge_workbench_doc_inspect 原生解析正文与表格（若遇密码加密或损坏再尝试宿主 office_convert / document_convert，严禁执行 shell 读取原始字节）。'
+          : '附件已就绪，可直接调用 forge_workbench_doc_inspect 解析正文、表格与内嵌图片。',
       };
     } finally {
       tracked.release();

@@ -131,7 +131,7 @@
 
 ## 5. DSH 插件高阶规范
 
-**新增或修改任何 `@heluo/forge-*` 插件前，必读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（`CORP-DSH-ENG-003`），按其适用规则与复核清单验证装配、状态所有权、准入、错误语义、详情页文案与结构判据。
+**新增或修改任何 `@heluo/forge-*` 插件前，必读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（`CORP-DSH-ENG-003`），按其适用规则与复核清单验证装配、状态所有权、准入、错误语义、详情页文案、跨新会话来源子页面定位（P13）与结构判据。
 
 ## 6. 敏感扫描与 Git 提交纪律
 

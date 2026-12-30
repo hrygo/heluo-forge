@@ -144,12 +144,25 @@ function reasonOf(error) {
  *
  * 两条分支的 message 都经 `failure-face` 脱敏，工具输出因此不携带本机路径（AC-2）。
  */
+const ARTIFACT_HINTS = Object.freeze({
+  ARTIFACT_ARGUMENT_MISMATCH:
+    'context/review/report 需传 body 且禁止传 data；clarify 仅传 data.findings；plan 仅传 data.criteria 与 data.items。',
+  ARTIFACT_CLARIFY_INVALID:
+    'findings[] 每项须含 {kind, question, basis, options[>=2], recommendation:{optionId,why}}；options[] 每项须含 {id,label,effect,pros[非空],cons[非空]}。',
+  ARTIFACT_PLAN_INVALID:
+    'criteria[] 至少 1 项（index 从 1 起）；items[] 每项含 {id,change,criterionIndex,verification[>=1]}，verification 项为 {kind:unit|integration|e2e|command|manual,command}；禁止带 stage/stages。',
+});
+
 function failureOf(action, error) {
   const detail = error?.detail;
   if (detail !== null && typeof detail === 'object' && detail.spawnFailed === true) {
     return json(toolFailureOf(action, error));
   }
-  return failure(action, reasonOf(error), failureMessageOf(error) || String(error ?? ''), machineEvidence(detail));
+  const reason = reasonOf(error);
+  const extra = machineEvidence(detail);
+  const hint = ARTIFACT_HINTS[reason];
+  const merged = hint === undefined ? extra : { ...(extra ?? {}), hint };
+  return failure(action, reason, failureMessageOf(error) || String(error ?? ''), merged);
 }
 
 /**
@@ -163,27 +176,24 @@ function queryTool(service) {
   return {
     name: QUERY_TOOL,
     description:
-      'Read-only DevOps query with two actions: change.read (one system change: the raw platform ' +
-      'record plus its normalized projection) and change.list (changes for the current DOP account; ' +
-      'requires an active enterprise IAM session; target @me only, with an optional status filter). ' +
-      'Returns the platform envelope with its source revision; ' +
-      'an exit code or free text alone is reported as unknown instead of success. Never writes to ' +
-      'the platform.',
+      'Read-only DevOps query: change.read (single change raw+projection) or change.list (current DOP user changes; ' +
+      'requires IAM session; target "@me" only, optional status). Returns envelope with source revision; missing ' +
+      'structured status reports unknown, never success. Never writes.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
           enum: [...QUERY_ACTIONS],
-          description: 'Read action (same identifiers as the policy catalog).',
+          description: 'Read action (matches policy catalog).',
         },
         target: {
           type: 'string',
-          description: `change.read: ${TARGET_HINT['change.read']}；change.list: ${TARGET_HINT['change.list']}`,
+          description: `change.read: change ID (e.g. CHG-2026-0042); change.list: "${SELF_TARGET}" only.`,
         },
         status: {
           type: 'string',
-          description: 'Only for change.list: platform status filter (lowercase token). Ignored by change.read.',
+          description: 'change.list only: lowercase status filter.',
         },
       },
       required: ['action', 'target'],
@@ -232,13 +242,11 @@ function contextTool(service) {
   return {
     name: 'forge_devops_change_context',
     description:
-      'Aggregate read (change.read): the system change record and its context card in one call. ' +
-      'Use forge_devops_query for raw or single-change facts; use this tool when you need the ' +
-      'rendered card that can be written as an artifact. Repository, Issue and PR facts are ' +
-      'provided by the Gitee tools (REPO_FACTS_EXTERNAL), not guessed here.',
+      'Aggregate read (change.read): change record + rendered context card in one call. Use forge_devops_query ' +
+      'for raw facts. Repo/Issue/PR facts belong to Gitee tools (REPO_FACTS_EXTERNAL), never guessed here.',
     parameters: {
       type: 'object',
-      properties: { target: { type: 'string', description: TARGET_HINT['change.read'] } },
+      properties: { target: { type: 'string', description: 'Change ID (e.g. CHG-2026-0042).' } },
       required: ['target'],
       additionalProperties: false,
     },
@@ -255,9 +263,9 @@ function contextTool(service) {
 
 const CONFIRM_SCHEMA = Object.freeze({
   type: 'object',
-  description: '写入确认：object 必须等于本次写回的变更号（模型自填不算数）',
+  description: 'Must match target verbatim.',
   properties: {
-    object: { type: 'string', description: '本次写回的变更号，例如 CHG-2026-0042' },
+    object: { type: 'string', description: 'Target change ID' },
   },
   required: ['object'],
   additionalProperties: false,
@@ -287,18 +295,16 @@ function changeUpdateTool(service) {
   return {
     name: 'forge_devops_change_update',
     description:
-      'Write analyzed change content back to the platform (change.clarification.write) via `change update`: ' +
-      'summary = title, description = description, aiAc = acceptance criteria. Requires confirm{object} ' +
-      'equal to target and a change already read in this session; default denied unless the profile ' +
-      'registers the action and a valid approval entry. Result is done/failed/unknown from a `change view` ' +
-      'readback — an exit code alone is never success, and unknown is never retried.',
+      'Controlled write (change.clarification.write) via dop change update. Requires confirm.object === target ' +
+      'and change read in this session; default denied without approval. Result is done/failed/unknown via ' +
+      'change view readback — exit code alone is never success; unknown is never retried.',
     parameters: {
       type: 'object',
       properties: {
-        target: { type: 'string', description: TARGET_HINT['change.read'] },
-        summary: { type: 'string', description: '标题（回写到变更 summary）' },
-        description: { type: 'string', description: '描述（回写到变更 description）' },
-        aiAc: { type: 'string', description: '验收标准（`--ai-ac`，平台可能以 HTML 包裹）' },
+        target: { type: 'string', description: 'Change ID (e.g. CHG-2026-0042).' },
+        summary: { type: 'string', description: 'Change title (summary)' },
+        description: { type: 'string', description: 'Change description' },
+        aiAc: { type: 'string', description: 'Acceptance criteria (--ai-ac)' },
         confirm: CONFIRM_SCHEMA,
       },
       required: ['target', 'confirm'],
@@ -336,56 +342,44 @@ function artifactWriteTool(service) {
   return {
     name: 'forge_devops_artifact_write',
     description:
-      'Write one requirement artifact under <repo>/.dsh-devops/<change>/ (context|clarify|plan|' +
-      'review|report.md) with a fixed six-field front matter. context/review/report require body ' +
-      'and reject data; clarify requires data.findings and no body; plan requires data.criteria/' +
-      'data.items and no body. Path escapes are rejected; review requires a commit and a model ' +
-      'name; report requires an evidence array. A rejected clarify/plan writes nothing and returns ' +
-      'the per-item problems/gaps to fix.',
+      'Write local artifact under <repo>/.dsh-devops/<change>/<kind>.md with 6-field front matter. ' +
+      'context/review/report require body (reject data); clarify requires data.findings (reject body); ' +
+      'plan requires data.criteria+items (reject body). Path escapes rejected; review needs commit+model; ' +
+      'report needs evidence[]. Rejected clarify/plan writes nothing and returns problems/gaps+hint.',
     parameters: {
       type: 'object',
       properties: {
-        repoRoot: { type: 'string', description: '目标仓库根目录（绝对或相对路径）' },
+        repoRoot: { type: 'string', description: 'Target repo root path' },
         kind: { type: 'string', enum: ['context', 'clarify', 'plan', 'review', 'report'] },
         body: {
           type: 'string',
-          description: 'Markdown 正文（不含 front matter）；clarify/plan 不传 body（正文由机检后的渲染生成）',
+          description: 'Markdown body (no front matter); forbidden for clarify/plan',
         },
         data: {
           type: 'object',
-          description: 'clarify 需 findings；plan 需 criteria/items；其余 kind 不接受 data',
+          description: 'clarify: findings[]; plan: criteria[]+items[]; forbidden for other kinds',
           properties: {
             findings: {
               type: 'array',
               items: {},
-              description:
-                'clarify 的逐条问题。每项 {kind, question, basis, options[], recommendation}：' +
-                'kind 取 acceptance / scope 即硬门禁；basis 是判定依据（与平台字段对得上，不能为空）；' +
-                'options 至少两项，每项 {label, effect, pros[], cons[]}——pros 与 cons 都必须非空；' +
-                'recommendation 为 {optionId, why}，optionId 必须是某个选项的 id。' +
-                '任一不满足则 ARTIFACT_CLARIFY_INVALID，修正项在返回的 problems 里逐条给出。',
+              description: 'clarify items [{kind, question, basis, options[>=2], recommendation}]; invalid -> problems+hint',
             },
             criteria: {
               type: 'array',
               items: {},
-              description:
-                'plan 的验收条件。每项 {index, ...}；index 从 1 开始，实现项的 criterionIndex 必须指向它。至少一条。',
+              description: 'plan acceptance criteria (>=1, 1-based index)',
             },
             items: {
               type: 'array',
               items: {},
-              description:
-                'plan 的实现项。每项 {id, change, criterionIndex, verification[]}：' +
-                'criterionIndex 必须命中 criteria；verification 至少一条 {kind, command}，' +
-                'kind 取 unit / integration / e2e / command / manual，command 不能为空。' +
-                '带 stage / stages 视为固定阶段模板，判不合格。缺口在返回的 gaps 里逐条给出。',
+              description: 'plan items [{id, change, criterionIndex, verification[]}]; no stage/stages; invalid -> gaps+hint',
             },
           },
           additionalProperties: false,
         },
         meta: {
           type: 'object',
-          description: '来源与证据：sourceType/sourceRevision 必填，review 需 commit+model，report 需 evidence[]',
+          description: 'Evidence metadata; review requires commit+model, report requires evidence[]',
           properties: {
             sourceType: { type: 'string', enum: ['mock', 'enterprise'] },
             sourceRevision: { type: 'string' },

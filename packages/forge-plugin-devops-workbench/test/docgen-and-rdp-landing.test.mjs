@@ -240,8 +240,8 @@ test('dop-req-docgen skill: registers new skill by default while legacy req-clar
   assert.equal(h.registered, true);
   assert.equal(h.skillName, 'dop-req-docgen');
   const list = await providers[0].list();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].name, 'dop-req-docgen');
+  assert.equal(list.length, 2);
+  assert.deepEqual(list.map((s) => s.name), ['dop-req-docgen', 'dop-story-split']);
   h.dispose();
 });
 
@@ -717,7 +717,7 @@ test('4步渐进工作区：需求分析/大纲示例表/重新生成预览替�
       ],
     });
     assert.equal(proposed.session.pendingRevisions['chapter:c1'].status, 'ready');
-    // 未点击替换前，原文必须保持不变
+    // 未点击替换前，用户手工编辑的原文必须保持不变（且不强加缩进）
     assert.equal(proposed.session.chapters[0].paragraphs[0], '旧版正文：待扩展量化说明。');
 
     const applied = await api.dispatch({
@@ -727,7 +727,7 @@ test('4步渐进工作区：需求分析/大纲示例表/重新生成预览替�
       rawBody: JSON.stringify({}),
     });
     assert.equal(applied.status, 200);
-    assert.equal(applied.body.session.chapters[0].paragraphs[0], '新版扩写正文：完整形成「告知—可算—可转存—可衡量」闭环。');
+    assert.equal(applied.body.session.chapters[0].paragraphs[0], '\u3000\u3000新版扩写正文：完整形成「告知—可算—可转存—可衡量」闭环。');
     assert.equal(applied.body.session.chapters[0].tables[0].headers.length, 3);
     assert.equal(applied.body.session.chapters[0].images[0].assetId, assetId, '替换正文后应无损保留原章节挂接图片');
     assert.equal(applied.body.session.pendingRevisions['chapter:c1'], undefined);
@@ -1196,6 +1196,258 @@ test('日志回归与 30 章大文档压测：干净 phase 枚举、嵌套 clari
     const afterRev = service.syncDocgenSession({ action: 'get_session', sessionId: sid }).session;
     assert.equal(afterRev.progress.lastUpdatedChapterId, 'ch-3-2');
     assert.ok(afterRev.progress.stepLabel.includes('已修订章节'), `修订已有章节不应误刷为首次完成，实际: ${afterRev.progress.stepLabel}`);
+  } finally {
+    service.dispose();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('防模型乱搜本地 image.png 回归：get_session 带 assetHint、泛文件名脱敏、displayWidthPx 持久化与 done=true 省去回读', async () => {
+  const { server } = createMockDopServer({ port: 0 });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const service = createWorkbenchService({
+    config: { apiBaseUrl: baseUrl, enabled: true },
+    getIam: () => createFakeIam('mock-dop-token'),
+  });
+  const api = createWorkbenchHttpApi(service, {
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+  });
+  const reqHeaders = { [WORKBENCH_REQUEST_HEADER]: '1' };
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+
+  try {
+    const created = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({ docTitle: '指标提醒_业务需求说明书', themeSummary: '日终指标阈值变动主动提醒' }),
+    });
+    const sid = created.body.session.sessionId;
+    const uploaded = service.uploadDocgenAsset(sid, {
+      buffer: tinyPng,
+      fileName: 'image.png',
+      mimeType: 'image/png',
+      caption: 'image.png',
+    });
+    const aid = uploaded.asset.assetId;
+
+    service.syncDocgenSession({
+      action: 'upsert_analysis_section',
+      sessionId: sid,
+      sectionId: 'ana-4',
+      heading: '4 关键约束与待确认项',
+      blocks: [
+        { type: 'paragraph', text: '须符合安全合规与审计要求。' },
+        { type: 'image', assetId: aid, caption: 'image.png', fileName: 'image.png', displayWidthPx: 265, widthScale: '50%' },
+      ],
+    });
+
+    const rawSess = service.syncDocgenSession({ action: 'get_session', sessionId: sid }).session;
+    const savedImg = rawSess.analysisSections.find((s) => s.id === 'ana-4')?.images?.[0];
+    assert.equal(savedImg?.displayWidthPx, 265, '后端应持久化保存用户缩放后的像素宽度 displayWidthPx');
+    assert.equal(savedImg?.widthScale, '50%', '后端应持久化保存缩放刻度 widthScale');
+
+    const syncTool = buildRequirementTools(service).find((t) => t.name === 'forge_workbench_docgen_sync');
+    const getToolJson = JSON.parse((await syncTool.execute({ action: 'get_session', sessionId: sid })).content[0].text);
+    assert.match(String(getToolJson.assetHint || ''), /Never call glob\/pwsh\/read_file/u, '存在图片资产时 get_session 必须附带禁搜本地磁盘提示');
+    const toolImg = getToolJson.session.analysisSections.find((s) => s.id === 'ana-4')?.images?.[0];
+    assert.equal(toolImg?.caption, '', 'get_session 返回模型前应剥离泛文件名 image.png 避免误导模型搜盘');
+
+    const toOutline = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions/${sid}/step-transition`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({ targetStep: 'outline' }),
+    });
+    assert.equal(toOutline.status, 200);
+    assert.ok(toOutline.body.prompt.includes('严禁调用 `glob`/`pwsh`/`bash`/`read_file`'), 'STEP 2→3 提示词必须明确禁止去本地磁盘查找图片');
+    assert.ok(!toOutline.body.prompt.includes('caption="image.png"'), '提示词中不得直接暴露 caption="image.png" 诱导搜盘');
+    assert.ok(toOutline.body.prompt.includes('严禁只留空表头或 1 行全空骨架'), 'STEP 2→3 大纲提示词必须要求预填真实业务表格内容，禁止空表壳');
+    assert.ok(toOutline.body.prompt.includes('3–5 条具体可审阅的业务要点'), 'STEP 2→3 大纲提示词必须要求写出可审阅修改的干货要点');
+
+    // 验证 STEP 3 即使传入 percent: 100，总进度条也严格锁定在 50% 以内，绝不提前报 100%
+    service.syncDocgenSession({
+      action: 'update_progress',
+      sessionId: sid,
+      phase: 'outline',
+      percent: 100,
+      stepLabel: '大纲已全部同步完成，请审阅',
+    });
+    const outlineProgSess = service.syncDocgenSession({ action: 'get_session', sessionId: sid }).session;
+    assert.equal(outlineProgSess.progress.percent, 50, 'STEP 3 构建大纲阶段总进度上限应锁定在 50%，初稿完成才为 100%');
+
+    const doneBatch = JSON.parse((await syncTool.execute({
+      action: 'append_outline_nodes',
+      sessionId: sid,
+      replace: true,
+      done: true,
+      outline: [{ id: 'sec-1', level: 1, heading: '1 业务理解', guidance: '说明目标' }],
+    })).content[0].text);
+    assert.match(String(doneBatch.nextHint || ''), /Do NOT call get_session again/u, '最后一批传 done=true 时应提示模型勿重复回读 get_session');
+  } finally {
+    service.dispose();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('分组父标题免水话自动收敛进度 + 需求文档图片缩放(50%/30%)精准映射至 Word OOXML wp:extent', async () => {
+  const { server } = createMockDopServer({ port: 0 });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const service = createWorkbenchService({
+    config: { apiBaseUrl: baseUrl, enabled: true },
+    getIam: () => createFakeIam('mock-dop-token'),
+  });
+  const api = createWorkbenchHttpApi(service, {
+    getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+  });
+  const reqHeaders = { [WORKBENCH_REQUEST_HEADER]: '1' };
+
+  // 构造 800x400 合法 PNG 头部（仅需 IHDR 宽高用于测试 OOXML extent 缩放）
+  const png800 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAyAAAAGQAQAAAABh5l4UAAAAAnRSTlMAAHaTzTgAAAAqSURBVHgB7cGBAAAAAMOg+VPf4ARVAQAAAAAAAAAAAAAAAAAAAAAAAAB8A3qAAAFzR4lGAAAAAElFTkSuQmCC',
+    'base64',
+  );
+
+  try {
+    const created = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({ docTitle: '精炼版_业务需求说明书', themeSummary: '验证父标题免水话与 Word 图片等比缩放' }),
+    });
+    const sid = created.body.session.sessionId;
+    const aid = service.uploadDocgenAsset(sid, {
+      buffer: png800,
+      fileName: 'flow.png',
+      mimeType: 'image/png',
+      caption: '核心业务流程图',
+    }).asset.assetId;
+
+    // 大纲：1 个一级分组父标题 + 2 个二级实质子节
+    service.syncDocgenSession({
+      action: 'append_outline_nodes',
+      sessionId: sid,
+      replace: true,
+      done: true,
+      outline: [
+        { id: 'sec-4', level: 1, heading: '4 核心功能需求', guidance: '分组标题' },
+        { id: 'sec-4-1', level: 2, heading: '4.1 订阅申请', guidance: '说明订阅入口与规则' },
+        { id: 'sec-4-2', level: 2, heading: '4.2 利率提醒触达', guidance: '说明触达频次与渠道' },
+      ],
+    });
+
+    // STEP 3 -> STEP 4 提示词必须标出父标题免写水话、禁止元叙述与 A-1 编号
+    const toDraft = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions/${sid}/step-transition`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({ targetStep: 'draft' }),
+    });
+    assert.equal(toDraft.status, 200);
+    assert.ok(toDraft.body.prompt.includes('4 核心功能需求 [分组父标题，跳过无需调 upsert_chapter 凑导读废话]'));
+    assert.ok(toDraft.body.prompt.includes('不要在每节前再重复调用 `update_progress`'));
+    assert.ok(toDraft.body.prompt.includes('严禁在正文中自创 `(待确认项 A-3)` 编号'));
+
+    // 模型只写 2 个实质子节（跳过 sec-4 父标题），进度应自动收敛为 3/3 且 activityState === 'idle'
+    service.syncDocgenSession({
+      action: 'upsert_chapter',
+      sessionId: sid,
+      chapterId: 'sec-4-1',
+      blocks: [
+        { type: 'paragraph', text: '用户在移动端门户发起订阅，默认每日单人最多 3 次，支持参数配置。' },
+        { type: 'image', assetId: aid, caption: '核心业务流程图', widthScale: '100%' },
+      ],
+    });
+    const midSess = service.syncDocgenSession({ action: 'get_session', sessionId: sid }).session;
+    assert.equal(midSess.progress.completedChapters, 1);
+    assert.equal(midSess.progress.activityState, 'running');
+
+    service.syncDocgenSession({
+      action: 'upsert_chapter',
+      sessionId: sid,
+      chapterId: 'sec-4-2',
+      paragraphs: ['挂牌利率变动审核通过后触发触达，22:00-08:00 免打扰，支持按业务参数配置。'],
+    });
+    const doneSess = service.syncDocgenSession({ action: 'get_session', sessionId: sid }).session;
+    assert.equal(doneSess.progress.completedChapters, 3, '全部子节完成后，分组父标题应自动计入完成进度');
+    assert.equal(doneSess.progress.percent, 100, '初稿全部章节生成完成后总进度应直接达到 100%（下载 Word 或保存需求平台均为后续可选交付）');
+    assert.equal(doneSess.progress.estimatedRemainingMs, 0);
+    assert.equal(doneSess.progress.activityState, 'idle', '全部子节完成后应自动收敛为 idle 停止同步态');
+    assert.equal(doneSess.chapters.find((c) => c.id === 'sec-4')?.status, 'done', '分组父标题不应残留待生成徽标');
+    assert.ok(
+      doneSess.chapters.find((c) => c.id === 'sec-4-2')?.paragraphs?.[0]?.startsWith('\u3000\u3000'),
+      'AI 生成的普通中文正文段落默认应在富文本内容中带 2 字符全角缩进，所见即所得且允许用户增删',
+    );
+
+    // 渲染 100% 尺寸 Word，精准提取正文 wb_docimg_1.png 的 wp:extent cx（避开封面 Logo）
+    const extractDocImgCx = (xml) => {
+      const m = /<wp:extent cx="(\d+)" cy="(\d+)"\/>[\s\S]{0,240}name="wb_docimg_1\.png"/u.exec(xml);
+      return m ? { cx: Number(m[1]), cy: Number(m[2]) } : null;
+    };
+    const render100 = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions/${sid}/render`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({}),
+    });
+    assert.equal(render100.status, 200);
+    const xml100 = extractZipEntry(service.readDeliveryBinary(render100.body.delivery.deliveryId).buffer, 'word/document.xml').toString('utf8');
+    assert.ok(xml100.includes('核心功能需求'), 'Word 渲染必须完整保留一级分组标题');
+    assert.ok(xml100.includes('<w:ind w:firstLineChars="200" w:firstLine="420"/>'), '带 2 字符全角缩进的正文导出 Word 应精准映射为 2 字符首行缩进');
+    const ext100 = extractDocImgCx(xml100);
+    assert.ok(ext100 && ext100.cx > 0, 'Word 必须包含正文内嵌图片 wb_docimg_1.png 的 wp:extent');
+
+    // 验证用户手动删掉 2 字符缩进或增加到 4 字符缩进后，导出 Word 严格忠实所见即所得（不强加缩进）
+    service.syncDocgenSession({
+      action: 'upsert_chapter',
+      sessionId: sid,
+      chapterId: 'sec-4-2',
+      manualEdit: true,
+      paragraphs: ['无缩进顶格段落：用户手动删掉了首行缩进。', '\u3000\u3000\u3000\u3000四字符缩进段落：用户手动增加了缩进。'],
+    });
+    const renderCustomIndent = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions/${sid}/render`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({}),
+    });
+    assert.equal(renderCustomIndent.status, 200);
+    const xmlCustom = extractZipEntry(service.readDeliveryBinary(renderCustomIndent.body.delivery.deliveryId).buffer, 'word/document.xml').toString('utf8');
+    const noIndentMatch = /<w:p>([\s\S]{0,400})无缩进顶格段落/u.exec(xmlCustom);
+    assert.ok(noIndentMatch && !noIndentMatch[1].includes('<w:ind '), '用户手动删掉缩进的段落导出 Word 必须零缩进，绝不强行补缩进');
+    assert.ok(xmlCustom.includes('<w:ind w:firstLineChars="400" w:firstLine="840"/>'), '用户手动增加到 4 字符缩进的段落导出 Word 必须精准映射为 4 字符缩进');
+
+    // 将同一张图在画布中缩放到 50% 后重新渲染 Word，验证 cx 精确减半
+    service.syncDocgenSession({
+      action: 'upsert_chapter',
+      sessionId: sid,
+      chapterId: 'sec-4-1',
+      manualEdit: true,
+      blocks: [
+        { type: 'paragraph', text: '用户在移动端门户发起订阅，默认每日单人最多 3 次，支持参数配置。' },
+        { type: 'image', assetId: aid, caption: '核心业务流程图', displayWidthPx: 265, widthScale: '50%' },
+      ],
+    });
+    const render50 = await api.dispatch({
+      method: 'POST',
+      pathname: `${WORKBENCH_API_PREFIX}/docgen/sessions/${sid}/render`,
+      headers: reqHeaders,
+      rawBody: JSON.stringify({}),
+    });
+    assert.equal(render50.status, 200);
+    const xml50 = extractZipEntry(service.readDeliveryBinary(render50.body.delivery.deliveryId).buffer, 'word/document.xml').toString('utf8');
+    const ext50 = extractDocImgCx(xml50);
+    assert.ok(ext50 && ext50.cx > 0);
+    assert.equal(ext50.cx, Math.round(ext100.cx * 0.5), '画布缩放为 50% 后，导出 Word 的图片宽度 cx 必须精确缩小一半');
   } finally {
     service.dispose();
     await new Promise((r) => server.close(r));

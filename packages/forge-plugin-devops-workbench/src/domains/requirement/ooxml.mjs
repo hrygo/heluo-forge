@@ -610,6 +610,25 @@ function buildKeepNextCenteredPPr(basePPrXml = '') {
   return `<w:pPr>${clean}<w:keepNext/><w:jc w:val="center"/></w:pPr>`;
 }
 
+/**
+ * 根据富文本段落实际保留的全角缩进字符数（indentChars）生成 OOXML 原生首行缩进，
+ * 做到富文本所见即所得：有几格缩进导出几格，用户删除缩进则导出零缩进。
+ */
+function buildIndentedBodyPPr(basePPrXml = '', indentChars = 2) {
+  const n = Math.min(8, Math.max(0, Math.round(Number(indentChars) || 0)));
+  if (n <= 0) return String(basePPrXml ?? '');
+  const clean = String(basePPrXml ?? '')
+    .replace(/^<w:pPr\b[^>]*>/u, '')
+    .replace(/<\/w:pPr>$/u, '')
+    .replace(/<w:ind\b[^>]*\/>/gu, '')
+    .replace(/<w:ind\b[^>]*>[\s\S]*?<\/w:ind>/gu, '');
+  const indXml = `<w:ind w:firstLineChars="${n * 100}" w:firstLine="${n * 210}"/>`;
+  if (/<w:jc\b/u.test(clean)) {
+    return `<w:pPr>${clean.replace(/(?=<w:jc\b)/u, indXml)}</w:pPr>`;
+  }
+  return `<w:pPr>${clean}${indXml}</w:pPr>`;
+}
+
 function allocateGridSpans(totalCols, itemCount) {
   const n = Math.max(1, itemCount);
   const base = Math.floor(totalCols / n);
@@ -2534,10 +2553,14 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
   const renderParagraphText = (rawPara) => {
     const replacedPara = replaceBodyPlaceholders(rawPara, contentModel);
     for (const line of replacedPara.split(/\r?\n/u)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      renderedBodyParts.push(buildParagraphXml(trimmed, 'BodyText', {
-        pPrXml: profile.bodyPPr,
+      if (!line.trim()) continue;
+      const cleanLine = line.replace(/^[ \t]+/u, '').replace(/[ \t\u3000]+$/u, '');
+      const indentMatch = /^(\u3000+)([\s\S]*)$/u.exec(cleanLine);
+      const indentChars = indentMatch ? indentMatch[1].length : 0;
+      const bodyText = (indentMatch ? indentMatch[2] : cleanLine).replace(/^[ \t]+/u, '');
+      if (!bodyText) continue;
+      renderedBodyParts.push(buildParagraphXml(bodyText, 'BodyText', {
+        pPrXml: indentChars > 0 ? buildIndentedBodyPPr(profile.bodyPPr, indentChars) : profile.bodyPPr,
         rPrXml: profile.bodyRPr,
         parseInlineBold: true,
       }));
@@ -2601,7 +2624,15 @@ export function renderDocxFromTemplate(templateBuffer, contentModel, { maxOutput
     const mediaName = `wb_docimg_${imageCount}.${ext}`;
     const wPx = Math.max(1, Number(rawImg.widthPx) || 800);
     const hPx = Math.max(1, Number(rawImg.heightPx) || 450);
-    let cx = Math.min(maxImgWidthEmu, Math.round(wPx * 9525));
+    const fullCx = Math.min(maxImgWidthEmu, Math.round(wPx * 9525));
+    const scaleMatch = /^(30|50|100)%$/u.exec(String(rawImg.widthScale || rawImg.widthPct || '').trim());
+    const displayWPx = Math.round(Number(rawImg.displayWidthPx) || 0);
+    let cx = fullCx;
+    if (scaleMatch) {
+      cx = Math.max(914400, Math.round(fullCx * (Number(scaleMatch[1]) / 100)));
+    } else if (displayWPx >= 24) {
+      cx = Math.max(914400, Math.min(maxImgWidthEmu, Math.round(displayWPx * 9525)));
+    }
     let cy = Math.round((cx * hPx) / wPx);
     if (cy > maxImgHeightEmu) {
       cy = maxImgHeightEmu;

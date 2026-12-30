@@ -789,6 +789,8 @@ test('装配：artifact_write 的 data 经真实 service 落盘，body/data 互�
     assert.equal(mismatch.ok, false);
     assert.equal(mismatch.reason, 'ARTIFACT_ARGUMENT_MISMATCH');
     assert.equal(mismatch.next_action, 'fix-arguments', '参数互斥是可修正的：下一步改参数，而不是找管理员');
+    assert.equal(typeof mismatch.hint, 'string', '参数互斥必须附带 JIT hint 指引 body/data 互斥规则');
+    assert.ok(mismatch.hint.length > 0);
 
     // clarify 机检不通过：信封必须把逐条 problems 带回，否则调用方无从修正（只回一句"未通过机检"
     // 等于把可自动纠正的错误变成必须读源码的错误）。
@@ -819,6 +821,7 @@ test('装配：artifact_write 的 data 经真实 service 落盘，body/data 互�
       '每条 problems 都要有可定位的 rule（pros 空、cons 空、零选项…）',
     );
     assert.equal(typeof badClarify.detail, 'string', 'detail 仍是字符串：卡片与 report 按字符串读，不混对象');
+    assert.match(badClarify.hint, /findings\[\]/u, 'clarify 机检失败必须附带 JIT hint 说明 findings 必填字段');
 
     // clarify：data.findings 经机检后渲染落盘（正文不是调用方给的）。
     const clarify = parse(
@@ -871,6 +874,7 @@ test('装配：artifact_write 的 data 经真实 service 落盘，body/data 互�
       '每条 gaps 带原因与验收条件定位',
     );
     assert.equal(typeof plan.detail, 'string', 'detail 仍是字符串：卡片与 report 按字符串读，不混对象');
+    assert.match(plan.hint, /criteria\[\]/u, 'plan 机检失败必须附带 JIT hint 说明 criteria/items 必填字段');
   } finally {
     rmSync(repoRoot, { recursive: true, force: true });
   }
