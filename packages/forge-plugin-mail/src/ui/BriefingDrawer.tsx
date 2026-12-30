@@ -24,6 +24,126 @@ interface BriefingHistoryItem {
   createdAt: string;
 }
 
+interface BriefingGroupMessage {
+  mail_index?: number;
+  id: string;
+  folderId: string;
+  subject?: string;
+  summary?: string;
+  level?: 'P0' | 'P1' | 'P2';
+  risk?: string | null;
+  evidence_gaps?: string[];
+}
+
+interface BriefingGroupsRecord {
+  P0?: BriefingGroupMessage[];
+  P1?: BriefingGroupMessage[];
+  P2?: BriefingGroupMessage[];
+}
+
+interface LegacyBriefingGroup {
+  key?: string;
+  label?: string;
+  count?: number;
+  items?: Array<{ title?: string; subject?: string }>;
+}
+
+interface BriefingConnection {
+  topic?: string;
+  note?: string;
+  mail_indices?: number[];
+}
+
+interface NormalizedBriefingGroup {
+  key: string;
+  level: 'P0' | 'P1' | 'P2' | null;
+  label: string;
+  count: number;
+  items: BriefingGroupMessage[];
+}
+
+interface NormalizedBriefingConnection {
+  topic: string;
+  note: string;
+  mail_indices: number[];
+}
+
+const BRIEFING_LEVELS: readonly ('P0' | 'P1' | 'P2')[] = ['P0', 'P1', 'P2'];
+
+export function normalizeBriefingGroups(
+  groups: BriefingGroupsRecord | LegacyBriefingGroup[] | null | undefined,
+): NormalizedBriefingGroup[] {
+  if (!groups) return [];
+  if (Array.isArray(groups)) {
+    return groups
+      .filter((g): g is LegacyBriefingGroup => Boolean(g && typeof g === 'object'))
+      .map((g, idx) => {
+        const items: BriefingGroupMessage[] = Array.isArray(g.items)
+          ? g.items.map((item, itemIdx) => ({
+            id: `${String(g.key ?? idx)}_${itemIdx}`,
+            folderId: '',
+            subject: typeof item?.subject === 'string'
+              ? item.subject
+              : (typeof item?.title === 'string' ? item.title : '（无主题）'),
+          }))
+          : [];
+        return {
+          key: String(g.key ?? `legacy_${idx}`),
+          level: null,
+          label: typeof g.label === 'string' && g.label.trim() ? g.label.trim() : '主题分组',
+          count: typeof g.count === 'number' && Number.isFinite(g.count) ? g.count : items.length,
+          items,
+        };
+      })
+      .filter((g) => g.count > 0 || g.items.length > 0);
+  }
+  if (typeof groups !== 'object') return [];
+  const out: NormalizedBriefingGroup[] = [];
+  for (const level of BRIEFING_LEVELS) {
+    const rawItems = groups[level];
+    if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
+    const items = rawItems.filter(
+      (item): item is BriefingGroupMessage => Boolean(item && typeof item === 'object' && typeof item.id === 'string'),
+    );
+    if (items.length === 0) continue;
+    out.push({
+      key: level,
+      level,
+      label: formatPriorityLabel(level),
+      count: items.length,
+      items,
+    });
+  }
+  return out;
+}
+
+export function normalizeBriefingConnections(
+  connections: BriefingConnection[] | null | undefined,
+): NormalizedBriefingConnection[] {
+  if (!Array.isArray(connections)) return [];
+  const out: NormalizedBriefingConnection[] = [];
+  for (const conn of connections) {
+    if (!conn || typeof conn !== 'object') continue;
+    const topic = typeof conn.topic === 'string' ? conn.topic.trim() : '';
+    const note = typeof conn.note === 'string' ? conn.note.trim() : '';
+    const seen = new Set<number>();
+    const mailIndices: number[] = [];
+    if (Array.isArray(conn.mail_indices)) {
+      for (const rawIdx of conn.mail_indices) {
+        const num = Number(rawIdx);
+        if (Number.isSafeInteger(num) && num >= 0 && !seen.has(num)) {
+          seen.add(num);
+          mailIndices.push(num);
+        }
+      }
+      mailIndices.sort((a, b) => a - b);
+    }
+    if (!topic && !note && mailIndices.length === 0) continue;
+    out.push({ topic, note, mail_indices: mailIndices });
+  }
+  return out;
+}
+
 interface BriefingPreview {
   runId?: string;
   reportDate?: string;
@@ -42,8 +162,8 @@ interface BriefingPreview {
   };
   promotedP2Risks: Array<{ id: string; folderId: string; subject: string; risk: string }>;
   actions: BriefingAction[];
-  groups?: Array<{ key?: string; label?: string; count?: number; items?: Array<{ title?: string; subject?: string }> }>;
-  connections?: Array<{ label?: string; summary?: string }>;
+  groups?: BriefingGroupsRecord | LegacyBriefingGroup[];
+  connections?: BriefingConnection[];
   outstandingCommitments?: MailCommitmentItem[];
 }
 
@@ -445,25 +565,97 @@ export function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWait
                 </ul>
               )}
             </section>
-            {(Array.isArray(data.groups) && data.groups.length > 0) || (Array.isArray(data.connections) && data.connections.length > 0) ? (
-              <details className="fmail-diag-drawer">
-                <summary className="fmail-diag-summary">查看主题分组与跨邮件关联</summary>
-                <div className="fmail-diag-body">
-                  {(data.groups ?? []).map((g, idx) => (
-                    <div key={g.key ?? idx} className="fmail-diag-row">
-                      <span>{g.label ?? '主题分组'}</span>
-                      <span>{typeof g.count === 'number' ? `${g.count} 封` : `${(g.items ?? []).length} 项`}</span>
-                    </div>
-                  ))}
-                  {(data.connections ?? []).map((c, idx) => (
-                    <div key={idx} className="fmail-diag-row">
-                      <span>{c.label ?? '关联'}</span>
-                      <span>{c.summary ?? ''}</span>
-                    </div>
-                  ))}
-                </div>
-              </details>
-            ) : null}
+            {(() => {
+              const normalizedGroups = normalizeBriefingGroups(data.groups);
+              const normalizedConnections = normalizeBriefingConnections(data.connections);
+              const hasGroupedMessages = normalizedGroups.some((g) => g.items.length > 0 || g.count > 0);
+              if (!hasGroupedMessages && normalizedConnections.length === 0) return null;
+              const mailByIndex = new Map<number, BriefingGroupMessage>();
+              for (const group of normalizedGroups) {
+                for (const item of group.items) {
+                  if (typeof item.mail_index === 'number' && Number.isSafeInteger(item.mail_index) && item.mail_index >= 0) {
+                    mailByIndex.set(item.mail_index, item);
+                  }
+                }
+              }
+              return (
+                <details className="fmail-diag-drawer" data-testid="fmail-briefing-groups-connections">
+                  <summary className="fmail-diag-summary">查看主题分组与跨邮件关联</summary>
+                  <div className="fmail-diag-body">
+                    {normalizedGroups.map((group) => (
+                      <div key={group.key} className="fmail-wb-card">
+                        <div className="fmail-diag-row">
+                          <span>
+                            {group.level ? (
+                              <span className="fmail-prio-badge" data-prio={group.level}>{group.label}</span>
+                            ) : (
+                              group.label
+                            )}
+                          </span>
+                          <span>{group.count} 封</span>
+                        </div>
+                        {group.items.length > 0 ? (
+                          <ul className="fmail-wb-list" role="list">
+                            {group.items.slice(0, 5).map((item) => (
+                              <li key={`${group.key}:${item.id}`} className="fmail-wb-item">
+                                <div className="fmail-wb-item-main">
+                                  <span className="fmail-wb-item-title">{item.subject || '（无主题）'}</span>
+                                  {item.risk ? <span className="fmail-wb-item-meta">{item.risk}</span> : null}
+                                </div>
+                                {item.folderId ? (
+                                  <button
+                                    type="button"
+                                    className="fmail-btn fmail-btn-compact"
+                                    onClick={() => onOpenMessage(item.folderId, item.id)}
+                                  >
+                                    查看原邮件
+                                  </button>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {group.items.length > 5 ? (
+                          <p className="fmail-wb-item-meta">其余 {group.items.length - 5} 封</p>
+                        ) : null}
+                      </div>
+                    ))}
+                    {normalizedConnections.map((conn, idx) => {
+                      const resolvedMessages = conn.mail_indices
+                        .map((mailIdx) => mailByIndex.get(mailIdx))
+                        .filter((msg): msg is BriefingGroupMessage => Boolean(msg && msg.folderId));
+                      return (
+                        <div key={`conn:${idx}`} className="fmail-wb-card">
+                          <div className="fmail-diag-row">
+                            <span>{conn.topic || '跨邮件关联'}</span>
+                            <span>
+                              {[
+                                conn.note,
+                                conn.mail_indices.length > 0 ? `涉及 ${conn.mail_indices.length} 封` : '',
+                              ].filter(Boolean).join(' · ')}
+                            </span>
+                          </div>
+                          {resolvedMessages.length > 0 ? (
+                            <div className="fmail-batch-actions">
+                              {resolvedMessages.slice(0, 4).map((msg) => (
+                                <button
+                                  key={`conn-msg:${idx}:${msg.id}`}
+                                  type="button"
+                                  className="fmail-btn fmail-btn-compact"
+                                  onClick={() => onOpenMessage(msg.folderId, msg.id)}
+                                >
+                                  {msg.subject || '查看原邮件'}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </details>
+              );
+            })()}
           </>
         ) : null}
 

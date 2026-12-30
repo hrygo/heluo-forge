@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { buildDeterministicBriefing } from '../../src/domain/briefing-prep.mjs';
 import {
+  attentionRank,
   computeReportSignals,
   extractPromotedP2Risks,
   isValidCalendarDate,
@@ -175,6 +176,29 @@ test('briefing-prep short-circuits empty window, excludes spam/unknown, and feed
     assert.equal(today.counts.cachedInboxUnread, 2);
     assert.equal(today.focusMessages.length, 1);
     assert.equal(today.focusMessages[0].priority, 'P0');
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('M10-02: attentionRank ranks risk < evidence_gaps/unknown < regular and orders briefing groups', () => {
+  assert.equal(attentionRank({ risk: '逾期风险', evidence_gaps: [], action_state: 'pending' }), 0);
+  assert.equal(attentionRank({ risk: '', evidence_gaps: ['尚未回复或标记处理'], action_state: 'pending' }), 1);
+  assert.equal(attentionRank({ risk: '', evidence_gaps: [], action_state: 'unknown' }), 1);
+  assert.equal(attentionRank({ risk: '', evidence_gaps: [], action_state: 'pending' }), 2);
+
+  const db = setupDb();
+  const nowMs = Date.parse('2026-12-28T10:00:00.000Z');
+  try {
+    // m_reg: read P0 (rank 2), m_gap: unread P0 (rank 1), m_risk: read P0 with risk keyword (rank 0)
+    insertMsg(db, { id: 'm_reg', seq: 1, subject: '常规评审确认', bodyText: '请确认会议时间', priority: 'P0', receivedAt: '2026-12-28T09:50:00.000Z' });
+    db.prepare("UPDATE mail_message SET is_read = 1 WHERE account_id = 'acc_1' AND message_id = 'm_reg'").run();
+    insertMsg(db, { id: 'm_gap', seq: 2, subject: '未读待办审批', bodyText: '请审批立项单', priority: 'P0', receivedAt: '2026-12-28T09:40:00.000Z' });
+    insertMsg(db, { id: 'm_risk', seq: 3, subject: '上线故障处理', bodyText: '存在逾期风险', priority: 'P0', receivedAt: '2026-12-28T09:30:00.000Z' });
+    db.prepare("UPDATE mail_message SET is_read = 1 WHERE account_id = 'acc_1' AND message_id = 'm_risk'").run();
+
+    const briefing = buildDeterministicBriefing(db, { accountId: 'acc_1', sinceHours: 24, nowMs });
+    assert.deepEqual(briefing.groups.P0.map((m) => m.id), ['m_risk', 'm_gap', 'm_reg']);
   } finally {
     closeMailDatabase(db);
   }

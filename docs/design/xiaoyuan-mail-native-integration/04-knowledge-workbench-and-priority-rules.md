@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040D |
 | 文档名称 | 模块 4：今日工作台、邮件待办与 2-Pane 知识／附件／规则工作台（Stage 3） |
-| 版本 | V1.0.2 |
+| 版本 | V1.0.3 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -85,7 +85,7 @@
 - **草稿附件原子暂存（`mail_draft_attachment`，表结构见[模块 9](09-sqlite-data-model.md)）**：写信工作台支持本地附件上传暂存与 SHA-256 `draftDigest` 绑定；修改附件或正文即令旧发送确认单失效；`SendGate` 发送前复核附件状态、大小上限及共享 DLP 附件名/文本扫描结果，任一失效即阻断投递。
 - **安全预览白名单（`src/domain/attachment-preview.mjs`；具体体积上限见[模块 8](08-v1-implementation-contract.md) 与[实测记录](../verification/forge-plugin-mail.md)）**：
   - 允许内联预览：安全位图（`png`/`jpeg`/`webp`/`gif`/`bmp`/`avif`）、`application/pdf` 及纯文本类格式；通过魔数嗅探（`sniffBinaryMime`）校验二进制类型，**严禁 `image/svg+xml`、`text/html`、`application/xhtml+xml` 内联预览或执行**。
-  - 后续独立增量：本机静默流式落盘存储库、单账号配额 LRU 与系统文件动作由 `#1408` 跟踪；Office（DOCX/XLSX/PPTX）/CSV/Markdown 只读预览与多附件 ZIP 打包下载由 `#1407` 跟踪。
+  - 本机静默流式落盘存储库、单账号配额 LRU 与系统文件动作（`#1408`）以及 Office（DOCX/XLSX/PPTX）/CSV/Markdown 只读预览与多附件 ZIP 打包下载（`#1407`）均已合入 `main`（实施契约见[模块 8](08-v1-implementation-contract.md)）。
 
 ## 5. 统一本地检索（`mail_message_fts`）
 
@@ -126,15 +126,15 @@
 | 编号 | 验收维度 | 可判定通过标准 | 当前状态 |
 | --- | --- | --- | --- |
 | `M4-01` | 今日工作台、承诺与 15 秒撤销 | `spam_state !== 'clean'` 不进入高优与概览；三视图互斥；代回不自动确认；超过 15 秒撤销返回 `STALE_REVISION` | 离线单测通过；企业实机待验 |
-| `M4-02` | 待办锚点、IME 与并发 | IME 组合态 `Enter` 不提交；`expectedVersion` 冲突返回 `409`；`lifecycleBucket` 与日期校验严格 | 实现已核对；待办版本与日期校验、`GlobalSearchModal` IME 已单测，`TodosPanel` IME Enter 未单测覆盖；桌面宿主待验 |
-| `M4-03` | 知识生命周期与安全 | 仅 `confirmed` 卡片面向 AI 检索；流转均校验 `expectedVersion`；纯文本渲染零 HTML 注入 | 实现已核对；生命周期与纯文本渲染已单测，`draft` 知识卡片不入检索断言未覆盖；企业实机待验 |
-| `M4-04` | 附件不透明引用与隔离 | 零磁盘路径参数；非 `clean` 禁预览/下载/引用；SVG/HTML 禁内联；`draftDigest` 绑定发前复核 | 离线单测通过；企业实机待验（`#1408`/`#1407` 独立跟进） |
-| `M4-05` | 优先级规则与历史重算 | 覆盖 `fixed` → 默认 → `watch` 顺序、`P0 inTo` 守卫、Dry-Run 与单事务回滚回执 | 实现已核对；规则顺序、`P0 inTo` 与 Dry-Run/应用已单测，事务异常回滚故障注入未覆盖；企业实机待验 |
+| `M4-02` | 待办锚点、IME 与并发 | IME 组合态 `Enter` 不提交；`expectedVersion` 冲突返回 `409`；`lifecycleBucket` 与日期校验严格 | 离线单测通过（含 `TodosPanel` 与 `GlobalSearchModal` IME `Enter` 防提交）；桌面宿主待验 |
+| `M4-03` | 知识生命周期与安全 | 仅 `confirmed` 卡片面向 AI 检索；流转均校验 `expectedVersion`；纯文本渲染零 HTML 注入 | 离线单测通过（含 `confirmedKnowledgeOnly` 排除 `draft`/`archived`）；企业实机待验 |
+| `M4-04` | 附件不透明引用与隔离 | 零磁盘路径参数；非 `clean` 禁预览/下载/引用；SVG/HTML 禁内联；`draftDigest` 绑定发前复核 | 离线单测通过；企业实机待验 |
+| `M4-05` | 优先级规则与历史重算 | 覆盖 `fixed` → 默认 → `watch` 顺序、`P0 inTo` 守卫、Dry-Run 与单事务回滚回执 | 离线单测通过（含 SQLite 触发器故障注入回滚断言）；企业实机待验 |
 | `M4-06` | 本地检索与容器边界 | `/` 不劫持宿主 `⌘K`；FTS5/LIKE 均隔离非 `clean`；NFKC 与内联语法生效；Bidi 剥离摘要 | 离线单测通过；目标机与企业真实大邮箱 `FTS5` 待验 |
 
 ### 待确认表
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040D-Q1` | 锁定 `.dsh-version` 及目标升级运行态下 `node:sqlite` `ENABLE_FTS5` + `trigram` 的可复跑探针入库（PR `#1429`）与企业真实大邮箱检索耗时核验 | DSH 平台组 | 企业默认启用切换前 |
+| `040D-Q1` | 锁定 `.dsh-version` 及目标升级运行态下 `node:sqlite` `ENABLE_FTS5` + `trigram` 核验（可复跑探针脚本 `scripts/probe/run-mail-m0b-probe.mjs` 已随 `#1429` 入库）与企业真实大邮箱检索耗时核验 | DSH 平台组 | 企业默认启用切换前 |
 | `040D-Q2` | 本机附件缓存配额上限、附件内容 DLP 覆盖范围与病毒扫描接入要求（联动 `#1408`） | 安全合规组 / 平台组 | 企业全员放量前 |

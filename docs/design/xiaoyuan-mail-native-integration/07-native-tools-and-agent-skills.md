@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040G |
 | 文档名称 | 模块 7：DSH 原生工具集、随包 Agent Skill 与 Zy-Mail CLI 剪裁（Stage 4） |
-| 版本 | V1.0.1 |
+| 版本 | V1.0.2 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -103,10 +103,10 @@
 
 | 门禁 ID | 验证项 | 可判定断言 | 当前状态 |
 | --- | --- | --- | --- |
-| `M7-01` | 7 工具注册与物理隔离 | 恰好注册 `MAIL_TOOL_NAMES` 的 7 个只读工具，零写/发/撤回/OAB 批量导出工具；模块不导入发送审批与撤回执行器 | 实现已核对；7 工具注册与零写工具已单测，不导入发送/撤回执行器无自动化守卫测试；桌面宿主待验 |
-| `M7-02` | 零前置引导与卡片元数据 | 未登录/过期/错绑返回 `needs_user_action` + `mail-auth-required`；7 类 `presentationMeta.kind` 完整对齐 | 实现已核对；未登录引导与 `mail-briefing`/`mail-context`/`mail-todos`/`mail-knowledge` 4 类渲染已单测，`mail-status`/`mail-today`/`mail-search` 3 类渲染单测未覆盖；桌面宿主待验 |
+| `M7-01` | 7 工具注册与物理隔离 | 恰好注册 `MAIL_TOOL_NAMES` 的 7 个只读工具，零写/发/撤回/OAB 批量导出工具；模块不导入发送审批与撤回执行器 | 离线单测与静态隔离守卫通过（`architecture-guards.test.mjs`）；桌面宿主待验 |
+| `M7-02` | 零前置引导与卡片元数据 | 未登录/过期/错绑返回 `needs_user_action` + `mail-auth-required`；7 类 `presentationMeta.kind` 完整对齐 | 离线单测通过（`7/7` 卡片渲染与导航全覆盖，含 `mail-todos` `active → 处理中` 标签）；桌面宿主待验 |
 | `M7-03` | 出口 DLP、垃圾隔离与预算 | `spam_state !== 'clean'` 零返回；`forge_mail_read_context` 走 `evaluateContextEgress` fail-closed；`check:context` `812 / 1000` tokens（`office=0 dev=0`） | 离线单测与门禁通过 |
-| `M7-04` | 旧插件冲突阻断与随包 Skill | 检出旧 `zymail` 服务时跳过工具与 Skill 挂载；`SKILL.md` 与 3 份参考文档可读；卸载时完整调用 `dispose` | 实现已核对；Skill 注册已单测，旧 `zymail` 冲突早退、3 份冷层文档读取与 teardown 后 `dispose` 断言未覆盖；实机待验 |
+| `M7-04` | 旧插件冲突阻断与随包 Skill | 检出旧 `zymail` 服务时跳过工具与 Skill 挂载；`SKILL.md` 与 3 份参考文档可读；卸载时完整调用 `dispose` | 离线单测通过（含冲突早退、3 份冷层文档洁净检查与 `dispose` 回调断言）；实机待验 |
 
 ### 待确认表
 

@@ -69,6 +69,7 @@ __export(client_exports, {
   Settings: () => Settings,
   TemplatesPanel: () => TemplatesPanel,
   TodayWorkbench: () => TodayWorkbench,
+  TodosPanel: () => TodosPanel,
   apply: () => apply,
   createMailStore: () => createMailStore,
   inject: () => inject,
@@ -2397,6 +2398,68 @@ function isImportantPriority(priority) {
 }
 
 // src/ui/BriefingDrawer.tsx
+var BRIEFING_LEVELS = ["P0", "P1", "P2"];
+function normalizeBriefingGroups(groups) {
+  if (!groups) return [];
+  if (Array.isArray(groups)) {
+    return groups.filter((g) => Boolean(g && typeof g === "object")).map((g, idx) => {
+      const items = Array.isArray(g.items) ? g.items.map((item, itemIdx) => ({
+        id: `${String(g.key ?? idx)}_${itemIdx}`,
+        folderId: "",
+        subject: typeof item?.subject === "string" ? item.subject : typeof item?.title === "string" ? item.title : "\uFF08\u65E0\u4E3B\u9898\uFF09"
+      })) : [];
+      return {
+        key: String(g.key ?? `legacy_${idx}`),
+        level: null,
+        label: typeof g.label === "string" && g.label.trim() ? g.label.trim() : "\u4E3B\u9898\u5206\u7EC4",
+        count: typeof g.count === "number" && Number.isFinite(g.count) ? g.count : items.length,
+        items
+      };
+    }).filter((g) => g.count > 0 || g.items.length > 0);
+  }
+  if (typeof groups !== "object") return [];
+  const out = [];
+  for (const level of BRIEFING_LEVELS) {
+    const rawItems = groups[level];
+    if (!Array.isArray(rawItems) || rawItems.length === 0) continue;
+    const items = rawItems.filter(
+      (item) => Boolean(item && typeof item === "object" && typeof item.id === "string")
+    );
+    if (items.length === 0) continue;
+    out.push({
+      key: level,
+      level,
+      label: formatPriorityLabel(level),
+      count: items.length,
+      items
+    });
+  }
+  return out;
+}
+function normalizeBriefingConnections(connections) {
+  if (!Array.isArray(connections)) return [];
+  const out = [];
+  for (const conn of connections) {
+    if (!conn || typeof conn !== "object") continue;
+    const topic = typeof conn.topic === "string" ? conn.topic.trim() : "";
+    const note = typeof conn.note === "string" ? conn.note.trim() : "";
+    const seen = /* @__PURE__ */ new Set();
+    const mailIndices = [];
+    if (Array.isArray(conn.mail_indices)) {
+      for (const rawIdx of conn.mail_indices) {
+        const num = Number(rawIdx);
+        if (Number.isSafeInteger(num) && num >= 0 && !seen.has(num)) {
+          seen.add(num);
+          mailIndices.push(num);
+        }
+      }
+      mailIndices.sort((a, b) => a - b);
+    }
+    if (!topic && !note && mailIndices.length === 0) continue;
+    out.push({ topic, note, mail_indices: mailIndices });
+  }
+  return out;
+}
 function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting }) {
   const [sinceHours, setSinceHours] = React4.useState(24);
   const [history, setHistory] = React4.useState([]);
@@ -2751,19 +2814,76 @@ function BriefingDrawer({ open, store, onClose, onOpenMessage, onOpenWaiting }) 
                 ] })
               ] }, action.messageId)) })
             ] }),
-            Array.isArray(data.groups) && data.groups.length > 0 || Array.isArray(data.connections) && data.connections.length > 0 ? /* @__PURE__ */ jsxs("details", { className: "fmail-diag-drawer", children: [
-              /* @__PURE__ */ jsx("summary", { className: "fmail-diag-summary", children: "\u67E5\u770B\u4E3B\u9898\u5206\u7EC4\u4E0E\u8DE8\u90AE\u4EF6\u5173\u8054" }),
-              /* @__PURE__ */ jsxs("div", { className: "fmail-diag-body", children: [
-                (data.groups ?? []).map((g, idx) => /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
-                  /* @__PURE__ */ jsx("span", { children: g.label ?? "\u4E3B\u9898\u5206\u7EC4" }),
-                  /* @__PURE__ */ jsx("span", { children: typeof g.count === "number" ? `${g.count} \u5C01` : `${(g.items ?? []).length} \u9879` })
-                ] }, g.key ?? idx)),
-                (data.connections ?? []).map((c, idx) => /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
-                  /* @__PURE__ */ jsx("span", { children: c.label ?? "\u5173\u8054" }),
-                  /* @__PURE__ */ jsx("span", { children: c.summary ?? "" })
-                ] }, idx))
-              ] })
-            ] }) : null
+            (() => {
+              const normalizedGroups = normalizeBriefingGroups(data.groups);
+              const normalizedConnections = normalizeBriefingConnections(data.connections);
+              const hasGroupedMessages = normalizedGroups.some((g) => g.items.length > 0 || g.count > 0);
+              if (!hasGroupedMessages && normalizedConnections.length === 0) return null;
+              const mailByIndex = /* @__PURE__ */ new Map();
+              for (const group of normalizedGroups) {
+                for (const item of group.items) {
+                  if (typeof item.mail_index === "number" && Number.isSafeInteger(item.mail_index) && item.mail_index >= 0) {
+                    mailByIndex.set(item.mail_index, item);
+                  }
+                }
+              }
+              return /* @__PURE__ */ jsxs("details", { className: "fmail-diag-drawer", "data-testid": "fmail-briefing-groups-connections", children: [
+                /* @__PURE__ */ jsx("summary", { className: "fmail-diag-summary", children: "\u67E5\u770B\u4E3B\u9898\u5206\u7EC4\u4E0E\u8DE8\u90AE\u4EF6\u5173\u8054" }),
+                /* @__PURE__ */ jsxs("div", { className: "fmail-diag-body", children: [
+                  normalizedGroups.map((group) => /* @__PURE__ */ jsxs("div", { className: "fmail-wb-card", children: [
+                    /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
+                      /* @__PURE__ */ jsx("span", { children: group.level ? /* @__PURE__ */ jsx("span", { className: "fmail-prio-badge", "data-prio": group.level, children: group.label }) : group.label }),
+                      /* @__PURE__ */ jsxs("span", { children: [
+                        group.count,
+                        " \u5C01"
+                      ] })
+                    ] }),
+                    group.items.length > 0 ? /* @__PURE__ */ jsx("ul", { className: "fmail-wb-list", role: "list", children: group.items.slice(0, 5).map((item) => /* @__PURE__ */ jsxs("li", { className: "fmail-wb-item", children: [
+                      /* @__PURE__ */ jsxs("div", { className: "fmail-wb-item-main", children: [
+                        /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-title", children: item.subject || "\uFF08\u65E0\u4E3B\u9898\uFF09" }),
+                        item.risk ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: item.risk }) : null
+                      ] }),
+                      item.folderId ? /* @__PURE__ */ jsx(
+                        "button",
+                        {
+                          type: "button",
+                          className: "fmail-btn fmail-btn-compact",
+                          onClick: () => onOpenMessage(item.folderId, item.id),
+                          children: "\u67E5\u770B\u539F\u90AE\u4EF6"
+                        }
+                      ) : null
+                    ] }, `${group.key}:${item.id}`)) }) : null,
+                    group.items.length > 5 ? /* @__PURE__ */ jsxs("p", { className: "fmail-wb-item-meta", children: [
+                      "\u5176\u4F59 ",
+                      group.items.length - 5,
+                      " \u5C01"
+                    ] }) : null
+                  ] }, group.key)),
+                  normalizedConnections.map((conn, idx) => {
+                    const resolvedMessages = conn.mail_indices.map((mailIdx) => mailByIndex.get(mailIdx)).filter((msg) => Boolean(msg && msg.folderId));
+                    return /* @__PURE__ */ jsxs("div", { className: "fmail-wb-card", children: [
+                      /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
+                        /* @__PURE__ */ jsx("span", { children: conn.topic || "\u8DE8\u90AE\u4EF6\u5173\u8054" }),
+                        /* @__PURE__ */ jsx("span", { children: [
+                          conn.note,
+                          conn.mail_indices.length > 0 ? `\u6D89\u53CA ${conn.mail_indices.length} \u5C01` : ""
+                        ].filter(Boolean).join(" \xB7 ") })
+                      ] }),
+                      resolvedMessages.length > 0 ? /* @__PURE__ */ jsx("div", { className: "fmail-batch-actions", children: resolvedMessages.slice(0, 4).map((msg) => /* @__PURE__ */ jsx(
+                        "button",
+                        {
+                          type: "button",
+                          className: "fmail-btn fmail-btn-compact",
+                          onClick: () => onOpenMessage(msg.folderId, msg.id),
+                          children: msg.subject || "\u67E5\u770B\u539F\u90AE\u4EF6"
+                        },
+                        `conn-msg:${idx}:${msg.id}`
+                      )) }) : null
+                    ] }, `conn:${idx}`);
+                  })
+                ] })
+              ] });
+            })()
           ] }) : null,
           commitments.length > 0 ? /* @__PURE__ */ jsxs("section", { className: "fmail-wb-card", "aria-label": "\u672A\u95ED\u73AF\u5916\u53D1\u6D3E\u5355", children: [
             /* @__PURE__ */ jsxs("div", { className: "fmail-wb-card-head", children: [
@@ -14949,7 +15069,7 @@ function MailToolViewCard({ store, block, phase = "result", showLoginButton = tr
   }
   if (meta.kind === "mail-todos") {
     const items = Array.isArray(meta.items) ? meta.items : [];
-    const BUCKET_LABEL = { today: "\u4ECA\u5929", waiting: "\u7B49\u5F85\u4E2D", following: "\u6301\u7EED\u8DDF\u8E2A" };
+    const BUCKET_LABEL = { active: "\u5904\u7406\u4E2D", today: "\u4ECA\u5929", waiting: "\u7B49\u5F85\u4E2D", following: "\u6301\u7EED\u8DDF\u8E2A" };
     return /* @__PURE__ */ jsxs("div", { className: "fmail-chat-card", children: [
       /* @__PURE__ */ jsxs("div", { className: "fmail-chat-card-head", children: [
         /* @__PURE__ */ jsxs("h4", { className: "fmail-chat-card-title fmail-wb-card-title-row", children: [

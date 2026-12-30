@@ -11,6 +11,7 @@ import {
 } from '@heluo/forge-ui/testing';
 
 import { evaluateContextEgress, stripBidiControls } from '../../src/domain/context-egress.mjs';
+import { createKnowledgeCard, transitionKnowledgeCardStatus } from '../../src/domain/knowledge.mjs';
 import {
   applyPriorityRecalculation,
   createPriorityRule,
@@ -321,6 +322,50 @@ test('EGM regressions: buildMatchExcerpt length/Bidi guard, CST since/until boun
       "SELECT unread_count FROM mail_folder WHERE account_id = 'acc_cst' AND folder_id = 'inbox'",
     ).get();
     assert.equal(folder.unread_count, 0, 'concurrent mark_read must never double-decrement unread_count');
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('M4-03 & M4-05: confirmedKnowledgeOnly excludes draft/archived cards and recalc DB failure rolls back atomically', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccountAndFolder(db, 'acc_m4', addr('alice'));
+    seedMsg(db, { accountId: 'acc_m4', id: 'm_r1', seq: 1, subject: '需要确认部署窗口', bodyText: '请确认' });
+
+    const draftCard = createKnowledgeCard(db, { accountId: 'acc_m4', title: '部署窗口草案', summary: '部署窗口未定稿' });
+    const confCard = createKnowledgeCard(db, { accountId: 'acc_m4', title: '部署窗口规范', summary: '部署窗口为周四晚' });
+    const confDone = transitionKnowledgeCardStatus(db, { accountId: 'acc_m4', cardId: confCard.id, expectedVersion: 1, targetStatus: 'confirmed' });
+    const archCard = createKnowledgeCard(db, { accountId: 'acc_m4', title: '部署窗口旧版', summary: '部署窗口已过期' });
+    const archConf = transitionKnowledgeCardStatus(db, { accountId: 'acc_m4', cardId: archCard.id, expectedVersion: 1, targetStatus: 'confirmed' });
+    transitionKnowledgeCardStatus(db, { accountId: 'acc_m4', cardId: archConf.id, expectedVersion: 2, targetStatus: 'archived' });
+
+    const allConfirmed = unifiedSearch(db, { accountId: 'acc_m4', q: '部署窗口', scope: 'all', confirmedKnowledgeOnly: true });
+    assert.deepEqual(allConfirmed.knowledge.map((k) => k.id), [confDone.id]);
+    const kbConfirmed = unifiedSearch(db, { accountId: 'acc_m4', q: '部署窗口', scope: 'knowledge', confirmedKnowledgeOnly: true });
+    assert.deepEqual(kbConfirmed.knowledge.map((k) => k.id), [confDone.id]);
+    assert.equal(kbConfirmed.knowledge.some((k) => k.id === draftCard.id), false);
+
+    // Fault injection: abort mail_priority_history_receipt insert -> mail_triage must roll back too.
+    db.exec(`
+      CREATE TRIGGER trig_fail_recalc_receipt
+      BEFORE INSERT ON mail_priority_history_receipt
+      BEGIN
+        SELECT RAISE(ABORT, 'inject_recalc_fail');
+      END;
+    `);
+    assert.throws(
+      () => applyPriorityRecalculation(db, 'acc_m4', [addr('alice')]),
+      /inject_recalc_fail/u,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM mail_triage WHERE account_id = 'acc_m4'").get().n, 0);
+    assert.equal(getLatestRecalcReceipt(db, 'acc_m4'), null);
+
+    db.exec('DROP TRIGGER trig_fail_recalc_receipt;');
+    const applied = applyPriorityRecalculation(db, 'acc_m4', [addr('alice')]);
+    assert.equal(applied.changedCount, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM mail_triage WHERE account_id = 'acc_m4'").get().n, 1);
+    assert.ok(getLatestRecalcReceipt(db, 'acc_m4'));
   } finally {
     closeMailDatabase(db);
   }

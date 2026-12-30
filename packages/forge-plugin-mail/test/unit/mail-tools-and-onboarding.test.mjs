@@ -556,3 +556,82 @@ test('Wave D: MailAuthOnboardingCard preserves default continuation prompt and h
   await queryCard.children.find((c) => c?.props?.className === 'fmail-auth-actions').children[0].props.onClick();
   assert.equal(handoffCalls[1], '企业邮箱已连接，请继续处理刚才的问题：帮我总结昨天的预算邮件');
 });
+
+test('M7-04: legacy zymail conflict skips tool/skill mount, cold reference docs stay clean, and teardown disposes skill provider', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-legacy-1' },
+    },
+  };
+  const harness = createHostHarness({ iamSession });
+  const origGet = harness.ctx.get;
+  const origInject = harness.ctx.inject;
+  const connection = { admit: () => ({ peer: { principal: { kind: 'owner' } } }) };
+  harness.ctx.get = (name) => {
+    if (name === 'zymail') return { pluginId: 'dsh-mail' };
+    if (name === 'connection') return connection;
+    return origGet(name);
+  };
+  harness.ctx.inject = (deps, cb) => {
+    if (deps.includes('connection')) {
+      cb({ connection, 'connection.authentication': {} });
+      return;
+    }
+    return origInject(deps, cb);
+  };
+
+  const conflictMounted = apply(harness.ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport: createFakeTransport(),
+  });
+  try {
+    assert.equal(harness.registeredTools.size, 0, 'legacy zymail conflict must skip tool registration');
+    assert.equal(harness.stats().skillRegistered, 0, 'legacy zymail conflict must skip skill registration');
+    let statusCode = 0;
+    let bodyText = '';
+    const res = {
+      writeHead(code) { statusCode = code; },
+      setHeader() {},
+      end(chunk) { bodyText += String(chunk ?? ''); },
+    };
+    const req = {
+      method: 'GET',
+      url: '/mail/v1/bootstrap',
+      headers: { host: '127.0.0.1:0' },
+      socket: { remoteAddress: '127.0.0.1' },
+    };
+    await new Promise((resolveDone) => {
+      res.end = (chunk) => { bodyText += String(chunk ?? ''); resolveDone(); };
+      conflictMounted.handler(req, res);
+    });
+    assert.equal(statusCode, 200);
+    const parsed = JSON.parse(bodyText);
+    assert.equal(parsed.legacyConflict?.detected, true);
+    assert.equal(parsed.legacyConflict?.pluginId, 'dsh-mail');
+  } finally {
+    conflictMounted.teardown();
+  }
+
+  // Verify cold reference documents exist, are non-empty, and contain zero legacy channel references.
+  for (const rel of ['query-and-triage.md', 'briefing-and-commitments.md', 'security-and-drafting.md']) {
+    const doc = readFileSync(join(PKG_ROOT, 'skills/xiaoyuan-mail/references', rel), 'utf8');
+    assert.ok(doc.trim().length > 80, `reference doc ${rel} must be non-empty`);
+    assert.equal(/obsidian|lark-cli|zy-mail\s+patrol/iu.test(doc), false, `reference doc ${rel} must not contain legacy external channels`);
+  }
+
+  // Verify teardown invokes skills provider dispose callback when mounted cleanly.
+  const cleanHarness = createHostHarness({ iamSession });
+  const cleanMounted = apply(cleanHarness.ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport: createFakeTransport(),
+  });
+  assert.equal(cleanHarness.stats().skillRegistered, 1);
+  assert.equal(cleanHarness.stats().skillDisposed, 0);
+  cleanMounted.teardown();
+  assert.equal(cleanHarness.stats().skillDisposed, 1, 'teardown must dispose registered skill provider');
+});
