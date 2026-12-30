@@ -6366,6 +6366,67 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     assert.equal(livePreviewText.includes('{{date}}'), false);
     assert.equal(livePreviewText.includes('{{sender}}'), false);
     await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 6. GlobalSearchModal: rejected search surfaces visible error alert without unhandled rejection
+    const rejectSearchStore = {
+      apiFetch: async (path) => {
+        if (path.startsWith('/search?')) throw new Error('search network failure');
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.GlobalSearchModal, {
+        open: true,
+        store: rejectSearchStore,
+        initialQuery: '故障',
+        onClose() {},
+        onOpenMessage() {},
+        onOpenTodos() {},
+        onOpenKnowledge() {},
+      }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 260)); });
+    assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('全局检索失败，请稍后重试'));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 7. PriorityRulesPanel: rejected drag reorder surfaces error and restores interactive state
+    const rejectReorderStore = {
+      apiFetch: async (path) => {
+        if (path === '/knowledge') return { ok: true, status: 200, data: { items: [] } };
+        if (path === '/priority-rules/reorder') throw new Error('reorder network failure');
+        if (path === '/priority-rules') {
+          return {
+            ok: true, status: 200,
+            data: {
+              rules: [
+                { id: 'rw_a', label: '关注A', mode: 'watch', targetPriority: 'P1', enabled: true, ordinal: 1, match: { fromDomains: ['corp.example'], fromEmails: [], subjectKeywords: [], toOnly: false } },
+                { id: 'rw_b', label: '关注B', mode: 'watch', targetPriority: 'P1', enabled: true, ordinal: 2, match: { fromDomains: [], fromEmails: [], subjectKeywords: ['日报'], toOnly: false } },
+              ],
+              latestReceipt: null,
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: rejectReorderStore, initialSubTab: 'rules', onOpenMessage() {} }));
+      await settle();
+    });
+    const dragItems = renderer.root.findAllByType('li').filter((li) => li.props.draggable === true);
+    const itemA = dragItems.find((li) => treeText(li).includes('关注A'));
+    const itemB = dragItems.find((li) => treeText(li).includes('关注B'));
+    await act(async () => { itemB.props.onDragStart({ dataTransfer: { setData() {} } }); });
+    await act(async () => {
+      itemA.props.onDrop({ preventDefault() {}, dataTransfer: { getData: () => 'rw_b' } });
+      await settle();
+    });
+    assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('调整规则顺序失败，请稍后重试'));
+    const afterDragItems = renderer.root.findAllByType('li').filter((li) => li.props.draggable === true);
+    assert.equal(afterDragItems.length, 2);
+    await act(async () => { renderer.unmount(); renderer = null; });
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

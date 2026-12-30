@@ -1413,6 +1413,9 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         store.setActiveDraftCount?.(Number(store.getSnapshot().bootstrap?.activeDraftCount ?? 0) + 1);
       }
       return opened;
+    } catch {
+      store.announce('创建回复草稿失败，请稍后重试');
+      return false;
     } finally {
       creatingDraftRef.current = false;
     }

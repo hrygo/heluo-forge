@@ -205,6 +205,11 @@ export function GlobalSearchModal({
           setResult(null);
           setErrorText('全局检索失败，请稍后重试');
         }
+      } catch {
+        if (!cancelled) {
+          setResult(null);
+          setErrorText('全局检索失败，请稍后重试');
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -229,6 +234,8 @@ export function GlobalSearchModal({
     }
     return list;
   }, [readOnly, result]);
+
+  const safeActiveIndex = flatEntries.length > 0 ? Math.min(activeIndex, flatEntries.length - 1) : 0;
 
   const openEntry = (entry: FlatResultEntry | undefined) => {
     if (!entry) return;
@@ -285,7 +292,6 @@ export function GlobalSearchModal({
   let mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
   const knowledgeOffset = result ? result.mail.length + result.todos.length : 0;
-  const safeActiveIndex = flatEntries.length > 0 ? Math.min(activeIndex, flatEntries.length - 1) : 0;
   const activeEntry = flatEntries[safeActiveIndex] ?? null;
   const activeMail = result && activeEntry?.kind === 'mail'
     ? result.mail[safeActiveIndex - mailOffset] ?? null

@@ -52,6 +52,11 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   const [draggingRule, setDraggingRule] = React.useState<{ id: string; mode: 'fixed' | 'watch' } | null>(null);
   const [dragOverRuleId, setDragOverRuleId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const rulesReqSeqRef = React.useRef(0);
+
+  React.useEffect(() => () => {
+    rulesReqSeqRef.current += 1;
+  }, []);
 
   const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
@@ -60,18 +65,22 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   };
 
   const loadRules = React.useCallback(async () => {
+    const seq = ++rulesReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<{ rules: MailPriorityRule[]; latestReceipt: LatestReceipt | null }>('/priority-rules');
+      if (seq !== rulesReqSeqRef.current) return;
       if (res.ok) {
         setRules(res.data.rules);
         setLatestReceipt(res.data.latestReceipt ?? null);
       } else {
         setErrorText('加载优先级规则失败');
       }
+    } catch {
+      if (seq === rulesReqSeqRef.current) setErrorText('加载优先级规则失败');
     } finally {
-      setLoading(false);
+      if (seq === rulesReqSeqRef.current) setLoading(false);
     }
   }, [store]);
 
@@ -81,6 +90,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     const match = {
       fromDomains: splitKeywords(fromDomains),
       fromEmails: splitKeywords(fromEmails),
@@ -120,12 +130,15 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       } else {
         setErrorText('新增规则失败，请检查输入格式');
       }
+    } catch {
+      setErrorText('新增规则失败，请检查输入格式');
     } finally {
       setBusy(false);
     }
   };
 
   const handleToggle = async (rule: MailPriorityRule) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch<MailPriorityRule>(`/priority-rules/${encodeURIComponent(rule.id)}`, {
@@ -135,13 +148,18 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      } else {
+        setErrorText('更新规则状态失败，请稍后重试');
       }
+    } catch {
+      setErrorText('更新规则状态失败，请稍后重试');
     } finally {
       setBusy(false);
     }
   };
 
   const handleDelete = async (rule: MailPriorityRule) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
@@ -153,6 +171,8 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       } else {
         setErrorText('删除规则失败，请稍后重试');
       }
+    } catch {
+      setErrorText('删除规则失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -175,7 +195,11 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      } else {
+        setErrorText('调整规则顺序失败，请稍后重试');
       }
+    } catch {
+      setErrorText('调整规则顺序失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -207,6 +231,8 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       } else {
         setErrorText('调整规则顺序失败，请稍后重试');
       }
+    } catch {
+      setErrorText('调整规则顺序失败，请稍后重试');
     } finally {
       setBusy(false);
     }

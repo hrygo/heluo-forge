@@ -6984,6 +6984,11 @@ function GlobalSearchModal({
           setResult(null);
           setErrorText("\u5168\u5C40\u68C0\u7D22\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
         }
+      } catch {
+        if (!cancelled) {
+          setResult(null);
+          setErrorText("\u5168\u5C40\u68C0\u7D22\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -7006,6 +7011,7 @@ function GlobalSearchModal({
     }
     return list;
   }, [readOnly, result]);
+  const safeActiveIndex = flatEntries.length > 0 ? Math.min(activeIndex, flatEntries.length - 1) : 0;
   const openEntry = (entry) => {
     if (!entry) return;
     if (query.trim()) setRecentList(recordRecentSearch(query));
@@ -7057,7 +7063,6 @@ function GlobalSearchModal({
   let mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
   const knowledgeOffset = result ? result.mail.length + result.todos.length : 0;
-  const safeActiveIndex = flatEntries.length > 0 ? Math.min(activeIndex, flatEntries.length - 1) : 0;
   const activeEntry = flatEntries[safeActiveIndex] ?? null;
   const activeMail = result && activeEntry?.kind === "mail" ? result.mail[safeActiveIndex - mailOffset] ?? null : null;
   const activeTodo = result && activeEntry?.kind === "todo" ? result.todos[safeActiveIndex - todoOffset] ?? null : null;
@@ -7448,24 +7453,32 @@ function PriorityRulesPanel({ store }) {
   const [draggingRule, setDraggingRule] = React13.useState(null);
   const [dragOverRuleId, setDragOverRuleId] = React13.useState(null);
   const [busy, setBusy] = React13.useState(false);
+  const rulesReqSeqRef = React13.useRef(0);
+  React13.useEffect(() => () => {
+    rulesReqSeqRef.current += 1;
+  }, []);
   const guardImeEnter = (e) => {
     if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) {
       e.preventDefault();
     }
   };
   const loadRules = React13.useCallback(async () => {
+    const seq = ++rulesReqSeqRef.current;
     setLoading(true);
     setErrorText("");
     try {
       const res = await store.apiFetch("/priority-rules");
+      if (seq !== rulesReqSeqRef.current) return;
       if (res.ok) {
         setRules(res.data.rules);
         setLatestReceipt(res.data.latestReceipt ?? null);
       } else {
         setErrorText("\u52A0\u8F7D\u4F18\u5148\u7EA7\u89C4\u5219\u5931\u8D25");
       }
+    } catch {
+      if (seq === rulesReqSeqRef.current) setErrorText("\u52A0\u8F7D\u4F18\u5148\u7EA7\u89C4\u5219\u5931\u8D25");
     } finally {
-      setLoading(false);
+      if (seq === rulesReqSeqRef.current) setLoading(false);
     }
   }, [store]);
   React13.useEffect(() => {
@@ -7473,6 +7486,7 @@ function PriorityRulesPanel({ store }) {
   }, [loadRules]);
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (busy) return;
     const match = {
       fromDomains: splitKeywords(fromDomains),
       fromEmails: splitKeywords(fromEmails),
@@ -7512,11 +7526,14 @@ function PriorityRulesPanel({ store }) {
       } else {
         setErrorText("\u65B0\u589E\u89C4\u5219\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u8F93\u5165\u683C\u5F0F");
       }
+    } catch {
+      setErrorText("\u65B0\u589E\u89C4\u5219\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u8F93\u5165\u683C\u5F0F");
     } finally {
       setBusy(false);
     }
   };
   const handleToggle = async (rule) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, {
@@ -7526,12 +7543,17 @@ function PriorityRulesPanel({ store }) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      } else {
+        setErrorText("\u66F4\u65B0\u89C4\u5219\u72B6\u6001\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u89C4\u5219\u72B6\u6001\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
   };
   const handleDelete = async (rule) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, { method: "DELETE" });
@@ -7543,6 +7565,8 @@ function PriorityRulesPanel({ store }) {
       } else {
         setErrorText("\u5220\u9664\u89C4\u5219\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u5220\u9664\u89C4\u5219\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
@@ -7564,7 +7588,11 @@ function PriorityRulesPanel({ store }) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      } else {
+        setErrorText("\u8C03\u6574\u89C4\u5219\u987A\u5E8F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u8C03\u6574\u89C4\u5219\u987A\u5E8F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
@@ -7595,6 +7623,8 @@ function PriorityRulesPanel({ store }) {
       } else {
         setErrorText("\u8C03\u6574\u89C4\u5219\u987A\u5E8F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u8C03\u6574\u89C4\u5219\u987A\u5E8F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
@@ -11673,7 +11703,7 @@ function TodayWorkbench({
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
   }, []);
   const handleHandoffFocusMessage = async (messageId) => {
-    if (!onHandoffToChat) return;
+    if (!onHandoffToChat || handoffBusyId === messageId) return;
     const seq = ++handoffSeqRef.current;
     setHandoffBusyId(messageId);
     try {
@@ -14487,6 +14517,9 @@ function App({ store, panelActive = true, onOpenSettings }) {
         store.setActiveDraftCount?.(Number(store.getSnapshot().bootstrap?.activeDraftCount ?? 0) + 1);
       }
       return opened;
+    } catch {
+      store.announce("\u521B\u5EFA\u56DE\u590D\u8349\u7A3F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+      return false;
     } finally {
       creatingDraftRef.current = false;
     }

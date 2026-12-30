@@ -215,7 +215,7 @@ export function TodayWorkbench({
   }, []);
 
   const handleHandoffFocusMessage = async (messageId: string) => {
-    if (!onHandoffToChat) return;
+    if (!onHandoffToChat || handoffBusyId === messageId) return;
     const seq = ++handoffSeqRef.current;
     setHandoffBusyId(messageId);
     try {
