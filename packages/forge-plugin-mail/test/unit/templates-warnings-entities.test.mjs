@@ -101,6 +101,13 @@ test('extractSafeEntities enforces ASCII whitelist, spam exclusion, and cap trun
   assert.equal(capped.entities.length, 12);
   assert.equal(capped.truncated, true);
 
+  // M5-01: 32768-char scan boundary excludes matches strictly past offset 32768.
+  const paddedPrefix = 'REQ-2026-0001 ' + 'a'.repeat(32_768 - 'REQ-2026-0001 '.length);
+  const boundaryText = `${paddedPrefix} REQ-2026-9999`;
+  const boundary = extractSafeEntities(boundaryText, { spamState: 'clean' });
+  assert.equal(boundary.truncated, true);
+  assert.deepEqual(boundary.entities.map((e) => e.value), ['REQ-2026-0001']);
+
   assert.equal(classifySenderDomain(addr('a'), ['corp.example']).scope, 'internal');
   assert.equal(classifySenderDomain(addr('a'), ['corp.example']).label, '企业内部');
   assert.equal(classifySenderDomain(addr('a', 'sub.corp.example'), ['corp.example']).scope, 'internal');

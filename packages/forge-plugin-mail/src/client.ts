@@ -31,6 +31,7 @@ import { Settings } from './ui/Settings.tsx';
 import { SendJobStatus } from './ui/SendJobStatus.tsx';
 import { TemplatesPanel } from './ui/TemplatesPanel.tsx';
 import { TodayWorkbench } from './ui/TodayWorkbench.tsx';
+import { TodosPanel } from './ui/TodosPanel.tsx';
 import { useAnimatedPresence } from './ui/use-animated-presence.ts';
 import { useFixedPopoverStyle } from './ui/use-fixed-popover-style.ts';
 import { useInlineConfirm } from './ui/use-inline-confirm.ts';
@@ -1290,6 +1291,7 @@ export {
   Settings,
   TemplatesPanel,
   TodayWorkbench,
+  TodosPanel,
   mailAuthTurnDefinition,
   useAnimatedPresence,
   useFixedPopoverStyle,

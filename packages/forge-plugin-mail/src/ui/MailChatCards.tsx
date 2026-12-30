@@ -832,7 +832,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
 
   if (meta.kind === 'mail-todos') {
     const items = Array.isArray(meta.items) ? meta.items as Array<Record<string, unknown>> : [];
-    const BUCKET_LABEL: Record<string, string> = { today: '今天', waiting: '等待中', following: '持续跟踪' };
+    const BUCKET_LABEL: Record<string, string> = { active: '处理中', today: '今天', waiting: '等待中', following: '持续跟踪' };
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">

@@ -1732,3 +1732,97 @@ test('issue #1410 routes: resolve sent_unknown, unified inbox unread, quick-summ
     mounted.teardown();
   }
 });
+
+test('M10-03: /briefings routes match forge_mail_briefing tool signals/headline/action order and enforce bounds', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_brief_m10' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const registeredTools = new Map();
+  const origInject = ctx.inject;
+  ctx.inject = (deps, cb) => {
+    if (deps.length === 1 && deps[0] === 'tools') {
+      cb({
+        tools: {
+          register(def) {
+            registeredTools.set(def.name, def);
+            return () => registeredTools.delete(def.name);
+          },
+        },
+      });
+      return;
+    }
+    return origInject(deps, cb);
+  };
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-29T00:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const boot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const accountId = boot.body.account.accountId;
+    transport.seedFolders(accountId, [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 2 }]);
+    transport.seedMessages(accountId, [
+      { serverMid: 'bm1', folderId: '1', fromName: '领导', fromAddr: addr('boss'), to: [addr('owner')], subject: '请审批发布窗口', snippet: '请于2026-12-30前审批', receivedAt: new Date().toISOString(), isRead: false },
+      { serverMid: 'bm2', folderId: '1', fromName: '运维', fromAddr: addr('ops'), to: [addr('owner')], subject: '系统变更风险提示', snippet: '存在逾期风险，请确认', receivedAt: new Date().toISOString(), isRead: false },
+    ]);
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+
+    // Invalid mode rejected with 400 INVALID_INPUT.
+    const badMode = await invoke(mounted.handler, 'POST', '/briefings/run', { mode: 'bogus' });
+    assert.equal(badMode.status, 400);
+    assert.equal(badMode.body.error?.code, 'INVALID_INPUT');
+
+    const runInc = await invoke(mounted.handler, 'POST', '/briefings/run', { mode: 'incremental', sinceHours: 24 });
+    assert.equal(runInc.status, 201);
+    assert.equal(runInc.body.status, 'ready');
+    assert.equal(runInc.body.batchSeq, 1);
+
+    const runWin = await invoke(mounted.handler, 'POST', '/briefings/run', { mode: 'window', sinceHours: 24 });
+    assert.equal(runWin.status, 201);
+    assert.equal(runWin.body.batchSeq, 2);
+
+    const listRes = await invoke(mounted.handler, 'GET', '/briefings?limit=10');
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.items.length, 2);
+
+    const fetched = await invoke(mounted.handler, 'GET', `/briefings/${encodeURIComponent(runInc.body.runId)}`);
+    assert.equal(fetched.status, 200);
+
+    const missing = await invoke(mounted.handler, 'GET', '/briefings/br_does_not_exist');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error?.code, 'NOT_FOUND');
+
+    const latestViaTool = await registeredTools.get('forge_mail_briefing').execute({});
+    assert.equal(latestViaTool.ok, true);
+    const latestViaHttp = await invoke(mounted.handler, 'GET', `/briefings/${encodeURIComponent(runWin.body.runId)}`);
+    assert.equal(latestViaHttp.status, 200);
+    assert.equal(latestViaTool.headline, latestViaHttp.body.headline);
+    assert.deepEqual(latestViaTool.signals, latestViaHttp.body.signals);
+    assert.deepEqual(latestViaTool.counts, latestViaHttp.body.counts);
+    assert.deepEqual(
+      latestViaTool.actions.map((a) => a.messageId),
+      latestViaHttp.body.actions.map((a) => a.messageId),
+    );
+
+    const msgId = fetched.body.groups.P0[0]?.id ?? fetched.body.groups.P1[0]?.id ?? fetched.body.groups.P2[0]?.id;
+    assert.ok(msgId, 'expected at least one grouped message id');
+    const insight = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(msgId)}/briefing-insight`);
+    assert.equal(insight.status, 200);
+    assert.equal(insight.body.available, true);
+  } finally {
+    mounted.teardown();
+  }
+});

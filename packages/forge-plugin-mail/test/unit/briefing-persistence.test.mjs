@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  buildDeterministicBriefing,
   extractDeadlines,
   extractDeadlineSources,
   getBriefingByRunId,
@@ -106,6 +107,53 @@ test('runAndPersistBriefing supports multi-batch incremental cursors, empty wind
     const purged = purgeAccountData(db, 'acc_b');
     assert.equal(purged.mail_daily_report_email, 1);
     assert.equal(purged.mail_daily_report, 2);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('M10-01 & M10-04: unknown spam_state is excluded from briefings/insights and DB failure rolls back cursor cleanly', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    seed(db, 'acc_b');
+    const t0 = Date.parse('2026-12-29T01:00:00.000Z');
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, direction,
+         spam_state, spam_source, spam_rule_version, from_addr, from_name, to_json, cc_json,
+         subject, snippet, body_text, received_at, is_read, raw_headers_whitelist_json, updated_at
+       ) VALUES
+         ('acc_b', 'm_unknown', 1, 'sm_u1', 'inbox', 'inbound', 'unknown', 'none', 'v1', ?, 'Unknown', '[]', '[]', '未判级紧急风险', '逾期风险', '部门要求今天处理', '2026-12-29T00:10:00.000Z', 0, '{}', '2026-12-29T00:10:00.000Z'),
+         ('acc_b', 'm_clean', 2, 'sm_c1', 'inbox', 'inbound', 'clean', 'folder_role', 'v1', ?, 'Colleague', '[]', '[]', '请确认上线清单', '请今天确认', '请确认上线清单', '2026-12-29T00:20:00.000Z', 0, '{}', '2026-12-29T00:20:00.000Z')`,
+    ).run(addr('unknown'), addr('colleague'));
+
+    const preview = buildDeterministicBriefing(db, { accountId: 'acc_b', sinceHours: 24, nowMs: t0 });
+    assert.equal(preview.counts.total, 1, 'unknown spam_state must be excluded from preview');
+    assert.deepEqual(preview.groups.P2.map((m) => m.id), ['m_clean']);
+
+    // Inject failure while inserting mail_daily_report_email rows -> whole transaction rolls back.
+    db.exec(`
+      CREATE TRIGGER trig_fail_briefing_email
+      BEFORE INSERT ON mail_daily_report_email
+      BEGIN
+        SELECT RAISE(ABORT, 'inject_briefing_fail');
+      END;
+    `);
+    assert.throws(
+      () => runAndPersistBriefing(db, { accountId: 'acc_b', mode: 'incremental', clock: () => t0 }),
+      /inject_briefing_fail/u,
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM mail_daily_report WHERE account_id = 'acc_b'").get().n, 0);
+    assert.equal(db.prepare("SELECT MAX(cursor_end_seq) AS c FROM mail_daily_report WHERE account_id = 'acc_b'").get().c, null);
+
+    // Retry after clearing the injected fault succeeds and excludes unknown.
+    db.exec('DROP TRIGGER trig_fail_briefing_email;');
+    const saved = runAndPersistBriefing(db, { accountId: 'acc_b', mode: 'incremental', clock: () => t0 + 1000 });
+    assert.equal(saved.status, 'ready');
+    assert.equal(saved.counts.total, 1);
+    assert.equal(saved.cursorEndSeq, 2);
+    assert.deepEqual(getMessageBriefingInsight(db, { accountId: 'acc_b', messageId: 'm_unknown' }), { available: false });
+    assert.equal(getMessageBriefingInsight(db, { accountId: 'acc_b', messageId: 'm_clean' }).available, true);
   } finally {
     closeMailDatabase(db);
   }

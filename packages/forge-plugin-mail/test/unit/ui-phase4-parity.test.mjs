@@ -770,3 +770,319 @@ test('MailRightPane: save draft followed by send reply does not duplicate reply 
   assert.equal(sendCall.body?.expectedDigest, 'dig_3');
   await act(async () => { renderer.unmount(); });
 });
+
+test('issue #1430 regression: BriefingDrawer renders {P0,P1,P2} groups and {topic,note,mail_indices} connections safely without TypeError', async () => {
+  const { exports } = loadClient();
+  const opened = [];
+  const samplePreview = {
+    mode: 'deterministic',
+    sinceHours: 24,
+    emptyWindow: false,
+    headline: '共研判 2 封邮件：紧急 1 封、重要 1 封，识别 1 项行动、1 项风险提示',
+    counts: { total: 2, p0: 1, p1: 1, p2: 0 },
+    signals: {
+      risk_count: 1,
+      action_create_count: 1,
+      action_relate_count: 0,
+      action_suggest_count: 0,
+      gap_count: 0,
+    },
+    promotedP2Risks: [],
+    actions: [],
+    groups: {
+      P0: [
+        {
+          mail_index: 0,
+          id: 'm_1430_0',
+          folderId: 'inbox',
+          subject: '紧急审批 <script>alert(1)</script>',
+          summary: '摘要1',
+          level: 'P0',
+          risk: '逾期风险',
+        },
+      ],
+      P1: [
+        {
+          mail_index: 1,
+          id: 'm_1430_1',
+          folderId: 'inbox',
+          subject: '同线索跟进',
+          summary: '摘要2',
+          level: 'P1',
+          risk: '',
+        },
+      ],
+      P2: [],
+    },
+    connections: [
+      {
+        topic: '同线索往来（2 封）',
+        note: '线索 th_01',
+        mail_indices: [0, 1],
+      },
+    ],
+    outstandingCommitments: [],
+  };
+  const archiveRun = {
+    ...samplePreview,
+    runId: 'br_old_1',
+    reportDate: '2026-12-28',
+    batchSeq: 2,
+  };
+  const store = makeStore(async (path) => {
+    if (path === '/briefings?limit=20') {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          items: [
+            { runId: 'br_latest', reportDate: '2026-12-29', batchSeq: 1, status: 'ready', headline: '最新', counts: samplePreview.counts, createdAt: '2026-12-29T01:00:00.000Z' },
+            { runId: 'br_old_1', reportDate: '2026-12-28', batchSeq: 2, status: 'ready', headline: '历史', counts: samplePreview.counts, createdAt: '2026-12-28T01:00:00.000Z' },
+          ],
+        },
+      };
+    }
+    if (path.startsWith('/briefing-preview')) {
+      return { ok: true, status: 200, data: samplePreview };
+    }
+    if (path === '/briefings/br_old_1') {
+      return { ok: true, status: 200, data: archiveRun };
+    }
+    if (path === '/briefings/br_latest') {
+      return { ok: true, status: 200, data: { ...samplePreview, runId: 'br_latest', reportDate: '2026-12-29', batchSeq: 1 } };
+    }
+    return { ok: true, status: 200, data: { ok: true } };
+  });
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(exports.BriefingDrawer, {
+      open: true,
+      store,
+      onClose: () => {},
+      onOpenMessage: (folderId, messageId) => opened.push({ folderId, messageId }),
+    }));
+  });
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  const drawerText = collectText(renderer.toJSON());
+  assert.ok(drawerText.includes('同线索往来（2 封）'), 'must render connection topic');
+  assert.ok(drawerText.includes('线索 th_01'), 'must render connection note');
+  assert.ok(drawerText.includes('紧急审批 <script>alert(1)</script>'), 'must render subject literally as plain text');
+  assert.ok(drawerText.includes('涉及 2 封'), 'must render connection mail count');
+  assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-briefing-archive-banner' }).length, 0, 'archive banner must stay hidden in live preview');
+
+  const groupSection = renderer.root.findByProps({ 'data-testid': 'fmail-briefing-groups-connections' });
+  const jumpBtns = groupSection.findAllByType('button').filter((b) => collectText(b) === '查看原邮件');
+  assert.ok(jumpBtns.length >= 2, 'must render jump buttons for grouped messages');
+  await act(async () => { jumpBtns[0].props.onClick(); });
+  assert.deepEqual(opened[0], { folderId: 'inbox', messageId: 'm_1430_0' });
+
+  const select = renderer.root.findByProps({ 'aria-label': '切换历史晨报' });
+  await act(async () => {
+    select.props.onChange({ target: { value: 'br_latest' } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-briefing-archive-banner' }).length, 0, 'archive banner must stay hidden for latest run');
+
+  await act(async () => {
+    select.props.onChange({ target: { value: 'br_old_1' } });
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  const banners = renderer.root.findAllByProps({ 'data-testid': 'fmail-briefing-archive-banner' });
+  assert.equal(banners.length, 1, 'archive banner must appear for historical archive run');
+  assert.ok(collectText(banners[0].toJSON ? banners[0].toJSON() : banners[0]).includes('2026-12-28'));
+  assert.ok(collectText(banners[0].toJSON ? banners[0].toJSON() : banners[0]).includes('第 2 批'));
+
+  await act(async () => { renderer.unmount(); });
+});
+
+test('M4-02: TodosPanel blocks Enter during IME composition on create and edit inputs', async () => {
+  const { exports } = loadClient();
+  const writes = [];
+  const store = makeStore(async (path, init = {}) => {
+    if (init.method && init.method !== 'GET') writes.push({ path, method: init.method });
+    if (path.startsWith('/todos?status=')) {
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          items: [
+            {
+              id: 'td_ime_1',
+              messageId: null,
+              messageSubject: null,
+              messageFolderId: null,
+              title: '已有待办',
+              status: 'open',
+              priority: 'normal',
+              dueDate: null,
+              lifecycleBucket: 'active',
+              waitingOn: '',
+              plannedFor: null,
+              version: 1,
+            },
+          ],
+        },
+      };
+    }
+    return { ok: true, status: 200, data: { ok: true } };
+  });
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(React.createElement(exports.TodosPanel, { store }));
+  });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+  const createInput = renderer.root.findByProps({ 'aria-label': '新增待办事项' });
+  let createPrevented1 = false;
+  createInput.props.onKeyDown({
+    key: 'Enter',
+    nativeEvent: { isComposing: true, keyCode: 13 },
+    preventDefault() { createPrevented1 = true; },
+  });
+  assert.equal(createPrevented1, true, 'isComposing Enter must be prevented on create input');
+
+  let createPrevented2 = false;
+  createInput.props.onKeyDown({
+    key: 'Enter',
+    nativeEvent: { isComposing: false, keyCode: 229 },
+    preventDefault() { createPrevented2 = true; },
+  });
+  assert.equal(createPrevented2, true, 'keyCode 229 Enter must be prevented on create input');
+
+  const waitingInput = renderer.root.findByProps({ 'aria-label': '等待对象' });
+  let waitingPrevented = false;
+  waitingInput.props.onKeyDown({
+    key: 'Enter',
+    nativeEvent: { isComposing: true, keyCode: 13 },
+    preventDefault() { waitingPrevented = true; },
+  });
+  assert.equal(waitingPrevented, true, 'isComposing Enter must be prevented on waitingOn input');
+
+  await act(async () => {
+    renderer.root.findAllByType('button').find((b) => collectText(b) === '编辑').props.onClick();
+  });
+  const editInput = renderer.root.findByProps({ 'aria-label': '编辑待办标题' });
+  let editPrevented = false;
+  editInput.props.onKeyDown({
+    key: 'Enter',
+    nativeEvent: { isComposing: true, keyCode: 13 },
+    preventDefault() { editPrevented = true; },
+  });
+  assert.equal(editPrevented, true, 'isComposing Enter must be prevented on edit title input');
+  assert.equal(writes.length, 0, 'IME composition Enter must trigger zero POST/PATCH writes');
+
+  await act(async () => { renderer.unmount(); });
+});
+
+test('M7-02: MailToolViewCard renders mail-status, mail-today, mail-search, and Chinese active label for mail-todos', async () => {
+  const { exports } = loadClient();
+  const store = makeStore(async () => ({ ok: true, status: 200, data: { ok: true } }));
+
+  // 1. mail-status
+  let statusRenderer;
+  await act(async () => {
+    statusRenderer = TestRenderer.create(React.createElement(exports.MailToolViewCard, {
+      store,
+      block: {
+        meta: {
+          kind: 'mail-status',
+          email: addr('alice'),
+          unreadClean: 4,
+          activeDrafts: 2,
+          pendingSends: 1,
+          outstandingCommitments: 3,
+        },
+      },
+    }));
+  });
+  const statusText = collectText(statusRenderer.toJSON());
+  assert.ok(statusText.includes('未读 4') && statusText.includes('草稿 2') && statusText.includes('待发 1') && statusText.includes('等待回执 3'));
+  await act(async () => {
+    statusRenderer.root.findAllByType('button').find((b) => collectText(b) === '等待回执 3').props.onClick();
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(store.navs.at(-1))), { view: 'today', todaySubTab: 'waiting' });
+  await act(async () => { statusRenderer.unmount(); });
+
+  // 2. mail-today
+  let todayRenderer;
+  await act(async () => {
+    todayRenderer = TestRenderer.create(React.createElement(exports.MailToolViewCard, {
+      store,
+      block: {
+        meta: {
+          kind: 'mail-today',
+          headline: '今日 1 封重点',
+          viewCounts: { today: 2, waiting: 1, following: 4 },
+          items: [{ id: 'm_t1', folderId: 'inbox', subject: '审批通知', priority: 'P0', replied: true }],
+          outstandingCommitments: [{ id: 'cm_1', title: '回执收集', deadlineDate: '2026-12-31' }],
+        },
+      },
+    }));
+  });
+  const todayText = collectText(todayRenderer.toJSON());
+  assert.ok(todayText.includes('今天 2') && todayText.includes('等待 1') && todayText.includes('跟踪 4') && todayText.includes('审批通知') && todayText.includes('已回复'));
+  await act(async () => {
+    todayRenderer.root.findAllByType('button').find((b) => collectText(b) === '跟踪 4').props.onClick();
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(store.navs.at(-1))), { view: 'today', todaySubTab: 'following' });
+  await act(async () => { todayRenderer.unmount(); });
+
+  // 3. mail-search
+  let searchRenderer;
+  await act(async () => {
+    searchRenderer = TestRenderer.create(React.createElement(exports.MailToolViewCard, {
+      store,
+      block: {
+        meta: {
+          kind: 'mail-search',
+          q: '预算',
+          mailCount: 1,
+          todoCount: 1,
+          knowledgeCount: 1,
+          items: [{ id: 'm_s1', folderId: 'inbox', subject: '预算审批单', priority: 'P1' }],
+          todoItems: [{ id: 'td_s1', title: '核对预算', priority: 'high', dueDate: '2026-12-30' }],
+          knowledgeItems: [{ id: 'kb_s1', title: '预算规范', kind: 'decision' }],
+        },
+      },
+    }));
+  });
+  const searchText = collectText(searchRenderer.toJSON());
+  assert.ok(searchText.includes('邮件 1') && searchText.includes('待办 1') && searchText.includes('知识 1') && searchText.includes('预算审批单') && searchText.includes('核对预算') && searchText.includes('预算规范'));
+  await act(async () => {
+    searchRenderer.root.findAllByType('button').find((b) => collectText(b) === '知识 1').props.onClick();
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(store.navs.at(-1))), { view: 'knowledge' });
+  await act(async () => { searchRenderer.unmount(); });
+
+  // 4. mail-todos: lifecycleBucket 'active' renders Chinese label '处理中', never raw 'active'.
+  let todosRenderer;
+  await act(async () => {
+    todosRenderer = TestRenderer.create(React.createElement(exports.MailToolViewCard, {
+      store,
+      block: {
+        meta: {
+          kind: 'mail-todos',
+          total: 2,
+          items: [
+            { id: 'td_a1', title: '整理材料', priority: 'normal', lifecycleBucket: 'active' },
+            { id: 'td_w1', title: '等待会签', priority: 'high', lifecycleBucket: 'waiting', waitingOn: '法务部' },
+          ],
+        },
+      },
+    }));
+  });
+  const todosText = collectText(todosRenderer.toJSON());
+  assert.ok(todosText.includes('处理中'), 'active bucket must render as 处理中');
+  assert.equal(todosText.includes('active'), false, 'must never leak raw English active bucket label');
+  assert.ok(todosText.includes('等待中') && todosText.includes('法务部'));
+  await act(async () => { todosRenderer.unmount(); });
+});
