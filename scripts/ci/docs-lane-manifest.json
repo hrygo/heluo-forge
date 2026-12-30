@@ -202,6 +202,10 @@
       "consumers": []
     },
     {
+      "path": "docs/design/plugin-ui-framework.md",
+      "consumers": []
+    },
+    {
       "path": "docs/design/plugins/forge-brand.md",
       "consumers": []
     },
@@ -284,6 +288,10 @@
         "packages/forge-plugin-market/test/reasons.test.mjs",
         "scripts/lib/dsh-version.mjs"
       ]
+    },
+    {
+      "path": "docs/design/plugins/forge-meeting.md",
+      "consumers": []
     },
     {
       "path": "docs/design/plugins/forge-ontology.md",
@@ -397,7 +405,15 @@
       "consumers": []
     },
     {
+      "path": "docs/design/verification/forge-meeting.md",
+      "consumers": []
+    },
+    {
       "path": "docs/design/verification/forge-plugin-desktop-actions.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/verification/forge-plugin-mail.md",
       "consumers": []
     },
     {
@@ -418,6 +434,10 @@
     },
     {
       "path": "docs/design/verification/iam-store-access-task.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/design/xiaoyuan-mail-dsh-ux-optimization.md",
       "consumers": []
     },
     {
@@ -476,6 +496,10 @@
     },
     {
       "path": "docs/engineering/dsh-plugin-conventions.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/engineering/engineering-plugins-token-conventions.md",
       "consumers": []
     },
     {
@@ -823,6 +847,22 @@
     },
     {
       "path": "docs/plans/2026-12-25-xiaoyuan-mail-implementation-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-27-dsh-0.4.0-rc.2-upgrade-implementation-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-27-dsh-mail-absorption-master-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-28-xiaoyuan-mail-ux-ui-audit-and-optimization-plan.md",
+      "consumers": []
+    },
+    {
+      "path": "docs/plans/2026-12-29-plugin-ui-framework-implementation-plan.md",
       "consumers": []
     },
     {
