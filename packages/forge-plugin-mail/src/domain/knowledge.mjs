@@ -367,6 +367,107 @@ export function restoreKnowledgeCard(db, {
   });
 }
 
+export function demoteKnowledgeCard(db, {
+  accountId,
+  cardId,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    if (existing.status !== 'confirmed') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'not_confirmed' } });
+    }
+    const nextVersion = expectedVersion + 1;
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET status = 'draft', version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ? AND version = ?`,
+    ).run(nextVersion, nowIso, accountId, cardId, expectedVersion);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind: existing.kind,
+      title: existing.title,
+      summary: existing.summary,
+      tagsJson: existing.tags_json,
+      status: 'draft',
+      changeAction: 'update',
+      createdAt: nowIso,
+    });
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.demote_draft',
+      outcome: 'ok',
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function restoreKnowledgeRevision(db, {
+  accountId,
+  cardId,
+  targetVersion,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  if (!Number.isSafeInteger(targetVersion) || targetVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'targetVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    const rev = db.prepare(
+      'SELECT * FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ? AND version = ?',
+    ).get(accountId, cardId, targetVersion);
+    if (!rev) throw new MailError('NOT_FOUND');
+    const nextVersion = expectedVersion + 1;
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET kind = ?, title = ?, summary = ?, tags_json = ?, status = 'draft', version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ? AND version = ?`,
+    ).run(rev.kind, rev.title, rev.summary, rev.tags_json, nextVersion, nowIso, accountId, cardId, expectedVersion);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind: rev.kind,
+      title: rev.title,
+      summary: rev.summary,
+      tagsJson: rev.tags_json,
+      status: 'draft',
+      changeAction: 'restore',
+      createdAt: nowIso,
+    });
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.restore_revision',
+      outcome: 'ok',
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
 export function deleteKnowledgeCard(db, {
   accountId,
   cardId,

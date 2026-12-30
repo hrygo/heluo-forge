@@ -2286,6 +2286,26 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           onOpenMessage={openMessageFromOtherView}
           onOpenSettings={onOpenSettings}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onTryTemplateInCompose={isConnected ? ((tpl) => {
+            if (composeDraftRef.current) {
+              store.announce('请先保存或收起当前草稿');
+              return;
+            }
+            const sigText = (store.getSnapshot?.().bootstrap?.settings?.signatureText ?? '').trim();
+            setComposeDraft({
+              draftId: '',
+              kind: 'new',
+              revision: 0,
+              state: 'active',
+              from: store.getSnapshot?.().bootstrap?.auth?.email ?? '',
+              to: [],
+              cc: [],
+              bcc: [],
+              subject: tpl.subjectPrefix ? `${tpl.subjectPrefix} ` : '',
+              text: sigText ? applySignatureToText(tpl.text, sigText) : tpl.text,
+              draftDigest: '',
+            });
+          }) : undefined}
         />
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>

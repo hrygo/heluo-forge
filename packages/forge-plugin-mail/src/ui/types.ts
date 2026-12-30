@@ -285,6 +285,7 @@ export interface MailPriorityRule {
     toOnly: boolean;
   };
   label: string;
+  hitCount?: number;
   createdAt: string;
   updatedAt: string;
 }

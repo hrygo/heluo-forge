@@ -38,15 +38,18 @@ import {
   createCardFromMessage,
   createKnowledgeCard,
   deleteKnowledgeCard,
+  demoteKnowledgeCard,
   getKnowledgeCard,
   listKnowledgeCardRevisions,
   listKnowledgeCards,
   restoreKnowledgeCard,
+  restoreKnowledgeRevision,
   transitionKnowledgeCardStatus,
   updateKnowledgeCard,
 } from '../domain/knowledge.mjs';
 import {
   applyPriorityRecalculation,
+  countRuleHits,
   createPriorityRule,
   deletePriorityRule,
   getLatestRecalcReceipt,
@@ -100,8 +103,12 @@ export async function handleWorkbenchRoutes({
 }) {
   // Priority rules
   if (method === 'GET' && pathname === '/priority-rules') {
+    const hitMap = countRuleHits(db, accountId);
     writeJson(res, 200, {
-      rules: listPriorityRules(db, accountId),
+      rules: listPriorityRules(db, accountId).map((rule) => ({
+        ...rule,
+        hitCount: hitMap.get(rule.id) ?? 0,
+      })),
       latestReceipt: getLatestRecalcReceipt(db, accountId),
     });
     return true;
@@ -499,6 +506,31 @@ export async function handleWorkbenchRoutes({
     }));
     return true;
   }
+  const kcDemoteMatch = /^\/knowledge\/([^/]+)\/demote$/u.exec(pathname);
+  if (kcDemoteMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion']));
+    writeJson(res, 200, demoteKnowledgeCard(db, {
+      accountId,
+      cardId: safeDecodeParam(kcDemoteMatch[1]),
+      expectedVersion: body.expectedVersion,
+      clock,
+    }));
+    return true;
+  }
+  const kcRestoreRevMatch = /^\/knowledge\/([^/]+)\/revisions\/(\d+)\/restore$/u.exec(pathname);
+  if (kcRestoreRevMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion']));
+    writeJson(res, 200, restoreKnowledgeRevision(db, {
+      accountId,
+      cardId: safeDecodeParam(kcRestoreRevMatch[1]),
+      targetVersion: parsePositiveIntParam(kcRestoreRevMatch[2], { min: 1, max: Number.MAX_SAFE_INTEGER, field: 'version' }),
+      expectedVersion: body.expectedVersion,
+      clock,
+    }));
+    return true;
+  }
   const kcRevisionsMatch = /^\/knowledge\/([^/]+)\/revisions$/u.exec(pathname);
   if (kcRevisionsMatch && method === 'GET') {
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 30, min: 1, max: 50, field: 'limit' });
@@ -578,10 +610,11 @@ export async function handleWorkbenchRoutes({
       if (!body.context || typeof body.context !== 'object' || Array.isArray(body.context)) {
         throw new MailError('INVALID_INPUT', { details: { field: 'context' } });
       }
-      assertOnlyKeys(body.context, new Set(['date', 'sender']));
+      assertOnlyKeys(body.context, new Set(['date', 'sender', 'subject']));
       safeContext = {
         ...(typeof body.context.date === 'string' ? { date: body.context.date } : {}),
         ...(typeof body.context.sender === 'string' ? { sender: body.context.sender } : {}),
+        ...(typeof body.context.subject === 'string' ? { subject: body.context.subject } : {}),
       };
     }
     if (!safeContext.sender || !safeContext.sender.trim()) {

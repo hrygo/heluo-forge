@@ -33,6 +33,7 @@ interface KnowledgeCard {
   sourceFolderId?: string | null;
   status: 'draft' | 'confirmed' | 'archived';
   version: number;
+  updatedAt?: string;
 }
 
 const KNOWLEDGE_KIND_LABEL: Record<KnowledgeCard['kind'], string> = {
@@ -44,13 +45,69 @@ const KNOWLEDGE_KIND_LABEL: Record<KnowledgeCard['kind'], string> = {
 };
 
 const KIND_RAIL_ITEMS: Array<{ key: 'all' | KnowledgeCard['kind']; label: string }> = [
-  { key: 'all', label: '全部' },
+  { key: 'all', label: '全部知识' },
   { key: 'summary', label: '摘要' },
   { key: 'decision', label: '决策' },
   { key: 'fact', label: '事实' },
   { key: 'process', label: '流程' },
   { key: 'contact_note', label: '联系人备注' },
 ];
+
+function formatShortCardDate(iso?: string): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const d = new Date(ts);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function renderSafeMarkdownInline(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/gu;
+  let cursor = 0;
+  for (const match of text.matchAll(pattern)) {
+    const idx = match.index ?? 0;
+    if (idx > cursor) nodes.push(text.slice(cursor, idx));
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(<strong key={idx}>{token.slice(2, -2)}</strong>);
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(<code key={idx} className="fmail-kb-inline-code">{token.slice(1, -1)}</code>);
+    }
+    cursor = idx + token.length;
+  }
+  if (cursor < text.length) nodes.push(text.slice(cursor));
+  return nodes;
+}
+
+function renderSafeMarkdownBody(raw: string): React.ReactNode {
+  const lines = String(raw ?? '').split('\n');
+  const blocks: React.ReactNode[] = [];
+  let listBuf: string[] = [];
+  const flushList = (keySeed: number) => {
+    if (listBuf.length === 0) return;
+    blocks.push(
+      <ul key={`ul-${keySeed}`} className="fmail-kb-md-list">
+        {listBuf.map((item, i) => (
+          <li key={i}>{renderSafeMarkdownInline(item)}</li>
+        ))}
+      </ul>,
+    );
+    listBuf = [];
+  };
+  lines.forEach((line, idx) => {
+    const bullet = /^\s*[-*•]\s+(.*)$/u.exec(line);
+    if (bullet) {
+      listBuf.push(bullet[1]);
+      return;
+    }
+    flushList(idx);
+    if (!line.trim()) return;
+    blocks.push(<p key={`p-${idx}`} className="fmail-kb-md-p">{renderSafeMarkdownInline(line)}</p>);
+  });
+  flushList(lines.length);
+  return blocks.length > 0 ? blocks : <p className="fmail-kb-md-p">{raw}</p>;
+}
 
 function formatMessageTime(iso: string): string {
   const ts = Date.parse(iso);
@@ -82,9 +139,10 @@ export interface KnowledgeWorkbenchProps {
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onOpenSettings?: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
+  onTryTemplateInCompose?: (draft: { subjectPrefix: string; text: string }) => void;
 }
 
-export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSettings, onHandoffToChat }: KnowledgeWorkbenchProps) {
+export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSettings, onHandoffToChat, onTryTemplateInCompose }: KnowledgeWorkbenchProps) {
   const mapSubTab = (t?: 'knowledge' | 'rules' | 'templates'): 'cards' | 'rules' | 'templates' => (
     t === 'rules' ? 'rules' : t === 'templates' ? 'templates' : 'cards'
   );
@@ -275,6 +333,66 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
     }
   };
 
+  const handleDemote = async (card: KnowledgeCard) => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch(`/knowledge/${encodeURIComponent(card.id)}/demote`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: card.version }),
+      });
+      if (res.ok) {
+        provenanceReqSeqRef.current += 1;
+        historyReqSeqRef.current += 1;
+        setDetailDrawer('none');
+        setProvenanceState(null);
+        setHistoryState(null);
+        setCompareBaseVersion(null);
+        await loadCards();
+        store.announce('已退回草稿，重新确认后进入检索');
+      } else {
+        setErrorText('退回草稿失败，请刷新重试');
+      }
+    } catch {
+      setErrorText('退回草稿失败，请刷新重试');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreRevision = async (card: KnowledgeCard, targetVersion: number) => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
+    setBusy(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch(`/knowledge/${encodeURIComponent(card.id)}/revisions/${encodeURIComponent(String(targetVersion))}/restore`, {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: card.version }),
+      });
+      if (res.ok) {
+        provenanceReqSeqRef.current += 1;
+        historyReqSeqRef.current += 1;
+        setDetailDrawer('none');
+        setProvenanceState(null);
+        setHistoryState(null);
+        setCompareBaseVersion(null);
+        await loadCards();
+        store.announce(`已将 v${targetVersion} 恢复为新版草稿`);
+      } else {
+        setErrorText('恢复历史版本失败，请刷新重试');
+      }
+    } catch {
+      setErrorText('恢复历史版本失败，请刷新重试');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
   const handleRestore = async (card: KnowledgeCard, targetStatus: 'draft' | 'confirmed') => {
     if (busyRef.current || busy) return;
     busyRef.current = true;
@@ -456,7 +574,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                 data-active={subTab === 'cards' ? 'true' : 'false'}
                 onClick={() => setSubTab('cards')}
               >
-                知识卡片
+                {cards.length > 0 ? `知识卡片（${cards.length}）` : '知识卡片'}
               </button>
               <button
                 type="button"
@@ -483,25 +601,18 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
         </header>
 
         {subTab === 'rules' ? (
-          <PriorityRulesPanel store={store} />
+          <PriorityRulesPanel store={store} onOpenSettings={onOpenSettings} />
         ) : subTab === 'templates' ? (
-          <TemplatesPanel store={store} onOpenSettings={onOpenSettings} />
+          <TemplatesPanel store={store} onOpenSettings={onOpenSettings} onTryTemplateInCompose={onTryTemplateInCompose} />
         ) : (
           <section className="fmail-wb-card">
-            <div className="fmail-wb-card-head">
-              <div>
-                <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
-                  <IconCard size={15} />
-                  <span>邮件知识卡片</span>
-                </h3>
-                <p className="fmail-wb-item-meta">知识卡片经确认后，方可被对话检索引用；编辑已确认卡片将退回草稿。已归档卡片保留在本机，可在「已归档」筛选下恢复或删除。</p>
-              </div>
+            <div className="fmail-kb-subbar">
               <div className="fmail-batch-actions">
                 <input
                   type="search"
                   className="fmail-wb-input"
                   aria-label="关键词筛选知识"
-                  placeholder="筛选标题/摘要/标签"
+                  placeholder="检索知识…"
                   value={keywordFilter}
                   onKeyDown={guardImeEnter}
                   onChange={(e) => setKeywordFilter(e.target.value)}
@@ -518,16 +629,16 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                   <option value="confirmed">已确认</option>
                   <option value="archived">已归档</option>
                 </select>
-                <button
-                  type="button"
-                  className="fmail-btn"
-                  data-variant="accent"
-                  onClick={() => setCreateOpen((prev) => !prev)}
-                >
-                  <IconPlus size={13} />
-                  <span>{createOpen ? '收起新建' : '新建知识卡片'}</span>
-                </button>
               </div>
+              <button
+                type="button"
+                className="fmail-btn"
+                data-variant="accent"
+                onClick={() => setCreateOpen((prev) => !prev)}
+              >
+                <IconPlus size={13} />
+                <span>{createOpen ? '收起新建' : '新建知识卡片'}</span>
+              </button>
             </div>
 
             {createOpen ? (
@@ -556,22 +667,29 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
 
             {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-            <div className="fmail-kb-shell" data-testid="fmail-knowledge-three-pane">
-              <div className="fmail-kb-rail" role="tablist" aria-label="知识分类筛选" data-testid="fmail-knowledge-kind-rail">
-                {KIND_RAIL_ITEMS.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={kindFilter === item.key}
-                    className="fmail-kb-rail-btn"
-                    data-active={kindFilter === item.key ? 'true' : 'false'}
-                    onClick={() => setKindFilter(item.key)}
-                  >
-                    <span>{item.label}</span>
-                    <span className="fmail-kb-rail-count">{kindCounts[item.key]}</span>
-                  </button>
-                ))}
+            <div className="fmail-kb-shell" data-has-drawer={detailDrawer !== 'none' ? 'true' : 'false'} data-testid="fmail-knowledge-three-pane">
+              <div className="fmail-kb-rail-col">
+                <div className="fmail-kb-rail" role="tablist" aria-label="知识分类筛选" data-testid="fmail-knowledge-kind-rail">
+                  {KIND_RAIL_ITEMS.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={kindFilter === item.key}
+                      className="fmail-kb-rail-btn"
+                      data-active={kindFilter === item.key ? 'true' : 'false'}
+                      onClick={() => setKindFilter(item.key)}
+                    >
+                      <span>{item.label}</span>
+                      <span className="fmail-kb-rail-count">{kindCounts[item.key]}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="fmail-kb-lifecycle-legend" aria-label="知识状态流转说明">
+                  <span>1. 草稿（待核验）</span>
+                  <span>2. 已确认（入检索）</span>
+                  <span>3. 已归档（可恢复）</span>
+                </div>
               </div>
 
               <div className="fmail-kb-list-col">
@@ -602,7 +720,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                         >
                           <span className="fmail-kb-list-title">{card.title}</span>
                           <span className="fmail-wb-item-meta">
-                            {KNOWLEDGE_KIND_LABEL[card.kind]} · {card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿'}
+                            {[
+                              KNOWLEDGE_KIND_LABEL[card.kind],
+                              card.status === 'confirmed' ? '已确认' : card.status === 'archived' ? '已归档' : '草稿',
+                              `v${card.version}`,
+                              formatShortCardDate(card.updatedAt),
+                            ].filter(Boolean).join(' · ')}
                           </span>
                           {card.tags.length > 0 ? (
                             <div className="fmail-wb-tags">
@@ -663,7 +786,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                         </span>
                       </div>
                     </div>
-                    <p className="fmail-kb-detail-body">{selectedCard.summary}</p>
+                    <div className="fmail-kb-detail-body">{renderSafeMarkdownBody(selectedCard.summary)}</div>
                     {selectedCard.tags.length > 0 ? (
                       <div className="fmail-wb-tags">
                         {selectedCard.tags.map((tag) => <span key={tag} className="fmail-wb-tag">{tag}</span>)}
@@ -707,6 +830,11 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                           确认
                         </button>
                       ) : null}
+                      {selectedCard.status === 'confirmed' ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleDemote(selectedCard)}>
+                          退回草稿
+                        </button>
+                      ) : null}
                       {selectedCard.status !== 'archived' ? (
                         <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleTransition(selectedCard, 'archive')}>
                           归档
@@ -738,121 +866,174 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                         )
                       ) : null}
                     </div>
-
-                    {detailDrawer === 'history' ? (
-                      <div className="fmail-kb-history" data-testid="fmail-knowledge-history">
-                        <div className="fmail-wb-card-head">
-                          <strong>版本对比</strong>
-                          {historyState && !historyState.loading && historyState.revisions.length >= 2 ? (
-                            <select
-                              className="fmail-wb-select"
-                              aria-label="对比基线版本"
-                              value={compareBaseVersion ?? historyState.revisions[1].version}
-                              onChange={(e) => setCompareBaseVersion(Number(e.target.value))}
-                            >
-                              {historyState.revisions.slice(1).map((rev) => (
-                                <option key={rev.version} value={rev.version}>
-                                  v{rev.version} · {KNOWLEDGE_ACTION_LABEL[rev.changeAction] ?? rev.changeAction} · {formatMessageTime(rev.createdAt)}
-                                </option>
-                              ))}
-                            </select>
-                          ) : null}
-                        </div>
-                        {historyState?.loading ? (
-                          <span className="fmail-wb-item-meta">正在读取修订历史…</span>
-                        ) : historyState?.error ? (
-                          <div className="fmail-danger-note" role="alert">{historyState.error}</div>
-                        ) : !historyState || historyState.revisions.length === 0 ? (
-                          <span className="fmail-wb-item-meta">
-                            暂无可对比的历史修订快照。
-                          </span>
-                        ) : historyState.revisions.length === 1 ? (
-                          <span className="fmail-wb-item-meta">
-                            当前仅保留 1 份快照（v{selectedCard.version}），编辑或状态流转后可在此逐行对比修订差异。
-                          </span>
-                        ) : (() => {
-                          const latestRev = historyState.revisions[0];
-                          const baseRev = historyState.revisions.find((r) => r.version === compareBaseVersion) ?? historyState.revisions[1];
-                          const metaChanges: string[] = [];
-                          if (baseRev.title !== latestRev.title) metaChanges.push('标题已更新');
-                          if (baseRev.kind !== latestRev.kind) {
-                            metaChanges.push(`分类：${KNOWLEDGE_KIND_LABEL[baseRev.kind]} → ${KNOWLEDGE_KIND_LABEL[latestRev.kind]}`);
-                          }
-                          if (baseRev.status !== latestRev.status) {
-                            metaChanges.push(`状态：${KNOWLEDGE_STATUS_LABEL[baseRev.status]} → ${KNOWLEDGE_STATUS_LABEL[latestRev.status]}`);
-                          }
-                          if (JSON.stringify(baseRev.tags) !== JSON.stringify(latestRev.tags)) metaChanges.push('标签已更新');
-                          const diffLines = diffTextLines(baseRev.summary, latestRev.summary);
-                          const hasBodyChange = diffLines.some((line) => line.kind !== 'same');
-                          return (
-                            <>
-                              <span className="fmail-wb-item-meta">
-                                基线 v{baseRev.version}（{KNOWLEDGE_ACTION_LABEL[baseRev.changeAction] ?? baseRev.changeAction}）→ 当前 v{latestRev.version}（{KNOWLEDGE_ACTION_LABEL[latestRev.changeAction] ?? latestRev.changeAction}）
-                              </span>
-                              {metaChanges.length > 0 ? (
-                                <div className="fmail-diff-meta-row">
-                                  {metaChanges.map((item) => (
-                                    <span key={item} className="fmail-badge">{item}</span>
-                                  ))}
-                                </div>
-                              ) : null}
-                              {hasBodyChange ? (
-                                <div className="fmail-diff-box" data-testid="fmail-knowledge-diff-lines">
-                                  {diffLines.map((line, idx) => (
-                                    <div key={`${line.kind}-${idx}`} className="fmail-diff-line" data-kind={line.kind}>
-                                      <span className="fmail-diff-prefix" aria-hidden="true">
-                                        {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}
-                                      </span>
-                                      <span>{line.text || ' '}</span>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className="fmail-wb-item-meta">正文内容未变化</span>
-                              )}
-                            </>
-                          );
-                        })()}
-                      </div>
-                    ) : null}
-
-                    {detailDrawer === 'provenance' && selectedCard.sourceMessageId ? (
-                      <div className="fmail-kb-provenance" data-testid="fmail-knowledge-provenance">
-                        <strong>原信溯源</strong>
-                        {provenanceState?.loading ? (
-                          <span className="fmail-wb-item-meta">正在读取原信内容…</span>
-                        ) : provenanceState?.error ? (
-                          <div className="fmail-danger-note" role="alert">{provenanceState.error}</div>
-                        ) : provenanceState?.message ? (
-                          <>
-                            <span className="fmail-wb-item-meta">
-                              {[
-                                provenanceState.message.from?.name || provenanceState.message.from?.email || '未知发件人',
-                                provenanceState.message.subject || '（无主题）',
-                                formatMessageTime(provenanceState.message.receivedAt),
-                              ].filter(Boolean).join(' · ')}
-                            </span>
-                            <p className="fmail-evidence-excerpt">{extractMailExcerpt(provenanceState.message) || '暂无正文摘要'}</p>
-                            {onHandoffToChat && provenanceState.message.spamState === 'clean' ? (
-                              <div className="fmail-batch-actions">
-                                <button
-                                  type="button"
-                                  className="fmail-btn fmail-btn-compact"
-                                  data-variant="accent"
-                                  onClick={() => onHandoffToChat(provenanceState.message!)}
-                                >
-                                  <IconSparkles size={12} />
-                                  <span>交给小原</span>
-                                </button>
-                              </div>
-                            ) : null}
-                          </>
-                        ) : null}
+                    {selectedCard.sourceMessageId ? (
+                      <div className="fmail-kb-provenance-footer">
+                        <span className="fmail-wb-item-meta">已绑定来源邮件（仅正常邮件）</span>
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => void toggleProvenance(selectedCard)}
+                        >
+                          在右侧查看原信溯源 →
+                        </button>
                       </div>
                     ) : null}
                   </>
                 )}
               </div>
+
+              {selectedCard && detailDrawer !== 'none' ? (
+                <aside className="fmail-kb-side-drawer" aria-label={detailDrawer === 'history' ? '版本对比' : '原信溯源'}>
+                  <div className="fmail-workspace-tabs" role="tablist" aria-label="详情抽屉切换">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={detailDrawer === 'history'}
+                      className="fmail-workspace-tab"
+                      data-active={detailDrawer === 'history' ? 'true' : 'false'}
+                      onClick={() => {
+                        if (detailDrawer !== 'history') void toggleHistory(selectedCard);
+                      }}
+                    >
+                      版本对比
+                    </button>
+                    {selectedCard.sourceMessageId ? (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={detailDrawer === 'provenance'}
+                        className="fmail-workspace-tab"
+                        data-active={detailDrawer === 'provenance' ? 'true' : 'false'}
+                        onClick={() => {
+                          if (detailDrawer !== 'provenance') void toggleProvenance(selectedCard);
+                        }}
+                      >
+                        原信溯源
+                      </button>
+                    ) : null}
+                  </div>
+                  {detailDrawer === 'history' ? (
+                    <div className="fmail-kb-history" data-testid="fmail-knowledge-history">
+                      <div className="fmail-wb-card-head">
+                        <strong>版本对比</strong>
+                        {historyState && !historyState.loading && historyState.revisions.length >= 2 ? (
+                          <select
+                            className="fmail-wb-select"
+                            aria-label="对比基线版本"
+                            value={compareBaseVersion ?? historyState.revisions[1].version}
+                            onChange={(e) => setCompareBaseVersion(Number(e.target.value))}
+                          >
+                            {historyState.revisions.slice(1).map((rev) => (
+                              <option key={rev.version} value={rev.version}>
+                                v{rev.version} · {KNOWLEDGE_ACTION_LABEL[rev.changeAction] ?? rev.changeAction} · {formatMessageTime(rev.createdAt)}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
+                      </div>
+                      {historyState?.loading ? (
+                        <span className="fmail-wb-item-meta">正在读取修订历史…</span>
+                      ) : historyState?.error ? (
+                        <div className="fmail-danger-note" role="alert">{historyState.error}</div>
+                      ) : !historyState || historyState.revisions.length === 0 ? (
+                        <span className="fmail-wb-item-meta">
+                          暂无可对比的历史修订快照。
+                        </span>
+                      ) : historyState.revisions.length === 1 ? (
+                        <span className="fmail-wb-item-meta">
+                          当前仅保留 1 份快照（v{selectedCard.version}），编辑或状态流转后可在此逐行对比修订差异。
+                        </span>
+                      ) : (() => {
+                        const latestRev = historyState.revisions[0];
+                        const baseRev = historyState.revisions.find((r) => r.version === compareBaseVersion) ?? historyState.revisions[1];
+                        const metaChanges: string[] = [];
+                        if (baseRev.title !== latestRev.title) metaChanges.push('标题已更新');
+                        if (baseRev.kind !== latestRev.kind) {
+                          metaChanges.push(`分类：${KNOWLEDGE_KIND_LABEL[baseRev.kind]} → ${KNOWLEDGE_KIND_LABEL[latestRev.kind]}`);
+                        }
+                        if (baseRev.status !== latestRev.status) {
+                          metaChanges.push(`状态：${KNOWLEDGE_STATUS_LABEL[baseRev.status]} → ${KNOWLEDGE_STATUS_LABEL[latestRev.status]}`);
+                        }
+                        if (JSON.stringify(baseRev.tags) !== JSON.stringify(latestRev.tags)) metaChanges.push('标签已更新');
+                        const diffLines = diffTextLines(baseRev.summary, latestRev.summary);
+                        const hasBodyChange = diffLines.some((line) => line.kind !== 'same');
+                        return (
+                          <>
+                            <span className="fmail-wb-item-meta">
+                              v{baseRev.version} → v{latestRev.version} 变更明细（{KNOWLEDGE_ACTION_LABEL[baseRev.changeAction] ?? baseRev.changeAction} → {KNOWLEDGE_ACTION_LABEL[latestRev.changeAction] ?? latestRev.changeAction}）
+                            </span>
+                            {metaChanges.length > 0 ? (
+                              <div className="fmail-diff-meta-row">
+                                {metaChanges.map((item) => (
+                                  <span key={item} className="fmail-badge">{item}</span>
+                                ))}
+                              </div>
+                            ) : null}
+                            {hasBodyChange ? (
+                              <div className="fmail-diff-box" data-testid="fmail-knowledge-diff-lines">
+                                {diffLines.map((line, idx) => (
+                                  <div key={`${line.kind}-${idx}`} className="fmail-diff-line" data-kind={line.kind}>
+                                    <span className="fmail-diff-prefix" aria-hidden="true">
+                                      {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' '}
+                                    </span>
+                                    <span>{line.text || ' '}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="fmail-wb-item-meta">正文内容未变化</span>
+                            )}
+                            <div className="fmail-batch-actions">
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                data-variant="accent"
+                                disabled={busy}
+                                onClick={() => void handleRestoreRevision(selectedCard, baseRev.version)}
+                              >
+                                恢复 v{baseRev.version} 为新版
+                              </button>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  ) : selectedCard.sourceMessageId ? (
+                    <div className="fmail-kb-provenance" data-testid="fmail-knowledge-provenance">
+                      <strong>原信溯源</strong>
+                      {provenanceState?.loading ? (
+                        <span className="fmail-wb-item-meta">正在读取原信内容…</span>
+                      ) : provenanceState?.error ? (
+                        <div className="fmail-danger-note" role="alert">{provenanceState.error}</div>
+                      ) : provenanceState?.message ? (
+                        <>
+                          <span className="fmail-wb-item-meta">
+                            {[
+                              provenanceState.message.from?.name || provenanceState.message.from?.email || '未知发件人',
+                              provenanceState.message.subject || '（无主题）',
+                              formatMessageTime(provenanceState.message.receivedAt),
+                            ].filter(Boolean).join(' · ')}
+                          </span>
+                          <p className="fmail-evidence-excerpt">{extractMailExcerpt(provenanceState.message) || '暂无正文摘要'}</p>
+                          {onHandoffToChat && provenanceState.message.spamState === 'clean' ? (
+                            <div className="fmail-batch-actions">
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                data-variant="accent"
+                                onClick={() => onHandoffToChat(provenanceState.message!)}
+                              >
+                                <IconSparkles size={12} />
+                                <span>交给小原</span>
+                              </button>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </aside>
+              ) : null}
             </div>
           </section>
         )}

@@ -6395,16 +6395,21 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
       renderer = TestRenderer.create(React.createElement(ui.TemplatesPanel, { store: tplStore }));
       await settle();
     });
-    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-tpl-live-preview' })).includes('输入正文后实时预览'));
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-tpl-live-preview' })).includes('实时预览替换效果'));
+    await act(async () => {
+      buttonByText(renderer, '{{主题}}').props.onClick();
+    });
+    assert.ok(renderer.root.findByProps({ 'aria-label': '模板正文' }).props.value.includes('{{主题}}'));
     await act(async () => {
       renderer.root.findByProps({ 'aria-label': '主题前缀' }).props.onChange({ target: { value: '【周报】' } });
-      renderer.root.findByProps({ 'aria-label': '模板正文' }).props.onChange({ target: { value: '日期 {{date}}，来自 {{sender}}' } });
+      renderer.root.findByProps({ 'aria-label': '模板正文' }).props.onChange({ target: { value: '日期 {{日期}}，来自 {{发件人}}，主题 {{主题}}' } });
     });
     const livePreviewText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-tpl-live-preview' }));
     assert.ok(livePreviewText.includes('主题前缀：【周报】'));
     assert.ok(livePreviewText.includes(addr('owner')));
-    assert.equal(livePreviewText.includes('{{date}}'), false);
-    assert.equal(livePreviewText.includes('{{sender}}'), false);
+    assert.equal(livePreviewText.includes('{{日期}}'), false);
+    assert.equal(livePreviewText.includes('{{发件人}}'), false);
+    assert.equal(livePreviewText.includes('{{主题}}'), false);
     await act(async () => { renderer.unmount(); renderer = null; });
 
     // 6. GlobalSearchModal: rejected search surfaces visible error alert without unhandled rejection

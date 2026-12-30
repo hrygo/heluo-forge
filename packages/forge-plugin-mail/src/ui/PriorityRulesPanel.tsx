@@ -5,11 +5,13 @@ import type { MailPriority, MailPriorityRule, MailSharedStore } from './types.ts
 
 export interface PriorityRulesPanelProps {
   store: MailSharedStore;
+  onOpenSettings?: () => void;
 }
 
 interface RecalcPreview {
   dryRun: boolean;
   evaluatedCount: number;
+  skippedManualCount?: number;
   changedCount: number;
   breakdown: { P0: number; P1: number; P2: number };
   samples?: Array<{ messageId: string; subject: string; fromPriority: string | null; toPriority: string; source: string }>;
@@ -27,11 +29,18 @@ function splitKeywords(raw: string): string[] {
   return raw.split(/[,，\n]/u).map((s) => s.trim()).filter(Boolean);
 }
 
-export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
+export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanelProps) {
   const [rules, setRules] = React.useState<MailPriorityRule[]>([]);
   const [latestReceipt, setLatestReceipt] = React.useState<LatestReceipt | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [samplesExpanded, setSamplesExpanded] = React.useState(false);
+  const [safeLists, setSafeLists] = React.useState<{
+    protectedRecipients: Array<{ id?: string; displayName?: string; email?: string; kind?: string }>;
+    trustedImageSenders: string[];
+    internalDomains: string[];
+  } | null>(null);
 
   const [label, setLabel] = React.useState('');
   const [mode, setMode] = React.useState<'fixed' | 'watch'>('watch');
@@ -88,6 +97,29 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
     void loadRules();
   }, [loadRules]);
 
+  React.useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [protRes, setRes] = await Promise.all([
+          store.apiFetch<{ recipients?: Array<{ id?: string; displayName?: string; email?: string; kind?: string }> }>('/protected-recipients'),
+          store.apiFetch<{ trustedImageSenders?: string[]; internalDomains?: string[] }>('/settings'),
+        ]);
+        if (cancelled) return;
+        setSafeLists({
+          protectedRecipients: protRes.ok && Array.isArray(protRes.data?.recipients) ? protRes.data.recipients : [],
+          trustedImageSenders: setRes.ok && Array.isArray(setRes.data?.trustedImageSenders) ? setRes.data.trustedImageSenders : [],
+          internalDomains: setRes.ok && Array.isArray(setRes.data?.internalDomains) ? setRes.data.internalDomains : [],
+        });
+      } catch {
+        // Keep rules panel usable even when safe-list endpoints are unavailable in mock tests.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -125,6 +157,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
         setSubjectKeywords('');
         setToOnly(false);
         setPreview(null);
+        setCreateOpen(false);
         await loadRules();
         store.announce('已新增优先级规则');
       } else {
@@ -336,6 +369,15 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
           >
             确认应用重算
           </button>
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-compact"
+            aria-expanded={createOpen}
+            onClick={() => setCreateOpen((prev) => !prev)}
+          >
+            <IconPlus size={13} />
+            <span>{createOpen ? '收起新建' : '新增规则'}</span>
+          </button>
         </div>
       </div>
 
@@ -346,15 +388,36 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       ) : null}
 
       {preview ? (
-        <div className={preview.dryRun ? 'fmail-wb-conflict' : 'fmail-wb-item'} role="status">
+        <div className={preview.dryRun ? 'fmail-wb-conflict' : 'fmail-wb-item'} role="status" data-testid="fmail-rules-preview-card">
           <div className="fmail-wb-item-main">
             <strong>
               {preview.dryRun ? '重算预览：' : '已应用重算：'}
               评估 {preview.evaluatedCount} 封，变更 {preview.changedCount} 封（紧急 {preview.breakdown.P0} / 重要 {preview.breakdown.P1} / 普通 {preview.breakdown.P2}）
             </strong>
+            {typeof preview.skippedManualCount === 'number' && preview.skippedManualCount > 0 ? (
+              <div className="fmail-wb-item-meta" data-testid="fmail-rules-skipped-manual">
+                已自动跳过 {preview.skippedManualCount} 封手动标记过的邮件（绝不覆盖你的手动判级）
+              </div>
+            ) : null}
             {preview.samples && preview.samples.length > 0 ? (
-              <div className="fmail-wb-item-meta">
-                示例：{preview.samples.slice(0, 3).map((s) => `${s.subject || '（无主题）'}(${formatPriorityLabel(s.fromPriority) || '新'}→${formatPriorityLabel(s.toPriority) || s.toPriority})`).join('；')}
+              <div className="fmail-rules-samples">
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  aria-expanded={samplesExpanded}
+                  onClick={() => setSamplesExpanded((prev) => !prev)}
+                >
+                  {samplesExpanded ? '收起变更明细' : `查看 ${preview.samples.length} 封变更明细`}
+                </button>
+                {samplesExpanded ? (
+                  <ul className="fmail-rules-sample-list" role="list">
+                    {preview.samples.map((s) => (
+                      <li key={s.messageId} className="fmail-wb-item-meta">
+                        {s.subject || '（无主题）'}：{formatPriorityLabel(s.fromPriority) || '新'} → {formatPriorityLabel(s.toPriority) || s.toPriority}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -363,7 +426,8 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
 
       {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-      <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleCreate(e)}>
+      {createOpen ? (
+      <form className="fmail-wb-form fmail-wb-edit-form" data-testid="fmail-rules-create-form" onSubmit={(e) => void handleCreate(e)}>
         <div className="fmail-form-row-stretch">
           <input
             className="fmail-wb-input fmail-wb-grow"
@@ -442,6 +506,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
           </button>
         </div>
       </form>
+      ) : null}
 
       {loading && rules.length === 0 ? (
         <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载规则">
@@ -547,6 +612,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
                           <span className="fmail-drag-grip" aria-hidden="true" title="拖拽调整顺序">⋮⋮</span>
                           <div className="fmail-wb-item-main">
                             <span className="fmail-wb-item-title">
+                              <span className="fmail-badge">顺序 #{pos + 1}</span>{' '}
                               <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{formatPriorityLabel(rule.targetPriority)}</span>{' '}
                               {rule.label}（{rule.mode === 'fixed' ? '固定' : '关注'}）
                               {!rule.enabled ? <> <span className="fmail-badge">已停用</span></> : null}
@@ -557,6 +623,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
                                 rule.match.fromEmails.length ? `发件人：${rule.match.fromEmails.join(',')}` : '',
                                 rule.match.subjectKeywords.length ? `主题：${rule.match.subjectKeywords.join(',')}` : '',
                                 rule.match.toOnly ? '仅主送本人' : '',
+                                `命中 ${rule.hitCount ?? 0} 封历史往来`,
                               ].filter(Boolean).join(' · ')}
                             </span>
                           </div>
@@ -564,8 +631,16 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
                             <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isFirst} onClick={() => void handleMove(rule, -1)}>上移</button>
                             <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy || isLast} onClick={() => void handleMove(rule, 1)}>下移</button>
                             <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEditRule(rule)}>编辑</button>
-                            <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => void handleToggle(rule)}>
-                              {rule.enabled ? '停用' : '启用'}
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={rule.enabled}
+                              className="fmail-rules-switch"
+                              data-checked={rule.enabled ? 'true' : 'false'}
+                              disabled={busy}
+                              onClick={() => void handleToggle(rule)}
+                            >
+                              {rule.enabled ? '已启用' : '已停用'}
                             </button>
                             {pendingDeleteId === rule.id ? (
                               <>
@@ -600,6 +675,45 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
           );
         })
       )}
+
+      {safeLists ? (
+        <section className="fmail-wb-section fmail-safe-lists-card" data-testid="fmail-safe-lists-card">
+          <div className="fmail-wb-card-head">
+            <h4 className="fmail-wb-card-title">安全名单（与设置页实时同步）</h4>
+            {onOpenSettings ? (
+              <button type="button" className="fmail-inline-link" onClick={onOpenSettings}>
+                前往设置 ↗
+              </button>
+            ) : null}
+          </div>
+          <div className="fmail-safe-lists-grid">
+            <div className="fmail-safe-list-box">
+              <span className="fmail-wb-item-title">受保护收件人（{safeLists.protectedRecipients.length}）</span>
+              <span className="fmail-wb-item-meta">
+                {safeLists.protectedRecipients.length > 0
+                  ? safeLists.protectedRecipients.slice(0, 6).map((r) => r.displayName || r.email || '受保护联系人').join(' · ')
+                  : '暂未配置受保护收件人（可在设置页添加外部保护或内部核心联系人）'}
+              </span>
+            </div>
+            <div className="fmail-safe-list-box">
+              <span className="fmail-wb-item-title">受信外链图片域名（{safeLists.trustedImageSenders.length}）</span>
+              <span className="fmail-wb-item-meta">
+                {safeLists.trustedImageSenders.length > 0
+                  ? safeLists.trustedImageSenders.slice(0, 6).join(' · ')
+                  : '默认拦截所有外链图片，保护隐私与防追踪'}
+              </span>
+            </div>
+            <div className="fmail-safe-list-box">
+              <span className="fmail-wb-item-title">内部域名（{safeLists.internalDomains.length}）</span>
+              <span className="fmail-wb-item-meta">
+                {safeLists.internalDomains.length > 0
+                  ? safeLists.internalDomains.join(' · ')
+                  : '未配置内部域名白名单'}
+              </span>
+            </div>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }
