@@ -11,6 +11,7 @@
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
 import { createAttachmentStore } from './domain/attachment-store.mjs';
+import { isScheduleServiceAvailable } from './domain/briefing-schedule.mjs';
 import { resolveInternalDomains } from './domain/entities.mjs';
 import { getSettings } from './domain/settings.mjs';
 import {
@@ -53,6 +54,7 @@ export function createMailApiHandler({
   getPolicy,
   getDevopsWorkbench = () => null,
   getGiteeAdapter = () => null,
+  getSchedule = () => null,
   getMailConfig,
   getTransport,
   attachmentStore = null,
@@ -199,6 +201,7 @@ export function createMailApiHandler({
             supportsAttachmentDownload: bound && Boolean(caps?.supportsAttachmentDownload),
             supportsNativeFileActions: Boolean(caps?.supportsNativeFileActions),
             supportsRecall: bound && Boolean(caps?.supportsRecall),
+            supportsScheduledBriefing: bound && isScheduleServiceAvailable(getSchedule?.()),
           },
           settings,
           effectiveInternalDomains,
@@ -258,7 +261,7 @@ export function createMailApiHandler({
         req, res, method, pathname, rawUrl, db, accountId, identity,
         transport: effectiveTransport, localOnly, networkOffline: reachabilityMonitor?.getCached?.()?.reachable === false,
         attachmentStore: effectiveAttachmentStore, bodyPrefetcher, syncAccountMailbox, coordinator,
-        getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter,
+        getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter, getSchedule,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),
         ...(remoteImageLookup ? { remoteImageLookup } : {}),
         clock,

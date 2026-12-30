@@ -33,6 +33,7 @@ export interface BootstrapSnapshot {
     supportsAttachmentDownload?: boolean;
     supportsNativeFileActions?: boolean;
     supportsRecall?: boolean;
+    supportsScheduledBriefing?: boolean;
   };
   settings: MailSettings | null;
   effectiveInternalDomains?: string[];
@@ -98,6 +99,25 @@ export interface QuickSummarySnapshot {
   briefingHeadline?: string;
   relayBanner: RelayBannerSnapshot | null;
   items: QuickSummaryItem[];
+}
+
+export interface BriefingScheduleTask {
+  id: string;
+  active: boolean;
+  status: string;
+  kind: 'weekly' | 'daily';
+  time: string;
+  timeZone: string;
+  weekdays: number[];
+  targetSessionId: string | null;
+  updatedAt: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+}
+
+export interface BriefingScheduleSnapshot {
+  supported: boolean;
+  task: BriefingScheduleTask | null;
 }
 
 export interface MailSettings {

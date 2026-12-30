@@ -73,6 +73,7 @@ export function apply(ctx, rawConfig = {}) {
   let policyRef = pickService(ctx, 'policy');
   let devopsWorkbenchRef = rawConfig?.devopsWorkbench ?? pickService(ctx, 'devopsWorkbench');
   let giteeAdapterRef = rawConfig?.giteeAdapter ?? pickService(ctx, 'giteeAdapter');
+  let scheduleRef = rawConfig?.schedule ?? pickService(ctx, 'schedule');
   let ipcClient = null;
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
@@ -358,6 +359,15 @@ export function apply(ctx, rawConfig = {}) {
         }
       };
     });
+    ctx.inject(['schedule'], (scope) => {
+      const svc = scope?.schedule ?? pickService(scope, 'schedule');
+      if (svc) scheduleRef = svc;
+      return () => {
+        if (scheduleRef === svc && !rawConfig?.schedule) {
+          scheduleRef = null;
+        }
+      };
+    });
   }
 
   // Listen to IAM sign-out / principal change events when emitted by the Host.
@@ -416,6 +426,7 @@ export function apply(ctx, rawConfig = {}) {
     getPolicy: () => policyRef,
     getDevopsWorkbench: () => devopsWorkbenchRef,
     getGiteeAdapter: () => giteeAdapterRef,
+    getSchedule: () => scheduleRef,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     attachmentStore,
@@ -444,6 +455,7 @@ export function apply(ctx, rawConfig = {}) {
     getPolicy: () => policyRef,
     getDevopsWorkbench: () => devopsWorkbenchRef,
     getGiteeAdapter: () => giteeAdapterRef,
+    getSchedule: () => scheduleRef,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     ensureBinding: (identity) => {

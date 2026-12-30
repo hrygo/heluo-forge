@@ -11,6 +11,12 @@ import {
   runAndPersistBriefing,
 } from '../domain/briefing-prep.mjs';
 import {
+  deleteBriefingSchedule,
+  getBriefingScheduleState,
+  runBriefingScheduleNow,
+  upsertBriefingSchedule,
+} from '../domain/briefing-schedule.mjs';
+import {
   cancelCommitment,
   completeCommitment,
   createCommitment,
@@ -89,6 +95,7 @@ export async function handleWorkbenchRoutes({
   getMailConfig,
   getDevopsWorkbench,
   getGiteeAdapter,
+  getSchedule = () => null,
   clock,
 }) {
   // Priority rules
@@ -221,7 +228,29 @@ export async function handleWorkbenchRoutes({
     return true;
   }
 
-  // Briefings
+  // Briefings & optional host schedule control (F10 / F19)
+  if (method === 'GET' && pathname === '/briefing/schedule') {
+    writeJson(res, 200, await getBriefingScheduleState({ schedule: getSchedule?.(), accountId }));
+    return true;
+  }
+  if (method === 'PUT' && pathname === '/briefing/schedule') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['kind', 'time', 'weekdays', 'active', 'timeZone']));
+    writeJson(res, 200, await upsertBriefingSchedule({ schedule: getSchedule?.(), db, accountId, input: body, clock }));
+    return true;
+  }
+  if (method === 'POST' && pathname === '/briefing/schedule/run') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
+    writeJson(res, 200, await runBriefingScheduleNow({ schedule: getSchedule?.(), db, accountId, clock }));
+    return true;
+  }
+  if (method === 'DELETE' && pathname === '/briefing/schedule') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
+    writeJson(res, 200, await deleteBriefingSchedule({ schedule: getSchedule?.(), db, accountId, clock }));
+    return true;
+  }
   if (method === 'GET' && pathname === '/briefing-preview') {
     const sinceHours = parsePositiveIntParam(rawUrl.searchParams.get('sinceHours'), { fallback: 24, min: 1, max: 168, field: 'sinceHours' });
     writeJson(res, 200, buildDeterministicBriefing(db, { accountId, sinceHours, nowMs: clock() }));
