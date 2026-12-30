@@ -32,7 +32,20 @@ import { MailComposerDock } from './ui/MailComposerDock.tsx';
 import { MailInputDock } from './ui/MailInputDock.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { MailRightPane } from './ui/MailRightPane.tsx';
-import { createMailCommandContribution, MAIL_COMMAND_NAME } from './ui/native-commands.ts';
+import {
+  createMailCommandContribution,
+  MAIL_COMMAND_NAME,
+} from './ui/native-commands.ts';
+import {
+  MAIL_MESSAGE_MENU_TARGET,
+  registerMailContextMenuProvider,
+  type HostContextMenusService,
+} from './ui/native-context-menu.ts';
+import {
+  readMailShortcutCatalog,
+  registerMailShortcuts,
+  type HostShortcutsService,
+} from './ui/native-shortcuts.ts';
 import { createMailReferenceTriggerSource, MAIL_TRIGGER_SOURCE_NAME } from './ui/native-triggers.ts';
 import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
@@ -49,9 +62,12 @@ import { useInlineConfirm } from './ui/use-inline-confirm.ts';
 import {
   resolveMailAccess,
   type BootstrapSnapshot,
+  type MailContextMenuDispatch,
   type MailHandoffPayload,
+  type MailListItem,
   type MailPendingNavigation,
   type MailSharedStore,
+  type MailShortcutCatalogEntry,
   type MailStoreSnapshot,
   type RightPaneTarget,
 } from './ui/types.ts';
@@ -136,6 +152,9 @@ export function createMailStore(
     handoffToSession?: (payload: MailHandoffPayload) => Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
     consumeSessionHandoff?: (sessionId: string | null | undefined) => MailHandoffPayload | null;
     resolveAssistantTurnText?: (sessionId: string | null | undefined, messageId: string) => { text: string; isMailRelated: boolean } | null;
+    openMessageContextMenu?: (item: MailListItem, point: { x: number; y: number }) => boolean;
+    registerContextMenuDispatcher?: (dispatch: MailContextMenuDispatch | null) => () => void;
+    getShortcutCatalog?: () => MailShortcutCatalogEntry[];
   } = {},
 ): MailSharedStore {
   const fallbackHandoffStore = createSessionHandoffStore<MailHandoffPayload>();
@@ -645,6 +664,24 @@ export function createMailStore(
       }
       return null;
     },
+    openMessageContextMenu(item, point) {
+      if (typeof hooks.openMessageContextMenu === 'function') {
+        return hooks.openMessageContextMenu(item, point);
+      }
+      return false;
+    },
+    registerContextMenuDispatcher(dispatch) {
+      if (typeof hooks.registerContextMenuDispatcher === 'function') {
+        return hooks.registerContextMenuDispatcher(dispatch);
+      }
+      return () => {};
+    },
+    getShortcutCatalog() {
+      if (typeof hooks.getShortcutCatalog === 'function') {
+        return hooks.getShortcutCatalog();
+      }
+      return readMailShortcutCatalog();
+    },
     apiFetch,
     async apiUpload<T>(
       path: string,
@@ -814,8 +851,14 @@ export function apply(ctx: SlotContext): void {
   let sidebarRightScopeSlots: SlotService | null = null;
   let inputTriggersRef: { registerSource?: (source: unknown) => (() => void) | void } | null = null;
   let commandUiRef: { register?: (contribution: unknown) => (() => void) | void } | null = null;
+  let contextMenusRef: HostContextMenusService | null = null;
+  let shortcutsRef: HostShortcutsService | null = null;
   let inputTriggerDisposer: (() => void) | null = null;
   let commandUiDisposer: (() => void) | null = null;
+  let contextMenuDisposer: (() => void) | null = null;
+  let shortcutsDisposer: (() => void) | null = null;
+  let contextMenuDispatcher: MailContextMenuDispatch | null = null;
+  let currentActivePanelId: string | null = null;
   const rightPaneDisposers: Array<() => void> = [];
   let sidebarRightTabRegistered = false;
   let bgSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1198,6 +1241,34 @@ export function apply(ctx: SlotContext): void {
     handoffToSession: handoffToSessionHook,
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
+    openMessageContextMenu: (item, point) => {
+      if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== 'function') {
+        return false;
+      }
+      const snap = store.getSnapshot();
+      const access = resolveMailAccess(snap);
+      try {
+        contextMenusRef.open({
+          kind: MAIL_MESSAGE_MENU_TARGET,
+          target: MAIL_MESSAGE_MENU_TARGET,
+          data: {
+            item,
+            readOnly: !access.isConnected,
+            supportsReadState: Boolean(snap.bootstrap?.capabilities?.supportsReadState),
+          },
+        }, point);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    registerContextMenuDispatcher: (dispatch) => {
+      contextMenuDispatcher = dispatch;
+      return () => {
+        if (contextMenuDispatcher === dispatch) contextMenuDispatcher = null;
+      };
+    },
+    getShortcutCatalog: () => readMailShortcutCatalog(),
   });
   const chatReadyListeners = new Set<() => void>();
   let currentChatTurnTailReady = false;
@@ -1327,6 +1398,79 @@ export function apply(ctx: SlotContext): void {
       commandUiDisposer = typeof unregister === 'function' ? unregister : () => {};
     } catch {
       commandUiDisposer = null;
+    }
+  }
+
+  function disposeContextMenus(): void {
+    const fn = contextMenuDisposer;
+    contextMenuDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore context menu disposal errors.
+      }
+    }
+  }
+
+  function syncContextMenuRegistration(): void {
+    if (!mounted || disposed || !contextMenusRef || typeof contextMenusRef.register !== 'function') {
+      disposeContextMenus();
+      return;
+    }
+    if (contextMenuDisposer) return;
+    try {
+      contextMenuDisposer = registerMailContextMenuProvider({
+        contextMenus: contextMenusRef,
+        getDispatch: () => contextMenuDispatcher,
+      });
+    } catch {
+      contextMenuDisposer = null;
+    }
+  }
+
+  function disposeShortcuts(): void {
+    const fn = shortcutsDisposer;
+    shortcutsDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore shortcut disposal errors.
+      }
+    }
+  }
+
+  function syncShortcutsRegistration(): void {
+    if (!mounted || disposed || !shortcutsRef || typeof shortcutsRef.register !== 'function') {
+      disposeShortcuts();
+      return;
+    }
+    if (shortcutsDisposer) return;
+    try {
+      shortcutsDisposer = registerMailShortcuts({
+        shortcuts: shortcutsRef,
+        getActivePanelId: () => currentActivePanelId,
+        handlers: {
+          open: () => {
+            store.openMailPanel?.();
+          },
+          quickOverlay: () => {
+            const snap = store.getSnapshot();
+            store.setQuickOverlayOpen?.(!snap.quickOverlayOpen);
+          },
+          globalSearch: () => {
+            store.requestNavigation?.({ view: 'mail', openGlobalSearch: true });
+            store.openMailPanel?.();
+          },
+          compose: () => {
+            store.requestNavigation?.({ view: 'mail', openComposeNew: true });
+            store.openMailPanel?.();
+          },
+        },
+      });
+    } catch {
+      shortcutsDisposer = null;
     }
   }
 
@@ -1527,6 +1671,38 @@ export function apply(ctx: SlotContext): void {
     } catch {
       // Optional commandUi service unavailable.
     }
+    try {
+      const disposeMenus = ctx.inject(['contextMenus'], (scope) => {
+        const owned = (scope as unknown as { contextMenus?: HostContextMenusService })?.contextMenus ?? null;
+        contextMenusRef = owned;
+        syncContextMenuRegistration();
+        return () => {
+          if (contextMenusRef === owned) {
+            contextMenusRef = null;
+            disposeContextMenus();
+          }
+        };
+      });
+      if (typeof disposeMenus === 'function') cleanupListeners.push(disposeMenus as () => void);
+    } catch {
+      // Optional contextMenus service unavailable.
+    }
+    try {
+      const disposeShortcutSvc = ctx.inject(['shortcuts'], (scope) => {
+        const owned = (scope as unknown as { shortcuts?: HostShortcutsService })?.shortcuts ?? null;
+        shortcutsRef = owned;
+        syncShortcutsRegistration();
+        return () => {
+          if (shortcutsRef === owned) {
+            shortcutsRef = null;
+            disposeShortcuts();
+          }
+        };
+      });
+      if (typeof disposeShortcutSvc === 'function') cleanupListeners.push(disposeShortcutSvc as () => void);
+    } catch {
+      // Optional shortcuts service unavailable.
+    }
   }
 
   function MailIcon({ size = 16 }: { size?: number; active?: boolean }) {
@@ -1586,6 +1762,12 @@ export function apply(ctx: SlotContext): void {
     const active = typeof props?.usePanelInfo === 'function'
       ? activePanelId === MAIN_PANEL_KEY
       : true;
+    React.useEffect(() => {
+      currentActivePanelId = active ? MAIN_PANEL_KEY : activePanelId;
+      return () => {
+        if (currentActivePanelId === MAIN_PANEL_KEY) currentActivePanelId = null;
+      };
+    }, [active, activePanelId]);
     return React.createElement(
       PluginErrorBoundary,
       { title: '小原邮件界面加载异常，请重试' },
@@ -1835,6 +2017,8 @@ export function apply(ctx: SlotContext): void {
     mountRightPaneTab();
     syncInputTriggerRegistration();
     syncCommandUiRegistration();
+    syncContextMenuRegistration();
+    syncShortcutsRegistration();
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
     void store.refreshBootstrap();
@@ -1846,6 +2030,8 @@ export function apply(ctx: SlotContext): void {
     mounted = false;
     disposeInputTrigger();
     disposeCommandUi();
+    disposeContextMenus();
+    disposeShortcuts();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -1955,6 +2141,10 @@ export function apply(ctx: SlotContext): void {
     lastCapsuleSessionId = null;
     disposeInputTrigger();
     disposeCommandUi();
+    disposeContextMenus();
+    disposeShortcuts();
+    contextMenuDispatcher = null;
+    currentActivePanelId = null;
     unmountRightPaneTab();
     clearRetry();
     clearBgSync();
@@ -2008,6 +2198,7 @@ export {
   MailRightPane,
   MailToolViewCard,
   MAIL_COMMAND_NAME,
+  MAIL_MESSAGE_MENU_TARGET,
   MAIL_TRIGGER_SOURCE_NAME,
   QuickOverlay,
   Reader,
@@ -2018,7 +2209,10 @@ export {
   TemplatesPanel,
   TodayWorkbench,
   TodosPanel,
+  createMailCommandContribution,
+  createMailReferenceTriggerSource,
   mailAuthTurnDefinition,
+  readMailShortcutCatalog,
   useAnimatedPresence,
   useFixedPopoverStyle,
   useInlineConfirm,

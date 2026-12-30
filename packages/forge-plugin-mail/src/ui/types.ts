@@ -58,6 +58,7 @@ export interface MailPendingNavigation {
   composeReplyMessageId?: string;
   openComposeNew?: boolean;
   openDrafts?: boolean;
+  openGlobalSearch?: boolean;
 }
 
 export interface QuickSummaryItem {
@@ -637,6 +638,27 @@ export interface MailHandoffPayload {
   mode?: 'read' | 'reply';
 }
 
+export type MailMessageMenuActionId =
+  | 'toggle_read'
+  | 'toggle_done'
+  | 'snooze'
+  | 'handoff_new'
+  | 'handoff_current'
+  | 'extract_todos'
+  | 'create_todo'
+  | 'create_knowledge'
+  | 'archive';
+
+export type MailContextMenuDispatch = (actionId: MailMessageMenuActionId, item: MailListItem) => void;
+
+export interface MailShortcutCatalogEntry {
+  id: string;
+  label: string;
+  keys: string;
+  scope: string;
+  note?: string;
+}
+
 export interface MailStoreSnapshot {
   initialized: boolean;
   iamDenied: boolean;
@@ -692,6 +714,9 @@ export interface MailSharedStore {
     sessionId: string | null | undefined,
     messageId: string,
   ): { text: string; isMailRelated: boolean } | null;
+  openMessageContextMenu?(item: MailListItem, point: { x: number; y: number }): boolean;
+  registerContextMenuDispatcher?(dispatch: MailContextMenuDispatch | null): () => void;
+  getShortcutCatalog?(): MailShortcutCatalogEntry[];
   apiFetch<T>(
     path: string,
     init?: RequestInit,
