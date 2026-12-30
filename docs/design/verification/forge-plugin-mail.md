@@ -16,7 +16,7 @@
 | 桌面壳 Coremail 契约与跨包守卫单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs` | `39/39` 通过（`0` 失败，`0` 跳过） | 覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`（退役 `kind: 'binary'` 全量 `base64`，落地 `stream-download`、`kind: 'trs-preflight'` 与 `kind: 'upload'`）、`coremail-file-actions`（路径锚定、高危扩展名确认、`Zone.Identifier`）、`coremail-login` 隔离分区预填锁定及跨包高危扩展名漂移守卫 |
 | 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6395 dev=6395`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
 | 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail run check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓静态门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9433/9490` 通过（`0` 失败，`57` 跳过，`58.36s`） | 含 `check:docs`、`check:repo`、`check:skills`、`check:version`、`docs-lane guard`、本地 PR 策略预检与 `test:unit`（本机宿主 `dsh` 版本高于 `.dsh-version`，故按 `DSH_INSTALL_REHEARSAL=0` 隔离执行） |
+| 全仓静态门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9661/9722` 通过（`0` 失败，`61` 跳过，`52.21s`） | 含 `check:skills-manager`、`check:mail`、`check:meeting`、`check:docs`、`check:repo`、`check:skills`、`check:context`、`check:version`、`docs-lane guard`、本地 PR 策略预检与 `test:unit`（本机宿主 `dsh` 版本高于 `.dsh-version`，故按 `DSH_INSTALL_REHEARSAL=0` 隔离执行） |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
