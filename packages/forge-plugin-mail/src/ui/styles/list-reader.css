@@ -162,7 +162,7 @@
 
 .fmail-root .fmail-list-avatar {
   flex: 0 0 auto;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .fmail-root .fmail-list-sender-text {
@@ -1154,18 +1154,18 @@
 .fmail-root .fmail-doc-heading {
   margin: 8px 0 2px;
   color: var(--fmail-text);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.38;
 }
 
 .fmail-root .fmail-doc-heading[data-level="1"] {
   font: var(--fmail-font-title);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .fmail-root .fmail-doc-heading[data-level="2"] {
   font: var(--fmail-font-heading);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .fmail-root .fmail-doc-paragraph {
@@ -1263,7 +1263,7 @@
   background: var(--fmail-surface);
   border-color: var(--fmail-border);
   color: var(--fmail-accent-fg);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .fmail-root .fmail-sheet-meta {
@@ -1350,7 +1350,7 @@
 .fmail-root .fmail-slide-title {
   margin: 0;
   font: var(--fmail-font-heading);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--fmail-text);
 }
 

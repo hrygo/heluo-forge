@@ -1771,7 +1771,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       level: 'p3',
       message: (
         <span data-testid="fmail-legacy-conflict-banner">
-          检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。
+          检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。
         </span>
       ),
       action: (
@@ -1833,12 +1833,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             <button
               type="button"
               className="fmail-btn fmail-btn-toolbar"
-              aria-label="晨报摘要"
-              title="晨报摘要"
+              aria-label="晨报与规划"
+              title="晨报重点与规划今天"
               onClick={() => openBriefingDrawer('briefing')}
             >
               <IconBriefing size={14} />
-              <span>晨报</span>
+              <span>晨报 · 规划</span>
             </button>
           ) : null}
           {canBrowseLocal ? (

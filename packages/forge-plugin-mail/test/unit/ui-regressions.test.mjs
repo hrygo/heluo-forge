@@ -585,7 +585,11 @@ test('Settings keeps Save disabled until dirty and maps a service failure to a p
   });
   let save = buttonByText(renderer, '保存设置');
   assert.equal(save.props.disabled, true, 'Save is disabled before the loaded form becomes dirty');
-  const syncInput = renderer.root.findAllByType('input').find((input) => input.props.value === 60);
+  assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval').length, 0);
+  await act(async () => {
+    buttonByText(renderer, '自定义秒数').props.onClick();
+  });
+  const syncInput = renderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval');
   assert.ok(syncInput);
   await act(async () => {
     syncInput.props.onChange({ target: { value: '30' } });
@@ -2369,7 +2373,7 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
     await settle();
   });
   await act(async () => {
-    buttonByText(r, '晨报').props.onClick();
+    buttonByText(r, '晨报 · 规划').props.onClick();
     await settle();
   });
   await act(async () => {
@@ -6609,6 +6613,133 @@ test('Wave 4 UX: KnowledgeWorkbench mutually-exclusive revision diff & provenanc
     const emptyHistoryText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' }));
     assert.ok(emptyHistoryText.includes('暂无可对比的历史修订快照。'));
     assert.equal(emptyHistoryText.includes('当前仅保留 1 份快照'), false);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
+
+test('Wave 5 UX: Settings presets + knowledge link, Briefing N/5 breakdown, and plain-language conflict banner', async () => {
+  const ui = loadUiClient();
+  const treeText = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(treeText).join('');
+    return treeText(node.children ?? node.props?.children);
+  };
+  const navCalls = [];
+  let panelOpened = 0;
+  const baseSnap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    availability: { visible: true, reachable: true, reason: 'ok' },
+    bootstrap: {
+      account: { accountId: 'acc_w5', email: addr('owner') },
+      bound: true,
+      localReadOnly: false,
+      visible: true,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T08:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+      legacyConflict: { detected: true, pluginId: 'dsh-mail' },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, autoDownloadMaxBytes: 50 * 1024 * 1024, internalDomains: [], trustedImageSenders: [] },
+      sync: { inFlight: false },
+    },
+  };
+  const settingsStore = {
+    getSnapshot: () => baseSnap,
+    subscribe: () => () => {},
+    refreshBootstrap: async () => baseSnap.bootstrap,
+    requestNavigation: (nav) => navCalls.push(nav),
+    openMailPanel: () => { panelOpened += 1; return true; },
+    announce() {},
+    apiFetch: async (path) => {
+      if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, autoDownloadMaxBytes: 50 * 1024 * 1024, internalDomains: [], trustedImageSenders: [] } };
+      if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+      if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { readyCount: 0, usedBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, protectedCount: 0 } };
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Settings, { store: settingsStore }));
+      await settle();
+    });
+    // 1. Default preset values hide raw number inputs; single <details> kept; no raw package name in conflict banner.
+    assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval').length, 0);
+    assert.equal(renderer.root.findAll((n) => n.type === 'input' && n.props.id === 'fmail-oab-interval').length, 0);
+    assert.equal(renderer.root.findAllByType('details').length, 1);
+    const conflictText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-settings-legacy-conflict' }));
+    assert.equal(conflictText.includes('dsh-mail'), false);
+    assert.ok(conflictText.includes('旧版外部邮件扩展'));
+    // Expand custom inputs via toggle links.
+    await act(async () => {
+      buttonByText(renderer, '自定义秒数').props.onClick();
+      buttonByText(renderer, '自定义通讯录秒数').props.onClick();
+    });
+    assert.ok(renderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-sync-interval'));
+    assert.ok(renderer.root.find((n) => n.type === 'input' && n.props.id === 'fmail-oab-interval'));
+    // Navigate to 知识与规则.
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'fmail-settings-open-knowledge' }).props.onClick();
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(navCalls)), [{ view: 'knowledge' }]);
+    assert.equal(panelOpened, 1);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 2. BriefingDrawer N/5 arithmetic breakdown: 已逾期 1 + 今日截止 1 + 持续跟进 1 = 3 / 5
+    const briefingStore = {
+      getSnapshot: () => baseSnap,
+      subscribe: () => () => {},
+      announce() {},
+      apiFetch: async (path) => {
+        if (path === '/today') {
+          return {
+            ok: true, status: 200,
+            data: {
+              todayDate: '2026-12-30',
+              views: {
+                today: {
+                  todos: [
+                    { id: 'td_ov', messageId: null, messageFolderId: null, title: '逾期项', dueDate: '2026-12-28', plannedFor: null, version: 1 },
+                    { id: 'td_dt', messageId: null, messageFolderId: null, title: '今日截止项', dueDate: '2026-12-30', plannedFor: null, version: 1 },
+                    { id: 'td_fl', messageId: null, messageFolderId: null, title: '排期跟进项', dueDate: '2027-01-05', plannedFor: '2026-12-30', version: 1 },
+                  ],
+                },
+                following: { todos: [] },
+              },
+            },
+          };
+        }
+        if (path.startsWith('/briefings?')) return { ok: true, status: 200, data: { items: [] } };
+        if (path.startsWith('/briefing-preview')) {
+          return {
+            ok: true, status: 200,
+            data: {
+              mode: 'live', sinceHours: 24, emptyWindow: false, headline: '晨报',
+              counts: { total: 1, p0: 0, p1: 1, p2: 0 },
+              signals: { risk_count: 0, action_create_count: 0, action_relate_count: 0, action_suggest_count: 0, gap_count: 0 },
+              promotedP2Risks: [], actions: [],
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.BriefingDrawer, {
+        open: true,
+        store: briefingStore,
+        initialMode: 'plan',
+        onClose() {},
+        onOpenMessage() {},
+      }));
+      await settle();
+    });
+    const breakdownText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-capacity-breakdown' }));
+    assert.equal(breakdownText, '已逾期 1 + 今日截止 1 + 持续跟进 1 = 3 / 5');
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

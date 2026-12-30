@@ -141,7 +141,7 @@ function renderSafeRichPreview(rawText: string, rawHtml: string): React.ReactNod
   return (
     <div className="fmail-compose-preview" data-testid="fmail-compose-preview">
       {hasRichMarkup ? (
-        <span className="fmail-compose-preview-badge">已包含富文本格式（发送前经白名单净化）</span>
+        <span className="fmail-compose-preview-badge">已包含富文本格式（发送前自动安全过滤）</span>
       ) : null}
       {paragraphs.length > 0 ? (
         paragraphs.map((para, idx) => (

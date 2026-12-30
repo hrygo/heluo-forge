@@ -1031,9 +1031,9 @@ test('M7-02: MailToolViewCard renders mail-status, mail-today, mail-search, and 
     }));
   });
   const todayText = collectText(todayRenderer.toJSON());
-  assert.ok(todayText.includes('今天 2') && todayText.includes('等待 1') && todayText.includes('跟踪 4') && todayText.includes('审批通知') && todayText.includes('已回复'));
+  assert.ok(todayText.includes('今天 2') && todayText.includes('等待 1') && todayText.includes('持续跟进 4') && todayText.includes('审批通知') && todayText.includes('已回复'));
   await act(async () => {
-    todayRenderer.root.findAllByType('button').find((b) => collectText(b) === '跟踪 4').props.onClick();
+    todayRenderer.root.findAllByType('button').find((b) => collectText(b) === '持续跟进 4').props.onClick();
   });
   assert.deepEqual(JSON.parse(JSON.stringify(store.navs.at(-1))), { view: 'today', todaySubTab: 'following' });
   await act(async () => { todayRenderer.unmount(); });

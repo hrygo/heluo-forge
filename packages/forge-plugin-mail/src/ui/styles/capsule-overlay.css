@@ -103,7 +103,7 @@
   display: flex;
   align-items: flex-end;
   justify-content: flex-start;
-  padding: 16px 16px 68px 16px;
+  padding: max(16px, var(--dsh-frame-overlay-top, 0px)) 16px 68px 16px;
   overflow: hidden;
   overscroll-behavior: contain;
   pointer-events: auto;
@@ -575,7 +575,7 @@
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-secondary);
   font-family: var(--ds-font-family-code);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1;
 }
 

@@ -92,7 +92,7 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   assert.ok(tokensCss.includes('--dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2)'), 'must bind host --dsh-scrollbar-thumb token');
 
   // Zero internal technical jargon exposed in user-facing UI modules.
-  const bannedCopy = ['FTS5', 'LIKE 回退', '（confirmed）', '(confirmed)', '（确定性）', 'p:0', '持续跟踪'];
+  const bannedCopy = ['FTS5', 'LIKE 回退', '（confirmed）', '(confirmed)', '（确定性）', 'p:0', '持续跟踪', '白名单净化', '旧版 dsh-mail'];
   const uiDir = join(PKG_ROOT, 'src/ui');
   for (const name of readdirSync(uiDir).filter((f) => f.endsWith('.tsx') || f.endsWith('.ts'))) {
     const src = readFileSync(join(uiDir, name), 'utf8')
@@ -104,6 +104,18 @@ test('mail CSS references only live DSH tokens and defines every private alias i
         assert.equal(src.includes(term), false, `${name} must not expose user-facing jargon "${term}"`);
       }
     }
+  }
+
+  // Wave 5 typography & safe-area contract guards (DESIGN.md §4.1 & §4.5).
+  assert.ok(tokensCss.includes('--fmail-paper-surface:'), 'tokens.css must declare --fmail-paper-surface');
+  assert.ok(tokensCss.includes('--fmail-paper-ink:'), 'tokens.css must declare --fmail-paper-ink');
+  assert.ok(layoutCss.includes('--dsh-windows-titlebar-height'), 'layout.css must honor --dsh-windows-titlebar-height');
+  const capsuleOverlayCss = readFileSync(join(CSS_DIR, 'capsule-overlay.css'), 'utf8');
+  assert.ok(capsuleOverlayCss.includes('--dsh-frame-overlay-top'), 'capsule-overlay.css must honor --dsh-frame-overlay-top');
+  const lightboxSrc = readFileSync(join(uiDir, 'AttachmentLightbox.tsx'), 'utf8');
+  for (const [label, content] of [...cssFiles.map((n) => [n, readFileSync(join(CSS_DIR, n), 'utf8')]), ['AttachmentLightbox.tsx', lightboxSrc]]) {
+    assert.equal(/font-weight:\s*(?:[6-9]00|bold)\b/iu.test(content), false, `${label} must keep font-weight <= 500`);
+    assert.equal(/font-size:\s*(?:[0-9]|10)px\b/iu.test(content), false, `${label} must keep font-size >= 11px`);
   }
 });
 

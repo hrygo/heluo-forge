@@ -1288,7 +1288,7 @@ export function TodayWorkbench({
             <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>管理待办</button>
           </div>
           {followingTodos.length === 0 ? (
-            <p className="fmail-wb-item-meta">暂无远期或未排期跟踪项。</p>
+            <p className="fmail-wb-item-meta">暂无远期或未排期持续跟进项。</p>
           ) : (
             <ul className="fmail-wb-list" role="list">
               {followingTodos.map((todo) => (
