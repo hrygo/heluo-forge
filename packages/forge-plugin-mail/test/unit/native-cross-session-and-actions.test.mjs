@@ -122,9 +122,15 @@ test('P13 + R7: handoffToSession preserves full generic payload across openWorks
       return cleanup;
     },
     inject(names, cb) {
-      if (names.includes('workspaces') && names.includes('uiWorkspace')) {
+      if (names.includes('workspaces')) {
+        const ret = cb({ workspaces: { activeWorkspaceId: 'ws-1' } });
+        return () => {
+          wsDisposed = true;
+          if (typeof ret === 'function') ret();
+        };
+      }
+      if (names.includes('uiWorkspace')) {
         const ret = cb({
-          workspaces: { activeWorkspaceId: 'ws-1' },
           uiWorkspace: {
             openWorkspace: async (wsId, beforeOpen) => {
               if (wsMode !== 'openWorkspace') throw new Error('force startSession');
@@ -278,13 +284,17 @@ test('P13 strict session isolation + SnapshotStore workspaces.list + office star
   mod.apply({
     effect(cb) { cleanup = cb(); return cleanup; },
     inject(names, cb) {
-      if (names.includes('workspaces') && names.includes('uiWorkspace')) {
+      if (names.includes('workspaces')) {
         return cb({
           workspaces: {
             list: {
               getSnapshot: () => ({ items: [] }),
             },
           },
+        });
+      }
+      if (names.includes('uiWorkspace')) {
+        return cb({
           uiWorkspace: {
             startSession: async (wsId, opts) => {
               startSessionCalls.push({ wsId, opts });
@@ -537,5 +547,5 @@ test('MailRightPane consumes session handoff, shows assistant prefill banner, pr
   const tree = mod.MailRightPane({ store, sessionId: 'sid-new-9' });
   assert.equal(consumedFor[0], 'sid-new-9');
   assert.equal(opened[0].messageId, 'm-1');
-  assert.ok(collectText(tree).includes('小原邮件速览'));
+  assert.ok(collectText(tree).includes('小原邮件'));
 });

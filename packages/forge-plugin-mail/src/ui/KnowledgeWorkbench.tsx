@@ -136,13 +136,14 @@ function extractMailExcerpt(msg: MailDetail): string {
 export interface KnowledgeWorkbenchProps {
   store: MailSharedStore;
   initialSubTab?: 'knowledge' | 'rules' | 'templates';
+  focusCardId?: string | null;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onOpenSettings?: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
   onTryTemplateInCompose?: (draft: { subjectPrefix: string; text: string }) => void;
 }
 
-export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSettings, onHandoffToChat, onTryTemplateInCompose }: KnowledgeWorkbenchProps) {
+export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, onOpenMessage, onOpenSettings, onHandoffToChat, onTryTemplateInCompose }: KnowledgeWorkbenchProps) {
   const mapSubTab = (t?: 'knowledge' | 'rules' | 'templates'): 'cards' | 'rules' | 'templates' => (
     t === 'rules' ? 'rules' : t === 'templates' ? 'templates' : 'cards'
   );
@@ -194,6 +195,13 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
   React.useEffect(() => {
     if (initialSubTab) setSubTab(mapSubTab(initialSubTab));
   }, [initialSubTab]);
+
+  React.useEffect(() => {
+    if (focusCardId) {
+      setSubTab('cards');
+      setSelectedCardId(focusCardId);
+    }
+  }, [focusCardId]);
 
   const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {

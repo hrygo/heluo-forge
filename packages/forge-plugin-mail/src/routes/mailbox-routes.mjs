@@ -580,9 +580,13 @@ export async function handleMailboxRoutes({
         attachments: cleanAttachments,
       })
       : cleanAttachments;
+    const folderRow = db.prepare(
+      'SELECT display_name FROM mail_folder WHERE account_id = ? AND folder_id = ?',
+    ).get(accountId, row.folder_id);
     writeJson(res, 200, {
       id: row.message_id,
       folderId: row.folder_id,
+      folderName: folderRow?.display_name ?? null,
       spamState: row.spam_state,
       direction: row.direction ?? 'inbound',
       isRead: row.is_read === 1,

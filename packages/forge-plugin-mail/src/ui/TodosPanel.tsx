@@ -28,6 +28,7 @@ interface TodoStatusCounts {
 
 export interface TodosPanelProps {
   store: MailSharedStore;
+  focusTodoId?: string | null;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onPlanChanged?: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
@@ -76,7 +77,7 @@ function todoStatusBadge(todo: TodoItem): { label: string; tone?: 'ok' | 'warn' 
   return { label: '处理中' };
 }
 
-export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat, onComposeFollowUp }: TodosPanelProps) {
+export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanChanged, onHandoffToChat, onComposeFollowUp }: TodosPanelProps) {
   const [items, setItems] = React.useState<TodoItem[]>([]);
   const [counts, setCounts] = React.useState<TodoStatusCounts | null>(null);
   const [statusFilter, setStatusFilter] = React.useState<'open' | 'waiting' | 'done' | 'dismissed' | 'all'>('open');
@@ -140,6 +141,14 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   React.useEffect(() => {
     void loadTodos();
   }, [loadTodos]);
+
+  React.useEffect(() => {
+    if (!focusTodoId || items.length === 0) return;
+    const target = items.find((item) => item.id === focusTodoId);
+    if (target?.messageId) {
+      void openEvidence(target);
+    }
+  }, [focusTodoId, items]);
 
   const submitCreate = async () => {
     if (busy) return;

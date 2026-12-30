@@ -173,8 +173,41 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         setNotice('已触发一次只读晨报汇总');
         setNoticeTone('ok');
         store.announce('已触发定时晨报立即执行');
+        const refreshRes = await store.apiFetch<BriefingScheduleSnapshot>('/briefing/schedule');
+        if (refreshRes.ok && refreshRes.data?.task !== undefined) {
+          setTask(refreshRes.data.task);
+        }
       } else {
         setNotice('立即执行失败，请稍后重试');
+        setNoticeTone('error');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleActive = async () => {
+    if (busy || !task) return;
+    setBusy(true);
+    setNotice('');
+    try {
+      const res = await store.apiFetch<BriefingScheduleSnapshot>('/briefing/schedule', {
+        method: 'PUT',
+        body: JSON.stringify({
+          kind: task.kind,
+          time: task.time,
+          weekdays: task.weekdays,
+          active: !task.active,
+          timeZone: task.timeZone,
+        }),
+      });
+      if (res.ok) {
+        setTask(res.data.task ?? { ...task, active: !task.active });
+        setNotice(!task.active ? '已开启定时晨报' : '已暂停定时晨报');
+        setNoticeTone('ok');
+        store.announce(!task.active ? '已开启定时晨报' : '已暂停定时晨报');
+      } else {
+        setNotice('切换定时晨报开关失败，请稍后重试');
         setNoticeTone('error');
       }
     } finally {
@@ -226,7 +259,22 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
           </h3>
           <span className="fmail-settings-hint">按设定时间自动汇总近 24 小时正常来信，生成晨报并投递到指定对话。</span>
         </div>
-        <span className="fmail-badge" data-tone="ok">只读汇总 · 零自动发信</span>
+        <div className="fmail-batch-actions">
+          <span className="fmail-badge" data-tone="ok">只读汇总 · 零自动发信</span>
+          {task ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={task.active}
+              className="fmail-rules-switch"
+              data-checked={task.active ? 'true' : 'false'}
+              disabled={busy}
+              onClick={() => void handleToggleActive()}
+            >
+              {task.active ? '已开启' : '已暂停'}
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {loading ? (

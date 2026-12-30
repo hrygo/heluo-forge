@@ -69,6 +69,7 @@ import { useInlineConfirm } from './ui/use-inline-confirm.ts';
 import {
   resolveMailAccess,
   selectLinkedContext,
+  selectRightPaneOpen,
   type BootstrapSnapshot,
   type HandoffGuidance,
   type MailContextMenuDispatch,
@@ -157,6 +158,7 @@ export function createMailStore(
     openChatView?: () => boolean;
     openPeerPanel?: (panelId: string) => boolean;
     openRightPane?: (target: RightPaneTarget, sessionId?: string | null) => boolean;
+    getActiveSessionId?: () => string | null;
     toggleRightPane?: (sessionId?: string | null) => boolean;
     handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
     handoffToSession?: (payload: MailHandoffPayload) => Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
@@ -685,6 +687,9 @@ export function createMailStore(
       }
       if (Boolean(snapshot.rightPaneOpen) !== next) emit({ rightPaneOpen: next });
     },
+    getActiveSessionId() {
+      return typeof hooks.getActiveSessionId === 'function' ? (hooks.getActiveSessionId() ?? null) : null;
+    },
     setLinkedContext(ctx, sessionId) {
       const sid = normSid(sessionId);
       if (sid) {
@@ -959,7 +964,7 @@ export function apply(ctx: SlotContext): void {
       target?: (name: string) => { getSnapshot?: () => unknown } | null | undefined;
     } | null | undefined;
   } | null = null;
-  let rightPaneOpenHint = false;
+
   const sessionHandoffStore = createSessionHandoffStore<MailHandoffPayload>();
   let sidebarRightTabsRef: {
     register?: (def: Record<string, unknown>) => (() => void) | void;
@@ -1102,33 +1107,34 @@ export function apply(ctx: SlotContext): void {
     return 'unavailable';
   };
 
-  const openRightPaneHook = (): boolean => {
+  const openRightPaneHook = (_target?: unknown, sessionId?: string | null): boolean => {
     if (!sidebarRightTabRegistered || !sidebarRightRef || typeof sidebarRightRef.openTab !== 'function') {
       return false;
     }
     try {
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
-      rightPaneOpenHint = true;
+      store.setRightPaneOpen?.(true, sessionId);
       return true;
     } catch {
       return false;
     }
   };
 
-  const toggleRightPaneHook = (): boolean => {
+  const toggleRightPaneHook = (sessionId?: string | null): boolean => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) return false;
     try {
+      const currentlyOpen = selectRightPaneOpen(store.getSnapshot(), sessionId);
       if (typeof sidebarRightRef.toggleTab === 'function') {
         sidebarRightRef.toggleTab(MAIN_PANEL_KEY);
-        rightPaneOpenHint = !rightPaneOpenHint;
+        store.setRightPaneOpen?.(!currentlyOpen, sessionId);
         return true;
       }
-      if (rightPaneOpenHint && typeof sidebarRightRef.closeTab === 'function') {
+      if (currentlyOpen && typeof sidebarRightRef.closeTab === 'function') {
         sidebarRightRef.closeTab(MAIN_PANEL_KEY);
-        rightPaneOpenHint = false;
+        store.setRightPaneOpen?.(false, sessionId);
         return true;
       }
-      return openRightPaneHook();
+      return openRightPaneHook(undefined, sessionId);
     } catch {
       return false;
     }
@@ -1413,6 +1419,10 @@ export function apply(ctx: SlotContext): void {
     openPeerPanel,
     openRightPane: openRightPaneHook,
     toggleRightPane: toggleRightPaneHook,
+    getActiveSessionId: () => activeSessionIdFromCapsule
+      ?? (typeof sessionsRef?.getActiveSessionId === 'function' ? sessionsRef.getActiveSessionId() : sessionsRef?.activeSessionId)
+      ?? lastCapsuleSessionId
+      ?? null,
     handoffToChatDraft,
     handoffToSession: handoffToSessionHook,
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
@@ -1867,21 +1877,26 @@ export function apply(ctx: SlotContext): void {
       // Optional uiConversation service unavailable.
     }
     try {
-      const disposeWorkspaces = ctx.inject(['workspaces', 'uiWorkspace'], (scope) => {
-        const s = scope as unknown as {
-          workspaces?: typeof workspacesRef;
-          uiWorkspace?: typeof uiWorkspaceRef;
-        };
-        const ws = s?.workspaces ?? null;
-        const uiWs = s?.uiWorkspace ?? null;
+      const disposeWorkspaces = ctx.inject(['workspaces'], (scope) => {
+        const ws = (scope as unknown as { workspaces?: typeof workspacesRef })?.workspaces ?? null;
         workspacesRef = ws;
-        uiWorkspaceRef = uiWs;
         return () => {
           if (workspacesRef === ws) workspacesRef = null;
-          if (uiWorkspaceRef === uiWs) uiWorkspaceRef = null;
         };
       });
       if (typeof disposeWorkspaces === 'function') cleanupListeners.push(disposeWorkspaces as () => void);
+    } catch {
+      // Optional workspaces service unavailable (e.g. office mode).
+    }
+    try {
+      const disposeUiWorkspace = ctx.inject(['uiWorkspace'], (scope) => {
+        const uiWs = (scope as unknown as { uiWorkspace?: typeof uiWorkspaceRef })?.uiWorkspace ?? null;
+        uiWorkspaceRef = uiWs;
+        return () => {
+          if (uiWorkspaceRef === uiWs) uiWorkspaceRef = null;
+        };
+      });
+      if (typeof disposeUiWorkspace === 'function') cleanupListeners.push(disposeUiWorkspace as () => void);
     } catch {
       // Optional uiWorkspace cross-session handoff unavailable.
     }

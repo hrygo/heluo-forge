@@ -76,6 +76,11 @@ export function MailAssistantActions({
       prefillSource: 'assistant',
       prefillNonce: Date.now(),
     }, sessionId);
+    store.setHandoffGuidance?.({
+      text: '已同步建议回复至右侧伴读草稿 · 发信仍需人工确认',
+      messageId: targetMessageId,
+      ...(targetFolderId ? { folderId: targetFolderId } : {}),
+    }, sessionId);
     store.announce('已同步建议回复至右侧伴读草稿 · 发信仍需人工确认');
   };
 

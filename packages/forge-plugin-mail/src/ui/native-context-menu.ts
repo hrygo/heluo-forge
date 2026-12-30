@@ -56,7 +56,23 @@ export function buildMailMessageMenuActions({
   actions.push({
     id: 'snooze',
     label: '延后提醒',
-    run: () => dispatch('snooze', item),
+    children: [
+      {
+        id: 'snooze_2h',
+        label: '2 小时后',
+        run: () => dispatch('snooze_2h', item),
+      },
+      {
+        id: 'snooze_tomorrow9',
+        label: '明天 09:00',
+        run: () => dispatch('snooze_tomorrow9', item),
+      },
+      {
+        id: 'snooze_nextmon9',
+        label: '下周一 09:00',
+        run: () => dispatch('snooze_nextmon9', item),
+      },
+    ],
   });
 
   const isClean = item.spamState !== 'spam' && item.spamState !== 'unknown';
@@ -64,6 +80,7 @@ export function buildMailMessageMenuActions({
     actions.push({
       id: 'handoff_group',
       label: '交给小原',
+      separatorBefore: true,
       children: [
         {
           id: 'handoff_new',

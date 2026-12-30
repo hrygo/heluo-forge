@@ -84,10 +84,12 @@ function isServerActiveJob(job: SendJobSnapshot): boolean {
 }
 
 const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
+  { keys: '⌥⌘M', desc: '打开小原邮件工作台（宿主可改）' },
+  { keys: '⌥⌘E', desc: '展开 / 收起邮件速览浮窗（宿主可改）' },
   { keys: 'j / ↓', desc: '下一封邮件' },
   { keys: 'k / ↑', desc: '上一封邮件' },
   { keys: '/', desc: '收发箱聚焦搜索框，其他页打开全局检索' },
-  { keys: '⇧⌘F / Ctrl+Shift+F', desc: '打开全局检索（邮件 · 待办 · 知识）' },
+  { keys: '⇧⌘F / ⌥⇧⌘F（Web）', desc: '打开全局检索（邮件 · 待办 · 知识）' },
   { keys: 'u', desc: '切换当前邮件已读 / 未读' },
   { keys: '⌘A / Ctrl+A', desc: '列表本页全选/取消全选' },
   { keys: 'c', desc: '写新邮件' },
@@ -304,6 +306,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
   const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React.useState<'knowledge' | 'rules' | 'templates' | undefined>(undefined);
+  const [focusTodoId, setFocusTodoId] = React.useState<string | null>(null);
+  const [focusCardId, setFocusCardId] = React.useState<string | null>(null);
   const restoredAccountRef = React.useRef<string | null>(null);
   const accountIdForPrefs = snap.bootstrap?.account?.accountId ?? '';
   const setActiveTab = React.useCallback((next: MailWorkspaceTab, persist = true) => {
@@ -352,6 +356,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     message: MailDetail;
     hitCodes: string[];
     findings: Array<Record<string, unknown>>;
+    mode?: 'new' | 'current';
+    intent?: string;
+    sessionId?: string | null;
   } | null>(null);
   const [briefingInsight, setBriefingInsight] = React.useState<MailBriefingInsight | null>(null);
   const [linkedOpenTodos, setLinkedOpenTodos] = React.useState<LinkedTodoItem[]>([]);
@@ -1429,6 +1436,62 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     store.announce(res.ok ? '已生成知识卡片草稿（确认后进入检索）' : '沉淀知识失败，请稍后重试');
   }, [store]);
 
+  const handleSnoozeWithPresetRef = React.useRef<((msg: MailDetail, snoozeUntilIso: string) => Promise<void>) | null>(null);
+
+  const handleHandoffCurrentToChat = React.useCallback(async (
+    msg: MailDetail,
+    confirmDlp = false,
+    intent?: string,
+    targetSessionId?: string | null,
+  ) => {
+    setHandoffBusy(true);
+    try {
+      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
+        method: 'POST',
+        body: JSON.stringify({ confirmDlp, ...(intent ? { intent } : {}) }),
+      });
+      if (res.ok) {
+        setHandoffConfirmState(null);
+        const resolvedSid = targetSessionId ?? store.getActiveSessionId?.() ?? null;
+        if (msg.spamState === 'clean') {
+          store.setLinkedContext?.({
+            messageId: msg.id,
+            ...(msg.folderId ? { folderId: msg.folderId } : {}),
+            subject: msg.subject || '（无主题）',
+            spamState: msg.spamState,
+          }, resolvedSid);
+        }
+        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        store.announce(
+          outcome === 'draft'
+            ? '已填入当前对话草稿，确认后发送'
+            : outcome === 'clipboard'
+              ? '已复制内容到剪贴板'
+              : '请手动复制内容前往对话',
+        );
+      } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
+        const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
+        const findings = Array.isArray(res.details?.confirmFindings)
+          ? res.details.confirmFindings.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+          : [];
+        setHandoffConfirmState({
+          message: msg,
+          hitCodes,
+          findings,
+          mode: 'current',
+          ...(intent ? { intent } : {}),
+          sessionId: targetSessionId ?? store.getActiveSessionId?.() ?? null,
+        });
+      } else if (res.code === 'DLP_BLOCKED') {
+        store.announce('邮件命中敏感安全阻断规则，无法交给小原分析');
+      } else {
+        store.announce('安全检查不可用或交接失败，请稍后重试');
+      }
+    } finally {
+      setHandoffBusy(false);
+    }
+  }, [store]);
+
   const handleContextMenuAction = React.useCallback(async (actionId: MailMessageMenuActionId, item: MailListItem) => {
     if (!isConnected) {
       store.announce('当前为本机只读模式，重新验证邮箱后可操作');
@@ -1457,6 +1520,24 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       await handleUpdateTriage(msg, 'snoozed');
       return;
     }
+    if (actionId === 'snooze_2h' || actionId === 'snooze_tomorrow9' || actionId === 'snooze_nextmon9') {
+      const nowMs = Date.now();
+      const cstMs = 8 * 3_600_000;
+      const cst = new Date(nowMs + cstMs);
+      const y = cst.getUTCFullYear();
+      const m = cst.getUTCMonth();
+      const d = cst.getUTCDate();
+      const dow = cst.getUTCDay();
+      const toUtcIso = (year: number, month: number, day: number, hour: number) =>
+        new Date(Date.UTC(year, month, day, hour, 0) - cstMs).toISOString();
+      const targetIso = actionId === 'snooze_2h'
+        ? new Date(nowMs + 2 * 3_600_000).toISOString()
+        : actionId === 'snooze_tomorrow9'
+          ? toUtcIso(y, m, d + 1, 9)
+          : toUtcIso(y, m, d + (dow === 0 ? 1 : 8 - dow), 9);
+      await handleSnoozeWithPresetRef.current?.(msg, targetIso);
+      return;
+    }
     if (actionId === 'archive') {
       await handleUpdateTriage(msg, 'archived');
       return;
@@ -1481,40 +1562,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       const intent = actionId === 'extract_todos'
         ? '请从这封邮件中提取可执行待办事项、责任人与截止日期。'
         : undefined;
-      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
-        method: 'POST',
-        body: JSON.stringify({ confirmDlp: false, ...(intent ? { intent } : {}) }),
-      });
-      if (res.ok) {
-        if (msg.spamState === 'clean') {
-          store.setLinkedContext?.({
-            messageId: msg.id,
-            ...(msg.folderId ? { folderId: msg.folderId } : {}),
-            subject: msg.subject || '（无主题）',
-            spamState: msg.spamState,
-          });
-        }
-        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
-        store.announce(
-          outcome === 'draft'
-            ? '已填入当前对话草稿，确认后发送'
-            : outcome === 'clipboard'
-              ? '已复制内容到剪贴板'
-              : '请手动复制内容前往对话',
-        );
-      } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
-        const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
-        const findings = Array.isArray(res.details?.confirmFindings)
-          ? res.details.confirmFindings.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
-          : [];
-        setHandoffConfirmState({ message: msg, hitCodes, findings });
-      } else if (res.code === 'DLP_BLOCKED') {
-        store.announce('邮件命中敏感安全阻断规则，无法交给小原分析');
-      } else {
-        store.announce('安全检查不可用或交接失败，请稍后重试');
-      }
+      await handleHandoffCurrentToChat(msg, false, intent, store.getActiveSessionId?.() ?? null);
     }
-  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffToChat, handleUpdateTriage, isConnected, store, toggleReadState]);
+  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffCurrentToChat, handleHandoffToChat, handleUpdateTriage, isConnected, store, toggleReadState]);
 
   React.useEffect(() => {
     const dispatch: MailContextMenuDispatch = (actionId, item) => {
@@ -1777,6 +1827,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       setTriageBusy(false);
     }
   }, [store]);
+  handleSnoozeWithPresetRef.current = handleSnoozeWithPreset;
 
   // Panel-scoped keyboard shortcuts (040A §5.2 & 040D §5: never hijack host Cmd/Ctrl+K).
   // One-shot navigation consumer from capsule / quick overlay / chat cards.
@@ -1793,6 +1844,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       return;
     }
     if (nav.view) setActiveTab(nav.view);
+    if (nav.todoId) setFocusTodoId(nav.todoId);
+    if (nav.cardId) setFocusCardId(nav.cardId);
     if (nav.todaySubTab) {
       setTodaySubTab(nav.todaySubTab);
       setTodaySubTabNonce((n) => n + 1);
@@ -1848,7 +1901,16 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     ) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+      if (
+        (event.metaKey || event.ctrlKey)
+        && event.shiftKey
+        && event.key.toLowerCase() === 'f'
+      ) {
+        const isWebAvoid = typeof navigator !== 'undefined' && !/electron/iu.test(String(navigator.userAgent ?? ''));
+        if (isWebAvoid && !event.altKey) {
+          // On Web, Shift+Cmd+F belongs to host session fork; require Opt+Shift+Cmd+F.
+          return;
+        }
         event.preventDefault();
         setGlobalSearchOpen((prev) => !prev);
         return;
@@ -2302,6 +2364,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       ) : effectiveTab === 'todos' ? (
         <TodosPanel
           store={store}
+          focusTodoId={focusTodoId}
           onOpenMessage={openMessageFromOtherView}
           onPlanChanged={() => setSyncVersion((v) => v + 1)}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
@@ -2311,6 +2374,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         <KnowledgeWorkbench
           store={store}
           initialSubTab={knowledgeInitialSubTab}
+          focusCardId={focusCardId}
           onOpenMessage={openMessageFromOtherView}
           onOpenSettings={onOpenSettings}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
@@ -2799,8 +2863,13 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         busy={handoffBusy}
         onCancel={() => setHandoffConfirmState(null)}
         onConfirm={() => {
-          const target = handoffConfirmState?.message;
-          if (target) void handleHandoffToChat(target, true);
+          const st = handoffConfirmState;
+          if (!st?.message) return;
+          if (st.mode === 'current') {
+            void handleHandoffCurrentToChat(st.message, true, st.intent, st.sessionId);
+          } else {
+            void handleHandoffToChat(st.message, true);
+          }
         }}
       />
 

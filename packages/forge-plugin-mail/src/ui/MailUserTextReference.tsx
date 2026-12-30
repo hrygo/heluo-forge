@@ -35,9 +35,16 @@ export const mailReferenceUserTextRule = {
     const mentionEnd = start + match[0].length;
     let end = mentionEnd;
     if (text.startsWith('\n', mentionEnd)) {
-      const closeAt = text.indexOf(MAIL_USER_TEXT_CLOSE_TAG, mentionEnd + 1);
-      if (closeAt >= 0) {
-        end = closeAt + MAIL_USER_TEXT_CLOSE_TAG.length;
+      const afterNewline = text.slice(mentionEnd + 1);
+      const startsMailBlock = afterNewline.startsWith('[引用邮件]')
+        || afterNewline.startsWith('[引用邮件待办]')
+        || afterNewline.startsWith('[引用已确认邮件知识]');
+      if (startsMailBlock) {
+        const closeAt = text.indexOf(MAIL_USER_TEXT_CLOSE_TAG, mentionEnd + 1);
+        const nextMention = text.indexOf('@[', mentionEnd + 1);
+        if (closeAt >= 0 && (nextMention < 0 || nextMention > closeAt)) {
+          end = closeAt + MAIL_USER_TEXT_CLOSE_TAG.length;
+        }
       }
     }
     return {
@@ -98,7 +105,11 @@ export function MailUserTextReference({
       store.openRightPane?.({ mode: 'read', messageId: targetId }, sessionId);
       return;
     }
-    store.requestNavigation?.({ view: kind === 'todo' ? 'todos' : 'knowledge' });
+    store.requestNavigation?.(
+      kind === 'todo'
+        ? { view: 'todos', todoId: targetId }
+        : { view: 'knowledge', cardId: targetId },
+    );
     store.openMailPanel?.();
   };
 

@@ -82,7 +82,17 @@ function parseDirQuery(query: string): {
   subdir?: (typeof MAIL_SUBDIRS)[number];
   search: string;
 } {
-  const trimmed = query.trim();
+  let trimmed = query.trim();
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { kind?: unknown; path?: unknown };
+      if (parsed?.kind === 'mail-dir' && typeof parsed.path === 'string') {
+        trimmed = parsed.path.trim();
+      }
+    } catch {
+      // Fall through to plain path parsing.
+    }
+  }
   if (trimmed === 'mail' || trimmed === MAIL_DIR_ROOT) {
     return { mode: 'root', search: '' };
   }
@@ -266,11 +276,11 @@ export function createMailReferenceTriggerSource({
         return true;
       }
       if (parsed.kind === 'todo') {
-        store.requestNavigation?.({ view: 'todos' });
+        store.requestNavigation?.({ view: 'todos', todoId: parsed.id });
         store.openMailPanel?.();
         return true;
       }
-      store.requestNavigation?.({ view: 'knowledge' });
+      store.requestNavigation?.({ view: 'knowledge', cardId: parsed.id });
       store.openMailPanel?.();
       return true;
     },

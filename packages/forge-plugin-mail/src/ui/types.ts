@@ -53,6 +53,8 @@ export interface MailPendingNavigation {
   messageId?: string;
   draftId?: string;
   folderId?: string;
+  todoId?: string;
+  cardId?: string;
   todaySubTab?: 'today' | 'waiting' | 'following';
   openBriefing?: boolean;
   composeReplyMessageId?: string;
@@ -358,6 +360,7 @@ export interface MailListItem {
 export interface MailDetail {
   id: string;
   folderId: string;
+  folderName?: string | null;
   spamState: 'clean' | 'spam' | 'unknown';
   direction?: 'inbound' | 'outbound';
   isRead: boolean;
@@ -654,6 +657,9 @@ export type MailMessageMenuActionId =
   | 'toggle_read'
   | 'toggle_done'
   | 'snooze'
+  | 'snooze_2h'
+  | 'snooze_tomorrow9'
+  | 'snooze_nextmon9'
   | 'handoff_new'
   | 'handoff_current'
   | 'extract_todos'
@@ -771,6 +777,7 @@ export interface MailSharedStore {
   openRightPane?(target: RightPaneTarget, sessionId?: string | null): boolean;
   toggleRightPane?(sessionId?: string | null): boolean;
   setRightPaneOpen?(open: boolean, sessionId?: string | null): void;
+  getActiveSessionId?(): string | null;
   setLinkedContext?(ctx: MailLinkedContext | null, sessionId?: string | null): void;
   clearLinkedContext?(sessionId?: string | null): void;
   setGlobalToastMounted?(mounted: boolean): void;

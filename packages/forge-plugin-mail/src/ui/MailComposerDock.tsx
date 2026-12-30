@@ -24,6 +24,28 @@ export function MailComposerDock({ store, sessionId = null }: MailComposerDockPr
   const relay = snap.inputDockMounted ? null : (snap.relayBanner ?? null);
   const linked = selectLinkedContext(snap, sessionId);
   const paneSynced = Boolean(linked && selectRightPaneOpen(snap, sessionId));
+
+  React.useEffect(() => {
+    if (!isConnected || linked || !sessionId) return;
+    const handoff = store.consumeSessionHandoff?.(sessionId);
+    if (!handoff) return;
+    if (handoff.messageId && handoff.spamState !== 'spam') {
+      store.setLinkedContext?.({
+        messageId: handoff.messageId,
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+        subject: handoff.subject || '关联邮件',
+        ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
+      }, sessionId);
+    }
+    if (handoff.guidanceText) {
+      store.setHandoffGuidance?.({
+        text: handoff.guidanceText,
+        ...(handoff.messageId ? { messageId: handoff.messageId } : {}),
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+      }, sessionId);
+    }
+  }, [isConnected, linked, sessionId, store]);
+
   if (!isConnected || (!relay && !linked)) return null;
 
   const relayWarn = Boolean(
@@ -85,11 +107,6 @@ export function MailComposerDock({ store, sessionId = null }: MailComposerDockPr
           >
             <span>关联：{linked.subject || '未命名邮件'}</span>
           </button>
-          {paneSynced ? (
-            <span className="fmail-dock-sync-badge" data-testid="fmail-dock-sync-badge">
-              伴读已同步
-            </span>
-          ) : null}
           <button
             type="button"
             className="fmail-dock-chip-remove"
@@ -99,6 +116,11 @@ export function MailComposerDock({ store, sessionId = null }: MailComposerDockPr
           >
             <IconX size={11} />
           </button>
+        </span>
+      ) : null}
+      {paneSynced ? (
+        <span className="fmail-dock-sync-badge" data-testid="fmail-dock-sync-badge">
+          伴读已同步
         </span>
       ) : null}
     </div>
