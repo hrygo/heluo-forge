@@ -833,71 +833,94 @@ export function Settings({ store }: SettingsProps) {
           </section>
 
           <section className="fmail-settings-card" aria-label="本地附件空间">
-            <div className="fmail-settings-card-head">
-              <div className="fmail-settings-label-col">
-                <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>本地附件空间</span></h3>
-                <span className="fmail-settings-hint">
-                  已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(cacheStats?.usedBytes ?? 0)} / {formatStorageBytes(cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024)}
-                  {(cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : ''}。超出配额会自动清理最久未访问的文件，活跃草稿引用不会清理。
-                </span>
-              </div>
-              {inlineConfirm.isArmed('clear_cache') ? (
-                <div className="fmail-settings-actions">
-                  <button
-                    type="button"
-                    className="fmail-btn fmail-btn-compact"
-                    data-variant="danger"
-                    disabled={busy}
-                    onClick={() => void runMutation(async () => {
-                      const res = await store.apiFetch<{
-                        clearedCount: number;
-                        freedBytes: number;
-                        keptProtectedCount?: number;
-                        residualCount?: number;
-                        stats?: MailAttachmentCacheStats;
-                      }>('/attachments/cache/clear', {
-                        method: 'POST',
-                        body: JSON.stringify({ confirm: true }),
-                      });
-                      if (!mountedRef.current) return;
-                      inlineConfirm.disarm();
-                      if (res.ok) {
-                        if (res.data.stats) setCacheStats(res.data.stats);
-                        const notes = [`已清理 ${res.data.clearedCount} 个本地附件`];
-                        if ((res.data.keptProtectedCount ?? 0) > 0) {
-                          notes.push(`保留 ${res.data.keptProtectedCount} 个受保护附件`);
-                        }
-                        if ((res.data.residualCount ?? 0) > 0) {
-                          notes.push(`${res.data.residualCount} 个文件正被外部程序占用未能删除`);
-                        }
-                        showNotice(notes.join('，'), 'ok', 'cache');
-                      } else {
-                        showNotice('清理本地附件失败，请稍后重试', 'error', 'cache');
-                      }
-                    })}
+            {(() => {
+              const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
+              const usedBytes = cacheStats?.usedBytes ?? 0;
+              const pct = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
+              const tone = pct >= 80 ? 'warn' : 'ok';
+              return (
+                <>
+                  <div className="fmail-settings-card-head">
+                    <div className="fmail-settings-label-col">
+                      <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>本地附件空间</span></h3>
+                      <span className="fmail-settings-hint">
+                        已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}
+                        {(cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : ''}。超出配额会自动清理最久未访问的文件，活跃草稿引用不会清理。
+                      </span>
+                    </div>
+                    {inlineConfirm.isArmed('clear_cache') ? (
+                      <div className="fmail-settings-actions">
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="danger"
+                          disabled={busy}
+                          onClick={() => void runMutation(async () => {
+                            const res = await store.apiFetch<{
+                              clearedCount: number;
+                              freedBytes: number;
+                              keptProtectedCount?: number;
+                              residualCount?: number;
+                              stats?: MailAttachmentCacheStats;
+                            }>('/attachments/cache/clear', {
+                              method: 'POST',
+                              body: JSON.stringify({ confirm: true }),
+                            });
+                            if (!mountedRef.current) return;
+                            inlineConfirm.disarm();
+                            if (res.ok) {
+                              if (res.data.stats) setCacheStats(res.data.stats);
+                              const notes = [`已清理 ${res.data.clearedCount} 个本地附件`];
+                              if ((res.data.keptProtectedCount ?? 0) > 0) {
+                                notes.push(`保留 ${res.data.keptProtectedCount} 个受保护附件`);
+                              }
+                              if ((res.data.residualCount ?? 0) > 0) {
+                                notes.push(`${res.data.residualCount} 个文件正被外部程序占用未能删除`);
+                              }
+                              showNotice(notes.join('，'), 'ok', 'cache');
+                            } else {
+                              showNotice('清理本地附件失败，请稍后重试', 'error', 'cache');
+                            }
+                          })}
+                        >
+                          确认清理
+                        </button>
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={busy}
+                          onClick={() => inlineConfirm.disarm()}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busy || (cacheStats?.readyCount ?? 0) === 0}
+                        onClick={() => inlineConfirm.arm('clear_cache')}
+                      >
+                        清理本地附件
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    className="fmail-cache-meter"
+                    data-tone={tone}
+                    data-testid="fmail-settings-cache-meter"
+                    aria-label={`本地附件占用 ${formatStorageBytes(usedBytes)} / ${formatStorageBytes(quotaBytes)}（${pct}%）`}
                   >
-                    确认清理
-                  </button>
-                  <button
-                    type="button"
-                    className="fmail-btn fmail-btn-compact"
-                    disabled={busy}
-                    onClick={() => inlineConfirm.disarm()}
-                  >
-                    取消
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-compact"
-                  disabled={busy || (cacheStats?.readyCount ?? 0) === 0}
-                  onClick={() => inlineConfirm.arm('clear_cache')}
-                >
-                  清理本地附件
-                </button>
-              )}
-            </div>
+                    <span className="fmail-cache-track" aria-hidden="true">
+                      <span className="fmail-cache-fill" style={{ width: `${pct}%` }} />
+                    </span>
+                    <span className="fmail-cache-label">
+                      {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}（{pct}%）
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
             {cardNotice?.section === 'cache' ? (
               <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
                 {cardNotice.text}

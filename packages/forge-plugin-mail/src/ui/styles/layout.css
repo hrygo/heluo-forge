@@ -1732,3 +1732,44 @@
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, transparent);
   color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
 }
+
+.fmail-settings .fmail-cache-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fmail-settings .fmail-cache-track {
+  position: relative;
+  flex: 1;
+  min-width: 120px;
+  height: 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  overflow: hidden;
+  background: var(--fmail-surface-subtle);
+}
+
+.fmail-settings .fmail-cache-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-capacity-ok);
+  transition: width var(--fmail-dur-base) var(--fmail-ease-state);
+}
+
+.fmail-settings .fmail-cache-meter[data-tone="warn"] .fmail-cache-fill {
+  background: var(--fmail-capacity-warn);
+}
+
+.fmail-settings .fmail-cache-label {
+  font: var(--dsw-font-xxxs-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--fmail-text-secondary);
+  white-space: nowrap;
+}
+
+.fmail-settings .fmail-cache-meter[data-tone="warn"] .fmail-cache-label {
+  color: var(--fmail-warn-text);
+}

@@ -623,7 +623,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
             <section className="fmail-wb-card" aria-label="可排入今日">
-              <h4 className="fmail-wb-card-title">可排入今日（持续跟踪 {followingTodos.length} · 晨报行动 {candidateActions.length}）</h4>
+              <h4 className="fmail-wb-card-title">可排入今日（持续跟进 {followingTodos.length} · 晨报行动 {candidateActions.length}）</h4>
               {loadingPlan && !todayPlan ? (
                 <p className="fmail-wb-item-meta">正在加载待规划事项…</p>
               ) : followingTodos.length === 0 && candidateActions.length === 0 ? (

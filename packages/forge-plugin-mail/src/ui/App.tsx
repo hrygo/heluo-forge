@@ -1950,13 +1950,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           onGoDrafts={showDrafts}
         />
       ) : effectiveTab === 'todos' ? (
-        <TodosPanel store={store} onOpenMessage={openMessageFromOtherView} />
+        <TodosPanel
+          store={store}
+          onOpenMessage={openMessageFromOtherView}
+          onPlanChanged={() => setSyncVersion((v) => v + 1)}
+          onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+        />
       ) : effectiveTab === 'knowledge' ? (
         <KnowledgeWorkbench
           store={store}
           initialSubTab={knowledgeInitialSubTab}
           onOpenMessage={openMessageFromOtherView}
           onOpenSettings={onOpenSettings}
+          onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
         />
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>

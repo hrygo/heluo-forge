@@ -5675,3 +5675,369 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Knowledge 3-pane/provenance, Today 3-day fallback, Settings cache meter', async () => {
+  const docStub = {
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, textContent: '', remove() {} }; },
+    head: { appendChild() {} },
+  };
+  let captured = null;
+  const winStub = {
+    __ModuleLoader__: { load(def) { captured = def; } },
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
+    addEventListener() {},
+    removeEventListener() {},
+    innerWidth: 1280,
+    innerHeight: 820,
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), {
+    window: winStub,
+    document: docStub,
+    AbortController,
+    URLSearchParams,
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+  }, { filename: CLIENT_FILE });
+  const ui = captured.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected browser import: ${name}`);
+  });
+  const settle = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+  const treeText = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(treeText).join('');
+    if (node.children !== undefined) return treeText(node.children);
+    if (node.props && node.props.children !== undefined) return treeText(node.props.children);
+    return '';
+  };
+  const buttonByText = (renderer, label) => {
+    const buttons = renderer.root.findAllByType('button');
+    return buttons.find((b) => treeText(b).trim() === label)
+      ?? buttons.find((b) => treeText(b).trim().includes(label));
+  };
+  const cstToday = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
+  const shiftDay = (base, delta) => {
+    const [y, m, d] = base.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  };
+  const yesterday = shiftDay(cstToday, -1);
+  const inTwoDays = shiftDay(cstToday, 2);
+
+  let renderer = null;
+  try {
+    // 1. TodosPanel: 3 time-domain groups, + 加入今天/移出今天, 1-step done + 15s undo, and evidence drawer
+    const todoCalls = [];
+    let todoItems = [
+      { id: 'td_over', messageId: 'm_src_1', messageSubject: '逾期邮件', messageFolderId: '1', title: '逾期事项', status: 'open', priority: 'high', dueDate: yesterday, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 },
+      { id: 'td_today', messageId: null, messageSubject: null, messageFolderId: null, title: '今日事项', status: 'open', priority: 'normal', dueDate: cstToday, lifecycleBucket: 'active', waitingOn: '', plannedFor: cstToday, version: 1 },
+      { id: 'td_later', messageId: null, messageSubject: null, messageFolderId: null, title: '后续事项', status: 'open', priority: 'low', dueDate: inTwoDays, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 },
+    ];
+    let handoffMsg = null;
+    let planChanged = 0;
+    const todosStore = {
+      apiFetch: async (path, init = {}) => {
+        const method = init.method ?? 'GET';
+        const body = init.body ? JSON.parse(init.body) : null;
+        todoCalls.push({ path, method, body });
+        if (path.startsWith('/todos?status=')) return { ok: true, status: 200, data: { items: todoItems } };
+        if (path.startsWith('/todos/') && method === 'PATCH') {
+          const id = decodeURIComponent(path.slice('/todos/'.length));
+          let updated = null;
+          todoItems = todoItems.map((it) => {
+            if (it.id !== id) return it;
+            updated = { ...it, ...body, version: it.version + 1 };
+            delete updated.expectedVersion;
+            return updated;
+          });
+          return { ok: true, status: 200, data: updated };
+        }
+        if (path === '/messages/m_src_1') {
+          return {
+            ok: true, status: 200,
+            data: {
+              id: 'm_src_1', folderId: '1', spamState: 'clean', isRead: true,
+              from: { name: 'Alice', email: addr('alice') }, to: [], cc: [],
+              subject: '逾期原信主题', receivedAt: '2026-12-29T02:00:00.000Z',
+              bodyView: { kind: 'text', text: '原邮件正文依据内容' },
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodosPanel, {
+        store: todosStore,
+        onOpenMessage() {},
+        onPlanChanged: () => { planChanged += 1; },
+        onHandoffToChat: (msg) => { handoffMsg = msg; },
+      }));
+      await settle();
+    });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-todos-group-overdue' })).includes('逾期事项'));
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-todos-group-today' })).includes('今日事项'));
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-todos-group-later' })).includes('后续事项'));
+    await act(async () => { buttonByText(renderer, '+ 加入今天').props.onClick(); await settle(); });
+    assert.ok(todoCalls.some((c) => c.path === '/todos/td_over' && c.body?.plannedFor === cstToday));
+    assert.equal(planChanged >= 1, true);
+    await act(async () => { buttonByText(renderer, '依据').props.onClick(); await settle(); });
+    const drawer = renderer.root.findByProps({ 'data-testid': 'fmail-todo-evidence-drawer' });
+    assert.ok(treeText(drawer).includes('逾期原信主题'));
+    assert.ok(treeText(drawer).includes('原邮件正文依据内容'));
+    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); });
+    assert.equal(handoffMsg?.id, 'm_src_1');
+    await act(async () => { buttonByText(renderer, '完成').props.onClick(); await settle(); });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-todo-undo-bar' })).includes('撤销（15 秒）'));
+    await act(async () => { buttonByText(renderer, '撤销（15 秒）').props.onClick(); await settle(); });
+    assert.ok(todoCalls.some((c) => c.method === 'PATCH' && c.body?.status === 'open'));
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-todo-undo-bar' }).length, 0);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 2. KnowledgeWorkbench: single left kind rail (no duplicate dropdown), collapsed create form, 3-pane detail & provenance
+    let kbHandoff = null;
+    const kbStore = {
+      apiFetch: async (path) => {
+        if (path === '/knowledge') {
+          return {
+            ok: true, status: 200,
+            data: {
+              items: [
+                { id: 'kc_1', kind: 'decision', title: '发布门禁决议', summary: '统一使用静态检查', tags: ['发布'], sourceMessageId: 'm_kb_1', sourceFolderId: '1', status: 'confirmed', version: 3 },
+                { id: 'kc_2', kind: 'fact', title: '存储配额事实', summary: '本地上限 2 GB', tags: ['缓存'], status: 'draft', version: 1 },
+              ],
+            },
+          };
+        }
+        if (path === '/messages/m_kb_1') {
+          return {
+            ok: true, status: 200,
+            data: {
+              id: 'm_kb_1', folderId: '1', spamState: 'clean', isRead: true,
+              from: { name: 'Bob', email: addr('bob') }, to: [], cc: [],
+              subject: '决议邮件', receivedAt: '2026-12-28T03:00:00.000Z',
+              bodyView: { kind: 'text', text: '溯源正文段落' },
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, {
+        store: kbStore,
+        onOpenMessage() {},
+        onHandoffToChat: (msg) => { kbHandoff = msg; },
+      }));
+      await settle();
+    });
+    assert.equal(renderer.root.findAllByProps({ 'aria-label': '筛选知识类型' }).length, 0);
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-kb-create-form' }).length, 0);
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-detail' })).includes('发布门禁决议'));
+    await act(async () => { buttonByText(renderer, '展开原信溯源').props.onClick(); await settle(); });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-provenance' })).includes('溯源正文段落'));
+    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); });
+    assert.equal(kbHandoff?.id, 'm_kb_1');
+    const rail = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-kind-rail' });
+    await act(async () => { rail.findAllByType('button').find((b) => treeText(b).includes('事实')).props.onClick(); });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-detail' })).includes('存储配额事实'));
+    await act(async () => { buttonByText(renderer, '新建知识卡片').props.onClick(); });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-kb-create-form' }));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 3. TodayWorkbench: 未来 3 天临期 collapsible fallback + + 加入今天
+    const fallbackCalls = [];
+    const todayFallbackStore = {
+      apiFetch: async (path, init = {}) => {
+        if (init.method === 'PATCH') fallbackCalls.push({ path, body: JSON.parse(init.body) });
+        if (path === '/today') {
+          return {
+            ok: true, status: 200,
+            data: {
+              generatedAt: '2026-12-30T08:00:00.000Z',
+              todayDate: cstToday,
+              counts: { inboxUnread: 0, unreadClean: 0, snoozedCount: 0, openTodoCount: 1, waitingTodoCount: 0, followingTodoCount: 1, todayTodoCount: 0, pendingSends: 0, outstandingCommitments: 0 },
+              focusMessages: [], pendingConfirmations: [], outstandingCommitments: [],
+              views: {
+                today: { focusMessages: [], todos: [], urgentCommitments: [], pendingConfirmations: [] },
+                waiting: { todos: [], commitments: [] },
+                following: { todos: [{ id: 'td_3d', messageId: null, messageSubject: null, messageFolderId: null, title: '后天截止项', status: 'open', priority: 'normal', dueDate: inTwoDays, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 }] },
+              },
+              latestRecalcReceipt: null,
+              briefingSummary: { headline: '', emptyWindow: true },
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodayWorkbench, {
+        store: todayFallbackStore,
+        onOpenMessage() {},
+        onOpenBriefing() {},
+        onOpenTodos() {},
+      }));
+      await settle();
+    });
+    const fallbackEl = renderer.root.findByProps({ 'data-testid': 'fmail-today-fallback-due3d' });
+    assert.ok(treeText(fallbackEl).includes('未来 3 天临期（1）'));
+    assert.ok(treeText(fallbackEl).includes('后天截止项'));
+    await act(async () => { buttonByText(renderer, '+ 加入今天').props.onClick(); await settle(); });
+    assert.ok(fallbackCalls.some((c) => c.path === '/todos/td_3d' && c.body?.plannedFor === cstToday));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 4. Settings: cache capacity meter ok (<80%) and warn (>=80%)
+    for (const [usedBytes, expectedTone, expectedPct] of [[256 * 1024 * 1024, 'ok', '13%'], [1800 * 1024 * 1024, 'warn', '88%']]) {
+      const settingsStore = {
+        getSnapshot: () => ({
+          initialized: true, iamDenied: false, loading: false, syncBusy: false,
+          bootstrap: {
+            pluginVersion: '0.3.2', auth: { state: 'connected', accountEmail: addr('user'), capabilities: {} },
+            settings: { syncIntervalSec: 300, oabSyncIntervalSec: 86400, undoDelayMs: 4500, autoDownloadMaxBytes: 50 * 1024 * 1024, internalDomains: [], trustedImageSenders: [] },
+            legacyConflict: { detected: false },
+          },
+        }),
+        subscribe: () => () => {},
+        refreshBootstrap: async () => {},
+        announce() {},
+        apiFetch: async (path) => {
+          if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalSec: 300, oabSyncIntervalSec: 86400, undoDelayMs: 4500, autoDownloadMaxBytes: 50 * 1024 * 1024, internalDomains: [], trustedImageSenders: [] } };
+          if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+          if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+          if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { readyCount: 2, usedBytes, quotaBytes: 2 * 1024 * 1024 * 1024, protectedCount: 0 } };
+          return { ok: true, status: 200, data: {} };
+        },
+      };
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(ui.Settings, { store: settingsStore }));
+        await settle();
+      });
+      const meter = renderer.root.findByProps({ 'data-testid': 'fmail-settings-cache-meter' });
+      assert.equal(meter.props['data-tone'], expectedTone);
+      assert.ok(treeText(meter).includes(expectedPct));
+      await act(async () => { renderer.unmount(); renderer = null; });
+    }
+
+    // 5. KnowledgeWorkbench P6 single-flight: repeated confirm click while in flight sends only 1 POST
+    let confirmCalls = 0;
+    let resolveConfirm = null;
+    const kbSingleFlightStore = {
+      apiFetch: (path, init = {}) => {
+        if (path === '/knowledge') {
+          return Promise.resolve({
+            ok: true, status: 200,
+            data: {
+              items: [{
+                id: 'kc_sf', kind: 'summary', title: '单飞测试卡', summary: '内容',
+                tags: [], sourceMessageId: null, sourceFolderId: null, status: 'draft', version: 1,
+              }],
+            },
+          });
+        }
+        if (path === '/knowledge/kc_sf/confirm' && init.method === 'POST') {
+          confirmCalls += 1;
+          return new Promise((resolve) => { resolveConfirm = resolve; });
+        }
+        return Promise.resolve({ ok: true, status: 200, data: {} });
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: kbSingleFlightStore }));
+      await settle();
+    });
+    const confirmBtn = buttonByText(renderer, '确认');
+    await act(async () => {
+      confirmBtn.props.onClick();
+      confirmBtn.props.onClick();
+    });
+    assert.equal(confirmCalls, 1);
+    await act(async () => {
+      resolveConfirm({ ok: true, status: 200, data: {} });
+      await settle();
+    });
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 6. TodosPanel race guard: slower stale open list must not overwrite newer done list
+    const pendingTodos = new Map();
+    const todoRaceStore = {
+      apiFetch: (path) => {
+        if (path.startsWith('/todos?status=')) {
+          return new Promise((resolve) => { pendingTodos.set(path, resolve); });
+        }
+        return Promise.resolve({ ok: true, status: 200, data: {} });
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodosPanel, { store: todoRaceStore }));
+      await settle();
+    });
+    await act(async () => { buttonByText(renderer, '已完成').props.onClick(); await settle(); });
+    await act(async () => {
+      pendingTodos.get('/todos?status=done')({
+        ok: true, status: 200,
+        data: { items: [{ id: 'td_done', messageId: null, messageSubject: null, messageFolderId: null, title: '新已完成项', status: 'done', priority: 'normal', dueDate: null, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 2 }] },
+      });
+      await settle();
+    });
+    assert.ok(treeText(renderer.toJSON()).includes('新已完成项'));
+    await act(async () => {
+      pendingTodos.get('/todos?status=open')({
+        ok: true, status: 200,
+        data: { items: [{ id: 'td_old', messageId: null, messageSubject: null, messageFolderId: null, title: '旧待办项', status: 'open', priority: 'normal', dueDate: null, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 }] },
+      });
+      await settle();
+    });
+    assert.ok(treeText(renderer.toJSON()).includes('新已完成项'));
+    assert.equal(treeText(renderer.toJSON()).includes('旧待办项'), false);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 7. TodosPanel deleting the todo currently inside the 15s undo bar dismisses the bar immediately
+    let undoDeleteItems = [
+      { id: 'td_u', messageId: null, messageSubject: null, messageFolderId: null, title: '可删撤销项', status: 'open', priority: 'normal', dueDate: cstToday, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 },
+    ];
+    const todoUndoDelStore = {
+      apiFetch: async (path, init = {}) => {
+        if (path.startsWith('/todos?status=')) return { ok: true, status: 200, data: { items: undoDeleteItems } };
+        if (path === '/todos/td_u' && init.method === 'PATCH') {
+          undoDeleteItems = [{ ...undoDeleteItems[0], status: 'done', version: 2 }];
+          return { ok: true, status: 200, data: undoDeleteItems[0] };
+        }
+        if (path === '/todos/td_u' && init.method === 'DELETE') {
+          undoDeleteItems = [];
+          return { ok: true, status: 200, data: { deleted: true } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodosPanel, { store: todoUndoDelStore }));
+      await settle();
+    });
+    await act(async () => { buttonByText(renderer, '完成').props.onClick(); await settle(); });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-todo-undo-bar' }));
+    await act(async () => { buttonByText(renderer, '删除').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '确认删除').props.onClick(); await settle(); });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-todo-undo-bar' }).length, 0);
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
