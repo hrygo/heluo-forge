@@ -225,11 +225,21 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
 
   useModalFocus(open, drawerRef, closeRef, onClose);
 
+  React.useEffect(() => () => {
+    historyReqSeqRef.current += 1;
+    contentReqSeqRef.current += 1;
+    planReqSeqRef.current += 1;
+  }, []);
+
   const loadHistory = React.useCallback(async () => {
     const seq = ++historyReqSeqRef.current;
-    const res = await store.apiFetch<{ items: BriefingHistoryItem[] }>('/briefings?limit=20');
-    if (seq !== historyReqSeqRef.current) return;
-    if (res.ok) setHistory(res.data.items ?? []);
+    try {
+      const res = await store.apiFetch<{ items: BriefingHistoryItem[] }>('/briefings?limit=20');
+      if (seq !== historyReqSeqRef.current) return;
+      if (res.ok) setHistory(res.data.items ?? []);
+    } catch {
+      // Ignore background history refresh failures so the active briefing stays usable.
+    }
   }, [store]);
 
   const loadPreview = React.useCallback(async (hours: number) => {
@@ -241,6 +251,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText('生成晨报摘要失败');
+    } catch {
+      if (seq === contentReqSeqRef.current) setErrorText('生成晨报摘要失败');
     } finally {
       if (seq === contentReqSeqRef.current) setLoading(false);
     }
@@ -255,6 +267,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText('加载历史晨报失败');
+    } catch {
+      if (seq === contentReqSeqRef.current) setErrorText('加载历史晨报失败');
     } finally {
       if (seq === contentReqSeqRef.current) setLoading(false);
     }
@@ -268,7 +282,11 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       if (seq !== planReqSeqRef.current) return;
       if (res.ok && res.data && typeof res.data.todayDate === 'string') {
         setTodayPlan(res.data);
+      } else if (!res.ok) {
+        setErrorText('加载今日待规划事项失败');
       }
+    } catch {
+      if (seq === planReqSeqRef.current) setErrorText('加载今日待规划事项失败');
     } finally {
       if (seq === planReqSeqRef.current) setLoadingPlan(false);
     }
@@ -304,6 +322,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const isHistoricalArchive = selectedRunId !== 'live' && latestRunId !== null && selectedRunId !== latestRunId;
 
   const handleRunPersist = async () => {
+    if (running) return;
     setRunning(true);
     setErrorText('');
     try {
@@ -321,6 +340,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       } else {
         setErrorText('归档新一期晨报失败');
       }
+    } catch {
+      setErrorText('归档新一期晨报失败');
     } finally {
       setRunning(false);
     }
@@ -353,6 +374,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       } else {
         setErrorText('转为待办失败');
       }
+    } catch {
+      setErrorText('转为待办失败');
     } finally {
       setConvertingId(null);
     }
@@ -374,6 +397,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       } else {
         setErrorText('更新今日排期失败，请稍后重试');
       }
+    } catch {
+      setErrorText('更新今日排期失败，请稍后重试');
     } finally {
       setPlanningId(null);
     }

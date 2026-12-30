@@ -2545,11 +2545,19 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
   const planReqSeqRef = React4.useRef(0);
   const presence = useAnimatedPresence(open, { exitMs: 130, elementRef: backdropRef });
   useModalFocus(open, drawerRef, closeRef, onClose);
+  React4.useEffect(() => () => {
+    historyReqSeqRef.current += 1;
+    contentReqSeqRef.current += 1;
+    planReqSeqRef.current += 1;
+  }, []);
   const loadHistory = React4.useCallback(async () => {
     const seq = ++historyReqSeqRef.current;
-    const res = await store.apiFetch("/briefings?limit=20");
-    if (seq !== historyReqSeqRef.current) return;
-    if (res.ok) setHistory(res.data.items ?? []);
+    try {
+      const res = await store.apiFetch("/briefings?limit=20");
+      if (seq !== historyReqSeqRef.current) return;
+      if (res.ok) setHistory(res.data.items ?? []);
+    } catch {
+    }
   }, [store]);
   const loadPreview = React4.useCallback(async (hours) => {
     const seq = ++contentReqSeqRef.current;
@@ -2560,6 +2568,8 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
       if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText("\u751F\u6210\u6668\u62A5\u6458\u8981\u5931\u8D25");
+    } catch {
+      if (seq === contentReqSeqRef.current) setErrorText("\u751F\u6210\u6668\u62A5\u6458\u8981\u5931\u8D25");
     } finally {
       if (seq === contentReqSeqRef.current) setLoading(false);
     }
@@ -2573,6 +2583,8 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
       if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText("\u52A0\u8F7D\u5386\u53F2\u6668\u62A5\u5931\u8D25");
+    } catch {
+      if (seq === contentReqSeqRef.current) setErrorText("\u52A0\u8F7D\u5386\u53F2\u6668\u62A5\u5931\u8D25");
     } finally {
       if (seq === contentReqSeqRef.current) setLoading(false);
     }
@@ -2585,7 +2597,11 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
       if (seq !== planReqSeqRef.current) return;
       if (res.ok && res.data && typeof res.data.todayDate === "string") {
         setTodayPlan(res.data);
+      } else if (!res.ok) {
+        setErrorText("\u52A0\u8F7D\u4ECA\u65E5\u5F85\u89C4\u5212\u4E8B\u9879\u5931\u8D25");
       }
+    } catch {
+      if (seq === planReqSeqRef.current) setErrorText("\u52A0\u8F7D\u4ECA\u65E5\u5F85\u89C4\u5212\u4E8B\u9879\u5931\u8D25");
     } finally {
       if (seq === planReqSeqRef.current) setLoadingPlan(false);
     }
@@ -2616,6 +2632,7 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
   const latestRunId = history[0]?.runId ?? null;
   const isHistoricalArchive = selectedRunId !== "live" && latestRunId !== null && selectedRunId !== latestRunId;
   const handleRunPersist = async () => {
+    if (running) return;
     setRunning(true);
     setErrorText("");
     try {
@@ -2633,6 +2650,8 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
       } else {
         setErrorText("\u5F52\u6863\u65B0\u4E00\u671F\u6668\u62A5\u5931\u8D25");
       }
+    } catch {
+      setErrorText("\u5F52\u6863\u65B0\u4E00\u671F\u6668\u62A5\u5931\u8D25");
     } finally {
       setRunning(false);
     }
@@ -2664,6 +2683,8 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
       } else {
         setErrorText("\u8F6C\u4E3A\u5F85\u529E\u5931\u8D25");
       }
+    } catch {
+      setErrorText("\u8F6C\u4E3A\u5F85\u529E\u5931\u8D25");
     } finally {
       setConvertingId(null);
     }
@@ -2684,6 +2705,8 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
       } else {
         setErrorText("\u66F4\u65B0\u4ECA\u65E5\u6392\u671F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u4ECA\u65E5\u6392\u671F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setPlanningId(null);
     }
@@ -12653,6 +12676,8 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const [priorityFilter, setPriorityFilter] = React24.useState("");
   const [triageFilter, setTriageFilter] = React24.useState("");
   const [selectedBatchIds, setSelectedBatchIds] = React24.useState([]);
+  const selectedBatchIdsRef = React24.useRef([]);
+  selectedBatchIdsRef.current = selectedBatchIds;
   const [batchBusy, setBatchBusy] = React24.useState(false);
   const [triageBusy, setTriageBusy] = React24.useState(false);
   const [undoState, setUndoState] = React24.useState(null);
@@ -13078,15 +13103,15 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const handleSelectAllPage = React24.useCallback(() => {
     const pageIds = messagesRef.current.map((item) => item.id).slice(0, 50);
     if (pageIds.length === 0) return;
-    setSelectedBatchIds((prev) => {
-      const prevSet = new Set(prev);
-      const allSelected = pageIds.every((id) => prevSet.has(id));
-      store.announce(allSelected ? "\u5DF2\u53D6\u6D88\u672C\u9875\u5168\u9009" : `\u5DF2\u5168\u9009\u672C\u9875 ${pageIds.length} \u5C01\u90AE\u4EF6`);
-      return allSelected ? [] : pageIds;
-    });
+    const prevSet = new Set(selectedBatchIdsRef.current);
+    const allSelected = pageIds.every((id) => prevSet.has(id));
+    const next = allSelected ? [] : pageIds;
+    selectedBatchIdsRef.current = next;
+    setSelectedBatchIds(next);
+    store.announce(allSelected ? "\u5DF2\u53D6\u6D88\u672C\u9875\u5168\u9009" : `\u5DF2\u5168\u9009\u672C\u9875 ${pageIds.length} \u5C01\u90AE\u4EF6`);
   }, [store]);
   const handleBatchAction = React24.useCallback(async (action) => {
-    if (selectedBatchIds.length === 0) return;
+    if (batchBusy || selectedBatchIds.length === 0) return;
     setBatchBusy(true);
     try {
       const res = await store.apiFetch("/messages/batch", {
@@ -13116,7 +13141,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     } finally {
       setBatchBusy(false);
     }
-  }, [loadFolderMessages, selectedBatchIds, store]);
+  }, [batchBusy, loadFolderMessages, selectedBatchIds, store]);
   const handleUpdateTriage = React24.useCallback(async (message, nextState) => {
     setTriageBusy(true);
     try {

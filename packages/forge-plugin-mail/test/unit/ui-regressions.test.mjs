@@ -5607,6 +5607,70 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     });
     assert.ok(treeText(renderer.toJSON()).includes('新 72 小时晨报'));
     assert.equal(treeText(renderer.toJSON()).includes('旧 24 小时晨报'), false);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 10. BriefingDrawer plan mode: /today !ok and reject surface visible alert instead of silent empty state
+    const planErrStore = (mode) => ({
+      getSnapshot: () => appSnap,
+      subscribe: () => () => {},
+      announce() {},
+      apiFetch: async (path) => {
+        if (path === '/today') {
+          if (mode === 'reject') throw new Error('network down');
+          return { ok: false, status: 500, data: null };
+        }
+        if (path.startsWith('/briefings?')) return { ok: true, status: 200, data: { items: [] } };
+        if (path.startsWith('/briefing-preview')) return makePreview('预览晨报', 24);
+        return { ok: true, status: 200, data: {} };
+      },
+    });
+    for (const mode of ['http-error', 'reject']) {
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(ui.BriefingDrawer, {
+          open: true,
+          store: planErrStore(mode),
+          initialMode: 'plan',
+          onClose() {},
+          onOpenMessage() {},
+        }));
+        await settle();
+      });
+      assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('加载今日待规划事项失败'));
+      await act(async () => { renderer.unmount(); renderer = null; });
+    }
+
+    // 11. App ⌘A select-all/clear keeps state updater pure and announces exactly once per toggle
+    const announcements = [];
+    const pureAppStore = {
+      ...appStore,
+      announce(msg) { announcements.push(msg); },
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.App, { store: pureAppStore, panelActive: true }));
+      await settle();
+    });
+    const fireListSelectAll = async () => {
+      await act(async () => {
+        for (const fn of [...keyListeners]) {
+          fn({
+            key: 'a',
+            metaKey: true,
+            ctrlKey: false,
+            shiftKey: false,
+            altKey: false,
+            isComposing: false,
+            keyCode: 65,
+            target: { tagName: 'DIV', closest: (sel) => (sel === '.fmail-list-col' ? {} : null) },
+            preventDefault() {},
+          });
+        }
+        await settle();
+      });
+    };
+    await fireListSelectAll();
+    assert.deepEqual(announcements, ['已全选本页 2 封邮件']);
+    await fireListSelectAll();
+    assert.deepEqual(announcements, ['已全选本页 2 封邮件', '已取消本页全选']);
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

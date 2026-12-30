@@ -330,6 +330,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [priorityFilter, setPriorityFilter] = React.useState<MailPriorityFilter>('');
   const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
+  const selectedBatchIdsRef = React.useRef<string[]>([]);
+  selectedBatchIdsRef.current = selectedBatchIds;
   const [batchBusy, setBatchBusy] = React.useState(false);
   const [triageBusy, setTriageBusy] = React.useState(false);
   const [undoState, setUndoState] = React.useState<{ messageId: string; label: string; targetState: MailTriageState; removedFromList: boolean } | null>(null);
@@ -864,16 +866,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const handleSelectAllPage = React.useCallback(() => {
     const pageIds = messagesRef.current.map((item) => item.id).slice(0, 50);
     if (pageIds.length === 0) return;
-    setSelectedBatchIds((prev) => {
-      const prevSet = new Set(prev);
-      const allSelected = pageIds.every((id) => prevSet.has(id));
-      store.announce(allSelected ? '已取消本页全选' : `已全选本页 ${pageIds.length} 封邮件`);
-      return allSelected ? [] : pageIds;
-    });
+    const prevSet = new Set(selectedBatchIdsRef.current);
+    const allSelected = pageIds.every((id) => prevSet.has(id));
+    const next = allSelected ? [] : pageIds;
+    selectedBatchIdsRef.current = next;
+    setSelectedBatchIds(next);
+    store.announce(allSelected ? '已取消本页全选' : `已全选本页 ${pageIds.length} 封邮件`);
   }, [store]);
 
   const handleBatchAction = React.useCallback(async (action: 'mark_read' | 'mark_unread' | 'triage_done' | 'triage_archive') => {
-    if (selectedBatchIds.length === 0) return;
+    if (batchBusy || selectedBatchIds.length === 0) return;
     setBatchBusy(true);
     try {
       const res = await store.apiFetch<{ succeeded: string[]; failed: Array<{ id: string }> }>('/messages/batch', {
@@ -905,7 +907,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     } finally {
       setBatchBusy(false);
     }
-  }, [loadFolderMessages, selectedBatchIds, store]);
+  }, [batchBusy, loadFolderMessages, selectedBatchIds, store]);
 
   const handleUpdateTriage = React.useCallback(async (message: MailDetail, nextState: MailTriageState) => {
     setTriageBusy(true);
