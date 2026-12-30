@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040D |
 | 文档名称 | 模块 4：今日工作台、邮件待办与 2-Pane 知识／附件／规则工作台（Stage 3） |
-| 版本 | V1.0.0 |
+| 版本 | V1.0.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 今日工作台、邮件待办、外发承诺回执、知识卡片、确定性优先级规则、结构化本地检索（FTS5 trigram + 有界 `LIKE` 回退）与 Stage 1/SQLite v7 受控附件预览已在 `origin/main` 完成离线实现、单测与本地模拟双主题预览；目标终端 Electron/Node `FTS5` 实测（`040D-Q1`）、本机附件缓存配额与内容 DLP 覆盖（`040D-Q2`）及真实企业实机与桌面宿主验收仍待完成。本机静默流式附件存储库见 `#1408`，Office/CSV/Markdown 只读预览与多附件 ZIP 打包见 `#1407`。 |
+| 门禁 | 今日工作台、邮件待办、外发承诺回执、知识卡片、确定性优先级规则、结构化本地检索（FTS5 trigram + 有界 `LIKE` 回退）与 Stage 1/SQLite v7 受控附件预览已在 `origin/main` 完成离线实现、单测与本地模拟双主题预览；随包 Node `v24.22.3` / Electron `44.11.5` 的 `ENABLE_FTS5` + `trigram` 本机探针已通过（`040D-Q1` 企业真实大邮箱实测仍待验）；本机附件缓存配额与内容 DLP 覆盖（`040D-Q2`）及真实企业实机与桌面宿主验收仍待完成。本机静默流式附件存储库见 `#1408`，Office/CSV/Markdown 只读预览与多附件 ZIP 打包见 `#1407`。 |
 | 模块状态 | 离线实现、单测与本地模拟双主题预览通过（企业实机与桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`）、[小原 Work UI 设计规范](../ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`），以及 `@heluo/forge-plugin-mail` 在 `origin/main`（`8d502eb6`）的领域源码与离线单测。
@@ -27,7 +27,7 @@
 本模块在统一 SQLite 业务库（`origin/main` 基线为 schema `v7`，28 张 `STRICT` 表）上以纯增量方式承载今日工作台、邮件待办、外发承诺与回执、本地知识卡片、受控附件中心、统一本地检索与确定性优先级规则：
 
 1. **已离线实现并单测覆盖**：`src/domain/today.mjs`、`src/domain/todos.mjs`、`src/domain/commitments.mjs`、`src/domain/knowledge.mjs`、`src/domain/priority-rules.mjs`、`src/domain/search.mjs`、`src/domain/draft-attachments.mjs`、`src/domain/attachment-preview.mjs` 及对应 `src/routes/workbench-routes.mjs`、`src/ui/TodayWorkbench.tsx`、`src/ui/TodosPanel.tsx`、`src/ui/KnowledgeWorkbench.tsx`、`src/ui/PriorityRulesPanel.tsx`、`src/ui/GlobalSearchModal.tsx` 均已完成离线实现与单测，并经本地模拟宿主双主题预览。
-2. **待目标终端与企业实机确认**：锁定 `.dsh-version` 的 Electron/Node 运行态 `FTS5` 与 `trigram` 分词支持情况（`040D-Q1`）、本机附件缓存配额与附件内容 DLP 规则（`040D-Q2`）以及真实企业账号数据量级下的交互与性能仍待目标环境实测。
+2. **待目标终端与企业实机确认**：随包 Node `v24.22.3` 与 Electron `44.11.5` 的 `ENABLE_FTS5` + `trigram` 本机合成基准探针已通过（`040D-Q1` 本机侧闭合），本机附件缓存配额与附件内容 DLP 规则（`040D-Q2`）以及真实企业大邮箱数据量级下的交互与性能仍待目标企业环境实测。
 3. **关联独立增量**：本机静默流式附件存储库由 `#1408` 独立跟踪，Office/CSV/Markdown 只读预览与多附件 ZIP 打包由 `#1407` 独立跟踪，均不与本稿的 `origin/main` 基线结论混同。
 4. **历史重算事务一致性**：历史优先级重算不依赖整库磁盘拷贝，采用 SQLite 单写事务与 `mail_priority_history_receipt` 回执实现原子应用与失败回滚。
 
@@ -137,5 +137,5 @@
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040D-Q1` | 锁定 `.dsh-version` 的目标桌面端 Electron/Node 运行态下 `node:sqlite` `FTS5` 与 `trigram` 分词实测可用性及大邮箱查询耗时 | DSH 平台组 | 企业默认启用切换前 |
+| `040D-Q1` | 锁定 Node `v24.22.3` / Electron `44.11.5` 本机探针已闭合（`ENABLE_FTS5` + `trigram`，5,000 封合成邮件建索引 `24.8–26.4 ms`、查询 `0.11–0.17 ms`）；真实企业大邮箱数据量级耗时待实机核验 | DSH 平台组 | 企业默认启用切换前 |
 | `040D-Q2` | 本机附件缓存配额上限、附件内容 DLP 覆盖范围与病毒扫描接入要求（联动 `#1408`） | 安全合规组 / 平台组 | 企业全员放量前 |

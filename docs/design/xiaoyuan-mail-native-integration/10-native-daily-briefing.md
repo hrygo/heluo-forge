@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040J |
 | 文档名称 | 模块 10：原生每日晨报与研判工作台（Stage 2） |
-| 版本 | V1.0.0 |
+| 版本 | V1.0.1 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,8 +15,8 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`）、读信页研判卡（`Reader.tsx`）与只读工具 `forge_mail_briefing` 已在 `origin/main` 完成离线实现与单测；原生定时调度、后台主对话推送、宿主桌面通知与后台 `ctx.llm` 受管调用待 **M0-B 宿主能力探针**（`040J-Q1`、`040J-Q2`，随 `#1385`）核验后启用。 |
-| 模块状态 | 确定性晨报、多批持久化与读信研判卡离线实现通过（M0-B 宿主定时/推送/LLM 探针待验） |
+| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`）、读信页研判卡（`Reader.tsx`）与只读工具 `forge_mail_briefing` 已在 `origin/main` 完成离线实现与单测；M0-B 宿主能力探针（`040J-Q1`）已在 DSH `0.3.0-rc.2` / `0.4.0-rc.2` 隔离 `web` profile 实测闭合，确认 `ctx.schedule` + `sessionController` 可用且无公开 OS 桌面通知服务；定时路由/表/面板实现排在 `#1408` SQLite v8 合入后增量落地，后台 `ctx.llm` 配额归属（`040J-Q2`）待确认。 |
+| 模块状态 | 确定性晨报、多批持久化与读信研判卡离线实现通过；M0-B 探针已在 DSH 0.3/0.4 本机闭合（定时实现排在 #1408 后，后台直调 LLM 配额待确认） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`），以及 `@heluo/forge-plugin-mail` 的 `src/domain/briefing-prep.mjs` / `src/domain/daily-view-model.mjs` / `src/ui/BriefingDrawer.tsx` 源码。
 
@@ -27,10 +27,9 @@
 | 能力层 | 当前状态 | 说明 |
 | --- | --- | --- |
 | **零模型确定性晨报与多批持久化** | 离线实现、单测通过 | 涵盖 `briefing-prep.mjs` 预处理、`daily-view-model.mjs` 纯函数视图模型、`mail_daily_report` / `mail_daily_report_email` 持久化多批快照、外发承诺跨游标独立保留、`BriefingDrawer.tsx` 抽屉、`Reader.tsx` 内嵌研判卡与只读工具 `forge_mail_briefing` |
-| **原生定时调度 API** | 待 M0-B 探针（`040J-Q1`） | 需在目标 DSH 基线核验任务注册、修改、取消、时区解析及休眠唤醒补跑/跳过语义；核验前 `GET/PUT /briefings/schedule` 与 `mail_daily_schedule` 保持预留未开放 |
-| **后台主对话推送 API** | 待 M0-B 探针（`040J-Q1`） | 需核验插件后台向当前员工主对话投递结构化 Markdown 晨报消息的公开契约与权限边界 |
-| **宿主桌面通知 API** | 待 M0-B 探针（`040J-Q1`） | 需核验非侵入式通知发送及点击直达 `forge-mail` 指定 `runId` 抽屉的公开契约 |
-| **`ctx.llm` 后台受管调用** | 待 M0-B 探针（`040J-Q1/Q2`） | 需核验后台上下文结构化 JSON 输出、超时取消、企业配额归属与单次 token 预算；核验前晨报保持纯确定性零 LLM 运行 |
+| **原生定时调度与会话投递 API** | `040J-Q1` 本机探针已闭合（待 `#1408` 合入后落地实现） | 已在 DSH `0.3.0-rc.2` 与 `0.4.0-rc.2` 隔离 `web` profile 实测确认：`ctx.inject(['schedule', 'sessionController'])` 下 `create`/`list`/`view`/`edit`/`run`/`history` 全部可用，支持 `timing: { kind: 'weekly' \| 'daily', ... }`（`Asia/Shanghai`）、`target: { kind: 'new_once' }` 预留复用会话与 `expectedUpdatedAt` 乐观锁更新/删除；`sdk` profile 无 `sessionController` 需按可用性优雅降级。通过投递提示词至专属会话触发只读 `forge_mail_briefing` 可天然遵循企业 IAM 与受管模型策略 |
+| **宿主桌面通知 API** | 已确认不可用（优雅省略） | DSH `0.3.0-rc.2` 与 `0.4.0-rc.2` 均无公开 `new Notification` / `showNotification` 插件服务；不依赖私有 API，省略 OS 桌面通知 |
+| **`ctx.llm` 后台受管调用** | 待确认配额（`040J-Q2`） | `dsh-llm` 在两版宿主均已存在；优先复用 `ctx.schedule` 投递专属会话调用只读 `forge_mail_briefing`（避免绕开受管模型启用集与配额），后台直调须待 `040J-Q2` 明确配额与预算后再启用 |
 
 若 M0-B 探针确认某项宿主能力暂不可用，对应消费面按降级策略保持关闭（保留 WebUI 晨报抽屉与对话只读工具手动触发），**绝不回退至外部 Cron、CLI 子进程或飞书/Obsidian 外部通道**。
 
@@ -194,5 +193,5 @@ CREATE INDEX idx_mail_daily_report_email_msg
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040J-Q1` | M0-B 探针：锁定 `.dsh-version` 及 `#1385` 目标版本下宿主定时调度、后台主对话推送、宿主桌面通知与 `ctx.llm` 后台调用的公开 API 契约 | 小原 Work 宿主平台组 | 开放定时与主动推送前 |
-| `040J-Q2` | 后台定时触发 `ctx.llm` 时的企业模型配额归属与单次 token 预算上限 | 网关与模型治理组 | 启用后台 LLM 研判前 |
+| `040J-Q1` | M0-B 探针已在 DSH `0.3.0-rc.2` / `0.4.0-rc.2` 闭合：采用 `ctx.inject(['schedule', 'sessionController'])` + `ScheduleCreateRequest`（`weekly`/`daily`、`Asia/Shanghai`、`target: { kind: 'new_once' }`）+ `ScheduleEditRequest`（`expectedUpdatedAt`）投递专属会话调用 `forge_mail_briefing`；两版均无公开 OS 桌面通知服务（优雅省略） | 小原 Work 宿主平台组 | 本机探针已闭合；实现排在 `#1408` SQLite v8 合入后 |
+| `040J-Q2` | 后台直调 `ctx.llm` 时的企业模型配额归属与单次 token 预算上限（当前优先走 `ctx.schedule` 会话路径，无需旁路配额） | 网关与模型治理组 | 启用后台直调 LLM 研判前 |
