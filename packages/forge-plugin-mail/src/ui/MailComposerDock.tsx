@@ -1,9 +1,14 @@
 import * as React from 'react';
 import { IconMail, IconX } from './icons.tsx';
-import type { MailSharedStore } from './types.ts';
+import {
+  selectLinkedContext,
+  selectRightPaneOpen,
+  type MailSharedStore,
+} from './types.ts';
 
 export interface MailComposerDockProps {
   store: MailSharedStore;
+  sessionId?: string | null;
 }
 
 /**
@@ -11,13 +16,14 @@ export interface MailComposerDockProps {
  * context chip, plus the relay banner fallback when `conversation.input.dock` is
  * unavailable. Renders nothing when signed out or when neither chip has data.
  */
-export function MailComposerDock({ store }: MailComposerDockProps) {
+export function MailComposerDock({ store, sessionId = null }: MailComposerDockProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === 'connected';
   const relay = snap.inputDockMounted ? null : (snap.relayBanner ?? null);
-  const linked = snap.linkedContext ?? null;
+  const linked = selectLinkedContext(snap, sessionId);
+  const paneSynced = Boolean(linked && selectRightPaneOpen(snap, sessionId));
   if (!isConnected || (!relay && !linked)) return null;
 
   const relayWarn = Boolean(
@@ -66,7 +72,7 @@ export function MailComposerDock({ store }: MailComposerDockProps) {
                 mode: 'read',
                 messageId: linked.messageId,
                 ...(linked.folderId ? { folderId: linked.folderId } : {}),
-              });
+              }, sessionId);
               if (!opened) {
                 store.requestNavigation?.({
                   view: 'mail',
@@ -79,12 +85,17 @@ export function MailComposerDock({ store }: MailComposerDockProps) {
           >
             <span>关联：{linked.subject || '未命名邮件'}</span>
           </button>
+          {paneSynced ? (
+            <span className="fmail-dock-sync-badge" data-testid="fmail-dock-sync-badge">
+              伴读已同步
+            </span>
+          ) : null}
           <button
             type="button"
             className="fmail-dock-chip-remove"
             aria-label="移除关联邮件"
             title="移除关联邮件"
-            onClick={() => store.clearLinkedContext?.()}
+            onClick={() => store.clearLinkedContext?.(sessionId)}
           >
             <IconX size={11} />
           </button>

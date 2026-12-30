@@ -811,7 +811,49 @@
   flex-shrink: 0;
 }
 
+.fmail-user-ref-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 280px;
+  height: 22px;
+  padding: 0 8px;
+  margin: 0 2px;
+  vertical-align: middle;
+  border-radius: var(--dsw-radius-sm);
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-ref-chip-border);
+  background: var(--fmail-ref-chip-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxs-strong-12);
+  font-weight: 500;
+  line-height: 1;
+  cursor: default;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), border-color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-user-ref-chip[data-interactive="true"] {
+  cursor: pointer;
+}
+
+.fmail-user-ref-chip:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.fmail-user-ref-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (hover: hover) {
+  .fmail-user-ref-chip[data-interactive="true"]:hover {
+    background: var(--fmail-ai-action-bg);
+    border-color: var(--dsw-alias-state-business-primary);
+  }
   .fmail-input-dock-btn:hover:not(:disabled) {
     background: var(--dsw-alias-button-floating-hover);
   }
@@ -825,6 +867,7 @@
 }
 
 @media (max-resolution: 1.5dppx) {
+  .fmail-user-ref-chip,
   .fmail-input-dock-row,
   .fmail-input-dock-badge,
   .fmail-input-dock-btn {

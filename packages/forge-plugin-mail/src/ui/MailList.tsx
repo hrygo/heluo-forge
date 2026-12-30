@@ -6,8 +6,16 @@ import { buildMailMessageMenuActions, type MailMenuAction } from './native-conte
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import type { MailContextMenuDispatch, MailListItem, MailSharedStore } from './types.ts';
 
+export interface HostContextMenuHookBindings {
+  getTriggerProps?: (
+    target: unknown,
+    handlers?: Record<string, unknown>,
+  ) => Record<string, unknown>;
+}
+
 export interface MailListProps {
   store?: MailSharedStore;
+  useContextMenu?: () => HostContextMenuHookBindings;
   items: MailListItem[];
   selectedId: string | null;
   activeFolderRole?: string;
@@ -87,6 +95,7 @@ function highlightMatch(text: string, query: string): React.ReactNode {
 
 export function MailList({
   store,
+  useContextMenu,
   items,
   selectedId,
   activeFolderRole,
@@ -118,6 +127,7 @@ export function MailList({
 }: MailListProps) {
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const prevSelectedIdRef = React.useRef<string | null>(null);
+  const hostContextMenuBindings = typeof useContextMenu === 'function' ? useContextMenu() : null;
   const [fallbackMenu, setFallbackMenu] = React.useState<{
     item: MailListItem;
     x: number;
@@ -295,6 +305,39 @@ export function MailList({
                   />
                 </label>
               ) : null}
+              {(() => {
+                const useHostContextMenu = !readOnly && typeof hostContextMenuBindings?.getTriggerProps === 'function';
+                const commonHandlers = {
+                  tabIndex: item.id === tabbableId ? 0 : -1,
+                  onClick: () => onSelect(item.id),
+                };
+                const triggerProps = useHostContextMenu
+                  ? hostContextMenuBindings.getTriggerProps!(
+                    () => ({
+                      kind: 'forge-mail-message',
+                      value: { item, readOnly, supportsReadState },
+                    }),
+                    commonHandlers,
+                  )
+                  : {
+                    ...commonHandlers,
+                    onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+                      event.preventDefault();
+                      openItemContextMenu(item, { x: event.clientX, y: event.clientY });
+                    },
+                    onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+                      if (isImeEvent(event)) return;
+                      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                        event.preventDefault();
+                        const rect = event.currentTarget.getBoundingClientRect?.();
+                        openItemContextMenu(item, {
+                          x: rect ? rect.left : 24,
+                          y: rect ? rect.bottom : 24,
+                        });
+                      }
+                    },
+                  };
+                return (
               <button
                 type="button"
                 className="fmail-list-row"
@@ -302,23 +345,7 @@ export function MailList({
                 data-selected={selected ? 'true' : 'false'}
                 data-unread={item.isRead ? 'false' : 'true'}
                 data-mail-row-id={item.id}
-                tabIndex={item.id === tabbableId ? 0 : -1}
-                onClick={() => onSelect(item.id)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  openItemContextMenu(item, { x: event.clientX, y: event.clientY });
-                }}
-                onKeyDown={(event) => {
-                  if (isImeEvent(event)) return;
-                  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-                    event.preventDefault();
-                    const rect = event.currentTarget.getBoundingClientRect?.();
-                    openItemContextMenu(item, {
-                      x: rect ? rect.left : 24,
-                      y: rect ? rect.bottom : 24,
-                    });
-                  }
-                }}
+                {...triggerProps}
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
@@ -371,6 +398,8 @@ export function MailList({
                   })()}
                 </div>
               </button>
+                );
+              })()}
               {showReadToggle ? (
                 <button
                   type="button"
@@ -463,6 +492,7 @@ export function MailList({
                           onClick={() => child.run?.()}
                         >
                           <span>{child.label}</span>
+                          {child.badge ? <span className="fmail-context-menu-badge">{child.badge}</span> : null}
                         </button>
                       ))}
                     </div>

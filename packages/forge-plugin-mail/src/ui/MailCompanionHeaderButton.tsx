@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { IconMail } from './icons.tsx';
-import { resolveMailAccess, type MailSharedStore } from './types.ts';
+import { resolveMailAccess, selectLinkedContext, type MailSharedStore } from './types.ts';
 
 export interface MailCompanionHeaderButtonProps {
   store: MailSharedStore;
@@ -12,7 +12,7 @@ export interface MailCompanionHeaderButtonProps {
  * Opens or toggles the right-docked XiaoYuan Mail companion pane without
  * disturbing the active conversation.
  */
-export function MailCompanionHeaderButton({ store }: MailCompanionHeaderButtonProps) {
+export function MailCompanionHeaderButton({ store, sessionId = null }: MailCompanionHeaderButtonProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
@@ -20,19 +20,20 @@ export function MailCompanionHeaderButton({ store }: MailCompanionHeaderButtonPr
   const conflict = snap.bootstrap?.legacyConflict?.detected === true;
   if (snap.iamDenied || conflict || !access.canBrowseLocal) return null;
 
-  const hasLinked = Boolean(snap.linkedContext?.messageId);
+  const linked = selectLinkedContext(snap, sessionId);
+  const hasLinked = Boolean(linked?.messageId);
 
   const handleClick = () => {
     if (typeof store.toggleRightPane === 'function') {
-      store.toggleRightPane();
+      store.toggleRightPane(sessionId);
       return;
     }
-    if (snap.linkedContext?.messageId) {
+    if (linked?.messageId) {
       store.openRightPane?.({
         mode: 'read',
-        messageId: snap.linkedContext.messageId,
-        ...(snap.linkedContext.folderId ? { folderId: snap.linkedContext.folderId } : {}),
-      });
+        messageId: linked.messageId,
+        ...(linked.folderId ? { folderId: linked.folderId } : {}),
+      }, sessionId);
       return;
     }
     store.openMailPanel?.();
@@ -45,7 +46,7 @@ export function MailCompanionHeaderButton({ store }: MailCompanionHeaderButtonPr
         className="fmail-header-utility-btn"
         data-active={hasLinked ? 'true' : undefined}
         aria-label="打开或切换小原邮件伴读栏"
-        title={hasLinked ? `伴读栏：${snap.linkedContext?.subject || '关联邮件'}` : '打开小原邮件伴读栏'}
+        title={hasLinked ? `伴读栏：${linked?.subject || '关联邮件'}` : '打开小原邮件伴读栏'}
         onClick={handleClick}
       >
         <IconMail size={14} />

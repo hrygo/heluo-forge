@@ -1,18 +1,24 @@
 import * as React from 'react';
 import { IconAlertTriangle, IconClock, IconMail, IconSparkles, IconX } from './icons.tsx';
-import { resolveMailAccess, type MailSharedStore, type SendJobSnapshot } from './types.ts';
+import {
+  resolveMailAccess,
+  selectHandoffGuidance,
+  type MailSharedStore,
+  type SendJobSnapshot,
+} from './types.ts';
 
 export interface MailInputDockProps {
   store: MailSharedStore;
+  sessionId?: string | null;
 }
 
 /**
- * Optional `conversation.input.dock` priority strip (`order: 25`).
+ * Optional `conversation.input.dock` priority strip (`order: 10`).
  * Surfaces live undo-send countdown, unconfirmed/pending confirmation warnings,
  * and dismissible cross-session handoff guidance. While mounted it sets
  * `inputDockMounted` so `MailComposerDock` omits duplicate relay banners.
  */
-export function MailInputDock({ store }: MailInputDockProps) {
+export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [now, setNow] = React.useState(() => Date.now());
   const [cancellingId, setCancellingId] = React.useState<string | null>(null);
@@ -29,7 +35,7 @@ export function MailInputDock({ store }: MailInputDockProps) {
   const conflictDetected = snap.bootstrap?.legacyConflict?.detected === true;
   const visible = !snap.iamDenied && !conflictDetected && access.isConnected;
   const relay = visible ? (snap.relayBanner ?? null) : null;
-  const guidance = visible ? (snap.handoffGuidance ?? null) : null;
+  const guidance = visible ? selectHandoffGuidance(snap, sessionId) : null;
   const isUndoable = Boolean(relay && relay.kind === 'job' && relay.state === 'pending_undo');
 
   React.useEffect(() => {
@@ -143,7 +149,7 @@ export function MailInputDock({ store }: MailInputDockProps) {
                     mode: 'read',
                     messageId: guidance.messageId!,
                     ...(guidance.folderId ? { folderId: guidance.folderId } : {}),
-                  });
+                  }, sessionId);
                 }}
               >
                 打开伴读
@@ -154,7 +160,7 @@ export function MailInputDock({ store }: MailInputDockProps) {
               className="fmail-input-dock-dismiss"
               aria-label="收起提示"
               title="收起提示"
-              onClick={() => store.setHandoffGuidance?.(null)}
+              onClick={() => store.setHandoffGuidance?.(null, sessionId)}
             >
               <IconX size={12} />
             </button>

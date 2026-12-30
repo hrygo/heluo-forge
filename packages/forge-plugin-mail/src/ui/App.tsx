@@ -61,6 +61,9 @@ export interface AppProps {
   store: MailSharedStore;
   panelActive?: boolean;
   onOpenSettings?: () => void;
+  useContextMenu?: () => {
+    getTriggerProps?: (target: unknown, handlers?: Record<string, unknown>) => Record<string, unknown>;
+  };
 }
 
 const SERVER_ACTIVE_JOB_STATES = new Set<SendJobSnapshot['state']>([
@@ -266,7 +269,7 @@ function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void
   );
 }
 
-export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
+export function App({ store, panelActive = true, onOpenSettings, useContextMenu }: AppProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [folders, setFolders] = React.useState<MailFolder[]>([]);
   const [activeFolderId, setActiveFolderId] = React.useState<string>('');
@@ -1417,6 +1420,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         body: JSON.stringify({ confirmDlp: false, ...(intent ? { intent } : {}) }),
       });
       if (res.ok) {
+        if (msg.spamState === 'clean') {
+          store.setLinkedContext?.({
+            messageId: msg.id,
+            ...(msg.folderId ? { folderId: msg.folderId } : {}),
+            subject: msg.subject || '（无主题）',
+            spamState: msg.spamState,
+          });
+        }
         const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
         store.announce(
           outcome === 'draft'
@@ -2480,6 +2491,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           ) : null}
           <MailList
             store={store}
+            useContextMenu={useContextMenu}
             items={messages}
             selectedId={selectedId}
             activeFolderRole={activeFolder?.role}

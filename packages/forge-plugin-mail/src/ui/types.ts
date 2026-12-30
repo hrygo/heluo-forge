@@ -659,6 +659,13 @@ export interface MailShortcutCatalogEntry {
   note?: string;
 }
 
+export interface MailLinkedContext {
+  messageId: string;
+  folderId?: string;
+  subject: string;
+  spamState?: 'clean' | 'spam' | 'unknown';
+}
+
 export interface MailStoreSnapshot {
   initialized: boolean;
   iamDenied: boolean;
@@ -675,8 +682,53 @@ export interface MailStoreSnapshot {
   globalToastMounted?: boolean;
   inputDockMounted?: boolean;
   handoffGuidance?: HandoffGuidance | null;
-  linkedContext?: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
+  linkedContext?: MailLinkedContext | null;
   rightPaneTarget?: RightPaneTarget | null;
+  rightPaneOpen?: boolean;
+  linkedContextBySession?: Record<string, MailLinkedContext>;
+  rightPaneTargetBySession?: Record<string, RightPaneTarget>;
+  handoffGuidanceBySession?: Record<string, HandoffGuidance>;
+  rightPaneOpenBySession?: Record<string, boolean>;
+}
+
+/**
+ * Pure P13 session-scoped selectors: when a non-empty `sessionId` is provided,
+ * strictly read that session's entry without leaking state from other sessions.
+ */
+export function selectLinkedContext(
+  snap: Pick<MailStoreSnapshot, 'linkedContext' | 'linkedContextBySession'>,
+  sessionId?: string | null,
+): MailLinkedContext | null {
+  const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+  if (sid) return snap.linkedContextBySession?.[sid] ?? null;
+  return snap.linkedContext ?? null;
+}
+
+export function selectRightPaneTarget(
+  snap: Pick<MailStoreSnapshot, 'rightPaneTarget' | 'rightPaneTargetBySession'>,
+  sessionId?: string | null,
+): RightPaneTarget | null {
+  const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+  if (sid) return snap.rightPaneTargetBySession?.[sid] ?? null;
+  return snap.rightPaneTarget ?? null;
+}
+
+export function selectHandoffGuidance(
+  snap: Pick<MailStoreSnapshot, 'handoffGuidance' | 'handoffGuidanceBySession'>,
+  sessionId?: string | null,
+): HandoffGuidance | null {
+  const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+  if (sid) return snap.handoffGuidanceBySession?.[sid] ?? null;
+  return snap.handoffGuidance ?? null;
+}
+
+export function selectRightPaneOpen(
+  snap: Pick<MailStoreSnapshot, 'rightPaneOpen' | 'rightPaneOpenBySession'>,
+  sessionId?: string | null,
+): boolean {
+  const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+  if (sid) return Boolean(snap.rightPaneOpenBySession?.[sid]);
+  return Boolean(snap.rightPaneOpen);
 }
 
 export interface MailSharedStore {
@@ -700,13 +752,14 @@ export interface MailSharedStore {
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
-  openRightPane?(target: RightPaneTarget): boolean;
-  toggleRightPane?(): boolean;
-  setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
-  clearLinkedContext?(): void;
+  openRightPane?(target: RightPaneTarget, sessionId?: string | null): boolean;
+  toggleRightPane?(sessionId?: string | null): boolean;
+  setRightPaneOpen?(open: boolean, sessionId?: string | null): void;
+  setLinkedContext?(ctx: MailLinkedContext | null, sessionId?: string | null): void;
+  clearLinkedContext?(sessionId?: string | null): void;
   setGlobalToastMounted?(mounted: boolean): void;
   setInputDockMounted?(mounted: boolean): void;
-  setHandoffGuidance?(guidance: HandoffGuidance | null): void;
+  setHandoffGuidance?(guidance: HandoffGuidance | null, sessionId?: string | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   handoffToSession?(payload: MailHandoffPayload): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
   consumeSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;

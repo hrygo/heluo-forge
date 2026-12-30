@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { BriefingScheduleCard } from './BriefingScheduleCard.tsx';
 import { IconActivity, IconKeyboard, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
-import { readMailShortcutCatalog } from './native-shortcuts.ts';
+import { readMailPanelReadonlyShortcuts, readMailShortcutCatalog } from './native-shortcuts.ts';
 import {
   authCopyFor,
   resolveMailAccess,
@@ -169,6 +169,7 @@ export function Settings({ store }: SettingsProps) {
     () => (typeof store.getShortcutCatalog === 'function' ? store.getShortcutCatalog() : readMailShortcutCatalog()),
     [store],
   );
+  const panelReadonlyShortcuts = React.useMemo(() => readMailPanelReadonlyShortcuts(), []);
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -1028,6 +1029,20 @@ export function Settings({ store }: SettingsProps) {
             </div>
           ))}
         </div>
+        <div className="fmail-shortcut-subhead">邮件面板内快捷键（只读，不参与全局改键）</div>
+        <div className="fmail-shortcut-catalog" data-testid="fmail-settings-panel-shortcuts">
+          {panelReadonlyShortcuts.map((item) => (
+            <div key={item.id} className="fmail-shortcut-catalog-row">
+              <div className="fmail-shortcut-catalog-meta">
+                <span>{item.label}</span>
+              </div>
+              <kbd className="fmail-kbd">{item.keys}</kbd>
+            </div>
+          ))}
+        </div>
+        <span className="fmail-settings-hint">
+          上方快捷键已纳入宿主统一管理并可按设备改键，保留全局 ⌘K 与 ⌘B 不被覆盖。
+        </span>
       </section>
 
       <details className="fmail-diag-drawer">

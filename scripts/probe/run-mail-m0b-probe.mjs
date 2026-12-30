@@ -32,6 +32,8 @@ export const MAIL_EXPECTED_SLOTS = Object.freeze([
   'conversation.input.left',
   'conversation.input.dock',
   'conversation.composer.dock',
+  'conversation.user.text.node',
+  'userText',
   'conversation.session.header.utilities',
   'conversation.chat.assistant-actions',
   'shell.overlay',

@@ -136,10 +136,9 @@ function makeStore({ supportsScheduledBriefing, apiHandler }) {
     announce() {},
     setOffline() {},
     getShortcutCatalog: () => [
-      { id: 'forge-mail.open', label: '打开小原邮件', keys: '⌥⌘M', scope: '全局' },
-      { id: 'forge-mail.quickOverlay', label: '小原邮件速览浮层', keys: '⌥⌘E', scope: '全局' },
-      { id: 'forge-mail.globalSearch', label: '跨文件夹搜索邮件', keys: '⇧⌘F（Web ⌥⇧⌘F）', scope: '全局 / 邮件' },
-      { id: 'forge-mail.compose', label: '新建邮件', keys: 'C', scope: '邮件工作台（桌面端）' },
+      { id: 'forge-mail.open', label: '打开小原邮件', keys: '⌥⌘M', scope: '切换至邮件主工作台' },
+      { id: 'forge-mail.quickOverlay', label: '邮件速览浮窗', keys: '⌥⌘E', scope: '展开或收起对话内快捷速览' },
+      { id: 'forge-mail.globalSearch', label: '全局邮件检索', keys: '⇧⌘F（Web ⌥⇧⌘F）', scope: '跨邮件、待办与已确认知识搜索' },
     ],
     apiFetch: apiHandler ?? (async () => ({ ok: false, status: 404, code: 'NOT_FOUND' })),
   };
@@ -150,12 +149,13 @@ test('BriefingScheduleCard degrades honestly without fake save button when host 
   const store = makeStore({ supportsScheduledBriefing: false });
   const tree = mod.BriefingScheduleCard({ store, compact: true });
   assert.ok(findByTestId(tree, 'fmail-briefing-schedule-guide'));
-  assert.match(collectText(tree), /暂不支持自动定时调度/);
+  assert.match(collectText(tree), /当前环境未开启自动定时时/);
   assert.equal(findButtons(tree).length, 0);
 });
 
-test('BriefingScheduleCard calls GET/PUT/POST run/DELETE schedule endpoints with read-only badge', async () => {
+test('BriefingScheduleCard renders summary, jump-to-schedules action, and editor CRUD endpoints', async () => {
   const apiCalls = [];
+  const peerPanels = [];
   const sampleTask = {
     id: 'sched-1',
     active: true,
@@ -164,53 +164,69 @@ test('BriefingScheduleCard calls GET/PUT/POST run/DELETE schedule endpoints with
     time: '08:50',
     timeZone: 'Asia/Shanghai',
     weekdays: [1, 2, 3, 4, 5],
-    targetSessionId: null,
+    targetSessionId: 'sess-briefing',
     updatedAt: '2026-12-31T00:00:00.000Z',
-    lastRunAt: null,
-    lastRunStatus: null,
+    lastRunAt: '2026-12-31T00:50:00.000Z',
+    lastRunStatus: 'delivered',
   };
   const stateList = [];
-  const store = makeStore({
-    supportsScheduledBriefing: true,
-    apiHandler: async (path, init = {}) => {
-      apiCalls.push({ path, method: init.method ?? 'GET', body: init.body });
-      if (path === '/briefing/schedule' && (!init.method || init.method === 'GET')) {
-        return { ok: true, status: 200, data: { supported: true, task: sampleTask } };
-      }
-      if (path === '/briefing/schedule' && init.method === 'PUT') {
-        return { ok: true, status: 200, data: { supported: true, task: sampleTask } };
-      }
-      if (path === '/briefing/schedule/run' && init.method === 'POST') {
-        return { ok: true, status: 200, data: { ok: true, status: 'triggered' } };
-      }
-      if (path === '/briefing/schedule' && init.method === 'DELETE') {
-        return { ok: true, status: 200, data: { supported: true, task: null } };
-      }
-      return { ok: false, status: 404, code: 'NOT_FOUND' };
+  const store = {
+    ...makeStore({
+      supportsScheduledBriefing: true,
+      apiHandler: async (path, init = {}) => {
+        apiCalls.push({ path, method: init.method ?? 'GET', body: init.body });
+        if (path === '/briefing/schedule' && (!init.method || init.method === 'GET')) {
+          return { ok: true, status: 200, data: { supported: true, task: sampleTask } };
+        }
+        if (path === '/briefing/schedule' && init.method === 'PUT') {
+          return { ok: true, status: 200, data: { supported: true, task: sampleTask } };
+        }
+        if (path === '/briefing/schedule/run' && init.method === 'POST') {
+          return { ok: true, status: 200, data: { ok: true, status: 'triggered' } };
+        }
+        if (path === '/briefing/schedule' && init.method === 'DELETE') {
+          return { ok: true, status: 200, data: { supported: true, task: null } };
+        }
+        return { ok: false, status: 404, code: 'NOT_FOUND' };
+      },
+    }),
+    openPeerPanel: (panelId) => {
+      peerPanels.push(panelId);
+      return true;
     },
-  });
+  };
 
-  // Pre-seed task into state slot 1 so we inspect loaded task buttons immediately.
+  // Slots: 0 snap, 1 task, 2 loading, 3 editing, 4 busy, 5 kind, 6 time, 7 weekdays, 8 active
   stateList[0] = store.getSnapshot();
   stateList[1] = sampleTask;
   stateList[2] = false;
-  stateList[3] = false;
-  stateList[4] = 'weekly';
-  stateList[5] = '08:50';
-  stateList[6] = [1, 2, 3, 4, 5];
-  stateList[7] = true;
+  stateList[3] = true;
+  stateList[4] = false;
+  stateList[5] = 'weekly';
+  stateList[6] = '08:50';
+  stateList[7] = [1, 2, 3, 4, 5];
+  stateList[8] = true;
 
   const mod = loadClient(fakeReact(stateList));
   const tree = mod.BriefingScheduleCard({ store });
   assert.ok(findByTestId(tree, 'fmail-briefing-schedule-card'));
+  assert.ok(findByTestId(tree, 'fmail-briefing-schedule-summary'));
   const text = collectText(tree);
+  assert.match(text, /晨报定时设置（联动系统定时任务）/);
+  assert.match(text, /每个工作日 08:50/);
+  assert.match(text, /每日晨报固定对话/);
+  assert.match(text, /已送达/);
   assert.match(text, /只读汇总 · 零自动发信/);
 
   const buttons = findButtons(tree);
   const saveBtn = buttons.find((b) => collectText(b).includes('保存计划'));
   const runBtn = buttons.find((b) => collectText(b).includes('立即执行'));
   const deleteBtn = buttons.find((b) => collectText(b).includes('删除计划'));
-  assert.ok(saveBtn && runBtn && deleteBtn);
+  const jumpBtn = findByTestId(tree, 'fmail-open-schedules-btn');
+  assert.ok(saveBtn && runBtn && deleteBtn && jumpBtn);
+
+  jumpBtn.props.onClick();
+  assert.deepEqual(JSON.parse(JSON.stringify(peerPanels)), ['schedules']);
 
   saveBtn.props.onClick();
   runBtn.props.onClick();
@@ -223,7 +239,7 @@ test('BriefingScheduleCard calls GET/PUT/POST run/DELETE schedule endpoints with
   assert.ok(apiCalls.some((c) => c.path === '/briefing/schedule' && c.method === 'DELETE'));
 });
 
-test('Settings renders shortcut catalog card with conflict-free guarantee and schedule diagnostic row', () => {
+test('Settings renders layered shortcut catalog (3 editable + 2 read-only panel keys) and schedule diagnostic row', () => {
   const mod = loadClient(fakeReact());
   const store = makeStore({ supportsScheduledBriefing: true });
   const tree = mod.Settings({ store });
@@ -236,6 +252,11 @@ test('Settings renders shortcut catalog card with conflict-free guarantee and sc
   assert.match(cardText, /⌥⌘M/);
   assert.match(cardText, /⌥⌘E/);
   assert.match(cardText, /⇧⌘F/);
+  const panelSection = findByTestId(shortcutCard, 'fmail-settings-panel-shortcuts');
+  assert.ok(panelSection);
+  assert.match(cardText, /邮件面板内快捷键（只读，不参与全局改键）/);
+  assert.match(collectText(panelSection), /写新邮件（仅在邮件工作台内生效）/);
+  assert.match(collectText(panelSection), /已读 \/ 未读切换（仅在邮件工作台内生效）/);
   const fullText = collectText(tree);
   assert.match(fullText, /自动定时晨报/);
 });

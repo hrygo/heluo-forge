@@ -227,8 +227,10 @@ test('serializeMailReference enforces clean-only, cross-account 404, fail-closed
       getPolicy: () => makePolicy('allow'),
       clock: () => NOW,
     });
+    assert.match(ok.text, /@\[生产网关 TLS 证书续签\]\(forge-mail:msg:m_clean\)/u);
     assert.match(ok.text, /\[引用邮件\]/u);
     assert.match(ok.text, /周四 18:00 到期/u);
+    assert.ok(ok.text.endsWith('[/forge-mail]'));
 
     const okCard = await serializeMailReference({
       db,
@@ -239,6 +241,7 @@ test('serializeMailReference enforces clean-only, cross-account 404, fail-closed
       clock: () => NOW,
     });
     assert.match(okCard.text, /\[引用已确认邮件知识\]/u);
+    assert.ok(okCard.text.endsWith('[/forge-mail]'));
 
     await assert.rejects(
       () => serializeMailReference({ db, accountId: 'acc_alice', ref: 'forge-mail:msg:m_spam', localOnly: true, getPolicy: () => makePolicy('allow'), clock: () => NOW }),

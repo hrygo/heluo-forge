@@ -134,7 +134,8 @@ test('P13 + R7: handoffToSession preserves full generic payload across openWorks
             },
             startSession: async (wsId, opts) => {
               assert.equal(wsId, 'ws-1');
-              assert.equal(opts?.prompt, undefined, 'startSession must never auto-send prompt');
+              assert.equal(opts?.whenDraftExists, 'append', 'startSession only initializes draft, never auto-sends');
+              assert.equal(opts?.submit, undefined, 'startSession must never auto-send prompt');
               return { sessionId: 'sid-started' };
             },
           },
@@ -241,19 +242,170 @@ test('P13 + R7: handoffToSession preserves full generic payload across openWorks
   assert.equal(consumed2.messageId, 'msg-202');
   assert.equal(consumed2.customTag, 'p13-check');
 
-  // 3. resolveAssistantTurnText distinguishes mail turns from unrelated turns
-  store.setLinkedContext({ messageId: 'msg-101', subject: '季度预算', spamState: 'clean' });
+  // 3. resolveAssistantTurnText distinguishes mail turns from unrelated turns and isolates by sessionId
+  store.setLinkedContext({ messageId: 'msg-101', subject: '季度预算', spamState: 'clean' }, 'sid-explicit');
   const mailTurn = store.resolveAssistantTurnText('sid-explicit', 'turn-mail-1');
   assert.equal(mailTurn.isMailRelated, true);
   assert.match(mailTurn.text, /收到预算方案/);
 
-  // Clear linkedContext: plain turn without mail tool must be marked non-mail
-  store.clearLinkedContext();
+  // Another session must NOT see sid-explicit's linkedContext.
+  const otherPlainTurn = store.resolveAssistantTurnText('sid-other-clean', 'turn-plain-2');
+  assert.equal(otherPlainTurn.isMailRelated, false);
+
+  // Clear sid-explicit linkedContext: plain turn without mail tool must be marked non-mail
+  store.clearLinkedContext('sid-explicit');
   const plainTurn = store.resolveAssistantTurnText('sid-explicit', 'turn-plain-2');
   assert.equal(plainTurn.isMailRelated, false);
 
   cleanup();
   assert.equal(wsDisposed, true);
+});
+
+test('P13 strict session isolation + SnapshotStore workspaces.list + office startSession + nested chatNode/events', async () => {
+  const { react } = fakeReact();
+  const startSessionCalls = [];
+  const registeredEventDefs = [];
+
+  const mod = loadClient(react, async (url) => {
+    const p = String(url).replace(/^\/mail\/v1/u, '');
+    if (p === '/availability') return { ok: true, status: 200, text: async () => JSON.stringify({ visible: true, reachable: true }) };
+    if (p === '/bootstrap') return { ok: true, status: 200, text: async () => JSON.stringify(makeConnectedBootstrap()) };
+    return { ok: false, status: 404, text: async () => '{}' };
+  });
+
+  let utilityComp = null;
+  let cleanup = null;
+  mod.apply({
+    effect(cb) { cleanup = cb(); return cleanup; },
+    inject(names, cb) {
+      if (names.includes('workspaces') && names.includes('uiWorkspace')) {
+        return cb({
+          workspaces: {
+            list: {
+              getSnapshot: () => ({ items: [] }),
+            },
+          },
+          uiWorkspace: {
+            startSession: async (wsId, opts) => {
+              startSessionCalls.push({ wsId, opts });
+              return undefined;
+            },
+          },
+        });
+      }
+      if (names.includes('uiConversation')) {
+        return cb({
+          uiConversation: {
+            events: {
+              register(def) {
+                registeredEventDefs.push(def);
+                return () => {};
+              },
+            },
+            binding: () => ({
+              target: () => ({
+                getSnapshot: () => [
+                  {
+                    location: { turn: 5 },
+                    data: {
+                      turn: 5,
+                      toolName: 'forge_mail_today',
+                    },
+                  },
+                  {
+                    location: { turn: 5 },
+                    data: {
+                      turn: 5,
+                      closing: {
+                        finalNode: { messageId: 'nested-mail-msg' },
+                        blocks: [{ type: 'text', text: '今日共 2 封紧急邮件。' }],
+                      },
+                    },
+                  },
+                  {
+                    location: { turn: 6 },
+                    data: {
+                      turn: 6,
+                      closing: {
+                        finalNode: { messageId: 'nested-plain-msg' },
+                        blocks: [{ type: 'text', text: '普通问答回复。' }],
+                      },
+                    },
+                  },
+                ],
+              }),
+            }),
+          },
+        });
+      }
+      return undefined;
+    },
+    slots: {
+      inject: (_n, cb) => cb(),
+      register(opts, comp) {
+        if (opts.name === 'conversation.session.header.utilities') utilityComp = comp;
+        return () => {};
+      },
+    },
+  });
+  await flush();
+
+  const store = utilityComp({ sessionId: 'sid-a' }).children[0].props.store;
+
+  // Session isolation: sid-a linkedContext + pane open does NOT leak to sid-b
+  const snapMod = loadClient(react, async (url) => {
+    const p = String(url).replace(/^\/mail\/v1/u, '');
+    if (p === '/availability') return { ok: true, status: 200, text: async () => JSON.stringify({ visible: true, reachable: true }) };
+    if (p === '/bootstrap') return { ok: true, status: 200, text: async () => JSON.stringify(makeConnectedBootstrap()) };
+    return { ok: false, status: 404, text: async () => '{}' };
+  });
+  const isoStore = snapMod.createMailStore('/mail/v1');
+  await isoStore.refreshBootstrap();
+  isoStore.setLinkedContext({ messageId: 'msg-a', subject: '会话 A 邮件', spamState: 'clean' }, 'sid-a');
+  isoStore.setRightPaneOpen(true, 'sid-a');
+  const dockA = snapMod.MailComposerDock({ store: isoStore, sessionId: 'sid-a' });
+  assert.ok(dockA);
+  assert.match(collectText(dockA), /伴读已同步/);
+  assert.equal(snapMod.MailComposerDock({ store: isoStore, sessionId: 'sid-b' }), null);
+
+  // Office mode (no workspaceId): startSession(undefined, { prompt, whenDraftExists: 'append' })
+  const out = await store.handoffToSession({
+    prompt: '请总结这封邮件',
+    messageId: 'msg-office',
+    subject: '办公邮件',
+    spamState: 'clean',
+  });
+  assert.equal(out, 'session');
+  assert.equal(startSessionCalls.length, 1);
+  assert.equal(startSessionCalls[0].wsId, undefined);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(startSessionCalls[0].opts)),
+    { prompt: '请总结这封邮件', whenDraftExists: 'append' },
+  );
+
+  // Nested DSH chatNode turn attribution: turn 5 mail tool vs turn 6 plain
+  assert.equal(store.resolveAssistantTurnText('sid-b', 'nested-mail-msg').isMailRelated, true);
+  assert.equal(store.resolveAssistantTurnText('sid-b', 'nested-plain-msg').isMailRelated, false);
+
+  // uiConversation.events tracker fallback records turn metadata via assistant/message
+  const metaTracker = registeredEventDefs.find((d) => d.kind === 'forge-mail-turn-meta');
+  assert.ok(metaTracker, 'must register forge-mail-turn-meta event definition');
+  let st = metaTracker.start();
+  st = metaTracker.update({ state: st }, { event: { type: 'tool/call', data: { turn: 9, toolName: 'forge_mail_search' } } });
+  metaTracker.update({ state: st }, {
+    event: {
+      type: 'assistant/message',
+      data: {
+        turn: 9,
+        message: { id: 'ev-msg-9', content: [{ type: 'text', text: '检索到 1 封邮件。' }] },
+      },
+    },
+  });
+  const tracked = store.resolveAssistantTurnText('sid-c', 'ev-msg-9');
+  assert.equal(tracked.isMailRelated, true);
+  assert.match(tracked.text, /检索到 1 封邮件/);
+
+  cleanup();
 });
 
 test('MailCompanionHeaderButton hides when signed out/conflict; MailAssistantActions is conditional & draft-only', async () => {

@@ -18,8 +18,8 @@ export interface MailShortcutDefinition {
   label: string;
   aliases: string[];
   defaults: Partial<Record<ShortcutPlatformKey, ShortcutChord>>;
-  regions?: string[];
-  modals?: boolean;
+  regions: string[];
+  modals: string[];
   displayKeys: string;
   scope: string;
   note?: string;
@@ -28,12 +28,12 @@ export interface MailShortcutDefinition {
 export interface HostShortcutsService {
   register?: (entry: {
     id: string;
-    label: string;
+    label: () => string;
     aliases: string[];
     defaults: Partial<Record<ShortcutPlatformKey, ShortcutChord>>;
-    regions?: string[];
-    modals?: boolean;
-    resolve: (context?: { target?: EventTarget | null; isEditing?: boolean; isComposing?: boolean }) => { status: 'run' | 'pass'; run?: () => void };
+    regions: string[];
+    modals: string[];
+    resolve: (context?: { target?: EventTarget | null; isEditing?: boolean; isComposing?: boolean }) => { status: 'handled' | 'pass'; run?: () => void };
   }) => (() => void) | void;
 }
 
@@ -55,7 +55,7 @@ function allPlatforms(chord: ShortcutChord): Partial<Record<ShortcutPlatformKey,
 }
 
 /**
- * Authoritative XiaoYuan Mail shortcut definitions registered in DSH `shortcuts` (F19).
+ * Editable cross-panel modifier shortcuts registered in DSH `shortcuts` (F19).
  * Avoids every host-reserved binding (`⌘K`, `⌘B`, `⌥⌘B`, `⌘N`, `⌘O`, `⌘,`, `⌘/`,
  * `⌘T`, `⌘P`, `⌃\``, `⌥⌘O`, `⌥⌘G`, `⇧⌘U`, and `web:*` `session.fork` `⇧⌘F`).
  */
@@ -65,21 +65,25 @@ export const MAIL_SHORTCUT_DEFS: readonly MailShortcutDefinition[] = Object.free
     label: '打开小原邮件',
     aliases: ['小原邮件', '邮箱工作台'],
     defaults: allPlatforms({ modifiers: ['primary', 'alt'], code: 'KeyM' }),
+    regions: ['page', 'editable'],
+    modals: [],
     displayKeys: '⌥⌘M',
-    scope: '全局',
+    scope: '切换至邮件主工作台',
   },
   {
     id: 'forge-mail.quickOverlay',
-    label: '小原邮件速览浮层',
+    label: '邮件速览浮窗',
     aliases: ['邮件速览', '悬浮窗'],
     defaults: allPlatforms({ modifiers: ['primary', 'alt'], code: 'KeyE' }),
+    regions: ['page', 'editable'],
+    modals: [],
     displayKeys: '⌥⌘E',
-    scope: '全局',
+    scope: '展开或收起对话内快捷速览',
   },
   {
     id: 'forge-mail.globalSearch',
-    label: '跨文件夹搜索邮件',
-    aliases: ['全局邮件搜索', '搜索邮件'],
+    label: '全局邮件检索',
+    aliases: ['跨文件夹搜索邮件', '搜索邮件'],
     defaults: {
       'desktop:macos': { modifiers: ['primary', 'shift'], code: 'KeyF' },
       'desktop:windows': { modifiers: ['primary', 'shift'], code: 'KeyF' },
@@ -88,28 +92,34 @@ export const MAIL_SHORTCUT_DEFS: readonly MailShortcutDefinition[] = Object.free
       'web:windows': { modifiers: ['primary', 'alt', 'shift'], code: 'KeyF' },
       'web:linux': { modifiers: ['primary', 'alt', 'shift'], code: 'KeyF' },
     },
+    regions: ['page', 'editable'],
+    modals: [],
     displayKeys: '⇧⌘F（Web ⌥⇧⌘F）',
-    scope: '全局 / 邮件',
+    scope: '跨邮件、待办与已确认知识搜索',
     note: 'Web 端避让宿主会话分叉快捷键',
-  },
-  {
-    id: 'forge-mail.compose',
-    label: '新建邮件',
-    aliases: ['写信', '起草邮件'],
-    regions: ['page'],
-    modals: false,
-    defaults: {
-      'desktop:macos': { modifiers: [], code: 'KeyC' },
-      'desktop:windows': { modifiers: [], code: 'KeyC' },
-    },
-    displayKeys: 'C',
-    scope: '邮件工作台（桌面端）',
-    note: '仅在邮件面板且非编辑态触发',
   },
 ]);
 
 /**
- * Read-only catalog consumed by the Settings shortcut view.
+ * Panel-scoped single-key shortcuts intentionally kept outside global remapping (F19).
+ */
+export const MAIL_PANEL_READONLY_SHORTCUTS: readonly MailShortcutCatalogEntry[] = Object.freeze([
+  {
+    id: 'forge-mail.panel.compose',
+    label: '写新邮件（仅在邮件工作台内生效）',
+    keys: 'C',
+    scope: '邮件工作台',
+  },
+  {
+    id: 'forge-mail.panel.toggleRead',
+    label: '已读 / 未读切换（仅在邮件工作台内生效）',
+    keys: 'U',
+    scope: '邮件工作台',
+  },
+]);
+
+/**
+ * Read-only catalog of editable host-managed shortcuts consumed by Settings.
  */
 export function readMailShortcutCatalog(): MailShortcutCatalogEntry[] {
   return MAIL_SHORTCUT_DEFS.map((def) => ({
@@ -121,28 +131,24 @@ export function readMailShortcutCatalog(): MailShortcutCatalogEntry[] {
   }));
 }
 
-function isTargetEditable(target: EventTarget | null | undefined): boolean {
-  if (!target || typeof target !== 'object') return false;
-  const el = target as { tagName?: string; isContentEditable?: boolean };
-  const tag = String(el.tagName ?? '').toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+export function readMailPanelReadonlyShortcuts(): MailShortcutCatalogEntry[] {
+  return MAIL_PANEL_READONLY_SHORTCUTS.map((entry) => ({ ...entry }));
 }
 
 /**
- * Register XiaoYuan Mail shortcuts in DSH `shortcuts`, returning a single disposer.
+ * Register XiaoYuan Mail editable cross-panel shortcuts in DSH `shortcuts`.
  */
 export function registerMailShortcuts({
   shortcuts,
-  getActivePanelId,
   handlers,
 }: {
   shortcuts: HostShortcutsService;
-  getActivePanelId: () => string | null;
+  getActivePanelId?: () => string | null;
   handlers: {
     open: () => void;
     quickOverlay: () => void;
     globalSearch: () => void;
-    compose: () => void;
+    compose?: () => void;
   };
 }): (() => void) {
   if (!shortcuts || typeof shortcuts.register !== 'function') {
@@ -153,21 +159,16 @@ export function registerMailShortcuts({
     try {
       const dispose = shortcuts.register({
         id: def.id,
-        label: def.label,
+        label: () => def.label,
         aliases: [...def.aliases],
         defaults: def.defaults,
-        ...(def.regions ? { regions: [...def.regions] } : {}),
-        ...(typeof def.modals === 'boolean' ? { modals: def.modals } : {}),
+        regions: [...def.regions],
+        modals: [...def.modals],
         resolve(context) {
           if (context?.isComposing) return { status: 'pass' };
-          if (def.id === 'forge-mail.compose') {
-            if (getActivePanelId() !== 'forge-mail') return { status: 'pass' };
-            if (context?.isEditing || isTargetEditable(context?.target)) return { status: 'pass' };
-            return { status: 'run', run: handlers.compose };
-          }
-          if (def.id === 'forge-mail.open') return { status: 'run', run: handlers.open };
-          if (def.id === 'forge-mail.quickOverlay') return { status: 'run', run: handlers.quickOverlay };
-          return { status: 'run', run: handlers.globalSearch };
+          if (def.id === 'forge-mail.open') return { status: 'handled', run: handlers.open };
+          if (def.id === 'forge-mail.quickOverlay') return { status: 'handled', run: handlers.quickOverlay };
+          return { status: 'handled', run: handlers.globalSearch };
         },
       });
       if (typeof dispose === 'function') disposers.push(dispose);
