@@ -752,7 +752,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                             >
                               {historyState.revisions.slice(1).map((rev) => (
                                 <option key={rev.version} value={rev.version}>
-                                  v{rev.version} · {KNOWLEDGE_ACTION_LABEL[rev.changeAction]} · {formatMessageTime(rev.createdAt)}
+                                  v{rev.version} · {KNOWLEDGE_ACTION_LABEL[rev.changeAction] ?? rev.changeAction} · {formatMessageTime(rev.createdAt)}
                                 </option>
                               ))}
                             </select>
@@ -762,7 +762,11 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                           <span className="fmail-wb-item-meta">正在读取修订历史…</span>
                         ) : historyState?.error ? (
                           <div className="fmail-danger-note" role="alert">{historyState.error}</div>
-                        ) : !historyState || historyState.revisions.length <= 1 ? (
+                        ) : !historyState || historyState.revisions.length === 0 ? (
+                          <span className="fmail-wb-item-meta">
+                            暂无可对比的历史修订快照。
+                          </span>
+                        ) : historyState.revisions.length === 1 ? (
                           <span className="fmail-wb-item-meta">
                             当前仅保留 1 份快照（v{selectedCard.version}），编辑或状态流转后可在此逐行对比修订差异。
                           </span>
@@ -783,7 +787,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                           return (
                             <>
                               <span className="fmail-wb-item-meta">
-                                基线 v{baseRev.version}（{KNOWLEDGE_ACTION_LABEL[baseRev.changeAction]}）→ 当前 v{latestRev.version}（{KNOWLEDGE_ACTION_LABEL[latestRev.changeAction]}）
+                                基线 v{baseRev.version}（{KNOWLEDGE_ACTION_LABEL[baseRev.changeAction] ?? baseRev.changeAction}）→ 当前 v{latestRev.version}（{KNOWLEDGE_ACTION_LABEL[latestRev.changeAction] ?? latestRev.changeAction}）
                               </span>
                               {metaChanges.length > 0 ? (
                                 <div className="fmail-diff-meta-row">

@@ -9017,14 +9017,14 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
                     "v",
                     rev.version,
                     " \xB7 ",
-                    KNOWLEDGE_ACTION_LABEL[rev.changeAction],
+                    KNOWLEDGE_ACTION_LABEL[rev.changeAction] ?? rev.changeAction,
                     " \xB7 ",
                     formatMessageTime(rev.createdAt)
                   ] }, rev.version))
                 }
               ) : null
             ] }),
-            historyState?.loading ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: "\u6B63\u5728\u8BFB\u53D6\u4FEE\u8BA2\u5386\u53F2\u2026" }) : historyState?.error ? /* @__PURE__ */ jsx("div", { className: "fmail-danger-note", role: "alert", children: historyState.error }) : !historyState || historyState.revisions.length <= 1 ? /* @__PURE__ */ jsxs("span", { className: "fmail-wb-item-meta", children: [
+            historyState?.loading ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: "\u6B63\u5728\u8BFB\u53D6\u4FEE\u8BA2\u5386\u53F2\u2026" }) : historyState?.error ? /* @__PURE__ */ jsx("div", { className: "fmail-danger-note", role: "alert", children: historyState.error }) : !historyState || historyState.revisions.length === 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: "\u6682\u65E0\u53EF\u5BF9\u6BD4\u7684\u5386\u53F2\u4FEE\u8BA2\u5FEB\u7167\u3002" }) : historyState.revisions.length === 1 ? /* @__PURE__ */ jsxs("span", { className: "fmail-wb-item-meta", children: [
               "\u5F53\u524D\u4EC5\u4FDD\u7559 1 \u4EFD\u5FEB\u7167\uFF08v",
               selectedCard.version,
               "\uFF09\uFF0C\u7F16\u8F91\u6216\u72B6\u6001\u6D41\u8F6C\u540E\u53EF\u5728\u6B64\u9010\u884C\u5BF9\u6BD4\u4FEE\u8BA2\u5DEE\u5F02\u3002"
@@ -9047,11 +9047,11 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
                   "\u57FA\u7EBF v",
                   baseRev.version,
                   "\uFF08",
-                  KNOWLEDGE_ACTION_LABEL[baseRev.changeAction],
+                  KNOWLEDGE_ACTION_LABEL[baseRev.changeAction] ?? baseRev.changeAction,
                   "\uFF09\u2192 \u5F53\u524D v",
                   latestRev.version,
                   "\uFF08",
-                  KNOWLEDGE_ACTION_LABEL[latestRev.changeAction],
+                  KNOWLEDGE_ACTION_LABEL[latestRev.changeAction] ?? latestRev.changeAction,
                   "\uFF09"
                 ] }),
                 metaChanges.length > 0 ? /* @__PURE__ */ jsx("div", { className: "fmail-diff-meta-row", children: metaChanges.map((item) => /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: item }, item)) }) : null,

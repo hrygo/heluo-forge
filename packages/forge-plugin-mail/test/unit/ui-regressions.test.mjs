@@ -6578,6 +6578,37 @@ test('Wave 4 UX: KnowledgeWorkbench mutually-exclusive revision diff & provenanc
     await act(async () => { listBtns.find((b) => treeText(b).includes('单版本卡片')).props.onClick(); await settle(); });
     await act(async () => { buttonByText(renderer, '版本对比').props.onClick(); await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' })).includes('当前仅保留 1 份快照（v1）'));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 4. Empty revisions list (revisions: []) displays honest empty snapshot copy
+    const emptyRevStore = {
+      apiFetch: async (path) => {
+        if (path === '/knowledge') {
+          return {
+            ok: true, status: 200,
+            data: {
+              items: [{
+                id: 'kc_empty', kind: 'summary', title: '无快照卡片', summary: '内容',
+                tags: [], sourceMessageId: null, sourceFolderId: null, status: 'draft', version: 2,
+              }],
+            },
+          };
+        }
+        if (path === '/knowledge/kc_empty/revisions') {
+          return { ok: true, status: 200, data: { cardId: 'kc_empty', currentVersion: 2, revisions: [] } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: emptyRevStore, onOpenMessage() {} }));
+      await settle();
+    });
+    await act(async () => { buttonByText(renderer, '版本对比').props.onClick(); await settle(); });
+    const emptyHistoryText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' }));
+    assert.ok(emptyHistoryText.includes('暂无可对比的历史修订快照。'));
+    assert.equal(emptyHistoryText.includes('当前仅保留 1 份快照'), false);
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }
