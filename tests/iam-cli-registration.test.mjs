@@ -1092,7 +1092,7 @@ test('Windows CI registers and restores the actual user Path', {
     const after = userPath().value;
     assert.equal(after.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
     assert.equal(after.split(';').slice(0, -1).join(';'), before, 'existing user entries and order are preserved');
-    assert.equal(execFileSync('heluo-forge', ['--version'], { env: freshEnv(), encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+    assert.equal(execFileSync('heluo-forge', ['--version'], { env: freshEnv(), encoding: 'utf8' }).trim(), 'heluo-forge cli/2 (schema=1..2)');
     registerCli(desktop);
     assert.equal((await exposeStartupPath(desktop)).status, 'registered');
     assert.equal(userPath().value, after, 'retry does not duplicate the new directory');
@@ -1111,7 +1111,7 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli(desktop).status, 'path-manual');
     assert.equal((await exposeStartupPath(desktop)).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
-    assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+    assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/2 (schema=1..2)');
     writeUserEnvironment(variable, { value: other, kind: 'String' });
     const expandedConflict = [before, `%${variable}%`].filter(Boolean).join(';');
     setUserPath({ value: expandedConflict, kind: 'ExpandString' });
