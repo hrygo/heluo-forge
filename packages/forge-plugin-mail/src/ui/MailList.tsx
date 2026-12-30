@@ -15,6 +15,7 @@ export interface MailListProps {
   onToggleRead?: (item: MailListItem, nextIsRead: boolean) => void;
   selectedBatchIds?: string[];
   onToggleBatchId?: (id: string) => void;
+  onSelectAllPage?: () => void;
   onClearBatch?: () => void;
   onBatchAction?: (action: 'mark_read' | 'mark_unread' | 'triage_done' | 'triage_archive') => void;
   batchBusy?: boolean;
@@ -91,6 +92,7 @@ export function MailList({
   onToggleRead,
   selectedBatchIds = [],
   onToggleBatchId,
+  onSelectAllPage,
   onClearBatch,
   onBatchAction,
   batchBusy = false,
@@ -200,6 +202,7 @@ export function MailList({
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
   const showReadToggle = supportsReadState && typeof onToggleRead === 'function';
   const batchSet = new Set(selectedBatchIds);
+  const allPageSelected = items.length > 0 && items.every((item) => batchSet.has(item.id));
   const showBatchCheck = typeof onToggleBatchId === 'function';
   const resolvedTotal = typeof totalCount === 'number' && Number.isFinite(totalCount) && totalCount >= items.length
     ? totalCount
@@ -211,20 +214,6 @@ export function MailList({
   return (
     <div className="fmail-list-scroll" ref={listRef}>
       {renderUnreadReconcileBanner()}
-      {selectedBatchIds.length > 0 && onBatchAction ? (
-        <div className="fmail-batch-bar" role="status" data-testid="fmail-batch-bar">
-          <span>已选 {selectedBatchIds.length} 封</span>
-          <div className="fmail-batch-actions">
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_done')}>已完成</button>
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_archive')}>归档</button>
-            {onClearBatch ? (
-              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
       <ul className="fmail-message-list" role="list" aria-label="邮件列表">
         {items.map((item) => {
           const selected = item.id === selectedId;
@@ -239,6 +228,7 @@ export function MailList({
               className="fmail-list-item"
               data-selected={selected ? 'true' : 'false'}
               data-unread={item.isRead ? 'false' : 'true'}
+              data-prio={item.priority ?? 'P2'}
               data-has-read-toggle={showReadToggle ? 'true' : 'false'}
               data-batch-mode={selectedBatchIds.length > 0 ? 'true' : 'false'}
             >
@@ -337,11 +327,30 @@ export function MailList({
       <div className="fmail-list-more">
         <span className="fmail-list-more-meta">{footerMeta}</span>
         {hasMore && onLoadMore ? (
-          <button type="button" className="fmail-btn" disabled={loadingMore} onClick={onLoadMore}>
+          <button type="button" className="fmail-btn fmail-btn-compact" disabled={loadingMore} onClick={onLoadMore}>
             {loadingMore ? '加载中…' : '加载更多'}
           </button>
         ) : null}
       </div>
+      {selectedBatchIds.length > 0 && onBatchAction ? (
+        <div className="fmail-batch-bar fmail-floating-island" role="status" data-testid="fmail-batch-bar">
+          <span className="fmail-floating-island-count">已选 {selectedBatchIds.length} 封</span>
+          <div className="fmail-batch-actions">
+            {onSelectAllPage ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={onSelectAllPage}>
+                {allPageSelected ? '取消全选' : '本页全选'}
+              </button>
+            ) : null}
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_done')}>已完成</button>
+            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_archive')}>归档</button>
+            {onClearBatch ? (
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

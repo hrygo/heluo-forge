@@ -157,7 +157,8 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
   assert.ok(text.includes('重点 2'));
   assert.ok(text.includes('待回执 1'));
   assert.ok(text.includes('今日 2 封 P0 待处理'));
-  assert.ok(text.includes('附件'));
+  assert.ok(renderer.root.findByProps({ className: 'fmail-quick-attach-icon', role: 'img', 'aria-label': '含附件' }));
+  assert.equal(text.includes('附件'), false);
   assert.ok(text.includes('已回复'));
   assert.ok(text.includes('将选中邮件安全交接起草回复'));
 

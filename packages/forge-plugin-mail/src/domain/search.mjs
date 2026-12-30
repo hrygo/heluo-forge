@@ -15,7 +15,18 @@ const VALID_SCOPES = new Set(['all', 'mail', 'todo', 'knowledge']);
 const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2']);
 const VALID_DIRECTIONS = new Set(['inbound', 'outbound']);
 const VALID_TRIAGE = new Set(['open', 'done', 'snoozed', 'archived']);
-const OPERATOR_TOKEN_RE = /\b(from|has|is|p|dir|after|before):([^\s]+)/giu;
+const OPERATOR_TOKEN_RE = /\b(from|has|is|p|priority|dir|after|before):([^\s]+)/giu;
+const PRIORITY_OPERATOR_MAP = new Map([
+  ['0', 'P0'],
+  ['P0', 'P0'],
+  ['紧急', 'P0'],
+  ['1', 'P1'],
+  ['P1', 'P1'],
+  ['重要', 'P1'],
+  ['2', 'P2'],
+  ['P2', 'P2'],
+  ['普通', 'P2'],
+]);
 
 export function escapeSqlLike(value) {
   return String(value ?? '').replace(/[\\%_]/gu, '\\$&');
@@ -53,9 +64,9 @@ export function parseSearchOperators(rawQuery) {
       if (lower === 'unread') { ops.unreadOnly = true; return ' '; }
       if (lower === 'read') { ops.unreadOnly = false; return ' '; }
     }
-    if (key === 'p') {
-      const upper = val.toUpperCase();
-      if (VALID_PRIORITIES.has(upper)) { ops.priority = upper; return ' '; }
+    if (key === 'p' || key === 'priority') {
+      const mapped = PRIORITY_OPERATOR_MAP.get(val.toUpperCase()) ?? PRIORITY_OPERATOR_MAP.get(val);
+      if (mapped) { ops.priority = mapped; return ' '; }
     }
     if (key === 'dir') {
       const lower = val.toLowerCase();

@@ -92,7 +92,7 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   assert.ok(tokensCss.includes('--dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2)'), 'must bind host --dsh-scrollbar-thumb token');
 
   // Zero internal technical jargon exposed in user-facing UI modules.
-  const bannedCopy = ['FTS5', 'LIKE 回退', '（confirmed）', '(confirmed)', '（确定性）'];
+  const bannedCopy = ['FTS5', 'LIKE 回退', '（confirmed）', '(confirmed)', '（确定性）', 'p:0'];
   const uiDir = join(PKG_ROOT, 'src/ui');
   for (const name of readdirSync(uiDir).filter((f) => f.endsWith('.tsx') || f.endsWith('.ts'))) {
     const src = readFileSync(join(uiDir, name), 'utf8')

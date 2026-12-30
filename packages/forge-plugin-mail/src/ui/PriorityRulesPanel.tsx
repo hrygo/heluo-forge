@@ -255,6 +255,9 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
           <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
             <IconSliders size={15} />
             <span>优先级规则</span>
+            <span className="fmail-badge" data-tone="ok" data-testid="fmail-rules-manual-guardrail">
+              保留用户手动判级，绝不覆盖
+            </span>
           </h3>
           <p className="fmail-wb-item-meta">
             固定规则优先（“紧急”仅在主送本人时生效）；关注规则仅将“普通”邮件提级为“重要”。

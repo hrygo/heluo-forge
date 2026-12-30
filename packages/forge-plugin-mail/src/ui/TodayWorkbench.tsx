@@ -4,11 +4,7 @@ import { formatPriorityLabel } from './priority-labels.ts';
 import {
   EmptyTodayIllustration,
   IconAlertTriangle,
-  IconCheckCircle,
-  IconHourglass,
-  IconMail,
   IconRefresh,
-  IconSend,
   IconSunFocus,
   IconTrackReceipt,
 } from './icons.tsx';
@@ -794,6 +790,18 @@ export function TodayWorkbench({
   const outstandingCount = data?.counts?.outstandingCommitments ?? 0;
   const openTodoCount = data?.counts?.openTodoCount ?? 0;
   const pendingSendsCount = data?.counts?.pendingSends ?? 0;
+  const todayLoadCount = todayTodos.length;
+  const todayCapacityPct = Math.min(100, Math.round((todayLoadCount / 5) * 100));
+  const nonZeroSignals = ([
+    unreadCleanCount > 0 ? { key: 'unread', label: '收件箱未读', value: unreadCleanCount, tone: 'accent', onClick: () => onGoMail?.() } : null,
+    outstandingCount > 0 ? { key: 'waiting', label: '等待回执', value: outstandingCount, tone: 'warn', onClick: () => setSubTab('waiting') } : null,
+    openTodoCount > 0 ? { key: 'todos', label: '活跃待办', value: openTodoCount, tone: 'accent', onClick: onOpenTodos } : null,
+    pendingSendsCount > 0 ? { key: 'sends', label: '待处理发送', value: pendingSendsCount, tone: 'danger', onClick: () => onGoDrafts?.() } : null,
+  ]).filter((item): item is { key: string; label: string; value: number; tone: string; onClick: () => void } => Boolean(item));
+  const emptyTodayParts = [
+    unreadCleanCount > 0 ? `待阅 ${unreadCleanCount} 封` : '',
+    openTodoCount > 0 ? `待办池 ${openTodoCount} 件` : '',
+  ].filter(Boolean);
   const briefingActionCount = (data?.briefingSummary?.signals?.action_create_count ?? 0)
     + (data?.briefingSummary?.signals?.action_relate_count ?? 0)
     + (data?.briefingSummary?.signals?.action_suggest_count ?? 0);
@@ -915,43 +923,56 @@ export function TodayWorkbench({
           </section>
         ) : null}
 
-        <div className="fmail-wb-grid">
-          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={() => onGoMail?.()}>
-            <div className="fmail-wb-stat-head">
-              <span className="fmail-wb-stat-label">收件箱未读</span>
-              <IconMail size={14} />
-            </div>
-            <span className="fmail-wb-stat-value" data-tone={unreadCleanCount > 0 ? 'accent' : undefined}>{unreadCleanCount}</span>
-          </button>
-          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={() => setSubTab('waiting')}>
-            <div className="fmail-wb-stat-head">
-              <span className="fmail-wb-stat-label">等待回执派单</span>
-              <IconHourglass size={14} />
-            </div>
-            <span className="fmail-wb-stat-value" data-tone={outstandingCount > 0 ? 'warn' : undefined}>{outstandingCount}</span>
-          </button>
-          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={onOpenTodos}>
-            <div className="fmail-wb-stat-head">
-              <span className="fmail-wb-stat-label">活跃待办</span>
-              <IconCheckCircle size={14} />
-            </div>
-            <span className="fmail-wb-stat-value" data-tone={openTodoCount > 0 ? 'accent' : undefined}>{openTodoCount}</span>
-          </button>
-          <button type="button" className="fmail-wb-stat fmail-wb-stat-btn" onClick={() => onGoDrafts?.()}>
-            <div className="fmail-wb-stat-head">
-              <span className="fmail-wb-stat-label">待处理发送</span>
-              <IconSend size={14} />
-            </div>
-            <span className="fmail-wb-stat-value" data-tone={pendingSendsCount > 0 ? 'danger' : undefined}>{pendingSendsCount}</span>
-          </button>
-        </div>
+        {nonZeroSignals.length > 0 ? (
+          <div className="fmail-today-signal-strip" role="group" aria-label="关键待办信号" data-testid="fmail-today-signal-strip">
+            {nonZeroSignals.map((sig) => (
+              <button
+                key={sig.key}
+                type="button"
+                className="fmail-today-signal-pill"
+                data-tone={sig.tone}
+                onClick={sig.onClick}
+              >
+                <span>{sig.label}</span>
+                <span className="fmail-today-signal-num">{sig.value}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
 
       {subTab === 'today' ? (
         <>
-          {(data?.focusMessages ?? []).length === 0 && todayTodos.length === 0 && urgentCommitments.length === 0 && data ? (
-            <div className="fmail-wb-card fmail-wb-empty">
+          {(data?.focusMessages ?? []).length === 0 && todayTodos.length === 0 && urgentCommitments.length === 0 && pendingConfirmations.length === 0 && data ? (
+            <div className="fmail-wb-card fmail-wb-empty" data-testid="fmail-today-empty-state">
               <EmptyTodayIllustration size={52} />
-              <span>今日重要事项已清空</span>
+              <strong>今日必办已清空</strong>
+              {emptyTodayParts.length > 0 ? (
+                <>
+                  <span>{emptyTodayParts.join(' · ')}</span>
+                  <div className="fmail-batch-actions">
+                    <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" onClick={onOpenBriefing}>
+                      去规划今天
+                    </button>
+                    {openTodoCount > 0 ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenTodos}>
+                        查看待办池
+                      </button>
+                    ) : null}
+                    {unreadCleanCount > 0 ? (
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onGoMail?.()}>
+                        查看收发箱
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span>当前无待处理来信与待办，可随时查看晨报回顾。</span>
+                  <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>
+                    查看晨报
+                  </button>
+                </>
+              )}
             </div>
           ) : (
           <section className="fmail-wb-card" aria-label="重点来信">
@@ -963,7 +984,7 @@ export function TodayWorkbench({
             ) : (
               <ul className="fmail-wb-list" role="list">
                 {(data?.focusMessages ?? []).map((msg) => (
-                  <li key={msg.id} className="fmail-wb-item">
+                  <li key={msg.id} className="fmail-wb-item fmail-wb-item-prio" data-prio={msg.priority}>
                     <div className="fmail-wb-item-main">
                       <span className="fmail-wb-item-title">
                         {!msg.isRead ? <span className="fmail-unread-dot" aria-label="未读" /> : null}
@@ -1038,6 +1059,12 @@ export function TodayWorkbench({
                 >
                   今日已排期 {plannedTodayCount} / 5（建议上限）
                 </span>
+                <div className="fmail-capacity-meter" data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'} data-testid="fmail-today-capacity-meter">
+                  <span>今日已承载 {todayLoadCount} / 5</span>
+                  <span className="fmail-capacity-track" aria-hidden="true">
+                    <span className="fmail-capacity-fill" style={{ width: `${todayCapacityPct}%` }} />
+                  </span>
+                </div>
               </div>
               <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>全部待办</button>
             </div>
