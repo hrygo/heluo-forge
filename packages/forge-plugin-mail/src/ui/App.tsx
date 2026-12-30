@@ -1384,24 +1384,38 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     return res.ok ? res.data : null;
   }, [detail?.id, store]);
 
-  const handleInsertEntityFactDraft = React.useCallback(async (msg: MailDetail, factText: string) => {
-    const createRes = await store.apiFetch<{ draftId: string }>('/drafts', {
-      method: 'POST',
-      body: JSON.stringify({
-        kind: 'reply',
-        sourceMessageId: msg.id,
-        to: [],
-        cc: [],
-        bcc: [],
-        subject: '',
-        text: `${factText}\n\n`,
-      }),
-    });
-    if (!createRes.ok) {
-      store.announce('创建带入草稿失败，请稍后重试');
-      return;
+  const handleInsertEntityFactDraft = React.useCallback(async (msg: MailDetail, factText: string): Promise<boolean> => {
+    if (composeDraftRef.current) {
+      store.announce('请先保存或收起当前草稿');
+      return false;
     }
-    await openDraftById(createRes.data.draftId);
+    if (creatingDraftRef.current) return false;
+    creatingDraftRef.current = true;
+    try {
+      const createRes = await store.apiFetch<{ draftId: string }>('/drafts', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: 'reply',
+          sourceMessageId: msg.id,
+          to: [],
+          cc: [],
+          bcc: [],
+          subject: '',
+          text: `${factText}\n\n`,
+        }),
+      });
+      if (!createRes.ok) {
+        store.announce('创建回复草稿失败，请稍后重试');
+        return false;
+      }
+      const opened = await openDraftById(createRes.data.draftId);
+      if (opened) {
+        store.setActiveDraftCount?.(Number(store.getSnapshot().bootstrap?.activeDraftCount ?? 0) + 1);
+      }
+      return opened;
+    } finally {
+      creatingDraftRef.current = false;
+    }
   }, [openDraftById, store]);
 
   const handleCreateCommitmentFromMessage = React.useCallback(async (msg: MailDetail) => {

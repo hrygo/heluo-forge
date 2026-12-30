@@ -222,10 +222,16 @@ export function TodayWorkbench({
       const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(messageId)}`);
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
+        if (res.data.spamState !== 'clean') {
+          store.announce('垃圾或未判级邮件不可交给小原');
+          return;
+        }
         onHandoffToChat(res.data);
       } else {
         store.announce('加载原邮件失败，请稍后重试');
       }
+    } catch {
+      if (seq === handoffSeqRef.current) store.announce('加载原邮件失败，请稍后重试');
     } finally {
       if (seq === handoffSeqRef.current) setHandoffBusyId(null);
     }
@@ -1190,7 +1196,7 @@ export function TodayWorkbench({
           ) : null}
           {unreadFallbackMessages.length > 0 ? (
             <details className="fmail-today-fallback" data-testid="fmail-today-fallback-unread">
-              <summary>今日待阅来信（{unreadFallbackMessages.length}）</summary>
+              <summary>收件箱待阅来信（{unreadFallbackMessages.length}）</summary>
               <ul className="fmail-wb-list" role="list">
                 {unreadFallbackMessages.map((msg) => (
                   <li key={`unread-${msg.id}`} className="fmail-wb-item">

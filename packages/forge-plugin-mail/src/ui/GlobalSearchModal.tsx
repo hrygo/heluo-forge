@@ -247,16 +247,16 @@ export function GlobalSearchModal({
     } else if (event.key === 'ArrowUp' && flatEntries.length > 0) {
       event.preventDefault();
       setActiveIndex((prev) => (prev - 1 + flatEntries.length) % flatEntries.length);
-    } else if (event.key === 'Enter' && flatEntries[activeIndex]) {
+    } else if (event.key === 'Enter' && flatEntries[safeActiveIndex]) {
       const target = event.target as HTMLElement | null;
       if (target?.tagName?.toLowerCase() === 'button') return;
       event.preventDefault();
-      openEntry(flatEntries[activeIndex]);
+      openEntry(flatEntries[safeActiveIndex]);
     }
   };
 
   const handleHandoffSelected = async (messageId: string) => {
-    if (!onHandoffToChat || readOnly) return;
+    if (!onHandoffToChat || readOnly || handoffBusy) return;
     const seq = ++handoffSeqRef.current;
     setHandoffBusy(true);
     setHandoffError('');
@@ -264,11 +264,17 @@ export function GlobalSearchModal({
       const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(messageId)}`);
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
+        if (res.data.spamState !== 'clean') {
+          setHandoffError('垃圾或未判级邮件不可交给小原');
+          return;
+        }
         onHandoffToChat(res.data);
         onClose();
       } else {
         setHandoffError('加载原邮件详情失败，请稍后重试');
       }
+    } catch {
+      if (seq === handoffSeqRef.current) setHandoffError('加载原邮件详情失败，请稍后重试');
     } finally {
       if (seq === handoffSeqRef.current) setHandoffBusy(false);
     }
@@ -279,15 +285,16 @@ export function GlobalSearchModal({
   let mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
   const knowledgeOffset = result ? result.mail.length + result.todos.length : 0;
-  const activeEntry = flatEntries[activeIndex] ?? null;
+  const safeActiveIndex = flatEntries.length > 0 ? Math.min(activeIndex, flatEntries.length - 1) : 0;
+  const activeEntry = flatEntries[safeActiveIndex] ?? null;
   const activeMail = result && activeEntry?.kind === 'mail'
-    ? result.mail[activeIndex - mailOffset] ?? null
+    ? result.mail[safeActiveIndex - mailOffset] ?? null
     : null;
   const activeTodo = result && activeEntry?.kind === 'todo'
-    ? result.todos[activeIndex - todoOffset] ?? null
+    ? result.todos[safeActiveIndex - todoOffset] ?? null
     : null;
   const activeKnowledge = result && activeEntry?.kind === 'knowledge'
-    ? result.knowledge[activeIndex - knowledgeOffset] ?? null
+    ? result.knowledge[safeActiveIndex - knowledgeOffset] ?? null
     : null;
 
   return (
@@ -482,7 +489,7 @@ export function GlobalSearchModal({
                 <ul className="fmail-wb-list" role="presentation">
                   {result.mail.map((m, idx) => {
                     const entryIdx = mailOffset + idx;
-                    const isActive = activeIndex === entryIdx;
+                    const isActive = safeActiveIndex === entryIdx;
                     const excerpt = m.excerpt || m.snippet || '';
                     const timeLabel = formatSearchTime(m.receivedAt);
                     const peerLabel = m.direction === 'outbound' && m.toSummary
@@ -534,7 +541,7 @@ export function GlobalSearchModal({
                   <ul className="fmail-wb-list" role="presentation">
                     {result.todos.map((t, idx) => {
                       const entryIdx = todoOffset + idx;
-                      const isActive = activeIndex === entryIdx;
+                      const isActive = safeActiveIndex === entryIdx;
                       return (
                       <li key={t.id} role="presentation">
                         <button
@@ -565,7 +572,7 @@ export function GlobalSearchModal({
                   <ul className="fmail-wb-list" role="presentation">
                     {result.knowledge.map((k, idx) => {
                       const entryIdx = knowledgeOffset + idx;
-                      const isActive = activeIndex === entryIdx;
+                      const isActive = safeActiveIndex === entryIdx;
                       return (
                       <li key={k.id} role="presentation">
                         <button

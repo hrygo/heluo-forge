@@ -159,6 +159,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   };
 
   const handleMove = async (rule: MailPriorityRule, direction: -1 | 1) => {
+    if (busy) return;
     const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
     const idx = group.findIndex((r) => r.id === rule.id);
     const nextIdx = idx + direction;
@@ -183,7 +184,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   const handleReorderDrop = async (sourceId: string, targetId: string, targetMode: 'fixed' | 'watch') => {
     setDraggingRule(null);
     setDragOverRuleId(null);
-    if (!sourceId || sourceId === targetId) return;
+    if (busy || !sourceId || sourceId === targetId) return;
     const sourceRule = rules.find((r) => r.id === sourceId);
     if (!sourceRule || sourceRule.mode !== targetMode) return;
     const group = rules.filter((r) => r.mode === targetMode).sort((a, b) => a.ordinal - b.ordinal);

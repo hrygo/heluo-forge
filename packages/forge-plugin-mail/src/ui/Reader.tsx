@@ -86,7 +86,7 @@ export interface ReaderProps {
   peerAvailability?: { dop: boolean; gitee: boolean };
   onLookupEntity?: (entity: MailSafeEntity) => Promise<Record<string, unknown> | null>;
   onInsertEntityFactDraft?: (message: MailDetail, text: string) => void;
-  onQuickReplyDraft?: (message: MailDetail, text: string) => void | Promise<void>;
+  onQuickReplyDraft?: (message: MailDetail, text: string) => boolean | void | Promise<boolean | void>;
   onOpenPeerPanel?: (panelId: string) => void;
   undoVisible?: boolean;
   undoLabel?: string;
@@ -1663,8 +1663,11 @@ export function Reader({
             if (!trimmed || quickReplyBusy) return;
             setQuickReplyBusy(true);
             void Promise.resolve(onQuickReplyDraft(message, trimmed))
-              .then(() => {
-                if (activeMessageIdRef.current === message.id) setQuickReplyText('');
+              .then((result) => {
+                if (result !== false && activeMessageIdRef.current === message.id) setQuickReplyText('');
+              })
+              .catch(() => {
+                // Keep user-entered draft text intact when opening the draft fails.
               })
               .finally(() => {
                 if (activeMessageIdRef.current === message.id) setQuickReplyBusy(false);

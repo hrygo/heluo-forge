@@ -7022,15 +7022,15 @@ function GlobalSearchModal({
     } else if (event.key === "ArrowUp" && flatEntries.length > 0) {
       event.preventDefault();
       setActiveIndex((prev) => (prev - 1 + flatEntries.length) % flatEntries.length);
-    } else if (event.key === "Enter" && flatEntries[activeIndex]) {
+    } else if (event.key === "Enter" && flatEntries[safeActiveIndex]) {
       const target = event.target;
       if (target?.tagName?.toLowerCase() === "button") return;
       event.preventDefault();
-      openEntry(flatEntries[activeIndex]);
+      openEntry(flatEntries[safeActiveIndex]);
     }
   };
   const handleHandoffSelected = async (messageId) => {
-    if (!onHandoffToChat || readOnly) return;
+    if (!onHandoffToChat || readOnly || handoffBusy) return;
     const seq = ++handoffSeqRef.current;
     setHandoffBusy(true);
     setHandoffError("");
@@ -7038,11 +7038,17 @@ function GlobalSearchModal({
       const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}`);
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
+        if (res.data.spamState !== "clean") {
+          setHandoffError("\u5783\u573E\u6216\u672A\u5224\u7EA7\u90AE\u4EF6\u4E0D\u53EF\u4EA4\u7ED9\u5C0F\u539F");
+          return;
+        }
         onHandoffToChat(res.data);
         onClose();
       } else {
         setHandoffError("\u52A0\u8F7D\u539F\u90AE\u4EF6\u8BE6\u60C5\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      if (seq === handoffSeqRef.current) setHandoffError("\u52A0\u8F7D\u539F\u90AE\u4EF6\u8BE6\u60C5\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       if (seq === handoffSeqRef.current) setHandoffBusy(false);
     }
@@ -7051,10 +7057,11 @@ function GlobalSearchModal({
   let mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
   const knowledgeOffset = result ? result.mail.length + result.todos.length : 0;
-  const activeEntry = flatEntries[activeIndex] ?? null;
-  const activeMail = result && activeEntry?.kind === "mail" ? result.mail[activeIndex - mailOffset] ?? null : null;
-  const activeTodo = result && activeEntry?.kind === "todo" ? result.todos[activeIndex - todoOffset] ?? null : null;
-  const activeKnowledge = result && activeEntry?.kind === "knowledge" ? result.knowledge[activeIndex - knowledgeOffset] ?? null : null;
+  const safeActiveIndex = flatEntries.length > 0 ? Math.min(activeIndex, flatEntries.length - 1) : 0;
+  const activeEntry = flatEntries[safeActiveIndex] ?? null;
+  const activeMail = result && activeEntry?.kind === "mail" ? result.mail[safeActiveIndex - mailOffset] ?? null : null;
+  const activeTodo = result && activeEntry?.kind === "todo" ? result.todos[safeActiveIndex - todoOffset] ?? null : null;
+  const activeKnowledge = result && activeEntry?.kind === "knowledge" ? result.knowledge[safeActiveIndex - knowledgeOffset] ?? null : null;
   return /* @__PURE__ */ jsx(
     "div",
     {
@@ -7226,7 +7233,7 @@ function GlobalSearchModal({
                   /* @__PURE__ */ jsx("div", { className: "fmail-wb-item-meta", children: "\u672C\u5730\u5168\u6587\u68C0\u7D22 \xB7 \u2191\u2193 \u9009\u62E9 \xB7 Enter \u6253\u5F00" }),
                   result.mail.length > 0 ? /* @__PURE__ */ jsx("ul", { className: "fmail-wb-list", role: "presentation", children: result.mail.map((m, idx) => {
                     const entryIdx = mailOffset + idx;
-                    const isActive = activeIndex === entryIdx;
+                    const isActive = safeActiveIndex === entryIdx;
                     const excerpt = m.excerpt || m.snippet || "";
                     const timeLabel = formatSearchTime(m.receivedAt);
                     const peerLabel = m.direction === "outbound" && m.toSummary ? `\u81F4\uFF1A${m.toSummary}` : m.from.name || m.from.email;
@@ -7273,7 +7280,7 @@ function GlobalSearchModal({
                     ] }),
                     /* @__PURE__ */ jsx("ul", { className: "fmail-wb-list", role: "presentation", children: result.todos.map((t, idx) => {
                       const entryIdx = todoOffset + idx;
-                      const isActive = activeIndex === entryIdx;
+                      const isActive = safeActiveIndex === entryIdx;
                       return /* @__PURE__ */ jsx("li", { role: "presentation", children: /* @__PURE__ */ jsxs(
                         "button",
                         {
@@ -7312,7 +7319,7 @@ function GlobalSearchModal({
                     ] }),
                     /* @__PURE__ */ jsx("ul", { className: "fmail-wb-list", role: "presentation", children: result.knowledge.map((k, idx) => {
                       const entryIdx = knowledgeOffset + idx;
-                      const isActive = activeIndex === entryIdx;
+                      const isActive = safeActiveIndex === entryIdx;
                       return /* @__PURE__ */ jsx("li", { role: "presentation", children: /* @__PURE__ */ jsx(
                         "button",
                         {
@@ -7541,6 +7548,7 @@ function PriorityRulesPanel({ store }) {
     }
   };
   const handleMove = async (rule, direction) => {
+    if (busy) return;
     const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
     const idx = group.findIndex((r) => r.id === rule.id);
     const nextIdx = idx + direction;
@@ -7564,7 +7572,7 @@ function PriorityRulesPanel({ store }) {
   const handleReorderDrop = async (sourceId, targetId, targetMode) => {
     setDraggingRule(null);
     setDragOverRuleId(null);
-    if (!sourceId || sourceId === targetId) return;
+    if (busy || !sourceId || sourceId === targetId) return;
     const sourceRule = rules.find((r) => r.id === sourceId);
     if (!sourceRule || sourceRule.mode !== targetMode) return;
     const group = rules.filter((r) => r.mode === targetMode).sort((a, b) => a.ordinal - b.ordinal);
@@ -11059,8 +11067,9 @@ function Reader({
           const trimmed = quickReplyText.trim();
           if (!trimmed || quickReplyBusy) return;
           setQuickReplyBusy(true);
-          void Promise.resolve(onQuickReplyDraft(message, trimmed)).then(() => {
-            if (activeMessageIdRef.current === message.id) setQuickReplyText("");
+          void Promise.resolve(onQuickReplyDraft(message, trimmed)).then((result) => {
+            if (result !== false && activeMessageIdRef.current === message.id) setQuickReplyText("");
+          }).catch(() => {
           }).finally(() => {
             if (activeMessageIdRef.current === message.id) setQuickReplyBusy(false);
           });
@@ -11671,10 +11680,16 @@ function TodayWorkbench({
       const res = await store.apiFetch(`/messages/${encodeURIComponent(messageId)}`);
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
+        if (res.data.spamState !== "clean") {
+          store.announce("\u5783\u573E\u6216\u672A\u5224\u7EA7\u90AE\u4EF6\u4E0D\u53EF\u4EA4\u7ED9\u5C0F\u539F");
+          return;
+        }
         onHandoffToChat(res.data);
       } else {
         store.announce("\u52A0\u8F7D\u539F\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      if (seq === handoffSeqRef.current) store.announce("\u52A0\u8F7D\u539F\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       if (seq === handoffSeqRef.current) setHandoffBusyId(null);
     }
@@ -12545,7 +12560,7 @@ function TodayWorkbench({
       ] }) : null,
       unreadFallbackMessages.length > 0 ? /* @__PURE__ */ jsxs("details", { className: "fmail-today-fallback", "data-testid": "fmail-today-fallback-unread", children: [
         /* @__PURE__ */ jsxs("summary", { children: [
-          "\u4ECA\u65E5\u5F85\u9605\u6765\u4FE1\uFF08",
+          "\u6536\u4EF6\u7BB1\u5F85\u9605\u6765\u4FE1\uFF08",
           unreadFallbackMessages.length,
           "\uFF09"
         ] }),
@@ -14442,25 +14457,39 @@ function App({ store, panelActive = true, onOpenSettings }) {
     return res.ok ? res.data : null;
   }, [detail?.id, store]);
   const handleInsertEntityFactDraft = React24.useCallback(async (msg, factText) => {
-    const createRes = await store.apiFetch("/drafts", {
-      method: "POST",
-      body: JSON.stringify({
-        kind: "reply",
-        sourceMessageId: msg.id,
-        to: [],
-        cc: [],
-        bcc: [],
-        subject: "",
-        text: `${factText}
+    if (composeDraftRef.current) {
+      store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
+      return false;
+    }
+    if (creatingDraftRef.current) return false;
+    creatingDraftRef.current = true;
+    try {
+      const createRes = await store.apiFetch("/drafts", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "reply",
+          sourceMessageId: msg.id,
+          to: [],
+          cc: [],
+          bcc: [],
+          subject: "",
+          text: `${factText}
 
 `
-      })
-    });
-    if (!createRes.ok) {
-      store.announce("\u521B\u5EFA\u5E26\u5165\u8349\u7A3F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
-      return;
+        })
+      });
+      if (!createRes.ok) {
+        store.announce("\u521B\u5EFA\u56DE\u590D\u8349\u7A3F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+        return false;
+      }
+      const opened = await openDraftById(createRes.data.draftId);
+      if (opened) {
+        store.setActiveDraftCount?.(Number(store.getSnapshot().bootstrap?.activeDraftCount ?? 0) + 1);
+      }
+      return opened;
+    } finally {
+      creatingDraftRef.current = false;
     }
-    await openDraftById(createRes.data.draftId);
   }, [openDraftById, store]);
   const handleCreateCommitmentFromMessage = React24.useCallback(async (msg) => {
     const res = await store.apiFetch("/commitments", {

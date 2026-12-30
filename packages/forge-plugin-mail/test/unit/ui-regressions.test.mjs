@@ -6133,6 +6133,16 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     assert.equal(renderer.root.findByProps({ 'aria-label': '快速回复草稿输入' }).props.value, '');
     await act(async () => { renderer.unmount(); renderer = null; });
 
+    // Reader keeps input text when onQuickReplyDraft returns false (e.g., compose busy or API error)
+    await act(async () => { renderer = renderReader({ onQuickReplyDraft: async () => false }); await settle(); });
+    await act(async () => { renderer.root.findByProps({ 'aria-label': '快速回复草稿输入' }).props.onChange({ target: { value: '保留未创建成功的草稿' } }); });
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'fmail-quick-reply-bar' }).props.onSubmit({ preventDefault() {} });
+      await settle();
+    });
+    assert.equal(renderer.root.findByProps({ 'aria-label': '快速回复草稿输入' }).props.value, '保留未创建成功的草稿');
+    await act(async () => { renderer.unmount(); renderer = null; });
+
     await act(async () => { renderer = renderReader({ readOnly: true }); await settle(); });
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-quick-reply-bar' }).length, 0);
     await act(async () => { renderer.unmount(); renderer = null; });
@@ -6189,6 +6199,46 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     assert.equal(searchClosed, true);
     await act(async () => { renderer.unmount(); renderer = null; });
 
+    // GlobalSearchModal blocks handoff when detail returns non-clean spamState
+    let spamHandoff = null;
+    const spamSearchStore = {
+      apiFetch: async (path) => {
+        if (path.startsWith('/search?')) {
+          return {
+            ok: true, status: 200,
+            data: {
+              engine: 'fts',
+              mail: [{ id: 'm_gs_spam', folderId: '1', subject: '疑似垃圾', from: { name: 'X', email: addr('x') }, snippet: '异常', priority: 'P2', hasAttachment: false, direction: 'inbound', receivedAt: '2026-12-30T08:00:00.000Z' }],
+              todos: [],
+              knowledge: [],
+            },
+          };
+        }
+        if (path === '/messages/m_gs_spam') {
+          return { ok: true, status: 200, data: { ...baseMsg, id: 'm_gs_spam', spamState: 'spam' } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.GlobalSearchModal, {
+        open: true,
+        store: spamSearchStore,
+        initialQuery: '异常',
+        onClose() {},
+        onOpenMessage() {},
+        onOpenTodos() {},
+        onOpenKnowledge() {},
+        onHandoffToChat: (msg) => { spamHandoff = msg; },
+      }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 260)); });
+    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
+    assert.equal(spamHandoff, null);
+    assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('不可交给小原'));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
     // 3. TodayWorkbench: focus message 交给小原 + collapsible 今日待阅来信
     let todayHandoff = null;
     const todayStore = {
@@ -6235,7 +6285,7 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
       await settle();
     });
     const unreadFallbackEl = renderer.root.findByProps({ 'data-testid': 'fmail-today-fallback-unread' });
-    assert.ok(treeText(unreadFallbackEl).includes('今日待阅来信（1）'));
+    assert.ok(treeText(unreadFallbackEl).includes('收件箱待阅来信（1）'));
     assert.ok(treeText(unreadFallbackEl).includes('待阅周报'));
     await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
     assert.equal(todayHandoff?.id, 'm_foc_1');

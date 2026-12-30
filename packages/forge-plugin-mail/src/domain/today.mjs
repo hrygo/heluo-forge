@@ -117,11 +117,13 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
             COALESCE(t.priority, 'P2') AS priority,
             COALESCE(t.triage_state, 'open') AS triageState
      FROM mail_message m
+     LEFT JOIN mail_folder f ON f.account_id = m.account_id AND f.folder_id = m.folder_id
      LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
      WHERE m.account_id = ?
        AND m.spam_state = 'clean'
        AND m.direction = 'inbound'
        AND m.is_read = 0
+       AND (f.role = 'inbox' OR f.folder_id IS NULL)
        AND COALESCE(t.triage_state, 'open') = 'open'
      ORDER BY CASE COALESCE(t.priority, 'P2') WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 ELSE 2 END,
               m.received_at DESC
