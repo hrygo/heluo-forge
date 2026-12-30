@@ -41,6 +41,7 @@ export async function handleMailboxRoutes({
   db,
   accountId,
   transport,
+  localOnly = false,
   attachmentStore = null,
   bodyPrefetcher = null,
   syncAccountMailbox,
@@ -475,20 +476,33 @@ export async function handleMailboxRoutes({
     } catch {
       webmailOrigin = '';
     }
-    const hydration = await hydrateMessageBodyIfNeeded({
-      db,
-      accountId,
-      row,
-      transport,
-      webmailOrigin,
-      forceAddressCheck: needsAddressRepair,
-      forceRichUpgrade: true,
-      errorPolicy: 'interactive',
-      onRemoteDeleted: (acct, mid) => bodyPrefetcher?.markRemoteDeleted?.(acct, mid),
-      clock,
-    });
-    row = hydration.row ?? row;
-    const { bodyHydrated, bodyUnavailableReason, remoteDeleted } = hydration;
+    const needsBody = row.body_html_sanitized === null && row.body_text === null;
+    const isRowRemoteDeleted = typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '';
+    let bodyHydrated = row.body_html_sanitized !== null || row.body_text !== null;
+    let bodyUnavailableReason = null;
+    let remoteDeleted = isRowRemoteDeleted;
+    if (localOnly) {
+      if (needsBody) {
+        bodyUnavailableReason = isRowRemoteDeleted ? 'remote_deleted' : 'offline_uncached';
+      }
+    } else {
+      const hydration = await hydrateMessageBodyIfNeeded({
+        db,
+        accountId,
+        row,
+        transport,
+        webmailOrigin,
+        forceAddressCheck: needsAddressRepair,
+        forceRichUpgrade: true,
+        errorPolicy: 'interactive',
+        onRemoteDeleted: (acct, mid) => bodyPrefetcher?.markRemoteDeleted?.(acct, mid),
+        clock,
+      });
+      row = hydration.row ?? row;
+      bodyHydrated = hydration.bodyHydrated;
+      bodyUnavailableReason = hydration.bodyUnavailableReason;
+      remoteDeleted = hydration.remoteDeleted;
+    }
 
     if (row.body_html_sanitized) {
       if (row.spam_state !== 'clean') {
@@ -538,11 +552,11 @@ export async function handleMailboxRoutes({
         kind: 'text',
         text: row.body_text !== null
           ? row.body_text
-          : (bodyUnavailableReason === 'remote_deleted' ? (row.snippet ?? '') : ''),
+          : ((bodyUnavailableReason === 'remote_deleted' || bodyUnavailableReason === 'offline_uncached') ? (row.snippet ?? '') : ''),
       };
     const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
     const isRemoteDeleted = remoteDeleted || (typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '');
-    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0 && !isRemoteDeleted) {
+    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0 && !isRemoteDeleted && !localOnly) {
       attachmentStore.scheduleRegisterMessageAttachments({
         accountId,
         messageId: row.message_id,

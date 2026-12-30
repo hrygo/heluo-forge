@@ -166,12 +166,35 @@ export function createMailStore(
       const code = typeof errObj?.code === 'string' ? errObj.code : 'TRANSPORT_UNAVAILABLE';
       const details = errObj?.details && typeof errObj.details === 'object' ? errObj.details : undefined;
       if (code === 'IAM_DENIED') {
-        emit({ iamDenied: true, linkedContext: null, rightPaneTarget: null });
+        emit({
+          iamDenied: true,
+          linkedContext: null,
+          rightPaneTarget: null,
+          ...(snapshot.bootstrap
+            ? {
+              bootstrap: {
+                ...snapshot.bootstrap,
+                bound: false,
+                localReadOnly: false,
+                account: null,
+              },
+            }
+            : {}),
+        });
       } else if (code === 'SESSION_EXPIRED' && snapshot.bootstrap) {
         emit({
           bootstrap: {
             ...snapshot.bootstrap,
             bound: false,
+            localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
+            capabilities: {
+              ...snapshot.bootstrap.capabilities,
+              supportsSentLookup: false,
+              supportsOab: false,
+              supportsReadState: false,
+              supportsAttachmentDownload: false,
+              supportsRecall: false,
+            },
             auth: {
               ...snapshot.bootstrap.auth,
               state: 'needs-login',
@@ -185,12 +208,27 @@ export function createMailStore(
           reason === 'account-mismatch'
           || reason === 'email-unmapped'
           || reason === 'config-missing'
-          || reason === 'transport-unavailable'
         ) {
           emit({
             bootstrap: {
               ...snapshot.bootstrap,
               bound: false,
+              localReadOnly: false,
+              account: null,
+              auth: {
+                ...snapshot.bootstrap.auth,
+                state: 'unavailable',
+                reason,
+                lastVerifiedAt: null,
+              },
+            },
+          });
+        } else if (reason === 'transport-unavailable') {
+          emit({
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
               auth: {
                 ...snapshot.bootstrap.auth,
                 state: 'unavailable',
@@ -210,6 +248,7 @@ export function createMailStore(
             bootstrap: {
               ...snapshot.bootstrap,
               bound: false,
+              localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
               auth: {
                 ...snapshot.bootstrap.auth,
                 state: 'needs-login',
@@ -250,11 +289,18 @@ export function createMailStore(
       body: JSON.stringify(body),
     });
     if (res.ok && snapshot.bootstrap) {
+      const nextAuth = res.data.auth;
+      const isHardUnavailable = nextAuth.state === 'unavailable' && nextAuth.reason !== 'transport-unavailable';
+      const nextLocalReadOnly = nextAuth.state === 'connected'
+        ? false
+        : (isHardUnavailable ? false : Boolean(snapshot.bootstrap.localReadOnly || snapshot.bootstrap.bound));
       emit({
         bootstrap: {
           ...snapshot.bootstrap,
-          bound: res.data.auth.state === 'connected',
-          auth: res.data.auth,
+          bound: nextAuth.state === 'connected',
+          localReadOnly: nextLocalReadOnly,
+          ...(isHardUnavailable ? { account: null } : {}),
+          auth: nextAuth,
         },
       });
     } else {

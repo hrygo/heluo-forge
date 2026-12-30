@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
 | 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
-| 版本 | V1.2.0 |
+| 版本 | V1.3.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -14,8 +14,8 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 确认人 | 项目负责人（当前用户） |
-| 确认日期 | 2026-12-25 |
-| 确认事项 | 确定采用随员工包交付（`HELUO_RELEASE_CONFIG` 存固定 `webmailUrl` 与 `emailDomain`）、`auth-frame` 壳内隔离登录窗（预填锁定用户名 + 官方页输密码与首登 2FA）、零密码留存 + 低频定期只读 `ping` 保活，以及方案 P2（壳取票 + Host 受控层经 `ctx.credentials` 持会话与发请求）；邮箱绑定取自 IAM UserInfo 的 `email` 映射，`principal.subject` 仅作主体标识（不假定其等于工号或邮箱 local-part） |
+| 确认日期 | 2026-12-30 |
+| 确认事项 | 确定采用随员工包交付（`HELUO_RELEASE_CONFIG` 存固定 `webmailUrl` 与 `emailDomain`）、`auth-frame` 壳内隔离登录窗（预填锁定用户名 + 官方页输密码与首登 2FA）、零密码留存 + 低频定期只读 `ping` 保活，以及方案 P2（壳取票 + Host 受控层经 `ctx.credentials` 持会话与发请求）；邮箱绑定取自 IAM UserInfo 的 `email` 映射，`principal.subject` 仅作主体标识（不假定其等于工号或邮箱 local-part）；确认 #1442 本地只读工作台降级契约（在 IAM 实时有效且本机存在匹配当前主体的活跃 `account_binding` 时，Coremail 会话过期或离线通道不可用期间放行受控本地只读路由与已缓存 `ready` 附件原生打开，严格禁止远端写/同步/外图与切号泄漏） |
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳登录桥、企业配置契约与 M2 实网会话层 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
@@ -330,7 +330,7 @@ flowchart LR
 2. **发起连接**：点击主按钮后立即禁用并进入等待态，调用 `POST /auth/start` 进入 `authorizing`。页面提示「已打开登录窗口」，用简短步骤说明输入密码、完成首登 2FA、返回后自动进入邮箱，并只保留「取消」操作。桌面壳沿用 `auth-frame.mjs` 的隔离登录窗、可信 Origin 顶栏和取消按钮，用户名已锁定为 `auth.email`；同一 `accountHash` 重复点击复用单飞 attempt，不叠窗。用户点击窗口取消或「取消」后回到连接页，弱提示「已取消登录」并把焦点还给主按钮，不使用红色错误态。
 3. **连接成功**：桌面壳判定登录完成后自动关闭并交回 Host；Host 完成归属反核、验活与加密落盘后置 `connected`。Client 在 `authorizing` 期间每 `1s` 拉取 `GET /bootstrap`（最多覆盖 300s 窗口，页面隐藏时暂停，回来可见时立即补拉一次）；看到 `connected` 后直接加载文件夹与收件箱，不要求手动刷新。以 `role="status"` 播报「企业邮箱已连接」并把焦点移到主面板标题。可访问的文件夹/选中邮件只有内存中的非敏感 ID 会被保留用于恢复，否则回落到收件箱。
 4. **再次进入（已连接）**：`GET /bootstrap` 返回前只显示「正在恢复邮箱连接…」骨架，不闪登录页；返回 `connected` 后直接呈现上次文件夹或收件箱。不会自动打开登录窗，也不重复展示首次连接页。
-5. **会话过期与静默续期失败**：任一邮件请求返回 `SESSION_EXPIRED`，或保活遇到 `api-rejected` 而隐藏窗返回 `AUTH_INTERACTIVE_REQUIRED`，Host 置 `needs-login(session-expired)` 并清空内存会话句柄。Client 先清空正文内存视图，再在主面板顶部显示非模态横幅「邮箱连接已过期，重新验证后继续。」及主按钮「重新验证」；不弹全局 toast、系统通知或自动登录窗。当前文件夹/邮件只保留内存中的 ID，重验成功后仍可访问则恢复；本地草稿与设置不丢。
+5. **会话过期、离线与本机只读降级（`localReadOnly`）**：任一邮件请求返回 `SESSION_EXPIRED`，或保活遇到 `api-rejected` 而隐藏窗返回 `AUTH_INTERACTIVE_REQUIRED`，Host 置 `needs-login(session-expired)` 并清空内存会话句柄。当且仅当 **同时满足** ① 实时 `ctx.iam` 校验通过、② 本机 SQLite 已存在匹配当前主体的活跃 `account_binding`（`active = 1` 且 `employee_scope`、`mailbox_email` 均一致）、③ `auth.state !== 'connected'` 且不属于 `account-mismatch` / `config-missing` / `email-unmapped` 阻断态时，`GET /bootstrap` 置 `bound = false`、`localReadOnly = true`，并仅放行白名单内的本地只读端点（`/folders`、`/messages`、`/messages/:id`、`/messages/:id/thread`、`/search`、`/messages/:id/attachments`、`ready` 附件的 `/download`/`/preview`/`/open`/`/reveal`/`/save-as`/`/archive` 及本地只读台账查询），Host 侧注入仅保留本地原生文件动作的受控传输代理，严禁发起任何远端 Coremail 请求、后台附件拉取、外图代理或写操作（`POST /sync`、`read-state`、`batch`、草稿/发信、撤回、`prepare`、`cache/clear` 等一律返回 `409 MAIL_NOT_BOUND`）；未缓存正文返回 `bodyUnavailableReason = 'offline_uncached'`，未缓存附件拒绝下载并返回 `503 TRANSPORT_UNAVAILABLE`（`reason = 'offline-attachment-not-cached'`）。Client 保留当前账号的工作台视图，在顶部显示非模态横幅「邮箱连接已过期，当前处于本机只读模式（可查阅已缓存邮件与附件），重新验证后恢复同步与收发。」及主按钮「重新验证」，禁用全部写/同步/回复/外部图片操作；不弹全局 toast、系统通知或自动登录窗；重验成功后无缝恢复完整收发能力。若发生 `IAM_DENIED`、IAM 主体切换、`account-mismatch` 或首次未绑定账号，Client 必须立即清空全部正文、列表、草稿内存视图与检索记录并回退连接引导页。
 6. **失败与不可用**：按 §8.4 呈现对应文案，并保留回到连接页的路径。`cancelled`、`timeout`、`network` 与 `needs-login/transport-unavailable` 可点击「重试」重新发起登录（`POST /auth/start`）；`account-mismatch` 提供「重新登录企业邮箱」显式重试入口，`email-unmapped`、`config-missing` 不提供会反复失败的登录按钮，只提示联系管理员或稍后重试；`unavailable/transport-unavailable` 的「重试状态」只重取状态（`GET /bootstrap`），不发起登录。`IAM_DENIED` 由 DSH 全局身份登录处理：邮件面板清空正文并显示「请先登录企业账号」，不显示企业邮箱登录按钮；重新完成 IAM 登录后重新读取 `bootstrap`。
 7. **设置页与可发现性**：`settings.section` 的「邮箱连接」卡片与主面板共享同一状态，展示 `auth.email`、当前状态与 `lastVerifiedAt` 的本地时间；可操作状态只给与主面板相同的一个主按钮，`connected` 时仅提供显式「重新验证」（`POST /auth/start {revalidate:true}`）入口，不提供切换账号或配置密码/域名。连接成功后不新增全局导航入口；仅当宿主支持 `sidebar.panellist.trailing` 时，在需重新验证时显示非交互的「需验证」提示，其余沿用未读计数规则（未知不显示 0）。
 

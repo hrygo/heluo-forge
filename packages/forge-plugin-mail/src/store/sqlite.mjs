@@ -212,6 +212,24 @@ function backfillFtsIfEmpty(db) {
 }
 
 /**
+ * Read-only check verifying an active local `account_binding` exists for the exact
+ * `(accountId, employeeScope, mailboxEmail)` tuple without mutating the database.
+ */
+export function hasActiveLocalBinding(db, { accountId, employeeScope, mailboxEmail }) {
+  if (!db || !accountId || !employeeScope || !mailboxEmail) return false;
+  const normalizedEmail = String(mailboxEmail).trim().toLowerCase();
+  const row = db.prepare(
+    'SELECT employee_scope, mailbox_email, active FROM account_binding WHERE account_id = ?',
+  ).get(accountId);
+  return Boolean(
+    row
+    && row.active === 1
+    && row.employee_scope === employeeScope
+    && row.mailbox_email === normalizedEmail,
+  );
+}
+
+/**
  * Atomically ensure an `account_binding`, its default `ready` empty protected
  * recipient policy (`version = 1`), and default `mail_settings` row.
  */

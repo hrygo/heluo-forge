@@ -409,6 +409,12 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
 
   const auth = snap.bootstrap?.auth ?? null;
   const isConnected = !snap.iamDenied && auth?.state === 'connected';
+  const isLocalReadOnly = !snap.iamDenied
+    && !isConnected
+    && snap.bootstrap?.localReadOnly === true
+    && !(auth?.state === 'unavailable' && auth.reason !== 'transport-unavailable');
+  const canBrowseLocal = isConnected || isLocalReadOnly;
+  const currentAccountId = snap.bootstrap?.account?.accountId ?? null;
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
@@ -447,13 +453,22 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const sessionJobIdsRef = React.useRef<Set<string>>(new Set());
   const jobsRef = React.useRef<SendJobSnapshot[]>(jobs);
   jobsRef.current = jobs;
+  const prevAccountIdRef = React.useRef<string | null>(null);
+  const loadedAccountIdRef = React.useRef<string | null>(null);
 
-  // Clear in-memory message body & workspace lists when session expires or IAM is denied.
+  // Clear in-memory message body & workspace lists on IAM denial, account mismatch,
+  // principal switch, or unbound state. Same-account `localReadOnly` degradation keeps
+  // cached mail visible while clearing mutating/transient UI controls.
   React.useEffect(() => {
-    if (!isConnected) {
+    const prevAcct = prevAccountIdRef.current;
+    const switchedAccount = prevAcct !== null && currentAccountId !== null && prevAcct !== currentAccountId;
+    prevAccountIdRef.current = currentAccountId;
+
+    if (!canBrowseLocal || switchedAccount) {
       detailReqIdRef.current += 1;
       listReqIdRef.current += 1;
       sessionJobIdsRef.current.clear();
+      loadedAccountIdRef.current = null;
       setSelectedId(null);
       setDetail(null);
       setMessages([]);
@@ -466,12 +481,17 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setUndoState(null);
       setHandoffConfirmState(null);
       clearRecentGlobalSearches();
+    } else if (isLocalReadOnly) {
+      setSelectedBatchIds([]);
+      setUndoState(null);
+      setHandoffConfirmState(null);
+      setActiveTabState((prev) => (prev === 'mail' ? prev : 'mail'));
     }
-    if (snap.iamDenied) {
+    if (snap.iamDenied || auth?.reason === 'account-mismatch') {
       setComposeDraft(null);
       clearRecentGlobalSearches();
     }
-  }, [isConnected, snap.iamDenied]);
+  }, [auth?.reason, canBrowseLocal, currentAccountId, isLocalReadOnly, snap.iamDenied]);
 
   // Focus & screen-reader announcements on auth state transitions (040K §8.3).
   React.useEffect(() => {
@@ -661,14 +681,20 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [loadFolderMessages, mergeActiveJobsFromServer, store]);
 
   React.useEffect(() => {
-    if (!isConnected) {
+    if (!canBrowseLocal) {
       autoSyncRef.current = false;
+      loadedAccountIdRef.current = null;
+      return undefined;
+    }
+    if (loadedAccountIdRef.current === currentAccountId && currentAccountId !== null && !isConnected) {
       return undefined;
     }
     let cancelled = false;
     void (async () => {
       const folderCount = await loadMailbox();
-      if (cancelled || folderCount !== 0 || autoSyncRef.current) return;
+      if (cancelled) return;
+      loadedAccountIdRef.current = currentAccountId;
+      if (!isConnected || folderCount !== 0 || autoSyncRef.current) return;
       autoSyncRef.current = true;
       const syncRes = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (cancelled) return;
@@ -686,7 +712,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     return () => {
       cancelled = true;
     };
-  }, [isConnected, loadMailbox, store]);
+  }, [canBrowseLocal, currentAccountId, isConnected, loadMailbox, store]);
 
   const toggleReadState = React.useCallback(async (id: string, nextIsRead: boolean, silent = false) => {
     if (!supportsReadState || !isConnected) return;
@@ -735,7 +761,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       if (res.ok) {
         setDetail(res.data);
         setThreadItems([]);
-        if (supportsReadState && !res.data.isRead && res.data.spamState !== 'spam') {
+        if (isConnected && supportsReadState && !res.data.isRead && res.data.spamState !== 'spam') {
           void toggleReadState(id, true, true);
         }
         if (res.data.threadId) {
@@ -762,7 +788,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     } finally {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
-  }, [store, supportsReadState, toggleReadState]);
+  }, [isConnected, store, supportsReadState, toggleReadState]);
 
   const clearFilters = React.useCallback(() => {
     setSearchInput('');
@@ -1139,7 +1165,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [loadFolderMessages]);
 
   const loadMoreMessages = React.useCallback(async () => {
-    if (loadingMoreRef.current || !isConnected) return;
+    if (loadingMoreRef.current || !canBrowseLocal) return;
     const folderId = activeFolderIdRef.current;
     if (!folderId) return;
     const reqId = listReqIdRef.current;
@@ -1161,7 +1187,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       const currentFolder = foldersRef.current.find((f) => f.id === folderId);
       const serverCursor = currentFolder?.syncCursor;
 
-      if (remaining > 0 && !activeFiltering && serverCursor && !syncingRef.current) {
+      if (isConnected && remaining > 0 && !activeFiltering && serverCursor && !syncingRef.current) {
         syncingRef.current = true;
         try {
           const syncRes = await store.apiFetch('/sync', {
@@ -1191,7 +1217,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [isConnected, loadFolderMessages, store]);
+  }, [canBrowseLocal, isConnected, loadFolderMessages, store]);
 
   const handleTrustImageSender = React.useCallback(async (senderEmail: string) => {
     const clean = senderEmail.trim().toLowerCase();
@@ -1256,7 +1282,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [store]);
 
   React.useEffect(() => {
-    if (!isConnected || !detail?.id || detail.spamState !== 'clean') {
+    if (!canBrowseLocal || !detail?.id || detail.spamState !== 'clean') {
       setBriefingInsight(null);
       setEntityShelf({ entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
       return undefined;
@@ -1280,7 +1306,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     return () => {
       cancelled = true;
     };
-  }, [detail?.id, detail?.spamState, isConnected, store]);
+  }, [canBrowseLocal, detail?.id, detail?.spamState, store]);
 
   const handleLookupEntity = React.useCallback(async (entity: MailSafeEntity): Promise<Record<string, unknown> | null> => {
     if (!detail?.id) return null;
@@ -1454,7 +1480,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   React.useEffect(() => {
     if (
       !panelActive
-      || !isConnected
+      || !canBrowseLocal
       || composeDraft
       || draftsOpen
       || briefingOpen
@@ -1494,7 +1520,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       }
 
       const key = event.key.toLowerCase();
-      if (key === 'c') {
+      if (key === 'c' && isConnected) {
         event.preventDefault();
         void openDraftFor('new');
         return;
@@ -1511,16 +1537,16 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         const idx = messages.findIndex((m) => m.id === selectedId);
         const next = messages[Math.max(0, (idx < 0 ? 1 : idx) - 1)];
         if (next) void openMessage(next.id);
-      } else if (key === 'u' && detail && supportsReadState) {
+      } else if (key === 'u' && isConnected && detail && supportsReadState) {
         event.preventDefault();
         void toggleReadState(detail.id, !detail.isRead, false);
-      } else if (key === 'r' && detail && detail.spamState !== 'spam') {
+      } else if (key === 'r' && isConnected && detail && detail.spamState !== 'spam') {
         event.preventDefault();
         void openDraftFor('reply', detail.id);
-      } else if (key === 'a' && detail && detail.spamState !== 'spam') {
+      } else if (key === 'a' && isConnected && detail && detail.spamState !== 'spam') {
         event.preventDefault();
         void openDraftFor('reply_all', detail.id);
-      } else if (key === 'f' && detail && detail.spamState !== 'spam') {
+      } else if (key === 'f' && isConnected && detail && detail.spamState !== 'spam') {
         event.preventDefault();
         void openDraftFor('forward', detail.id);
       }
@@ -1530,6 +1556,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   }, [
     activeTab,
     briefingOpen,
+    canBrowseLocal,
     composeDraft,
     detail,
     draftsOpen,
@@ -1570,7 +1597,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   // Keep the workspace mounted whenever a local draft is open so a re-auth /
   // authorizing transition can never discard unsaved text.
   const keepWorkspaceForDraft = Boolean(composeDraft);
-  if ((!isConnected && !isExpired && !keepWorkspaceForDraft) || (isExpired && !keepWorkspaceForDraft && messages.length === 0)) {
+  if (!canBrowseLocal && !keepWorkspaceForDraft) {
     return (
       <ConnectCard
         initialized
@@ -1590,10 +1617,21 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
   const banners: BannerItem[] = [];
   if (!isConnected) {
+    const bannerMessage = isLocalReadOnly
+      ? (
+        <span data-testid="fmail-local-readonly-banner">
+          {auth?.state === 'authorizing'
+            ? '已打开登录窗口，请在官方页面完成验证（验证期间可继续只读浏览本机邮件）。'
+            : isExpired
+              ? '邮箱连接已过期，当前处于本机只读模式（可查阅已缓存邮件与附件），重新验证后恢复同步与收发。'
+              : `${authCopy.text} 当前处于本机只读模式，可查阅已缓存邮件与附件。`}
+        </span>
+      )
+      : authCopy.text;
     banners.push({
       id: 'auth-status',
       level: 'p1',
-      message: authCopy.text,
+      message: bannerMessage,
       action: auth?.state === 'authorizing' ? (
         <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
           取消
@@ -1681,27 +1719,27 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
           ) : null}
           {isConnected ? (
-            <>
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-toolbar"
-                aria-label="晨报摘要"
-                title="晨报摘要"
-                onClick={() => setBriefingOpen(true)}
-              >
-                <IconBriefing size={14} />
-                <span>晨报</span>
-              </button>
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
-                aria-label="全局检索"
-                title="全局检索（⇧⌘F / Ctrl+Shift+F）"
-                onClick={() => setGlobalSearchOpen(true)}
-              >
-                <IconSearch size={14} />
-              </button>
-            </>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-toolbar"
+              aria-label="晨报摘要"
+              title="晨报摘要"
+              onClick={() => setBriefingOpen(true)}
+            >
+              <IconBriefing size={14} />
+              <span>晨报</span>
+            </button>
+          ) : null}
+          {canBrowseLocal ? (
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+              aria-label="全局检索"
+              title="全局检索（⇧⌘F / Ctrl+Shift+F）"
+              onClick={() => setGlobalSearchOpen(true)}
+            >
+              <IconSearch size={14} />
+            </button>
           ) : null}
           <button
             type="button"
@@ -1733,7 +1771,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
             aria-label="快捷键说明"
             title="快捷键说明（?）"
-            disabled={!isConnected}
+            disabled={!canBrowseLocal}
             onClick={() => setShortcutsOpen(true)}
           >
             <IconKeyboard size={15} />
@@ -1835,7 +1873,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               ) : null}
             </div>
           ) : null}
-          {isConnected ? (
+          {canBrowseLocal ? (
             <div className="fmail-list-toolbar" role="search" aria-label="邮件筛选">
               <div className="fmail-search-row">
                 <div className="fmail-search-box">
@@ -2119,13 +2157,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             activeFolderRole={activeFolder?.role}
             searchQuery={debouncedQuery}
             onSelect={(id) => void openMessage(id)}
-            supportsReadState={supportsReadState}
+            supportsReadState={isConnected && supportsReadState}
             togglingRead={togglingRead}
-            onToggleRead={(item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false)}
+            onToggleRead={isConnected ? ((item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false)) : undefined}
             selectedBatchIds={selectedBatchIds}
-            onToggleBatchId={handleToggleBatchId}
+            onToggleBatchId={isConnected ? handleToggleBatchId : undefined}
             onClearBatch={() => setSelectedBatchIds([])}
-            onBatchAction={(action) => void handleBatchAction(action)}
+            onBatchAction={isConnected ? ((action) => void handleBatchAction(action)) : undefined}
             batchBusy={batchBusy}
             loading={loadingList}
             totalCount={displayFolderTotal}
@@ -2134,7 +2172,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onLoadMore={() => void loadMoreMessages()}
             hasActiveFilter={hasActiveFilter}
             onClearFilters={clearFilters}
-            onSync={() => void handleSync()}
+            onSync={isConnected ? (() => void handleSync()) : undefined}
             syncing={syncing}
             connected={isConnected}
             unreadReconcileBanner={
@@ -2181,42 +2219,43 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             store={store}
             message={detail}
             loading={loadingDetail}
+            readOnly={isLocalReadOnly}
             folderEmpty={!loadingList && messages.length === 0}
-            supportsReadState={supportsReadState}
-            supportsAttachmentDownload={supportsAttachmentDownload}
+            supportsReadState={isConnected && supportsReadState}
+            supportsAttachmentDownload={isConnected && supportsAttachmentDownload}
             supportsNativeFileActions={supportsNativeFileActions}
-            supportsRecall={supportsRecall}
+            supportsRecall={isConnected && supportsRecall}
             trustedImageSenders={trustedImageSenders}
-            onTrustImageSender={(email) => void handleTrustImageSender(email)}
+            onTrustImageSender={isConnected ? ((email) => void handleTrustImageSender(email)) : undefined}
             togglingRead={togglingRead}
-            onToggleRead={(msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)}
+            onToggleRead={isConnected ? ((msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false)) : undefined}
             onRecallUpdated={(recall) => {
               setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
             }}
             triageBusy={triageBusy}
-            onUpdateTriage={(msg, state) => void handleUpdateTriage(msg, state)}
-            onSnoozePreset={(msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso)}
-            onCreateTodo={(msg) => void handleCreateTodoFromMessage(msg)}
-            onCreateKnowledge={(msg) => void handleCreateKnowledgeFromMessage(msg)}
-            onCreateCommitment={(msg) => void handleCreateCommitmentFromMessage(msg)}
+            onUpdateTriage={isConnected ? ((msg, state) => void handleUpdateTriage(msg, state)) : undefined}
+            onSnoozePreset={isConnected ? ((msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso)) : undefined}
+            onCreateTodo={isConnected ? ((msg) => void handleCreateTodoFromMessage(msg)) : undefined}
+            onCreateKnowledge={isConnected ? ((msg) => void handleCreateKnowledgeFromMessage(msg)) : undefined}
+            onCreateCommitment={isConnected ? ((msg) => void handleCreateCommitmentFromMessage(msg)) : undefined}
             briefingInsight={briefingInsight}
-            onOpenBriefing={() => setBriefingOpen(true)}
+            onOpenBriefing={isConnected ? (() => setBriefingOpen(true)) : undefined}
             senderDomain={entityShelf.senderDomain}
             entities={entityShelf.entities}
             entitiesTruncated={entityShelf.truncated}
             peerAvailability={entityShelf.peers}
-            onLookupEntity={handleLookupEntity}
-            onInsertEntityFactDraft={(msg, text) => void handleInsertEntityFactDraft(msg, text)}
+            onLookupEntity={isConnected ? handleLookupEntity : undefined}
+            onInsertEntityFactDraft={isConnected ? ((msg, text) => void handleInsertEntityFactDraft(msg, text)) : undefined}
             onOpenPeerPanel={(panelId) => {
               store.openPeerPanel?.(panelId);
             }}
             undoVisible={Boolean(undoState && detail && undoState.messageId === detail.id)}
             undoLabel={undoState?.label}
-            onUndoTriage={(msg) => void handleUndoTriage(msg)}
+            onUndoTriage={isConnected ? ((msg) => void handleUndoTriage(msg)) : undefined}
             threadItems={threadItems}
             onSelectThreadMessage={(id) => void openMessage(id)}
             handoffBusy={handoffBusy}
-            onHandoffToChat={(msg) => void handleHandoffToChat(msg, false)}
+            onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
             hasPrev={hasPrevMessage}
             hasNext={hasNextMessage}
             onPrev={hasPrevMessage ? () => {

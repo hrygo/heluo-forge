@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040H |
 | 文档名称 | 模块 8：Stage 1（V1.0）基础邮件闭环实施合同 |
-| 版本 | V1.4.0 |
+| 版本 | V1.5.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -154,7 +154,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 | Method & path | 请求 / 响应关键字段 | 约束 |
 | --- | --- | --- |
-| `GET /bootstrap` | → `{account,bound,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities:{supportsFolderRole,supportsSentLookup,supportsOab,supportsReadState,supportsNativeFileActions},settings,sync,unreadCount,activeDraftCount}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`auth.state` 为 `needs-login`/`authorizing`/`connected`/`unavailable`，不含任何凭据；`unreadCount` 为当前已连接账号收件箱未读合计数（未知或未连接时为 `null`）；`activeDraftCount` 为当前账号未锁定活跃本地草稿数（未连接时为 `0`）；Client 首次响应前只在本地渲染 `checking` 骨架 |
+| `GET /bootstrap` | → `{account,bound,localReadOnly,auth:{state,email,reason?,lastVerifiedAt?},transport:{available,reason?},capabilities:{supportsFolderRole,supportsSentLookup,supportsOab,supportsReadState,supportsAttachmentDownload,supportsNativeFileActions,supportsRecall},settings,sync,unreadCount,activeDraftCount}` | 只读；未连接也返回 200。`bound` 保留且恒等于 `auth.state === 'connected'`；`localReadOnly` 仅在 IAM 实时有效、本机存在匹配主体的活跃 `account_binding`、且处于 `needs-login` / `authorizing` / `unavailable(transport-unavailable)` 时为 `true`（`account-mismatch`、`config-missing`、`email-unmapped` 或首次未绑定恒为 `false`）；`localReadOnly = true` 时 Host 仅放行本地只读路由与已落盘 `ready` 附件读取/原生文件动作，严禁远端网络请求与任何写操作，且 `capabilities` 仅保留本地能力（`supportsReadState`/`supportsAttachmentDownload`/`supportsRecall`/`supportsOab`/`supportsSentLookup` 恒为 `false`）；`unreadCount` 在已连接或 `localReadOnly` 时返回本地/收件箱未读数（否则 `null`）；`activeDraftCount` 在已连接或 `localReadOnly` 时返回活跃本地草稿数（否则 `0`）；Client 首次响应前只在本地渲染 `checking` 骨架 |
 | `POST /auth/start` | `{revalidate?: boolean}` → `202 {auth}`（`state:'authorizing'`）；已连接默认返回 `200 {auth}`，`revalidate: true` 时重新进入 `authorizing` | 仅 IAM 主体当前唯一账号；从 `needs-login`、`unavailable(account-mismatch)` 或显式 `connected + revalidate:true` 发起，已有 `authorizing` 复用同一单飞 attempt 不叠窗；其他 `unavailable` 返回 `409 MAIL_NOT_BOUND`，Client 不应对其提供登录按钮 |
 | `POST /auth/cancel` | `{}` → `200 {auth}` | 幂等取消当前 `authorizing` attempt；仅影响当前 IAM 主体的连接，不改变 `needs-login`/`connected` 的已落盘会话 |
 | `POST /sync` | `{folderId?,cursor?}` → `{started,syncToken,folderCount,messageCount,nextCursor?,updatedAt}` | 每账号单在途；传入 `cursor` 时必须同时提供 `folderId`，用于增量翻页拉取服务端更早邮件并更新 `mail_folder.sync_cursor`；不替代读取授权 |

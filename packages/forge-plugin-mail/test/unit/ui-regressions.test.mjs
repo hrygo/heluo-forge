@@ -4584,3 +4584,205 @@ test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+test('issue #1442 UI: localReadOnly keeps same-account workspace mounted, disables writes/remote images, skips sync on offline start, and wipes on IAM loss/mismatch/switch', async () => {
+  const listeners = new Set();
+  const emit = () => { for (const fn of listeners) fn(); };
+  let remoteImgFetches = 0;
+  const ui = loadUiClient(null, {
+    fetch: async () => {
+      remoteImgFetches += 1;
+      return { ok: false, status: 409, headers: { get: () => 'application/json' }, json: async () => ({ error: { code: 'MAIL_NOT_BOUND' } }) };
+    },
+  });
+
+  const baseMsg = {
+    id: 'm_ro_1',
+    folderId: '1',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Alice', email: addr('alice') },
+    to: [addr('owner')],
+    cc: [],
+    subject: 'Offline readable',
+    snippet: 'Offline snippet',
+    receivedAt: '2026-12-30T00:00:00.000Z',
+    hasAttachment: true,
+    hasHtml: false,
+  };
+  const baseDetail = {
+    ...baseMsg,
+    bodyView: { kind: 'text', text: 'Offline snippet' },
+    bodyUnavailableReason: 'offline_uncached',
+    attachments: [{
+      id: 'r1',
+      fileName: 'local.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 1024,
+      isInline: false,
+      kind: 'attachment',
+      cache: { status: 'ready', receivedBytes: 1024, totalBytes: 1024, byteSize: 1024, sniffedMime: 'application/pdf', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+    }],
+  };
+
+  let snapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      account: { accountId: 'acc_ro_1', email: addr('owner') },
+      bound: true,
+      localReadOnly: false,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false, supportsReadState: true, supportsAttachmentDownload: true, supportsNativeFileActions: true },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, trustedImageSenders: [addr('alice')], updatedAt: null },
+      sync: { inFlight: false },
+      unreadCount: 0,
+    },
+  };
+  const apiCalls = [];
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    refreshBootstrap: async () => snapshot.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    setUnreadCount() {},
+    setActiveDraftCount() {},
+    announce() {},
+    async apiFetch(path) {
+      apiCalls.push(path);
+      if (path === '/folders') return { ok: true, status: 200, data: { inboxUnreadCount: 0, folders: [] } };
+      if (path.startsWith('/send-jobs')) return { ok: true, status: 200, data: { items: [] } };
+      if (path.startsWith('/messages?')) return { ok: true, status: 200, data: { totalCount: 1, nextCursor: null, items: [baseMsg] } };
+      if (path === '/messages/m_ro_1') return { ok: true, status: 200, data: baseDetail };
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+
+  let renderer = null;
+  try {
+    // 1. Fresh offline startup in localReadOnly with empty folders must NOT call POST /sync.
+    snapshot = {
+      ...snapshot,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: false,
+        localReadOnly: true,
+        auth: { state: 'needs-login', reason: 'session-expired', email: addr('owner'), lastVerifiedAt: null },
+        capabilities: { ...snapshot.bootstrap.capabilities, supportsReadState: false, supportsAttachmentDownload: false, supportsNativeFileActions: true },
+      },
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.App, { store }));
+      await settle();
+      await settle();
+    });
+    assert.equal(apiCalls.includes('/sync'), false, 'localReadOnly startup must never call POST /sync');
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-local-readonly-banner' }));
+    assert.equal(buttonByText(renderer, '写邮件').props.disabled, true);
+    assert.ok(buttonByText(renderer, '重新验证'));
+
+    // Open uncached mail -> shows offline_uncached bar & keeps ready attachment actionable.
+    const msgBtn = renderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('Offline readable'));
+    assert.ok(msgBtn);
+    await act(async () => {
+      msgBtn.props.onClick();
+      await settle();
+    });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-offline-uncached-bar' }));
+    assert.equal(buttonByText(renderer, '回复').props.disabled, true);
+
+    // 2. Switching to account-mismatch immediately clears workspace and shows ConnectCard.
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          localReadOnly: false,
+          account: null,
+          auth: { state: 'unavailable', reason: 'account-mismatch', email: addr('owner'), lastVerifiedAt: null },
+        },
+      };
+      emit();
+      await settle();
+    });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-local-readonly-banner' }).length, 0);
+    assert.ok(buttonByText(renderer, '重新登录企业邮箱'));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 3. Principal switch clears previous account's messages and renders ConnectCard if unbound.
+    snapshot = {
+      ...snapshot,
+      iamDenied: false,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: false,
+        localReadOnly: false,
+        account: null,
+        auth: { state: 'needs-login', reason: 'initial', email: addr('other'), lastVerifiedAt: null },
+      },
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.App, { store }));
+      await settle();
+    });
+    assert.equal(JSON.stringify(renderer.toJSON()).includes('Offline readable'), false);
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 4. Reader with readOnly=true blocks remote images even for trusted senders.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Reader, {
+        message: {
+          ...baseDetail,
+          bodyView: { kind: 'html', sanitizedHtml: '<html><body><span data-fmail-remote-img="https://img.corp.example/t.png">img</span></body></html>' },
+          bodyUnavailableReason: null,
+        },
+        loading: false,
+        readOnly: true,
+        trustedImageSenders: [addr('alice')],
+        supportsAttachmentDownload: false,
+        supportsNativeFileActions: true,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    assert.equal(remoteImgFetches, 0, 'readOnly Reader must never fetch remote images even for trusted senders');
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('本机只读模式下已暂停加载外部图片'));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 5. MailRightPane in localReadOnly renders cached/uncached mail without 快速回复 button.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailRightPane, {
+        store: {
+          getSnapshot: () => ({
+            iamDenied: false,
+            bootstrap: {
+              bound: false,
+              localReadOnly: true,
+              auth: { state: 'needs-login', reason: 'session-expired', email: addr('owner'), lastVerifiedAt: null },
+              capabilities: {},
+            },
+            rightPaneTarget: { messageId: 'm_ro_1', mode: 'reply' },
+          }),
+          subscribe: () => () => {},
+          announce() {},
+          refreshBootstrap: async () => null,
+          apiFetch: async () => ({ ok: true, status: 200, data: baseDetail }),
+        },
+      }));
+      await settle();
+    });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-right-pane-offline-uncached-bar' }));
+    assert.equal(buttonByText(renderer, '快速回复'), undefined, 'MailRightPane must hide 快速回复 in localReadOnly mode');
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

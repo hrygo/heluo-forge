@@ -32,6 +32,11 @@ import {
 import { handleMailboxRoutes } from './routes/mailbox-routes.mjs';
 import { handleRecallAttachmentRoutes } from './routes/recall-attachment-routes.mjs';
 import { handleWorkbenchRoutes } from './routes/workbench-routes.mjs';
+import {
+  createLocalOnlyTransport,
+  isLocalReadOnlyEligible,
+  isLocalReadOnlyRoute,
+} from './routes/local-readonly.mjs';
 import { ensureAccountBinding, toIsoUtc } from './store/sqlite.mjs';
 import { createSyncRunner } from './sync-runner.mjs';
 import { MailError, toErrorResponse } from './transport/error-map.mjs';
@@ -85,21 +90,24 @@ export function createMailApiHandler({
   });
   const { syncAccountMailbox } = syncRunner;
 
-  function requireBoundAccount(identity) {
+  function resolveRouteAccess(identity, method, pathname) {
     if (!identity.ok) {
       throw new MailError('MAIL_NOT_BOUND', { details: { reason: identity.reason } });
     }
     const auth = authController.getAuthSnapshot(identity);
-    if (auth.state !== 'connected') {
-      throw new MailError('MAIL_NOT_BOUND', { details: { reason: auth.reason ?? auth.state } });
+    if (auth.state === 'connected') {
+      ensureAccountBinding(db, {
+        accountId: identity.accountId,
+        employeeScope: identity.employeeScope,
+        mailboxEmail: identity.canonicalEmail,
+        nowIso: toIsoUtc(clock()),
+      });
+      return { accountId: identity.accountId, localOnly: false };
     }
-    ensureAccountBinding(db, {
-      accountId: identity.accountId,
-      employeeScope: identity.employeeScope,
-      mailboxEmail: identity.canonicalEmail,
-      nowIso: toIsoUtc(clock()),
-    });
-    return identity.accountId;
+    if (isLocalReadOnlyEligible(db, identity, auth) && isLocalReadOnlyRoute(method, pathname)) {
+      return { accountId: identity.accountId, localOnly: true };
+    }
+    throw new MailError('MAIL_NOT_BOUND', { details: { reason: auth.reason ?? auth.state } });
   }
 
   return async function handleMailApi(req, res) {
@@ -154,6 +162,8 @@ export function createMailApiHandler({
         }
         const auth = authController.getAuthSnapshot(identity);
         const bound = auth.state === 'connected';
+        const localReadOnly = !bound && isLocalReadOnlyEligible(db, identity, auth);
+        const canReadLocal = bound || localReadOnly;
         if (bound && identity.ok) {
           ensureAccountBinding(db, {
             accountId: identity.accountId,
@@ -164,7 +174,7 @@ export function createMailApiHandler({
         }
         const settings = identity.ok ? getSettings(db, identity.accountId) : null;
         const nowMs = clock();
-        const capsule = bound && identity.ok
+        const capsule = canReadLocal && identity.ok
           ? queryCapsuleSummary(db, { accountId: identity.accountId, nowIso: toIsoUtc(nowMs), nowMs })
           : { priorityUnread: 0, outstandingCommitments: 0, relayBanner: null };
         const effectiveInternalDomains = resolveInternalDomains({
@@ -172,45 +182,38 @@ export function createMailApiHandler({
           accountEmail: identity.ok ? identity.canonicalEmail : '',
           settingsInternalDomains: settings?.internalDomains,
         });
+        const caps = transport?.capabilities;
+        const legacyRaw = (() => {
+          try { return detectLegacyConflict(); } catch { return null; }
+        })();
         return writeJson(res, 200, {
           visible: availability.visible === true,
-          reachability: {
-            reachable: availability.reachable === true,
-            reason: availability.reason,
-          },
-          account: bound && identity.ok
-            ? { accountId: identity.accountId, email: identity.canonicalEmail }
-            : null,
+          reachability: { reachable: availability.reachable === true, reason: availability.reason },
+          account: canReadLocal && identity.ok ? { accountId: identity.accountId, email: identity.canonicalEmail } : null,
           bound,
+          localReadOnly,
           auth,
           transport: transportSnapshot,
           capabilities: {
-            supportsFolderRole: Boolean(transport?.capabilities?.supportsFolderRole),
-            supportsSentLookup: Boolean(transport?.capabilities?.supportsSentLookup),
-            supportsOab: Boolean(transport?.capabilities?.supportsOab),
-            supportsReadState: Boolean(transport?.capabilities?.supportsReadState),
-            supportsAttachmentDownload: Boolean(transport?.capabilities?.supportsAttachmentDownload),
-            supportsNativeFileActions: Boolean(transport?.capabilities?.supportsNativeFileActions),
-            supportsRecall: Boolean(transport?.capabilities?.supportsRecall),
+            supportsFolderRole: Boolean(caps?.supportsFolderRole),
+            supportsSentLookup: bound && Boolean(caps?.supportsSentLookup),
+            supportsOab: bound && Boolean(caps?.supportsOab),
+            supportsReadState: bound && Boolean(caps?.supportsReadState),
+            supportsAttachmentDownload: bound && Boolean(caps?.supportsAttachmentDownload),
+            supportsNativeFileActions: Boolean(caps?.supportsNativeFileActions),
+            supportsRecall: bound && Boolean(caps?.supportsRecall),
           },
           settings,
           effectiveInternalDomains,
           sync: { inFlight: identity.ok ? syncRunner.isInFlight(identity.accountId) : false },
-          unreadCount: bound && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
+          unreadCount: canReadLocal && identity.ok ? queryInboxUnreadCount(db, identity.accountId) : null,
           priorityUnreadCount: capsule.priorityUnread,
           outstandingCommitmentsCount: capsule.outstandingCommitments,
           relayBanner: capsule.relayBanner,
-          activeDraftCount: bound && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
-          legacyConflict: (() => {
-            try {
-              const info = detectLegacyConflict();
-              return info && info.detected === true
-                ? { detected: true, pluginId: typeof info.pluginId === 'string' && info.pluginId ? info.pluginId : 'dsh-mail' }
-                : { detected: false, pluginId: null };
-            } catch {
-              return { detected: false, pluginId: null };
-            }
-          })(),
+          activeDraftCount: canReadLocal && identity.ok ? queryActiveDraftCount(db, identity.accountId) : 0,
+          legacyConflict: legacyRaw?.detected === true
+            ? { detected: true, pluginId: typeof legacyRaw.pluginId === 'string' && legacyRaw.pluginId ? legacyRaw.pluginId : 'dsh-mail' }
+            : { detected: false, pluginId: null },
         });
       }
 
@@ -247,13 +250,16 @@ export function createMailApiHandler({
         return writeJson(res, 200, { auth: next });
       }
 
-      // All remaining endpoints require a bound & connected account.
-      const accountId = requireBoundAccount(identity);
-      requestConnectionSeq = typeof authController.getConnectionSeq === 'function'
+      // Remaining endpoints require a bound & connected account, or an active local binding
+      // on the strict local read-only route whitelist (`CORP-DSH-DESIGN-040K §8.3`).
+      const { accountId, localOnly } = resolveRouteAccess(identity, method, pathname);
+      requestConnectionSeq = !localOnly && typeof authController.getConnectionSeq === 'function'
         ? authController.getConnectionSeq()
         : null;
+      const effectiveTransport = localOnly ? createLocalOnlyTransport(transport) : transport;
       const shared = {
-        req, res, method, pathname, rawUrl, db, accountId, identity, transport,
+        req, res, method, pathname, rawUrl, db, accountId, identity,
+        transport: effectiveTransport, localOnly,
         attachmentStore: effectiveAttachmentStore, bodyPrefetcher, syncAccountMailbox, coordinator,
         getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),

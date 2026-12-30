@@ -86,6 +86,11 @@ export function MailRightPane({ store }: MailRightPaneProps) {
 
   const target = snap.rightPaneTarget ?? null;
   const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === 'connected';
+  const canBrowseLocal = isConnected || (
+    !snap.iamDenied
+    && snap.bootstrap?.localReadOnly === true
+    && !(snap.bootstrap?.auth?.state === 'unavailable' && snap.bootstrap?.auth?.reason !== 'transport-unavailable')
+  );
 
   const loadMessage = React.useCallback(async (messageId: string, openReply: boolean) => {
     const seq = ++reqSeqRef.current;
@@ -120,7 +125,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
   }, [store]);
 
   React.useEffect(() => {
-    if (!isConnected || !target?.messageId) {
+    if (!canBrowseLocal || !target?.messageId) {
       reqSeqRef.current += 1;
       setDetail(null);
       setErrorText('');
@@ -131,8 +136,8 @@ export function MailRightPane({ store }: MailRightPaneProps) {
       setConfirmation(null);
       return;
     }
-    void loadMessage(target.messageId, target.mode === 'reply');
-  }, [isConnected, loadMessage, target?.messageId, target?.mode]);
+    void loadMessage(target.messageId, isConnected && target.mode === 'reply');
+  }, [canBrowseLocal, isConnected, loadMessage, target?.messageId, target?.mode]);
 
   React.useEffect(() => {
     if (replyOpen && detail && detail.spamState !== 'spam') {
@@ -340,7 +345,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
         </button>
       </div>
 
-      {!isConnected ? (
+      {!canBrowseLocal ? (
         <div className="fmail-wb-empty">
           <EmptyReaderIllustration size={48} />
           <span>请先在工作台或对话卡片中连接企业邮箱。</span>
@@ -384,7 +389,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
           </div>
 
           <div className="fmail-batch-actions">
-            {detail.spamState !== 'spam' ? (
+            {isConnected && detail.spamState !== 'spam' ? (
               <button
                 type="button"
                 className="fmail-btn fmail-btn-compact"
@@ -415,6 +420,10 @@ export function MailRightPane({ store }: MailRightPaneProps) {
             <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-right-pane-remote-deleted-bar">
               <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存摘要。</span>
             </div>
+          ) : detail.bodyUnavailableReason === 'offline_uncached' ? (
+            <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-right-pane-offline-uncached-bar">
+              <span>当前处于本机只读模式，该邮件尚未缓存完整正文，当前仅展示已缓存摘要；重新验证邮箱后可加载全文。</span>
+            </div>
           ) : null}
 
           <div className="fmail-right-pane-body">{bodyTextOf(detail)}</div>
@@ -425,7 +434,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
             </div>
           ) : null}
 
-          {replyOpen && detail.spamState !== 'spam' ? (
+          {isConnected && replyOpen && detail.spamState !== 'spam' ? (
             <div className="fmail-right-pane-reply" data-testid="fmail-right-pane-reply">
               <textarea
                 ref={replyTextareaRef}

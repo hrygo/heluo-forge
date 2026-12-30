@@ -1494,6 +1494,9 @@ function formatDocumentPreviewError(status, code, reason) {
   if (reason === "local-file-missing") {
     return "\u672C\u673A\u9644\u4EF6\u526F\u672C\u5DF2\u7F3A\u5931\uFF0C\u8BF7\u91CD\u8BD5\u91CD\u65B0\u4E0B\u8F7D\u3002";
   }
+  if (reason === "offline-attachment-not-cached") {
+    return "\u5F53\u524D\u5904\u4E8E\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF0C\u8BE5\u9644\u4EF6\u5C1A\u672A\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u53EF\u4E0B\u8F7D\u3002";
+  }
   if (code === "NOT_FOUND" || status === 404) {
     return "\u8BE5\u90AE\u4EF6\u6216\u9644\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u65E0\u6CD5\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D\u3002";
   }
@@ -1733,6 +1736,9 @@ function formatDownloadErrorMessage(status, code, reason) {
   }
   if (reason === "local-file-missing") {
     return "\u672C\u673A\u9644\u4EF6\u526F\u672C\u5DF2\u7F3A\u5931\uFF0C\u8BF7\u91CD\u8BD5\u91CD\u65B0\u4E0B\u8F7D\u3002";
+  }
+  if (reason === "offline-attachment-not-cached") {
+    return "\u5F53\u524D\u5904\u4E8E\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF0C\u8BE5\u9644\u4EF6\u5C1A\u672A\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u53EF\u4E0B\u8F7D\u3002";
   }
   if (code === "NOT_FOUND" || status === 404) {
     return "\u8BE5\u90AE\u4EF6\u6216\u9644\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u65E0\u6CD5\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D\u3002";
@@ -8977,6 +8983,7 @@ function Reader({
   store,
   message,
   loading,
+  readOnly = false,
   folderEmpty = false,
   supportsReadState = false,
   supportsAttachmentDownload = false,
@@ -9270,7 +9277,7 @@ function Reader({
       controller.abort();
     };
   }, [inlineAttIds, isSpam, isUnknown, messageId, refreshAttachmentsCache, supportsAttachmentDownload]);
-  const shouldLoadRemote = (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
+  const shouldLoadRemote = !readOnly && (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
   React19.useEffect(() => {
     if (!messageId || !shouldLoadRemote || remoteImgUrls.length === 0) {
       return void 0;
@@ -9386,7 +9393,7 @@ function Reader({
   const canArchiveAll = !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === "ready").length;
   const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
-  const disableNonSafetyActions = isSpam;
+  const disableWriteActions = isSpam || readOnly;
   return /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
     /* @__PURE__ */ jsxs("div", { className: "fmail-reader-head", children: [
       loading ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-loading-bar", "aria-hidden": "true" }) : null,
@@ -9399,7 +9406,7 @@ function Reader({
               type: "button",
               className: "fmail-btn fmail-btn-compact",
               "data-variant": "accent",
-              disabled: disableNonSafetyActions,
+              disabled: disableWriteActions,
               onClick: () => onReply("reply", message),
               children: [
                 /* @__PURE__ */ jsx(IconReply, { size: 13 }),
@@ -9412,7 +9419,7 @@ function Reader({
             {
               type: "button",
               className: "fmail-btn fmail-btn-compact fmail-btn-toolbar",
-              disabled: disableNonSafetyActions,
+              disabled: disableWriteActions,
               onClick: () => onReply("reply_all", message),
               children: [
                 /* @__PURE__ */ jsx(IconReplyAll, { size: 13 }),
@@ -9425,7 +9432,7 @@ function Reader({
             {
               type: "button",
               className: "fmail-btn fmail-btn-compact fmail-btn-toolbar",
-              disabled: disableNonSafetyActions,
+              disabled: disableWriteActions,
               onClick: () => onReply("forward", message),
               children: [
                 /* @__PURE__ */ jsx(IconForward, { size: 13 }),
@@ -9453,7 +9460,7 @@ function Reader({
               {
                 type: "button",
                 className: "fmail-btn fmail-btn-compact fmail-btn-toolbar",
-                disabled: triageBusy || disableNonSafetyActions,
+                disabled: triageBusy || disableWriteActions,
                 onClick: () => onUpdateTriage(message, message.triageState === "done" ? "open" : "done"),
                 children: [
                   /* @__PURE__ */ jsx(IconCheck, { size: 13 }),
@@ -9468,7 +9475,7 @@ function Reader({
                   ref: snoozeTriggerRef,
                   type: "button",
                   className: "fmail-btn fmail-btn-compact fmail-btn-toolbar",
-                  disabled: triageBusy || disableNonSafetyActions,
+                  disabled: triageBusy || disableWriteActions,
                   "aria-haspopup": "menu",
                   "aria-expanded": snoozeOpen,
                   onClick: () => {
@@ -9928,7 +9935,7 @@ function Reader({
         /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head", children: [
           /* @__PURE__ */ jsx("span", { className: "fmail-attachments-title", children: attachments.length > 0 ? `\u9644\u4EF6\uFF08${attachments.length}\uFF09` : "\u9644\u4EF6" }),
           /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head-actions", children: [
-            isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachment-hint-danger", children: "\u5783\u573E\u90AE\u4EF6\u5DF2\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u6240\u6709\u9644\u4EF6" }) : isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B64\u90AE\u4EF6\u5C1A\u672A\u5B8C\u6210\u5B89\u5168\u5224\u7EA7\uFF0C\u6682\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u9644\u4EF6" }) : !supportsAttachmentDownload ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: allAttachmentsLocalReady ? "\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u90AE\u7BB1\u4E0B\u8F7D\u901A\u9053\u6062\u590D\u540E\u83B7\u53D6" : "\u5F53\u524D\u7F51\u7EDC\u6216\u90AE\u7BB1\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u70B9\u51FB\u9876\u90E8\u5237\u65B0\u91CD\u8BD5" }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B63\u5E38\u9644\u4EF6\u4F1A\u81EA\u52A8\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u9884\u89C8\u4E0E\u6253\u5F00\u4EC5\u8BFB\u53D6\u672C\u673A\u526F\u672C" }),
+            isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachment-hint-danger", children: "\u5783\u573E\u90AE\u4EF6\u5DF2\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u6240\u6709\u9644\u4EF6" }) : isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B64\u90AE\u4EF6\u5C1A\u672A\u5B8C\u6210\u5B89\u5168\u5224\u7EA7\uFF0C\u6682\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u9644\u4EF6" }) : !supportsAttachmentDownload ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: readOnly ? allAttachmentsLocalReady ? "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u4E0B\u8F7D" : "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF1A\u4EE5\u4E0B\u9644\u4EF6\u5C1A\u672A\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u8BF7\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u4E0B\u8F7D" : allAttachmentsLocalReady ? "\u4EE5\u4E0B\u9644\u4EF6\u5DF2\u7F13\u5B58\u5728\u672C\u673A\uFF0C\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00" : readyAttachmentCount > 0 ? "\u5DF2\u7F13\u5B58\u672C\u673A\u7684\u9644\u4EF6\u53EF\u76F4\u63A5\u9884\u89C8\u4E0E\u6253\u5F00\uFF1B\u672A\u7F13\u5B58\u9644\u4EF6\u9700\u90AE\u7BB1\u4E0B\u8F7D\u901A\u9053\u6062\u590D\u540E\u83B7\u53D6" : "\u5F53\u524D\u7F51\u7EDC\u6216\u90AE\u7BB1\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u70B9\u51FB\u9876\u90E8\u5237\u65B0\u91CD\u8BD5" }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B63\u5E38\u9644\u4EF6\u4F1A\u81EA\u52A8\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u9884\u89C8\u4E0E\u6253\u5F00\u4EC5\u8BFB\u53D6\u672C\u673A\u526F\u672C" }),
             canArchiveAll ? /* @__PURE__ */ jsxs(
               "button",
               {
@@ -10232,9 +10239,12 @@ function Reader({
       ] }) : null
     ] }),
     /* @__PURE__ */ jsxs("div", { className: "fmail-reader-body", "data-spam-locked": isSpam ? "true" : "false", children: [
-      message.bodyUnavailableReason === "remote_deleted" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-remote-deleted-bar", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u672C\u673A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u7684\u90AE\u4EF6\u6458\u8981\u3002" }) }) : null,
+      message.bodyUnavailableReason === "remote_deleted" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-remote-deleted-bar", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u672C\u673A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u7684\u90AE\u4EF6\u6458\u8981\u3002" }) }) : message.bodyUnavailableReason === "offline_uncached" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-offline-uncached-bar", children: /* @__PURE__ */ jsx("span", { children: "\u5F53\u524D\u5904\u4E8E\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF0C\u8BE5\u90AE\u4EF6\u5C1A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u6458\u8981\uFF1B\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u53EF\u52A0\u8F7D\u5168\u6587\u3002" }) }) : null,
       message.bodyView.kind === "html" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-        !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-bar", "data-testid": "fmail-remote-image-bar", children: [
+        !isSpam && !isUnknown && readOnly && remoteImgUrls.length > 0 ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-remote-image-bar", children: /* @__PURE__ */ jsxs("div", { className: "fmail-security-bar-main", children: [
+          /* @__PURE__ */ jsx(IconImage, { size: 13, className: "fmail-security-shield" }),
+          /* @__PURE__ */ jsx("span", { className: "fmail-security-summary", children: "\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\u4E0B\u5DF2\u6682\u505C\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u53EF\u67E5\u770B\u3002" })
+        ] }) }) : !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-bar", "data-testid": "fmail-remote-image-bar", children: [
           /* @__PURE__ */ jsxs("div", { className: "fmail-security-bar-main", children: [
             /* @__PURE__ */ jsx(IconImage, { size: 13, className: "fmail-security-shield" }),
             /* @__PURE__ */ jsx("span", { className: "fmail-security-summary", children: loadingRemoteImages ? "\u6B63\u5728\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\u2026" : hasFailedRemoteImages ? `${failedRemoteImgUrls.size} \u5F20\u5916\u90E8\u56FE\u7247\u52A0\u8F7D\u5931\u8D25` : `\u5DF2\u6682\u7F13\u52A0\u8F7D ${remoteImgUrls.length} \u5F20\u5916\u90E8\u56FE\u7247\u4EE5\u4FDD\u62A4\u9690\u79C1` })
@@ -12416,6 +12426,9 @@ function App({ store, panelActive = true, onOpenSettings }) {
   composeDraftRef.current = composeDraft;
   const auth = snap.bootstrap?.auth ?? null;
   const isConnected = !snap.iamDenied && auth?.state === "connected";
+  const isLocalReadOnly = !snap.iamDenied && !isConnected && snap.bootstrap?.localReadOnly === true && !(auth?.state === "unavailable" && auth.reason !== "transport-unavailable");
+  const canBrowseLocal = isConnected || isLocalReadOnly;
+  const currentAccountId = snap.bootstrap?.account?.accountId ?? null;
   const isExpired = !snap.iamDenied && auth?.state === "needs-login" && auth.reason === "session-expired";
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
@@ -12441,11 +12454,17 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const sessionJobIdsRef = React24.useRef(/* @__PURE__ */ new Set());
   const jobsRef = React24.useRef(jobs);
   jobsRef.current = jobs;
+  const prevAccountIdRef = React24.useRef(null);
+  const loadedAccountIdRef = React24.useRef(null);
   React24.useEffect(() => {
-    if (!isConnected) {
+    const prevAcct = prevAccountIdRef.current;
+    const switchedAccount = prevAcct !== null && currentAccountId !== null && prevAcct !== currentAccountId;
+    prevAccountIdRef.current = currentAccountId;
+    if (!canBrowseLocal || switchedAccount) {
       detailReqIdRef.current += 1;
       listReqIdRef.current += 1;
       sessionJobIdsRef.current.clear();
+      loadedAccountIdRef.current = null;
       setSelectedId(null);
       setDetail(null);
       setMessages([]);
@@ -12458,12 +12477,17 @@ function App({ store, panelActive = true, onOpenSettings }) {
       setUndoState(null);
       setHandoffConfirmState(null);
       clearRecentGlobalSearches();
+    } else if (isLocalReadOnly) {
+      setSelectedBatchIds([]);
+      setUndoState(null);
+      setHandoffConfirmState(null);
+      setActiveTabState((prev) => prev === "mail" ? prev : "mail");
     }
-    if (snap.iamDenied) {
+    if (snap.iamDenied || auth?.reason === "account-mismatch") {
       setComposeDraft(null);
       clearRecentGlobalSearches();
     }
-  }, [isConnected, snap.iamDenied]);
+  }, [auth?.reason, canBrowseLocal, currentAccountId, isLocalReadOnly, snap.iamDenied]);
   React24.useEffect(() => {
     const nextState = auth?.state ?? null;
     if (prevAuthState.current === "authorizing" && nextState === "connected") {
@@ -12615,14 +12639,20 @@ function App({ store, panelActive = true, onOpenSettings }) {
     return null;
   }, [loadFolderMessages, mergeActiveJobsFromServer, store]);
   React24.useEffect(() => {
-    if (!isConnected) {
+    if (!canBrowseLocal) {
       autoSyncRef.current = false;
+      loadedAccountIdRef.current = null;
+      return void 0;
+    }
+    if (loadedAccountIdRef.current === currentAccountId && currentAccountId !== null && !isConnected) {
       return void 0;
     }
     let cancelled = false;
     void (async () => {
       const folderCount = await loadMailbox();
-      if (cancelled || folderCount !== 0 || autoSyncRef.current) return;
+      if (cancelled) return;
+      loadedAccountIdRef.current = currentAccountId;
+      if (!isConnected || folderCount !== 0 || autoSyncRef.current) return;
       autoSyncRef.current = true;
       const syncRes = await store.apiFetch("/sync", { method: "POST", body: JSON.stringify({}) });
       if (cancelled) return;
@@ -12640,7 +12670,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     return () => {
       cancelled = true;
     };
-  }, [isConnected, loadMailbox, store]);
+  }, [canBrowseLocal, currentAccountId, isConnected, loadMailbox, store]);
   const toggleReadState = React24.useCallback(async (id, nextIsRead, silent = false) => {
     if (!supportsReadState || !isConnected) return;
     if (!silent) setTogglingRead(true);
@@ -12676,7 +12706,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       if (res.ok) {
         setDetail(res.data);
         setThreadItems([]);
-        if (supportsReadState && !res.data.isRead && res.data.spamState !== "spam") {
+        if (isConnected && supportsReadState && !res.data.isRead && res.data.spamState !== "spam") {
           void toggleReadState(id, true, true);
         }
         if (res.data.threadId) {
@@ -12697,7 +12727,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     } finally {
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
-  }, [store, supportsReadState, toggleReadState]);
+  }, [isConnected, store, supportsReadState, toggleReadState]);
   const clearFilters = React24.useCallback(() => {
     setSearchInput("");
     setDebouncedQuery("");
@@ -13041,7 +13071,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     void loadFolderMessages(nextId);
   }, [loadFolderMessages]);
   const loadMoreMessages = React24.useCallback(async () => {
-    if (loadingMoreRef.current || !isConnected) return;
+    if (loadingMoreRef.current || !canBrowseLocal) return;
     const folderId = activeFolderIdRef.current;
     if (!folderId) return;
     const reqId = listReqIdRef.current;
@@ -13057,7 +13087,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       const activeFiltering = queryRef.current.trim() !== "" || unreadOnlyRef.current || hasAttachmentOnlyRef.current || Boolean(priorityFilterRef.current) || Boolean(triageFilterRef.current);
       const currentFolder = foldersRef.current.find((f) => f.id === folderId);
       const serverCursor = currentFolder?.syncCursor;
-      if (remaining > 0 && !activeFiltering && serverCursor && !syncingRef.current) {
+      if (isConnected && remaining > 0 && !activeFiltering && serverCursor && !syncingRef.current) {
         syncingRef.current = true;
         try {
           const syncRes = await store.apiFetch("/sync", {
@@ -13085,7 +13115,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [isConnected, loadFolderMessages, store]);
+  }, [canBrowseLocal, isConnected, loadFolderMessages, store]);
   const handleTrustImageSender = React24.useCallback(async (senderEmail) => {
     const clean = senderEmail.trim().toLowerCase();
     if (!clean) return;
@@ -13143,7 +13173,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     store.announce(res.ok ? "\u5DF2\u751F\u6210\u77E5\u8BC6\u5361\u7247\u8349\u7A3F\uFF08\u786E\u8BA4\u540E\u8FDB\u5165\u68C0\u7D22\uFF09" : "\u6C89\u6DC0\u77E5\u8BC6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
   }, [store]);
   React24.useEffect(() => {
-    if (!isConnected || !detail?.id || detail.spamState !== "clean") {
+    if (!canBrowseLocal || !detail?.id || detail.spamState !== "clean") {
       setBriefingInsight(null);
       setEntityShelf({ entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
       return void 0;
@@ -13162,7 +13192,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     return () => {
       cancelled = true;
     };
-  }, [detail?.id, detail?.spamState, isConnected, store]);
+  }, [canBrowseLocal, detail?.id, detail?.spamState, store]);
   const handleLookupEntity = React24.useCallback(async (entity) => {
     if (!detail?.id) return null;
     if (entity.kind === "dop_req") {
@@ -13324,7 +13354,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     setRecallOpen(false);
   }, [detail?.id]);
   React24.useEffect(() => {
-    if (!panelActive || !isConnected || composeDraft || draftsOpen || briefingOpen || globalSearchOpen || Boolean(handoffConfirmState) || Boolean(lightboxState) || recallOpen || filterMenuOpen) return;
+    if (!panelActive || !canBrowseLocal || composeDraft || draftsOpen || briefingOpen || globalSearchOpen || Boolean(handoffConfirmState) || Boolean(lightboxState) || recallOpen || filterMenuOpen) return;
     const onKeyDown = (event) => {
       if (event.isComposing || event.keyCode === 229) return;
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === "f") {
@@ -13352,7 +13382,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
         return;
       }
       const key = event.key.toLowerCase();
-      if (key === "c") {
+      if (key === "c" && isConnected) {
         event.preventDefault();
         void openDraftFor("new");
         return;
@@ -13368,16 +13398,16 @@ function App({ store, panelActive = true, onOpenSettings }) {
         const idx = messages.findIndex((m) => m.id === selectedId);
         const next = messages[Math.max(0, (idx < 0 ? 1 : idx) - 1)];
         if (next) void openMessage(next.id);
-      } else if (key === "u" && detail && supportsReadState) {
+      } else if (key === "u" && isConnected && detail && supportsReadState) {
         event.preventDefault();
         void toggleReadState(detail.id, !detail.isRead, false);
-      } else if (key === "r" && detail && detail.spamState !== "spam") {
+      } else if (key === "r" && isConnected && detail && detail.spamState !== "spam") {
         event.preventDefault();
         void openDraftFor("reply", detail.id);
-      } else if (key === "a" && detail && detail.spamState !== "spam") {
+      } else if (key === "a" && isConnected && detail && detail.spamState !== "spam") {
         event.preventDefault();
         void openDraftFor("reply_all", detail.id);
-      } else if (key === "f" && detail && detail.spamState !== "spam") {
+      } else if (key === "f" && isConnected && detail && detail.spamState !== "spam") {
         event.preventDefault();
         void openDraftFor("forward", detail.id);
       }
@@ -13387,6 +13417,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
   }, [
     activeTab,
     briefingOpen,
+    canBrowseLocal,
     composeDraft,
     detail,
     draftsOpen,
@@ -13422,7 +13453,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
     );
   }
   const keepWorkspaceForDraft = Boolean(composeDraft);
-  if (!isConnected && !isExpired && !keepWorkspaceForDraft || isExpired && !keepWorkspaceForDraft && messages.length === 0) {
+  if (!canBrowseLocal && !keepWorkspaceForDraft) {
     return /* @__PURE__ */ jsx(
       ConnectCard,
       {
@@ -13442,10 +13473,11 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
   const banners = [];
   if (!isConnected) {
+    const bannerMessage = isLocalReadOnly ? /* @__PURE__ */ jsx("span", { "data-testid": "fmail-local-readonly-banner", children: auth?.state === "authorizing" ? "\u5DF2\u6253\u5F00\u767B\u5F55\u7A97\u53E3\uFF0C\u8BF7\u5728\u5B98\u65B9\u9875\u9762\u5B8C\u6210\u9A8C\u8BC1\uFF08\u9A8C\u8BC1\u671F\u95F4\u53EF\u7EE7\u7EED\u53EA\u8BFB\u6D4F\u89C8\u672C\u673A\u90AE\u4EF6\uFF09\u3002" : isExpired ? "\u90AE\u7BB1\u8FDE\u63A5\u5DF2\u8FC7\u671F\uFF0C\u5F53\u524D\u5904\u4E8E\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF08\u53EF\u67E5\u9605\u5DF2\u7F13\u5B58\u90AE\u4EF6\u4E0E\u9644\u4EF6\uFF09\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u540E\u6062\u590D\u540C\u6B65\u4E0E\u6536\u53D1\u3002" : `${authCopy.text} \u5F53\u524D\u5904\u4E8E\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF0C\u53EF\u67E5\u9605\u5DF2\u7F13\u5B58\u90AE\u4EF6\u4E0E\u9644\u4EF6\u3002` }) : authCopy.text;
     banners.push({
       id: "auth-status",
       level: "p1",
-      message: authCopy.text,
+      message: bannerMessage,
       action: auth?.state === "authorizing" ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void store.cancelAuth(), children: "\u53D6\u6D88" }) : authCopy.mode === "start" && authCopy.actionLabel ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", "data-variant": "primary", onClick: () => void store.startAuth(), children: authCopy.actionLabel }) : authCopy.mode === "refresh" && authCopy.actionLabel ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", onClick: () => void store.refreshBootstrap(), children: authCopy.actionLabel }) : void 0
     });
   }
@@ -13502,33 +13534,31 @@ function App({ store, panelActive = true, onOpenSettings }) {
           "\u66F4\u65B0\u4E8E ",
           lastSyncedLabel
         ] }) : null,
-        isConnected ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-          /* @__PURE__ */ jsxs(
-            "button",
-            {
-              type: "button",
-              className: "fmail-btn fmail-btn-toolbar",
-              "aria-label": "\u6668\u62A5\u6458\u8981",
-              title: "\u6668\u62A5\u6458\u8981",
-              onClick: () => setBriefingOpen(true),
-              children: [
-                /* @__PURE__ */ jsx(IconBriefing, { size: 14 }),
-                /* @__PURE__ */ jsx("span", { children: "\u6668\u62A5" })
-              ]
-            }
-          ),
-          /* @__PURE__ */ jsx(
-            "button",
-            {
-              type: "button",
-              className: "fmail-btn fmail-btn-icon fmail-btn-toolbar",
-              "aria-label": "\u5168\u5C40\u68C0\u7D22",
-              title: "\u5168\u5C40\u68C0\u7D22\uFF08\u21E7\u2318F / Ctrl+Shift+F\uFF09",
-              onClick: () => setGlobalSearchOpen(true),
-              children: /* @__PURE__ */ jsx(IconSearch, { size: 14 })
-            }
-          )
-        ] }) : null,
+        isConnected ? /* @__PURE__ */ jsxs(
+          "button",
+          {
+            type: "button",
+            className: "fmail-btn fmail-btn-toolbar",
+            "aria-label": "\u6668\u62A5\u6458\u8981",
+            title: "\u6668\u62A5\u6458\u8981",
+            onClick: () => setBriefingOpen(true),
+            children: [
+              /* @__PURE__ */ jsx(IconBriefing, { size: 14 }),
+              /* @__PURE__ */ jsx("span", { children: "\u6668\u62A5" })
+            ]
+          }
+        ) : null,
+        canBrowseLocal ? /* @__PURE__ */ jsx(
+          "button",
+          {
+            type: "button",
+            className: "fmail-btn fmail-btn-icon fmail-btn-toolbar",
+            "aria-label": "\u5168\u5C40\u68C0\u7D22",
+            title: "\u5168\u5C40\u68C0\u7D22\uFF08\u21E7\u2318F / Ctrl+Shift+F\uFF09",
+            onClick: () => setGlobalSearchOpen(true),
+            children: /* @__PURE__ */ jsx(IconSearch, { size: 14 })
+          }
+        ) : null,
         /* @__PURE__ */ jsx(
           "button",
           {
@@ -13565,7 +13595,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
             className: "fmail-btn fmail-btn-icon fmail-btn-toolbar",
             "aria-label": "\u5FEB\u6377\u952E\u8BF4\u660E",
             title: "\u5FEB\u6377\u952E\u8BF4\u660E\uFF08?\uFF09",
-            disabled: !isConnected,
+            disabled: !canBrowseLocal,
             onClick: () => setShortcutsOpen(true),
             children: /* @__PURE__ */ jsx(IconKeyboard, { size: 15 })
           }
@@ -13666,7 +13696,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
           /* @__PURE__ */ jsx(FolderPicker, { folders, activeFolderId, onSelect: changeFolder }),
           messages.length > 0 || displayFolderTotal > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-list-count-meta", "data-testid": "fmail-list-total-count", children: displayCountLabel }) : null
         ] }) : null,
-        isConnected ? /* @__PURE__ */ jsxs("div", { className: "fmail-list-toolbar", role: "search", "aria-label": "\u90AE\u4EF6\u7B5B\u9009", children: [
+        canBrowseLocal ? /* @__PURE__ */ jsxs("div", { className: "fmail-list-toolbar", role: "search", "aria-label": "\u90AE\u4EF6\u7B5B\u9009", children: [
           /* @__PURE__ */ jsx("div", { className: "fmail-search-row", children: /* @__PURE__ */ jsxs("div", { className: "fmail-search-box", children: [
             /* @__PURE__ */ jsx(IconSearch, { size: 13, className: "fmail-search-icon" }),
             /* @__PURE__ */ jsx(
@@ -13960,13 +13990,13 @@ function App({ store, panelActive = true, onOpenSettings }) {
             activeFolderRole: activeFolder?.role,
             searchQuery: debouncedQuery,
             onSelect: (id) => void openMessage(id),
-            supportsReadState,
+            supportsReadState: isConnected && supportsReadState,
             togglingRead,
-            onToggleRead: (item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false),
+            onToggleRead: isConnected ? (item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false) : void 0,
             selectedBatchIds,
-            onToggleBatchId: handleToggleBatchId,
+            onToggleBatchId: isConnected ? handleToggleBatchId : void 0,
             onClearBatch: () => setSelectedBatchIds([]),
-            onBatchAction: (action) => void handleBatchAction(action),
+            onBatchAction: isConnected ? (action) => void handleBatchAction(action) : void 0,
             batchBusy,
             loading: loadingList,
             totalCount: displayFolderTotal,
@@ -13975,7 +14005,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
             onLoadMore: () => void loadMoreMessages(),
             hasActiveFilter,
             onClearFilters: clearFilters,
-            onSync: () => void handleSync(),
+            onSync: isConnected ? () => void handleSync() : void 0,
             syncing,
             connected: isConnected,
             unreadReconcileBanner: unreadOnly && activeFolder?.role === "inbox" && typeof activeFolder.unreadCount === "number" && activeFolder.unreadCount > messages.filter((m) => !m.isRead).length ? {
@@ -14012,42 +14042,43 @@ function App({ store, panelActive = true, onOpenSettings }) {
           store,
           message: detail,
           loading: loadingDetail,
+          readOnly: isLocalReadOnly,
           folderEmpty: !loadingList && messages.length === 0,
-          supportsReadState,
-          supportsAttachmentDownload,
+          supportsReadState: isConnected && supportsReadState,
+          supportsAttachmentDownload: isConnected && supportsAttachmentDownload,
           supportsNativeFileActions,
-          supportsRecall,
+          supportsRecall: isConnected && supportsRecall,
           trustedImageSenders,
-          onTrustImageSender: (email) => void handleTrustImageSender(email),
+          onTrustImageSender: isConnected ? (email) => void handleTrustImageSender(email) : void 0,
           togglingRead,
-          onToggleRead: (msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false),
+          onToggleRead: isConnected ? (msg, nextIsRead) => void toggleReadState(msg.id, nextIsRead, false) : void 0,
           onRecallUpdated: (recall) => {
             setDetail((prev) => prev && prev.id === recall.messageId ? { ...prev, recall } : prev);
           },
           triageBusy,
-          onUpdateTriage: (msg, state) => void handleUpdateTriage(msg, state),
-          onSnoozePreset: (msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso),
-          onCreateTodo: (msg) => void handleCreateTodoFromMessage(msg),
-          onCreateKnowledge: (msg) => void handleCreateKnowledgeFromMessage(msg),
-          onCreateCommitment: (msg) => void handleCreateCommitmentFromMessage(msg),
+          onUpdateTriage: isConnected ? (msg, state) => void handleUpdateTriage(msg, state) : void 0,
+          onSnoozePreset: isConnected ? (msg, snoozeUntilIso) => void handleSnoozeWithPreset(msg, snoozeUntilIso) : void 0,
+          onCreateTodo: isConnected ? (msg) => void handleCreateTodoFromMessage(msg) : void 0,
+          onCreateKnowledge: isConnected ? (msg) => void handleCreateKnowledgeFromMessage(msg) : void 0,
+          onCreateCommitment: isConnected ? (msg) => void handleCreateCommitmentFromMessage(msg) : void 0,
           briefingInsight,
-          onOpenBriefing: () => setBriefingOpen(true),
+          onOpenBriefing: isConnected ? () => setBriefingOpen(true) : void 0,
           senderDomain: entityShelf.senderDomain,
           entities: entityShelf.entities,
           entitiesTruncated: entityShelf.truncated,
           peerAvailability: entityShelf.peers,
-          onLookupEntity: handleLookupEntity,
-          onInsertEntityFactDraft: (msg, text) => void handleInsertEntityFactDraft(msg, text),
+          onLookupEntity: isConnected ? handleLookupEntity : void 0,
+          onInsertEntityFactDraft: isConnected ? (msg, text) => void handleInsertEntityFactDraft(msg, text) : void 0,
           onOpenPeerPanel: (panelId) => {
             store.openPeerPanel?.(panelId);
           },
           undoVisible: Boolean(undoState && detail && undoState.messageId === detail.id),
           undoLabel: undoState?.label,
-          onUndoTriage: (msg) => void handleUndoTriage(msg),
+          onUndoTriage: isConnected ? (msg) => void handleUndoTriage(msg) : void 0,
           threadItems,
           onSelectThreadMessage: (id) => void openMessage(id),
           handoffBusy,
-          onHandoffToChat: (msg) => void handleHandoffToChat(msg, false),
+          onHandoffToChat: isConnected ? (msg) => void handleHandoffToChat(msg, false) : void 0,
           hasPrev: hasPrevMessage,
           hasNext: hasNextMessage,
           onPrev: hasPrevMessage ? () => {
@@ -15498,6 +15529,7 @@ function MailRightPane({ store }) {
   React30.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const target = snap.rightPaneTarget ?? null;
   const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === "connected";
+  const canBrowseLocal = isConnected || !snap.iamDenied && snap.bootstrap?.localReadOnly === true && !(snap.bootstrap?.auth?.state === "unavailable" && snap.bootstrap?.auth?.reason !== "transport-unavailable");
   const loadMessage = React30.useCallback(async (messageId, openReply) => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
@@ -15525,7 +15557,7 @@ function MailRightPane({ store }) {
     }
   }, [store]);
   React30.useEffect(() => {
-    if (!isConnected || !target?.messageId) {
+    if (!canBrowseLocal || !target?.messageId) {
       reqSeqRef.current += 1;
       setDetail(null);
       setErrorText("");
@@ -15536,8 +15568,8 @@ function MailRightPane({ store }) {
       setConfirmation(null);
       return;
     }
-    void loadMessage(target.messageId, target.mode === "reply");
-  }, [isConnected, loadMessage, target?.messageId, target?.mode]);
+    void loadMessage(target.messageId, isConnected && target.mode === "reply");
+  }, [canBrowseLocal, isConnected, loadMessage, target?.messageId, target?.mode]);
   React30.useEffect(() => {
     if (replyOpen && detail && detail.spamState !== "spam") {
       replyTextareaRef.current?.focus();
@@ -15722,7 +15754,7 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
       ] }),
       /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", onClick: openFullWorkbench, children: "\u6253\u5F00\u5B8C\u6574\u5DE5\u4F5C\u53F0" })
     ] }),
-    !isConnected ? /* @__PURE__ */ jsxs("div", { className: "fmail-wb-empty", children: [
+    !canBrowseLocal ? /* @__PURE__ */ jsxs("div", { className: "fmail-wb-empty", children: [
       /* @__PURE__ */ jsx(EmptyReaderIllustration, { size: 48 }),
       /* @__PURE__ */ jsx("span", { children: "\u8BF7\u5148\u5728\u5DE5\u4F5C\u53F0\u6216\u5BF9\u8BDD\u5361\u7247\u4E2D\u8FDE\u63A5\u4F01\u4E1A\u90AE\u7BB1\u3002" }),
       /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", "data-variant": "primary", onClick: openFullWorkbench, children: "\u6253\u5F00\u5B8C\u6574\u5DE5\u4F5C\u53F0" })
@@ -15746,7 +15778,7 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
         /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: [formatSender(detail), formatTime(detail.receivedAt)].filter(Boolean).join(" \xB7 ") })
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
-        detail.spamState !== "spam" ? /* @__PURE__ */ jsx(
+        isConnected && detail.spamState !== "spam" ? /* @__PURE__ */ jsx(
           "button",
           {
             type: "button",
@@ -15774,10 +15806,10 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
           }
         )
       ] }),
-      detail.bodyUnavailableReason === "remote_deleted" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-right-pane-remote-deleted-bar", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u672C\u673A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u6458\u8981\u3002" }) }) : null,
+      detail.bodyUnavailableReason === "remote_deleted" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-right-pane-remote-deleted-bar", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u672C\u673A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u6458\u8981\u3002" }) }) : detail.bodyUnavailableReason === "offline_uncached" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-right-pane-offline-uncached-bar", children: /* @__PURE__ */ jsx("span", { children: "\u5F53\u524D\u5904\u4E8E\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF0C\u8BE5\u90AE\u4EF6\u5C1A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u6458\u8981\uFF1B\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u53EF\u52A0\u8F7D\u5168\u6587\u3002" }) }) : null,
       /* @__PURE__ */ jsx("div", { className: "fmail-right-pane-body", children: bodyTextOf(detail) }),
       notice ? /* @__PURE__ */ jsx("div", { className: noticeTone === "error" ? "fmail-danger-note" : "fmail-wb-item-meta", role: "status", children: notice }) : null,
-      replyOpen && detail.spamState !== "spam" ? /* @__PURE__ */ jsxs("div", { className: "fmail-right-pane-reply", "data-testid": "fmail-right-pane-reply", children: [
+      isConnected && replyOpen && detail.spamState !== "spam" ? /* @__PURE__ */ jsxs("div", { className: "fmail-right-pane-reply", "data-testid": "fmail-right-pane-reply", children: [
         /* @__PURE__ */ jsx(
           "textarea",
           {
@@ -18826,12 +18858,33 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       const code = typeof errObj?.code === "string" ? errObj.code : "TRANSPORT_UNAVAILABLE";
       const details = errObj?.details && typeof errObj.details === "object" ? errObj.details : void 0;
       if (code === "IAM_DENIED") {
-        emit({ iamDenied: true, linkedContext: null, rightPaneTarget: null });
+        emit({
+          iamDenied: true,
+          linkedContext: null,
+          rightPaneTarget: null,
+          ...snapshot.bootstrap ? {
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              localReadOnly: false,
+              account: null
+            }
+          } : {}
+        });
       } else if (code === "SESSION_EXPIRED" && snapshot.bootstrap) {
         emit({
           bootstrap: {
             ...snapshot.bootstrap,
             bound: false,
+            localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
+            capabilities: {
+              ...snapshot.bootstrap.capabilities,
+              supportsSentLookup: false,
+              supportsOab: false,
+              supportsReadState: false,
+              supportsAttachmentDownload: false,
+              supportsRecall: false
+            },
             auth: {
               ...snapshot.bootstrap.auth,
               state: "needs-login",
@@ -18841,11 +18894,27 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
         });
       } else if (code === "MAIL_NOT_BOUND" && snapshot.bootstrap) {
         const reason = typeof errObj?.details?.reason === "string" ? errObj.details.reason : null;
-        if (reason === "account-mismatch" || reason === "email-unmapped" || reason === "config-missing" || reason === "transport-unavailable") {
+        if (reason === "account-mismatch" || reason === "email-unmapped" || reason === "config-missing") {
           emit({
             bootstrap: {
               ...snapshot.bootstrap,
               bound: false,
+              localReadOnly: false,
+              account: null,
+              auth: {
+                ...snapshot.bootstrap.auth,
+                state: "unavailable",
+                reason,
+                lastVerifiedAt: null
+              }
+            }
+          });
+        } else if (reason === "transport-unavailable") {
+          emit({
+            bootstrap: {
+              ...snapshot.bootstrap,
+              bound: false,
+              localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
               auth: {
                 ...snapshot.bootstrap.auth,
                 state: "unavailable",
@@ -18859,6 +18928,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
             bootstrap: {
               ...snapshot.bootstrap,
               bound: false,
+              localReadOnly: Boolean(snapshot.bootstrap.bound || snapshot.bootstrap.localReadOnly),
               auth: {
                 ...snapshot.bootstrap.auth,
                 state: "needs-login",
@@ -18897,11 +18967,16 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       body: JSON.stringify(body)
     });
     if (res.ok && snapshot.bootstrap) {
+      const nextAuth = res.data.auth;
+      const isHardUnavailable = nextAuth.state === "unavailable" && nextAuth.reason !== "transport-unavailable";
+      const nextLocalReadOnly = nextAuth.state === "connected" ? false : isHardUnavailable ? false : Boolean(snapshot.bootstrap.localReadOnly || snapshot.bootstrap.bound);
       emit({
         bootstrap: {
           ...snapshot.bootstrap,
-          bound: res.data.auth.state === "connected",
-          auth: res.data.auth
+          bound: nextAuth.state === "connected",
+          localReadOnly: nextLocalReadOnly,
+          ...isHardUnavailable ? { account: null } : {},
+          auth: nextAuth
         }
       });
     } else {

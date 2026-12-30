@@ -1021,6 +1021,7 @@ export function createAttachmentStore({
     attachmentId,
     priority = 'high',
     wait = true,
+    localOnly = false,
     maxBytes = MAX_SINGLE_ATTACHMENT_CACHE_BYTES,
   }) {
     if (!isIamAdmitted(accountId)) {
@@ -1059,6 +1060,12 @@ export function createAttachmentStore({
          WHERE account_id = ? AND message_id = ? AND attachment_id = ?`,
       ).run(nowIso, accountId, messageId, attachmentId);
       row = readCacheRow(accountId, messageId, attachmentId);
+    }
+
+    if (localOnly) {
+      throw new MailError('TRANSPORT_UNAVAILABLE', {
+        details: { reason: 'offline-attachment-not-cached' },
+      });
     }
 
     if (!wait) {
@@ -1117,8 +1124,8 @@ export function createAttachmentStore({
     };
   }
 
-  async function acquireReadStream({ accountId, messageId, attachmentId, priority = 'high' }) {
-    const prepared = await prepareAttachment({ accountId, messageId, attachmentId, priority, wait: true });
+  async function acquireReadStream({ accountId, messageId, attachmentId, priority = 'high', localOnly = false }) {
+    const prepared = await prepareAttachment({ accountId, messageId, attachmentId, priority, wait: true, localOnly });
     const key = makeTaskKey(accountId, messageId, attachmentId);
     const release = acquireLease(key);
     let stream;
@@ -1139,13 +1146,14 @@ export function createAttachmentStore({
     };
   }
 
-  async function readAttachmentBuffer({ accountId, messageId, attachmentId, maxBytes, priority = 'high' }) {
+  async function readAttachmentBuffer({ accountId, messageId, attachmentId, maxBytes, priority = 'high', localOnly = false }) {
     const prepared = await prepareAttachment({
       accountId,
       messageId,
       attachmentId,
       priority,
       wait: true,
+      localOnly,
       maxBytes: maxBytes ?? MAX_SINGLE_ATTACHMENT_CACHE_BYTES,
     });
     if (Number.isFinite(maxBytes) && prepared.byteSize > maxBytes) {
@@ -1167,7 +1175,7 @@ export function createAttachmentStore({
     }
   }
 
-  async function performNativeFileAction({ accountId, messageId, attachmentId, action, confirmDangerous = false }) {
+  async function performNativeFileAction({ accountId, messageId, attachmentId, action, confirmDangerous = false, localOnly = false }) {
     if (!isIamAdmitted(accountId)) {
       throw new MailError('IAM_DENIED', { status: 401 });
     }
@@ -1185,7 +1193,7 @@ export function createAttachmentStore({
     ) {
       throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'native-actions-unavailable' } });
     }
-    const prepared = await prepareAttachment({ accountId, messageId, attachmentId, priority: 'high', wait: true });
+    const prepared = await prepareAttachment({ accountId, messageId, attachmentId, priority: 'high', wait: true, localOnly });
     const key = makeTaskKey(accountId, messageId, attachmentId);
     const release = acquireLease(key);
     try {

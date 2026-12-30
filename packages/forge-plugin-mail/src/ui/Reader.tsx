@@ -61,6 +61,7 @@ export interface ReaderProps {
   store?: MailSharedStore;
   message: MailDetail | null;
   loading: boolean;
+  readOnly?: boolean;
   folderEmpty?: boolean;
   supportsReadState?: boolean;
   supportsAttachmentDownload?: boolean;
@@ -252,6 +253,7 @@ export function Reader({
   store,
   message,
   loading,
+  readOnly = false,
   folderEmpty = false,
   supportsReadState = false,
   supportsAttachmentDownload = false,
@@ -567,8 +569,8 @@ export function Reader({
     };
   }, [inlineAttIds, isSpam, isUnknown, messageId, refreshAttachmentsCache, supportsAttachmentDownload]);
 
-  // Load third-party remote images ONLY when explicitly requested or sender is trusted.
-  const shouldLoadRemote = (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
+  // Load third-party remote images ONLY when explicitly requested or sender is trusted (disabled in local read-only mode).
+  const shouldLoadRemote = !readOnly && (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
   React.useEffect(() => {
     if (!messageId || !shouldLoadRemote || remoteImgUrls.length === 0) {
       return undefined;
@@ -702,7 +704,7 @@ export function Reader({
   const canArchiveAll = !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === 'ready').length;
   const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
-  const disableNonSafetyActions = isSpam;
+  const disableWriteActions = isSpam || readOnly;
 
   return (
     <>
@@ -717,7 +719,7 @@ export function Reader({
               type="button"
               className="fmail-btn fmail-btn-compact"
               data-variant="accent"
-              disabled={disableNonSafetyActions}
+              disabled={disableWriteActions}
               onClick={() => onReply('reply', message)}
             >
               <IconReply size={13} />
@@ -726,7 +728,7 @@ export function Reader({
             <button
               type="button"
               className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-              disabled={disableNonSafetyActions}
+              disabled={disableWriteActions}
               onClick={() => onReply('reply_all', message)}
             >
               <IconReplyAll size={13} />
@@ -735,7 +737,7 @@ export function Reader({
             <button
               type="button"
               className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-              disabled={disableNonSafetyActions}
+              disabled={disableWriteActions}
               onClick={() => onReply('forward', message)}
             >
               <IconForward size={13} />
@@ -760,7 +762,7 @@ export function Reader({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                  disabled={triageBusy || disableNonSafetyActions}
+                  disabled={triageBusy || disableWriteActions}
                   onClick={() => onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done')}
                 >
                   <IconCheck size={13} />
@@ -771,7 +773,7 @@ export function Reader({
                     ref={snoozeTriggerRef}
                     type="button"
                     className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                    disabled={triageBusy || disableNonSafetyActions}
+                    disabled={triageBusy || disableWriteActions}
                     aria-haspopup="menu"
                     aria-expanded={snoozeOpen}
                     onClick={() => {
@@ -1234,11 +1236,17 @@ export function Reader({
                   <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
                 ) : !supportsAttachmentDownload ? (
                   <span className="fmail-attachment-hint">
-                    {allAttachmentsLocalReady
-                      ? '以下附件已缓存在本机，可直接预览与打开'
-                      : readyAttachmentCount > 0
-                        ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
-                        : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试'}
+                    {readOnly
+                      ? (allAttachmentsLocalReady
+                        ? '本机只读模式：以下附件已缓存在本机，可直接预览与打开'
+                        : readyAttachmentCount > 0
+                          ? '本机只读模式：已缓存本机的附件可直接预览与打开；未缓存附件需重新验证邮箱后下载'
+                          : '本机只读模式：以下附件尚未缓存到本机，请重新验证邮箱后下载')
+                      : (allAttachmentsLocalReady
+                        ? '以下附件已缓存在本机，可直接预览与打开'
+                        : readyAttachmentCount > 0
+                          ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
+                          : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试')}
                   </span>
                 ) : (
                   <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
@@ -1550,10 +1558,21 @@ export function Reader({
           <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
             <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
           </div>
+        ) : message.bodyUnavailableReason === 'offline_uncached' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-offline-uncached-bar">
+            <span>当前处于本机只读模式，该邮件尚未缓存完整正文，当前仅展示已缓存摘要；重新验证邮箱后可加载全文。</span>
+          </div>
         ) : null}
         {message.bodyView.kind === 'html' ? (
           <>
-            {!isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
+            {!isSpam && !isUnknown && readOnly && remoteImgUrls.length > 0 ? (
+              <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-image-bar">
+                <div className="fmail-security-bar-main">
+                  <IconImage size={13} className="fmail-security-shield" />
+                  <span className="fmail-security-summary">本机只读模式下已暂停加载外部图片，重新验证邮箱后可查看。</span>
+                </div>
+              </div>
+            ) : !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
               <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
                 <div className="fmail-security-bar-main">
                   <IconImage size={13} className="fmail-security-shield" />

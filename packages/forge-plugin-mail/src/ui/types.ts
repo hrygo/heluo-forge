@@ -20,6 +20,7 @@ export interface AuthSnapshot {
 export interface BootstrapSnapshot {
   account: { accountId: string; email: string } | null;
   bound: boolean;
+  localReadOnly?: boolean;
   auth: AuthSnapshot;
   transport: { available: boolean; reason?: string };
   capabilities: {
@@ -332,7 +333,7 @@ export interface MailDetail {
   receivedAt: string;
   bodyView: { kind: 'html'; sanitizedHtml: string } | { kind: 'text'; text: string };
   bodyHydrated?: boolean;
-  bodyUnavailableReason?: 'remote_deleted' | null;
+  bodyUnavailableReason?: 'remote_deleted' | 'offline_uncached' | null;
   hasAttachment?: boolean;
   attachments?: MailAttachmentMeta[];
   priority?: MailPriority;
