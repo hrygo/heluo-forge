@@ -117,10 +117,25 @@ export function apply(ctx, rawConfig = {}) {
     return Boolean(live && live.accountId === accountId);
   };
 
+  let authController = null;
+  let coordinator = null;
+
+  const isConnectedForAccount = (accountId) => {
+    if (!accountId) return false;
+    const live = resolveLiveIamAccount();
+    if (!live || live.accountId !== accountId) return false;
+    if (!authController) return false;
+    return authController.getAuthSnapshot(live)?.state === 'connected';
+  };
+
   const attachmentStore = createAttachmentStore({
     db,
     getTransport: () => activeTransport,
     isIamActive: isIamActiveForAccount,
+    isConnected: isConnectedForAccount,
+    getConnectionSeq: () => authController?.getConnectionSeq?.() ?? null,
+    onSessionExpired: (opts) => authController?.markSessionExpired?.(opts),
+    onAccountMismatch: () => authController?.markAccountMismatch?.(),
     onEvent: emitMailLog,
     rootDir: rawConfig?.attachmentRootDir ?? null,
     dbPath,
@@ -129,12 +144,12 @@ export function apply(ctx, rawConfig = {}) {
   });
   attachmentStore.recoverOnStartup();
 
-  let authController = null;
   const bodyPrefetcher = createBodyPrefetcher({
     db,
     getTransport: () => activeTransport,
     getMailConfig: () => mailConfig,
     isIamActive: isIamActiveForAccount,
+    isConnected: isConnectedForAccount,
     attachmentStore,
     getConnectionSeq: () => authController?.getConnectionSeq?.() ?? null,
     onSessionExpired: (opts) => authController?.markSessionExpired?.(opts),
@@ -144,6 +159,7 @@ export function apply(ctx, rawConfig = {}) {
   });
 
   const abortBackgroundTasks = () => {
+    coordinator?.pauseAll?.();
     bodyPrefetcher.abortAll();
     attachmentStore.abortAllTasks();
   };
@@ -215,6 +231,7 @@ export function apply(ctx, rawConfig = {}) {
     },
     onAuthorizing() {
       stopKeepalive();
+      abortBackgroundTasks();
     },
     onSessionExpired() {
       stopKeepalive();
@@ -224,6 +241,7 @@ export function apply(ctx, rawConfig = {}) {
       }
     },
     onAccountMismatch() {
+      stopKeepalive();
       abortBackgroundTasks();
       const targetAccountId = resolveLiveIamAccount()?.accountId ?? lastLiveAccountId;
       if (targetAccountId) attachmentStore.purgeAccountFiles(targetAccountId);
@@ -275,7 +293,7 @@ export function apply(ctx, rawConfig = {}) {
     });
   }
 
-  const coordinator = createSendCoordinator({
+  coordinator = createSendCoordinator({
     db,
     deliveryPort: () => activeTransport,
     getPolicy: () => policyRef,
@@ -284,6 +302,7 @@ export function apply(ctx, rawConfig = {}) {
       const live = resolveLiveIamAccount();
       return Boolean(live && live.accountId === accountId);
     },
+    isMailConnected: isConnectedForAccount,
     clock,
   });
 

@@ -32,6 +32,7 @@ export function createAuthStateController({
   let reason = 'initial';
   let lastVerifiedAt = null;
   let revalidatingFromConnected = false;
+  let mismatchBlocked = false;
   let authAttemptSeq = 0;
   let connectionSeq = 0;
   let inFlightPromise = null;
@@ -44,6 +45,7 @@ export function createAuthStateController({
     reason = nextReason;
     lastVerifiedAt = null;
     revalidatingFromConnected = false;
+    mismatchBlocked = false;
     authAttemptSeq += 1;
     connectionSeq += 1;
     inFlightPromise = null;
@@ -132,6 +134,7 @@ export function createAuthStateController({
         if (activeKey !== keyAtStart || attemptId !== authAttemptSeq) return;
         if (res?.ok) {
           revalidatingFromConnected = false;
+          mismatchBlocked = false;
           state = 'connected';
           reason = null;
           connectionSeq += 1;
@@ -146,28 +149,41 @@ export function createAuthStateController({
           onEvent({ type: 'coremail.auth.state', state, reason, code: null });
         } else if (res?.code === 'AUTH_ACCOUNT_MISMATCH') {
           revalidatingFromConnected = false;
+          mismatchBlocked = true;
           state = 'unavailable';
           reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+          onSessionExpired();
           onAccountMismatch();
           onEvent({ type: 'coremail.auth.state', state, reason, code: res.code });
         } else if (res?.code === 'AUTH_CANCELLED' && revalidatingFromConnected) {
           revalidatingFromConnected = false;
+          mismatchBlocked = false;
           state = 'connected';
           reason = null;
           onConnected();
           onEvent({ type: 'coremail.auth.state', state, reason, code: res.code });
         } else {
           revalidatingFromConnected = false;
-          state = 'needs-login';
-          reason = AUTH_ERROR_REASON[res?.code] ?? 'transport-unavailable';
+          if (mismatchBlocked) {
+            state = 'unavailable';
+            reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+          } else {
+            state = 'needs-login';
+            reason = AUTH_ERROR_REASON[res?.code] ?? 'transport-unavailable';
+          }
           onEvent({ type: 'coremail.auth.state', state, reason, code: res?.code ?? null });
         }
       })
       .catch(() => {
         if (activeKey !== keyAtStart || attemptId !== authAttemptSeq) return;
         revalidatingFromConnected = false;
-        state = 'needs-login';
-        reason = 'transport-unavailable';
+        if (mismatchBlocked) {
+          state = 'unavailable';
+          reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+        } else {
+          state = 'needs-login';
+          reason = 'transport-unavailable';
+        }
         onEvent({ type: 'coremail.auth.state', state, reason, code: 'AUTH_UNAVAILABLE' });
       })
       .finally(() => {
@@ -184,9 +200,13 @@ export function createAuthStateController({
       authAttemptSeq += 1;
       if (revalidatingFromConnected) {
         revalidatingFromConnected = false;
+        mismatchBlocked = false;
         state = 'connected';
         reason = null;
         onConnected();
+      } else if (mismatchBlocked) {
+        state = 'unavailable';
+        reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
       } else {
         state = 'needs-login';
         reason = 'cancelled';
@@ -251,11 +271,15 @@ export function createAuthStateController({
     getConnectionSeq() {
       return connectionSeq;
     },
+    isMismatchBlocked() {
+      return mismatchBlocked;
+    },
     ensureRestored,
     startLogin,
     cancelLogin,
     markConnected(verifiedAt) {
       revalidatingFromConnected = false;
+      mismatchBlocked = false;
       state = 'connected';
       reason = null;
       connectionSeq += 1;
@@ -280,6 +304,7 @@ export function createAuthStateController({
     },
     markAccountMismatch() {
       revalidatingFromConnected = false;
+      mismatchBlocked = true;
       authAttemptSeq += 1;
       connectionSeq += 1;
       inFlightPromise = null;

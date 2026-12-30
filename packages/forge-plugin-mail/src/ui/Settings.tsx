@@ -2,6 +2,7 @@ import * as React from 'react';
 import { IconActivity, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
 import {
   authCopyFor,
+  resolveMailAccess,
   type ContactBinding,
   type MailAttachmentCacheStats,
   type MailSettings,
@@ -143,7 +144,9 @@ export function Settings({ store }: SettingsProps) {
   }, [snap.initialized, store]);
 
   const auth = snap.bootstrap?.auth ?? null;
-  const connected = auth?.state === 'connected';
+  const access = resolveMailAccess(snap);
+  const connected = access.isConnected;
+  const accountId = access.accountId;
   const supportsOab = snap.bootstrap?.capabilities?.supportsOab === true;
   const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
   const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
@@ -154,7 +157,25 @@ export function Settings({ store }: SettingsProps) {
   useAuthorizingPolling(auth?.state, store);
 
   React.useEffect(() => {
-    if (!connected) return undefined;
+    if (!connected) {
+      const defaults: MailSettings = {
+        syncIntervalSec: 60,
+        oabSyncIntervalSec: 21600,
+        undoDelayMs: 4500,
+        autoDownloadMaxBytes: 50 * 1024 * 1024,
+        signatureText: '',
+        internalDomains: [],
+        updatedAt: null,
+      };
+      setSettings(defaults);
+      setSavedSettings(null);
+      setDomainsText('');
+      setBindings([]);
+      setCacheStats(null);
+      setProtectedList({ status: 'ready', version: 1, recipientsText: '', savedRecipientsText: '', available: true });
+      setCardNotice(null);
+      return undefined;
+    }
     let cancelled = false;
     void (async () => {
       const [sRes, bRes, pRes, cRes] = await Promise.all([
@@ -188,7 +209,7 @@ export function Settings({ store }: SettingsProps) {
     return () => {
       cancelled = true;
     };
-  }, [connected, store]);
+  }, [accountId, connected, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
   const pill = connectionPill(auth?.state, snap.iamDenied);

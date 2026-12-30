@@ -4584,3 +4584,503 @@ test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+test('issue #1442 UI: localReadOnly keeps same-account workspace mounted, disables writes/remote images, skips sync on offline start, and wipes on IAM loss/mismatch/switch', async () => {
+  const listeners = new Set();
+  const emit = () => { for (const fn of listeners) fn(); };
+  let remoteImgFetches = 0;
+  const storageMap = new Map();
+  const storageStub = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, String(v)),
+    removeItem: (k) => storageMap.delete(k),
+  };
+  let dynamicFetch = async () => {
+    remoteImgFetches += 1;
+    return { ok: false, status: 409, headers: { get: () => 'application/json' }, json: async () => ({ error: { code: 'MAIL_NOT_BOUND' } }) };
+  };
+  const ui = loadUiClient(null, {
+    sessionStorage: storageStub,
+    fetch: (...args) => dynamicFetch(...args),
+  });
+
+  const baseMsg = {
+    id: 'm_ro_1',
+    folderId: '1',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Alice', email: addr('alice') },
+    to: [addr('owner')],
+    cc: [],
+    subject: 'Offline readable',
+    snippet: 'Offline snippet',
+    receivedAt: '2026-12-30T00:00:00.000Z',
+    hasAttachment: true,
+    hasHtml: false,
+  };
+  const baseDetail = {
+    ...baseMsg,
+    bodyView: { kind: 'text', text: 'Offline snippet' },
+    bodyUnavailableReason: 'offline_uncached',
+    attachments: [{
+      id: 'r1',
+      fileName: 'local.pdf',
+      mimeType: 'application/pdf',
+      byteSize: 1024,
+      isInline: false,
+      kind: 'attachment',
+      cache: { status: 'ready', receivedBytes: 1024, totalBytes: 1024, byteSize: 1024, sniffedMime: 'application/pdf', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+    }],
+  };
+
+  let snapshot = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    bootstrap: {
+      account: { accountId: 'acc_ro_1', email: addr('owner') },
+      bound: true,
+      localReadOnly: false,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false, supportsReadState: true, supportsAttachmentDownload: true, supportsNativeFileActions: true },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, trustedImageSenders: [addr('alice')], updatedAt: null },
+      sync: { inFlight: false },
+      unreadCount: 0,
+    },
+  };
+  const apiCalls = [];
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    refreshBootstrap: async () => snapshot.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    setUnreadCount() {},
+    setActiveDraftCount() {},
+    announce() {},
+    async apiFetch(path) {
+      apiCalls.push(path);
+      if (path === '/folders') return { ok: true, status: 200, data: { inboxUnreadCount: 0, folders: [] } };
+      if (path.startsWith('/send-jobs')) return { ok: true, status: 200, data: { items: [] } };
+      if (path.startsWith('/messages?')) return { ok: true, status: 200, data: { totalCount: 1, nextCursor: null, items: [baseMsg] } };
+      if (path === '/messages/m_ro_1') return { ok: true, status: 200, data: baseDetail };
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+
+  let renderer = null;
+  try {
+    // 1. Fresh offline startup in localReadOnly with empty folders must NOT call POST /sync.
+    snapshot = {
+      ...snapshot,
+      bootstrap: {
+        ...snapshot.bootstrap,
+        bound: false,
+        localReadOnly: true,
+        auth: { state: 'needs-login', reason: 'session-expired', email: addr('owner'), lastVerifiedAt: null },
+        capabilities: { ...snapshot.bootstrap.capabilities, supportsReadState: false, supportsAttachmentDownload: false, supportsNativeFileActions: true },
+      },
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.App, { store }));
+      await settle();
+      await settle();
+    });
+    assert.equal(apiCalls.includes('/sync'), false, 'localReadOnly startup must never call POST /sync');
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-local-readonly-banner' }));
+    assert.equal(buttonByText(renderer, '写邮件').props.disabled, true);
+    assert.ok(buttonByText(renderer, '重新验证'));
+
+    // Open uncached mail -> shows offline_uncached bar & keeps ready attachment actionable.
+    const msgBtn = renderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('Offline readable'));
+    assert.ok(msgBtn);
+    await act(async () => {
+      msgBtn.props.onClick();
+      await settle();
+    });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-offline-uncached-bar' }));
+    assert.equal(buttonByText(renderer, '回复').props.disabled, true);
+
+    // 1b. P1-4: Search & filter pills still issue GET /messages in localReadOnly mode.
+    const beforeFilterCalls = apiCalls.filter((p) => p.startsWith('/messages?')).length;
+    await act(async () => {
+      buttonByText(renderer, '未读').props.onClick();
+      await settle();
+    });
+    assert.ok(apiCalls.filter((p) => p.startsWith('/messages?')).length > beforeFilterCalls, 'filter click must reload messages in localReadOnly');
+    assert.ok(apiCalls.some((p) => p.startsWith('/messages?') && p.includes('unreadOnly=1')));
+
+    // 1c. P2-2: Re-authenticating same account from localReadOnly auto-refetches open offline_uncached message.
+    const beforeReauthDetail = apiCalls.filter((p) => p === '/messages/m_ro_1').length;
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: true,
+          localReadOnly: false,
+          auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T06:00:00.000Z' },
+          capabilities: { ...snapshot.bootstrap.capabilities, supportsReadState: true, supportsAttachmentDownload: true },
+        },
+      };
+      emit();
+      await settle();
+    });
+    assert.ok(apiCalls.filter((p) => p === '/messages/m_ro_1').length > beforeReauthDetail, 'reconnect must refresh open message');
+
+    // 1d. P1-5: Session expiring while composing lets user collapse without 409 deadlock and preserves sessionStorage backup.
+    await act(async () => {
+      buttonByText(renderer, '写邮件').props.onClick();
+      await settle();
+    });
+    const subjInput = renderer.root.findByProps({ id: 'fmail-subject' });
+    await act(async () => {
+      subjInput.props.onChange({ target: { value: 'Secret Draft A' } });
+      await settle();
+    });
+    assert.ok([...storageMap.values()].some((v) => v.includes('Secret Draft A')), 'dirty compose must back up to sessionStorage');
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          localReadOnly: true,
+          auth: { state: 'needs-login', reason: 'session-expired', email: addr('owner'), lastVerifiedAt: null },
+          capabilities: { ...snapshot.bootstrap.capabilities, supportsReadState: false, supportsAttachmentDownload: false },
+        },
+      };
+      emit();
+      await settle();
+    });
+    assert.ok([...storageMap.values()].some((v) => v.includes('Secret Draft A')), 'transient session-expired must keep draft backup');
+    const draftsBeforeCollapse = apiCalls.filter((p) => p.startsWith('/drafts')).length;
+    await act(async () => {
+      buttonByText(renderer, '收起').props.onClick();
+      await settle();
+    });
+    assert.equal(apiCalls.filter((p) => p.startsWith('/drafts')).length, draftsBeforeCollapse, 'offline collapse must not call PATCH/POST /drafts');
+    assert.equal(renderer.root.findAllByProps({ id: 'fmail-subject' }).length, 0, 'Compose must close cleanly when sessionExpired');
+
+    // 2. Switching to account-mismatch immediately clears workspace and shows ConnectCard.
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          localReadOnly: false,
+          account: null,
+          auth: { state: 'unavailable', reason: 'account-mismatch', email: addr('owner'), lastVerifiedAt: null },
+        },
+      };
+      emit();
+      await settle();
+    });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-local-readonly-banner' }).length, 0);
+    assert.ok(buttonByText(renderer, '重新登录企业邮箱'));
+
+    // 3. Live same-instance principal switch (NO unmount!) wipes open Compose & falls back cleanly.
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        iamDenied: false,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: true,
+          localReadOnly: false,
+          account: { accountId: 'acc_ro_1', email: addr('owner') },
+          auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T06:00:00.000Z' },
+        },
+      };
+      emit();
+      await settle();
+    });
+    await act(async () => {
+      buttonByText(renderer, '写邮件').props.onClick();
+      await settle();
+    });
+    await act(async () => {
+      renderer.root.findByProps({ id: 'fmail-subject' }).props.onChange({ target: { value: 'Confidential A' } });
+      await settle();
+    });
+    // 3a. Switch directly to unbound principal B on SAME mounted App instance.
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        iamDenied: false,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: false,
+          localReadOnly: false,
+          account: null,
+          auth: { state: 'needs-login', reason: 'initial', email: addr('other'), lastVerifiedAt: null },
+        },
+      };
+      emit();
+      await settle();
+    });
+    assert.equal(JSON.stringify(renderer.toJSON()).includes('Confidential A'), false, 'unbound principal switch must wipe open Compose draft');
+    assert.equal(JSON.stringify(renderer.toJSON()).includes('Offline readable'), false);
+    assert.ok(buttonByText(renderer, '登录企业邮箱'));
+
+    // 3b. Switch directly from connected A (with open lazy draft) to connected B on SAME instance.
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: true,
+          localReadOnly: false,
+          account: { accountId: 'acc_ro_1', email: addr('owner') },
+          auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T06:00:00.000Z' },
+        },
+      };
+      emit();
+      await settle();
+    });
+    await act(async () => {
+      buttonByText(renderer, '写邮件').props.onClick();
+      await settle();
+    });
+    await act(async () => {
+      renderer.root.findByProps({ id: 'fmail-subject' }).props.onChange({ target: { value: 'LeakToB' } });
+      await settle();
+    });
+    await act(async () => {
+      snapshot = {
+        ...snapshot,
+        bootstrap: {
+          ...snapshot.bootstrap,
+          bound: true,
+          localReadOnly: false,
+          account: { accountId: 'acc_ro_2', email: addr('other') },
+          auth: { state: 'connected', email: addr('other'), lastVerifiedAt: '2026-12-30T06:01:00.000Z' },
+        },
+      };
+      emit();
+      await settle();
+    });
+    assert.equal(JSON.stringify(renderer.toJSON()).includes('LeakToB'), false, 'direct A->B principal switch must wipe Compose draft immediately');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 4. Reader with readOnly=true blocks remote images even for trusted senders and disables 归档 even when callback is passed.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Reader, {
+        message: {
+          ...baseDetail,
+          bodyView: { kind: 'html', sanitizedHtml: '<html><body><span data-fmail-remote-img="https://img.corp.example/t.png">img</span></body></html>' },
+          bodyUnavailableReason: null,
+        },
+        loading: false,
+        readOnly: true,
+        trustedImageSenders: [addr('alice')],
+        supportsAttachmentDownload: false,
+        supportsNativeFileActions: true,
+        onUpdateTriage() {},
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    assert.equal(remoteImgFetches, 0, 'readOnly Reader must never fetch remote images even for trusted senders');
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('本机只读模式下已暂停加载外部图片'));
+    assert.equal(buttonByText(renderer, '归档').props.disabled, true, 'readOnly Reader must disable 归档 even when onUpdateTriage is provided');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 5. MailRightPane in localReadOnly renders cached/uncached mail without 快速回复 or 设为关联上下文.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailRightPane, {
+        store: {
+          getSnapshot: () => ({
+            iamDenied: false,
+            bootstrap: {
+              bound: false,
+              localReadOnly: true,
+              auth: { state: 'needs-login', reason: 'session-expired', email: addr('owner'), lastVerifiedAt: null },
+              capabilities: {},
+            },
+            rightPaneTarget: { messageId: 'm_ro_1', mode: 'reply' },
+          }),
+          subscribe: () => () => {},
+          announce() {},
+          refreshBootstrap: async () => null,
+          apiFetch: async () => ({ ok: true, status: 200, data: baseDetail }),
+        },
+      }));
+      await settle();
+    });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-right-pane-readonly-bar' }));
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-right-pane-offline-uncached-bar' }));
+    assert.equal(buttonByText(renderer, '快速回复'), undefined, 'MailRightPane must hide 快速回复 in localReadOnly mode');
+    assert.equal(buttonByText(renderer, '设为关联上下文'), undefined, 'MailRightPane must hide 设为关联上下文 in localReadOnly mode');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 6. GlobalSearchModal readOnly=true hides 待办/知识 scope tabs and renders mail-only title.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.GlobalSearchModal, {
+        open: true,
+        readOnly: true,
+        store,
+        onClose() {},
+        onOpenMessage() {},
+        onOpenTodos() {},
+        onOpenKnowledge() {},
+      }));
+      await settle();
+    });
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('全局检索（本机邮件）'));
+    assert.equal(buttonByText(renderer, '待办'), undefined);
+    assert.equal(buttonByText(renderer, '知识'), undefined);
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 7. SendJobStatus readOnly=true hides mutating resolution/cancel buttons.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.SendJobStatus, {
+        readOnly: true,
+        jobs: [{ id: 'sj_ro', state: 'sent_unknown', cancelBefore: null, draftId: 'dr_1', revision: 1, errorCode: 'SENT_UNKNOWN', subject: 'Pending' }],
+        store,
+        supportsSentLookup: false,
+        onJobUpdated() {},
+      }));
+      await settle();
+    });
+    assert.equal(buttonByText(renderer, '标记已发送'), undefined);
+    assert.equal(buttonByText(renderer, '解锁并重新编辑'), undefined);
+    assert.equal(buttonByText(renderer, '关闭并舍弃草稿'), undefined);
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 8. MailAuthOnboardingCard hides login button on unavailable(config-missing) even without canStartAuth, and shows readonly button when localReadOnly.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailAuthOnboardingCard, {
+        compact: true,
+        store: {
+          getSnapshot: () => ({
+            iamDenied: false,
+            bootstrap: {
+              bound: false,
+              localReadOnly: false,
+              auth: { state: 'unavailable', reason: 'config-missing', email: null, lastVerifiedAt: null },
+              capabilities: {},
+            },
+          }),
+          subscribe: () => () => {},
+          startAuth: async () => {},
+          cancelAuth: async () => {},
+          refreshBootstrap: async () => null,
+        },
+      }));
+      await settle();
+    });
+    assert.equal(buttonByText(renderer, '一键登录企业邮箱'), undefined);
+    await act(async () => renderer.unmount());
+    renderer = null;
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailAuthOnboardingCard, {
+        compact: true,
+        store: {
+          getSnapshot: () => ({
+            iamDenied: false,
+            bootstrap: {
+              bound: false,
+              localReadOnly: true,
+              auth: { state: 'needs-login', reason: 'session-expired', email: addr('owner'), lastVerifiedAt: null },
+              capabilities: {},
+            },
+          }),
+          subscribe: () => () => {},
+          startAuth: async () => {},
+          cancelAuth: async () => {},
+          refreshBootstrap: async () => null,
+        },
+      }));
+      await settle();
+    });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-auth-enter-readonly-btn' }));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 9. MailList readOnly empty message copy.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailList, {
+        items: [],
+        selectedId: null,
+        onSelect() {},
+        loading: false,
+        connected: false,
+        readOnly: true,
+      }));
+      await settle();
+    });
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('本机只读模式下当前文件夹暂无已缓存邮件。'));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 10. createMailStore apiFetch: MAIL_NOT_BOUND(initial) never fabricates localReadOnly; IAM_DENIED clears auth/unreadCount.
+    const prevDynamicFetch = dynamicFetch;
+    let mockResp = { status: 409, body: { error: { code: 'MAIL_NOT_BOUND', details: { reason: 'initial', authState: 'needs-login' } } } };
+    let bootBody = {
+      account: { accountId: 'acc_ro_1', email: addr('owner') },
+      bound: true,
+      localReadOnly: false,
+      auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T00:00:00.000Z' },
+      transport: { available: true },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true, supportsReadState: true, supportsAttachmentDownload: true, supportsNativeFileActions: true, supportsRecall: true },
+      settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null },
+      sync: { inFlight: false },
+      unreadCount: 5,
+    };
+    dynamicFetch = async (url) => {
+      if (String(url).endsWith('/bootstrap')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(bootBody) };
+      }
+      return { ok: false, status: mockResp.status, text: async () => JSON.stringify(mockResp.body) };
+    };
+    try {
+      const realStore = ui.createMailStore('/mail/v1');
+      await realStore.refreshBootstrap();
+      realStore.setLinkedContext({ messageId: 'm1', subject: 'Linked A' });
+      // MAIL_NOT_BOUND(initial) MUST NOT fabricate localReadOnly:true!
+      bootBody = { ...bootBody, bound: false, localReadOnly: false, account: null, auth: { state: 'needs-login', reason: 'initial', email: addr('other'), lastVerifiedAt: null } };
+      await realStore.apiFetch('/folders');
+      await settle();
+      assert.equal(realStore.getSnapshot().bootstrap.localReadOnly, false);
+      assert.equal(realStore.getSnapshot().bootstrap.account, null);
+      assert.equal(realStore.getSnapshot().linkedContext, null);
+
+      // IAM_DENIED clears auth, unreadCount, settings, capabilities, and Settings hides connected sections.
+      bootBody = {
+        ...bootBody,
+        account: { accountId: 'acc_ro_1', email: addr('owner') },
+        bound: true,
+        auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T00:00:00.000Z' },
+        unreadCount: 7,
+      };
+      await realStore.refreshBootstrap();
+      mockResp = { status: 401, body: { error: { code: 'IAM_DENIED' } } };
+      await realStore.apiFetch('/folders');
+      const sAfterDeny = realStore.getSnapshot();
+      assert.equal(sAfterDeny.iamDenied, true);
+      assert.equal(sAfterDeny.bootstrap.auth.state, 'needs-login');
+      assert.equal(sAfterDeny.bootstrap.unreadCount, null);
+      assert.equal(sAfterDeny.bootstrap.settings, null);
+      assert.equal(sAfterDeny.bootstrap.capabilities.supportsReadState, false);
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(ui.Settings, { store: realStore }));
+        await settle();
+      });
+      assert.equal(JSON.stringify(renderer.toJSON()).includes('受保护收件人'), false);
+    } finally {
+      dynamicFetch = prevDynamicFetch;
+    }
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

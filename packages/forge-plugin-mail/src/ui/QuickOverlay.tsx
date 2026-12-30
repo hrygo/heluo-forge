@@ -14,7 +14,7 @@ import {
 import { MailAuthOnboardingCard } from './MailAuthOnboardingCard.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
-import { type MailSharedStore, type QuickSummaryItem, type QuickSummarySnapshot } from './types.ts';
+import { resolveMailAccess, type MailSharedStore, type QuickSummaryItem, type QuickSummarySnapshot } from './types.ts';
 
 const QUICK_FOCUSABLE_SELECTOR = [
   'button:not([disabled])',
@@ -95,23 +95,33 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const conflictDetected = snap.bootstrap?.legacyConflict?.detected === true;
   const open = Boolean(snap.quickOverlayOpen);
   const visible = open && snap.initialized && snap.bootstrap !== null && !conflictDetected && !snap.iamDenied;
-  const isConnected = snap.bootstrap?.auth.state === 'connected';
+  const access = resolveMailAccess(snap);
+  const isConnected = access.isConnected;
+  const accountId = access.accountId;
+  const prevAccountIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
+    const accountSwitched = prevAccountIdRef.current !== null && prevAccountIdRef.current !== accountId;
+    prevAccountIdRef.current = accountId;
+    if (!isConnected || accountSwitched) {
+      setSummary(null);
+      setQuery('');
+      setDebouncedQuery('');
+      setErrorText('');
+      setActionNote('');
+      setActionTarget(null);
+      setHandoffDraftText('');
+    }
     if (!visible) {
       fetchAbortRef.current?.abort();
       fetchAbortRef.current = null;
       setActionNote('');
       setHandoffDraftText('');
-      if (snap.iamDenied || conflictDetected) {
-        setSummary(null);
-        setQuery('');
-        setDebouncedQuery('');
-        setErrorText('');
-        if (open) store.setQuickOverlayOpen?.(false);
+      if ((snap.iamDenied || conflictDetected) && open) {
+        store.setQuickOverlayOpen?.(false);
       }
     }
-  }, [conflictDetected, open, snap.iamDenied, store, visible]);
+  }, [accountId, conflictDetected, isConnected, open, snap.iamDenied, store, visible]);
 
   React.useEffect(() => {
     if (!visible) return undefined;

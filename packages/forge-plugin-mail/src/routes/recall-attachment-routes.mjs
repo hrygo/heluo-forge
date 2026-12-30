@@ -348,6 +348,7 @@ export async function handleRecallAttachmentRoutes({
   attachmentStore = null,
   remoteImageFetch = null,
   remoteImageLookup = dnsLookup,
+  localOnly = false,
   clock,
 }) {
   if (await handleAttachmentCacheRoutes({
@@ -358,7 +359,9 @@ export async function handleRecallAttachmentRoutes({
     rawUrl,
     db,
     accountId,
+    transport,
     attachmentStore,
+    localOnly,
     clock,
   })) {
     return true;

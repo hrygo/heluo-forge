@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -2189,6 +2189,391 @@ test('read-state, batch, handoff-draft, and GET attachment skip enforce remote_d
     const bootAfter = await invoke(mounted.handler, 'GET', '/bootstrap');
     assert.equal(bootAfter.body.auth.state, 'needs-login');
     assert.equal(bootAfter.body.auth.reason, 'session-expired');
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('issue #1442: localReadOnly workbench allows strict local read-only whitelist & ready/orphan attachments while blocking remote/mutating routes, account-mismatch, and IAM loss', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-1442-a' },
+    },
+  };
+  let activeEmail = addr('alice1442');
+  const { ctx } = createMockCtx({ iamSession, email: activeEmail });
+  // Support swapping email dynamically when testing principal switch while keeping connection injection intact.
+  const origIam = ctx.get('iam');
+  origIam.getIdentityProfile = () => ({ email: activeEmail });
+  origIam.resolveIdentityProfile = async () => ({ email: activeEmail });
+
+  let remoteReadCalls = 0;
+  let remoteSyncCalls = 0;
+  let remoteDlCalls = 0;
+  let fileActionCalls = 0;
+  let deliverCalls = 0;
+  let reachable = true;
+  let hangAuth = false;
+  const transport = createFakeTransport({ supportsNativeFileActions: true });
+  transport.startInteractiveAuth = async () => (hangAuth
+    ? new Promise(() => {})
+    : { ok: true, verifiedAt: '2026-12-30T06:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  transport.deliver = async () => {
+    deliverCalls += 1;
+    return { outcome: 'accepted', serverMessageId: 'srv_should_not_send' };
+  };
+  transport.syncFolders = async () => {
+    remoteSyncCalls += 1;
+    return { folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 1, totalCount: 3 }] };
+  };
+  transport.syncMessages = async () => {
+    remoteSyncCalls += 1;
+    return {
+      items: [
+        {
+          serverMid: 'sm_ro_cached',
+          folderId: '1',
+          fromName: 'Bob',
+          fromAddr: addr('bob'),
+          to: [activeEmail],
+          cc: [],
+          subject: 'Cached with ready & uncached attachments',
+          snippet: 'Cached snippet',
+          receivedAt: '2026-12-30T06:00:00.000Z',
+          isRead: false,
+          hasAttachment: true,
+          attachments: [
+            { id: 'r1', fileName: 'ready-a.pdf', mimeType: 'application/pdf', byteSize: 32, kind: 'attachment', isInline: false },
+            { id: 'r2', fileName: 'ready-b.pdf', mimeType: 'application/pdf', byteSize: 32, kind: 'attachment', isInline: false },
+            { id: 'u1', fileName: 'uncached.pdf', mimeType: 'application/pdf', byteSize: 32, kind: 'attachment', isInline: false },
+          ],
+          headersWhitelist: {},
+          bodyText: 'FULL_LOCAL_BODY',
+          bodyHtml: null,
+        },
+        {
+          serverMid: 'sm_ro_uncached',
+          folderId: '1',
+          fromName: 'Carol',
+          fromAddr: addr('carol'),
+          to: [activeEmail],
+          cc: [],
+          subject: 'Uncached body mail',
+          snippet: 'Offline snippet only',
+          receivedAt: '2026-12-30T05:50:00.000Z',
+          isRead: true,
+          hasAttachment: false,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: null,
+          bodyHtml: null,
+        },
+        {
+          serverMid: 'sm_ro_orphan',
+          folderId: '1',
+          fromName: 'Dave',
+          fromAddr: addr('dave'),
+          to: [activeEmail],
+          cc: [],
+          subject: 'Cloud deleted orphan',
+          snippet: 'Orphan snippet',
+          receivedAt: '2026-12-30T05:40:00.000Z',
+          isRead: true,
+          hasAttachment: true,
+          attachments: [
+            { id: 'o1', fileName: 'orphan.pdf', mimeType: 'application/pdf', byteSize: 32, kind: 'attachment', isInline: false },
+          ],
+          headersWhitelist: {},
+          bodyText: null,
+          bodyHtml: null,
+        },
+      ],
+      nextCursor: null,
+    };
+  };
+  transport.readMessage = async () => {
+    remoteReadCalls += 1;
+    throw Object.assign(new Error('should not call remotely'), { code: 'TRANSPORT_UNAVAILABLE' });
+  };
+  const origDl = transport.downloadAttachmentToFile;
+  transport.downloadAttachmentToFile = async (args) => {
+    remoteDlCalls += 1;
+    return origDl.call(transport, args);
+  };
+  transport.performFileAction = async () => {
+    fileActionCalls += 1;
+    return { ok: true };
+  };
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+    probeReachability: async () => ({ reachable, reason: reachable ? 'ok' : 'unreachable' }),
+  });
+  try {
+    // 1. Never-bound account: localReadOnly MUST be false, offline /availability MUST stay invisible.
+    reachable = false;
+    const availUnboundOffline = await invoke(mounted.handler, 'GET', '/availability?refresh=1');
+    assert.deepEqual(availUnboundOffline.body, { visible: false, reachable: false, reason: 'unreachable' });
+    reachable = true;
+    await invoke(mounted.handler, 'GET', '/availability?refresh=1');
+    const bootInitial = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootInitial.status, 200);
+    assert.equal(bootInitial.body.bound, false);
+    assert.equal(bootInitial.body.localReadOnly, false);
+    assert.equal(bootInitial.body.account, null);
+    assert.equal(bootInitial.body.settings, null);
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 409);
+
+    // 2. Connect, sync, seed binary attachment bytes, and cache r1, r2, and orphan o1 while connected.
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    const connectedBoot = await invoke(mounted.handler, 'GET', '/bootstrap');
+    const accId = connectedBoot.body.account.accountId;
+    const pdfBytes = Buffer.from('%PDF-1.4\nhello offline!\n');
+    transport.seedAttachmentBytes(accId, 'sm_ro_cached', 'r1', { buffer: pdfBytes, contentType: 'application/pdf', fileName: 'ready-a.pdf' });
+    transport.seedAttachmentBytes(accId, 'sm_ro_cached', 'r2', { buffer: pdfBytes, contentType: 'application/pdf', fileName: 'ready-b.pdf' });
+    transport.seedAttachmentBytes(accId, 'sm_ro_orphan', 'o1', { buffer: pdfBytes, contentType: 'application/pdf', fileName: 'orphan.pdf' });
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const cachedMsg = list.body.items.find((i) => i.subject.startsWith('Cached'));
+    const uncachedMsg = list.body.items.find((i) => i.subject.startsWith('Uncached'));
+    const orphanMsg = list.body.items.find((i) => i.subject.startsWith('Cloud deleted'));
+    assert.ok(cachedMsg && uncachedMsg && orphanMsg);
+
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/r1/prepare`, { wait: true })).status, 200);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/r2/prepare`, { wait: true })).status, 200);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(orphanMsg.id)}/attachments/o1/prepare`, { wait: true })).status, 200);
+    mounted.db.prepare(
+      "UPDATE mail_message SET remote_deleted_at = '2026-12-30T06:01:00.000Z' WHERE message_id = ?",
+    ).run(orphanMsg.id);
+
+    // Seed a ready send job while connected to prove localReadOnly blocks GET /send-jobs/:id & coordinator delivery (P0-1).
+    mounted.db.prepare(
+      `INSERT INTO mail_draft (account_id, draft_id, kind, revision, state, from_addr, to_json, cc_json, bcc_json, subject, text_body, draft_digest, created_at, updated_at)
+       VALUES (?, 'dr_ro_job', 'new', 1, 'active', ?, '[]', '[]', '[]', 'Should defer', 'body', 'sha256:0000000000000000', '2026-12-30T06:00:00.000Z', '2026-12-30T06:00:00.000Z')`,
+    ).run(accId, activeEmail);
+    mounted.db.prepare(
+      `INSERT INTO mail_draft_revision (account_id, draft_id, revision, digest, snapshot_json, created_at)
+       VALUES (?, 'dr_ro_job', 1, 'sha256:0000000000000000', '{}', '2026-12-30T06:00:00.000Z')`,
+    ).run(accId);
+    mounted.db.prepare(
+      `INSERT INTO mail_send_job (account_id, job_id, draft_id, revision, digest, idempotency_key, state, cancel_before, dispatch_before, rule_set_version, protected_version, created_at, updated_at)
+       VALUES (?, 'sj_ro_1', 'dr_ro_job', 1, 'sha256:0000000000000000', 'idk_ro_1', 'ready', '2026-12-30T05:59:00.000Z', '2026-12-30T07:00:00.000Z', 'v1', 1, '2026-12-30T06:00:00.000Z', '2026-12-30T06:00:00.000Z')`,
+    ).run(accId);
+
+    // P1-1: While connected & offline (networkOffline), GET /messages/:id degrades uncached body to offline_uncached instead of 503.
+    reachable = false;
+    await invoke(mounted.handler, 'GET', '/availability?refresh=1');
+    const getOfflineConnected = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncachedMsg.id)}`);
+    assert.equal(getOfflineConnected.status, 200);
+    assert.equal(getOfflineConnected.body.bodyUnavailableReason, 'offline_uncached');
+    assert.equal(getOfflineConnected.body.bodyView.text, 'Offline snippet only');
+    // Offline /availability MUST be visible:true for an actively bound IAM principal.
+    const availBoundOffline = await invoke(mounted.handler, 'GET', '/availability');
+    assert.deepEqual(availBoundOffline.body, { visible: true, reachable: false, reason: 'unreachable' });
+    reachable = true;
+    await invoke(mounted.handler, 'GET', '/availability?refresh=1');
+
+    // Expire Coremail session while IAM stays valid.
+    mounted.authController.markSessionExpired();
+    remoteReadCalls = 0;
+    remoteSyncCalls = 0;
+    remoteDlCalls = 0;
+    fileActionCalls = 0;
+    deliverCalls = 0;
+
+    // 3. GET /bootstrap reflects localReadOnly=true, bound=false, remote caps=false, nativeFileActions=true.
+    const bootRo = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootRo.status, 200);
+    assert.equal(bootRo.body.bound, false);
+    assert.equal(bootRo.body.localReadOnly, true);
+    assert.ok(bootRo.body.account?.accountId);
+    assert.equal(bootRo.body.capabilities.supportsReadState, false);
+    assert.equal(bootRo.body.capabilities.supportsAttachmentDownload, false);
+    assert.equal(bootRo.body.capabilities.supportsRecall, false);
+    assert.equal(bootRo.body.capabilities.supportsOab, false);
+    assert.equal(bootRo.body.capabilities.supportsSentLookup, false);
+    assert.equal(bootRo.body.capabilities.supportsNativeFileActions, true);
+    assert.equal(bootRo.body.unreadCount, 1);
+    assert.equal(bootRo.body.activeDraftCount, 0);
+
+    // P0-1: SendCoordinator defers when mail is not connected (zero DB mutations, zero deliver calls).
+    const deferred = await mounted.coordinator.dispatchJob({ accountId: accId, jobId: 'sj_ro_1' });
+    assert.deepEqual(deferred, { action: 'deferred', reason: 'mail_not_connected' });
+    assert.equal(deliverCalls, 0);
+    assert.equal(
+      mounted.db.prepare("SELECT state FROM mail_send_job WHERE account_id = ? AND job_id = 'sj_ro_1'").get(accId).state,
+      'ready',
+    );
+
+    // 4. Minimal whitelisted local read-only routes succeed with ZERO remote transport calls.
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', '/messages?folder=1')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedMsg.id)}/thread`)).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', '/search?q=FULL_LOCAL_BODY')).status, 200);
+    assert.equal((await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments`)).status, 200);
+
+    const getCached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedMsg.id)}`);
+    assert.equal(getCached.status, 200);
+    assert.equal(getCached.body.bodyView.text, 'FULL_LOCAL_BODY');
+    assert.equal(getCached.body.bodyUnavailableReason, null);
+
+    const getUncached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncachedMsg.id)}`);
+    assert.equal(getUncached.status, 200);
+    assert.equal(getUncached.body.bodyUnavailableReason, 'offline_uncached');
+    assert.equal(getUncached.body.bodyView.text, 'Offline snippet only');
+
+    const getOrphan = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(orphanMsg.id)}`);
+    assert.equal(getOrphan.status, 200);
+    assert.equal(getOrphan.body.bodyUnavailableReason, 'remote_deleted');
+    assert.equal(getOrphan.body.bodyView.text, 'Orphan snippet');
+
+    // 5. Ready attachments (including orphan on remote_deleted_at mail) succeed offline!
+    const invokeBinary = async (method, path, body = undefined) => {
+      const payload = body === undefined ? '' : JSON.stringify(body);
+      const req = Readable.from(payload ? [Buffer.from(payload)] : []);
+      req.method = method;
+      req.url = `/mail/v1${path}`;
+      req.headers = {
+        host: '127.0.0.1:4199',
+        ...(method !== 'GET' ? { 'content-type': 'application/json', 'x-heluo-mail': '1', origin: 'http://127.0.0.1:4199' } : {}),
+      };
+      let status = 200;
+      let resHeaders = {};
+      const chunks = [];
+      const res = new Writable({
+        write(chunk, _enc, cb) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          cb();
+        },
+      });
+      res.writeHead = (s, h) => { status = s; resHeaders = h ?? {}; };
+      const done = new Promise((resolveDone) => {
+        res.once('finish', resolveDone);
+        res.once('close', resolveDone);
+      });
+      await mounted.handler(req, res);
+      if (!res.writableEnded) await done;
+      return { status, headers: resHeaders, buffer: Buffer.concat(chunks) };
+    };
+    const dlR1 = await invokeBinary('GET', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/r1/download`);
+    assert.equal(dlR1.status, 200);
+    assert.ok(dlR1.buffer.subarray(0, 5).equals(Buffer.from('%PDF-')));
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/r1/open`, {})).status, 200);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/r1/reveal`, {})).status, 200);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/r1/save-as`, {})).status, 200);
+    const archReady = await invokeBinary('POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/archive`, { attachmentIds: ['r1', 'r2'] });
+    assert.equal(archReady.status, 200);
+    assert.equal(archReady.headers['content-type'], 'application/zip');
+    assert.ok(archReady.buffer.byteLength > 20);
+    assert.equal((await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(orphanMsg.id)}/attachments/o1/open`, {})).status, 200);
+    assert.equal(fileActionCalls, 4);
+
+    // 6. Uncached attachment fails cleanly with 503 offline-attachment-not-cached, ZERO downloads, and ZERO DB row writes (P2-1).
+    const u1Before = mounted.db.prepare(
+      'SELECT COUNT(*) AS c FROM mail_attachment_cache WHERE account_id = ? AND message_id = ? AND attachment_id = ?',
+    ).get(accId, cachedMsg.id, 'u1').c;
+    const dlUncached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/u1/download`);
+    assert.equal(dlUncached.status, 503);
+    assert.equal(dlUncached.body.error.details.reason, 'offline-attachment-not-cached');
+    const u1After = mounted.db.prepare(
+      'SELECT COUNT(*) AS c FROM mail_attachment_cache WHERE account_id = ? AND message_id = ? AND attachment_id = ?',
+    ).get(accId, cachedMsg.id, 'u1').c;
+    assert.equal(u1After, u1Before, 'localOnly uncached prepare must not write SQLite cache metadata');
+    const openUncached = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/u1/open`, {});
+    assert.equal(openUncached.status, 503);
+    assert.equal(openUncached.body.error.details.reason, 'offline-attachment-not-cached');
+    const archMixed = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/archive`, { attachmentIds: ['r1', 'u1'] });
+    assert.equal(archMixed.status, 503);
+    assert.equal(archMixed.body.error.details.reason, 'offline-attachment-not-cached');
+    const archDefault = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/archive`, {});
+    assert.equal(archDefault.status, 503);
+    assert.equal(archDefault.body.error.details.reason, 'offline-attachment-not-cached');
+    assert.equal(remoteReadCalls, 0);
+    assert.equal(remoteSyncCalls, 0);
+    assert.equal(remoteDlCalls, 0);
+
+    // 7. Mutating, remote, and non-minimal routes strictly fail closed with 409 MAIL_NOT_BOUND + details.authState.
+    const blockedCases = [
+      ['POST', '/sync', {}],
+      ['POST', `/messages/${encodeURIComponent(cachedMsg.id)}/read-state`, { isRead: true }],
+      ['POST', '/messages/batch', { messageIds: [cachedMsg.id], action: 'mark_read' }],
+      ['PATCH', `/messages/${encodeURIComponent(cachedMsg.id)}/triage`, { state: 'done' }],
+      ['POST', `/messages/${encodeURIComponent(cachedMsg.id)}/handoff-draft`, {}],
+      ['GET', `/messages/${encodeURIComponent(cachedMsg.id)}/remote-image?url=https%3A%2F%2Fimg.corp.example%2Fa.png`, undefined],
+      ['POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/u1/prepare`, { wait: false }],
+      ['POST', '/attachments/cache/clear', { confirm: true }],
+      ['GET', '/attachments/cache/stats', undefined],
+      ['POST', '/quick-summary', {}],
+      ['GET', '/send-jobs', undefined],
+      ['GET', '/send-jobs/sj_ro_1', undefined],
+      ['GET', '/drafts', undefined],
+      ['GET', '/drafts/dr_ro_job', undefined],
+      ['GET', '/settings', undefined],
+      ['GET', '/today', undefined],
+      ['GET', '/todos', undefined],
+      ['GET', '/knowledge', undefined],
+      ['GET', '/protected-recipients', undefined],
+      ['GET', '/contact-bindings', undefined],
+      ['GET', '/recall-requests', undefined],
+      ['POST', '/drafts', { kind: 'new', to: [], cc: [], bcc: [], subject: 'x', text: 'y' }],
+      ['POST', '/todos', { title: 'offline todo' }],
+    ];
+    for (const [m, p, b] of blockedCases) {
+      const resp = await invoke(mounted.handler, m, p, b);
+      assert.equal(resp.status, 409, `${m} ${p} must return 409 in localReadOnly mode`);
+      assert.equal(resp.body.error.code, 'MAIL_NOT_BOUND');
+      assert.equal(resp.body.error.details.authState, 'needs-login');
+    }
+
+    // 8. account-mismatch disables localReadOnly, nulls settings, AND cannot be bypassed via startLogin -> cancel (P1-2).
+    mounted.authController.markAccountMismatch();
+    const bootMismatch = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootMismatch.body.localReadOnly, false);
+    assert.equal(bootMismatch.body.settings, null);
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 409);
+
+    hangAuth = true;
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    const bootMismatchAuth = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootMismatchAuth.body.localReadOnly, false, 'authorizing from account-mismatch must remain blocked');
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 409);
+    await invoke(mounted.handler, 'POST', '/auth/cancel', {});
+    const bootMismatchCancel = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootMismatchCancel.body.auth.state, 'unavailable');
+    assert.equal(bootMismatchCancel.body.auth.reason, 'account-mismatch');
+    assert.equal(bootMismatchCancel.body.localReadOnly, false);
+    hangAuth = false;
+
+    // 8b. Soft-unbound account_binding (active = 0) disables localReadOnly.
+    mounted.authController.reset('initial');
+    mounted.db.prepare('UPDATE account_binding SET active = 0 WHERE account_id = ?').run(accId);
+    assert.equal((await invoke(mounted.handler, 'GET', '/bootstrap')).body.localReadOnly, false);
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 409);
+    mounted.db.prepare('UPDATE account_binding SET active = 1 WHERE account_id = ?').run(accId);
+
+    // 9. Principal switch to unbound employee disables localReadOnly immediately (zero cross-account leak).
+    mounted.authController.reset('initial');
+    iamSession.current.principal.subject = 'emp-1442-b';
+    activeEmail = addr('bob1442');
+    const bootSwitch = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootSwitch.body.localReadOnly, false);
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 409);
+
+    // 10. IAM loss immediately blocks every route with 401 IAM_DENIED and hides offline /availability.
+    iamSession.current.principal.subject = 'emp-1442-a';
+    activeEmail = addr('alice1442');
+    iamSession.current.signedIn = false;
+    reachable = false;
+    assert.deepEqual((await invoke(mounted.handler, 'GET', '/availability?refresh=1')).body, { visible: false, reachable: false, reason: 'unreachable' });
+    assert.equal((await invoke(mounted.handler, 'GET', '/folders')).status, 401);
+    assert.equal((await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedMsg.id)}`)).status, 401);
   } finally {
     mounted.teardown();
   }

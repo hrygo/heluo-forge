@@ -28,6 +28,7 @@ export interface MailListProps {
   onSync?: () => void;
   syncing?: boolean;
   connected?: boolean;
+  readOnly?: boolean;
   unreadReconcileBanner?: {
     loaded: number;
     total: number;
@@ -103,6 +104,7 @@ export function MailList({
   onSync,
   syncing = false,
   connected = true,
+  readOnly = false,
   unreadReconcileBanner = null,
   emptyHint = null,
 }: MailListProps) {
@@ -176,7 +178,9 @@ export function MailList({
               ? '可调整关键词或清除筛选条件。'
               : connected
                 ? '可点击下方按钮刷新最新邮件。'
-                : '连接邮箱后即可查看邮件。'}
+                : readOnly
+                  ? '本机只读模式下当前文件夹暂无已缓存邮件。'
+                  : '连接邮箱后即可查看邮件。'}
           </p>
           {emptyHint}
           {hasActiveFilter && onClearFilters ? (

@@ -118,7 +118,11 @@ export function MailAuthOnboardingCard({
 
   const isExpired = authReason === 'session-expired' || meta?.code === 'SESSION_EXPIRED';
   const isMismatch = authReason === 'account-mismatch' || meta?.code === 'MAIL_ACCOUNT_MISMATCH';
-  const isHardUnavailable = authState === 'unavailable' && !isMismatch && meta?.canStartAuth === false;
+  const isHardUnavailable = authState === 'unavailable' && !isMismatch;
+  const canEnterLocalReadOnly = !snap.iamDenied
+    && snap.bootstrap?.localReadOnly === true
+    && !isHardUnavailable
+    && !isConnected;
   const actionLabel = isExpired || isMismatch ? '重新登录企业邮箱' : '一键登录企业邮箱';
   const description = isAuthorizing
     ? '已打开企业邮箱登录窗口，请在官方页面完成密码与验证；完成后这里会自动更新。'
@@ -178,7 +182,19 @@ export function MailAuthOnboardingCard({
               {submitting ? '正在打开登录窗口…' : actionLabel}
             </button>
           ) : null}
-          {!compact ? (
+          {canEnterLocalReadOnly ? (
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              data-testid="fmail-auth-enter-readonly-btn"
+              onClick={() => {
+                store.openMailPanel?.();
+                onConnectedContinue?.();
+              }}
+            >
+              进入本机只读工作台
+            </button>
+          ) : !compact ? (
             <button type="button" className="fmail-chat-btn" onClick={() => store.openMailPanel?.()}>
               打开小原邮件工作台
             </button>

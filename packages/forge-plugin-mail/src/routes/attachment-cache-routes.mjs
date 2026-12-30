@@ -83,7 +83,9 @@ export async function handleAttachmentCacheRoutes({
   rawUrl,
   db,
   accountId,
+  transport = null,
   attachmentStore,
+  localOnly = false,
   clock,
 }) {
   if (!attachmentStore) return false;
@@ -245,6 +247,7 @@ export async function handleAttachmentCacheRoutes({
           attachmentId: att.id,
           maxBytes: remainingBytes,
           priority: 'high',
+          localOnly,
         });
       } catch (err) {
         if (err instanceof MailError && err.details?.reason === 'size-limit') {
@@ -332,6 +335,7 @@ export async function handleAttachmentCacheRoutes({
         attachmentId,
         maxBytes: formatCap,
         priority: 'high',
+        localOnly,
       });
     } catch (err) {
       if (err instanceof MailError && err.details?.reason === 'size-limit') {
@@ -383,6 +387,7 @@ export async function handleAttachmentCacheRoutes({
       messageId,
       attachmentId,
       priority: 'high',
+      localOnly,
     });
     appendAuditEvent(db, {
       at: toIsoUtc(clock()),
@@ -424,6 +429,8 @@ export async function handleAttachmentCacheRoutes({
       attachmentId,
       action,
       confirmDangerous: body.confirmDangerous === true,
+      localOnly,
+      transport,
     });
     if (action !== 'save-as' || result.cancelled !== true) {
       const auditAction = action === 'save-as' ? 'attachment.save_as' : `attachment.${action}`;

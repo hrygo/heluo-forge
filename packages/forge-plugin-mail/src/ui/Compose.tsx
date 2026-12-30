@@ -57,6 +57,7 @@ export interface ComposeProps {
   draft: DraftSnapshot;
   store: MailSharedStore;
   sessionExpired?: boolean;
+  clearBackup?: boolean;
   supportsOab?: boolean;
   panelActive?: boolean;
   hasSiblingModal?: boolean;
@@ -221,6 +222,7 @@ export function Compose({
   draft: initialDraft,
   store,
   sessionExpired = false,
+  clearBackup = false,
   supportsOab,
   panelActive = true,
   hasSiblingModal = false,
@@ -445,7 +447,7 @@ export function Compose({
   ), [attachments.length]);
 
   React.useEffect(() => {
-    if (sessionExpired) {
+    if (clearBackup) {
       clearDraftBackup(draftId);
       clearDraftBackup(unsavedBackupKey);
       setPendingBackup(null);
@@ -456,7 +458,7 @@ export function Compose({
       if (!draftId && isBlankUnsaved(current)) return;
       writeDraftBackup(activeBackupKey, current);
     }
-  }, [activeBackupKey, bcc, cc, dirty, draftId, html, isBlankUnsaved, pendingBackup, sessionExpired, subject, text, to, unsavedBackupKey]);
+  }, [activeBackupKey, bcc, cc, clearBackup, dirty, draftId, html, isBlankUnsaved, pendingBackup, subject, text, to, unsavedBackupKey]);
 
   function setStatus(message: string, tone: 'idle' | 'success' | 'error' = 'idle') {
     setNotice(message);
@@ -673,7 +675,7 @@ export function Compose({
   }
 
   async function handleRemoveAttachment(attachmentId: string) {
-    if (uploadingAttachment || !draftId) return;
+    if (uploadingAttachment || sessionExpired || !draftId) return;
     setUploadingAttachment(true);
     try {
       const res = await store.apiFetch<{
@@ -712,6 +714,15 @@ export function Compose({
 
   async function handleCollapse() {
     if (saving || submitting) return;
+    if (sessionExpired) {
+      if (dirty && activeBackupKey) {
+        const current: ComposeFields = { to, cc, bcc, subject, text, html };
+        if (draftId || !isBlankUnsaved(current)) writeDraftBackup(activeBackupKey, current);
+      }
+      store.announce?.('当前会话已过期，已暂存本地并收起写信窗口；重新验证后可继续编辑');
+      onClose();
+      return;
+    }
     const collected = collectFieldsFromPickers();
     if (collected.invalid.length > 0) {
       setStatus(invalidRecipientMessage(collected.invalid), 'error');
@@ -840,6 +851,10 @@ export function Compose({
 
   async function handleCancelConfirmation() {
     if (!confirmation || submitting) return;
+    if (sessionExpired) {
+      setConfirmation(null);
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await store.apiFetch(`/confirmations/${encodeURIComponent(confirmation.confirmationId)}/cancel`, {
@@ -847,6 +862,10 @@ export function Compose({
         body: JSON.stringify({}),
       });
       if (!res.ok) {
+        if (res.status === 401 || res.status === 409 || res.code === 'SESSION_EXPIRED' || res.code === 'MAIL_NOT_BOUND') {
+          setConfirmation(null);
+          return;
+        }
         setStatus('取消确认失败，请稍后重试。', 'error');
         return;
       }
@@ -1124,6 +1143,7 @@ export function Compose({
           ref={fileInputRef}
           type="file"
           multiple
+          disabled={sessionExpired}
           className="fmail-sr-only"
           aria-label="选择本地附件"
           onChange={(e) => {
@@ -1140,6 +1160,7 @@ export function Compose({
                 ref={draftSwitchBtnRef}
                 type="button"
                 className="fmail-compose-draft-switch"
+                disabled={sessionExpired}
                 aria-haspopup="menu"
                 aria-expanded={draftSwitcherOpen}
                 onClick={() => {
@@ -1483,21 +1504,25 @@ export function Compose({
               {attachments.map((att) => (
                 <span key={att.attachmentId} className="fmail-compose-att-pill">
                   <AttachmentGlyph fileName={att.fileName} />
-                  <a
-                    className="fmail-compose-att-name"
-                    href={`/mail/v1/drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(att.attachmentId)}/download`}
-                    target="_blank"
-                    rel="noreferrer"
-                    title={att.fileName}
-                  >
-                    {att.fileName}
-                  </a>
+                  {!sessionExpired && draftId ? (
+                    <a
+                      className="fmail-compose-att-name"
+                      href={`/mail/v1/drafts/${encodeURIComponent(draftId)}/attachments/${encodeURIComponent(att.attachmentId)}/download`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={att.fileName}
+                    >
+                      {att.fileName}
+                    </a>
+                  ) : (
+                    <span className="fmail-compose-att-name" title={att.fileName}>{att.fileName}</span>
+                  )}
                   <span className="fmail-compose-att-size">{formatAttachmentSize(att.byteSize)}</span>
                   <button
                     type="button"
                     className="fmail-chip-remove"
                     aria-label={`移除附件 ${att.fileName}`}
-                    disabled={uploadingAttachment}
+                    disabled={uploadingAttachment || sessionExpired}
                     onClick={() => void handleRemoveAttachment(att.attachmentId)}
                   >
                     <IconX size={11} />
@@ -1509,7 +1534,7 @@ export function Compose({
                   key={sa.id}
                   type="button"
                   className="fmail-compose-att-source"
-                  disabled={uploadingAttachment}
+                  disabled={uploadingAttachment || sessionExpired}
                   onClick={() => void handleAttachSourceAttachment(sa)}
                 >
                   <IconPaperclip size={11} />
@@ -1666,7 +1691,7 @@ export function Compose({
                 type="button"
                 className="fmail-btn"
                 data-variant="primary"
-                disabled={submitting}
+                disabled={submitting || sessionExpired}
                 onClick={() => void handleConfirmSend()}
               >
                 确认发送

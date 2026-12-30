@@ -66,6 +66,9 @@ function formatDocumentPreviewError(status: number, code?: string, reason?: stri
   if (reason === 'local-file-missing') {
     return '本机附件副本已缺失，请重试重新下载。';
   }
+  if (reason === 'offline-attachment-not-cached') {
+    return '当前处于本机只读模式，该附件尚未缓存到本机，重新验证邮箱后可下载。';
+  }
   if (code === 'NOT_FOUND' || status === 404) {
     return '该邮件或附件在云端已删除或移动，无法从服务器下载。';
   }
@@ -418,6 +421,9 @@ export function formatDownloadErrorMessage(status: number, code?: string, reason
   }
   if (reason === 'local-file-missing') {
     return '本机附件副本已缺失，请重试重新下载。';
+  }
+  if (reason === 'offline-attachment-not-cached') {
+    return '当前处于本机只读模式，该附件尚未缓存到本机，重新验证邮箱后可下载。';
   }
   if (code === 'NOT_FOUND' || status === 404) {
     return '该邮件或附件在云端已删除或移动，无法从服务器下载。';

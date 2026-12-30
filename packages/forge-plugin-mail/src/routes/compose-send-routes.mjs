@@ -43,6 +43,7 @@ export async function handleComposeSendRoutes({
   accountId,
   identity,
   transport,
+  localOnly = false,
   attachmentStore = null,
   coordinator,
   getPolicy,
@@ -312,7 +313,7 @@ export async function handleComposeSendRoutes({
   if (method === 'GET' && jobMatch) {
     const jobId = safeDecodeParam(jobMatch[1]);
     const snapshot = getSendJob(db, { accountId, jobId });
-    if (snapshot.state === 'pending_undo' || snapshot.state === 'ready') {
+    if (!localOnly && (snapshot.state === 'pending_undo' || snapshot.state === 'ready')) {
       coordinator?.scheduleJob?.({ accountId, jobId, cancelBefore: snapshot.cancelBefore });
     }
     writeJson(res, snapshot.state === 'sent_unknown' ? 202 : 200, snapshot);

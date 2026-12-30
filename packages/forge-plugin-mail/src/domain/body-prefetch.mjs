@@ -44,6 +44,7 @@ export function createBodyPrefetcher({
   getTransport,
   getMailConfig = null,
   isIamActive,
+  isConnected = null,
   attachmentStore = null,
   getConnectionSeq = null,
   onSessionExpired = null,
@@ -118,7 +119,9 @@ export function createBodyPrefetcher({
   function isAdmitted(accountId) {
     if (disposed || typeof accountId !== 'string' || accountId === '') return false;
     if (typeof isIamActive !== 'function') return false;
-    return Boolean(isIamActive(accountId));
+    if (!isIamActive(accountId)) return false;
+    if (typeof isConnected === 'function' && !isConnected(accountId)) return false;
+    return true;
   }
 
   function settleIdleIfDone() {
