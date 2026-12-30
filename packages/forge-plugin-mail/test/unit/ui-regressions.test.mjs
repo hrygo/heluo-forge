@@ -5438,13 +5438,18 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
       }));
       await settle();
     });
-    assert.equal(buttonByText(renderer, '规划今天').props['aria-selected'], true);
-    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-schedule-guide' })).includes('当前环境未开启自动定时时'));
+    const planTab = renderer.root.findAllByType('button').find((b) => treeText(b).includes('规划今天'));
+    assert.equal(planTab?.props['aria-selected'], true);
+    // F10: BriefingScheduleCard lives strictly in Tab 1 (晨报重点), never Tab 2 (规划今天).
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-briefing-schedule-guide' }).length, 0);
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-capacity' })).includes('今日已承载 1 / 5'));
     await act(async () => { buttonByText(renderer, '+ 加入今天').props.onClick(); });
     await act(async () => { await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-capacity' })).includes('今日已承载 2 / 5'));
     assert.equal(planChangedCount, 1);
+    const briefingTab = renderer.root.findAllByType('button').find((b) => treeText(b).includes('晨报重点'));
+    await act(async () => { briefingTab.props.onClick(); await settle(); });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-schedule-guide' })).includes('当前环境未开启自动定时时'));
     // Re-open with initialMode='briefing' should reset to 晨报重点.
     await act(async () => {
       renderer.update(React.createElement(ui.BriefingDrawer, {
@@ -5468,7 +5473,7 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
       }));
       await settle();
     });
-    assert.equal(buttonByText(renderer, '晨报重点').props['aria-selected'], true);
+    assert.equal(renderer.root.findAllByType('button').find((b) => treeText(b).includes('晨报重点'))?.props['aria-selected'], true);
     await act(async () => { renderer.unmount(); renderer = null; });
 
     // 5. QuickOverlay: hides 0 unread badge and renders IconPaperclip SVG

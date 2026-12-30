@@ -286,13 +286,14 @@ export async function handleWorkbenchRoutes({
   // Todos
   if (method === 'GET' && pathname === '/todos') {
     const status = rawUrl.searchParams.get('status') ?? 'all';
+    const messageId = rawUrl.searchParams.get('messageId') || null;
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 100, min: 1, max: 200, field: 'limit' });
-    writeJson(res, 200, { items: listTodos(db, { accountId, status, limit }) });
+    writeJson(res, 200, { items: listTodos(db, { accountId, status, messageId, limit }) });
     return true;
   }
   if (method === 'POST' && pathname === '/todos') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'provenance']));
+    assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'substeps', 'provenance']));
     writeJson(res, 201, createTodo(db, {
       accountId,
       title: body.title,
@@ -303,6 +304,7 @@ export async function handleWorkbenchRoutes({
       waitingOn: body.waitingOn ?? '',
       plannedFor: body.plannedFor ?? null,
       snoozedUntil: body.snoozedUntil ?? null,
+      substeps: body.substeps,
       provenance: body.provenance ?? 'manual',
       clock,
     }));
@@ -311,7 +313,7 @@ export async function handleWorkbenchRoutes({
   const todoMatch = /^\/todos\/([^/]+)$/u.exec(pathname);
   if (todoMatch && method === 'PATCH') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil']));
+    assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'substeps']));
     const { expectedVersion, ...patch } = body;
     writeJson(res, 200, updateTodo(db, { accountId, todoId: safeDecodeParam(todoMatch[1]), expectedVersion, patch, clock }));
     return true;

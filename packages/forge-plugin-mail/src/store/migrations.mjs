@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -750,6 +750,19 @@ export function migrateV9ToV10(db) {
      SELECT account_id, card_id, version, kind, title, summary, tags_json, status, 'backfill', updated_at
      FROM mail_knowledge_card`,
   );
+}
+
+/**
+ * Forward idempotent migration v10 -> v11: adds `substeps_json` JSON array column
+ * to `mail_todo` for F9 checklist substeps.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV10ToV11(db) {
+  const cols = new Set(db.prepare('PRAGMA table_info(mail_todo)').all().map((c) => String(c.name)));
+  if (!cols.has('substeps_json')) {
+    db.exec("ALTER TABLE mail_todo ADD COLUMN substeps_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(substeps_json) = 1)");
+  }
 }
 
 /**

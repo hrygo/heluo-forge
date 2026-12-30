@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { WorkspaceState } from '@heluo/forge-ui/patterns';
+import { AvatarBadge, WorkspaceState } from '@heluo/forge-ui/patterns';
 import { formatPriorityLabel } from './priority-labels.ts';
 import {
   EmptyTodayIllustration,
@@ -9,8 +9,15 @@ import {
   IconSunFocus,
   IconTrackReceipt,
 } from './icons.tsx';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailCommitmentItem, MailDetail, MailSharedStore } from './types.ts';
+
+interface TodoSubstep {
+  id: string;
+  text: string;
+  done: boolean;
+}
 
 interface TodoItem {
   id: string;
@@ -26,6 +33,7 @@ interface TodoItem {
   waitingSince: string | null;
   plannedFor: string | null;
   snoozedUntil: string | null;
+  substeps?: TodoSubstep[];
   version: number;
 }
 
@@ -130,7 +138,33 @@ function formatUpdatedAt(iso: string | undefined): string {
   if (!iso) return '';
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return '';
-  return new Date(ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const date = new Date(ts);
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()
+  ) {
+    return '昨天';
+  }
+  return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function addWorkdaysIso(baseIso: string, workdays: number): string {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  const dt = y && m && d ? new Date(Date.UTC(y, m - 1, d)) : new Date();
+  let remaining = Math.max(1, workdays);
+  while (remaining > 0) {
+    dt.setUTCDate(dt.getUTCDate() + 1);
+    const dow = dt.getUTCDay();
+    if (dow !== 0 && dow !== 6) remaining -= 1;
+  }
+  return dt.toISOString().slice(0, 10);
 }
 
 function waitingDaysLabel(sinceIso: string | null): string {
@@ -211,6 +245,17 @@ export function TodayWorkbench({
   const handoffSeqRef = React.useRef(0);
   const [errorText, setErrorText] = React.useState('');
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
+  const [todoSnoozeOpen, setTodoSnoozeOpen] = React.useState(false);
+  const [customSnoozeDate, setCustomSnoozeDate] = React.useState('');
+  const [newSubstepText, setNewSubstepText] = React.useState('');
+  const [lastTodoUndo, setLastTodoUndo] = React.useState<{ todoId: string; prevStatus: TodoItem['status']; version: number } | null>(null);
+  const todoSnoozeBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const todoSnoozeMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const { style: todoSnoozeStyle, placement: todoSnoozePlacement } = useFixedPopoverStyle(
+    todoSnoozeOpen,
+    todoSnoozeBtnRef,
+    { align: 'left', minWidth: 184, maxWidth: 260, zIndex: 120, gap: 4, popoverRef: todoSnoozeMenuRef },
+  );
   const [triageUndo, setTriageUndo] = React.useState<{ messageId: string; label: string } | null>(null);
   const triageUndoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const todayReqSeqRef = React.useRef(0);
@@ -366,11 +411,28 @@ export function TodayWorkbench({
     if (busyId) return;
     setBusyId(todo.id);
     try {
-      const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
+      const res = await store.apiFetch<TodoItem>(`/todos/${encodeURIComponent(todo.id)}`, {
         method: 'PATCH',
         body: JSON.stringify({ expectedVersion: todo.version, ...patch }),
       });
       if (res.ok) {
+        if (patch.status === 'done' && todo.status !== 'done') {
+          const nextVer = Number(res.data?.version ?? todo.version + 1);
+          const undoInfo = { todoId: todo.id, prevStatus: todo.status, version: nextVer };
+          setLastTodoUndo(undoInfo);
+          store.showToast?.({
+            kind: 'undo',
+            message,
+            actionLabel: '撤销',
+            expiresAt: Date.now() + 15_000,
+            onAction: () => {
+              void store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ expectedVersion: nextVer, status: todo.status }),
+              }).then(() => { setLastTodoUndo(null); void loadToday(); });
+            },
+          });
+        }
         store.announce(message);
         await loadToday();
       } else {
@@ -382,6 +444,28 @@ export function TodayWorkbench({
       setBusyId(null);
     }
   };
+
+  React.useEffect(() => {
+    if (!lastTodoUndo || typeof window === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        const tag = (event.target as { tagName?: string } | null)?.tagName?.toUpperCase() ?? '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        event.preventDefault();
+        const undo = lastTodoUndo;
+        setLastTodoUndo(null);
+        void store.apiFetch(`/todos/${encodeURIComponent(undo.todoId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ expectedVersion: undo.version, status: undo.prevStatus }),
+        }).then(() => {
+          store.announce('已撤销待办完成');
+          void loadToday();
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lastTodoUndo, loadToday, store]);
 
   const handleReceiptUpdate = async (commitmentId: string, receiptId: string, status: 'confirmed' | 'waived' | 'pending') => {
     setBusyId(receiptId);
@@ -1311,6 +1395,14 @@ export function TodayWorkbench({
               <section className="fmail-wb-card" aria-label="重点来信">
                 <div className="fmail-wb-card-head">
                   <h4 className="fmail-wb-card-title">紧急与重要待处理</h4>
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    data-testid="fmail-today-go-plan"
+                    onClick={onOpenPlan ?? onOpenBriefing}
+                  >
+                    去规划今天 →
+                  </button>
                 </div>
                 {focusMessages.length === 0 ? (
                   <p className="fmail-wb-item-meta">当前没有待处理的紧急或重要邮件。</p>
@@ -1343,8 +1435,9 @@ export function TodayWorkbench({
                               {msg.subject || '（无主题）'}{' '}
                               {msg.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
                             </span>
-                            <span className="fmail-wb-item-meta">
-                              {[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}
+                            <span className="fmail-wb-item-meta fmail-today-sender-row">
+                              <AvatarBadge name={msg.from.name || msg.from.email || '邮'} seed={msg.from.email || msg.from.name} size={18} />
+                              <span>{[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}</span>
                             </span>
                             {msg.snippet ? (
                               <span className="fmail-wb-item-meta fmail-search-excerpt">{msg.snippet}</span>
@@ -1475,49 +1568,193 @@ export function TodayWorkbench({
                   </div>
                 </>
               ) : selectedTodo ? (
-                <>
-                  <div className="fmail-wb-card-head">
-                    <span className="fmail-wb-item-meta">今日待办</span>
-                  </div>
-                  <h4 className="fmail-today-detail-title">{selectedTodo.title}</h4>
-                  <p className="fmail-wb-item-meta">
-                    {[
-                      selectedTodo.dueDate ? `截止 ${selectedTodo.dueDate}` : '',
-                      selectedTodo.plannedFor ? `计划 ${selectedTodo.plannedFor}` : '',
-                      selectedTodo.messageSubject ? `关联来信：${selectedTodo.messageSubject}` : '',
-                    ].filter(Boolean).join(' · ') || '已到期'}
-                  </p>
-                  <div className="fmail-batch-actions">
-                    {selectedTodo.messageId && selectedTodo.messageFolderId ? (
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        data-variant="accent"
-                        onClick={() => onOpenMessage(selectedTodo.messageFolderId!, selectedTodo.messageId!)}
-                      >
-                        查看原邮件
-                      </button>
-                    ) : null}
-                    {selectedTodo.plannedFor ? (
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        disabled={busyId === selectedTodo.id}
-                        onClick={() => void handleTodoPatch(selectedTodo, { plannedFor: null }, '已移回持续跟进')}
-                      >
-                        移回持续跟进
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      disabled={busyId === selectedTodo.id}
-                      onClick={() => void handleTodoPatch(selectedTodo, { status: 'done' }, '已完成待办')}
-                    >
-                      完成
-                    </button>
-                  </div>
-                </>
+                (() => {
+                  const substeps = selectedTodo.substeps ?? [];
+                  const doneCount = substeps.filter((s) => s.done).length;
+                  const baseDate = data?.todayDate || new Date().toISOString().slice(0, 10);
+                  const persistSubsteps = (nextSteps: TodoSubstep[]) => {
+                    void handleTodoPatch(selectedTodo, { substeps: nextSteps }, '已更新下一步清单');
+                  };
+                  return (
+                    <>
+                      <div className="fmail-wb-card-head">
+                        <span className="fmail-wb-item-meta">今日待办</span>
+                        {substeps.length > 0 ? (
+                          <span className="fmail-badge" data-tone={doneCount === substeps.length ? 'ok' : undefined}>
+                            已完成 {doneCount}/{substeps.length} 步
+                          </span>
+                        ) : null}
+                      </div>
+                      <h4 className="fmail-today-detail-title">{selectedTodo.title}</h4>
+                      <p className="fmail-wb-item-meta">
+                        {[
+                          selectedTodo.dueDate ? `截止 ${selectedTodo.dueDate}` : '',
+                          selectedTodo.plannedFor ? `计划 ${selectedTodo.plannedFor}` : '',
+                          selectedTodo.messageSubject ? `关联来信：${selectedTodo.messageSubject}` : '',
+                        ].filter(Boolean).join(' · ') || '已到期'}
+                      </p>
+                      <div className="fmail-batch-actions">
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="accent"
+                          disabled={busyId === selectedTodo.id}
+                          onClick={() => void handleTodoPatch(selectedTodo, { status: 'done' }, '已完成待办')}
+                        >
+                          完成
+                        </button>
+                        <div className="fmail-snooze-wrap">
+                          <button
+                            ref={todoSnoozeBtnRef}
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            aria-haspopup="menu"
+                            aria-expanded={todoSnoozeOpen}
+                            onClick={() => setTodoSnoozeOpen((prev) => !prev)}
+                          >
+                            推迟 ▾
+                          </button>
+                          {todoSnoozeOpen ? (
+                            <div
+                              ref={todoSnoozeMenuRef}
+                              className="fmail-snooze-popover"
+                              style={todoSnoozeStyle}
+                              data-placement={todoSnoozePlacement}
+                              role="menu"
+                              aria-label="推迟待办"
+                            >
+                              {([1, 2, 3] as const).map((days) => {
+                                const target = addWorkdaysIso(baseDate, days);
+                                return (
+                                  <button
+                                    key={days}
+                                    type="button"
+                                    role="menuitem"
+                                    className="fmail-snooze-option"
+                                    onClick={() => {
+                                      setTodoSnoozeOpen(false);
+                                      void handleTodoPatch(selectedTodo, { dueDate: target, plannedFor: null }, `已推迟至 ${target}`);
+                                    }}
+                                  >
+                                    顺延 {days} 个工作日（{target}）
+                                  </button>
+                                );
+                              })}
+                              <div className="fmail-snooze-custom-row">
+                                <input
+                                  type="date"
+                                  className="fmail-wb-input"
+                                  aria-label="自定义推迟日期"
+                                  value={customSnoozeDate}
+                                  onChange={(e) => setCustomSnoozeDate(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="fmail-btn fmail-btn-compact"
+                                  disabled={!customSnoozeDate}
+                                  onClick={() => {
+                                    setTodoSnoozeOpen(false);
+                                    void handleTodoPatch(selectedTodo, { dueDate: customSnoozeDate, plannedFor: null }, `已推迟至 ${customSnoozeDate}`);
+                                    setCustomSnoozeDate('');
+                                  }}
+                                >
+                                  应用
+                                </button>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                        {selectedTodo.messageId && onHandoffToChat ? (
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            disabled={handoffBusyId === selectedTodo.messageId}
+                            onClick={() => void handleHandoffFocusMessage(selectedTodo.messageId!)}
+                          >
+                            <IconSparkles size={12} />
+                            <span>交给小原</span>
+                          </button>
+                        ) : null}
+                        {selectedTodo.plannedFor ? (
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            disabled={busyId === selectedTodo.id}
+                            onClick={() => void handleTodoPatch(selectedTodo, { plannedFor: null }, '已移回持续跟进')}
+                          >
+                            移回持续跟进
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="fmail-substeps-card" data-testid="fmail-todo-substeps">
+                        <strong className="fmail-substeps-title">下一步清单</strong>
+                        {substeps.length > 0 ? (
+                          <ul className="fmail-substeps-list" role="list">
+                            {substeps.map((step) => (
+                              <li key={step.id} className="fmail-substep-row" data-done={step.done ? 'true' : undefined}>
+                                <label className="fmail-substep-label">
+                                  <input
+                                    type="checkbox"
+                                    checked={step.done}
+                                    onChange={() => persistSubsteps(substeps.map((s) => (s.id === step.id ? { ...s, done: !s.done } : s)))}
+                                  />
+                                  <span>{step.text}</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  className="fmail-inline-link"
+                                  aria-label={`移除子步骤 ${step.text}`}
+                                  onClick={() => persistSubsteps(substeps.filter((s) => s.id !== step.id))}
+                                >
+                                  移除
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="fmail-wb-item-meta">拆解具体行动步骤，完成后自动更新进度。</span>
+                        )}
+                        <form
+                          className="fmail-substep-add-form"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const clean = newSubstepText.trim();
+                            if (!clean) return;
+                            persistSubsteps([...substeps, { id: `step_${Date.now()}`, text: clean, done: false }]);
+                            setNewSubstepText('');
+                          }}
+                        >
+                          <input
+                            type="text"
+                            className="fmail-wb-input"
+                            aria-label="新增子步骤"
+                            placeholder="+ 添加子步骤…"
+                            value={newSubstepText}
+                            onChange={(e) => setNewSubstepText(e.target.value)}
+                          />
+                          <button type="submit" className="fmail-btn fmail-btn-compact" disabled={!newSubstepText.trim() || busyId === selectedTodo.id}>
+                            添加
+                          </button>
+                        </form>
+                      </div>
+
+                      {selectedTodo.messageId && selectedTodo.messageFolderId ? (
+                        <div className="fmail-wb-card fmail-evidence-card" data-testid="fmail-todo-evidence-card">
+                          <span className="fmail-wb-item-meta">关联原邮件依据</span>
+                          <span className="fmail-wb-item-title">{selectedTodo.messageSubject || '原邮件'}</span>
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            onClick={() => onOpenMessage(selectedTodo.messageFolderId!, selectedTodo.messageId!)}
+                          >
+                            查看原邮件
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                })()
               ) : selectedCm ? (
                 <>
                   <div className="fmail-wb-card-head">
@@ -1527,6 +1764,20 @@ export function TodayWorkbench({
                     </span>
                   </div>
                   <h4 className="fmail-today-detail-title">{selectedCm.title}</h4>
+                  <div className="fmail-cm-boxes" aria-label="我的承诺与跟进计划" data-testid="fmail-cm-3box-summary">
+                    <div className="fmail-cm-box">
+                      <span className="fmail-cm-box-label">已确认</span>
+                      <span className="fmail-cm-box-val">{selectedCm.counts.confirmed}</span>
+                    </div>
+                    <div className="fmail-cm-box">
+                      <span className="fmail-cm-box-label">待回复</span>
+                      <span className="fmail-cm-box-val">{Math.max(0, selectedCm.counts.total - selectedCm.counts.confirmed - (selectedCm.counts.waived ?? 0))}</span>
+                    </div>
+                    <div className="fmail-cm-box">
+                      <span className="fmail-cm-box-label">截止计划</span>
+                      <span className="fmail-cm-box-val">{selectedCm.deadlineDate ? selectedCm.deadlineDate.slice(5) : '未设'}</span>
+                    </div>
+                  </div>
                   <p className="fmail-wb-item-meta">
                     {[
                       selectedCm.deadlineDate ? `截止 ${selectedCm.deadlineDate}` : '未设截止',
