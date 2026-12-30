@@ -103,13 +103,14 @@ export function isImeEvent(event: { isComposing?: boolean; keyCode?: number } | 
 }
 
 /**
- * Modal focus containment: move focus in, trap Tab/Shift+Tab, close on Escape
- * (with IME guard), and restore trigger focus on close/unmount.
+ * Modal focus containment: move focus in (honoring `initialFocusRef` or
+ * `[data-modal-autofocus]` per CORP-DSH-DESIGN-043 §4.1), trap Tab/Shift+Tab,
+ * close on Escape (with IME guard), and restore trigger focus on close/unmount.
  */
 export function useModalFocus(
   active: boolean,
   containerRef: React.RefObject<HTMLElement | null>,
-  initialFocusRef: React.RefObject<HTMLElement | null>,
+  initialFocusRef: React.RefObject<HTMLElement | null> | null | undefined,
   onEscape: () => void,
 ): void {
   const onEscapeRef = React.useRef(onEscape);
@@ -120,7 +121,11 @@ export function useModalFocus(
     const previous = typeof HTMLElement === 'function' && document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-    const initial = initialFocusRef.current ?? containerRef.current;
+    const containerEl = containerRef.current;
+    const autoFocusCandidate = containerEl && typeof containerEl.querySelector === 'function'
+      ? containerEl.querySelector<HTMLElement>('[data-modal-autofocus]')
+      : null;
+    const initial = initialFocusRef?.current ?? autoFocusCandidate ?? containerEl;
     initial?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -276,6 +281,7 @@ export interface FixedPopoverOptions {
   zIndex?: number;
   gap?: number;
   matchAnchorWidth?: boolean;
+  boundarySelector?: string;
   popoverRef?: React.RefObject<HTMLElement | null>;
 }
 
@@ -283,6 +289,8 @@ export interface FixedPopoverResult {
   style: React.CSSProperties | undefined;
   placement: PopoverPlacement;
 }
+
+const DEFAULT_SCOPE_BOUNDARY = '[data-fui-scope], .fui-scope, .fmail-root';
 
 function isFixedContainingBlock(el: HTMLElement): boolean {
   if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false;
@@ -306,7 +314,7 @@ function isFixedContainingBlock(el: HTMLElement): boolean {
     (style.backdropFilter && style.backdropFilter !== 'none')
     || (style.webkitBackdropFilter && style.webkitBackdropFilter !== 'none'),
   );
-  // Note: CSS `container-type: inline-size` / `size` does NOT establish a `position: fixed`
+  // CSS `container-type: inline-size` / `size` does NOT establish a `position: fixed`
   // containing block in Chromium or per W3C CSS Containment Level 3.
   const contain = style.contain ?? '';
   const hasContain = /\b(layout|paint|strict|content)\b/u.test(contain);
@@ -328,7 +336,22 @@ function getParentAcrossShadow(node: Element | null): HTMLElement | null {
   return null;
 }
 
-function resolveFixedContainingBlock(el: HTMLElement): HTMLElement | null {
+function resolveClosestBoundary(el: HTMLElement, selector = DEFAULT_SCOPE_BOUNDARY): HTMLElement | null {
+  if (typeof el.closest !== 'function') return null;
+  const direct = el.closest(selector) as HTMLElement | null;
+  if (direct) return direct;
+  if (selector.includes(',')) {
+    for (const part of selector.split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const hit = el.closest(trimmed) as HTMLElement | null;
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function resolveFixedContainingBlock(el: HTMLElement, selector = DEFAULT_SCOPE_BOUNDARY): HTMLElement | null {
   if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     let anc = getParentAcrossShadow(el);
     while (anc && anc !== document.documentElement) {
@@ -337,15 +360,11 @@ function resolveFixedContainingBlock(el: HTMLElement): HTMLElement | null {
     }
     return null;
   }
-  if (typeof el.closest === 'function') {
-    return (el.closest('.fmail-root') ?? el.closest('[data-fui-scope]')) as HTMLElement | null;
-  }
-  return null;
+  return resolveClosestBoundary(el, selector);
 }
 
-function resolvePluginBoundaryRect(el: HTMLElement): DOMRect | null {
-  if (typeof el.closest !== 'function') return null;
-  const boundary = (el.closest('.fmail-root') ?? el.closest('[data-fui-scope]')) as HTMLElement | null;
+function resolvePluginBoundaryRect(el: HTMLElement, selector = DEFAULT_SCOPE_BOUNDARY): DOMRect | null {
+  const boundary = resolveClosestBoundary(el, selector);
   if (!boundary || typeof boundary.getBoundingClientRect !== 'function') return null;
   const rect = boundary.getBoundingClientRect();
   return rect && (rect.width > 0 || rect.height > 0) ? rect : null;
@@ -367,6 +386,7 @@ export function useFixedPopoverStyle(
     zIndex = 100,
     gap = 4,
     matchAnchorWidth = false,
+    boundarySelector = DEFAULT_SCOPE_BOUNDARY,
     popoverRef,
   }: FixedPopoverOptions = {},
 ): FixedPopoverResult {
@@ -392,7 +412,7 @@ export function useFixedPopoverStyle(
         setState({ style: undefined, placement: defaultPlacement });
         return;
       }
-      const fixedBlock = resolveFixedContainingBlock(el);
+      const fixedBlock = resolveFixedContainingBlock(el, boundarySelector);
       const blockRect = fixedBlock && typeof fixedBlock.getBoundingClientRect === 'function'
         ? fixedBlock.getBoundingClientRect()
         : null;
@@ -406,7 +426,7 @@ export function useFixedPopoverStyle(
         ? blockRect!.height
         : (typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
 
-      const boundaryRect = resolvePluginBoundaryRect(el);
+      const boundaryRect = resolvePluginBoundaryRect(el, boundarySelector);
       const minBoundX = boundaryRect ? boundaryRect.left - offsetX + 8 : 8;
       const maxBoundX = boundaryRect ? boundaryRect.right - offsetX - 8 : containerWidth - 8;
       const maxSpanWidth = Math.max(minWidth, maxBoundX - minBoundX);
@@ -416,7 +436,6 @@ export function useFixedPopoverStyle(
       const popRect = !matchAnchorWidth && popEl && typeof popEl.getBoundingClientRect === 'function'
         ? popEl.getBoundingClientRect()
         : null;
-      // Prefer layout `offsetWidth` so entry-animation `scale(0.97)` does not skew right-aligned anchoring.
       const unscaledPopWidth = popEl && Number.isFinite(popEl.offsetWidth) && popEl.offsetWidth > 0
         ? popEl.offsetWidth
         : (popRect && popRect.width > 0 ? popRect.width : 0);
@@ -466,10 +485,8 @@ export function useFixedPopoverStyle(
 
     const anchorEl = anchorRef.current;
     const popoverEl = popoverRef?.current ?? null;
-    const fixedBlock = anchorEl ? resolveFixedContainingBlock(anchorEl) : null;
-    const rootEl = anchorEl && typeof anchorEl.closest === 'function'
-      ? ((anchorEl.closest('.fmail-root') ?? anchorEl.closest('[data-fui-scope]')) as HTMLElement | null)
-      : null;
+    const fixedBlock = anchorEl ? resolveFixedContainingBlock(anchorEl, boundarySelector) : null;
+    const rootEl = anchorEl ? resolveClosestBoundary(anchorEl, boundarySelector) : null;
 
     if (anchorEl && typeof document !== 'undefined' && typeof anchorEl.parentElement === 'object') {
       const animatedAncestors = new Set<HTMLElement>();
@@ -512,7 +529,7 @@ export function useFixedPopoverStyle(
     return () => {
       for (const fn of cleanups) fn();
     };
-  }, [align, anchorRef, defaultPlacement, gap, matchAnchorWidth, maxHeight, maxWidth, minWidth, open, popoverRef, zIndex]);
+  }, [align, anchorRef, boundarySelector, defaultPlacement, gap, matchAnchorWidth, maxHeight, maxWidth, minWidth, open, popoverRef, zIndex]);
 
   return open ? state : { style: undefined, placement: defaultPlacement };
 }
@@ -582,7 +599,8 @@ export function useInlineConfirm<T = string>(timeoutMs = 6000): InlineConfirmSta
   return { armed, arm, disarm, isArmed };
 }
 
-const RESERVED_HOST_COMBOS = new Set(['mod+k', 'mod+b']);
+/** Host-reserved shortcuts and composer trigger keys forbidden from plugin hijacking (CORP-DSH-DESIGN-043 §3 S4 & §4.3). */
+export const RESERVED_HOST_COMBOS: ReadonlySet<string> = new Set(['mod+k', 'mod+b', '@', '/']);
 
 export interface HotkeyBinding {
   combo: string;
@@ -654,6 +672,237 @@ export function useScopedHotkeys(
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [enabled, options.targetRef]);
+}
+
+export interface EscapeStack {
+  push: (handler: () => boolean | void, priority?: number) => () => void;
+  dispatch: (event?: { isComposing?: boolean; keyCode?: number; key?: string; preventDefault?: () => void; stopPropagation?: () => void }) => boolean;
+  size: () => number;
+}
+
+/**
+ * Bounded 5-layer Escape dismissal stack (CORP-DSH-DESIGN-043 §4.3):
+ * pops only the topmost/highest-priority active layer (Lightbox -> Modal -> DrawerPopover -> Popover -> Drawer)
+ * on each IME-safe `Escape` press without collapsing underlying surfaces simultaneously.
+ */
+export function createEscapeStack(maxLayers = 5): EscapeStack {
+  const cap = Math.max(1, Math.trunc(maxLayers));
+  let seq = 0;
+  const entries: Array<{ id: number; priority: number; order: number; handler: () => boolean | void }> = [];
+
+  return {
+    push(handler, priority = 0) {
+      seq += 1;
+      const id = seq;
+      if (entries.length >= cap) {
+        entries.sort((a, b) => a.priority - b.priority || a.order - b.order);
+        entries.shift();
+      }
+      entries.push({ id, priority, order: seq, handler });
+      return () => {
+        const idx = entries.findIndex((item) => item.id === id);
+        if (idx >= 0) entries.splice(idx, 1);
+      };
+    },
+    dispatch(event) {
+      if (event) {
+        if (isImeEvent(event)) return false;
+        if (event.key !== undefined && event.key !== 'Escape') return false;
+      }
+      if (entries.length === 0) return false;
+      const ordered = [...entries].sort((a, b) => b.priority - a.priority || b.order - a.order);
+      for (const top of ordered) {
+        const result = top.handler();
+        if (result !== false) {
+          event?.preventDefault?.();
+          event?.stopPropagation?.();
+          return true;
+        }
+      }
+      return false;
+    },
+    size() {
+      return entries.length;
+    },
+  };
+}
+
+const defaultEscapeStack = createEscapeStack(5);
+
+export function useEscapeLayer(
+  active: boolean,
+  onEscape: () => boolean | void,
+  options: { priority?: number; stack?: EscapeStack } = {},
+): void {
+  const handlerRef = React.useRef(onEscape);
+  handlerRef.current = onEscape;
+  const priority = options.priority ?? 0;
+  const stack = options.stack ?? defaultEscapeStack;
+
+  React.useEffect(() => {
+    if (!active) return undefined;
+    const remove = stack.push(() => handlerRef.current(), priority);
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+      return remove;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        stack.dispatch(event);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      remove();
+    };
+  }, [active, priority, stack]);
+}
+
+export const NEXT_SESSION_HANDOFF_KEY = '__next__';
+
+export interface SessionHandoffOptions {
+  ttlMs?: number;
+  now?: () => number;
+}
+
+export interface SessionHandoffStore<TPayload extends Record<string, unknown> = Record<string, unknown>> {
+  register: (sessionIdOrNext: string | null | undefined, payload: TPayload) => TPayload;
+  consume: (sessionId: string | null | undefined) => TPayload | null;
+  peek: (sessionId: string | null | undefined) => TPayload | null;
+  clear: (sessionId?: string) => void;
+}
+
+/**
+ * Cross-session subpage route & send-guidance handoff store (`CORP-DSH-ENG-003 P13`).
+ * Preserves the full caller payload via generic object cloning (forbidding lossy
+ * manual field allowlists) and supports both explicit `newSessionId` (`openWorkspace`)
+ * and `__next__` fallback (`startSession`) channels with automatic TTL expiration.
+ */
+export function createSessionHandoffStore<TPayload extends Record<string, unknown> = Record<string, unknown>>(
+  options: SessionHandoffOptions = {},
+): SessionHandoffStore<TPayload> {
+  const ttlMs = options.ttlMs ?? 5 * 60_000;
+  const now = options.now ?? (() => Date.now());
+  const records = new Map<string, { expiresAt: number; payload: TPayload }>();
+
+  function prune(ts: number): void {
+    for (const [key, entry] of records) {
+      if (entry.expiresAt <= ts) records.delete(key);
+    }
+  }
+
+  function normalizeKey(sessionIdOrNext: string | null | undefined): string {
+    const clean = typeof sessionIdOrNext === 'string' ? sessionIdOrNext.trim() : '';
+    return clean || NEXT_SESSION_HANDOFF_KEY;
+  }
+
+  return {
+    register(sessionIdOrNext, payload) {
+      const ts = now();
+      prune(ts);
+      const key = normalizeKey(sessionIdOrNext);
+      const cloned = Object.freeze({ ...payload }) as TPayload;
+      records.set(key, { expiresAt: ts + Math.max(1, ttlMs), payload: cloned });
+      return cloned;
+    },
+    consume(sessionId) {
+      const ts = now();
+      prune(ts);
+      const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
+      if (clean && records.has(clean)) {
+        const hit = records.get(clean)!;
+        records.delete(clean);
+        return hit.payload;
+      }
+      if (records.has(NEXT_SESSION_HANDOFF_KEY)) {
+        const fallback = records.get(NEXT_SESSION_HANDOFF_KEY)!;
+        records.delete(NEXT_SESSION_HANDOFF_KEY);
+        return fallback.payload;
+      }
+      return null;
+    },
+    peek(sessionId) {
+      const ts = now();
+      prune(ts);
+      const clean = typeof sessionId === 'string' ? sessionId.trim() : '';
+      if (clean && records.has(clean)) return records.get(clean)!.payload;
+      return records.get(NEXT_SESSION_HANDOFF_KEY)?.payload ?? null;
+    },
+    clear(sessionId) {
+      if (typeof sessionId === 'string' && sessionId.trim()) {
+        records.delete(sessionId.trim());
+      } else {
+        records.clear();
+      }
+    },
+  };
+}
+
+export interface ComposerDraftFace {
+  setDraft?: (text: string) => unknown;
+  persistDraft?: () => unknown;
+  focus?: () => unknown;
+  captureInsertion?: () => unknown;
+  insertText?: (text: string, span: unknown) => boolean;
+  requestDraftInitialization?: (payload: { prompt: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => unknown;
+}
+
+export interface WriteComposerDraftOptions {
+  whenDraftExists?: 'replace' | 'append' | 'keep';
+  clipboard?: { writeText?: (text: string) => Promise<void> } | null;
+}
+
+/**
+ * Draft-only composer prefill helper (`CORP-DSH-DESIGN-043 §3 S4 / R7`):
+ * writes into the active conversation composer input or clipboard fallback,
+ * strictly never auto-submitting or auto-sending on the user's behalf.
+ */
+export async function writeComposerDraft(
+  face: ComposerDraftFace | null | undefined,
+  text: string,
+  options: WriteComposerDraftOptions = {},
+): Promise<'draft' | 'clipboard' | 'unavailable'> {
+  const payload = String(text ?? '');
+  if (!payload) return 'unavailable';
+  const policy = options.whenDraftExists ?? 'replace';
+
+  if (face) {
+    try {
+      if (typeof face.setDraft === 'function') {
+        face.setDraft(payload);
+        if (typeof face.persistDraft === 'function') face.persistDraft();
+        if (typeof face.focus === 'function') face.focus();
+        return 'draft';
+      }
+      if (typeof face.captureInsertion === 'function' && typeof face.insertText === 'function') {
+        const span = face.captureInsertion();
+        if (face.insertText(payload, span) === true) {
+          if (typeof face.persistDraft === 'function') face.persistDraft();
+          if (typeof face.focus === 'function') face.focus();
+          return 'draft';
+        }
+      }
+      if (typeof face.requestDraftInitialization === 'function') {
+        const res = face.requestDraftInitialization({ prompt: payload, whenDraftExists: policy });
+        if (res !== 'blocked') return 'draft';
+      }
+    } catch {
+      // Fall through to clipboard fallback.
+    }
+  }
+
+  const clip = options.clipboard !== undefined
+    ? options.clipboard
+    : (typeof navigator !== 'undefined' ? navigator.clipboard : null);
+  if (clip && typeof clip.writeText === 'function') {
+    try {
+      await clip.writeText(payload);
+      return 'clipboard';
+    } catch {
+      return 'unavailable';
+    }
+  }
+  return 'unavailable';
 }
 
 /**

@@ -265,6 +265,51 @@ test('check-skills named exports and review-forge-pr FinOps routing link remain 
   assert.ok(existsSync(resolvedTarget), `missing routed conventions doc: ${resolvedTarget}`);
 });
 
+test('AGENTS.md, forge-ui README and project skills maintain bidirectional UI framework routing', async () => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+
+  const agentsMd = readFileSync(join(repoRoot, 'AGENTS.md'), 'utf8');
+  for (const rel of [
+    'docs/design/plugin-ui-framework.md',
+    'docs/design/ui-design-guidelines.md',
+    'packages/forge-ui/README.md',
+    'scripts/lib/ui-registry.mjs',
+  ]) {
+    assert.ok(agentsMd.includes(`(${rel})`), `AGENTS.md missing link to ${rel}`);
+    assert.ok(existsSync(resolve(repoRoot, rel)), `missing target referenced by AGENTS.md: ${rel}`);
+  }
+
+  const forgeUiReadme = readFileSync(join(repoRoot, 'packages/forge-ui/README.md'), 'utf8');
+  assert.match(forgeUiReadme, /\(\.\.\/\.\.\/AGENTS\.md#32-专项规范深潜入口\)/u);
+  assert.match(forgeUiReadme, /\(\.\.\/\.\.\/AGENTS\.md#5-dsh-插件高阶规范\)/u);
+
+  const routedSkills = [
+    'plan-forge-change',
+    'add-forge-plugin',
+    'implement-forge-integration',
+    'review-forge-pr',
+  ];
+  for (const skill of routedSkills) {
+    const skillDir = join(repoRoot, '.agents/skills', skill);
+    const content = readFileSync(join(skillDir, 'SKILL.md'), 'utf8');
+    for (const rel of [
+      '../../../docs/design/plugin-ui-framework.md',
+      '../../../docs/design/ui-design-guidelines.md',
+      '../../../packages/forge-ui/README.md',
+      '../../../scripts/lib/ui-registry.mjs',
+    ]) {
+      assert.ok(content.includes(`(${rel})`), `${skill}/SKILL.md missing link to ${rel}`);
+      assert.ok(existsSync(resolve(skillDir, rel)), `missing target referenced by ${skill}: ${rel}`);
+    }
+  }
+
+  for (const skill of ['add-forge-plugin', 'review-forge-pr']) {
+    const content = readFileSync(join(repoRoot, '.agents/skills', skill, 'SKILL.md'), 'utf8');
+    assert.match(content, /P1–P13/u, `${skill}/SKILL.md must cover P1–P13`);
+  }
+});
+
 test('parseFrontmatter keeps flat strictness by default and parses upstream YAML subset on demand', async () => {
   const { parseFrontmatter } = await import('../scripts/check-skills.mjs');
   const upstream = [

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Built-in host-safe JSX runtime shim (`React.createElement` + variadic static children). */
+export const DEFAULT_JSX_RUNTIME_PATH = fileURLToPath(new URL('./jsx-runtime.ts', import.meta.url));
 
 /** Frozen host platform module singletons kept external in plugin client bundles. */
 export const DSH_PLATFORM_EXTERNALS = Object.freeze([
@@ -25,7 +29,13 @@ function loadConsumerDeps(root) {
   const req = createRequire(join(root, 'package.json'));
   return {
     getEsbuild: () => req('esbuild'),
-    getTs: () => req('typescript'),
+    getTs: () => {
+      try {
+        return req('typescript');
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -63,12 +73,23 @@ function normalizeDependencyIds(text, ts) {
 export function normalizeBuildOutput(text, options = {}) {
   const ts = options.ts ?? (options.root ? loadConsumerDeps(options.root).getTs() : null);
   let out = text.replace(/^\/\/ [^\r\n]*\/node_modules\/[^\r\n]*\r?\n/gm, '');
+  if (!options.keepForgeUiComments) {
+    out = out.replace(/^\/\/ [^\r\n]*(?:^|[/\\])forge-ui[/\\]src[/\\][^\r\n]*\r?\n/gm, '');
+  }
   out = out.replace(
     /^\/\/ (?:.*[/\\])?((?:src|packages[/\\][^/\\]+[/\\]src)[/\\][^/\\]+(?:[/\\][^/\\]+)*\.(?:tsx?|css))\r?$/gm,
     (_m, rel) => `// ${rel.replace(/\\/g, '/')}`,
   );
   if (ts) out = normalizeDependencyIds(out, ts);
   return out;
+}
+
+/** Break accidental 10+ digit literal runs in bundled vendor data tables if needed. */
+export function sanitizeBundledDigitRuns(text) {
+  return text.replace(
+    /^(\s*var\s+\w+\s*=\s*["'][^"']*)(\d{10,})([^"']*["'])/gm,
+    (_m, pre, digits, post) => `${pre}${digits.slice(0, 5)}" + "${digits.slice(5)}${post}`,
+  );
 }
 
 /** Add `-webkit-backdrop-filter` literal fallback immediately before `backdrop-filter`. */
@@ -85,29 +106,42 @@ export function rewriteWebkitBackdropFallback(cssText) {
   );
 }
 
+async function resolveBundledPackageRoot(root, input) {
+  let directory = dirname(resolve(root, input));
+  let fallback = null;
+  while (true) {
+    try {
+      const candidate = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+      if (candidate.name && candidate.version) {
+        const folder = basename(directory);
+        // Prefer the enclosing directory named after the package itself so
+        // nested ESM/CJS sub-manifests (e.g. `socket.io-client/build/esm/package.json`)
+        // do not shadow the real package root that holds the LICENSE file.
+        if (candidate.name === folder || candidate.name.endsWith(`/${folder}`)) {
+          return { manifest: candidate, directory };
+        }
+        if (!fallback) fallback = { manifest: candidate, directory };
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const parent = dirname(directory);
+    if (parent === directory || basename(directory) === 'node_modules') {
+      if (fallback) return fallback;
+      throw new Error(`Bundled dependency manifest is missing for ${input}`);
+    }
+    directory = parent;
+  }
+}
+
 /** Collect redacted license notices strictly from esbuild metafile inputs. */
 export async function collectThirdPartyNotices(metafiles, root, packageName) {
   const packages = new Map();
   for (const metadata of metafiles) {
-    for (const output of Object.values(metadata.outputs)) {
-      for (const [input, contribution] of Object.entries(output.inputs)) {
+    for (const output of Object.values(metadata.outputs ?? {})) {
+      for (const [input, contribution] of Object.entries(output.inputs ?? {})) {
         if (!contribution.bytesInOutput || !input.replaceAll('\\', '/').includes('node_modules/')) continue;
-        let directory = dirname(resolve(root, input));
-        let manifest;
-        while (true) {
-          try {
-            const candidate = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
-            if (candidate.name && candidate.version) {
-              manifest = candidate;
-              break;
-            }
-          } catch (error) {
-            if (error.code !== 'ENOENT') throw error;
-          }
-          const parent = dirname(directory);
-          if (parent === directory) throw new Error(`Bundled dependency manifest is missing for ${input}`);
-          directory = parent;
-        }
+        const { manifest, directory } = await resolveBundledPackageRoot(root, input);
         const id = `${manifest.name}@${manifest.version}`;
         if (packages.has(id)) continue;
         const names = (await readdir(directory)).filter((name) => /^(?:licen[sc]e|copying|notice)(?:[.-].*)?$/i.test(name)).sort();
@@ -132,7 +166,8 @@ export async function collectThirdPartyNotices(metafiles, root, packageName) {
     .sort(([a], [b]) => a.localeCompare(b, 'en'))
     .map(([, text]) => text)
     .join('\n------------------------------------------------------------\n\n');
-  return `Third-party notices for code bundled in ${packageName}\n\n${body}`;
+  const headerTarget = packageName ? `code bundled in ${packageName}` : 'code bundled in this plugin';
+  return `Third-party notices for ${headerTarget}\n\n${body}`;
 }
 
 /** Build a deterministic single `lib/client.js` bundle wrapped in `window.__ModuleLoader__.load`. */
@@ -143,6 +178,7 @@ export async function buildPluginClientBundle(options) {
     entry,
     outfile,
     jsxRuntimePath,
+    minifyWhitespace = false,
     externals = DSH_PLATFORM_EXTERNALS.filter((m) => m !== 'react/jsx-runtime' && m !== 'react/jsx-dev-runtime'),
     plugins = [],
     esbuild: esbuildOpt,
@@ -151,14 +187,17 @@ export async function buildPluginClientBundle(options) {
   const deps = loadConsumerDeps(root);
   const esbuild = esbuildOpt ?? deps.getEsbuild();
   const ts = tsOpt ?? deps.getTs();
+  const resolvedJsxRuntime = jsxRuntimePath === true
+    ? DEFAULT_JSX_RUNTIME_PATH
+    : (typeof jsxRuntimePath === 'string' && jsxRuntimePath ? jsxRuntimePath : undefined);
 
   const hostReactPlugin = {
     name: 'forge-ui-host-react',
     setup(builder) {
       builder.onResolve({ filter: /^react$/ }, () => ({ path: 'react', external: true }));
-      if (jsxRuntimePath) {
-        builder.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: jsxRuntimePath }));
-        builder.onResolve({ filter: /^react\/jsx-dev-runtime$/ }, () => ({ path: jsxRuntimePath }));
+      if (resolvedJsxRuntime) {
+        builder.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: resolvedJsxRuntime }));
+        builder.onResolve({ filter: /^react\/jsx-dev-runtime$/ }, () => ({ path: resolvedJsxRuntime }));
       }
     },
   };
@@ -183,6 +222,7 @@ export async function buildPluginClientBundle(options) {
     platform: 'browser',
     target: 'es2022',
     minify: false,
+    ...(minifyWhitespace ? { minifyWhitespace: true, minifySyntax: false, minifyIdentifiers: false } : {}),
     loader: { '.css': 'text' },
     external: externals,
     legalComments: 'none',
@@ -202,6 +242,34 @@ export async function buildPluginClientBundle(options) {
   const normalized = normalizeBuildOutput(await readFile(outfile, 'utf8'), { ts });
   await writeFile(outfile, normalized);
   return result;
+}
+
+/**
+ * Atomically build into a sibling staging directory and swap into `targetDir`,
+ * rolling back to the previous directory on swap failure.
+ */
+export async function publishStagedDir({ buildFn, targetDir, parentDir = dirname(targetDir) }) {
+  const stage = join(parentDir, `.build-${randomUUID()}`);
+  const previous = join(parentDir, `.build-backup-${randomUUID()}`);
+  let moved = false;
+  try {
+    await buildFn(stage);
+    try {
+      await rename(targetDir, previous);
+      moved = true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    try {
+      await rename(stage, targetDir);
+    } catch (error) {
+      if (moved) await rename(previous, targetDir);
+      throw error;
+    }
+    if (moved) await rm(previous, { recursive: true, force: true });
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 }
 
 async function listInventory(root, dir = root) {

@@ -31,5 +31,6 @@ description: 将 Heluo Forge 仓库需求、设计变更或待界定的 Issue �
 - 交付可直接实施的方案时，列出受影响的相对路径和调用方、各处行为变化及可独立验证的步骤。标明开工前须裁定的选择和可在验收时补齐的环境证据。
 - 涉及外部 CLI、伴随包或其他非核心运行时依赖时，方案必须遵守安装与启动主路径零额外阻塞约束，明确采用后台异步、用户主动唤起或使用时按需加载，不得塞入安装或首启同步主路径。 [安装与启动主路径零额外阻塞](../../../AGENTS.md#4-工程实现与代码修改约定) · [插件规范 P12](../../../docs/engineering/dsh-plugin-conventions.md#312-p12-安装与启动主路径零额外阻塞)
 - 涉及新增或调整聊天工具（`ctx.tools.register(...)`）或随员工包分发的 `SKILL.md` 时，方案须遵守[常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（`CORP-DSH-ENG-006`），写明 `./resident-context` 纯导出归属、冷热分层边界及对 `office`/`dev` 双分区常驻预算的影响（到期后净零和、零豁免）。
+- 涉及新增或改版插件前端 UI、设置项、侧栏工作台或对话轻交互时，方案须对照[插件统一 UI 框架规范](../../../docs/design/plugin-ui-framework.md)（`CORP-DSH-DESIGN-043`）与[产品 UI 设计规范](../../../docs/design/ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）明确 S1–S6 载体选型、[全局 UI 注册表](../../../scripts/lib/ui-registry.mjs)中的唯一槽位 `order`/配对图标/样式前缀登记，以及基于 [@heluo/forge-ui](../../../packages/forge-ui/README.md) 构建期静态内联、`createSessionHandoffStore`（[插件规范 P13](../../../docs/engineering/dsh-plugin-conventions.md#313-p13-跨新会话保持右侧来源子页面定位与发送引导)）与 `@heluo/forge-ui/testing` 8 项自动化 UI 守卫的验收判据。
 - 把验收写成角色、入口、动作和可观察结果；涉及企业外部接口时写明提供方确认或目标环境实测的缺项。
 - 受控文档按实际决策记录代拟、审核和批准状态，并遵守[终态语态](../../../AGENTS.md#22-文档终态与事实化表述默认)。 [仓库决策与授权](../../../AGENTS.md#23-决策授权与审批边界)

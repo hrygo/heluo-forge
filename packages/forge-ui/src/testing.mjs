@@ -5,6 +5,64 @@ function stripCssComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, '');
 }
 
+function stripAtBlocks(css, headerPredicate) {
+  let out = '';
+  let i = 0;
+  while (i < css.length) {
+    if (css[i] === '@') {
+      const braceIdx = css.indexOf('{', i);
+      const semiIdx = css.indexOf(';', i);
+      if (braceIdx !== -1 && (semiIdx === -1 || braceIdx < semiIdx)) {
+        const header = css.slice(i, braceIdx).trim();
+        let depth = 1;
+        let end = braceIdx + 1;
+        while (end < css.length && depth > 0) {
+          if (css[end] === '{') depth += 1;
+          else if (css[end] === '}') depth -= 1;
+          end += 1;
+        }
+        if (!headerPredicate(header, css.slice(braceIdx + 1, end - 1))) {
+          out += css.slice(i, end);
+        }
+        i = end;
+        continue;
+      }
+    }
+    out += css[i];
+    i += 1;
+  }
+  return out;
+}
+
+function collectAtBlocks(css, headerPredicate) {
+  const blocks = [];
+  let i = 0;
+  while (i < css.length) {
+    if (css[i] === '@') {
+      const braceIdx = css.indexOf('{', i);
+      const semiIdx = css.indexOf(';', i);
+      if (braceIdx !== -1 && (semiIdx === -1 || braceIdx < semiIdx)) {
+        const header = css.slice(i, braceIdx).trim();
+        let depth = 1;
+        let end = braceIdx + 1;
+        while (end < css.length && depth > 0) {
+          if (css[end] === '{') depth += 1;
+          else if (css[end] === '}') depth -= 1;
+          end += 1;
+        }
+        const body = css.slice(braceIdx + 1, end - 1);
+        if (headerPredicate(header, body)) {
+          blocks.push({ header, body });
+        }
+        i = end;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return blocks;
+}
+
 function splitTopLevelCommas(input) {
   const parts = [];
   let depth = 0;
@@ -68,9 +126,18 @@ export function contrastRatio(fg, bg) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-export function parseCssAliases(css, prefixPattern = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gu) {
+/**
+ * Parse custom property aliases from CSS. By default excludes `@media` override
+ * blocks (e.g. `max-resolution: 1.5dppx` or `prefers-reduced-motion: reduce`) so
+ * base theme contrast evaluation is not clobbered by media fallbacks.
+ */
+export function parseCssAliases(css, prefixPattern = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gu, options = {}) {
+  const stripped = stripCssComments(css);
+  const source = options.includeMediaOverrides
+    ? stripped
+    : stripAtBlocks(stripped, (header) => /^@media\b/i.test(header));
   const map = new Map();
-  for (const m of stripCssComments(css).matchAll(prefixPattern)) {
+  for (const m of source.matchAll(prefixPattern)) {
     map.set(m[1], m[2].trim());
   }
   return map;
@@ -107,15 +174,24 @@ export function resolveColorExpression(expr, palette, aliases, depth = 0) {
   throw new Error(`unsupported color expression: ${trimmed}`);
 }
 
-/** Guard 1: Verify only live DSH tokens are referenced and no deprecated token appears. */
+/** Guard 1: Verify only live DSH tokens are referenced and no deprecated/static token appears. */
 export function assertLiveDswTokens(css, options = {}) {
   const clean = stripCssComments(css);
   const allow = new Set([...LIVE_DSW_TOKENS, ...(options.allow ?? [])]);
   const referenced = new Set([...clean.matchAll(/var\(\s*(--(?:dsw|ds|dsh)-[a-z0-9-]+)/gu)].map((m) => m[1]));
+  const staticTokens = [...clean.matchAll(/--dsw-static-[a-z0-9-]+/gu)].map((m) => m[0]);
+  assert.deepEqual(staticTokens, [], `deprecated --dsw-static-* token(s) referenced: ${staticTokens.join(', ')}`);
   const unknown = [...referenced].filter((token) => !allow.has(token)).sort();
   assert.deepEqual(unknown, [], `unknown or non-live DSH token(s): ${unknown.join(', ')}`);
   for (const deprecated of DEPRECATED_DSW_TOKENS) {
     assert.equal(clean.includes(deprecated), false, `deprecated/invented token referenced: ${deprecated}`);
+  }
+  if (options.privatePrefix) {
+    const escaped = options.privatePrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/^-+/, '');
+    const defined = new Set([...clean.matchAll(new RegExp(`(--${escaped}-[a-z0-9-]*)\\s*:`, 'gu'))].map((m) => m[1]));
+    const used = new Set([...clean.matchAll(new RegExp(`var\\(\\s*(--${escaped}-[a-z0-9-]*)`, 'gu'))].map((m) => m[1]));
+    const missing = [...used].filter((t) => !defined.has(t)).sort();
+    assert.deepEqual(missing, [], `undefined private CSS alias(es): ${missing.join(', ')}`);
   }
   return referenced;
 }
@@ -137,11 +213,14 @@ export function assertDualThemeWcagContrast(css, checks = [], options = {}) {
   const palettes = options.palettes ?? DSH_PALETTES;
   const results = [];
   for (const [mode, palette] of Object.entries(palettes)) {
+    const fallbackSurface = palette['--dsw-alias-bg-base'] ?? palette['--dsw-alias-bg-layer-1'];
     for (const check of checks) {
       if (check.type === 'separation') {
-        const a = resolveColorExpression(check.a, palette, aliases);
-        const b = resolveColorExpression(check.b, palette, aliases);
-        const delta = Math.abs(a[0] - b[0]);
+        const rawA = resolveColorExpression(check.a, palette, aliases);
+        const rawB = resolveColorExpression(check.b, palette, aliases);
+        const a = rawA[3] < 1 && fallbackSurface ? compositeOver(rawA, fallbackSurface) : rawA;
+        const b = rawB[3] < 1 && fallbackSurface ? compositeOver(rawB, fallbackSurface) : rawB;
+        const delta = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
         assert.ok(delta >= (check.minDelta ?? 4), `${mode}: ${check.name ?? `${check.a} vs ${check.b}`} separation ${delta.toFixed(1)} < ${check.minDelta ?? 4}`);
         results.push({ mode, name: check.name, delta });
         continue;
@@ -159,12 +238,19 @@ export function assertDualThemeWcagContrast(css, checks = [], options = {}) {
   return results;
 }
 
-/** Guard 4: Verify round superellipse pairing, zero border+elevation double borders, zero viewport units. */
+/** Guard 4: Verify round superellipse pairing, zero border+elevation double borders, zero viewport units, and valid font shorthands. */
 export function assertGeometryAndElevation(css, options = {}) {
   const clean = stripCssComments(css);
   if (options.banViewportUnits !== false) {
     const vp = clean.match(/\b100(?:vw|vh|dvh)\b/gi) ?? [];
     assert.deepEqual(vp, [], `forbidden viewport unit(s): ${vp.join(', ')}`);
+  }
+  if (options.banFontShorthandInFontSize !== false) {
+    const badFont = clean.match(/font-size\s*:\s*var\(\s*--(?:dsw|fui)-font-(?!family|mono)[a-z0-9-]*/gi) ?? [];
+    assert.deepEqual(badFont, [], `shorthand font token misused in font-size (use font: ...): ${badFont.join(', ')}`);
+  }
+  if (options.banCustomScrollbar) {
+    assert.equal(/::-webkit-scrollbar\b/i.test(clean), false, 'self-drawn ::-webkit-scrollbar rules are forbidden');
   }
   const blockPattern = /([^{}]+)\{([^{}]+)\}/g;
   for (const match of clean.matchAll(blockPattern)) {
@@ -184,6 +270,17 @@ export function assertGeometryAndElevation(css, options = {}) {
     if (hasElevation && hasVisibleBorder) {
       assert.fail(`selector "${selector}" combines visible border with elevation shadow (double border)`);
     }
+    if (typeof options.maxFontWeight === 'number') {
+      for (const d of decls) {
+        const fw = /^font-weight\s*:\s*(\d+|bold|bolder)\b/i.exec(d);
+        if (!fw) continue;
+        const numeric = fw[1].toLowerCase() === 'bold' || fw[1].toLowerCase() === 'bolder' ? 700 : Number(fw[1]);
+        assert.ok(
+          numeric <= options.maxFontWeight,
+          `selector "${selector}" font-weight ${fw[1]} exceeds ceiling ${options.maxFontWeight}`,
+        );
+      }
+    }
   }
 }
 
@@ -193,15 +290,30 @@ export function assertStyleLifecycleDisposal(source) {
   assert.match(source, /\.(?:remove\s*\(|remove\?\.\s*\(|removeChild\s*\()/, '<style> injection lacks .remove() / removeChild() disposal');
 }
 
-/** Guard 6: Verify scoped `prefers-reduced-motion` and `@media (hover: hover)` guards. */
+/** Guard 6: Verify scoped `prefers-reduced-motion` (no bare global `*`) and `@media (hover: hover)` guards. */
 export function assertHoverAndReducedMotion(css, options = {}) {
   const clean = stripCssComments(css);
   if (options.requireReducedMotion !== false) {
     assert.match(clean, /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/i, 'missing scoped prefers-reduced-motion rule');
   }
+  if (options.banGlobalReducedMotionWildcard !== false) {
+    const rmBlocks = collectAtBlocks(clean, (header) => /@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/i.test(header));
+    for (const block of rmBlocks) {
+      for (const rule of block.body.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+        const selectors = rule[1].split(',').map((s) => s.trim()).filter(Boolean);
+        const unscoped = selectors.filter((s) => /^\*(?:::(?:before|after))?$/i.test(s));
+        assert.deepEqual(unscoped, [], `unscoped global wildcard selector in prefers-reduced-motion pollutes host: ${unscoped.join(', ')}`);
+      }
+    }
+  }
   if (options.requireHoverMedia) {
-    const hoverStripped = clean.replace(/@media\s*\(\s*hover\s*:\s*hover\s*\)\s*\{(?:[^{}]*|\{[^{}]*\})*\}/gi, '');
-    const leakedHover = hoverStripped.match(/[^};]*:hover\b/g) ?? [];
+    const hoverStripped = stripAtBlocks(clean, (header) => /@media\s*\(\s*hover\s*:\s*hover\s*\)/i.test(header));
+    const withoutKeyframes = stripAtBlocks(hoverStripped, (header) => /^@(?:-\w+-)?keyframes\b/i.test(header));
+    const leakedHover = [];
+    for (const rule of withoutKeyframes.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+      const sel = rule[1].trim();
+      if (/:hover\b/.test(sel)) leakedHover.push(sel);
+    }
     assert.deepEqual(leakedHover, [], `unwrapped :hover rule(s) outside @media (hover: hover): ${leakedHover.join(', ')}`);
   }
 }
@@ -219,7 +331,7 @@ export function assertAccessibilityAndIme(source, options = {}) {
   }
   assert.deepEqual(hits, [], `native browser dialog call(s) forbidden: ${hits.join(', ')}`);
   if (options.requireImeGuard && /['"]Enter['"]/.test(source)) {
-    assert.match(source, /isComposing|isImeEvent|keyCode\s*[!=]==\s*229/, 'Enter key handler must guard IME composition');
+    assert.match(source, /isComposing|isImeEvent|isImeComposition|keyCode\s*[!=]==\s*229/, 'Enter key handler must guard IME composition');
   }
 }
 
@@ -230,11 +342,58 @@ const DEFAULT_JARGON = Object.freeze([
   'SQLite',
   'SIGTERM',
   'PKCE',
+  'ENTERPRISE_STATIC_KEY',
+  'ENV_ALLOWLIST',
+  'OWNER_MISMATCH',
+  'persistentToken',
 ]);
+
+function containsJargonTerm(text, term) {
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const startsAsciiWord = /^[A-Za-z0-9_]/.test(term);
+  const endsAsciiWord = /[A-Za-z0-9_]$/.test(term);
+  const prefix = startsAsciiWord ? '(?<![A-Za-z0-9_])' : '';
+  const suffix = endsAsciiWord ? '(?![A-Za-z0-9_])' : '';
+  return new RegExp(`${prefix}${escaped}${suffix}`, 'i').test(text);
+}
 
 /** Guard 8: Reject internal technical jargon leaked into user-facing copy. */
 export function assertNoTechnicalJargon(text, options = {}) {
   const terms = options.terms ?? DEFAULT_JARGON;
-  const hits = terms.filter((term) => new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text));
+  const hits = terms.filter((term) => containsJargonTerm(text, term));
   assert.deepEqual(hits, [], `internal jargon exposed in UI copy: ${hits.join(', ')}`);
+}
+
+/** Convenience all-in-one runner executing all 8 CORP-DSH-DESIGN-043 guards. */
+export function runForgeUiDesignGuards(options) {
+  const {
+    css,
+    sources = [],
+    copyTexts = [],
+    contrastChecks = [],
+    tokenOptions,
+    colorOptions,
+    geometryOptions,
+    motionOptions = { requireHoverMedia: true, requireReducedMotion: true },
+    imeOptions = { requireImeGuard: true },
+    jargonOptions,
+  } = options;
+
+  const referencedTokens = assertLiveDswTokens(css, tokenOptions);
+  assertZeroBareColors(css, colorOptions);
+  assertGeometryAndElevation(css, geometryOptions);
+  assertHoverAndReducedMotion(css, motionOptions);
+  const contrastResults = contrastChecks.length > 0
+    ? assertDualThemeWcagContrast(css, contrastChecks)
+    : [];
+
+  for (const src of sources) {
+    assertStyleLifecycleDisposal(src);
+    assertAccessibilityAndIme(src, imeOptions);
+  }
+  for (const copy of copyTexts) {
+    assertNoTechnicalJargon(copy, jargonOptions);
+  }
+
+  return { referencedTokens, contrastResults };
 }

@@ -6,7 +6,7 @@
 |---|---|
 | 文档编号 | CORP-DSH-PLAN-054 |
 | 文档名称 | 小原 Work 插件统一 UI 框架实施方案 |
-| 版本 | V1.0.0 |
+| 版本 | V1.1.0 |
 | 文档状态 | 生效 |
 | 密级 | — |
 | 编制 | 平台组（代拟） |
@@ -16,8 +16,8 @@
 | 确认人 | 项目负责人（当前用户） |
 | 确认日期 | 2026-12-29 |
 | 确认事项 | 批准按 Phase 0–3 分阶段落地 `@heluo/forge-ui`、全仓 UI 注册表、`@heluo/forge-plugin-mail` 1 号标杆接入与存量高危 UI 债清偿 |
-| 适用范围 | `packages/forge-ui`、`scripts/lib/ui-registry.mjs`、`packages/forge-plugin-mail` 及存量含前端 UI 的重点插件整改（跟踪 #884） |
-| 最后更新 | 2026-12-29 |
+| 适用范围 | `packages/forge-ui`、`scripts/lib/ui-registry.mjs`、`packages/forge-plugin-{mail,meeting}`、`AGENTS.md` / `.agents/skills/*` 路由门禁及存量含前端 UI 的重点插件整改（跟踪 #884、#1445） |
+| 最后更新 | 2026-12-30 |
 | 门禁 | 每个 Phase 完成须通过受影响包单测、`DSH_INSTALL_REHEARSAL=0 pnpm check` 与提交验签；实机亮/暗双模式视觉走查在桌面制品环节补齐证据 |
 
 > 编制依据：基于 [插件统一 UI 框架与公共组件规范](../design/plugin-ui-framework.md)（`CORP-DSH-DESIGN-043`）及 2026-12-29 项目负责人确认的 4 项架构决策（ADR-1 至 ADR-4）。
@@ -31,7 +31,7 @@
 | 阶段 | 核心交付 | 影响范围 | 准出验收 |
 |---|---|---|---|
 | **Phase 0：治理与止血** | 1. 升级 `CORP-DSH-DESIGN-036` 至 V2.0.0、修订 `CORP-DSH-ENG-003` P1（V1.1.0）、新增 `CORP-DSH-DESIGN-043`；<br>2. 落地 `scripts/lib/ui-registry.mjs` + `tests/ui-registry.test.mjs`；<br>3. 修复两处 `settings.section` `order` 撞号（`forge-experts: 25→26` 并补图标、`forge-docs: 60→56`）；<br>4. 修复 5 处 `<style>` 永久泄漏（`experts` ×1、`devops-workbench` ×1、`skills-manager` ×3） | `docs/`、`scripts/lib/ui-registry.mjs`、`tests/ui-registry.test.mjs`、`packages/forge-plugin-{experts,wps,devops-workbench,skills-manager}` | `check:docs`、`check:repo`、`check:skills-manager`、`tests/ui-registry.test.mjs`（含变异反证）与全量 `pnpm check` 全绿 |
-| **Phase 1：SDK 建设与 1 号标杆** | 1. 新建零运行时依赖的构建期 SDK `packages/forge-ui`（`tokens`/`tokens.css`/`primitives`/`patterns`/`patterns.css`/`runtime`/`build`/`testing`）；<br>2. 编写完整单元测试（含双主题 WCAG 2.1 AA 对比度与反例变异）；<br>3. 将 `@heluo/forge-plugin-mail` 作为首个标杆消费者接入（仅 `devDependencies`），消除重复构建脚本与令牌校验样板 | `packages/forge-ui/`、`packages/forge-plugin-mail/`、`docs/design/README.md` | `forge-ui` 全绿、`forge-plugin-mail` `build`/`check`/`test` 全绿、`check:tarballs` 零传递依赖、全量 `pnpm check` 全绿 |
+| **Phase 1：SDK 建设、完备化与双标杆收敛（已完成，#1445）** | 1. 建成并完善零运行时依赖构建期 SDK `packages/forge-ui`（18 个高阶模式 100% `.fui-*` 样式闭合、`FUI_SEMANTIC_TOKENS` 1:1 校验、`P13` `createSessionHandoffStore`、`R7` `writeComposerDraft`、5 层 `Esc` 退栈、`./jsx-runtime`、CSS TypeScript 声明、`publishStagedDir`、穿透嵌套子清单的 `collectThirdPartyNotices` 及 `runForgeUiDesignGuards`）；<br>2. 将 `@heluo/forge-plugin-mail` 与 `@heluo/forge-plugin-meeting` 双标杆全量收敛至共享 `@heluo/forge-ui/build` 与 `./jsx-runtime`（移除私有 JSX shim 与重复许可证脚本）；<br>3. 打通 `AGENTS.md`（V1.52）与四项项目技能双向路由及 `tests/skills-standard.test.mjs` P9 静态门禁 | `packages/forge-ui/`、`packages/forge-plugin-{mail,meeting}/`、`AGENTS.md`、`.agents/skills/*`、`docs/design/` | `forge-ui` 23+ 单测与 `tsc --noEmit` 全绿、`check:mail`/`check:meeting`/`check:skills` 全绿、`check:tarballs` 零传递依赖、全量 `pnpm check` 全绿 |
 | **Phase 2：存量高危 UI 债清偿** | 1. `forge-core-iam`：修 `font-size: var(--dsw-font-xxs-12)` / `--dsw-font-xxs-11` / `--dsw-alias-state-warning-primary`、清 `interactionStyles` 裸色、补 `corner-shape: round` 与 Onboarding 焦点圈定；<br>2. `forge-plugin-experts`：清理 10 个伪造/废弃 Token 与裸色、补 `1x` DPI 与 `corner-shape: round`、接入 `design-tokens.test.mjs`；<br>3. `forge-plugin-skills-manager`：修复 `client-jsx-runtime.ts` 数组 children 与 `jsxDEV`、清理硬编码色与废弃 `--dsw-alias-brand-primary`、重建 `lib/client.js`、接入 `design-tokens.test.mjs`；<br>4. `forge-plugin-xiaoyuan`：用应用内无障碍确认弹窗替代 `window.confirm()`、补 `prefers-reduced-motion` 与 `1x` DPI；<br>5. `forge-plugin-wps`：修复 `.hfd-set-skeleton` 浅色不可见、补 `1x` DPI、接入 `design-tokens.test.mjs` | `packages/forge-core-iam`、`packages/forge-plugin-{experts,skills-manager,xiaoyuan,wps}`、`changelog.d/` | 受影响包单测 + 新增 `design-tokens.test.mjs` 全绿、`tests/ui-contract.test.mjs` 与 `tests/engineering-design-tokens.test.mjs` 全绿、全量 `pnpm check` 与提交验签通过 |
 | **Phase 3：后续演进（另期）** | 1. `@heluo/forge-plugin-devops-workbench` 渐进拆分接入 `@heluo/forge-ui`；<br>2. `@heluo/forge-plugin-mail` Stage 1.5 直接装配 `ComposerCapsule` + `QuickOverlay`；<br>3. 将 `@heluo/forge-ui` 与 8 项门禁纳入 `xy-cli init --level L3` 脚手架 | 后续独立 PR | 随对应 Milestone 单独验收 |
 

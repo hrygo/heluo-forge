@@ -13,7 +13,7 @@ export declare function isImeEvent(event: { isComposing?: boolean; keyCode?: num
 export declare function useModalFocus(
   active: boolean,
   containerRef: React.RefObject<HTMLElement | null>,
-  initialFocusRef: React.RefObject<HTMLElement | null>,
+  initialFocusRef: React.RefObject<HTMLElement | null> | null | undefined,
   onEscape: () => void,
 ): void;
 
@@ -44,6 +44,7 @@ export interface FixedPopoverOptions {
   zIndex?: number;
   gap?: number;
   matchAnchorWidth?: boolean;
+  boundarySelector?: string;
   popoverRef?: React.RefObject<HTMLElement | null>;
 }
 
@@ -67,6 +68,8 @@ export interface InlineConfirmState<T = string> {
 
 export declare function useInlineConfirm<T = string>(timeoutMs?: number): InlineConfirmState<T>;
 
+export declare const RESERVED_HOST_COMBOS: ReadonlySet<string>;
+
 export interface HotkeyBinding {
   combo: string;
   handler: (event: KeyboardEvent) => void;
@@ -81,6 +84,58 @@ export declare function useScopedHotkeys(
   bindings: HotkeyBinding[],
   options?: ScopedHotkeyOptions,
 ): void;
+
+export interface EscapeStack {
+  push: (handler: () => boolean | void, priority?: number) => () => void;
+  dispatch: (event?: {
+    isComposing?: boolean;
+    keyCode?: number;
+    key?: string;
+    preventDefault?: () => void;
+    stopPropagation?: () => void;
+  }) => boolean;
+  size: () => number;
+}
+export declare function createEscapeStack(maxLayers?: number): EscapeStack;
+export declare function useEscapeLayer(
+  active: boolean,
+  onEscape: () => boolean | void,
+  options?: { priority?: number; stack?: EscapeStack },
+): void;
+
+export declare const NEXT_SESSION_HANDOFF_KEY: '__next__';
+
+export interface SessionHandoffOptions {
+  ttlMs?: number;
+  now?: () => number;
+}
+export interface SessionHandoffStore<TPayload extends Record<string, unknown> = Record<string, unknown>> {
+  register: (sessionIdOrNext: string | null | undefined, payload: TPayload) => TPayload;
+  consume: (sessionId: string | null | undefined) => TPayload | null;
+  peek: (sessionId: string | null | undefined) => TPayload | null;
+  clear: (sessionId?: string) => void;
+}
+export declare function createSessionHandoffStore<TPayload extends Record<string, unknown> = Record<string, unknown>>(
+  options?: SessionHandoffOptions,
+): SessionHandoffStore<TPayload>;
+
+export interface ComposerDraftFace {
+  setDraft?: (text: string) => unknown;
+  persistDraft?: () => unknown;
+  focus?: () => unknown;
+  captureInsertion?: () => unknown;
+  insertText?: (text: string, span: unknown) => boolean;
+  requestDraftInitialization?: (payload: { prompt: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => unknown;
+}
+export interface WriteComposerDraftOptions {
+  whenDraftExists?: 'replace' | 'append' | 'keep';
+  clipboard?: { writeText?: (text: string) => Promise<void> } | null;
+}
+export declare function writeComposerDraft(
+  face: ComposerDraftFace | null | undefined,
+  text: string,
+  options?: WriteComposerDraftOptions,
+): Promise<'draft' | 'clipboard' | 'unavailable'>;
 
 export declare function createSingleErrorReader(
   errorMap: Readonly<Record<string, string>>,

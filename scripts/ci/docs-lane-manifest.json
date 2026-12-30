@@ -203,7 +203,9 @@
     },
     {
       "path": "docs/design/plugin-ui-framework.md",
-      "consumers": []
+      "consumers": [
+        "tests/skills-standard.test.mjs"
+      ]
     },
     {
       "path": "docs/design/plugins/forge-brand.md",
@@ -376,7 +378,9 @@
     },
     {
       "path": "docs/design/ui-design-guidelines.md",
-      "consumers": []
+      "consumers": [
+        "tests/skills-standard.test.mjs"
+      ]
     },
     {
       "path": "docs/design/verification/delegra-k8s-scheduling.md",

@@ -1,6 +1,6 @@
 # AGENTS.md — Heluo Forge Agent 工作约定
 
-> 适用范围：仓库根目录及全部子目录。版本：V1.51。最后更新：2026-12-27。
+> 适用范围：仓库根目录及全部子目录。版本：V1.52。最后更新：2026-12-30。
 >
 > 职责：面向 AI Agent 的工程研发与运维执行总纲（命令入口、授权边界、架构不变量、技能路由与验收闭环）。设计细节、契约字段与操作手册留在各自权威正文，本文件采用**渐进式披露**原则，仅保留常驻必需的硬约束与导航指针（文档分工见[文档总览 §2.1](docs/README.md#21-仓库入口职责)）。系统、开发者与当前用户指令优先。
 
@@ -98,6 +98,7 @@
 
 - **平台演进与增量接入**：先读[平台化拓展指导纲领](docs/architecture/platform-extensibility-charter.md)（R1–R12 / 增量市场优先 / 三不做），再按[执行实施方案](docs/plans/2026-12-18-platform-extensibility-execution-plan.md)落实分级选型与门禁。
 - **首页与品牌资产**：事实对照[模块实测记录](docs/design/README.md#22-实现与验证入口)，保留导航锚点；视觉按[品牌设计](docs/design/plugins/forge-brand.md)、[品牌全景](docs/assets/branding/cyber-long/index.html)与[生图规范](docs/assets/branding/prompts.md)执行，内置图标逐字节一致由 `package-shape` 校验。
+- **插件统一 UI 框架与前端门禁**：涉及浏览器侧插件 UI、工作台、设置卡片、对话轻交互或 `@heluo/forge-ui` 时，先读[插件统一 UI 框架规范](docs/design/plugin-ui-framework.md)（`CORP-DSH-DESIGN-043`）、[产品 UI 设计规范](docs/design/ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）与 [@heluo/forge-ui 接入指南](packages/forge-ui/README.md)。核心不变量：① `@heluo/forge-ui` 仅作构建期 `devDependencies`（`workspace:*`）静态内联进单文件 `lib/client.js`，零运行时依赖且不独立发布；② 复合前端统一走 `@heluo/forge-ui/build` + `./jsx-runtime` + `checkGeneratedArtifacts`（SHA-256 生成物守卫）；③ 槽位 `order`、配对图标与样式前缀必在[全局 UI 注册表](scripts/lib/ui-registry.mjs)唯一登记；④ 样式限定 `.fui-scope` / `[data-fui-scope]`、消费 `--fui-*` 双主题 WCAG AA 令牌且零裸色，跨新会话子页面定位用 `createSessionHandoffStore`（P13）、草稿预填用 `writeComposerDraft`（R7 不自动发送），单测接入 `@heluo/forge-ui/testing` 8 项守卫。
 - **市场与索引**：按[市场设计](docs/design/plugins/forge-market.md)与[索引契约](docs/design/services/market-index.md)核对职责，`services/market-index` 仅保留只读校验器（[issue #12](https://github.com/hrygo/heluo-forge/issues/12)）。
 - **SQLite 存储**：变更凭据或业务存储前核对[SQLite 存储扩展与使用规范](docs/engineering/sqlite-storage-conventions.md)。
 - **检查器与 CI**：规则变更须配正反向用例，遵循离线闭环、最小权限与固定 Action SHA（[工程检查约定](docs/engineering/development-conventions.md#6-检查与-ci)）。
@@ -131,7 +132,7 @@
 
 ## 5. DSH 插件高阶规范
 
-**新增或修改任何 `@heluo/forge-*` 插件前，必读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（`CORP-DSH-ENG-003`），按其适用规则与复核清单验证装配、状态所有权、准入、错误语义、详情页文案、跨新会话来源子页面定位（P13）与结构判据。
+**新增或修改任何 `@heluo/forge-*` 插件前，必读 [DSH 插件高阶规范](docs/engineering/dsh-plugin-conventions.md)**（`CORP-DSH-ENG-003`），按其适用规则与复核清单（P1–P13）验证装配、状态所有权、准入、错误语义、详情页文案、跨新会话来源子页面定位（P13）与结构判据；凡涉及浏览器侧视图、槽位挂载或样式，须同时遵循[插件统一 UI 框架规范](docs/design/plugin-ui-framework.md)（`CORP-DSH-DESIGN-043`）、复用 [@heluo/forge-ui](packages/forge-ui/README.md) 并同步[全局 UI 注册表](scripts/lib/ui-registry.mjs)（修改 `packages/forge-ui` 时须同步重编静态内联它的下游插件 `lib/client.js` 并通过 `check:mail` / `check:meeting` 等生成物校验）。
 
 ## 6. 敏感扫描与 Git 提交纪律
 

@@ -6,31 +6,47 @@ export interface BannerItem {
   level: BannerLevel;
   message: React.ReactNode;
   action?: React.ReactNode;
+  dismissible?: boolean;
 }
-export declare function UnifiedBannerSlot(props: { items: BannerItem[]; className?: string }): React.ReactElement | null;
+export declare function UnifiedBannerSlot(props: {
+  items: BannerItem[];
+  onDismiss?: (id: string) => void;
+  className?: string;
+}): React.ReactElement | null;
 
 export interface PluginPageShellProps {
   title?: React.ReactNode;
   topbarLeading?: React.ReactNode;
   topbarTrailing?: React.ReactNode;
   banners?: BannerItem[];
+  onDismissBanner?: (id: string) => void;
   className?: string;
   errorTitle?: string;
   children?: React.ReactNode;
 }
 export declare function PluginPageShell(props: PluginPageShellProps): React.ReactElement;
-export declare function SplitWorkbench(props: {
+
+export interface SplitWorkbenchProps {
   activeView?: 'list' | 'detail';
   list: React.ReactNode;
   detail: React.ReactNode;
+  onBack?: () => void;
+  backLabel?: React.ReactNode;
   className?: string;
-}): React.ReactElement;
-export declare function CanvasWorkbench(props: {
+}
+export declare function SplitWorkbench(props: SplitWorkbenchProps): React.ReactElement;
+
+export interface CanvasWorkbenchProps {
   size?: 'sm' | 'md' | 'lg';
   triagePane?: React.ReactNode;
+  triageTitle?: React.ReactNode;
+  triageOpen?: boolean;
+  onTriageClose?: () => void;
   children?: React.ReactNode;
   className?: string;
-}): React.ReactElement;
+}
+export declare function CanvasWorkbench(props: CanvasWorkbenchProps): React.ReactElement;
+
 export declare function SubToolbar(props: {
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
@@ -52,14 +68,25 @@ export declare function SideDrawer(props: {
   children?: React.ReactNode;
 }): React.ReactElement | null;
 
+export interface SkeletonListProps {
+  rows?: number;
+  showAvatar?: boolean;
+  compact?: boolean;
+  className?: string;
+}
+export declare function SkeletonList(props: SkeletonListProps): React.ReactElement;
+
 export type WorkspaceStateKind = 'loading' | 'empty' | 'error' | 'degraded' | 'auth-required' | 'unavailable';
-export declare function WorkspaceState(props: {
+export interface WorkspaceStateProps {
   kind: WorkspaceStateKind;
   title: React.ReactNode;
   description?: React.ReactNode;
   action?: React.ReactNode;
   requestId?: string | null;
-}): React.ReactElement;
+  skeletonRows?: number;
+  className?: string;
+}
+export declare function WorkspaceState(props: WorkspaceStateProps): React.ReactElement;
 
 export interface CountTextProps {
   scope?: 'loaded' | 'matching' | 'total';
@@ -89,6 +116,8 @@ export interface C3ConfirmModalProps {
   actionSummary: React.ReactNode;
   impactScope: React.ReactNode;
   targetSummary?: React.ReactNode;
+  confirmer?: React.ReactNode;
+  confirmVariant?: 'primary' | 'danger';
   requireAcknowledgement?: boolean;
   acknowledgementLabel?: string;
   confirmLabel?: string;
@@ -110,12 +139,17 @@ export declare function DiagnosticDrawer(props: {
   details: React.ReactNode;
   className?: string;
 }): React.ReactElement;
-export declare function SandboxedHtmlFrame(props: {
+
+export type SandboxedPaperMode = 'auto' | 'light' | 'dark';
+export interface SandboxedHtmlFrameProps {
   title: string;
   srcDoc: string;
-  paperMode?: 'auto' | 'light' | 'dark';
+  paperMode?: SandboxedPaperMode;
+  showPaperControls?: boolean;
+  onPaperModeChange?: (mode: SandboxedPaperMode) => void;
   className?: string;
-}): React.ReactElement;
+}
+export declare function SandboxedHtmlFrame(props: SandboxedHtmlFrameProps): React.ReactElement;
 
 export interface QuickOverlayLayout {
   tier: 'normal' | 'compact' | 'minimal';
@@ -139,4 +173,38 @@ export declare function QuickOverlay(props: {
   title: React.ReactNode;
   onClose: () => void;
   children?: React.ReactNode;
+}): React.ReactElement | null;
+
+export interface FloatingBatchBarProps {
+  selectedCount: number;
+  unit?: string;
+  actions: React.ReactNode;
+  onClearSelection: () => void;
+  clearLabel?: string;
+  className?: string;
+}
+export declare function FloatingBatchBar(props: FloatingBatchBarProps): React.ReactElement | null;
+
+export interface ActionToastProps {
+  open: boolean;
+  tone?: 'neutral' | 'success' | 'warn' | 'danger' | 'pending';
+  message: React.ReactNode;
+  undoLabel?: string;
+  onUndo?: () => void;
+  onDismiss?: () => void;
+  className?: string;
+}
+export declare function ActionToast(props: ActionToastProps): React.ReactElement | null;
+
+export interface MetricInlineItem {
+  id: string;
+  label: React.ReactNode;
+  value: number | null | undefined;
+  unit?: string;
+  tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'danger';
+  hideWhenZero?: boolean;
+}
+export declare function MetricInlineStrip(props: {
+  items: MetricInlineItem[];
+  className?: string;
 }): React.ReactElement | null;
