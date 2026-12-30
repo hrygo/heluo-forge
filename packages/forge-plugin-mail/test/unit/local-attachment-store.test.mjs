@@ -760,3 +760,98 @@ test('attachment-store local-first: performNativeFileAction opens ready local fi
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test('attachment-store: performNativeFileAction enforces IAM before DB side effects and protects remote_deleted_at orphan attachments from LRU & cache clear', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'heluo-att-orphan-'));
+  const db = openMailDatabase(':memory:');
+  let iamActive = true;
+  let fileActionCalls = 0;
+  const attOrphan = { id: '1', fileName: 'orphan.pdf', mimeType: 'application/pdf', byteSize: 600, kind: 'attachment', isInline: false };
+  const attNormal = { id: '1', fileName: 'normal.pdf', mimeType: 'application/pdf', byteSize: 600, kind: 'attachment', isInline: false };
+  const attSpam = { id: '1', fileName: 'spam.pdf', mimeType: 'application/pdf', byteSize: 32, kind: 'attachment', isInline: false };
+
+  const store = createAttachmentStore({
+    db,
+    rootDir,
+    quotaBytes: 1000,
+    isIamActive: () => iamActive,
+    getTransport: () => ({
+      capabilities: { available: true, supportsAttachmentDownload: true, supportsNativeFileActions: true },
+      async downloadAttachmentToFile({ destAccountDir, relTempPath }) {
+        const abs = join(destAccountDir, relTempPath);
+        mkdirSync(dirname(abs), { recursive: true });
+        const payload = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(591, 0x41)]);
+        writeFileSync(abs, payload);
+        return { byteSize: payload.byteLength, sha256: 'sha256:mock600', contentType: 'application/pdf', headBuffer: payload.subarray(0, 64) };
+      },
+      async performFileAction() {
+        fileActionCalls += 1;
+        return { ok: true };
+      },
+    }),
+  });
+  try {
+    seedAccount(db, 'acc_orp');
+    seedMsg(db, { accountId: 'acc_orp', messageId: 'm_orphan', seq: 1, attachments: [attOrphan] });
+    seedMsg(db, { accountId: 'acc_orp', messageId: 'm_normal', seq: 2, attachments: [attNormal] });
+    seedMsg(db, { accountId: 'acc_orp', messageId: 'm_spam', seq: 3, spamState: 'spam', attachments: [attSpam] });
+
+    // Prepare orphan first (older access time), mark message remote_deleted_at, then prepare normal (pushes total to 1200 > 1000 quota).
+    const pOrphan = await store.prepareAttachment({ accountId: 'acc_orp', messageId: 'm_orphan', attachmentId: '1' });
+    assert.equal(pOrphan.ready, true);
+    db.prepare(
+      "UPDATE mail_message SET remote_deleted_at = '2026-12-30T01:00:00.000Z' WHERE account_id = 'acc_orp' AND message_id = 'm_orphan'",
+    ).run();
+    db.prepare(
+      "UPDATE mail_attachment_cache SET last_access_at = '2026-12-30T00:00:00.000Z', updated_at = '2026-12-30T00:00:00.000Z' WHERE account_id = 'acc_orp' AND message_id = 'm_orphan'",
+    ).run();
+
+    // Seed a cache row on spam message to verify IAM rejection runs BEFORE spam purge side effect.
+    db.prepare(
+      `INSERT INTO mail_attachment_cache (
+         account_id, message_id, attachment_id, kind, file_name, declared_mime, declared_size,
+         status, received_bytes, created_at, updated_at
+       ) VALUES ('acc_orp', 'm_spam', '1', 'attachment', 'spam.pdf', 'application/pdf', 32, 'ready', 32, '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z')`,
+    ).run();
+
+    // IAM inactive: performNativeFileAction MUST throw IAM_DENIED BEFORE asserting/purging spam row.
+    iamActive = false;
+    await assert.rejects(
+      () => store.performNativeFileAction({ accountId: 'acc_orp', messageId: 'm_spam', attachmentId: '1', action: 'open' }),
+      (err) => err?.code === 'IAM_DENIED' && err?.status === 401,
+    );
+    assert.equal(fileActionCalls, 0);
+    assert.equal(
+      Number(db.prepare("SELECT COUNT(*) AS c FROM mail_attachment_cache WHERE account_id = 'acc_orp' AND message_id = 'm_spam'").get().c),
+      1,
+      'IAM denial must happen before assertCleanMessageAndMeta purge side effects',
+    );
+    db.prepare("DELETE FROM mail_attachment_cache WHERE account_id = 'acc_orp' AND message_id = 'm_spam'").run();
+
+    iamActive = true;
+    const pNormal = await store.prepareAttachment({ accountId: 'acc_orp', messageId: 'm_normal', attachmentId: '1' });
+    assert.equal(pNormal.ready, true);
+    // Prepare a third message to force quota eviction against both m_orphan (older!) and m_normal.
+    seedMsg(db, { accountId: 'acc_orp', messageId: 'm_new', seq: 4, attachments: [attNormal] });
+    const pNew = await store.prepareAttachment({ accountId: 'acc_orp', messageId: 'm_new', attachmentId: '1' });
+    assert.equal(pNew.ready, true);
+
+    const orphanRow = db.prepare("SELECT status FROM mail_attachment_cache WHERE account_id = 'acc_orp' AND message_id = 'm_orphan'").get();
+    const normalRow = db.prepare("SELECT status FROM mail_attachment_cache WHERE account_id = 'acc_orp' AND message_id = 'm_normal'").get();
+    assert.equal(orphanRow.status, 'ready', 'orphan attachment on remote_deleted_at mail must survive LRU eviction');
+    assert.equal(existsSync(pOrphan.absPath), true);
+    assert.equal(normalRow.status, 'pending', 'normal older attachment should be evicted first');
+
+    const stats = store.getAccountCacheStats('acc_orp');
+    assert.ok(stats.protectedCount >= 1);
+
+    const cleared = store.clearAccountCache('acc_orp');
+    assert.equal(cleared.keptProtectedCount, 1);
+    assert.equal(cleared.clearedCount, 1);
+    assert.equal(existsSync(pOrphan.absPath), true, 'clearAccountCache must protect orphan local-only attachments');
+  } finally {
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

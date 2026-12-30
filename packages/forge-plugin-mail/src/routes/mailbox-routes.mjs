@@ -7,12 +7,10 @@ import {
   extractPlainTextFromHtml,
   needsSanitizedHtmlUpgrade,
   needsStrictEnforcement,
-  sanitizeEmailHtml,
   upgradeSanitizedEmailHtml,
 } from '../domain/html-sanitizer.mjs';
 import { getLatestRecallForMessage } from '../domain/recall.mjs';
-import { hydrateMessageBodyIfNeeded, hasHydratedBody } from '../domain/message-hydration.mjs';
-import { syncMessageFtsRow } from '../domain/search.mjs';
+import { hydrateMessageBodyIfNeeded, markMessageRemoteDeleted } from '../domain/message-hydration.mjs';
 import { computeRepliedMessageIds } from '../domain/today.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from '../domain/triage.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
@@ -257,6 +255,7 @@ export async function handleMailboxRoutes({
       action: body.action,
       snoozeUntil: body.snoozeUntil ?? null,
       transport,
+      onRemoteDeleted: (acct, mid) => bodyPrefetcher?.markRemoteDeleted?.(acct, mid),
       clock,
     });
     writeJson(res, 200, result);
@@ -320,6 +319,7 @@ export async function handleMailboxRoutes({
       row,
       transport,
       webmailOrigin,
+      onRemoteDeleted: (acct, mid) => bodyPrefetcher?.markRemoteDeleted?.(acct, mid),
       clock,
     });
     row = hydration.row ?? row;
@@ -379,13 +379,14 @@ export async function handleMailboxRoutes({
       throw new MailError('INVALID_INPUT', { details: { field: 'isRead' } });
     }
     const row = db.prepare(
-      'SELECT message_id, folder_id, server_mid, is_read FROM mail_message WHERE account_id = ? AND message_id = ?',
+      'SELECT message_id, folder_id, server_mid, is_read, remote_deleted_at FROM mail_message WHERE account_id = ? AND message_id = ?',
     ).get(accountId, messageId);
     if (!row) throw new MailError('NOT_FOUND');
     const changed = (row.is_read === 1) !== body.isRead;
-    let remoteSynced = !changed;
-    const knownRemoteDeleted = bodyPrefetcher?.isRemoteDeleted?.(accountId, messageId) === true;
-    if (changed && row.server_mid && !knownRemoteDeleted) {
+    const knownRemoteDeleted = typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '';
+    let remoteSynced = false;
+    const nowIso = toIsoUtc(clock());
+    if (row.server_mid && !knownRemoteDeleted) {
       if (
         !transport?.capabilities?.available
         || !transport.capabilities.supportsReadState
@@ -393,25 +394,27 @@ export async function handleMailboxRoutes({
       ) {
         throw new MailError('TRANSPORT_UNAVAILABLE');
       }
-      try {
-        await transport.updateReadState({
-          accountId,
-          serverMid: row.server_mid,
-          isRead: body.isRead,
-        });
-        remoteSynced = true;
-      } catch (err) {
-        if (err?.code === 'NOT_FOUND') {
-          bodyPrefetcher?.markRemoteDeleted?.(accountId, messageId);
-          remoteSynced = false;
-        } else {
-          throw err;
+      if (changed) {
+        try {
+          await transport.updateReadState({
+            accountId,
+            serverMid: row.server_mid,
+            isRead: body.isRead,
+          });
+          remoteSynced = true;
+        } catch (err) {
+          if (err?.code === 'NOT_FOUND') {
+            markMessageRemoteDeleted(db, { accountId, messageId, nowIso });
+            bodyPrefetcher?.markRemoteDeleted?.(accountId, messageId);
+            remoteSynced = false;
+          } else {
+            throw err;
+          }
         }
+      } else {
+        remoteSynced = true;
       }
-    } else if (changed) {
-      remoteSynced = false;
     }
-    const nowIso = toIsoUtc(clock());
     const result = withImmediateTransaction(db, () => {
       const upd = db.prepare(
         'UPDATE mail_message SET is_read = ?, updated_at = ? WHERE account_id = ? AND message_id = ? AND is_read != ?',
@@ -463,12 +466,8 @@ export async function handleMailboxRoutes({
     const existingTo = safeJsonArray(row.to_json);
     const existingCc = safeJsonArray(row.cc_json);
     const existingHeaders = safeJsonObject(row.raw_headers_whitelist_json);
-    const existingAttachments = safeJsonArray(row.attachments_json);
-    const needsBody = row.body_html_sanitized === null && row.body_text === null;
-    const needsRichUpgrade = row.spam_state === 'clean' && needsSanitizedHtmlUpgrade(row.body_html_sanitized);
     const needsAddressRepair = looksTruncatedAddressList(existingTo, existingHeaders)
       || looksTruncatedAddressList(existingCc, existingHeaders);
-    const needsAttachments = Number(row.has_attachment ?? 0) === 1 && existingAttachments.length === 0;
     let webmailOrigin = '';
     try {
       const rawUrlCfg = getMailConfig?.()?.webmailUrl;
@@ -476,102 +475,20 @@ export async function handleMailboxRoutes({
     } catch {
       webmailOrigin = '';
     }
-    const knownRemoteDeleted = bodyPrefetcher?.isRemoteDeleted?.(accountId, messageId) === true;
-    let bodyUnavailableReason = knownRemoteDeleted && needsBody ? 'remote_deleted' : null;
-    if (
-      !knownRemoteDeleted
-      && (needsBody || needsRichUpgrade || needsAddressRepair || needsAttachments)
-      && row.server_mid
-      && transport?.capabilities?.available
-      && typeof transport.readMessage === 'function'
-    ) {
-      let detail = null;
-      try {
-        detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
-      } catch (err) {
-        if (err?.code === 'SESSION_EXPIRED' || err?.code === 'AUTH_ACCOUNT_MISMATCH') throw err;
-        if (err?.code === 'NOT_FOUND') {
-          bodyPrefetcher?.markRemoteDeleted?.(accountId, messageId);
-          if (needsBody) bodyUnavailableReason = 'remote_deleted';
-        } else if (needsBody || err?.code !== 'TRANSPORT_UNAVAILABLE') {
-          throw err;
-        }
-      }
-      if (detail && typeof detail === 'object') {
-        const nextAttachments = Array.isArray(detail.attachments)
-          ? sanitizeAttachmentList(detail.attachments)
-          : existingAttachments;
-        const rawHtml = typeof detail.bodyHtml === 'string' && detail.bodyHtml !== '' ? detail.bodyHtml : null;
-        const sanitizedHtml = rawHtml
-          ? sanitizeEmailHtml(rawHtml, {
-            mode: row.spam_state === 'clean' ? 'rich' : 'strict',
-            spamLocked: row.spam_state === 'spam',
-            attachments: nextAttachments,
-            webmailOrigin,
-          })
-          : row.body_html_sanitized;
-        let bodyText = typeof detail.bodyText === 'string' && detail.bodyText !== '' ? detail.bodyText : null;
-        if (bodyText === null && rawHtml !== null) {
-          bodyText = extractPlainTextFromHtml(rawHtml);
-        }
-        if (bodyText === null) bodyText = row.body_text;
-        const nextTo = Array.isArray(detail.to) && detail.to.length > 0 ? detail.to : existingTo;
-        const nextCc = Array.isArray(detail.cc) && detail.cc.length > 0 ? detail.cc : existingCc;
-        const nextHeaders = detail.headersWhitelist && typeof detail.headersWhitelist === 'object'
-          && Object.keys(detail.headersWhitelist).length > 0
-          ? detail.headersWhitelist
-          : existingHeaders;
-        const nextHasAttachment = (detail.hasAttachment || nextAttachments.length > 0 || Number(row.has_attachment ?? 0) === 1) ? 1 : 0;
-        const nextFromName = row.from_name || (typeof detail.fromName === 'string' && detail.fromName !== '' ? detail.fromName : null);
-        const nextFromAddr = row.from_addr || (typeof detail.fromAddr === 'string' && detail.fromAddr !== '' ? detail.fromAddr.trim().toLowerCase() : null);
-        const nextSentAt = row.sent_at || (typeof detail.sentAt === 'string' && detail.sentAt !== '' ? detail.sentAt : null);
-        const bodyChanged = sanitizedHtml !== row.body_html_sanitized || bodyText !== row.body_text;
-        const toChanged = JSON.stringify(nextTo) !== JSON.stringify(existingTo);
-        const ccChanged = JSON.stringify(nextCc) !== JSON.stringify(existingCc);
-        const headersChanged = JSON.stringify(nextHeaders) !== JSON.stringify(existingHeaders);
-        const attachmentsChanged = JSON.stringify(nextAttachments) !== JSON.stringify(existingAttachments)
-          || nextHasAttachment !== Number(row.has_attachment ?? 0);
-        if (bodyChanged || toChanged || ccChanged || headersChanged || attachmentsChanged) {
-          const nowIso = toIsoUtc(clock());
-          db.prepare(
-            `UPDATE mail_message
-             SET from_name = ?, from_addr = ?, to_json = ?, cc_json = ?, sent_at = ?,
-                 body_text = ?, body_html_sanitized = ?, raw_headers_whitelist_json = ?,
-                 has_attachment = ?, attachments_json = ?, updated_at = ?
-             WHERE account_id = ? AND message_id = ?`,
-          ).run(
-            nextFromName,
-            nextFromAddr,
-            JSON.stringify(nextTo),
-            JSON.stringify(nextCc),
-            nextSentAt,
-            bodyText,
-            sanitizedHtml,
-            JSON.stringify(nextHeaders),
-            nextHasAttachment,
-            JSON.stringify(nextAttachments),
-            nowIso,
-            accountId,
-            messageId,
-          );
-          row = {
-            ...row,
-            from_name: nextFromName,
-            from_addr: nextFromAddr,
-            to_json: JSON.stringify(nextTo),
-            cc_json: JSON.stringify(nextCc),
-            sent_at: nextSentAt,
-            body_text: bodyText,
-            body_html_sanitized: sanitizedHtml,
-            raw_headers_whitelist_json: JSON.stringify(nextHeaders),
-            has_attachment: nextHasAttachment,
-            attachments_json: JSON.stringify(nextAttachments),
-            updated_at: nowIso,
-          };
-          syncMessageFtsRow(db, row);
-        }
-      }
-    }
+    const hydration = await hydrateMessageBodyIfNeeded({
+      db,
+      accountId,
+      row,
+      transport,
+      webmailOrigin,
+      forceAddressCheck: needsAddressRepair,
+      forceRichUpgrade: true,
+      errorPolicy: 'interactive',
+      onRemoteDeleted: (acct, mid) => bodyPrefetcher?.markRemoteDeleted?.(acct, mid),
+      clock,
+    });
+    row = hydration.row ?? row;
+    const { bodyHydrated, bodyUnavailableReason, remoteDeleted } = hydration;
 
     if (row.body_html_sanitized) {
       if (row.spam_state !== 'clean') {
@@ -615,13 +532,16 @@ export async function handleMailboxRoutes({
     const recall = row.direction === 'outbound'
       ? getLatestRecallForMessage(db, { accountId, messageId: row.message_id })
       : null;
-    const bodyHydrated = hasHydratedBody(row);
     const bodyView = row.body_html_sanitized
       ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
-      : { kind: 'text', text: row.body_text ?? (bodyUnavailableReason === 'remote_deleted' ? (row.snippet ?? '') : '') };
+      : {
+        kind: 'text',
+        text: row.body_text !== null
+          ? row.body_text
+          : (bodyUnavailableReason === 'remote_deleted' ? (row.snippet ?? '') : ''),
+      };
     const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
-    const isRemoteDeleted = bodyUnavailableReason === 'remote_deleted'
-      || bodyPrefetcher?.isRemoteDeleted?.(accountId, messageId) === true;
+    const isRemoteDeleted = remoteDeleted || (typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '');
     if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0 && !isRemoteDeleted) {
       attachmentStore.scheduleRegisterMessageAttachments({
         accountId,

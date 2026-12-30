@@ -129,16 +129,24 @@ export function apply(ctx, rawConfig = {}) {
   });
   attachmentStore.recoverOnStartup();
 
+  let authController = null;
   const bodyPrefetcher = createBodyPrefetcher({
     db,
     getTransport: () => activeTransport,
     getMailConfig: () => mailConfig,
     isIamActive: isIamActiveForAccount,
     attachmentStore,
+    getConnectionSeq: () => authController?.getConnectionSeq?.() ?? null,
+    onSessionExpired: (opts) => authController?.markSessionExpired?.(opts),
+    onAccountMismatch: () => authController?.markAccountMismatch?.(),
     onEvent: emitMailLog,
-    ...(Number.isFinite(rawConfig?.bodyPrefetchDelayMs) ? { startDelayMs: rawConfig.bodyPrefetchDelayMs } : {}),
     clock,
   });
+
+  const abortBackgroundTasks = () => {
+    bodyPrefetcher.abortAll();
+    attachmentStore.abortAllTasks();
+  };
 
   const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
 
@@ -191,7 +199,7 @@ export function apply(ctx, rawConfig = {}) {
     }
   };
 
-  const authController = createAuthStateController({
+  authController = createAuthStateController({
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     db,
@@ -210,21 +218,18 @@ export function apply(ctx, rawConfig = {}) {
     },
     onSessionExpired() {
       stopKeepalive();
-      bodyPrefetcher.abortAll();
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       if (typeof activeTransport?.clearMemorySession === 'function') {
         activeTransport.clearMemorySession();
       }
     },
     onAccountMismatch() {
-      bodyPrefetcher.abortAll();
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       const targetAccountId = resolveLiveIamAccount()?.accountId ?? lastLiveAccountId;
       if (targetAccountId) attachmentStore.purgeAccountFiles(targetAccountId);
     },
     onReset() {
-      bodyPrefetcher.abortAll();
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       lastIdentityKey = null;
       lastLiveAccountId = null;
       stopKeepalive();
@@ -294,8 +299,7 @@ export function apply(ctx, rawConfig = {}) {
       return () => {
         if (iamRef === scope?.iam) {
           iamRef = null;
-          bodyPrefetcher.abortAll();
-          attachmentStore.abortAllTasks();
+          abortBackgroundTasks();
           authController.reset('initial');
         }
       };
@@ -343,8 +347,7 @@ export function apply(ctx, rawConfig = {}) {
     const u1 = ctx.on('iam/signed-out', () => {
       lastIdentityKey = null;
       lastLiveAccountId = null;
-      bodyPrefetcher.abortAll();
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       authController.reset('initial');
     });
     const u2 = ctx.on('iam/session-changed', () => {
@@ -352,16 +355,14 @@ export function apply(ctx, rawConfig = {}) {
       if (!live) {
         lastIdentityKey = null;
         lastLiveAccountId = null;
-        bodyPrefetcher.abortAll();
-        attachmentStore.abortAllTasks();
+        abortBackgroundTasks();
         authController.reset('initial');
         return;
       }
       const changed = (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)
         || (lastLiveAccountId !== null && live.accountId !== lastLiveAccountId);
       if (changed) {
-        bodyPrefetcher.abortAll();
-        attachmentStore.abortAllTasks();
+        abortBackgroundTasks();
         authController.reset('initial');
       } else {
         attachmentStore.abortOtherAccountTasks(live.accountId);
@@ -408,8 +409,7 @@ export function apply(ctx, rawConfig = {}) {
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
-        bodyPrefetcher.abortAll();
-        attachmentStore.abortAllTasks();
+        abortBackgroundTasks();
         authController.reset('initial');
       }
       lastIdentityKey = key;

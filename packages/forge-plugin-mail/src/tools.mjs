@@ -444,6 +444,12 @@ export function buildMailTools({
             }];
           }
         } catch (err) {
+          if (err instanceof TypeError || err instanceof ReferenceError) throw err;
+          if (err?.code === 'AUTH_ACCOUNT_MISMATCH') {
+            authController?.markAccountMismatch?.();
+          } else if (err?.code === 'SESSION_EXPIRED' && err?.staleSession !== true) {
+            authController?.markSessionExpired?.();
+          }
           return { ok: false, status: 'blocked', code: err?.code ?? 'NOT_FOUND', message: '无法读取指定邮件。' };
         }
 

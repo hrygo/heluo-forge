@@ -1154,6 +1154,12 @@
   line-height: 1.6;
 }
 
+.fmail-right-pane .fmail-reader-utility-bar {
+  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  border-radius: var(--fmail-radius-sm, 6px);
+  padding: 7px 10px;
+}
+
 .fmail-right-pane-reply {
   display: flex;
   flex-direction: column;

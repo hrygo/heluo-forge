@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -685,6 +685,29 @@ export function migrateV7ToV8(db) {
   if (!settingsCols.has('auto_download_max_bytes')) {
     db.exec('ALTER TABLE mail_settings ADD COLUMN auto_download_max_bytes INTEGER NOT NULL DEFAULT 52428800 CHECK(auto_download_max_bytes BETWEEN 0 AND 2147483648)');
   }
+}
+
+/**
+ * Forward idempotent migration v8 -> v9: adds `mail_message.remote_deleted_at`
+ * to persist cloud-deleted status across restarts and protect orphan local-only
+ * attachments from LRU eviction, plus a partial index for unhydrated clean rows.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV8ToV9(db) {
+  const msgCols = new Set(db.prepare('PRAGMA table_info(mail_message)').all().map((c) => String(c.name)));
+  if (!msgCols.has('remote_deleted_at')) {
+    db.exec('ALTER TABLE mail_message ADD COLUMN remote_deleted_at TEXT');
+  }
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_mail_message_unhydrated
+       ON mail_message(account_id, received_at DESC, message_id ASC)
+       WHERE spam_state = 'clean'
+         AND body_html_sanitized IS NULL
+         AND body_text IS NULL
+         AND remote_deleted_at IS NULL
+         AND server_mid != ''`,
+  );
 }
 
 /**

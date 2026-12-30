@@ -706,23 +706,30 @@ function hasRemoteNotFoundCode(text) {
 }
 
 function extractSafeErrorCode(text) {
-  const snippet = String(text ?? '').slice(0, 4096);
-  if (!snippet) return null;
-  try {
-    const parsed = JSON.parse(snippet);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      for (const candidate of [parsed.errorCode, parsed.code]) {
-        if (typeof candidate === 'string' && /^[A-Z0-9_]{2,64}$/u.test(candidate)) {
-          return candidate;
+  const raw = String(text ?? '');
+  if (!raw) return null;
+  if (raw.length <= 65_536) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const candidate of [parsed.errorCode, parsed.code]) {
+          if (typeof candidate === 'string' && /^[A-Z0-9_]{2,64}$/u.test(candidate)) {
+            return candidate;
+          }
         }
       }
+    } catch {
+      // Not JSON (e.g. HTML error page).
     }
-  } catch {
-    // Not JSON (e.g. HTML error page).
   }
+  const snippet = raw.slice(0, 4096);
   for (const code of REMOTE_NOT_FOUND_CODES) {
     if (snippet.includes(code)) return code;
   }
+  for (const code of SESSION_REJECTION_CODES) {
+    if (snippet.includes(code)) return code;
+  }
+  if (snippet.includes('S_PARTIAL_OK')) return 'S_PARTIAL_OK';
   return null;
 }
 
@@ -922,8 +929,15 @@ export function createHostCoremailTransport({
             const errText = await readBoundedText(response);
             errorCode = extractSafeErrorCode(errText);
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof TypeError || error instanceof ReferenceError) throw error;
           errorCode = null;
+        }
+        if (errorCode && SESSION_REJECTION_CODES.has(errorCode)) {
+          return { status: 'api-rejected', code: errorCode, statusCode: response.status };
+        }
+        if (errorCode && REMOTE_NOT_FOUND_CODES.has(errorCode)) {
+          return { status: 'not-found', errorCode, statusCode: response.status };
         }
         return {
           status: 'request-error',
@@ -1602,12 +1616,18 @@ export function createHostCoremailTransport({
         if (status === 202 || ctLower.includes('xml')) {
           const errText = bodyText || headBuffer.toString('utf8');
           await rm(destFilePath, { force: true }).catch(() => {});
-          if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth' };
-          if (hasRemoteNotFoundCode(errText)) return { status: 'not-found' };
-          return { status: 'request-error' };
+          if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+          if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
+          if (!isTrs && (status === 404 || status === 500)) {
+            return { status: 'suspect-auth', statusCode: status };
+          }
+          return { status: 'request-error', statusCode: status };
         }
         if (status !== 200) {
+          const errText = bodyText || headBuffer.toString('utf8');
           await rm(destFilePath, { force: true }).catch(() => {});
+          if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+          if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
           if (!isTrs && (status === 404 || status === 500)) {
             return { status: 'suspect-auth', statusCode: status };
           }
@@ -1624,10 +1644,15 @@ export function createHostCoremailTransport({
           } catch {
             parsed = null;
           }
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.code === 'string' && parsed.code !== 'S_OK') {
+          const jsonCode = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (typeof parsed.code === 'string'
+              ? parsed.code
+              : (typeof parsed.errorCode === 'string' ? parsed.errorCode : null))
+            : null;
+          if (jsonCode && jsonCode !== 'S_OK') {
             await rm(destFilePath, { force: true }).catch(() => {});
-            if (SESSION_REJECTION_CODES.has(parsed.code)) return { status: 'suspect-auth' };
-            if (REMOTE_NOT_FOUND_CODES.has(parsed.code)) return { status: 'not-found' };
+            if (SESSION_REJECTION_CODES.has(jsonCode)) return { status: 'suspect-auth' };
+            if (REMOTE_NOT_FOUND_CODES.has(jsonCode)) return { status: 'not-found' };
             return { status: 'request-error' };
           }
         }
@@ -1742,11 +1767,20 @@ export function createHostCoremailTransport({
             if (status === 401 || status === 403) return { status: 'suspect-auth' };
             if (status === 202 || ct.toLowerCase().includes('xml')) {
               const errText = await readBoundedText(resp);
-              if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth' };
-              if (hasRemoteNotFoundCode(errText)) return { status: 'not-found' };
-              return { status: 'request-error' };
+              if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+              if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
+              if (!isTrs && (status === 404 || status === 500)) {
+                return { status: 'suspect-auth', statusCode: status };
+              }
+              return { status: 'request-error', statusCode: status };
             }
             if (status !== 200) {
+              const errText = await readBoundedText(resp).catch((error) => {
+                if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+                return '';
+              });
+              if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+              if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
               if (!isTrs && (status === 404 || status === 500)) {
                 return { status: 'suspect-auth', statusCode: status };
               }
@@ -1894,11 +1928,11 @@ export function createHostCoremailTransport({
           scope: { accountId },
           needsCanonicalPing: true,
           runAttempt: (session) => runOnce(session, 'mbox-data'),
-          onAliveAfterSuspect: async (session, attemptOutcome) => {
+          onAliveAfterSuspect: async (session) => {
             if (isTrs) return undefined;
             const fb = await runOnce(session, 'getMessageData');
             if (fb.status === 'ok') return fb.value;
-            if (fb.status === 'not-found' || attemptOutcome?.statusCode === 404) {
+            if (fb.status === 'not-found' || fb.statusCode === 404) {
               throw remoteNotFoundError();
             }
             return undefined;
@@ -1915,11 +1949,19 @@ export function createHostCoremailTransport({
         return { ok: false, code: 'FILE_UNAVAILABLE' };
       }
       // Local-first: OS file actions operate strictly on already-downloaded local files
-      // under `mail-attachments/acc_<accountHash>/` (IAM admission is enforced by attachmentStore),
-      // so derive `accountHash` from the live session OR the validated `acc_<16-hex>` accountId.
-      const session = resolveBoundSession({ accountId });
-      const accountHash = session?.accountHash
-        ?? (/^acc_([0-9a-f]{16})$/u.exec(String(accountId ?? ''))?.[1] ?? null);
+      // under `mail-attachments/acc_<accountHash>/` (IAM admission is enforced by attachmentStore).
+      // When a session is active in memory, require an exact account match; only allow
+      // validated `acc_<16-hex>` fallback when no memory session is loaded.
+      const normalizedAccountId = typeof accountId === 'string' ? accountId.trim() : '';
+      let accountHash = null;
+      if (memorySession) {
+        if (`acc_${memorySession.accountHash}` !== normalizedAccountId) {
+          return { ok: false, code: 'FILE_UNAVAILABLE' };
+        }
+        accountHash = memorySession.accountHash;
+      } else {
+        accountHash = /^acc_([0-9a-f]{16})$/u.exec(normalizedAccountId)?.[1] ?? null;
+      }
       if (!accountHash) {
         return { ok: false, code: 'FILE_UNAVAILABLE' };
       }

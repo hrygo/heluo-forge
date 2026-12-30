@@ -206,12 +206,13 @@ export function createSyncRunner({
              raw_headers_whitelist_json = CASE WHEN mail_message.raw_headers_whitelist_json IN ('', '{}') OR excluded.raw_headers_whitelist_json NOT IN ('', '{}') THEN excluded.raw_headers_whitelist_json ELSE mail_message.raw_headers_whitelist_json END,
              has_attachment = MAX(mail_message.has_attachment, excluded.has_attachment),
              attachments_json = CASE WHEN excluded.attachments_json NOT IN ('', '[]') THEN excluded.attachments_json ELSE mail_message.attachments_json END,
+             remote_deleted_at = CASE WHEN excluded.body_text IS NOT NULL OR excluded.body_html_sanitized IS NOT NULL THEN NULL ELSE mail_message.remote_deleted_at END,
              updated_at = excluded.updated_at`,
         );
 
         for (const { folder, msg } of syncedMessages) {
           const existing = db.prepare(
-            'SELECT message_id, ingest_seq, body_text, body_html_sanitized FROM mail_message WHERE account_id = ? AND server_mid = ?',
+            'SELECT message_id, ingest_seq, body_text, body_html_sanitized, remote_deleted_at FROM mail_message WHERE account_id = ? AND server_mid = ?',
           ).get(accountId, String(msg.serverMid));
           const messageId = existing?.message_id ?? `msg_${randomUUID()}`;
           const ingestSeq = existing ? Number(existing.ingest_seq) : (nextSeq += 1);
@@ -228,6 +229,7 @@ export function createSyncRunner({
           } catch {
             webmailOrigin = '';
           }
+          const incomingBodyText = typeof msg.bodyText === 'string' && msg.bodyText !== '' ? msg.bodyText : null;
           const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
             ? sanitizeEmailHtml(msg.bodyHtml, {
               mode: spam.spamState === 'clean' ? 'rich' : 'strict',
@@ -257,7 +259,7 @@ export function createSyncRunner({
             msg.sentAt ? String(msg.sentAt) : null,
             String(msg.receivedAt ?? nowIso),
             String(msg.snippet ?? '').slice(0, 240),
-            typeof msg.bodyText === 'string' ? msg.bodyText : null,
+            incomingBodyText,
             sanitizedHtml,
             JSON.stringify(msg.headersWhitelist && typeof msg.headersWhitelist === 'object' ? msg.headersWhitelist : {}),
             hasAttachment,
@@ -278,14 +280,11 @@ export function createSyncRunner({
             selfEmails,
             nowIso,
           });
-          const incomingBodyText = typeof msg.bodyText === 'string' && msg.bodyText !== '' ? msg.bodyText : null;
           const preservedBodyText = incomingBodyText ?? (typeof existing?.body_text === 'string' ? existing.body_text : '');
-          const hasLocalBody = Boolean(
-            incomingBodyText
-            || sanitizedHtml
-            || (typeof existing?.body_text === 'string' && existing.body_text !== '')
-            || (typeof existing?.body_html_sanitized === 'string' && existing.body_html_sanitized !== ''),
-          );
+          const hasLocalBody = incomingBodyText !== null
+            || sanitizedHtml !== null
+            || (existing !== undefined && (existing.body_text !== null || existing.body_html_sanitized !== null));
+          const isKnownDeleted = Boolean(existing?.remote_deleted_at) && incomingBodyText === null && sanitizedHtml === null;
           syncMessageFtsRow(db, {
             account_id: accountId,
             message_id: messageId,
@@ -297,10 +296,10 @@ export function createSyncRunner({
             body_text: preservedBodyText,
           });
           if (spam.spamState === 'clean') {
-            if (!hasLocalBody) {
+            if (!hasLocalBody && !isKnownDeleted) {
               syncedCleanMessageIds.push(messageId);
             }
-            if (attachmentsArr.length > 0) {
+            if (attachmentsArr.length > 0 && !isKnownDeleted) {
               syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
             }
           }

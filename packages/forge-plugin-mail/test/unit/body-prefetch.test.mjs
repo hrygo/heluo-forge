@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { createBodyPrefetcher } from '../../src/domain/body-prefetch.mjs';
+import { hydrateMessageBodyIfNeeded } from '../../src/domain/message-hydration.mjs';
 import { closeMailDatabase, ensureAccountBinding, openMailDatabase } from '../../src/store/sqlite.mjs';
 import { createSyncRunner } from '../../src/sync-runner.mjs';
 
@@ -28,6 +32,8 @@ test('body-prefetch: sync returns immediately without awaiting readMessage, hydr
   const registeredAttachments = [];
   const events = [];
   let releaseSlowRead = null;
+  let slowReadStartedResolve = null;
+  const slowReadStarted = new Promise((resolve) => { slowReadStartedResolve = resolve; });
   let mode = 'normal';
 
   const attachmentsSample = [
@@ -129,6 +135,7 @@ test('body-prefetch: sync returns immediately without awaiting readMessage, hydr
     async readMessage({ serverMid }) {
       readOrder.push(serverMid);
       if (mode === 'slow') {
+        slowReadStartedResolve?.();
         await new Promise((resolve) => { releaseSlowRead = resolve; });
       }
       if (mode === 'transport-fail') {
@@ -182,8 +189,8 @@ test('body-prefetch: sync returns immediately without awaiting readMessage, hydr
     assert.equal(syncRes.started, true);
     assert.equal(readOrder.length, 0, 'sync must not await background readMessage');
 
-    // Allow timer to kick off first readMessage, then release.
-    await new Promise((r) => setTimeout(r, 15));
+    // Wait deterministically for first readMessage to start, then release.
+    await slowReadStarted;
     assert.equal(readOrder.length, 1);
     mode = 'normal';
     releaseSlowRead?.();
@@ -372,13 +379,253 @@ test('body-prefetch: abortAll and dispose+closeDB prevent in-flight writes and l
     ).get();
     assert.equal(Number(ftsHit.c), 1, 'incremental sync must preserve hydrated body text in FTS');
 
-    // abortAccount clears remoteDeleted memory.
-    const p1Row = db2.prepare('SELECT message_id FROM mail_message WHERE server_mid = ?').get('sm_p1');
+    // remote_deleted_at persists in SQLite across abortAll().
+    const p1Row = db2.prepare('SELECT message_id, remote_deleted_at FROM mail_message WHERE server_mid = ?').get('sm_p1');
     assert.equal(prefetcher2.isRemoteDeleted('acc_pf_prog', p1Row.message_id), true);
-    prefetcher2.abortAccount('acc_pf_prog');
-    assert.equal(prefetcher2.isRemoteDeleted('acc_pf_prog', p1Row.message_id), false);
+    assert.ok(p1Row.remote_deleted_at, 'remote_deleted_at must be persisted in SQLite');
+    prefetcher2.abortAll();
+    assert.equal(prefetcher2.isRemoteDeleted('acc_pf_prog', p1Row.message_id), true);
   } finally {
     prefetcher2.dispose();
     closeMailDatabase(db2);
+  }
+});
+
+test('body-prefetch & hydration: empty-body convergence, sync empty-string guard, spam race, single-flight, auth propagation, and restart persistence', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fmail-pf-persist-'));
+  const dbPath = join(dir, 'mail.sqlite');
+  let db = openMailDatabase(dbPath);
+  const registeredAttachments = [];
+  const authEvents = [];
+  let readCalls = 0;
+
+  try {
+    seedAccountAndMessages(db, 'acc_pf_egm');
+    // 1. Empty-body mail with attachment converges in 1 wave and does NOT starve older mail.
+    const transportEmpty = {
+      capabilities: { available: true, supportsFolderRole: true, supportsAttachmentDownload: true },
+      async syncFolders() {
+        return { folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 2 }] };
+      },
+      async syncMessages() {
+        return {
+          items: [
+            {
+              serverMid: 'sm_empty',
+              folderId: '1',
+              fromName: 'E',
+              fromAddr: addr('e'),
+              to: [addr('owner')],
+              cc: [],
+              subject: '见附件',
+              snippet: '',
+              receivedAt: '2026-12-30T06:00:00.000Z',
+              isRead: false,
+              hasAttachment: true,
+              attachments: [],
+              headersWhitelist: {},
+              bodyText: '',
+              bodyHtml: null,
+            },
+            {
+              serverMid: 'sm_older',
+              folderId: '1',
+              fromName: 'O',
+              fromAddr: addr('o'),
+              to: [addr('owner')],
+              cc: [],
+              subject: 'Older mail',
+              snippet: 'older',
+              receivedAt: '2026-12-30T05:00:00.000Z',
+              isRead: false,
+              hasAttachment: false,
+              attachments: [],
+              headersWhitelist: {},
+              bodyText: null,
+              bodyHtml: null,
+            },
+          ],
+          nextCursor: null,
+          total: 2,
+        };
+      },
+      async readMessage({ serverMid }) {
+        readCalls += 1;
+        if (serverMid === 'sm_empty') {
+          return {
+            bodyText: '',
+            bodyHtml: '',
+            hasAttachment: true,
+            attachments: [{ id: '1', fileName: 'empty-mail.pdf', mimeType: 'application/pdf', byteSize: 512, kind: 'attachment', isInline: false }],
+          };
+        }
+        return { bodyText: 'OLDER_HYDRATED', bodyHtml: null, attachments: [] };
+      },
+    };
+    const prefetcher = createBodyPrefetcher({
+      db,
+      getTransport: () => transportEmpty,
+      isIamActive: () => true,
+      attachmentStore: {
+        scheduleRegisterMessageAttachments: (p) => registeredAttachments.push(p),
+      },
+      getConnectionSeq: () => 7,
+      onSessionExpired: (opts) => authEvents.push({ type: 'expired', opts }),
+      onAccountMismatch: () => authEvents.push({ type: 'mismatch' }),
+      startDelayMs: 0,
+      maxPerSync: 1,
+    });
+    const runner = createSyncRunner({ db, getTransport: () => transportEmpty, bodyPrefetcher: prefetcher });
+
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_egm' });
+    await prefetcher.waitForIdle();
+    assert.equal(readCalls, 1);
+    const emptyRow = db.prepare("SELECT body_text FROM mail_message WHERE server_mid = 'sm_empty'").get();
+    assert.equal(emptyRow.body_text, '', 'confirmed empty body must persist as empty string sentinel');
+    assert.equal(registeredAttachments.length, 1, 'empty-body email with attachments must still register attachments');
+
+    // Second wave skips sm_empty and hydrates sm_older (zero starvation).
+    await runner.syncAccountMailbox({ accountId: 'acc_pf_egm' });
+    await prefetcher.waitForIdle();
+    assert.equal(readCalls, 2);
+    assert.equal(db.prepare("SELECT body_text FROM mail_message WHERE server_mid = 'sm_older'").get().body_text, 'OLDER_HYDRATED');
+
+    // 2. Sync returning bodyText: '' MUST NOT wipe existing body_text on sm_older!
+    const wipeRunner = createSyncRunner({
+      db,
+      getTransport: () => ({
+        ...transportEmpty,
+        async syncMessages() {
+          return {
+            items: [{
+              serverMid: 'sm_older',
+              folderId: '1',
+              fromName: 'O',
+              fromAddr: addr('o'),
+              to: [addr('owner')],
+              cc: [],
+              subject: 'Older mail',
+              snippet: 'older',
+              receivedAt: '2026-12-30T05:00:00.000Z',
+              isRead: false,
+              hasAttachment: false,
+              attachments: [],
+              headersWhitelist: {},
+              bodyText: '',
+              bodyHtml: null,
+            }],
+            nextCursor: null,
+            total: 1,
+          };
+        },
+      }),
+    });
+    await wipeRunner.syncAccountMailbox({ accountId: 'acc_pf_egm' });
+    assert.equal(
+      db.prepare("SELECT body_text FROM mail_message WHERE server_mid = 'sm_older'").get().body_text,
+      'OLDER_HYDRATED',
+      'empty string bodyText from sync must not overwrite cached body',
+    );
+
+    // 3. Concurrent spam downgrade mid-hydration commits strict locked HTML + 0 FTS rows + single-flight dedup.
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
+         direction, is_read, spam_state, spam_source, spam_rule_version,
+         from_name, from_addr, to_json, cc_json, subject, sent_at, received_at,
+         snippet, body_text, body_html_sanitized, raw_headers_whitelist_json,
+         has_attachment, attachments_json, updated_at
+       ) VALUES ('acc_pf_egm', 'm_race', 50, 'sm_race', '1', NULL, 'inbound', 0, 'clean', 'folder_role', 'v1', 'R', ?, '[]', '[]', 'Race', NULL, '2026-12-30T04:00:00.000Z', 'S', NULL, NULL, '{}', 0, '[]', '2026-12-30T04:00:00.000Z')`,
+    ).run(addr('r'));
+    let releaseRace;
+    let raceReadCalls = 0;
+    const raceRow = db.prepare("SELECT * FROM mail_message WHERE message_id = 'm_race'").get();
+    const raceTransport = {
+      capabilities: { available: true },
+      async readMessage() {
+        raceReadCalls += 1;
+        await new Promise((r) => { releaseRace = r; });
+        return { bodyHtml: '<p>SPAM_SECRET_TOKEN <a href="https://evil.example">link</a></p>', bodyText: 'SPAM_SECRET_TOKEN', attachments: [] };
+      },
+    };
+    const pA = hydrateMessageBodyIfNeeded({ db, accountId: 'acc_pf_egm', row: raceRow, transport: raceTransport });
+    const pB = hydrateMessageBodyIfNeeded({ db, accountId: 'acc_pf_egm', row: raceRow, transport: raceTransport });
+    await Promise.resolve();
+    // Concurrent sync downgrades message to spam BEFORE readMessage resolves.
+    db.prepare("UPDATE mail_message SET spam_state = 'spam' WHERE message_id = 'm_race'").run();
+    releaseRace();
+    const [resA, resB] = await Promise.all([pA, pB]);
+    assert.equal(raceReadCalls, 1, 'concurrent hydrations must share single-flight readMessage');
+    assert.equal(resA.row.spam_state, 'spam');
+    assert.equal(resB.row.spam_state, 'spam');
+    assert.equal(resA.row.body_html_sanitized.includes('data-fmail-spam-locked="1"'), true);
+    assert.equal(resA.row.body_html_sanitized.includes('href='), false);
+    assert.equal(
+      Number(db.prepare("SELECT COUNT(*) AS c FROM mail_message_fts WHERE message_id = 'm_race'").get().c),
+      0,
+      'spam-downgraded message must have 0 FTS rows',
+    );
+
+    // 4. markRemoteDeleted drops queued task & propagates SESSION_EXPIRED/AUTH_ACCOUNT_MISMATCH.
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
+         direction, is_read, spam_state, spam_source, spam_rule_version,
+         from_name, from_addr, to_json, cc_json, subject, sent_at, received_at,
+         snippet, body_text, body_html_sanitized, raw_headers_whitelist_json,
+         has_attachment, attachments_json, updated_at
+       ) VALUES ('acc_pf_egm', 'm_dropq', 53, 'sm_dropq', '1', NULL, 'inbound', 0, 'clean', 'folder_role', 'v1', 'C', ?, '[]', '[]', 'DropQ', NULL, '2026-12-30T01:00:00.000Z', 'S', NULL, NULL, '{}', 0, '[]', '2026-12-30T01:00:00.000Z')`,
+    ).run(addr('c'));
+
+    let authErrCode = 'SESSION_EXPIRED';
+    const authPrefetcher = createBodyPrefetcher({
+      db,
+      getTransport: () => ({
+        capabilities: { available: true },
+        async readMessage() {
+          throw Object.assign(new Error('auth fail'), { code: authErrCode });
+        },
+      }),
+      isIamActive: () => true,
+      getConnectionSeq: () => 42,
+      onSessionExpired: (opts) => authEvents.push({ type: 'expired', opts }),
+      onAccountMismatch: () => authEvents.push({ type: 'mismatch' }),
+      startDelayMs: 50,
+    });
+    authPrefetcher.scheduleAfterSync({ accountId: 'acc_pf_egm', messageIds: ['m_dropq'] });
+    authPrefetcher.markRemoteDeleted('acc_pf_egm', 'm_dropq');
+    await authPrefetcher.waitForIdle();
+    assert.equal(authEvents.length, 0, 'markRemoteDeleted must drop queued task before execution');
+
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, thread_id,
+         direction, is_read, spam_state, spam_source, spam_rule_version,
+         from_name, from_addr, to_json, cc_json, subject, sent_at, received_at,
+         snippet, body_text, body_html_sanitized, raw_headers_whitelist_json,
+         has_attachment, attachments_json, updated_at
+       ) VALUES ('acc_pf_egm', 'm_auth1', 51, 'sm_auth1', '1', NULL, 'inbound', 0, 'clean', 'folder_role', 'v1', 'A', ?, '[]', '[]', 'Auth1', NULL, '2026-12-30T03:00:00.000Z', 'S', NULL, NULL, '{}', 0, '[]', '2026-12-30T03:00:00.000Z'),
+                ('acc_pf_egm', 'm_auth2', 52, 'sm_auth2', '1', NULL, 'inbound', 0, 'clean', 'folder_role', 'v1', 'B', ?, '[]', '[]', 'Auth2', NULL, '2026-12-30T02:00:00.000Z', 'S', NULL, NULL, '{}', 0, '[]', '2026-12-30T02:00:00.000Z')`,
+    ).run(addr('a'), addr('b'));
+
+    authPrefetcher.scheduleAfterSync({ accountId: 'acc_pf_egm', messageIds: ['m_auth1'] });
+    await authPrefetcher.waitForIdle();
+    assert.deepEqual(authEvents[0], { type: 'expired', opts: { expectedConnectionSeq: 42 } });
+
+    authErrCode = 'AUTH_ACCOUNT_MISMATCH';
+    authPrefetcher.scheduleAfterSync({ accountId: 'acc_pf_egm', messageIds: ['m_auth2'] });
+    await authPrefetcher.waitForIdle();
+    assert.deepEqual(authEvents[1], { type: 'mismatch' });
+
+    // 5. remote_deleted_at survives DB close & reopen.
+    authPrefetcher.dispose();
+    prefetcher.dispose();
+    closeMailDatabase(db);
+    db = openMailDatabase(dbPath);
+    const reopened = db.prepare("SELECT remote_deleted_at FROM mail_message WHERE message_id = 'm_dropq'").get();
+    assert.ok(reopened?.remote_deleted_at, 'remote_deleted_at must persist across DB reopen');
+  } finally {
+    closeMailDatabase(db);
+    rmSync(dir, { recursive: true, force: true });
   }
 });

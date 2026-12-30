@@ -5,6 +5,7 @@
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
+import { markMessageRemoteDeleted } from './message-hydration.mjs';
 
 export const TRIAGE_UNDO_WINDOW_MS = 15_000;
 export const MAX_BATCH_SIZE = 50;
@@ -138,6 +139,7 @@ export async function batchOperateMessages(db, {
   action,
   snoozeUntil = null,
   transport = null,
+  onRemoteDeleted = null,
   clock = () => Date.now(),
 }) {
   if (!VALID_BATCH_ACTIONS.has(action)) {
@@ -172,7 +174,7 @@ export async function batchOperateMessages(db, {
 
   for (const id of uniqueIds) {
     const row = db.prepare(
-      'SELECT message_id, server_mid, folder_id, is_read, spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
+      'SELECT message_id, server_mid, folder_id, is_read, spam_state, remote_deleted_at FROM mail_message WHERE account_id = ? AND message_id = ?',
     ).get(accountId, id);
     if (!row) {
       failed.push({ id, code: 'NOT_FOUND' });
@@ -190,7 +192,9 @@ export async function batchOperateMessages(db, {
     }
 
     const nextIsRead = action === 'mark_read';
-    if (row.server_mid) {
+    const knownRemoteDeleted = typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '';
+    const changed = (row.is_read === 1) !== nextIsRead;
+    if (changed && row.server_mid && !knownRemoteDeleted) {
       try {
         await transport.updateReadState({
           accountId,
@@ -199,7 +203,12 @@ export async function batchOperateMessages(db, {
           isRead: nextIsRead,
         });
       } catch (err) {
-        if (err?.code !== 'NOT_FOUND') {
+        if (err instanceof TypeError || err instanceof ReferenceError) throw err;
+        if (err?.code === 'SESSION_EXPIRED' || err?.code === 'AUTH_ACCOUNT_MISMATCH') throw err;
+        if (err?.code === 'NOT_FOUND') {
+          markMessageRemoteDeleted(db, { accountId, messageId: id, nowIso });
+          onRemoteDeleted?.(accountId, id);
+        } else {
           failed.push({ id, code: err instanceof MailError ? err.code : (typeof err?.code === 'string' ? err.code : 'TRANSPORT_UNAVAILABLE') });
           continue;
         }

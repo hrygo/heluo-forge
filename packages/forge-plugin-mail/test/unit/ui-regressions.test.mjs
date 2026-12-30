@@ -4291,6 +4291,294 @@ test('local-first UI: image lightbox handles 404 NOT_FOUND with disabled actions
       await settle();
     });
     assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-right-pane-remote-deleted-bar' }));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 5. Reader fast-switch A->B race guard: stale A 404 refresh MUST NOT overwrite B's part '1'.
+    let resolveMsgARefresh;
+    const msgA = {
+      id: 'm_race_a',
+      folderId: '1',
+      spamState: 'clean',
+      isRead: true,
+      from: { name: 'A', email: addr('a') },
+      to: [addr('owner')],
+      cc: [],
+      subject: 'Mail A',
+      receivedAt: '2026-12-30T00:00:00.000Z',
+      bodyView: { kind: 'text', text: 'A' },
+      hasAttachment: true,
+      attachments: [
+        {
+          id: '1',
+          fileName: 'a.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 1024,
+          isInline: false,
+          kind: 'attachment',
+          cache: { status: 'pending', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+        },
+      ],
+    };
+    const msgB = {
+      ...msgA,
+      id: 'm_race_b',
+      subject: 'Mail B',
+      attachments: [
+        {
+          id: '1',
+          fileName: 'b.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 2048,
+          isInline: false,
+          kind: 'attachment',
+          cache: { status: 'ready', receivedBytes: 2048, totalBytes: 2048, byteSize: 2048, sniffedMime: 'application/pdf', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+        },
+      ],
+    };
+    const raceStore = {
+      async apiFetch(path) {
+        if (path === '/messages/m_race_a/attachments') {
+          return new Promise((resolve) => { resolveMsgARefresh = resolve; });
+        }
+        return { ok: false, status: 404, code: 'NOT_FOUND' };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Reader, {
+        store: raceStore,
+        message: msgA,
+        loading: false,
+        supportsAttachmentDownload: true,
+        supportsNativeFileActions: true,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const openA = renderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('打开'));
+    assert.ok(openA);
+    await act(async () => { openA.props.onClick(); await settle(); });
+    // Switch to Mail B before Mail A's refresh resolves.
+    await act(async () => {
+      renderer.update(React.createElement(ui.Reader, {
+        store: raceStore,
+        message: msgB,
+        loading: false,
+        supportsAttachmentDownload: true,
+        supportsNativeFileActions: true,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    await act(async () => {
+      resolveMsgARefresh({
+        ok: true,
+        status: 200,
+        data: {
+          attachments: [
+            {
+              id: '1',
+              fileName: 'a.pdf',
+              mimeType: 'application/pdf',
+              byteSize: 1024,
+              isInline: false,
+              kind: 'attachment',
+              cache: { status: 'failed', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: 'NOT_FOUND', manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+            },
+          ],
+        },
+      });
+      await settle();
+    });
+    const bJson = JSON.stringify(renderer.toJSON());
+    assert.equal(bJson.includes('云端已删除'), false, 'stale Mail A refresh must not poison Mail B part 1');
+    assert.ok(bJson.includes('已就绪'), 'Mail B part 1 must stay ready');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 6. Parent attachment prop updates clear stale overrides and do NOT trigger inline-image re-fetch.
+    let inlineFetchCount = 0;
+    const inlineUi = loadUiClient(null, {
+      fetch: async () => {
+        inlineFetchCount += 1;
+        return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ error: { code: 'NOT_FOUND' } }) };
+      },
+      FileReader: class { readAsDataURL() { this.onload?.(); } },
+    });
+    const updatedCalls = [];
+    const baseInlineMsg = {
+      id: 'm_inline_prop',
+      folderId: '1',
+      spamState: 'clean',
+      isRead: true,
+      from: { name: 'A', email: addr('a') },
+      to: [addr('owner')],
+      cc: [],
+      subject: 'Inline test',
+      receivedAt: '2026-12-30T00:00:00.000Z',
+      bodyView: { kind: 'html', sanitizedHtml: '<html><body><span data-fmail-inline-att="inl1">img</span></body></html>' },
+      hasAttachment: true,
+      attachments: [{
+        id: 'inl1',
+        fileName: 'i.png',
+        mimeType: 'image/png',
+        byteSize: 100,
+        isInline: true,
+        kind: 'inline',
+        cache: { status: 'ready', receivedBytes: 100, totalBytes: 100, byteSize: 100, sniffedMime: 'image/png', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: false },
+      }],
+    };
+    const stableUpdate = (mid, atts) => updatedCalls.push({ mid, atts });
+    const inlineStore = {
+      apiFetch: async () => ({ ok: true, status: 200, data: { attachments: baseInlineMsg.attachments } }),
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(inlineUi.Reader, {
+        store: inlineStore,
+        message: baseInlineMsg,
+        loading: false,
+        supportsAttachmentDownload: true,
+        onAttachmentsUpdated: stableUpdate,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const countAfterMount = inlineFetchCount;
+    assert.ok(countAfterMount >= 1);
+    assert.ok(updatedCalls.length >= 1, 'onAttachmentsUpdated must be used when provided');
+    await act(async () => {
+      renderer.update(React.createElement(inlineUi.Reader, {
+        store: inlineStore,
+        message: {
+          ...baseInlineMsg,
+          attachments: [{ ...baseInlineMsg.attachments[0] }],
+        },
+        loading: false,
+        supportsAttachmentDownload: true,
+        onAttachmentsUpdated: stableUpdate,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    assert.equal(inlineFetchCount, countAfterMount, 'updating message.attachments must not re-fetch inline images');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 7. AttachmentLightbox short-circuits already-NOT_FOUND (0 fetches) and distinguishes local-file-missing.
+    let lbFetches = 0;
+    const lbUi = loadUiClient(null, {
+      fetch: async () => {
+        lbFetches += 1;
+        return {
+          ok: false,
+          status: 404,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ error: { code: 'NOT_FOUND', details: { reason: 'local-file-missing' } } }),
+        };
+      },
+    });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(lbUi.AttachmentLightbox, {
+        messageId: 'm_lb_gone',
+        attachment: {
+          id: 'g1',
+          fileName: 'gone.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 1024,
+          isInline: false,
+          kind: 'attachment',
+          cache: { status: 'failed', receivedBytes: 0, totalBytes: 1024, byteSize: null, sniffedMime: null, errorCode: 'NOT_FOUND', manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+        },
+        supportsNativeFileActions: true,
+        onClose() {},
+      }));
+      await settle();
+    });
+    assert.equal(lbFetches, 0, 'already-NOT_FOUND attachment must short-circuit without network fetch');
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('本机未缓存副本'));
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(lbUi.AttachmentLightbox, {
+        messageId: 'm_lb_localmiss',
+        attachment: {
+          id: 'l1',
+          fileName: 'missing.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 1024,
+          isInline: false,
+          kind: 'attachment',
+          cache: { status: 'ready', receivedBytes: 1024, totalBytes: 1024, byteSize: 1024, sniffedMime: 'application/pdf', errorCode: null, manualRequired: false, dangerousOpen: false, nativeActionsAvailable: true },
+        },
+        supportsNativeFileActions: true,
+        onClose() {},
+      }));
+      await settle();
+    });
+    assert.equal(lbFetches, 1);
+    assert.ok(JSON.stringify(renderer.toJSON()).includes('本机附件副本已缺失'), 'local-file-missing must show distinct wording');
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 8. App displayFolderTotal keeps local cached count when cloud totalCount drops to 0.
+    const appStore = {
+      getSnapshot: () => ({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        statusMessage: '',
+        bootstrap: {
+          account: { accountId: 'acc_1', email: addr('owner') },
+          bound: true,
+          auth: { state: 'connected', email: addr('owner'), lastVerifiedAt: '2026-12-30T00:00:00.000Z' },
+          transport: { available: true },
+          capabilities: { supportsFolderRole: true, supportsSentLookup: false, supportsOab: false, supportsReadState: true, supportsAttachmentDownload: true, supportsNativeFileActions: true },
+          settings: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null },
+          sync: { inFlight: false },
+          unreadCount: 0,
+        },
+      }),
+      subscribe: () => () => {},
+      async refreshBootstrap() { return this.getSnapshot().bootstrap; },
+      setUnreadCount() {},
+      setActiveDraftCount() {},
+      announce() {},
+      async apiFetch(path) {
+        if (path === '/folders') {
+          return { ok: true, status: 200, data: { inboxUnreadCount: 0, folders: [{ id: '1', name: '收件箱', role: 'inbox', totalCount: 0, cachedCount: 2, unreadCount: 0 }] } };
+        }
+        if (path.startsWith('/send-jobs')) return { ok: true, status: 200, data: { items: [] } };
+        if (path.startsWith('/messages?')) {
+          return {
+            ok: true,
+            status: 200,
+            data: {
+              totalCount: 2,
+              nextCursor: null,
+              items: [
+                { id: 'c1', folderId: '1', spamState: 'clean', isRead: true, from: { name: 'A', email: addr('a') }, subject: 'C1', snippet: 'S1', receivedAt: '2026-12-30T00:00:00.000Z', hasAttachment: false },
+                { id: 'c2', folderId: '1', spamState: 'clean', isRead: true, from: { name: 'B', email: addr('b') }, subject: 'C2', snippet: 'S2', receivedAt: '2026-12-30T00:00:00.000Z', hasAttachment: false },
+              ],
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.App, { store: appStore }));
+      await settle();
+      await settle();
+    });
+    const totalBadge = renderer.root.findByProps({ 'data-testid': 'fmail-list-total-count' });
+    assert.ok(buttonText(totalBadge.props.children).includes('共 2 封'), 'displayFolderTotal must show max(totalCount, cachedCount, messages.length)');
   } finally {
     globalThis.fetch = prevFetch;
     if (renderer) await act(async () => renderer.unmount());

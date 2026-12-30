@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -2356,7 +2356,7 @@ test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attac
         }),
         (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
       );
-      // 4. mbox-data 404 -> ping alive -> getMessageData 500 -> NOT_FOUND.
+      // 4. mbox-data 404 -> ping alive -> getMessageData opaque 500 -> TRANSPORT_UNAVAILABLE (must NOT false-lock as NOT_FOUND).
       await assert.rejects(
         () => transport.downloadAttachmentToFile({
           accountId: `acc_${HASH}`,
@@ -2365,11 +2365,12 @@ test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attac
           destAccountDir: dir,
           relTempPath: '.tmp/nf2.part',
         }),
-        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+        (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
       );
     }
 
-    // 5. HTTP 200 JSON with `errorCode: 'FA_MAIL_NOT_FOUND'` (without `code`) maps to NOT_FOUND.
+    // 5. HTTP 200 JSON with `errorCode: 'FA_MAIL_NOT_FOUND'` (without `code`) maps to NOT_FOUND,
+    //    and active memorySession blocks cross-account performFileAction.
     {
       const creds = makeMemoryCredentials();
       const sessionStore = createMailSessionStore({ getCredentials: () => creds });
@@ -2410,6 +2411,15 @@ test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attac
               headers: { 'content-type': 'application/json' },
             });
           }
+          if (parsed.pathname === '/coremail/s/json' && func === 'mbox:getAllFolders') {
+            return new Response(JSON.stringify({
+              padding: 'x'.repeat(5000),
+              errorCode: 'FA_MAIL_NOT_FOUND',
+            }), {
+              status: 500,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
           return new Response('{}', { status: 404 });
         },
       });
@@ -2425,8 +2435,146 @@ test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attac
       assert.equal(fileActionCalls[0].accountHash, HASH);
 
       await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+      // Cross-account performFileAction MUST be denied while memorySession belongs to HASH.
+      const crossAcct = await transport.performFileAction({
+        accountId: 'acc_bbbbbbbbbbbbbbbb',
+        action: 'open',
+        relPath: 'aabbccdd/file.pdf',
+        suggestedName: 'file.pdf',
+      });
+      assert.equal(crossAcct.ok, false);
+      assert.equal(crossAcct.code, 'FILE_UNAVAILABLE');
+      assert.equal(fileActionCalls.length, 1);
+
       await assert.rejects(
         () => transport.updateReadState({ accountId: `acc_${HASH}`, serverMid: 'm_gone_200', isRead: true }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+
+      // Non-200 JSON > 4 KB containing errorCode=FA_MAIL_NOT_FOUND must still map to NOT_FOUND.
+      await assert.rejects(
+        () => transport.syncFolders({ accountId: `acc_${HASH}` }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+    }
+
+    // 6. Electron ipcClient.streamDownload contract tests (202 XML, 200 JSON errorCode, 500->404, 404->503, 404->500 FA_MAIL_NOT_FOUND).
+    {
+      const creds = makeMemoryCredentials();
+      const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+      let streamHandler = () => ({ ok: false, code: 'HTTP_UNAVAILABLE' });
+      const ipcClient = {
+        async authenticate() {
+          return {
+            ok: true,
+            sid: 'sid_stream_nf',
+            cookieString: 'Coremail.sid=sid_stream_nf',
+            auth: 'sid_stream_nf',
+            finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_stream_nf`,
+          };
+        },
+        async abort() { return { ok: true }; },
+        async clearPartition() {},
+        async streamDownload(req) {
+          return streamHandler(req);
+        },
+      };
+      const transport = createHostCoremailTransport({
+        config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+        sessionStore,
+        ipcClient,
+        fetchImpl: async (url) => {
+          const parsed = new URL(String(url));
+          const func = parsed.searchParams.get('func');
+          if (parsed.pathname === '/coremail/s/json' && func === 'user:getAttrs') {
+            return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (parsed.pathname === '/coremail/s/json' && func === 'mbox:listMessages') {
+            return new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      });
+      await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+      // (a) 202 XML FA_MAIL_NOT_FOUND -> NOT_FOUND.
+      streamHandler = () => ({
+        ok: true,
+        status: 202,
+        streamed: false,
+        headers: { 'content-type': 'application/xml;charset=UTF-8' },
+        bodyText: '<result><code>FA_MAIL_NOT_FOUND</code></result>',
+      });
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_s1', attachmentId: '1', destAccountDir: dir, relTempPath: '.tmp/s1.part' }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+
+      // (b) 200 JSON {"result":"error","errorCode":"FA_MAIL_NOT_FOUND"} -> NOT_FOUND & temp file removed.
+      const temp200 = join(dir, '.tmp', 's2.part');
+      const errJsonBuf = Buffer.from(JSON.stringify({ result: 'error', errorCode: 'FA_MAIL_NOT_FOUND' }));
+      streamHandler = () => {
+        mkdirSync(join(dir, '.tmp'), { recursive: true });
+        writeFileSync(temp200, errJsonBuf);
+        return {
+          ok: true,
+          status: 200,
+          streamed: true,
+          byteSize: errJsonBuf.byteLength,
+          sha256: 'sha256:fake',
+          headers: { 'content-type': 'application/json' },
+          headBase64: errJsonBuf.toString('base64'),
+        };
+      };
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_s2', attachmentId: '1', destAccountDir: dir, relTempPath: '.tmp/s2.part' }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+      assert.equal(existsSync(temp200), false, 'HTTP 200 JSON error body temp file must be deleted');
+
+      // (c) mbox-data 500 -> ping alive -> getMessageData 404 -> NOT_FOUND.
+      streamHandler = (req) => ({
+        ok: true,
+        status: req.url.includes('getMessageData') ? 404 : 500,
+        streamed: false,
+        headers: { 'content-type': 'text/html' },
+        bodyText: 'error',
+      });
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_s3', attachmentId: '1', destAccountDir: dir, relTempPath: '.tmp/s3.part' }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+
+      // (d) mbox-data 404 -> ping alive -> getMessageData 503 -> TRANSPORT_UNAVAILABLE (no false lockout).
+      streamHandler = (req) => ({
+        ok: true,
+        status: req.url.includes('getMessageData') ? 503 : 404,
+        streamed: false,
+        headers: { 'content-type': 'text/html' },
+        bodyText: 'busy',
+      });
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_s4', attachmentId: '1', destAccountDir: dir, relTempPath: '.tmp/s4.part' }),
+        (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+      );
+
+      // (e) mbox-data 404 -> ping alive -> getMessageData 500 containing FA_MAIL_NOT_FOUND -> NOT_FOUND.
+      streamHandler = (req) => ({
+        ok: true,
+        status: req.url.includes('getMessageData') ? 500 : 404,
+        streamed: false,
+        headers: { 'content-type': 'application/json' },
+        bodyText: req.url.includes('getMessageData') ? '{"errorCode":"FA_MAIL_NOT_FOUND"}' : 'missing',
+      });
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_s5', attachmentId: '1', destAccountDir: dir, relTempPath: '.tmp/s5.part' }),
         (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
       );
     }

@@ -720,6 +720,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     }
   }, [isConnected, store, supportsReadState]);
 
+  const handleAttachmentsUpdated = React.useCallback((msgId: string, nextAttachments: MailAttachmentMeta[]) => {
+    setDetail((prev) => (prev && prev.id === msgId ? { ...prev, attachments: nextAttachments } : prev));
+  }, []);
+
   const openMessage = React.useCallback(async (id: string) => {
     const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
@@ -2228,6 +2232,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
             onRequestPreviewAttachment={(messageId, attachment) => setLightboxState({ messageId, attachment })}
+            onAttachmentsUpdated={handleAttachmentsUpdated}
             onRequestRecall={() => setRecallOpen(true)}
           />
         </section>
@@ -2395,7 +2400,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(msgId)}/attachments`)
             .then((res) => {
               if (!res.ok || !Array.isArray(res.data?.attachments)) return;
-              setDetail((prev) => (prev && prev.id === msgId ? { ...prev, attachments: res.data.attachments } : prev));
+              handleAttachmentsUpdated(msgId, res.data.attachments);
             })
             .catch(() => {});
         }}

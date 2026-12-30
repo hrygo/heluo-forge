@@ -102,6 +102,7 @@ export interface ReaderProps {
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
   onRequestPreviewAttachment?: (messageId: string, attachment: MailAttachmentMeta) => void;
+  onAttachmentsUpdated?: (messageId: string, attachments: MailAttachmentMeta[]) => void;
   onRequestRecall?: (message: MailDetail) => void;
 }
 
@@ -292,6 +293,7 @@ export function Reader({
   onBack,
   onReply,
   onRequestPreviewAttachment,
+  onAttachmentsUpdated,
   onRequestRecall,
 }: ReaderProps) {
   const hostTheme = useHostTheme();
@@ -339,6 +341,11 @@ export function Reader({
   const [failedRemoteImgUrls, setFailedRemoteImgUrls] = React.useState<Set<string>>(() => new Set());
 
   const messageId = message?.id ?? null;
+  const activeMessageIdRef = React.useRef<string | null>(messageId);
+  const cacheRefreshSeqRef = React.useRef(0);
+  const latestAttachmentsRef = React.useRef<MailAttachmentMeta[]>(Array.isArray(message?.attachments) ? message.attachments : []);
+  activeMessageIdRef.current = messageId;
+  latestAttachmentsRef.current = Array.isArray(message?.attachments) ? message.attachments : [];
   const senderEmail = (message?.from.email || '').trim().toLowerCase();
   const isSenderTrusted = senderEmail !== '' && trustedImageSenders.some((s) => s.toLowerCase() === senderEmail);
   const isSpam = message?.spamState === 'spam';
@@ -356,6 +363,7 @@ export function Reader({
 
   React.useEffect(() => {
     entityReqSeqRef.current += 1;
+    cacheRefreshSeqRef.current += 1;
     setThreadExpanded(false);
     setInsightExpanded(false);
     setSnoozeOpen(false);
@@ -472,22 +480,35 @@ export function Reader({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeEntity]);
 
+  // Clear local optimistic overrides whenever parent passes refreshed attachment metadata
+  // so Lightbox `onCacheStale` updates from App.tsx are never shadowed by stale overrides.
+  React.useEffect(() => {
+    setCacheOverrides(new Map());
+  }, [message?.attachments]);
+
   const refreshAttachmentsCache = React.useCallback(async () => {
     if (!messageId || !store?.apiFetch) return;
+    const targetMessageId = messageId;
+    const reqSeq = ++cacheRefreshSeqRef.current;
     try {
-      const res = await store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(messageId)}/attachments`);
+      const res = await store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(targetMessageId)}/attachments`);
+      if (activeMessageIdRef.current !== targetMessageId || cacheRefreshSeqRef.current !== reqSeq) return;
       if (!res.ok || !Array.isArray(res.data?.attachments)) return;
-      setCacheOverrides((prev) => {
-        const next = new Map(prev);
-        for (const item of res.data.attachments) {
-          if (item.cache) next.set(item.id, item.cache);
-        }
-        return next;
-      });
+      if (onAttachmentsUpdated) {
+        onAttachmentsUpdated(targetMessageId, res.data.attachments);
+      } else {
+        setCacheOverrides((prev) => {
+          const next = new Map(prev);
+          for (const item of res.data.attachments) {
+            if (item.cache) next.set(item.id, item.cache);
+          }
+          return next;
+        });
+      }
     } catch {
       // Best-effort cache state refresh.
     }
-  }, [messageId, store]);
+  }, [messageId, onAttachmentsUpdated, store]);
 
   // Automatically hydrate authenticated inline CID / Coremail images for clean mail.
   // Local-first: already-cached (`ready`) inline images load directly from local disk
@@ -496,7 +517,7 @@ export function Reader({
     if (!messageId || isSpam || isUnknown || inlineAttIds.length === 0) {
       return undefined;
     }
-    const metaById = new Map((Array.isArray(message?.attachments) ? message.attachments : []).map((a) => [a.id, a]));
+    const metaById = new Map(latestAttachmentsRef.current.map((a) => [a.id, a]));
     const preFailed = new Set<string>();
     const toFetch: string[] = [];
     for (const attId of inlineAttIds.slice(0, 24)) {
@@ -544,7 +565,7 @@ export function Reader({
       cancelled = true;
       controller.abort();
     };
-  }, [inlineAttIds, isSpam, isUnknown, message?.attachments, messageId, refreshAttachmentsCache, supportsAttachmentDownload]);
+  }, [inlineAttIds, isSpam, isUnknown, messageId, refreshAttachmentsCache, supportsAttachmentDownload]);
 
   // Load third-party remote images ONLY when explicitly requested or sender is trusted.
   const shouldLoadRemote = (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
@@ -595,18 +616,25 @@ export function Reader({
 
   React.useEffect(() => {
     if (!messageId || !hasDownloadingAttachment || !store?.apiFetch) return undefined;
+    const targetMessageId = messageId;
     let cancelled = false;
     const timer = window.setInterval(() => {
-      void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(messageId)}/attachments`)
+      const reqSeq = ++cacheRefreshSeqRef.current;
+      void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(targetMessageId)}/attachments`)
         .then((res) => {
-          if (cancelled || !res.ok || !Array.isArray(res.data?.attachments)) return;
-          setCacheOverrides((prev) => {
-            const next = new Map(prev);
-            for (const item of res.data.attachments) {
-              if (item.cache) next.set(item.id, item.cache);
-            }
-            return next;
-          });
+          if (cancelled || activeMessageIdRef.current !== targetMessageId || cacheRefreshSeqRef.current !== reqSeq) return;
+          if (!res.ok || !Array.isArray(res.data?.attachments)) return;
+          if (onAttachmentsUpdated) {
+            onAttachmentsUpdated(targetMessageId, res.data.attachments);
+          } else {
+            setCacheOverrides((prev) => {
+              const next = new Map(prev);
+              for (const item of res.data.attachments) {
+                if (item.cache) next.set(item.id, item.cache);
+              }
+              return next;
+            });
+          }
         })
         .catch(() => {});
     }, 600);
@@ -614,7 +642,7 @@ export function Reader({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [hasDownloadingAttachment, messageId, store]);
+  }, [hasDownloadingAttachment, messageId, onAttachmentsUpdated, store]);
 
   if (loading && !message) {
     return (
@@ -1207,9 +1235,9 @@ export function Reader({
                 ) : !supportsAttachmentDownload ? (
                   <span className="fmail-attachment-hint">
                     {allAttachmentsLocalReady
-                      ? '以下附件已缓存在本机，离线也可直接预览与打开'
+                      ? '以下附件已缓存在本机，可直接预览与打开'
                       : readyAttachmentCount > 0
-                        ? '已缓存本机的附件可直接预览与打开；未缓存附件需恢复邮箱通道后下载'
+                        ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
                         : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试'}
                   </span>
                 ) : (
@@ -1489,8 +1517,13 @@ export function Reader({
                           action: 'open',
                           confirmDangerous: true,
                         });
-                        if (!outcome.ok) onNotify?.(outcome.message);
-                        else setPendingDangerOpenAtt(null);
+                        if (!outcome.ok) {
+                          onNotify?.(outcome.message);
+                          void refreshAttachmentsCache();
+                          if (outcome.code === 'NOT_FOUND') setPendingDangerOpenAtt(null);
+                        } else {
+                          setPendingDangerOpenAtt(null);
+                        }
                       } finally {
                         setDownloadingAttId(null);
                       }
