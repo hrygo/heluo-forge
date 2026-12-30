@@ -623,3 +623,49 @@
     color: var(--dsw-alias-label-primary);
   }
 }
+
+@media (max-height: 679px) {
+  .fmail-quick-overlay {
+    max-height: min(460px, calc(100% - 72px));
+  }
+
+  .fmail-quick-prompts {
+    padding: 6px 8px;
+    gap: 3px;
+  }
+
+  .fmail-quick-prompt-btn {
+    padding: 4px 7px;
+  }
+
+  .fmail-quick-dock {
+    padding: 6px 8px;
+  }
+}
+
+@media (max-height: 519px) {
+  .fmail-quick-overlay {
+    max-height: min(380px, calc(100% - 48px));
+  }
+
+  .fmail-quick-headline {
+    padding: 4px 10px;
+  }
+
+  .fmail-quick-item {
+    padding: 5px 10px;
+  }
+
+  .fmail-quick-prompts {
+    padding: 4px 8px;
+  }
+
+  .fmail-quick-dock {
+    padding: 4px 8px;
+  }
+
+  .fmail-quick-dock-btn {
+    padding: 4px 2px;
+    gap: 2px;
+  }
+}

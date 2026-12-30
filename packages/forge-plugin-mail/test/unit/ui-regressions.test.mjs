@@ -6431,3 +6431,154 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+test('Wave 4 UX: KnowledgeWorkbench mutually-exclusive revision diff & provenance drawers + single-version empty guidance', async () => {
+  const vm = await import('node:vm');
+  let registered = null;
+  const loader = { load: (entry) => { registered = entry; } };
+  const fakeWindow = {
+    __ModuleLoader__: loader,
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout,
+    clearTimeout,
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  const ctx = {
+    window: fakeWindow,
+    document: {
+      createElement: () => ({ setAttribute() {}, appendChild() {}, remove() {}, style: {} }),
+      head: { appendChild() {} },
+      body: { dataset: {}, getAttribute: () => null },
+      addEventListener() {},
+      removeEventListener() {},
+      activeElement: null,
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    URLSearchParams,
+    console,
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), ctx);
+  const ui = registered.factory((id) => {
+    if (id === 'react') return React;
+    if (id === 'react/jsx-runtime') return jsxRuntime;
+    return {};
+  });
+  const treeText = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(treeText).join('');
+    const children = node.children ?? node.props?.children;
+    return treeText(children);
+  };
+  const buttonByText = (root, text) => {
+    const btns = root.root.findAllByType('button');
+    return btns.find((b) => treeText(b).trim() === text)
+      ?? btns.find((b) => treeText(b).includes(text));
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 25));
+
+  const kbStore = {
+    apiFetch: async (path) => {
+      if (path === '/knowledge') {
+        return {
+          ok: true, status: 200,
+          data: {
+            items: [
+              { id: 'kc_hist', kind: 'decision', title: '发布门禁决议', summary: '第一行保留\n第三行新增\n第四行确认', tags: ['发布'], sourceMessageId: 'm_hist_src', sourceFolderId: '1', status: 'confirmed', version: 3 },
+              { id: 'kc_single', kind: 'fact', title: '单版本卡片', summary: '仅有一条快照', tags: [], sourceMessageId: null, status: 'draft', version: 1 },
+            ],
+          },
+        };
+      }
+      if (path === '/knowledge/kc_hist/revisions') {
+        return {
+          ok: true, status: 200,
+          data: {
+            cardId: 'kc_hist',
+            currentVersion: 3,
+            revisions: [
+              { version: 3, kind: 'decision', title: '发布门禁决议', summary: '第一行保留\n第三行新增\n第四行确认', tags: ['发布'], status: 'confirmed', changeAction: 'confirm', createdAt: '2026-12-30T10:00:00.000Z' },
+              { version: 2, kind: 'decision', title: '发布门禁决议', summary: '第一行保留\n第二行旧内容', tags: ['发布'], status: 'draft', changeAction: 'update', createdAt: '2026-12-30T09:00:00.000Z' },
+              { version: 1, kind: 'summary', title: '旧标题', summary: '最初草稿', tags: ['初版'], status: 'draft', changeAction: 'create', createdAt: '2026-12-30T08:00:00.000Z' },
+            ],
+          },
+        };
+      }
+      if (path === '/knowledge/kc_single/revisions') {
+        return {
+          ok: true, status: 200,
+          data: {
+            cardId: 'kc_single',
+            currentVersion: 1,
+            revisions: [
+              { version: 1, kind: 'fact', title: '单版本卡片', summary: '仅有一条快照', tags: [], status: 'draft', changeAction: 'create', createdAt: '2026-12-30T08:00:00.000Z' },
+            ],
+          },
+        };
+      }
+      if (path === '/messages/m_hist_src') {
+        return {
+          ok: true, status: 200,
+          data: {
+            id: 'm_hist_src', folderId: '1', spamState: 'clean', isRead: true,
+            from: { name: 'Grace', email: addr('grace') }, to: [], cc: [],
+            subject: '历史决议原信', receivedAt: '2026-12-30T07:00:00.000Z',
+            bodyView: { kind: 'text', text: '原信依据正文' },
+          },
+        };
+      }
+      return { ok: true, status: 200, data: {} };
+    },
+    announce() {},
+  };
+
+  let renderer;
+  try {
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: kbStore, onOpenMessage() {} }));
+      await settle();
+    });
+
+    // 1. Open 版本对比: shows diff lines (+ / -) & status meta badge
+    await act(async () => { buttonByText(renderer, '版本对比').props.onClick(); await settle(); });
+    const historyEl = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' });
+    const historyText = treeText(historyEl);
+    assert.ok(historyText.includes('状态：草稿 → 已确认'));
+    const diffLines = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-diff-lines' });
+    assert.ok(diffLines.findAllByProps({ 'data-kind': 'del' }).some((n) => treeText(n).includes('第二行旧内容')));
+    assert.ok(diffLines.findAllByProps({ 'data-kind': 'add' }).some((n) => treeText(n).includes('第三行新增')));
+    assert.ok(diffLines.findAllByProps({ 'data-kind': 'same' }).some((n) => treeText(n).includes('第一行保留')));
+
+    // Switch compare base version to v1
+    const baseSelect = renderer.root.findByProps({ 'aria-label': '对比基线版本' });
+    await act(async () => { baseSelect.props.onChange({ target: { value: '1' } }); });
+    const v1HistoryText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' }));
+    assert.ok(v1HistoryText.includes('标题已更新'));
+    assert.ok(v1HistoryText.includes('分类：摘要 → 决策'));
+    assert.ok(v1HistoryText.includes('标签已更新'));
+    assert.ok(v1HistoryText.includes('最初草稿'));
+
+    // 2. Mutual exclusion: opening 原信溯源 closes 版本对比, and vice versa
+    await act(async () => { buttonByText(renderer, '展开原信溯源').props.onClick(); await settle(); });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-knowledge-history' }).length, 0);
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-provenance' })).includes('原信依据正文'));
+
+    await act(async () => { buttonByText(renderer, '版本对比').props.onClick(); await settle(); });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-knowledge-provenance' }).length, 0);
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' }));
+
+    // 3. Single-version card shows concise guidance with no errors
+    const listBtns = renderer.root.findAllByProps({ className: 'fmail-kb-list-item' });
+    await act(async () => { listBtns.find((b) => treeText(b).includes('单版本卡片')).props.onClick(); await settle(); });
+    await act(async () => { buttonByText(renderer, '版本对比').props.onClick(); await settle(); });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' })).includes('当前仅 1 个版本（v1）'));
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

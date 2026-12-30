@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -59,6 +59,10 @@ export const STAGE8_TABLES = Object.freeze([
   'mail_attachment_cache',
 ]);
 
+export const STAGE10_TABLES = Object.freeze([
+  'mail_knowledge_revision',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_recall_request',
@@ -69,6 +73,7 @@ export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_daily_report',
   'mail_triage',
   'mail_todo',
+  'mail_knowledge_revision',
   'mail_knowledge_card',
   'mail_priority_rule',
   'mail_priority_history_receipt',
@@ -707,6 +712,43 @@ export function migrateV8ToV9(db) {
          AND body_text IS NULL
          AND remote_deleted_at IS NULL
          AND server_mid != ''`,
+  );
+}
+
+export const SCHEMA_V10_DDL = `
+CREATE TABLE IF NOT EXISTS mail_knowledge_revision (
+  account_id TEXT NOT NULL,
+  card_id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK(version >= 1),
+  kind TEXT NOT NULL CHECK(kind IN ('fact', 'decision', 'contact_note', 'process', 'summary')),
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags_json) = 1),
+  status TEXT NOT NULL CHECK(status IN ('draft', 'confirmed', 'archived')),
+  change_action TEXT NOT NULL CHECK(change_action IN ('create', 'update', 'confirm', 'archive', 'restore', 'backfill')),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, card_id, version),
+  FOREIGN KEY(account_id, card_id) REFERENCES mail_knowledge_card(account_id, card_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_knowledge_rev_acct_card
+  ON mail_knowledge_revision(account_id, card_id, version DESC);
+`;
+
+/**
+ * Forward idempotent migration v9 -> v10: adds `mail_knowledge_revision` STRICT
+ * table and backfills current snapshots for existing knowledge cards.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV9ToV10(db) {
+  db.exec(SCHEMA_V10_DDL);
+  db.exec(
+    `INSERT OR IGNORE INTO mail_knowledge_revision (
+       account_id, card_id, version, kind, title, summary, tags_json, status, change_action, created_at
+     )
+     SELECT account_id, card_id, version, kind, title, summary, tags_json, status, 'backfill', updated_at
+     FROM mail_knowledge_card`,
   );
 }
 

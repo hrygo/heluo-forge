@@ -14,6 +14,7 @@ import {
   createCardFromMessage,
   createKnowledgeCard,
   deleteKnowledgeCard,
+  listKnowledgeCardRevisions,
   listKnowledgeCards,
   restoreKnowledgeCard,
   transitionKnowledgeCardStatus,
@@ -106,7 +107,29 @@ test('knowledge cards enforce draft -> confirmed -> archived state machine and e
     const reArchived = transitionKnowledgeCardStatus(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: restoredDraft.version, targetStatus: 'archived' });
     const restoredConf = restoreKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: reArchived.version, targetStatus: 'confirmed' });
     assert.equal(restoredConf.status, 'confirmed');
+
+    // v10 revision snapshots cover every transition in descending version order and isolate accounts.
+    const history = listKnowledgeCardRevisions(db, { accountId: 'acc_1', cardId: card.id });
+    assert.equal(history.currentVersion, 7);
+    assert.deepEqual(history.revisions.map((r) => [r.version, r.changeAction, r.status]), [
+      [7, 'restore', 'confirmed'],
+      [6, 'archive', 'archived'],
+      [5, 'restore', 'draft'],
+      [4, 'archive', 'archived'],
+      [3, 'confirm', 'confirmed'],
+      [2, 'update', 'draft'],
+      [1, 'create', 'draft'],
+    ]);
+    assert.throws(
+      () => listKnowledgeCardRevisions(db, { accountId: 'acc_other', cardId: card.id }),
+      (err) => err?.code === 'NOT_FOUND',
+    );
+
     assert.deepEqual(deleteKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: restoredConf.version }), { deleted: true, id: card.id });
+    assert.equal(
+      db.prepare('SELECT COUNT(*) AS c FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ?').get('acc_1', card.id).c,
+      0,
+    );
 
     assert.equal(createKnowledgeCard(db, { accountId: 'acc_1', title: 'Draft 2', summary: 'text' }).status, 'draft');
     assert.equal(listKnowledgeCards(db, { accountId: 'acc_1', status: 'archived' }).length, 0);

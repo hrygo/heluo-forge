@@ -54,6 +54,65 @@ function mapCardRow(row) {
   };
 }
 
+function recordKnowledgeRevision(db, {
+  accountId,
+  cardId,
+  version,
+  kind,
+  title,
+  summary,
+  tagsJson,
+  status,
+  changeAction,
+  createdAt,
+}) {
+  db.prepare(
+    `INSERT OR REPLACE INTO mail_knowledge_revision (
+       account_id, card_id, version, kind, title, summary, tags_json, status, change_action, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(accountId, cardId, version, kind, title, summary, tagsJson, status, changeAction, createdAt);
+}
+
+function mapRevisionRow(row) {
+  let tags = [];
+  try {
+    const parsed = JSON.parse(String(row.tags_json ?? '[]'));
+    if (Array.isArray(parsed)) tags = parsed;
+  } catch {
+    tags = [];
+  }
+  return {
+    version: Number(row.version),
+    kind: row.kind,
+    title: row.title,
+    summary: row.summary,
+    tags,
+    status: row.status,
+    changeAction: row.change_action,
+    createdAt: row.created_at,
+  };
+}
+
+export function listKnowledgeCardRevisions(db, { accountId, cardId, limit = 30 } = {}) {
+  const card = db.prepare(
+    'SELECT card_id, version FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+  ).get(accountId, cardId);
+  if (!card) throw new MailError('NOT_FOUND');
+  const safeLimit = Math.min(50, Math.max(1, Math.trunc(Number(limit) || 30)));
+  const revisions = db.prepare(
+    `SELECT version, kind, title, summary, tags_json, status, change_action, created_at
+     FROM mail_knowledge_revision
+     WHERE account_id = ? AND card_id = ?
+     ORDER BY version DESC
+     LIMIT ?`,
+  ).all(accountId, cardId, safeLimit).map(mapRevisionRow);
+  return {
+    cardId: card.card_id,
+    currentVersion: Number(card.version),
+    revisions,
+  };
+}
+
 export function listKnowledgeCards(db, { accountId, status = null, limit = 100 } = {}) {
   const safeLimit = Math.min(200, Math.max(1, Math.trunc(Number(limit) || 100)));
   const params = [accountId];
@@ -116,12 +175,25 @@ export function createKnowledgeCard(db, {
       if (!msg) throw new MailError('NOT_FOUND');
       if (msg.spam_state !== 'clean') throw new MailError('INVALID_INPUT', { details: { reason: 'spam-excluded' } });
     }
+    const cleanTagsJson = JSON.stringify(cleanTags);
     db.prepare(
       `INSERT INTO mail_knowledge_card (
          card_id, account_id, kind, title, summary, tags_json, source_message_id,
          status, provenance, version, created_at, updated_at
        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, 1, ?, ?)`,
-    ).run(cardId, accountId, kind, cleanTitle, cleanSummary, JSON.stringify(cleanTags), srcId, provenance, nowIso, nowIso);
+    ).run(cardId, accountId, kind, cleanTitle, cleanSummary, cleanTagsJson, srcId, provenance, nowIso, nowIso);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: 1,
+      kind,
+      title: cleanTitle,
+      summary: cleanSummary,
+      tagsJson: cleanTagsJson,
+      status: 'draft',
+      changeAction: 'create',
+      createdAt: nowIso,
+    });
 
     appendAuditEvent(db, {
       at: nowIso,
@@ -159,11 +231,24 @@ export function updateKnowledgeCard(db, { accountId, cardId, expectedVersion, pa
     const tagsJson = patch.tags !== undefined ? JSON.stringify(normalizeTags(patch.tags)) : existing.tags_json;
 
     const nextStatus = existing.status === 'confirmed' ? 'draft' : existing.status;
+    const nextVersion = Number(existing.version) + 1;
     db.prepare(
       `UPDATE mail_knowledge_card
        SET kind = ?, title = ?, summary = ?, tags_json = ?, status = ?, version = ?, updated_at = ?
        WHERE account_id = ? AND card_id = ?`,
-    ).run(kind, title, summary, tagsJson, nextStatus, Number(existing.version) + 1, nowIso, accountId, cardId);
+    ).run(kind, title, summary, tagsJson, nextStatus, nextVersion, nowIso, accountId, cardId);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind,
+      title,
+      summary,
+      tagsJson,
+      status: nextStatus,
+      changeAction: 'update',
+      createdAt: nowIso,
+    });
 
     appendAuditEvent(db, {
       at: nowIso,
@@ -199,11 +284,24 @@ export function transitionKnowledgeCardStatus(db, {
     if (targetStatus === 'confirmed' && existing.status === 'archived') {
       throw new MailError('STALE_REVISION', { details: { reason: 'archived_cannot_confirm' } });
     }
+    const nextVersion = Number(existing.version) + 1;
     db.prepare(
       `UPDATE mail_knowledge_card
        SET status = ?, version = ?, updated_at = ?
        WHERE account_id = ? AND card_id = ?`,
-    ).run(targetStatus, Number(existing.version) + 1, nowIso, accountId, cardId);
+    ).run(targetStatus, nextVersion, nowIso, accountId, cardId);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind: existing.kind,
+      title: existing.title,
+      summary: existing.summary,
+      tagsJson: existing.tags_json,
+      status: targetStatus,
+      changeAction: targetStatus === 'confirmed' ? 'confirm' : 'archive',
+      createdAt: nowIso,
+    });
 
     appendAuditEvent(db, {
       at: nowIso,
@@ -239,11 +337,24 @@ export function restoreKnowledgeCard(db, {
     if (existing.status !== 'archived') {
       throw new MailError('STALE_REVISION', { details: { reason: 'not_archived' } });
     }
+    const nextVersion = expectedVersion + 1;
     db.prepare(
       `UPDATE mail_knowledge_card
        SET status = ?, version = ?, updated_at = ?
        WHERE account_id = ? AND card_id = ? AND version = ?`,
-    ).run(targetStatus, expectedVersion + 1, nowIso, accountId, cardId, expectedVersion);
+    ).run(targetStatus, nextVersion, nowIso, accountId, cardId, expectedVersion);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind: existing.kind,
+      title: existing.title,
+      summary: existing.summary,
+      tagsJson: existing.tags_json,
+      status: targetStatus,
+      changeAction: 'restore',
+      createdAt: nowIso,
+    });
 
     appendAuditEvent(db, {
       at: nowIso,
@@ -273,6 +384,7 @@ export function deleteKnowledgeCard(db, {
     if (!existing) throw new MailError('NOT_FOUND');
     if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
 
+    db.prepare('DELETE FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ?').run(accountId, cardId);
     db.prepare('DELETE FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').run(accountId, cardId);
 
     appendAuditEvent(db, {

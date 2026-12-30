@@ -1,9 +1,27 @@
 import * as React from 'react';
 import { IconBookRules, IconCard, IconPlus, IconSparkles } from './icons.tsx';
+import { diffTextLines, KNOWLEDGE_ACTION_LABEL, type KnowledgeChangeAction } from './knowledge-diff.ts';
 import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
 import { TemplatesPanel } from './TemplatesPanel.tsx';
 import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailDetail, MailSharedStore } from './types.ts';
+
+interface KnowledgeRevision {
+  version: number;
+  kind: KnowledgeCard['kind'];
+  title: string;
+  summary: string;
+  tags: string[];
+  status: KnowledgeCard['status'];
+  changeAction: KnowledgeChangeAction;
+  createdAt: string;
+}
+
+const KNOWLEDGE_STATUS_LABEL: Record<KnowledgeCard['status'], string> = {
+  draft: '草稿',
+  confirmed: '已确认',
+  archived: '已归档',
+};
 
 interface KnowledgeCard {
   id: string;
@@ -91,19 +109,28 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
   const [errorText, setErrorText] = React.useState('');
-  const [provenanceOpen, setProvenanceOpen] = React.useState(false);
+  const [detailDrawer, setDetailDrawer] = React.useState<'none' | 'provenance' | 'history'>('none');
   const [provenanceState, setProvenanceState] = React.useState<{
     messageId: string;
     loading: boolean;
     message: MailDetail | null;
     error: string;
   } | null>(null);
+  const [historyState, setHistoryState] = React.useState<{
+    cardId: string;
+    loading: boolean;
+    revisions: KnowledgeRevision[];
+    error: string;
+  } | null>(null);
+  const [compareBaseVersion, setCompareBaseVersion] = React.useState<number | null>(null);
   const provenanceReqSeqRef = React.useRef(0);
   const cardsReqSeqRef = React.useRef(0);
+  const historyReqSeqRef = React.useRef(0);
 
   React.useEffect(() => () => {
     cardsReqSeqRef.current += 1;
     provenanceReqSeqRef.current += 1;
+    historyReqSeqRef.current += 1;
   }, []);
 
   React.useEffect(() => {
@@ -199,6 +226,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       });
       if (res.ok) {
         setEditingCard(null);
+        provenanceReqSeqRef.current += 1;
+        historyReqSeqRef.current += 1;
+        setDetailDrawer('none');
+        setProvenanceState(null);
+        setHistoryState(null);
+        setCompareBaseVersion(null);
         await loadCards();
         store.announce(wasConfirmed ? '已保存修改并退回草稿，重新确认后进入检索' : '已保存卡片修改');
       } else {
@@ -223,6 +256,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
         body: JSON.stringify({ expectedVersion: card.version }),
       });
       if (res.ok) {
+        provenanceReqSeqRef.current += 1;
+        historyReqSeqRef.current += 1;
+        setDetailDrawer('none');
+        setProvenanceState(null);
+        setHistoryState(null);
+        setCompareBaseVersion(null);
         await loadCards();
         store.announce(action === 'archive' ? '已归档知识卡片，可在「已归档」筛选下恢复或删除' : '已确认知识卡片');
       } else {
@@ -247,6 +286,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
         body: JSON.stringify({ expectedVersion: card.version, targetStatus }),
       });
       if (res.ok) {
+        provenanceReqSeqRef.current += 1;
+        historyReqSeqRef.current += 1;
+        setDetailDrawer('none');
+        setProvenanceState(null);
+        setHistoryState(null);
+        setCompareBaseVersion(null);
         await loadCards();
         store.announce(targetStatus === 'confirmed' ? '已恢复并确认知识卡片' : '已恢复为草稿');
       } else {
@@ -296,13 +341,14 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
 
   const toggleProvenance = async (card: KnowledgeCard) => {
     if (!card.sourceMessageId) return;
-    if (provenanceOpen && provenanceState?.messageId === card.sourceMessageId) {
+    historyReqSeqRef.current += 1;
+    if (detailDrawer === 'provenance' && provenanceState?.messageId === card.sourceMessageId) {
       provenanceReqSeqRef.current += 1;
-      setProvenanceOpen(false);
+      setDetailDrawer('none');
       return;
     }
     const seq = ++provenanceReqSeqRef.current;
-    setProvenanceOpen(true);
+    setDetailDrawer('provenance');
     setProvenanceState({ messageId: card.sourceMessageId, loading: true, message: null, error: '' });
     try {
       const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(card.sourceMessageId)}`);
@@ -315,6 +361,35 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
     } catch {
       if (seq !== provenanceReqSeqRef.current) return;
       setProvenanceState({ messageId: card.sourceMessageId, loading: false, message: null, error: '读取原信溯源失败，请稍后重试' });
+    }
+  };
+
+  const toggleHistory = async (card: KnowledgeCard) => {
+    provenanceReqSeqRef.current += 1;
+    if (detailDrawer === 'history' && historyState?.cardId === card.id) {
+      historyReqSeqRef.current += 1;
+      setDetailDrawer('none');
+      return;
+    }
+    const seq = ++historyReqSeqRef.current;
+    setDetailDrawer('history');
+    setCompareBaseVersion(null);
+    setHistoryState({ cardId: card.id, loading: true, revisions: [], error: '' });
+    try {
+      const res = await store.apiFetch<{ cardId: string; currentVersion: number; revisions: KnowledgeRevision[] }>(
+        `/knowledge/${encodeURIComponent(card.id)}/revisions`,
+      );
+      if (seq !== historyReqSeqRef.current) return;
+      if (res.ok && Array.isArray(res.data?.revisions)) {
+        const list = res.data.revisions;
+        setHistoryState({ cardId: card.id, loading: false, revisions: list, error: '' });
+        setCompareBaseVersion(list.length >= 2 ? list[1].version : null);
+      } else {
+        setHistoryState({ cardId: card.id, loading: false, revisions: [], error: '加载修订历史失败，请稍后重试' });
+      }
+    } catch {
+      if (seq !== historyReqSeqRef.current) return;
+      setHistoryState({ cardId: card.id, loading: false, revisions: [], error: '加载修订历史失败，请稍后重试' });
     }
   };
 
@@ -347,8 +422,11 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
 
   React.useEffect(() => {
     provenanceReqSeqRef.current += 1;
-    setProvenanceOpen(false);
+    historyReqSeqRef.current += 1;
+    setDetailDrawer('none');
     setProvenanceState(null);
+    setHistoryState(null);
+    setCompareBaseVersion(null);
   }, [selectedCard?.id]);
 
   return (
@@ -586,14 +664,22 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                       </div>
                     ) : null}
                     <div className="fmail-batch-actions">
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        aria-expanded={detailDrawer === 'history'}
+                        onClick={() => void toggleHistory(selectedCard)}
+                      >
+                        {detailDrawer === 'history' ? '收起版本对比' : '版本对比'}
+                      </button>
                       {selectedCard.sourceMessageId ? (
                         <button
                           type="button"
                           className="fmail-btn fmail-btn-compact"
-                          aria-expanded={provenanceOpen}
+                          aria-expanded={detailDrawer === 'provenance'}
                           onClick={() => void toggleProvenance(selectedCard)}
                         >
-                          {provenanceOpen ? '收起原信溯源' : '展开原信溯源'}
+                          {detailDrawer === 'provenance' ? '收起原信溯源' : '展开原信溯源'}
                         </button>
                       ) : null}
                       {selectedCard.sourceMessageId && onOpenMessage ? (
@@ -647,7 +733,80 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                       ) : null}
                     </div>
 
-                    {provenanceOpen && selectedCard.sourceMessageId ? (
+                    {detailDrawer === 'history' ? (
+                      <div className="fmail-kb-history" data-testid="fmail-knowledge-history">
+                        <div className="fmail-wb-card-head">
+                          <strong>版本对比</strong>
+                          {historyState && !historyState.loading && historyState.revisions.length >= 2 ? (
+                            <select
+                              className="fmail-wb-select"
+                              aria-label="对比基线版本"
+                              value={compareBaseVersion ?? historyState.revisions[1].version}
+                              onChange={(e) => setCompareBaseVersion(Number(e.target.value))}
+                            >
+                              {historyState.revisions.slice(1).map((rev) => (
+                                <option key={rev.version} value={rev.version}>
+                                  v{rev.version} · {KNOWLEDGE_ACTION_LABEL[rev.changeAction]} · {formatMessageTime(rev.createdAt)}
+                                </option>
+                              ))}
+                            </select>
+                          ) : null}
+                        </div>
+                        {historyState?.loading ? (
+                          <span className="fmail-wb-item-meta">正在读取修订历史…</span>
+                        ) : historyState?.error ? (
+                          <div className="fmail-danger-note" role="alert">{historyState.error}</div>
+                        ) : !historyState || historyState.revisions.length <= 1 ? (
+                          <span className="fmail-wb-item-meta">
+                            当前仅 1 个版本（v{selectedCard.version}），编辑或状态流转后可在此逐行对比修订差异。
+                          </span>
+                        ) : (() => {
+                          const latestRev = historyState.revisions[0];
+                          const baseRev = historyState.revisions.find((r) => r.version === compareBaseVersion) ?? historyState.revisions[1];
+                          const metaChanges: string[] = [];
+                          if (baseRev.title !== latestRev.title) metaChanges.push('标题已更新');
+                          if (baseRev.kind !== latestRev.kind) {
+                            metaChanges.push(`分类：${KNOWLEDGE_KIND_LABEL[baseRev.kind]} → ${KNOWLEDGE_KIND_LABEL[latestRev.kind]}`);
+                          }
+                          if (baseRev.status !== latestRev.status) {
+                            metaChanges.push(`状态：${KNOWLEDGE_STATUS_LABEL[baseRev.status]} → ${KNOWLEDGE_STATUS_LABEL[latestRev.status]}`);
+                          }
+                          if (JSON.stringify(baseRev.tags) !== JSON.stringify(latestRev.tags)) metaChanges.push('标签已更新');
+                          const diffLines = diffTextLines(baseRev.summary, latestRev.summary);
+                          const hasBodyChange = diffLines.some((line) => line.kind !== 'same');
+                          return (
+                            <>
+                              <span className="fmail-wb-item-meta">
+                                基线 v{baseRev.version}（{KNOWLEDGE_ACTION_LABEL[baseRev.changeAction]}）→ 当前 v{latestRev.version}（{KNOWLEDGE_ACTION_LABEL[latestRev.changeAction]}）
+                              </span>
+                              {metaChanges.length > 0 ? (
+                                <div className="fmail-diff-meta-row">
+                                  {metaChanges.map((item) => (
+                                    <span key={item} className="fmail-badge">{item}</span>
+                                  ))}
+                                </div>
+                              ) : null}
+                              {hasBodyChange ? (
+                                <div className="fmail-diff-box" data-testid="fmail-knowledge-diff-lines">
+                                  {diffLines.map((line, idx) => (
+                                    <div key={`${line.kind}-${idx}`} className="fmail-diff-line" data-kind={line.kind}>
+                                      <span className="fmail-diff-prefix" aria-hidden="true">
+                                        {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}
+                                      </span>
+                                      <span>{line.text || ' '}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="fmail-wb-item-meta">正文内容未变化</span>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    ) : null}
+
+                    {detailDrawer === 'provenance' && selectedCard.sourceMessageId ? (
                       <div className="fmail-kb-provenance" data-testid="fmail-knowledge-provenance">
                         <strong>原信溯源</strong>
                         {provenanceState?.loading ? (
