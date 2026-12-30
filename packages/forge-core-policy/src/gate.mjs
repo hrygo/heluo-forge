@@ -9,6 +9,7 @@
  * 直接放行，不读身份、不写审计（D22/D23）。
  */
 
+import { randomUUID } from 'node:crypto';
 import { isAbsolute, sep } from 'node:path';
 
 import { decideAction } from './catalog.mjs';
@@ -99,6 +100,14 @@ function normalizeActor(value) {
     if (typeof value.subject === 'string' && value.subject.trim() !== '') return value.subject;
   }
   return undefined;
+}
+
+function resolveOperationId(exec) {
+  if (exec?.callId !== undefined && exec?.callId !== null) {
+    const value = String(exec.callId).trim();
+    if (value.length > 0) return value;
+  }
+  return `op-${randomUUID()}`;
 }
 
 function targetOf(exec) {
@@ -588,7 +597,7 @@ export function createGate({
     if (!registered && !requiresGate(action)) return allowOutOfScope();
     const persona = personaOf(exec?.agent);
     const kind = agentKindOf(exec);
-    const operationId = exec?.callId === undefined ? undefined : String(exec.callId);
+    const operationId = resolveOperationId(exec);
     // 来源不拒绝写入：子代理需要人确认时由主会话代问（见确认段），只有找不到可代问的根才拒。
     const actor = normalizeActor(await actorFor(action)?.(ctx));
     if (actor === undefined) {
@@ -919,7 +928,7 @@ export function createGate({
     // 走不到受控写门禁；这两条判定只看调用参数，因此必须在早退之前完成。
     if (storeStage && !disposed && storeGuard?.available === true) {
       const kind = agentKindOf(exec);
-      const operationId = exec?.callId === undefined ? undefined : String(exec.callId);
+      const operationId = resolveOperationId(exec);
       const meta = { actor: undefined, kind, operationId };
       const token = judgeTokenInvocation(exec);
       if (token.hit) {

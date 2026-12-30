@@ -2,8 +2,9 @@
  * 组织策略信封：包内 `policy/` 数据目录的读取、验签与单调合并。
  *
  * 签名证明"内容来自持钥签发流程且未被改动"，不证明规则本身正确，也不代替
- * IAM 与平台服务端权限。三态在装载期一次确定：`verified` 进入托管模式，
- * `absent` 是个人模式而不是失败，`invalid` 只降级写动作。
+ * IAM 与平台服务端权限。三态在装载期一次确定：`verified` 进入托管模式（生效
+ * `require_durable_audit` 与组织内容规则），`absent` 为个人模式，`invalid`
+ * 暴露验签失败状态供诊断（组织写拦截按 CORP-DSH-PLAN-024 D13 保持停用）。
  */
 import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';

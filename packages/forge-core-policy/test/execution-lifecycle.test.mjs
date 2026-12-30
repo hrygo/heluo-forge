@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { apply } from '../src/index.mjs';
 
@@ -225,3 +228,132 @@ test('executeAction refuses a call that was cancelled while it waited', async ()
   assert.equal(h.policy.auditGaps().length, 0);
   h.dispose();
 });
+
+for (const sinkKind of ['memory', 'file']) {
+  test(`concurrent calls, plugin reload and preexisting history preserve identical operationId verification on ${sinkKind} sink`, async () => {
+    const home = sinkKind === 'file' ? mkdtempSync(join(tmpdir(), 'forge-policy-equiv-')) : undefined;
+    const day = new Date().toISOString().slice(0, 10);
+    const logsDir = home === undefined ? undefined : join(home, 'logs');
+    const preexisting = {
+      action: 'gitee.issue.write',
+      target: 'repo-history',
+      tool: 'synthetic',
+      actor: 'svc-history',
+      operationId: 'op-preexisting-0',
+      phase: 'settle',
+      decision: 'executed',
+      observedAt: Date.now() - 60_000,
+    };
+    if (logsDir !== undefined) {
+      mkdirSync(logsDir, { recursive: true });
+      writeFileSync(join(logsDir, `forge-policy-${day}.jsonl`), `${JSON.stringify(preexisting)}\n`, 'utf8');
+    }
+
+    const mountWithSink = () => {
+      const services = new Map(), listeners = new Map(), guards = [];
+      services.set('iam', { getView: () => ({ signedIn: true, principal: { subject: 'svc-policy-test' } }) });
+      const ctx = {
+        get: (key) => services.get(key),
+        provide: (key, value) => (services.set(key, value), () => services.delete(key)),
+        effect: (callback) => callback(),
+        on: (event, listener) => (listeners.set(event, listener), () => listeners.delete(event)),
+        tools: { guard: (callback) => (guards.push(callback), () => guards.splice(guards.indexOf(callback), 1)) },
+      };
+      const dispose = apply(ctx, {
+        audit: { sink: sinkKind, buffer: 1000, keepDays: 7 },
+        ...(home === undefined ? {} : { env: { DSH_HOME: home } }),
+        catalog: [{ action: 'gitee.issue.write', target: 'issue', category: 'dev-write' }],
+        tools: { synthetic: 'gitee.issue.write' },
+      });
+      return { ctx, policy: services.get('policy'), dispose };
+    };
+
+    const readPersistedRecords = (policy) => {
+      if (sinkKind === 'memory') return policy.auditRecords();
+      const files = readdirSync(logsDir).filter((name) => /^forge-policy-\d{4}-\d{2}-\d{2}\.jsonl$/u.test(name)).sort();
+      return files.flatMap((name) => readFileSync(join(logsDir, name), 'utf8')
+        .trim()
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)));
+    };
+
+    try {
+      const firstMount = mountWithSink();
+      if (sinkKind === 'memory') {
+        // 先跑一次历史调用，模拟内存落点已有历史记录。
+        await firstMount.policy.executeAction(
+          firstMount.ctx,
+          'gitee.issue.write',
+          { name: 'synthetic', arguments: { target: 'repo-history' }, callId: 'op-preexisting-0', agent: { kind: 'agent' } },
+          async () => ({ status: 'done' }),
+        );
+      }
+
+      // 并发执行两次调用（一条成功，一条业务错误），两者按各自唯一 operationId 独立闭环。
+      let releaseFirst;
+      const firstStarted = new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+      const callA = firstMount.policy.executeAction(
+        firstMount.ctx,
+        'gitee.issue.write',
+        { name: 'synthetic', arguments: { target: 'repo-concurrent-a' }, callId: 'op-concurrent-a', agent: { kind: 'agent' } },
+        async () => {
+          await firstStarted;
+          return { status: 'done' };
+        },
+      );
+      const callB = firstMount.policy.executeAction(
+        firstMount.ctx,
+        'gitee.issue.write',
+        { name: 'synthetic', arguments: { target: 'repo-concurrent-b' }, callId: 'op-concurrent-b', agent: { kind: 'agent' } },
+        async () => {
+          releaseFirst();
+          return { status: 'failed' };
+        },
+      );
+      const [resA, resB] = await Promise.all([callA, callB]);
+      assert.deepEqual(resA, { status: 'done' });
+      assert.deepEqual(resB, { status: 'failed' });
+
+      const beforeReload = readPersistedRecords(firstMount.policy);
+      const verifyPair = (records, opId, expectedTarget, expectedDecision) => {
+        const pair = records.filter((item) => item.operationId === opId);
+        assert.deepEqual(pair.map((item) => item.phase), ['begin', 'settle'], `${sinkKind}: ${opId} must have begin + settle`);
+        assert.equal(pair[0].target, expectedTarget);
+        assert.equal(pair[1].target, expectedTarget);
+        assert.equal(pair[0].actor, 'svc-policy-test');
+        assert.equal(pair[1].decision, expectedDecision);
+        assert.equal(typeof pair[1].durationMs, 'number');
+      };
+      verifyPair(beforeReload, 'op-concurrent-a', 'repo-concurrent-a', 'executed');
+      verifyPair(beforeReload, 'op-concurrent-b', 'repo-concurrent-b', 'error');
+
+      // 插件热重载：卸载旧实例并重新挂载，再执行一次新调用。
+      firstMount.dispose();
+      const secondMount = mountWithSink();
+      try {
+        const resC = await secondMount.policy.executeAction(
+          secondMount.ctx,
+          'gitee.issue.write',
+          { name: 'synthetic', arguments: { target: 'repo-after-reload' }, callId: 'op-after-reload', agent: { kind: 'agent' } },
+          async () => ({ status: 'done' }),
+        );
+        assert.deepEqual(resC, { status: 'done' });
+        const afterReload = readPersistedRecords(secondMount.policy);
+        verifyPair(afterReload, 'op-after-reload', 'repo-after-reload', 'executed');
+        if (sinkKind === 'file') {
+          // 持久落点跨重载仍保留原有历史与重载前并发记录。
+          assert.ok(afterReload.some((item) => item.operationId === 'op-preexisting-0'));
+          verifyPair(afterReload, 'op-concurrent-a', 'repo-concurrent-a', 'executed');
+          verifyPair(afterReload, 'op-concurrent-b', 'repo-concurrent-b', 'error');
+        }
+      } finally {
+        secondMount.dispose();
+      }
+    } finally {
+      if (home !== undefined) rmSync(home, { recursive: true, force: true });
+    }
+  });
+}

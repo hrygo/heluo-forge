@@ -299,7 +299,7 @@ export function createFakeHost(options = {}) {
      *
      * `isolate` 与被挂载的 entry 同形（`{ policy: 'gitee' }`）：写了的服务进独立域。
      */
-    mountPolicy({ catalog, audit = DEFAULT_AUDIT, isolate } = {}) {
+    mountPolicy({ catalog, audit = DEFAULT_AUDIT, isolate, rules } = {}) {
       const scoped = createCtx(isolate);
       try {
         // YAML 子集解析把数字读成字符串；这里按宿主 config 的数值类型还原（正整数语义）。
@@ -309,7 +309,7 @@ export function createFakeHost(options = {}) {
           keepDays: audit?.keepDays === undefined ? undefined : Number(audit.keepDays),
           timeoutMs: audit?.timeoutMs === undefined ? undefined : Number(audit.timeoutMs),
         };
-        applyPolicy(scoped, { catalog, audit: normalized });
+        applyPolicy(scoped, { catalog, audit: normalized, ...(rules === undefined ? {} : { rules }) });
         return { ok: true, policy: storeFor(isolate, 'policy').map.get('policy'), isolate };
       } catch (error) {
         return { ok: false, error, code: error?.code ?? error?.reason };

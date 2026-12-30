@@ -209,3 +209,94 @@ test('形态 C: 研发套件叠加单装层——8 条受控写、15 个唯一�
   assert.equal(policy.catalog.get('gitee.issue.write')?.category, 'dev-write');
   assert.equal(policy.catalog.get('gitee.review.publish')?.category, 'review-write');
 });
+
+test('形态 D: 受控配置覆盖（删目录项 + denyUnknownAction / denyHumanRecord）拒绝违规写并给出配置诊断，只读入口保持可用', async () => {
+  const { base, gitee, policy: basePolicy } = await layers();
+  const host = createFakeHost();
+  host.services.set('iam', { getView: () => ({ state: 'ready', signedIn: true, principal: { subject: 'svc-coexist' } }) });
+  const trimmedCatalog = basePolicy.catalog.filter((entry) => entry.action !== 'gitee.pr.write');
+  const mountedPolicy = host.mountPolicy({
+    catalog: trimmedCatalog,
+    audit: basePolicy.audit,
+    rules: { denyUnknownAction: true, denyHumanRecord: true },
+  });
+  assert.equal(mountedPolicy.ok, true);
+
+  const giteeRow = gitee.find((row) => row.name === '@heluo/forge-plugin-gitee');
+  const mountedGitee = host.mount(apply, giteeRow.config, '@heluo/forge-plugin-gitee');
+  assert.equal(mountedGitee.ok, true);
+
+  const giteeService = host.services.get('gitee');
+  let writeRuns = 0;
+
+  // 1. 被配置覆盖删掉的写动作（gitee.pr.write）：拒绝、零业务调用，且诊断文案指向 heluo-policy 配置（不再残留过时 12 条表述）
+  const prDenied = await giteeService.execute({
+    action: 'gitee.pr.write',
+    target: 'corp/demo!1',
+    tool: 'forge_gitee_pr_write',
+    confirm: { repo: 'corp/demo', object: 'corp/demo!1' },
+    payload: { arguments: { title: 't', body: 'b' }, run: async () => (++writeRuns, { status: 'done' }) },
+  });
+  assert.equal(prDenied.status, 'denied');
+  assert.equal(prDenied.reason, 'GUARD_ACTION_UNREGISTERED');
+  assert.match(prDenied.detail, /heluo-policy/u);
+  assert.equal(prDenied.detail.includes('12 条'), false, '诊断文案不得残留过时的 12 条目录表述');
+  assert.equal(writeRuns, 0);
+
+  // 2. 人工留痕（gitee.review.record）在 denyHumanRecord=true 下拒绝且零调用
+  const humanDenied = await giteeService.execute({
+    action: 'gitee.review.record',
+    target: 'corp/demo!1',
+    tool: 'forge_gitee_review_record',
+    payload: { arguments: {}, run: async () => (++writeRuns, { status: 'done' }) },
+  });
+  assert.equal(humanDenied.status, 'denied');
+  assert.equal(writeRuns, 0);
+
+  // 3. 已登记且满足契约的受控写（gitee.issue.write）在获准身份下执行 1 次并留下成对审计
+  const issueAllowed = await giteeService.execute({
+    action: 'gitee.issue.write',
+    target: 'corp/demo#2',
+    tool: 'forge_gitee_issue_write',
+    confirm: { repo: 'corp/demo', object: 'corp/demo#2' },
+    payload: { arguments: { title: 'ok' }, run: async () => (++writeRuns, { status: 'done', id: '2' }) },
+  });
+  assert.equal(issueAllowed.status, 'done');
+  assert.equal(writeRuns, 1);
+  const issueAudit = mountedPolicy.policy.auditRecords().filter((record) => record.action === 'gitee.issue.write');
+  assert.deepEqual(issueAudit.map((record) => record.phase), ['begin', 'settle']);
+  assert.equal(issueAudit[0].operationId, issueAudit[1].operationId);
+  assert.equal(issueAudit[0].subject, 'gitee');
+  assert.equal(issueAudit[0].actor, 'svc-coexist');
+
+  // 4. 同一装配下，只读动作不在目录里也不受 denyUnknownAction 误伤
+  assert.equal(mountedPolicy.policy.decide({ action: 'gitee.repository.read', target: 'corp/demo' }).action, 'allow');
+
+  // 5. 热重载：卸载后旧服务句柄 fail-closed，重新挂载完整目录后工具面与写入口恢复正常
+  host.disposeAll();
+  assert.equal(host.toolNames().length, 0);
+  assert.equal(host.policyIn(undefined), undefined);
+  assert.throws(() => giteeService.execute({
+    action: 'gitee.issue.write',
+    target: 'corp/demo#3',
+    confirm: { repo: 'corp/demo', object: 'corp/demo#3' },
+    payload: { arguments: {}, run: async () => (++writeRuns, { status: 'done' }) },
+  }), { code: 'GITEE_STATUS_DISPOSED' });
+  assert.equal(writeRuns, 1, '热重载卸载后的旧句柄不得触达业务端口');
+
+  const reloadedPolicy = host.mountPolicy({ catalog: basePolicy.catalog, audit: basePolicy.audit });
+  assert.equal(reloadedPolicy.ok, true);
+  const reloadedGitee = host.mount(apply, giteeRow.config, '@heluo/forge-plugin-gitee');
+  assert.equal(reloadedGitee.ok, true);
+  assert.equal(host.toolNames().length, GITEE_TOOL_COUNT);
+  const prAfterReload = await host.services.get('gitee').execute({
+    action: 'gitee.pr.write',
+    target: 'corp/demo!1',
+    tool: 'forge_gitee_pr_write',
+    confirm: { repo: 'corp/demo', object: 'corp/demo!1' },
+    payload: { arguments: { title: 't', body: 'b' }, run: async () => (++writeRuns, { status: 'done' }) },
+  });
+  assert.equal(prAfterReload.status, 'done');
+  assert.equal(writeRuns, 2);
+  host.disposeAll();
+});

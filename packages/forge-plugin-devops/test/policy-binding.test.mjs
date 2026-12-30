@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   apply,
   DevopsReadError,
+  FLOW_KEY,
   FLOW_TOOLS,
   QUERY_ACTIONS,
   QUERY_TOOL,
@@ -44,11 +45,11 @@ function stubPolicy({ catalog = fullCatalog(), admit = true, code, denyWritesOnl
   };
 }
 
-function mount({ policy = stubPolicy().service, reader } = {}) {
+function mount({ policy = stubPolicy().service, reader, flow } = {}) {
   const provided = new Map();
   const registered = new Map();
   const ctx = {
-    get: (key) => (key === 'policy' ? policy : key === READER_KEY ? reader : undefined),
+    get: (key) => (key === 'policy' ? policy : key === READER_KEY ? reader : key === FLOW_KEY ? flow : undefined),
     provide: (key, value) => {
       provided.set(key, value);
       return () => provided.delete(key);
@@ -192,4 +193,92 @@ test('工具面同样经过 admission：拒绝时 ok:false + next_action，不�
   assert.equal(payload.reason, READ_REASONS.POLICY_DENIED);
   assert.equal(payload.next_action, 'report-to-admin');
   assert.equal(calls, 0);
+});
+
+test('P0/P3 受控写拒写与只读回归：写入口缺目录或审计失败时零下游调用，只读入口保持可用', async () => {
+  let readCalls = 0;
+  let writeCalls = 0;
+  const reader = {
+    read: async ({ action, target }) => {
+      readCalls += 1;
+      return { status: 'succeeded', target_ref: target, source_revision: 'rev-1', action, changeId: target };
+    },
+    changeUpdate: async () => {
+      writeCalls += 1;
+      return { status: 'done' };
+    },
+  };
+  const policyCalls = [];
+  const p3Policy = {
+    // P0/P3 目录只登记写动作、不含 enabled 字段；故意缺 change.clarification.write 模拟配置缺项。
+    catalog: new Map(),
+    executeAction: async (_ctx, action, exec, operation) => {
+      policyCalls.push({ action, exec });
+      if (action === 'change.clarification.write') {
+        return {
+          kind: 'error',
+          code: 'POLICY_UNREGISTERED_ACTION',
+          text: '未登记动作「change.clarification.write」已阻止：请在策略目录登记后重试。',
+        };
+      }
+      return operation();
+    },
+  };
+  const { registered } = mount({ policy: p3Policy, reader });
+
+  // 1. 只读入口正常通过并绑定会话变更号
+  const readPayload = JSON.parse(
+    (await registered.get(QUERY_TOOL).execute({ action: 'change.read', target: 'CHG-2026-0404' })).content[0].text,
+  );
+  assert.equal(readPayload.ok, true);
+  assert.equal(readCalls, 1);
+
+  // 2. 受控写入口被拒：返回明确诊断，适配器零写调用
+  const writePayload = JSON.parse(
+    (await registered.get('forge_devops_change_update').execute({
+      target: 'CHG-2026-0404',
+      summary: 'clarified title',
+      confirm: { object: 'CHG-2026-0404' },
+    })).content[0].text,
+  );
+  assert.equal(writePayload.ok, false);
+  assert.equal(writePayload.reason, READ_REASONS.POLICY_DENIED);
+  assert.match(writePayload.detail, /策略目录/u);
+  assert.equal(writeCalls, 0, '写动作被策略拒绝时不得触发适配器写入');
+  assert.equal(policyCalls.filter((item) => item.action === 'change.clarification.write').length, 1);
+  assert.ok(
+    typeof policyCalls.find((item) => item.action === 'change.clarification.write').exec.callId === 'string',
+    '受控写调用必须向门禁提供非空执行标识',
+  );
+});
+
+test('受控写返回 unknown 时如实透出且绝不自动重试', async () => {
+  let writeCalls = 0;
+  const reader = {
+    read: async ({ action, target }) => ({ status: 'succeeded', target_ref: target, source_revision: 'rev-1', action, changeId: target }),
+  };
+  const flow = {
+    startFromChange: async () => ({ status: 'succeeded' }),
+    context: async ({ target }) => ({ status: 'succeeded', card: { ready: true, changeId: target } }),
+    changeUpdate: async () => {
+      writeCalls += 1;
+      return { status: 'unknown', reason: 'readback-timeout' };
+    },
+  };
+  const { registered } = mount({ reader, flow });
+  const readPayload = JSON.parse(
+    (await registered.get(QUERY_TOOL).execute({ action: 'change.read', target: 'CHG-2026-0405' })).content[0].text,
+  );
+  assert.equal(readPayload.ok, true);
+
+  const writePayload = JSON.parse(
+    (await registered.get('forge_devops_change_update').execute({
+      target: 'CHG-2026-0405',
+      summary: 'update with unknown readback',
+      confirm: { object: 'CHG-2026-0405' },
+    })).content[0].text,
+  );
+  assert.equal(writePayload.ok, false);
+  assert.equal(writePayload.result.status, 'unknown');
+  assert.equal(writeCalls, 1, 'unknown 结果绝不自动重放');
 });

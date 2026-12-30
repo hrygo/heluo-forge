@@ -239,7 +239,7 @@ export function createGiteeGuard({ policy = null, now = Date.now } = {}) {
             ? GUARD_REASONS.ACTION_DISABLED
             : GUARD_REASONS.POLICY_DENIED,
         detail: unregistered
-          ? `${text(decision?.reason) || `策略拒绝了 ${action}`}；动作必须在所属 profile 的 heluo-policy 目录登记（分发补丁层已登记全部 12 条，未登记通常意味着 profile 删行或被组织信封收紧，见 packages/forge-plugin-gitee/README.md「策略门禁与凭据」）`
+          ? `${text(decision?.reason) || `策略拒绝了 ${action}`}；动作必须在所属 profile 的 heluo-policy 目录登记（企业底座补丁层已登记全部受控写动作，未登记通常意味着 profile 删行或策略配置覆盖，见 packages/forge-plugin-gitee/README.md「策略门禁与凭据」）`
           : (text(decision?.reason) || `策略拒绝了 ${action}`),
       });
     }
