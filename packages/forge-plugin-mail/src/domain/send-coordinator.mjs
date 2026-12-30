@@ -161,7 +161,7 @@ export function cancelSendJob(db, { accountId, jobId, clock = () => Date.now() }
   });
 }
 
-const MANUAL_RESOLUTIONS = new Set(['mark_sent', 'unlock_draft', 'retry_edit', 'discard_draft']);
+const MANUAL_RESOLUTIONS = new Set(['mark_sent', 'mark_failed', 'unlock_draft', 'retry_edit', 'discard_draft']);
 
 /**
  * Explicit user-confirmed resolution for `sent_unknown` (or unlocking `failed_known`) jobs.
@@ -212,6 +212,28 @@ export function resolveSendJob(db, {
         actorEvent: 'user',
         action: 'send_job.manual_resolve',
         outcome: 'manual_sent',
+        jobId,
+        draftId: row.draft_id,
+        digest: row.digest.slice(0, 23),
+      });
+    } else if (resolution === 'mark_failed') {
+      const upd = db.prepare(
+        `UPDATE mail_send_job
+         SET state = 'failed_known', error_code = 'USER_MARKED_FAILED', updated_at = ?
+         WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
+      ).run(nowIso, accountId, jobId);
+      if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
+      db.prepare(
+        `UPDATE mail_send_confirmation SET state = 'cancelled'
+         WHERE account_id = ? AND draft_id = ? AND state = 'valid'`,
+      ).run(accountId, row.draft_id);
+      appendAuditEvent(db, {
+        at: nowIso,
+        accountId,
+        actorEvent: 'user',
+        action: 'send_job.manual_resolve',
+        outcome: 'manual_failed',
+        code: 'USER_MARKED_FAILED',
         jobId,
         draftId: row.draft_id,
         digest: row.digest.slice(0, 23),

@@ -13,6 +13,8 @@ import {
   confirmRecallRequest,
   createRecallRequest,
   listRecallRequests,
+  reconcileRecallRequest,
+  resolveRecallRequest,
 } from '../domain/recall.mjs';
 import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
@@ -535,6 +537,33 @@ export async function handleRecallAttachmentRoutes({
     const body = await readJsonBody(req);
     assertOnlyKeys(body, new Set());
     writeJson(res, 200, cancelRecallRequest(db, { accountId, recallId, clock }));
+    return true;
+  }
+
+  // POST /recall-requests/:id/reconcile (read-only check; never re-invokes recallMessage)
+  const recallReconcileMatch = /^\/recall-requests\/([^/]+)\/reconcile$/u.exec(pathname);
+  if (method === 'POST' && recallReconcileMatch) {
+    const recallId = safeDecodeParam(recallReconcileMatch[1]);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
+    const result = await reconcileRecallRequest(db, { accountId, recallId, transport, clock });
+    writeJson(res, result.state === 'recall_unverified' ? 202 : 200, result);
+    return true;
+  }
+
+  // POST /recall-requests/:id/resolve (explicit human settlement of recall_unverified)
+  const recallResolveMatch = /^\/recall-requests\/([^/]+)\/resolve$/u.exec(pathname);
+  if (method === 'POST' && recallResolveMatch) {
+    const recallId = safeDecodeParam(recallResolveMatch[1]);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['resolution', 'confirm']));
+    writeJson(res, 200, resolveRecallRequest(db, {
+      accountId,
+      recallId,
+      resolution: body.resolution,
+      confirm: body.confirm === true,
+      clock,
+    }));
     return true;
   }
 

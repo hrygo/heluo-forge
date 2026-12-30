@@ -48,6 +48,7 @@ import {
   type MailFolder,
   type MailListItem,
   type MailMessageMenuActionId,
+  type MailRecallRequest,
   type MailSafeEntity,
   type MailSenderDomainScope,
   type MailSharedStore,
@@ -334,6 +335,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
   const [lightboxState, setLightboxState] = React.useState<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
+  const [unverifiedRecalls, setUnverifiedRecalls] = React.useState<MailRecallRequest[]>([]);
   const [priorityFilter, setPriorityFilter] = React.useState<MailPriorityFilter>('');
   const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
@@ -695,6 +697,23 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       });
     }
   }, [store]);
+
+  React.useEffect(() => {
+    if (!isConnected || !supportsRecall) {
+      setUnverifiedRecalls([]);
+      return undefined;
+    }
+    let cancelled = false;
+    void store.apiFetch<{ items?: MailRecallRequest[] }>('/recall-requests?limit=20')
+      .then((res) => {
+        if (cancelled || !res.ok || !Array.isArray(res.data?.items)) return;
+        setUnverifiedRecalls(res.data.items.filter((item) => item?.state === 'recall_unverified'));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, store, supportsRecall, syncVersion]);
 
   const refreshActiveJobs = React.useCallback(async ({ resolvedJobId }: { resolvedJobId?: string } = {}): Promise<boolean> => {
     const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5');
@@ -2212,6 +2231,15 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         store={store}
         readOnly={isLocalReadOnly}
         supportsSentLookup={isConnected && snap.bootstrap?.capabilities?.supportsSentLookup === true}
+        unverifiedRecalls={unverifiedRecalls}
+        onRecallUpdated={(recall) => {
+          setUnverifiedRecalls((prev) => (
+            recall.state === 'recall_unverified'
+              ? [recall, ...prev.filter((item) => item.id !== recall.id)]
+              : prev.filter((item) => item.id !== recall.id)
+          ));
+          setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
+        }}
         onJobUpdated={(updated) => {
           if (NON_TERMINAL_JOB_STATES.has(updated.state)) {
             sessionJobIdsRef.current.add(updated.id);
@@ -2915,6 +2943,10 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         store={store}
         messageId={lightboxState?.messageId ?? ''}
         attachment={lightboxState?.attachment ?? null}
+        attachments={detail && lightboxState?.messageId === detail.id ? detail.attachments : undefined}
+        onSelectAttachment={(nextAtt) => {
+          if (lightboxState) setLightboxState({ messageId: lightboxState.messageId, attachment: nextAtt });
+        }}
         supportsNativeFileActions={supportsNativeFileActions}
         onNotify={(msg) => store.announce(msg)}
         onCacheStale={(msgId) => {
@@ -2935,6 +2967,11 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           store={store}
           onClose={() => setRecallOpen(false)}
           onRecallUpdated={(recall) => {
+            setUnverifiedRecalls((prev) => (
+              recall.state === 'recall_unverified'
+                ? [recall, ...prev.filter((item) => item.id !== recall.id)]
+                : prev.filter((item) => item.id !== recall.id)
+            ));
             setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
           }}
         />

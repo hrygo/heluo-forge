@@ -230,3 +230,125 @@ export function cancelRecallRequest(db, { accountId, recallId, clock = () => Dat
     return formatRecallRow(updated);
   });
 }
+
+/**
+ * Read-only reconciliation check for `recall_unverified` requests.
+ * NEVER re-invokes `transport.recallMessage`!
+ */
+export async function reconcileRecallRequest(db, { accountId, recallId, transport, clock = () => Date.now() }) {
+  const id = typeof recallId === 'string' ? recallId.trim() : '';
+  if (!id) throw new MailError('INVALID_INPUT', { details: { field: 'recallId' } });
+
+  const row = db.prepare(
+    'SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?',
+  ).get(accountId, id);
+  if (!row) throw new MailError('NOT_FOUND');
+  if (row.state !== 'recall_unverified') {
+    return { ...formatRecallRow(row), checkedAt: toIsoUtc(clock()), verified: true };
+  }
+
+  let settledOutcome = null;
+  let recipientsResult = [];
+  if (typeof transport?.getRecallStatus === 'function') {
+    try {
+      const check = await transport.getRecallStatus({ accountId, serverMid: row.server_mid });
+      if (check?.outcome === 'recalled') {
+        settledOutcome = 'recalled';
+        recipientsResult = Array.isArray(check.recipients)
+          ? check.recipients.slice(0, 200).map((item) => ({
+            emailAddress: String(item?.emailAddress ?? ''),
+            status: item?.status ?? 'unknown',
+          }))
+          : [];
+      } else if (check?.outcome === 'rejected_known' || check?.outcome === 'delivered') {
+        settledOutcome = 'failed_known';
+      }
+    } catch {
+      settledOutcome = null;
+    }
+  }
+
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    if (settledOutcome === 'recalled') {
+      db.prepare(
+        `UPDATE mail_recall_request
+         SET state = 'recalled', recipients_result_json = ?, error_code = NULL, updated_at = ?
+         WHERE account_id = ? AND recall_id = ? AND state = 'recall_unverified'`,
+      ).run(JSON.stringify(recipientsResult), nowIso, accountId, id);
+    } else if (settledOutcome === 'failed_known') {
+      db.prepare(
+        `UPDATE mail_recall_request
+         SET state = 'failed_known', error_code = 'RECALL_NOT_APPLIED', updated_at = ?
+         WHERE account_id = ? AND recall_id = ? AND state = 'recall_unverified'`,
+      ).run(nowIso, accountId, id);
+    } else {
+      db.prepare(
+        `UPDATE mail_recall_request
+         SET updated_at = ?
+         WHERE account_id = ? AND recall_id = ? AND state = 'recall_unverified'`,
+      ).run(nowIso, accountId, id);
+    }
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'mail.recall.reconcile_checked',
+      outcome: settledOutcome ?? 'unknown',
+    });
+    const updated = db.prepare(
+      'SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?',
+    ).get(accountId, id);
+    return { ...formatRecallRow(updated), checkedAt: nowIso, verified: Boolean(settledOutcome) };
+  });
+}
+
+const RECALL_MANUAL_RESOLUTIONS = new Set(['mark_delivered', 'mark_recalled']);
+
+export function resolveRecallRequest(db, {
+  accountId,
+  recallId,
+  resolution,
+  confirm = false,
+  clock = () => Date.now(),
+}) {
+  if (confirm !== true) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'confirm' } });
+  }
+  if (!RECALL_MANUAL_RESOLUTIONS.has(resolution)) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'resolution' } });
+  }
+  const id = typeof recallId === 'string' ? recallId.trim() : '';
+  if (!id) throw new MailError('INVALID_INPUT', { details: { field: 'recallId' } });
+  const nowIso = toIsoUtc(clock());
+
+  return withImmediateTransaction(db, () => {
+    const row = db.prepare(
+      'SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?',
+    ).get(accountId, id);
+    if (!row) throw new MailError('NOT_FOUND');
+    if (row.state !== 'recall_unverified') {
+      throw new MailError('STALE_REVISION', { details: { reason: row.state } });
+    }
+    const nextState = resolution === 'mark_recalled' ? 'recalled' : 'failed_known';
+    const nextErr = resolution === 'mark_recalled' ? null : 'USER_MARKED_DELIVERED';
+    const upd = db.prepare(
+      `UPDATE mail_recall_request
+       SET state = ?, error_code = ?, updated_at = ?
+       WHERE account_id = ? AND recall_id = ? AND state = 'recall_unverified'`,
+    ).run(nextState, nextErr, nowIso, accountId, id);
+    if (Number(upd.changes ?? 0) !== 1) throw new MailError('STALE_REVISION');
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'mail.recall.manual_resolve',
+      outcome: resolution,
+      code: nextErr,
+    });
+    const updated = db.prepare(
+      'SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?',
+    ).get(accountId, id);
+    return formatRecallRow(updated);
+  });
+}

@@ -314,6 +314,57 @@ export async function handleAttachmentCacheRoutes({
     const meta = sanitizeAttachmentList(safeJsonArray(row.attachments_json)).find((a) => a.id === attachmentId);
     if (!meta) throw new MailError('NOT_FOUND');
     const classification = classifyAttachmentPreview(meta);
+    if (classification.kind === 'text' && classification.truncated) {
+      const opened = await attachmentStore.acquireReadStream({
+        accountId,
+        messageId,
+        attachmentId,
+        priority: 'high',
+        localOnly,
+      });
+      const chunks = [];
+      let collected = 0;
+      try {
+        for await (const chunk of opened.stream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const remaining = MAX_TEXT_PREVIEW_BYTES - collected;
+          if (remaining <= 0) break;
+          if (buf.byteLength >= remaining) {
+            chunks.push(buf.subarray(0, remaining));
+            collected += remaining;
+            opened.stream.destroy?.();
+            break;
+          }
+          chunks.push(buf);
+          collected += buf.byteLength;
+        }
+      } finally {
+        opened.stream.destroy?.();
+        opened.release();
+      }
+      const prefixBuf = Buffer.concat(chunks, collected);
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(prefixBuf);
+      appendAuditEvent(db, {
+        at: toIsoUtc(clock()),
+        accountId,
+        actorEvent: 'user',
+        action: 'attachment.preview',
+        outcome: 'ok',
+        count: prefixBuf.byteLength,
+      });
+      writeJson(res, 200, {
+        preview: {
+          kind: 'text',
+          text,
+          truncated: true,
+          totalBytes: opened.byteSize,
+        },
+        fileName: meta.fileName,
+        mimeType: opened.mimeType,
+        byteSize: opened.byteSize,
+      });
+      return true;
+    }
     const structuredKinds = new Set(['docx', 'xlsx', 'pptx', 'csv', 'markdown']);
     if (!classification.previewable || !structuredKinds.has(classification.kind)) {
       const reason = classification.reason === 'too_large_for_preview' || classification.reason === 'exceeds_download_limit'

@@ -468,7 +468,7 @@ export interface SendChallenge {
   count?: number;
 }
 
-export type SendJobResolution = 'mark_sent' | 'unlock_draft' | 'retry_edit' | 'discard_draft';
+export type SendJobResolution = 'mark_sent' | 'mark_failed' | 'unlock_draft' | 'retry_edit' | 'discard_draft';
 
 export interface SendJobSnapshot {
   id: string;

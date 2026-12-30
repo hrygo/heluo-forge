@@ -491,3 +491,49 @@
     background: var(--dsw-alias-button-floating-hover);
   }
 }
+
+.fmail-root .fmail-lightbox-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.fmail-root .fmail-office-readonly-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--fmail-radius-sm);
+  border: var(--fmail-hairline) solid var(--fmail-success-border);
+  background: var(--fmail-success-bg);
+}
+
+.fmail-root .fmail-lightbox-policy-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 20px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-recessed);
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-caption);
+}
+
+.fmail-root .fmail-job-reconcile-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--fmail-radius-sm);
+  border: var(--fmail-hairline) solid var(--fmail-warn-border);
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+  font: var(--fmail-font-meta-strong);
+  font-weight: 500;
+}

@@ -2060,7 +2060,7 @@ test('review-fix UI regression: local attachment cache UI (>25MB allowed, >2GB b
   assert.ok(readerText.includes('下载到本机'), 'TRS >50MB/manualRequired attachment should offer explicit download to local cache');
   assert.equal(readerText.includes('超 25 MB 暂不支持直传'), false, 'retired 25 MB restriction copy must not appear');
   const previewBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).trim() === '预览');
-  assert.equal(previewBtns.length, 1, 'only okdoc should show preview button');
+  assert.equal(previewBtns.length, 2, 'okdoc and >2MB dump.log (truncated F15 preview) should show preview button while zip does not');
   const downloadBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).trim() === '下载');
   assert.equal(downloadBtns.length, 3, '30 MB TRS attachment is now allowed over local streaming cache');
   assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('[图片加载失败]'));

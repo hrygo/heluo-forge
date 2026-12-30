@@ -1702,6 +1702,9 @@ export function Compose({
           <div className="fmail-modal" data-motion={confirmPresence.phase} ref={dialogRef} tabIndex={-1}>
             <div className="fmail-modal-head">
               <h3 className="fmail-title">发送前请确认</h3>
+              {!displayConfirmation.challenges.some((ch) => ch.kind !== 'protected_recipients') ? (
+                <span className="fmail-badge" data-tone="ok" data-testid="fmail-sendgate-dlp-ok">内容检查已通过</span>
+              ) : null}
             </div>
             <div className="fmail-modal-body">
               <div className="fmail-confirm-summary">
@@ -1728,22 +1731,24 @@ export function Compose({
                   )}
                 </div>
               ))}
-              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。</p>
+              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。默认焦点为「取消发送」，防止回车误发。</p>
             </div>
             <div className="fmail-modal-foot">
               <button
                 ref={cancelButtonRef}
                 type="button"
                 className="fmail-btn"
+                data-variant="primary"
+                data-modal-autofocus="true"
                 disabled={submitting}
                 onClick={() => void handleCancelConfirmation()}
               >
-                返回修改
+                取消发送（默认）
               </button>
               <button
                 type="button"
                 className="fmail-btn"
-                data-variant="primary"
+                data-variant="danger"
                 disabled={submitting || sessionExpired}
                 onClick={() => void handleConfirmSend()}
               >

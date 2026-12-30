@@ -200,8 +200,8 @@ test('RecallModal focuses Cancel first and displays conservative recall_unverifi
     }));
   });
 
-  const cancelBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '取消');
-  const confirmBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '确认撤回');
+  const cancelBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '取消撤回（默认）');
+  const confirmBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '确认执行撤回');
   assert.ok(cancelBtn && confirmBtn);
   assert.equal(confirmBtn.props['data-variant'], 'danger');
 
@@ -286,7 +286,7 @@ test('RecallModal handles failed_known as terminal and can cancel orphan pending
     }));
   });
   assert.ok(collectText(failedRenderer.toJSON()).includes('撤回失败'));
-  assert.equal(failedRenderer.root.findAllByType('button').find((b) => collectText(b) === '确认撤回'), undefined);
+  assert.equal(failedRenderer.root.findAllByType('button').find((b) => collectText(b) === '确认执行撤回'), undefined);
   await act(async () => { failedRenderer.unmount(); });
 });
 

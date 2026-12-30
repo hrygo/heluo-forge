@@ -1091,7 +1091,7 @@ export function Reader({
                         type="button"
                         role="menuitem"
                         className="fmail-more-option"
-                        disabled={message.recall?.state === 'recalled' || message.recall?.state === 'recall_unverified'}
+                        disabled={message.recall?.state === 'recalled'}
                         onClick={() => {
                           setMoreOpen(false);
                           if (onRequestRecall) onRequestRecall(message);
@@ -1099,7 +1099,7 @@ export function Reader({
                         }}
                       >
                         <IconUndoRecall size={13} />
-                        <span>撤回邮件</span>
+                        <span>{message.recall?.state === 'recall_unverified' ? '核验撤回结果' : '撤回邮件'}</span>
                       </button>
                     ) : null}
                     {!isSpam ? (
@@ -1617,7 +1617,15 @@ export function Reader({
                     }}
                   >
                     <IconArchive size={12} />
-                    <span>{archivingAll ? '正在打包…' : `打包下载（${archiveEligibleAttachments.length}）`}</span>
+                    <span>
+                      {archivingAll
+                        ? '正在打包…'
+                        : (() => {
+                          const total = archiveEligibleAttachments.reduce((s, a) => s + (Number.isFinite(Number(a.byteSize)) ? Number(a.byteSize) : 0), 0);
+                          const lbl = formatByteSize(total);
+                          return `打包下载（${archiveEligibleAttachments.length}）${lbl ? ` · ${lbl}` : ''}`;
+                        })()}
+                    </span>
                   </button>
                 ) : null}
               </div>
@@ -1943,6 +1951,8 @@ export function Reader({
           store={store}
           messageId={message.id}
           attachment={lightboxAttachment}
+          attachments={attachments}
+          onSelectAttachment={(nextAtt) => setLightboxAttachment(nextAtt)}
           supportsNativeFileActions={supportsNativeFileActions}
           hostTheme={hostTheme}
           onNotify={onNotify}

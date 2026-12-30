@@ -645,6 +645,8 @@ export interface AttachmentLightboxProps {
   store?: MailSharedStore;
   messageId: string;
   attachment: MailAttachmentMeta | null;
+  attachments?: MailAttachmentMeta[];
+  onSelectAttachment?: (attachment: MailAttachmentMeta) => void;
   supportsNativeFileActions?: boolean;
   hostTheme?: 'light' | 'dark';
   onNotify?: (message: string) => void;
@@ -655,14 +657,17 @@ export interface AttachmentLightboxProps {
 /**
  * On-demand safe attachment preview modal backed strictly by the Host local
  * attachment cache (raster images & PDF up to 100 MB, Office OOXML up to 25 MB,
- * CSV/TSV up to 5 MB, Markdown & UTF-8/GB18030 text up to 2 MB). Fetches bytes
- * or parsed preview JSON ONLY on explicit user click, creates Blob URLs for
- * binary media, and strictly revokes them on close/unmount or attachment change.
+ * CSV/TSV up to 5 MB, Markdown & UTF-8/GB18030 text up to 2 MB, truncated prefix
+ * preview for > 2 MB plain text). Fetches bytes or parsed preview JSON ONLY on
+ * explicit user click, creates Blob URLs for binary media, and strictly revokes
+ * them on close/unmount or attachment change.
  */
 export function AttachmentLightbox({
   store,
   messageId,
   attachment,
+  attachments,
+  onSelectAttachment,
   supportsNativeFileActions = false,
   hostTheme,
   onNotify,
@@ -674,12 +679,14 @@ export function AttachmentLightbox({
   const [zoom, setZoom] = React.useState(100);
   const [loading, setLoading] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
+  const [archivingZip, setArchivingZip] = React.useState(false);
   const [confirmDangerOpen, setConfirmDangerOpen] = React.useState(false);
   const [remoteDeleted, setRemoteDeleted] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [loadingLabel, setLoadingLabel] = React.useState('正在安全加载预览…');
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
   const [textContent, setTextContent] = React.useState<string | null>(null);
+  const [textTruncated, setTextTruncated] = React.useState(false);
   const [docPreview, setDocPreview] = React.useState<AttachmentDocumentPreview | null>(null);
   const [activeSheetIdx, setActiveSheetIdx] = React.useState(0);
 
@@ -713,6 +720,7 @@ export function AttachmentLightbox({
     setZoom(100);
     setErrorText('');
     setTextContent(null);
+    setTextTruncated(false);
     setDocPreview(null);
     setActiveSheetIdx(0);
     setLoadingLabel(attachment.cache?.status === 'ready' ? '正在安全加载预览…' : '正在准备本机附件并解析预览…');
@@ -732,7 +740,7 @@ export function AttachmentLightbox({
       return undefined;
     }
 
-    const previewInfo = classifyAttachmentPreview(attachment);
+    const previewInfo = classifyAttachmentPreview(attachment) as ReturnType<typeof classifyAttachmentPreview> & { truncated?: boolean };
     if (previewInfo.reason === 'exceeds_download_limit') {
       setLoading(false);
       setBlobUrl(null);
@@ -744,6 +752,47 @@ export function AttachmentLightbox({
       setBlobUrl(null);
       setErrorText('该文件体积较大，请保存到本机或使用系统默认应用打开查看。');
       return undefined;
+    }
+
+    // Bounded >2 MB plain-text prefix preview via /preview.
+    if (previewInfo.kind === 'text' && previewInfo.truncated) {
+      const controller = new AbortController();
+      let cancelled = false;
+      const previewPath = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/preview`;
+      setLoading(true);
+      setBlobUrl(null);
+      void (async () => {
+        try {
+          let payload: { ok: true; data: { preview?: { kind?: string; text?: string; truncated?: boolean } } } | { ok: false; status: number; code: string; reason: string };
+          if (store?.apiFetch) {
+            const res = await store.apiFetch<{ preview?: { kind?: string; text?: string; truncated?: boolean } }>(previewPath, { signal: controller.signal });
+            payload = res.ok
+              ? { ok: true, data: res.data }
+              : { ok: false, status: res.status, code: res.code, reason: typeof res.details?.reason === 'string' ? res.details.reason : '' };
+          } else {
+            const raw = await fetch(`/mail/v1${previewPath}`, { credentials: 'same-origin', signal: controller.signal });
+            payload = raw.ok
+              ? { ok: true, data: await raw.json() as { preview?: { kind?: string; text?: string; truncated?: boolean } } }
+              : { ok: false, status: raw.status, code: '', reason: '' };
+          }
+          if (cancelled) return;
+          if (!payload.ok || typeof payload.data?.preview?.text !== 'string') {
+            setErrorText(formatDocumentPreviewError(payload.ok ? 400 : payload.status, payload.ok ? '' : payload.code, payload.ok ? '' : payload.reason));
+            return;
+          }
+          setTextContent(payload.data.preview.text);
+          setTextTruncated(true);
+        } catch (err) {
+          if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
+          setErrorText('加载文本预览失败，请直接下载查看。');
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+      })();
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
     }
 
     // Structured local document previews (DOCX / XLSX / PPTX / CSV / TSV / Markdown).
@@ -905,7 +954,8 @@ export function AttachmentLightbox({
           if (cancelled) return;
           if (buf) {
             if (buf.byteLength > MAX_TEXT_PREVIEW_BYTES) {
-              setErrorText('该文本文件超过 2 MB，请直接下载查看。');
+              setTextContent(decodeTextWithFallback(buf.slice(0, MAX_TEXT_PREVIEW_BYTES)));
+              setTextTruncated(true);
               return;
             }
             setTextContent(decodeTextWithFallback(buf));
@@ -913,7 +963,8 @@ export function AttachmentLightbox({
             const txt = await res.text();
             if (!cancelled) {
               if (txt.length > MAX_TEXT_PREVIEW_BYTES) {
-                setErrorText('该文本文件超过 2 MB，请直接下载查看。');
+                setTextContent(txt.slice(0, MAX_TEXT_PREVIEW_BYTES));
+                setTextTruncated(true);
                 return;
               }
               setTextContent(txt);
@@ -1045,6 +1096,13 @@ export function AttachmentLightbox({
     }
   };
 
+  const archiveEligible = Array.isArray(attachments)
+    ? attachments.filter((att) => classifyAttachmentPreview(att).reason !== 'exceeds_download_limit' && !(att.cache?.status === 'failed' && att.cache?.errorCode === 'NOT_FOUND'))
+    : [];
+  const archiveTotalBytes = archiveEligible.reduce((sum, att) => sum + (Number.isFinite(Number(att.byteSize)) ? Number(att.byteSize) : 0), 0);
+  const archiveTotalLabel = formatPreviewByteSize(archiveTotalBytes);
+  const isOfficeDoc = docPreview?.kind === 'docx' || docPreview?.kind === 'xlsx' || docPreview?.kind === 'pptx';
+
   return (
     <div
       ref={backdropRef}
@@ -1059,20 +1117,21 @@ export function AttachmentLightbox({
       }}
     >
       <div className="fmail-modal fmail-lightbox-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
-        <div className="fmail-modal-head">
-          <div className="fmail-lightbox-title-group">
-            <h3 className="fmail-title fmail-title-brand fmail-lightbox-title" title={displayAttachment.fileName}>
-              <IconPaperclip size={15} />
-              <span>{displayAttachment.fileName}</span>
-            </h3>
-            <span className="fmail-attachment-meta">
-              {[
-                formatPreviewKindLabel(classification?.kind, resolvedMime),
-                sizeLabel,
-              ].filter(Boolean).join(' · ')}
-            </span>
-          </div>
-          <div className="fmail-topbar-right">
+        <div className="fmail-modal-head fmail-modal-head-stack">
+          <div className="fmail-wb-card-head">
+            <div className="fmail-lightbox-title-group">
+              <h3 className="fmail-title fmail-title-brand fmail-lightbox-title" title={displayAttachment.fileName}>
+                <IconPaperclip size={15} />
+                <span>{displayAttachment.fileName}</span>
+              </h3>
+              <span className="fmail-attachment-meta">
+                {[
+                  formatPreviewKindLabel(classification?.kind, resolvedMime),
+                  sizeLabel,
+                ].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+            <div className="fmail-topbar-right">
             {isImage ? (
               <div className="fmail-lightbox-zoom" role="group" aria-label="缩放控制">
                 <button
@@ -1103,6 +1162,29 @@ export function AttachmentLightbox({
                 </button>
               </div>
             ) : null}
+            {archiveEligible.length >= 2 ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-testid="fmail-lightbox-zip-btn"
+                disabled={archivingZip}
+                onClick={() => {
+                  if (archivingZip) return;
+                  setArchivingZip(true);
+                  void downloadAttachmentsArchive({
+                    messageId: displayMessageId,
+                    attachmentIds: archiveEligible.map((a) => a.id),
+                    suggestedName: '邮件附件打包.zip',
+                  }).then((out) => {
+                    if (!out.ok) onNotify?.(out.message);
+                    else onNotify?.(`已打包下载 ${archiveEligible.length} 个附件`);
+                  }).finally(() => setArchivingZip(false));
+                }}
+              >
+                <IconDownload size={13} />
+                <span>{archivingZip ? '打包中…' : `打包导出 ZIP（${archiveEligible.length} 个${archiveTotalLabel ? ` · ${archiveTotalLabel}` : ''}）`}</span>
+              </button>
+            ) : null}
             {nativeAvailable ? (
               <>
                 <button
@@ -1129,16 +1211,39 @@ export function AttachmentLightbox({
               type="button"
               className="fmail-btn fmail-btn-compact"
               disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
-              title={remoteDeleted ? '原附件在云端已删除且本机未缓存' : (exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : undefined)}
+              title={remoteDeleted ? '原附件在云端已删除且本机未缓存' : (exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : '下载原件（上限 2 GB）')}
               onClick={() => void handleDownload()}
             >
               <IconDownload size={13} />
-              <span>{downloading ? '处理中…' : (nativeAvailable ? '另存为' : '下载')}</span>
+              <span>{downloading ? '处理中…' : (nativeAvailable ? '另存为' : '下载原件（上限 2 GB）')}</span>
             </button>
             <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>
-              关闭
+              Esc 关闭
             </button>
+            </div>
           </div>
+          {Array.isArray(attachments) && attachments.length > 1 && onSelectAttachment ? (
+            <div className="fmail-lightbox-tabs" role="tablist" aria-label="切换附件预览" data-testid="fmail-lightbox-tabs">
+              {attachments.map((att) => {
+                const info = classifyAttachmentPreview(att);
+                const blocked = info.reason === 'exceeds_download_limit' || info.reason === 'unsupported_type';
+                const marker = blocked ? '（拦截）' : (info.kind === 'docx' || info.kind === 'xlsx' || info.kind === 'pptx' ? '（只读）' : '');
+                return (
+                  <button
+                    key={att.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={att.id === displayAttachment.id}
+                    className="fmail-workspace-tab"
+                    data-active={att.id === displayAttachment.id ? 'true' : 'false'}
+                    onClick={() => onSelectAttachment(att)}
+                  >
+                    {att.fileName}{marker}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
         {confirmDangerOpen ? (
           <div className="fmail-attachment-danger-confirm" role="alert">
@@ -1158,6 +1263,12 @@ export function AttachmentLightbox({
             className="fmail-lightbox-body"
             data-kind={isPdf ? 'pdf' : (isImage ? 'image' : (isMarkdown ? 'markdown' : (isStructured ? 'document' : 'text')))}
           >
+            {isOfficeDoc ? (
+              <div className="fmail-office-readonly-bar" data-testid="fmail-office-readonly-bar">
+                <span className="fmail-badge" data-tone="ok">本机只读预览{sizeLabel ? ` · ${sizeLabel}` : ''}</span>
+                <span className="fmail-wb-item-meta">免装办公软件 · 仅读取文档文本与表格结构，绝不执行宏与脚本</span>
+              </div>
+            ) : null}
             {loading ? (
               <div className="fmail-empty" role="status">{loadingLabel}</div>
             ) : errorText ? (
@@ -1203,10 +1314,21 @@ export function AttachmentLightbox({
                 referrerPolicy="no-referrer"
               />
             ) : textContent !== null ? (
-              <pre className="fmail-lightbox-text">{textContent}</pre>
+              <>
+                {textTruncated ? (
+                  <div className="fmail-preview-truncation-bar" role="status" data-testid="fmail-text-truncation-bar">
+                    该纯文本超过 2 MB，仅预览前 2 MB 内容；完整内容请点击上方下载原件。
+                  </div>
+                ) : null}
+                <pre className="fmail-lightbox-text">{textContent}</pre>
+              </>
             ) : null}
           </div>
         </div>
+        <footer className="fmail-lightbox-policy-footer" data-testid="fmail-lightbox-policy-footer">
+          <span>图片/PDF/音视频 100 MB、办公文档 25 MB、表格文本 5 MB、纯文本 2 MB、打包 50 个 / 100 MB、下载上限 2 GB；严禁内联打开 SVG / HTML</span>
+          <span>本地缓存管理请前往「设置 → 小原邮件」</span>
+        </footer>
       </div>
     </div>
   );
