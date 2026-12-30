@@ -127,8 +127,20 @@ func loadTarget(directory string) (launchTarget, *diagnostic) {
 		}
 		return target, &targetUnavailable
 	}
+	var schemaProbe struct {
+		Schema *int `json:"schema"`
+	}
+	if json.Unmarshal(registered, &schemaProbe) != nil || schemaProbe.Schema == nil {
+		return target, &targetIncompatible
+	}
+	if *schemaProbe.Schema > registrationSchema {
+		return target, &targetLauncherOutdated
+	}
+	if *schemaProbe.Schema < minRegistrationSchema {
+		return target, &targetOutdated
+	}
 	var record registration
-	if json.Unmarshal(registered, &record) != nil || (record.Schema != 1 && record.Schema != registrationSchema) || record.Session != desktopSession ||
+	if json.Unmarshal(registered, &record) != nil || record.Session != desktopSession ||
 		!filepath.IsAbs(record.ProfileDir) || !filepath.IsAbs(record.Node) {
 		return target, &targetIncompatible
 	}

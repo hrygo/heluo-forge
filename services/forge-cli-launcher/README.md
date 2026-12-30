@@ -34,12 +34,13 @@ heluo-forge client-secret set --issuer URL --client-id ID --method METHOD --ref 
 heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF \
                                   --old-issuer URL --old-client-id ID --old-method METHOD
 heluo-forge --help
-heluo-forge --version
+heluo-forge --version [--json]
 ```
 
+- `heluo-forge --version` 输出启动器代际、应用构建版本（由发布构建通过 `-ldflags "-X main.buildVersion=..."` 注入）及支持的登记 schema 范围（例如 `heluo-forge cli/2 (0.3.2, schema=1..2)`）；附加 `--json` 时输出包含 `launcherGeneration`、`minSchema`、`maxSchema`、`appVersion` 与 `version` 的结构化 JSON。
 - `client-secret set|replace` 从标准输入读取原始 UTF-8 字节。
 - **会话范围**：启动器只解析桌面会话的登记（`desktop.json`，对应 `heluo-desktop` profile）。本机 Web 版已退役，`--session` 在任何位置出现都按用法错误拒绝（退出码 `64`），继承的 `HELUO_IAM_DESKTOP` 不参与选择。登记不可用、绑定失效或在途证据变化时直接报告对应错误码，没有可回退的另一端。
-- **与旧入口、旧启动器的衔接**：子进程固定收到 `HELUO_IAM_DESKTOP=1`。回退到旧版应用时，已登记的启动器可能比它启动的入口新，旧入口靠这个变量选择桌面会话。反过来，尚未被替换的旧启动器会向当前入口传 `--session`，入口返回 `64`，启动器将其报告为 `IAM_CLI_TARGET_INCOMPATIBLE`；安装包版本更新时登记器替换启动器，也可从托盘「修复命令行工具」重新登记。
+- **与旧入口、旧启动器的衔接**：子进程固定收到 `HELUO_IAM_DESKTOP=1`。回退到旧版应用时，已登记的启动器可能比它启动的入口新，旧入口靠这个变量选择桌面会话。若登记 schema 高于当前启动器上限，启动器报告 `IAM_CLI_LAUNCHER_OUTDATED`；若登记 schema 低于下限，报告 `IAM_CLI_TARGET_OUTDATED`；若子进程返回用法退出码 `64`（启动器与内置入口协议不匹配），报告 `IAM_CLI_PROTOCOL_MISMATCH`，均明确引导通过小原 Work 托盘「修复命令行工具」更新，而不误报 `DSH_HOME` 不一致。仅当登记记录与 `DSH_HOME` / profile 路径本身不一致时才报告 `IAM_CLI_TARGET_INCOMPATIBLE`。
 
 ### 环境变量与退出码
 

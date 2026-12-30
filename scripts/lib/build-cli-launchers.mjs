@@ -14,14 +14,20 @@ const TARGETS = [
   { target: 'linux-arm64', goos: 'linux', goarch: 'arm64' },
 ];
 
-export function buildCliLaunchers({ repoRoot, assetsRoot }) {
+const SAFE_BUILD_VERSION = /^[0-9A-Za-z._+-]{1,64}$/u;
+
+export function buildCliLaunchers({ repoRoot, assetsRoot, version }) {
   const cwd = join(repoRoot, 'services', 'forge-cli-launcher');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('HELUO_')));
+  const trimmedVersion = typeof version === 'string' ? version.trim() : '';
+  const ldflags = SAFE_BUILD_VERSION.test(trimmedVersion)
+    ? `-s -w -X main.buildVersion=${trimmedVersion}`
+    : '-s -w';
   for (const { target, goos, goarch } of TARGETS) {
     const output = resolve(assetsRoot, launcherFile(target));
     mkdirSync(dirname(output), { recursive: true });
     try {
-      execFileSync('go', ['build', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', output, '.'], {
+      execFileSync('go', ['build', '-trimpath', '-buildvcs=false', `-ldflags=${ldflags}`, '-o', output, '.'], {
         cwd,
         env: {
           ...env,
@@ -46,12 +52,12 @@ export function buildCliLaunchers({ repoRoot, assetsRoot }) {
 
 const launcherFile = (target) => `installer/cli/${target}/heluo-forge${target === 'win32-x64' ? '.exe' : ''}`;
 
-export function assembleCliAssets({ repoRoot, assetsRoot, enterpriseTarball, buildCliLaunchersImpl = buildCliLaunchers }) {
+export function assembleCliAssets({ repoRoot, assetsRoot, enterpriseTarball, version, buildCliLaunchersImpl = buildCliLaunchers }) {
   const entry = readBundleEntries(enterpriseTarball).find(({ path }) => path === ENTRY_PATH);
   if (entry === undefined) {
     throw Object.assign(new Error('the private enterprise tarball has no bundled IAM CLI entry'), { code: 'CLI_ENTRY_MISSING' });
   }
-  buildCliLaunchersImpl({ repoRoot, assetsRoot });
+  buildCliLaunchersImpl({ repoRoot, assetsRoot, ...(version === undefined ? {} : { version }) });
   const binaries = TARGETS.map(({ target }) => {
     const file = launcherFile(target);
     const bytes = readFileSync(join(assetsRoot, file));

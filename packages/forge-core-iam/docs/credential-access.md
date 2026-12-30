@@ -135,7 +135,7 @@ export async function currentToken() {
 
 用户级命令采用桌面 Host 的凭据目录与命名空间，并核对数据目录和密钥目录是否仍指向回执确认的物理目录。调用方已有的 `HELUO_FORGE_STORE_DIRECTORY`、`HELUO_FORGE_KEYCHAIN_SERVICE` 或 `HELUO_FORGE_KEYCHAIN_ACCOUNT_PREFIX` 若与回执冲突，命令退出 4。更新产品后，以及目录被移动、重建或重新指向时，启动对应 Host 重新确认。直接运行 profile 内脚本的调用方负责传入与 Host 一致的值。Linux 默认使用当前 XDG 目录。
 
-`IAM_CLI_TARGET_UNAVAILABLE` 表示桌面应用的命令行登记或运行时不可用，`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装证据与目标不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。命令只读取凭据库，不写产品数据；执行环境禁止写登记目录（例如 Agent 沙箱只放行工作区内写入）时，启动器不创建登记锁，改按同一组登记、绑定与物理目录证据复核后返回，证据在调用期间变化时仍退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动桌面应用以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
+`IAM_CLI_TARGET_UNAVAILABLE` 表示桌面应用的命令行登记或运行时不可用，`IAM_CLI_LAUNCHER_OUTDATED` 表示启动器版本过旧（登记 schema 高于当前启动器支持上限），`IAM_CLI_TARGET_OUTDATED` 表示桌面应用的命令行登记格式过旧，`IAM_CLI_PROTOCOL_MISMATCH` 表示启动器与当前桌面应用内置入口的协议不匹配（三者均应通过小原 Work 托盘菜单「修复命令行工具」处理，而非排查 `DSH_HOME`），`IAM_CLI_TARGET_INCOMPATIBLE` 表示安装目录/`DSH_HOME` 与命令行登记不一致，`IAM_CLI_BINDING_MISMATCH` 表示 Host 回执缺失、变化或不匹配。上述错误均退出 4。命令只读取凭据库，不写产品数据；执行环境禁止写登记目录（例如 Agent 沙箱只放行工作区内写入）时，启动器不创建登记锁，改按同一组登记、绑定与物理目录证据复核后返回，证据在调用期间变化时仍退出 4。首次挂载、配置变更或更新同一 profile 的企业底座与研发组合后，启动桌面应用以确认绑定。并存时，生效的取票门禁须与当前企业底座随包版本一致。`--json` 时错误以 `error.code` 和 `error.message` 写入 stderr。
 
 `auth token` 失败时 stdout 为空、错误输出到 stderr；调用方应检查退出码。
 
@@ -380,6 +380,10 @@ heluo-forge client-secret replace --issuer https://iam.corp.example \
 | `IAM_CLIENT_SECRET_BINDING_MISMATCH` | 退出码 4（密钥预置） | 引用已绑定其他 issuer、客户端或认证方法 |
 | `IAM_CLIENT_SECRET_PROVISION_FAILED` | 退出码 4（密钥预置） | 密钥输入、登记参数或本机凭据写入失败 |
 | `IAM_CREDENTIAL_PROVISION_FAILED` | 退出码 4（安装器写入交付密钥） | 标准输入为空或本机凭据库写入失败 |
+| `IAM_CLI_LAUNCHER_OUTDATED` | 退出码 4（启动器） | 命令行启动器版本过旧，不支持当前桌面应用的登记 schema，需在托盘「修复命令行工具」 |
+| `IAM_CLI_TARGET_OUTDATED` | 退出码 4（启动器） | 桌面应用的命令行登记格式过旧，需升级应用或在托盘「修复命令行工具」 |
+| `IAM_CLI_PROTOCOL_MISMATCH` | 退出码 4（启动器） | 启动器与桌面应用内置 IAM CLI 入口协议不匹配，需在托盘「修复命令行工具」 |
+| `IAM_CLI_TARGET_INCOMPATIBLE` | 退出码 4（启动器） | 安装目录或 `DSH_HOME` 与命令行登记不一致 |
 
 ---
 

@@ -1952,3 +1952,103 @@ test('first-run skips pnpmStore probe when profile needs rebuild, and overlaps p
   assert.equal((await fxOverlap.shell.outcome).started, true);
   assert.equal(pnpmStartedWhileLoading, true, 'pnpmStore probe overlaps with dynamic-importing the installer');
 });
+
+test('startup CLI failure with a prior registration surfaces a non-blocking notification with direct repair entry', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  const diagnosticLog = join(root, 'first-run.log');
+  mkdirSync(profileDir, { recursive: true });
+  // Simulate an upgrade machine that already had a CLI target registration.
+  writeFileSync(join(profileDir, '.heluo-iam-cli-target.json'), JSON.stringify({ schema: 2, session: 'desktop' }));
+
+  let failRepair = true;
+  let repairCalls = 0;
+  const installer = {
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+    runInit: async () => {
+      pkg.consumeSecret();
+      return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+    },
+    repairCli: async () => {
+      repairCalls += 1;
+      if (failRepair) throw Object.assign(new Error('secret-local-path /fixture/private/locked'), { code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+      return { status: 'registered', session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+    },
+  };
+
+  const fx = world(t, {
+    assets: pkg.directory,
+    markerPath,
+    diagnosticLog,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'),
+    loadInstaller: async () => installer,
+  });
+
+  // Workspace startup is not blocked by the CLI failure.
+  assert.equal((await fx.shell.outcome).started, true);
+  assert.equal(fx.processes.length, 1);
+  assert.equal(fx.messages.length, 0, 'uses non-blocking OS notification rather than modal dialog when supported');
+  assert.equal(fx.notifications.length, 1);
+  assert.equal(fx.notifications[0].shown, true);
+  assert.match(fx.notifications[0].options.title, /命令行工具/u);
+  assert.doesNotMatch(fx.notifications[0].options.body, /\/fixture\/private/u);
+  assert.ok(toldOf(fx, 'cli.unavailable').length >= 1);
+  assert.doesNotMatch(toldOf(fx, 'cli.unavailable')[0], /\/fixture\/private/u);
+  assert.ok(toldOf(fx, 'cli.startup-repair-prompted').length === 1);
+
+  // Clicking the notification triggers direct repair with user feedback.
+  failRepair = false;
+  fx.notifications[0].emit('click');
+  await until(() => fx.messages.length === 1, 'direct repair triggered from startup CLI notification');
+  assert.equal(repairCalls, 2);
+  assert.equal(fx.messages[0].message, '命令行工具可以用了');
+});
+
+test('startup CLI failure with a prior registration falls back to a non-blocking dialog when OS notifications are unsupported', async (t) => {
+  const root = temp(t);
+  const pkg = employeePackage(join(root, 'assets'), { cli: true });
+  const markerPath = join(root, 'first-run.json');
+  const profileDir = join(root, 'profiles', 'heluo-desktop');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, '.heluo-iam-cli-target.json'), JSON.stringify({ schema: 2, session: 'desktop' }));
+
+  let failRepair = true;
+  let repairCalls = 0;
+  const installer = {
+    CAPABILITIES: ['pnpm-from-host', 'iam-cli-registration'],
+    runInit: async () => {
+      pkg.consumeSecret();
+      return { code: 0, result: { ok: true, status: 'installed', cli: { status: 'deferred' } } };
+    },
+    repairCli: async () => {
+      repairCalls += 1;
+      if (failRepair) throw Object.assign(new Error('locked'), { code: 'IAM_CLI_TARGET_UNAVAILABLE' });
+      return { status: 'registered', session: 'desktop', commandPath: join(root, 'bin', 'heluo-forge') };
+    },
+  };
+
+  const fx = world(t, {
+    electron: { notificationsSupported: false },
+    assets: pkg.directory,
+    markerPath,
+    profile: 'heluo-desktop',
+    profileDir,
+    cliNode: join(root, 'app', 'resources', 'node'),
+    answers: [0],
+    loadInstaller: async () => installer,
+  });
+
+  // First call fails during startup -> non-blocking dialog shown; answer 0 ("立即修复") triggers repairCli.
+  failRepair = true;
+  const outcome = await fx.shell.outcome;
+  assert.equal(outcome.started, true);
+  await until(() => fx.messages.length >= 1, 'fallback startup CLI prompt dialog');
+  assert.equal(fx.messages[0].buttons[0], '立即修复');
+  assert.equal(fx.messages[0].buttons[1], '稍后');
+  // Clicking "立即修复" invoked a second repairCli attempt.
+  await until(() => repairCalls === 2, 'repair triggered from fallback dialog');
+});
