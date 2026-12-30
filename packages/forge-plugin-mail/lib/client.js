@@ -9773,6 +9773,7 @@ function MailList({
 }) {
   const listRef = React17.useRef(null);
   const prevSelectedIdRef = React17.useRef(null);
+  const hostContextMenuBindings = typeof useContextMenu === "function" ? useContextMenu() : null;
   const [fallbackMenu, setFallbackMenu] = React17.useState(null);
   React17.useEffect(() => {
     if (!fallbackMenu || typeof document === "undefined") return void 0;
@@ -9863,7 +9864,6 @@ function MailList({
     ] });
   }
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
-  const hostContextMenuBindings = typeof useContextMenu === "function" ? useContextMenu() : null;
   const showReadToggle = supportsReadState && typeof onToggleRead === "function";
   const batchSet = new Set(selectedBatchIds);
   const pageBatchItems = items.slice(0, 50);
@@ -9900,9 +9900,19 @@ function MailList({
               }
             ) }) : null,
             (() => {
-              const baseHandlers = {
+              const useHostContextMenu = !readOnly && typeof hostContextMenuBindings?.getTriggerProps === "function";
+              const commonHandlers = {
                 tabIndex: item.id === tabbableId ? 0 : -1,
-                onClick: () => onSelect(item.id),
+                onClick: () => onSelect(item.id)
+              };
+              const triggerProps = useHostContextMenu ? hostContextMenuBindings.getTriggerProps(
+                () => ({
+                  kind: "forge-mail-message",
+                  value: { item, readOnly, supportsReadState }
+                }),
+                commonHandlers
+              ) : {
+                ...commonHandlers,
                 onContextMenu: (event) => {
                   event.preventDefault();
                   openItemContextMenu(item, { x: event.clientX, y: event.clientY });
@@ -9919,13 +9929,6 @@ function MailList({
                   }
                 }
               };
-              const triggerProps = !readOnly && typeof hostContextMenuBindings?.getTriggerProps === "function" ? hostContextMenuBindings.getTriggerProps(
-                () => ({
-                  kind: "forge-mail-message",
-                  value: { item, readOnly, supportsReadState }
-                }),
-                baseHandlers
-              ) : baseHandlers;
               return /* @__PURE__ */ jsxs(
                 "button",
                 {
@@ -9977,8 +9980,7 @@ function MailList({
                             overflow
                           ] }) : null
                         ] });
-                      })(),
-                      showReadToggle ? /* @__PURE__ */ jsx("span", { className: "fmail-sr-only" }) : null
+                      })()
                     ] })
                   ]
                 }

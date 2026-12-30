@@ -385,13 +385,31 @@ test('MailList binds host provideRoot useContextMenu getTriggerProps when suppli
   const { react } = fakeReact();
   const mod = loadClient(react);
   const capturedTargets = [];
-  const tree = mod.MailList({
-    useContextMenu: () => ({
+  const capturedHandlers = [];
+  let hookCalls = 0;
+  const useContextMenu = () => {
+    hookCalls += 1;
+    return {
       getTriggerProps(targetFactory, handlers) {
         capturedTargets.push(targetFactory());
+        capturedHandlers.push(handlers);
         return { ...handlers, 'data-host-ctx-bound': 'true' };
       },
-    }),
+    };
+  };
+
+  // Empty list must still invoke useContextMenu before any early return (Rules of Hooks).
+  mod.MailList({
+    useContextMenu,
+    items: [],
+    selectedId: null,
+    loading: false,
+    onSelect: () => {},
+  });
+  assert.equal(hookCalls, 1);
+
+  const tree = mod.MailList({
+    useContextMenu,
     items: [
       {
         id: 'm-host',
@@ -412,10 +430,13 @@ test('MailList binds host provideRoot useContextMenu getTriggerProps when suppli
     onSelect: () => {},
   });
 
+  assert.equal(hookCalls, 2);
   assert.equal(capturedTargets.length, 1);
   assert.equal(capturedTargets[0].kind, 'forge-mail-message');
   assert.equal(capturedTargets[0].value.item.id, 'm-host');
   assert.equal(capturedTargets[0].value.supportsReadState, true);
+  assert.equal(capturedHandlers[0].onContextMenu, undefined, 'must not preempt host contextMenu with preventDefault');
+  assert.equal(capturedHandlers[0].onKeyDown, undefined, 'must not preempt host keyboard contextMenu with preventDefault');
 
   const findBound = (node) => {
     if (!node || typeof node !== 'object') return false;
