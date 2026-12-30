@@ -202,7 +202,8 @@ export function MailList({
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
   const showReadToggle = supportsReadState && typeof onToggleRead === 'function';
   const batchSet = new Set(selectedBatchIds);
-  const allPageSelected = items.length > 0 && items.every((item) => batchSet.has(item.id));
+  const pageBatchItems = items.slice(0, 50);
+  const allPageSelected = pageBatchItems.length > 0 && pageBatchItems.every((item) => batchSet.has(item.id));
   const showBatchCheck = typeof onToggleBatchId === 'function';
   const resolvedTotal = typeof totalCount === 'number' && Number.isFinite(totalCount) && totalCount >= items.length
     ? totalCount
@@ -338,7 +339,7 @@ export function MailList({
           <div className="fmail-batch-actions">
             {onSelectAllPage ? (
               <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={onSelectAllPage}>
-                {allPageSelected ? '取消全选' : '本页全选'}
+                {allPageSelected ? '取消全选' : (items.length > 50 ? '全选前 50 封' : '本页全选')}
               </button>
             ) : null}
             <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>

@@ -5512,6 +5512,101 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
       await settle();
     });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-rules-manual-guardrail' })).includes('保留用户手动判级，绝不覆盖'));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 8. MailList >50 items: matches App.tsx 50-item selection cap and toggles button label accurately
+    const items55 = Array.from({ length: 55 }, (_, i) => ({
+      id: `m_${i + 1}`,
+      folderId: '1',
+      subject: `邮件 ${i + 1}`,
+      from: { name: 'Alice', email: addr('alice') },
+      toSummary: '',
+      snippet: '摘要',
+      receivedAt: '2026-12-30T08:00:00.000Z',
+      isRead: true,
+      hasAttachment: false,
+      priority: 'P2',
+      triageState: 'open',
+      replied: false,
+      direction: 'inbound',
+    }));
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.MailList, {
+        items: items55,
+        selectedId: 'm_1',
+        loading: false,
+        onSelect() {},
+        selectedBatchIds: ['m_1'],
+        onToggleBatchId() {},
+        onSelectAllPage() {},
+        onBatchAction() {},
+      }));
+      await settle();
+    });
+    assert.ok(buttonByText(renderer, '全选前 50 封'));
+    await act(async () => {
+      renderer.update(React.createElement(ui.MailList, {
+        items: items55,
+        selectedId: 'm_1',
+        loading: false,
+        onSelect() {},
+        selectedBatchIds: items55.slice(0, 50).map((it) => it.id),
+        onToggleBatchId() {},
+        onSelectAllPage() {},
+        onBatchAction() {},
+      }));
+      await settle();
+    });
+    assert.ok(buttonByText(renderer, '取消全选'));
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 9. BriefingDrawer race guard: slower stale preview response must not overwrite newer window
+    const pendingPreviews = new Map();
+    const raceStore = {
+      getSnapshot: () => appSnap,
+      subscribe: () => () => {},
+      announce() {},
+      apiFetch: (path) => {
+        if (path === '/today') return Promise.resolve({ ok: true, status: 200, data: planState });
+        if (path.startsWith('/briefings?')) return Promise.resolve({ ok: true, status: 200, data: { items: [] } });
+        if (path.startsWith('/briefing-preview?sinceHours=')) {
+          return new Promise((resolve) => { pendingPreviews.set(path, resolve); });
+        }
+        return Promise.resolve({ ok: true, status: 200, data: {} });
+      },
+    };
+    const makePreview = (headline, hours) => ({
+      ok: true,
+      status: 200,
+      data: {
+        mode: 'live', sinceHours: hours, emptyWindow: false, headline,
+        counts: { total: 1, p0: 0, p1: 1, p2: 0 },
+        signals: { risk_count: 0, action_create_count: 0, action_relate_count: 0, action_suggest_count: 0, gap_count: 0 },
+        promotedP2Risks: [], actions: [],
+      },
+    });
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.BriefingDrawer, {
+        open: true,
+        store: raceStore,
+        initialMode: 'briefing',
+        onClose() {},
+        onOpenMessage() {},
+      }));
+      await settle();
+    });
+    await act(async () => { buttonByText(renderer, '近 72 小时').props.onClick(); await settle(); });
+    await act(async () => {
+      pendingPreviews.get('/briefing-preview?sinceHours=72')(makePreview('新 72 小时晨报', 72));
+      await settle();
+    });
+    assert.ok(treeText(renderer.toJSON()).includes('新 72 小时晨报'));
+    await act(async () => {
+      pendingPreviews.get('/briefing-preview?sinceHours=24')(makePreview('旧 24 小时晨报', 24));
+      await settle();
+    });
+    assert.ok(treeText(renderer.toJSON()).includes('新 72 小时晨报'));
+    assert.equal(treeText(renderer.toJSON()).includes('旧 24 小时晨报'), false);
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

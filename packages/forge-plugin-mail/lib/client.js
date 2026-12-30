@@ -2540,43 +2540,54 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
   const backdropRef = React4.useRef(null);
   const drawerRef = React4.useRef(null);
   const closeRef = React4.useRef(null);
+  const historyReqSeqRef = React4.useRef(0);
+  const contentReqSeqRef = React4.useRef(0);
+  const planReqSeqRef = React4.useRef(0);
   const presence = useAnimatedPresence(open, { exitMs: 130, elementRef: backdropRef });
   useModalFocus(open, drawerRef, closeRef, onClose);
   const loadHistory = React4.useCallback(async () => {
+    const seq = ++historyReqSeqRef.current;
     const res = await store.apiFetch("/briefings?limit=20");
+    if (seq !== historyReqSeqRef.current) return;
     if (res.ok) setHistory(res.data.items ?? []);
   }, [store]);
   const loadPreview = React4.useCallback(async (hours) => {
+    const seq = ++contentReqSeqRef.current;
     setLoading(true);
     setErrorText("");
     try {
       const res = await store.apiFetch(`/briefing-preview?sinceHours=${hours}`);
+      if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText("\u751F\u6210\u6668\u62A5\u6458\u8981\u5931\u8D25");
     } finally {
-      setLoading(false);
+      if (seq === contentReqSeqRef.current) setLoading(false);
     }
   }, [store]);
   const loadRun = React4.useCallback(async (runId) => {
+    const seq = ++contentReqSeqRef.current;
     setLoading(true);
     setErrorText("");
     try {
       const res = await store.apiFetch(`/briefings/${encodeURIComponent(runId)}`);
+      if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText("\u52A0\u8F7D\u5386\u53F2\u6668\u62A5\u5931\u8D25");
     } finally {
-      setLoading(false);
+      if (seq === contentReqSeqRef.current) setLoading(false);
     }
   }, [store]);
   const loadTodayPlan = React4.useCallback(async () => {
+    const seq = ++planReqSeqRef.current;
     setLoadingPlan(true);
     try {
       const res = await store.apiFetch("/today");
+      if (seq !== planReqSeqRef.current) return;
       if (res.ok && res.data && typeof res.data.todayDate === "string") {
         setTodayPlan(res.data);
       }
     } finally {
-      setLoadingPlan(false);
+      if (seq === planReqSeqRef.current) setLoadingPlan(false);
     }
   }, [store]);
   React4.useEffect(() => {
@@ -2587,6 +2598,11 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
   }, [initialMode, open]);
   React4.useEffect(() => {
     if (!open) {
+      historyReqSeqRef.current += 1;
+      contentReqSeqRef.current += 1;
+      planReqSeqRef.current += 1;
+      setLoading(false);
+      setLoadingPlan(false);
       setHandoffFeedback(null);
       return;
     }
@@ -2608,6 +2624,8 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
         body: JSON.stringify({ mode: "incremental", sinceHours })
       });
       if (res.ok && res.data.runId) {
+        contentReqSeqRef.current += 1;
+        setLoading(false);
         setData(res.data);
         setSelectedRunId(res.data.runId);
         await loadHistory();
@@ -8481,7 +8499,8 @@ function MailList({
   const tabbableId = items.some((item) => item.id === selectedId) ? selectedId : items[0]?.id ?? null;
   const showReadToggle = supportsReadState && typeof onToggleRead === "function";
   const batchSet = new Set(selectedBatchIds);
-  const allPageSelected = items.length > 0 && items.every((item) => batchSet.has(item.id));
+  const pageBatchItems = items.slice(0, 50);
+  const allPageSelected = pageBatchItems.length > 0 && pageBatchItems.every((item) => batchSet.has(item.id));
   const showBatchCheck = typeof onToggleBatchId === "function";
   const resolvedTotal = typeof totalCount === "number" && Number.isFinite(totalCount) && totalCount >= items.length ? totalCount : null;
   const footerMeta = resolvedTotal !== null ? hasMore ? `\u5DF2\u52A0\u8F7D ${items.length} / \u5171 ${resolvedTotal} \u5C01` : `\u5DF2\u663E\u793A\u5168\u90E8 ${resolvedTotal} \u5C01` : hasMore ? `\u5DF2\u52A0\u8F7D ${items.length} \u5C01` : `\u5DF2\u663E\u793A\u5168\u90E8 ${items.length} \u5C01`;
@@ -8601,7 +8620,7 @@ function MailList({
         " \u5C01"
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
-        onSelectAllPage ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: batchBusy, onClick: onSelectAllPage, children: allPageSelected ? "\u53D6\u6D88\u5168\u9009" : "\u672C\u9875\u5168\u9009" }) : null,
+        onSelectAllPage ? /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: batchBusy, onClick: onSelectAllPage, children: allPageSelected ? "\u53D6\u6D88\u5168\u9009" : items.length > 50 ? "\u5168\u9009\u524D 50 \u5C01" : "\u672C\u9875\u5168\u9009" }) : null,
         /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: batchBusy, onClick: () => onBatchAction("mark_read"), children: "\u5DF2\u8BFB" }),
         /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: batchBusy, onClick: () => onBatchAction("mark_unread"), children: "\u672A\u8BFB" }),
         /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: batchBusy, onClick: () => onBatchAction("triage_done"), children: "\u5DF2\u5B8C\u6210" }),

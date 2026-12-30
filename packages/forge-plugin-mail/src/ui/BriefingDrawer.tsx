@@ -218,48 +218,59 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const historyReqSeqRef = React.useRef(0);
+  const contentReqSeqRef = React.useRef(0);
+  const planReqSeqRef = React.useRef(0);
   const presence = useAnimatedPresence(open, { exitMs: 130, elementRef: backdropRef });
 
   useModalFocus(open, drawerRef, closeRef, onClose);
 
   const loadHistory = React.useCallback(async () => {
+    const seq = ++historyReqSeqRef.current;
     const res = await store.apiFetch<{ items: BriefingHistoryItem[] }>('/briefings?limit=20');
+    if (seq !== historyReqSeqRef.current) return;
     if (res.ok) setHistory(res.data.items ?? []);
   }, [store]);
 
   const loadPreview = React.useCallback(async (hours: number) => {
+    const seq = ++contentReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<BriefingPreview>(`/briefing-preview?sinceHours=${hours}`);
+      if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText('生成晨报摘要失败');
     } finally {
-      setLoading(false);
+      if (seq === contentReqSeqRef.current) setLoading(false);
     }
   }, [store]);
 
   const loadRun = React.useCallback(async (runId: string) => {
+    const seq = ++contentReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<BriefingPreview>(`/briefings/${encodeURIComponent(runId)}`);
+      if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText('加载历史晨报失败');
     } finally {
-      setLoading(false);
+      if (seq === contentReqSeqRef.current) setLoading(false);
     }
   }, [store]);
 
   const loadTodayPlan = React.useCallback(async () => {
+    const seq = ++planReqSeqRef.current;
     setLoadingPlan(true);
     try {
       const res = await store.apiFetch<TodayPlanSnapshot>('/today');
+      if (seq !== planReqSeqRef.current) return;
       if (res.ok && res.data && typeof res.data.todayDate === 'string') {
         setTodayPlan(res.data);
       }
     } finally {
-      setLoadingPlan(false);
+      if (seq === planReqSeqRef.current) setLoadingPlan(false);
     }
   }, [store]);
 
@@ -272,6 +283,11 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
 
   React.useEffect(() => {
     if (!open) {
+      historyReqSeqRef.current += 1;
+      contentReqSeqRef.current += 1;
+      planReqSeqRef.current += 1;
+      setLoading(false);
+      setLoadingPlan(false);
       setHandoffFeedback(null);
       return;
     }
@@ -296,6 +312,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
         body: JSON.stringify({ mode: 'incremental', sinceHours }),
       });
       if (res.ok && res.data.runId) {
+        contentReqSeqRef.current += 1;
+        setLoading(false);
         setData(res.data);
         setSelectedRunId(res.data.runId);
         await loadHistory();
