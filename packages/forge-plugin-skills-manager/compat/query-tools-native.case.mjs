@@ -44,22 +44,21 @@ try {
   const ours = () => ctx.tools.definitions().map(definition => definition.name).filter(name => QUERY_TOOL_NAMES.includes(name)).sort();
   const fiber = ctx.plugin(queryTools);
   await fiber.await();
-  assert.deepEqual(ours(), ["skills_detail", "skills_search"], "both tools are visible in the global view of the real registry");
+  assert.deepEqual(ours(), ["skills_search"], "the single read-only query tool is visible in the global view of the real registry");
   for (const schema of ctx.tools.schemas().filter(item => QUERY_TOOL_NAMES.includes(item.name))) {
     assert.deepEqual(Object.keys(schema).sort(), ["description", "name", "parameters"], "the model sees only the allowlisted schema fields");
   }
   const search = ctx.tools.get("skills_search");
-  const detail = ctx.tools.get("skills_detail");
-  for (const definition of [search, detail]) assert.doesNotThrow(() => assertSupportedJsonSchema(definition.output.schema), "the host accepts the declared output schema");
+  assert.doesNotThrow(() => assertSupportedJsonSchema(search.output.schema), "the host accepts the declared output schema");
 
   const signal = new AbortController().signal;
   const outcomes = [
     await search.execute({}, { signal }),
     await search.execute({ scope: "enterprise" }, { signal }),
     await search.execute({ query: "missing" }, { signal }),
-    await detail.execute({ name: "synthetic-skill" }, { signal }),
-    await detail.execute({ name: "synthetic-skill", source: "enterprise", version: "1.0.0" }, { signal }),
-    await detail.execute({ name: "../escape" }, { signal }),
+    await search.execute({ mode: "detail", name: "synthetic-skill" }, { signal }),
+    await search.execute({ mode: "detail", name: "synthetic-skill", source: "enterprise", version: "1.0.0" }, { signal }),
+    await search.execute({ mode: "detail", name: "../escape" }, { signal }),
   ];
   for (const outcome of outcomes) assert.deepEqual(validateJsonSchemaValue(search.output.schema, outcome), [], "every canonical value passes the host validator");
   assert.equal(outcomes[0].scopes[0].items[0].name, "synthetic-skill");
@@ -71,14 +70,14 @@ try {
 
   await fiber.dispose();
   await fiber.await();
-  assert.deepEqual(ours(), [], "disposal unregisters both tools from the real registry");
+  assert.deepEqual(ours(), [], "disposal unregisters the query tool from the real registry");
 
-  // The real registry rejects a duplicate name; the tool registered before the collision is released.
-  const releaseForeign = ctx.tools.register({ name: "skills_detail", description: "foreign", parameters: { type: "object", properties: {} }, output: { schema: { type: "object" }, render: () => [] }, execute: async () => ({}) });
+  // The real registry rejects a duplicate name and leaves only the foreign registration.
+  const releaseForeign = ctx.tools.register({ name: "skills_search", description: "foreign", parameters: { type: "object", properties: {} }, output: { schema: { type: "object" }, render: () => [] }, execute: async () => ({}) });
   const conflict = ctx.plugin(queryTools);
   await assert.rejects(conflict.await());
   await conflict.dispose();
-  assert.deepEqual(ours(), ["skills_detail"], "only the foreign registration remains");
+  assert.deepEqual(ours(), ["skills_search"], "only the foreign registration remains");
   releaseForeign();
   assert.deepEqual(ours(), []);
 } finally {

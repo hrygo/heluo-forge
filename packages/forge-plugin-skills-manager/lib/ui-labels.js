@@ -12,9 +12,18 @@ function uiLabel(key) {
   if (!found) throw new Error(`unknown interface location: ${key}`);
   return `\u300C${found.zh}\u300D(${found.en})`;
 }
-const UI_LABEL_RULE = "When you point the user to the interface, use these labels exactly as written, in the language of the conversation (Chinese labels such as \u300C\u6280\u80FD\u7BA1\u7406\u300D and \u300C\u53D1\u73B0\u6280\u80FD\u300D in a Chinese conversation); never translate, rename or invent page or tab names.";
+function uiLocation(...tabs) {
+  if (tabs.length === 0) return uiLabel("page");
+  return `${uiLabel("page")} \u203A ${tabs.map(uiLabel).join(" / ")}`;
+}
+function uiLocationOfScope(scope) {
+  return uiLocation(scope === "project" ? "project" : "global");
+}
+const UI_LABEL_RULE = "For UI labels, output only one language (Chinese: \u300C\u2026\u300D only, drop English in parentheses; English: English only); never invent labels or write them into files/SKILL.md unless asked.";
 export {
   UI_LABEL_RULE,
   UI_LOCATIONS,
-  uiLabel
+  uiLabel,
+  uiLocation,
+  uiLocationOfScope
 };

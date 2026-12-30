@@ -4240,11 +4240,11 @@ try {
 } finally {
   fs.realpath = originRealpath;
 }
-// 对话内仅注册只读查询工具（需求确认 2026-12-01）与经 userQuestions 确认的受控写操作工具（需求确认 2026-12-08）；create_skill、永久删除等工具不得出现。
+// 对话内仅注册单一只读查询工具 skills_search（2026-12-28 #1323 方案 A 收敛）；不注册写工具、create_skill 或永久删除工具。
 eq(
   registeredTools.map((tool) => tool.name).sort().join(","),
-  "skills_detail,skills_install,skills_search,skills_toggle,skills_uninstall,skills_update",
-  "manager registers only the two read-only query tools and four confirmed action tools, never create_skill or permanent delete",
+  "skills_search",
+  "manager registers only the single read-only query tool skills_search, never write tools, create_skill, or permanent delete",
 );
 
 

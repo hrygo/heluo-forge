@@ -7,7 +7,7 @@ Manage local Agent Skills in one place, and discover, download and install skill
 - **Local skills**: Browse global and project skills by source; create, import, enable, disable and categorize; restore deleted skills from `Trash`.
 - **Enterprise skills library** (`Discover skills` tab): Search the shared enterprise library and download complete resources to global scope or a registered project.
 - **Git skill repositories** (`Skill repositories` tab): Subscribe to public Git repositories and fetch skills on demand, with update, rollback and uninstall.
-- **Skills in chat**: Query skills from a conversation; install, toggle, uninstall and update run only after approval on a confirmation card.
+- **Skills in chat**: Search skills and read skill details in read-only mode, then jump straight to the matching tab from the card below the answer to install, toggle, update, or uninstall.
 
 ## Usage
 

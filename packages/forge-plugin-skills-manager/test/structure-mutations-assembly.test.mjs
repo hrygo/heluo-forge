@@ -15,13 +15,6 @@ for (const [title, file, mutate, expected] of [
   ['query tools import the local axis', 'query-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
   ['inventory reader installed outside the entry', 'http.ts', text => text + '\nimport { installSkillInventory } from "./providers.js"; installSkillInventory(ctx, read);'],
   ['query tools installed outside the entry', 'http.ts', text => text + '\nimport { installQueryTools } from "./query-tools.js"; installQueryTools(ctx, {});'],
-  ['action tools import the local axis', 'action-tools.ts', text => text + '\nimport { setSkillEnabled } from "./core.js";'],
-  ['action tools installed outside the entry', 'http.ts', text => text + '\nimport { installActionTools } from "./action-tools.js"; installActionTools(ctx, {});'],
-  ['routes installed before action tools', 'index.ts', text => {
-    const actions = text.match(/ installActionTools\(ctx,[^\n]*\n/)[0];
-    const http = text.match(/ installHttp\(ctx,[^\n]*\n/)[0];
-    return text.replace(http, '@@HTTP@@').replace(actions, http).replace('@@HTTP@@', actions);
-  }],
   ['manager navigation state declared in the pure section', 'client.ts', text => text.replace('const managerNavigation = createManagerNavigation();', '').replace('/*! §2', 'const managerNavigation = createManagerNavigation();\n/*! §2'), /client symbol managerNavigation outside its section/],
   ['pure section plans navigation', 'client.ts', text => text.replace('/*! §2', 'var plannedOnce = navigationPlan(null);\n/*! §2'), /client layer §1 .* §3 navigationPlan/],
   ['pure section expands groups', 'client.ts', text => text.replace('/*! §2', 'var keysOnce = locateExpansionKeys("user", "", "", "", []);\n/*! §2'), /client layer §1 .* §3 locateExpansionKeys/],

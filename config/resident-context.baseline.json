@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "estimatorVersion": "weighted-v1",
-  "generatedAt": "2026-12-26T08:16:31.607Z",
+  "generatedAt": "2026-12-28T03:46:58.453Z",
   "pendingMigrationPackages": [],
   "toolPackages": {
     "forge-core-policy": {
@@ -322,44 +322,14 @@
       ]
     },
     "forge-plugin-skills-manager": {
-      "totalTokens": 3228,
-      "manifestHash": "8002b7082a18194bc8f7aabb05f51b29e27438c39b440c4b8a5a82a1b33047f5",
+      "totalTokens": 497,
+      "manifestHash": "97ef7c3c6848b94439f0a3f224067be1f4d60458ff07b2aca5eb96d0dec9af4d",
       "items": [
         {
           "id": "skills_search",
-          "tokens": 773,
-          "schemaHash": "03ade99081aef7e8e0751e94a297b4d5559b8fb3c4f0b6357cbd84316bd1a703",
+          "tokens": 497,
+          "schemaHash": "85e2b263f5b89f207f314db7488d1d9406d58dafe85b66725109a4379ed2dd17",
           "sourceFile": "packages/forge-plugin-skills-manager/src/query-tools.ts"
-        },
-        {
-          "id": "skills_detail",
-          "tokens": 567,
-          "schemaHash": "b0781f94f92ce59560124e0b9c2838fb82d9d15e9ea11b0c037b440ea1d8f6b4",
-          "sourceFile": "packages/forge-plugin-skills-manager/src/query-tools.ts"
-        },
-        {
-          "id": "skills_install",
-          "tokens": 639,
-          "schemaHash": "6a99d04aeb47090a39965d3b2aed1fdf830ce75ca08704951dae47f40a47357b",
-          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
-        },
-        {
-          "id": "skills_toggle",
-          "tokens": 328,
-          "schemaHash": "1fa6b51a47b01f822c7a4c6139cf018804a7e95ae611bee2419296766f061b2b",
-          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
-        },
-        {
-          "id": "skills_uninstall",
-          "tokens": 331,
-          "schemaHash": "838faa767072059f0671d29c425b2c5a7d1a22f27640a8cf6c8f01728464c56f",
-          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
-        },
-        {
-          "id": "skills_update",
-          "tokens": 590,
-          "schemaHash": "9a325577f3ba3934956e76ab7f89c508677de8bda5795f5ec7d89078185b9d5b",
-          "sourceFile": "packages/forge-plugin-skills-manager/src/action-tools.ts"
         }
       ]
     },
@@ -460,14 +430,14 @@
   },
   "profiles": {
     "office": {
-      "toolsTokens": 10996,
+      "toolsTokens": 8265,
       "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 11264
+      "staticTotalTokens": 8533
     },
     "dev": {
-      "toolsTokens": 10996,
+      "toolsTokens": 8265,
       "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 11264
+      "staticTotalTokens": 8533
     }
   }
 }

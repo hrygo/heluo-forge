@@ -1,12 +1,39 @@
-// 模型可见文案里的界面名称判据：英文名必须以「中文名」(英文名) 的形式出现，且两种名称都与客户端词条逐字一致。
+// 模型可见文案里的界面名称判据：
+// 1. 常驻 Tool Schema 不得出现任何中英文界面名称与 UI_LABEL_RULE（放行小写通用业务词汇，如 global / project）；
+// 2. 工具结果中的英文界面名必须以「中文名」(英文名) 的形式出现，且两种名称都与客户端词条逐字一致。
 import { readFile } from 'node:fs/promises';
-import { UI_LOCATIONS } from '../../lib/ui-labels.js';
+import { UI_LABEL_RULE, UI_LOCATIONS } from '../../lib/ui-labels.js';
+
+/** 对话工具常驻 Schema JSON 字符数上限（与宿主 ctx.tools.schemas() 暴露字段同口径）；超限时先精简说明，不要直接调高上限。 */
+export const MAX_CHAT_TOOLS_SCHEMA_CHARS = 2000;
 
 /** 工具定义里模型可见的全部文字：工具描述与各参数描述。 */
 export const modelFacingText = tool => [
   tool.description,
   ...Object.values(tool.parameters?.properties ?? {}).map(property => property?.description ?? ''),
 ].filter(Boolean).join('\n');
+
+/** 与宿主 ctx.tools.schemas() 一致的常驻 Schema 字符数统计口径。 */
+export const schemaJsonLength = tools =>
+  tools.reduce((sum, tool) => sum + JSON.stringify({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+  }).length, 0);
+
+/**
+ * 常驻 Tool Schema 零词条违规项：检查 6 个中文名称、区分大小写的 6 个英文界面名以及 UI_LABEL_RULE 原文。
+ * 明确放行小写通用词（例如 local / enterprise / git）。
+ */
+export function schemaUiViolations(text) {
+  const hits = [];
+  for (const { zh, en } of UI_LOCATIONS) {
+    if (text.includes(zh)) hits.push(zh);
+    if (text.includes(en)) hits.push(en);
+  }
+  if (text.includes(UI_LABEL_RULE)) hits.push('UI_LABEL_RULE');
+  return hits;
+}
 
 const escapeRe = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

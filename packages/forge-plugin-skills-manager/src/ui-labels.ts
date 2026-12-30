@@ -20,6 +20,8 @@ export const UI_LOCATIONS: readonly UiLocation[] = Object.freeze([
   location({ key: "trash", kind: "tab", zh: "回收站", en: "Trash" }),
 ]);
 
+export type UiTabKey = Exclude<UiLocation["key"], "page">;
+
 /** 形如「技能管理」(Skills Manager) 的双语名称。 */
 export function uiLabel(key: UiLocation["key"]): string {
   const found = UI_LOCATIONS.find(item => item.key === key);
@@ -27,5 +29,20 @@ export function uiLabel(key: UiLocation["key"]): string {
   return `「${found.zh}」(${found.en})`;
 }
 
-/** 指引用户前往界面时的用词规则，随工具描述与每次成功查询返回。 */
-export const UI_LABEL_RULE = "When you point the user to the interface, use these labels exactly as written, in the language of the conversation (Chinese labels such as 「技能管理」 and 「发现技能」 in a Chinese conversation); never translate, rename or invent page or tab names.";
+/** 构造工具结果中的界面位置字段，例如「技能管理」(Skills Manager) › 「发现技能」(Discover skills)。 */
+export function uiLocation(...tabs: readonly UiTabKey[]): string {
+  if (tabs.length === 0) return uiLabel("page");
+  return `${uiLabel("page")} › ${tabs.map(uiLabel).join(" / ")}`;
+}
+
+/**
+ * 一份技能副本在界面上的位置，也是「副本显示在哪个页签」的唯一判定：
+ * 项目副本在「项目技能」，其余副本（DSH 全局、其他 Agent 与预设来源）都在「全局技能」。
+ * 入参取副本的 scope（"user" 与 "global" 同义），只区分是否为 "project"。
+ */
+export function uiLocationOfScope(scope: string | null | undefined): string {
+  return uiLocation(scope === "project" ? "project" : "global");
+}
+
+/** 指引用户前往界面时的用词规则，仅随 skills_search 检索结果返回，不进入常驻工具 Schema。 */
+export const UI_LABEL_RULE = "For UI labels, output only one language (Chinese: 「…」 only, drop English in parentheses; English: English only); never invent labels or write them into files/SKILL.md unless asked.";

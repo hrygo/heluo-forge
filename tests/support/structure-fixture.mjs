@@ -20,7 +20,7 @@ export function fixture() {
   return {
     'index.ts': 'export function apply() {}',
     'core.ts': 'import { createManagerStateStore } from "./manager-state.js"; const managerState = createManagerStateStore();',
-    'installations.ts': '', 'nacos.ts': '', 'git-repos.ts': '', 'providers.ts': '', 'http.ts': '', 'action-tools.ts': '',
+    'installations.ts': '', 'nacos.ts': '', 'git-repos.ts': '', 'providers.ts': '', 'http.ts': '',
     'manager-state.ts': 'export function createManagerStateStore() { return { update() {} }; }',
     'install-operations.ts': 'export function createInstallOperations() { return { enqueue() {} }; } export const operationLimit = 32;',
     'client-operations.ts': 'export function createClientOperations(send) { return { request: send }; }',
@@ -29,7 +29,6 @@ export function fixture() {
       export function failureDetails(payload) { return payload.details; }
       export function isConfirmedRejection(payload) { return payload.details.outcome === "rejected"; }
       export function decodeOperationOutcome(payload) { const details = readApiFailure(payload); return { details }; }`,
-    'upgrade-confirm.ts': '',
     'nacos-ui.ts': 'export function createNacosUI() { return {}; }',
     'nacos-detail.ts': '', 'nacos-styles.ts': '',
     'git-repos-ui.ts': 'export function createGitReposUI() { return {}; }',
