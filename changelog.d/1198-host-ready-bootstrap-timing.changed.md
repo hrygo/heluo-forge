@@ -1,0 +1,1 @@
+- 启动日志 `startup.timing` 新增 `hostProcessInitMs` 与 `hostHookSetupMs`，拆分 Host 子进程冷启与引导钩子耗时，便于进一步定位 Windows 下 `hostReadyMs` 瓶颈（#1198）。

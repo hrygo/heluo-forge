@@ -15,9 +15,16 @@ function send(peer, fields) {
   } catch { /* The other process may already have closed its IPC channel. */ }
 }
 
-export function reportHostStartup(ipc, hostModuleLoadUs) {
+export function reportHostStartup(ipc, hostModuleLoadUs, extra = {}) {
   const compileCacheEnabled = Boolean(getCompileCacheDir());
-  send(ipc, { type: 'module-loaded', compileCacheEnabled, hostModuleLoadUs });
+  const fields = { type: 'module-loaded', compileCacheEnabled, hostModuleLoadUs };
+  if (Number.isSafeInteger(extra?.hostProcessInitMs) && extra.hostProcessInitMs >= 0) {
+    fields.hostProcessInitMs = extra.hostProcessInitMs;
+  }
+  if (Number.isSafeInteger(extra?.hostHookSetupMs) && extra.hostHookSetupMs >= 0) {
+    fields.hostHookSetupMs = extra.hostHookSetupMs;
+  }
+  send(ipc, fields);
   return compileCacheEnabled;
 }
 
@@ -28,10 +35,15 @@ export function observeHostStartup(child, onLoaded, onFlush) {
   }
   function receive(message) {
     if (message?.channel !== CACHE_CHANNEL) return;
-    const { type, compileCacheEnabled, hostModuleLoadUs, status, cacheFlushMs } = message;
+    const { type, compileCacheEnabled, hostModuleLoadUs, hostProcessInitMs, hostHookSetupMs, status, cacheFlushMs } = message;
     if (type === 'module-loaded' && onLoaded && typeof compileCacheEnabled === 'boolean'
         && Number.isSafeInteger(hostModuleLoadUs) && hostModuleLoadUs >= 0) {
-      onLoaded({ compileCacheEnabled, hostModuleLoadMs: hostModuleLoadUs / 1000 });
+      onLoaded({
+        compileCacheEnabled,
+        hostModuleLoadMs: hostModuleLoadUs / 1000,
+        ...(Number.isSafeInteger(hostProcessInitMs) && hostProcessInitMs >= 0 ? { hostProcessInitMs } : {}),
+        ...(Number.isSafeInteger(hostHookSetupMs) && hostHookSetupMs >= 0 ? { hostHookSetupMs } : {}),
+      });
       onLoaded = null;
       if (!compileCacheEnabled) onFlush = null;
     } else if (type === 'cache-flushed' && onFlush && (status === 'ok' || status === 'failed')

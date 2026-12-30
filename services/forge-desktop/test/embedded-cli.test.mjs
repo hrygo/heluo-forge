@@ -120,6 +120,8 @@ test('only the IPC workspace Host reports the entry import duration and actual c
   assert.equal(sent[0].type, 'module-loaded');
   assert.equal(typeof sent[0].compileCacheEnabled, 'boolean');
   assert.ok(Number.isSafeInteger(sent[0].hostModuleLoadUs) && sent[0].hostModuleLoadUs >= 0);
+  assert.ok(Number.isSafeInteger(sent[0].hostProcessInitMs) && sent[0].hostProcessInitMs >= 0);
+  assert.ok(Number.isSafeInteger(sent[0].hostHookSetupMs) && sent[0].hostHookSetupMs >= 0);
 });
 
 test('反向：dsh 入口加载失败或不提供命令行入口时拒绝；dsh 自己的失败原样上抛，不被改写', async () => {
