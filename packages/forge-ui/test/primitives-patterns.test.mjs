@@ -127,11 +127,12 @@ test('enterprise patterns satisfy S1-S6 contracts, honest counts, C3 confirmer, 
     ),
   );
 
-  // P1 banner arbitrates ahead of P3 and renders +1 queue switcher.
+  // P1 banner arbitrates ahead of P3 and renders +1 ▾ queue switcher.
   assert.match(shellHtml, /^<div class="fui-shell demo-shell" data-fui-scope=""><header class="fui-topbar">/);
   assert.match(shellHtml, /data-level="p1" role="alert"/);
   assert.match(shellHtml, /企业会话需重新验证/);
-  assert.match(shellHtml, /\+1/);
+  assert.match(shellHtml, /\+1 ▾/);
+  assert.match(shellHtml, /aria-expanded="false"/);
   // Honest counts: 0 with hideWhenZero is omitted; null renders 数量未知 instead of 0.
   assert.equal(shellHtml.includes('空指标'), false);
   assert.ok(shellHtml.includes('数量未知'));

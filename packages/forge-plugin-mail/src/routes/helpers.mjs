@@ -128,18 +128,36 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
   const priorityUnread = Number(prioRow?.count ?? 0);
   const outstandingCommitments = listCommitments(db, { accountId, status: 'outstanding', nowMs }).length;
   const topJob = db.prepare(
-    `SELECT job_id AS id, draft_id AS draftId, state, cancel_before AS cancelBefore, updated_at AS updatedAt
-     FROM mail_send_job
-     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
+    `SELECT j.job_id AS id, j.draft_id AS draftId, j.state, j.cancel_before AS cancelBefore,
+            j.updated_at AS updatedAt, d.to_json AS draftToJson, d.subject AS draftSubject
+     FROM mail_send_job j
+     LEFT JOIN mail_draft d ON d.account_id = j.account_id AND d.draft_id = j.draft_id
+     WHERE j.account_id = ? AND j.state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
      ORDER BY
-       CASE state
+       CASE j.state
          WHEN 'pending_undo' THEN 0
          WHEN 'sent_unknown' THEN 1
          ELSE 2
        END,
-       updated_at DESC
+       j.updated_at DESC
      LIMIT 1`,
   ).get(accountId) ?? null;
+  const settingsRow = db.prepare(
+    'SELECT undo_delay_ms AS undoDelayMs FROM mail_settings WHERE account_id = ?',
+  ).get(accountId);
+  const undoWindowMs = Math.max(1000, Math.min(10_000, Number(settingsRow?.undoDelayMs ?? 4500) || 4500));
+  let recipientSummary = '';
+  if (topJob?.draftToJson) {
+    try {
+      const parsedTo = JSON.parse(String(topJob.draftToJson));
+      if (Array.isArray(parsedTo) && parsedTo.length > 0) {
+        const first = parsedTo[0];
+        recipientSummary = String(first?.name || first?.email || first?.address || '').trim();
+      }
+    } catch {
+      recipientSummary = '';
+    }
+  }
   const topConf = db.prepare(
     `SELECT confirmation_id AS id, draft_id AS draftId, state, created_at AS updatedAt
      FROM mail_send_confirmation
@@ -162,6 +180,8 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
       state: topJob.state,
       label: JOB_LABELS[topJob.state] ?? '发送处理中',
       cancelBefore: topJob.cancelBefore ?? null,
+      recipientSummary: recipientSummary || null,
+      undoWindowMs,
     };
   } else if (topConf) {
     relayBanner = {
@@ -171,6 +191,8 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
       state: topConf.state,
       label: '待确认发送',
       cancelBefore: null,
+      recipientSummary: null,
+      undoWindowMs: null,
     };
   }
   return { priorityUnread, outstandingCommitments, relayBanner };

@@ -82,6 +82,17 @@ export interface RelayBannerSnapshot {
   state: string;
   label: string;
   cancelBefore: string | null;
+  recipientSummary?: string | null;
+  undoWindowMs?: number | null;
+}
+
+export interface MailToastItem {
+  id: string;
+  kind: 'info' | 'sync' | 'undo';
+  message: string;
+  actionLabel?: string;
+  expiresAt?: number | null;
+  onAction?: () => void;
 }
 
 export interface QuickSummarySnapshot {
@@ -673,6 +684,8 @@ export interface MailStoreSnapshot {
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
   statusNonce?: number;
+  toastItem?: MailToastItem | null;
+  syncInFlight?: boolean;
   quickOverlayOpen?: boolean;
   pendingNavigation?: MailPendingNavigation | null;
   priorityUnreadCount?: number;
@@ -738,6 +751,8 @@ export interface MailSharedStore {
   startAuth(revalidate?: boolean): Promise<void>;
   cancelAuth(): Promise<void>;
   announce(message: string): void;
+  showToast?(item: Omit<MailToastItem, 'id'> | null): void;
+  setSyncInFlight?(inFlight: boolean): void;
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
   setActiveDraftCount?(count: number): void;

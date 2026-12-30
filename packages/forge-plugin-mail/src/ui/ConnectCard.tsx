@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { IconAlertTriangle, IconInfo, IconLock, IconMail, IconShieldCheck, IconWifiOff, IconXCircle } from './icons.tsx';
+import { IconAlertTriangle, IconInfo, IconLock, IconMail, IconShieldCheck, IconWifiOff, IconXCircle, TrustVerifyIllustration } from './icons.tsx';
 import { authCopyFor, type AuthSnapshot } from './types.ts';
 
 export interface ConnectCardProps {
@@ -253,6 +253,7 @@ export function ConnectCard({
 
         {showTrustFooter && !isAuthorizing ? (
           <footer className="fmail-auth-trust" aria-label="安全说明">
+            <TrustVerifyIllustration size={28} className="fmail-auth-trust-spot" />
             <div className="fmail-auth-trust-row">
               <span className="fmail-auth-trust-icon">
                 <IconShieldCheck size={14} />

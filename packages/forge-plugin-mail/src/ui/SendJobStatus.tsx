@@ -158,7 +158,7 @@ export function SendJobStatus({
   React.useEffect(() => {
     const hasPending = jobs.some((j) => j.state === 'pending_undo');
     if (!hasPending) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    const timer = window.setInterval(() => setNow(Date.now()), 100);
     return () => window.clearInterval(timer);
   }, [jobs]);
 
@@ -327,8 +327,9 @@ export function SendJobStatus({
         const cancelMs = job.cancelBefore ? Date.parse(job.cancelBefore) : NaN;
         const canCancel = job.state === 'pending_undo' && Number.isFinite(cancelMs) && now < cancelMs;
         const remainMs = canCancel ? Math.max(0, cancelMs - now) : 0;
-        const remainSec = canCancel ? Math.max(1, Math.ceil(remainMs / 1000)) : 0;
         const totalUndoMs = undoDurationRef.current.get(job.id) ?? 4500;
+        const remainSec = canCancel ? (remainMs / 1000).toFixed(1) : '0.0';
+        const totalSec = (totalUndoMs / 1000).toFixed(1);
         const progressPct = canCancel ? Math.max(0, Math.min(100, (remainMs / totalUndoMs) * 100)) : 0;
         const canDismiss = DISMISSIBLE_STATES.has(job.state);
         const canReedit = ((job.state === 'cancelled' && job.errorCode !== 'MANUAL_DISCARD') || job.state === 'expired_unsent')
@@ -361,7 +362,7 @@ export function SendJobStatus({
             <span className="fmail-job-copy">
               <span>
                 {isSubmittingAfterUndo ? '正在提交发送…' : sendJobDisplayLabel(job)}
-                {canCancel ? <span aria-live="off">（剩余 {remainSec} 秒）</span> : null}
+                {canCancel ? <span aria-live="off"> · 剩余 {remainSec} / {totalSec} 秒</span> : null}
               </span>
               {job.subject ? <span className="fmail-job-subject">「{job.subject}」</span> : null}
               {failureHint ? <span className="fmail-job-hint">{failureHint}</span> : null}
@@ -375,7 +376,7 @@ export function SendJobStatus({
                   disabled={busyId === job.id}
                   onClick={() => void handleCancel(job)}
                 >
-                  撤销发送（{remainSec} 秒）
+                  立即撤销发送
                 </button>
               ) : null}
               {(job.state === 'sent' || isUnknown) && onOpenSentFolder ? (

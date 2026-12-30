@@ -562,6 +562,29 @@ test('P0-4/P1-5/P1-7/P1-8/P1-9/M-GPU: QuickOverlay anchor+Tab trap, Search top-a
     await act(async () => r.unmount());
     r = null;
 
+    // F7: GlobalToast renders interactive pending_undo countdown with recipient and 立即撤销发送.
+    snap = {
+      ...snap,
+      relayBanner: {
+        kind: 'job',
+        id: 'sj_global_1',
+        draftId: 'dr_global_1',
+        state: 'pending_undo',
+        label: '待发送（可撤销）',
+        cancelBefore: new Date(Date.now() + 4200).toISOString(),
+        recipientSummary: '陈明远',
+        undoWindowMs: 4500,
+      },
+    };
+    await act(async () => { r = TestRenderer.create(React.createElement(ui.GlobalToast, { store })); });
+    const undoToastText = textOf(r.root.findByProps({ 'data-testid': 'fmail-global-toast' }));
+    assert.ok(undoToastText.includes('致 陈明远'), `expected recipient in GlobalToast, got: ${undoToastText}`);
+    assert.ok(undoToastText.includes('/ 4.5'), `expected total seconds in GlobalToast, got: ${undoToastText}`);
+    assert.ok(undoToastText.includes('立即撤销发送'), `expected 立即撤销发送 button, got: ${undoToastText}`);
+    await act(async () => r.unmount());
+    r = null;
+    snap = { ...snap, relayBanner: null };
+
     // MailRightPane auto-focuses quick reply textarea when reply opens.
     let replyTextareaFocused = 0;
     await act(async () => {

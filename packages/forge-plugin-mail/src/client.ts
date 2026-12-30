@@ -175,6 +175,8 @@ export function createMailStore(
     bootstrap: null,
     statusMessage: '',
     statusNonce: 0,
+    toastItem: null,
+    syncInFlight: false,
     quickOverlayOpen: false,
     pendingNavigation: null,
     globalToastMounted: false,
@@ -531,7 +533,32 @@ export function createMailStore(
     startAuth,
     cancelAuth,
     announce(message) {
-      emit({ statusMessage: message, statusNonce: (snapshot.statusNonce ?? 0) + 1 });
+      emit({
+        statusMessage: message,
+        statusNonce: (snapshot.statusNonce ?? 0) + 1,
+        toastItem: message
+          ? { id: `toast_${(snapshot.statusNonce ?? 0) + 1}`, kind: 'info', message, expiresAt: Date.now() + 3500 }
+          : null,
+      });
+    },
+    showToast(item) {
+      const nonce = (snapshot.statusNonce ?? 0) + 1;
+      if (!item) {
+        emit({ statusMessage: '', toastItem: null, statusNonce: nonce });
+        return;
+      }
+      emit({
+        statusMessage: item.message,
+        statusNonce: nonce,
+        toastItem: {
+          ...item,
+          id: `toast_${nonce}`,
+        },
+      });
+    },
+    setSyncInFlight(inFlight) {
+      const next = Boolean(inFlight);
+      if (Boolean(snapshot.syncInFlight) !== next) emit({ syncInFlight: next });
     },
     setOffline(offline) {
       if (snapshot.offline !== offline) emit({ offline });
@@ -1948,7 +1975,7 @@ export function apply(ctx: SlotContext): void {
     const [snap, setSnap] = React.useState(() => store.getSnapshot());
     React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
     const access = resolveMailAccess(snap);
-    if (snap.iamDenied || access.isHardUnavailable) return null;
+    if (snap.iamDenied || snap.offline || access.isHardUnavailable) return null;
     const auth = snap.bootstrap?.auth;
     if (auth?.state === 'needs-login' && (auth.reason === 'session-expired' || access.isLocalReadOnly)) {
       return React.createElement(

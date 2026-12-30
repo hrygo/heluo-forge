@@ -532,9 +532,9 @@ test('SendJobStatus reports still-unknown reconcile honestly and restores draft 
     const undoBar = renderer.root.findByProps({ className: 'fmail-job-bar' });
     assert.equal(undoBar.props.role, 'alert');
     assert.equal(undoBar.props['aria-live'], 'assertive');
-    const undoBtn = buttons(renderer).find((b) => buttonText(b.props.children).trim().startsWith('撤销发送'));
+    const undoBtn = buttons(renderer).find((b) => buttonText(b.props.children).trim() === '立即撤销发送');
     assert.ok(undoBtn, 'undo button must render');
-    assert.ok(buttonText(undoBtn.props.children).includes('秒'), 'undo button displays countdown seconds');
+    assert.ok(buttonText(undoBar.props.children).includes('剩余') && buttonText(undoBar.props.children).includes('秒'), 'undo bar displays X.X / Y.Y countdown seconds');
     await act(async () => {
       await undoBtn.props.onClick();
       await settle();

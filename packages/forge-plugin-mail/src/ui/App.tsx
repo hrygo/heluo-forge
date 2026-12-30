@@ -297,6 +297,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const [draftsError, setDraftsError] = React.useState('');
   const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
   const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
+  const [dismissedBannerIds, setDismissedBannerIds] = React.useState<Set<string>>(() => new Set());
+  const [reconcileDrawerOpen, setReconcileDrawerOpen] = React.useState(false);
   const [activeTab, setActiveTabState] = React.useState<MailWorkspaceTab>('mail');
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
@@ -746,7 +748,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       loadedAccountIdRef.current = currentAccountId;
       if (!isConnected || folderCount !== 0 || autoSyncRef.current) return;
       autoSyncRef.current = true;
-      const syncRes = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
+      const syncRes = await store.apiFetch<{ addedCount?: number; updatedCount?: number }>('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (cancelled) return;
       if (!syncRes.ok) {
         store.announce('首次同步失败，请点击“刷新同步”重试');
@@ -756,7 +758,22 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       if (!cancelled) {
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
         setSyncVersion((v) => v + 1);
-        store.announce('邮箱同步完成');
+        const added = Number(syncRes.data?.addedCount ?? 0);
+        const updated = Number(syncRes.data?.updatedCount ?? 0);
+        if (store.showToast) {
+          store.showToast({
+            kind: 'sync',
+            message: `增量同步完成 · 新增 ${added} 封，更新 ${updated} 封`,
+            actionLabel: '查看详情',
+            expiresAt: Date.now() + 4500,
+            onAction: () => {
+              setActiveTab('mail');
+              setSyncVersion((v) => v + 1);
+            },
+          });
+        } else {
+          store.announce('邮箱同步完成');
+        }
       }
     })();
     return () => {
@@ -952,8 +969,19 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           return filtered;
         });
         const label = effectiveState === 'done' ? '已标为已完成' : effectiveState === 'archived' ? '已归档' : effectiveState === 'snoozed' ? '已延后 4 小时' : '已恢复待处理';
+        const subjectSnippet = message.subject ? `「${message.subject.slice(0, 24)}」` : '';
         setUndoState({ messageId: message.id, label, targetState: effectiveState, removedFromList: shouldRemoveFromCurrentList });
-        store.announce?.(`${label}（15 秒内可撤销，也可随时在筛选中恢复）`);
+        if (store.showToast) {
+          store.showToast({
+            kind: 'undo',
+            message: `${label}${subjectSnippet}`,
+            actionLabel: '撤销（15s）',
+            expiresAt: Date.now() + 15_000,
+            onAction: () => void handleUndoTriage({ id: message.id } as MailDetail),
+          });
+        } else {
+          store.announce?.(`${label}（15 秒内可撤销，也可随时在筛选中恢复）`);
+        }
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
         undoTimerRef.current = setTimeout(() => setUndoState(null), 15_000);
       } else {
@@ -1047,19 +1075,38 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const handleSync = React.useCallback(async (silent = false) => {
     if (syncingRef.current || !isConnected) return;
     syncingRef.current = true;
+    store.setSyncInFlight?.(true);
     if (!silent) setSyncing(true);
     try {
-      const res = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
+      const res = await store.apiFetch<{ addedCount?: number; updatedCount?: number }>('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (res.ok) {
         await loadMailbox();
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
         setSyncVersion((v) => v + 1);
-        if (!silent) store.announce('同步完成');
+        if (!silent) {
+          const added = Number(res.data?.addedCount ?? 0);
+          const updated = Number(res.data?.updatedCount ?? 0);
+          if (store.showToast) {
+            store.showToast({
+              kind: 'sync',
+              message: `增量同步完成 · 新增 ${added} 封，更新 ${updated} 封`,
+              actionLabel: '查看详情',
+              expiresAt: Date.now() + 4500,
+              onAction: () => {
+                setActiveTab('mail');
+                setSyncVersion((v) => v + 1);
+              },
+            });
+          } else {
+            store.announce('同步完成');
+          }
+        }
       } else if (!silent) {
         store.announce('同步失败，请检查网络后重试');
       }
     } finally {
       syncingRef.current = false;
+      store.setSyncInFlight?.(false);
       if (!silent) setSyncing(false);
     }
   }, [isConnected, loadMailbox, store]);
@@ -1970,7 +2017,27 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       message: '当前网络不可用，正在保留当前编辑内容并自动重连。',
     });
   }
-  if (showLegacyConflict) {
+  const unverifiedJobs = jobs.filter((j) => j.state === 'sent_unknown' || j.state === 'failed_known');
+  if (unverifiedJobs.length > 0 && !dismissedBannerIds.has('send-reconcile')) {
+    banners.push({
+      id: 'send-reconcile',
+      level: 'p2',
+      message: unverifiedJobs.some((j) => j.state === 'sent_unknown')
+        ? `最近投递结果待核验（${unverifiedJobs.length} 封），已暂停自动重发。`
+        : `最近投递存在失败记录（${unverifiedJobs.length} 封），请人工核对处置。`,
+      action: (
+        <button
+          type="button"
+          className="fmail-btn fmail-btn-compact"
+          onClick={() => setReconcileDrawerOpen((prev) => !prev)}
+        >
+          {reconcileDrawerOpen ? '收起对账' : '打开对账台'}
+        </button>
+      ),
+      dismissible: true,
+    });
+  }
+  if (showLegacyConflict && !dismissedBannerIds.has('legacy-conflict')) {
     banners.push({
       id: 'legacy-conflict',
       level: 'p3',
@@ -1989,8 +2056,11 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           </button>
         </>
       ),
+      dismissible: true,
     });
   }
+  const visibleBanners = banners.filter((b) => !dismissedBannerIds.has(b.id));
+  const showInlineJobs = !snap.globalToastMounted || reconcileDrawerOpen;
 
   const todayAlertCount = (snap.priorityUnreadCount ?? 0) + (snap.outstandingCommitmentsCount ?? 0);
   return (
@@ -2117,8 +2187,15 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         </div>
       </header>
 
-      <UnifiedBannerSlot items={banners} />
+      <UnifiedBannerSlot
+        items={visibleBanners}
+        onDismiss={(id) => {
+          if (id === 'legacy-conflict') setLegacyBannerDismissed(true);
+          setDismissedBannerIds((prev) => new Set([...prev, id]));
+        }}
+      />
 
+      {showInlineJobs ? (
       <SendJobStatus
         key={snap.bootstrap?.account?.accountId ?? 'none'}
         jobs={jobs}
@@ -2157,6 +2234,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           void store.refreshBootstrap();
         }}
       />
+      ) : null}
 
       {effectiveTab === 'today' ? (
         <TodayWorkbench

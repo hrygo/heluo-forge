@@ -1182,7 +1182,7 @@
   margin-inline: auto;
   width: fit-content;
   z-index: var(--fui-z-toast, 1100);
-  max-width: min(420px, calc(100% - 32px));
+  max-width: min(560px, calc(100% - 32px));
   padding: 8px 14px;
   border-radius: 999px;
   corner-shape: round;
@@ -1190,9 +1190,75 @@
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-xxs-strong-12);
+  font-variant-numeric: tabular-nums;
   box-shadow: var(--dsw-elevation-panel), var(--fmail-elevated-rim);
   pointer-events: none;
   animation: fmail-toast-in var(--fmail-dur-base) var(--fmail-ease-enter);
+}
+
+.fmail-global-toast-interactive {
+  position: fixed;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px 7px 14px;
+  pointer-events: auto;
+}
+
+.fmail-global-toast[data-tone="warn"] {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 16%, var(--dsw-alias-bg-layer-2));
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 42%, var(--dsw-alias-label-primary));
+}
+
+.fmail-global-toast-msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-global-toast-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-global-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fmail-global-toast-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fmail-global-toast-btn[data-variant="warn"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 42%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, var(--dsw-alias-bg-layer-1));
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 45%, var(--dsw-alias-label-primary));
+}
+
+.fmail-global-toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--dsw-alias-state-warn-primary);
+  transform-origin: left center;
 }
 
 .fmail-global-toast[data-motion="closing"] {

@@ -19,15 +19,36 @@ export function UnifiedBannerSlot(props: {
   className?: string;
 }) {
   const [index, setIndex] = React.useState(0);
+  const [queueOpen, setQueueOpen] = React.useState(false);
+  const wrapRef = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    if (!queueOpen || typeof document === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setQueueOpen(false);
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (wrapRef.current && event.target instanceof Node && !wrapRef.current.contains(event.target)) {
+        setQueueOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [queueOpen]);
   if (!props.items.length) return null;
   const sorted = [...props.items].sort((a, b) => BANNER_PRIORITY[a.level] - BANNER_PRIORITY[b.level]);
   const safeIndex = index < sorted.length ? index : 0;
   const active = sorted[safeIndex];
   const remaining = sorted.length - 1;
   const canDismiss = Boolean(props.onDismiss && (active.dismissible ?? (active.level === 'p3' || active.level === 'p4')));
+  const levelLabels: Record<BannerLevel, string> = { p1: '一级阻断', p2: '二级失败', p3: '三级降级', p4: '四级轻提示' };
   return React.createElement(
     'div',
     {
+      ref: wrapRef,
       className: ['fui-banner-slot', props.className].filter(Boolean).join(' '),
       'data-level': active.level,
       role: active.level === 'p1' || active.level === 'p2' ? 'alert' : 'status',
@@ -44,10 +65,12 @@ export function UnifiedBannerSlot(props: {
             {
               type: 'button',
               className: 'fui-btn',
-              'aria-label': `切换下一条通知（还有 ${remaining} 条）`,
-              onClick: () => setIndex((prev) => (prev + 1) % sorted.length),
+              'aria-expanded': queueOpen,
+              'aria-haspopup': 'menu',
+              'aria-label': `展开其余 ${remaining} 条通知队列`,
+              onClick: () => setQueueOpen((prev) => !prev),
             },
-            `+${remaining}`,
+            `+${remaining} ▾`,
           )
         : null,
       canDismiss
@@ -64,6 +87,56 @@ export function UnifiedBannerSlot(props: {
           )
         : null,
     ),
+    remaining > 0 && queueOpen
+      ? React.createElement(
+          'div',
+          {
+            className: 'fui-banner-queue',
+            role: 'menu',
+            'aria-label': '待查看通知队列',
+          },
+          sorted.map((item, idx) => {
+            const itemCanDismiss = Boolean(props.onDismiss && (item.dismissible ?? (item.level === 'p3' || item.level === 'p4')));
+            return React.createElement(
+              'div',
+              {
+                key: item.id,
+                className: 'fui-banner-queue-item',
+                'data-active': idx === safeIndex ? 'true' : undefined,
+                'data-level': item.level,
+                role: 'menuitem',
+              },
+              React.createElement(
+                'button',
+                {
+                  type: 'button',
+                  className: 'fui-banner-queue-select',
+                  onClick: () => {
+                    setIndex(idx);
+                    setQueueOpen(false);
+                  },
+                },
+                React.createElement('span', { className: 'fui-banner-queue-level' }, levelLabels[item.level]),
+                React.createElement('span', { className: 'fui-banner-queue-msg' }, item.message),
+              ),
+              item.action ?? null,
+              itemCanDismiss
+                ? React.createElement(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fui-btn',
+                      'data-variant': 'ghost',
+                      'aria-label': '关闭该通知',
+                      onClick: () => props.onDismiss?.(item.id),
+                    },
+                    '×',
+                  )
+                : null,
+            );
+          }),
+        )
+      : null,
   );
 }
 
