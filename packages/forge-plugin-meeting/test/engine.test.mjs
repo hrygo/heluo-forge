@@ -48,6 +48,8 @@ class FakeService {
     this.full = full;
     this.answerJoin = answerJoin;
     this.refuseProduce = false;
+    this.holdCapabilities = false;
+    this.heldCapabilities = [];
     this.joins = [];
     this.told = [];
     this.sockets = [];
@@ -120,7 +122,13 @@ class FakeService {
         }
         return;
       }
-      case 'get-router-rtp-capabilities': socket.server('router-rtp-capabilities', { codecs: [] }); return;
+      case 'get-router-rtp-capabilities':
+        if (this.holdCapabilities) {
+          this.heldCapabilities.push(() => socket.server('router-rtp-capabilities', { codecs: [] }));
+          return;
+        }
+        socket.server('router-rtp-capabilities', { codecs: [] });
+        return;
       case 'create-webrtc-transport': socket.server('webrtc-transport-created', { id: `${args[1]}-transport` }); return;
       case 'connect-transport': socket.server('transport-connected'); return;
       case 'produce':
@@ -544,6 +552,28 @@ test('a picture announced before the media is ready is watched once the media is
   w.sockets[0].server('new-producer', { producerId: 'producer-mine', peerId: 'socket-1', kind: 'video' });
   await tick();
   assert.equal(w.service.told.filter(([event]) => event === 'consume').length, 1, 'neither sound nor this side\'s own producer is watched');
+});
+
+test('a producer announced while media.open() is in flight is queued instead of failing immediately with MEETING_MEDIA_FAILED', async () => {
+  const w = world({ service: { users: [{ id: 'socket-9', username: '王五' }] } });
+  w.service.holdCapabilities = true;
+  const joining = w.engine.join(ROOM);
+  await until(() => w.service.heldCapabilities.length === 1, 'media.open() awaiting router capabilities');
+  assert.equal(w.engine.getSnapshot().media, false);
+  // Real backend emits `new-producer` asynchronously after `room-info` (via getActiveProducers().then()).
+  w.sockets[0].server('screen-share-started', 'socket-9');
+  w.sockets[0].server('new-producer', { producerId: 'producer-in-flight', peerId: 'socket-9', kind: 'video' });
+  await tick();
+  assert.equal(w.engine.getSnapshot().notice, null, 'must not raise MEETING_MEDIA_FAILED before media is open');
+  assert.equal(w.service.told.filter(([event]) => event === 'consume').length, 0, 'must not consume before media is open');
+  w.service.holdCapabilities = false;
+  for (const release of w.service.heldCapabilities.splice(0)) release();
+  await joining;
+  await until(() => w.engine.remoteStream() !== null, 'queued producer watched once media is open');
+  assert.equal(w.engine.getSnapshot().notice, null);
+  const consumes = w.service.told.filter(([event]) => event === 'consume');
+  assert.equal(consumes.length, 1);
+  assert.equal(consumes[0][1].producerId, 'producer-in-flight');
 });
 
 test('a drop of the connection ends the share and the pictures, and a return joins again under the new socket id', async () => {

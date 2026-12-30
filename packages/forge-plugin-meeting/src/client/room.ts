@@ -210,7 +210,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
   async function watch(run: number, producerId: string, peerId: string): Promise<void> {
     const media = sfu;
     if (producerId === '' || peerId === '' || hasProducer(producerId)) return;
-    if (media === null) {
+    if (media === null || !snapshot.media) {
       waiting.set(producerId, peerId);
       return;
     }
@@ -255,6 +255,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
       return;
     }
     set({ media: true });
+    if (!inMeeting(run) || sfu !== media) return;
     const announced = [...waiting];
     waiting.clear();
     for (const [producerId, peerId] of announced) void watch(run, producerId, peerId);
