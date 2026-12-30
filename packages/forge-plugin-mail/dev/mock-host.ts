@@ -40,6 +40,7 @@ export function createPreviewBootstrap() {
       supportsReadState: true,
       supportsAttachmentDownload: true,
       supportsRecall: true,
+      supportsScheduledBriefing: true,
     },
     settings: {
       syncIntervalSec: 60,
@@ -112,6 +113,31 @@ interface MockTemplate {
 export function installPreviewFetchMock(): void {
   const bootstrap = createPreviewBootstrap();
   const settings = { ...bootstrap.settings };
+  let scheduledBriefingTask: {
+    id: string;
+    active: boolean;
+    status: string;
+    kind: 'weekly' | 'daily';
+    time: string;
+    timeZone: string;
+    weekdays: number[];
+    targetSessionId: string | null;
+    updatedAt: string;
+    lastRunAt: string | null;
+    lastRunStatus: string | null;
+  } | null = {
+    id: 'mock_sched_1',
+    active: true,
+    status: 'active',
+    kind: 'weekly',
+    time: '08:50',
+    timeZone: 'Asia/Shanghai',
+    weekdays: [1, 2, 3, 4, 5],
+    targetSessionId: null,
+    updatedAt: '2026-12-30T08:00:00.000Z',
+    lastRunAt: null,
+    lastRunStatus: null,
+  };
 
   const folders = [
     { id: 'inbox', name: '收件箱', role: 'inbox', unreadCount: 4, syncCursor: 'cur_in_1' },
@@ -904,6 +930,92 @@ export function installPreviewFetchMock(): void {
         return jsonRes(rc);
       }
       return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+    }
+
+    if (method === 'GET' && path === '/references/search') {
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const items = [
+        ...messages.filter((m) => m.spamState === 'clean').map((m) => ({
+          ref: `forge-mail:msg:${m.id}`,
+          kind: 'message',
+          id: m.id,
+          folderId: m.folderId,
+          title: m.subject,
+          subtitle: m.from.name || m.from.email,
+          badge: m.priority === 'P0' ? '紧急' : m.priority === 'P1' ? '重要' : '邮件',
+          categoryLabel: '邮件',
+          meta: m.hasAttachment ? '含附件' : '',
+          hasAttachment: m.hasAttachment,
+          spamState: 'clean',
+        })),
+        ...todos.map((t) => ({
+          ref: `forge-mail:todo:${t.id}`,
+          kind: 'todo',
+          id: t.id,
+          title: t.title,
+          subtitle: t.messageSubject ? `关联邮件：${t.messageSubject}` : '关联邮件待办',
+          badge: '待办',
+          categoryLabel: '待办',
+          meta: t.dueDate ? `截止 ${t.dueDate}` : '未设截止日',
+          spamState: 'clean',
+        })),
+        ...knowledgeCards.filter((k) => k.status === 'confirmed').map((k) => ({
+          ref: `forge-mail:knowledge:${k.id}`,
+          kind: 'knowledge',
+          id: k.id,
+          title: k.title,
+          subtitle: '已确认知识',
+          badge: '已确认知识',
+          categoryLabel: '知识',
+          meta: k.summary.slice(0, 60),
+          spamState: 'clean',
+        })),
+      ].filter((item) => !q || `${item.title} ${item.subtitle}`.toLowerCase().includes(q)).slice(0, 12);
+      return jsonRes({ items });
+    }
+    if (method === 'POST' && path === '/references/serialize') {
+      const body = parseBody();
+      const ref = String(body.ref ?? '');
+      const msgMatch = /^forge-mail:msg:(.+)$/u.exec(ref);
+      const msg = msgMatch ? messages.find((m) => m.id === msgMatch[1]) : null;
+      return jsonRes({
+        ref,
+        kind: msgMatch ? 'message' : 'knowledge',
+        id: msgMatch ? msgMatch[1] : ref,
+        title: msg?.subject ?? '引用内容',
+        text: msg ? `[引用邮件]\n主题：${msg.subject}\n${msg.bodyText}` : `[引用内容]\n${ref}`,
+        truncated: false,
+        ruleSetVersion: 'sha256:mock',
+      });
+    }
+    if (method === 'GET' && path === '/briefing/schedule') {
+      return jsonRes({ supported: true, task: scheduledBriefingTask });
+    }
+    if (method === 'PUT' && path === '/briefing/schedule') {
+      const body = parseBody();
+      scheduledBriefingTask = {
+        id: scheduledBriefingTask?.id ?? 'mock_sched_1',
+        active: body.active !== false,
+        status: body.active === false ? 'paused' : 'active',
+        kind: body.kind === 'daily' ? 'daily' : 'weekly',
+        time: String(body.time ?? '08:50').slice(0, 5),
+        timeZone: String(body.timeZone ?? 'Asia/Shanghai'),
+        weekdays: Array.isArray(body.weekdays) ? body.weekdays.map(Number) : [1, 2, 3, 4, 5],
+        targetSessionId: null,
+        updatedAt: new Date().toISOString(),
+        lastRunAt: scheduledBriefingTask?.lastRunAt ?? null,
+        lastRunStatus: scheduledBriefingTask?.lastRunStatus ?? null,
+      };
+      return jsonRes({ supported: true, task: scheduledBriefingTask });
+    }
+    if (method === 'POST' && path === '/briefing/schedule/run') {
+      if (!scheduledBriefingTask) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      scheduledBriefingTask = { ...scheduledBriefingTask, lastRunAt: new Date().toISOString(), lastRunStatus: 'ok' };
+      return jsonRes({ ok: true, status: 'triggered', task: scheduledBriefingTask });
+    }
+    if (method === 'DELETE' && path === '/briefing/schedule') {
+      scheduledBriefingTask = null;
+      return jsonRes({ supported: true, task: null });
     }
 
     if (method === 'GET' && path === '/todos') return jsonRes({ items: todos });

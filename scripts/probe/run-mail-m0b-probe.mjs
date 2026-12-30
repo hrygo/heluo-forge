@@ -30,7 +30,10 @@ export const MAIL_EXPECTED_SLOTS = Object.freeze([
   'settings.section',
   'settings.section.icon',
   'conversation.input.left',
+  'conversation.input.dock',
   'conversation.composer.dock',
+  'conversation.session.header.utilities',
+  'conversation.chat.assistant-actions',
   'shell.overlay',
   'sidebar.right.pane.tab',
   'sidebar.right.pane.tab.title',
@@ -39,9 +42,18 @@ export const MAIL_EXPECTED_SLOTS = Object.freeze([
   'presentationMeta',
   'conversation.chat.turnTail',
   'uiConversation',
+  'uiWorkspace',
+  'inputTriggers',
+  'commandUi',
+  'contextMenus',
+  'shortcuts',
   'requestDraftInitialization',
   'captureInsertion',
   'selectPanel',
+]);
+
+export const MAIL_OPTIONAL_SLOTS = Object.freeze([
+  'conversation.input.reference.icon',
 ]);
 
 export const MAIL_EXPECTED_SCHEDULE_METHODS = Object.freeze([
@@ -233,10 +245,11 @@ export function inspectAsarMailCompatibility(asarPath) {
       ?? readPackageVersion(asar, 'dsh-llm');
 
     const slotHits = Object.fromEntries(MAIL_EXPECTED_SLOTS.map((slot) => [slot, []]));
+    const optionalSlotHits = Object.fromEntries(MAIL_OPTIONAL_SLOTS.map((slot) => [slot, []]));
     const notificationPackages = [];
 
     for (const pkg of allPkgs) {
-      if (!/(?:client-ui|tools|schedule|desktop|chat|settings|conversation|sidebar|layout|notif|electron)/.test(pkg)) {
+      if (!/(?:client-|tools|schedule|desktop|chat|settings|conversation|sidebar|layout|notif|electron)/.test(pkg)) {
         continue;
       }
       const libFiles = asar.listFiles(`${scopeDir}/${pkg}/lib`);
@@ -249,6 +262,11 @@ export function inspectAsarMailCompatibility(asarPath) {
             slotHits[slot].push(pkg);
           }
         }
+        for (const slot of MAIL_OPTIONAL_SLOTS) {
+          if (text.includes(slot) && !optionalSlotHits[slot].includes(pkg)) {
+            optionalSlotHits[slot].push(pkg);
+          }
+        }
         if (/(?:new Notification\b|showNotification\b)/.test(text) && !notificationPackages.includes(pkg)) {
           notificationPackages.push(pkg);
         }
@@ -256,6 +274,7 @@ export function inspectAsarMailCompatibility(asarPath) {
     }
 
     const missingSlots = MAIL_EXPECTED_SLOTS.filter((slot) => slotHits[slot].length === 0);
+    const optionalMissingSlots = MAIL_OPTIONAL_SLOTS.filter((slot) => optionalSlotHits[slot].length === 0);
     const webServerSrc = hasWebServer
       ? (asar.readText(`${scopeDir}/dsh-web-server/lib/index.js`) ?? '')
       : '';
@@ -275,6 +294,8 @@ export function inspectAsarMailCompatibility(asarPath) {
       expectedSlotCount: MAIL_EXPECTED_SLOTS.length,
       missingSlots,
       slotHits,
+      optionalSlotHits,
+      optionalMissingSlots,
     };
   } finally {
     asar.close();

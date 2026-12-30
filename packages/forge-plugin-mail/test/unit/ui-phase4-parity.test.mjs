@@ -561,7 +561,7 @@ test('Wave C: MailRightPane read/reply/SendGate and MailComposerDock relay/linke
   const textarea = paneRenderer.root.findByProps({ 'aria-label': '快速回复正文' });
   await act(async () => { textarea.props.onChange({ target: { value: '收到，明天下午确认。' } }); });
   await act(async () => {
-    paneRenderer.root.findAllByType('button').find((b) => collectText(b) === '发送回复').props.onClick();
+    paneRenderer.root.findAllByType('button').find((b) => collectText(b) === '发送回复（需确认）').props.onClick();
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -752,7 +752,7 @@ test('MailRightPane: save draft followed by send reply does not duplicate reply 
   });
   await act(async () => { await Promise.resolve(); });
   await act(async () => {
-    renderer.root.findAllByType('button').find((b) => collectText(b) === '发送回复').props.onClick();
+    renderer.root.findAllByType('button').find((b) => collectText(b) === '发送回复（需确认）').props.onClick();
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();

@@ -173,7 +173,7 @@ export async function handleWorkbenchRoutes({
         q: sp.get('q') ?? '',
         kind: sp.get('kind') ?? 'all',
         limit,
-        nowMs: clock(),
+        clock,
       }),
     });
     return true;
