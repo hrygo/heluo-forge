@@ -8,6 +8,25 @@
 
 ## [Unreleased]
 
+## [0.3.2-alpha-9.6] - 2026-12-30
+
+本版在 DOP 工作台上线「智能拆分用户故事」4 步工作区与统一连续富文本画布，并完成研发三插件常驻上下文 Token 治理；同时修复小原会议后入会共享画面初始化竞态、小原邮件云端已删除识别与孤儿附件保护、heluo-forge 启动器代际诊断以及受控写门禁审计串联回归。
+
+### Added
+
+- DOP 工作台新增「智能拆分用户故事」4 步工作区（支持未关联需求条目合并、三段式混合标准验收标准 AC、AC 内联图片落库与老版 .doc 文档原生解析）及常驻批量 OA 审批切换入口（#1432）。
+
+### Changed
+
+- DOP 工作台入口切换为统一单色小火箭图标并升级为统一连续富文本画布（内联表格、原尺寸图片缩放映射 Word、60 步撤销/重做与所见即所得中文首行 2 字符缩进）；同步完成 workbench/gitee/devops 研发三插件常驻上下文 Token 联合治理，累计释放 5,768 tokens 工具常驻上下文（默认 Profile 净降 2,138 tokens）并沉淀开发规范 CORP-DSH-ENG-007（#1432）。
+
+### Fixed
+
+- 修复小原邮件在云端邮箱已删除或清空时将 `FA_MAIL_NOT_FOUND` 与 `S_PARTIAL_OK` 误报为网络故障的问题，支持正文缺失降级展示摘要与附件「云端已删除」标识，升级 SQLite v9 持久化 `remote_deleted_at` 保护本机孤儿附件免遭 LRU 自动淘汰与常规清理误删，统一单源正文水合并强化空正文收敛、跨账号文件动作隔离及前端附件缓存状态同步（#1311）。
+- 修复 `heluo-forge` 启动器代际识别、协议不匹配诊断与桌面端升级期 CLI 失败提示：`--version [--json]` 暴露代际/构建版本与支持的 schema 范围，区分 `IAM_CLI_LAUNCHER_OUTDATED`、`IAM_CLI_TARGET_OUTDATED` 与 `IAM_CLI_PROTOCOL_MISMATCH`（不再误报 `DSH_HOME` 登记不一致），并在存在历史 CLI 登记时对启动期更新失败给出非阻塞修复提示。
+- 修复小原会议中其他参会人加入已开启共享的会议时，因媒体初始化尚未完成就提前消费流而立即提示「无法收发共享画面，请重试」的竞态问题（#1447）。
+- 受控写门禁缺省 callId 时自动生成唯一 operationId 并串联全阶段审计，修正 Gitee 未登记诊断文案并补齐跨包组合装配、双落点审计等价性与故障注入零重复执行离线回归（#404）。
+
 ## [0.3.2-alpha-9.5] - 2026-12-30
 
 本版新增「小原会议」插件并放行桌面壳工作台主框架的受控屏幕采集，支持在应用内发起或加入屏幕共享会议并通过对话输入区胶囊管理共享与邀请（仅开发测试网随包交付且默认禁用）；同时修复小原邮件会话过期时打开未缓存邮件因 HTTP 500 未触发静默续期与重登提示的问题。
@@ -604,7 +623,8 @@ Windows 用户可在桌面端手动或定时检查更新并获得自动升级；
 
 - 完成 `forge-iam` 模块化重构（#161），并正式退役早期 SDD 流程文档。
 
-[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.5...HEAD
+[Unreleased]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.6...HEAD
+[0.3.2-alpha-9.6]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.5...v0.3.2-alpha-9.6
 [0.3.2-alpha-9.5]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.4...v0.3.2-alpha-9.5
 [0.3.2-alpha-9.4]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.3...v0.3.2-alpha-9.4
 [0.3.2-alpha-9.3]: https://github.com/hrygo/heluo-forge/compare/v0.3.2-alpha-9.2...v0.3.2-alpha-9.3
