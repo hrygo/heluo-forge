@@ -1491,6 +1491,9 @@ function formatDocumentPreviewError(status, code, reason) {
   if (code === "INVALID_INPUT" || status === 400) {
     return "\u8BE5\u9644\u4EF6\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\u6216\u683C\u5F0F\u6682\u4E0D\u652F\u6301\u7AEF\u5185\u9884\u89C8\uFF0C\u8BF7\u4F7F\u7528\u4E0A\u65B9\u201C\u6253\u5F00\u201D\u6216\u201C\u53E6\u5B58\u4E3A\u201D\u67E5\u770B\u3002";
   }
+  if (code === "NOT_FOUND" || status === 404) {
+    return "\u8BE5\u90AE\u4EF6\u6216\u9644\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u65E0\u6CD5\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D\u3002";
+  }
   if (code === "TRANSPORT_UNAVAILABLE" || status === 503) {
     return "\u9644\u4EF6\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002";
   }
@@ -1725,7 +1728,7 @@ function formatDownloadErrorMessage(status, code) {
     return "\u9644\u4EF6\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\u6216\u8D85\u51FA 2 GB \u4E0A\u9650\uFF0C\u65E0\u6CD5\u5904\u7406\u3002";
   }
   if (code === "NOT_FOUND" || status === 404) {
-    return "\u672A\u627E\u5230\u8BE5\u9644\u4EF6\u6216\u90AE\u4EF6\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002";
+    return "\u8BE5\u90AE\u4EF6\u6216\u9644\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u65E0\u6CD5\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D\u3002";
   }
   if (code === "TRANSPORT_UNAVAILABLE" || status === 503) {
     return "\u9644\u4EF6\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002";
@@ -9837,9 +9840,10 @@ function Reader({
           const isDownloadingLocal = cacheStatus === "downloading";
           const isReady = cacheStatus === "ready";
           const isFailed = cacheStatus === "failed";
+          const isRemoteDeletedAtt = isFailed && cache?.errorCode === "NOT_FOUND";
           const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
           const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
-          const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+          const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
           const canPreview = canAct && previewInfo.previewable;
           const isBusy = downloadingAttId === att.id;
           const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0 ? Math.min(99, Math.max(0, Math.round(cache.receivedBytes / cache.totalBytes * 100))) : null;
@@ -9868,7 +9872,15 @@ function Reader({
                 att.kind === "trs" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u8D85\u5927" }) : null,
                 isReady ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "ok", children: "\u5DF2\u5C31\u7EEA" }) : null,
                 isDownloadingLocal ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-progress", role: "status", children: progressLabel }) : null,
-                isFailed ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "danger", children: "\u4E0B\u8F7D\u5931\u8D25" }) : null,
+                isRemoteDeletedAtt ? /* @__PURE__ */ jsx(
+                  "span",
+                  {
+                    className: "fmail-badge fmail-attachment-status",
+                    "data-tone": "warn",
+                    title: "\u539F\u90AE\u4EF6\u5DF2\u4ECE\u4E91\u7AEF\u5220\u9664\u4E14\u672C\u673A\u672A\u7F13\u5B58\uFF0C\u65E0\u6CD5\u518D\u4ECE\u670D\u52A1\u5668\u4E0B\u8F7D",
+                    children: "\u4E91\u7AEF\u5DF2\u5220\u9664"
+                  }
+                ) : isFailed ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "danger", children: "\u4E0B\u8F7D\u5931\u8D25" }) : null,
                 exceedsLimit ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", title: "\u5F53\u524D\u5355\u6587\u4EF6\u4E0A\u9650\u4E3A 2 GB", children: "\u8D85 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" }) : null,
                 canAct && isDownloadingLocal ? /* @__PURE__ */ jsxs(
                   "button",
@@ -9886,7 +9898,7 @@ function Reader({
                     ]
                   }
                 ) : null,
-                canAct && !isDownloadingLocal && (isFailed || cache?.manualRequired && !isReady) ? /* @__PURE__ */ jsxs(
+                canAct && !isDownloadingLocal && !isRemoteDeletedAtt && (isFailed || cache?.manualRequired && !isReady) ? /* @__PURE__ */ jsxs(
                   "button",
                   {
                     type: "button",
@@ -10065,57 +10077,60 @@ function Reader({
         ] }) : null
       ] }) : null
     ] }),
-    /* @__PURE__ */ jsx("div", { className: "fmail-reader-body", "data-spam-locked": isSpam ? "true" : "false", children: message.bodyView.kind === "html" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-      !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-bar", "data-testid": "fmail-remote-image-bar", children: [
-        /* @__PURE__ */ jsxs("div", { className: "fmail-security-bar-main", children: [
-          /* @__PURE__ */ jsx(IconImage, { size: 13, className: "fmail-security-shield" }),
-          /* @__PURE__ */ jsx("span", { className: "fmail-security-summary", children: loadingRemoteImages ? "\u6B63\u5728\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\u2026" : hasFailedRemoteImages ? `${failedRemoteImgUrls.size} \u5F20\u5916\u90E8\u56FE\u7247\u52A0\u8F7D\u5931\u8D25` : `\u5DF2\u6682\u7F13\u52A0\u8F7D ${remoteImgUrls.length} \u5F20\u5916\u90E8\u56FE\u7247\u4EE5\u4FDD\u62A4\u9690\u79C1` })
-        ] }),
-        /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-actions", children: hasPendingRemoteImages ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
-          /* @__PURE__ */ jsx(
+    /* @__PURE__ */ jsxs("div", { className: "fmail-reader-body", "data-spam-locked": isSpam ? "true" : "false", children: [
+      message.bodyUnavailableReason === "remote_deleted" ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", "data-testid": "fmail-remote-deleted-bar", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u79FB\u52A8\uFF0C\u672C\u673A\u672A\u7F13\u5B58\u5B8C\u6574\u6B63\u6587\uFF0C\u5F53\u524D\u4EC5\u5C55\u793A\u5DF2\u7F13\u5B58\u7684\u90AE\u4EF6\u6458\u8981\u3002" }) }) : null,
+      message.bodyView.kind === "html" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+        !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? /* @__PURE__ */ jsxs("div", { className: "fmail-reader-utility-bar", "data-testid": "fmail-remote-image-bar", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-security-bar-main", children: [
+            /* @__PURE__ */ jsx(IconImage, { size: 13, className: "fmail-security-shield" }),
+            /* @__PURE__ */ jsx("span", { className: "fmail-security-summary", children: loadingRemoteImages ? "\u6B63\u5728\u52A0\u8F7D\u5916\u90E8\u56FE\u7247\u2026" : hasFailedRemoteImages ? `${failedRemoteImgUrls.size} \u5F20\u5916\u90E8\u56FE\u7247\u52A0\u8F7D\u5931\u8D25` : `\u5DF2\u6682\u7F13\u52A0\u8F7D ${remoteImgUrls.length} \u5F20\u5916\u90E8\u56FE\u7247\u4EE5\u4FDD\u62A4\u9690\u79C1` })
+          ] }),
+          /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-actions", children: hasPendingRemoteImages ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                "data-variant": "accent",
+                onClick: () => setShowRemoteImages(true),
+                children: "\u663E\u793A\u5916\u90E8\u56FE\u7247"
+              }
+            ),
+            senderEmail && onTrustImageSender ? /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-inline-link",
+                onClick: () => {
+                  onTrustImageSender(senderEmail);
+                  setShowRemoteImages(true);
+                },
+                children: "\u59CB\u7EC8\u4FE1\u4EFB\u6B64\u53D1\u4EF6\u4EBA"
+              }
+            ) : null
+          ] }) : hasFailedRemoteImages ? /* @__PURE__ */ jsx(
             "button",
             {
               type: "button",
               className: "fmail-btn fmail-btn-compact",
-              "data-variant": "accent",
-              onClick: () => setShowRemoteImages(true),
-              children: "\u663E\u793A\u5916\u90E8\u56FE\u7247"
+              onClick: () => setRemoteRetryToken((n) => n + 1),
+              children: "\u91CD\u8BD5"
             }
-          ),
-          senderEmail && onTrustImageSender ? /* @__PURE__ */ jsx(
-            "button",
-            {
-              type: "button",
-              className: "fmail-inline-link",
-              onClick: () => {
-                onTrustImageSender(senderEmail);
-                setShowRemoteImages(true);
-              },
-              children: "\u59CB\u7EC8\u4FE1\u4EFB\u6B64\u53D1\u4EF6\u4EBA"
-            }
-          ) : null
-        ] }) : hasFailedRemoteImages ? /* @__PURE__ */ jsx(
-          "button",
+          ) : null })
+        ] }) : null,
+        !isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u56FE\u7247\u8F83\u591A\uFF0C\u51FA\u4E8E\u6027\u80FD\u4FDD\u62A4\u4EC5\u81EA\u52A8\u52A0\u8F7D\u524D 24 \u5F20\u5185\u8054\u56FE\u4E0E\u524D 24 \u5F20\u5916\u90E8\u56FE\u3002" }) }) : null,
+        /* @__PURE__ */ jsx("div", { className: "fmail-reader-stage", "data-spam-locked": isSpam ? "true" : "false", children: /* @__PURE__ */ jsx(
+          "iframe",
           {
-            type: "button",
-            className: "fmail-btn fmail-btn-compact",
-            onClick: () => setRemoteRetryToken((n) => n + 1),
-            children: "\u91CD\u8BD5"
+            className: "fmail-reader-iframe",
+            title: message.subject || "\u90AE\u4EF6\u6B63\u6587",
+            sandbox: isSpam ? "" : "allow-popups allow-popups-to-escape-sandbox",
+            srcDoc: applyPaperMode(hydratedHtml, effectivePaper),
+            referrerPolicy: "no-referrer"
           }
-        ) : null })
-      ] }) : null,
-      !isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? /* @__PURE__ */ jsx("div", { className: "fmail-reader-utility-bar", role: "status", children: /* @__PURE__ */ jsx("span", { children: "\u8BE5\u90AE\u4EF6\u56FE\u7247\u8F83\u591A\uFF0C\u51FA\u4E8E\u6027\u80FD\u4FDD\u62A4\u4EC5\u81EA\u52A8\u52A0\u8F7D\u524D 24 \u5F20\u5185\u8054\u56FE\u4E0E\u524D 24 \u5F20\u5916\u90E8\u56FE\u3002" }) }) : null,
-      /* @__PURE__ */ jsx("div", { className: "fmail-reader-stage", "data-spam-locked": isSpam ? "true" : "false", children: /* @__PURE__ */ jsx(
-        "iframe",
-        {
-          className: "fmail-reader-iframe",
-          title: message.subject || "\u90AE\u4EF6\u6B63\u6587",
-          sandbox: isSpam ? "" : "allow-popups allow-popups-to-escape-sandbox",
-          srcDoc: applyPaperMode(hydratedHtml, effectivePaper),
-          referrerPolicy: "no-referrer"
-        }
-      ) })
-    ] }) : /* @__PURE__ */ jsx("div", { className: "fmail-reader-stage", "data-spam-locked": isSpam ? "true" : "false", children: /* @__PURE__ */ jsx("pre", { className: "fmail-reader-text", children: message.bodyView.text }) }) }),
+        ) })
+      ] }) : /* @__PURE__ */ jsx("div", { className: "fmail-reader-stage", "data-spam-locked": isSpam ? "true" : "false", children: /* @__PURE__ */ jsx("pre", { className: "fmail-reader-text", children: message.bodyView.text }) })
+    ] }),
     !onRequestPreviewAttachment && supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? /* @__PURE__ */ jsx(
       AttachmentLightbox,
       {
@@ -12259,7 +12274,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const activeFolder = folders.find((f) => f.id === activeFolderId) ?? null;
   const isSentFolder = activeFolder?.role === "sent";
   const secondaryFilterCount = isSentFolder ? priorityFilter ? 1 : 0 : (hasAttachmentOnly ? 1 : 0) + (priorityFilter && priorityFilter !== "P0,P1" ? 1 : 0) + (triageFilter && triageFilter !== "open" ? 1 : 0);
-  const displayFolderTotal = hasActiveFilter ? matchedTotal ?? messages.length : typeof activeFolder?.totalCount === "number" && Number.isFinite(activeFolder.totalCount) ? Math.max(activeFolder.totalCount, messages.length) : matchedTotal ?? messages.length;
+  const displayFolderTotal = hasActiveFilter ? matchedTotal ?? messages.length : typeof activeFolder?.totalCount === "number" && Number.isFinite(activeFolder.totalCount) ? Math.max(activeFolder.totalCount, activeFolder.cachedCount ?? 0, messages.length) : matchedTotal ?? messages.length;
   const displayCountLabel = hasActiveFilter ? `\u5339\u914D ${displayFolderTotal} \u5C01` : `\u5171 ${displayFolderTotal} \u5C01`;
   const hasMoreMessages = Boolean(nextCursor) || !hasActiveFilter && Boolean(activeFolder?.syncCursor) && (activeFolder?.totalCount == null || messages.length < activeFolder.totalCount);
   const selectedIndex = selectedId ? messages.findIndex((m) => m.id === selectedId) : -1;
@@ -12516,7 +12531,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
         setDetail(null);
         const isSessionExpired = res.code === "SESSION_EXPIRED" || res.code === "MAIL_NOT_BOUND" && res.details?.reason === "session-expired";
         store.announce(
-          isSessionExpired ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1" : res.code === "NOT_FOUND" ? "\u90AE\u4EF6\u4E0D\u5B58\u5728\u6216\u5DF2\u4E0D\u53EF\u8BBF\u95EE" : "\u6253\u5F00\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"
+          isSessionExpired ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1" : res.code === "NOT_FOUND" ? "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u4E0D\u53EF\u7528" : "\u6253\u5F00\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5"
         );
       }
     } finally {
@@ -15334,7 +15349,7 @@ function MailRightPane({ store }) {
       } else {
         const isSessionExpired = res.code === "SESSION_EXPIRED" || res.code === "MAIL_NOT_BOUND" && res.details?.reason === "session-expired";
         setErrorText(
-          isSessionExpired ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1\u3002" : res.code === "NOT_FOUND" ? "\u672A\u627E\u5230\u6307\u5B9A\u90AE\u4EF6\u3002" : "\u52A0\u8F7D\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002"
+          isSessionExpired ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u4F01\u4E1A\u90AE\u7BB1\u3002" : res.code === "NOT_FOUND" ? "\u8BE5\u90AE\u4EF6\u5728\u4E91\u7AEF\u5DF2\u5220\u9664\u6216\u4E0D\u53EF\u7528\u3002" : "\u52A0\u8F7D\u90AE\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002"
         );
       }
     } finally {

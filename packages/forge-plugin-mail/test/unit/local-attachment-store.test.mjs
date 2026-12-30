@@ -644,3 +644,60 @@ test('attachment-store P2 #6 & P3 #8: locked-file guard prevents DB orphan, rena
     rmSync(rootDir, { recursive: true, force: true });
   }
 });
+
+test('attachment-store: remote-deleted NOT_FOUND records error_code NOT_FOUND and skips background auto-re-enqueue', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'heluo-att-nf-'));
+  const db = openMailDatabase(':memory:');
+  let dlCalls = 0;
+  const att = {
+    id: '3',
+    fileName: 'gone.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    byteSize: 2048,
+    kind: 'attachment',
+    isInline: false,
+  };
+  const store = createAttachmentStore({
+    db,
+    rootDir,
+    isIamActive: () => true,
+    getTransport: () => ({
+      capabilities: { available: true, supportsAttachmentDownload: true },
+      async downloadAttachmentToFile() {
+        dlCalls += 1;
+        throw Object.assign(new Error('remote deleted'), { code: 'NOT_FOUND', remoteNotFound: true });
+      },
+    }),
+  });
+  try {
+    seedAccount(db, 'acc_nf');
+    seedMsg(db, {
+      accountId: 'acc_nf',
+      messageId: 'm_nf',
+      seq: 1,
+      attachments: [att],
+    });
+    await assert.rejects(
+      () => store.prepareAttachment({ accountId: 'acc_nf', messageId: 'm_nf', attachmentId: '3' }),
+      (err) => err?.code === 'NOT_FOUND' && err?.details?.reason === 'remote-not-found',
+    );
+    const row = db.prepare('SELECT status, error_code FROM mail_attachment_cache WHERE account_id = ? AND message_id = ? AND attachment_id = ?').get('acc_nf', 'm_nf', '3');
+    assert.equal(row.status, 'failed');
+    assert.equal(row.error_code, 'NOT_FOUND');
+    assert.equal(dlCalls, 1);
+
+    // Subsequent background registration MUST NOT re-enqueue NOT_FOUND rows.
+    store.scheduleRegisterMessageAttachments({
+      accountId: 'acc_nf',
+      messageId: 'm_nf',
+      spamState: 'clean',
+      attachments: [att],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dlCalls, 1);
+  } finally {
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});

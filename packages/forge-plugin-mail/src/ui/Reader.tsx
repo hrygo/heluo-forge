@@ -1198,9 +1198,10 @@ export function Reader({
                   const isDownloadingLocal = cacheStatus === 'downloading';
                   const isReady = cacheStatus === 'ready';
                   const isFailed = cacheStatus === 'failed';
+                  const isRemoteDeletedAtt = isFailed && cache?.errorCode === 'NOT_FOUND';
                   const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
                   const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
-                  const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+                  const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
                   const canPreview = canAct && previewInfo.previewable;
                   const isBusy = downloadingAttId === att.id;
                   const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0
@@ -1241,7 +1242,15 @@ export function Reader({
                       {isDownloadingLocal ? (
                         <span className="fmail-attachment-progress" role="status">{progressLabel}</span>
                       ) : null}
-                      {isFailed ? (
+                      {isRemoteDeletedAtt ? (
+                        <span
+                          className="fmail-badge fmail-attachment-status"
+                          data-tone="warn"
+                          title="原邮件已从云端删除且本机未缓存，无法再从服务器下载"
+                        >
+                          云端已删除
+                        </span>
+                      ) : isFailed ? (
                         <span className="fmail-badge fmail-attachment-status" data-tone="danger">下载失败</span>
                       ) : null}
                       {exceedsLimit ? (
@@ -1261,7 +1270,7 @@ export function Reader({
                           <span>取消</span>
                         </button>
                       ) : null}
-                      {canAct && !isDownloadingLocal && (isFailed || (cache?.manualRequired && !isReady)) ? (
+                      {canAct && !isDownloadingLocal && !isRemoteDeletedAtt && (isFailed || (cache?.manualRequired && !isReady)) ? (
                         <button
                           type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"
@@ -1427,6 +1436,11 @@ export function Reader({
       </div>
 
       <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
+        {message.bodyUnavailableReason === 'remote_deleted' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
+            <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
+          </div>
+        ) : null}
         {message.bodyView.kind === 'html' ? (
           <>
             {!isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (

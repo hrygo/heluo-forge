@@ -110,7 +110,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
           isSessionExpired
             ? '邮箱会话已过期，请重新登录企业邮箱。'
             : res.code === 'NOT_FOUND'
-              ? '未找到指定邮件。'
+              ? '该邮件在云端已删除或不可用。'
               : '加载邮件失败，请稍后重试。',
         );
       }

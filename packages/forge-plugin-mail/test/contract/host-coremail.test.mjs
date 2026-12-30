@@ -2229,3 +2229,146 @@ test('host-coremail: readMessage.jsp HTTP 500 or non-JSON 202 routes through can
     assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
   }
 });
+
+test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attachment download (FA_MAIL_NOT_FOUND/404) map to NOT_FOUND when session is alive', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'heluo-mail-notfound-'));
+  try {
+    const runReadCase = async ({ readResponse, pingResponse, silentAuthResult }) => {
+      const creds = makeMemoryCredentials();
+      const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+      let silentCalls = 0;
+      let readCalls = 0;
+      let pingCalls = 0;
+      const ipcClient = {
+        async authenticate({ mode }) {
+          if (mode === 'interactive') {
+            return {
+              ok: true,
+              sid: 'sid_nf_init',
+              cookieString: 'Coremail.sid=sid_nf_init',
+              auth: 'sid_nf_init',
+              finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_nf_init`,
+            };
+          }
+          silentCalls += 1;
+          return silentAuthResult;
+        },
+        async abort() { return { ok: true }; },
+        async clearPartition() {},
+      };
+      const transport = createHostCoremailTransport({
+        config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+        sessionStore,
+        ipcClient,
+        fetchImpl: async (url) => {
+          const parsed = new URL(String(url));
+          const func = parsed.searchParams.get('func');
+          if (parsed.pathname === '/coremail/s/json' && func === 'user:getAttrs') {
+            return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (parsed.pathname === '/coremail/s/json' && func === 'mbox:listMessages') {
+            pingCalls += 1;
+            return pingResponse();
+          }
+          if (parsed.pathname === '/coremail/XT5/jsp/readMessage.jsp') {
+            readCalls += 1;
+            return readResponse();
+          }
+          if (parsed.pathname === '/coremail/mbox-data') {
+            return new Response('<html>error</html>', { status: parsed.searchParams.get('mid') === 'm_404' ? 404 : 500 });
+          }
+          if (parsed.pathname === '/coremail/s' && func === 'mbox:getMessageData') {
+            if (parsed.searchParams.get('mid') === 'm_404') {
+              return new Response('error', { status: 500 });
+            }
+            return new Response('<?xml version="1.0"?><result><code>FA_MAIL_NOT_FOUND</code></result>', {
+              status: 202,
+              headers: { 'content-type': 'application/xml;charset=UTF-8' },
+            });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      });
+      await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+      return { transport, stats: () => ({ silentCalls, readCalls, pingCalls }) };
+    };
+
+    // 1. readMessage.jsp 500 S_PARTIAL_OK + canonical ping alive -> NOT_FOUND (remoteNotFound: true), session stays alive.
+    {
+      const { transport, stats } = await runReadCase({
+        readResponse: () => new Response(JSON.stringify({ result: 'error', errorCode: 'S_PARTIAL_OK' }), {
+          status: 500,
+          headers: { 'content-type': 'text/x-json;charset=UTF-8' },
+        }),
+        pingResponse: () => new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+        silentAuthResult: { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' },
+      });
+      await assert.rejects(
+        () => transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_gone_500' }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+      assert.deepEqual(stats(), { silentCalls: 0, readCalls: 1, pingCalls: 1 });
+    }
+
+    // 2. readMessage.jsp 500 S_PARTIAL_OK + canonical ping api-rejected -> SESSION_EXPIRED (never misclassified as NOT_FOUND).
+    {
+      const { transport, stats } = await runReadCase({
+        readResponse: () => new Response(JSON.stringify({ result: 'error', errorCode: 'S_PARTIAL_OK' }), {
+          status: 500,
+          headers: { 'content-type': 'text/x-json;charset=UTF-8' },
+        }),
+        pingResponse: () => new Response(JSON.stringify({ code: 'FA_INVALID_SESSION' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+        silentAuthResult: { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' },
+      });
+      await assert.rejects(
+        () => transport.readMessage({ accountId: `acc_${HASH}`, serverMid: 'm_expired_500' }),
+        (err) => err?.code === 'SESSION_EXPIRED',
+      );
+      assert.deepEqual(stats(), { silentCalls: 1, readCalls: 1, pingCalls: 1 });
+    }
+
+    // 3. downloadAttachmentToFile: mbox-data 500 -> ping alive -> getMessageData 202 FA_MAIL_NOT_FOUND -> NOT_FOUND.
+    {
+      const { transport } = await runReadCase({
+        readResponse: () => new Response('{}', { status: 404 }),
+        pingResponse: () => new Response(JSON.stringify({ code: 'S_OK', var: [] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+        silentAuthResult: { ok: false, code: 'AUTH_INTERACTIVE_REQUIRED' },
+      });
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({
+          accountId: `acc_${HASH}`,
+          serverMid: 'm_gone_att',
+          attachmentId: '3',
+          destAccountDir: dir,
+          relTempPath: '.tmp/nf1.part',
+        }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+      // 4. mbox-data 404 -> ping alive -> getMessageData 500 -> NOT_FOUND.
+      await assert.rejects(
+        () => transport.downloadAttachmentToFile({
+          accountId: `acc_${HASH}`,
+          serverMid: 'm_404',
+          attachmentId: '3',
+          destAccountDir: dir,
+          relTempPath: '.tmp/nf2.part',
+        }),
+        (err) => err?.code === 'NOT_FOUND' && err?.remoteNotFound === true,
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -429,7 +429,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const displayFolderTotal = hasActiveFilter
     ? (matchedTotal ?? messages.length)
     : (typeof activeFolder?.totalCount === 'number' && Number.isFinite(activeFolder.totalCount)
-      ? Math.max(activeFolder.totalCount, messages.length)
+      ? Math.max(activeFolder.totalCount, activeFolder.cachedCount ?? 0, messages.length)
       : (matchedTotal ?? messages.length));
   const displayCountLabel = hasActiveFilter
     ? `匹配 ${displayFolderTotal} 封`
@@ -751,7 +751,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           isSessionExpired
             ? '邮箱会话已过期，请重新登录企业邮箱'
             : res.code === 'NOT_FOUND'
-              ? '邮件不存在或已不可访问'
+              ? '该邮件在云端已删除或不可用'
               : '打开邮件失败，请稍后重试',
         );
       }

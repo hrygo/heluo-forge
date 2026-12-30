@@ -779,7 +779,11 @@ export function createAttachmentStore({
                 : (errCode === 'NOT_FOUND'
                   ? 'NOT_FOUND'
                   : (errCode === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : 'TRANSPORT_UNAVAILABLE')),
-              errCode === 'INVALID_INPUT' ? { details: { reason: 'size-limit' } } : undefined,
+              errCode === 'INVALID_INPUT'
+                ? { details: { reason: 'size-limit' } }
+                : (errCode === 'NOT_FOUND' && err?.remoteNotFound
+                  ? { details: { reason: 'remote-not-found' } }
+                  : undefined),
             ));
         if (errCode === 'AUTH_ACCOUNT_MISMATCH') {
           wrapped.code = 'AUTH_ACCOUNT_MISMATCH';
@@ -940,12 +944,14 @@ export function createAttachmentStore({
       }
       if (isReadyOnDisk) continue;
       const effectiveStatus = isReadyOnDisk ? 'ready' : (row?.status === 'ready' ? 'pending' : (row?.status ?? 'pending'));
+      const isRemoteNotFound = effectiveStatus === 'failed' && row?.error_code === 'NOT_FOUND';
       const transport = getTransport?.();
       if (
         meta.kind !== 'trs'
         && autoMax > 0
         && meta.byteSize <= autoMax
         && effectiveStatus === 'pending'
+        && !isRemoteNotFound
         && transport?.capabilities?.available
         && transport?.capabilities?.supportsAttachmentDownload
         && isIamAdmitted(accountId)

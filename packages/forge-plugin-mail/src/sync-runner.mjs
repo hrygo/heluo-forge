@@ -14,7 +14,14 @@ import { MailError } from './transport/error-map.mjs';
 
 const VALID_FOLDER_ROLES = new Set(['inbox', 'sent', 'archive', 'spam', 'other', 'unknown']);
 
-export function createSyncRunner({ db, getTransport, getMailConfig = null, attachmentStore = null, clock = () => Date.now() }) {
+export function createSyncRunner({
+  db,
+  getTransport,
+  getMailConfig = null,
+  attachmentStore = null,
+  bodyPrefetcher = null,
+  clock = () => Date.now(),
+}) {
   const syncInFlightByAccount = new Set();
 
   async function syncAccountMailbox({ accountId, folderId = null, cursor = null }) {
@@ -75,6 +82,7 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
       }
 
       const syncedCleanAttachments = [];
+      const syncedCleanMessageIds = [];
       const result = withImmediateTransaction(db, () => {
         if (fetchedFolders.length > 0) {
           const existingCursorStmt = db.prepare(
@@ -280,8 +288,11 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
             snippet: String(msg.snippet ?? '').slice(0, 240),
             body_text: typeof msg.bodyText === 'string' ? msg.bodyText : '',
           });
-          if (spam.spamState === 'clean' && attachmentsArr.length > 0) {
-            syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
+          if (spam.spamState === 'clean') {
+            syncedCleanMessageIds.push(messageId);
+            if (attachmentsArr.length > 0) {
+              syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
+            }
           }
         }
 
@@ -335,6 +346,9 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
         for (const item of syncedCleanAttachments) {
           attachmentStore.scheduleRegisterMessageAttachments({ accountId, ...item });
         }
+      }
+      if (bodyPrefetcher) {
+        bodyPrefetcher.scheduleAfterSync({ accountId, messageIds: syncedCleanMessageIds });
       }
       return result;
     } finally {

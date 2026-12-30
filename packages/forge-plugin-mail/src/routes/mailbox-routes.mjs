@@ -11,7 +11,7 @@ import {
   upgradeSanitizedEmailHtml,
 } from '../domain/html-sanitizer.mjs';
 import { getLatestRecallForMessage } from '../domain/recall.mjs';
-import { hydrateMessageBodyIfNeeded } from '../domain/message-hydration.mjs';
+import { hydrateMessageBodyIfNeeded, hasHydratedBody } from '../domain/message-hydration.mjs';
 import { syncMessageFtsRow } from '../domain/search.mjs';
 import { computeRepliedMessageIds } from '../domain/today.mjs';
 import { batchOperateMessages, getMessageThread, undoMessageTriage, updateMessageTriage } from '../domain/triage.mjs';
@@ -460,6 +460,7 @@ export async function handleMailboxRoutes({
     } catch {
       webmailOrigin = '';
     }
+    let bodyUnavailableReason = null;
     if (
       (needsBody || needsRichUpgrade || needsAddressRepair || needsAttachments)
       && row.server_mid
@@ -470,7 +471,12 @@ export async function handleMailboxRoutes({
       try {
         detail = await transport.readMessage({ accountId, serverMid: row.server_mid });
       } catch (err) {
-        if (needsBody || err?.code !== 'TRANSPORT_UNAVAILABLE') throw err;
+        if (err?.code === 'SESSION_EXPIRED' || err?.code === 'AUTH_ACCOUNT_MISMATCH') throw err;
+        if (err?.code === 'NOT_FOUND') {
+          if (needsBody) bodyUnavailableReason = 'remote_deleted';
+        } else if (needsBody || err?.code !== 'TRANSPORT_UNAVAILABLE') {
+          throw err;
+        }
       }
       if (detail && typeof detail === 'object') {
         const nextAttachments = Array.isArray(detail.attachments)
@@ -590,9 +596,10 @@ export async function handleMailboxRoutes({
     const recall = row.direction === 'outbound'
       ? getLatestRecallForMessage(db, { accountId, messageId: row.message_id })
       : null;
+    const bodyHydrated = hasHydratedBody(row);
     const bodyView = row.body_html_sanitized
       ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
-      : { kind: 'text', text: row.body_text ?? '' };
+      : { kind: 'text', text: row.body_text ?? (bodyUnavailableReason === 'remote_deleted' ? (row.snippet ?? '') : '') };
     const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
     if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0) {
       attachmentStore.scheduleRegisterMessageAttachments({
@@ -622,6 +629,8 @@ export async function handleMailboxRoutes({
       subject: row.subject,
       receivedAt: row.received_at,
       bodyView,
+      bodyHydrated,
+      bodyUnavailableReason,
       hasAttachment: Number(row.has_attachment ?? 0) === 1,
       attachments: enrichedAttachments,
       priority: triageRow?.priority ?? 'P2',

@@ -63,6 +63,9 @@ function formatDocumentPreviewError(status: number, code?: string, reason?: stri
   if (code === 'INVALID_INPUT' || status === 400) {
     return '该附件受安全策略限制或格式暂不支持端内预览，请使用上方“打开”或“另存为”查看。';
   }
+  if (code === 'NOT_FOUND' || status === 404) {
+    return '该邮件或附件在云端已删除或移动，无法从服务器下载。';
+  }
   if (code === 'TRANSPORT_UNAVAILABLE' || status === 503) {
     return '附件通道暂不可用，请检查网络后重试。';
   }
@@ -410,7 +413,7 @@ export function formatDownloadErrorMessage(status: number, code?: string): strin
     return '附件受安全策略限制或超出 2 GB 上限，无法处理。';
   }
   if (code === 'NOT_FOUND' || status === 404) {
-    return '未找到该附件或邮件已变更，请刷新后重试。';
+    return '该邮件或附件在云端已删除或移动，无法从服务器下载。';
   }
   if (code === 'TRANSPORT_UNAVAILABLE' || status === 503) {
     return '附件通道暂不可用，请检查网络后重试。';

@@ -50,6 +50,7 @@ export function createMailApiHandler({
   getMailConfig,
   getTransport,
   attachmentStore = null,
+  bodyPrefetcher = null,
   reachabilityMonitor = null,
   authController,
   coordinator,
@@ -74,7 +75,14 @@ export function createMailApiHandler({
     const hasConfig = Boolean(getMailConfig?.()?.webmailUrl);
     return { visible: hasConfig, reachable: hasConfig, reason: hasConfig ? 'ok' : 'config-missing' };
   }
-  const syncRunner = createSyncRunner({ db, getTransport, getMailConfig, attachmentStore: effectiveAttachmentStore, clock });
+  const syncRunner = createSyncRunner({
+    db,
+    getTransport,
+    getMailConfig,
+    attachmentStore: effectiveAttachmentStore,
+    bodyPrefetcher,
+    clock,
+  });
   const { syncAccountMailbox } = syncRunner;
 
   function requireBoundAccount(identity) {

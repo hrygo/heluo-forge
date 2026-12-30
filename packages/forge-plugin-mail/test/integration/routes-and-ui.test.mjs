@@ -1933,3 +1933,95 @@ test('GET /messages/:id degrades to cached local body on transient TRANSPORT_UNA
     mounted.teardown();
   }
 });
+
+test('GET /messages/:id degrades cleanly to cached snippet with bodyUnavailableReason=remote_deleted when cloud mail is deleted', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-nf' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-30T05:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  transport.syncFolders = async () => ({
+    folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 2 }],
+  });
+  transport.syncMessages = async ({ folderId }) => ({
+    items: folderId === '1'
+      ? [
+        {
+          serverMid: 'sm_nf_uncached',
+          folderId: '1',
+          fromName: 'Bob',
+          fromAddr: addr('bob'),
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Deleted uncached mail',
+          snippet: 'Cached preview snippet',
+          receivedAt: '2026-12-30T05:00:00.000Z',
+          isRead: false,
+          hasAttachment: false,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: null,
+          bodyHtml: null,
+        },
+        {
+          serverMid: 'sm_nf_cached',
+          folderId: '1',
+          fromName: 'Alice',
+          fromAddr: addr('alice'),
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Deleted cached mail',
+          snippet: 'Alice snippet',
+          receivedAt: '2026-12-30T05:05:00.000Z',
+          isRead: true,
+          hasAttachment: true,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: 'Local full body kept',
+          bodyHtml: null,
+        },
+      ]
+      : [],
+    nextCursor: null,
+  });
+  transport.readMessage = async () => {
+    throw Object.assign(new Error('deleted on cloud'), { code: 'NOT_FOUND', remoteNotFound: true });
+  };
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const uncached = list.body.items.find((i) => i.subject === 'Deleted uncached mail');
+    const cached = list.body.items.find((i) => i.subject === 'Deleted cached mail');
+    assert.ok(uncached && cached);
+
+    const resUncached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncached.id)}`);
+    assert.equal(resUncached.status, 200);
+    assert.equal(resUncached.body.bodyHydrated, false);
+    assert.equal(resUncached.body.bodyUnavailableReason, 'remote_deleted');
+    assert.equal(resUncached.body.bodyView.kind, 'text');
+    assert.equal(resUncached.body.bodyView.text, 'Cached preview snippet');
+
+    const resCached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cached.id)}`);
+    assert.equal(resCached.status, 200);
+    assert.equal(resCached.body.bodyHydrated, true);
+    assert.equal(resCached.body.bodyUnavailableReason, null);
+    assert.equal(resCached.body.bodyView.text, 'Local full body kept');
+  } finally {
+    mounted.teardown();
+  }
+});

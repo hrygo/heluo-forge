@@ -3924,3 +3924,126 @@ test('App and MailRightPane announce clear session-expired guidance when opening
     if (rightRenderer) await act(async () => rightRenderer.unmount());
   }
 });
+
+test('Reader & AttachmentLightbox distinguish cloud-deleted NOT_FOUND from transient download failures', async () => {
+  const docStub = {
+    hidden: false,
+    body: { appendChild() {} },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, style: {}, textContent: '', click() {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub);
+  let renderer = null;
+  try {
+    // 1. AttachmentLightbox displays cloud-deleted wording on 404 NOT_FOUND instead of network error.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: {
+          apiFetch: async () => ({ ok: false, status: 404, code: 'NOT_FOUND', details: { reason: 'remote-not-found' } }),
+          announce() {},
+        },
+        messageId: 'm_nf_ui',
+        attachment: {
+          id: '3',
+          fileName: 'gone.xlsx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          byteSize: 29410,
+          isInline: false,
+          kind: 'attachment',
+        },
+        onClose() {},
+      }));
+      await settle();
+    });
+    const lightboxJson = JSON.stringify(renderer.toJSON());
+    assert.ok(
+      lightboxJson.includes('该邮件或附件在云端已删除或移动，无法从服务器下载'),
+      `expected remote-deleted lightbox message, got: ${lightboxJson}`,
+    );
+    await act(async () => renderer.unmount());
+    renderer = null;
+
+    // 2. Reader renders remote-deleted bar and hides retry button on NOT_FOUND attachment chip.
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.Reader, {
+        message: {
+          id: 'm_nf_ui',
+          folderId: '1',
+          spamState: 'clean',
+          isRead: true,
+          from: { name: 'Alice', email: addr('alice') },
+          to: [addr('owner')],
+          cc: [],
+          subject: '已清理邮件',
+          receivedAt: '2026-12-30T00:00:00.000Z',
+          bodyView: { kind: 'text', text: '仅摘要' },
+          bodyHydrated: false,
+          bodyUnavailableReason: 'remote_deleted',
+          hasAttachment: true,
+          attachments: [
+            {
+              id: '3',
+              fileName: 'gone.xlsx',
+              mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              byteSize: 29410,
+              isInline: false,
+              kind: 'attachment',
+              cache: {
+                status: 'failed',
+                receivedBytes: 0,
+                totalBytes: 29410,
+                byteSize: null,
+                sniffedMime: null,
+                errorCode: 'NOT_FOUND',
+                manualRequired: false,
+                dangerousOpen: false,
+                nativeActionsAvailable: true,
+              },
+            },
+            {
+              id: '4',
+              fileName: 'netfail.xlsx',
+              mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              byteSize: 10240,
+              isInline: false,
+              kind: 'attachment',
+              cache: {
+                status: 'failed',
+                receivedBytes: 0,
+                totalBytes: 10240,
+                byteSize: null,
+                sniffedMime: null,
+                errorCode: 'TRANSPORT_UNAVAILABLE',
+                manualRequired: false,
+                dangerousOpen: false,
+                nativeActionsAvailable: true,
+              },
+            },
+          ],
+        },
+        supportsAttachmentDownload: true,
+        supportsReadState: false,
+        onBack() {},
+        onReply() {},
+      }));
+      await settle();
+    });
+    const banner = renderer.root.findByProps({ 'data-testid': 'fmail-remote-deleted-bar' });
+    assert.ok(banner, 'expected remote-deleted banner');
+    const htmlJson = JSON.stringify(renderer.toJSON());
+    assert.ok(htmlJson.includes('云端已删除或移动'), 'expected remote-deleted banner text');
+    assert.ok(htmlJson.includes('云端已删除'), 'expected remote-deleted attachment badge');
+    assert.ok(htmlJson.includes('下载失败'), 'expected transient failure attachment badge');
+    const retryButtons = renderer.root.findAllByType('button').filter((b) => buttonText(b.props.children).includes('重试'));
+    assert.equal(retryButtons.length, 1, 'only transient failure attachment should render a retry button');
+    const goneChip = renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip' && JSON.stringify(node.props?.title ?? '').includes('gone.xlsx'))[0];
+    assert.ok(goneChip, 'expected gone.xlsx chip');
+    assert.equal(goneChip.findAllByType('button').length, 0, 'cloud-deleted attachment chip must not expose clickable preview/open/save/retry buttons');
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});
