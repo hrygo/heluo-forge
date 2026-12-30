@@ -15,6 +15,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -500,12 +501,18 @@ function parseArgs(argv) {
   return opts;
 }
 
-function resolveDshAsarPath(dshBin) {
-  const resolved = resolve(dshBin);
+export function resolveDshAsarPath(dshBin) {
+  let resolved = resolve(dshBin);
+  try {
+    resolved = realpathSync(resolved);
+  } catch {
+    // Keep lexical path when target does not exist.
+  }
+  const normalized = resolved.replaceAll('\\', '/');
   const marker = '/Contents/Resources/';
-  const idx = resolved.indexOf(marker);
+  const idx = normalized.indexOf(marker);
   if (idx < 0) return null;
-  const candidate = `${resolved.slice(0, idx + marker.length)}app.asar`;
+  const candidate = `${normalized.slice(0, idx + marker.length)}app.asar`;
   return existsSync(candidate) ? candidate : null;
 }
 
