@@ -1399,3 +1399,30 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.fmail-root .fmail-quick-reply-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-recessed);
+}
+
+.fmail-root .fmail-quick-reply-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  border-radius: var(--fmail-radius-sm);
+  background: var(--fmail-surface);
+  color: var(--fmail-text);
+  font: var(--fmail-font-meta);
+}
+
+.fmail-root .fmail-quick-reply-input:focus {
+  outline: none;
+  border-color: var(--fmail-accent-border);
+}

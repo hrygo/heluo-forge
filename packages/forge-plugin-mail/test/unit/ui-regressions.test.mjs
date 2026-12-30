@@ -6041,3 +6041,282 @@ test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Kno
     if (renderer) await act(async () => renderer.unmount());
   }
 });
+
+test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview & handoff, Today unread fallback, Rules drag reorder, Templates split preview', async () => {
+  const vm = await import('node:vm');
+  let registered = null;
+  const loader = { load: (entry) => { registered = entry; } };
+  const fakeWindow = {
+    __ModuleLoader__: loader,
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout,
+    clearTimeout,
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  const ctx = {
+    window: fakeWindow,
+    document: {
+      createElement: () => ({ setAttribute() {}, appendChild() {}, remove() {}, style: {} }),
+      head: { appendChild() {} },
+      body: { dataset: {}, getAttribute: () => null },
+      addEventListener() {},
+      removeEventListener() {},
+      activeElement: null,
+    },
+    navigator: { clipboard: { writeText: async () => {} } },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    URLSearchParams,
+    console,
+  };
+  vm.runInNewContext(readFileSync(CLIENT_FILE, 'utf8'), ctx);
+  const ui = registered.factory((id) => {
+    if (id === 'react') return React;
+    if (id === 'react/jsx-runtime') return jsxRuntime;
+    return {};
+  });
+  const treeText = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(treeText).join('');
+    const children = node.children ?? node.props?.children;
+    return treeText(children);
+  };
+  const buttonByText = (root, text) => {
+    const btns = root.root.findAllByType('button');
+    return btns.find((b) => treeText(b).trim() === text)
+      ?? btns.find((b) => treeText(b).includes(text));
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 25));
+
+  let renderer;
+  try {
+    // 1. Reader: compact 交给小原, unified context strip, safe quick-reply draft bar, hidden on spam/readOnly
+    const quickReplies = [];
+    const baseMsg = {
+      id: 'm_w3_1', folderId: '1', spamState: 'clean', isRead: false,
+      from: { name: 'Carol', email: addr('carol') },
+      to: [{ name: 'Owner', email: addr('owner') }], cc: [],
+      subject: '需求确认', receivedAt: '2026-12-30T08:00:00.000Z',
+      bodyView: { kind: 'text', text: '请确认方案范围。' },
+      attachments: [],
+    };
+    const renderReader = (props) => TestRenderer.create(React.createElement(ui.Reader, {
+      message: baseMsg,
+      loading: false,
+      onBack() {},
+      onReply() {},
+      onHandoffToChat() {},
+      briefingInsight: { available: true, reportDate: '2026-12-30', batchSeq: 1, level: 'P1', hasRisk: false, hasGap: true, summary: '需补充接口说明' },
+      entities: [{ kind: 'dop_req', value: 'REQ-1001' }],
+      peerAvailability: { dop: true, gitee: false },
+      onQuickReplyDraft: async (msg, text) => { quickReplies.push({ id: msg.id, text }); },
+      ...props,
+    }));
+    await act(async () => { renderer = renderReader({}); await settle(); });
+    assert.ok(buttonByText(renderer, '交给小原'));
+    assert.equal(treeText(renderer.toJSON()).includes('交给小原分析'), false);
+    const strip = renderer.root.findByProps({ 'data-testid': 'fmail-reader-context-strip' });
+    assert.ok(strip.findByProps({ 'data-testid': 'fmail-reader-insight-card' }));
+    assert.ok(strip.findByProps({ 'data-testid': 'fmail-entity-shelf' }));
+    const qrInput = renderer.root.findByProps({ 'aria-label': '快速回复草稿输入' });
+    await act(async () => { qrInput.props.onChange({ target: { value: '收到，下午确认。' } }); });
+    await act(async () => {
+      renderer.root.findByProps({ 'data-testid': 'fmail-quick-reply-bar' }).props.onSubmit({ preventDefault() {} });
+      await settle();
+    });
+    assert.deepEqual(quickReplies, [{ id: 'm_w3_1', text: '收到，下午确认。' }]);
+    assert.equal(renderer.root.findByProps({ 'aria-label': '快速回复草稿输入' }).props.value, '');
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    await act(async () => { renderer = renderReader({ readOnly: true }); await settle(); });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-quick-reply-bar' }).length, 0);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    await act(async () => { renderer = renderReader({ message: { ...baseMsg, spamState: 'spam' } }); await settle(); });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-quick-reply-bar' }).length, 0);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 2. GlobalSearchModal: split preview + 交给小原 fetches detail and closes modal
+    let searchHandoff = null;
+    let searchClosed = false;
+    const searchStore = {
+      apiFetch: async (path) => {
+        if (path.startsWith('/search?')) {
+          return {
+            ok: true, status: 200,
+            data: {
+              engine: 'fts',
+              mail: [{ id: 'm_gs_1', folderId: '1', subject: '审批通知', from: { name: 'Dana', email: addr('dana') }, snippet: '请于今日完成审批', priority: 'P1', hasAttachment: true, direction: 'inbound', receivedAt: '2026-12-30T08:00:00.000Z' }],
+              todos: [],
+              knowledge: [],
+            },
+          };
+        }
+        if (path === '/messages/m_gs_1') {
+          return {
+            ok: true, status: 200,
+            data: { ...baseMsg, id: 'm_gs_1', subject: '审批通知' },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.GlobalSearchModal, {
+        open: true,
+        store: searchStore,
+        initialQuery: '审批',
+        onClose: () => { searchClosed = true; },
+        onOpenMessage() {},
+        onOpenTodos() {},
+        onOpenKnowledge() {},
+        onHandoffToChat: (msg) => { searchHandoff = msg; },
+      }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 260));
+    });
+    const previewPane = renderer.root.findByProps({ 'data-testid': 'fmail-search-preview' });
+    assert.ok(treeText(previewPane).includes('请于今日完成审批'));
+    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
+    assert.equal(searchHandoff?.id, 'm_gs_1');
+    assert.equal(searchClosed, true);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 3. TodayWorkbench: focus message 交给小原 + collapsible 今日待阅来信
+    let todayHandoff = null;
+    const todayStore = {
+      apiFetch: async (path) => {
+        if (path === '/today') {
+          return {
+            ok: true, status: 200,
+            data: {
+              generatedAt: '2026-12-30T08:00:00.000Z',
+              todayDate: '2026-12-30',
+              counts: { inboxUnread: 2, unreadClean: 2, snoozedCount: 0, openTodoCount: 0, waitingTodoCount: 0, followingTodoCount: 0, todayTodoCount: 0, pendingSends: 0, outstandingCommitments: 0 },
+              focusMessages: [{ id: 'm_foc_1', folderId: '1', subject: '紧急审批', from: { name: 'Eve', email: addr('eve') }, snippet: '重点内容', receivedAt: '2026-12-30T07:00:00.000Z', isRead: false, priority: 'P0' }],
+              todayUnreadMessages: [{ id: 'm_unr_1', folderId: '1', subject: '待阅周报', from: { name: 'Frank', email: addr('frank') }, snippet: '周报摘要', receivedAt: '2026-12-30T06:00:00.000Z', isRead: false, priority: 'P2' }],
+              pendingConfirmations: [], outstandingCommitments: [],
+              views: {
+                today: {
+                  focusMessages: [{ id: 'm_foc_1', folderId: '1', subject: '紧急审批', from: { name: 'Eve', email: addr('eve') }, snippet: '重点内容', receivedAt: '2026-12-30T07:00:00.000Z', isRead: false, priority: 'P0' }],
+                  unreadFallback: [{ id: 'm_unr_1', folderId: '1', subject: '待阅周报', from: { name: 'Frank', email: addr('frank') }, snippet: '周报摘要', receivedAt: '2026-12-30T06:00:00.000Z', isRead: false, priority: 'P2' }],
+                  todos: [], urgentCommitments: [], pendingConfirmations: [],
+                },
+                waiting: { todos: [], commitments: [] },
+                following: { todos: [] },
+              },
+              latestRecalcReceipt: null,
+              briefingSummary: { headline: '', emptyWindow: true },
+            },
+          };
+        }
+        if (path === '/messages/m_foc_1') {
+          return { ok: true, status: 200, data: { ...baseMsg, id: 'm_foc_1', subject: '紧急审批' } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodayWorkbench, {
+        store: todayStore,
+        onOpenMessage() {},
+        onOpenBriefing() {},
+        onOpenTodos() {},
+        onHandoffToChat: (msg) => { todayHandoff = msg; },
+      }));
+      await settle();
+    });
+    const unreadFallbackEl = renderer.root.findByProps({ 'data-testid': 'fmail-today-fallback-unread' });
+    assert.ok(treeText(unreadFallbackEl).includes('今日待阅来信（1）'));
+    assert.ok(treeText(unreadFallbackEl).includes('待阅周报'));
+    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
+    assert.equal(todayHandoff?.id, 'm_foc_1');
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 4. PriorityRulesPanel (via KnowledgeWorkbench initialSubTab='rules'): same-group drag reorder calls /priority-rules/reorder; cross-group drop is ignored
+    const reorderCalls = [];
+    const rulesStore = {
+      apiFetch: async (path, init = {}) => {
+        if (path === '/knowledge') return { ok: true, status: 200, data: { items: [] } };
+        if (path === '/priority-rules/reorder') reorderCalls.push(JSON.parse(init.body));
+        if (path === '/priority-rules') {
+          return {
+            ok: true, status: 200,
+            data: {
+              rules: [
+                { id: 'rf_1', label: '固定规则A', mode: 'fixed', targetPriority: 'P0', enabled: true, ordinal: 1, match: { fromDomains: ['corp.example'], fromEmails: [], subjectKeywords: [], toOnly: true } },
+                { id: 'rw_1', label: '关注规则1', mode: 'watch', targetPriority: 'P1', enabled: true, ordinal: 1, match: { fromDomains: ['corp.example'], fromEmails: [], subjectKeywords: [], toOnly: false } },
+                { id: 'rw_2', label: '关注规则2', mode: 'watch', targetPriority: 'P1', enabled: true, ordinal: 2, match: { fromDomains: [], fromEmails: [], subjectKeywords: ['周报'], toOnly: false } },
+              ],
+              latestReceipt: null,
+            },
+          };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: rulesStore, initialSubTab: 'rules', onOpenMessage() {} }));
+      await settle();
+    });
+    const ruleItems = renderer.root.findAllByType('li').filter((li) => li.props.draggable === true);
+    const fixedItem = ruleItems.find((li) => treeText(li).includes('固定规则A'));
+    const watch1 = ruleItems.find((li) => treeText(li).includes('关注规则1'));
+    const watch2 = ruleItems.find((li) => treeText(li).includes('关注规则2'));
+    // Cross-group drop ignored
+    await act(async () => {
+      fixedItem.props.onDragStart({ dataTransfer: { setData() {} } });
+    });
+    await act(async () => {
+      watch1.props.onDrop({ preventDefault() {}, dataTransfer: { getData: () => 'rf_1' } });
+      await settle();
+    });
+    assert.equal(reorderCalls.length, 0);
+    // Same-group drop triggers reorder
+    await act(async () => {
+      watch2.props.onDragStart({ dataTransfer: { setData() {} } });
+    });
+    await act(async () => {
+      watch1.props.onDrop({ preventDefault() {}, dataTransfer: { getData: () => 'rw_2' } });
+      await settle();
+    });
+    assert.deepEqual(reorderCalls, [{ mode: 'watch', orderedIds: ['rw_2', 'rw_1'] }]);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 5. TemplatesPanel: split live preview updates with subjectPrefix & {{date}} / {{sender}}
+    const tplStore = {
+      getSnapshot: () => ({ bootstrap: { auth: { email: addr('owner') } } }),
+      apiFetch: async (path) => {
+        if (path === '/templates') return { ok: true, status: 200, data: { builtin: [], custom: [] } };
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TemplatesPanel, { store: tplStore }));
+      await settle();
+    });
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-tpl-live-preview' })).includes('输入正文后实时预览'));
+    await act(async () => {
+      renderer.root.findByProps({ 'aria-label': '主题前缀' }).props.onChange({ target: { value: '【周报】' } });
+      renderer.root.findByProps({ 'aria-label': '模板正文' }).props.onChange({ target: { value: '日期 {{date}}，来自 {{sender}}' } });
+    });
+    const livePreviewText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-tpl-live-preview' }));
+    assert.ok(livePreviewText.includes('主题前缀：【周报】'));
+    assert.ok(livePreviewText.includes(addr('owner')));
+    assert.equal(livePreviewText.includes('{{date}}'), false);
+    assert.equal(livePreviewText.includes('{{sender}}'), false);
+    await act(async () => { renderer.unmount(); renderer = null; });
+  } finally {
+    if (renderer) await act(async () => renderer.unmount());
+  }
+});

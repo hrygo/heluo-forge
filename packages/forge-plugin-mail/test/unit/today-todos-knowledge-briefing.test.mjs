@@ -170,12 +170,16 @@ test('briefing-prep short-circuits empty window, excludes spam/unknown, and feed
     assert.equal(briefing.actions[0].deadlineDisplay.hasConflict, true);
 
     db.prepare("UPDATE mail_folder SET unread_count = 2 WHERE account_id = 'acc_1' AND folder_id = 'inbox'").run();
+    insertMsg(db, { id: 'b_p2_read', seq: 4, subject: '已读普通通知', bodyText: '日常公告', priority: 'P2', receivedAt: '2026-12-28T09:45:00.000Z' });
+    db.prepare("UPDATE mail_message SET is_read = 1 WHERE account_id = 'acc_1' AND message_id = 'b_p2_read'").run();
     const today = buildTodaySnapshot(db, { accountId: 'acc_1', nowMs });
     assert.equal(today.counts.unreadClean, 2);
     assert.equal(today.counts.inboxUnread, 2);
     assert.equal(today.counts.cachedInboxUnread, 2);
     assert.equal(today.focusMessages.length, 1);
     assert.equal(today.focusMessages[0].priority, 'P0');
+    assert.deepEqual(today.todayUnreadMessages.map((m) => m.id), ['b_p2_risk']);
+    assert.deepEqual(today.views.today.unreadFallback.map((m) => m.id), ['b_p2_risk']);
   } finally {
     closeMailDatabase(db);
   }

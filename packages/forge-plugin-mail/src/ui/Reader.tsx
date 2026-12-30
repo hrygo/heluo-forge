@@ -86,6 +86,7 @@ export interface ReaderProps {
   peerAvailability?: { dop: boolean; gitee: boolean };
   onLookupEntity?: (entity: MailSafeEntity) => Promise<Record<string, unknown> | null>;
   onInsertEntityFactDraft?: (message: MailDetail, text: string) => void;
+  onQuickReplyDraft?: (message: MailDetail, text: string) => void | Promise<void>;
   onOpenPeerPanel?: (panelId: string) => void;
   undoVisible?: boolean;
   undoLabel?: string;
@@ -278,6 +279,7 @@ export function Reader({
   peerAvailability = { dop: false, gitee: false },
   onLookupEntity,
   onInsertEntityFactDraft,
+  onQuickReplyDraft,
   onOpenPeerPanel,
   undoVisible = false,
   undoLabel = '已更新状态',
@@ -327,6 +329,8 @@ export function Reader({
   });
   const [activeEntity, setActiveEntity] = React.useState<{ entity: MailSafeEntity; loading: boolean; data: Record<string, unknown> | null } | null>(null);
   const entityReqSeqRef = React.useRef(0);
+  const [quickReplyText, setQuickReplyText] = React.useState('');
+  const [quickReplyBusy, setQuickReplyBusy] = React.useState(false);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
@@ -371,6 +375,8 @@ export function Reader({
     setSnoozeOpen(false);
     setMoreOpen(false);
     setActiveEntity(null);
+    setQuickReplyText('');
+    setQuickReplyBusy(false);
     setLightboxAttachment(null);
     setDownloadingAttId(null);
     setCacheOverrides(new Map());
@@ -862,7 +868,7 @@ export function Reader({
                 onClick={() => onHandoffToChat(message)}
               >
                 <IconSparkles size={13} />
-                {handoffBusy ? '检查中…' : '交给小原分析'}
+                {handoffBusy ? '检查中…' : '交给小原'}
               </button>
             ) : null}
             {!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || (message.direction === 'outbound' && onCreateCommitment)) ? (
@@ -1031,125 +1037,130 @@ export function Reader({
           onCopyEmail={onCopyEmail}
         />
 
-        {briefingInsight?.available && !isSpam && !isUnknown ? (
-          <div className="fmail-insight-card" data-testid="fmail-reader-insight-card">
-            <div className="fmail-wb-item-head">
-              <div className="fmail-batch-actions">
-                <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{formatPriorityLabel(briefingInsight.level ?? 'P2')}</span>
-                <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
-                {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
-                {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
-              </div>
-              <div className="fmail-batch-actions">
-                <button
-                  type="button"
-                  className="fmail-inline-link"
-                  aria-expanded={insightExpanded}
-                  onClick={() => setInsightExpanded((prev) => !prev)}
-                >
-                  {insightExpanded ? '收起' : '展开详情'}
-                </button>
-                {onOpenBriefing ? (
-                  <button type="button" className="fmail-inline-link" onClick={onOpenBriefing}>
-                    查看完整晨报
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            {insightExpanded ? (
-              <div>
-                {briefingInsight.summary ? <p>{briefingInsight.summary}</p> : null}
-                {briefingInsight.risk ? <p>风险提示：{briefingInsight.risk}</p> : null}
-                {(briefingInsight.evidenceGaps?.length ?? 0) > 0 ? (
-                  <p>缺口：{briefingInsight.evidenceGaps?.join('；')}</p>
-                ) : null}
-                {(briefingInsight.deadlines?.length ?? 0) > 0 ? (
-                  <p>提取截止日：{briefingInsight.deadlines?.join('、')}</p>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         {(() => {
+          const showInsight = Boolean(briefingInsight?.available && !isSpam && !isUnknown);
           const visibleEntities = entities.filter((entity) => (
             entity.kind === 'dop_req' ? peerAvailability.dop : peerAvailability.gitee
           ));
-          if (isSpam || isUnknown || (visibleEntities.length === 0 && !activeEntity)) return null;
+          const showEntities = !isSpam && !isUnknown && (visibleEntities.length > 0 || Boolean(activeEntity));
+          if (!showInsight && !showEntities) return null;
           return (
-          <div className="fmail-entity-shelf" data-testid="fmail-entity-shelf">
-            <div className="fmail-entity-row">
-              {visibleEntities.map((entity) => (
-                <button
-                  key={`${entity.kind}:${entity.value}`}
-                  type="button"
-                  className="fmail-entity-pill"
-                  disabled={!onLookupEntity}
-                  title={onLookupEntity ? '点击发起单次只读查询' : '本机只读模式下暂不支持外部协同查询'}
-                  onClick={async () => {
-                    if (!onLookupEntity) return;
-                    const seq = ++entityReqSeqRef.current;
-                    setActiveEntity({ entity, loading: true, data: null });
-                    const data = await onLookupEntity(entity);
-                    if (seq !== entityReqSeqRef.current) return;
-                    setActiveEntity({ entity, loading: false, data });
-                  }}
-                >
-                  {entity.kind === 'dop_req' ? `查看 DOP：${entity.value}` : `查看 Gitee：${entity.value}`}
-                </button>
-              ))}
-              {entitiesTruncated ? <span className="fmail-wb-item-meta">仅检查了前段，未列出全部</span> : null}
-            </div>
-            {activeEntity ? (
-              <div className="fmail-entity-popover" role="region" aria-label="协同只读查询结果">
-                <div className="fmail-wb-item-head">
-                  <strong>{activeEntity.entity.value}</strong>
-                  <button type="button" className="fmail-inline-link" onClick={() => setActiveEntity(null)}>关闭</button>
-                </div>
-                {activeEntity.loading ? (
-                  <span>查询中…</span>
-                ) : activeEntity.data ? (
-                  <>
-                    <span>标题：{String(activeEntity.data.title ?? '未提供')}</span>
-                    <span>状态：{String(activeEntity.data.status ?? '未提供')}</span>
-                    {activeEntity.data.owner ? <span>负责人：{String(activeEntity.data.owner)}</span> : null}
-                    {Array.isArray(activeEntity.data.partialErrors) && activeEntity.data.partialErrors.length > 0 ? (
-                      <span>结果不完整：{activeEntity.data.partialErrors.map(String).join('；')}</span>
-                    ) : null}
+            <div className="fmail-context-strip" data-testid="fmail-reader-context-strip">
+              {showInsight && briefingInsight ? (
+                <div className="fmail-insight-card" data-testid="fmail-reader-insight-card">
+                  <div className="fmail-wb-item-head">
                     <div className="fmail-batch-actions">
-                      {onInsertEntityFactDraft ? (
-                        <button
-                          type="button"
-                          className="fmail-btn fmail-btn-compact"
-                          onClick={() => {
-                            const lines = [
-                              `引用协同对象：${activeEntity.entity.value}`,
-                              `标题：${String(activeEntity.data?.title ?? '未提供')}`,
-                              `状态：${String(activeEntity.data?.status ?? '未提供')}`,
-                            ];
-                            onInsertEntityFactDraft(message, lines.join('\n'));
-                          }}
-                        >
-                          带入回复草稿
-                        </button>
-                      ) : null}
-                      {activeEntity.entity.kind === 'dop_req' && onOpenPeerPanel ? (
-                        <button
-                          type="button"
-                          className="fmail-btn fmail-btn-compact"
-                          onClick={() => onOpenPeerPanel('forge-devops-workbench')}
-                        >
-                          在 DOP 工作台查看
+                      <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{formatPriorityLabel(briefingInsight.level ?? 'P2')}</span>
+                      <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
+                      {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
+                      {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
+                    </div>
+                    <div className="fmail-batch-actions">
+                      <button
+                        type="button"
+                        className="fmail-inline-link"
+                        aria-expanded={insightExpanded}
+                        onClick={() => setInsightExpanded((prev) => !prev)}
+                      >
+                        {insightExpanded ? '收起' : '展开详情'}
+                      </button>
+                      {onOpenBriefing ? (
+                        <button type="button" className="fmail-inline-link" onClick={onOpenBriefing}>
+                          查看完整晨报
                         </button>
                       ) : null}
                     </div>
-                  </>
-                ) : (
-                  <span>未查询到匹配记录或协同服务暂不可用。</span>
-                )}
-              </div>
-            ) : null}
-          </div>
+                  </div>
+                  {insightExpanded ? (
+                    <div>
+                      {briefingInsight.summary ? <p>{briefingInsight.summary}</p> : null}
+                      {briefingInsight.risk ? <p>风险提示：{briefingInsight.risk}</p> : null}
+                      {(briefingInsight.evidenceGaps?.length ?? 0) > 0 ? (
+                        <p>缺口：{briefingInsight.evidenceGaps?.join('；')}</p>
+                      ) : null}
+                      {(briefingInsight.deadlines?.length ?? 0) > 0 ? (
+                        <p>提取截止日：{briefingInsight.deadlines?.join('、')}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {showEntities ? (
+                <div className="fmail-entity-shelf" data-testid="fmail-entity-shelf">
+                  <div className="fmail-entity-row">
+                    {visibleEntities.map((entity) => (
+                      <button
+                        key={`${entity.kind}:${entity.value}`}
+                        type="button"
+                        className="fmail-entity-pill"
+                        disabled={!onLookupEntity}
+                        title={onLookupEntity ? '点击发起单次只读查询' : '本机只读模式下暂不支持外部协同查询'}
+                        onClick={async () => {
+                          if (!onLookupEntity) return;
+                          const seq = ++entityReqSeqRef.current;
+                          setActiveEntity({ entity, loading: true, data: null });
+                          const data = await onLookupEntity(entity);
+                          if (seq !== entityReqSeqRef.current) return;
+                          setActiveEntity({ entity, loading: false, data });
+                        }}
+                      >
+                        {entity.kind === 'dop_req' ? `查看 DOP：${entity.value}` : `查看 Gitee：${entity.value}`}
+                      </button>
+                    ))}
+                    {entitiesTruncated ? <span className="fmail-wb-item-meta">仅检查了前段，未列出全部</span> : null}
+                  </div>
+                  {activeEntity ? (
+                    <div className="fmail-entity-popover" role="region" aria-label="协同只读查询结果">
+                      <div className="fmail-wb-item-head">
+                        <strong>{activeEntity.entity.value}</strong>
+                        <button type="button" className="fmail-inline-link" onClick={() => setActiveEntity(null)}>关闭</button>
+                      </div>
+                      {activeEntity.loading ? (
+                        <span>查询中…</span>
+                      ) : activeEntity.data ? (
+                        <>
+                          <span>标题：{String(activeEntity.data.title ?? '未提供')}</span>
+                          <span>状态：{String(activeEntity.data.status ?? '未提供')}</span>
+                          {activeEntity.data.owner ? <span>负责人：{String(activeEntity.data.owner)}</span> : null}
+                          {Array.isArray(activeEntity.data.partialErrors) && activeEntity.data.partialErrors.length > 0 ? (
+                            <span>结果不完整：{activeEntity.data.partialErrors.map(String).join('；')}</span>
+                          ) : null}
+                          <div className="fmail-batch-actions">
+                            {onInsertEntityFactDraft ? (
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                onClick={() => {
+                                  const lines = [
+                                    `引用协同对象：${activeEntity.entity.value}`,
+                                    `标题：${String(activeEntity.data?.title ?? '未提供')}`,
+                                    `状态：${String(activeEntity.data?.status ?? '未提供')}`,
+                                  ];
+                                  onInsertEntityFactDraft(message, lines.join('\n'));
+                                }}
+                              >
+                                带入回复草稿
+                              </button>
+                            ) : null}
+                            {activeEntity.entity.kind === 'dop_req' && onOpenPeerPanel ? (
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                onClick={() => onOpenPeerPanel('forge-devops-workbench')}
+                              >
+                                在 DOP 工作台查看
+                              </button>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : (
+                        <span>未查询到匹配记录或协同服务暂不可用。</span>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           );
         })()}
 
@@ -1641,6 +1652,49 @@ export function Reader({
           </div>
         )}
       </div>
+
+      {!isSpam && !isUnknown && !disableWriteActions && onQuickReplyDraft ? (
+        <form
+          className="fmail-quick-reply-bar"
+          data-testid="fmail-quick-reply-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = quickReplyText.trim();
+            if (!trimmed || quickReplyBusy) return;
+            setQuickReplyBusy(true);
+            void Promise.resolve(onQuickReplyDraft(message, trimmed))
+              .then(() => {
+                if (activeMessageIdRef.current === message.id) setQuickReplyText('');
+              })
+              .finally(() => {
+                if (activeMessageIdRef.current === message.id) setQuickReplyBusy(false);
+              });
+          }}
+        >
+          <input
+            type="text"
+            className="fmail-quick-reply-input"
+            aria-label="快速回复草稿输入"
+            placeholder={`快速回复给 ${message.from.name || message.from.email || '发件人'}（打开写信草稿，发送前需人工确认）…`}
+            value={quickReplyText}
+            disabled={quickReplyBusy}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent | undefined)?.isComposing || e.keyCode === 229)) {
+                e.preventDefault();
+              }
+            }}
+            onChange={(e) => setQuickReplyText(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="fmail-btn fmail-btn-compact"
+            data-variant="accent"
+            disabled={!quickReplyText.trim() || quickReplyBusy}
+          >
+            {quickReplyBusy ? '打开草稿中…' : '打开回复草稿'}
+          </button>
+        </form>
+      ) : null}
 
       {!onRequestPreviewAttachment && !isSpam && !isUnknown && lightboxAttachment && (lightboxAttachment.cache?.status === 'ready' || supportsAttachmentDownload) ? (
         <AttachmentLightbox

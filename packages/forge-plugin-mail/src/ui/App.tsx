@@ -1948,6 +1948,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           onOpenTodos={() => setActiveTab('todos')}
           onGoMail={() => setActiveTab('mail')}
           onGoDrafts={showDrafts}
+          onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
         />
       ) : effectiveTab === 'todos' ? (
         <TodosPanel
@@ -2350,6 +2351,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             peerAvailability={entityShelf.peers}
             onLookupEntity={isConnected ? handleLookupEntity : undefined}
             onInsertEntityFactDraft={isConnected ? ((msg, text) => void handleInsertEntityFactDraft(msg, text)) : undefined}
+            onQuickReplyDraft={isConnected ? ((msg, text) => handleInsertEntityFactDraft(msg, text)) : undefined}
             onOpenPeerPanel={(panelId) => {
               store.openPeerPanel?.(panelId);
             }}
@@ -2408,6 +2410,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         onOpenMessage={openMessageFromOtherView}
         onOpenTodos={() => setActiveTab('todos')}
         onOpenKnowledge={() => setActiveTab('knowledge')}
+        onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
       />
 
       <HandoffConfirmDialog

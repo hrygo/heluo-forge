@@ -5,11 +5,12 @@ import {
   EmptyTodayIllustration,
   IconAlertTriangle,
   IconRefresh,
+  IconSparkles,
   IconSunFocus,
   IconTrackReceipt,
 } from './icons.tsx';
 import { useInlineConfirm } from './use-inline-confirm.ts';
-import type { MailCommitmentItem, MailSharedStore } from './types.ts';
+import type { MailCommitmentItem, MailDetail, MailSharedStore } from './types.ts';
 
 interface TodoItem {
   id: string;
@@ -55,6 +56,7 @@ interface TodaySnapshot {
     priority: 'P0' | 'P1' | 'P2';
     replied?: boolean;
   }>;
+  todayUnreadMessages?: TodaySnapshot['focusMessages'];
   pendingConfirmations: Array<{
     confirmationId: string;
     draftId: string;
@@ -65,6 +67,7 @@ interface TodaySnapshot {
   views: {
     today: {
       focusMessages: TodaySnapshot['focusMessages'];
+      unreadFallback?: TodaySnapshot['focusMessages'];
       todos: TodoItem[];
       urgentCommitments: MailCommitmentItem[];
       pendingConfirmations: TodaySnapshot['pendingConfirmations'];
@@ -103,6 +106,7 @@ export interface TodayWorkbenchProps {
   onOpenTodos: () => void;
   onGoMail?: () => void;
   onGoDrafts?: () => void;
+  onHandoffToChat?: (message: MailDetail) => void;
 }
 
 const TIER_LABEL: Record<MailCommitmentItem['reminderTier'], string> = {
@@ -175,11 +179,14 @@ export function TodayWorkbench({
   onOpenTodos,
   onGoMail,
   onGoDrafts,
+  onHandoffToChat,
 }: TodayWorkbenchProps) {
   const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [handoffBusyId, setHandoffBusyId] = React.useState<string | null>(null);
+  const handoffSeqRef = React.useRef(0);
   const [errorText, setErrorText] = React.useState('');
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
   const [triageUndo, setTriageUndo] = React.useState<{ messageId: string; label: string } | null>(null);
@@ -203,8 +210,26 @@ export function TodayWorkbench({
 
   React.useEffect(() => () => {
     todayReqSeqRef.current += 1;
+    handoffSeqRef.current += 1;
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
   }, []);
+
+  const handleHandoffFocusMessage = async (messageId: string) => {
+    if (!onHandoffToChat) return;
+    const seq = ++handoffSeqRef.current;
+    setHandoffBusyId(messageId);
+    try {
+      const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(messageId)}`);
+      if (seq !== handoffSeqRef.current) return;
+      if (res.ok && res.data) {
+        onHandoffToChat(res.data);
+      } else {
+        store.announce('加载原邮件失败，请稍后重试');
+      }
+    } finally {
+      if (seq === handoffSeqRef.current) setHandoffBusyId(null);
+    }
+  };
 
   const showTriageUndo = (messageId: string, label: string) => {
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
@@ -804,6 +829,7 @@ export function TodayWorkbench({
   const upcoming3dTodos = todayDateStr
     ? followingTodos.filter((t) => Boolean(t.dueDate && t.dueDate > todayDateStr && t.dueDate <= due3dUpper))
     : [];
+  const unreadFallbackMessages = data?.todayUnreadMessages ?? data?.views?.today?.unreadFallback ?? [];
   const urgentCommitments = data?.views?.today?.urgentCommitments ?? [];
   const allCommitments = data?.views?.waiting?.commitments ?? data?.outstandingCommitments ?? [];
   const pendingConfirmations = data?.pendingConfirmations ?? [];
@@ -1026,6 +1052,17 @@ export function TodayWorkbench({
                       <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
                         阅读
                       </button>
+                      {onHandoffToChat ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={handoffBusyId === msg.id}
+                          onClick={() => void handleHandoffFocusMessage(msg.id)}
+                        >
+                          <IconSparkles size={12} />
+                          <span>{handoffBusyId === msg.id ? '检查中…' : '交给小原'}</span>
+                        </button>
+                      ) : null}
                       <div className="fmail-snooze-wrap">
                         <button
                           type="button"
@@ -1145,6 +1182,45 @@ export function TodayWorkbench({
                       >
                         + 加入今天
                       </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          {unreadFallbackMessages.length > 0 ? (
+            <details className="fmail-today-fallback" data-testid="fmail-today-fallback-unread">
+              <summary>今日待阅来信（{unreadFallbackMessages.length}）</summary>
+              <ul className="fmail-wb-list" role="list">
+                {unreadFallbackMessages.map((msg) => (
+                  <li key={`unread-${msg.id}`} className="fmail-wb-item">
+                    <div className="fmail-wb-item-main">
+                      <span className="fmail-wb-item-title">
+                        {!msg.isRead ? <span className="fmail-unread-dot" aria-label="未读" /> : null}
+                        {msg.subject || '（无主题）'}
+                      </span>
+                      <span className="fmail-wb-item-meta">
+                        {[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}
+                      </span>
+                      {msg.snippet ? (
+                        <span className="fmail-wb-item-meta fmail-search-excerpt">{msg.snippet}</span>
+                      ) : null}
+                    </div>
+                    <div className="fmail-batch-actions">
+                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
+                        阅读
+                      </button>
+                      {onHandoffToChat ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={handoffBusyId === msg.id}
+                          onClick={() => void handleHandoffFocusMessage(msg.id)}
+                        >
+                          <IconSparkles size={12} />
+                          <span>{handoffBusyId === msg.id ? '检查中…' : '交给小原'}</span>
+                        </button>
+                      ) : null}
                     </div>
                   </li>
                 ))}

@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { IconSearch } from './icons.tsx';
+import { IconSearch, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
-import type { MailPriority, MailSharedStore, MailTriageState } from './types.ts';
+import type { MailDetail, MailPriority, MailSharedStore, MailTriageState } from './types.ts';
 
 type SearchScope = 'all' | 'mail' | 'todo' | 'knowledge';
 
@@ -93,6 +93,7 @@ export interface GlobalSearchModalProps {
   onOpenMessage: (folderId: string, messageId: string) => void;
   onOpenTodos: () => void;
   onOpenKnowledge: () => void;
+  onHandoffToChat?: (message: MailDetail) => void;
 }
 
 export function GlobalSearchModal({
@@ -104,6 +105,7 @@ export function GlobalSearchModal({
   onOpenMessage,
   onOpenTodos,
   onOpenKnowledge,
+  onHandoffToChat,
 }: GlobalSearchModalProps) {
   const [query, setQuery] = React.useState('');
   const [scope, setScope] = React.useState<SearchScope>('all');
@@ -120,21 +122,33 @@ export function GlobalSearchModal({
   const [errorText, setErrorText] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [activeIndex, setActiveIndex] = React.useState(0);
+  const [handoffBusy, setHandoffBusy] = React.useState(false);
+  const [handoffError, setHandoffError] = React.useState('');
   const [recentList, setRecentList] = React.useState<string[]>(recentSearchesMemory);
 
   const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const activeOptionRef = React.useRef<HTMLElement | null>(null);
+  const handoffSeqRef = React.useRef(0);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
   useModalFocus(open, dialogRef, inputRef, onClose);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      handoffSeqRef.current += 1;
+      setHandoffBusy(false);
+      setHandoffError('');
+      return;
+    }
     setRecentList(recentSearchesMemory);
     if (initialQuery.trim()) setQuery(initialQuery.trim());
   }, [initialQuery, open]);
+
+  React.useEffect(() => {
+    setHandoffError('');
+  }, [activeIndex]);
 
   const effectiveScope: SearchScope = readOnly ? 'mail' : scope;
   const showMailFilters = effectiveScope === 'all' || effectiveScope === 'mail';
@@ -241,11 +255,40 @@ export function GlobalSearchModal({
     }
   };
 
+  const handleHandoffSelected = async (messageId: string) => {
+    if (!onHandoffToChat || readOnly) return;
+    const seq = ++handoffSeqRef.current;
+    setHandoffBusy(true);
+    setHandoffError('');
+    try {
+      const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(messageId)}`);
+      if (seq !== handoffSeqRef.current) return;
+      if (res.ok && res.data) {
+        onHandoffToChat(res.data);
+        onClose();
+      } else {
+        setHandoffError('加载原邮件详情失败，请稍后重试');
+      }
+    } finally {
+      if (seq === handoffSeqRef.current) setHandoffBusy(false);
+    }
+  };
+
   if (!presence.mounted) return null;
 
   let mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
   const knowledgeOffset = result ? result.mail.length + result.todos.length : 0;
+  const activeEntry = flatEntries[activeIndex] ?? null;
+  const activeMail = result && activeEntry?.kind === 'mail'
+    ? result.mail[activeIndex - mailOffset] ?? null
+    : null;
+  const activeTodo = result && activeEntry?.kind === 'todo'
+    ? result.todos[activeIndex - todoOffset] ?? null
+    : null;
+  const activeKnowledge = result && activeEntry?.kind === 'knowledge'
+    ? result.knowledge[activeIndex - knowledgeOffset] ?? null
+    : null;
 
   return (
     <div
@@ -430,117 +473,214 @@ export function GlobalSearchModal({
         {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
         {loading ? <p className="fmail-wb-item-meta">检索中…</p> : null}
         {result ? (
-          <div className="fmail-wb-scroll fmail-search-results" role="listbox" aria-label="检索结果">
-            <div className="fmail-wb-item-meta">
-              本地全文检索 · ↑↓ 选择 · Enter 打开
-            </div>
-            {result.mail.length > 0 ? (
-              <ul className="fmail-wb-list" role="presentation">
-                {result.mail.map((m, idx) => {
-                  const isActive = activeIndex === mailOffset + idx;
-                  const excerpt = m.excerpt || m.snippet || '';
-                  const timeLabel = formatSearchTime(m.receivedAt);
-                  const peerLabel = m.direction === 'outbound' && m.toSummary
-                    ? `致：${m.toSummary}`
-                    : (m.from.name || m.from.email);
-                  return (
-                    <li key={m.id} role="presentation">
-                      <button
-                        ref={isActive ? (el) => { activeOptionRef.current = el; } : undefined}
-                        type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        className="fmail-wb-item fmail-wb-item-clickable"
-                        data-active={isActive ? 'true' : 'false'}
-                        onClick={() => openEntry({ kind: 'mail', id: m.id, folderId: m.folderId })}
-                      >
-                        <div className="fmail-wb-item-main">
-                          <span className="fmail-wb-item-title">
-                            {m.priority === 'P0' || m.priority === 'P1' ? (
-                              <>
-                                <span className="fmail-prio-badge" data-prio={m.priority}>{formatPriorityLabel(m.priority)}</span>{' '}
-                              </>
-                            ) : null}
-                            {m.direction === 'outbound' ? <span className="fmail-badge">已发送</span> : null}{' '}
-                            {highlightSearchText(m.subject || '（无主题）', query)}
-                          </span>
-                          <span className="fmail-wb-item-meta">
-                            {[peerLabel, timeLabel, m.hasAttachment ? '含附件' : ''].filter(Boolean).join(' · ')}
-                          </span>
-                          {excerpt ? (
-                            <span className="fmail-wb-item-meta fmail-search-excerpt">
-                              {highlightSearchText(excerpt, query)}
+          <div className={flatEntries.length > 0 ? 'fmail-search-split' : ''}>
+            <div className="fmail-wb-scroll fmail-search-results" role="listbox" aria-label="检索结果">
+              <div className="fmail-wb-item-meta">
+                本地全文检索 · ↑↓ 选择 · Enter 打开
+              </div>
+              {result.mail.length > 0 ? (
+                <ul className="fmail-wb-list" role="presentation">
+                  {result.mail.map((m, idx) => {
+                    const entryIdx = mailOffset + idx;
+                    const isActive = activeIndex === entryIdx;
+                    const excerpt = m.excerpt || m.snippet || '';
+                    const timeLabel = formatSearchTime(m.receivedAt);
+                    const peerLabel = m.direction === 'outbound' && m.toSummary
+                      ? `致：${m.toSummary}`
+                      : (m.from.name || m.from.email);
+                    return (
+                      <li key={m.id} role="presentation">
+                        <button
+                          ref={isActive ? (el) => { activeOptionRef.current = el; } : undefined}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          className="fmail-wb-item fmail-wb-item-clickable"
+                          data-active={isActive ? 'true' : 'false'}
+                          onMouseEnter={() => setActiveIndex(entryIdx)}
+                          onClick={() => openEntry({ kind: 'mail', id: m.id, folderId: m.folderId })}
+                        >
+                          <div className="fmail-wb-item-main">
+                            <span className="fmail-wb-item-title">
+                              {m.priority === 'P0' || m.priority === 'P1' ? (
+                                <>
+                                  <span className="fmail-prio-badge" data-prio={m.priority}>{formatPriorityLabel(m.priority)}</span>{' '}
+                                </>
+                              ) : null}
+                              {m.direction === 'outbound' ? <span className="fmail-badge">已发送</span> : null}{' '}
+                              {highlightSearchText(m.subject || '（无主题）', query)}
                             </span>
-                          ) : null}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-            {!readOnly && result.todos.length > 0 ? (
-              <div className="fmail-wb-card">
-                <div className="fmail-wb-card-head">
-                  <strong className="fmail-wb-item-meta">匹配待办（{result.todos.length}）</strong>
-                  <button type="button" className="fmail-inline-link" onClick={() => { onOpenTodos(); onClose(); }}>查看全部</button>
-                </div>
-                <ul className="fmail-wb-list" role="presentation">
-                  {result.todos.map((t, idx) => {
-                    const isActive = activeIndex === todoOffset + idx;
-                    return (
-                    <li key={t.id} role="presentation">
-                      <button
-                        ref={isActive ? (el) => { activeOptionRef.current = el; } : undefined}
-                        type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        className="fmail-wb-item fmail-wb-item-clickable"
-                        data-active={isActive ? 'true' : 'false'}
-                        onClick={() => openEntry({ kind: 'todo', id: t.id })}
-                      >
-                        <span className="fmail-wb-item-title">{t.title}</span>
-                        {t.dueDate ? <span className="fmail-wb-item-meta">截止 {t.dueDate}</span> : null}
-                      </button>
-                    </li>
+                            <span className="fmail-wb-item-meta">
+                              {[peerLabel, timeLabel, m.hasAttachment ? '含附件' : ''].filter(Boolean).join(' · ')}
+                            </span>
+                            {excerpt ? (
+                              <span className="fmail-wb-item-meta fmail-search-excerpt">
+                                {highlightSearchText(excerpt, query)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </button>
+                      </li>
                     );
                   })}
                 </ul>
-              </div>
-            ) : null}
-            {!readOnly && result.knowledge.length > 0 ? (
-              <div className="fmail-wb-card">
-                <div className="fmail-wb-card-head">
-                  <strong className="fmail-wb-item-meta">匹配知识（{result.knowledge.length}）</strong>
-                  <button type="button" className="fmail-inline-link" onClick={() => { onOpenKnowledge(); onClose(); }}>查看全部</button>
+              ) : null}
+              {!readOnly && result.todos.length > 0 ? (
+                <div className="fmail-wb-card">
+                  <div className="fmail-wb-card-head">
+                    <strong className="fmail-wb-item-meta">匹配待办（{result.todos.length}）</strong>
+                    <button type="button" className="fmail-inline-link" onClick={() => { onOpenTodos(); onClose(); }}>查看全部</button>
+                  </div>
+                  <ul className="fmail-wb-list" role="presentation">
+                    {result.todos.map((t, idx) => {
+                      const entryIdx = todoOffset + idx;
+                      const isActive = activeIndex === entryIdx;
+                      return (
+                      <li key={t.id} role="presentation">
+                        <button
+                          ref={isActive ? (el) => { activeOptionRef.current = el; } : undefined}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          className="fmail-wb-item fmail-wb-item-clickable"
+                          data-active={isActive ? 'true' : 'false'}
+                          onMouseEnter={() => setActiveIndex(entryIdx)}
+                          onClick={() => openEntry({ kind: 'todo', id: t.id })}
+                        >
+                          <span className="fmail-wb-item-title">{t.title}</span>
+                          {t.dueDate ? <span className="fmail-wb-item-meta">截止 {t.dueDate}</span> : null}
+                        </button>
+                      </li>
+                      );
+                    })}
+                  </ul>
                 </div>
-                <ul className="fmail-wb-list" role="presentation">
-                  {result.knowledge.map((k, idx) => {
-                    const isActive = activeIndex === knowledgeOffset + idx;
-                    return (
-                    <li key={k.id} role="presentation">
+              ) : null}
+              {!readOnly && result.knowledge.length > 0 ? (
+                <div className="fmail-wb-card">
+                  <div className="fmail-wb-card-head">
+                    <strong className="fmail-wb-item-meta">匹配知识（{result.knowledge.length}）</strong>
+                    <button type="button" className="fmail-inline-link" onClick={() => { onOpenKnowledge(); onClose(); }}>查看全部</button>
+                  </div>
+                  <ul className="fmail-wb-list" role="presentation">
+                    {result.knowledge.map((k, idx) => {
+                      const entryIdx = knowledgeOffset + idx;
+                      const isActive = activeIndex === entryIdx;
+                      return (
+                      <li key={k.id} role="presentation">
+                        <button
+                          ref={isActive ? (el) => { activeOptionRef.current = el; } : undefined}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          className="fmail-wb-item fmail-wb-item-clickable"
+                          data-active={isActive ? 'true' : 'false'}
+                          onMouseEnter={() => setActiveIndex(entryIdx)}
+                          onClick={() => openEntry({ kind: 'knowledge', id: k.id })}
+                        >
+                          <span className="fmail-wb-item-title">{k.title}</span>
+                        </button>
+                      </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null}
+              {result.mail.length >= 12 || result.todos.length >= 12 || result.knowledge.length >= 12 ? (
+                <p className="fmail-wb-item-meta">结果已截断，每类最多展示前 12 条，可增加关键词或日期范围缩小检索。</p>
+              ) : null}
+              {result.mail.length === 0 && (readOnly || (result.todos.length === 0 && result.knowledge.length === 0)) ? (
+                <p className="fmail-wb-item-meta">未找到匹配内容。</p>
+              ) : null}
+            </div>
+            {flatEntries.length > 0 && activeEntry ? (
+              <aside className="fmail-search-preview" data-testid="fmail-search-preview" aria-label="检索结果预览">
+                {activeMail ? (
+                  <>
+                    <div className="fmail-batch-actions">
+                      {activeMail.priority === 'P0' || activeMail.priority === 'P1' ? (
+                        <span className="fmail-prio-badge" data-prio={activeMail.priority}>{formatPriorityLabel(activeMail.priority)}</span>
+                      ) : null}
+                      <span className="fmail-badge">{activeMail.direction === 'outbound' ? '已发送' : '来信'}</span>
+                      {activeMail.hasAttachment ? <span className="fmail-badge">含附件</span> : null}
+                    </div>
+                    <h4 className="fmail-search-preview-title">
+                      {highlightSearchText(activeMail.subject || '（无主题）', query)}
+                    </h4>
+                    <span className="fmail-wb-item-meta">
+                      {[
+                        activeMail.direction === 'outbound' && activeMail.toSummary
+                          ? `致：${activeMail.toSummary}`
+                          : (activeMail.from.name || activeMail.from.email),
+                        formatSearchTime(activeMail.receivedAt),
+                      ].filter(Boolean).join(' · ')}
+                    </span>
+                    <p className="fmail-search-preview-body">
+                      {highlightSearchText(activeMail.excerpt || activeMail.snippet || '暂无摘要内容。', query)}
+                    </p>
+                    {handoffError ? <div className="fmail-danger-note" role="alert">{handoffError}</div> : null}
+                    <div className="fmail-batch-actions">
                       <button
-                        ref={isActive ? (el) => { activeOptionRef.current = el; } : undefined}
                         type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        className="fmail-wb-item fmail-wb-item-clickable"
-                        data-active={isActive ? 'true' : 'false'}
-                        onClick={() => openEntry({ kind: 'knowledge', id: k.id })}
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => openEntry({ kind: 'mail', id: activeMail.id, folderId: activeMail.folderId })}
                       >
-                        <span className="fmail-wb-item-title">{k.title}</span>
+                        打开完整邮件
                       </button>
-                    </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ) : null}
-            {result.mail.length >= 12 || result.todos.length >= 12 || result.knowledge.length >= 12 ? (
-              <p className="fmail-wb-item-meta">结果已截断，每类最多展示前 12 条，可增加关键词或日期范围缩小检索。</p>
-            ) : null}
-            {result.mail.length === 0 && (readOnly || (result.todos.length === 0 && result.knowledge.length === 0)) ? (
-              <p className="fmail-wb-item-meta">未找到匹配内容。</p>
+                      {!readOnly && onHandoffToChat ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={handoffBusy}
+                          onClick={() => void handleHandoffSelected(activeMail.id)}
+                        >
+                          <IconSparkles size={12} />
+                          <span>{handoffBusy ? '检查中…' : '交给小原'}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                ) : activeTodo ? (
+                  <>
+                    <div className="fmail-batch-actions">
+                      <span className="fmail-badge">待办</span>
+                    </div>
+                    <h4 className="fmail-search-preview-title">{activeTodo.title}</h4>
+                    <span className="fmail-wb-item-meta">
+                      {activeTodo.dueDate ? `截止日期：${activeTodo.dueDate}` : '未设置截止日期'}
+                    </span>
+                    <div className="fmail-batch-actions">
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => openEntry({ kind: 'todo', id: activeTodo.id })}
+                      >
+                        前往待办查看
+                      </button>
+                    </div>
+                  </>
+                ) : activeKnowledge ? (
+                  <>
+                    <div className="fmail-batch-actions">
+                      <span className="fmail-badge">知识</span>
+                    </div>
+                    <h4 className="fmail-search-preview-title">{activeKnowledge.title}</h4>
+                    <span className="fmail-wb-item-meta">在知识与规则工作台中查看完整内容与原信溯源。</span>
+                    <div className="fmail-batch-actions">
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => openEntry({ kind: 'knowledge', id: activeKnowledge.id })}
+                      >
+                        前往知识库查看
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+              </aside>
             ) : null}
           </div>
         ) : (
