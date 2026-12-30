@@ -58,6 +58,14 @@
   }
 }
 
+.fmail-root .fmail-list-item[data-prio="P0"] {
+  box-shadow: inset 3px 0 0 var(--fmail-priority-p0);
+}
+
+.fmail-root .fmail-list-item[data-prio="P1"] {
+  box-shadow: inset 3px 0 0 var(--fmail-priority-p1);
+}
+
 .fmail-root .fmail-list-item[data-selected="true"] {
   background: var(--fmail-accent-bg);
   box-shadow: inset 3px 0 0 var(--fmail-accent);
@@ -251,10 +259,12 @@
 
 .fmail-root .fmail-list-more {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 12px;
+  justify-content: space-between;
+  min-height: 36px;
+  gap: 8px;
+  padding: 6px 12px;
   border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
 }
 

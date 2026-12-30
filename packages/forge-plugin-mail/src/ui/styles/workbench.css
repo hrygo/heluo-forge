@@ -131,6 +131,29 @@
   animation: fmail-disclosure-in var(--fmail-dur-fast) var(--fmail-ease-enter);
 }
 
+.fmail-root .fmail-floating-island {
+  position: sticky;
+  bottom: 10px;
+  z-index: 20;
+  margin: 8px 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--fmail-floating-island-bg);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
+  color: var(--fmail-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-floating-island-count {
+  font: var(--dsw-font-xxs-strong-12);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .fmail-root .fmail-batch-actions {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1278,4 +1301,132 @@
 .fmail-root .fmail-wb-item-meta[data-active="true"] {
   border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 42%, transparent);
   background: var(--fmail-accent-bg);
+}
+
+.fmail-root .fmail-wb-item-prio[data-prio="P0"] {
+  box-shadow: inset 3px 0 0 var(--fmail-priority-p0);
+}
+
+.fmail-root .fmail-wb-item-prio[data-prio="P1"] {
+  box-shadow: inset 3px 0 0 var(--fmail-priority-p1);
+}
+
+.fmail-root .fmail-today-signal-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fmail-root .fmail-today-signal-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-surface);
+  color: var(--fmail-text-secondary);
+  font: var(--dsw-font-xxs-12);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), border-color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-root .fmail-today-signal-pill[data-tone="accent"] .fmail-today-signal-num {
+  color: var(--fmail-accent-fg);
+}
+
+.fmail-root .fmail-today-signal-pill[data-tone="warn"] .fmail-today-signal-num {
+  color: var(--fmail-warn-text);
+}
+
+.fmail-root .fmail-today-signal-pill[data-tone="danger"] .fmail-today-signal-num {
+  color: var(--fmail-danger-text);
+}
+
+.fmail-root .fmail-today-signal-num {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-capacity-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--fmail-text-secondary);
+}
+
+.fmail-root .fmail-capacity-meter[data-tone="warn"] {
+  color: var(--fmail-warn-text);
+}
+
+.fmail-root .fmail-capacity-track {
+  position: relative;
+  display: inline-block;
+  width: 64px;
+  height: 5px;
+  border-radius: 999px;
+  corner-shape: round;
+  overflow: hidden;
+  background: var(--fmail-surface-subtle);
+}
+
+.fmail-root .fmail-capacity-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-capacity-ok);
+  transition: width var(--fmail-dur-base) var(--fmail-ease-state);
+}
+
+.fmail-root .fmail-capacity-meter[data-tone="warn"] .fmail-capacity-fill {
+  background: var(--fmail-capacity-warn);
+}
+
+.fmail-root .fmail-search-token-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fmail-root .fmail-search-token-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: var(--fmail-hairline) solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 32%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fmail-token-chip-bg);
+  color: var(--fmail-accent-fg);
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fmail-root .fmail-schedule-guide {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--fmail-surface-recessed);
+  color: var(--fmail-text-secondary);
+  font: var(--dsw-font-xxxs-11);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-today-signal-pill:hover,
+  .fmail-root .fmail-search-token-chip:hover {
+    background: var(--fmail-hover);
+  }
 }

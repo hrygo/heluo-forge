@@ -7,6 +7,7 @@ import {
   IconDrafts,
   IconInbox,
   IconMail,
+  IconPaperclip,
   IconPin,
   IconRefresh,
   IconX,
@@ -477,11 +478,13 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         <div className="fmail-quick-overlay-head">
           <div className="fmail-quick-head-left">
             <h3 className="fmail-quick-overlay-title"><IconMail size={14} /><span>小原邮件速览</span></h3>
-            {isConnected && summary ? (
+            {isConnected && summary && (unreadClean > 0 || priorityUnread > 0 || outstandingCommitments > 0) ? (
               <div className="fmail-quick-metrics" aria-label="实时指标">
-                <span className="fmail-capsule-badge" title={`收件箱未读 ${unreadClean} 封`} aria-label={`收件箱未读 ${unreadClean} 封`}>
-                  未读 {unreadClean}
-                </span>
+                {unreadClean > 0 ? (
+                  <span className="fmail-capsule-badge" title={`收件箱未读 ${unreadClean} 封`} aria-label={`收件箱未读 ${unreadClean} 封`}>
+                    未读 {unreadClean}
+                  </span>
+                ) : null}
                 {priorityUnread > 0 ? (
                   <span className="fmail-capsule-badge fmail-capsule-badge-danger">重点 {priorityUnread}</span>
                 ) : null}
@@ -643,7 +646,11 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                               </span>
                             </span>
                             <span className="fmail-quick-item-meta">
-                              {item.hasAttachment ? <span aria-label="含附件" title="含附件">附件</span> : null}
+                              {item.hasAttachment ? (
+                                <span className="fmail-quick-attach-icon" role="img" aria-label="含附件" title="含附件">
+                                  <IconPaperclip size={12} />
+                                </span>
+                              ) : null}
                               {item.replied ? <span className="fmail-quick-replied">已回复</span> : null}
                               <span>{formatTime(item.receivedAt)}</span>
                             </span>

@@ -170,6 +170,11 @@ test('structured search parses NFKC fullwidth & inline operators and applies fil
     direction: 'inbound',
     since: '2026-12-01',
   });
+  assert.deepEqual(parseSearchOperators('priority:紧急 审批').operators, { priority: 'P0' });
+  assert.deepEqual(parseSearchOperators('priority:重要 合同').operators, { priority: 'P1' });
+  assert.deepEqual(parseSearchOperators('priority:普通 通知').operators, { priority: 'P2' });
+  assert.deepEqual(parseSearchOperators('p:0 告警').operators, { priority: 'P0' });
+  assert.deepEqual(parseSearchOperators('p:1 纪要').operators, { priority: 'P1' });
 
   const db = openMailDatabase(':memory:');
   try {

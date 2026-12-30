@@ -83,6 +83,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
   { keys: '/', desc: '收发箱聚焦搜索框，其他页打开全局检索' },
   { keys: '⇧⌘F / Ctrl+Shift+F', desc: '打开全局检索（邮件 · 待办 · 知识）' },
   { keys: 'u', desc: '切换当前邮件已读 / 未读' },
+  { keys: '⌘A / Ctrl+A', desc: '列表本页全选/取消全选' },
   { keys: 'c', desc: '写新邮件' },
   { keys: 'r / a / f', desc: '回复 / 全部回复 / 转发' },
   { keys: '⌘Enter / Ctrl+Enter', desc: '写信区内仅保存草稿（不发送）' },
@@ -318,12 +319,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const [filterMenuOpen, setFilterMenuOpen] = React.useState(false);
   const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React.useState('');
   const [briefingOpen, setBriefingOpen] = React.useState(false);
+  const [briefingInitialMode, setBriefingInitialMode] = React.useState<'briefing' | 'plan'>('briefing');
+  const openBriefingDrawer = React.useCallback((mode: 'briefing' | 'plan' = 'briefing') => {
+    setBriefingInitialMode(mode);
+    setBriefingOpen(true);
+  }, []);
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
   const [lightboxState, setLightboxState] = React.useState<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
   const [priorityFilter, setPriorityFilter] = React.useState<MailPriorityFilter>('');
   const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
+  const selectedBatchIdsRef = React.useRef<string[]>([]);
+  selectedBatchIdsRef.current = selectedBatchIds;
   const [batchBusy, setBatchBusy] = React.useState(false);
   const [triageBusy, setTriageBusy] = React.useState(false);
   const [undoState, setUndoState] = React.useState<{ messageId: string; label: string; targetState: MailTriageState; removedFromList: boolean } | null>(null);
@@ -855,8 +863,19 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     setSelectedBatchIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id].slice(0, 50)));
   }, []);
 
+  const handleSelectAllPage = React.useCallback(() => {
+    const pageIds = messagesRef.current.map((item) => item.id).slice(0, 50);
+    if (pageIds.length === 0) return;
+    const prevSet = new Set(selectedBatchIdsRef.current);
+    const allSelected = pageIds.every((id) => prevSet.has(id));
+    const next = allSelected ? [] : pageIds;
+    selectedBatchIdsRef.current = next;
+    setSelectedBatchIds(next);
+    store.announce(allSelected ? '已取消本页全选' : `已全选本页 ${pageIds.length} 封邮件`);
+  }, [store]);
+
   const handleBatchAction = React.useCallback(async (action: 'mark_read' | 'mark_unread' | 'triage_done' | 'triage_archive') => {
-    if (selectedBatchIds.length === 0) return;
+    if (batchBusy || selectedBatchIds.length === 0) return;
     setBatchBusy(true);
     try {
       const res = await store.apiFetch<{ succeeded: string[]; failed: Array<{ id: string }> }>('/messages/batch', {
@@ -888,7 +907,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     } finally {
       setBatchBusy(false);
     }
-  }, [loadFolderMessages, selectedBatchIds, store]);
+  }, [batchBusy, loadFolderMessages, selectedBatchIds, store]);
 
   const handleUpdateTriage = React.useCallback(async (message: MailDetail, nextState: MailTriageState) => {
     setTriageBusy(true);
@@ -1495,7 +1514,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setTodaySubTab(nav.todaySubTab);
       setTodaySubTabNonce((n) => n + 1);
     }
-    if (nav.openBriefing) setBriefingOpen(true);
+    if (nav.openBriefing) openBriefingDrawer('briefing');
     if (nav.openComposeNew) {
       setActiveTab('mail');
       void openDraftFor('new');
@@ -1546,10 +1565,28 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         setGlobalSearchOpen((prev) => !prev);
         return;
       }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      const isEditable = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(target?.isContentEditable);
+      if (
+        (event.metaKey || event.ctrlKey)
+        && !event.shiftKey
+        && !event.altKey
+        && event.key.toLowerCase() === 'a'
+        && effectiveTab === 'mail'
+        && isConnected
+        && messages.length > 0
+        && !shortcutsOpen
+        && !isEditable
+        && typeof target?.closest === 'function'
+        && Boolean(target.closest('.fmail-list-col'))
+      ) {
+        event.preventDefault();
+        handleSelectAllPage();
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditable) return;
 
       if (event.key === '?') {
         event.preventDefault();
@@ -1611,6 +1648,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     effectiveTab,
     filterMenuOpen,
     globalSearchOpen,
+    handleSelectAllPage,
     handoffConfirmState,
     isConnected,
     lightboxState,
@@ -1780,7 +1818,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               className="fmail-btn fmail-btn-toolbar"
               aria-label="晨报摘要"
               title="晨报摘要"
-              onClick={() => setBriefingOpen(true)}
+              onClick={() => openBriefingDrawer('briefing')}
             >
               <IconBriefing size={14} />
               <span>晨报</span>
@@ -1905,7 +1943,8 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
               }
             });
           }}
-          onOpenBriefing={() => setBriefingOpen(true)}
+          onOpenBriefing={() => openBriefingDrawer('briefing')}
+          onOpenPlan={() => openBriefingDrawer('plan')}
           onOpenTodos={() => setActiveTab('todos')}
           onGoMail={() => setActiveTab('mail')}
           onGoDrafts={showDrafts}
@@ -2219,6 +2258,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onToggleRead={isConnected ? ((item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false)) : undefined}
             selectedBatchIds={selectedBatchIds}
             onToggleBatchId={isConnected ? handleToggleBatchId : undefined}
+            onSelectAllPage={isConnected && messages.length > 0 ? handleSelectAllPage : undefined}
             onClearBatch={() => setSelectedBatchIds([])}
             onBatchAction={isConnected ? ((action) => void handleBatchAction(action)) : undefined}
             batchBusy={batchBusy}
@@ -2297,7 +2337,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onCreateKnowledge={isConnected ? ((msg) => void handleCreateKnowledgeFromMessage(msg)) : undefined}
             onCreateCommitment={isConnected ? ((msg) => void handleCreateCommitmentFromMessage(msg)) : undefined}
             briefingInsight={briefingInsight}
-            onOpenBriefing={isConnected ? (() => setBriefingOpen(true)) : undefined}
+            onOpenBriefing={isConnected ? (() => openBriefingDrawer('briefing')) : undefined}
             senderDomain={entityShelf.senderDomain}
             entities={entityShelf.entities}
             entitiesTruncated={entityShelf.truncated}
@@ -2339,8 +2379,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       <BriefingDrawer
         open={briefingOpen}
         store={store}
+        initialMode={briefingInitialMode}
         onClose={() => setBriefingOpen(false)}
         onOpenMessage={openMessageFromOtherView}
+        onPlanChanged={() => setSyncVersion((v) => v + 1)}
         onOpenWaiting={() => {
           setActiveTab('today');
           setTodaySubTab('waiting');

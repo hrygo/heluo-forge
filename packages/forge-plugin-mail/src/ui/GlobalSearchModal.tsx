@@ -138,7 +138,23 @@ export function GlobalSearchModal({
 
   const effectiveScope: SearchScope = readOnly ? 'mail' : scope;
   const showMailFilters = effectiveScope === 'all' || effectiveScope === 'mail';
-  const hasFilters = (showMailFilters && (unreadOnly || hasAttachment || priority !== '' || direction !== '' || triageState !== '' || sender.trim() !== '' || since !== '' || until !== ''));
+  const activeTokens = React.useMemo<Array<{ key: string; label: string; remove: () => void }>>(() => {
+    if (!showMailFilters) return [];
+    const tokens: Array<{ key: string; label: string; remove: () => void }> = [];
+    if (unreadOnly) tokens.push({ key: 'unread', label: '未读', remove: () => setUnreadOnly(false) });
+    if (hasAttachment) tokens.push({ key: 'att', label: '含附件', remove: () => setHasAttachment(false) });
+    if (priority) tokens.push({ key: 'prio', label: `重要性:${formatPriorityLabel(priority)}`, remove: () => setPriority('') });
+    if (direction) tokens.push({ key: 'dir', label: direction === 'inbound' ? '方向:来信' : '方向:已发送', remove: () => setDirection('') });
+    if (triageState) {
+      const stateLabel = triageState === 'open' ? '待处理' : triageState === 'done' ? '已完成' : triageState === 'snoozed' ? '已延后' : '已归档';
+      tokens.push({ key: 'triage', label: `状态:${stateLabel}`, remove: () => setTriageState('') });
+    }
+    if (sender.trim()) tokens.push({ key: 'sender', label: `发件人:${sender.trim()}`, remove: () => setSender('') });
+    if (since) tokens.push({ key: 'since', label: `起始:${since}`, remove: () => setSince('') });
+    if (until) tokens.push({ key: 'until', label: `截止:${until}`, remove: () => setUntil('') });
+    return tokens;
+  }, [direction, hasAttachment, priority, sender, showMailFilters, since, triageState, unreadOnly, until]);
+  const hasFilters = activeTokens.length > 0;
 
   React.useEffect(() => {
     if (!open) return undefined;
@@ -339,8 +355,25 @@ export function GlobalSearchModal({
             ) : null}
           </div>
 
+          {activeTokens.length > 0 ? (
+            <div className="fmail-search-token-bar" role="group" aria-label="已选筛选条件" data-testid="fmail-search-token-bar">
+              {activeTokens.map((tok) => (
+                <button
+                  key={tok.key}
+                  type="button"
+                  className="fmail-search-token-chip"
+                  aria-label={`移除筛选 ${tok.label}`}
+                  onClick={tok.remove}
+                >
+                  <span>{tok.label}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
           <p className="fmail-wb-item-meta">
-            支持快捷筛选或语法参考：from: / has:attachment / is:unread / p:0 / after:YYYY-MM-DD
+            支持快捷筛选或语法参考：from: / priority:紧急 / has:attachment / is:unread / after:YYYY-MM-DD
           </p>
 
           {showMailFilters && showAdvanced ? (

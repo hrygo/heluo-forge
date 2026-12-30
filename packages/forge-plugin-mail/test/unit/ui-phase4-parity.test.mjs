@@ -157,7 +157,8 @@ test('QuickOverlay renders Zone 1 metrics, Zone 2A headline + metadata, Zone 2B 
   assert.ok(text.includes('重点 2'));
   assert.ok(text.includes('待回执 1'));
   assert.ok(text.includes('今日 2 封 P0 待处理'));
-  assert.ok(text.includes('附件'));
+  assert.ok(renderer.root.findByProps({ className: 'fmail-quick-attach-icon', role: 'img', 'aria-label': '含附件' }));
+  assert.equal(text.includes('附件'), false);
   assert.ok(text.includes('已回复'));
   assert.ok(text.includes('将选中邮件安全交接起草回复'));
 
@@ -242,7 +243,8 @@ test('TodayWorkbench renders pending confirmations, plan capacity N/5, waiting c
 
   const todayText = collectText(renderer.toJSON());
   assert.ok(todayText.includes('待人工确认发送（1）'));
-  assert.ok(todayText.includes('今日已排期 1 / 5'));
+  assert.ok(todayText.includes('今日已承载 1 / 5'));
+  assert.equal(todayText.includes('今日已排期'), false);
   assert.ok(todayText.includes('最近规则重算：评估 12 封 · 变更 3 封'));
 
   const goConfirm = renderer.root.findAllByType('button').find((b) => collectText(b) === '前往确认');

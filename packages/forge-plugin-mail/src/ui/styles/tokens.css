@@ -17,6 +17,16 @@
   --fmail-surface-subtle: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, var(--dsw-alias-bg-layer-1));
   --fmail-skeleton: var(--dsw-alias-bg-skeleton);
   --fmail-overlay: var(--dsw-alias-bg-layer-2);
+  --fmail-priority-p0: var(--dsw-alias-state-error-primary);
+  --fmail-priority-p1: var(--dsw-alias-state-warn-primary);
+  --fmail-priority-p2: transparent;
+  --fmail-focus-rail: color-mix(in srgb, var(--dsw-alias-label-primary) 2.5%, var(--dsw-alias-bg-base));
+  --fmail-capacity-ok: var(--dsw-alias-state-business-primary);
+  --fmail-capacity-warn: var(--dsw-alias-state-warn-primary);
+  --fmail-diff-add-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
+  --fmail-diff-del-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  --fmail-token-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
+  --fmail-floating-island-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, transparent);
   --fmail-backdrop: var(--dsw-alias-bg-mask-1);
   --fmail-border-subtle: var(--dsw-alias-border-l2);
   --fmail-border: var(--dsw-alias-border-l3);
