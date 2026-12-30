@@ -6,16 +6,18 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-032A |
 | 文档名称 | 子方案 1：独立形态架构选型调研与双态维护成本评估 |
-| 版本 | V1.0.0 |
-| 文档状态 | 评审稿 |
+| 版本 | V1.1.0 |
+| 文档状态 | 已废止 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
-| 门禁 | 选型裁决已锁定，作为 Phase 0–2 工程实现的决策基线 |
+| 最后更新 | 2026-12-30 |
+| 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
 
-> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 关联议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
+> **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
+
+> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.1.0） · 关联议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 
 ---
 

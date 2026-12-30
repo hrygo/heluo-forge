@@ -6,76 +6,80 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040J |
 | 文档名称 | 模块 10：原生每日晨报与研判工作台（Stage 2） |
-| 版本 | V0.9.0 |
-| 文档状态 | 草案 |
+| 版本 | V1.0.2 |
+| 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-24 |
+| 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 归属 Stage 2（V1.x）规划草案，依赖 Stage 1（[模块 8](08-v1-implementation-contract.md)）完成及 **M0-B 宿主能力探针**核验通过后方可升评审稿并建包。 |
-| 模块状态 | 规划 |
+| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`，跨邮件关联渲染缺陷跟踪 `#1430`）、读信页研判卡（`Reader.tsx`）与只读工具 `forge_mail_briefing` 已在 `origin/main` 完成离线实现（细分测试覆盖见 §6）；`040J-Q1` 已在锁定 `0.3.0-rc.2` 及参考版 `0.4.0-rc.2` 完成本机隔离参考验证（可复跑脚本见 PR `#1429`），在脚本入库且 `CORP-DSH-PLAN-052` / `#1385` 批准目标 `0.4.0-rc.1` 复测前不标已闭合；定时实现排在 `#1408` SQLite v8 合入后，模型配额归属（`040J-Q2`）待确认。 |
+| 模块状态 | 确定性晨报、多批持久化与读信研判卡离线实现通过（跨信关联渲染待修 `#1430`；定时参考探针脚本待 `#1429` 入库与 `0.4.0-rc.1` 复测） |
 
-> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`），以及上游 Zy-Mail `v2.0.11` 每日晨报算法与视图模型。
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`），以及 `@heluo/forge-plugin-mail` 的 `src/domain/briefing-prep.mjs` / `src/domain/daily-view-model.mjs` / `src/ui/BriefingDrawer.tsx` 源码。
 
-## 1. 阶段定位、立项前置门禁与剪裁边界
+## 1. 阶段定位、双层现状与剪裁边界
 
-### 1.1 M0-B 宿主能力探针（升评审稿前置门禁）
+### 1.1 已离线实现面 vs. 定时调度与 LLM 门禁
 
-本模块依托 Stage 1 已落盘的 `mail_message`（含 `ingest_seq` 与 `thread_id`）及 `spam_state` 权威，在进入 Stage 2 实施前必须完成 **M0-B 宿主能力探针**，在锁定 `.dsh-version` 实机核验以下四项宿主公开接口：
+| 能力层 | 当前状态 | 说明 |
+| --- | --- | --- |
+| **零模型确定性晨报与多批持久化** | 离线实现（细分覆盖见 §6；跨信关联渲染待修 `#1430`） | 涵盖 `briefing-prep.mjs` 预处理、`daily-view-model.mjs` 纯函数视图模型、`mail_daily_report` / `mail_daily_report_email` 持久化多批快照、外发承诺跨游标独立保留、`BriefingDrawer.tsx` 抽屉、`Reader.tsx` 内嵌研判卡与只读工具 `forge_mail_briefing` |
+| **原生定时调度与专属会话投递 API** | `040J-Q1` 本机参考验证已完成（脚本待 PR `#1429` 入库、`0.4.0-rc.1` 待复测；不标已闭合） | 已在锁定 DSH `0.3.0-rc.2` 与本机参考版 `0.4.0-rc.2` 隔离 `web` profile 验证：`ctx.inject(['schedule', 'sessionController'])` 下 `create`/`list`/`view`/`edit`/`run`/`history` 可用，支持 `timing: { kind: 'weekly' \| 'daily', ... }`（`Asia/Shanghai`）、`target: { kind: 'new_once' }` 预留复用会话与 `expectedUpdatedAt` 乐观锁更新/删除；`sdk` profile 无 `sessionController` 需优雅降级。**设计推断（非实测）**：通过投递提示词至专属会话触发只读 `forge_mail_briefing` 可复用企业 IAM 与受管模型策略，但会话内调用仍消耗企业受管模型配额（纳入 `040J-Q2`） |
+| **宿主桌面通知 API** | `0.3.0-rc.2` / 参考版 `0.4.0-rc.2` 均无公开服务（优雅省略） | 两版 `app.asar` 均未提供公开 `new Notification` / `showNotification` 插件服务；不依赖私有 API，省略 OS 桌面通知 |
+| **`ctx.llm` 后台受管调用** | 待确认配额（`040J-Q2`） | `dsh-llm` 在两版宿主均已存在；优先采用 `ctx.schedule` 投递专属会话调用只读 `forge_mail_briefing`，后台直调与会话内调用的模型配额归属与预算均待 `040J-Q2` 明确后再开放 |
 
-1. **原生定时调度 API**：确认宿主定时任务注册、修改、取消、时区解析及休眠唤醒补跑/跳过语义。
-2. **主对话推送 API**：确认插件后台向当前员工主对话投递结构化 Markdown 晨报消息的公开契约与权限边界。
-3. **宿主桌面通知 API**：确认非侵入式桌面通知发送与点击跳转 `forge-mail` 面板并打开指定 `runId` 抽屉的公开契约。
-4. **`ctx.llm` 受管调用 API**：确认后台定时上下文下调用宿主受管模型（含结构化 JSON 输出、超时取消与令牌/配额隔离）的公开契约。
+若目标批准版本（`CORP-DSH-PLAN-052` / `#1385` 为 `0.4.0-rc.1`）复测确认某项宿主能力不可用，对应消费面按降级策略保持关闭（保留 WebUI 晨报抽屉与对话只读工具手动触发），**绝不回退至外部 Cron、CLI 子进程或飞书/Obsidian 外部通道**。
 
-若 M0-B 探针确认某项宿主能力暂不可用，对应消费面按降级策略关闭（如无主对话推送时保留 WebUI 晨报抽屉手动触发），绝不回退至外部 Cron、CLI 子进程或飞书/Obsidian 外部通道。
-
-### 1.2 保留与原生重构
+### 1.2 保留与原生重构原则
 
 1. **无模型确定性预处理**：在 Host 本地基于 `mail_message.ingest_seq` 完成增量窗口筛选、垃圾邮件隔离、同线索历史回溯、发件人频次统计、已回复信号匹配与正则截止日提取。
-2. **统一中间视图模型（Canonical View-Model）**：通过无副作用纯函数层统一计算倒金字塔总览、信号计数、P2 隐性风险提级、6 级确定性行动排序与单行动多口径期限冲突检测，确保 **DSH 主对话**与 **WebUI 晨报抽屉** 100% 同口径。
-3. **DSH 原生能力闭环**：全面剥离 Obsidian 归档（`obsidian-writer.js`、Vault、Dataview Frontmatter、双份模板守卫）、飞书推送（`feishu-card.json`、`lark-cli`、24 KB 裁剪循环、`patrol` 旧管线）及外部 CLI 子进程。
+2. **统一中间视图模型（Canonical View-Model）**：通过无副作用纯函数层统一计算倒金字塔总览、信号计数、P2 隐性风险提级、6 级确定性行动排序与单行动多口径期限冲突检测，确保 **DSH 只读对话卡**与 **WebUI 晨报抽屉** 100% 同口径。
+3. **DSH 原生能力闭环**：彻底剥离 Obsidian 归档（Vault、Dataview Frontmatter）、飞书推送（`lark-cli`、旧 `patrol` 管线）及外部 CLI 子进程。
 
 ## 2. DSH 原生融合架构
 
 ```text
-DSH 原生定时任务 / 用户手动触发（主对话或 WebUI）
-  ──▶ Host BriefingCoordinator（单账号单在途锁 + ingest_seq 增量游标）
-        ├─ 1. 本地确定性预处理（briefing-prep.mjs，仅扫描 spam_state = 'clean'）
-        │     └─ 空窗口直接短路（不调用 ctx.llm，记录空窗口快照）
-        ├─ 2. ContextEgressGate（正文预算裁切 + 零凭据校验）──▶ ctx.llm（结构化 JSON）
-        ├─ 3. Canonical View-Model（daily-view-model.mjs，纯函数排序/风险提级/冲突检测）
+用户手动触发（WebUI 晨报抽屉 / 只读工具） [定时任务待 #1429 入库、0.4.0-rc.1 复测及 #1408 合入后落地]
+  ──▶ Host briefing-prep.mjs（withImmediateTransaction + ingest_seq 增量游标）
+        ├─ 1. 本地确定性预处理（仅扫描 inbound + spam_state = 'clean'）
+        │     └─ 空窗口直接落库 status = 'empty' 并短路
+        ├─ 2. [待 040J-Q2 配额确认] ContextEgressGate ──▶ ctx.llm（结构化 JSON，可选增强）
+        ├─ 3. Canonical View-Model（daily-view-model.mjs 纯函数排序/风险提级/冲突检测）
         ├─ 4. SQLite 幂等落库（mail_daily_report + mail_daily_report_email）
-        └─ 5. 双原生消费面同步投影：
-              ├─ 消费面 A：DSH 主对话晨报消息 + 宿主桌面通知（点击直达面板）
-              └─ 消费面 B：WebUI 晨报工作台抽屉（DailyBriefingDrawer.tsx）+ 读信页研判卡（Reader.tsx）
+        └─ 5. 双原生消费面投影：
+              ├─ 消费面 A：只读工具 forge_mail_briefing [定时经 ctx.schedule + sessionController 投递专属会话调用该工具；无公开 OS 桌面通知，优雅省略]
+              └─ 消费面 B：WebUI 晨报抽屉（BriefingDrawer.tsx）+ 读信页研判卡（Reader.tsx）
 ```
 
-- **权限与作用域边界**：晨报生成与查阅逐请求校验宿主 IAM 与当前 `account_id`，绝不跨账号读取或推送；定时任务仅在当前员工 IAM 会话与邮箱绑定 `active = 1` 时执行，会话失效静默跳过并记录审计错误码。
-- **模型外发门禁（`ContextEgressGate`）**：送入 `ctx.llm` 前仅选取 `spam_state = 'clean'` 且 `direction = 'inbound'` 邮件，按优先级上限截断正文（单封 `P0 ≤ 4000` 字、`P1 ≤ 2000` 字、`P2 ≤ 500` 字），剥离不可信 HTML 脚本与隐藏字段，不携带凭据或系统路径；模型不可用或结构化校验失败时保留未提交游标，绝不写入伪造晨报。
+- **权限与作用域边界**：晨报生成与查阅逐请求校验宿主 IAM 与当前 `account_id`，绝不跨账号读取或推送；未来定时任务仅在当前员工 IAM 会话与邮箱绑定有效时执行。
+- **未来模型外发门禁（`ContextEgressGate`）**：接入后台 `ctx.llm` 后，送入模型前仅选取 `spam_state === 'clean'` 且 `direction === 'inbound'` 邮件，按优先级上限截断正文、剥离不可信 HTML 脚本与隐藏字段，不携带凭据或系统路径；模型不可用或校验失败时保留未提交游标，绝不写入伪造晨报。
 
 ## 3. 核心算法与视图模型契约
 
-### 3.1 无模型确定性预处理（`briefing-prep.mjs`）
+### 3.1 无模型确定性预处理（`src/domain/briefing-prep.mjs`）
 
-在调用 `ctx.llm` 之前，Host 从 Stage 1 `mail_message` 确定性构造输入包 `briefing-v2`：
-
-1. **增量游标窗口**：按本账号上一次 `status IN ('ready', 'empty')` 晨报的 `cursor_end_seq`（对应 `mail_message.ingest_seq`）拉取 `(cursor_start_seq, cursor_end_seq]` 区间内 `direction = 'inbound'` 且 `spam_state = 'clean'` 的邮件；若区间内邮件数为 `0`，立即短路完成并跳过模型调用。
+1. **双模式窗口与增量游标**：
+   - `incremental` 模式：按本账号上一次 `status IN ('ready', 'empty')` 晨报的 `MAX(cursor_end_seq)` 拉取 `ingest_seq > cursor_start_seq` 且 `direction = 'inbound'`、`spam_state = 'clean'` 的新增邮件；空窗口写入 `status = 'empty'` 且不推进超过已观测边界的游标。
+   - `window` 模式：按 `sinceHours`（`1–168`，默认 `24`）拉取最近时间窗内 `inbound` + `clean` 邮件。
 2. **上下文增强（纯本地查询，无外部请求）**：
-   - **同线索历史邮件（`thread_peers`）**：按 `mail_message.thread_id` 回溯最多 5 封同线索历史来信摘要。
-   - **已回复信号（`reply_signals`）**：扫描同时间窗内 `direction = 'outbound'` 且 `spam_state = 'clean'` 邮件，标记用户已回复的来信。
-   - **发件人频次画像**：复用本地历史交互统计，辅助识别高频协作者与偶发通知。
-   - **正则截止日预提取（`extractDeadlines`）**：提取正文显式日期候选，降低模型漏提或幻觉日期的概率。
+   - **同线索历史邮件（`threadPeers`）**：按 `mail_message.thread_id` 回溯最多 `5` 封同线索历史 `clean` 邮件摘要。
+   - **已回复信号（`replied`）**：扫描同时间窗内 `direction = 'outbound'` 且 `spam_state = 'clean'` 的邮件线索，标记已回复来信。
+   - **发件人频次画像（`senderCount`）**：统计本账号历史 `inbound` + `clean` 来信频次。
+   - **外发承诺独立保留（`outstandingCommitments`）**：直接读取未结外发承诺，**不受增量游标窗口截断**，确保已发出派单永不从晨报视野消失。
+3. **Asia/Shanghai（UTC+8）截止日提取与冲突归一化（`extractDeadlineSources`）**：
+   - 支持提取 `YYYY-MM-DD`、`YYYY年M月D日`、`M月D日`（跨年自动推进）及中文相对词 `明天`、`后天`、`本周五`、`月底`。
+   - 对周边含 `部门要求|提前|内部截止|就紧` 语境的日期标记 `role: 'department'`，其余标记 `role: 'original'`；当同一文本同时存在 `department` 与 `original` 且出现多个不同合法日期时，归一化为共享 `role: 'deadline'`，交由 `resolveDeadlineDisplay` 显式暴露多口径期限冲突。
+4. **风险与行动关键词**：以 `RISK_RE`（`逾期|超时|风险|异常|阻塞|延期|故障|紧急|失败|违规|冲突`）标记风险提示；结合 `ACTION_VERB_RE`、截止日与 `P0` 级别确定性生成行动候选。
 
-### 3.2 结构化研判输出与统一中间视图模型（`daily-view-model.mjs`）
+### 3.2 统一中间视图模型（`src/domain/daily-view-model.mjs`）
 
-模型按固定 JSON Schema（`summary`、`counts`、`messages[]`、`actions[]`、`connections[]`）输出研判结果后，全部消费面统一调用纯函数 `daily-view-model.mjs`（不原地修改输入）：
+所有消费面统一调用无副作用纯函数 `daily-view-model.mjs`：
 
 - **倒金字塔信号头（`computeReportSignals`）**：输出一句话总览 `headline` 与 6 项确定性信号计数（`risk_count`、`action_create_count`、`action_relate_count`、`action_suggest_count`、`action_needs_evidence_count`、`gap_count`）。
-- **P2 隐性风险提级（`extractPromotedP2Risks`）**：当且仅当 `level === 'P2'` 且 `risk` 非空时标记 `promoted_from_p2: true` 并置顶至「优先跟进」区（排在 P0/P1 之后）；仍保留在 `P2` 分组中且 `counts.p2` 不重复计数。
+- **P2 隐性风险提级（`extractPromotedP2Risks`）**：当 `level === 'P2'` 且 `risk` 非空时标记 `promoted_from_p2: true` 并置顶至「优先跟进」区（排在 P0/P1 之后）；仍保留在 `P2` 分组中且 `counts.p2` 不重复计数。
 - **6 级确定性行动排序（`sortDailyActions`）**：
   1. `level`：`P0 (0) < P1 (1) < P2 (2)`（未知兜底 `9`）。
   2. `disposition`：`create (0) < relate (1) < suggest (2) < needs_evidence (3)`（未知兜底 `9`）。
@@ -83,44 +87,42 @@ DSH 原生定时任务 / 用户手动触发（主对话或 WebUI）
   4. `deadline`：仅接受真实日历合法的 `YYYY-MM-DD` 升序排列，缺省或非法值恒定置后（nulls-last）。
   5. `mail_index` 升序（缺省置后）。
   6. 原始数组下标 `index` 升序（稳定兜底）。
-- **单行动期限冲突检测（`resolveDeadlineDisplay`）**：严格限定在单条 `action.deadline_sources` 内按 `(role, applies_to)` 分组检测；同组存在多个不同合法日期时标注冲突提示。
+- **单行动期限冲突检测（`resolveDeadlineDisplay`）**：限定在单条 `action.deadline_sources` 内按 `(role, applies_to)` 分组检测；同组存在多个不同合法日期时标注冲突提示。
 - **邮件组内排序（`attentionRank`）**：按 `0`（含非空 `risk`）→ `1`（含非空 `evidence_gaps` 或 `action_state === 'unknown'`）→ `2`（常规）升序，同级按 `mail_index` 升序。
-- **跨信关联归一化（`normalizeConnections`）**：提取关联主题、说明与邮件序号并去重升序，过滤空条目。
+- **跨信关联归一化（`normalizeConnections`）**：按同 `thread_id`（`≥ 2` 封）汇总关联主题、说明与邮件序号并去重升序，过滤空条目。
 
 ## 4. 双原生消费面设计
 
-### 4.1 消费面 A：DSH 主对话晨报消息与宿主通知
+### 4.1 消费面 A：对话只读工具与计划中的定时专属会话调用
 
-定时任务完成或用户触发晨报后，Host 经 DSH 主对话通道投递倒金字塔结构化 Markdown（省略为空的小节）并发送非侵入式桌面通知：
-
-- **非空窗口**：一句话总览与信号行 → 「优先跟进（含 P2 风险提级）」→ 「行动与待核实」→ 「其余重点与跨信关联」→ 「低优邮件归纳（P2 折叠）」→ 底部提供直达面板「打开晨报工作台」入口。
-- **空窗口**：明确输出「本窗口无新增正常邮件，未调用模型」。
-- **同日多批**：当日第 1 批省略批次号；后续续跑批次（`batch_seq > 1`）显式标注 `（第 N 批）`。
+- **当前已实现**：通过只读工具 `forge_mail_briefing`（[模块 7](07-native-tools-and-agent-skills.md)）向对话返回结构化摘要与 `presentationMeta.kind = 'mail-briefing'`（包含 `headline`、`emptyWindow`、`persistedRunId`、`batchSeq`、`counts`、`signals`、`promotedRiskCount` 与前 `5` 项 `topActions`）；不传 `sinceHours` 时优先读取最新持久化批次；空窗口文案为「本窗口无新增正常邮件」（`src/domain/daily-view-model.mjs:132`）。
+- **计划增量（排在 `#1408` 合入、`#1429` 探针入库、`0.4.0-rc.1` 复测与 `040J-Q2` 配额确认后）**：经 `ctx.schedule` + `sessionController`（`target: { kind: 'new_once' }`）定时向专属会话投递触发指令，调用只读 `forge_mail_briefing` 生成结构化晨报卡片；同日后续续跑批次（`batch_seq > 1`）标注 `（第 N 批）`。OS 桌面通知在当前锁定及参考版宿主中均无公开插件服务，**统一优雅省略**。
 
 ### 4.2 消费面 B：WebUI 晨报抽屉与读信页研判卡（TSX 组件）
 
 遵循[模块 1](01-dsh-shell-tokens-and-navigation.md) 与[模块 8 §4.1](08-v1-implementation-contract.md#41-前端工程形态原生-dsh-插件-tsx-多文件源码-esbuild-单文件产物) 的 `.tsx` + `.css` 模块化工程形态：
 
-1. **晨报工作台抽屉（`src/ui/DailyBriefingDrawer.tsx`）**：支持历史晨报下拉切换（按日期与 `batch_seq`）与定时设置切换；查阅历史快照时顶部展示归档提示条，绝不伪装「今日最新」。后端水合时先绑定原始 `action.index` 再排序。Stage 3 待办域上线前行动卡提供「查看原邮件」与「复制行动摘要」只读动作；Stage 3 上线后对接一键转待办。
-2. **读信页内嵌「晨报研判」卡（`src/ui/Reader.tsx` 扩展）**：打开已纳入晨报分析的邮件时，在阅读区头部下方展示可折叠研判卡（`level`、核心要点、风险提示、证据缺口与「查看完整晨报」跳转），仅读取本地持久化结果，不触发实时模型调用。
-3. **DSH 原生定时设置面板（`src/ui/BriefingSchedulePanel.tsx`）**：配置启用开关、工作日/每日重复、执行时间、本地时区与主对话推送开关。
+1. **晨报工作台抽屉（`src/ui/BriefingDrawer.tsx`）**：支持手动生成增量晨报、按日期与 `batch_seq` 切换历史快照（查阅历史时显式提示归档快照，不伪装「今日最新」）、展示倒金字塔信号头、P2 风险提级、行动清单与未结外发承诺，并支持一键转入待办或查看原信。**跨邮件关联渲染待修复（跟踪 `#1430`）**：当前源码中 `data.groups` 为对象 `{ P0, P1, P2 }` 而抽屉在 `connections` 非空时误调用 `data.groups.map` 且误读 `c.label` / `c.summary`，修复前不计为已实现。
+2. **读信页内嵌「晨报研判」卡（`src/ui/Reader.tsx`）**：打开已纳入晨报分析的 `clean` 邮件时展示只读研判卡（`level`、核心要点、风险提示、证据缺口、截止日与「查看完整晨报」跳转），仅读取本地持久化结果，不触发模型调用。
+3. **定时设置面板（待落地实现）**：`ctx.schedule` 本机参考验证已完成（待 `#1429` 入库与 `0.4.0-rc.1` 复测）；实现排在 `#1408` SQLite v8 合入后增量落地，未实现前不在 UI 暴露不可用的定时开关。
 
 ## 5. Host API 与 SQLite 增量表
 
-### 5.1 Host API（`/mail/v1/briefings*`，逐请求校验 IAM 与 `account_id`）
+### 5.1 Host API（`/mail/v1/*`，逐请求校验 IAM 与 `account_id`）
 
-| Method & path | 请求 / 响应关键字段 | 约束 |
-| --- | --- | --- |
-| `GET /briefings?limit=&cursor=` | → `{items:[{runId,reportDate,batchSeq,status,counts,signals,headline,createdAt}],nextCursor}` | 仅返回当前账号晨报列表，按日期与批次倒序 |
-| `GET /briefings/:runId` | → `{runId,reportDate,batchSeq,headline,counts,signals,promotedP2Risks,actions,groups,connections,emptyWindow}` | 经 `daily-view-model.mjs` 水合排序返回；先绑原始 `action.index` 再排序 |
-| `POST /briefings/run` | `{mode?:"incremental\|window",sinceAt?}` → `{runId,status,batchSeq,emptyWindow}` | 手动触发一次晨报；每账号单在途；空窗口直接短路 |
-| `GET /messages/:id/briefing-insight` | → `{available,runId?,reportDate?,level?,summary?,risk?,evidenceGaps?}` | 只读查询某封邮件最近一次晨报研判 |
-| `GET /briefings/schedule` | → `{enabled,cadence,timeOfDay,timezone,notifyChat,lastRunAt?,nextRunAt?}` | 读取当前账号在 DSH 原生调度器中的晨报计划 |
-| `PUT /briefings/schedule` | `{enabled,cadence,timeOfDay,timezone,notifyChat}` → 更新后计划快照 | 校验时区与时间格式后同步 DSH 原生定时任务；写零正文审计 |
+| Method & path | 实现状态 | 请求 / 响应关键字段 | 约束 |
+| --- | --- | --- | --- |
+| `GET /briefing-preview?sinceHours=` | 已实现 | → 实时确定性视图模型 | 零 LLM 调用、`sinceHours` 限 `1–168` |
+| `GET /briefings?limit=` | 已实现 | → `{ items: [{ runId, reportDate, batchSeq, status, cursorStartSeq, cursorEndSeq, headline, counts, createdAt }] }` | 按日期与批次倒序，`limit` 限 `1–100` |
+| `POST /briefings/run` | 已实现 | `{ mode?: "incremental\|window", sinceHours? }` → 持久化晨报完整视图 | 单写事务幂等分配同日 `batch_seq`；写 `briefing.run` 零正文审计 |
+| `GET /briefings/:runId` | 已实现 | → 完整持久化晨报视图 | 仅限当前 `account_id`，不存在返 `404` |
+| `GET /messages/:id/briefing-insight` | 已实现 | → `{ available, runId?, reportDate?, batchSeq?, level?, hasRisk?, hasGap?, summary?, risk?, evidenceGaps?, deadlines? }` | 仅限 `clean` 邮件；纯本地只读 |
+| `GET /briefings/schedule` | 待实现 | → `{ enabled, cadence, timeOfDay, timezone, notifyChat, lastRunAt?, nextRunAt? }` | 排在 `#1408` SQLite v8 合入、`#1429` 探针入库与 `0.4.0-rc.1` 复测后开放 |
+| `PUT /briefings/schedule` | 待实现 | `{ enabled, cadence, timeOfDay, timezone, notifyChat }` → 更新后计划快照 | 同上 |
 
 ### 5.2 SQLite Stage 2 增量表（`STRICT`，追加至统一业务库）
 
-与[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict) 一致，所有外键统一使用 `ON DELETE RESTRICT`（纳入逆拓扑数据清理序），时间戳统一使用 ISO-8601 UTC `TEXT`：
+与[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict) 一致，所有外键统一使用 `ON DELETE RESTRICT`，时间戳统一使用 ISO-8601 UTC `TEXT`。当前 `origin/main` 统一业务库已落地 `mail_daily_report` 与 `mail_daily_report_email`；`mail_daily_schedule` 预留排在 `#1408` SQLite v8 合入后增量建表启用：
 
 ```sql
 CREATE TABLE mail_daily_report (
@@ -154,6 +156,7 @@ CREATE TABLE mail_daily_report_email (
   FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
 ) STRICT;
 
+-- 预留（排在 #1408 SQLite v8 合入、#1429 探针入库与 0.4.0-rc.1 复测后建表启用）
 CREATE TABLE mail_daily_schedule (
   account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
   enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
@@ -172,23 +175,23 @@ CREATE INDEX idx_mail_daily_report_email_msg
   ON mail_daily_report_email(account_id, message_id);
 ```
 
-- **幂等与崩溃恢复**：同一 `run_id` 重试采用 `ON CONFLICT(run_id) DO UPDATE` 幂等落库；仅落库成功后推进 `cursor_end_seq`，避免中途崩溃漏信。
-- **零正文审计**：晨报生成、定时变更与失败事件均写入 `mail_audit_event`，仅记 `run_id`、结果码、邮件计数与耗时。
+- **幂等与完整性**：`report_hash` 记录快照 JSON 的 SHA-256 摘要；仅单写事务提交成功后推进 `cursor_end_seq`，避免中途异常漏信。
+- **零正文审计**：晨报生成事件写入 `mail_audit_event`（`action: 'briefing.run'`），仅记操作结果与邮件计数，零正文、零主题、零邮箱地址。
 
-## 6. Stage 2 验收矩阵（待建包后执行）
+## 6. Stage 2 验收矩阵
 
-| 门禁 ID | 验证项 | 可判定通过标准 |
-| --- | --- | --- |
-| `M10-01` | 垃圾隔离与空窗口短路 | `spam_state IN ('spam', 'unknown')` 邮件绝不进入 `briefing-v2` 与 `ctx.llm`；空窗口返回 `status = 'empty'` 且 `ctx.llm` 调用次数为 `0` |
-| `M10-02` | 视图模型纯函数与排序确定性 | 覆盖 P2 隐性风险提级（不重计 `counts.p2`）、6 级行动排序（含 `normal/medium` 与非法日期 nulls-last）、单行动期限冲突检测、跨信关联过滤与 `attentionRank` |
-| `M10-03` | 双消费面同口径与下标稳定 | DSH 主对话投影与 `GET /briefings/:runId` 共享同一 `signals` 与排序；水合排序后 `action.index` 保持原下标，历史快照显式提示且不伪装「今日最新」 |
-| `M10-04` | 多批续跑与幂等落库 | 同日连续触发递增 `batch_seq` 且不覆盖旧批；同 `run_id` 崩溃重试幂等且不推进未成功 `ingest_seq` 游标；跨账号访问返回零命中 |
-| `M10-05` | 读信页研判卡与定时集成 | `GET /messages/:id/briefing-insight` 准确返回最近研判且不触发模型调用；定时配置变更同步 DSH 调度句柄并在 IAM 失效时静默跳过 |
-| `M10-06` | 外部通道零残留与零正文审计 | 源码与产物零 Obsidian/飞书/旧 CLI 依赖；`mail_audit_event` 零正文、零主题、零邮箱地址 |
+| 门禁 ID | 验证项 | 可判定通过标准 | 当前状态 |
+| --- | --- | --- | --- |
+| `M10-01` | 垃圾隔离与空窗口短路 | `spam_state IN ('spam', 'unknown')` 邮件绝不进入晨报；空窗口写入 `status = 'empty'` 且零模型调用 | 实现已核对；`spam` 隔离与空窗口短路已单测，`unknown` 夹具未覆盖 |
+| `M10-02` | 视图模型纯函数与排序确定性 | 覆盖 P2 隐性风险提级（不重计 `counts.p2`）、6 级行动排序（含 `normal/medium` 与非法日期 nulls-last）、多口径期限冲突归一化与 `attentionRank` | 实现已核对；P2 提级、6 级排序与期限冲突已单测，`attentionRank` 无单测覆盖 |
+| `M10-03` | 双消费面同口径与承诺独立留存 | `forge_mail_briefing` 与 `GET /briefings/:runId` 共享同一 `signals` 与排序；历史快照显式提示；`outstandingCommitments` 不受游标截断 | 实现已核对；承诺独立留存已单测，归档提示横幅与共享 `signals` 断言未覆盖（`/briefings` 系列路由仅 `/briefing-preview` 有集成测试） |
+| `M10-04` | 多批续跑与幂等落库 | 同日连续触发递增 `batch_seq` 不覆盖旧批；跨账号访问零命中；事务异常不推进游标 | 实现已核对；同日递增与跨账号隔离已单测，事务异常不推进游标故障注入未覆盖 |
+| `M10-05` | 读信页研判卡与定时集成 | `GET /messages/:id/briefing-insight` 纯本地只读；定时调度同步 DSH 句柄并在 IAM 失效时静默跳过 | 研判卡离线通过；跨信关联渲染待修 `#1430`；定时集成排在 `#1408`、`#1429` 与 `0.4.0-rc.1` 复测后落地 |
+| `M10-06` | 外部通道零残留与零正文审计 | 源码与产物零 Obsidian/飞书/旧 CLI 依赖；`mail_audit_event` 零正文、零主题、零邮箱地址 | 离线单测通过 |
 
 ## 7. 待确认表
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040J-Q1` | M0-B 探针：锁定 `.dsh-version` 下宿主定时调度、主对话推送、宿主桌面通知与 `ctx.llm` 后台调用的公开 API 契约 | 小原 Work 宿主平台组 | Stage 2 升评审稿前 |
-| `040J-Q2` | 后台定时触发 `ctx.llm` 时的企业模型配额归属与单次 token 预算上限 | 网关与模型治理组 | Stage 2 建包前 |
+| `040J-Q1` | 在 `CORP-DSH-PLAN-052` / `#1385` 批准目标 `0.4.0-rc.1` 复测 `ctx.inject(['schedule', 'sessionController'])` 公开契约（或由负责人更新目标版本），并完成可复跑探针脚本 PR `#1429` 入库（锁定 `0.3.0-rc.2` 与参考版 `0.4.0-rc.2` 已完成本机参考验证，两版均无公开 OS 桌面通知服务） | 小原 Work 宿主平台组 | 定时晨报实现合并前 |
+| `040J-Q2` | 定时专属会话调用 `forge_mail_briefing` 与未来后台直调 `ctx.llm` 时的企业受管模型配额归属与单次 token 预算上限 | 网关与模型治理组 | 启用定时会话模型调用或后台直调 LLM 研判前 |

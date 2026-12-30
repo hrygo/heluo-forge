@@ -6,104 +6,111 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040G |
 | 文档名称 | 模块 7：DSH 原生工具集、随包 Agent Skill 与 Zy-Mail CLI 剪裁（Stage 4） |
-| 版本 | V0.4.0 |
-| 文档状态 | 草案 |
+| 版本 | V1.0.1 |
+| 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-25 |
+| 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 归属 Stage 4（V2.x）规划草案，依赖 Stage 1/3 完成并通过 §1.1 全部 5 项立项前置门禁后方可升评审稿并建包。 |
-| 模块状态 | 规划 |
+| 门禁 | 现行契约已收敛为 **7 个严格只读原生工具**（`CORP-DSH-ENG-006` 常驻上下文 `812 / 1000` tokens）+ 人类点击 UI 独占写回 + 冷热分层随包 `xiaoyuan-mail` Skill + 旧 `dsh-mail`（`zymail`）冲突阻断；全部实现已在 `origin/main` 通过离线单测与 `check:context`，真实桌面宿主卡片渲染核验（`040G-Q1`）及 `DLP_CONFIRM_REQUIRED` 对话确认回流协议（`040G-Q2`）仍待核验。 |
+| 模块状态 | 离线实现、单测与常驻上下文门禁通过（企业实机与桌面宿主待验） |
 
-> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[策略与审计详设](../plugins/forge-policy.md)，以及上游 Zy-Mail `v2.0.11`（`command-catalog.js` 55 个顶层命令与 `skill/` 25 个文件）盘点。
+> **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[常驻上下文 FinOps 规范](../../engineering/resident-context-finops-conventions.md)（`CORP-DSH-ENG-006`）、`@heluo/forge-plugin-mail` 的 `src/tools.mjs` / `src/resident-context.mjs` / `src/skill.mjs` / `skills/xiaoyuan-mail/` 源码，以及上游 Zy-Mail `command-catalog.js`（55 个顶层命令）处置盘点。
 
-## 1. 阶段定位与 5 项立项前置门禁
+## 1. 阶段定位与安全架构决策
 
-### 1.1 立项前置门禁（Stage 4 升评审稿硬前提）
+### 1.1 现行收敛契约：7 个严格只读工具 + UI 独占写回
 
-Stage 4 将旧 `zy-mail` CLI（55 个顶层命令）收口为受策略审计的 10 个 DSH 原生工具与 6 文件随包 Skill，但必须先逐项关闭以下 **5 项架构与安全前置门禁**，未全部通过前禁止挂载任何 `ctx.tools.register` 或 `ctx.skills`：
+`@heluo/forge-plugin-mail` 采用最小权限与零模型越权架构：
 
-1. **`forge-policy` 动作目录扩展门禁**：当前策略引擎仅登记写动作、读动作出闸；须与策略组完成评审，明确 `mail.*` 写动作（`mail.draft.write`、`mail.send.request`、`mail.recall.request`、`mail.todo.write`、`mail.knowledge.write`）在 `@heluo/forge-core-policy` 中的登记方案，同时为读工具确立不依赖策略目录的独立 IAM + `ContextEgressGate` 强制守卫。Stage 1 的 M1-P 公开内容扫描端口先于本门禁落地，Stage 4 只扩展动作目录与 `contentGate` 单一化。
-2. **`contentGate` 单一化门禁**：消除 `forge-policy` 全局工具 `contentGate` 与邮件插件内 `SendGate` DLP 的双重确认冲突，确立单一内容检查权威与单一确认单语义。
-3. **受管模型出口门禁**：所有返回给模型的邮件片段、正文、联系人与模板预览必须统一经 `ContextEgressGate`（复用[模块 6 §4](06-security-dlp-sync-and-verification.md#4-外发内容检查复用共享引擎) 共享规则与 `ctx.policy.scanContent` fail-closed），并定义 `CONFIRM` 命中后在 Host UI 完成文本确认再回传的闭环状态。
-4. **UI 独占授权闭环门禁**：确保 `SendApprovalAuthority`、`RecallAuthority` 与 `SendGate` 投递入口在依赖注入层与工具上下文物理隔离；工具面绝不暴露 `send_commit`/`approve`/`recall_commit`/`force`。
-5. **模板与联系人权威门禁**：落地[模块 9 §6](09-sqlite-data-model.md#6-stage-4-增量表发后撤回确认与模板库) 的 `mail_template` 与 `mail_recall_confirmation` 表；明确 **WebUI 与 Agent 联系人查询边界**——Stage 1（[模块 8](08-v1-implementation-contract.md)）已面向 Host WebUI 提供最小化 `mail_oab_contact`（`DirectorySyncPort`）与 14 级排序，而 Stage 4 的 Agent 工具 `forge_mail_contacts_lookup` **刻意收敛为仅查询当前账号 `mail_contact_binding`（显式首选绑定）与已授权最小候选，禁止向模型批量导出企业 OAB 名册**。
+1. **只读原生工具面（零写工具暴露）**：仅注册 `MAIL_TOOL_NAMES` 定义的 **7 个严格只读原生工具**；不注册任何写草稿、发信、审批、撤回、删除、改待办、改知识、改规则或批量导出企业 OAB 的工具。从物理依赖层彻底消除模型写越权以及 `forge-policy` 全局工具 `contentGate` 与邮件 `SendGate` DLP 的双重确认冲突。
+2. **写操作 UI 独占人工确认**：写信、回复、附件预览下载、发送审批、发后撤回、待办/知识/优先级规则/承诺回执/自定义模板修改全部经对话卡片（`tool.call.toolview`）、快捷浮窗、右侧栏或小原邮件工作台由员工显式点击完成，所有外发动作仍受 Host 唯一 `SendGate` 管控。
+3. **零前置一键登录引导**：工具被调用且员工尚未连接企业邮箱、会话过期或账号归属不匹配时，直接返回 `status: 'needs_user_action'` 与 `presentationMeta.kind = 'mail-auth-required'`，由 `conversation.chat.turnTail` 自动弹出「连接小原邮件」一键登录引导卡；引导卡零服务器地址/密码手工配置负担。
+4. **实时 IAM Fail-Closed 与 `ContextEgressGate`**：每次工具执行前调用 `resolveLiveIamAccount()` 实时核验（未就绪立即返 `IAM_DENIED`）；`forge_mail_read_context` 返回正文前统一经 `evaluateContextEgress`（`spam_state === 'clean'`、剥离 Bidi、`16384` UTF-16 上限、`ctx.policy.scanContent` fail-closed）。
+5. **常驻上下文预算单一真源**：`src/resident-context.mjs` 的 `describeResidentContext()` 直接消费 `buildMailTools({})` 定义，经 `pnpm run check:context` 离线计量：7 工具 + `xiaoyuan-mail` Skill `SKILL.md` frontmatter 合计 **`812 / 1000` tokens**（`forge_mail_search: 149`、`xiaoyuan-mail: 112`、`forge_mail_knowledge: 106`、`forge_mail_todos: 103`、`forge_mail_briefing: 96`、`forge_mail_read_context: 95`、`forge_mail_status: 77`、`forge_mail_today: 74`），零参数唯一性告警。
+6. **旧 `dsh-mail`（`zymail` 服务）冲突阻断**：`src/index.mjs` 在 `mountTools` 与 `mountSkill` 前检查 `!mailConfig || resolveLegacyConflict().detected`（探测旧 `zymail` 服务或测试钩子）；一旦命中冲突立即跳过原生工具与随包 Skill 注册并提示用户停用旧插件，绝不静默删用户文件。
 
 ### 1.2 分层原则（MECE / DRY / SOLID）
 
-- **Host 领域服务**：唯一实现草稿、发送、撤回、待办、知识、联系人、检索与模板规则；UI 与 Agent 工具复用同一领域用例。
-- **Agent 工具适配层**：位于 `packages/forge-plugin-mail/src/tools/`，仅接收按职责拆分的窄接口（不注入全量上下文或发送授权用例），负责参数校验与统一信封映射。
-- **随包 Agent Skill**：仅提供任务路由、工具调用顺序、状态判读与停止条件，绝不以提示词替代 Host 安全边界。
+- **Host 领域服务**：唯一实现邮件读取、检索、晨报、待办、承诺、知识、规则与模板规则；UI 路由与 7 个只读工具复用同一领域层。
+- **Agent 工具适配层**：位于 `packages/forge-plugin-mail/src/tools.mjs`，仅接收只读窄依赖（`db`、`authController`、`resolveIdentity`、`getPolicy`、`getDevopsWorkbench`、`getGiteeAdapter`、`getMailConfig`、`getTransport`、`ensureBinding`、`clock`），物理隔离发送/审批/撤回授权用例。
+- **随包 Agent Skill**：位于 `packages/forge-plugin-mail/skills/xiaoyuan-mail/`，仅负责零前置引导、工具选择顺序、安全边界提示与冷层参考路由，绝不以提示词替代 Host 安全门禁。
 
 ## 2. Zy-Mail CLI 55 个顶层命令处置矩阵
 
 | 处置 | 上游顶层命令 | 原生重构归属 |
 | --- | --- | --- |
-| **A. 归并至原生工具或受控请求** | `query`、`mail`、`context`、`draft`、`contacts`、`template`、`knowledge`、`todo`、`recall` | 收口为 §3 的 10 个 `forge_mail_*` 工具；`send`/`recall` 仅建待 UI 确认请求；联系人绑定/解绑与知识 `confirmed` 仅限 UI |
-| **B. 转为 Host 内部服务（不暴露工具）** | `webui-sync`、`sync-threads`、`sync-read-state`、`search-index`、`topic`、`situation`、`attachment`、`doctor`、`identity`、`sync-contacts` | 同步、索引、附件引用、诊断与低频 OAB 只读同步归口 Host 内部服务（其中 OAB 最小化同步与 14 级排序已于 Stage 1 服务 WebUI，`identity` 由 `ctx.iam` 接管），不向模型暴露原始批量目录或同步命令 |
-| **C. 由独立原生模块重构** | `daily-workflow`、`daily` | 由 Stage 2 [模块 10](10-native-daily-briefing.md) 原生每日晨报承接（彻底剥离 Obsidian/飞书与旧 CLI） |
-| **D. 彻底摒弃** | `policy`、`patrol`、`install`、`update`、`onboard`、`setup`、`configure`、`migrate`、`migration`、`login`、`keepalive`、`send-feishu`、`patrol-card`、`send`、`init`、`fetch`、`fetch-sent`、`mechanical`、`deploy`、`pipeline`、`backfill`、`backfill-threads`、`backfill-images`、`backfill-attachments`、`sync-tasks`、`normalize-dates`、`build-contacts`、`extract`、`digest`、`webui`、`capabilities`、`help`、`schema`、`version` | 认证、安装与策略统一归口 DSH 底座与 `forge-policy`；彻底摒弃外部通知、历史回补与单步直发命令 |
+| **A. 只读查询收口为原生工具；写操作收口为 UI 独占** | `query`、`mail`、`context`、`draft`、`contacts`、`template`、`knowledge`、`todo`、`recall` | 只读能力收口为 §3 的 7 个只读 `forge_mail_*` 工具（含可选 `includeTemplates`）；草稿编辑、发信审批、撤回确认、联系人绑定、待办/知识/模板写入全面收口为 Host API + UI 独占人工确认，不暴露任何模型写工具或 OAB 批量导出工具 |
+| **B. 转为 Host 内部服务（不暴露工具）** | `webui-sync`、`sync-threads`、`sync-read-state`、`search-index`、`topic`、`situation`、`attachment`、`doctor`、`identity`、`sync-contacts` | 同步、索引、附件控制、诊断与低频 OAB 只读同步归口 Host 内部服务（`identity` 由 `ctx.iam` 接管），不向模型暴露批量目录或同步命令 |
+| **C. 由独立原生模块重构** | `daily-workflow`、`daily` | 由 [模块 10](10-native-daily-briefing.md) 原生每日晨报承接（剥离 Obsidian/飞书与旧 CLI），并通过 `forge_mail_briefing` 提供只读摘要 |
+| **D. 彻底摒弃** | `policy`、`patrol`、`install`、`update`、`onboard`、`setup`、`configure`、`migrate`、`migration`、`login`、`keepalive`、`send-feishu`、`patrol-card`、`send`、`init`、`fetch`、`fetch-sent`、`mechanical`、`deploy`、`pipeline`、`backfill`、`backfill-threads`、`backfill-images`、`backfill-attachments`、`sync-tasks`、`normalize-dates`、`build-contacts`、`extract`、`digest`、`webui`、`capabilities`、`help`、`schema`、`version` | 认证、安装与策略归口 DSH 底座与 `forge-policy`；彻底摒弃外部通知、历史回补与单步直发命令 |
 
-## 3. DSH Native Tools 契约（10 个工具）
+## 3. DSH Native Tools 契约（7 个只读工具）
 
-### 3.1 工具清单与边界
+### 3.1 工具清单、参数与 `presentationMeta`
 
-| 序号 | 工具名 | 授权级别 | 允许动作 | 明确禁止 |
+全部工具定义 `additionalProperties: false`、`output.schema = { type: 'object' }`，且**权限全部为严格只读 `R`**；未连接邮箱时统一由 `authMetaOf` 产出 `mail-auth-required`（或错误态 `mail-error`）。
+
+| 序号 | 工具名 | 关键参数 | `presentationMeta.kind` | 返回摘要与安全禁止项 |
 | --- | --- | --- | --- | --- |
-| 1 | `forge_mail_search` | 只读 `R` | 当前账号 `spam_state === 'clean'` 邮件元数据与片段、非垃圾附件名、`confirmed` 知识卡片与待办 | 正文全量导出、草稿/`spam`/`unknown` 邮件、跨账号查询 |
-| 2 | `forge_mail_read_context` | 只读 `R` | 按 `message_id`/`thread_id` 返回经 `ContextEgressGate` 清洗的纯文本上下文（`≤ 16384` UTF-16、剥离 Bidi、`spam_state === 'clean'`） | 附件正文/字节、`spam`/`unknown`、原始 HTML、本机路径 |
-| 3 | `forge_mail_contacts_lookup` | 只读 `R` | 仅查询当前账号 `mail_contact_binding` 显式首选绑定；重名或无唯一匹配返回 `needs_user_action` / `BINDING_REQUIRED` | 批量导出 OAB 组织名册、自动选中重名候选、绑定/解绑（仅限 UI） |
-| 4 | `forge_mail_draft_manage` | `R` / `W` | 列出、查看、创建、修订（带 `expectedRevision`）与软取消草稿；返回 `draftId`、`revision`、`draftDigest` 并标记 `provenance = 'ai_assisted'` | 发信、建作业、硬删除、修改已锁定草稿 |
-| 5 | `forge_mail_send_request` | `W` | 基于 `draftId` + `expectedRevision` 由 Host 重算摘要、校验 IAM/受保护名单/DLP 并创建待 UI 确认的 `mail_send_confirmation` | 批准、投递、绕过 `SendGate` |
-| 6 | `forge_mail_send_status` | 只读 `R` | 查询当前账号确认单或 `mail_send_job` 的状态（`pending_undo`/`ready`/`sending`/`sent`/`failed_known`/`sent_unknown`/`cancelled`/`expired_unsent`） | 推进状态、重投或改取消窗 |
-| 7 | `forge_mail_recall_request` | `W` | 定位当前账号已发邮件，由 Host 生成绑定 `expected_preview_hash` 的 `mail_recall_confirmation` | 执行撤回、指定哈希、直连传输层 |
-| 8 | `forge_mail_todo_manage` | `W` | 创建或更新当前账号待办（`expectedVersion` 乐观锁），标记 `provenance = 'ai_assisted'` | 删除、清空、跨账号写 |
-| 9 | `forge_mail_knowledge_manage` | `W` | 创建或修订知识卡片草稿（`status = 'draft'`、`expectedVersion`） | 置 `confirmed`、删除、改优先级规则 |
-| 10 | `forge_mail_template_read` | 只读 `R` | 列出/查看 `mail_template` 并返回无副作用纯文本渲染预览 | 保存草稿、发送、执行脚本 |
+| 1 | `forge_mail_status` | 无 | `mail-status` | 返回连接状态、规范邮箱、`webmailHost`、未读/草稿/待发/待回执计数、是否已设签名与 `peers` 可用性；不触发任何写操作 |
+| 2 | `forge_mail_today` | 无 | `mail-today` | 返回今日聚焦三视图计数（`today` / `waiting` / `following`）、最多 `10` 封 P0/P1 来信（卡片 `presentationMeta.items` 截断为前 `5` 封，含 `replied`）与前 `5` 项临期外发承诺；排除 `spam`/`unknown` |
+| 3 | `forge_mail_search` | `q?`、`scope?`（`all\|mail\|todo\|knowledge`）、`priority?`、`direction?`、`hasAttachment?`、`unreadOnly?`、`sender?`、`limit?`（1–20） | `mail-search` | 检索 `clean` 邮件、待办与**仅 `confirmed` 知识卡片**；强制 `includeBodyExcerpt: false`，不返正文全量、草稿或非 `clean` 邮件 |
+| 4 | `forge_mail_read_context` | `messageId`（必填）、`includeThread?` | `mail-context` | 经 `ContextEgressGate` 校验后返回单封或同线索（可选按需水合最多 3 封邻近信件）纯文本、`replied`、附件元数据、`recallStatus`、`entities`、`senderDomain`、`peers` 与晨报研判；严禁返附件字节、本机路径、原始 HTML 或 `spam`/`unknown` |
+| 5 | `forge_mail_briefing` | `sinceHours?`（1–168） | `mail-briefing` | 不传 `sinceHours` 时优先读取最新已持久化批次（否则实时确定性预览，零 LLM 调用）；传入时返回窗口预览；排除非 `clean` 邮件 |
+| 6 | `forge_mail_todos` | `status?`（`all\|open\|waiting\|done\|dismissed`）、`limit?`（1–50） | `mail-todos` | 列出邮件关联待办（含 `waiting` 等待桶字段）；只读查询，变更须前往工作台 |
+| 7 | `forge_mail_knowledge` | `limit?`（1–50）、`includeTemplates?` | `mail-knowledge` | 仅列出 `status = 'confirmed'` 的知识卡片、优先级规则摘要及可选办公模板（内置 + 自定义）；严禁返 `draft` 知识或执行脚本 |
 
-### 3.2 授权分类与物理隔离
+### 3.2 授权边界与物理隔离
 
-- **`SEND_AUTH`（外发与撤回）**：真实投递与已发邮件撤回必须由当前员工在 `forge-mail` UI 显式确认，经 Host 独占授权用例推进至 `mail_send_job`（`pending_undo` → 到期投递）或 `RecallExecutorPort`。工具面不注入 `SendApprovalAuthority`/`RecallAuthority`，不存在 `send_commit`/`recall_commit`。
-- **`DAMAGE_AUTH`（破坏性操作）**：永久删除、清空、解绑/覆盖联系人首选绑定、覆盖已确认知识，仅限 UI 显式确认，工具面不提供。
-- **`WRITE_LOCAL`（可逆本地写）**：草稿修订、待办与知识草稿、创建待确认请求，凭 IAM、策略审计与乐观锁执行，不叠加冗余弹窗。
-- **`READ`（受控只读）**：逐请求校验 IAM 与账号作用域；返回模型的文本统一经 `ContextEgressGate`（复用[模块 6 §4](06-security-dlp-sync-and-verification.md#4-外发内容检查复用共享引擎) 共享规则与 `ctx.policy.scanContent` fail-closed），`hard`/异常直接阻断，`confirm` 返回 `needs_user_action` / `DLP_CONFIRM_REQUIRED` 由用户在 Host UI 确认。
+- **无写权限设计**：工具上下文不注入任何发信、审批、撤回、待办写、知识写、规则写或联系人绑定写用例；`send_commit`、`approve`、`recall_commit`、`draft_write`、`contacts_export` 等工具均不存在。
+- **人类点击 UI 写回**：当员工要求写信、回复、附件预览下载、发后撤回、发送审批、调整优先级规则、确认/免回回执或维护自定义模板时，Skill 与工具引导其通过对话卡片动作按钮、三区快捷浮窗、右侧栏或左侧「小原邮件」工作台完成人工确认。
+- **安全失败语义（Fail-Closed）**：
+  - 实时 IAM 未就绪 → `{ ok: false, status: 'blocked', code: 'IAM_DENIED' }`。
+  - 邮箱未连接 / 会话过期 / 账号错绑 → `{ ok: false, status: 'needs_user_action', code: 'MAIL_NOT_LOGGED_IN' | 'SESSION_EXPIRED' | 'MAIL_ACCOUNT_MISMATCH' | 'MAIL_AUTHORIZING' | 'MAIL_UNAVAILABLE' }`。
+  - `ContextEgressGate` 命中规则或不可用 → `DLP_CONFIRM_REQUIRED`（`needs_user_action`）、`DLP_BLOCKED`（`blocked`）或 `SAFETY_UNAVAILABLE`（`blocked`）。
 
-### 3.3 统一结果信封
+### 3.3 结果信封与 `presentationMeta` 结构
+
+成功响应统一为 `{ ok: true, ...data }`；阻断/待操作响应统一为：
 
 ```json
 {
-  "schema": "forge-mail-tool-result-v1",
-  "status": "ready | needs_user_action | blocked | failed | unknown",
-  "code": "OK | APPROVAL_PENDING | DLP_CONFIRM_REQUIRED | BINDING_REQUIRED | IAM_DENIED | POLICY_DENIED | SAFETY_UNAVAILABLE | DLP_BLOCKED | STALE_REVISION | SENT_UNKNOWN",
-  "data": {},
-  "warnings": [],
-  "next_action": {
-    "kind": "open_approval_console | complete_egress_confirmation | select_contact | edit_draft_or_redact | verify_delivery | none",
-    "target_id": "可选当前账号不透明对象 ID"
-  }
+  "ok": false,
+  "status": "needs_user_action | blocked",
+  "code": "IAM_DENIED | MAIL_NOT_LOGGED_IN | SESSION_EXPIRED | MAIL_ACCOUNT_MISMATCH | MAIL_AUTHORIZING | MAIL_UNAVAILABLE | INVALID_INPUT | NOT_FOUND | DLP_CONFIRM_REQUIRED | DLP_BLOCKED | SAFETY_UNAVAILABLE",
+  "message": "面向用户的简洁中文说明"
 }
 ```
 
-## 4. 随包 Agent Skill 与旧 CLI 清理门禁
+其中错误码集为开放透传（遇未列举领域异常时保留原领域错误码）；`mail-auth-required` 场景下信封另含 `reason`、`email`、`webmailHost` 与 `canStartAuth` 供前端登录引导卡渲染。
 
-- **可选注入与随包资产**：经 `ctx.inject(['skills'], ...)` 可选注册 `source: 'bundled'` provider（与 `@heluo/forge-plugin-skills-manager` 明确解耦，随本包原子升级）。上游 25 个文件收敛为 6 个随包原生文件：`SKILL.md`（≤ 80 行）及 `references/{query,send-and-reply,security-and-authorization,knowledge-capture,mail-templates}.md`，零旧 CLI/Obsidian/飞书引用。
-- **旧 CLI / 旧 Skill 强制移除门禁**：启用 Stage 4 Agent 面之前，安装与运行预检若检测到残留旧 `zy-mail` CLI、旧桥接或旧 `zy-mail` Skill，直接拒绝挂载原生工具与 Skill 并提示用户手动移除（绝不静默删用户文件），核心邮件 UI 不受影响。
+对话卡片层通过 7 个 `tool.call.toolview` 槽位与 `conversation.chat.turnTail` 读取 `presentationMeta.kind`（`mail-status`、`mail-today`、`mail-search`、`mail-context`、`mail-briefing`、`mail-todos`、`mail-knowledge`、`mail-auth-required`、`mail-error`）渲染原生只读卡片与一键登录引导卡。
+
+## 4. 随包 Agent Skill（冷热分层）与旧插件冲突治理
+
+- **Provider 注入与幂等回收（`src/skill.mjs`）**：经独立 `ctx.inject(['skills'], ...)` 注册 `MAIL_SKILL_PROVIDER_NAME = 'forge-mail-skills'`（`registerProvider` 路径为 `source: 'bundled'`、`rank: 20`；宿主无 `registerProvider` 时兼容回退 `register` 路径，`source: 'custom'` 且无 `rank`），按 `skillsSvc` 实例使用 `WeakMap` 保证幂等注册并在卸载时完整回收。
+- **冷热分层文件结构（`packages/forge-plugin-mail/skills/xiaoyuan-mail/`）**：
+  - 热层：`SKILL.md`（`36` 行，frontmatter `112` tokens），声明零前置引导、7 工具选择顺序、只读边界与冷层指针。
+  - 冷层（按需读取，不计入常驻预算）：`references/query-and-triage.md`、`references/briefing-and-commitments.md`、`references/security-and-drafting.md`。
+  - 零旧 CLI、零 Obsidian、零飞书引用；不与用户级或 `@heluo/forge-plugin-skills-manager` 混装耦合。
+- **旧 `dsh-mail` / `zy-mail` Skill 共存冲突治理**：若当前环境同时存在旧 `zymail` 服务（`dsh-mail` 插件），本插件自动拒绝挂载 7 个原生工具与 `xiaoyuan-mail` Skill，避免同名意图双触发冲突，并提示用户停用旧插件或迁移遗留 `zy-mail` Skill；核心邮件工作台UI仍保持独立可控。
 
 ## 5. 验收矩阵与待确认表
 
-| 门禁 ID | 验证项 | 可判定断言 |
-| --- | --- | --- |
-| `M7-01` | 10 工具注册与物理隔离 | 恰好注册 10 个工具，无 `send_commit`/`recall_commit`/`write_confirmed`/`attachment_read`；工具模块不导入传输层或 UI 授权用例；`contacts_lookup` 不批量暴露 OAB |
-| `M7-02` | UI 独占 HITL 与发送闭环 | `send_request`/`recall_request` 零网络投递；仅 UI 确认推进 `pending_undo` 作业；重放/聊天文字无法自证授权 |
-| `M7-03` | 策略映射、出口 DLP 与垃圾隔离 | `mail.*` 写动作全接入策略审计；`spam_state !== 'clean'` 零返回；`ContextEgressGate` 覆盖全部返回文本并对齐 `ctx.policy.scanContent` fail-closed |
-| `M7-04` | 旧 CLI 预检与随包 Skill | 检出旧 `zy-mail` 残留时拒绝挂载 Agent 面；6 份随包文档可读且卸载时完整清理 provider |
+| 门禁 ID | 验证项 | 可判定断言 | 当前状态 |
+| --- | --- | --- | --- |
+| `M7-01` | 7 工具注册与物理隔离 | 恰好注册 `MAIL_TOOL_NAMES` 的 7 个只读工具，零写/发/撤回/OAB 批量导出工具；模块不导入发送审批与撤回执行器 | 实现已核对；7 工具注册与零写工具已单测，不导入发送/撤回执行器无自动化守卫测试；桌面宿主待验 |
+| `M7-02` | 零前置引导与卡片元数据 | 未登录/过期/错绑返回 `needs_user_action` + `mail-auth-required`；7 类 `presentationMeta.kind` 完整对齐 | 实现已核对；未登录引导与 `mail-briefing`/`mail-context`/`mail-todos`/`mail-knowledge` 4 类渲染已单测，`mail-status`/`mail-today`/`mail-search` 3 类渲染单测未覆盖；桌面宿主待验 |
+| `M7-03` | 出口 DLP、垃圾隔离与预算 | `spam_state !== 'clean'` 零返回；`forge_mail_read_context` 走 `evaluateContextEgress` fail-closed；`check:context` `812 / 1000` tokens（`office=0 dev=0`） | 离线单测与门禁通过 |
+| `M7-04` | 旧插件冲突阻断与随包 Skill | 检出旧 `zymail` 服务时跳过工具与 Skill 挂载；`SKILL.md` 与 3 份参考文档可读；卸载时完整调用 `dispose` | 实现已核对；Skill 注册已单测，旧 `zymail` 冲突早退、3 份冷层文档读取与 teardown 后 `dispose` 断言未覆盖；实机待验 |
 
 ### 待确认表
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
-| `040G-Q1` | 在 M1-P 公开内容扫描端口之上，`@heluo/forge-core-policy` 新增 5 条 `mail.*` 写动作及与 `SendGate` DLP `contentGate` 单一化的策略评审结论 | 策略与审计组 | Stage 4 升评审稿前 |
-| `040G-Q2` | `ContextEgressGate` 命中 `confirm` 时，Host UI 确认并返回原工具调用轮次的宿主交互协议 | 小原 Work 宿主平台组 | Stage 4 建包前 |
+| `040G-Q1` | 锁定 `.dsh-version` 的真实桌面宿主下 `tool.call.toolview` 7 类卡片与 `conversation.chat.turnTail` 一键登录引导卡亮暗双主题渲染与点击流实机核验 | 小原 Work 宿主平台组 | 企业默认启用切换前 |
+| `040G-Q2` | `forge_mail_read_context` 命中 `DLP_CONFIRM_REQUIRED` 时，工作台人工确认后回流原对话轮次的宿主交互协议（当前引导至工作台确认，不绕过门禁） | 小原 Work 宿主平台组 / 安全合规组 | 后续对话确认增强立项前 |

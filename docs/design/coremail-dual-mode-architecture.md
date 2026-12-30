@@ -6,16 +6,18 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-032 |
 | 文档名称 | Coremail「一壳两用」与双形态端到端闭环架构总方案 |
-| 版本 | V1.0.0 |
-| 文档状态 | 评审稿 |
+| 版本 | V1.1.0 |
+| 文档状态 | 已废止 |
 | 密级 | — |
 | 作者 | hrygo |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
-| 门禁 | 阶段零至三按 [子方案 6](coremail-dual-mode/06-packaging-ci-and-verification-matrix.md) 逐阶段验收；双桌面构建期零 DSH（独立包）与零 Playwright Chromium（双包）门禁及三网真机取证通过前不开放全员生产分发 |
-| 模块状态 | 规划 |
+| 最后更新 | 2026-12-30 |
+| 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
+| 模块状态 | 已废止（由 CORP-DSH-DESIGN-040 替代） |
+
+> **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
 
 > 编制依据：项目负责人就公网独立形态（选项 A：复用 `forge-desktop` 公共底座的独立 Electron APP）与「桌面双态彻底去 Playwright、统一由壳内原生持久化隔离窗承担 Coremail 首登与后台静默续期」两项架构拍板，以及对 `HeLuoForge`（`services/forge-desktop` Electron `44.7.0` / `electron-builder 26.0.12`、既有内嵌面板与租约基线 PR `#729`、ADR-38 `#831`、`CORP-DSH-ARCH-008` `#893`）与上游 Coremail 套件（Node 24 LTS + Fastify + `node:sqlite` + 纯 `fetch()` `api-session.js` + `webui/dist`）的静态读码核验。其中 PR `#729` 为小原 Work 融合面板与租约框架既有基线，本次新建范围涵盖 `desktop-shell-core` 底座抽离、零 DSH 共享包 `@heluo/iam-core` 抽离、壳内原生隔离认证窗 `coremail-login.mjs` / `auth-broker.mjs` 及公网独立驱动 `CoremailStandaloneDriver`。
 >

@@ -6,16 +6,18 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-032E |
 | 文档名称 | 子方案 5：同机共存并发锁、更新回退卸载与跨网切换闭环 |
-| 版本 | V1.0.0 |
-| 文档状态 | 评审稿 |
+| 版本 | V1.1.0 |
+| 文档状态 | 已废止 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
-| 门禁 | 同机双文件 OS 排他锁与本地控制通道接管、双壳 SQLite Expand-Contract 兼容、分平台看门狗回退、卸载数据保护与三网切换不静默回退全过前不进入生产 |
+| 最后更新 | 2026-12-30 |
+| 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
 
-> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 2 / Phase 3 · 核心改造范围：`services/forge-desktop/src/updater.mjs`、`services/forge-desktop/src/shell/update-controller.mjs`、`services/forge-desktop/drivers/`、跨进程排他锁与本地控制通道模块。
+> **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
+
+> 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.1.0） · 对应阶段：Phase 2 / Phase 3 · 核心改造范围：`services/forge-desktop/src/updater.mjs`、`services/forge-desktop/src/shell/update-controller.mjs`、`services/forge-desktop/drivers/`、跨进程排他锁与本地控制通道模块。
 
 ---
 
