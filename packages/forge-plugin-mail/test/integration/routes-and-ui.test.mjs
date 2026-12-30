@@ -1933,3 +1933,263 @@ test('GET /messages/:id degrades to cached local body on transient TRANSPORT_UNA
     mounted.teardown();
   }
 });
+
+test('GET /messages/:id degrades cleanly to cached snippet with bodyUnavailableReason=remote_deleted when cloud mail is deleted', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-nf' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-30T05:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  transport.syncFolders = async () => ({
+    folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 2 }],
+  });
+  transport.syncMessages = async ({ folderId }) => ({
+    items: folderId === '1'
+      ? [
+        {
+          serverMid: 'sm_nf_uncached',
+          folderId: '1',
+          fromName: 'Bob',
+          fromAddr: addr('bob'),
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Deleted uncached mail',
+          snippet: 'Cached preview snippet',
+          receivedAt: '2026-12-30T05:00:00.000Z',
+          isRead: false,
+          hasAttachment: false,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: null,
+          bodyHtml: null,
+        },
+        {
+          serverMid: 'sm_nf_cached',
+          folderId: '1',
+          fromName: 'Alice',
+          fromAddr: addr('alice'),
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Deleted cached mail',
+          snippet: 'Alice snippet',
+          receivedAt: '2026-12-30T05:05:00.000Z',
+          isRead: true,
+          hasAttachment: true,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: 'Local full body kept',
+          bodyHtml: null,
+        },
+      ]
+      : [],
+    nextCursor: null,
+  });
+  let readCalls = 0;
+  transport.readMessage = async () => {
+    readCalls += 1;
+    throw Object.assign(new Error('deleted on cloud'), { code: 'NOT_FOUND', remoteNotFound: true });
+  };
+  transport.updateReadState = async () => {
+    throw Object.assign(new Error('deleted on cloud'), { code: 'NOT_FOUND', remoteNotFound: true });
+  };
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const uncached = list.body.items.find((i) => i.subject === 'Deleted uncached mail');
+    const cached = list.body.items.find((i) => i.subject === 'Deleted cached mail');
+    assert.ok(uncached && cached);
+
+    const resUncached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncached.id)}`);
+    assert.equal(resUncached.status, 200);
+    assert.equal(resUncached.body.bodyHydrated, false);
+    assert.equal(resUncached.body.bodyUnavailableReason, 'remote_deleted');
+    assert.equal(resUncached.body.bodyView.kind, 'text');
+    assert.equal(resUncached.body.bodyView.text, 'Cached preview snippet');
+    assert.equal(readCalls, 1);
+
+    // Local-first: reopening a known cloud-deleted message skips redundant upstream readMessage calls.
+    const resUncachedAgain = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncached.id)}`);
+    assert.equal(resUncachedAgain.status, 200);
+    assert.equal(resUncachedAgain.body.bodyUnavailableReason, 'remote_deleted');
+    assert.equal(readCalls, 1);
+
+    // Local-first: mark-read and batch mark-read succeed locally when remote returns NOT_FOUND.
+    // Unread count was 2 in folder '1' (1 uncached unread + 0 cached unread -> wait: check initial folder unread count).
+    const beforeFolderUnread = (await invoke(mounted.handler, 'GET', '/folders')).body.inboxUnreadCount;
+    const markRes = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(uncached.id)}/read-state`, { isRead: true });
+    assert.equal(markRes.status, 200);
+    assert.equal(markRes.body.isRead, true);
+    assert.equal(markRes.body.remoteSynced, false);
+    assert.equal(markRes.body.inboxUnreadCount, Math.max(0, (beforeFolderUnread ?? 1) - 1));
+
+    const batchRes = await invoke(mounted.handler, 'POST', '/messages/batch', {
+      messageIds: [uncached.id],
+      action: 'mark_unread',
+    });
+    assert.equal(batchRes.status, 200);
+    assert.deepEqual(batchRes.body.succeeded, [uncached.id]);
+    assert.equal(batchRes.body.failed.length, 0);
+
+    const resCached = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cached.id)}`);
+    assert.equal(resCached.status, 200);
+    assert.equal(resCached.body.bodyHydrated, true);
+    assert.equal(resCached.body.bodyUnavailableReason, null);
+    assert.equal(resCached.body.bodyView.text, 'Local full body kept');
+  } finally {
+    mounted.teardown();
+  }
+});
+
+test('read-state, batch, handoff-draft, and GET attachment skip enforce remote_deleted_at and auth error semantics', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'emp-rs' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-30T05:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+  transport.syncFolders = async () => ({
+    folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 2 }],
+  });
+  transport.syncMessages = async () => ({
+    items: [
+      {
+        serverMid: 'sm_rs_direct',
+        folderId: '1',
+        fromName: 'Bob',
+        fromAddr: addr('bob'),
+        to: [addr('owner')],
+        cc: [],
+        subject: 'Direct read-state NOT_FOUND',
+        snippet: 'Direct snippet',
+        receivedAt: '2026-12-30T05:00:00.000Z',
+        isRead: false,
+        hasAttachment: true,
+        attachments: [{ id: '1', fileName: 'a.pdf', mimeType: 'application/pdf', byteSize: 1024, kind: 'attachment', isInline: false }],
+        headersWhitelist: {},
+        bodyText: null,
+        bodyHtml: null,
+      },
+      {
+        serverMid: 'sm_rs_batch',
+        folderId: '1',
+        fromName: 'Carol',
+        fromAddr: addr('carol'),
+        to: [addr('owner')],
+        cc: [],
+        subject: 'Batch auth expired',
+        snippet: 'Carol snippet',
+        receivedAt: '2026-12-30T05:01:00.000Z',
+        isRead: false,
+        hasAttachment: false,
+        attachments: [],
+        headersWhitelist: {},
+        bodyText: 'hello',
+        bodyHtml: null,
+      },
+    ],
+    nextCursor: null,
+  });
+  let readMsgCalls = 0;
+  let updateMode = 'not-found';
+  transport.readMessage = async () => {
+    readMsgCalls += 1;
+    throw Object.assign(new Error('gone'), { code: 'NOT_FOUND', remoteNotFound: true });
+  };
+  transport.updateReadState = async () => {
+    if (updateMode === 'session-expired') {
+      throw Object.assign(new Error('expired'), { code: 'SESSION_EXPIRED' });
+    }
+    throw Object.assign(new Error('gone'), { code: 'NOT_FOUND', remoteNotFound: true });
+  };
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+  try {
+    let registeredCount = 0;
+    const origSched = mounted.attachmentStore.scheduleRegisterMessageAttachments;
+    mounted.attachmentStore.scheduleRegisterMessageAttachments = (...args) => {
+      registeredCount += 1;
+      return origSched.apply(mounted.attachmentStore, args);
+    };
+
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const directMsg = list.body.items.find((i) => i.subject === 'Direct read-state NOT_FOUND');
+    const batchMsg = list.body.items.find((i) => i.subject === 'Batch auth expired');
+    registeredCount = 0;
+
+    // 1. POST /read-state on message NOT previously GET'd hits real NOT_FOUND -> persists remote_deleted_at.
+    const markRes = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(directMsg.id)}/read-state`, { isRead: true });
+    assert.equal(markRes.status, 200);
+    assert.equal(markRes.body.isRead, true);
+    assert.equal(markRes.body.remoteSynced, false);
+    const dbRow = mounted.db.prepare('SELECT remote_deleted_at FROM mail_message WHERE message_id = ?').get(directMsg.id);
+    assert.ok(dbRow?.remote_deleted_at, 'read-state NOT_FOUND must persist remote_deleted_at');
+
+    // 2. Idempotent POST /read-state (changed === false) on remote_deleted_at mail MUST report remoteSynced: false.
+    const idemDeleted = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(directMsg.id)}/read-state`, { isRead: true });
+    assert.equal(idemDeleted.status, 200);
+    assert.equal(idemDeleted.body.remoteSynced, false);
+
+    // 3. GET /messages/:id and POST /handoff-draft on remote_deleted_at mail skip readMessage & scheduleRegisterMessageAttachments.
+    const getDeleted = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(directMsg.id)}`);
+    assert.equal(getDeleted.status, 200);
+    assert.equal(getDeleted.body.bodyUnavailableReason, 'remote_deleted');
+    assert.equal(readMsgCalls, 0);
+    assert.equal(registeredCount, 0, 'GET on remote_deleted_at mail must skip scheduleRegisterMessageAttachments');
+
+    const handoffDeleted = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(directMsg.id)}/handoff-draft`, {});
+    assert.equal(handoffDeleted.status, 200);
+    assert.equal(readMsgCalls, 0, 'handoff-draft on remote_deleted_at mail must skip redundant readMessage');
+
+    // 4. Idempotent POST /read-state (changed === false) with supportsReadState: false returns 503.
+    const origCaps = transport.capabilities;
+    Object.defineProperty(transport, 'capabilities', {
+      configurable: true,
+      get: () => ({ ...origCaps, supportsReadState: false }),
+    });
+    const unsupportedIdem = await invoke(mounted.handler, 'POST', `/messages/${encodeURIComponent(batchMsg.id)}/read-state`, { isRead: false });
+    assert.equal(unsupportedIdem.status, 503);
+    Object.defineProperty(transport, 'capabilities', { configurable: true, value: origCaps });
+
+    // 5. POST /messages/batch propagates SESSION_EXPIRED as HTTP 401 and flips auth to needs-login(session-expired).
+    updateMode = 'session-expired';
+    const batchExpired = await invoke(mounted.handler, 'POST', '/messages/batch', {
+      messageIds: [batchMsg.id],
+      action: 'mark_read',
+    });
+    assert.equal(batchExpired.status, 401);
+    const bootAfter = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootAfter.body.auth.state, 'needs-login');
+    assert.equal(bootAfter.body.auth.reason, 'session-expired');
+  } finally {
+    mounted.teardown();
+  }
+});

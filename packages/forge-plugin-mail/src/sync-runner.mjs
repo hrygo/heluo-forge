@@ -14,7 +14,14 @@ import { MailError } from './transport/error-map.mjs';
 
 const VALID_FOLDER_ROLES = new Set(['inbox', 'sent', 'archive', 'spam', 'other', 'unknown']);
 
-export function createSyncRunner({ db, getTransport, getMailConfig = null, attachmentStore = null, clock = () => Date.now() }) {
+export function createSyncRunner({
+  db,
+  getTransport,
+  getMailConfig = null,
+  attachmentStore = null,
+  bodyPrefetcher = null,
+  clock = () => Date.now(),
+}) {
   const syncInFlightByAccount = new Set();
 
   async function syncAccountMailbox({ accountId, folderId = null, cursor = null }) {
@@ -75,6 +82,7 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
       }
 
       const syncedCleanAttachments = [];
+      const syncedCleanMessageIds = [];
       const result = withImmediateTransaction(db, () => {
         if (fetchedFolders.length > 0) {
           const existingCursorStmt = db.prepare(
@@ -198,12 +206,13 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
              raw_headers_whitelist_json = CASE WHEN mail_message.raw_headers_whitelist_json IN ('', '{}') OR excluded.raw_headers_whitelist_json NOT IN ('', '{}') THEN excluded.raw_headers_whitelist_json ELSE mail_message.raw_headers_whitelist_json END,
              has_attachment = MAX(mail_message.has_attachment, excluded.has_attachment),
              attachments_json = CASE WHEN excluded.attachments_json NOT IN ('', '[]') THEN excluded.attachments_json ELSE mail_message.attachments_json END,
+             remote_deleted_at = CASE WHEN excluded.body_text IS NOT NULL OR excluded.body_html_sanitized IS NOT NULL THEN NULL ELSE mail_message.remote_deleted_at END,
              updated_at = excluded.updated_at`,
         );
 
         for (const { folder, msg } of syncedMessages) {
           const existing = db.prepare(
-            'SELECT message_id, ingest_seq FROM mail_message WHERE account_id = ? AND server_mid = ?',
+            'SELECT message_id, ingest_seq, body_text, body_html_sanitized, remote_deleted_at FROM mail_message WHERE account_id = ? AND server_mid = ?',
           ).get(accountId, String(msg.serverMid));
           const messageId = existing?.message_id ?? `msg_${randomUUID()}`;
           const ingestSeq = existing ? Number(existing.ingest_seq) : (nextSeq += 1);
@@ -220,6 +229,7 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
           } catch {
             webmailOrigin = '';
           }
+          const incomingBodyText = typeof msg.bodyText === 'string' && msg.bodyText !== '' ? msg.bodyText : null;
           const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
             ? sanitizeEmailHtml(msg.bodyHtml, {
               mode: spam.spamState === 'clean' ? 'rich' : 'strict',
@@ -249,7 +259,7 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
             msg.sentAt ? String(msg.sentAt) : null,
             String(msg.receivedAt ?? nowIso),
             String(msg.snippet ?? '').slice(0, 240),
-            typeof msg.bodyText === 'string' ? msg.bodyText : null,
+            incomingBodyText,
             sanitizedHtml,
             JSON.stringify(msg.headersWhitelist && typeof msg.headersWhitelist === 'object' ? msg.headersWhitelist : {}),
             hasAttachment,
@@ -270,6 +280,11 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
             selfEmails,
             nowIso,
           });
+          const preservedBodyText = incomingBodyText ?? (typeof existing?.body_text === 'string' ? existing.body_text : '');
+          const hasLocalBody = incomingBodyText !== null
+            || sanitizedHtml !== null
+            || (existing !== undefined && (existing.body_text !== null || existing.body_html_sanitized !== null));
+          const isKnownDeleted = Boolean(existing?.remote_deleted_at) && incomingBodyText === null && sanitizedHtml === null;
           syncMessageFtsRow(db, {
             account_id: accountId,
             message_id: messageId,
@@ -278,10 +293,15 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
             from_name: msg.fromName ? String(msg.fromName) : '',
             from_addr: msg.fromAddr ? String(msg.fromAddr).trim().toLowerCase() : '',
             snippet: String(msg.snippet ?? '').slice(0, 240),
-            body_text: typeof msg.bodyText === 'string' ? msg.bodyText : '',
+            body_text: preservedBodyText,
           });
-          if (spam.spamState === 'clean' && attachmentsArr.length > 0) {
-            syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
+          if (spam.spamState === 'clean') {
+            if (!hasLocalBody && !isKnownDeleted) {
+              syncedCleanMessageIds.push(messageId);
+            }
+            if (attachmentsArr.length > 0 && !isKnownDeleted) {
+              syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
+            }
           }
         }
 
@@ -335,6 +355,9 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, attac
         for (const item of syncedCleanAttachments) {
           attachmentStore.scheduleRegisterMessageAttachments({ accountId, ...item });
         }
+      }
+      if (bodyPrefetcher) {
+        bodyPrefetcher.scheduleAfterSync({ accountId, messageIds: syncedCleanMessageIds });
       }
       return result;
     } finally {

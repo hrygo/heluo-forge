@@ -30,6 +30,7 @@ export const MAX_TRS_PREFLIGHT_BYTES = 64 * 1024;
 export const DEFAULT_MAX_CONCURRENCY = 4;
 
 const SESSION_REJECTION_CODES = new Set(['FA_INVALID_SESSION', 'S_INVALID_SESSION', 'FA_UNAUTHORIZED', 'FA_NEED_LOGIN']);
+const REMOTE_NOT_FOUND_CODES = new Set(['FA_MAIL_NOT_FOUND', 'FA_ATTACH_NOT_FOUND', 'FA_PART_NOT_FOUND']);
 const BARE_CST_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})$/u;
 const COOKIE_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
 const COOKIE_VALUE_RE = /^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/u;
@@ -347,11 +348,17 @@ function looksLikeLoginHtml(text, contentType) {
 
 function classifyJsonBody(data) {
   if (!data || typeof data !== 'object') return { status: 'health-inconclusive' };
-  if (data.code === 'S_OK') return { status: 'alive', data };
-  if (typeof data.code === 'string' && SESSION_REJECTION_CODES.has(data.code)) {
-    return { status: 'api-rejected', code: data.code };
+  const rawCode = typeof data.code === 'string'
+    ? data.code
+    : (typeof data.errorCode === 'string' ? data.errorCode : null);
+  if (rawCode === 'S_OK') return { status: 'alive', data };
+  if (rawCode && SESSION_REJECTION_CODES.has(rawCode)) {
+    return { status: 'api-rejected', code: rawCode };
   }
-  return { status: 'health-inconclusive', code: typeof data.code === 'string' ? data.code : null };
+  if (rawCode && REMOTE_NOT_FOUND_CODES.has(rawCode)) {
+    return { status: 'not-found', code: rawCode };
+  }
+  return { status: 'health-inconclusive', code: rawCode };
 }
 
 /**
@@ -690,6 +697,42 @@ function hasSessionRejectionCode(text) {
   return false;
 }
 
+function hasRemoteNotFoundCode(text) {
+  const snippet = String(text ?? '').slice(0, 4096);
+  for (const code of REMOTE_NOT_FOUND_CODES) {
+    if (snippet.includes(code)) return true;
+  }
+  return false;
+}
+
+function extractSafeErrorCode(text) {
+  const raw = String(text ?? '');
+  if (!raw) return null;
+  if (raw.length <= 65_536) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const candidate of [parsed.errorCode, parsed.code]) {
+          if (typeof candidate === 'string' && /^[A-Z0-9_]{2,64}$/u.test(candidate)) {
+            return candidate;
+          }
+        }
+      }
+    } catch {
+      // Not JSON (e.g. HTML error page).
+    }
+  }
+  const snippet = raw.slice(0, 4096);
+  for (const code of REMOTE_NOT_FOUND_CODES) {
+    if (snippet.includes(code)) return code;
+  }
+  for (const code of SESSION_REJECTION_CODES) {
+    if (snippet.includes(code)) return code;
+  }
+  if (snippet.includes('S_PARTIAL_OK')) return 'S_PARTIAL_OK';
+  return null;
+}
+
 /**
  * Create the scheme P2 controlled Coremail transport.
  */
@@ -880,7 +923,27 @@ export function createHostCoremailTransport({
         return { status: 'api-rejected', code: 'SESSION_EXPIRED' };
       }
       if (!response.ok) {
-        return { status: 'request-error', statusCode: response.status };
+        let errorCode = null;
+        try {
+          if (typeof response.text === 'function') {
+            const errText = await readBoundedText(response);
+            errorCode = extractSafeErrorCode(errText);
+          }
+        } catch (error) {
+          if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+          errorCode = null;
+        }
+        if (errorCode && SESSION_REJECTION_CODES.has(errorCode)) {
+          return { status: 'api-rejected', code: errorCode, statusCode: response.status };
+        }
+        if (errorCode && REMOTE_NOT_FOUND_CODES.has(errorCode)) {
+          return { status: 'not-found', errorCode, statusCode: response.status };
+        }
+        return {
+          status: 'request-error',
+          statusCode: response.status,
+          ...(errorCode ? { errorCode } : {}),
+        };
       }
 
       const contentTypeHeader = response.headers?.get?.('content-type') ?? '';
@@ -1095,6 +1158,10 @@ export function createHostCoremailTransport({
     return Object.assign(new Error('transport unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
   }
 
+  function remoteNotFoundError() {
+    return Object.assign(new Error('remote resource not found'), { code: 'NOT_FOUND', remoteNotFound: true });
+  }
+
   async function runWithSessionRecovery({
     scope = {},
     runAttempt,
@@ -1118,17 +1185,23 @@ export function createHostCoremailTransport({
       }
     };
 
-    const confirmOrHandleSuspect = async (session, { clearOnRejected = false, throwTransportOnSuspect = false } = {}) => {
+    const handleAliveAfterSuspect = async (session, attemptOutcome) => {
+      if (typeof onAliveAfterSuspect === 'function') {
+        const fallback = await onAliveAfterSuspect(session, attemptOutcome);
+        assertEpochAndBound();
+        if (fallback !== undefined) return fallback;
+      } else if (attemptOutcome?.remoteNotFoundCandidate === true) {
+        throw remoteNotFoundError();
+      }
+      throw transportUnavailableError();
+    };
+
+    const confirmOrHandleSuspect = async (session, attemptOutcome, { clearOnRejected = false, throwTransportOnSuspect = false } = {}) => {
       if (needsCanonicalPing) {
         const probe = await probeSessionSingleFlight(session);
         assertSameEpoch();
         if (probe.status === 'alive') {
-          if (typeof onAliveAfterSuspect === 'function') {
-            const fallback = await onAliveAfterSuspect(session);
-            assertEpochAndBound();
-            if (fallback !== undefined) return fallback;
-          }
-          throw transportUnavailableError();
+          return handleAliveAfterSuspect(session, attemptOutcome);
         }
         if (probe.status !== 'api-rejected') {
           throw transportUnavailableError();
@@ -1146,6 +1219,7 @@ export function createHostCoremailTransport({
     let first = await runAttempt(activeSession);
     assertEpochAndBound();
     if (first.status === 'ok') return first.value;
+    if (first.status === 'not-found') throw remoteNotFoundError();
     if (first.status !== 'suspect-auth') throw transportUnavailableError();
 
     // If a concurrent login already rotated sid, retry once with the newer session first.
@@ -1156,6 +1230,7 @@ export function createHostCoremailTransport({
       first = await runAttempt(activeSession);
       assertEpochAndBound();
       if (first.status === 'ok') return first.value;
+      if (first.status === 'not-found') throw remoteNotFoundError();
       if (first.status !== 'suspect-auth') throw transportUnavailableError();
     }
 
@@ -1164,12 +1239,7 @@ export function createHostCoremailTransport({
       const probe = await probeSessionSingleFlight(activeSession);
       assertSameEpoch();
       if (probe.status === 'alive') {
-        if (typeof onAliveAfterSuspect === 'function') {
-          const fallback = await onAliveAfterSuspect(activeSession);
-          assertEpochAndBound();
-          if (fallback !== undefined) return fallback;
-        }
-        throw transportUnavailableError();
+        return handleAliveAfterSuspect(activeSession, first);
       }
       if (probe.status !== 'api-rejected') {
         throw transportUnavailableError();
@@ -1185,8 +1255,9 @@ export function createHostCoremailTransport({
       const rotatedReplay = await runAttempt(currentBeforeRenew);
       assertEpochAndBound();
       if (rotatedReplay.status === 'ok') return rotatedReplay.value;
+      if (rotatedReplay.status === 'not-found') throw remoteNotFoundError();
       if (rotatedReplay.status !== 'suspect-auth') throw transportUnavailableError();
-      return confirmOrHandleSuspect(currentBeforeRenew, { clearOnRejected: true });
+      return confirmOrHandleSuspect(currentBeforeRenew, rotatedReplay, { clearOnRejected: true });
     }
 
     const renewed = await renewSilentSingleFlight(activeSession.accountHash, activeSession.canonicalEmail);
@@ -1198,8 +1269,9 @@ export function createHostCoremailTransport({
         const latestReplay = await runAttempt(latest);
         assertEpochAndBound();
         if (latestReplay.status === 'ok') return latestReplay.value;
+        if (latestReplay.status === 'not-found') throw remoteNotFoundError();
         if (latestReplay.status !== 'suspect-auth') throw transportUnavailableError();
-        return confirmOrHandleSuspect(latest, { clearOnRejected: true });
+        return confirmOrHandleSuspect(latest, latestReplay, { clearOnRejected: true });
       }
       if (renewed.code === 'AUTH_ACCOUNT_MISMATCH') {
         clearStaleMemorySession(activeSession);
@@ -1219,8 +1291,9 @@ export function createHostCoremailTransport({
     const replay = await runAttempt(replaySession);
     assertEpochAndBound();
     if (replay.status === 'ok') return replay.value;
+    if (replay.status === 'not-found') throw remoteNotFoundError();
     if (replay.status !== 'suspect-auth') throw transportUnavailableError();
-    return confirmOrHandleSuspect(replaySession, { clearOnRejected: true });
+    return confirmOrHandleSuspect(replaySession, replay, { clearOnRejected: true });
   }
 
   async function readIdempotentRequest(requestSpec, scope = {}) {
@@ -1231,15 +1304,22 @@ export function createHostCoremailTransport({
       runAttempt: async (session) => {
         const res = await rawCoremailRequest({ ...requestSpec, session });
         if (res.status === 'alive') return { status: 'ok', value: res.data };
+        if (res.status === 'not-found') return { status: 'not-found' };
         if (res.status === 'api-rejected') return { status: 'suspect-auth' };
         if (
           isNonJsonEndpoint
           && (
             res.status === 'health-inconclusive'
-            || (res.status === 'request-error' && res.statusCode === 500)
+            || (res.status === 'request-error' && (res.statusCode === 500 || res.statusCode === 404))
           )
         ) {
-          return { status: 'suspect-auth' };
+          const remoteNotFoundCandidate = res.status === 'request-error'
+            && (
+              res.statusCode === 404
+              || res.errorCode === 'S_PARTIAL_OK'
+              || (res.errorCode ? REMOTE_NOT_FOUND_CODES.has(res.errorCode) : false)
+            );
+          return { status: 'suspect-auth', remoteNotFoundCandidate };
         }
         return { status: 'request-error' };
       },
@@ -1536,13 +1616,22 @@ export function createHostCoremailTransport({
         if (status === 202 || ctLower.includes('xml')) {
           const errText = bodyText || headBuffer.toString('utf8');
           await rm(destFilePath, { force: true }).catch(() => {});
-          return hasSessionRejectionCode(errText)
-            ? { status: 'suspect-auth' }
-            : { status: 'request-error' };
+          if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+          if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
+          if (!isTrs && (status === 404 || status === 500)) {
+            return { status: 'suspect-auth', statusCode: status };
+          }
+          return { status: 'request-error', statusCode: status };
         }
         if (status !== 200) {
+          const errText = bodyText || headBuffer.toString('utf8');
           await rm(destFilePath, { force: true }).catch(() => {});
-          return { status: 'request-error' };
+          if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+          if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
+          if (!isTrs && (status === 404 || status === 500)) {
+            return { status: 'suspect-auth', statusCode: status };
+          }
+          return { status: 'request-error', statusCode: status };
         }
         const headText = headBuffer.toString('utf8');
         if (
@@ -1555,11 +1644,16 @@ export function createHostCoremailTransport({
           } catch {
             parsed = null;
           }
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.code === 'string' && parsed.code !== 'S_OK') {
+          const jsonCode = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (typeof parsed.code === 'string'
+              ? parsed.code
+              : (typeof parsed.errorCode === 'string' ? parsed.errorCode : null))
+            : null;
+          if (jsonCode && jsonCode !== 'S_OK') {
             await rm(destFilePath, { force: true }).catch(() => {});
-            return SESSION_REJECTION_CODES.has(parsed.code)
-              ? { status: 'suspect-auth' }
-              : { status: 'request-error' };
+            if (SESSION_REJECTION_CODES.has(jsonCode)) return { status: 'suspect-auth' };
+            if (REMOTE_NOT_FOUND_CODES.has(jsonCode)) return { status: 'not-found' };
+            return { status: 'request-error' };
           }
         }
         if (ctLower.includes('text/html')) {
@@ -1673,9 +1767,25 @@ export function createHostCoremailTransport({
             if (status === 401 || status === 403) return { status: 'suspect-auth' };
             if (status === 202 || ct.toLowerCase().includes('xml')) {
               const errText = await readBoundedText(resp);
-              return hasSessionRejectionCode(errText) ? { status: 'suspect-auth' } : { status: 'request-error' };
+              if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+              if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
+              if (!isTrs && (status === 404 || status === 500)) {
+                return { status: 'suspect-auth', statusCode: status };
+              }
+              return { status: 'request-error', statusCode: status };
             }
-            if (status !== 200) return { status: 'request-error' };
+            if (status !== 200) {
+              const errText = await readBoundedText(resp).catch((error) => {
+                if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+                return '';
+              });
+              if (hasSessionRejectionCode(errText)) return { status: 'suspect-auth', statusCode: status };
+              if (hasRemoteNotFoundCode(errText)) return { status: 'not-found', statusCode: status };
+              if (!isTrs && (status === 404 || status === 500)) {
+                return { status: 'suspect-auth', statusCode: status };
+              }
+              return { status: 'request-error', statusCode: status };
+            }
 
             await mkdir(dirname(destFilePath), { recursive: true });
             fh = await open(destFilePath, 'wx', 0o600);
@@ -1821,7 +1931,11 @@ export function createHostCoremailTransport({
           onAliveAfterSuspect: async (session) => {
             if (isTrs) return undefined;
             const fb = await runOnce(session, 'getMessageData');
-            return fb.status === 'ok' ? fb.value : undefined;
+            if (fb.status === 'ok') return fb.value;
+            if (fb.status === 'not-found' || fb.statusCode === 404) {
+              throw remoteNotFoundError();
+            }
+            return undefined;
           },
         });
       } finally {
@@ -1834,12 +1948,25 @@ export function createHostCoremailTransport({
       if (!effectiveSupportsNativeFileActions || !ipcClient || typeof ipcClient.fileAction !== 'function') {
         return { ok: false, code: 'FILE_UNAVAILABLE' };
       }
-      const session = resolveBoundSession({ accountId });
-      if (!session) {
+      // Local-first: OS file actions operate strictly on already-downloaded local files
+      // under `mail-attachments/acc_<accountHash>/` (IAM admission is enforced by attachmentStore).
+      // When a session is active in memory, require an exact account match; only allow
+      // validated `acc_<16-hex>` fallback when no memory session is loaded.
+      const normalizedAccountId = typeof accountId === 'string' ? accountId.trim() : '';
+      let accountHash = null;
+      if (memorySession) {
+        if (`acc_${memorySession.accountHash}` !== normalizedAccountId) {
+          return { ok: false, code: 'FILE_UNAVAILABLE' };
+        }
+        accountHash = memorySession.accountHash;
+      } else {
+        accountHash = /^acc_([0-9a-f]{16})$/u.exec(normalizedAccountId)?.[1] ?? null;
+      }
+      if (!accountHash) {
         return { ok: false, code: 'FILE_UNAVAILABLE' };
       }
       return ipcClient.fileAction({
-        accountHash: session.accountHash,
+        accountHash,
         action,
         relPath,
         suggestedName,

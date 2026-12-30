@@ -110,7 +110,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
           isSessionExpired
             ? '邮箱会话已过期，请重新登录企业邮箱。'
             : res.code === 'NOT_FOUND'
-              ? '未找到指定邮件。'
+              ? '该邮件在云端已删除或不可用。'
               : '加载邮件失败，请稍后重试。',
         );
       }
@@ -410,6 +410,12 @@ export function MailRightPane({ store }: MailRightPaneProps) {
               设为关联上下文
             </button>
           </div>
+
+          {detail.bodyUnavailableReason === 'remote_deleted' ? (
+            <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-right-pane-remote-deleted-bar">
+              <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存摘要。</span>
+            </div>
+          ) : null}
 
           <div className="fmail-right-pane-body">{bodyTextOf(detail)}</div>
 

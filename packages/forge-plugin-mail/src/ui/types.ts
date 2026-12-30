@@ -331,6 +331,8 @@ export interface MailDetail {
   subject: string;
   receivedAt: string;
   bodyView: { kind: 'html'; sanitizedHtml: string } | { kind: 'text'; text: string };
+  bodyHydrated?: boolean;
+  bodyUnavailableReason?: 'remote_deleted' | null;
   hasAttachment?: boolean;
   attachments?: MailAttachmentMeta[];
   priority?: MailPriority;

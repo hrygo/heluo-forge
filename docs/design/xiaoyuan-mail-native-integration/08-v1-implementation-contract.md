@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 已落地 `@heluo/forge-plugin-mail` 收发与富文本附件撰写闭环（SQLite v8）、本机受控附件缓存与原生文件动作、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与主进程 `stream-download` / `file-action` / `kind: 'trs-preflight'` / `kind: 'upload'` 代理（已退役 `kind: 'binary'`）及 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
+| 门禁 | 已落地 `@heluo/forge-plugin-mail` 收发与富文本附件撰写闭环（SQLite v9）、本机受控附件缓存与原生文件动作、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与主进程 `stream-download` / `file-action` / `kind: 'trs-preflight'` / `kind: 'upload'` 代理（已退役 `kind: 'binary'`）及 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 当前内容规则引擎（`content-rules.mjs`、`org-policy.mjs`，作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
@@ -242,7 +242,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 
 ## 6. SQLite Stage 1 核心 Schema（`node:sqlite` + 全量 `STRICT`）
 
-全套规划统一采用以下基表命名与约束：`STRICT`、JSON 列强制 `CHECK(json_valid(...) = 1)`、所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。下方 DDL 为 Stage 1 `v1` 核心基表；当前实装库按 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8` 顺序前向幂等迁移至 `schema_version = 8`（含 `v6` 在 `mail_folder`/`mail_settings` 新增 4 列、`v7` 在 `mail_draft` 新增 `html_body TEXT` 并新增 `mail_draft_attachment` 暂存表，以及 `v8` 新增 `mail_attachment_cache` 本机受控附件缓存表与 `mail_settings.auto_download_max_bytes`），完整增量演进见[模块 9](09-sqlite-data-model.md) 与[模块 10](10-native-daily-briefing.md)。
+全套规划统一采用以下基表命名与约束：`STRICT`、JSON 列强制 `CHECK(json_valid(...) = 1)`、所有时间戳统一采用固定宽度 ISO-8601 UTC `TEXT`（`YYYY-MM-DDTHH:MM:SS.sssZ`）。下方 DDL 为 Stage 1 `v1` 核心基表；当前实装库按 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9` 顺序前向幂等迁移至 `schema_version = 9`（含 `v6` 在 `mail_folder`/`mail_settings` 新增 4 列、`v7` 在 `mail_draft` 新增 `html_body TEXT` 并新增 `mail_draft_attachment` 暂存表、`v8` 新增 `mail_attachment_cache` 本机受控附件缓存表与 `mail_settings.auto_download_max_bytes`，以及 `v9` 在 `mail_message` 新增 `remote_deleted_at TEXT` 与部分索引 `idx_mail_message_unhydrated`），完整增量演进见[模块 9](09-sqlite-data-model.md) 与[模块 10](10-native-daily-briefing.md)。
 
 ```sql
 PRAGMA journal_mode = WAL;

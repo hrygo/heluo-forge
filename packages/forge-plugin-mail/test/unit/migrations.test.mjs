@@ -13,7 +13,7 @@ import {
 
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
-test('M9-01: creates exact 29 STRICT tables, 22 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
+test('M9-01: creates exact 29 STRICT tables, 23 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
   const db = openMailDatabase(':memory:');
   try {
     const tables = db.prepare(
@@ -29,7 +29,8 @@ test('M9-01: creates exact 29 STRICT tables, 22 indexes, optional FTS5 table, an
     const indexes = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC",
     ).all();
-    assert.equal(indexes.length, 22);
+    assert.equal(indexes.length, 23);
+    assert.ok(indexes.some((i) => i.name === 'idx_mail_message_unhydrated'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_att_cache_acct_status'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_att_cache_acct_lru'));
     assert.ok(indexes.some((i) => i.name === 'mail_one_effective_job_per_draft'));
@@ -47,7 +48,10 @@ test('M9-01: creates exact 29 STRICT tables, 22 indexes, optional FTS5 table, an
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 8);
+    assert.equal(SCHEMA_VERSION, 9);
+
+    const msgCols = new Set(db.prepare('PRAGMA table_info(mail_message)').all().map((c) => String(c.name)));
+    assert.ok(msgCols.has('remote_deleted_at'), 'mail_message must include remote_deleted_at');
 
     const draftCols = new Set(db.prepare('PRAGMA table_info(mail_draft)').all().map((c) => String(c.name)));
     assert.ok(draftCols.has('html_body'), 'mail_draft must include html_body');
@@ -77,7 +81,7 @@ test('M9-01: creates exact 29 STRICT tables, 22 indexes, optional FTS5 table, an
 test('M9-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '9' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '10' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -116,13 +120,14 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 8);
+    assert.equal(migrateDatabase(db), 9);
     const row = db.prepare(
-      'SELECT subject, has_attachment, attachments_json FROM mail_message WHERE message_id = ?',
+      'SELECT subject, has_attachment, attachments_json, remote_deleted_at FROM mail_message WHERE message_id = ?',
     ).get('m_v1');
     assert.equal(row.subject, 'Legacy row');
     assert.equal(row.has_attachment, 0);
     assert.equal(row.attachments_json, '[]');
+    assert.equal(row.remote_deleted_at, null);
 
     assert.throws(() => {
       db.prepare("UPDATE mail_message SET has_attachment = 2 WHERE message_id = 'm_v1'").run();
@@ -130,7 +135,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
     assert.throws(() => {
       db.prepare("UPDATE mail_message SET attachments_json = 'invalid-json' WHERE message_id = 'm_v1'").run();
     });
-    assert.equal(migrateDatabase(db), 8);
+    assert.equal(migrateDatabase(db), 9);
   } finally {
     closeMailDatabase(db);
   }
@@ -208,6 +213,46 @@ test('M9-02: composite foreign keys block cross-account references; soft unbind 
     assert.ok(folderCols.has('depth'));
     assert.ok(folderCols.has('sort_order'));
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('migration v8 -> v9 adds remote_deleted_at and idx_mail_message_unhydrated while preserving rows', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_v8',
+      employeeScope: 'iss:v8',
+      mailboxEmail: addr('v8'),
+      nowIso: '2026-12-30T00:00:00.000Z',
+    });
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
+       VALUES ('acc_v8', '1', '收件箱', 'inbox', 1, NULL, '2026-12-30T00:00:00.000Z')`,
+    ).run();
+    db.exec('DROP INDEX IF EXISTS idx_mail_message_unhydrated');
+    db.exec('ALTER TABLE mail_message DROP COLUMN remote_deleted_at');
+    db.prepare("UPDATE mail_meta SET value = '8' WHERE key = 'schema_version'").run();
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, spam_state,
+         spam_source, spam_rule_version, to_json, cc_json, subject, received_at,
+         raw_headers_whitelist_json, updated_at
+       ) VALUES (
+         'acc_v8', 'm_v8', 1, 'sm_v8', '1', 'clean',
+         'folder_role', 'v1', '[]', '[]', 'v8 kept row', '2026-12-30T00:00:00.000Z',
+         '{}', '2026-12-30T00:00:00.000Z'
+       )`,
+    ).run();
+
+    assert.equal(migrateDatabase(db), 9);
+    assert.equal(migrateDatabase(db), 9);
+    const row = db.prepare('SELECT subject, remote_deleted_at FROM mail_message WHERE message_id = ?').get('m_v8');
+    assert.equal(row.subject, 'v8 kept row');
+    assert.equal(row.remote_deleted_at, null);
+    const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_mail_message_unhydrated'").get();
+    assert.ok(idx, 'idx_mail_message_unhydrated must be created on v8 -> v9 upgrade');
   } finally {
     closeMailDatabase(db);
   }

@@ -329,8 +329,7 @@ export function createAttachmentStore({
   function supportsNativeFileActions() {
     const transport = getTransport?.();
     return Boolean(
-      transport?.capabilities?.available
-      && transport?.capabilities?.supportsNativeFileActions === true
+      transport?.capabilities?.supportsNativeFileActions === true
       && typeof transport?.performFileAction === 'function',
     );
   }
@@ -465,10 +464,12 @@ export function createAttachmentStore({
   function enforceAccountQuota(accountId, protectKey = null) {
     if (!Number.isFinite(quotaBytes) || quotaBytes <= 0) return;
     const rows = db.prepare(
-      `SELECT message_id, attachment_id, rel_path, byte_size, last_access_at, updated_at
-       FROM mail_attachment_cache
-       WHERE account_id = ? AND status = 'ready'
-       ORDER BY COALESCE(last_access_at, updated_at) ASC, updated_at ASC`,
+      `SELECT c.message_id, c.attachment_id, c.rel_path, c.byte_size, c.last_access_at, c.updated_at,
+              (m.remote_deleted_at IS NOT NULL) AS is_remote_deleted
+       FROM mail_attachment_cache c
+       JOIN mail_message m ON m.account_id = c.account_id AND m.message_id = c.message_id
+       WHERE c.account_id = ? AND c.status = 'ready'
+       ORDER BY COALESCE(c.last_access_at, c.updated_at) ASC, c.updated_at ASC`,
     ).all(accountId);
     let total = rows.reduce((sum, r) => sum + Math.max(0, Number(r.byte_size ?? 0) || 0), 0);
     if (total <= quotaBytes) return;
@@ -479,6 +480,7 @@ export function createAttachmentStore({
       if (total <= quotaBytes) break;
       const key = makeTaskKey(accountId, row.message_id, row.attachment_id);
       if (key === protectKey) continue;
+      if (row.is_remote_deleted === 1) continue;
       if ((activeReadLeases.get(key) ?? 0) > 0) continue;
       if (draftProtected.has(`${row.message_id}\0${row.attachment_id}`)) continue;
       let removed = true;
@@ -779,7 +781,11 @@ export function createAttachmentStore({
                 : (errCode === 'NOT_FOUND'
                   ? 'NOT_FOUND'
                   : (errCode === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : 'TRANSPORT_UNAVAILABLE')),
-              errCode === 'INVALID_INPUT' ? { details: { reason: 'size-limit' } } : undefined,
+              errCode === 'INVALID_INPUT'
+                ? { details: { reason: 'size-limit' } }
+                : (errCode === 'NOT_FOUND' && err?.remoteNotFound
+                  ? { details: { reason: 'remote-not-found' } }
+                  : undefined),
             ));
         if (errCode === 'AUTH_ACCOUNT_MISMATCH') {
           wrapped.code = 'AUTH_ACCOUNT_MISMATCH';
@@ -910,6 +916,10 @@ export function createAttachmentStore({
       return;
     }
     if (!Array.isArray(attachments) || attachments.length === 0) return;
+    const msgRow = db.prepare(
+      'SELECT remote_deleted_at FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    const isMessageDeleted = Boolean(msgRow && typeof msgRow.remote_deleted_at === 'string' && msgRow.remote_deleted_at !== '');
     const autoMax = getAutoDownloadMaxBytes(accountId);
     const nowIso = toIsoUtc(clock());
     for (const rawMeta of attachments) {
@@ -938,8 +948,8 @@ export function createAttachmentStore({
           ).run(nowIso, accountId, messageId, meta.id);
         }
       }
-      if (isReadyOnDisk) continue;
-      const effectiveStatus = isReadyOnDisk ? 'ready' : (row?.status === 'ready' ? 'pending' : (row?.status ?? 'pending'));
+      if (isReadyOnDisk || isMessageDeleted) continue;
+      const effectiveStatus = row?.status === 'ready' ? 'pending' : (row?.status ?? 'pending');
       const transport = getTransport?.();
       if (
         meta.kind !== 'trs'
@@ -1158,6 +1168,9 @@ export function createAttachmentStore({
   }
 
   async function performNativeFileAction({ accountId, messageId, attachmentId, action, confirmDangerous = false }) {
+    if (!isIamAdmitted(accountId)) {
+      throw new MailError('IAM_DENIED', { status: 401 });
+    }
     const { meta } = assertCleanMessageAndMeta(accountId, messageId, attachmentId);
     if (action === 'open' && isDangerousAttachmentFileName(meta.fileName) && confirmDangerous !== true) {
       throw new MailError('INVALID_INPUT', {
@@ -1167,8 +1180,7 @@ export function createAttachmentStore({
     }
     const transport = getTransport?.();
     if (
-      !transport?.capabilities?.available
-      || transport?.capabilities?.supportsNativeFileActions !== true
+      transport?.capabilities?.supportsNativeFileActions !== true
       || typeof transport?.performFileAction !== 'function'
     ) {
       throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'native-actions-unavailable' } });
@@ -1194,7 +1206,7 @@ export function createAttachmentStore({
         });
       }
       if (res?.code === 'FILE_NOT_FOUND') {
-        throw new MailError('NOT_FOUND');
+        throw new MailError('NOT_FOUND', { details: { reason: 'local-file-missing' } });
       }
       throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'file-action-failed' } });
     } finally {
@@ -1289,15 +1301,16 @@ export function createAttachmentStore({
        WHERE account_id = ?`,
     ).get(accountId);
     const readyRows = db.prepare(
-      `SELECT message_id, attachment_id
-       FROM mail_attachment_cache
-       WHERE account_id = ? AND status = 'ready'`,
+      `SELECT c.message_id, c.attachment_id, (m.remote_deleted_at IS NOT NULL) AS is_remote_deleted
+       FROM mail_attachment_cache c
+       JOIN mail_message m ON m.account_id = c.account_id AND m.message_id = c.message_id
+       WHERE c.account_id = ? AND c.status = 'ready'`,
     ).all(accountId);
     const draftProtected = getProtectedDraftRefs(accountId);
     let protectedCount = 0;
     for (const row of readyRows) {
       const key = makeTaskKey(accountId, row.message_id, row.attachment_id);
-      if ((activeReadLeases.get(key) ?? 0) > 0 || draftProtected.has(`${row.message_id}\0${row.attachment_id}`)) {
+      if (row.is_remote_deleted === 1 || (activeReadLeases.get(key) ?? 0) > 0 || draftProtected.has(`${row.message_id}\0${row.attachment_id}`)) {
         protectedCount += 1;
       }
     }
@@ -1315,9 +1328,11 @@ export function createAttachmentStore({
   function clearAccountCache(accountId) {
     abortAccountTasks(accountId);
     const rows = db.prepare(
-      `SELECT message_id, attachment_id, status, rel_path, byte_size
-       FROM mail_attachment_cache
-       WHERE account_id = ?`,
+      `SELECT c.message_id, c.attachment_id, c.status, c.rel_path, c.byte_size,
+              (m.remote_deleted_at IS NOT NULL) AS is_remote_deleted
+       FROM mail_attachment_cache c
+       JOIN mail_message m ON m.account_id = c.account_id AND m.message_id = c.message_id
+       WHERE c.account_id = ?`,
     ).all(accountId);
     const draftProtected = getProtectedDraftRefs(accountId);
     let clearedCount = 0;
@@ -1331,7 +1346,7 @@ export function createAttachmentStore({
     for (const row of rows) {
       const key = makeTaskKey(accountId, row.message_id, row.attachment_id);
       const isProtected = row.status === 'ready'
-        && ((activeReadLeases.get(key) ?? 0) > 0 || draftProtected.has(`${row.message_id}\0${row.attachment_id}`));
+        && (row.is_remote_deleted === 1 || (activeReadLeases.get(key) ?? 0) > 0 || draftProtected.has(`${row.message_id}\0${row.attachment_id}`));
       if (isProtected) {
         keptProtectedCount += 1;
         continue;

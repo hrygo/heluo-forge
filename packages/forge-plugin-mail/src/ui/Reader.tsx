@@ -102,6 +102,7 @@ export interface ReaderProps {
   onBack: () => void;
   onReply: (kind: 'reply' | 'reply_all' | 'forward', message: MailDetail) => void;
   onRequestPreviewAttachment?: (messageId: string, attachment: MailAttachmentMeta) => void;
+  onAttachmentsUpdated?: (messageId: string, attachments: MailAttachmentMeta[]) => void;
   onRequestRecall?: (message: MailDetail) => void;
 }
 
@@ -292,6 +293,7 @@ export function Reader({
   onBack,
   onReply,
   onRequestPreviewAttachment,
+  onAttachmentsUpdated,
   onRequestRecall,
 }: ReaderProps) {
   const hostTheme = useHostTheme();
@@ -339,6 +341,11 @@ export function Reader({
   const [failedRemoteImgUrls, setFailedRemoteImgUrls] = React.useState<Set<string>>(() => new Set());
 
   const messageId = message?.id ?? null;
+  const activeMessageIdRef = React.useRef<string | null>(messageId);
+  const cacheRefreshSeqRef = React.useRef(0);
+  const latestAttachmentsRef = React.useRef<MailAttachmentMeta[]>(Array.isArray(message?.attachments) ? message.attachments : []);
+  activeMessageIdRef.current = messageId;
+  latestAttachmentsRef.current = Array.isArray(message?.attachments) ? message.attachments : [];
   const senderEmail = (message?.from.email || '').trim().toLowerCase();
   const isSenderTrusted = senderEmail !== '' && trustedImageSenders.some((s) => s.toLowerCase() === senderEmail);
   const isSpam = message?.spamState === 'spam';
@@ -356,6 +363,7 @@ export function Reader({
 
   React.useEffect(() => {
     entityReqSeqRef.current += 1;
+    cacheRefreshSeqRef.current += 1;
     setThreadExpanded(false);
     setInsightExpanded(false);
     setSnoozeOpen(false);
@@ -472,16 +480,67 @@ export function Reader({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeEntity]);
 
-  // Automatically hydrate authenticated inline CID / Coremail images for clean mail.
+  // Clear local optimistic overrides whenever parent passes refreshed attachment metadata
+  // so Lightbox `onCacheStale` updates from App.tsx are never shadowed by stale overrides.
   React.useEffect(() => {
-    if (!messageId || !supportsAttachmentDownload || isSpam || isUnknown || inlineAttIds.length === 0) {
+    setCacheOverrides(new Map());
+  }, [message?.attachments]);
+
+  const refreshAttachmentsCache = React.useCallback(async () => {
+    if (!messageId || !store?.apiFetch) return;
+    const targetMessageId = messageId;
+    const reqSeq = ++cacheRefreshSeqRef.current;
+    try {
+      const res = await store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(targetMessageId)}/attachments`);
+      if (activeMessageIdRef.current !== targetMessageId || cacheRefreshSeqRef.current !== reqSeq) return;
+      if (!res.ok || !Array.isArray(res.data?.attachments)) return;
+      if (onAttachmentsUpdated) {
+        onAttachmentsUpdated(targetMessageId, res.data.attachments);
+      } else {
+        setCacheOverrides((prev) => {
+          const next = new Map(prev);
+          for (const item of res.data.attachments) {
+            if (item.cache) next.set(item.id, item.cache);
+          }
+          return next;
+        });
+      }
+    } catch {
+      // Best-effort cache state refresh.
+    }
+  }, [messageId, onAttachmentsUpdated, store]);
+
+  // Automatically hydrate authenticated inline CID / Coremail images for clean mail.
+  // Local-first: already-cached (`ready`) inline images load directly from local disk
+  // even when remote download is unavailable; known cloud-deleted (`NOT_FOUND`) skip network.
+  React.useEffect(() => {
+    if (!messageId || isSpam || isUnknown || inlineAttIds.length === 0) {
+      return undefined;
+    }
+    const metaById = new Map(latestAttachmentsRef.current.map((a) => [a.id, a]));
+    const preFailed = new Set<string>();
+    const toFetch: string[] = [];
+    for (const attId of inlineAttIds.slice(0, 24)) {
+      const cache = metaById.get(attId)?.cache;
+      const isKnownDeleted = cache?.status === 'failed' && cache?.errorCode === 'NOT_FOUND';
+      const isLocalReady = cache?.status === 'ready';
+      if (isKnownDeleted) {
+        preFailed.add(attId);
+        continue;
+      }
+      if (isLocalReady || supportsAttachmentDownload) {
+        toFetch.push(attId);
+      }
+    }
+    if (toFetch.length === 0) {
+      if (preFailed.size > 0) setFailedInlineAttIds(preFailed);
       return undefined;
     }
     const controller = new AbortController();
     let cancelled = false;
     void (async () => {
       const entries = await Promise.all(
-        inlineAttIds.slice(0, 24).map(async (attId) => {
+        toFetch.map(async (attId) => {
           const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attId)}/download?inline=1`;
           const dataUri = await fetchRasterDataUri(url, controller.signal);
           return [attId, dataUri] as const;
@@ -489,19 +548,24 @@ export function Reader({
       );
       if (cancelled) return;
       const next = new Map<string, string>();
-      const failed = new Set<string>();
+      const failed = new Set<string>(preFailed);
+      let hadNewFailure = false;
       for (const [attId, dataUri] of entries) {
         if (dataUri) next.set(attId, dataUri);
-        else failed.add(attId);
+        else {
+          failed.add(attId);
+          hadNewFailure = true;
+        }
       }
       if (next.size > 0) setInlineImageUris(next);
       setFailedInlineAttIds(failed);
+      if (hadNewFailure) void refreshAttachmentsCache();
     })();
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [inlineAttIds, isSpam, isUnknown, messageId, supportsAttachmentDownload]);
+  }, [inlineAttIds, isSpam, isUnknown, messageId, refreshAttachmentsCache, supportsAttachmentDownload]);
 
   // Load third-party remote images ONLY when explicitly requested or sender is trusted.
   const shouldLoadRemote = (showRemoteImages || isSenderTrusted) && !isSpam && !isUnknown;
@@ -552,18 +616,25 @@ export function Reader({
 
   React.useEffect(() => {
     if (!messageId || !hasDownloadingAttachment || !store?.apiFetch) return undefined;
+    const targetMessageId = messageId;
     let cancelled = false;
     const timer = window.setInterval(() => {
-      void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(messageId)}/attachments`)
+      const reqSeq = ++cacheRefreshSeqRef.current;
+      void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(targetMessageId)}/attachments`)
         .then((res) => {
-          if (cancelled || !res.ok || !Array.isArray(res.data?.attachments)) return;
-          setCacheOverrides((prev) => {
-            const next = new Map(prev);
-            for (const item of res.data.attachments) {
-              if (item.cache) next.set(item.id, item.cache);
-            }
-            return next;
-          });
+          if (cancelled || activeMessageIdRef.current !== targetMessageId || cacheRefreshSeqRef.current !== reqSeq) return;
+          if (!res.ok || !Array.isArray(res.data?.attachments)) return;
+          if (onAttachmentsUpdated) {
+            onAttachmentsUpdated(targetMessageId, res.data.attachments);
+          } else {
+            setCacheOverrides((prev) => {
+              const next = new Map(prev);
+              for (const item of res.data.attachments) {
+                if (item.cache) next.set(item.id, item.cache);
+              }
+              return next;
+            });
+          }
         })
         .catch(() => {});
     }, 600);
@@ -571,7 +642,7 @@ export function Reader({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [hasDownloadingAttachment, messageId, store]);
+  }, [hasDownloadingAttachment, messageId, onAttachmentsUpdated, store]);
 
   if (loading && !message) {
     return (
@@ -621,10 +692,16 @@ export function Reader({
   const hasPendingRemoteImages = !isSpam && !isUnknown && remoteImgUrls.length > 0 && !shouldLoadRemote;
   const hasFailedRemoteImages = !isSpam && !isUnknown && shouldLoadRemote && !loadingRemoteImages && failedRemoteImgUrls.size > 0;
   const showAllAttachmentsBar = attachments.length > 0 || message.hasAttachment;
-  const archiveEligibleAttachments = attachments.filter(
-    (att) => att.kind !== 'inline' && classifyAttachmentPreview(att).reason !== 'exceeds_download_limit',
-  );
-  const canArchiveAll = supportsAttachmentDownload && !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
+  const archiveEligibleAttachments = attachments.filter((att) => {
+    if (att.kind === 'inline') return false;
+    if (classifyAttachmentPreview(att).reason === 'exceeds_download_limit') return false;
+    const isDeleted = att.cache?.status === 'failed' && att.cache?.errorCode === 'NOT_FOUND';
+    if (isDeleted) return false;
+    return att.cache?.status === 'ready' || supportsAttachmentDownload;
+  });
+  const canArchiveAll = !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
+  const readyAttachmentCount = attachments.filter((att) => att.cache?.status === 'ready').length;
+  const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
   const disableNonSafetyActions = isSpam;
 
   return (
@@ -1156,7 +1233,13 @@ export function Reader({
                 ) : isUnknown ? (
                   <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
                 ) : !supportsAttachmentDownload ? (
-                  <span className="fmail-attachment-hint">当前网络或邮箱通道暂不可用，请点击顶部刷新重试</span>
+                  <span className="fmail-attachment-hint">
+                    {allAttachmentsLocalReady
+                      ? '以下附件已缓存在本机，可直接预览与打开'
+                      : readyAttachmentCount > 0
+                        ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
+                        : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试'}
+                  </span>
                 ) : (
                   <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
                 )}
@@ -1175,8 +1258,12 @@ export function Reader({
                           attachmentIds: archiveEligibleAttachments.map((a) => a.id),
                           suggestedName: message.subject ? `${message.subject.slice(0, 40)}-打包.zip` : '邮件附件打包.zip',
                         });
-                        if (!out.ok) onNotify?.(out.message);
-                        else onNotify?.(`已打包下载 ${archiveEligibleAttachments.length} 个附件`);
+                        if (!out.ok) {
+                          onNotify?.(out.message);
+                          void refreshAttachmentsCache();
+                        } else {
+                          onNotify?.(`已打包下载 ${archiveEligibleAttachments.length} 个附件`);
+                        }
                       } finally {
                         setArchivingAll(false);
                       }
@@ -1198,9 +1285,10 @@ export function Reader({
                   const isDownloadingLocal = cacheStatus === 'downloading';
                   const isReady = cacheStatus === 'ready';
                   const isFailed = cacheStatus === 'failed';
+                  const isRemoteDeletedAtt = isFailed && cache?.errorCode === 'NOT_FOUND';
                   const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
                   const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
-                  const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+                  const canAct = (isReady || supportsAttachmentDownload) && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
                   const canPreview = canAct && previewInfo.previewable;
                   const isBusy = downloadingAttId === att.id;
                   const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0
@@ -1241,7 +1329,15 @@ export function Reader({
                       {isDownloadingLocal ? (
                         <span className="fmail-attachment-progress" role="status">{progressLabel}</span>
                       ) : null}
-                      {isFailed ? (
+                      {isRemoteDeletedAtt ? (
+                        <span
+                          className="fmail-badge fmail-attachment-status"
+                          data-tone="warn"
+                          title="原邮件已从云端删除且本机未缓存，无法再从服务器下载"
+                        >
+                          云端已删除
+                        </span>
+                      ) : isFailed ? (
                         <span className="fmail-badge fmail-attachment-status" data-tone="danger">下载失败</span>
                       ) : null}
                       {exceedsLimit ? (
@@ -1261,15 +1357,19 @@ export function Reader({
                           <span>取消</span>
                         </button>
                       ) : null}
-                      {canAct && !isDownloadingLocal && (isFailed || (cache?.manualRequired && !isReady)) ? (
+                      {canAct && !isDownloadingLocal && !isRemoteDeletedAtt && (isFailed || (cache?.manualRequired && !isReady)) ? (
                         <button
                           type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"
                           disabled={isBusy}
                           onClick={async () => {
                             const out = await prepareAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
-                            if (!out.ok) onNotify?.(out.message);
-                            else updateCache(out.cache);
+                            if (!out.ok) {
+                              onNotify?.(out.message);
+                              void refreshAttachmentsCache();
+                            } else {
+                              updateCache(out.cache);
+                            }
                           }}
                         >
                           <IconDownload size={12} />
@@ -1309,8 +1409,12 @@ export function Reader({
                                   action: 'open',
                                 });
                                 if (!outcome.ok) {
-                                  if (outcome.reason === 'dangerous-confirm') setPendingDangerOpenAtt(att);
-                                  else onNotify?.(outcome.message);
+                                  if (outcome.reason === 'dangerous-confirm') {
+                                    setPendingDangerOpenAtt(att);
+                                  } else {
+                                    onNotify?.(outcome.message);
+                                    void refreshAttachmentsCache();
+                                  }
                                 }
                               } finally {
                                 setDownloadingAttId(null);
@@ -1333,7 +1437,10 @@ export function Reader({
                                   attachmentId: att.id,
                                   action: 'reveal',
                                 });
-                                if (!outcome.ok) onNotify?.(outcome.message);
+                                if (!outcome.ok) {
+                                  onNotify?.(outcome.message);
+                                  void refreshAttachmentsCache();
+                                }
                               } finally {
                                 setDownloadingAttId(null);
                               }
@@ -1361,11 +1468,18 @@ export function Reader({
                                   attachmentId: att.id,
                                   action: 'save-as',
                                 });
-                                if (!outcome.ok) onNotify?.(outcome.message);
-                                else if (!outcome.cancelled) onNotify?.('附件已保存到本机');
+                                if (!outcome.ok) {
+                                  onNotify?.(outcome.message);
+                                  void refreshAttachmentsCache();
+                                } else if (!outcome.cancelled) {
+                                  onNotify?.('附件已保存到本机');
+                                }
                               } else {
                                 const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
-                                if (!outcome.ok) onNotify?.(outcome.message);
+                                if (!outcome.ok) {
+                                  onNotify?.(outcome.message);
+                                  void refreshAttachmentsCache();
+                                }
                               }
                             } finally {
                               setDownloadingAttId(null);
@@ -1403,8 +1517,13 @@ export function Reader({
                           action: 'open',
                           confirmDangerous: true,
                         });
-                        if (!outcome.ok) onNotify?.(outcome.message);
-                        else setPendingDangerOpenAtt(null);
+                        if (!outcome.ok) {
+                          onNotify?.(outcome.message);
+                          void refreshAttachmentsCache();
+                          if (outcome.code === 'NOT_FOUND') setPendingDangerOpenAtt(null);
+                        } else {
+                          setPendingDangerOpenAtt(null);
+                        }
                       } finally {
                         setDownloadingAttId(null);
                       }
@@ -1427,6 +1546,11 @@ export function Reader({
       </div>
 
       <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
+        {message.bodyUnavailableReason === 'remote_deleted' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
+            <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
+          </div>
+        ) : null}
         {message.bodyView.kind === 'html' ? (
           <>
             {!isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
@@ -1499,7 +1623,7 @@ export function Reader({
         )}
       </div>
 
-      {!onRequestPreviewAttachment && supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
+      {!onRequestPreviewAttachment && !isSpam && !isUnknown && lightboxAttachment && (lightboxAttachment.cache?.status === 'ready' || supportsAttachmentDownload) ? (
         <AttachmentLightbox
           store={store}
           messageId={message.id}
@@ -1507,6 +1631,7 @@ export function Reader({
           supportsNativeFileActions={supportsNativeFileActions}
           hostTheme={hostTheme}
           onNotify={onNotify}
+          onCacheStale={() => { void refreshAttachmentsCache(); }}
           onClose={() => setLightboxAttachment(null)}
         />
       ) : null}

@@ -12,6 +12,7 @@ import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connecti
 import { createAuthStateController } from './auth-controller.mjs';
 import { validateEnterpriseConfig } from './config.mjs';
 import { createAttachmentStore } from './domain/attachment-store.mjs';
+import { createBodyPrefetcher } from './domain/body-prefetch.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
 import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
@@ -88,7 +89,8 @@ export function apply(ctx, rawConfig = {}) {
         || (event.type === 'coremail.auth.state' && event.state !== 'connected')
         || event.type === 'attachment.store.error'
         || event.type === 'attachment.store.failed'
-        || event.type === 'attachment.store.evict_rm_failed';
+        || event.type === 'attachment.store.evict_rm_failed'
+        || event.type === 'body.prefetch.error';
       const level = isFailure ? 'warn' : 'info';
       const detail = {};
       for (const [k, v] of Object.entries(event)) {
@@ -109,14 +111,16 @@ export function apply(ctx, rawConfig = {}) {
     return resolveLiveIamAccountFromIdentity({ iam: iamRef, mailConfig, clock });
   }
 
+  const isIamActiveForAccount = (accountId) => {
+    if (!accountId) return false;
+    const live = resolveLiveIamAccount();
+    return Boolean(live && live.accountId === accountId);
+  };
+
   const attachmentStore = createAttachmentStore({
     db,
     getTransport: () => activeTransport,
-    isIamActive: (accountId) => {
-      if (!accountId) return false;
-      const live = resolveLiveIamAccount();
-      return Boolean(live && live.accountId === accountId);
-    },
+    isIamActive: isIamActiveForAccount,
     onEvent: emitMailLog,
     rootDir: rawConfig?.attachmentRootDir ?? null,
     dbPath,
@@ -124,6 +128,25 @@ export function apply(ctx, rawConfig = {}) {
     clock,
   });
   attachmentStore.recoverOnStartup();
+
+  let authController = null;
+  const bodyPrefetcher = createBodyPrefetcher({
+    db,
+    getTransport: () => activeTransport,
+    getMailConfig: () => mailConfig,
+    isIamActive: isIamActiveForAccount,
+    attachmentStore,
+    getConnectionSeq: () => authController?.getConnectionSeq?.() ?? null,
+    onSessionExpired: (opts) => authController?.markSessionExpired?.(opts),
+    onAccountMismatch: () => authController?.markAccountMismatch?.(),
+    onEvent: emitMailLog,
+    clock,
+  });
+
+  const abortBackgroundTasks = () => {
+    bodyPrefetcher.abortAll();
+    attachmentStore.abortAllTasks();
+  };
 
   const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
 
@@ -176,7 +199,7 @@ export function apply(ctx, rawConfig = {}) {
     }
   };
 
-  const authController = createAuthStateController({
+  authController = createAuthStateController({
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     db,
@@ -195,18 +218,18 @@ export function apply(ctx, rawConfig = {}) {
     },
     onSessionExpired() {
       stopKeepalive();
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       if (typeof activeTransport?.clearMemorySession === 'function') {
         activeTransport.clearMemorySession();
       }
     },
     onAccountMismatch() {
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       const targetAccountId = resolveLiveIamAccount()?.accountId ?? lastLiveAccountId;
       if (targetAccountId) attachmentStore.purgeAccountFiles(targetAccountId);
     },
     onReset() {
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       lastIdentityKey = null;
       lastLiveAccountId = null;
       stopKeepalive();
@@ -276,7 +299,7 @@ export function apply(ctx, rawConfig = {}) {
       return () => {
         if (iamRef === scope?.iam) {
           iamRef = null;
-          attachmentStore.abortAllTasks();
+          abortBackgroundTasks();
           authController.reset('initial');
         }
       };
@@ -324,7 +347,7 @@ export function apply(ctx, rawConfig = {}) {
     const u1 = ctx.on('iam/signed-out', () => {
       lastIdentityKey = null;
       lastLiveAccountId = null;
-      attachmentStore.abortAllTasks();
+      abortBackgroundTasks();
       authController.reset('initial');
     });
     const u2 = ctx.on('iam/session-changed', () => {
@@ -332,14 +355,14 @@ export function apply(ctx, rawConfig = {}) {
       if (!live) {
         lastIdentityKey = null;
         lastLiveAccountId = null;
-        attachmentStore.abortAllTasks();
+        abortBackgroundTasks();
         authController.reset('initial');
         return;
       }
       const changed = (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)
         || (lastLiveAccountId !== null && live.accountId !== lastLiveAccountId);
       if (changed) {
-        attachmentStore.abortAllTasks();
+        abortBackgroundTasks();
         authController.reset('initial');
       } else {
         attachmentStore.abortOtherAccountTasks(live.accountId);
@@ -377,6 +400,7 @@ export function apply(ctx, rawConfig = {}) {
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
     attachmentStore,
+    bodyPrefetcher,
     reachabilityMonitor,
     authController,
     coordinator,
@@ -385,7 +409,7 @@ export function apply(ctx, rawConfig = {}) {
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
-        attachmentStore.abortAllTasks();
+        abortBackgroundTasks();
         authController.reset('initial');
       }
       lastIdentityKey = key;
@@ -502,6 +526,7 @@ export function apply(ctx, rawConfig = {}) {
       ipcClient = null;
     }
     clearAllContactsCaches();
+    bodyPrefetcher.dispose();
     attachmentStore.dispose();
     coordinator.dispose?.();
     // Teardown stays synchronous for direct callers/tests; ignore async dispose rejections during host shutdown.
@@ -520,5 +545,5 @@ export function apply(ctx, rawConfig = {}) {
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => teardown);
   }
-  return { teardown, db, handler, coordinator, authController, attachmentStore, setTransport(next) { activeTransport = next; } };
+  return { teardown, db, handler, coordinator, authController, attachmentStore, bodyPrefetcher, setTransport(next) { activeTransport = next; } };
 }

@@ -63,6 +63,12 @@ function formatDocumentPreviewError(status: number, code?: string, reason?: stri
   if (code === 'INVALID_INPUT' || status === 400) {
     return '该附件受安全策略限制或格式暂不支持端内预览，请使用上方“打开”或“另存为”查看。';
   }
+  if (reason === 'local-file-missing') {
+    return '本机附件副本已缺失，请重试重新下载。';
+  }
+  if (code === 'NOT_FOUND' || status === 404) {
+    return '该邮件或附件在云端已删除或移动，无法从服务器下载。';
+  }
   if (code === 'TRANSPORT_UNAVAILABLE' || status === 503) {
     return '附件通道暂不可用，请检查网络后重试。';
   }
@@ -108,7 +114,7 @@ export async function downloadAttachmentsArchive({
   messageId: string;
   attachmentIds?: string[];
   suggestedName?: string;
-}): Promise<{ ok: true } | { ok: false; message: string }> {
+}): Promise<{ ok: true } | { ok: false; code?: string; reason?: string; message: string }> {
   const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/archive`;
   let res: Response;
   try {
@@ -135,18 +141,19 @@ export async function downloadAttachmentsArchive({
       code = '';
     }
     if (reason === 'zip-size-limit') {
-      return { ok: false, message: '所选附件总大小超过 100 MB 打包上限，请逐个另存为。' };
+      return { ok: false, code, reason, message: '所选附件总大小超过 100 MB 打包上限，请逐个另存为。' };
     }
     if (reason === 'zip-count-limit') {
-      return { ok: false, message: '单次打包最多支持 50 个附件，请逐个另存为。' };
+      return { ok: false, code, reason, message: '单次打包最多支持 50 个附件，请逐个另存为。' };
     }
     if (reason === 'insufficient-attachments') {
-      return { ok: false, message: '至少需要 2 个可打包附件。' };
+      return { ok: false, code, reason, message: '至少需要 2 个可打包附件。' };
     }
     if (reason === 'spam-blocked') {
-      return { ok: false, message: '出于安全策略，已禁止打包下载该邮件附件。' };
+      return { ok: false, code, reason, message: '出于安全策略，已禁止打包下载该邮件附件。' };
     }
-    return { ok: false, message: formatDownloadErrorMessage(res.status, code) };
+    const resolvedCode = code || (res.status === 404 ? 'NOT_FOUND' : undefined);
+    return { ok: false, code: resolvedCode, ...(reason ? { reason } : {}), message: formatDownloadErrorMessage(res.status, resolvedCode, reason) };
   }
   try {
     const blob = await res.blob();
@@ -402,15 +409,18 @@ export function isPreviewableAttachment(att: MailAttachmentMeta): boolean {
   return classifyAttachmentPreview(att).previewable;
 }
 
-export function formatDownloadErrorMessage(status: number, code?: string): string {
+export function formatDownloadErrorMessage(status: number, code?: string, reason?: string): string {
   if (code === 'SESSION_EXPIRED' || status === 401) {
     return '邮箱会话已过期，请重新登录后再操作。';
   }
   if (code === 'INVALID_INPUT' || status === 400) {
     return '附件受安全策略限制或超出 2 GB 上限，无法处理。';
   }
+  if (reason === 'local-file-missing') {
+    return '本机附件副本已缺失，请重试重新下载。';
+  }
   if (code === 'NOT_FOUND' || status === 404) {
-    return '未找到该附件或邮件已变更，请刷新后重试。';
+    return '该邮件或附件在云端已删除或移动，无法从服务器下载。';
   }
   if (code === 'TRANSPORT_UNAVAILABLE' || status === 503) {
     return '附件通道暂不可用，请检查网络后重试。';
@@ -432,8 +442,8 @@ export async function performAttachmentAction({
   confirmDangerous?: boolean;
 }): Promise<
   | { ok: true; cancelled?: boolean }
-  | { ok: false; reason: 'dangerous-confirm'; message: string }
-  | { ok: false; reason?: string; message: string }
+  | { ok: false; reason: 'dangerous-confirm'; code?: string; message: string }
+  | { ok: false; reason?: string; code?: string; message: string }
 > {
   const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/${action}`;
   const body = action === 'open' ? { confirmDangerous } : {};
@@ -473,9 +483,10 @@ export async function performAttachmentAction({
     return { ok: true, ...(typeof res.data?.cancelled === 'boolean' ? { cancelled: res.data.cancelled } : {}) };
   }
   if (res.status === 409 && res.details?.reason === 'dangerous-extension-confirm-required') {
-    return { ok: false, reason: 'dangerous-confirm', message: '此文件为可执行程序或脚本，请确认来源可信后再打开。' };
+    return { ok: false, reason: 'dangerous-confirm', code: res.code, message: '此文件为可执行程序或脚本，请确认来源可信后再打开。' };
   }
-  return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+  const reason = typeof res.details?.reason === 'string' ? res.details.reason : undefined;
+  return { ok: false, ...(reason ? { reason } : {}), code: res.code, message: formatDownloadErrorMessage(res.status, res.code, reason) };
 }
 
 export async function prepareAttachmentDownload({
@@ -486,14 +497,17 @@ export async function prepareAttachmentDownload({
   store?: MailSharedStore;
   messageId: string;
   attachmentId: string;
-}): Promise<{ ok: true; cache: MailAttachmentCacheState | null } | { ok: false; message: string }> {
+}): Promise<{ ok: true; cache: MailAttachmentCacheState | null } | { ok: false; code?: string; reason?: string; message: string }> {
   const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/prepare`;
   if (store?.apiFetch) {
     const res = await store.apiFetch<{ attachment?: MailAttachmentMeta }>(path, {
       method: 'POST',
       body: JSON.stringify({ wait: false }),
     });
-    if (!res.ok) return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+    if (!res.ok) {
+      const reason = typeof res.details?.reason === 'string' ? res.details.reason : undefined;
+      return { ok: false, code: res.code, ...(reason ? { reason } : {}), message: formatDownloadErrorMessage(res.status, res.code, reason) };
+    }
     return { ok: true, cache: res.data?.attachment?.cache ?? null };
   }
   try {
@@ -503,7 +517,20 @@ export async function prepareAttachmentDownload({
       headers: { 'content-type': 'application/json', 'x-heluo-mail': '1' },
       body: JSON.stringify({ wait: false }),
     });
-    if (!raw.ok) return { ok: false, message: formatDownloadErrorMessage(raw.status) };
+    if (!raw.ok) {
+      let code = '';
+      let reason = '';
+      try {
+        const errPayload = await raw.json() as { error?: { code?: unknown; details?: { reason?: unknown } }; code?: unknown };
+        if (typeof errPayload?.error?.code === 'string') code = errPayload.error.code;
+        else if (typeof errPayload?.code === 'string') code = errPayload.code;
+        if (typeof errPayload?.error?.details?.reason === 'string') reason = errPayload.error.details.reason;
+      } catch {
+        code = '';
+      }
+      const resolvedCode = code || (raw.status === 404 ? 'NOT_FOUND' : undefined);
+      return { ok: false, code: resolvedCode, ...(reason ? { reason } : {}), message: formatDownloadErrorMessage(raw.status, resolvedCode, reason) };
+    }
     const data = await raw.json() as { attachment?: MailAttachmentMeta };
     return { ok: true, cache: data?.attachment?.cache ?? null };
   } catch {
@@ -550,7 +577,7 @@ export async function downloadAttachmentSafely({
 }: {
   messageId: string;
   attachment: MailAttachmentMeta;
-}): Promise<{ ok: true } | { ok: false; message: string }> {
+}): Promise<{ ok: true } | { ok: false; code?: string; reason?: string; message: string }> {
   const url = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/download`;
   let res: Response;
   try {
@@ -560,14 +587,17 @@ export async function downloadAttachmentSafely({
   }
   if (!res.ok) {
     let code = '';
+    let reason = '';
     try {
-      const payload = await res.json() as { error?: { code?: unknown }; code?: unknown };
+      const payload = await res.json() as { error?: { code?: unknown; details?: { reason?: unknown } }; code?: unknown };
       if (typeof payload?.error?.code === 'string') code = payload.error.code;
       else if (typeof payload?.code === 'string') code = payload.code;
+      if (typeof payload?.error?.details?.reason === 'string') reason = payload.error.details.reason;
     } catch {
       code = '';
     }
-    return { ok: false, message: formatDownloadErrorMessage(res.status, code) };
+    const resolvedCode = code || (res.status === 404 ? 'NOT_FOUND' : undefined);
+    return { ok: false, code: resolvedCode, ...(reason ? { reason } : {}), message: formatDownloadErrorMessage(res.status, resolvedCode, reason) };
   }
   try {
     const blob = await res.blob();
@@ -612,6 +642,7 @@ export interface AttachmentLightboxProps {
   supportsNativeFileActions?: boolean;
   hostTheme?: 'light' | 'dark';
   onNotify?: (message: string) => void;
+  onCacheStale?: (messageId: string) => void;
   onClose: () => void;
 }
 
@@ -629,6 +660,7 @@ export function AttachmentLightbox({
   supportsNativeFileActions = false,
   hostTheme,
   onNotify,
+  onCacheStale,
   onClose,
 }: AttachmentLightboxProps) {
   const detectedTheme = useHostTheme();
@@ -637,6 +669,7 @@ export function AttachmentLightbox({
   const [loading, setLoading] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
   const [confirmDangerOpen, setConfirmDangerOpen] = React.useState(false);
+  const [remoteDeleted, setRemoteDeleted] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [loadingLabel, setLoadingLabel] = React.useState('正在安全加载预览…');
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
@@ -679,9 +712,18 @@ export function AttachmentLightbox({
     setLoadingLabel(attachment.cache?.status === 'ready' ? '正在安全加载预览…' : '正在准备本机附件并解析预览…');
     setDownloading(false);
     setConfirmDangerOpen(false);
+    setRemoteDeleted(attachment.cache?.status === 'failed' && attachment.cache?.errorCode === 'NOT_FOUND');
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
       activeObjectUrlRef.current = null;
+    }
+
+    if (attachment.cache?.status === 'failed' && attachment.cache?.errorCode === 'NOT_FOUND') {
+      setRemoteDeleted(true);
+      setLoading(false);
+      setBlobUrl(null);
+      setErrorText('该邮件或附件在云端已删除或移动，本机未缓存副本，无法预览或下载。');
+      return undefined;
     }
 
     const previewInfo = classifyAttachmentPreview(attachment);
@@ -766,6 +808,10 @@ export function AttachmentLightbox({
           }
           if (cancelled) return;
           if (!payload.ok) {
+            if ((payload.code === 'NOT_FOUND' || payload.status === 404) && payload.reason !== 'local-file-missing') {
+              setRemoteDeleted(true);
+            }
+            onCacheStale?.(messageId);
             setErrorText(formatDocumentPreviewError(payload.status, payload.code, payload.reason));
             return;
           }
@@ -807,21 +853,21 @@ export function AttachmentLightbox({
         const res = await fetch(url, { credentials: 'same-origin', signal: controller.signal });
         if (!res.ok) {
           let code = '';
+          let reason = '';
           try {
-            const payload = await res.json() as { error?: { code?: unknown }; code?: unknown };
+            const payload = await res.json() as { error?: { code?: unknown; details?: { reason?: unknown } }; code?: unknown };
             if (typeof payload?.error?.code === 'string') code = payload.error.code;
             else if (typeof payload?.code === 'string') code = payload.code;
+            if (typeof payload?.error?.details?.reason === 'string') reason = payload.error.details.reason;
           } catch {
             code = '';
           }
           if (!cancelled) {
-            if (code === 'SESSION_EXPIRED' || res.status === 401) {
-              setErrorText('邮箱会话已过期，请重新登录后再预览。');
-            } else if (code === 'INVALID_INPUT' || res.status === 400) {
-              setErrorText('该附件受安全策略限制或超出大小上限，暂无法预览。');
-            } else {
-              setErrorText('暂无法预览该附件，请尝试保存到本机查看。');
+            if ((code === 'NOT_FOUND' || res.status === 404) && reason !== 'local-file-missing') {
+              setRemoteDeleted(true);
             }
+            onCacheStale?.(messageId);
+            setErrorText(formatDocumentPreviewError(res.status, code, reason));
           }
           return;
         }
@@ -893,6 +939,7 @@ export function AttachmentLightbox({
     setDocPreview(null);
     setActiveSheetIdx(0);
     setErrorText('');
+    setRemoteDeleted(false);
     setLoading(false);
   }, [presence.mounted]);
 
@@ -909,8 +956,16 @@ export function AttachmentLightbox({
 
   const nativeAvailable = supportsNativeFileActions || displayAttachment.cache?.nativeActionsAvailable === true;
 
+  const handleActionFailure = (outcome: { code?: string; reason?: string; message: string }) => {
+    if (outcome.code === 'NOT_FOUND' && outcome.reason !== 'local-file-missing') {
+      setRemoteDeleted(true);
+    }
+    onCacheStale?.(displayMessageId);
+    setErrorText(outcome.message);
+  };
+
   const handleDownload = async () => {
-    if (downloading || exceedsDownloadLimit || !attachment) return;
+    if (downloading || exceedsDownloadLimit || remoteDeleted || !attachment) return;
     setDownloading(true);
     try {
       if (nativeAvailable) {
@@ -920,13 +975,16 @@ export function AttachmentLightbox({
           attachmentId: attachment.id,
           action: 'save-as',
         });
-        if (!outcome.ok) setErrorText(outcome.message);
-        else if (!outcome.cancelled) onNotify?.('附件已保存到本机');
+        if (!outcome.ok) {
+          handleActionFailure(outcome);
+        } else if (!outcome.cancelled) {
+          onNotify?.('附件已保存到本机');
+        }
         return;
       }
       const outcome = await downloadAttachmentSafely({ messageId: displayMessageId, attachment });
       if (!outcome.ok) {
-        setErrorText(outcome.message);
+        handleActionFailure(outcome);
       }
     } finally {
       setDownloading(false);
@@ -934,7 +992,7 @@ export function AttachmentLightbox({
   };
 
   const handleOpenSystem = async (confirmed = false) => {
-    if (downloading || !attachment) return;
+    if (downloading || remoteDeleted || !attachment) return;
     if (attachment.cache?.dangerousOpen && !confirmed) {
       setConfirmDangerOpen(true);
       return;
@@ -949,8 +1007,12 @@ export function AttachmentLightbox({
         confirmDangerous: confirmed,
       });
       if (!outcome.ok) {
-        if (outcome.reason === 'dangerous-confirm') setConfirmDangerOpen(true);
-        else setErrorText(outcome.message);
+        if (outcome.reason === 'dangerous-confirm') {
+          setConfirmDangerOpen(true);
+        } else {
+          setConfirmDangerOpen(false);
+          handleActionFailure(outcome);
+        }
       } else {
         setConfirmDangerOpen(false);
       }
@@ -960,7 +1022,7 @@ export function AttachmentLightbox({
   };
 
   const handleReveal = async () => {
-    if (downloading || !attachment) return;
+    if (downloading || remoteDeleted || !attachment) return;
     setDownloading(true);
     try {
       const outcome = await performAttachmentAction({
@@ -969,7 +1031,9 @@ export function AttachmentLightbox({
         attachmentId: attachment.id,
         action: 'reveal',
       });
-      if (!outcome.ok) setErrorText(outcome.message);
+      if (!outcome.ok) {
+        handleActionFailure(outcome);
+      }
     } finally {
       setDownloading(false);
     }
@@ -1038,7 +1102,7 @@ export function AttachmentLightbox({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
-                  disabled={downloading || exceedsDownloadLimit || !attachment}
+                  disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
                   onClick={() => void handleOpenSystem(false)}
                 >
                   <IconExternalLink size={13} />
@@ -1047,7 +1111,7 @@ export function AttachmentLightbox({
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
-                  disabled={downloading || exceedsDownloadLimit || !attachment}
+                  disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
                   onClick={() => void handleReveal()}
                 >
                   <IconFolder size={13} />
@@ -1058,8 +1122,8 @@ export function AttachmentLightbox({
             <button
               type="button"
               className="fmail-btn fmail-btn-compact"
-              disabled={downloading || exceedsDownloadLimit || !attachment}
-              title={exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : undefined}
+              disabled={downloading || exceedsDownloadLimit || remoteDeleted || !attachment}
+              title={remoteDeleted ? '原附件在云端已删除且本机未缓存' : (exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : undefined)}
               onClick={() => void handleDownload()}
             >
               <IconDownload size={13} />
@@ -1074,7 +1138,7 @@ export function AttachmentLightbox({
           <div className="fmail-attachment-danger-confirm" role="alert">
             <span>此附件为可执行程序或脚本文件，打开后可能运行代码。请确认来源可信后再继续。</span>
             <div className="fmail-settings-actions">
-              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="danger" disabled={downloading} onClick={() => void handleOpenSystem(true)}>
+              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="danger" disabled={downloading || remoteDeleted} onClick={() => void handleOpenSystem(true)}>
                 确认打开
               </button>
               <button type="button" className="fmail-btn fmail-btn-compact" disabled={downloading} onClick={() => setConfirmDangerOpen(false)}>

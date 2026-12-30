@@ -429,7 +429,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const displayFolderTotal = hasActiveFilter
     ? (matchedTotal ?? messages.length)
     : (typeof activeFolder?.totalCount === 'number' && Number.isFinite(activeFolder.totalCount)
-      ? Math.max(activeFolder.totalCount, messages.length)
+      ? Math.max(activeFolder.totalCount, activeFolder.cachedCount ?? 0, messages.length)
       : (matchedTotal ?? messages.length));
   const displayCountLabel = hasActiveFilter
     ? `匹配 ${displayFolderTotal} 封`
@@ -720,6 +720,10 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     }
   }, [isConnected, store, supportsReadState]);
 
+  const handleAttachmentsUpdated = React.useCallback((msgId: string, nextAttachments: MailAttachmentMeta[]) => {
+    setDetail((prev) => (prev && prev.id === msgId ? { ...prev, attachments: nextAttachments } : prev));
+  }, []);
+
   const openMessage = React.useCallback(async (id: string) => {
     const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
@@ -751,7 +755,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
           isSessionExpired
             ? '邮箱会话已过期，请重新登录企业邮箱'
             : res.code === 'NOT_FOUND'
-              ? '邮件不存在或已不可访问'
+              ? '该邮件在云端已删除或不可用'
               : '打开邮件失败，请稍后重试',
         );
       }
@@ -2228,6 +2232,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             onBack={() => setMobileView('list')}
             onReply={(kind, msg) => void openDraftFor(kind, msg.id)}
             onRequestPreviewAttachment={(messageId, attachment) => setLightboxState({ messageId, attachment })}
+            onAttachmentsUpdated={handleAttachmentsUpdated}
             onRequestRecall={() => setRecallOpen(true)}
           />
         </section>
@@ -2391,6 +2396,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         attachment={lightboxState?.attachment ?? null}
         supportsNativeFileActions={supportsNativeFileActions}
         onNotify={(msg) => store.announce(msg)}
+        onCacheStale={(msgId) => {
+          void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(msgId)}/attachments`)
+            .then((res) => {
+              if (!res.ok || !Array.isArray(res.data?.attachments)) return;
+              handleAttachmentsUpdated(msgId, res.data.attachments);
+            })
+            .catch(() => {});
+        }}
         onClose={() => setLightboxState(null)}
       />
 
