@@ -6,14 +6,17 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-032H |
 | 文档名称 | 子方案 8：「交给 Agent」融合态升级与 DSH 聊天框直连联动规范 |
-| 版本 | V1.0.2 |
-| 文档状态 | 评审稿 |
+| 版本 | V1.1.0 |
+| 文档状态 | 已废止 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
-| 门禁 | 仅写入草稿绝不自动发送（CI 静态扫描零 `.submit(`/`requestSubmit(`/`conversation.send(`/合成 `Enter` + 运行时 Spy 断言）、非空及未知草稿防覆盖确认、`handoffToAgentAck` 两阶段握手、`origin`/`event.source` 严格校验及 `T-17..T-20` 验收全绿前不合并 |
+| 最后更新 | 2026-12-30 |
+| 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
+
+> [!NOTE]
+> **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
 
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 对应阶段：Phase 1（融合态闭环增量） · 关联子方案：[子方案 4：小原 Work 内置融合、前端双态适配与安全隔离闭环](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 6：双制包流水线、门禁校验与三网全量验收矩阵](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F）、[子方案 7：前端双态响应式布局、防双侧栏挤压与容器查询适配规范](07-responsive-layout-and-embed-adaptation.md)（CORP-DSH-DESIGN-032G） · 关联议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 

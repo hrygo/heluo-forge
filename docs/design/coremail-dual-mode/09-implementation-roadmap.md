@@ -6,15 +6,18 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-032I |
 | 文档名称 | 子方案 9：双仓整体实施路线图与增量交付排期规范 |
-| 版本 | V1.0.1 |
-| 文档状态 | 评审稿 |
+| 版本 | V1.1.0 |
+| 文档状态 | 已废止 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-12 |
+| 最后更新 | 2026-12-30 |
 | 目标集成基线 | `HeLuoForge` 侧统一以 `codex/coremail-platform-handoff` 为目标分支（所有 Forge 侧 PR 均从该分支拉取并合并回该分支） |
-| 门禁 | 严格按 Wave 0 → Wave 3 跨仓依赖门禁推进；每波 PR 须满足对应自动化单测、CI 静态扫描与 `T-01..T-20` 验收判据，前序门禁未绿不解锁后序合入与生产分发 |
+| 门禁 | 已废止归档（双态外挂与 iframe 融合路线已于 PR #1201 撤销）；现行唯一架构真源见 [小原邮件原生集成主设计](../xiaoyuan-mail-native-integration.md)（CORP-DSH-DESIGN-040）与 [整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（CORP-DSH-PLAN-051） |
+
+> [!NOTE]
+> **已废止归档**：双态外挂与 iframe 融合方案已于 PR `#1201` 撤销，本文仅保留历史参考与原始编号，不构成现行实施依据。现行小原邮件唯一架构真源为[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）及[整合吸收统筹规划](../../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）。
 
 > 所属主设计：[Coremail「一壳两用」与双形态端到端闭环架构总方案](../coremail-dual-mode-architecture.md)（CORP-DSH-DESIGN-032 V1.0.0） · 统筹阶段：Phase 0–3 全周期 · 关联子方案：[子方案 2](02-shell-core-and-runtime-driver.md)（CORP-DSH-DESIGN-032B）、[子方案 3](03-iam-gate-and-native-coremail-auth.md)（CORP-DSH-DESIGN-032C）、[子方案 4](04-workspace-fusion-and-web-security.md)（CORP-DSH-DESIGN-032D）、[子方案 5](05-coexistence-lifecycle-and-cross-network.md)（CORP-DSH-DESIGN-032E）、[子方案 6](06-packaging-ci-and-verification-matrix.md)（CORP-DSH-DESIGN-032F）、[子方案 7](07-responsive-layout-and-embed-adaptation.md)（CORP-DSH-DESIGN-032G）、[子方案 8](08-agent-handoff-and-chat-bridge.md)（CORP-DSH-DESIGN-032H） · 跨仓议题：`hrygo/heluo-forge#928`、上游 Coremail 套件 `#146`。
 
