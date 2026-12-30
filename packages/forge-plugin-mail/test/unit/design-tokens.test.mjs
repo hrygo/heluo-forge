@@ -109,16 +109,37 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   // Wave 5 typography & safe-area contract guards (DESIGN.md §4.1 & §4.5).
   assert.ok(tokensCss.includes('--fmail-paper-surface:'), 'tokens.css must declare --fmail-paper-surface');
   assert.ok(tokensCss.includes('--fmail-paper-ink:'), 'tokens.css must declare --fmail-paper-ink');
-  assert.ok(tokensCss.includes('--fmail-ref-chip-bg:'), 'tokens.css must declare --fmail-ref-chip-bg');
-  assert.ok(tokensCss.includes('--fmail-ref-chip-border:'), 'tokens.css must declare --fmail-ref-chip-border');
-  assert.ok(tokensCss.includes('--fmail-ai-action-bg:'), 'tokens.css must declare --fmail-ai-action-bg');
   // Wave 7–8 native DSH slot tokens (DESIGN.md §3).
   assert.ok(tokensCss.includes('--fmail-ref-chip-bg:'), 'tokens.css must declare --fmail-ref-chip-bg');
   assert.ok(tokensCss.includes('--fmail-ref-chip-border:'), 'tokens.css must declare --fmail-ref-chip-border');
   assert.ok(tokensCss.includes('--fmail-ai-action-bg:'), 'tokens.css must declare --fmail-ai-action-bg');
-  for (const standaloneRoot of ['.fmail-input-dock', '.fmail-header-utility', '.fmail-assistant-actions', '.fmail-context-menu']) {
+  for (const standaloneRoot of [
+    '.fmail-input-dock',
+    '.fmail-composer-dock',
+    '.fmail-user-ref-chip',
+    '.fmail-header-utility',
+    '.fmail-assistant-actions',
+    '.fmail-context-menu',
+  ]) {
     assert.ok(tokensCss.includes(standaloneRoot), `tokens.css must scope shared tokens for ${standaloneRoot}`);
   }
+  const workbenchCss = readFileSync(join(CSS_DIR, 'workbench.css'), 'utf8');
+  const listReaderCss = readFileSync(join(CSS_DIR, 'list-reader.css'), 'utf8');
+  const overlaysCss = readFileSync(join(CSS_DIR, 'overlays.css'), 'utf8');
+  for (const [label, sheet, cls] of [
+    ['workbench.css', workbenchCss, '.fmail-settings .fmail-schedule-card-compact'],
+    ['workbench.css', workbenchCss, '.fmail-settings .fmail-shortcut-catalog-row'],
+    ['workbench.css', workbenchCss, '.fmail-settings .fmail-kbd'],
+    ['list-reader.css', listReaderCss, '.fmail-settings .fmail-badge'],
+    ['overlays.css', overlaysCss, '.fmail-settings .fmail-danger-note'],
+  ]) {
+    assert.ok(sheet.includes(cls), `${label} must scope ${cls} for Settings panel`);
+  }
+  assert.ok(listReaderCss.includes('var(--fmail-paper-surface)'), 'list-reader.css must consume --fmail-paper-surface');
+  assert.ok(listReaderCss.includes('var(--fmail-paper-ink)'), 'list-reader.css must consume --fmail-paper-ink');
+  const sanitizerSrc = readFileSync(join(PKG_ROOT, 'src/domain/html-sanitizer.mjs'), 'utf8');
+  assert.equal(/th\{[^}]*font-weight:\s*(?:[6-9]00|bold)/u.test(sanitizerSrc), false, 'html-sanitizer th font-weight must be <= 500');
+  assert.ok(sanitizerSrc.includes('#f9fafb'), 'html-sanitizer dark paper ink must align #f9fafb');
   assert.ok(layoutCss.includes('--dsh-windows-titlebar-height'), 'layout.css must honor --dsh-windows-titlebar-height');
   const capsuleOverlayCss = readFileSync(join(CSS_DIR, 'capsule-overlay.css'), 'utf8');
   assert.ok(capsuleOverlayCss.includes('--dsh-frame-overlay-top'), 'capsule-overlay.css must honor --dsh-frame-overlay-top');

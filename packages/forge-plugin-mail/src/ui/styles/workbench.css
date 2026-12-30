@@ -25,6 +25,7 @@
   color: var(--fmail-text-secondary);
   font: var(--dsw-font-xxs-12);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
@@ -134,7 +135,7 @@
 .fmail-root .fmail-floating-island {
   position: sticky;
   bottom: 10px;
-  z-index: 20;
+  z-index: var(--fui-z-local-overlay, 30);
   margin: 8px 10px;
   padding: 8px 12px;
   border: 0;
@@ -154,7 +155,8 @@
   white-space: nowrap;
 }
 
-.fmail-root .fmail-batch-actions {
+.fmail-root .fmail-batch-actions,
+.fmail-settings .fmail-batch-actions {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
@@ -517,6 +519,7 @@
 
 .fmail-root .fmail-wb-item-meta {
   font: var(--dsw-font-xxs-12);
+  font-variant-numeric: tabular-nums;
   color: var(--fmail-text-secondary);
 }
 
@@ -2019,7 +2022,8 @@
 }
 
 /* Scheduled briefing card & read-only shortcut catalog (F10 / F19) */
-.fmail-root .fmail-schedule-card-compact {
+.fmail-root .fmail-schedule-card-compact,
+.fmail-settings .fmail-schedule-card-compact {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2029,13 +2033,15 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.fmail-root .fmail-schedule-controls {
+.fmail-root .fmail-schedule-controls,
+.fmail-settings .fmail-schedule-controls {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.fmail-root .fmail-schedule-row {
+.fmail-root .fmail-schedule-row,
+.fmail-settings .fmail-schedule-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2043,14 +2049,16 @@
   gap: 8px;
 }
 
-.fmail-root .fmail-schedule-days {
+.fmail-root .fmail-schedule-days,
+.fmail-settings .fmail-schedule-days {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
 }
 
-.fmail-root .fmail-schedule-day-btn {
+.fmail-root .fmail-schedule-day-btn,
+.fmail-settings .fmail-schedule-day-btn {
   width: 26px;
   height: 24px;
   padding: 0;
@@ -2064,13 +2072,15 @@
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state);
 }
 
-.fmail-root .fmail-schedule-day-btn[data-active="true"] {
+.fmail-root .fmail-schedule-day-btn[data-active="true"],
+.fmail-settings .fmail-schedule-day-btn[data-active="true"] {
   border-color: var(--fmail-ref-chip-border);
   background: var(--fmail-ref-chip-bg);
   color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
 }
 
-.fmail-root .fmail-schedule-time-input {
+.fmail-root .fmail-schedule-time-input,
+.fmail-settings .fmail-schedule-time-input {
   height: 26px;
   padding: 0 8px;
   border-radius: var(--dsw-radius-xs);
@@ -2081,14 +2091,16 @@
   font-variant-numeric: tabular-nums;
 }
 
-.fmail-root .fmail-schedule-actions {
+.fmail-root .fmail-schedule-actions,
+.fmail-settings .fmail-schedule-actions {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.fmail-root .fmail-schedule-summary {
+.fmail-root .fmail-schedule-summary,
+.fmail-settings .fmail-schedule-summary {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2098,7 +2110,8 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.fmail-root .fmail-schedule-summary-row {
+.fmail-root .fmail-schedule-summary-row,
+.fmail-settings .fmail-schedule-summary-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2108,20 +2121,30 @@
   font-variant-numeric: tabular-nums;
 }
 
-.fmail-root .fmail-shortcut-subhead {
+.fmail-root .fmail-schedule-guide,
+.fmail-settings .fmail-schedule-guide {
+  margin: 0;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fmail-root .fmail-shortcut-subhead,
+.fmail-settings .fmail-shortcut-subhead {
   margin-top: 6px;
   font: var(--dsw-font-xxxs-strong-11);
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
 }
 
-.fmail-root .fmail-shortcut-catalog {
+.fmail-root .fmail-shortcut-catalog,
+.fmail-settings .fmail-shortcut-catalog {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.fmail-root .fmail-shortcut-catalog-row {
+.fmail-root .fmail-shortcut-catalog-row,
+.fmail-settings .fmail-shortcut-catalog-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2132,7 +2155,8 @@
   background: var(--dsw-alias-bg-layer-1);
 }
 
-.fmail-root .fmail-shortcut-catalog-meta {
+.fmail-root .fmail-shortcut-catalog-meta,
+.fmail-settings .fmail-shortcut-catalog-meta {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -2140,7 +2164,8 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.fmail-root .fmail-kbd {
+.fmail-root .fmail-kbd,
+.fmail-settings .fmail-kbd {
   display: inline-flex;
   align-items: center;
   height: 22px;
@@ -2155,7 +2180,8 @@
 }
 
 @media (hover: hover) {
-  .fmail-root .fmail-schedule-day-btn:hover:not([data-active="true"]) {
+  .fmail-root .fmail-schedule-day-btn:hover:not([data-active="true"]),
+  .fmail-settings .fmail-schedule-day-btn:hover:not([data-active="true"]) {
     background: var(--dsw-alias-button-floating-hover);
     color: var(--dsw-alias-label-primary);
   }
@@ -2163,10 +2189,16 @@
 
 @media (max-resolution: 1.5dppx) {
   .fmail-root .fmail-schedule-card-compact,
+  .fmail-settings .fmail-schedule-card-compact,
   .fmail-root .fmail-schedule-day-btn,
+  .fmail-settings .fmail-schedule-day-btn,
   .fmail-root .fmail-schedule-time-input,
+  .fmail-settings .fmail-schedule-time-input,
   .fmail-root .fmail-shortcut-catalog-row,
-  .fmail-root .fmail-kbd {
+  .fmail-settings .fmail-shortcut-catalog-row,
+  .fmail-root .fmail-kbd,
+  .fmail-settings .fmail-kbd,
+  .fmail-dock-chip {
     border-width: 1px;
   }
 }

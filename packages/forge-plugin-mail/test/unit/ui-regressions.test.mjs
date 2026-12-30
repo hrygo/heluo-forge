@@ -936,7 +936,7 @@ test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long
   assert.ok(buttonByText(r, '收起联系人'));
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-contact-drawer' }).findAllByProps({ className: 'fmail-contact-chip' }).length === 5);
   await act(async () => {
-    buttonByText(r, '浅色纸面').props.onClick();
+    buttonByText(r, '切换白纸').props.onClick();
   });
   assert.ok(r.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
   await act(async () => r.unmount());
@@ -1626,7 +1626,7 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
       }));
     });
     assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
-    assert.ok(buttonByText(readerRenderer, '深色纸面'));
+    assert.ok(buttonByText(readerRenderer, '纸面：随主题'));
     assert.equal(readerRenderer.root.findAllByProps({ 'data-testid': 'fmail-remote-image-bar' }).length, 0, 'no redundant banner when no blocked remote images');
 
     await act(async () => {
@@ -1634,7 +1634,7 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
       observerCb?.();
     });
     assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="dark"'));
-    assert.ok(buttonByText(readerRenderer, '浅色纸面'));
+    assert.ok(buttonByText(readerRenderer, '切换白纸'));
     assert.equal(readerRenderer.root.findByProps({ 'aria-label': '上一封' }).props.disabled, false);
     assert.equal(readerRenderer.root.findByProps({ 'aria-label': '下一封' }).props.disabled, true);
   } finally {

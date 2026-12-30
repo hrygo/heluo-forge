@@ -99,7 +99,7 @@
 .fmail-quick-overlay-layer {
   position: fixed;
   inset: 0;
-  z-index: 500;
+  z-index: var(--fui-z-drawer, 500);
   display: flex;
   align-items: flex-end;
   justify-content: flex-start;
@@ -478,6 +478,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .fmail-quick-attach-icon {
@@ -870,7 +871,22 @@
   .fmail-user-ref-chip,
   .fmail-input-dock-row,
   .fmail-input-dock-badge,
-  .fmail-input-dock-btn {
+  .fmail-input-dock-btn,
+  .fmail-capsule,
+  .fmail-quick-overlay-card,
+  .fmail-quick-prompt-btn,
+  .fmail-quick-kbd,
+  .fmail-quick-search,
+  .fmail-quick-banner {
     border-width: 1px;
+  }
+  .fmail-quick-head,
+  .fmail-quick-headline,
+  .fmail-quick-item,
+  .fmail-quick-prompts,
+  .fmail-quick-dock,
+  .fmail-quick-banner {
+    border-top-width: 1px;
+    border-bottom-width: 1px;
   }
 }

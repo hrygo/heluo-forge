@@ -128,6 +128,27 @@ test('ABS-03: ComposerCapsule and QuickOverlay fail closed before bootstrap and 
   assert.equal(conflict.exported.ComposerCapsule({ store: conflict.store }), null);
   assert.equal(conflict.exported.QuickOverlay({ store: conflict.store }), null);
   assert.equal(conflict.keyListeners.length, 0, 'legacyConflict must not keep any keydown listener');
+
+  // F4 fail-closed: IAM denied with lingering bootstrap must still hide capsule & overlay.
+  const iamDenied = loadComponents({
+    initialized: true,
+    iamDenied: true,
+    offline: false,
+    bootstrap: {
+      bound: true,
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      account: null,
+      policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+      sync: { inFlight: false },
+      unreadCount: 5,
+      activeDraftCount: 1,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+    statusMessage: '',
+    quickOverlayOpen: true,
+  });
+  assert.equal(iamDenied.exported.ComposerCapsule({ store: iamDenied.store }), null);
+  assert.equal(iamDenied.exported.QuickOverlay({ store: iamDenied.store }), null);
 });
 
 test('ABS-04: capsule renders unread badge, opens panel on Ctrl/Cmd+Click, overlay obeys 3 height tiers and zero fake buttons', () => {

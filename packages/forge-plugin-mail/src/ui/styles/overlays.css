@@ -199,7 +199,8 @@
   color: var(--fmail-text-muted);
 }
 
-.fmail-root .fmail-kbd {
+.fmail-root .fmail-kbd,
+.fmail-settings .fmail-kbd {
   display: inline-block;
   padding: 2px 6px;
   border-radius: var(--fmail-radius-xs);
@@ -321,6 +322,7 @@
   background: var(--fmail-surface-subtle);
   color: var(--fmail-text);
   font: var(--fmail-font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 .fmail-root .fmail-job-copy {
@@ -378,7 +380,8 @@
   color: var(--fmail-danger-text);
 }
 
-.fmail-root .fmail-danger-note {
+.fmail-root .fmail-danger-note,
+.fmail-settings .fmail-danger-note {
   padding: 8px 10px;
   border-radius: var(--fmail-radius-md);
   border: var(--fmail-hairline) solid var(--fmail-danger-border);
@@ -407,7 +410,7 @@
 /* Native / fallback mail message context menu (F19) */
 .fmail-context-menu {
   position: fixed;
-  z-index: 900;
+  z-index: var(--fui-z-drawer-popover, 520);
   min-width: 196px;
   max-width: 260px;
   padding: 4px;

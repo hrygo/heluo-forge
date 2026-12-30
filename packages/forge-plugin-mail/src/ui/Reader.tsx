@@ -868,8 +868,8 @@ export function Reader({
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
   const paperToggleLabel = paperOverride
-    ? '跟随主题'
-    : (hostTheme === 'dark' ? '浅色纸面' : '深色纸面');
+    ? (paperOverride === 'light' ? '纸面：白纸 · 切换随主题' : '纸面：暗纸 · 切换随主题')
+    : (hostTheme === 'dark' ? '切换白纸' : '纸面：随主题');
   const hydratedHtml = !isSpam && htmlBody
     ? replaceImagePlaceholders(
       replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris, failedInlineAttIds),
@@ -1127,7 +1127,7 @@ export function Reader({
             ) : null}
           </div>
           <div className="fmail-reader-nav" aria-label="邮件步进与纸面">
-            {message.bodyView.kind === 'html' && !isSpam ? (
+            {!isSpam ? (
               <button
                 type="button"
                 className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
@@ -1842,7 +1842,7 @@ export function Reader({
             </div>
           </>
         ) : (
-          <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
+          <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
             <pre className="fmail-reader-text">{message.bodyView.text}</pre>
           </div>
         )}

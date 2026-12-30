@@ -243,7 +243,8 @@
   .fmail-auth-card,
   .fmail-auth-email-row,
   .fmail-chat-btn,
-  .fmail-chat-row-btn {
+  .fmail-chat-row-btn,
+  .fmail-chat-pill-btn {
     border-width: 1px;
   }
 }

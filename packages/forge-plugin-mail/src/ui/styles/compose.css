@@ -964,7 +964,7 @@
 
 .fmail-root .fmail-rich-popover {
   position: fixed;
-  z-index: var(--fui-z-popover, 140);
+  z-index: var(--fui-z-drawer-popover, 520);
   display: flex;
   flex-direction: column;
   gap: 8px;

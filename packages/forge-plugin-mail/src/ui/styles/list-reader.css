@@ -226,7 +226,8 @@
   font-weight: 500;
 }
 
-.fmail-root .fmail-badge {
+.fmail-root .fmail-badge,
+.fmail-settings .fmail-badge {
   display: inline-flex;
   align-items: center;
   flex: 0 0 auto;
@@ -239,19 +240,22 @@
   white-space: nowrap;
 }
 
-.fmail-root .fmail-badge[data-tone="ok"] {
+.fmail-root .fmail-badge[data-tone="ok"],
+.fmail-settings .fmail-badge[data-tone="ok"] {
   border-color: var(--fmail-success-border);
   background: var(--fmail-success-bg);
   color: var(--fmail-success-text);
 }
 
-.fmail-root .fmail-badge[data-tone="danger"] {
+.fmail-root .fmail-badge[data-tone="danger"],
+.fmail-settings .fmail-badge[data-tone="danger"] {
   border-color: var(--fmail-danger-border);
   background: var(--fmail-danger-bg);
   color: var(--fmail-danger-text);
 }
 
-.fmail-root .fmail-badge[data-tone="warn"] {
+.fmail-root .fmail-badge[data-tone="warn"],
+.fmail-settings .fmail-badge[data-tone="warn"] {
   border-color: var(--fmail-warn-border);
   background: var(--fmail-warn-bg);
   color: var(--fmail-warn-text);
@@ -882,7 +886,7 @@
   flex: 1;
   min-height: 320px;
   border: none;
-  background: var(--fmail-surface);
+  background: var(--fmail-paper-surface);
 }
 
 .fmail-root .fmail-reader-text {
@@ -890,9 +894,30 @@
   padding: 20px 24px;
   font: var(--fmail-font);
   line-height: 1.72;
-  color: var(--fmail-text);
+  color: var(--fmail-paper-ink);
+  background: var(--fmail-paper-surface);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-reader-stage[data-host-theme="dark"][data-paper="light"] {
+  --fmail-paper-surface: var(--dsw-alias-label-primary);
+  --fmail-paper-ink: var(--dsw-alias-label-primary-foreground);
+  color-scheme: light;
+}
+
+.fmail-root .fmail-reader-stage[data-host-theme="light"][data-paper="dark"] {
+  --fmail-paper-surface: var(--dsw-alias-button-primary-fill);
+  --fmail-paper-ink: var(--dsw-alias-label-primary-foreground);
+  color-scheme: dark;
+}
+
+.fmail-root .fmail-reader-stage[data-paper="light"] {
+  color-scheme: light;
+}
+
+.fmail-root .fmail-reader-stage[data-paper="dark"] {
+  color-scheme: dark;
 }
 
 .fmail-root .fmail-empty {
@@ -1327,7 +1352,7 @@
 .fmail-root .fmail-sheet-table thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: var(--fui-z-sticky, 10);
   padding: 6px 10px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border);
   border-right: var(--fmail-hairline) solid var(--fmail-border-subtle);
