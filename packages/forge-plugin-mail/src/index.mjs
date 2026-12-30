@@ -11,6 +11,7 @@ import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connecti
 
 import { createAuthStateController } from './auth-controller.mjs';
 import { validateEnterpriseConfig } from './config.mjs';
+import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
 import { createSendCoordinator, recoverOnStartup } from './domain/send-coordinator.mjs';
 import { resolveLiveIamAccount as resolveLiveIamAccountFromIdentity } from './identity.mjs';
@@ -75,6 +76,16 @@ export function apply(ctx, rawConfig = {}) {
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
   let lastIdentityKey = null;
+
+  const attachmentStore = createAttachmentStore({
+    db,
+    getTransport: () => activeTransport,
+    rootDir: rawConfig?.attachmentRootDir ?? null,
+    dbPath,
+    profileDir: profileContext?.dir ?? null,
+    clock,
+  });
+  attachmentStore.recoverOnStartup();
 
   const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
 
@@ -165,11 +176,19 @@ export function apply(ctx, rawConfig = {}) {
     },
     onSessionExpired() {
       stopKeepalive();
+      const live = resolveLiveIamAccount();
+      if (live?.accountId) attachmentStore.abortAccountTasks(live.accountId);
       if (typeof activeTransport?.clearMemorySession === 'function') {
         activeTransport.clearMemorySession();
       }
     },
+    onAccountMismatch() {
+      const live = resolveLiveIamAccount();
+      if (live?.accountId) attachmentStore.purgeAccountFiles(live.accountId);
+    },
     onReset() {
+      const live = resolveLiveIamAccount();
+      if (live?.accountId) attachmentStore.abortAccountTasks(live.accountId);
       lastIdentityKey = null;
       stopKeepalive();
       if (typeof activeTransport?.reset === 'function') {
@@ -326,6 +345,7 @@ export function apply(ctx, rawConfig = {}) {
     getGiteeAdapter: () => giteeAdapterRef,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
+    attachmentStore,
     reachabilityMonitor,
     authController,
     coordinator,
@@ -449,6 +469,7 @@ export function apply(ctx, rawConfig = {}) {
       ipcClient = null;
     }
     clearAllContactsCaches();
+    attachmentStore.dispose();
     coordinator.dispose?.();
     // Teardown stays synchronous for direct callers/tests; ignore async dispose rejections during host shutdown.
     void connectionAdmission.dispose().catch(() => {});

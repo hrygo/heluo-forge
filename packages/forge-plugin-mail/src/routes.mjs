@@ -10,6 +10,7 @@
  */
 import { connectionRejection } from '@heluo/forge-enterprise-bundle/connection-admission';
 
+import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { resolveInternalDomains } from './domain/entities.mjs';
 import { getSettings } from './domain/settings.mjs';
 import {
@@ -48,6 +49,7 @@ export function createMailApiHandler({
   getGiteeAdapter = () => null,
   getMailConfig,
   getTransport,
+  attachmentStore = null,
   reachabilityMonitor = null,
   authController,
   coordinator,
@@ -58,18 +60,13 @@ export function createMailApiHandler({
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
+  const effectiveAttachmentStore = attachmentStore ?? createAttachmentStore({ db, getTransport, clock });
   async function checkAvailability({ force = false } = {}) {
-    if (typeof reachabilityMonitor?.check === 'function') {
-      return reachabilityMonitor.check({ force });
-    }
+    if (typeof reachabilityMonitor?.check === 'function') return reachabilityMonitor.check({ force });
     const hasConfig = Boolean(getMailConfig?.()?.webmailUrl);
-    return {
-      visible: hasConfig,
-      reachable: hasConfig,
-      reason: hasConfig ? 'ok' : 'config-missing',
-    };
+    return { visible: hasConfig, reachable: hasConfig, reason: hasConfig ? 'ok' : 'config-missing' };
   }
-  const syncRunner = createSyncRunner({ db, getTransport, getMailConfig, clock });
+  const syncRunner = createSyncRunner({ db, getTransport, getMailConfig, attachmentStore: effectiveAttachmentStore, clock });
   const { syncAccountMailbox } = syncRunner;
 
   function requireBoundAccount(identity) {
@@ -177,6 +174,7 @@ export function createMailApiHandler({
             supportsOab: Boolean(transport?.capabilities?.supportsOab),
             supportsReadState: Boolean(transport?.capabilities?.supportsReadState),
             supportsAttachmentDownload: Boolean(transport?.capabilities?.supportsAttachmentDownload),
+            supportsNativeFileActions: Boolean(transport?.capabilities?.supportsNativeFileActions),
             supportsRecall: Boolean(transport?.capabilities?.supportsRecall),
           },
           settings,
@@ -239,21 +237,9 @@ export function createMailApiHandler({
         ? authController.getConnectionSeq()
         : null;
       const shared = {
-        req,
-        res,
-        method,
-        pathname,
-        rawUrl,
-        db,
-        accountId,
-        identity,
-        transport,
-        syncAccountMailbox,
-        coordinator,
-        getPolicy,
-        getMailConfig,
-        getDevopsWorkbench,
-        getGiteeAdapter,
+        req, res, method, pathname, rawUrl, db, accountId, identity, transport,
+        attachmentStore: effectiveAttachmentStore, syncAccountMailbox, coordinator,
+        getPolicy, getMailConfig, getDevopsWorkbench, getGiteeAdapter,
         ...(remoteImageFetch ? { remoteImageFetch } : {}),
         ...(remoteImageLookup ? { remoteImageLookup } : {}),
         clock,

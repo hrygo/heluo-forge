@@ -4,9 +4,9 @@
  * Pure ESM with zero Node-only imports.
  */
 
-export const MAX_ATTACHMENT_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+export const MAX_ATTACHMENT_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
-export const MAX_MEDIA_PREVIEW_BYTES = 25 * 1024 * 1024;
+export const MAX_MEDIA_PREVIEW_BYTES = 100 * 1024 * 1024;
 
 export const RASTER_IMAGE_MIMES = new Set([
   'image/png',
@@ -231,13 +231,13 @@ export function classifyAttachmentPreview({ fileName = '', mimeType = '', byteSi
   }
   if (RASTER_IMAGE_MIMES.has(mime)) {
     if (size > MAX_MEDIA_PREVIEW_BYTES) {
-      return { previewable: false, kind: 'none', mime, reason: 'exceeds_download_limit' };
+      return { previewable: false, kind: 'none', mime, reason: 'too_large_for_preview' };
     }
     return { previewable: true, kind: 'image', mime, reason: null };
   }
   if (mime === 'application/pdf') {
     if (size > MAX_MEDIA_PREVIEW_BYTES) {
-      return { previewable: false, kind: 'none', mime, reason: 'exceeds_download_limit' };
+      return { previewable: false, kind: 'none', mime, reason: 'too_large_for_preview' };
     }
     return { previewable: true, kind: 'pdf', mime, reason: null };
   }

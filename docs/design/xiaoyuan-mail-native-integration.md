@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040 |
 | 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案 |
-| 版本 | V3.4.0 |
+| 版本 | V3.5.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 仓库已建立 `@heluo/forge-plugin-mail` 并完成 Stage 1 收发闭环、Stage 1.5 三区快捷浮窗（实时指标/5 项快捷提问/5 视图原生 Dock/紧凑分栏）与安装期冲突治理、零前置对话登录引导卡（`mail-auth-required` + `conversation.chat.turnTail` + 7 个 `tool.call.toolview`）、7 个只读原生工具（常驻上下文 812 / 1000 tokens，零参数唯一性告警）与冷热分层 `xiaoyuan-mail` Skill、SQLite v7（28 张 `STRICT` 表 + 20 索引 + 可选 FTS5 trigram）、安全 HTML 富文本撰写与草稿附件暂存工作台（`ComposeRichEditor` + `parse5` 出站净化、`mail_draft_attachment` 原子暂存与 `draftDigest` SHA-256 绑定、DLP 附件名/文本扫描、可视模板画廊、常用语、斜杠命令、本地草稿切换与专注模式）、浮层锚定与筛选面板精修（修复 `container-type: inline-size` 误作固定定位包含块偏移）、安全附件预览下载与桌面端受控 `kind: 'binary'` GET / `kind: 'upload'` POST 代理（25 MB 过渡桥与 `<= 26 MB` `multipart/form-data` 上传代理已通过离线单测，本机静默流式落盘存储跟踪 `#1408`）、`clean` 安全富媒体双模式沙箱与防 SSRF/DNS rebinding 外部图片代理、人工二步确认发后撤回（`mbox:recallMessage2`，单次不重试与 `recall_unverified` 保守态）、自定义模板 CRUD 与占位符实时预览、NFKC 与内联语法结构化检索、模块化 `src/routes/*.mjs` 路由分发、DSH 全量 CSS/无障碍/架构守卫与 `UnifiedBannerSlot` 收敛、今日驾驶舱（待人工确认发送卡、排期容量 `N/5`、重点延后预设、派单新建/自动核对回执/免回）、已发送文件夹筛选项适配、确定性优先级规则/分诊与 5 秒撤销/严格 `thread_id` 富时间线/已回复信号、持久化多批晨报与读信研判卡、多口径截止日冲突识别，以及 `040E` 安全实体货架与可选 `devopsWorkbench`/`giteeAdapter` 只读联动的离线单测（174 项）、静态门禁与本地 mock-host Playwright 双主题预览（`1280×800` / `1440×900` / `480px`）验证。真实企业 IAM + Coremail M2 实机联调、桌面端二进制/上传代理重建 `.app` 与企业实机验收、M0-B 宿主定时调度/后台推送/LLM 探针，以及真实桌面宿主亮暗双模式与对话卡片目视验收仍待完成。 |
+| 门禁 | 仓库已建立 `@heluo/forge-plugin-mail` 并完成 Stage 1 收发闭环、Stage 1.5 三区快捷浮窗（实时指标/5 项快捷提问/5 视图原生 Dock/紧凑分栏）与安装期冲突治理、零前置对话登录引导卡（`mail-auth-required` + `conversation.chat.turnTail` + 7 个 `tool.call.toolview`）、7 个只读原生工具（常驻上下文 812 / 1000 tokens，零参数唯一性告警）与冷热分层 `xiaoyuan-mail` Skill、SQLite v8（29 张 `STRICT` 表 + 22 索引 + 可选 FTS5 trigram）、安全 HTML 富文本撰写与草稿附件暂存工作台（`ComposeRichEditor` + `parse5` 出站净化、`mail_draft_attachment` 原子暂存与 `draftDigest` SHA-256 绑定、DLP 附件名/文本扫描、可视模板画廊、常用语、斜杠命令、本地草稿切换与专注模式）、浮层锚定与筛选面板精修（修复 `container-type: inline-size` 误作固定定位包含块偏移）、本机受控附件缓存与主进程流式落盘下载（`mail_attachment_cache` + `<profileDir>/mail-attachments/acc_<accountHash>/`、`<= 50 MB` 默认低优静默缓存与点击提权、`2 GB` 单文件与单账号 LRU 配额保护活跃读租约及活跃草稿引用、`stream-download` 与 `kind: 'trs-preflight'` 预检、退役 `kind: 'binary'` 全量 `base64` 缓冲、`open` 高危扩展名二次确认 / `reveal` / `save-as` 原生文件动作）、桌面端受控 `kind: 'upload'`（`<= 26 MB` `multipart/form-data`）附件上传代理、`clean` 安全富媒体双模式沙箱与防 SSRF/DNS rebinding 外部图片代理、人工二步确认发后撤回（`mbox:recallMessage2`，单次不重试与 `recall_unverified` 保守态）、自定义模板 CRUD 与占位符实时预览、NFKC 与内联语法结构化检索、模块化 `src/routes/*.mjs` 路由分发、DSH 全量 CSS/无障碍/架构守卫与 `UnifiedBannerSlot` 收敛、今日驾驶舱（待人工确认发送卡、排期容量 `N/5`、重点延后预设、派单新建/自动核对回执/免回）、已发送文件夹筛选项适配、确定性优先级规则/分诊与 5 秒撤销/严格 `thread_id` 富时间线/已回复信号、持久化多批晨报与读信研判卡、多口径截止日冲突识别，以及 `040E` 安全实体货架与可选 `devopsWorkbench`/`giteeAdapter` 只读联动的离线单测（177 项）、静态门禁与本地 mock-host Playwright 双主题预览（`1280×800` / `1440×900` / `480px`）验证。真实企业 IAM + Coremail M2 实机联调、桌面端流式下载/原生文件动作与上传代理重建 `.app` 与企业实机验收、M0-B 宿主定时调度/后台推送/LLM 探针，以及真实桌面宿主亮暗双模式与对话卡片目视验收仍待完成。 |
 | 模块状态 | 离线实现、单测与本地模拟双主题预览通过（企业实机与桌面宿主目视验收待验） |
 
 > **编制依据**：[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）、`@heluo/forge-core-policy` 当前内容规则引擎（作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端构建范式，以及上游 Zy-Mail `v2.0.11` 能力与架构盘点。
@@ -100,7 +100,7 @@ Stage 1.5 与 Stage 2–4 均在上述主干上纯增量挂载：Stage 1.5 在�
 ## 4. 离线交互原型与当前验证边界
 
 - **全阶段体验走查原型**：[coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) 已完成敏感信息脱敏、移除违背 M0 红线的插件内密码弹窗，并在界面顶栏与帮助区标注各能力所属阶段（Stage 1 / Stage 2 / Stage 3 / Stage 4）。原型用于走查信息密度与交互体验，不构成单阶段实现或 API 承诺。
-- **验证边界**：`@heluo/forge-plugin-mail` 已完成离线单测/集成/契约测试（174 项，含 SQLite v7、安全 HTML 富文本与草稿附件暂存、双模式沙箱与防 DNS rebinding 外部图片代理）、全量静态与 CSS/架构/常驻上下文守卫（812 / 1000 tokens），以及基于 `dev/mock-host.ts` 内存模拟接口的本地无头 Playwright Chromium 双主题交互与布局验证（`1280×800` 阅读区净宽占比 `72.1%`、`1440×900` 占比 `72.8%`、`≥ 6` 行邮件摘要、零横向溢出、`480px` 紧凑分栏）。桌面端受控 `kind: 'binary'` GET 与 `kind: 'upload'` POST 代理（25 MB 附件过渡桥）已实现并通过离线单测（本机静默流式落盘存储跟踪 `#1408`）。真实企业 IAM 与 Coremail M2 实机联调、桌面端二进制/上传代理重建 `.app` 与企业实机验收、M0-B 宿主定时/推送/LLM 探针及真实桌面宿主目视验收仍待完成，不得以离线或模拟预览替代企业实机证据。
+- **验证边界**：`@heluo/forge-plugin-mail` 已完成离线单测/集成/契约测试（177 项，含 SQLite v8、本机受控附件缓存与流式落盘、安全 HTML 富文本与草稿附件暂存、双模式沙箱与防 DNS rebinding 外部图片代理）、全量静态与 CSS/架构/常驻上下文守卫（812 / 1000 tokens），以及基于 `dev/mock-host.ts` 内存模拟接口的本地无头 Playwright Chromium 双主题交互与布局验证（`1280×800` 阅读区净宽占比 `72.1%`、`1440×900` 占比 `72.8%`、`≥ 6` 行邮件摘要、零横向溢出、`480px` 紧凑分栏）。桌面端主进程流式附件下载（`stream-download`、`<= 2 GB`）、`kind: 'trs-preflight'` 预检、原生文件动作（`open`/`reveal`/`save-as`）与 `kind: 'upload'`（`<= 26 MB`）上传代理均已实现并通过离线单测，`kind: 'binary'` 全量 `base64` 缓冲已退役。真实企业 IAM 与 Coremail M2 实机联调、桌面端流式下载/原生文件动作与上传代理重建 `.app` 与企业实机验收、M0-B 宿主定时/推送/LLM 探针及真实桌面宿主目视验收仍待完成，不得以离线或模拟预览替代企业实机证据。
 
 ## 5. 待确认表
 

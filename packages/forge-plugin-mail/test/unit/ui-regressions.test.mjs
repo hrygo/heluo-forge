@@ -571,6 +571,7 @@ test('Settings keeps Save disabled until dirty and maps a service failure to a p
       }
       if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
       if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { fileCount: 0, totalBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, autoDownloadMaxBytes: 50 * 1024 * 1024 } };
       if (path === '/settings' && init.method === 'PATCH') {
         return { ok: false, status: 503, code: 'SAFETY_UNAVAILABLE' };
       }
@@ -959,6 +960,7 @@ test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long
       if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null } };
       if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
       if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { fileCount: 0, totalBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, autoDownloadMaxBytes: 50 * 1024 * 1024 } };
       throw new Error(`unexpected GET ${path}`);
     },
   };
@@ -1980,7 +1982,7 @@ test('8-item acceptance UI regression: single filter row, spam lock, remote imag
   await act(async () => appRenderer.unmount());
 });
 
-test('review-fix UI regression: >25MB/2MB attachment guards, controlled download error toast, inline failure placeholder, Settings trusted senders, and Sent filter badge', async () => {
+test('review-fix UI regression: local attachment cache UI (>25MB allowed, >2GB blocked, manual TRS download, danger confirm), inline failure placeholder, Settings trusted senders, and Sent filter badge', async () => {
   const notices = [];
   const failFetch = async (url) => {
     const u = String(url);
@@ -2000,7 +2002,7 @@ test('review-fix UI regression: >25MB/2MB attachment guards, controlled download
     return (node.children ?? []).map(textOf).join('');
   };
 
-  // 1. Reader attachment guards + failed inline image marker + controlled download failure notice.
+  // 1. Reader attachment local cache badges, >25 MB TRS manual download, >2 GB block, failed inline marker, and controlled error toast.
   let readerRenderer;
   await act(async () => {
     readerRenderer = TestRenderer.create(React.createElement(Reader, {
@@ -2016,7 +2018,15 @@ test('review-fix UI regression: >25MB/2MB attachment guards, controlled download
         receivedAt: '2026-12-29T02:00:00.000Z',
         hasAttachment: true,
         attachments: [
-          { id: 'huge', fileName: 'archive.zip', mimeType: 'application/zip', byteSize: 30 * 1024 * 1024, isInline: false, kind: 'trs' },
+          {
+            id: 'huge',
+            fileName: 'archive.zip',
+            mimeType: 'application/zip',
+            byteSize: 30 * 1024 * 1024,
+            isInline: false,
+            kind: 'trs',
+            cache: { status: 'pending', receivedBytes: 0, totalBytes: 30 * 1024 * 1024, byteSize: null, sniffedMime: null, errorCode: null, manualRequired: true, dangerousOpen: false, nativeActionsAvailable: false },
+          },
           { id: 'bigtxt', fileName: 'dump.log', mimeType: 'text/plain', byteSize: 3 * 1024 * 1024, isInline: false, kind: 'attachment' },
           { id: 'okdoc', fileName: 'notes.txt', mimeType: 'text/plain', byteSize: 200, isInline: false, kind: 'attachment' },
         ],
@@ -2034,16 +2044,17 @@ test('review-fix UI regression: >25MB/2MB attachment guards, controlled download
     await settle();
   });
   const readerText = textOf(readerRenderer.toJSON());
-  assert.ok(readerText.includes('超 25 MB 暂不支持直传'));
+  assert.ok(readerText.includes('下载到本机'), 'TRS >50MB/manualRequired attachment should offer explicit download to local cache');
+  assert.equal(readerText.includes('超 25 MB 暂不支持直传'), false, 'retired 25 MB restriction copy must not appear');
   const previewBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).includes('预览'));
   assert.equal(previewBtns.length, 1, 'only okdoc should show preview button');
-  const downloadBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).includes('下载'));
-  assert.equal(downloadBtns.length, 2, 'huge (>25MB) must not expose active download button');
+  const downloadBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).trim() === '下载');
+  assert.equal(downloadBtns.length, 3, '30 MB TRS attachment is now allowed over local streaming cache');
   assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('[图片加载失败]'));
   await act(async () => {
     await downloadBtns[0].props.onClick();
   });
-  assert.ok(notices.some((m) => m.includes('25 MB') || m.includes('安全策略')), 'failed controlled download must surface toast');
+  assert.ok(notices.some((m) => m.includes('2 GB') || m.includes('安全策略')), 'failed controlled download must surface toast');
   await act(async () => readerRenderer.unmount());
 
   // 2. Settings lists and removes trustedImageSenders via PATCH /settings.

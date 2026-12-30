@@ -28,6 +28,7 @@ export interface BootstrapSnapshot {
     supportsOab: boolean;
     supportsReadState?: boolean;
     supportsAttachmentDownload?: boolean;
+    supportsNativeFileActions?: boolean;
     supportsRecall?: boolean;
   };
   settings: MailSettings | null;
@@ -100,10 +101,30 @@ export interface MailSettings {
   syncIntervalSec: number;
   oabSyncIntervalSec: number;
   undoDelayMs: number;
+  autoDownloadMaxBytes?: number;
   signatureText?: string;
   internalDomains?: string[];
   trustedImageSenders?: string[];
   updatedAt: string | null;
+}
+
+export interface MailAttachmentCacheState {
+  status: 'pending' | 'downloading' | 'ready' | 'failed';
+  receivedBytes: number;
+  totalBytes: number | null;
+  byteSize: number | null;
+  sniffedMime: string | null;
+  errorCode: string | null;
+  manualRequired: boolean;
+  dangerousOpen: boolean;
+  nativeActionsAvailable: boolean;
+}
+
+export interface MailAttachmentCacheStats {
+  fileCount: number;
+  totalBytes: number;
+  quotaBytes: number;
+  autoDownloadMaxBytes: number;
 }
 
 export interface MailFolder {
@@ -125,6 +146,7 @@ export interface MailAttachmentMeta {
   isInline: boolean;
   kind: 'attachment' | 'inline' | 'trs';
   contentId?: string;
+  cache?: MailAttachmentCacheState;
 }
 
 export type MailPriority = 'P0' | 'P1' | 'P2';

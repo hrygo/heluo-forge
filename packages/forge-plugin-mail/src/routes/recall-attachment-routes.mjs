@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 
+import { handleAttachmentCacheRoutes } from './attachment-cache-routes.mjs';
 import { appendAuditEvent } from '../domain/audit.mjs';
 import {
   cancelRecallRequest,
@@ -347,10 +348,25 @@ export async function handleRecallAttachmentRoutes({
   db,
   accountId,
   transport,
+  attachmentStore = null,
   remoteImageFetch = null,
   remoteImageLookup = dnsLookup,
   clock,
 }) {
+  if (await handleAttachmentCacheRoutes({
+    req,
+    res,
+    method,
+    pathname,
+    rawUrl,
+    db,
+    accountId,
+    attachmentStore,
+    clock,
+  })) {
+    return true;
+  }
+
   // GET /messages/:id/remote-image?url=... (opt-in SSRF-guarded raster image proxy for clean mail only)
   const remoteImgMatch = /^\/messages\/([^/]+)\/remote-image$/u.exec(pathname);
   if (method === 'GET' && remoteImgMatch) {

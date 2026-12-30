@@ -23,6 +23,7 @@ export function createAuthStateController({
   onConnected = () => {},
   onAuthorizing = () => {},
   onSessionExpired = () => {},
+  onAccountMismatch = () => {},
   onEvent = () => {},
   onReset,
 }) {
@@ -147,6 +148,7 @@ export function createAuthStateController({
           revalidatingFromConnected = false;
           state = 'unavailable';
           reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
+          onAccountMismatch();
           onEvent({ type: 'coremail.auth.state', state, reason, code: res.code });
         } else if (res?.code === 'AUTH_CANCELLED' && revalidatingFromConnected) {
           revalidatingFromConnected = false;
@@ -285,6 +287,7 @@ export function createAuthStateController({
       reason = AUTH_ERROR_REASON.AUTH_ACCOUNT_MISMATCH;
       clearAllContactsCaches();
       onSessionExpired();
+      onAccountMismatch();
       onEvent({ type: 'coremail.auth.state', state, reason, code: 'AUTH_ACCOUNT_MISMATCH' });
     },
     markVerified(verifiedAt) {

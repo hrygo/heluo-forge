@@ -4,11 +4,14 @@
  * Isolates lazy asset config reading, lazy `coremail-login.mjs` loading,
  * global/per-account abort epochs, and `coremailChannel` IPC wiring from `shell.mjs`.
  */
-import { COREMAIL_AUTH_CODES, COREMAIL_HTTP_CODES } from '../coremail-channel.mjs';
+import { COREMAIL_AUTH_CODES, COREMAIL_FILE_CODES, COREMAIL_HTTP_CODES } from '../coremail-channel.mjs';
+import { executeCoremailFileAction, resolveAnchoredAttachmentPath } from '../coremail-file-actions.mjs';
 import {
   ALLOWED_API_PATHS,
   ALLOWED_BINARY_PATHS,
+  ALLOWED_UPLOAD_PATHS,
   executeCoremailHttpRequest,
+  executeCoremailStreamDownload,
 } from '../coremail-http-proxy.mjs';
 import { readEnterpriseConfig } from '../enterprise-config-file.mjs';
 
@@ -26,6 +29,7 @@ function extractSafeFunc(rawUrl) {
     const cleanPath = stripMatrixParams(parsed.pathname);
     if (cleanPath === ALLOWED_API_PATHS.READ_MESSAGE_JSP) return 'jsp:readMessage';
     if (cleanPath === ALLOWED_API_PATHS.COMPOSE_JSP) return 'jsp:compose';
+    if (cleanPath === ALLOWED_UPLOAD_PATHS.DIRECT_DATA) return 'jsp:upload';
     if (cleanPath === ALLOWED_BINARY_PATHS.MBOX_DATA) return 'bin:mbox-data';
     if (cleanPath === ALLOWED_BINARY_PATHS.MESSAGE_DATA && parsed.searchParams.get('func') === 'mbox:getMessageData') {
       return 'bin:getMessageData';
@@ -83,6 +87,7 @@ export function createCoremailController({
   coremailChannel,
   getVerifiedAssets,
   getOwnerWindow,
+  getProfileDir = () => null,
   platform,
   windowIcon,
   onCoremailConfig,
@@ -181,11 +186,16 @@ export function createCoremailController({
     },
     async httpRequest(request, { signal } = {}) {
       const startedAt = Date.now();
-      const kind = request?.kind === 'probe' || request?.kind === 'api' || request?.kind === 'binary' ? request.kind : null;
-      const func = kind === 'api' || kind === 'binary' ? extractSafeFunc(request?.url) : null;
+      const kind = (
+        request?.kind === 'probe'
+        || request?.kind === 'api'
+        || request?.kind === 'trs-preflight'
+        || request?.kind === 'upload'
+      ) ? request.kind : null;
+      const func = kind === 'api' || kind === 'trs-preflight' || kind === 'upload' ? extractSafeFunc(request?.url) : null;
       let allowedOrigin = null;
       const logHttp = (result) => {
-        if (kind === 'api' || kind === 'binary' || result?.ok !== true) {
+        if (kind === 'api' || kind === 'trs-preflight' || kind === 'upload' || result?.ok !== true) {
           const status = Number.isInteger(result?.status) ? result.status : null;
           const extra = {};
           if (result?.ok === true && status !== null && status >= 300 && status < 400) {
@@ -221,6 +231,88 @@ export function createCoremailController({
         signal,
       });
       return logHttp(result);
+    },
+    async streamDownload(request, { signal, onProgress } = {}) {
+      const startedAt = Date.now();
+      const func = extractSafeFunc(request?.url);
+      let allowedOrigin = null;
+      const logStream = (result) => {
+        const status = Number.isInteger(result?.status) ? result.status : null;
+        const extra = {};
+        if (result?.ok === true && status !== null && status >= 300 && status < 400) {
+          extra.redirectTarget = summarizeRedirectTarget(result?.headers?.location, allowedOrigin);
+        }
+        if (result?.ok === true && Number.isInteger(result?.redirectHops) && result.redirectHops > 0) {
+          extra.redirectHops = result.redirectHops;
+        }
+        log?.info?.('coremail.stream', {
+          func,
+          ok: result?.ok === true,
+          status,
+          streamed: result?.streamed === true,
+          byteSize: result?.streamed === true ? Number(result?.byteSize ?? 0) : null,
+          code: result?.ok === true ? null : (result?.code ?? null),
+          durationMs: Math.max(0, Date.now() - startedAt),
+          ...extra,
+        });
+        return result;
+      };
+      const cfg = await loadConfigFromAssets();
+      if (signal?.aborted) {
+        return logStream({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+      }
+      allowedOrigin = typeof cfg?.webmailUrl === 'string' ? cfg.webmailUrl : null;
+      if (allowedOrigin === null) {
+        return logStream({ ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+      }
+      const profileDir = typeof getProfileDir === 'function' ? getProfileDir() : null;
+      const destResolved = await resolveAnchoredAttachmentPath({
+        profileDir,
+        accountHash: request?.accountHash,
+        relPath: request?.relTempPath,
+        allowTemp: true,
+        mustExist: false,
+      });
+      if (!destResolved.ok) {
+        return logStream({
+          ok: false,
+          code: destResolved.code === COREMAIL_FILE_CODES.UNAVAILABLE
+            ? COREMAIL_HTTP_CODES.UNAVAILABLE
+            : COREMAIL_HTTP_CODES.INVALID_REQUEST,
+        });
+      }
+      const result = await executeCoremailStreamDownload(
+        {
+          url: request.url,
+          headers: request.headers,
+          destFilePath: destResolved.targetPath,
+          stallTimeoutMs: request.stallTimeoutMs,
+          maxDurationMs: request.maxDurationMs,
+          maxResponseBytes: request.maxResponseBytes,
+        },
+        {
+          netModule: electron?.net,
+          allowedOrigin,
+          requireAllowedOrigin: true,
+          signal,
+          onProgress,
+        },
+      );
+      return logStream(result);
+    },
+    async fileAction(request) {
+      const action = typeof request?.action === 'string' ? request.action : null;
+      const result = await executeCoremailFileAction(request, {
+        electron,
+        getProfileDir,
+        getOwnerWindow,
+      });
+      log?.info?.('coremail.file-action', {
+        action,
+        ok: result?.ok === true,
+        code: result?.ok === true ? null : (result?.code ?? null),
+      });
+      return result;
     },
   });
 

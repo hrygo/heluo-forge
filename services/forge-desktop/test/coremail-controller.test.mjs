@@ -166,15 +166,17 @@ test('coremail-controller logs sanitized coremail.http events without leaking cr
   }
 });
 
-test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:getMessageData', async () => {
+test('coremail-controller logs sanitized streamDownload redirectTarget, redirectHops, bin:getMessageData, and rejects retired kind=binary', async () => {
   const assets = makeTempAssets({
     webmailUrl: 'https://mail.corp.example',
     emailDomain: 'corp.example',
   });
+  const profileDir = mkdtempSync(join(tmpdir(), 'heluo-coremail-prof-'));
   try {
     let served = null;
     const logs = [];
     const secretSid = 'SECRET_REDIR_SID_777';
+    const acctHash = '0123456789abcdef';
 
     createCoremailController({
       electron: {
@@ -206,6 +208,8 @@ test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:g
           const resp = new EventEmitter();
           resp.statusCode = 200;
           resp.headers = { 'content-type': 'image/png' };
+          resp.pause = () => {};
+          resp.resume = () => {};
           req.emit('response', resp);
           resp.emit('data', Buffer.from([1, 2, 3]));
           resp.emit('end');
@@ -218,56 +222,66 @@ test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:g
         verify: async () => ({ directory: assets.dir }),
       }),
       getOwnerWindow: () => null,
+      getProfileDir: () => profileDir,
       platform: 'darwin',
       log: {
         info(name, detail) { logs.push({ name, detail }); },
       },
     });
 
-    await served.httpRequest({
+    const retired = await served.httpRequest({
       kind: 'binary',
       method: 'GET',
       url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=login-redir&part=1`,
     });
-    await served.httpRequest({
-      kind: 'binary',
-      method: 'GET',
+    assert.deepEqual(retired, { ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+
+    await served.streamDownload({
+      accountHash: acctHash,
+      relTempPath: '.tmp/t1.part',
+      url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=login-redir&part=1`,
+    });
+    await served.streamDownload({
+      accountHash: acctHash,
+      relTempPath: '.tmp/t2.part',
       url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=sensitive-path&part=1`,
     });
-    await served.httpRequest({
-      kind: 'binary',
-      method: 'GET',
+    await served.streamDownload({
+      accountHash: acctHash,
+      relTempPath: '.tmp/t3.part',
       url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=hop1-then-login&part=1`,
     });
-    await served.httpRequest({
-      kind: 'binary',
-      method: 'GET',
+    await served.streamDownload({
+      accountHash: acctHash,
+      relTempPath: '.tmp/t4.part',
       url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=cross-redir&part=1`,
     });
-    await served.httpRequest({
-      kind: 'binary',
-      method: 'GET',
+    await served.streamDownload({
+      accountHash: acctHash,
+      relTempPath: '.tmp/t5.part',
       url: `https://mail.corp.example/coremail/mbox-data?sid=${secretSid}&mid=hop-ok&part=2`,
     });
-    await served.httpRequest({
-      kind: 'binary',
-      method: 'GET',
+    await served.streamDownload({
+      accountHash: acctHash,
+      relTempPath: '.tmp/t6.part',
       url: `https://mail.corp.example/coremail/s?func=mbox%3AgetMessageData&sid=${secretSid}&mid=direct&part=2`,
     });
 
-    const httpLogs = logs.filter((l) => l.name === 'coremail.http');
-    assert.equal(httpLogs.length, 6);
-    assert.equal(httpLogs[0].detail.func, 'bin:mbox-data');
-    assert.equal(httpLogs[0].detail.status, 302);
-    assert.equal(httpLogs[0].detail.redirectTarget, 'same-origin:login-or-auth');
-    assert.equal(httpLogs[1].detail.redirectTarget, 'same-origin:other');
-    assert.equal(httpLogs[2].detail.status, 302);
-    assert.equal(httpLogs[2].detail.redirectHops, 1);
-    assert.equal(httpLogs[2].detail.redirectTarget, 'same-origin:login-or-auth');
-    assert.equal(httpLogs[3].detail.redirectTarget, 'cross-origin');
-    assert.equal(httpLogs[4].detail.status, 200);
-    assert.equal(httpLogs[4].detail.redirectHops, 1);
-    assert.equal(httpLogs[5].detail.func, 'bin:getMessageData');
+    const streamLogs = logs.filter((l) => l.name === 'coremail.stream');
+    assert.equal(streamLogs.length, 6);
+    assert.equal(streamLogs[0].detail.func, 'bin:mbox-data');
+    assert.equal(streamLogs[0].detail.status, 302);
+    assert.equal(streamLogs[0].detail.redirectTarget, 'same-origin:login-or-auth');
+    assert.equal(streamLogs[1].detail.redirectTarget, 'same-origin:other');
+    assert.equal(streamLogs[2].detail.status, 302);
+    assert.equal(streamLogs[2].detail.redirectHops, 1);
+    assert.equal(streamLogs[2].detail.redirectTarget, 'same-origin:login-or-auth');
+    assert.equal(streamLogs[3].detail.redirectTarget, 'cross-origin');
+    assert.equal(streamLogs[4].detail.status, 200);
+    assert.equal(streamLogs[4].detail.streamed, true);
+    assert.equal(streamLogs[4].detail.byteSize, 3);
+    assert.equal(streamLogs[4].detail.redirectHops, 1);
+    assert.equal(streamLogs[5].detail.func, 'bin:getMessageData');
 
     const dumped = JSON.stringify(logs);
     assert.ok(!dumped.includes(secretSid));
@@ -276,7 +290,9 @@ test('coremail-controller logs sanitized redirectTarget, redirectHops, and bin:g
     assert.ok(!dumped.includes('薪酬'));
     assert.ok(!dumped.includes('other.example'));
     assert.ok(!dumped.includes('mail.corp.example'));
+    assert.ok(!dumped.includes(profileDir));
   } finally {
     assets.cleanup();
+    rmSync(profileDir, { recursive: true, force: true });
   }
 });

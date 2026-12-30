@@ -979,6 +979,38 @@
   color: var(--fmail-text-tertiary);
 }
 
+.fmail-root .fmail-attachment-status[data-tone="ok"] {
+  background: var(--fmail-success-bg);
+  color: var(--fmail-success-text);
+  border-color: transparent;
+}
+
+.fmail-root .fmail-attachment-status[data-tone="danger"] {
+  background: var(--fmail-danger-bg);
+  color: var(--fmail-danger-text);
+  border-color: transparent;
+}
+
+.fmail-root .fmail-attachment-progress {
+  font: var(--fmail-font-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--fmail-accent-fg);
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-attachment-danger-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: var(--fmail-radius-xs);
+  background: var(--fmail-danger-bg);
+  color: var(--fmail-danger-text);
+  font: var(--fmail-font-meta);
+}
+
 .fmail-root .fmail-lightbox-modal {
   width: min(1040px, calc(100% - 32px));
   height: min(86%, 920px);

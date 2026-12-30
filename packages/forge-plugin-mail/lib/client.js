@@ -729,9 +729,9 @@ function applySignatureToHtml(rawHtml, signatureText = "") {
 var React3 = __toESM(require("react"), 1);
 
 // src/domain/attachment-preview.mjs
-var MAX_ATTACHMENT_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+var MAX_ATTACHMENT_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024;
 var MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
-var MAX_MEDIA_PREVIEW_BYTES = 25 * 1024 * 1024;
+var MAX_MEDIA_PREVIEW_BYTES = 100 * 1024 * 1024;
 var RASTER_IMAGE_MIMES = /* @__PURE__ */ new Set([
   "image/png",
   "image/jpeg",
@@ -843,13 +843,13 @@ function classifyAttachmentPreview({ fileName = "", mimeType = "", byteSize = 0 
   }
   if (RASTER_IMAGE_MIMES.has(mime)) {
     if (size > MAX_MEDIA_PREVIEW_BYTES) {
-      return { previewable: false, kind: "none", mime, reason: "exceeds_download_limit" };
+      return { previewable: false, kind: "none", mime, reason: "too_large_for_preview" };
     }
     return { previewable: true, kind: "image", mime, reason: null };
   }
   if (mime === "application/pdf") {
     if (size > MAX_MEDIA_PREVIEW_BYTES) {
-      return { previewable: false, kind: "none", mime, reason: "exceeds_download_limit" };
+      return { previewable: false, kind: "none", mime, reason: "too_large_for_preview" };
     }
     return { previewable: true, kind: "pdf", mime, reason: null };
   }
@@ -1418,18 +1418,123 @@ function inferPreviewMime(att) {
 }
 function formatDownloadErrorMessage(status, code) {
   if (code === "SESSION_EXPIRED" || status === 401) {
-    return "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u540E\u518D\u4E0B\u8F7D\u3002";
+    return "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u540E\u518D\u64CD\u4F5C\u3002";
   }
   if (code === "INVALID_INPUT" || status === 400) {
-    return "\u9644\u4EF6\u8D85\u8FC7 25 MB \u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\uFF0C\u65E0\u6CD5\u4E0B\u8F7D\u3002";
+    return "\u9644\u4EF6\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\u6216\u8D85\u51FA 2 GB \u4E0A\u9650\uFF0C\u65E0\u6CD5\u5904\u7406\u3002";
   }
   if (code === "NOT_FOUND" || status === 404) {
     return "\u672A\u627E\u5230\u8BE5\u9644\u4EF6\u6216\u90AE\u4EF6\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002";
   }
   if (code === "TRANSPORT_UNAVAILABLE" || status === 503) {
-    return "\u9644\u4EF6\u4E0B\u8F7D\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002";
+    return "\u9644\u4EF6\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002";
   }
-  return "\u4E0B\u8F7D\u9644\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
+  return "\u5904\u7406\u9644\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
+}
+async function performAttachmentAction({
+  store,
+  messageId,
+  attachmentId,
+  action,
+  confirmDangerous = false
+}) {
+  const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/${action}`;
+  const body = action === "open" ? { confirmDangerous } : {};
+  let res;
+  if (store?.apiFetch) {
+    res = await store.apiFetch(path, {
+      method: "POST",
+      body: JSON.stringify(body)
+    });
+  } else {
+    try {
+      const raw = await fetch(`/mail/v1${path}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          "x-heluo-mail": "1"
+        },
+        body: JSON.stringify(body)
+      });
+      if (raw.ok) {
+        res = { ok: true, status: raw.status, data: await raw.json().catch(() => ({ ok: true })) };
+      } else {
+        const errPayload = await raw.json().catch(() => ({}));
+        res = {
+          ok: false,
+          status: raw.status,
+          code: typeof errPayload?.error?.code === "string" ? errPayload.error.code : "",
+          details: errPayload?.error?.details
+        };
+      }
+    } catch {
+      return { ok: false, message: "\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u6216\u684C\u9762\u5E94\u7528\u72B6\u6001\u540E\u91CD\u8BD5\u3002" };
+    }
+  }
+  if (res.ok) {
+    return { ok: true, ...typeof res.data?.cancelled === "boolean" ? { cancelled: res.data.cancelled } : {} };
+  }
+  if (res.status === 409 && res.details?.reason === "dangerous-extension-confirm-required") {
+    return { ok: false, reason: "dangerous-confirm", message: "\u6B64\u6587\u4EF6\u4E3A\u53EF\u6267\u884C\u7A0B\u5E8F\u6216\u811A\u672C\uFF0C\u8BF7\u786E\u8BA4\u6765\u6E90\u53EF\u4FE1\u540E\u518D\u6253\u5F00\u3002" };
+  }
+  return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+}
+async function prepareAttachmentDownload({
+  store,
+  messageId,
+  attachmentId
+}) {
+  const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/prepare`;
+  if (store?.apiFetch) {
+    const res = await store.apiFetch(path, {
+      method: "POST",
+      body: JSON.stringify({ wait: false })
+    });
+    if (!res.ok) return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+    return { ok: true, cache: res.data?.attachment?.cache ?? null };
+  }
+  try {
+    const raw = await fetch(`/mail/v1${path}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-heluo-mail": "1" },
+      body: JSON.stringify({ wait: false })
+    });
+    if (!raw.ok) return { ok: false, message: formatDownloadErrorMessage(raw.status) };
+    const data = await raw.json();
+    return { ok: true, cache: data?.attachment?.cache ?? null };
+  } catch {
+    return { ok: false, message: "\u542F\u52A8\u9644\u4EF6\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" };
+  }
+}
+async function cancelAttachmentDownload({
+  store,
+  messageId,
+  attachmentId
+}) {
+  const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/cancel`;
+  if (store?.apiFetch) {
+    const res = await store.apiFetch(path, {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+    if (!res.ok) return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+    return { ok: true, cache: res.data?.attachment?.cache ?? null };
+  }
+  try {
+    const raw = await fetch(`/mail/v1${path}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json", "x-heluo-mail": "1" },
+      body: JSON.stringify({})
+    });
+    if (!raw.ok) return { ok: false, message: formatDownloadErrorMessage(raw.status) };
+    const data = await raw.json();
+    return { ok: true, cache: data?.attachment?.cache ?? null };
+  } catch {
+    return { ok: false, message: "\u53D6\u6D88\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" };
+  }
 }
 async function downloadAttachmentSafely({
   messageId,
@@ -1486,10 +1591,18 @@ function formatPreviewByteSize(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-function AttachmentLightbox({ messageId, attachment, onClose }) {
+function AttachmentLightbox({
+  store,
+  messageId,
+  attachment,
+  supportsNativeFileActions = false,
+  onNotify,
+  onClose
+}) {
   const [zoom, setZoom] = React3.useState(100);
   const [loading, setLoading] = React3.useState(false);
   const [downloading, setDownloading] = React3.useState(false);
+  const [confirmDangerOpen, setConfirmDangerOpen] = React3.useState(false);
   const [errorText, setErrorText] = React3.useState("");
   const [blobUrl, setBlobUrl] = React3.useState(null);
   const [textContent, setTextContent] = React3.useState(null);
@@ -1519,6 +1632,7 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
     setErrorText("");
     setTextContent(null);
     setDownloading(false);
+    setConfirmDangerOpen(false);
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
       activeObjectUrlRef.current = null;
@@ -1527,13 +1641,13 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
     if (previewInfo.reason === "exceeds_download_limit") {
       setLoading(false);
       setBlobUrl(null);
-      setErrorText("\u8BE5\u9644\u4EF6\u8D85\u8FC7 25 MB \u4E0A\u9650\uFF0C\u6682\u4E0D\u652F\u6301\u7AEF\u5185\u9884\u89C8\u6216\u76F4\u63A5\u4E0B\u8F7D\u3002");
+      setErrorText("\u8BE5\u9644\u4EF6\u8D85\u8FC7 2 GB \u4E0A\u9650\uFF0C\u6682\u4E0D\u652F\u6301\u7AEF\u5185\u9884\u89C8\u6216\u4E0B\u8F7D\u3002");
       return void 0;
     }
     if (previewInfo.reason === "too_large_for_preview") {
       setLoading(false);
       setBlobUrl(null);
-      setErrorText("\u8BE5\u6587\u672C\u6587\u4EF6\u8D85\u8FC7 2 MB\uFF0C\u8BF7\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+      setErrorText("\u8BE5\u6587\u4EF6\u4F53\u79EF\u8F83\u5927\uFF0C\u8BF7\u4FDD\u5B58\u5230\u672C\u673A\u6216\u4F7F\u7528\u7CFB\u7EDF\u9ED8\u8BA4\u5E94\u7528\u6253\u5F00\u67E5\u770B\u3002");
       return void 0;
     }
     const mime = previewInfo.mime;
@@ -1560,9 +1674,9 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
             if (code === "SESSION_EXPIRED" || res.status === 401) {
               setErrorText("\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u540E\u518D\u9884\u89C8\u3002");
             } else if (code === "INVALID_INPUT" || res.status === 400) {
-              setErrorText("\u8BE5\u9644\u4EF6\u8D85\u8FC7 25 MB \u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\uFF0C\u6682\u65E0\u6CD5\u9884\u89C8\u3002");
+              setErrorText("\u8BE5\u9644\u4EF6\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236\u6216\u8D85\u51FA\u5927\u5C0F\u4E0A\u9650\uFF0C\u6682\u65E0\u6CD5\u9884\u89C8\u3002");
             } else {
-              setErrorText("\u6682\u65E0\u6CD5\u9884\u89C8\u8BE5\u9644\u4EF6\uFF0C\u8BF7\u5C1D\u8BD5\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B\u3002");
+              setErrorText("\u6682\u65E0\u6CD5\u9884\u89C8\u8BE5\u9644\u4EF6\uFF0C\u8BF7\u5C1D\u8BD5\u4FDD\u5B58\u5230\u672C\u673A\u67E5\u770B\u3002");
             }
           }
           return;
@@ -1633,14 +1747,66 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
   }, []);
   if (!presence.mounted || !displayAttachment) return null;
   const sizeLabel = formatPreviewByteSize(displayAttachment.byteSize);
+  const nativeAvailable = supportsNativeFileActions || displayAttachment.cache?.nativeActionsAvailable === true;
   const handleDownload = async () => {
     if (downloading || exceedsDownloadLimit || !attachment) return;
     setDownloading(true);
     try {
+      if (nativeAvailable) {
+        const outcome2 = await performAttachmentAction({
+          store,
+          messageId: displayMessageId,
+          attachmentId: attachment.id,
+          action: "save-as"
+        });
+        if (!outcome2.ok) setErrorText(outcome2.message);
+        else if (!outcome2.cancelled) onNotify?.("\u9644\u4EF6\u5DF2\u4FDD\u5B58\u5230\u672C\u673A");
+        return;
+      }
       const outcome = await downloadAttachmentSafely({ messageId: displayMessageId, attachment });
       if (!outcome.ok) {
         setErrorText(outcome.message);
       }
+    } finally {
+      setDownloading(false);
+    }
+  };
+  const handleOpenSystem = async (confirmed = false) => {
+    if (downloading || !attachment) return;
+    if (attachment.cache?.dangerousOpen && !confirmed) {
+      setConfirmDangerOpen(true);
+      return;
+    }
+    setDownloading(true);
+    try {
+      const outcome = await performAttachmentAction({
+        store,
+        messageId: displayMessageId,
+        attachmentId: attachment.id,
+        action: "open",
+        confirmDangerous: confirmed
+      });
+      if (!outcome.ok) {
+        if (outcome.reason === "dangerous-confirm") setConfirmDangerOpen(true);
+        else setErrorText(outcome.message);
+      } else {
+        setConfirmDangerOpen(false);
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
+  const handleReveal = async () => {
+    if (downloading || !attachment) return;
+    setDownloading(true);
+    try {
+      const outcome = await performAttachmentAction({
+        store,
+        messageId: displayMessageId,
+        attachmentId: attachment.id,
+        action: "reveal"
+      });
+      if (!outcome.ok) setErrorText(outcome.message);
     } finally {
       setDownloading(false);
     }
@@ -1708,23 +1874,58 @@ function AttachmentLightbox({ messageId, attachment, onClose }) {
                 }
               )
             ] }) : null,
+            nativeAvailable ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+              /* @__PURE__ */ jsxs(
+                "button",
+                {
+                  type: "button",
+                  className: "fmail-btn fmail-btn-compact",
+                  disabled: downloading || exceedsDownloadLimit || !attachment,
+                  onClick: () => void handleOpenSystem(false),
+                  children: [
+                    /* @__PURE__ */ jsx(IconExternalLink, { size: 13 }),
+                    /* @__PURE__ */ jsx("span", { children: "\u6253\u5F00" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ jsxs(
+                "button",
+                {
+                  type: "button",
+                  className: "fmail-btn fmail-btn-compact",
+                  disabled: downloading || exceedsDownloadLimit || !attachment,
+                  onClick: () => void handleReveal(),
+                  children: [
+                    /* @__PURE__ */ jsx(IconFolder, { size: 13 }),
+                    /* @__PURE__ */ jsx("span", { children: "\u5728\u6587\u4EF6\u5939\u4E2D\u663E\u793A" })
+                  ]
+                }
+              )
+            ] }) : null,
             /* @__PURE__ */ jsxs(
               "button",
               {
                 type: "button",
                 className: "fmail-btn fmail-btn-compact",
                 disabled: downloading || exceedsDownloadLimit || !attachment,
-                title: exceedsDownloadLimit ? "\u8D85\u8FC7 25 MB \u6682\u4E0D\u652F\u6301\u76F4\u4F20" : void 0,
+                title: exceedsDownloadLimit ? "\u8D85\u8FC7 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" : void 0,
                 onClick: () => void handleDownload(),
                 children: [
                   /* @__PURE__ */ jsx(IconDownload, { size: 13 }),
-                  /* @__PURE__ */ jsx("span", { children: downloading ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D" })
+                  /* @__PURE__ */ jsx("span", { children: downloading ? "\u5904\u7406\u4E2D\u2026" : nativeAvailable ? "\u53E6\u5B58\u4E3A" : "\u4E0B\u8F7D" })
                 ]
               }
             ),
             /* @__PURE__ */ jsx("button", { ref: closeRef, type: "button", className: "fmail-btn fmail-btn-compact", onClick: onClose, children: "\u5173\u95ED" })
           ] })
         ] }),
+        confirmDangerOpen ? /* @__PURE__ */ jsxs("div", { className: "fmail-attachment-danger-confirm", role: "alert", children: [
+          /* @__PURE__ */ jsx("span", { children: "\u6B64\u9644\u4EF6\u4E3A\u53EF\u6267\u884C\u7A0B\u5E8F\u6216\u811A\u672C\u6587\u4EF6\uFF0C\u6253\u5F00\u540E\u53EF\u80FD\u8FD0\u884C\u4EE3\u7801\u3002\u8BF7\u786E\u8BA4\u6765\u6E90\u53EF\u4FE1\u540E\u518D\u7EE7\u7EED\u3002" }),
+          /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
+            /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", "data-variant": "danger", disabled: downloading, onClick: () => void handleOpenSystem(true), children: "\u786E\u8BA4\u6253\u5F00" }),
+            /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", disabled: downloading, onClick: () => setConfirmDangerOpen(false), children: "\u53D6\u6D88" })
+          ] })
+        ] }) : null,
         /* @__PURE__ */ jsx("div", { className: "fmail-modal-body fmail-lightbox-body-wrap", children: /* @__PURE__ */ jsx("div", { className: "fmail-lightbox-body", "data-kind": isPdf ? "pdf" : isImage ? "image" : "text", children: loading ? /* @__PURE__ */ jsx("div", { className: "fmail-empty", role: "status", children: "\u6B63\u5728\u5B89\u5168\u52A0\u8F7D\u9884\u89C8\u2026" }) : errorText ? /* @__PURE__ */ jsx("div", { className: "fmail-danger-note", role: "alert", children: errorText }) : isImage && blobUrl ? /* @__PURE__ */ jsx(
           "img",
           {
@@ -8176,6 +8377,7 @@ function Reader({
   folderEmpty = false,
   supportsReadState = false,
   supportsAttachmentDownload = false,
+  supportsNativeFileActions = false,
   supportsRecall = false,
   trustedImageSenders = [],
   onTrustImageSender,
@@ -8247,6 +8449,8 @@ function Reader({
   const [paperOverride, setPaperOverride] = React19.useState(null);
   const [lightboxAttachment, setLightboxAttachment] = React19.useState(null);
   const [downloadingAttId, setDownloadingAttId] = React19.useState(null);
+  const [cacheOverrides, setCacheOverrides] = React19.useState(() => /* @__PURE__ */ new Map());
+  const [pendingDangerOpenAtt, setPendingDangerOpenAtt] = React19.useState(null);
   const [recallOpen, setRecallOpen] = React19.useState(false);
   const [showRemoteImages, setShowRemoteImages] = React19.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React19.useState(false);
@@ -8278,6 +8482,8 @@ function Reader({
     setActiveEntity(null);
     setLightboxAttachment(null);
     setDownloadingAttId(null);
+    setCacheOverrides(/* @__PURE__ */ new Map());
+    setPendingDangerOpenAtt(null);
     setRecallOpen(false);
     setShowRemoteImages(false);
     setLoadingRemoteImages(false);
@@ -8440,6 +8646,35 @@ function Reader({
       controller.abort();
     };
   }, [messageId, remoteImgUrls, remoteRetryToken, shouldLoadRemote]);
+  const attachments = React19.useMemo(() => {
+    const raw = Array.isArray(message?.attachments) ? message.attachments : [];
+    return raw.map((att) => {
+      const override = cacheOverrides.get(att.id);
+      return override ? { ...att, cache: override } : att;
+    });
+  }, [cacheOverrides, message?.attachments]);
+  const hasDownloadingAttachment = !isSpam && !isUnknown && attachments.some((att) => att.cache?.status === "downloading");
+  React19.useEffect(() => {
+    if (!messageId || !hasDownloadingAttachment || !store?.apiFetch) return void 0;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void store.apiFetch(`/messages/${encodeURIComponent(messageId)}/attachments`).then((res) => {
+        if (cancelled || !res.ok || !Array.isArray(res.data?.attachments)) return;
+        setCacheOverrides((prev) => {
+          const next = new Map(prev);
+          for (const item of res.data.attachments) {
+            if (item.cache) next.set(item.id, item.cache);
+          }
+          return next;
+        });
+      }).catch(() => {
+      });
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hasDownloadingAttachment, messageId, store]);
   if (loading && !message) {
     return /* @__PURE__ */ jsx("div", { className: "fmail-reader-body", "aria-busy": "true", "aria-label": "\u6B63\u5728\u52A0\u8F7D\u90AE\u4EF6\u6B63\u6587", children: /* @__PURE__ */ jsxs("div", { className: "fmail-reader-skeleton", children: [
       /* @__PURE__ */ jsx("div", { className: "fmail-skeleton-line fmail-skeleton-md" }),
@@ -8462,7 +8697,6 @@ function Reader({
   const receivedLabel = formatReceivedAt(message.receivedAt);
   const toList = Array.isArray(message.to) ? message.to : [];
   const ccList = Array.isArray(message.cc) ? message.cc : [];
-  const attachments = message.attachments ?? [];
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper = hostTheme === "dark" ? "light" : "dark";
   const paperToggleLabel = paperOverride ? "\u8DDF\u968F\u4E3B\u9898" : hostTheme === "dark" ? "\u6D45\u8272\u7EB8\u9762" : "\u6DF1\u8272\u7EB8\u9762";
@@ -9016,21 +9250,38 @@ function Reader({
       showAllAttachmentsBar ? /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-bar", "data-spam-locked": isSpam ? "true" : "false", "aria-label": "\u9644\u4EF6\u5217\u8868", children: [
         /* @__PURE__ */ jsxs("div", { className: "fmail-attachments-head", children: [
           /* @__PURE__ */ jsx("span", { className: "fmail-attachments-title", children: attachments.length > 0 ? `\u9644\u4EF6\uFF08${attachments.length}\uFF09` : "\u9644\u4EF6" }),
-          isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachment-hint-danger", children: "\u5783\u573E\u90AE\u4EF6\u5DF2\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u6240\u6709\u9644\u4EF6" }) : isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B64\u90AE\u4EF6\u5C1A\u672A\u5B8C\u6210\u5B89\u5168\u5224\u7EA7\uFF0C\u6682\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u9644\u4EF6" }) : !supportsAttachmentDownload ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u5F53\u524D\u7F51\u7EDC\u6216\u90AE\u7BB1\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u70B9\u51FB\u9876\u90E8\u5237\u65B0\u91CD\u8BD5" }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u70B9\u51FB\u9884\u89C8\u6216\u76F4\u63A5\u4E0B\u8F7D\uFF08\u53D7\u5F53\u524D\u4F01\u4E1A\u4F1A\u8BDD\u4FDD\u62A4\uFF09" })
+          isSpam ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint fmail-attachment-hint-danger", children: "\u5783\u573E\u90AE\u4EF6\u5DF2\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u6240\u6709\u9644\u4EF6" }) : isUnknown ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B64\u90AE\u4EF6\u5C1A\u672A\u5B8C\u6210\u5B89\u5168\u5224\u7EA7\uFF0C\u6682\u7981\u6B62\u9884\u89C8\u4E0E\u4E0B\u8F7D\u9644\u4EF6" }) : !supportsAttachmentDownload ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u5F53\u524D\u7F51\u7EDC\u6216\u90AE\u7BB1\u901A\u9053\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u70B9\u51FB\u9876\u90E8\u5237\u65B0\u91CD\u8BD5" }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-hint", children: "\u6B63\u5E38\u9644\u4EF6\u4F1A\u81EA\u52A8\u7F13\u5B58\u5230\u672C\u673A\uFF0C\u9884\u89C8\u4E0E\u6253\u5F00\u4EC5\u8BFB\u53D6\u672C\u673A\u526F\u672C" })
         ] }),
         /* @__PURE__ */ jsx("div", { className: "fmail-attachments-list", children: attachments.length > 0 ? attachments.map((att) => {
           const sizeLabel = formatByteSize(att.byteSize);
           const previewInfo = classifyAttachmentPreview(att);
+          const cache = att.cache ?? null;
+          const cacheStatus = cache?.status ?? "pending";
+          const isDownloadingLocal = cacheStatus === "downloading";
+          const isReady = cacheStatus === "ready";
+          const isFailed = cacheStatus === "failed";
+          const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
           const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
-          const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
-          const canPreview = canDownload && previewInfo.previewable;
-          const isDownloading = downloadingAttId === att.id;
-          const downloadTitle = exceedsLimit ? "\u8D85\u8FC7 25 MB \u6682\u4E0D\u652F\u6301\u76F4\u4F20" : previewInfo.reason === "too_large_for_preview" ? "\u6587\u672C\u8D85\u8FC7 2 MB\uFF0C\u8BF7\u76F4\u63A5\u4E0B\u8F7D\u67E5\u770B" : previewInfo.reason === "unsupported_type" ? "\u5F53\u524D\u683C\u5F0F\u6682\u4EC5\u652F\u6301\u4E0B\u8F7D\u67E5\u770B" : void 0;
+          const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+          const canPreview = canAct && previewInfo.previewable && !isDownloadingLocal;
+          const isBusy = downloadingAttId === att.id;
+          const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0 ? Math.min(99, Math.max(0, Math.round(cache.receivedBytes / cache.totalBytes * 100))) : null;
+          const progressLabel = pct !== null ? `\u4E0B\u8F7D\u4E2D ${pct}%` : cache?.receivedBytes ? `\u4E0B\u8F7D\u4E2D ${formatByteSize(cache.receivedBytes)}` : "\u4E0B\u8F7D\u4E2D\u2026";
+          const downloadTitle = exceedsLimit ? "\u8D85\u8FC7 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" : previewInfo.reason === "too_large_for_preview" ? "\u6587\u4EF6\u8F83\u5927\uFF0C\u8BF7\u4FDD\u5B58\u5230\u672C\u673A\u6216\u7528\u7CFB\u7EDF\u9ED8\u8BA4\u5E94\u7528\u6253\u5F00" : previewInfo.reason === "unsupported_type" ? "\u5F53\u524D\u683C\u5F0F\u6682\u4EC5\u652F\u6301\u6253\u5F00\u6216\u53E6\u5B58\u4E3A" : void 0;
+          const updateCache = (nextCache) => {
+            if (!nextCache) return;
+            setCacheOverrides((prev) => {
+              const next = new Map(prev);
+              next.set(att.id, nextCache);
+              return next;
+            });
+          };
           return /* @__PURE__ */ jsxs(
             "span",
             {
               className: "fmail-attachment-chip",
-              "data-disabled": canDownload ? "false" : "true",
+              "data-disabled": canAct ? "false" : "true",
+              "data-cache-status": cacheStatus,
               title: downloadTitle ? `${att.fileName} \xB7 ${downloadTitle}` : att.fileName,
               children: [
                 /* @__PURE__ */ jsx(IconPaperclip, { size: 12 }),
@@ -9038,7 +9289,43 @@ function Reader({
                 sizeLabel ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: sizeLabel }) : null,
                 att.kind === "inline" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u5185\u8054" }) : null,
                 att.kind === "trs" ? /* @__PURE__ */ jsx("span", { className: "fmail-badge", children: "\u8D85\u5927" }) : null,
-                exceedsLimit ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", title: "\u5F53\u524D\u901A\u9053\u4E0A\u9650\u4E3A 25 MB", children: "\u8D85 25 MB \u6682\u4E0D\u652F\u6301\u76F4\u4F20" }) : null,
+                isReady ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "ok", children: "\u5DF2\u5C31\u7EEA" }) : null,
+                isDownloadingLocal ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-progress", role: "status", children: progressLabel }) : null,
+                isFailed ? /* @__PURE__ */ jsx("span", { className: "fmail-badge fmail-attachment-status", "data-tone": "danger", children: "\u4E0B\u8F7D\u5931\u8D25" }) : null,
+                exceedsLimit ? /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", title: "\u5F53\u524D\u5355\u6587\u4EF6\u4E0A\u9650\u4E3A 2 GB", children: "\u8D85 2 GB \u6682\u4E0D\u652F\u6301\u4E0B\u8F7D" }) : null,
+                canAct && isDownloadingLocal ? /* @__PURE__ */ jsxs(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fmail-inline-link fmail-wb-card-title-row",
+                    onClick: async () => {
+                      const out = await cancelAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
+                      if (!out.ok) onNotify?.(out.message);
+                      else updateCache(out.cache);
+                    },
+                    children: [
+                      /* @__PURE__ */ jsx(IconX, { size: 12 }),
+                      /* @__PURE__ */ jsx("span", { children: "\u53D6\u6D88" })
+                    ]
+                  }
+                ) : null,
+                canAct && !isDownloadingLocal && (isFailed || cache?.manualRequired && !isReady) ? /* @__PURE__ */ jsxs(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fmail-inline-link fmail-wb-card-title-row",
+                    disabled: isBusy,
+                    onClick: async () => {
+                      const out = await prepareAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
+                      if (!out.ok) onNotify?.(out.message);
+                      else updateCache(out.cache);
+                    },
+                    children: [
+                      /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
+                      /* @__PURE__ */ jsx("span", { children: isFailed ? "\u91CD\u8BD5" : "\u4E0B\u8F7D\u5230\u672C\u673A" })
+                    ]
+                  }
+                ) : null,
                 canPreview ? /* @__PURE__ */ jsxs(
                   "button",
                   {
@@ -9054,26 +9341,98 @@ function Reader({
                     ]
                   }
                 ) : null,
-                canDownload ? /* @__PURE__ */ jsxs(
+                canAct && !isDownloadingLocal && nativeAvailable ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+                  /* @__PURE__ */ jsxs(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fmail-inline-link fmail-wb-card-title-row",
+                      disabled: isBusy,
+                      onClick: async () => {
+                        if (cache?.dangerousOpen) {
+                          setPendingDangerOpenAtt(att);
+                          return;
+                        }
+                        setDownloadingAttId(att.id);
+                        try {
+                          const outcome = await performAttachmentAction({
+                            store,
+                            messageId: message.id,
+                            attachmentId: att.id,
+                            action: "open"
+                          });
+                          if (!outcome.ok) {
+                            if (outcome.reason === "dangerous-confirm") setPendingDangerOpenAtt(att);
+                            else onNotify?.(outcome.message);
+                          }
+                        } finally {
+                          setDownloadingAttId(null);
+                        }
+                      },
+                      children: [
+                        /* @__PURE__ */ jsx(IconExternalLink, { size: 12 }),
+                        /* @__PURE__ */ jsx("span", { children: "\u6253\u5F00" })
+                      ]
+                    }
+                  ),
+                  /* @__PURE__ */ jsxs(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fmail-inline-link fmail-wb-card-title-row",
+                      disabled: isBusy,
+                      onClick: async () => {
+                        setDownloadingAttId(att.id);
+                        try {
+                          const outcome = await performAttachmentAction({
+                            store,
+                            messageId: message.id,
+                            attachmentId: att.id,
+                            action: "reveal"
+                          });
+                          if (!outcome.ok) onNotify?.(outcome.message);
+                        } finally {
+                          setDownloadingAttId(null);
+                        }
+                      },
+                      children: [
+                        /* @__PURE__ */ jsx(IconFolder, { size: 12 }),
+                        /* @__PURE__ */ jsx("span", { children: "\u5B9A\u4F4D" })
+                      ]
+                    }
+                  )
+                ] }) : null,
+                canAct && !isDownloadingLocal ? /* @__PURE__ */ jsxs(
                   "button",
                   {
                     type: "button",
                     className: "fmail-inline-link fmail-wb-card-title-row",
-                    disabled: isDownloading,
+                    disabled: isBusy,
                     title: downloadTitle,
                     onClick: async () => {
                       if (downloadingAttId) return;
                       setDownloadingAttId(att.id);
                       try {
-                        const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
-                        if (!outcome.ok) onNotify?.(outcome.message);
+                        if (nativeAvailable) {
+                          const outcome = await performAttachmentAction({
+                            store,
+                            messageId: message.id,
+                            attachmentId: att.id,
+                            action: "save-as"
+                          });
+                          if (!outcome.ok) onNotify?.(outcome.message);
+                          else if (!outcome.cancelled) onNotify?.("\u9644\u4EF6\u5DF2\u4FDD\u5B58\u5230\u672C\u673A");
+                        } else {
+                          const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
+                          if (!outcome.ok) onNotify?.(outcome.message);
+                        }
                       } finally {
                         setDownloadingAttId(null);
                       }
                     },
                     children: [
                       /* @__PURE__ */ jsx(IconDownload, { size: 12 }),
-                      /* @__PURE__ */ jsx("span", { children: isDownloading ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D" })
+                      /* @__PURE__ */ jsx("span", { children: isBusy ? "\u5904\u7406\u4E2D\u2026" : nativeAvailable ? "\u53E6\u5B58\u4E3A" : "\u4E0B\u8F7D" })
                     ]
                   }
                 ) : null
@@ -9081,7 +9440,52 @@ function Reader({
             },
             att.id
           );
-        }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: "\u6B64\u90AE\u4EF6\u5305\u542B\u9644\u4EF6" }) })
+        }) : /* @__PURE__ */ jsx("span", { className: "fmail-attachment-meta", children: "\u6B64\u90AE\u4EF6\u5305\u542B\u9644\u4EF6" }) }),
+        pendingDangerOpenAtt ? /* @__PURE__ */ jsxs("div", { className: "fmail-attachment-danger-confirm", role: "alert", "data-testid": "fmail-danger-open-confirm", children: [
+          /* @__PURE__ */ jsxs("span", { children: [
+            "\u300C",
+            pendingDangerOpenAtt.fileName,
+            "\u300D\u4E3A\u53EF\u6267\u884C\u7A0B\u5E8F\u6216\u811A\u672C\u6587\u4EF6\uFF0C\u6253\u5F00\u540E\u53EF\u80FD\u8FD0\u884C\u4EE3\u7801\u3002\u8BF7\u786E\u8BA4\u6765\u6E90\u53EF\u4FE1\u540E\u518D\u7EE7\u7EED\u3002"
+          ] }),
+          /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                "data-variant": "danger",
+                disabled: downloadingAttId === pendingDangerOpenAtt.id,
+                onClick: async () => {
+                  const target = pendingDangerOpenAtt;
+                  setDownloadingAttId(target.id);
+                  try {
+                    const outcome = await performAttachmentAction({
+                      store,
+                      messageId: message.id,
+                      attachmentId: target.id,
+                      action: "open",
+                      confirmDangerous: true
+                    });
+                    if (!outcome.ok) onNotify?.(outcome.message);
+                    else setPendingDangerOpenAtt(null);
+                  } finally {
+                    setDownloadingAttId(null);
+                  }
+                },
+                children: "\u786E\u8BA4\u6253\u5F00"
+              }
+            ),
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                onClick: () => setPendingDangerOpenAtt(null),
+                children: "\u53D6\u6D88"
+              }
+            )
+          ] })
+        ] }) : null
       ] }) : null
     ] }),
     /* @__PURE__ */ jsx("div", { className: "fmail-reader-body", "data-spam-locked": isSpam ? "true" : "false", children: message.bodyView.kind === "html" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
@@ -9138,8 +9542,11 @@ function Reader({
     !onRequestPreviewAttachment && supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? /* @__PURE__ */ jsx(
       AttachmentLightbox,
       {
+        store,
         messageId: message.id,
         attachment: lightboxAttachment,
+        supportsNativeFileActions,
+        onNotify,
         onClose: () => setLightboxAttachment(null)
       }
     ) : null,
@@ -11262,6 +11669,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
   const isExpired = !snap.iamDenied && auth?.state === "needs-login" && auth.reason === "session-expired";
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
   const trustedImageSenders = React24.useMemo(
     () => Array.isArray(snap.bootstrap?.settings?.trustedImageSenders) ? snap.bootstrap.settings.trustedImageSenders : [],
@@ -12851,6 +13259,7 @@ function App({ store, panelActive = true, onOpenSettings }) {
           folderEmpty: !loadingList && messages.length === 0,
           supportsReadState,
           supportsAttachmentDownload,
+          supportsNativeFileActions,
           supportsRecall,
           trustedImageSenders,
           onTrustImageSender: (email) => void handleTrustImageSender(email),
@@ -13059,8 +13468,11 @@ function App({ store, panelActive = true, onOpenSettings }) {
     /* @__PURE__ */ jsx(
       AttachmentLightbox,
       {
+        store,
         messageId: lightboxState?.messageId ?? "",
         attachment: lightboxState?.attachment ?? null,
+        supportsNativeFileActions,
+        onNotify: (msg) => store.announce(msg),
         onClose: () => setLightboxState(null)
       }
     ),
@@ -15295,10 +15707,24 @@ var UNDO_PRESETS = [
   { label: "5 \u79D2", ms: 5e3 },
   { label: "10 \u79D2", ms: 1e4 }
 ];
+var AUTO_DOWNLOAD_PRESETS = [
+  { label: "\u4EC5\u70B9\u51FB\u65F6", bytes: 0 },
+  { label: "25 MB", bytes: 25 * 1024 * 1024 },
+  { label: "50 MB", bytes: 50 * 1024 * 1024 },
+  { label: "100 MB", bytes: 100 * 1024 * 1024 },
+  { label: "200 MB", bytes: 200 * 1024 * 1024 }
+];
+function formatStorageBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
 function settingsDirty(current, saved) {
   if (!saved) return false;
   const sameDomains = JSON.stringify(current.internalDomains ?? []) === JSON.stringify(saved.internalDomains ?? []);
-  return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec) || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec) || Number(current.undoDelayMs) !== Number(saved.undoDelayMs) || String(current.signatureText ?? "") !== String(saved.signatureText ?? "") || !sameDomains;
+  return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec) || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec) || Number(current.undoDelayMs) !== Number(saved.undoDelayMs) || Number(current.autoDownloadMaxBytes ?? 50 * 1024 * 1024) !== Number(saved.autoDownloadMaxBytes ?? 50 * 1024 * 1024) || String(current.signatureText ?? "") !== String(saved.signatureText ?? "") || !sameDomains;
 }
 var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 function settingsSaveError(code, details) {
@@ -15329,10 +15755,12 @@ function Settings({ store }) {
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
+    autoDownloadMaxBytes: 50 * 1024 * 1024,
     signatureText: "",
     internalDomains: [],
     updatedAt: null
   });
+  const [cacheStats, setCacheStats] = React32.useState(null);
   const [domainsText, setDomainsText] = React32.useState("");
   const [savedSettings, setSavedSettings] = React32.useState(null);
   const [bindings, setBindings] = React32.useState([]);
@@ -15376,18 +15804,21 @@ function Settings({ store }) {
   const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
   const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
   useAuthorizingPolling(auth?.state, store);
   React32.useEffect(() => {
     if (!connected) return void 0;
     let cancelled = false;
     void (async () => {
-      const [sRes, bRes, pRes] = await Promise.all([
+      const [sRes, bRes, pRes, cRes] = await Promise.all([
         store.apiFetch("/settings"),
         store.apiFetch("/contact-bindings"),
-        store.apiFetch("/protected-recipients")
+        store.apiFetch("/protected-recipients"),
+        store.apiFetch("/attachments/cache/stats")
       ]);
       if (cancelled) return;
+      if (cRes.ok) setCacheStats(cRes.data);
       if (sRes.ok) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
@@ -15450,6 +15881,7 @@ function Settings({ store }) {
           syncIntervalSec: Number(settings.syncIntervalSec),
           oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
           undoDelayMs: Number(settings.undoDelayMs),
+          autoDownloadMaxBytes: Number(settings.autoDownloadMaxBytes ?? 50 * 1024 * 1024),
           signatureText: String(settings.signatureText ?? ""),
           internalDomains: settings.internalDomains ?? []
         })
@@ -15730,6 +16162,23 @@ function Settings({ store }) {
             undoInvalid ? /* @__PURE__ */ jsx("span", { className: "fmail-danger-note", role: "alert", children: "\u8BF7\u8F93\u5165 0\u201310000 \u4E4B\u95F4\u7684\u6BEB\u79D2\u6570" }) : null
           ] })
         ] }),
+        /* @__PURE__ */ jsxs("div", { className: "fmail-settings-control-row", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [
+            /* @__PURE__ */ jsx("span", { className: "fmail-settings-label", children: "\u5927\u9644\u4EF6\u81EA\u52A8\u4E0B\u8F7D\u4E0A\u9650" }),
+            /* @__PURE__ */ jsx("span", { className: "fmail-settings-hint", children: "\u4E0D\u8D85\u8FC7\u8BE5\u4E0A\u9650\u7684\u6B63\u5E38\u9644\u4EF6\u5C06\u5728\u540E\u53F0\u81EA\u52A8\u7F13\u5B58\u5230\u672C\u673A\uFF1B\u8D85\u5927\u9644\u4EF6\u59CB\u7EC8\u5728\u70B9\u51FB\u65F6\u4E0B\u8F7D" })
+          ] }),
+          /* @__PURE__ */ jsx("div", { className: "fmail-settings-control-col", children: /* @__PURE__ */ jsx("div", { className: "fmail-preset-group", role: "group", "aria-label": "\u5927\u9644\u4EF6\u81EA\u52A8\u4E0B\u8F7D\u4E0A\u9650\u9884\u8BBE", children: AUTO_DOWNLOAD_PRESETS.map((preset) => /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: "fmail-preset-btn",
+              "data-active": Number(settings.autoDownloadMaxBytes ?? 50 * 1024 * 1024) === preset.bytes ? "true" : "false",
+              onClick: () => setSettings((s) => ({ ...s, autoDownloadMaxBytes: preset.bytes })),
+              children: preset.label
+            },
+            preset.bytes
+          )) }) })
+        ] }),
         /* @__PURE__ */ jsxs("div", { className: "fmail-settings-control-row fmail-settings-row-stacked", children: [
           /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [
             /* @__PURE__ */ jsx("label", { htmlFor: "fmail-signature", className: "fmail-settings-label", children: "\u4E2A\u4EBA\u90AE\u4EF6\u7B7E\u540D" }),
@@ -15966,6 +16415,71 @@ function Settings({ store }) {
           ] }) : /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn", disabled: busy, onClick: () => setPendingDeleteBinding(b.normalizedName), children: "\u5220\u9664" })
         ] }, b.normalizedName)),
         cardNotice?.section === "bindings" ? /* @__PURE__ */ jsx("div", { role: "status", className: cardNotice.tone === "error" ? "fmail-danger-note" : "fmail-settings-hint", children: cardNotice.text }) : null
+      ] }),
+      /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u672C\u5730\u9644\u4EF6\u7A7A\u95F4", children: [
+        /* @__PURE__ */ jsxs("div", { className: "fmail-settings-card-head", children: [
+          /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [
+            /* @__PURE__ */ jsxs("h3", { className: "fmail-settings-card-title", children: [
+              /* @__PURE__ */ jsx(IconSliders, { size: 15 }),
+              /* @__PURE__ */ jsx("span", { children: "\u672C\u5730\u9644\u4EF6\u7A7A\u95F4" })
+            ] }),
+            /* @__PURE__ */ jsxs("span", { className: "fmail-settings-hint", children: [
+              "\u5DF2\u7F13\u5B58 ",
+              cacheStats?.fileCount ?? 0,
+              " \u4E2A\u9644\u4EF6\uFF0C\u5360\u7528 ",
+              formatStorageBytes(cacheStats?.totalBytes ?? 0),
+              " / ",
+              formatStorageBytes(cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024),
+              "\u3002\u8D85\u51FA\u914D\u989D\u4F1A\u81EA\u52A8\u6E05\u7406\u6700\u4E45\u672A\u8BBF\u95EE\u7684\u6587\u4EF6\uFF0C\u6D3B\u8DC3\u8349\u7A3F\u5F15\u7528\u4E0D\u4F1A\u6E05\u7406\u3002"
+            ] })
+          ] }),
+          inlineConfirm.isArmed("clear_cache") ? /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                "data-variant": "danger",
+                disabled: busy,
+                onClick: () => void runMutation(async () => {
+                  const res = await store.apiFetch("/attachments/cache/clear", {
+                    method: "POST",
+                    body: JSON.stringify({ confirm: true })
+                  });
+                  if (!mountedRef.current) return;
+                  inlineConfirm.disarm();
+                  if (res.ok) {
+                    if (res.data.stats) setCacheStats(res.data.stats);
+                    showNotice(`\u5DF2\u6E05\u7406 ${res.data.clearedCount} \u4E2A\u672C\u5730\u9644\u4EF6`, "ok", "cache");
+                  } else {
+                    showNotice("\u6E05\u7406\u672C\u5730\u9644\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5", "error", "cache");
+                  }
+                }),
+                children: "\u786E\u8BA4\u6E05\u7406"
+              }
+            ),
+            /* @__PURE__ */ jsx(
+              "button",
+              {
+                type: "button",
+                className: "fmail-btn fmail-btn-compact",
+                disabled: busy,
+                onClick: () => inlineConfirm.disarm(),
+                children: "\u53D6\u6D88"
+              }
+            )
+          ] }) : /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: "fmail-btn fmail-btn-compact",
+              disabled: busy || (cacheStats?.fileCount ?? 0) === 0,
+              onClick: () => inlineConfirm.arm("clear_cache"),
+              children: "\u6E05\u7406\u672C\u5730\u9644\u4EF6"
+            }
+          )
+        ] }),
+        cardNotice?.section === "cache" ? /* @__PURE__ */ jsx("div", { role: "status", className: cardNotice.tone === "error" ? "fmail-danger-note" : "fmail-settings-hint", children: cardNotice.text }) : null
       ] })
     ] }) : null,
     /* @__PURE__ */ jsxs("details", { className: "fmail-diag-drawer", children: [
@@ -15997,6 +16511,10 @@ function Settings({ store }) {
         /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
           /* @__PURE__ */ jsx("span", { children: "\u9644\u4EF6\u5B89\u5168\u4E0B\u8F7D" }),
           /* @__PURE__ */ jsx("span", { children: supportsAttachmentDownload ? "\u652F\u6301" : "\u672A\u542F\u7528" })
+        ] }),
+        /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
+          /* @__PURE__ */ jsx("span", { children: "\u672C\u673A\u6587\u4EF6\u64CD\u4F5C" }),
+          /* @__PURE__ */ jsx("span", { children: supportsNativeFileActions ? "\u652F\u6301" : "\u672A\u542F\u7528" })
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "fmail-diag-row", children: [
           /* @__PURE__ */ jsx("span", { children: "\u53D1\u540E\u64A4\u56DE" }),
@@ -17003,6 +17521,38 @@ var list_reader_default = `.fmail-root .fmail-list-scroll {
 .fmail-root .fmail-attachment-hint {
   font: var(--fmail-font-caption);
   color: var(--fmail-text-tertiary);
+}
+
+.fmail-root .fmail-attachment-status[data-tone="ok"] {
+  background: var(--fmail-success-bg);
+  color: var(--fmail-success-text);
+  border-color: transparent;
+}
+
+.fmail-root .fmail-attachment-status[data-tone="danger"] {
+  background: var(--fmail-danger-bg);
+  color: var(--fmail-danger-text);
+  border-color: transparent;
+}
+
+.fmail-root .fmail-attachment-progress {
+  font: var(--fmail-font-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--fmail-accent-fg);
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-attachment-danger-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: var(--fmail-radius-xs);
+  background: var(--fmail-danger-bg);
+  color: var(--fmail-danger-text);
+  font: var(--fmail-font-meta);
 }
 
 .fmail-root .fmail-lightbox-modal {

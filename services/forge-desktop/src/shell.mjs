@@ -282,11 +282,14 @@ export function startShell(electron, options) {
   // Until the shell is assembled every ask is refused as unavailable; after that it is the trusted open's to judge.
   options.iamChannel?.serve((request) => loadTrustedOpen().then((service) => service.open(request)));
 
+  // The login shell's environment, resolved once and shared by every stage that starts something.
+  const environment = createEnvironment(options);
   const coremailController = createCoremailController({
     electron,
     coremailChannel: options.coremailChannel,
     getVerifiedAssets: () => verifiedAssets,
     getOwnerWindow: () => context.ui.window,
+    getProfileDir: () => environment.resolvedProfileDir(),
     platform,
     windowIcon: options.windowIcon,
     onCoremailConfig: options.onCoremailConfig,
@@ -302,8 +305,6 @@ export function startShell(electron, options) {
     allowedHttpOrigin: options.allowedHttpOrigin ?? null,
     updater: options.updater ?? null,
   });
-  // The login shell's environment, resolved once and shared by every stage that starts something.
-  const environment = createEnvironment(options);
   // Optional telemetry facade: isolate every shell call once at the assembly boundary
   // so individual controllers stay clean and never risk failing on a broken telemetry sink.
   const telemetry = guardTelemetry(options.telemetry);

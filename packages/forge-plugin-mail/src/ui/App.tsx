@@ -412,6 +412,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
   const isExpired = !snap.iamDenied && auth?.state === 'needs-login' && auth.reason === 'session-expired';
   const supportsReadState = snap.bootstrap?.capabilities?.supportsReadState === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
   const trustedImageSenders = React.useMemo(
     () => (Array.isArray(snap.bootstrap?.settings?.trustedImageSenders) ? snap.bootstrap.settings.trustedImageSenders : []),
@@ -2171,6 +2172,7 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             folderEmpty={!loadingList && messages.length === 0}
             supportsReadState={supportsReadState}
             supportsAttachmentDownload={supportsAttachmentDownload}
+            supportsNativeFileActions={supportsNativeFileActions}
             supportsRecall={supportsRecall}
             trustedImageSenders={trustedImageSenders}
             onTrustImageSender={(email) => void handleTrustImageSender(email)}
@@ -2376,8 +2378,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
       <AttachmentLightbox
+        store={store}
         messageId={lightboxState?.messageId ?? ''}
         attachment={lightboxState?.attachment ?? null}
+        supportsNativeFileActions={supportsNativeFileActions}
+        onNotify={(msg) => store.announce(msg)}
         onClose={() => setLightboxState(null)}
       />
 

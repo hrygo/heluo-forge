@@ -5,10 +5,10 @@ import {
   INLINE_PREVIEW_MIMES,
   MAX_TEXT_PREVIEW_BYTES,
 } from '../domain/attachment-preview.mjs';
-import { IconDownload, IconPaperclip } from './icons.tsx';
+import { IconDownload, IconExternalLink, IconFolder, IconPaperclip } from './icons.tsx';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
-import type { MailAttachmentMeta } from './types.ts';
+import type { MailAttachmentCacheState, MailAttachmentMeta, MailSharedStore } from './types.ts';
 
 export const PREVIEWABLE_ATTACHMENT_MIMES = INLINE_PREVIEW_MIMES;
 
@@ -22,18 +22,144 @@ export function isPreviewableAttachment(att: MailAttachmentMeta): boolean {
 
 export function formatDownloadErrorMessage(status: number, code?: string): string {
   if (code === 'SESSION_EXPIRED' || status === 401) {
-    return '邮箱会话已过期，请重新登录后再下载。';
+    return '邮箱会话已过期，请重新登录后再操作。';
   }
   if (code === 'INVALID_INPUT' || status === 400) {
-    return '附件超过 25 MB 上限或受安全策略限制，无法下载。';
+    return '附件受安全策略限制或超出 2 GB 上限，无法处理。';
   }
   if (code === 'NOT_FOUND' || status === 404) {
     return '未找到该附件或邮件已变更，请刷新后重试。';
   }
   if (code === 'TRANSPORT_UNAVAILABLE' || status === 503) {
-    return '附件下载通道暂不可用，请检查网络后重试。';
+    return '附件通道暂不可用，请检查网络后重试。';
   }
-  return '下载附件失败，请稍后重试。';
+  return '处理附件失败，请稍后重试。';
+}
+
+export async function performAttachmentAction({
+  store,
+  messageId,
+  attachmentId,
+  action,
+  confirmDangerous = false,
+}: {
+  store?: MailSharedStore;
+  messageId: string;
+  attachmentId: string;
+  action: 'open' | 'reveal' | 'save-as';
+  confirmDangerous?: boolean;
+}): Promise<
+  | { ok: true; cancelled?: boolean }
+  | { ok: false; reason: 'dangerous-confirm'; message: string }
+  | { ok: false; reason?: string; message: string }
+> {
+  const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/${action}`;
+  const body = action === 'open' ? { confirmDangerous } : {};
+  let res: { ok: true; status: number; data: { ok?: boolean; cancelled?: boolean } } | { ok: false; status: number; code: string; details?: Record<string, unknown> };
+  if (store?.apiFetch) {
+    res = await store.apiFetch<{ ok?: boolean; cancelled?: boolean }>(path, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  } else {
+    try {
+      const raw = await fetch(`/mail/v1${path}`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'content-type': 'application/json',
+          'x-heluo-mail': '1',
+        },
+        body: JSON.stringify(body),
+      });
+      if (raw.ok) {
+        res = { ok: true, status: raw.status, data: await raw.json().catch(() => ({ ok: true })) };
+      } else {
+        const errPayload = await raw.json().catch(() => ({})) as { error?: { code?: string; details?: Record<string, unknown> } };
+        res = {
+          ok: false,
+          status: raw.status,
+          code: typeof errPayload?.error?.code === 'string' ? errPayload.error.code : '',
+          details: errPayload?.error?.details,
+        };
+      }
+    } catch {
+      return { ok: false, message: '操作失败，请检查网络或桌面应用状态后重试。' };
+    }
+  }
+  if (res.ok) {
+    return { ok: true, ...(typeof res.data?.cancelled === 'boolean' ? { cancelled: res.data.cancelled } : {}) };
+  }
+  if (res.status === 409 && res.details?.reason === 'dangerous-extension-confirm-required') {
+    return { ok: false, reason: 'dangerous-confirm', message: '此文件为可执行程序或脚本，请确认来源可信后再打开。' };
+  }
+  return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+}
+
+export async function prepareAttachmentDownload({
+  store,
+  messageId,
+  attachmentId,
+}: {
+  store?: MailSharedStore;
+  messageId: string;
+  attachmentId: string;
+}): Promise<{ ok: true; cache: MailAttachmentCacheState | null } | { ok: false; message: string }> {
+  const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/prepare`;
+  if (store?.apiFetch) {
+    const res = await store.apiFetch<{ attachment?: MailAttachmentMeta }>(path, {
+      method: 'POST',
+      body: JSON.stringify({ wait: false }),
+    });
+    if (!res.ok) return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+    return { ok: true, cache: res.data?.attachment?.cache ?? null };
+  }
+  try {
+    const raw = await fetch(`/mail/v1${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'x-heluo-mail': '1' },
+      body: JSON.stringify({ wait: false }),
+    });
+    if (!raw.ok) return { ok: false, message: formatDownloadErrorMessage(raw.status) };
+    const data = await raw.json() as { attachment?: MailAttachmentMeta };
+    return { ok: true, cache: data?.attachment?.cache ?? null };
+  } catch {
+    return { ok: false, message: '启动附件下载失败，请稍后重试。' };
+  }
+}
+
+export async function cancelAttachmentDownload({
+  store,
+  messageId,
+  attachmentId,
+}: {
+  store?: MailSharedStore;
+  messageId: string;
+  attachmentId: string;
+}): Promise<{ ok: true; cache: MailAttachmentCacheState | null } | { ok: false; message: string }> {
+  const path = `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}/cancel`;
+  if (store?.apiFetch) {
+    const res = await store.apiFetch<{ attachment?: MailAttachmentMeta }>(path, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) return { ok: false, message: formatDownloadErrorMessage(res.status, res.code) };
+    return { ok: true, cache: res.data?.attachment?.cache ?? null };
+  }
+  try {
+    const raw = await fetch(`/mail/v1${path}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'x-heluo-mail': '1' },
+      body: JSON.stringify({}),
+    });
+    if (!raw.ok) return { ok: false, message: formatDownloadErrorMessage(raw.status) };
+    const data = await raw.json() as { attachment?: MailAttachmentMeta };
+    return { ok: true, cache: data?.attachment?.cache ?? null };
+  } catch {
+    return { ok: false, message: '取消下载失败，请稍后重试。' };
+  }
 }
 
 export async function downloadAttachmentSafely({
@@ -98,21 +224,32 @@ function formatPreviewByteSize(bytes: number): string {
 }
 
 export interface AttachmentLightboxProps {
+  store?: MailSharedStore;
   messageId: string;
   attachment: MailAttachmentMeta | null;
+  supportsNativeFileActions?: boolean;
+  onNotify?: (message: string) => void;
   onClose: () => void;
 }
 
 /**
- * On-demand safe attachment preview modal supporting raster images, PDF, and
- * UTF-8 / GB18030 text/code/config attachments (capped at 2 MB for text preview).
- * Fetches bytes ONLY on explicit user click using `?inline=1`, creates a Blob URL,
- * and strictly revokes it on close/unmount or attachment change.
+ * On-demand safe attachment preview modal backed strictly by the Host local
+ * attachment cache (raster images & PDF up to 100 MB, UTF-8 / GB18030 text up
+ * to 2 MB). Fetches bytes ONLY on explicit user click using `?inline=1`, creates
+ * a Blob URL, and strictly revokes it on close/unmount or attachment change.
  */
-export function AttachmentLightbox({ messageId, attachment, onClose }: AttachmentLightboxProps) {
+export function AttachmentLightbox({
+  store,
+  messageId,
+  attachment,
+  supportsNativeFileActions = false,
+  onNotify,
+  onClose,
+}: AttachmentLightboxProps) {
   const [zoom, setZoom] = React.useState(100);
   const [loading, setLoading] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
+  const [confirmDangerOpen, setConfirmDangerOpen] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
   const [textContent, setTextContent] = React.useState<string | null>(null);
@@ -146,6 +283,7 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
     setErrorText('');
     setTextContent(null);
     setDownloading(false);
+    setConfirmDangerOpen(false);
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
       activeObjectUrlRef.current = null;
@@ -155,13 +293,13 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
     if (previewInfo.reason === 'exceeds_download_limit') {
       setLoading(false);
       setBlobUrl(null);
-      setErrorText('该附件超过 25 MB 上限，暂不支持端内预览或直接下载。');
+      setErrorText('该附件超过 2 GB 上限，暂不支持端内预览或下载。');
       return undefined;
     }
     if (previewInfo.reason === 'too_large_for_preview') {
       setLoading(false);
       setBlobUrl(null);
-      setErrorText('该文本文件超过 2 MB，请直接下载查看。');
+      setErrorText('该文件体积较大，请保存到本机或使用系统默认应用打开查看。');
       return undefined;
     }
 
@@ -191,9 +329,9 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
             if (code === 'SESSION_EXPIRED' || res.status === 401) {
               setErrorText('邮箱会话已过期，请重新登录后再预览。');
             } else if (code === 'INVALID_INPUT' || res.status === 400) {
-              setErrorText('该附件超过 25 MB 上限或受安全策略限制，暂无法预览。');
+              setErrorText('该附件受安全策略限制或超出大小上限，暂无法预览。');
             } else {
-              setErrorText('暂无法预览该附件，请尝试直接下载查看。');
+              setErrorText('暂无法预览该附件，请尝试保存到本机查看。');
             }
           }
           return;
@@ -278,14 +416,69 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
 
   const sizeLabel = formatPreviewByteSize(displayAttachment.byteSize);
 
+  const nativeAvailable = supportsNativeFileActions || displayAttachment.cache?.nativeActionsAvailable === true;
+
   const handleDownload = async () => {
     if (downloading || exceedsDownloadLimit || !attachment) return;
     setDownloading(true);
     try {
+      if (nativeAvailable) {
+        const outcome = await performAttachmentAction({
+          store,
+          messageId: displayMessageId,
+          attachmentId: attachment.id,
+          action: 'save-as',
+        });
+        if (!outcome.ok) setErrorText(outcome.message);
+        else if (!outcome.cancelled) onNotify?.('附件已保存到本机');
+        return;
+      }
       const outcome = await downloadAttachmentSafely({ messageId: displayMessageId, attachment });
       if (!outcome.ok) {
         setErrorText(outcome.message);
       }
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleOpenSystem = async (confirmed = false) => {
+    if (downloading || !attachment) return;
+    if (attachment.cache?.dangerousOpen && !confirmed) {
+      setConfirmDangerOpen(true);
+      return;
+    }
+    setDownloading(true);
+    try {
+      const outcome = await performAttachmentAction({
+        store,
+        messageId: displayMessageId,
+        attachmentId: attachment.id,
+        action: 'open',
+        confirmDangerous: confirmed,
+      });
+      if (!outcome.ok) {
+        if (outcome.reason === 'dangerous-confirm') setConfirmDangerOpen(true);
+        else setErrorText(outcome.message);
+      } else {
+        setConfirmDangerOpen(false);
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleReveal = async () => {
+    if (downloading || !attachment) return;
+    setDownloading(true);
+    try {
+      const outcome = await performAttachmentAction({
+        store,
+        messageId: displayMessageId,
+        attachmentId: attachment.id,
+        action: 'reveal',
+      });
+      if (!outcome.ok) setErrorText(outcome.message);
     } finally {
       setDownloading(false);
     }
@@ -355,21 +548,56 @@ export function AttachmentLightbox({ messageId, attachment, onClose }: Attachmen
                 </button>
               </div>
             ) : null}
+            {nativeAvailable ? (
+              <>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={downloading || exceedsDownloadLimit || !attachment}
+                  onClick={() => void handleOpenSystem(false)}
+                >
+                  <IconExternalLink size={13} />
+                  <span>打开</span>
+                </button>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={downloading || exceedsDownloadLimit || !attachment}
+                  onClick={() => void handleReveal()}
+                >
+                  <IconFolder size={13} />
+                  <span>在文件夹中显示</span>
+                </button>
+              </>
+            ) : null}
             <button
               type="button"
               className="fmail-btn fmail-btn-compact"
               disabled={downloading || exceedsDownloadLimit || !attachment}
-              title={exceedsDownloadLimit ? '超过 25 MB 暂不支持直传' : undefined}
+              title={exceedsDownloadLimit ? '超过 2 GB 暂不支持下载' : undefined}
               onClick={() => void handleDownload()}
             >
               <IconDownload size={13} />
-              <span>{downloading ? '下载中…' : '下载'}</span>
+              <span>{downloading ? '处理中…' : (nativeAvailable ? '另存为' : '下载')}</span>
             </button>
             <button ref={closeRef} type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>
               关闭
             </button>
           </div>
         </div>
+        {confirmDangerOpen ? (
+          <div className="fmail-attachment-danger-confirm" role="alert">
+            <span>此附件为可执行程序或脚本文件，打开后可能运行代码。请确认来源可信后再继续。</span>
+            <div className="fmail-settings-actions">
+              <button type="button" className="fmail-btn fmail-btn-compact" data-variant="danger" disabled={downloading} onClick={() => void handleOpenSystem(true)}>
+                确认打开
+              </button>
+              <button type="button" className="fmail-btn fmail-btn-compact" disabled={downloading} onClick={() => setConfirmDangerOpen(false)}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="fmail-modal-body fmail-lightbox-body-wrap">
           <div className="fmail-lightbox-body" data-kind={isPdf ? 'pdf' : (isImage ? 'image' : 'text')}>
             {loading ? (
