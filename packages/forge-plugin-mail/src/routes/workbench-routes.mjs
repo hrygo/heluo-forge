@@ -49,6 +49,7 @@ import {
   reorderPriorityRules,
   updatePriorityRule,
 } from '../domain/priority-rules.mjs';
+import { searchMailReferences, serializeMailReference } from '../domain/references.mjs';
 import { unifiedSearch } from '../domain/search.mjs';
 import { getSettings } from '../domain/settings.mjs';
 import {
@@ -80,6 +81,11 @@ export async function handleWorkbenchRoutes({
   db,
   accountId,
   identity,
+  transport,
+  localOnly,
+  networkOffline,
+  bodyPrefetcher,
+  getPolicy,
   getMailConfig,
   getDevopsWorkbench,
   getGiteeAdapter,
@@ -145,6 +151,39 @@ export async function handleWorkbenchRoutes({
     writeJson(res, 200, deletePriorityRule(db, {
       accountId,
       ruleId: safeDecodeParam(ruleMatch[1]),
+      clock,
+    }));
+    return true;
+  }
+
+  // GET /references/search & POST /references/serialize (native `@` reference chips, F17/F20)
+  if (method === 'GET' && pathname === '/references/search') {
+    const sp = rawUrl.searchParams;
+    const limit = parsePositiveIntParam(sp.get('limit'), { fallback: 12, min: 1, max: 20, field: 'limit' });
+    writeJson(res, 200, {
+      items: searchMailReferences(db, {
+        accountId,
+        q: sp.get('q') ?? '',
+        kind: sp.get('kind') ?? 'all',
+        limit,
+        nowMs: clock(),
+      }),
+    });
+    return true;
+  }
+  if (method === 'POST' && pathname === '/references/serialize') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['ref']));
+    writeJson(res, 200, await serializeMailReference({
+      db,
+      accountId,
+      ref: body.ref,
+      transport,
+      localOnly,
+      networkOffline,
+      getMailConfig,
+      getPolicy,
+      bodyPrefetcher,
       clock,
     }));
     return true;

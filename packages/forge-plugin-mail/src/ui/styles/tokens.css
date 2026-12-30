@@ -27,6 +27,9 @@
   --fmail-diff-del-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   --fmail-token-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
   --fmail-floating-island-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, transparent);
+  --fmail-ref-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
+  --fmail-ref-chip-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 32%, var(--dsw-alias-border-l2));
+  --fmail-ai-action-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-2));
   --fmail-paper-surface: var(--dsw-alias-bg-layer-1);
   --fmail-paper-ink: var(--dsw-alias-label-primary);
   --fmail-backdrop: var(--dsw-alias-bg-mask-1);
@@ -103,7 +106,16 @@
 .fmail-global-toast,
 .fmail-right-pane,
 .fmail-chat-card,
-.fmail-auth-card {
+.fmail-auth-card,
+.fmail-input-dock,
+.fmail-header-utility,
+.fmail-assistant-actions,
+.fmail-context-menu {
+  --fmail-overlay: var(--dsw-alias-bg-layer-2);
+  --fmail-hairline: 0.5px;
+  --fmail-ref-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, var(--dsw-alias-bg-layer-1));
+  --fmail-ref-chip-border: color-mix(in srgb, var(--dsw-alias-state-business-primary) 32%, var(--dsw-alias-border-l2));
+  --fmail-ai-action-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, var(--dsw-alias-bg-layer-2));
   --fmail-dur-instant: var(--fui-dur-instant, 80ms);
   --fmail-dur-fast: var(--fui-dur-fast, 110ms);
   --fmail-dur-base: var(--fui-dur-base, 150ms);
