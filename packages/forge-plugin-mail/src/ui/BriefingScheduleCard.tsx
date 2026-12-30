@@ -24,6 +24,38 @@ const WEEKDAY_LABELS: ReadonlyArray<{ day: number; label: string }> = [
 
 const DEFAULT_WEEKDAYS = [1, 2, 3, 4, 5];
 
+function formatSchedulePlan(task: BriefingScheduleTask): string {
+  const timeLabel = task.time.slice(0, 5) || '08:50';
+  if (task.kind === 'daily') return `每天 ${timeLabel}`;
+  const days = [...task.weekdays].sort((a, b) => a - b);
+  if (days.length === 5 && days.every((d, i) => d === i + 1)) {
+    return `每个工作日 ${timeLabel}`;
+  }
+  if (days.length === 7) return `每天 ${timeLabel}`;
+  const labels = days
+    .map((d) => WEEKDAY_LABELS.find((w) => w.day === d)?.label ?? '')
+    .filter(Boolean);
+  return labels.length > 0 ? `每周${labels.join('、')} ${timeLabel}` : `按周 ${timeLabel}`;
+}
+
+function formatLastRun(task: BriefingScheduleTask): string {
+  if (!task.lastRunAt) return '尚未运行';
+  const ts = Date.parse(task.lastRunAt);
+  const clock = Number.isNaN(ts)
+    ? task.lastRunAt
+    : new Date(ts).toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  const statusText = task.lastRunStatus === 'ok' || task.lastRunStatus === 'succeeded' || task.lastRunStatus === 'delivered'
+    ? '已送达'
+    : (task.lastRunStatus === 'failed' || task.lastRunStatus === 'error' ? '上次未完成' : '');
+  return statusText ? `${clock} · ${statusText}` : clock;
+}
+
 /**
  * Controlled daily/weekday briefing schedule manager (`F10` / `F19`).
  * When `capabilities.supportsScheduledBriefing` is false, renders the honest
@@ -34,6 +66,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [task, setTask] = React.useState<BriefingScheduleTask | null>(null);
   const [loading, setLoading] = React.useState(false);
+  const [editing, setEditing] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [kind, setKind] = React.useState<'weekly' | 'daily'>('weekly');
   const [time, setTime] = React.useState('08:50');
@@ -83,7 +116,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
   if (!supported) {
     return (
       <div className="fmail-schedule-guide" role="note" data-testid="fmail-briefing-schedule-guide">
-        定时晨报：当前宿主版本暂不支持自动定时调度，可随时点击「生成新一期晨报」手动汇总。
+        当前环境未开启自动定时时，仍可在晨报抽屉随时一键手动生成（只读汇总，零自动发信）。
       </div>
     );
   }
@@ -114,6 +147,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
       });
       if (res.ok) {
         hydrateFromTask(res.data.task ?? null);
+        setEditing(false);
         setNotice(active ? '已保存定时晨报计划（只读汇总，零自动发信）' : '已暂停定时晨报计划');
         setNoticeTone('ok');
         store.announce('已更新定时晨报计划');
@@ -159,6 +193,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
       });
       if (res.ok) {
         setTask(null);
+        setEditing(false);
         setNotice('已删除定时晨报计划');
         setNoticeTone('ok');
         store.announce('已删除定时晨报计划');
@@ -171,19 +206,25 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
     }
   };
 
+  const handleOpenSchedules = () => {
+    store.openPeerPanel?.('schedules');
+  };
+
+  const showEditor = !task || editing;
+
   return (
     <section
       className={compact ? 'fmail-schedule-card fmail-schedule-card-compact' : 'fmail-settings-card fmail-schedule-card'}
-      aria-label="定时晨报计划"
+      aria-label="晨报定时设置（联动系统定时任务）"
       data-testid="fmail-briefing-schedule-card"
     >
       <div className="fmail-settings-card-head">
         <div className="fmail-settings-label-col">
           <h3 className="fmail-settings-card-title">
             <IconClock size={15} />
-            <span>定时晨报计划</span>
+            <span>晨报定时设置（联动系统定时任务）</span>
           </h3>
-          <span className="fmail-settings-hint">按时生成近 24 小时正常来信摘要</span>
+          <span className="fmail-settings-hint">按设定时间自动汇总近 24 小时正常来信，生成晨报并投递到指定对话。</span>
         </div>
         <span className="fmail-badge" data-tone="ok">只读汇总 · 零自动发信</span>
       </div>
@@ -192,109 +233,159 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         <div className="fmail-settings-hint">正在读取当前计划…</div>
       ) : (
         <div className="fmail-schedule-controls">
-          <div className="fmail-schedule-row">
-            <label className="fmail-settings-hint" htmlFor={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}>
-              汇总频率
-            </label>
-            <div className="fmail-batch-actions">
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact"
-                data-variant={kind === 'weekly' ? 'primary' : undefined}
-                onClick={() => setKind('weekly')}
-              >
-                按周（工作日）
-              </button>
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact"
-                data-variant={kind === 'daily' ? 'primary' : undefined}
-                onClick={() => setKind('daily')}
-              >
-                每天
-              </button>
-            </div>
-          </div>
-
-          {kind === 'weekly' ? (
-            <div className="fmail-schedule-row">
-              <span className="fmail-settings-hint">运行日</span>
-              <div className="fmail-schedule-days" role="group" aria-label="选择运行日">
-                {WEEKDAY_LABELS.map(({ day, label }) => {
-                  const selected = weekdays.includes(day);
-                  return (
-                    <button
-                      key={day}
-                      type="button"
-                      className="fmail-schedule-day-btn"
-                      data-active={selected ? 'true' : undefined}
-                      aria-pressed={selected}
-                      onClick={() => toggleWeekday(day)}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
+          {task ? (
+            <div className="fmail-schedule-summary" data-testid="fmail-briefing-schedule-summary">
+              <div className="fmail-schedule-summary-row">
+                <span className="fmail-settings-hint">执行计划</span>
+                <span>{formatSchedulePlan(task)}{task.active ? '' : '（已暂停）'}</span>
+              </div>
+              <div className="fmail-schedule-summary-row">
+                <span className="fmail-settings-hint">投递目标</span>
+                <span>{task.targetSessionId ? '每日晨报固定对话' : '新建晨报对话'}</span>
+              </div>
+              <div className="fmail-schedule-summary-row">
+                <span className="fmail-settings-hint">上次运行</span>
+                <span>{formatLastRun(task)}</span>
               </div>
             </div>
           ) : null}
 
-          <div className="fmail-schedule-row">
-            <label className="fmail-settings-hint" htmlFor={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}>
-              触发时间（北京时间）
-            </label>
-            <div className="fmail-batch-actions">
-              <input
-                id={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}
-                type="time"
-                className="fmail-schedule-time-input"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-              />
+          {task ? (
+            <div className="fmail-schedule-actions">
               <button
                 type="button"
                 className="fmail-btn fmail-btn-compact"
-                aria-pressed={active}
-                data-variant={active ? 'primary' : undefined}
-                onClick={() => setActive((prev) => !prev)}
+                data-variant="primary"
+                disabled={busy}
+                onClick={() => void handleRunNow()}
               >
-                {active ? '已启用' : '已暂停'}
+                立即执行
+              </button>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                disabled={busy}
+                onClick={() => setEditing((prev) => !prev)}
+              >
+                {editing ? '收起编辑' : '编辑计划'}
+              </button>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-testid="fmail-open-schedules-btn"
+                onClick={handleOpenSchedules}
+              >
+                前往定时任务管理
               </button>
             </div>
-          </div>
+          ) : null}
 
-          <div className="fmail-schedule-actions">
-            <button
-              type="button"
-              className="fmail-btn fmail-btn-compact"
-              data-variant="primary"
-              disabled={busy}
-              onClick={() => void handleSave()}
-            >
-              {busy ? '保存中…' : (task ? '保存计划' : '创建计划')}
-            </button>
-            {task ? (
-              <>
+          {showEditor ? (
+            <>
+              <div className="fmail-schedule-row">
+                <label className="fmail-settings-hint" htmlFor={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}>
+                  汇总频率
+                </label>
+                <div className="fmail-batch-actions">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant={kind === 'weekly' ? 'primary' : undefined}
+                    onClick={() => setKind('weekly')}
+                  >
+                    按周（工作日）
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant={kind === 'daily' ? 'primary' : undefined}
+                    onClick={() => setKind('daily')}
+                  >
+                    每天
+                  </button>
+                </div>
+              </div>
+
+              {kind === 'weekly' ? (
+                <div className="fmail-schedule-row">
+                  <span className="fmail-settings-hint">运行日</span>
+                  <div className="fmail-schedule-days" role="group" aria-label="选择运行日">
+                    {WEEKDAY_LABELS.map(({ day, label }) => {
+                      const selected = weekdays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          className="fmail-schedule-day-btn"
+                          data-active={selected ? 'true' : undefined}
+                          aria-pressed={selected}
+                          onClick={() => toggleWeekday(day)}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="fmail-schedule-row">
+                <label className="fmail-settings-hint" htmlFor={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}>
+                  触发时间（北京时间）
+                </label>
+                <div className="fmail-batch-actions">
+                  <input
+                    id={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}
+                    type="time"
+                    className="fmail-schedule-time-input"
+                    value={time}
+                    onChange={(e) => setTime(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    aria-pressed={active}
+                    data-variant={active ? 'primary' : undefined}
+                    onClick={() => setActive((prev) => !prev)}
+                  >
+                    {active ? '已启用' : '已暂停'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="fmail-schedule-actions">
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
+                  data-variant="primary"
                   disabled={busy}
-                  onClick={() => void handleRunNow()}
+                  onClick={() => void handleSave()}
                 >
-                  立即执行
+                  {busy ? '保存中…' : (task ? '保存计划' : '创建计划')}
                 </button>
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-compact"
-                  data-variant="danger"
-                  disabled={busy}
-                  onClick={() => void handleDelete()}
-                >
-                  删除计划
-                </button>
-              </>
-            ) : null}
-          </div>
+                {task ? (
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="danger"
+                    disabled={busy}
+                    onClick={() => void handleDelete()}
+                  >
+                    删除计划
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-testid="fmail-open-schedules-btn"
+                    onClick={handleOpenSchedules}
+                  >
+                    前往定时任务管理
+                  </button>
+                )}
+              </div>
+            </>
+          ) : null}
         </div>
       )}
 

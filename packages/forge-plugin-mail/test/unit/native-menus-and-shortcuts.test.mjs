@@ -113,6 +113,10 @@ function createSimulatedShortcutRegistry() {
   return {
     entries,
     register(entry) {
+      assert.equal(typeof entry.label, 'function', `shortcut ${entry.id} label must be a function`);
+      assert.ok(entry.label().length > 0, `shortcut ${entry.id} label must return non-empty text`);
+      assert.ok(Array.isArray(entry.regions), `shortcut ${entry.id} regions must be an array`);
+      assert.ok(Array.isArray(entry.modals), `shortcut ${entry.id} modals must be an array`);
       reserve(entry.id, entry.defaults);
       entries.set(entry.id, entry);
       return () => {
@@ -156,25 +160,27 @@ test('native shortcuts pass simulated DSH ShortcutRegistry matrix with zero conf
   });
   await flush();
 
-  assert.equal(registry.entries.size, 4, 'must register all 4 mail shortcuts');
+  assert.equal(registry.entries.size, 3, 'must register strictly 3 editable cross-panel modifier shortcuts');
   assert.ok(registry.entries.has('forge-mail.open'));
   assert.ok(registry.entries.has('forge-mail.quickOverlay'));
   assert.ok(registry.entries.has('forge-mail.globalSearch'));
-  assert.ok(registry.entries.has('forge-mail.compose'));
+  assert.equal(registry.entries.has('forge-mail.compose'), false, 'panel-scoped bare C stays read-only');
+
+  const openDef = registry.entries.get('forge-mail.open');
+  assert.equal(openDef.resolve({ isComposing: false }).status, 'handled');
+  assert.equal(openDef.resolve({ isComposing: true }).status, 'pass', 'IME composition always passes');
 
   const searchDef = registry.entries.get('forge-mail.globalSearch');
   assert.deepEqual(JSON.parse(JSON.stringify(searchDef.defaults['desktop:macos'].modifiers)), ['primary', 'shift']);
   assert.deepEqual(JSON.parse(JSON.stringify(searchDef.defaults['web:macos'].modifiers)), ['primary', 'alt', 'shift']);
-
-  const composeDef = registry.entries.get('forge-mail.compose');
-  assert.equal(composeDef.defaults['web:macos'], undefined);
-  assert.equal(composeDef.defaults['desktop:linux'], undefined);
-  assert.equal(composeDef.resolve({ isEditing: false }).status, 'pass', 'bare KeyC passes outside forge-mail panel');
-  assert.equal(composeDef.resolve({ isComposing: true }).status, 'pass', 'IME composition always passes');
+  assert.equal(searchDef.resolve({ isComposing: false }).status, 'handled');
 
   const catalog = mod.readMailShortcutCatalog();
-  assert.equal(catalog.length, 4);
+  assert.equal(catalog.length, 3);
   assert.ok(catalog.every((c) => c.label && c.keys && c.scope));
+  const readonlyPanel = mod.readMailPanelReadonlyShortcuts();
+  assert.equal(readonlyPanel.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(readonlyPanel.map((c) => c.keys))), ['C', 'U']);
 
   assert.ok(menuProvider);
   assert.equal(menuProvider.target, 'forge-mail-message');
@@ -252,12 +258,19 @@ test('contextMenus filters spam/unknown/readOnly and exposes nested 交给小原
     hasHtml: false,
     triageState: 'open',
   };
+  // Real DSH contextMenus passes `target.value` directly to `resolve`.
   const actionsClean = menuProvider.resolve({
-    data: { item: cleanItem, readOnly: false, supportsReadState: true },
+    item: cleanItem,
+    readOnly: false,
+    supportsReadState: true,
   });
-  assert.ok(actionsClean.some((a) => a.id === 'toggle_read' && a.label === '标为已读'));
+  assert.ok(actionsClean.some((a) => a.id === 'toggle_read' && a.label === '标为已读' && a.shortcutHint === 'U'));
+  const doneAction = actionsClean.find((a) => a.id === 'toggle_done');
+  assert.ok(doneAction);
+  assert.equal(doneAction.shortcutHint, undefined, 'toggle_done must omit undefined E keycap');
   const handoffGroup = actionsClean.find((a) => a.id === 'handoff_group');
   assert.ok(handoffGroup && Array.isArray(handoffGroup.children) && handoffGroup.children.length === 3);
+  assert.equal(handoffGroup.children[0].badge, '默认');
   handoffGroup.children[0].run();
   assert.deepEqual(dispatched, [{ action: 'handoff_new', id: 'm-clean' }]);
   assert.ok(actionsClean.some((a) => a.id === 'create_todo' && a.separatorBefore === true));
@@ -266,7 +279,7 @@ test('contextMenus filters spam/unknown/readOnly and exposes nested 交给小原
 
   // Without supportsReadState, toggle_read is omitted.
   const actionsNoRead = menuProvider.resolve({
-    data: { item: cleanItem, readOnly: false, supportsReadState: false },
+    value: { item: cleanItem, readOnly: false, supportsReadState: false },
   });
   assert.equal(actionsNoRead.some((a) => a.id === 'toggle_read'), false);
 
@@ -280,7 +293,9 @@ test('contextMenus filters spam/unknown/readOnly and exposes nested 交给小原
 
   // Read-only returns empty list.
   const actionsRo = menuProvider.resolve({
-    data: { item: cleanItem, readOnly: true, supportsReadState: true },
+    item: cleanItem,
+    readOnly: true,
+    supportsReadState: true,
   });
   assert.equal(actionsRo.length, 0);
 
@@ -364,4 +379,49 @@ test('MailList wires onContextMenu and IME-safe Shift+F10/ContextMenu keyboard i
   });
   assert.equal(opened.length, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(opened[1].point)), { x: 16, y: 64 });
+});
+
+test('MailList binds host provideRoot useContextMenu getTriggerProps when supplied', () => {
+  const { react } = fakeReact();
+  const mod = loadClient(react);
+  const capturedTargets = [];
+  const tree = mod.MailList({
+    useContextMenu: () => ({
+      getTriggerProps(targetFactory, handlers) {
+        capturedTargets.push(targetFactory());
+        return { ...handlers, 'data-host-ctx-bound': 'true' };
+      },
+    }),
+    items: [
+      {
+        id: 'm-host',
+        folderId: 'inbox',
+        spamState: 'clean',
+        isRead: true,
+        from: { name: '王静', email: addr('wang') },
+        subject: '宿主右键透传',
+        snippet: '摘要',
+        receivedAt: '2026-12-31T01:00:00.000Z',
+        hasHtml: false,
+      },
+    ],
+    selectedId: 'm-host',
+    loading: false,
+    supportsReadState: true,
+    readOnly: false,
+    onSelect: () => {},
+  });
+
+  assert.equal(capturedTargets.length, 1);
+  assert.equal(capturedTargets[0].kind, 'forge-mail-message');
+  assert.equal(capturedTargets[0].value.item.id, 'm-host');
+  assert.equal(capturedTargets[0].value.supportsReadState, true);
+
+  const findBound = (node) => {
+    if (!node || typeof node !== 'object') return false;
+    if (Array.isArray(node)) return node.some(findBound);
+    if (node.props?.['data-host-ctx-bound'] === 'true') return true;
+    return findBound(node.children);
+  };
+  assert.equal(findBound(tree), true);
 });

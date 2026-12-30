@@ -6,6 +6,7 @@ export const MAIL_CONTEXT_MENU_PROVIDER_ID = 'forge-mail-message-menu';
 export interface MailMenuAction {
   id: string;
   label: string;
+  badge?: string;
   shortcutHint?: string;
   separatorBefore?: boolean;
   run?: () => void;
@@ -26,6 +27,7 @@ export interface MailMenuContext {
  * - Read-only mode exposes zero mutation/handoff entries.
  * - `spam` / `unknown` messages never expose AI handoff, todo, or knowledge entries.
  * - Unread/read toggle is omitted when the transport lacks `supportsReadState`.
+ * - `toggle_done` intentionally omits an `E` keycap because no panel hotkey is bound to `E`.
  */
 export function buildMailMessageMenuActions({
   item,
@@ -48,7 +50,6 @@ export function buildMailMessageMenuActions({
   actions.push({
     id: 'toggle_done',
     label: item.triageState === 'done' ? '恢复待处理' : '标为已完成',
-    shortcutHint: 'E',
     run: () => dispatch('toggle_done', item),
   });
 
@@ -67,6 +68,7 @@ export function buildMailMessageMenuActions({
         {
           id: 'handoff_new',
           label: '在新对话中交给小原',
+          badge: '默认',
           run: () => dispatch('handoff_new', item),
         },
         {
@@ -104,14 +106,17 @@ export function buildMailMessageMenuActions({
   return actions;
 }
 
+export interface HostContextMenuTargetValue {
+  item?: MailListItem;
+  readOnly?: boolean;
+  supportsReadState?: boolean;
+}
+
 export interface HostContextMenuTarget {
   kind?: string;
   target?: string;
-  data?: {
-    item?: MailListItem;
-    readOnly?: boolean;
-    supportsReadState?: boolean;
-  };
+  value?: HostContextMenuTargetValue;
+  data?: HostContextMenuTargetValue;
   item?: MailListItem;
   readOnly?: boolean;
   supportsReadState?: boolean;
@@ -122,13 +127,15 @@ export interface HostContextMenusService {
     id: string;
     target: string;
     order: number;
-    resolve: (target: HostContextMenuTarget) => MailMenuAction[];
+    resolve: (target: HostContextMenuTarget | HostContextMenuTargetValue) => MailMenuAction[];
   }) => (() => void) | void;
   open?: (target: HostContextMenuTarget, point: { x: number; y: number }) => unknown;
 }
 
 /**
  * Register the mail list context menu provider with DSH `contextMenus`.
+ * DSH passes `target.value` directly to `resolve`; this also tolerates
+ * wrapped `{ value }` / `{ data }` payloads from older or simulated callers.
  */
 export function registerMailContextMenuProvider({
   contextMenus,
@@ -144,12 +151,16 @@ export function registerMailContextMenuProvider({
     id: MAIL_CONTEXT_MENU_PROVIDER_ID,
     target: MAIL_MESSAGE_MENU_TARGET,
     order: 10,
-    resolve(target) {
+    resolve(rawTarget) {
       const dispatch = getDispatch();
-      const item = target?.data?.item ?? target?.item;
+      const target = rawTarget as HostContextMenuTarget | undefined;
+      const payload: HostContextMenuTargetValue | undefined = target?.item
+        ? target
+        : (target?.value?.item ? target.value : (target?.data?.item ? target.data : undefined));
+      const item = payload?.item;
       if (!dispatch || !item) return [];
-      const readOnly = Boolean(target?.data?.readOnly ?? target?.readOnly);
-      const supportsReadState = Boolean(target?.data?.supportsReadState ?? target?.supportsReadState);
+      const readOnly = Boolean(payload?.readOnly);
+      const supportsReadState = Boolean(payload?.supportsReadState);
       return buildMailMessageMenuActions({ item, readOnly, supportsReadState, dispatch });
     },
   });

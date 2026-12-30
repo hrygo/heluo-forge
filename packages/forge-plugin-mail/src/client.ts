@@ -43,6 +43,7 @@ import {
   type HostContextMenusService,
 } from './ui/native-context-menu.ts';
 import {
+  readMailPanelReadonlyShortcuts,
   readMailShortcutCatalog,
   registerMailShortcuts,
   type HostShortcutsService,
@@ -1398,8 +1399,7 @@ export function apply(ctx: SlotContext): void {
       try {
         contextMenusRef.open({
           kind: MAIL_MESSAGE_MENU_TARGET,
-          target: MAIL_MESSAGE_MENU_TARGET,
-          data: {
+          value: {
             item,
             readOnly: !access.isConnected,
             supportsReadState: Boolean(snap.bootstrap?.capabilities?.supportsReadState),
@@ -1974,6 +1974,9 @@ export function apply(ctx: SlotContext): void {
 
   function MailMain(props: {
     usePanelInfo?: (selector: (info: { activePanelId: string | null }) => string | null) => string | null;
+    useContextMenu?: () => {
+      getTriggerProps?: (target: unknown, handlers?: Record<string, unknown>) => Record<string, unknown>;
+    };
   }) {
     const activePanelId = typeof props?.usePanelInfo === 'function'
       ? props.usePanelInfo((info) => info.activePanelId)
@@ -1994,6 +1997,7 @@ export function apply(ctx: SlotContext): void {
         store,
         panelActive: active,
         onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
+        useContextMenu: props?.useContextMenu,
       }),
     );
   }
@@ -2464,6 +2468,7 @@ export {
   createMailReferenceTriggerSource,
   mailAuthTurnDefinition,
   mailReferenceUserTextRule,
+  readMailPanelReadonlyShortcuts,
   readMailShortcutCatalog,
   useAnimatedPresence,
   useFixedPopoverStyle,
