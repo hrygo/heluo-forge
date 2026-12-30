@@ -180,22 +180,13 @@ test('forge-devops-workbench CSS adopts host --dsw-* design tokens and reduced-m
   assert.equal(/\n\*\s*\{/u.test(combinedCss), false, 'reduced-motion 规则必须限定在插件类作用域内');
 });
 
-test('forge-devops-workbench client.js keeps Cyber-Long brand stops intact with zero remaining hex/rgba in inline styles and SVG rails', () => {
+test('forge-devops-workbench client.js has zero hardcoded hex/rgba colors across CSS, inline styles, and SVG icons', () => {
   const source = readFileSync(CLIENT_PATH, 'utf8');
 
-  // 品牌玄螭中枢渐变白名单常量（AGENTS.md §1 品牌视觉资产不可破坏红线）
-  for (const brandHex of ['#1D4ED8', '#2563EB', '#00D2FE', '#00F5FF']) {
-    assert.ok(source.includes(brandHex), `玄螭中枢品牌渐变色值应完好保留: ${brandHex}`);
-  }
+  const residualHex = source.match(/#[0-9a-fA-F]{3,8}\b/gu) ?? [];
+  assert.deepEqual(residualHex, [], `client.js 不得残留任何 Hex 硬编码色值: ${residualHex.join(', ')}`);
 
-  const brandBlockRe = /const CYBER_LONG_GRADIENT_STOPS\s*=\s*Object\.freeze\(\[[\s\S]*?\]\);/u;
-  assert.match(source, brandBlockRe, '缺少 CYBER_LONG_GRADIENT_STOPS 白名单常量定义');
-  const sourceWithoutBrandStops = source.replace(brandBlockRe, '');
-
-  const residualHex = sourceWithoutBrandStops.match(/#[0-9a-fA-F]{3,8}\b/gu) ?? [];
-  assert.deepEqual(residualHex, [], `剥离品牌渐变常量后 client.js 不得残留任何 Hex 色值: ${residualHex.join(', ')}`);
-
-  const residualRgba = sourceWithoutBrandStops.match(/rgba?\(/gu) ?? [];
+  const residualRgba = source.match(/rgba?\(/gu) ?? [];
   assert.deepEqual(residualRgba, [], 'client.js 不得残留任何 rgba()/rgb() 硬编码色值');
 
   assert.doesNotMatch(

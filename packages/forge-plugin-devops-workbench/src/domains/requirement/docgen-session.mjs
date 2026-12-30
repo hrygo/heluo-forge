@@ -282,6 +282,12 @@ function normalizeImages(rawImages) {
     const assetId = normalizeText(img.assetId, 64).replace(/[^A-Za-z0-9_-]/gu, '');
     if (!assetId || seen.has(assetId)) continue;
     seen.add(assetId);
+    const rawWidthPct = String(img.widthPct ?? '').trim();
+    const widthPct = /^(?:100|[1-9]\d?)%$/u.test(rawWidthPct) ? rawWidthPct : '';
+    const rawScale = String(img.widthScale ?? '').trim();
+    const widthScale = /^(?:30|50|100)%$/u.test(rawScale) ? rawScale : '';
+    const rawDisplayW = Math.round(Number(img.displayWidthPx) || 0);
+    const displayWidthPx = rawDisplayW >= 24 && rawDisplayW <= 4096 ? rawDisplayW : 0;
     out.push({
       assetId,
       caption: normalizeText(img.caption ?? '', 160),
@@ -289,29 +295,61 @@ function normalizeImages(rawImages) {
       mimeType: normalizeText(img.mimeType ?? 'image/png', 64),
       widthPx: Math.max(0, Number(img.widthPx) || 0),
       heightPx: Math.max(0, Number(img.heightPx) || 0),
+      ...(displayWidthPx ? { displayWidthPx } : {}),
+      ...(widthScale ? { widthScale } : {}),
+      ...(widthPct ? { widthPct } : {}),
     });
   }
   return out;
 }
 
-function normalizeParagraphs(inputParagraphs, inputContent, fallback = []) {
+function trimPreservingFullWidthIndent(raw) {
+  const s = String(raw ?? '').replace(/\0/gu, '').replace(/\r\n/gu, '\n');
+  if (!s.trim()) return '';
+  return s
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return '';
+      return line.replace(/^[ \t]+/u, '').replace(/[ \t\u3000]+$/u, '');
+    })
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
+
+function ensureDefaultChineseIndent(text) {
+  const clean = trimPreservingFullWidthIndent(text);
+  if (!clean) return '';
+  return clean
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return '';
+      if (/^\u3000/u.test(line)) return line;
+      if (/^(?:[-*•·]|(?:\d+[.、)）])|\*\*[^*\n]+\*\*$)/u.test(line)) return line;
+      return `\u3000\u3000${line}`;
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+function normalizeParagraphs(inputParagraphs, inputContent, fallback = [], { applyDefaultIndent = false } = {}) {
+  const fmt = (raw) => (applyDefaultIndent ? ensureDefaultChineseIndent(raw) : trimPreservingFullWidthIndent(raw));
   if (Array.isArray(inputParagraphs)) {
     return inputParagraphs
       .slice(0, 120)
-      .map((p) => String(p ?? '').replace(/\0/gu, '').trim())
+      .map(fmt)
       .filter(Boolean);
   }
   if (typeof inputContent === 'string') {
     return inputContent
       .replace(/\0/gu, '')
       .split(/\r?\n\r?\n+/u)
-      .map((p) => p.trim())
+      .map(fmt)
       .filter(Boolean);
   }
   return Array.isArray(fallback) ? [...fallback] : [];
 }
 
-function normalizeBlocks(rawBlocks) {
+function normalizeBlocks(rawBlocks, { applyDefaultIndent = false } = {}) {
   if (!Array.isArray(rawBlocks)) return [];
   const out = [];
   const seenAssets = new Set();
@@ -319,7 +357,10 @@ function normalizeBlocks(rawBlocks) {
     if (!blk || typeof blk !== 'object') continue;
     const type = String(blk.type ?? '').trim();
     if (type === 'paragraph') {
-      const text = String(blk.text ?? blk.content ?? '').replace(/\0/gu, '').trim();
+      const rawText = String(blk.text ?? blk.content ?? '');
+      const text = applyDefaultIndent
+        ? ensureDefaultChineseIndent(rawText)
+        : trimPreservingFullWidthIndent(rawText);
       if (!text) continue;
       out.push({ type: 'paragraph', text: text.slice(0, 8000) });
       continue;
@@ -345,7 +386,7 @@ function normalizeBlocks(rawBlocks) {
 function buildBlocksFromFields({ paragraphs = [], tables = [], images = [] } = {}) {
   const out = [];
   for (const p of Array.isArray(paragraphs) ? paragraphs : []) {
-    const text = String(p ?? '').replace(/\0/gu, '').trim();
+    const text = trimPreservingFullWidthIndent(p);
     if (text) out.push({ type: 'paragraph', text });
   }
   for (const t of Array.isArray(tables) ? tables : []) {
@@ -379,15 +420,18 @@ function deriveFieldsFromBlocks(blocks) {
         mimeType: blk.mimeType || 'image/png',
         widthPx: Number(blk.widthPx) || 0,
         heightPx: Number(blk.heightPx) || 0,
+        ...(blk.displayWidthPx ? { displayWidthPx: Number(blk.displayWidthPx) } : {}),
+        ...(blk.widthScale ? { widthScale: blk.widthScale } : {}),
+        ...(blk.widthPct ? { widthPct: blk.widthPct } : {}),
       });
     }
   }
   return { paragraphs, tables, images };
 }
 
-function resolveSectionContentFields(input, prev = null, { fallbackGuidance = '' } = {}) {
+function resolveSectionContentFields(input, prev = null, { fallbackGuidance = '', applyDefaultIndent = false } = {}) {
   if (Array.isArray(input?.blocks)) {
-    const blocks = normalizeBlocks(input.blocks);
+    const blocks = normalizeBlocks(input.blocks, { applyDefaultIndent });
     const derived = deriveFieldsFromBlocks(blocks);
     return { blocks, ...derived };
   }
@@ -404,6 +448,7 @@ function resolveSectionContentFields(input, prev = null, { fallbackGuidance = ''
     input?.paragraphs,
     input?.content ?? (input?.guidance !== undefined ? input.guidance : undefined),
     prev?.paragraphs ?? (fallbackGuidance ? [fallbackGuidance] : []),
+    { applyDefaultIndent },
   );
   const tables = input?.tables !== undefined ? normalizeTables(input.tables) : (prev?.tables ?? []);
   const images = input?.images !== undefined ? normalizeImages(input.images) : (prev?.images ?? []);
@@ -544,7 +589,7 @@ function normalizeAnalysisSections(rawSections) {
     seen.add(id);
     const levelRaw = Number(raw.level);
     const level = Number.isInteger(levelRaw) && levelRaw >= 1 && levelRaw <= 5 ? levelRaw : 1;
-    const content = resolveSectionContentFields(raw, null);
+    const content = resolveSectionContentFields(raw, null, { applyDefaultIndent: true });
     const sec = {
       id,
       level,
@@ -645,8 +690,9 @@ function formatSectionPlainText(sec) {
           }
         }
       } else if (blk.type === 'image') {
-        const cap = blk.caption || blk.fileName || blk.assetId;
-        parts.push(`[插图 assetId="${blk.assetId}" caption="${cap}"]`);
+        const rawCap = String(blk.caption ?? '').trim();
+        const cap = rawCap && !/^image\.(?:png|jpe?g|gif|webp)$/iu.test(rawCap) ? rawCap : '文档配图';
+        parts.push(`[插图 assetId="${blk.assetId}" caption="${cap}"（工作台内存资产，非本地磁盘文件，透传 assetId 即可）]`);
       }
     }
     return parts.join('\n\n');
@@ -671,8 +717,9 @@ function formatSectionPlainText(sec) {
   if (Array.isArray(sec?.images)) {
     for (const img of sec.images) {
       if (img?.assetId) {
-        const cap = img.caption || img.fileName || img.assetId;
-        parts.push(`[插图 assetId="${img.assetId}" caption="${cap}"]`);
+        const rawCap = String(img.caption ?? '').trim();
+        const cap = rawCap && !/^image\.(?:png|jpe?g|gif|webp)$/iu.test(rawCap) ? rawCap : '文档配图';
+        parts.push(`[插图 assetId="${img.assetId}" caption="${cap}"（工作台内存资产，非本地磁盘文件，透传 assetId 即可）]`);
       }
     }
   }
@@ -686,9 +733,34 @@ function isDoneSignal(input, stepLabel = '') {
   return /(?:已完成|全部完成|全部同步|请审阅|可点击|轮到你|已就绪)/u.test(lbl);
 }
 
+function isContainerOutlineNode(outline, idx) {
+  if (!Array.isArray(outline) || idx < 0 || idx >= outline.length - 1) return false;
+  const curLevel = Math.max(1, Number(outline[idx]?.level) || 1);
+  const nextLevel = Math.max(1, Number(outline[idx + 1]?.level) || 1);
+  return nextLevel > curLevel;
+}
+
+function isOutlineNodeCompleted(outline, idx, chaptersMap) {
+  const node = outline[idx];
+  if (!node) return false;
+  if (chaptersMap.has(node.id)) return true;
+  if (!isContainerOutlineNode(outline, idx)) return false;
+  const curLevel = Math.max(1, Number(node.level) || 1);
+  let hasLeaf = false;
+  for (let j = idx + 1; j < outline.length; j += 1) {
+    const lvl = Math.max(1, Number(outline[j]?.level) || 1);
+    if (lvl <= curLevel) break;
+    if (!isContainerOutlineNode(outline, j)) {
+      hasLeaf = true;
+      if (!chaptersMap.has(outline[j].id)) return false;
+    }
+  }
+  return hasLeaf;
+}
+
 function computeProgress(session, nowMs) {
   const totalChapters = session.outline.length;
-  const doneCount = session.outline.filter((n) => session.chapters.has(n.id)).length;
+  const doneCount = session.outline.filter((_, i) => isOutlineNodeCompleted(session.outline, i, session.chapters)).length;
   const isAwaitingSend = session.activityState === 'awaiting_send';
   const isIdle = session.activityState === 'idle';
   const elapsedMs = (!isAwaitingSend && session.runStartedAtMs > 0)
@@ -713,31 +785,21 @@ function computeProgress(session, nowMs) {
     percent = 5;
     estimatedRemainingMs = 0;
   } else if (session.phase === 'define') {
-    percent = session.progressHintPercent ?? 10;
+    percent = Math.min(15, Math.max(5, session.progressHintPercent ?? 10));
     estimatedRemainingMs = isAwaitingSend ? 0 : Math.max(15000, remainingChapters * avgChapterMs);
   } else if (session.phase === 'analyze') {
-    percent = session.progressHintPercent ?? (session.analysisReady ? 30 : 20);
+    percent = Math.min(30, Math.max(15, session.progressHintPercent ?? (session.analysisReady ? 30 : 20)));
     estimatedRemainingMs = (isAwaitingSend || isIdle) ? 0 : Math.max(10000, remainingChapters * avgChapterMs);
   } else if (session.phase === 'outline') {
-    percent = session.progressHintPercent ?? (totalChapters > 0 ? 50 : 38);
+    percent = Math.min(50, Math.max(30, session.progressHintPercent ?? (totalChapters > 0 ? 50 : 38)));
     estimatedRemainingMs = (isAwaitingSend || isIdle) ? 0 : remainingChapters * avgChapterMs;
   } else {
-    if (session.landing?.status === 'done') {
+    if (session.landing?.status === 'done' || session.delivery || (totalChapters > 0 && doneCount >= totalChapters)) {
       percent = 100;
-      estimatedRemainingMs = 0;
-    } else if (session.landing?.status === 'running') {
-      const steps = Array.isArray(session.landing.steps) ? session.landing.steps : [];
-      const avgStep = steps.length > 0
-        ? steps.reduce((acc, s) => acc + (Number(s.percent) || 0), 0) / steps.length
-        : 50;
-      percent = Math.min(99, Math.max(92, Math.round(92 + (avgStep / 100) * 7)));
-      estimatedRemainingMs = Math.max(3000, Math.round(((100 - avgStep) / 100) * 20000));
-    } else if (session.delivery) {
-      percent = 95;
       estimatedRemainingMs = 0;
     } else {
       const ratio = totalChapters > 0 ? doneCount / totalChapters : 0;
-      percent = Math.min(92, Math.max(52, Math.round(52 + ratio * 40)));
+      percent = Math.min(99, Math.max(52, Math.round(52 + ratio * 48)));
       estimatedRemainingMs = isAwaitingSend ? 0 : remainingChapters * avgChapterMs;
     }
   }
@@ -765,8 +827,10 @@ function computeProgress(session, nowMs) {
 
 function serializeSession(session, nowMs) {
   const chapters = [];
-  for (const node of session.outline) {
+  for (let i = 0; i < session.outline.length; i += 1) {
+    const node = session.outline[i];
     const ch = session.chapters.get(node.id);
+    const autoDoneContainer = !ch && isOutlineNodeCompleted(session.outline, i, session.chapters);
     chapters.push({
       id: node.id,
       level: node.level,
@@ -774,7 +838,7 @@ function serializeSession(session, nowMs) {
       guidance: node.guidance,
       status: session.activeChapterId === node.id
         ? 'generating'
-        : (ch ? (ch.revisionCount > 0 ? 'revised' : 'done') : 'pending'),
+        : (ch ? (ch.revisionCount > 0 ? 'revised' : 'done') : (autoDoneContainer ? 'done' : 'pending')),
       wordCount: ch ? ch.wordCount : 0,
       revisionCount: ch ? ch.revisionCount : 0,
       durationMs: ch ? ch.durationMs : 0,
@@ -1058,7 +1122,7 @@ export function createDocgenSessionManager({
       `目标文档模板：《${templateDisplayName(session.templateId)}》（templateId: ${session.templateId}）`,
       `文档标题草案：${session.docTitle}`,
       '',
-      '请加载 `dop-req-docgen` 技能，以「大象协同创作」角色按 4 步渐进明晰流程推进，并通过 `forge_workbench_docgen_sync` 小步快跑、实时同步到右侧工作区（sessionId 固定传上方会话标识）：',
+      '请加载 `dop-req-docgen` 技能，按 4 步渐进明晰流程协作推进，并通过 `forge_workbench_docgen_sync` 小步快跑、实时同步到右侧工作区（sessionId 固定传上方会话标识）：',
       '1. 先调用 `forge_workbench_docgen_sync(action="update_progress", phase="analyze")` 汇报动作，再按需检索知识库（`forge_workbench_kb_search` 1-2 次）与参考文档（`forge_workbench_doc_inspect`）；',
       '2. 用 `ask_user_question` 以 1-2 轮高信息密度提问对齐核心业务缺口（边界、客群、量化目标、核算/合规口径）；每完成 1 节需求分析立即调用 `forge_workbench_docgen_sync(action="upsert_analysis_section", sectionId="ana-1"...)` 逐节推到右侧 STEP 2 画布（不要攒齐 4 节再一次传，便于右侧实时渐显与失败重试）；',
       '3. 待我在右侧审阅分析稿、选定模板并点击「形成大纲文档」后，再按一级大章分批调用 `append_outline_nodes`（每次 ≤6 节、单次入参 ≤3000 字，第 1 批传 `replace: true`）输出带编写说明与参考表头的分级大纲（STEP 3）；',
@@ -1169,7 +1233,7 @@ export function createDocgenSessionManager({
     }
     const levelRaw = Number(input.level);
     const level = Number.isInteger(levelRaw) && levelRaw >= 1 && levelRaw <= 5 ? levelRaw : (prev?.level ?? 1);
-    const content = resolveSectionContentFields(input, prev);
+    const content = resolveSectionContentFields(input, prev, { applyDefaultIndent: !input.manualEdit });
     const nextSec = {
       id: prev?.id || sectionId || `ana-${sess.analysisSections.length + 1}-${randomBytes(3).toString('hex')}`,
       level,
@@ -1217,6 +1281,9 @@ export function createDocgenSessionManager({
       mimeType: rawImg.mimeType || meta.mimeType || 'image/png',
       widthPx: rawImg.widthPx || meta.widthPx || 0,
       heightPx: rawImg.heightPx || meta.heightPx || 0,
+      ...(rawImg.displayWidthPx ? { displayWidthPx: Number(rawImg.displayWidthPx) } : {}),
+      ...(rawImg.widthScale ? { widthScale: rawImg.widthScale } : {}),
+      ...(rawImg.widthPct ? { widthPct: rawImg.widthPct } : {}),
     };
   }
 
@@ -1463,7 +1530,7 @@ export function createDocgenSessionManager({
     }
 
     const prev = sess.chapters.get(chapterId);
-    let content = enrichContentImages(sess, resolveSectionContentFields(input, prev));
+    let content = enrichContentImages(sess, resolveSectionContentFields(input, prev, { applyDefaultIndent: !input.manualEdit }));
     // STEP 3 → STEP 4 跨步无损继承：大模型生成初稿时若未显式携带图片或遗漏了大纲节中的用户表格，自动从对应大纲节点保留
     if (!input.manualEdit) {
       const inheritedImages = content.images.length === 0 && Array.isArray(outlineNode.images) && outlineNode.images.length > 0
@@ -1533,7 +1600,7 @@ export function createDocgenSessionManager({
     if (sess.pendingChapterId === chapterId) {
       sess.pendingChapterId = '';
     }
-    const doneCount = sess.outline.filter((n) => sess.chapters.has(n.id)).length;
+    const doneCount = sess.outline.filter((_, i) => isOutlineNodeCompleted(sess.outline, i, sess.chapters)).length;
     if (!input.manualEdit) {
       sess.activityState = (doneCount >= sess.outline.length || isDoneSignal(input, input.stepLabel))
         ? 'idle'
@@ -1633,7 +1700,7 @@ export function createDocgenSessionManager({
       paragraphs: [],
       tables: found.section.tables ?? [],
       images: found.section.images ?? [],
-    });
+    }, { applyDefaultIndent: true });
     if (content.paragraphs.length === 0 && content.tables.length === 0 && content.images.length === 0) {
       throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '候选修订内容不能为空');
     }
@@ -1857,9 +1924,13 @@ export function createDocgenSessionManager({
         '- **必须**按一级大章分批调用 `forge_workbench_docgen_sync(action="append_outline_nodes", phase="outline")`：',
         '  1. 第 1 批传 `replace: true`（清空默认占位）+ 第 1~2 个一级大章及其子节点（≤6 节）；',
         '  2. 后续每批只传 1 个一级大章及其子节点（3~6 节、单次入参 ≤3000 字，不传 `replace`），**最后一批同时传 `done: true`** 告知右侧停止同步动画；每批写完右侧立刻可见，若单批失败可直接重试该批；',
-        '- **大纲粒度控制**：全篇大纲总节点数严格控制在 **18~35 节**（聚焦 `H1~H3` 实质章节，将 4 级细项融合进对应 H3 的编写说明与表格中，严禁拆成 60~100 个极碎节点导致初稿生成过于缓慢），且每批连同该章子节点一次推完，不要留到最后一批回头补前面章节的子节；',
-        '- 大纲须包含清晰编号层级，每节写明精炼清晰的 `guidance`（编写说明），关键章节附带参考示例表头 `tables`（1 行空骨架即可）；',
-        '- 充分吸收我在需求分析稿中手工修改的文字、新增的表格，以及标注了 `[插图 assetId="..."]` 的图片——请将对应 `images: [{ assetId, caption }]` 原样挂接到最匹配的大纲章节中，不得丢失。',
+        '- **大纲粒度控制**：全篇**实质内容节控制在 12~20 节**（含一级大章分组总计 ≤24 节，聚焦 V1.6 业务需求口径，不越界拆写技术接口/数据库实现，不适用章节合并为单节注明「本次不涉及」），且每批连同该章子节点一次推完；',
+        '- **可审阅、可直接修改的实质大纲（严禁空洞方法论与空表壳）**：',
+        '  1. **分组父标题**（下挂子节的一级标题，如「1 业务理解与背景目标」「4 产品范围」）：`guidance` 直接传空字符串 `""`（不写“总纲：三段式展开”这类空话，由子节承载实质内容）；',
+        '  2. **实质子节**：`guidance` / `paragraphs` **严禁只写一句“以表格承载/段落说明其区别”这类空泛写法说明**！必须直接列出 **3–5 条具体可审阅的业务要点（100–220 字）**，写明关键客群、渠道、核心规则、默认值+可配置策略及边界口径，让业务人员能直接核对并原地修改；',
+        '  3. **实质预填表格**：关键章节（基本信息、量化指标、范围边界、功能规则、报表/收费/埋点等）附带的 `tables` **严禁只留空表头或 1 行全空骨架**！必须按已确认需求分析内容预填 **2–4 行具体业务数据行**（如具体产品名、客群、渠道、目标值、默认规则），便于用户在 STEP 3 直接改单元格定口径；',
+        '  4. 禁止在要点中预埋大量 `A-1~A-6` 待确认编号，常规参数直接按行业默认值+可配置策略收敛；',
+        '- 充分吸收我在需求分析稿中手工修改的文字、新增的表格，以及标注了 `[插图 assetId="..."]` 的图片——请将对应 `images: [{ assetId, caption }]` 原样挂接到最匹配的大纲章节中，不得丢失。**注意**：工作台插图托管在隔离资产库中，**严禁调用 `glob`/`pwsh`/`bash`/`read_file` 去本地磁盘或 `.dsh` 目录查找图片文件**，直接透传 `assetId` 即可。',
         '',
         '【已确认的需求分析稿】',
         analysisText || sess.themeSummary,
@@ -1882,14 +1953,18 @@ export function createDocgenSessionManager({
         throw new WorkbenchError(ERROR_CODES.BAD_REQUEST, '请先在「3.构建大纲」生成并确认大纲后再生成文档初稿');
       }
       const outlineText = sess.outline
-        .map((n) => {
+        .map((n, i) => {
+          const isGroup = isContainerOutlineNode(sess.outline, i);
           const desc = formatSectionPlainText({
             blocks: n.blocks,
             paragraphs: n.paragraphs?.length ? n.paragraphs : (n.guidance ? [n.guidance] : []),
             tables: n.tables,
             images: n.images,
           });
-          return `${'#'.repeat(Math.min(4, Math.max(1, n.level || 1)))} ${n.heading} [chapterId: ${n.id}]\n${desc}`;
+          const tag = isGroup
+            ? `[分组父标题，跳过无需调 upsert_chapter 凑导读废话]`
+            : `[chapterId: ${n.id}]`;
+          return `${'#'.repeat(Math.min(4, Math.max(1, n.level || 1)))} ${n.heading} ${tag}${isGroup ? '' : `\n${desc}`}`;
         })
         .join('\n\n')
         .slice(0, 10000);
@@ -1900,13 +1975,15 @@ export function createDocgenSessionManager({
         `文档标题：${sess.docTitle}`,
         `目标模板：《${templateDisplayName(sess.templateId)}》`,
         '',
-        '我已审定右侧 STEP 3 完整大纲与各节编写说明。请严格按以下大纲**逐章渐进生成正式文档初稿**：',
+        '我已审定右侧 STEP 3 完整大纲与各节编写说明。请严格按以下大纲**逐节精炼生成正式业务需求文档初稿**：',
         fuseKb
-          ? '- 结合已检索的企业知识库（EKB）与参考文档口径，确保专业术语、合规及业务口径准确；'
+          ? '- 结合已检索的企业知识库（EKB）与参考文档口径，确保业务术语、合规及业务口径准确；'
           : '- 严格基于当前已确认需求分析与大纲要点撰写；',
-        '- 每开始撰写一章，先调 `forge_workbench_docgen_sync(action="update_progress", phase="draft", activeChapterId="<chapterId>")`；',
-        '- 每写完一章，立即调 `forge_workbench_docgen_sync(action="upsert_chapter", chapterId="<chapterId>", paragraphs=[...], tables=[...], images=[...])` 实时同步至右侧 STEP 4 画布（表格数据按标准 `tables` 数组传入；大纲中已标注 `[插图 assetId="..."]` 的图片与我手工补充的文字/表格请充分吸收参考并在本章 `images`/`blocks` 内完整保留 `assetId`；小步快跑，单章失败仅重试本章，绝不攒多章再调用）；',
-        '- 全章完成后提示我在右侧复核、发起金鱼终审或一键生成 Word 并落库 RDP。',
+        '- **正式业务需求体裁（严禁水话与元叙述）**：直接客观陈述业务规则、操作流程与口径边界；**严禁写“本章旨在 / 为保证开发与验收口径一致，每一功能点包含五要素 / 各节与第 X 章对应 / 在正文中统一以【待补充】标注”等 AI 自我解说套话**；紧贴业务需求定位，不越界写开发技术接口细节；',
+        '- **默认+可配置收敛（消灭满屏待确认）**：频次上限、免打扰时段、渠道降级顺序、留存期限、批处理阈值等常规运营/系统参数，直接写明**合理行业默认值 + 支持参数配置**；**严禁在正文中自创 `(待确认项 A-3)` 编号或堆砌 `【待补充】`**；',
+        '- **跳过分组父标题、省去冗余进度调用**：带 `[分组父标题]` 标记的章节直接跳过，只对带 `[chapterId: ...]` 的实质内容节逐节调用 `forge_workbench_docgen_sync(action="upsert_chapter", chapterId="<chapterId>", paragraphs=[...], tables=[...], images=[...])`（**不要在每节前再重复调用 `update_progress`**，后端会自动推进进度与剩余耗时）；',
+        '- **篇幅精炼（单节 250–450 字或 1 张清晰规则表）**：优先用“简洁要点 + 规则表”替代大段重复散文；大纲中已标注 `[插图 assetId="..."]` 的图片由工作台隔离资产库托管，**严禁调用 `glob`/`pwsh`/`read_file` 查找本地磁盘文件**，在本节 `images`/`blocks` 内保持原样透传 `assetId` 即可；',
+        '- 全章完成后提示我在右侧复核、发起金鱼终审或一键保存至需求平台。',
         '',
         '【已审定大纲】',
         outlineText,
@@ -2230,6 +2307,9 @@ export function createDocgenSessionManager({
         mimeType: meta.mimeType,
         widthPx: meta.widthPx || ref.widthPx || 800,
         heightPx: meta.heightPx || ref.heightPx || 450,
+        ...(ref.displayWidthPx ? { displayWidthPx: Number(ref.displayWidthPx) } : {}),
+        ...(ref.widthScale ? { widthScale: ref.widthScale } : {}),
+        ...(ref.widthPct ? { widthPct: ref.widthPct } : {}),
         caption: normalizeText(ref.caption ?? meta.caption ?? '', 160),
       };
     } catch {

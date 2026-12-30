@@ -352,5 +352,198 @@ export function createRequirementRoutes(service, helpers) {
         return service.landDocgenSessionToRdp(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
       },
     },
+    // --- 智能拆分用户故事 4 步工作区与 UAM 分队/人员联动路由 ---
+    {
+      path: '/requirements/:id/story-split-context',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams, params }) {
+        return service.getStorySplitContext({
+          requirementId: pathParams?.id || '',
+          teamId: params?.get('teamId') || '',
+        });
+      },
+    },
+    {
+      path: '/requirements/:id/req-items',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams, params }) {
+        return service.listRequirementItemsMerged({
+          requirementId: pathParams?.id || '',
+          reqCode: params?.get('reqCode') || '',
+        });
+      },
+    },
+    {
+      path: '/uam/teams',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler() {
+        return service.listUamTeams();
+      },
+    },
+    {
+      path: '/uam/teams/:teamId/users',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams }) {
+        return service.listUamTeamUsers({ teamId: pathParams?.teamId || '' });
+      },
+    },
+    {
+      path: '/uam/members/search',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ params }) {
+        return service.searchUamUsers({
+          search: params?.get('search') || '',
+          pageNum: toIntOrDefault(params?.get('pageNum'), 1, 1, 200),
+          pageSize: toIntOrDefault(params?.get('pageSize'), 20, 1, 50),
+        });
+      },
+    },
+    {
+      path: '/uam/members/:loginCode/teams',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams }) {
+        return service.listUamUserTeams({ loginCode: pathParams?.loginCode || '' });
+      },
+    },
+    {
+      path: '/storygen/sessions',
+      methods: ['GET', 'POST'],
+      allow: 'GET, POST',
+      async handler({ method, rawBody }) {
+        if (method === 'GET') {
+          return service.listStorygenSessions();
+        }
+        return service.createStorygenSession(parseJsonBody(rawBody));
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId',
+      methods: ['GET'],
+      allow: 'GET',
+      async handler({ pathParams, params }) {
+        return service.getStorygenSession(pathParams?.sessionId || 'latest', {
+          sinceSeq: toIntOrDefault(params?.get('sinceSeq'), 0, 0, 100000000),
+        });
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/context',
+      methods: ['PUT', 'POST'],
+      allow: 'PUT',
+      async handler({ pathParams, rawBody }) {
+        return service.updateStorygenContext(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/step-transition',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams, rawBody }) {
+        return service.buildStorygenStepTransition(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/story-action',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams, rawBody }) {
+        return service.buildStorygenStoryAction(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/stories',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams, rawBody }) {
+        return service.addManualStorygenStory(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/stories/:storyKey',
+      methods: ['PUT', 'POST', 'DELETE'],
+      allow: 'PUT, DELETE',
+      async handler({ method, pathParams, rawBody }) {
+        if (method === 'DELETE') {
+          return service.removeStorygenStory(pathParams?.sessionId || 'latest', pathParams?.storyKey || '');
+        }
+        return service.saveManualStorygenStory(
+          pathParams?.sessionId || 'latest',
+          pathParams?.storyKey || '',
+          parseJsonBody(rawBody),
+        );
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/stories/:storyKey/images',
+      methods: ['POST'],
+      allow: 'POST',
+      binaryBody: true,
+      maxBodyBytes: 6 * 1024 * 1024,
+      async handler({ pathParams, params, rawBody }) {
+        return service.addStorygenImage(pathParams?.sessionId || 'latest', pathParams?.storyKey || '', {
+          buffer: rawBody,
+          fileName: params?.get('fileName') || '',
+          caption: params?.get('caption') || '',
+        });
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/stories/:storyKey/images/:imageId',
+      methods: ['DELETE'],
+      allow: 'DELETE',
+      async handler({ pathParams }) {
+        return service.removeStorygenImage(
+          pathParams?.sessionId || 'latest',
+          pathParams?.storyKey || '',
+          pathParams?.imageId || '',
+        );
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/batch-assign',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams, rawBody }) {
+        return service.batchAssignStorygenSchedule(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/revisions/:storyKey/apply',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams }) {
+        return service.applyStorygenRevision(pathParams?.sessionId || 'latest', pathParams?.storyKey || '');
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/revisions/:storyKey/dismiss',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams }) {
+        return service.dismissStorygenRevision(pathParams?.sessionId || 'latest', pathParams?.storyKey || '');
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/precheck',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams }) {
+        return service.precheckStorygenSession(pathParams?.sessionId || 'latest');
+      },
+    },
+    {
+      path: '/storygen/sessions/:sessionId/commit',
+      methods: ['POST'],
+      allow: 'POST',
+      async handler({ pathParams, rawBody }) {
+        return service.commitStorygenSession(pathParams?.sessionId || 'latest', parseJsonBody(rawBody));
+      },
+    },
   ];
 }

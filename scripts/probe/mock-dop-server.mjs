@@ -17,6 +17,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { buildMinimalDocxBuffer } from '../../packages/forge-plugin-devops-workbench/src/domains/requirement/ooxml.mjs';
+import { buildMinimalOle2DocBuffer } from '../../packages/forge-plugin-devops-workbench/src/domains/requirement/doc-ole2.mjs';
 
 const DEFAULT_PORT = 5610;
 const DEFAULT_TOKENS = Object.freeze(['mock-dop-token']);
@@ -540,8 +541,6 @@ const KB_STATUS_BY_CODE = Object.freeze({
   '4': '上架失败',
 });
 
-const OLE2_MAGIC_PREFIX = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
-
 function buildSampleDocxForDocId(docId) {
   if (docId === 'ID-MOCK-7593') {
     const specFile = join(WORKBENCH_TEMPLATES_DIR, 'business-req-v1.6.template.json');
@@ -650,6 +649,113 @@ export function createMockDopServer(options = {}) {
   const exchangedDopTokens = new Set();
   /** 内存模拟 RDP 提出状态机（docId -> 1002234 未提出 / 1002235 已提出 / 1002236 审批通过）。 */
   const oaRaiseState = new Map();
+  /** 内存模拟通过 PUT /asd/api/team/:teamId/story 新建的用户故事（requirementId -> StoryInfo[]）。 */
+  const createdMockStoriesByReq = new Map();
+  /** 内存模拟新建故事时关联的需求条目（reqItemId -> { storyId, storyCode, storyName }）。 */
+  const linkedMockReqItemMap = new Map();
+  /** 内存模拟 POST /uam/api/tempFile 上传的临时图片（fileName -> { buf, contentType }）。 */
+  const uploadedMockTempFiles = new Map();
+  let mockStorySeq = 2001;
+
+  const MOCK_UAM_TEAMS = [
+    { id: '10101', name: '示例分队1（研发一组）', parent: { id: 'grp-1', name: '平台研发组' }, archived: 0 },
+    { id: '10102', name: '示例分队2（数据治理组）', parent: { id: 'grp-1', name: '平台研发组' }, archived: 0 },
+    { id: '10103', name: '示例分队3（运营协同组）', parent: { id: 'grp-2', name: '业务产品组' }, archived: 0 },
+  ];
+
+  const MOCK_UAM_USERS = [
+    { loginCode: '000001', name: '示例用户000001', type: { id: 'employee', name: '正式员工' }, secondOrg: { code: 'ORG01', name: '示例研发部门1' }, teamIds: ['10101', '10102'] },
+    { loginCode: '000002', name: '示例开发经理A', type: { id: 'employee', name: '正式员工' }, secondOrg: { code: 'ORG01', name: '示例研发部门1' }, teamIds: ['10101'] },
+    { loginCode: '000003', name: '示例开发经理B', type: { id: 'employee', name: '正式员工' }, secondOrg: { code: 'ORG02', name: '示例数据部门2' }, teamIds: ['10102'] },
+    { loginCode: '000004', name: '示例开发经理C', type: { id: 'employee', name: '正式员工' }, secondOrg: { code: 'ORG03', name: '示例协同部门3' }, teamIds: ['10103'] },
+  ];
+
+  const MOCK_STORY_OPTIONS = {
+    storyCategoryList: [
+      { id: 'requirement', name: '需求类' },
+      { id: 'production_defect', name: '生产缺陷类' },
+      { id: 'pre_production_defect', name: '准生产缺陷类' },
+      { id: 'production_event', name: '生产事件类' },
+      { id: 'production_problem', name: '生产问题类' },
+      { id: 'security_loophole', name: '安全漏洞类' },
+    ],
+    storyProgressStateList: [
+      { id: 'normal', name: '正常' },
+      { id: 'pause', name: '暂停' },
+      { id: 'terminate', name: '终止' },
+    ],
+    storyRollbackStateList: [
+      { id: 'no_require_rollback', name: '无需回退' },
+      { id: 'rollback_success', name: '回退完毕' },
+    ],
+  };
+
+  const MOCK_ISSUE_PRIORITIES = [
+    { id: 'highest', name: '极高' },
+    { id: 'high', name: '高' },
+    { id: 'medium', name: '中' },
+    { id: 'low', name: '低' },
+    { id: 'lowest', name: '极低' },
+  ];
+
+  // REQ-MOCK-1009 附带 5 条 RDP 需求条目（2 条已关联历史故事 + 3 条未关联），其余需求无条目用于测试补拆模式
+  const MOCK_REQ_ITEMS_1009 = [
+    {
+      iid: '7454000000000001001',
+      initid: '7454000000000000001',
+      code: 'ART-MOCK-0001',
+      docartname: '报表多维度筛选与导出任务提交',
+      docartver: '0.1.0',
+      docver: '0.2.0',
+      docname: '示例业务需求说明书_1009',
+      initialLinked: { storyId: 'STORY-MOCK-EXIST-1', storyCode: 'US-MOCK-1001', storyName: '报表基础查询与筛选入口' },
+      html: '<p>功能说明：支持按部门、日期区间与指标类型多维度筛选业务汇总数据，点击导出生成同步或异步任务。</p><p>约束：单次回溯不超过 90 天，超 5 万条记录自动转异步打包并发送站内通知。</p>',
+    },
+    {
+      iid: '7454000000000001002',
+      initid: '7454000000000000002',
+      code: 'ART-MOCK-0002',
+      docartname: '导出任务状态追踪与结果下载',
+      docartver: '0.1.0',
+      docver: '0.2.0',
+      docname: '示例业务需求说明书_1009',
+      initialLinked: { storyId: 'STORY-MOCK-EXIST-2', storyCode: 'US-MOCK-1002', storyName: '异步导出任务队列与下载中心' },
+      html: '<p>功能说明：在任务中心展示最近 7 天导出任务进度（排队中/生成中/已完成/失败），支持失败重试与文件下载。</p>',
+    },
+    {
+      iid: '7454000000000001003',
+      initid: '7454000000000000003',
+      code: 'ART-MOCK-0003',
+      docartname: '日终指标差异阈值双轨规则配置',
+      docartver: '0.1.0',
+      docver: '0.2.0',
+      docname: '示例业务需求说明书_1009',
+      initialLinked: null,
+      html: '<p>功能说明：允许运营人员针对不同指标维护固定阈值与浮动比率双轨告警规则，支持启用/停用与生效日期控制。</p><p>边界规则：同一指标同一生效日仅允许存在一条有效规则，浮动比率范围 0.1%~100%。</p>',
+    },
+    {
+      iid: '7454000000000001004',
+      initid: '7454000000000000004',
+      code: 'ART-MOCK-0004',
+      docartname: '多渠道告警推送与重跑去重机制',
+      docartver: '0.1.0',
+      docver: '0.2.0',
+      docname: '示例业务需求说明书_1009',
+      initialLinked: null,
+      html: '<p>功能说明：指标触发阈值后按配置向责任人推送站内信与邮件通知；日终批量重跑时按「指标+告警日」维度去重，避免重复轰炸。</p>',
+    },
+    {
+      iid: '7454000000000001005',
+      initid: '7454000000000000005',
+      code: 'ART-MOCK-0005',
+      docartname: '导出与告警操作全链路审计留痕',
+      docartver: '0.1.0',
+      docver: '0.2.0',
+      docname: '示例业务需求说明书_1009',
+      initialLinked: null,
+      html: '<p>功能说明：记录导出申请、文件下载、阈值变更及告警触达的完整审计日志（操作人、时间、筛选参数、结果状态），支持按权限检索。</p>',
+    },
+  ];
   const extraOaDocsEnabled = process.env.MOCK_DOP_EXTRA_OA_DOCS === '1';
   const EXTRA_OA_MOCK_DOCS = [
     {
@@ -1135,8 +1241,41 @@ export function createMockDopServer(options = {}) {
     if (req.method === 'GET' && pathname === '/uam/api/user/myProfile') {
       return sendJson(res, 200, getFixture('uam_myProfile.json'));
     }
-    if (req.method === 'GET' && (pathname === '/uam/api/team/list' || pathname === '/uam/api/group/list')) {
+    if (req.method === 'GET' && pathname === '/uam/api/team/list') {
+      if (emptyScenario || !searchParams.has('archived')) return sendJson(res, 200, []);
+      return sendJson(res, 200, clone(MOCK_UAM_TEAMS));
+    }
+    if (req.method === 'GET' && pathname === '/uam/api/group/list') {
       return sendJson(res, 200, []);
+    }
+    if (req.method === 'GET' && /^\/uam\/api\/team\/([^/]+)\/user\/list$/u.test(pathname)) {
+      const m = /^\/uam\/api\/team\/([^/]+)\/user\/list$/u.exec(pathname);
+      const teamId = decodeURIComponent(m[1]);
+      if (emptyScenario) return sendJson(res, 200, []);
+      const members = MOCK_UAM_USERS.filter((u) => u.teamIds.includes(teamId));
+      return sendJson(res, 200, clone(members.length > 0 ? members : MOCK_UAM_USERS.slice(0, 2)));
+    }
+    if (req.method === 'GET' && pathname === '/uam/api/user/query') {
+      const kw = String(searchParams.get('search') ?? '').trim().toLowerCase();
+      const items = kw
+        ? MOCK_UAM_USERS.filter((u) => u.name.toLowerCase().includes(kw) || u.loginCode.toLowerCase().includes(kw))
+        : MOCK_UAM_USERS;
+      return sendJson(res, 200, {
+        items: clone(items),
+        pageNum: 1,
+        pageSize: 20,
+        totalItems: items.length,
+        totalPages: 1,
+      });
+    }
+    if (req.method === 'GET' && /^\/uam\/api\/user\/([^/]+)\/team\/list$/u.test(pathname)) {
+      const m = /^\/uam\/api\/user\/([^/]+)\/team\/list$/u.exec(pathname);
+      const loginCode = decodeURIComponent(m[1]);
+      const user = MOCK_UAM_USERS.find((u) => u.loginCode === loginCode);
+      const list = user
+        ? MOCK_UAM_TEAMS.filter((t) => user.teamIds.includes(t.id))
+        : MOCK_UAM_TEAMS.slice(0, 1);
+      return sendJson(res, 200, clone(list));
     }
 
     // --- Domain: overview（待处理流程 5-tab + 辅助接口，保留历史兼容接口） ---
@@ -1170,6 +1309,29 @@ export function createMockDopServer(options = {}) {
         payload = getFixture('dev/story_kpi_all.json');
       } else {
         payload = getFixture('myIssue_list.json');
+        // 合并本进程通过 STEP 4 新建的模拟用户故事，并将 totalItems 与实际列表对齐（避免页签数字与下方条数脱节）
+        const baseItems = Array.isArray(payload.items) ? payload.items : [];
+        const dynamicAll = [];
+        for (const list of createdMockStoriesByReq.values()) {
+          for (const st of list) {
+            dynamicAll.push({
+              id: st.id,
+              code: st.code,
+              summary: st.summary,
+              state: st.state || { id: 'created', name: '新建' },
+              assignee: st.manager || { loginCode: '000001', name: '示例用户1' },
+              manager: st.manager || { loginCode: '000001', name: '示例用户1' },
+              planOnlineDate: st.planOnlineDate ? `${st.planOnlineDate} 00:00:00` : null,
+              scheduleDelay: 0,
+              releaseDelay: 0,
+              type: { id: 'main_story', name: '主办故事' },
+            });
+          }
+        }
+        const merged = [...dynamicAll, ...baseItems];
+        payload.items = merged;
+        payload.totalItems = merged.length;
+        payload.totalPages = merged.length > 0 ? 1 : 0;
       }
       if (emptyScenario) {
         payload.items = [];
@@ -1402,6 +1564,10 @@ export function createMockDopServer(options = {}) {
             String(item.requirementName ?? '').toLowerCase().includes(search),
         );
         payload.totalItems = payload.items.length;
+        payload.totalPages = payload.items.length > 0 ? 1 : 0;
+      } else if (Array.isArray(payload.items)) {
+        payload.totalItems = payload.items.length;
+        payload.totalPages = payload.items.length > 0 ? 1 : 0;
       }
       return sendJson(res, 200, payload);
     }
@@ -1474,6 +1640,181 @@ export function createMockDopServer(options = {}) {
       });
     }
 
+    if (req.method === 'POST' && pathname === '/uam/api/tempFile') {
+      const rawBuf = await readBodyBuffer(req, 6 * 1024 * 1024);
+      const id = `mock-img-${randomBytes(4).toString('hex')}.png`;
+      uploadedMockTempFiles.set(id, { buf: rawBuf, contentType: 'image/png' });
+      return sendJson(res, 200, {
+        filePath: `/uam/api/tempFile/${id}`,
+        fileName: id,
+        size: rawBuf.length,
+      });
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/uam/api/tempFile/')) {
+      const id = decodeURIComponent(pathname.slice('/uam/api/tempFile/'.length));
+      const hit = uploadedMockTempFiles.get(id);
+      if (!hit) {
+        return sendJson(res, 404, { error: 'Not Found', message: '临时图片不存在' });
+      }
+      return sendBinary(res, 200, hit.buf, { 'content-type': hit.contentType });
+    }
+
+    if (req.method === 'GET' && pathname === '/asd/api/story/options') {
+      return sendJson(res, 200, clone(MOCK_STORY_OPTIONS));
+    }
+
+    if (req.method === 'GET' && pathname === '/asd/api/issue/priority/all') {
+      return sendJson(res, 200, clone(MOCK_ISSUE_PRIORITIES));
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/requirement\/([^/]+)\/team\/([^/]+)\/control$/u.test(pathname)) {
+      const m = /^\/asd\/api\/requirement\/([^/]+)\/team\/([^/]+)\/control$/u.exec(pathname);
+      const reqId = decodeURIComponent(m[1]);
+      if (reqId === 'NOPE') {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '所选需求不存在', status: 400 });
+      }
+      return sendJson(res, 200, { ok: true, allowed: true });
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/team\/([^/]+)\/story\/default$/u.test(pathname)) {
+      const m = /^\/asd\/api\/team\/([^/]+)\/story\/default$/u.exec(pathname);
+      const teamId = decodeURIComponent(m[1]);
+      const team = MOCK_UAM_TEAMS.find((t) => t.id === teamId) || MOCK_UAM_TEAMS[0];
+      const mgr = MOCK_UAM_USERS.find((u) => u.teamIds.includes(team.id)) || MOCK_UAM_USERS[0];
+      return sendJson(res, 200, {
+        team: { ...clone(team), managerUser: clone(mgr) },
+        type: { id: 'main_story', name: '主办故事' },
+        createUser: clone(MOCK_UAM_USERS[0]),
+        assistanceStories: [],
+        reqItems: [],
+      });
+    }
+
+    if (req.method === 'PUT' && /^\/asd\/api\/team\/([^/]+)\/story$/u.test(pathname)) {
+      const m = /^\/asd\/api\/team\/([^/]+)\/story$/u.exec(pathname);
+      const teamId = decodeURIComponent(m[1]);
+      const raw = await readBody(req);
+      const body = parseJsonSafe(raw);
+      if (!body || typeof body !== 'object') {
+        return sendJson(res, 400, { path: pathname, error: 'Bad Request', message: '请求体必须为 JSON 对象', status: 400 });
+      }
+      const reqId = String(body.requirement?.id ?? '').trim();
+      const summary = String(body.summary ?? '').trim();
+      const descPlain = String(body.description ?? '').replace(/<[^>]+>/gu, '').replace(/详细规则：|界面设计：|\s+/gu, '');
+      if (!reqId) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '需求不能为空', status: 400 });
+      }
+      if (!summary) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '用户故事名称不能为空', status: 400 });
+      }
+      if (summary.length > 500) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '用户故事名称不能超过500个字符', status: 400 });
+      }
+      if (!descPlain) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '用户故事描述【AC】不能为空', status: 400 });
+      }
+      const mgrCode = String(body.manager?.loginCode ?? '').trim();
+      if (!mgrCode) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '主办开发经理不能为空', status: 400 });
+      }
+      if (body.planOnlineDate) {
+        const d = new Date();
+        const todayIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        if (String(body.planOnlineDate).slice(0, 10) < todayIso) {
+          return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '计划上线时间不能早于当前时间', status: 400 });
+        }
+      }
+      const existingFixture = getFixture('asd_requirement_stories_paged.json');
+      const baseStories = Array.isArray(existingFixture?.data?.items)
+        ? existingFixture.data.items
+        : (Array.isArray(existingFixture?.items) ? existingFixture.items : []);
+      const addedList = createdMockStoriesByReq.get(reqId) || [];
+      if ([...baseStories, ...addedList].some((s) => String(s?.summary ?? '').trim().toLowerCase() === summary.toLowerCase())) {
+        return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '需求下存在相同的用户故事名称', status: 400 });
+      }
+      const seenAssist = new Set();
+      for (const as of Array.isArray(body.assistanceStories) ? body.assistanceStories : []) {
+        const aTeamId = String(as?.team?.id ?? '').trim();
+        const aMgrCode = String(as?.manager?.loginCode ?? '').trim();
+        if (!aTeamId || !aMgrCode) {
+          return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '辅办分队及开发经理不能为空', status: 400 });
+        }
+        if (aTeamId === teamId) {
+          return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '主办与辅办不能存在相同的分队', status: 400 });
+        }
+        if (seenAssist.has(aTeamId)) {
+          return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '同一分队无法创建相同的辅办故事', status: 400 });
+        }
+        seenAssist.add(aTeamId);
+      }
+
+      const seq = mockStorySeq++;
+      const createdId = `STORY-MOCK-${seq}`;
+      const createdCode = `US-MOCK-${seq}`;
+      const teamObj = MOCK_UAM_TEAMS.find((t) => t.id === teamId) || { id: teamId, name: body.team?.name || teamId };
+      const mgrObj = MOCK_UAM_USERS.find((u) => u.loginCode === mgrCode) || { loginCode: mgrCode, name: body.manager?.name || mgrCode };
+      const createdStory = {
+        id: createdId,
+        code: createdCode,
+        summary,
+        description: body.description,
+        descAsA: body.descAsA || '',
+        descIWant: body.descIWant || '',
+        descSoThat: body.descSoThat || '',
+        planOnlineDate: body.planOnlineDate || null,
+        team: clone(teamObj),
+        manager: clone(mgrObj),
+        state: { id: 'wait_analysis', name: '待分析' },
+        requirement: { id: reqId, no: body.requirement?.no || '' },
+        assistanceStories: Array.isArray(body.assistanceStories) ? clone(body.assistanceStories) : [],
+        reqItems: Array.isArray(body.reqItems) ? clone(body.reqItems) : [],
+      };
+      addedList.unshift(createdStory);
+      createdMockStoriesByReq.set(reqId, addedList);
+      for (const ri of createdStory.reqItems) {
+        if (ri?.id) {
+          linkedMockReqItemMap.set(String(ri.id), { storyId: createdId, storyCode: createdCode, storyName: summary });
+        }
+      }
+      return sendJson(res, 200, createdStory);
+    }
+
+    if (req.method === 'GET' && /^\/asd\/api\/requirement\/([^/]+)\/req-items\/latest-versions\/query$/u.test(pathname)) {
+      const m = /^\/asd\/api\/requirement\/([^/]+)\/req-items\/latest-versions\/query$/u.exec(pathname);
+      const reqId = decodeURIComponent(m[1]);
+      const detail = resolveRequirementDetail(reqId);
+      const reqNo = String(detail?.no ?? reqId).trim();
+      if (emptyScenario || (reqNo !== 'REQ-MOCK-1009' && reqId !== 'REQ-MOCK-1009')) {
+        return sendJson(res, 200, { items: [], pageNum: 1, pageSize: 100, totalItems: 0, totalPages: 0 });
+      }
+      const items = MOCK_REQ_ITEMS_1009
+        .map((it) => {
+          const dynLink = linkedMockReqItemMap.get(it.iid);
+          const link = dynLink || it.initialLinked;
+          if (!link) return null;
+          return {
+            id: it.iid,
+            initId: it.initid,
+            code: it.code,
+            name: it.docartname,
+            version: it.docartver,
+            storyId: link.storyId,
+            storyCode: link.storyCode,
+            storyName: link.storyName,
+            latestVersion: true,
+          };
+        })
+        .filter(Boolean);
+      return sendJson(res, 200, {
+        items,
+        pageNum: 1,
+        pageSize: 100,
+        totalItems: items.length,
+        totalPages: items.length > 0 ? 1 : 0,
+      });
+    }
+
     if (req.method === 'GET' && pathname === '/asd/api/story/reqItem/query') {
       return sendJson(res, 200, getFixture('asd_story_reqItem_query.json'));
     }
@@ -1485,8 +1826,17 @@ export function createMockDopServer(options = {}) {
         return sendJson(res, 400, { path: pathname, error: 'Common Exception', message: '数据不存在', status: 400 });
       }
       const payload = getFixture('asd_requirement_stories_paged.json');
+      const createdList = createdMockStoriesByReq.get(id) || [];
       if (emptyScenario && payload.data) {
         payload.data.items = [];
+      } else if (createdList.length > 0) {
+        if (Array.isArray(payload.data?.items)) {
+          payload.data.items = [...clone(createdList), ...payload.data.items];
+          payload.data.totalItems = payload.data.items.length;
+        } else if (Array.isArray(payload.items)) {
+          payload.items = [...clone(createdList), ...payload.items];
+          payload.totalItems = payload.items.length;
+        }
       }
       return sendJson(res, 200, payload);
     }
@@ -1528,7 +1878,16 @@ export function createMockDopServer(options = {}) {
       }
       const encodedName = encodeURIComponent(matched.fileName);
       if (matched.fileName.toLowerCase().endsWith('.doc')) {
-        const docBuf = Buffer.concat([OLE2_MAGIC_PREFIX, Buffer.from('MOCK-LEGACY-DOC-CONTENT', 'utf8'), Buffer.alloc(512)]);
+        const docBuf = buildMinimalOle2DocBuffer({
+          title: '一、历史方案说明与业务规则基线',
+          paragraphs: [
+            '1.1 核心背景与现状约束',
+            '本附件为老旧 Word 97-2003 (.doc) 历史方案归档，记录既有日终批处理与业务状态变更的核心约束。',
+            '1.2 关键业务规则与边界',
+            '业务状态变更前须校验当前阶段检查点与审批结论，挂起状态需记录原因并支持运营手动恢复；失败重试上限默认 3 次且支持按环境配置。',
+            '指标项\x07默认策略\x07说明\x07\x07报表导出历史回溯\x0790天（可配）\x07同步导出上限 5 万行\x07\x07告警推送重试\x073次固定间隔\x07失败落审计表\x07\x07',
+          ],
+        });
         return sendBinary(res, 200, docBuf, {
           'content-type': 'application/msword;charset=UTF-8',
           'content-disposition': `attachment;filename=${encodedName}`,
@@ -1540,7 +1899,11 @@ export function createMockDopServer(options = {}) {
           { level: 1, text: '接口字段补充说明' },
           { level: 2, text: '请求与响应口径' },
         ],
-        paragraphs: ['本文件为原效需求 .docx 附件挡板合成流。'],
+        paragraphs: [
+          '1、日终报表导出规则：支持按部门、日期区间（最长回溯 90 天）与指标类型导出 CSV/Excel 报表；单次超过 5 万行自动转异步任务并发送站内下载通知。',
+          '2、异常预警规则：支持针对每个核心指标配置固定阈值与浮动比率双轨规则，浮动比率允许范围 0.1%~100%，同一指标同一生效日仅允许存在一条有效规则。',
+          '3、推送与审计留痕：命中阈值后向责任人推送站内信与邮件，重跑按「指标+告警日」去重；全部导出、阈值变更与告警触达写入审计日志。',
+        ],
       });
       return sendBinary(res, 200, docxBuf, {
         'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -2577,6 +2940,54 @@ export function createMockDopServer(options = {}) {
       return sendJson(res, 200, getFixture('rmp_listRelDocByReqCode.json'));
     }
 
+    if (req.method === 'POST' && pathname === '/rdp/vpgatway/vrmprovider/rms/api/listAllVerArts') {
+      const body = parseJsonSafe(await readBody(req)) || {};
+      const reqCode = String(body.reqCode ?? '').trim();
+      const currentPage = Number(body.currentPage ?? 1) || 1;
+      const numPerPage = Number(body.numPerPage ?? 10) || 10;
+      const quickSearch = String(body.quickSearch ?? '').trim().toLowerCase();
+      if (emptyScenario || reqCode !== 'REQ-MOCK-1009') {
+        return sendJson(res, 200, {
+          infocode: 'VP000000',
+          status: 200,
+          data: { currentPage, numPerPage, totalPages: 0, totalRows: 0, resultList: [] },
+        });
+      }
+      const filtered = quickSearch
+        ? MOCK_REQ_ITEMS_1009.filter((it) => it.docartname.toLowerCase().includes(quickSearch) || it.code.toLowerCase().includes(quickSearch))
+        : MOCK_REQ_ITEMS_1009;
+      const totalPages = Math.max(1, Math.ceil(filtered.length / numPerPage));
+      if (currentPage > totalPages) {
+        // 仿真真实 RDP 越界页返回 500 VP300500
+        return sendJson(res, 500, {
+          infocode: 'VP300500',
+          status: 500,
+          msg: '服务端调用异常，请与系统管理员联系！',
+          data: null,
+        });
+      }
+      const slice = filtered.slice((currentPage - 1) * numPerPage, currentPage * numPerPage);
+      return sendJson(res, 200, {
+        infocode: 'VP000000',
+        status: 200,
+        data: {
+          currentPage,
+          numPerPage,
+          totalPages,
+          totalRows: filtered.length,
+          resultList: slice.map((it) => ({
+            code: it.code,
+            docartname: it.docartname,
+            docartver: it.docartver,
+            docver: it.docver,
+            iid: it.iid,
+            initid: it.initid,
+            docname: it.docname,
+          })),
+        },
+      });
+    }
+
     if (
       req.method === 'POST' &&
       (pathname === '/rdp/vpgatway/vrmprovider/vrm/docArt/getOutlineTree' ||
@@ -2628,6 +3039,14 @@ export function createMockDopServer(options = {}) {
     if (req.method === 'GET' && pathname === '/rdp/vpgatway/vrmprovider/vrm/docArt/getTabContent') {
       const payload = getFixture('rmp_getTabContent.json');
       const iid = searchParams.get('iid') ?? '';
+      const matchedReqItem = MOCK_REQ_ITEMS_1009.find((it) => it.iid === iid);
+      if (matchedReqItem && payload.data) {
+        payload.data.iid = matchedReqItem.iid;
+        payload.data.sname = matchedReqItem.docartname;
+        payload.data.sbus_version = matchedReqItem.docartver;
+        payload.data.html = matchedReqItem.html;
+        return sendJson(res, 200, payload);
+      }
       const matchedExtra = Object.values(EXTRA_OA_DOC_CONTENT)
         .flat()
         .find((sec) => sec.iid === iid);

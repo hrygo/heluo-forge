@@ -25,11 +25,13 @@ import {
 import {
   BUNDLED_SKILL_RANK,
   DEFAULT_SKILLS_ROOT,
-  loadReqClarifySkill,
+  DOP_REQ_DOCGEN_SKILL_NAME,
+  DOP_STORY_SPLIT_SKILL_NAME,
+  loadDocgenSkill,
+  loadStorySplitSkill,
   parseSkillFrontmatter,
-  registerReqClarifySkill,
+  registerDocgenSkill,
   REQ_CLARIFY_PROVIDER_NAME,
-  REQ_CLARIFY_SKILL_NAME,
 } from '../src/domains/requirement/req-clarify-skill.mjs';
 import {
   createTemplateStore,
@@ -356,27 +358,28 @@ test('doc-renderer & ooxml: 保留母版样式/封面/编号/表格配色并确�
   void renderDocxFromTemplate;
 });
 
-test('req-clarify-skill: loads bundled SKILL.md, rejects broken frontmatter, registers idempotently, and degrades cleanly', async () => {
-  const loaded = loadReqClarifySkill({ skillsRoot: DEFAULT_SKILLS_ROOT });
-  assert.equal(loaded.name, REQ_CLARIFY_SKILL_NAME);
-  assert.ok(loaded.description.length > 20);
-  assert.equal(loaded.resourceBase.kind, 'directory');
-  assert.equal(existsSync(join(loaded.resourceBase.path, 'references', 'clarification-protocol.md')), true);
-  assert.equal(existsSync(join(loaded.resourceBase.path, 'references', 'v16-writing-guide.md')), true);
-  assert.equal(existsSync(join(loaded.resourceBase.path, 'references', 'tpl-business-req-v1.6.md')), true);
-  assert.equal(existsSync(join(loaded.resourceBase.path, 'references', 'tpl-business-req-initiation-v1.6.md')), true);
-  assert.ok(loaded.body.includes('forge_workbench_kb_search'));
-  assert.ok(loaded.body.includes('forge_workbench_doc_render'));
+test('bundled skills: loads dop-req-docgen & dop-story-split with L3 references, rejects broken frontmatter, registers idempotently, and degrades cleanly', async () => {
+  const docgenSkill = loadDocgenSkill({ skillsRoot: DEFAULT_SKILLS_ROOT });
+  const storySkill = loadStorySplitSkill({ skillsRoot: DEFAULT_SKILLS_ROOT });
+  assert.equal(docgenSkill.name, DOP_REQ_DOCGEN_SKILL_NAME);
+  assert.equal(storySkill.name, DOP_STORY_SPLIT_SKILL_NAME);
+  assert.ok(docgenSkill.description.length > 20 && storySkill.description.length > 20);
+  assert.equal(docgenSkill.resourceBase.kind, 'directory');
+  assert.equal(existsSync(join(docgenSkill.resourceBase.path, 'references', 'sync-contract.md')), true);
+  assert.equal(existsSync(join(storySkill.resourceBase.path, 'references', 'sync-contract.md')), true);
+  assert.ok(docgenSkill.body.includes('forge_workbench_docgen_sync'));
+  assert.ok(storySkill.body.includes('forge_workbench_storygen_sync'));
+  assert.equal(existsSync(join(DEFAULT_SKILLS_ROOT, 'req-clarify', 'SKILL.md')), false, '已废弃 req-clarify 目录应已清理');
 
   // 反向 frontmatter 变异必败
   assert.throws(() => parseSkillFrontmatter('# no frontmatter'), /缺少前导 YAML frontmatter/);
-  assert.throws(() => parseSkillFrontmatter('---\nname: req-clarify\n'), /缺少闭合/);
-  assert.throws(() => parseSkillFrontmatter('---\nname: wrong-name\ndescription: x\n---\n# Title\n'), /不一致/);
-  assert.throws(() => parseSkillFrontmatter('---\nname: req-clarify\ndescription: |\n---\n# Title\n'), /单行字符串/);
-  assert.throws(() => parseSkillFrontmatter('---\nname: req-clarify\ndescription: |\n  line\n---\n# Title\n'), /有效键值对/);
+  assert.throws(() => parseSkillFrontmatter('---\nname: dop-req-docgen\n'), /缺少闭合/);
+  assert.throws(() => parseSkillFrontmatter('---\nname: wrong-name\ndescription: x\n---\n# Title\n', { expectedName: 'dop-req-docgen' }), /不一致/);
+  assert.throws(() => parseSkillFrontmatter('---\nname: dop-req-docgen\ndescription: |\n---\n# Title\n', { expectedName: 'dop-req-docgen' }), /单行字符串/);
+  assert.throws(() => parseSkillFrontmatter('---\nname: dop-req-docgen\ndescription: |\n  line\n---\n# Title\n', { expectedName: 'dop-req-docgen' }), /有效键值对/);
 
   // 1. 缺失 skills 服务安全降级
-  const unavail = registerReqClarifySkill(null);
+  const unavail = registerDocgenSkill(null);
   assert.equal(unavail.registered, false);
   assert.equal(unavail.mode, 'unavailable');
   unavail.dispose();
@@ -393,28 +396,28 @@ test('req-clarify-skill: loads bundled SKILL.md, rejects broken frontmatter, reg
       };
     },
   };
-  const h1 = registerReqClarifySkill(providerSvc);
-  const h2 = registerReqClarifySkill(providerSvc);
+  const h1 = registerDocgenSkill(providerSvc);
+  const h2 = registerDocgenSkill(providerSvc);
   assert.equal(h1, h2, '同 skills 服务实例重复注册必须幂等返回同一句柄');
   assert.equal(providers.length, 1);
   assert.equal(providers[0].name, REQ_CLARIFY_PROVIDER_NAME);
 
   const listed = await providers[0].list();
-  assert.equal(listed.length, 1);
+  assert.equal(listed.length, 2);
   assert.equal(listed[0].source, 'bundled');
   assert.equal(listed[0].rank, BUNDLED_SKILL_RANK);
   assert.deepEqual(listed[0].invocation, { modelInvocable: true, userInvocable: true });
   assert.equal(listed[0].content, undefined, '发现面 list() 不应携带正文 content');
 
   const gotByCandidate = await providers[0].get(listed[0]);
-  assert.ok(gotByCandidate.content.includes('需求多轮澄清与规范文档交付'));
-  const gotByStr = await providers[0].get('req-clarify');
-  assert.equal(gotByStr.name, 'req-clarify');
+  assert.ok(gotByCandidate.content.includes('forge_workbench_docgen_sync'));
+  const gotByStr = await providers[0].get(DOP_STORY_SPLIT_SKILL_NAME);
+  assert.equal(gotByStr.name, DOP_STORY_SPLIT_SKILL_NAME);
   assert.equal(await providers[0].get('other-skill'), undefined);
 
   h1.dispose();
   assert.equal(providers.length, 0);
-  const h3 = registerReqClarifySkill(providerSvc);
+  const h3 = registerDocgenSkill(providerSvc);
   assert.equal(h3.registered, true);
   assert.equal(providers.length, 1);
   h3.dispose();
@@ -430,9 +433,9 @@ test('req-clarify-skill: loads bundled SKILL.md, rejects broken frontmatter, reg
       };
     },
   };
-  const hd = registerReqClarifySkill(directSvc);
+  const hd = registerDocgenSkill(directSvc);
   assert.equal(hd.mode, 'direct');
-  assert.equal(directItems.length, 1);
+  assert.equal(directItems.length, 2);
   assert.equal(directItems[0].source, 'custom');
   assert.ok(directItems[0].content.includes('ask_user_question'));
   hd.dispose();
@@ -716,15 +719,6 @@ test('prompt-builder: req.clarify.start handles pure idea, platform-only, mixed 
   assert.ok(mixed.prompt.includes('主题相关性筛选'));
   assert.ok(mixed.prompt.includes('无关材料严禁写入项目背景'));
 
-  const clarifySkillDir = resolve(fileURLToPath(new URL('../skills/req-clarify', import.meta.url)));
-  const skillText = readFileSync(join(clarifySkillDir, 'SKILL.md'), 'utf8');
-  const writingGuideText = readFileSync(join(clarifySkillDir, 'references/v16-writing-guide.md'), 'utf8');
-  const protocolText = readFileSync(join(clarifySkillDir, 'references/clarification-protocol.md'), 'utf8');
-  assert.ok(skillText.includes('相关性过滤与业务语境隔离'));
-  assert.ok(writingGuideText.includes('相关性门禁与防串题'));
-  assert.ok(writingGuideText.includes('业务语言隔离'));
-  assert.ok(protocolText.includes('多源输入相关性筛选'));
-
   // 3. 仅附带本地文件（无文字诉求、无平台资料）也可合法构造提示词
   const filesOnly = buildWorkbenchPrompt({
     actionKey: 'req.clarify.start',
@@ -756,22 +750,6 @@ test('prompt-builder: req.clarify.start handles pure idea, platform-only, mixed 
   assert.ok(mixed.prompt.includes('勿在思考中预写全文'));
   assert.ok(mixed.prompt.includes('stage: "append"'));
   assert.ok(mixed.prompt.includes('draftId'));
-  assert.ok(skillText.includes('禁止产后无效二次验证'));
-  assert.ok(skillText.includes('多模态分层降级'));
-  assert.ok(skillText.includes('forge_workbench_doc_inspect'));
-  assert.ok(skillText.includes('切换支持图片的模型'));
-  assert.ok(skillText.includes('architecture'));
-  assert.ok(skillText.includes('严禁在思考过程中预先草拟整篇正文'));
-  assert.ok(skillText.includes('stage: "append"') && skillText.includes('draftId'));
-  assert.ok(writingGuideText.includes('精简思考 + 分段直出'));
-  assert.ok(writingGuideText.includes('分段草稿累加模式'));
-
-  const reqSpecMd = readFileSync(join(clarifySkillDir, 'references/tpl-business-req-v1.6.md'), 'utf8');
-  const initSpecMd = readFileSync(join(clarifySkillDir, 'references/tpl-business-req-initiation-v1.6.md'), 'utf8');
-  assert.ok(reqSpecMd.includes('"type": "flowchart"'));
-  assert.ok(reqSpecMd.includes('"type": "wireframe"'));
-  assert.ok(initSpecMd.includes('"type": "architecture"'));
-  assert.ok(initSpecMd.includes('"type": "flowchart"'));
 });
 
 test('ooxml rebuilds dynamic TOC without template placeholders and renders flowchart/architecture/wireframe diagrams', async (t) => {
