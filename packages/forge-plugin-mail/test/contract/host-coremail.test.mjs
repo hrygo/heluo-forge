@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { probeWebmailReachability } from '../../src/reachability.mjs';
@@ -20,6 +23,25 @@ import { createMailSessionStore, sessionCredentialRef } from '../../src/transpor
 const HASH = '0123456789abcdef';
 const BASE = 'https://mail.corp.example';
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
+
+async function downloadToBuffer(transport, { accountId, serverMid, attachmentId }) {
+  const dir = mkdtempSync(join(tmpdir(), 'fmail-hc-dl-'));
+  const relTempPath = '.tmp/test.part';
+  try {
+    const res = await transport.downloadAttachmentToFile({
+      accountId,
+      serverMid,
+      attachmentId,
+      destAccountDir: dir,
+      relTempPath,
+      maxBytes: 25 * 1024 * 1024,
+    });
+    const buffer = readFileSync(join(dir, relTempPath));
+    return { buffer, contentType: res.contentType, byteSize: buffer.byteLength };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 function makeMemoryCredentials() {
   const store = new Map();
@@ -1373,13 +1395,13 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
   await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
 
   // Regular download recovers once on HTML login response.
-  const reg = await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'p1' });
+  const reg = await downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'p1' });
   assert.equal(regularCalls, 2);
   assert.deepEqual(reg.buffer, Buffer.from([1, 2, 3, 4]));
   assert.equal(reg.contentType, 'application/pdf');
 
   // TRS two-step download merges TrsDLKey cookie.
-  const trs = await transport.downloadAttachment({
+  const trs = await downloadToBuffer(transport, {
     accountId: `acc_${HASH}`,
     serverMid: 'm1',
     attachmentId: 'trs:key=k1&code=c1',
@@ -1572,7 +1594,7 @@ test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, 
       },
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
-    const dl = await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '3' });
+    const dl = await downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '3' });
     assert.deepEqual(dl.buffer, Buffer.from([9, 9, 9]));
     assert.equal(getSilentAuthCalls(), 0);
   }
@@ -1593,7 +1615,7 @@ test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, 
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     await assert.rejects(
-      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '3' }),
+      () => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '3' }),
       (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
     );
     assert.equal(getSilentAuthCalls(), 0);
@@ -1625,7 +1647,7 @@ test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, 
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     const results = await Promise.all(
-      [1, 2, 3, 4, 5].map((p) => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: String(p) })),
+      [1, 2, 3, 4, 5].map((p) => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: String(p) })),
     );
     assert.deepEqual(results.map((r) => [...r.buffer]), [[1], [2], [3], [4], [5]]);
     assert.equal(getSilentAuthCalls(), 0);
@@ -1655,7 +1677,7 @@ test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, 
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     await assert.rejects(
-      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' }),
+      () => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' }),
       (err) => err?.code === 'SESSION_EXPIRED',
     );
     assert.equal(getSilentAuthCalls(), 1);
@@ -1687,7 +1709,7 @@ test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, 
       },
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
-    const inflight = transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
+    const inflight = downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
     await new Promise((r) => setTimeout(r, 10));
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     releaseStale();
@@ -1781,7 +1803,7 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
       },
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
-    const inflight = transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
+    const inflight = downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
     await new Promise((r) => setTimeout(r, 10));
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     releaseProbe();
@@ -1821,7 +1843,7 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
       },
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
-    const inflight = transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
+    const inflight = downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
     await new Promise((r) => setTimeout(r, 10));
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     releaseSilent();
@@ -1849,7 +1871,7 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     await assert.rejects(
-      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' }),
+      () => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' }),
       (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
     );
     pingAlive = true;
@@ -1894,7 +1916,7 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     const settled = await Promise.allSettled(
-      Array.from({ length: 10 }, (_, idx) => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: String(idx + 1) })),
+      Array.from({ length: 10 }, (_, idx) => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: String(idx + 1) })),
     );
     assert.ok(settled.every((s) => s.status === 'rejected' && s.reason?.code === 'SESSION_EXPIRED'));
     assert.ok(maxInFlight <= 3, `maxInFlight ${maxInFlight} exceeded maxConcurrency 3`);
@@ -1921,7 +1943,7 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
       },
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
-    const dl = await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
+    const dl = await downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '1' });
     assert.deepEqual(dl.buffer, Buffer.from([5, 6, 7]));
     assert.equal(getSilentAuthCalls(), 1);
   }
@@ -1953,16 +1975,16 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
     });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     await assert.rejects(
-      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'json-err' }),
+      () => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'json-err' }),
       (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
     );
-    const htmlAtt = await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'real-html' });
+    const htmlAtt = await downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'real-html' });
     assert.equal(htmlAtt.buffer.toString('utf8'), '<html><body>Report</body></html>');
     await assert.rejects(
-      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'too-large' }),
+      () => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'too-large' }),
       (err) => err?.code === 'INVALID_INPUT',
     );
-    await transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'trs:key=k1&code=c1' });
+    await downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: 'trs:key=k1&code=c1' });
     assert.equal(seenDlCookie, 'Coremail.sid=sid_fresh');
   }
 
@@ -1990,10 +2012,66 @@ test('host-coremail EGM review fixes: auth races, transient silent-auth errors, 
     const { transport, getSilentAuthCalls } = setupScenario({ fetchImpl: ipcFetchOldShell });
     await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
     await assert.rejects(
-      () => transport.downloadAttachment({ accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '2' }),
+      () => downloadToBuffer(transport, { accountId: `acc_${HASH}`, serverMid: 'm1', attachmentId: '2' }),
       (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
     );
     assert.equal(getSilentAuthCalls(), 0);
     assert.equal((await transport.ping({ accountId: `acc_${HASH}` })).status, 'alive');
+  }
+});
+
+test('host-coremail: reset() aborts in-flight streamDownload IPC calls and removes downloadAttachment shim', async () => {
+  const creds = makeMemoryCredentials();
+  const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+  let streamSignalAborted = false;
+  let releaseStream;
+  const ipcClient = {
+    async authenticate() {
+      return { ok: true, sid: 'sid_r', cookieString: 'Coremail.sid=sid_r', auth: 'sid_r', finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_r` };
+    },
+    async abort() { return { ok: true }; },
+    async clearPartition() {},
+    streamDownload(_req, { signal } = {}) {
+      return new Promise((_resolve, reject) => {
+        releaseStream = () => reject(Object.assign(new Error('late'), { code: 'HTTP_UNAVAILABLE' }));
+        signal?.addEventListener('abort', () => {
+          streamSignalAborted = true;
+          reject(Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' }));
+        }, { once: true });
+      });
+    },
+  };
+  const fetchImpl = async (url) => {
+    const func = new URL(String(url)).searchParams.get('func');
+    if (func === 'user:getAttrs') {
+      return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const transport = createHostCoremailTransport({
+    config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+    sessionStore,
+    ipcClient,
+    fetchImpl,
+  });
+  assert.equal(typeof transport.downloadAttachment, 'undefined', 'broken legacy shim must be removed');
+  await transport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+  const dir = mkdtempSync(join(tmpdir(), 'fmail-hc-abort-'));
+  try {
+    const pending = transport.downloadAttachmentToFile({
+      accountId: `acc_${HASH}`,
+      serverMid: 'm1',
+      attachmentId: '1',
+      destAccountDir: dir,
+      relTempPath: '.tmp/a.part',
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    transport.reset();
+    await assert.rejects(() => pending, (err) => err?.code === 'HTTP_ABORTED');
+    assert.equal(streamSignalAborted, true);
+    releaseStream?.();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

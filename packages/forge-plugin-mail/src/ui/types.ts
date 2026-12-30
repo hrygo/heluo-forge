@@ -121,9 +121,12 @@ export interface MailAttachmentCacheState {
 }
 
 export interface MailAttachmentCacheStats {
-  fileCount: number;
-  totalBytes: number;
+  usedBytes: number;
   quotaBytes: number;
+  readyCount: number;
+  downloadingCount: number;
+  failedCount: number;
+  protectedCount: number;
   autoDownloadMaxBytes: number;
 }
 

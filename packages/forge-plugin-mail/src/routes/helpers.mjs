@@ -1,15 +1,7 @@
 /**
  * Shared route helpers for `/mail/v1` sub-routers.
  */
-import {
-  INLINE_PREVIEW_MIMES,
-  inferAttachmentMime,
-  looksLikeActiveMarkup,
-  MAX_TEXT_PREVIEW_BYTES,
-  RASTER_IMAGE_MIMES,
-  sniffBinaryMime,
-  TEXT_PREVIEW_MIMES,
-} from '../domain/attachment-preview.mjs';
+import { INLINE_PREVIEW_MIMES } from '../domain/attachment-preview.mjs';
 import { listCommitments } from '../domain/commitments.mjs';
 import { buildDeterministicBriefing } from '../domain/briefing-prep.mjs';
 import { queryAuthoritativeInboxUnreadCount, queryInboxUnreadStats } from '../domain/unread.mjs';
@@ -290,31 +282,4 @@ export function buildSafeContentDisposition(disposition, rawFileName) {
   const asciiFallback = cleaned.replace(/[^\x20-\x7e]/gu, '_') || 'attachment';
   const encoded = encodeURIComponent(cleaned).replace(/['()*]/gu, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${safeMode}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
-}
-
-export function writeBinaryAttachment(res, { buffer, contentType, fileName, inline = false }) {
-  const sniffedMime = sniffBinaryMime(buffer);
-  let inferredMime = sniffedMime ?? inferAttachmentMime(fileName, contentType);
-  if (inferredMime === 'application/pdf' && (sniffedMime !== 'application/pdf' || looksLikeActiveMarkup(buffer))) {
-    inferredMime = 'application/octet-stream';
-  } else if (!sniffedMime && RASTER_IMAGE_MIMES.has(inferredMime) && looksLikeActiveMarkup(buffer)) {
-    inferredMime = 'application/octet-stream';
-  }
-  const isTextPreview = TEXT_PREVIEW_MIMES.has(inferredMime);
-  const withinInlineBudget = !isTextPreview || buffer.byteLength <= MAX_TEXT_PREVIEW_BYTES;
-  const allowInline = inline && withinInlineBudget && INLINE_PREVIEW_MIMES.has(inferredMime);
-  const safeMime = allowInline ? inferredMime : 'application/octet-stream';
-  const emitTextCharset = allowInline && isTextPreview;
-  const headers = {
-    'content-type': emitTextCharset ? `${safeMime}; charset=utf-8` : safeMime,
-    'content-length': String(buffer.byteLength),
-    'content-disposition': buildSafeContentDisposition(allowInline ? 'inline' : 'attachment', fileName),
-    'x-content-type-options': 'nosniff',
-    'cache-control': 'no-store',
-  };
-  if (safeMime !== 'application/pdf') {
-    headers['content-security-policy'] = "sandbox; default-src 'none'";
-  }
-  res.writeHead(200, headers);
-  res.end(buffer);
 }

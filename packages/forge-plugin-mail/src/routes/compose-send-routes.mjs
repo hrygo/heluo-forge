@@ -134,25 +134,16 @@ export async function handleComposeSendRoutes({
     const meta = sanitizeAttachmentList(safeJsonArray(msgRow.attachments_json))
       .find((item) => item.id === sourceAttachmentId);
     if (!meta) throw new MailError('NOT_FOUND');
-    let dl;
-    if (attachmentStore && typeof attachmentStore.readAttachmentBuffer === 'function') {
-      dl = await attachmentStore.readAttachmentBuffer({
-        accountId,
-        messageId: msgRow.message_id,
-        attachmentId: meta.id,
-        maxBytes: MAX_SINGLE_ATTACHMENT_BYTES,
-        priority: 'high',
-      });
-    } else {
-      if (typeof transport?.downloadAttachment !== 'function') {
-        throw new MailError('TRANSPORT_UNAVAILABLE');
-      }
-      dl = await transport.downloadAttachment({
-        accountId,
-        serverMid: msgRow.server_mid,
-        attachmentId: meta.id,
-      });
+    if (!attachmentStore || typeof attachmentStore.readAttachmentBuffer !== 'function') {
+      throw new MailError('TRANSPORT_UNAVAILABLE');
     }
+    const dl = await attachmentStore.readAttachmentBuffer({
+      accountId,
+      messageId: msgRow.message_id,
+      attachmentId: meta.id,
+      maxBytes: MAX_SINGLE_ATTACHMENT_BYTES,
+      priority: 'high',
+    });
     const added = addDraftAttachment(db, {
       accountId,
       employeeScope: identity.employeeScope,

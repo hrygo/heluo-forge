@@ -215,7 +215,7 @@ Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`sche
   - 新增 `mail_draft_attachment` `STRICT` 暂存表（`content_blob BLOB`、`byte_size <= 26214400`、`sha256 GLOB 'sha256:*'`，并建索引 `idx_mail_draft_att_acct_draft`）。投递 `sent` 成功、草稿 `softCancelDraft` 软取消或账号逆拓扑清理时均原子清除对应暂存行。
 - **`v8`（当前实装，本机受控附件缓存与自动缓存阈值）**：
   - 按 `PRAGMA table_info('mail_settings')` 幂等追加 `mail_settings.auto_download_max_bytes`：`INTEGER NOT NULL DEFAULT 52428800 CHECK(auto_download_max_bytes >= 0 AND auto_download_max_bytes <= 2147483648)`（默认 `50 MB`，`0` 表示仅点击按需下载）；
-  - 新增 `mail_attachment_cache` `STRICT` 元数据表（复合外键引用 `(account_id, message_id)`，状态枚举 `pending | downloading | ready | failed | evicted`，记录本机相对路径、嗅探 `mime_type`、`sha256`、`downloaded_bytes`/`byte_size`、`is_trs`、`is_dangerous` 与 `last_accessed_at`），并建索引 `idx_mail_att_cache_acct_status` 与 `idx_mail_att_cache_acct_lru` 支持低优队列调度与 `2 GB` 单账号 LRU 淘汰。
+  - 新增 `mail_attachment_cache` `STRICT` 元数据表（复合外键引用 `(account_id, message_id)`，状态枚举 `pending | downloading | ready | failed`，核心列含 `kind`、`file_name`、`declared_mime`、`declared_size`、`rel_path`、`sha256`、`sniffed_mime`、`byte_size`、`received_bytes`、`error_code`、`last_access_at`、`created_at`、`updated_at`），并建索引 `idx_mail_att_cache_acct_status` 与 `idx_mail_att_cache_acct_lru` 支持低优队列调度与 `2 GB` 单账号 LRU 淘汰。
 
 ```sql
 CREATE TABLE mail_recall_confirmation (

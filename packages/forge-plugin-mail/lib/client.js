@@ -16883,11 +16883,12 @@ function Settings({ store }) {
             ] }),
             /* @__PURE__ */ jsxs("span", { className: "fmail-settings-hint", children: [
               "\u5DF2\u7F13\u5B58 ",
-              cacheStats?.fileCount ?? 0,
+              cacheStats?.readyCount ?? 0,
               " \u4E2A\u9644\u4EF6\uFF0C\u5360\u7528 ",
-              formatStorageBytes(cacheStats?.totalBytes ?? 0),
+              formatStorageBytes(cacheStats?.usedBytes ?? 0),
               " / ",
               formatStorageBytes(cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024),
+              (cacheStats?.protectedCount ?? 0) > 0 ? `\uFF08\u542B ${cacheStats?.protectedCount} \u4E2A\u4F7F\u7528\u4E2D\u6216\u8349\u7A3F\u5F15\u7528\u53D7\u4FDD\u62A4\uFF09` : "",
               "\u3002\u8D85\u51FA\u914D\u989D\u4F1A\u81EA\u52A8\u6E05\u7406\u6700\u4E45\u672A\u8BBF\u95EE\u7684\u6587\u4EF6\uFF0C\u6D3B\u8DC3\u8349\u7A3F\u5F15\u7528\u4E0D\u4F1A\u6E05\u7406\u3002"
             ] })
           ] }),
@@ -16908,7 +16909,14 @@ function Settings({ store }) {
                   inlineConfirm.disarm();
                   if (res.ok) {
                     if (res.data.stats) setCacheStats(res.data.stats);
-                    showNotice(`\u5DF2\u6E05\u7406 ${res.data.clearedCount} \u4E2A\u672C\u5730\u9644\u4EF6`, "ok", "cache");
+                    const notes = [`\u5DF2\u6E05\u7406 ${res.data.clearedCount} \u4E2A\u672C\u5730\u9644\u4EF6`];
+                    if ((res.data.keptProtectedCount ?? 0) > 0) {
+                      notes.push(`\u4FDD\u7559 ${res.data.keptProtectedCount} \u4E2A\u53D7\u4FDD\u62A4\u9644\u4EF6`);
+                    }
+                    if ((res.data.residualCount ?? 0) > 0) {
+                      notes.push(`${res.data.residualCount} \u4E2A\u6587\u4EF6\u6B63\u88AB\u5916\u90E8\u7A0B\u5E8F\u5360\u7528\u672A\u80FD\u5220\u9664`);
+                    }
+                    showNotice(notes.join("\uFF0C"), "ok", "cache");
                   } else {
                     showNotice("\u6E05\u7406\u672C\u5730\u9644\u4EF6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5", "error", "cache");
                   }
@@ -16931,7 +16939,7 @@ function Settings({ store }) {
             {
               type: "button",
               className: "fmail-btn fmail-btn-compact",
-              disabled: busy || (cacheStats?.fileCount ?? 0) === 0,
+              disabled: busy || (cacheStats?.readyCount ?? 0) === 0,
               onClick: () => inlineConfirm.arm("clear_cache"),
               children: "\u6E05\u7406\u672C\u5730\u9644\u4EF6"
             }

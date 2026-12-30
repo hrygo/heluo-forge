@@ -21,9 +21,6 @@ import {
   parsePositiveIntParam,
   readJsonBody,
   safeDecodeParam,
-  safeJsonArray,
-  sanitizeAttachmentList,
-  writeBinaryAttachment,
   writeJson,
 } from './helpers.mjs';
 
@@ -496,55 +493,6 @@ export async function handleRecallAttachmentRoutes({
     } finally {
       clearTimeout(timer);
     }
-  }
-  // GET /messages/:id/attachments/:attachmentId/download
-  const attMatch = /^\/messages\/([^/]+)\/attachments\/([^/]+)\/download$/u.exec(pathname);
-  if (method === 'GET' && attMatch) {
-    const messageId = safeDecodeParam(attMatch[1]);
-    const attachmentId = safeDecodeParam(attMatch[2]);
-    const inline = rawUrl.searchParams.get('inline') === '1';
-
-    const row = db.prepare(
-      'SELECT message_id, server_mid, spam_state, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
-    ).get(accountId, messageId);
-    if (!row) throw new MailError('NOT_FOUND');
-    if (row.spam_state !== 'clean') {
-      throw new MailError('INVALID_INPUT', { details: { reason: 'spam-blocked' } });
-    }
-    const attachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
-    const meta = attachments.find((a) => a.id === attachmentId);
-    if (!meta) throw new MailError('NOT_FOUND');
-
-    if (
-      !transport?.capabilities?.available
-      || !transport?.capabilities?.supportsAttachmentDownload
-      || typeof transport.downloadAttachment !== 'function'
-    ) {
-      throw new MailError('TRANSPORT_UNAVAILABLE');
-    }
-
-    const fetched = await transport.downloadAttachment({
-      accountId,
-      serverMid: row.server_mid,
-      attachmentId: meta.id,
-      kind: meta.kind,
-    });
-    const buffer = Buffer.isBuffer(fetched?.buffer) ? fetched.buffer : Buffer.from(fetched?.buffer ?? []);
-    appendAuditEvent(db, {
-      at: toIsoUtc(clock()),
-      accountId,
-      actorEvent: 'user',
-      action: 'attachment.download',
-      outcome: 'ok',
-      count: buffer.byteLength,
-    });
-    writeBinaryAttachment(res, {
-      buffer,
-      contentType: fetched?.contentType || meta.mimeType,
-      fileName: meta.fileName,
-      inline,
-    });
-    return true;
   }
 
   // GET /recall-requests

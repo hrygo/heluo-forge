@@ -76,18 +76,7 @@ export function apply(ctx, rawConfig = {}) {
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
   let lastIdentityKey = null;
-
-  const attachmentStore = createAttachmentStore({
-    db,
-    getTransport: () => activeTransport,
-    rootDir: rawConfig?.attachmentRootDir ?? null,
-    dbPath,
-    profileDir: profileContext?.dir ?? null,
-    clock,
-  });
-  attachmentStore.recoverOnStartup();
-
-  const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
+  let lastLiveAccountId = null;
 
   const emitMailLog = (event) => {
     try {
@@ -96,7 +85,10 @@ export function apply(ctx, rawConfig = {}) {
       if (!logger) return;
       const isFailure = (event.type === 'coremail.session-save' && event.ok === false)
         || (event.type === 'coremail.verify-owner' && (event.status !== 'alive' || event.mismatch === true))
-        || (event.type === 'coremail.auth.state' && event.state !== 'connected');
+        || (event.type === 'coremail.auth.state' && event.state !== 'connected')
+        || event.type === 'attachment.store.error'
+        || event.type === 'attachment.store.failed'
+        || event.type === 'attachment.store.evict_rm_failed';
       const level = isFailure ? 'warn' : 'info';
       const detail = {};
       for (const [k, v] of Object.entries(event)) {
@@ -112,6 +104,28 @@ export function apply(ctx, rawConfig = {}) {
       // Diagnostics must never disrupt mail auth or transport.
     }
   };
+
+  function resolveLiveIamAccount() {
+    return resolveLiveIamAccountFromIdentity({ iam: iamRef, mailConfig, clock });
+  }
+
+  const attachmentStore = createAttachmentStore({
+    db,
+    getTransport: () => activeTransport,
+    isIamActive: (accountId) => {
+      if (!accountId) return false;
+      const live = resolveLiveIamAccount();
+      return Boolean(live && live.accountId === accountId);
+    },
+    onEvent: emitMailLog,
+    rootDir: rawConfig?.attachmentRootDir ?? null,
+    dbPath,
+    profileDir: profileContext?.dir ?? null,
+    clock,
+  });
+  attachmentStore.recoverOnStartup();
+
+  const sessionStore = createMailSessionStore({ getCredentials: () => credentialsRef });
 
   const hasParentIpc = Boolean(rawConfig?.ipcClient || (typeof process.send === 'function' && process.connected !== false));
   if (mailConfig && hasParentIpc && !activeTransport) {
@@ -169,6 +183,11 @@ export function apply(ctx, rawConfig = {}) {
     clock,
     onEvent: emitMailLog,
     onConnected() {
+      const live = resolveLiveIamAccount();
+      if (live) {
+        lastIdentityKey = live.identityKey;
+        lastLiveAccountId = live.accountId;
+      }
       startKeepalive();
     },
     onAuthorizing() {
@@ -176,30 +195,26 @@ export function apply(ctx, rawConfig = {}) {
     },
     onSessionExpired() {
       stopKeepalive();
-      const live = resolveLiveIamAccount();
-      if (live?.accountId) attachmentStore.abortAccountTasks(live.accountId);
+      attachmentStore.abortAllTasks();
       if (typeof activeTransport?.clearMemorySession === 'function') {
         activeTransport.clearMemorySession();
       }
     },
     onAccountMismatch() {
-      const live = resolveLiveIamAccount();
-      if (live?.accountId) attachmentStore.purgeAccountFiles(live.accountId);
+      attachmentStore.abortAllTasks();
+      const targetAccountId = resolveLiveIamAccount()?.accountId ?? lastLiveAccountId;
+      if (targetAccountId) attachmentStore.purgeAccountFiles(targetAccountId);
     },
     onReset() {
-      const live = resolveLiveIamAccount();
-      if (live?.accountId) attachmentStore.abortAccountTasks(live.accountId);
+      attachmentStore.abortAllTasks();
       lastIdentityKey = null;
+      lastLiveAccountId = null;
       stopKeepalive();
       if (typeof activeTransport?.reset === 'function') {
         void activeTransport.reset();
       }
     },
   });
-
-  function resolveLiveIamAccount() {
-    return resolveLiveIamAccountFromIdentity({ iam: iamRef, mailConfig, clock });
-  }
 
   if (typeof activeTransport?.ping === 'function' && typeof activeTransport?.renewSilent === 'function') {
     let keepaliveConnectionSeq = null;
@@ -253,9 +268,15 @@ export function apply(ctx, rawConfig = {}) {
   if (typeof ctx?.inject === 'function') {
     ctx.inject(['iam'], (scope) => {
       iamRef = scope?.iam ?? pickService(scope, 'iam');
+      const live = resolveLiveIamAccount();
+      if (live) {
+        lastIdentityKey = live.identityKey;
+        lastLiveAccountId = live.accountId;
+      }
       return () => {
         if (iamRef === scope?.iam) {
           iamRef = null;
+          attachmentStore.abortAllTasks();
           authController.reset('initial');
         }
       };
@@ -302,19 +323,29 @@ export function apply(ctx, rawConfig = {}) {
   if (typeof ctx?.on === 'function') {
     const u1 = ctx.on('iam/signed-out', () => {
       lastIdentityKey = null;
+      lastLiveAccountId = null;
+      attachmentStore.abortAllTasks();
       authController.reset('initial');
     });
     const u2 = ctx.on('iam/session-changed', () => {
       const live = resolveLiveIamAccount();
       if (!live) {
         lastIdentityKey = null;
+        lastLiveAccountId = null;
+        attachmentStore.abortAllTasks();
         authController.reset('initial');
         return;
       }
-      if (lastIdentityKey !== null && live.identityKey !== lastIdentityKey) {
+      const changed = (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)
+        || (lastLiveAccountId !== null && live.accountId !== lastLiveAccountId);
+      if (changed) {
+        attachmentStore.abortAllTasks();
         authController.reset('initial');
-        lastIdentityKey = live.identityKey;
+      } else {
+        attachmentStore.abortOtherAccountTasks(live.accountId);
       }
+      lastIdentityKey = live.identityKey;
+      lastLiveAccountId = live.accountId;
     });
     if (typeof u1 === 'function') eventUnsubscribers.push(u1);
     if (typeof u2 === 'function') eventUnsubscribers.push(u2);
@@ -354,9 +385,11 @@ export function apply(ctx, rawConfig = {}) {
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
+        attachmentStore.abortAllTasks();
         authController.reset('initial');
       }
       lastIdentityKey = key;
+      lastLiveAccountId = identity.ok ? identity.accountId : null;
     },
     clock,
   });
@@ -487,5 +520,5 @@ export function apply(ctx, rawConfig = {}) {
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => teardown);
   }
-  return { teardown, db, handler, coordinator, authController, setTransport(next) { activeTransport = next; } };
+  return { teardown, db, handler, coordinator, authController, attachmentStore, setTransport(next) { activeTransport = next; } };
 }
