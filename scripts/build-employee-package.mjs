@@ -84,6 +84,7 @@ import {
 import { validateEnterpriseConfig as validateSkillsManagerEnterprise } from '../packages/forge-plugin-skills-manager/lib/nacos.js';
 import { validateEnterpriseConfig as validateDocsEnterprise } from '../packages/forge-plugin-wps/src/config.mjs';
 import { validateEnterpriseConfig as validateMailEnterprise } from '../packages/forge-plugin-mail/src/config.mjs';
+import { validateConfig as validateMeetingEnterprise } from '../packages/forge-plugin-meeting/src/config.mjs';
 import { parseTelemetryConfig } from '../packages/forge-enterprise-bundle/src/telemetry/config.mjs';
 import { buildBundle } from './build-enterprise-bundle.mjs';
 import { buildPublicRelease } from './build-public-release.mjs';
@@ -154,6 +155,7 @@ const XIAOYUAN_ENTRY = '@heluo/forge-plugin-xiaoyuan';
 const SKILLS_MANAGER_ENTRY = '@heluo/forge-plugin-skills-manager';
 const DOCS_ENTRY = '@heluo/forge-plugin-wps';
 const MAIL_ENTRY = '@heluo/forge-plugin-mail';
+const MEETING_ENTRY = '@heluo/forge-plugin-meeting';
 const EGM_ENTRY = '@heluo/forge-plugin-egm';
 const PPT_REPORT_ENTRY = '@heluo/forge-plugin-ppt-report';
 const DISCOVERY_NOT_RUN = Object.freeze({ checked: false, reason: 'not-run: the runner cannot reach the enterprise IAM' });
@@ -434,6 +436,32 @@ export function mailConfigOf(record = {}, { listed = false } = {}) {
   return checked.value;
 }
 
+const MEETING_KEYS = DECLARED_RELEASE_KEYS.filter(({ namespace }) => namespace === 'meeting');
+
+/**
+ * The meeting plugin's configuration: returns null when the extension list does not name the
+ * plugin; otherwise the validated `meeting` section of the unified configuration file. Listed,
+ * its one key is required: the service address is all a terminal could ever be given (the
+ * meeting service proves no one, so the plugin has no credential), and without it the plugin
+ * would load on every desk only to say the service is not configured. The address is the same
+ * in both networks: it is a key of no network, and a zone only decides where the plugin installs.
+ * The plugin's own validator judges the section (CORP-DSH-DESIGN-045 §5.1).
+ *
+ * @param {Record<string, string>} record the release keys that were set, each under its path
+ * @param {{listed?: boolean}} [options]
+ */
+export function meetingConfigOf(record = {}, { listed = false } = {}) {
+  if (!listed) return null;
+  const missing = MEETING_KEYS.filter(({ path }) => typeof record[path] !== 'string' || record[path].trim() === '').map(({ path }) => path);
+  if (missing.length > 0) {
+    fail('CONFIG_INVALID', `${buildConfigKey('desktopExtensions')} lists ${extensionDirectoryOf(MEETING_ENTRY)}, so its key is required; not set: ${missing.join(', ')}`);
+  }
+  const namespace = releaseSectionOf(pick(record, MEETING_KEYS.map(({ path }) => path)), 'meeting');
+  const checked = validateMeetingEnterprise(namespace);
+  if (checked.issues) fail('CONFIG_INVALID', `invalid meeting configuration: ${checked.issues.map(({ path }) => path.join('.')).join(', ')}`);
+  return checked.value;
+}
+
 /** The part of a record that lies under the given paths. */
 function pick(record, paths) {
   return Object.fromEntries(paths.filter((path) => Object.hasOwn(record, path)).map((path) => [path, record[path]]));
@@ -563,6 +591,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   }
   const docs = docsConfigOf(record, { listed: lists(DOCS_ENTRY), networks: networksOf(DOCS_ENTRY), secrets: shipped });
   const mail = mailConfigOf(record, { listed: lists(MAIL_ENTRY) });
+  const meeting = meetingConfigOf(record, { listed: lists(MEETING_ENTRY) });
   const pluginMarket = pluginMarketIndexesOf(record);
   if (pluginMarket !== null && networkZones === null) {
     fail('CONFIG_INVALID', `${PLUGIN_MARKET_PATHS['dev.indexes']} and ${PLUGIN_MARKET_PATHS['office.indexes']} require ${NETWORK_ZONE_PATHS.dev} and ${NETWORK_ZONE_PATHS.office} to select the current network`);
@@ -602,7 +631,7 @@ function judgeConfiguration({ config, document, buildConfig, secrets = [] }) {
   }
   const inputs = buildInputsOfDocument(document, lists(ENGINEERING_ENTRY), lists(PPT_REPORT_ENTRY));
   return {
-    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, mail, pluginMarket, runtimeDependencies, telemetry, tokens,
+    config: pluginConfig, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, mail, meeting, pluginMarket, runtimeDependencies, telemetry, tokens,
     secrets: shipped, undelivered: [...leftOut, ...inputs.undelivered], document, inputs: inputs.inputs,
   };
 }
@@ -1132,7 +1161,7 @@ export function buildEmployeePackage(input) {
   // Judged before the first build runs: a bad key must not cost a build. `env-contract.mjs stage`
   // judges the workflow's document with the same function, before the build starts.
   const {
-    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, mail, pluginMarket, runtimeDependencies, telemetry, tokens, secrets: handed, inputs,
+    config, desktopUpdate, desktopPresentation, desktopTrustedOpen, networkZones, packageSources, desktopExtensions, xiaoyuan, skillsManager, docs, mail, meeting, pluginMarket, runtimeDependencies, telemetry, tokens, secrets: handed, inputs,
   } = readReleaseConfiguration({
     config: input.config, configJson: input.configJson, document: input.document, removeConfigJson: input.removeConfigJson === true,
     secrets: input.secrets, buildConfig: input.buildConfig, repoRoot: root,
@@ -1271,12 +1300,13 @@ export function buildEmployeePackage(input) {
       config: {
         iam: runtimeIamConfig(config),
         desktop: { update: desktopUpdate, presentation: desktopPresentation, iam: desktopIamConfig(config, desktopTrustedOpen) },
-        // Both plugin sections travel without secrets; telemetry belongs to the base itself.
+        // The plugin sections travel without secrets; telemetry belongs to the base itself.
         ...(telemetry ? { telemetry } : {}),
         ...(xiaoyuan === null ? {} : { xiaoyuan }),
         ...(skillsManager === null ? {} : { skillsManager }),
         ...(docs === null ? {} : { docs }),
         ...(mail === null ? {} : { mail }),
+        ...(meeting === null ? {} : { meeting }),
         ...(pluginMarket === null ? {} : { pluginMarket }),
         ...(runtimeDependencies === null ? {} : { runtimeDependencies }),
       },

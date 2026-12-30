@@ -2,6 +2,10 @@
  * Strict rules: scoped under .fui-scope / [data-fui-scope], zero bare colors,
  * zero 100vw/100vh/100dvh, corner-shape: round on circular/pill shapes,
  * elevated surfaces use border: 0 + elevation shadow, :hover inside @media (hover: hover). */
+/* The page shell carries the scope itself (PluginPageShell sets data-fui-scope on its root),
+ * so its rule has to reach that element, not only what is under it. */
+.fui-scope.fui-shell,
+[data-fui-scope].fui-shell,
 .fui-scope .fui-shell,
 [data-fui-scope] .fui-shell {
   container-type: inline-size;

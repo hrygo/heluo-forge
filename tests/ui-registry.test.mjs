@@ -7,8 +7,8 @@ import { checkUiRegistry, UI_REGISTRY } from '../scripts/lib/ui-registry.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-test('UI_REGISTRY covers all 13 UI-bearing packages and passes checkUiRegistry', () => {
-  assert.equal(UI_REGISTRY.length, 13);
+test('UI_REGISTRY covers all 14 UI-bearing packages and passes checkUiRegistry', () => {
+  assert.equal(UI_REGISTRY.length, 14);
   const errors = checkUiRegistry(ROOT);
   assert.deepEqual(errors, []);
 });

@@ -14,7 +14,7 @@
   },
   "scripts": {
     "check": "node --run check:static && node --run test:unit",
-    "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node --run check:mail && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/ci/check-docs-lane-guard.mjs && node scripts/check-skills.mjs && node scripts/check-resident-context.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check && node scripts/check-pr-local.mjs",
+    "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node --run check:mail && node --run check:meeting && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/ci/check-docs-lane-guard.mjs && node scripts/check-skills.mjs && node scripts/check-resident-context.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check && node scripts/check-pr-local.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:changelog": "node scripts/changelog.mjs check",
     "check:pr": "node scripts/changelog.mjs check-pr --worktree",
@@ -39,6 +39,7 @@
     "uninstall:devops": "node scripts/uninstall-devops.mjs",
     "check:skills-manager": "node packages/forge-plugin-skills-manager/scripts/check-generated.mjs && node packages/forge-plugin-skills-manager/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-skills-manager/tsconfig.json",
     "check:context": "node scripts/check-resident-context.mjs",
-    "check:mail": "node packages/forge-plugin-mail/scripts/check-generated.mjs && node packages/forge-plugin-mail/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-mail/tsconfig.json"
+    "check:mail": "node packages/forge-plugin-mail/scripts/check-generated.mjs && node packages/forge-plugin-mail/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-mail/tsconfig.json",
+    "check:meeting": "node packages/forge-plugin-meeting/scripts/check-generated.mjs && node packages/forge-plugin-meeting/node_modules/typescript/bin/tsc --noEmit -p packages/forge-plugin-meeting/tsconfig.json"
   }
 }

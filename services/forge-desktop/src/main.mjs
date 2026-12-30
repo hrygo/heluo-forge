@@ -21,7 +21,7 @@ import { INSTALL_TIMING_FILE, diagnosticLogPath } from './diagnostic.mjs';
 import { fail } from './errors.mjs';
 import { isManagedDebSecretSource, installerMatchesBundled, readEmbeddedDshVersion, verifyProfileForWorkspace } from './first-run.mjs';
 import { LOG_LEVELS, captureProcessFailures, createShellLog, shellLogDirectory } from './log.mjs';
-import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, EMBEDDED_ENTRY, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts } from './layout.mjs';
+import { APP_ARCHIVE_PARTS, ASSETS_DIR, BIN_DIR, DSH_ENTRY_PARTS, DISPLAY_PICKER_PAGE_PARTS, EMBEDDED_ENTRY, PRIMARY_RUNTIME_PNPM_PARTS, STATUS_PAGE_PARTS, TRAY_ICON_PARTS, UPDATE_PAGE_PARTS, primaryRuntimeNodeParts, windowIconParts } from './layout.mjs';
 import { resolvePnpmStore } from './pnpm-store.mjs';
 import { embeddedExec, embeddedScriptExec, embeddedToolchainExec, runCommand } from './process.mjs';
 import { createOrphanReclaimer } from './orphan-reclaim.mjs';
@@ -498,6 +498,7 @@ async function main() {
     windowIcon: WINDOW_ICON !== undefined && existsSync(WINDOW_ICON) ? WINDOW_ICON : undefined,
     statusPage: join(process.resourcesPath, ...STATUS_PAGE_PARTS),
     updatePage: join(process.resourcesPath, ...UPDATE_PAGE_PARTS),
+    displayPickerPage: join(process.resourcesPath, ...DISPLAY_PICKER_PAGE_PARTS),
     updateStatePath: join(USER_DATA, 'updates', 'notice.json'),
     allowMockIam: process.env.HELUO_DESKTOP_IAM_MOCK === '1',
     probeIam: async (url) => (await import('./iam-probe.mjs')).probeIam(url),
