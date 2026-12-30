@@ -611,3 +611,43 @@ test('V3-07 popover fix: container-type inline-size does NOT offset fixed coordi
     if (r) await act(async () => r.unmount());
   }
 });
+
+test('F2: sourceAttachments exposed for reply, reply_all, and forward (clean only) with 26 MB attachment limit', async () => {
+  const { MAX_SINGLE_ATTACHMENT_BYTES, MAX_TOTAL_DRAFT_ATTACHMENT_BYTES } = await import('../../src/domain/draft-attachments.mjs');
+  assert.equal(MAX_SINGLE_ATTACHMENT_BYTES, 26 * 1024 * 1024);
+  assert.equal(MAX_TOTAL_DRAFT_ATTACHMENT_BYTES, 26 * 1024 * 1024);
+
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, { accountId: 'acc_f2', employeeScope: 'iss:f2', mailboxEmail: addr('alice') });
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES ('acc_f2', 'inbox', '收件箱', 'inbox', 0, '2026-12-30T00:00:00.000Z')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, spam_state, spam_source,
+         spam_rule_version, to_json, cc_json, subject, received_at, body_text,
+         attachments_json, raw_headers_whitelist_json, updated_at
+       ) VALUES (
+         'acc_f2', 'm_src', 1, 'sm_src', 'inbox', 'clean', 'folder_role',
+         'v1', '[]', '[]', '带附件原信', '2026-12-30T00:00:00.000Z', 'hello',
+         ?, '{}', '2026-12-30T00:00:00.000Z'
+       )`,
+    ).run(JSON.stringify([{ id: 'att_1', fileName: 'report.pdf', mimeType: 'application/pdf', byteSize: 4096, isInline: false, kind: 'attachment' }]));
+
+    for (const kind of ['reply', 'reply_all', 'forward']) {
+      const created = createDraft(db, {
+        accountId: 'acc_f2',
+        employeeScope: 'iss:f2',
+        fromEmail: addr('alice'),
+        input: { kind, sourceMessageId: 'm_src', to: [addr('bob')], subject: `Re: ${kind}`, text: 'ok' },
+      });
+      const loaded = getDraft(db, { accountId: 'acc_f2', draftId: created.draftId });
+      assert.equal(loaded.sourceAttachments.length, 1, `${kind} draft must expose sourceAttachments`);
+      assert.equal(loaded.sourceAttachments[0].id, 'att_1');
+    }
+  } finally {
+    closeMailDatabase(db);
+  }
+});

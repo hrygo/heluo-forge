@@ -63,7 +63,7 @@ function assertBodyBudget(subject, text, html = '') {
 }
 
 function getSourceAttachmentsForDraft(db, accountId, kind, sourceMessageId) {
-  if (kind !== 'forward' || !sourceMessageId) return [];
+  if (!sourceMessageId || !['forward', 'reply', 'reply_all'].includes(kind)) return [];
   const msg = db.prepare(
     'SELECT spam_state, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
   ).get(accountId, sourceMessageId);

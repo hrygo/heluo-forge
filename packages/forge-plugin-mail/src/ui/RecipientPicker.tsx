@@ -9,6 +9,7 @@ export interface RecipientPickerProps {
   values: string[];
   contextEmails: string[];
   otherFieldRecipients?: Array<{ email: string; label: string }>;
+  internalDomains?: string[];
   supportsOab?: boolean;
   onChange: (next: string[]) => void;
   store: MailSharedStore;
@@ -55,6 +56,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   values,
   contextEmails,
   otherFieldRecipients = [],
+  internalDomains = [],
   supportsOab,
   onChange,
   store,
@@ -279,20 +281,38 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
             if (event.target === event.currentTarget) inputRef.current?.focus();
           }}
         >
-          {visibleValues.map((email) => (
-            <span key={email} className="fmail-chip">
-              <span className="fmail-chip-text" title={email}>{email}</span>
-              <button
-                type="button"
-                className="fmail-chip-remove"
-                aria-label={`移除 ${email}`}
-                title={`移除 ${email}`}
-                onClick={() => removeAddress(email)}
+          {visibleValues.map((email) => {
+            const at = email.lastIndexOf('@');
+            const domain = at >= 0 ? email.slice(at + 1).trim().toLowerCase() : '';
+            const isExternal = Boolean(
+              internalDomains.length > 0
+              && domain
+              && !internalDomains.some((d) => {
+                const clean = String(d ?? '').trim().toLowerCase().replace(/^\./u, '');
+                return clean && (domain === clean || domain.endsWith(`.${clean}`));
+              }),
+            );
+            return (
+              <span
+                key={email}
+                className="fmail-chip"
+                data-external={isExternal ? 'true' : undefined}
+                title={isExternal ? `${email}（外部域名，请复核收件范围）` : email}
               >
-                <IconX size={12} />
-              </button>
-            </span>
-          ))}
+                <span className="fmail-chip-text" title={email}>{email}</span>
+                {isExternal ? <span className="fmail-chip-ext-dot" aria-label="外部域名">外</span> : null}
+                <button
+                  type="button"
+                  className="fmail-chip-remove"
+                  aria-label={`移除 ${email}`}
+                  title={`移除 ${email}`}
+                  onClick={() => removeAddress(email)}
+                >
+                  <IconX size={12} />
+                </button>
+              </span>
+            );
+          })}
           {hiddenCount > 0 ? (
             <button
               type="button"

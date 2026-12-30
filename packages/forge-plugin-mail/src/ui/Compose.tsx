@@ -269,6 +269,8 @@ export function Compose({
   const [switcherLoading, setSwitcherLoading] = React.useState(false);
   const [templateUndo, setTemplateUndo] = React.useState<{ text: string; html: string; subject: string } | null>(null);
   const [viewMode, setViewMode] = React.useState<'write' | 'plain' | 'preview'>('write');
+  const [editorFormat, setEditorFormat] = React.useState<'rich' | 'plain'>('rich');
+  const [sourceTodos, setSourceTodos] = React.useState<Array<{ id: string; title: string }>>([]);
   const [includeSignature, setIncludeSignature] = React.useState(
     () => initialDraft.text.includes(SIGNATURE_DELIMITER) || Boolean(initialDraft.html?.includes('data-mail-block="signature"')),
   );
@@ -393,7 +395,27 @@ export function Compose({
   const totalAttachmentBytes = attachments.reduce((sum, a) => sum + (a.byteSize || 0), 0);
   const activeDraftCount = Number(store.getSnapshot?.().bootstrap?.activeDraftCount ?? 0);
   const composeStats = React.useMemo(() => calculateComposeStats(text), [text]);
-  const sourceAttachments: MailAttachmentMeta[] = initialDraft.kind === 'forward' ? (initialDraft.sourceAttachments ?? []) : [];
+  const sourceAttachments: MailAttachmentMeta[] = initialDraft.sourceAttachments ?? [];
+
+  React.useEffect(() => {
+    const srcId = initialDraft.sourceMessageId;
+    if (!srcId || sessionExpired) {
+      setSourceTodos([]);
+      return undefined;
+    }
+    let active = true;
+    void store.apiFetch<{ items?: Array<{ id?: string; title?: string; status?: string }> }>(
+      `/todos?messageId=${encodeURIComponent(srcId)}&status=open&limit=6`,
+    ).then((res) => {
+      if (!active || !res.ok || !Array.isArray(res.data?.items)) return;
+      setSourceTodos(
+        res.data.items
+          .filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string' && item.status !== 'done' && item.status !== 'dismissed')
+          .map((item) => ({ id: String(item.id), title: String(item.title) })),
+      );
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [initialDraft.sourceMessageId, sessionExpired, store]);
 
   const ensureTemplatesLoaded = React.useCallback(() => {
     if (templatesLoadedRef.current) return;
@@ -600,7 +622,7 @@ export function Compose({
     }
     const extraBytes = files.reduce((s, f) => s + (f.size || 0), 0);
     if (totalAttachmentBytes + extraBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-      setStatus('附件总大小超过 25 MB 上限，请精简后再添加', 'error');
+      setStatus('附件总大小超过 26 MB 上限，请精简后再添加', 'error');
       return;
     }
     const persisted = await ensurePersistedDraft();
@@ -1135,7 +1157,7 @@ export function Compose({
           <div className="fmail-compose-dropzone" aria-hidden="true">
             <IconPaperclip size={22} />
             <strong>松开即可添加附件</strong>
-            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个附件，总计不超过 25 MB</span>
+            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个附件，总计不超过 26 MB</span>
           </div>
         ) : null}
 
@@ -1358,6 +1380,7 @@ export function Compose({
               inputId="fmail-to"
               values={to}
               contextEmails={contextEmails}
+              internalDomains={internalDomains}
               otherFieldRecipients={[
                 ...cc.map((email) => ({ email, label: '抄送' })),
                 ...bcc.map((email) => ({ email, label: '密送' })),
@@ -1374,6 +1397,7 @@ export function Compose({
                   inputId="fmail-cc"
                   values={cc}
                   contextEmails={contextEmails}
+                  internalDomains={internalDomains}
                   otherFieldRecipients={[
                     ...to.map((email) => ({ email, label: '收件人' })),
                     ...bcc.map((email) => ({ email, label: '密送' })),
@@ -1395,6 +1419,7 @@ export function Compose({
                   inputId="fmail-bcc"
                   values={bcc}
                   contextEmails={contextEmails}
+                  internalDomains={internalDomains}
                   otherFieldRecipients={[
                     ...to.map((email) => ({ email, label: '收件人' })),
                     ...cc.map((email) => ({ email, label: '抄送' })),
@@ -1463,6 +1488,22 @@ export function Compose({
           </div>
         ) : null}
 
+        {!zenMode ? (
+          <div className="fmail-compose-tpl-pills" role="group" aria-label="快捷办公模板">
+            {(builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES).slice(0, 4).map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className="fmail-compose-tpl-pill"
+                disabled={submitting || sessionExpired}
+                onClick={openTemplateGallery}
+              >
+                {tpl.name}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         <ComposeRichEditor
           html={html}
           text={text}
@@ -1490,6 +1531,9 @@ export function Compose({
           }}
           viewMode={viewMode === 'preview' ? 'preview' : 'write'}
           onViewModeChange={(mode) => setViewMode(mode === 'preview' ? 'preview' : 'write')}
+          editorFormat={editorFormat}
+          onEditorFormatChange={setEditorFormat}
+          sourceTodos={sourceTodos}
           snippetsTriggerRef={snippetsBtnRef}
           shortcutsTriggerRef={shortcutsBtnRef}
           snippetsOpen={snippetsOpen}
@@ -1544,9 +1588,9 @@ export function Compose({
             </div>
             <div className="fmail-compose-att-meta">
               {attachments.length > 0 ? (
-                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 25 MB</span>
+                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 26 MB</span>
               ) : (
-                <span>支持点击「添加附件」或拖拽文件到此处（总计上限 25 MB）</span>
+                <span>支持点击「添加附件」或拖拽文件到此处（总计上限 26 MB）</span>
               )}
             </div>
           </div>
@@ -1572,7 +1616,7 @@ export function Compose({
                 checked={trackReceipt}
                 onChange={(e) => setTrackReceipt(e.target.checked)}
               />
-              <span>发后追踪回执</span>
+              <span>发后追踪回执（2 个工作日未复提醒）</span>
             </label>
           </div>
           <div className="fmail-topbar-right">
@@ -1605,6 +1649,15 @@ export function Compose({
                 舍弃草稿
               </button>
             )}
+            <button
+              type="button"
+              className="fmail-btn"
+              disabled={saving || submitting || sessionExpired}
+              onClick={() => void handleSaveDraft()}
+            >
+              <span>存草稿</span>
+              <kbd className="fmail-compose-kbd" aria-hidden="true">⌘Enter</kbd>
+            </button>
             <button
               type="button"
               className="fmail-btn"

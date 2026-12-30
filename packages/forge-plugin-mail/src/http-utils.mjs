@@ -126,7 +126,7 @@ export function assertOnlyKeys(obj, allowedKeys) {
   }
 }
 
-export async function readBinaryBody(req, { maxBytes = 25 * 1024 * 1024 } = {}) {
+export async function readBinaryBody(req, { maxBytes = 26 * 1024 * 1024 } = {}) {
   const clRaw = readHeader(req, 'content-length').trim();
   if (/^\d+$/u.test(clRaw)) {
     const declared = Number.parseInt(clRaw, 10);

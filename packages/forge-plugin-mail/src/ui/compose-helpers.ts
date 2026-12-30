@@ -54,7 +54,7 @@ export const COMPOSE_SHORTCUTS: ReadonlyArray<{ keys: string; desc: string }> = 
 ];
 
 export const MAX_COMPOSE_ATTACHMENTS = 20;
-export const MAX_COMPOSE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_COMPOSE_ATTACHMENT_BYTES = 26 * 1024 * 1024;
 
 export const TEMPLATE_CATEGORY_LABELS: Record<string, string> = {
   all: '全部',
