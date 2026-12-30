@@ -449,9 +449,8 @@ export function snapshotToolDefinitions(service, resolveCwd = async () => undefi
     {
       name: GITEE_SNAPSHOT_TOOLS[0],
       description:
-        '只读读取当前工作区的代码版本：返回 workspaceId、完整 commit/tree、分支、是否脏、' +
-        'contentId（覆盖暂存/未暂存/删除/重命名/未跟踪内容）、提交信息与观测时间。' +
-        '不执行写命令、不接受调用方传入目录；截断、超时、未支持形态或采样期间发生变化时返回 unknown。',
+        '只读当前工作区代码版本：返回 workspaceId、commit/tree、branch、dirty、contentId（含暂存/未暂存/未跟踪）与 commitMessage。' +
+        '不执行写命令、不接受外部目录；截断/超时/并发修改返 unknown。',
       parameters: {
         type: 'object',
         properties: {},

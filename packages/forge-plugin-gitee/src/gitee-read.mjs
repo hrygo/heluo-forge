@@ -660,7 +660,7 @@ async function readThrough(service, action, args) {
 /** 三个读工具共用的目标参数（`target` 是唯一必填项）。 */
 const TARGET_PROPERTY = Object.freeze({
   type: 'string',
-  description: 'Target: "group/repo" for the repository, "group/repo#12" / "12" / an issue or pull-request link for a single item; a list read uses "group/repo".',
+  description: '"group/repo" (repo or list) or "group/repo#12" / "12" / item URL (single).',
 });
 
 /**
@@ -676,18 +676,18 @@ function listParameters(command) {
   const properties = {
     list: Object.freeze({
       type: 'boolean',
-      description: 'Set true to list items instead of reading one; state/search/limit/json are only accepted in list mode.',
+      description: 'True for list mode (required for state/search/limit/json).',
     }),
     state: Object.freeze({
       type: 'string',
       enum: states,
-      description: `List state filter: ${states.join(' / ')}. Omitted means the CLI default (${STATE_DEFAULTS[command]}); this tool does not inject a default.`,
+      description: `List filter; omitted uses CLI default (${STATE_DEFAULTS[command]}).`,
     }),
   };
   if (acceptsSearch) {
     properties.search = Object.freeze({
       type: 'string',
-      description: 'Optional fuzzy keyword filter mapped to --search (list mode only; non-empty single line up to 128 chars, cannot start with "-").',
+      description: 'List keyword (--search, single line <=128 chars, not starting with "-").',
     });
   }
   properties.limit = Object.freeze({
@@ -696,12 +696,12 @@ function listParameters(command) {
     // properties/required/additionalProperties/items/enum/const + annotations），写上去会让
     // 参数面在宿主侧降级。1..GITEE_LIST_LIMIT 的边界由唯一校验点 `gitee-adapter.mjs`
     // （`ARG_INVALID`）在运行期强制，工具面只声明类型与范围文案。
-    description: `List size (1-${GITEE_LIST_LIMIT}, default ${GITEE_LIST_LIMIT}); out-of-range is rejected as ARG_INVALID; the read never paginates.`,
+    description: `List size (1-${GITEE_LIST_LIMIT}, no pagination; invalid -> ARG_INVALID).`,
   });
   properties.json = Object.freeze({
     type: 'array',
     items: Object.freeze({ type: 'string' }),
-    description: 'Optional subset of the declared Gitee field names to project into the result; defaults to the full declared set. Projection is local, after the read — the CLI has no field filtering. Undeclared names are rejected as JSON_FIELD_NOT_DECLARED.',
+    description: 'Optional local field projection subset to shrink payload (undeclared -> JSON_FIELD_NOT_DECLARED).',
   });
   return Object.freeze(properties);
 }
@@ -711,19 +711,19 @@ const READ_TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'forge_gitee_repository_read',
     action: 'gitee.repository.read',
-    description: 'Read one Gitee repository overview through the enterprise Gitee CLI (gh). Returns a Gitee read envelope: provider "gitee", target_ref, status (succeeded / failed / partial / unknown), the fact revision in source_revision, observed_at, result_refs and missing_fields. Failures come back as a fixed error_code (never thrown, never retried). Field names are the ones the enterprise CLI actually returns (for example path_with_namespace, web_url, last_activity_at); GitHub-style names such as nameWithOwner or isPrivate are rejected.',
+    description: 'Read-only Gitee repo overview via gh. Returns Gitee read envelope (status, source_revision, result_refs, fixed error_code; never thrown or retried). Uses enterprise fields (path_with_namespace, web_url, last_activity_at); GitHub-style names rejected.',
     parameters: Object.freeze({}),
   }),
   Object.freeze({
     name: 'forge_gitee_issue_read',
     action: 'gitee.issue.read',
-    description: 'Read Gitee issues through the enterprise Gitee CLI (gh). One issue with target "group/repo#12" or an issue link; a list with target "group/repo" and list:true (state is one of created / processing / rejected / finished / all, omitted means the CLI default "created"; optional search keyword mapped to --search; limit up to 100). Same Gitee read envelope as forge_gitee_repository_read: status, source_revision, source_revision_kind ("platform_revision" when updated_at is present, or "content_digest" computed from the complete untruncated authoritative payload as a content version, never created_at), source_revision_field, observed_at, result_refs, fixed error_code. The issue number comes from the CLI field id (the payload has no number field). Reads only; nothing is created, edited or closed.',
+    description: 'Read-only Gitee issue(s) via gh (single or list:true). Returns Gitee read envelope with source_revision (updated_at or content_digest, never created_at); issue number is field id (no number). Pass json/limit to shrink list payloads. Never creates, edits or closes.',
     parameters: listParameters('issueList'),
   }),
   Object.freeze({
     name: 'forge_gitee_pr_read',
     action: 'gitee.pr.read',
-    description: 'Read Gitee pull requests through the enterprise Gitee CLI (gh). One pull request with target "group/repo#12" or a pull-request link; a list with target "group/repo" and list:true (state is one of opened / closed / merged / all, omitted means the CLI default "opened"; limit up to 100). Same Gitee read envelope as forge_gitee_repository_read. The pull-request number comes from the CLI field iid (id is the global id); branches are source_branch / target_branch and mergeability is merge_status. Pull requests are only read here: this tool never merges, closes or approves anything.',
+    description: 'Read-only Gitee PR(s) via gh (single or list:true). Returns Gitee read envelope; PR number is iid (not global id), branches are source_branch/target_branch, mergeability is merge_status. Pass json/limit to shrink list payloads. Never merges, closes or approves.',
     parameters: listParameters('prList'),
   }),
 ]);

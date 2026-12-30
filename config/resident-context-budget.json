@@ -22,9 +22,9 @@
   },
   "packageBudgets": {
     "forge-plugin-skills-manager": 497,
-    "forge-plugin-gitee": 4485,
-    "forge-plugin-devops": 1698,
-    "forge-plugin-devops-workbench": 7056,
+    "forge-plugin-gitee": 2929,
+    "forge-plugin-devops": 1116,
+    "forge-plugin-devops-workbench": 3426,
     "forge-plugin-market": 1177,
     "forge-plugin-experts": 626,
     "forge-plugin-xiaoyuan": 91,
@@ -32,7 +32,7 @@
     "forge-plugin-wps": 1494,
     "forge-plugin-mail": 1000
   },
-  "maxSingleToolTokens": 1865,
+  "maxSingleToolTokens": 900,
   "maxSingleSkillTokens": 450,
   "coldSkillBodySoftWarnTokens": 4000,
   "paramUniquenessWarnThreshold": 0.6
