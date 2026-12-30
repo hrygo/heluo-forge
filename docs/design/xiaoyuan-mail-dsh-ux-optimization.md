@@ -6,16 +6,16 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-046 |
 | 文档名称 | 小原邮件 DSH 插件全栈体验优化设计与差距分析 |
-| 版本 | V1.1.0 |
+| 版本 | V1.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 负责 | 小原邮件模块（代拟） |
 | 编制 | 代拟 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
-| 门禁 | 待界定 |
-| 模块状态 | Stage 1–4 后端与核心页面已局部实装；UX 深化设计与全量视觉基线（Stitch 2902248921727723040）定稿待迭代实施（未触及业务代码） |
+| 最后更新 | 2026-12-31 |
+| 门禁 | Wave 1–8 离线代码、单测、构建与双端 ASAR 槽位兼容探针已通过；企业 IAM/Coremail M2 实机联调与桌面目视验收待验 |
+| 模块状态 | Wave 1–8（`F1`–`F20`）离线实现与单测已就绪（当前在 `deploy/build.json` 中保持按配置禁用），待企业实机与双主题目视验收 |
 
 > **编制依据**：基于 2026-12-30 多源只读核验成果编制——① `HeLuoForge` 仓库 `@heluo/forge-plugin-mail` 与 `@heluo/forge-ui` 源码及离线单测；② 本机运行态 `小原 Work`（原生 `@heluo/forge-plugin-mail`）、`DeepSeek Harness` 与 `小原 Mail` 后台无抢焦点只读观测；③ 参考 Stitch 项目 `2044796599449471543`（独立原生端 `Opt-01`–`Opt-19`）与目标 Stitch 项目 `2902248921727723040`（`01`–`03`、`F1`–`F16`、`DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`）；④ `Zy-Mail` 仓库 `packages/dsh-mail` 宿主集成契约。
 >
@@ -155,6 +155,9 @@
 | **`F14`** (`F14 定稿 · 优先级规则试算（保留手动判级）与办公模板预览`) | `node_2781744501069185959`<br/>`screens/17-opt-rules-templates/RulesTemplatesGovernance.html` | `(1380,4756)` `1280×884` | `Opt-18` | [B]/[D] 纯人话规则拖拽重排、试算影响预览与 **`保留手动判级，绝不覆盖`** 护栏、中文变量模板双栏实时预览与设置白名单同步 |
 | **`F15`** (`F15 定稿 · 办公文档安全灯箱、ZIP 打包与发信/撤回对账`) | `node_3768689610103084085`<br/>`screens/18-opt-attachments-recall/AttachmentsRecallReconcile.html` | `(2760,4756)` `1280×884` | `Opt-16` + `Opt-17`（附件） | [B] **对齐最新契约**（移除已迁入 `F3` 的缓存管理）：暗底聚焦安全预览灯箱（零外部依赖 `DOCX`/`XLSX`/`PPTX` `25 MB` 只读预览、媒体/PDF `100 MB`、CSV `5 MB`、文本 `2 MB`、多附件 `ZIP` 打包 `50 个 / 100 MB`、原件流式下载上限 `2 GB`、在访达显示/另存为、禁内联 SVG/HTML）+ 发信/撤回二次确认与投递/撤回待核验对账台 |
 | **`F16`** (`F16 定稿 · 全屏深色模式主工作台与对话浮窗实景`) | `node_8017125365669508595`<br/>`screens/19-opt-dark-mode-workbench/DarkModeWorkbench.html` | `(4140,4756)` `1280×884` | 全屏深色基准 | [B]/[A] 严格消费 `DSH_DARK_PALETTE`（`#1B1B1C`/`#151517`/`#232324`/`#2C2C2E`/`#679EFE`）：完整深色主工作台（含暗纸/白纸切换、2 封自洽勾选态、`✦ 交给小原`）叠加深色速览浮窗，零白边光晕 |
+| **`F17`–`F20`**（✨小原 原生 DSH 槽位交互深化） | Stitch `2902248921727723040` R5 行 4 节点（25 节点全量基线） | R5 `F17`–`F20` | 原生槽位深化 | 覆盖 `@` 邮件/待办/知识引用芯片（提交前经 `POST /references/serialize` 敏感核验拦截）、`/mail` `popupSelect` 双分组快捷选择器、`conversation.input.dock` 撤销倒计时与交接引导条、`✦ 交给小原` 跨会话协同（`P13`/`R7`）、`conversation.session.header.utilities` 伴读开关、`conversation.chat.assistant-actions` 反向草稿/知识动作、原生 `contextMenus` 右键菜单、`shortcuts` 宿主统一目录（避让 `⌘K`/`⌘B` 与 Web `⇧⌘F`）以及 `dsh-schedule` 定时晨报受控管理 |
+
+- **Wave 7–8 新增扩展令牌（`tokens.css`）**：`--fmail-ref-chip-bg`、`--fmail-ref-chip-border`、`--fmail-ai-action-bg`（均由 `--dsw-alias-state-business-primary` 与层表面 `color-mix()` 派生，并覆盖 `.fmail-input-dock`、`.fmail-header-utility`、`.fmail-assistant-actions`、`.fmail-context-menu` 四个独立浮层根作用域）。
 
 ## 5. 分阶段优化交互与异常降级规格
 
@@ -193,6 +196,6 @@
 
 | 类别 | 事项 | 当前状态 | 后续门禁 / 验收要求 |
 | --- | --- | --- | --- |
-| **设计文档与 Stitch 基线** | Stitch `2902248921727723040`（`DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`、`01`–`03`、`F1`–`F16` 共 21 个画布节点，含全屏深色样板 `F16` 与全套纯人话 UI 精修）与 `CORP-DSH-DESIGN-046`、`CORP-DSH-DESIGN-040`、`docs/design/README.md` 同步沉淀 | **已完成全量设计与精修沉淀** | 仓库文档检查（`check-docs`、`check-repo`、`check-docs-lane-guard`、`check-skills`、`dsh-version`、`check-resident-context`、`check-pr-local`）全部通过 |
-| **待实现代码 PR：UI/UX 深化** | 按 `F1`–`F16` 迭代 `@heluo/forge-plugin-mail` 前端视图：`收发箱` 单行 `40px` 子导航/通栏阅读区/`交给小原` 与悬浮多选岛、`今日聚焦` 去 `0` 值大卡与兜底折叠区、`BriefingDrawer` 解耦双 Tab 与 `N/5` 算术、`Todos` 时间域与依据抽屉、`Knowledge` 单分类轨/互斥 Diff·溯源、`Rules` 拖拽与手动判级护栏、`GlobalSearch` 人话筛选、`QuickOverlay` 防挤压与纸夹 SVG、全套纯人话文案与 `>= 11px` 字号收口 | **待后续代码 PR 实施**（本轮零业务代码改动） | 每个实现 PR 须通过 `pnpm --filter @heluo/forge-plugin-mail check && pnpm --filter @heluo/forge-plugin-mail test` 与 `@heluo/forge-ui/testing` 8 项守卫 |
-| **待实机与企业联调验收** | ① 跨宿主（含独立 DSH 宿主）`D-05` 旧版 `dsh-mail` 胶囊冲突实机收口；② `M0-B` 宿主定时/推送/通知/`ctx.llm` 探针在锁定基线下的复测；③ 真实企业 IAM + Coremail M2 联调，以及桌面端流式下载/原生文件动作与上传代理（`#1408` 已离线实现、退役 `kind: 'binary'`）重建 `.app` 与企业实机验收；④ 真实桌面宿主亮暗双主题与 S5 对话卡片目视验收 | **待实机与企业联调** | 全部实机与企业联调项通过后，再依据 `CORP-DSH-ARCH-011 §3` 评估是否解除 `disabledExtensions` 默认禁用 |
+| **设计文档与 Stitch 基线** | Stitch `2902248921727723040`（`DESIGN.md`、`docs/dsh-mail-full-optimization-plan.md`、`01`–`03`、`F1`–`F20` 共 **25 个**画布节点，含全屏深色样板 `F16` 与原生槽位深化 `F17`–`F20`）与 `CORP-DSH-DESIGN-046`（V1.2.0）、`CORP-DSH-DESIGN-040`、`docs/design/README.md` 同步沉淀 | **已完成全量设计与终态文档同步** | 仓库文档检查与全量 `pnpm check` 通过 |
+| **代码实现：Wave 1–8（`F1`–`F20`）** | `@heluo/forge-plugin-mail` 已完成 Wave 1–6（`F1`–`F16` / SQLite v10）及 Wave 7–8（`F17`–`F20`：Host `/references/search`·`/references/serialize`·`/briefing/schedule*`、`@` 引用芯片、`/mail` 快捷选择器、`conversation.input.dock`、`conversation.session.header.utilities`、`conversation.chat.assistant-actions`、`uiWorkspace` 跨会话 `P13`/`R7` 协同、伴读双向编辑、`contextMenus` 原生右键菜单、`shortcuts` 冲突避让目录、`BriefingScheduleCard` 及 `mock-host.ts` / M0-B 探针槽位同步） | **已完成离线实现、构建与单测** | `pnpm --filter @heluo/forge-plugin-mail check && test`（含 `@heluo/forge-ui/testing` 8 项守卫、双端 ASAR `25/25` 必需槽位兼容）通过 |
+| **待实机与企业联调验收** | ① 跨宿主（含独立 DSH 宿主）`D-05` 旧版 `dsh-mail` 胶囊冲突实机收口；② `M0-B` 宿主定时/推送/通知/`ctx.llm` 探针在锁定基线下的运行态复测（当前仅完成只读 ASAR 槽位校验：`0.3.0-rc.2` 与 `0.4.0-rc.2` 均 `ok: true, missingSlots: []`，`conversation.input.reference.icon` 仅 `0.4.0-rc.2` 可选命中）；③ 真实企业 IAM + Coremail M2 联调，以及桌面端流式下载/原生文件动作与上传代理重建 `.app` 与企业实机验收；④ 真实桌面宿主亮暗双主题、S5 对话卡片及 `F17`–`F20` 原生交互目视验收 | **待实机与企业联调** | 全部实机与企业联调项通过后，再依据 `CORP-DSH-ARCH-011 §3` 评估是否解除 `disabledExtensions` 默认禁用 |

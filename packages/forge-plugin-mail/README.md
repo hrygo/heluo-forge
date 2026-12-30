@@ -1,15 +1,15 @@
 # @heluo/forge-plugin-mail
 
-状态：可用（Stage 1–4 离线实现、单测/集成/契约测试 `196/196` 与本地 mock-host Playwright 双主题预览通过；当前在 `deploy/build.json` 中随员工包交付并列入 `disabledExtensions` 默认禁用、按需启用；真实企业 IAM + Coremail XT5 实机联调、重建桌面端安装包后的原生文件动作实机验收，以及定时晨报的目标版本复测 `040J-Q1` `0.4.0-rc.1` 与模型配额确认 `040J-Q2` 仍待完成）。
+状态：可用（Stage 1–4 与 Wave 1–8 / `F1`–`F20` 离线实现、单测/集成/契约测试 `239/239` 及双端只读 ASAR 槽位兼容探针 `25/25` 通过；当前在 `deploy/build.json` 中随员工包交付并列入 `disabledExtensions` 默认禁用、按需启用；真实企业 IAM + Coremail XT5 实机联调、重建桌面端安装包后的原生文件动作实机验收、运行态定时晨报与模型配额确认，以及真实宿主亮暗双主题目视验收仍待完成）。
 
 小原邮件（XiaoYuan Mail）原生 DSH 邮件插件，基于宿主公开槽位实现企业邮箱安全收发、本地附件缓存预览、个人工作台与只读原生对话工具闭环。
 
 ## 当前已实现范围（离线）
 
 - **Stage 1（安全收发闭环）**：IAM 受信邮箱绑定、桌面壳方案 P2 会话桥接、文件夹/收件箱浏览与游标翻页同步、安全 HTML 白名单净化与双模 `srcdoc` 沙箱、防 SSRF/DNS rebinding 外部图片受控代理、安全富文本撰写（`parse5` 出站净化）与草稿附件暂存（SHA-256 `draftDigest` 绑定）、14 级确定性收件人排序、受保护收件人名单、共享 DLP 确认、4.5 秒可撤销延迟发送、人工二步发后撤回（`recall_unverified` 保守态且不自动重发）、有界只读对账与零正文审计。
-- **Stage 1.5（对话轻交互与冲突治理）**：输入区邮件胶囊与三区快捷浮窗、右侧停靠阅读/回复栏与输入框停靠条、零前置 `mail-auth-required` 登录引导卡，以及安装期/运行期旧版 `dsh-mail` 冲突停用治理。
+- **Stage 1.5（对话轻交互与冲突治理）**：输入区邮件胶囊与三区快捷浮窗、`conversation.input.dock` 撤销倒计时与交接引导条、右侧停靠阅读/回复栏与伴读开关（`conversation.session.header.utilities`）、`@` 邮件/待办/知识引用芯片（提交前经敏感核验拦截）、`/mail` 双分组快捷选择器、对话回复反向草稿/知识动作（`conversation.chat.assistant-actions`）、`uiWorkspace` 跨会话草稿交接、原生邮件右键菜单（`contextMenus`）与冲突避让快捷键目录（`shortcuts`）、零前置 `mail-auth-required` 登录引导卡，以及安装期/运行期旧版 `dsh-mail` 冲突停用治理。
 - **本机受控附件与文档预览**：SQLite v10（30 张 `STRICT` 表、24 条索引）`mail_attachment_cache` 与 `mail_knowledge_revision` 账号隔离存储、默认 `<= 50 MB` 低优静默流式落盘（IAM 准入与会话变更/退出即时中止）、`2 GB` 单账号配额与活跃读/草稿引用保护、高危扩展名漂移守卫与 Windows `Zone.Identifier` 标记；零外部依赖 DOCX/XLSX/PPTX（`<= 25 MB`）、CSV/TSV（`<= 5 MB`）、净化 Markdown（`<= 2 MB`）只读预览与多附件 UTF-8 去重 ZIP 打包导出，以及桌面端 `open` / `reveal` / `save-as` 原生文件动作。
-- **Stage 2–4（晨报、工作台、生态联动与只读工具）**：零模型确定性多批持久化晨报（含 `{P0, P1, P2}` 分组与跨邮件线索关联渲染、读信研判卡与历史归档横幅）、今日驾驶舱与外发承诺追踪、待办、知识卡片、自定义模板 CRUD、确定性优先级规则与触发器回滚回执、NFKC 与内联语法结构化检索（`FTS5` `trigram` / `LIKE` 自动回退）、安全实体识别与可选 `devopsWorkbench`/`giteeAdapter` 只读联动，以及 7 个只读原生工具（常驻上下文 `812 / 1000` tokens）和冷热分层随包 `xiaoyuan-mail` Skill。
+- **Stage 2–4（晨报、工作台、生态联动与只读工具）**：零模型确定性多批持久化晨报（含 `{P0, P1, P2}` 分组与跨邮件线索关联渲染、读信研判卡、历史归档横幅及基于宿主定时能力门控的定时晨报计划卡片）、今日驾驶舱与外发承诺追踪、待办、知识卡片、自定义模板 CRUD、确定性优先级规则与触发器回滚回执、NFKC 与内联语法结构化检索（`FTS5` `trigram` / `LIKE` 自动回退）、安全实体识别与可选 `devopsWorkbench`/`giteeAdapter` 只读联动，以及 7 个只读原生工具（常驻上下文 `812 / 1000` tokens）和冷热分层随包 `xiaoyuan-mail` Skill。
 
 ## 依赖与安全边界
 
