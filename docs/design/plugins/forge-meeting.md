@@ -4,7 +4,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档编号 | CORP-DSH-DESIGN-044 |
+| 文档编号 | CORP-DSH-DESIGN-045 |
 | 文档名称 | 小原会议插件（@heluo/forge-plugin-meeting）详细设计 |
 | 版本 | V0.4.0 |
 | 文档状态 | 草案 |
