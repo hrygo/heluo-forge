@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Build-time static UI SDK for XiaoYuan Work DSH plugins (tokens, primitives facade, patterns, runtime helpers, build preset, and design guards).",
+  "description": "Build-time static UI SDK for XiaoYuan Work DSH plugins (tokens, primitives facade, patterns, runtime helpers, JSX shim, build preset, and design guards).",
   "engines": {
     "node": ">=24.22.3",
     "dsh": ">=0.3.0-rc.2"
@@ -30,6 +30,10 @@
     "./runtime": {
       "types": "./src/runtime.d.ts",
       "default": "./src/runtime.ts"
+    },
+    "./jsx-runtime": {
+      "types": "./src/jsx-runtime.d.ts",
+      "default": "./src/jsx-runtime.ts"
     },
     "./build": {
       "types": "./src/build.d.ts",

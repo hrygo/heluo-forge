@@ -1,5 +1,6 @@
 export const LIVE_DSW_TOKENS: Set<string>;
 export const DEPRECATED_DSW_TOKENS: Set<string>;
+export const FUI_SEMANTIC_TOKENS: Set<string>;
 export type RgbaTuple = readonly [number, number, number, number];
 export const DSH_LIGHT_PALETTE: Readonly<Record<string, RgbaTuple>>;
 export const DSH_DARK_PALETTE: Readonly<Record<string, RgbaTuple>>;

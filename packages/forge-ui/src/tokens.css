@@ -17,6 +17,8 @@
   --fui-border-strong: var(--dsw-alias-border-l4);
   --fui-card-border: var(--dsw-alias-settings-card-stroke);
   --fui-hairline: 0.5px;
+  --fui-focus-ring-width: var(--dsw-focus-ring-width, 2px);
+  --fui-focus-ring-color: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
 
   --fui-ink-primary: var(--dsw-alias-label-primary);
   --fui-ink-secondary: color-mix(in srgb, var(--dsw-alias-label-primary) 78%, var(--dsw-alias-label-secondary));
@@ -39,6 +41,10 @@
   --fui-ink-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
   --fui-tint-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
   --fui-border-danger: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, transparent);
+
+  --fui-ink-idle: color-mix(in srgb, var(--dsw-alias-state-idle-primary) 62%, var(--dsw-alias-label-primary));
+  --fui-tint-idle: color-mix(in srgb, var(--dsw-alias-state-idle-primary) 12%, transparent);
+  --fui-border-idle: color-mix(in srgb, var(--dsw-alias-state-idle-primary) 30%, transparent);
 
   --fui-avatar-0-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, var(--dsw-alias-bg-layer-1));
   --fui-avatar-0-fg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 50%, var(--dsw-alias-label-primary));
@@ -90,16 +96,17 @@
   --fui-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
   --fui-ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --fui-ease-state: var(--ds-ease-in-out);
-  --fui-font-title: var(--dsw-font-m-18);
-  --fui-font-heading: var(--dsw-font-base-strong-16);
-  --fui-font: var(--dsw-font-s-14);
-  --fui-font-strong: var(--dsw-font-s-strong-14);
-  --fui-font-ui: var(--dsw-font-xs-13);
-  --fui-font-ui-strong: var(--dsw-font-xs-strong-13);
-  --fui-font-meta: var(--dsw-font-xxs-12);
-  --fui-font-meta-strong: var(--dsw-font-xxs-strong-12);
-  --fui-font-caption: var(--dsw-font-xxxs-11);
-  --fui-font-caption-strong: var(--dsw-font-xxxs-strong-11);
+  --fui-font-display: var(--dsw-font-l-20, 500 20px/28px sans-serif);
+  --fui-font-title: var(--dsw-font-m-18, 500 18px/26px sans-serif);
+  --fui-font-heading: var(--dsw-font-base-strong-16, 500 16px/24px sans-serif);
+  --fui-font: var(--dsw-font-s-14, 400 14px/22px sans-serif);
+  --fui-font-strong: var(--dsw-font-s-strong-14, 500 14px/22px sans-serif);
+  --fui-font-ui: var(--dsw-font-xs-13, 400 13px/20px sans-serif);
+  --fui-font-ui-strong: var(--dsw-font-xs-strong-13, 500 13px/20px sans-serif);
+  --fui-font-meta: var(--dsw-font-xxs-12, 400 12px/18px sans-serif);
+  --fui-font-meta-strong: var(--dsw-font-xxs-strong-12, 500 12px/18px sans-serif);
+  --fui-font-caption: var(--dsw-font-xxxs-11, 400 11px/14px sans-serif);
+  --fui-font-caption-strong: var(--dsw-font-xxxs-strong-11, 500 11px/14px sans-serif);
   --fui-font-mono: var(--ds-font-family-code);
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
 }
@@ -134,6 +141,16 @@
   to { opacity: 0; transform: translateX(24px); }
 }
 
+@keyframes fui-skeleton-pulse {
+  0%, 100% { opacity: 0.92; }
+  50% { opacity: 0.48; }
+}
+
+@keyframes fui-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 @media (max-resolution: 1.5dppx) {
   .fui-scope,
   [data-fui-scope] {
@@ -146,6 +163,7 @@
 @media (prefers-reduced-motion: reduce) {
   .fui-scope,
   [data-fui-scope] {
+    --fui-dur-instant: 0.01ms;
     --fui-dur-fast: 0.01ms;
     --fui-dur-base: 0.01ms;
     --fui-dur-sheet: 0.01ms;
@@ -164,5 +182,6 @@
   [data-fui-scope] *::after {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
+    transition-duration: 0.01ms;
   }
 }

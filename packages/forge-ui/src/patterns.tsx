@@ -8,17 +8,23 @@ export interface BannerItem {
   level: BannerLevel;
   message: React.ReactNode;
   action?: React.ReactNode;
+  dismissible?: boolean;
 }
 
 const BANNER_PRIORITY: Record<BannerLevel, number> = { p1: 1, p2: 2, p3: 3, p4: 4 };
 
-export function UnifiedBannerSlot(props: { items: BannerItem[]; className?: string }) {
+export function UnifiedBannerSlot(props: {
+  items: BannerItem[];
+  onDismiss?: (id: string) => void;
+  className?: string;
+}) {
   const [index, setIndex] = React.useState(0);
   if (!props.items.length) return null;
   const sorted = [...props.items].sort((a, b) => BANNER_PRIORITY[a.level] - BANNER_PRIORITY[b.level]);
   const safeIndex = index < sorted.length ? index : 0;
   const active = sorted[safeIndex];
   const remaining = sorted.length - 1;
+  const canDismiss = Boolean(props.onDismiss && (active.dismissible ?? (active.level === 'p3' || active.level === 'p4')));
   return React.createElement(
     'div',
     {
@@ -38,9 +44,23 @@ export function UnifiedBannerSlot(props: { items: BannerItem[]; className?: stri
             {
               type: 'button',
               className: 'fui-btn',
+              'aria-label': `切换下一条通知（还有 ${remaining} 条）`,
               onClick: () => setIndex((prev) => (prev + 1) % sorted.length),
             },
             `+${remaining}`,
+          )
+        : null,
+      canDismiss
+        ? React.createElement(
+            'button',
+            {
+              type: 'button',
+              className: 'fui-btn',
+              'data-variant': 'ghost',
+              'aria-label': '关闭通知',
+              onClick: () => props.onDismiss?.(active.id),
+            },
+            '×',
           )
         : null,
     ),
@@ -52,6 +72,7 @@ export interface PluginPageShellProps {
   topbarLeading?: React.ReactNode;
   topbarTrailing?: React.ReactNode;
   banners?: BannerItem[];
+  onDismissBanner?: (id: string) => void;
   className?: string;
   errorTitle?: string;
   children?: React.ReactNode;
@@ -72,35 +93,62 @@ export function PluginPageShell(props: PluginPageShellProps) {
             React.createElement('div', { className: 'fui-subtoolbar-group' }, props.topbarTrailing ?? null),
           )
         : null,
-      props.banners?.length ? React.createElement(UnifiedBannerSlot, { items: props.banners }) : null,
+      props.banners?.length
+        ? React.createElement(UnifiedBannerSlot, { items: props.banners, onDismiss: props.onDismissBanner })
+        : null,
       props.children,
     ),
   );
 }
 
-export function SplitWorkbench(props: {
+export interface SplitWorkbenchProps {
   activeView?: 'list' | 'detail';
   list: React.ReactNode;
   detail: React.ReactNode;
+  onBack?: () => void;
+  backLabel?: React.ReactNode;
   className?: string;
-}) {
+}
+
+export function SplitWorkbench(props: SplitWorkbenchProps) {
+  const view = props.activeView ?? 'list';
   return React.createElement(
     'div',
     {
       className: ['fui-split', props.className].filter(Boolean).join(' '),
-      'data-view': props.activeView ?? 'list',
+      'data-view': view,
     },
     React.createElement('section', { className: 'fui-split-list' }, props.list),
-    React.createElement('main', { className: 'fui-split-detail' }, props.detail),
+    React.createElement(
+      'main',
+      { className: 'fui-split-detail' },
+      props.onBack && view === 'detail'
+        ? React.createElement(
+            'div',
+            { className: 'fui-split-back' },
+            React.createElement(
+              'button',
+              { type: 'button', className: 'fui-btn', 'data-variant': 'ghost', onClick: props.onBack },
+              props.backLabel ?? '返回列表',
+            ),
+          )
+        : null,
+      props.detail,
+    ),
   );
 }
 
-export function CanvasWorkbench(props: {
+export interface CanvasWorkbenchProps {
   size?: 'sm' | 'md' | 'lg';
   triagePane?: React.ReactNode;
+  triageTitle?: React.ReactNode;
+  triageOpen?: boolean;
+  onTriageClose?: () => void;
   children?: React.ReactNode;
   className?: string;
-}) {
+}
+
+export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   return React.createElement(
     'div',
     { className: ['fui-canvas-wrap', props.className].filter(Boolean).join(' ') },
@@ -110,6 +158,17 @@ export function CanvasWorkbench(props: {
       props.children,
     ),
     props.triagePane ? React.createElement('aside', { className: 'fui-canvas-triage' }, props.triagePane) : null,
+    props.triagePane && props.triageOpen && props.onTriageClose
+      ? React.createElement(
+          SideDrawer,
+          {
+            open: true,
+            title: props.triageTitle ?? '侧栏详情',
+            onClose: props.onTriageClose,
+          },
+          props.triagePane,
+        )
+      : null,
   );
 }
 
@@ -181,6 +240,7 @@ export function FilterPopover(props: {
         ref: triggerRef,
         type: 'button',
         className: 'fui-btn',
+        'data-active': props.activeCount > 0 ? 'true' : undefined,
         'aria-haspopup': 'dialog',
         'aria-expanded': open,
         onClick: () => setOpen((prev) => !prev),
@@ -270,23 +330,61 @@ export function SideDrawer(props: {
   );
 }
 
+export interface SkeletonListProps {
+  rows?: number;
+  showAvatar?: boolean;
+  compact?: boolean;
+  className?: string;
+}
+
+export function SkeletonList(props: SkeletonListProps) {
+  const count = Math.max(1, Math.min(12, Math.trunc(props.rows ?? 3)));
+  return React.createElement(
+    'div',
+    {
+      className: ['fui-skeleton-list', props.className].filter(Boolean).join(' '),
+      'data-compact': props.compact ? 'true' : undefined,
+      'aria-hidden': 'true',
+    },
+    ...Array.from({ length: count }, (_, idx) =>
+      React.createElement(
+        'div',
+        { key: idx, className: 'fui-skeleton-row' },
+        props.showAvatar ? React.createElement('span', { className: 'fui-skeleton-avatar' }) : null,
+        React.createElement(
+          'div',
+          { className: 'fui-skeleton-lines' },
+          React.createElement('span', { className: 'fui-skeleton-line', 'data-width': 'primary' }),
+          props.compact ? null : React.createElement('span', { className: 'fui-skeleton-line', 'data-width': 'secondary' }),
+        ),
+      ),
+    ),
+  );
+}
+
 export type WorkspaceStateKind = 'loading' | 'empty' | 'error' | 'degraded' | 'auth-required' | 'unavailable';
 
-export function WorkspaceState(props: {
+export interface WorkspaceStateProps {
   kind: WorkspaceStateKind;
   title: React.ReactNode;
   description?: React.ReactNode;
   action?: React.ReactNode;
   requestId?: string | null;
-}) {
+  skeletonRows?: number;
+  className?: string;
+}
+
+export function WorkspaceState(props: WorkspaceStateProps) {
+  const showSkeleton = props.kind === 'loading' && (props.skeletonRows ?? 3) > 0;
   return React.createElement(
     'div',
     {
-      className: 'fui-workspace-state',
+      className: ['fui-workspace-state', props.className].filter(Boolean).join(' '),
       'data-state': props.kind,
       role: props.kind === 'error' ? 'alert' : 'status',
       'aria-busy': props.kind === 'loading' ? 'true' : undefined,
     },
+    showSkeleton ? React.createElement(SkeletonList, { rows: props.skeletonRows ?? 3, compact: true }) : null,
     React.createElement('strong', null, props.title),
     props.description ? React.createElement('p', { className: 'fui-workspace-desc' }, props.description) : null,
     props.action ?? null,
@@ -379,6 +477,8 @@ export interface C3ConfirmModalProps {
   actionSummary: React.ReactNode;
   impactScope: React.ReactNode;
   targetSummary?: React.ReactNode;
+  confirmer?: React.ReactNode;
+  confirmVariant?: 'primary' | 'danger';
   requireAcknowledgement?: boolean;
   acknowledgementLabel?: string;
   confirmLabel?: string;
@@ -421,9 +521,12 @@ export function C3ConfirmModal(props: C3ConfirmModalProps) {
       'div',
       { ref: dialogRef, className: 'fui-modal', 'data-motion': presence.phase, tabIndex: -1 },
       React.createElement('h3', { className: 'fui-modal-title' }, props.title),
-      React.createElement('p', null, props.actionSummary),
+      React.createElement('p', { className: 'fui-modal-desc' }, props.actionSummary),
       React.createElement('p', { className: 'fui-diagnostic' }, props.impactScope),
       props.targetSummary ? React.createElement('p', { className: 'fui-diagnostic' }, props.targetSummary) : null,
+      props.confirmer
+        ? React.createElement('p', { className: 'fui-modal-meta' }, '确认人：', props.confirmer)
+        : null,
       props.unknownStatus
         ? React.createElement('p', { role: 'status', className: 'fui-diagnostic' }, '操作结果尚待核验，请勿重复提交')
         : null,
@@ -449,7 +552,13 @@ export function C3ConfirmModal(props: C3ConfirmModalProps) {
         ),
         React.createElement(
           'button',
-          { type: 'button', className: 'fui-btn', 'data-variant': 'primary', disabled: blocked, onClick: props.onConfirm },
+          {
+            type: 'button',
+            className: 'fui-btn',
+            'data-variant': props.confirmVariant ?? 'primary',
+            disabled: blocked,
+            onClick: props.onConfirm,
+          },
           props.submitting ? '提交中…' : (props.confirmLabel ?? '确认执行'),
         ),
       ),
@@ -489,25 +598,72 @@ export function DiagnosticDrawer(props: {
   );
 }
 
-export function SandboxedHtmlFrame(props: {
+export type SandboxedPaperMode = 'auto' | 'light' | 'dark';
+
+export interface SandboxedHtmlFrameProps {
   title: string;
   srcDoc: string;
-  paperMode?: 'auto' | 'light' | 'dark';
+  paperMode?: SandboxedPaperMode;
+  showPaperControls?: boolean;
+  onPaperModeChange?: (mode: SandboxedPaperMode) => void;
   className?: string;
-}) {
+}
+
+const PAPER_MODES: ReadonlyArray<{ value: SandboxedPaperMode; label: string }> = [
+  { value: 'auto', label: '跟随主题' },
+  { value: 'light', label: '浅色纸面' },
+  { value: 'dark', label: '深色纸面' },
+];
+
+export function SandboxedHtmlFrame(props: SandboxedHtmlFrameProps) {
   const hostTheme = useHostTheme();
-  const mode = props.paperMode && props.paperMode !== 'auto' ? props.paperMode : hostTheme;
+  const [internalMode, setInternalMode] = React.useState<SandboxedPaperMode>(props.paperMode ?? 'auto');
+  const selectedMode = props.paperMode ?? internalMode;
+  const resolvedMode = selectedMode !== 'auto' ? selectedMode : hostTheme;
   const patched = /<html(?:\s+[^>]*?)?>/iu.test(props.srcDoc)
-    ? props.srcDoc.replace(/<html(?:\s+[^>]*?)?>/iu, `<html lang="zh-CN" data-fui-paper="${mode}">`)
-    : props.srcDoc;
-  return React.createElement('iframe', {
+    ? props.srcDoc.replace(/<html(?:\s+[^>]*?)?>/iu, `<html lang="zh-CN" data-fui-paper="${resolvedMode}">`)
+    : `<!doctype html><html lang="zh-CN" data-fui-paper="${resolvedMode}"><head><meta charset="utf-8"></head><body>${props.srcDoc}</body></html>`;
+
+  const iframeEl = React.createElement('iframe', {
     title: props.title,
     sandbox: '',
     referrerPolicy: 'no-referrer',
     srcDoc: patched,
     className: ['fui-sandbox-frame', props.className].filter(Boolean).join(' '),
-    'data-paper-mode': mode,
+    'data-paper-mode': resolvedMode,
   });
+
+  if (!props.showPaperControls) return iframeEl;
+
+  const selectMode = (next: SandboxedPaperMode) => {
+    setInternalMode(next);
+    props.onPaperModeChange?.(next);
+  };
+
+  return React.createElement(
+    'div',
+    { className: 'fui-sandbox-wrap' },
+    React.createElement(
+      'div',
+      { className: 'fui-sandbox-toolbar', role: 'radiogroup', 'aria-label': '阅读纸面模式' },
+      ...PAPER_MODES.map((opt) =>
+        React.createElement(
+          'button',
+          {
+            key: opt.value,
+            type: 'button',
+            role: 'radio',
+            'aria-checked': selectedMode === opt.value,
+            className: 'fui-pill',
+            'data-selected': selectedMode === opt.value ? 'true' : 'false',
+            onClick: () => selectMode(opt.value),
+          },
+          opt.label,
+        ),
+      ),
+    ),
+    iframeEl,
+  );
 }
 
 export interface QuickOverlayLayout {
@@ -606,6 +762,132 @@ export function QuickOverlay(props: {
         React.createElement('button', { ref: closeRef, type: 'button', className: 'fui-btn', onClick: props.onClose }, '收起'),
       ),
       props.children,
+    ),
+  );
+}
+
+export interface FloatingBatchBarProps {
+  selectedCount: number;
+  unit?: string;
+  actions: React.ReactNode;
+  onClearSelection: () => void;
+  clearLabel?: string;
+  className?: string;
+}
+
+/** Elevated floating multi-select action island (CORP-DSH-DESIGN-046). */
+export function FloatingBatchBar(props: FloatingBatchBarProps) {
+  const barRef = React.useRef<HTMLDivElement | null>(null);
+  const open = props.selectedCount > 0;
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: barRef });
+  if (!presence.mounted) return null;
+  const unit = props.unit ?? '项';
+  return React.createElement(
+    'div',
+    {
+      ref: barRef,
+      className: ['fui-batch-bar', props.className].filter(Boolean).join(' '),
+      'data-motion': presence.phase,
+      role: 'region',
+      'aria-label': '批量操作',
+    },
+    React.createElement('span', { className: 'fui-count' }, `已选 ${props.selectedCount} ${unit}`),
+    React.createElement('div', { className: 'fui-subtoolbar-group' }, props.actions),
+    React.createElement(
+      'button',
+      { type: 'button', className: 'fui-btn', 'data-variant': 'ghost', onClick: props.onClearSelection },
+      props.clearLabel ?? '取消选择',
+    ),
+  );
+}
+
+export interface ActionToastProps {
+  open: boolean;
+  tone?: 'neutral' | 'success' | 'warn' | 'danger' | 'pending';
+  message: React.ReactNode;
+  undoLabel?: string;
+  onUndo?: () => void;
+  onDismiss?: () => void;
+  className?: string;
+}
+
+/**
+ * S6 transient action feedback with optional 1-click Undo (`CORP-DSH-DESIGN-043 §3 S6`
+ * & `CORP-DSH-DESIGN-046 §5.1.2`). Strictly suppresses `'pending'` state toasts.
+ */
+export function ActionToast(props: ActionToastProps) {
+  const toastRef = React.useRef<HTMLDivElement | null>(null);
+  const effectiveOpen = Boolean(props.open && props.tone !== 'pending');
+  const presence = useAnimatedPresence(effectiveOpen, { exitMs: 110, elementRef: toastRef });
+  if (!presence.mounted) return null;
+  const tone = props.tone && props.tone !== 'pending' ? props.tone : 'neutral';
+  return React.createElement(
+    'div',
+    {
+      ref: toastRef,
+      className: ['fui-toast-card', props.className].filter(Boolean).join(' '),
+      'data-tone': tone,
+      'data-motion': presence.phase,
+      role: tone === 'danger' ? 'alert' : 'status',
+      'aria-live': 'polite',
+    },
+    React.createElement('span', { className: 'fui-banner-msg' }, props.message),
+    React.createElement(
+      'span',
+      { className: 'fui-subtoolbar-group' },
+      props.onUndo
+        ? React.createElement(
+            'button',
+            { type: 'button', className: 'fui-btn', onClick: props.onUndo },
+            props.undoLabel ?? '撤销',
+          )
+        : null,
+      props.onDismiss
+        ? React.createElement(
+            'button',
+            { type: 'button', className: 'fui-btn', 'data-variant': 'ghost', 'aria-label': '关闭提示', onClick: props.onDismiss },
+            '×',
+          )
+        : null,
+    ),
+  );
+}
+
+export interface MetricInlineItem {
+  id: string;
+  label: React.ReactNode;
+  value: number | null | undefined;
+  unit?: string;
+  tone?: 'neutral' | 'accent' | 'success' | 'warn' | 'danger';
+  hideWhenZero?: boolean;
+}
+
+/**
+ * Compact honest metric strip (`CORP-DSH-DESIGN-046 §6.4`): replaces giant all-zero
+ * stat cards with tabular inline metrics, omitting `hideWhenZero` items when 0
+ * and never fabricating `0` for `null`/`undefined`.
+ */
+export function MetricInlineStrip(props: { items: MetricInlineItem[]; className?: string }) {
+  const visible = props.items.filter((item) => !(item.hideWhenZero && item.value === 0));
+  if (visible.length === 0) return null;
+  return React.createElement(
+    'div',
+    { className: ['fui-metric-strip', props.className].filter(Boolean).join(' ') },
+    ...visible.map((item) =>
+      React.createElement(
+        'span',
+        {
+          key: item.id,
+          className: 'fui-metric-item',
+          'data-tone': item.tone ?? 'neutral',
+        },
+        React.createElement('span', null, item.label),
+        React.createElement(CountText, {
+          value: item.value,
+          unit: item.unit,
+          className: 'fui-metric-value',
+        }),
+      ),
     ),
   );
 }

@@ -9,8 +9,9 @@ import {
   assertHoverAndReducedMotion,
   assertLiveDswTokens,
   assertZeroBareColors,
+  parseCssAliases,
 } from '../src/testing.mjs';
-import { FUI_Z_INDEX } from '../src/tokens.mjs';
+import { FUI_SEMANTIC_TOKENS, FUI_Z_INDEX } from '../src/tokens.mjs';
 
 const PKG_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const tokensCss = readFileSync(join(PKG_ROOT, 'src/tokens.css'), 'utf8');
@@ -18,9 +19,9 @@ const patternsCss = readFileSync(join(PKG_ROOT, 'src/patterns.css'), 'utf8');
 const combinedCss = `${tokensCss}\n${patternsCss}`;
 
 test('forge-ui tokens.css and patterns.css pass live token, zero bare color, geometry, and motion guards', () => {
-  assertLiveDswTokens(combinedCss);
+  assertLiveDswTokens(combinedCss, { privatePrefix: 'fui' });
   assertZeroBareColors(combinedCss);
-  assertGeometryAndElevation(combinedCss);
+  assertGeometryAndElevation(combinedCss, { banCustomScrollbar: true, maxFontWeight: 500 });
   assertHoverAndReducedMotion(combinedCss, { requireHoverMedia: true });
   assert.equal(FUI_Z_INDEX.drawer, 500);
   assert.equal(FUI_Z_INDEX.modal, 1000);
@@ -38,25 +39,44 @@ test('forge-ui tokens.css and patterns.css pass live token, zero bare color, geo
     '--fui-ease-enter',
     '--fui-ease-exit',
     '--fui-ease-state',
+    '--fui-font-display',
+    '--fui-focus-ring-width',
+    '--fui-focus-ring-color',
   ]) {
-    assert.ok(tokensCss.includes(`${token}:`), `missing motion token ${token}`);
+    assert.ok(tokensCss.includes(`${token}:`), `missing semantic token ${token}`);
   }
   assert.ok(tokensCss.includes('interpolate-size: allow-keywords;'));
   assert.ok(patternsCss.includes('overscroll-behavior: contain;'));
+});
+
+test('FUI_SEMANTIC_TOKENS matches base tokens.css declarations 1:1 and parseCssAliases isolates @media overrides', () => {
+  const baseAliases = parseCssAliases(tokensCss);
+  const declaredFui = new Set([...baseAliases.keys()].filter((k) => k.startsWith('--fui-')));
+  assert.deepEqual([...declaredFui].sort(), [...FUI_SEMANTIC_TOKENS].sort());
+  // Base --fui-border is border-l3; @media (max-resolution: 1.5dppx) overrides it to border-l2.
+  assert.equal(baseAliases.get('--fui-border'), 'var(--dsw-alias-border-l3)');
+  const withMedia = parseCssAliases(tokensCss, undefined, { includeMediaOverrides: true });
+  assert.equal(withMedia.get('--fui-border'), 'var(--dsw-alias-border-l2)');
 });
 
 test('forge-ui tokens clear WCAG 2.1 AA contrast and light-mode surface separation in both palettes', () => {
   const checks = [
     { type: 'separation', name: 'recessed vs base', a: 'var(--fui-surface-base)', b: 'var(--fui-surface-recessed)', minDelta: 4 },
     { type: 'separation', name: 'subtle vs base', a: 'var(--fui-surface-base)', b: 'var(--fui-surface-subtle)', minDelta: 6 },
+    { type: 'separation', name: 'card vs base', a: 'var(--fui-surface-base)', b: 'var(--fui-surface-card)', minDelta: 4 },
     { type: 'separation', name: 'skeleton vs base', a: 'var(--fui-surface-base)', b: 'var(--fui-surface-skeleton)', minDelta: 12 },
     { name: 'primary on base', fg: 'var(--fui-ink-primary)', bg: 'var(--fui-surface-base)' },
+    { name: 'primary on card', fg: 'var(--fui-ink-primary)', bg: 'var(--fui-surface-card)' },
+    { name: 'primary on elevated', fg: 'var(--fui-ink-primary)', bg: 'var(--fui-surface-elevated)' },
     { name: 'secondary on recessed', fg: 'var(--fui-ink-secondary)', bg: 'var(--fui-surface-recessed)' },
+    { name: 'secondary on card', fg: 'var(--fui-ink-secondary)', bg: 'var(--fui-surface-card)' },
     { name: 'tertiary on subtle', fg: 'var(--fui-ink-tertiary)', bg: 'var(--fui-surface-subtle)' },
+    { name: 'primary button', fg: 'var(--fui-ink-on-primary)', bg: 'var(--dsw-alias-button-primary-fill)' },
     { name: 'accent pill', fg: 'var(--fui-ink-accent)', bg: 'var(--fui-tint-accent)', surface: 'var(--fui-surface-base)' },
     { name: 'success pill', fg: 'var(--fui-ink-success)', bg: 'var(--fui-tint-success)', surface: 'var(--fui-surface-base)' },
     { name: 'warn pill', fg: 'var(--fui-ink-warn)', bg: 'var(--fui-tint-warn)', surface: 'var(--fui-surface-base)' },
     { name: 'danger pill', fg: 'var(--fui-ink-danger)', bg: 'var(--fui-tint-danger)', surface: 'var(--fui-surface-base)' },
+    { name: 'idle pill', fg: 'var(--fui-ink-idle)', bg: 'var(--fui-tint-idle)', surface: 'var(--fui-surface-base)' },
     ...Array.from({ length: 6 }, (_, i) => ({
       name: `avatar-${i}`,
       fg: `var(--fui-avatar-${i}-fg)`,
@@ -68,16 +88,22 @@ test('forge-ui tokens clear WCAG 2.1 AA contrast and light-mode surface separati
   assert.equal(results.length, checks.length * 2);
 });
 
-test('CSS guards fail on deliberate mutations', () => {
+test('CSS guards fail on deliberate mutations (P9)', () => {
   assert.throws(() => assertLiveDswTokens('.x{color:var(--dsw-text-primary)}'));
   assert.throws(() => assertLiveDswTokens('.x{color:var(--dsw-alias-brand-primary)}'));
+  assert.throws(() => assertLiveDswTokens('.x{color:var(--dsw-static-white)}'));
+  assert.throws(() => assertLiveDswTokens('.x{color:var(--my-missing)}', { privatePrefix: 'my' }));
   assert.throws(() => assertZeroBareColors('.x{color:#ff0000}'));
   assert.throws(() => assertZeroBareColors('.x{color:rgba(0,0,0,0.5)}'));
   assert.throws(() => assertGeometryAndElevation('.x{border-radius:50%}'));
   assert.throws(() => assertGeometryAndElevation('.x{border:1px solid var(--dsw-alias-border-l2);box-shadow:var(--dsw-elevation-panel)}'));
   assert.throws(() => assertGeometryAndElevation('.x{height:100dvh}'));
+  assert.throws(() => assertGeometryAndElevation('.x{font-size:var(--dsw-font-xs-13)}'));
+  assert.throws(() => assertGeometryAndElevation('.x::-webkit-scrollbar{width:6px}', { banCustomScrollbar: true }));
+  assert.throws(() => assertGeometryAndElevation('.x{font-weight:700}', { maxFontWeight: 500 }));
   assert.throws(() => assertHoverAndReducedMotion('.x:hover{opacity:.8}', { requireReducedMotion: false, requireHoverMedia: true }));
   assert.throws(() => assertHoverAndReducedMotion('.x{color:inherit}'));
+  assert.throws(() => assertHoverAndReducedMotion('@media (prefers-reduced-motion: reduce) { * { animation: none; } }'));
   assert.throws(() =>
     assertDualThemeWcagContrast(
       tokensCss,
@@ -87,7 +113,6 @@ test('CSS guards fail on deliberate mutations', () => {
 });
 
 test('the page shell is styled where it carries the scope itself, which is how PluginPageShell renders it', () => {
-  // The root sets data-fui-scope on its own element: a rule that only reaches descendants leaves the shell unstyled.
   const patternsSrc = readFileSync(join(PKG_ROOT, 'src/patterns.tsx'), 'utf8');
   assert.ok(patternsSrc.includes("['fui-shell', props.className].filter(Boolean).join(' '), 'data-fui-scope': ''"), 'the shell root is where PluginPageShell puts the scope');
   assert.match(

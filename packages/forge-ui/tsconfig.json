@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "typeRoots": ["../forge-plugin-mail/node_modules/@types"],
+    "types": ["node", "react"],
+    "paths": {
+      "react": ["../forge-plugin-mail/node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["../forge-plugin-mail/node_modules/@types/react/jsx-runtime.d.ts"],
+      "./tokens.mjs": ["./src/tokens.d.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.d.ts"]
+}
