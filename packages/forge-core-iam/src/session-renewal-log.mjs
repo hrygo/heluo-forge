@@ -47,7 +47,7 @@ const reasons = [
   'peer-pending', 'peer-timeout', 'peer-record-invalid', 'peer-complete', 'local-complete', 'local-pending-timeout',
   'peer-restored', 'peer-rejected', 'request-unsent',
   'access-still-valid', 'store-read-failed', 'pending-window-ended', 'pending-result-unmatched', 'expired-recovery',
-  'read-lock-timeout', 'store-read-recovered',
+  'read-lock-timeout', 'store-read-recovered', 'discovery-unreachable', 'discovery-recovered',
 ];
 const enums = {
   state: STATES, previousState: STATES, reason: reasons, code: codes, causeCode: codes, oauthError: OAUTH_ERROR_CODES,

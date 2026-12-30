@@ -720,7 +720,7 @@ flowchart TD
   H -->|否| L[状态: expired; 引导重新登录]
 ```
 
-**发行者绑定规则**：显式 issuer 模式在启动时不发起网络请求探测端点。discovery-only 模式在恢复已保存会话前拉取一次 Discovery 文档解析 issuer；拉取失败时保留记录且不恢复身份，文档 issuer 与记录不匹配时同样保留记录、不恢复身份且不提供令牌。会话复用要求具备 `sessionInstanceId` 和已知匹配的 `issuer` 上下文；直接调用 `resolveToken()` 不补齐 issuer 上下文。
+**发行者绑定规则**：显式 issuer 模式在启动时不发起网络请求探测端点。discovery-only 模式在恢复已保存会话前拉取一次 Discovery 文档解析 issuer；拉取遇到网络不可达、超时、408/429/5xx 或非法响应时，保留记录并进入可重试的恢复态（`unreachable` + `IAM_CREDENTIALS_UNAVAILABLE`，不恢复身份也不提供令牌），Host 按 5 秒起、上限 30 秒的指数退避自动重新拉取，成功后按原校验恢复会话；文档 issuer 与记录不匹配、文档不符合配置契约（非对象、缺必填字段、非法 URL）或其它不可重试的 HTTP 状态属于永久失败，保留记录、不恢复身份、不提供令牌且本进程内不再探测。会话复用要求具备 `sessionInstanceId` 和已知匹配的 `issuer` 上下文；直接调用 `resolveToken()` 不补齐 issuer 上下文。
 
 ### 7.2 登录认证与数据流时序
 

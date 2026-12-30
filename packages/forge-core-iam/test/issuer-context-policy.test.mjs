@@ -15,9 +15,13 @@ const config = {
 };
 const key = `uag-${'a'.repeat(32)}`;
 
-async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant = {}, discoveredIssuer = issuerA, fetchOther, discoveryFails = false } = {}) {
+// `discoveryFailures` lists the outcome of successive Discovery requests:
+// `'network'` rejects like an unreachable host, `'invalid-document'` returns a
+// non-object JSON body, and an integer is returned as that HTTP status.
+async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant = {}, discoveredIssuer = issuerA, fetchOther, discoveryFailures = [], discoveryFails = false } = {}) {
   let instant = clock;
   let discoveryGate = null;
+  const failures = Array.isArray(discoveryFailures) ? [...discoveryFailures] : [];
   const credentials = new MemoryCredentials();
   const atomic = gatewayTrusted ? createAtomicGatewayFixture(credentials) : null;
   const store = createGrantStore(credentials);
@@ -29,17 +33,26 @@ async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant 
   });
   const original = structuredClone(await credentials.readRecord(DESKTOP_GRANT_KEY));
   const requests = [];
+  const events = [];
   let mutations = 0;
   const modify = credentials.modifyRecord.bind(credentials);
   credentials.modifyRecord = (...args) => { mutations++; return modify(...args); };
   const service = createIamService({ ...config, ...(pin ? { issuer: pin } : {}) }, {
     credentials, now: () => instant, getOrigin: () => 'http://127.0.0.1:4567',
+    logRenewal: (event, fields) => { events.push({ event, ...fields }); },
     ...(trusted ? { verifyAtomicStore: (candidate) => candidate === credentials } : {}),
     ...(atomic ? atomic.options : {}),
     fetch: async (url, init = {}) => {
       requests.push({ url: String(url), method: init.method ?? 'GET' });
       if (String(url) === config.discoveryUrl) {
         if (discoveryFails) throw new Error('synthetic discovery failure');
+        if (failures.length > 0) {
+          const mode = failures.shift();
+          if (mode === 'network') throw new Error('synthetic discovery failure');
+          if (mode === 'invalid-document') return Response.json(null);
+          if (Number.isInteger(mode)) return new Response(null, { status: mode });
+          throw new Error(`unknown synthetic discovery failure: ${mode}`);
+        }
         const gate = discoveryGate;
         discoveryGate = null;
         if (gate) {
@@ -55,7 +68,7 @@ async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant 
     },
   });
   t.after(() => service.dispose());
-  return { service, credentials, store, original, requests, mutations: () => mutations,
+  return { service, credentials, store, original, requests, events, mutations: () => mutations,
     advance: (milliseconds) => { instant += milliseconds; },
     pauseDiscovery: (issuer) => {
       const gate = { issuer, entered: Promise.withResolvers(), released: Promise.withResolvers() };
@@ -64,6 +77,14 @@ async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant 
       return { entered: gate.entered.promise, release: gate.released.resolve };
     },
   };
+}
+
+async function until(predicate, message) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail(message);
 }
 
 function assertNoIdentity(service) {
@@ -95,12 +116,96 @@ test('a failed cold discovery attempt is not repeated by later syncs in the same
   assert.equal(f.requests.length, 1);
 });
 
-test('a failed cold discovery attempt fails closed and preserves a saved grant', async (t) => {
-  const f = await fixture(t, { discoveryFails: true });
+test('a transient cold discovery failure enters a retryable recovery state and preserves a saved grant', async (t) => {
+  const f = await fixture(t, { discoveryFailures: ['network'] });
   await f.service.hydrate();
-  assertNoIdentity(f.service);
-  assert.equal(f.service.getView().error, 'IAM_GRANT_CONTEXT_MISMATCH');
+  const view = f.service.getView();
+  assert.equal(view.state, 'unreachable');
+  assert.equal(view.error, 'IAM_CREDENTIALS_UNAVAILABLE');
+  assert.equal(view.signedIn, false);
+  assert.equal(view.canSignIn, true);
+  assert.equal(view.principal, null);
   assert.equal(f.requests.length, 1);
+  assert.equal(f.mutations(), 0);
+  assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
+  const entry = f.events.find((row) => row.event === 'store-sync' && row.reason === 'discovery-unreachable');
+  assert.ok(entry, 'the transient failure must be recorded');
+  assert.equal(entry.stage, 'discovery');
+  assert.equal(entry.causeCode, 'IAM_UNREACHABLE');
+  assert.equal(entry.code, 'IAM_CREDENTIALS_UNAVAILABLE');
+  assert.equal(entry.state, 'unreachable');
+  assert.equal(entry.delayMs, 5000);
+});
+
+for (const [label, options] of [
+  ['a malformed discovery document', { discoveryFailures: ['invalid-document'] }],
+  ['a non-retryable discovery HTTP status', { discoveryFailures: [404] }],
+]) {
+  test(`a permanent cold discovery failure (${label}) still fails closed and preserves a saved grant`, async (t) => {
+    const f = await fixture(t, options);
+    await f.service.hydrate();
+    assertNoIdentity(f.service);
+    assert.equal(f.service.getView().state, 'error');
+    assert.equal(f.service.getView().error, 'IAM_GRANT_CONTEXT_MISMATCH');
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.mutations(), 0);
+    assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
+    assert.equal(f.events.some((row) => row.reason === 'discovery-unreachable'), false);
+    // A permanent document failure is never retried by later syncs.
+    await f.service.syncFromStore();
+    assert.equal(f.requests.length, 1);
+  });
+}
+
+test('a transient cold discovery failure recovers automatically on retry without a new sign-in', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, { discoveryFailures: ['network'] });
+  await f.service.hydrate();
+  assert.equal(f.service.getView().state, 'unreachable');
+  // Polls keep the recovery view instead of probing Discovery on every read.
+  for (let poll = 0; poll < 3; poll += 1) {
+    assert.equal((await f.service.syncFromStore()).state, 'unreachable');
+  }
+  assert.equal(f.requests.length, 1);
+  t.mock.timers.tick(4999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.requests.length, 1);
+  t.mock.timers.tick(1);
+  await until(() => f.service.getView().state === 'ready', 'the scheduled discovery retry did not restore the session');
+  assert.deepEqual(f.requests.map((request) => request.url), [config.discoveryUrl, config.discoveryUrl]);
+  const view = f.service.getView();
+  assert.equal(view.error, null);
+  assert.equal(view.signedIn, true);
+  assert.equal(view.principal, 'synthetic-subject');
+  assert.equal(f.mutations(), 0);
+  assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
+  assert.equal(await f.service.resolveToken(), 'synthetic-access');
+  const recovered = f.events.find((row) => row.event === 'store-sync' && row.reason === 'discovery-recovered');
+  assert.ok(recovered, 'the recovery must be recorded');
+  assert.equal(recovered.state, 'ready');
+});
+
+test('repeated transient discovery failures back off before a later retry restores the session', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, { discoveryFailures: ['network', 503] });
+  await f.service.hydrate();
+  assert.equal(f.requests.length, 1);
+  t.mock.timers.tick(5000);
+  await until(() => f.requests.length === 2, 'the first discovery retry did not run');
+  await until(() => f.events.filter((row) => row.reason === 'discovery-unreachable').length === 2,
+    'the second transient failure was not recorded');
+  assert.equal(f.service.getView().state, 'unreachable');
+  const rows = f.events.filter((row) => row.reason === 'discovery-unreachable');
+  assert.deepEqual(rows.map((row) => row.delayMs), [5000, 10000]);
+  assert.equal(rows[1].causeCode, 'IAM_HTTP_ERROR');
+  assert.equal(rows[1].httpStatus, 503);
+  t.mock.timers.tick(9999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(f.requests.length, 2);
+  t.mock.timers.tick(1);
+  await until(() => f.service.getView().state === 'ready', 'the later discovery retry did not restore the session');
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.service.getView().principal, 'synthetic-subject');
   assert.equal(f.mutations(), 0);
   assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
 });
