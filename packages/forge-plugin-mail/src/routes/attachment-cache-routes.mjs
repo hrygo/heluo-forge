@@ -5,12 +5,25 @@
  * Every preview, download, system open, reveal, and save-as action reads strictly
  * from the account-scoped local attachment repository (`attachmentStore`).
  */
-import { appendAuditEvent } from '../domain/audit.mjs';
 import {
+  buildDocumentPreview,
+  DocumentPreviewError,
+} from '../domain/attachment-document-preview.mjs';
+import {
+  classifyAttachmentPreview,
   INLINE_PREVIEW_MIMES,
+  MAX_OFFICE_PREVIEW_BYTES,
+  MAX_STRUCTURED_TEXT_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
   TEXT_PREVIEW_MIMES,
 } from '../domain/attachment-preview.mjs';
+import { appendAuditEvent } from '../domain/audit.mjs';
+import {
+  buildZipArchive,
+  MAX_ZIP_ARCHIVE_FILES,
+  MAX_ZIP_ARCHIVE_TOTAL_BYTES,
+  ZipCodecError,
+} from '../domain/zip-codec.mjs';
 import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import {
@@ -167,6 +180,195 @@ export async function handleAttachmentCacheRoutes({
     const body = await readJsonBody(req);
     assertOnlyKeys(body, new Set());
     writeJson(res, 200, attachmentStore.cancelDownload({ accountId, messageId, attachmentId }));
+    return true;
+  }
+
+  // POST /messages/:id/attachments/archive
+  const archiveMatch = /^\/messages\/([^/]+)\/attachments\/archive$/u.exec(pathname);
+  if (method === 'POST' && archiveMatch) {
+    const messageId = safeDecodeParam(archiveMatch[1]);
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['attachmentIds']));
+    const row = db.prepare(
+      'SELECT message_id, spam_state, subject, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    if (!row) throw new MailError('NOT_FOUND');
+    if (row.spam_state !== 'clean') {
+      throw new MailError('INVALID_INPUT', { details: { reason: 'spam-blocked' } });
+    }
+    const allAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
+    let selected = [];
+    if (body.attachmentIds !== undefined) {
+      if (!Array.isArray(body.attachmentIds) || body.attachmentIds.length === 0) {
+        throw new MailError('INVALID_INPUT', { details: { field: 'attachmentIds' } });
+      }
+      const seenIds = new Set();
+      const byId = new Map(allAttachments.map((att) => [att.id, att]));
+      for (const rawId of body.attachmentIds) {
+        if (typeof rawId !== 'string' || !rawId || seenIds.has(rawId)) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'attachmentIds' } });
+        }
+        seenIds.add(rawId);
+        const found = byId.get(rawId);
+        if (!found) throw new MailError('NOT_FOUND');
+        selected.push(found);
+      }
+    } else {
+      selected = allAttachments.filter((att) => att.kind !== 'inline');
+    }
+    if (selected.length < 2) {
+      throw new MailError('INVALID_INPUT', { details: { reason: 'insufficient-attachments' } });
+    }
+    if (selected.length > MAX_ZIP_ARCHIVE_FILES) {
+      throw new MailError('INVALID_INPUT', { details: { reason: 'zip-count-limit' } });
+    }
+    let declaredSum = 0;
+    for (const att of selected) {
+      if (Number.isFinite(att.byteSize) && att.byteSize > 0) declaredSum += att.byteSize;
+    }
+    if (declaredSum > MAX_ZIP_ARCHIVE_TOTAL_BYTES) {
+      throw new MailError('INVALID_INPUT', { details: { reason: 'zip-size-limit' } });
+    }
+
+    const entries = [];
+    let actualTotalBytes = 0;
+    for (const att of selected) {
+      const remainingBytes = MAX_ZIP_ARCHIVE_TOTAL_BYTES - actualTotalBytes;
+      if (remainingBytes <= 0) {
+        throw new MailError('INVALID_INPUT', { details: { reason: 'zip-size-limit' } });
+      }
+      let loaded;
+      try {
+        loaded = await attachmentStore.readAttachmentBuffer({
+          accountId,
+          messageId,
+          attachmentId: att.id,
+          maxBytes: remainingBytes,
+          priority: 'high',
+        });
+      } catch (err) {
+        if (err instanceof MailError && err.details?.reason === 'size-limit') {
+          throw new MailError('INVALID_INPUT', { details: { reason: 'zip-size-limit' } });
+        }
+        throw err;
+      }
+      actualTotalBytes += loaded.byteSize;
+      if (actualTotalBytes > MAX_ZIP_ARCHIVE_TOTAL_BYTES) {
+        throw new MailError('INVALID_INPUT', { details: { reason: 'zip-size-limit' } });
+      }
+      entries.push({ name: att.fileName, data: loaded.buffer });
+    }
+
+    let zipBuffer;
+    try {
+      zipBuffer = buildZipArchive(entries, { now: new Date(clock()) });
+    } catch (err) {
+      if (err instanceof ZipCodecError && err.code === 'ZIP_TOO_LARGE') {
+        throw new MailError('INVALID_INPUT', { details: { reason: 'zip-size-limit' } });
+      }
+      throw new MailError('INVALID_INPUT', { details: { reason: 'zip-build-failed' } });
+    }
+
+    appendAuditEvent(db, {
+      at: toIsoUtc(clock()),
+      accountId,
+      actorEvent: 'user',
+      action: 'attachment.archive',
+      outcome: 'ok',
+      count: entries.length,
+    });
+    const cleanSubject = String(row.subject ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\\/\u0000-\u001f\u007f<>:"|?*]/gu, '_')
+      .replace(/\s+/gu, ' ')
+      .trim()
+      .slice(0, 48);
+    const archiveFileName = cleanSubject ? `${cleanSubject}-打包.zip` : '邮件附件打包.zip';
+    res.writeHead(200, {
+      'content-type': 'application/zip',
+      'content-length': String(zipBuffer.byteLength),
+      'content-disposition': buildSafeContentDisposition('attachment', archiveFileName),
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "sandbox; default-src 'none'",
+      'cache-control': 'no-store',
+    });
+    res.end(zipBuffer);
+    return true;
+  }
+
+  // GET /messages/:id/attachments/:attachmentId/preview
+  const previewMatch = /^\/messages\/([^/]+)\/attachments\/([^/]+)\/preview$/u.exec(pathname);
+  if (method === 'GET' && previewMatch) {
+    const messageId = safeDecodeParam(previewMatch[1]);
+    const attachmentId = safeDecodeParam(previewMatch[2]);
+    const row = db.prepare(
+      'SELECT message_id, spam_state, attachments_json FROM mail_message WHERE account_id = ? AND message_id = ?',
+    ).get(accountId, messageId);
+    if (!row) throw new MailError('NOT_FOUND');
+    if (row.spam_state !== 'clean') {
+      throw new MailError('INVALID_INPUT', { details: { reason: 'spam-blocked' } });
+    }
+    const meta = sanitizeAttachmentList(safeJsonArray(row.attachments_json)).find((a) => a.id === attachmentId);
+    if (!meta) throw new MailError('NOT_FOUND');
+    const classification = classifyAttachmentPreview(meta);
+    const structuredKinds = new Set(['docx', 'xlsx', 'pptx', 'csv', 'markdown']);
+    if (!classification.previewable || !structuredKinds.has(classification.kind)) {
+      const reason = classification.reason === 'too_large_for_preview' || classification.reason === 'exceeds_download_limit'
+        ? 'too-large-for-preview'
+        : 'unsupported-preview-type';
+      throw new MailError('INVALID_INPUT', { details: { reason } });
+    }
+    const formatCap = classification.kind === 'docx' || classification.kind === 'xlsx' || classification.kind === 'pptx'
+      ? MAX_OFFICE_PREVIEW_BYTES
+      : classification.kind === 'csv'
+        ? MAX_STRUCTURED_TEXT_PREVIEW_BYTES
+        : MAX_TEXT_PREVIEW_BYTES;
+
+    let loaded;
+    try {
+      loaded = await attachmentStore.readAttachmentBuffer({
+        accountId,
+        messageId,
+        attachmentId,
+        maxBytes: formatCap,
+        priority: 'high',
+      });
+    } catch (err) {
+      if (err instanceof MailError && err.details?.reason === 'size-limit') {
+        throw new MailError('INVALID_INPUT', { details: { reason: 'too-large-for-preview' } });
+      }
+      throw err;
+    }
+
+    let preview;
+    try {
+      preview = buildDocumentPreview({
+        kind: classification.kind,
+        buffer: loaded.buffer,
+        fileName: meta.fileName,
+        mimeType: loaded.contentType,
+      });
+    } catch (err) {
+      if (err instanceof DocumentPreviewError) {
+        throw new MailError('INVALID_INPUT', { details: { reason: err.reason } });
+      }
+      throw new MailError('INVALID_INPUT', { details: { reason: 'corrupt-document' } });
+    }
+
+    appendAuditEvent(db, {
+      at: toIsoUtc(clock()),
+      accountId,
+      actorEvent: 'user',
+      action: 'attachment.preview',
+      outcome: 'ok',
+      count: loaded.byteSize,
+    });
+    writeJson(res, 200, {
+      preview,
+      fileName: meta.fileName,
+      mimeType: loaded.contentType,
+      byteSize: loaded.byteSize,
+    });
     return true;
   }
 

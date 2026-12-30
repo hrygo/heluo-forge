@@ -3530,3 +3530,285 @@ test('App requests 4-state activeOnly send jobs, preserves live session banners 
     }
   }
 });
+
+test('issue #1407 UI regression: Reader ZIP button and AttachmentLightbox DOCX/XLSX/PPTX/CSV/Markdown renderers + degradation', async () => {
+  const textOf = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return textOf(node.children ?? node.props?.children);
+  };
+  const archiveCalls = [];
+  const createdUrls = [];
+  const revokedUrls = [];
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.endsWith('/attachments/archive')) {
+      archiveCalls.push({ url: u, method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      return new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
+        status: 200,
+        headers: { 'content-type': 'application/zip' },
+      });
+    }
+    return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
+  };
+  const docStub = {
+    hidden: false,
+    body: {
+      appendChild() {},
+    },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() {
+      return {
+        dataset: {},
+        style: {},
+        textContent: '',
+        click() {},
+        remove() {},
+      };
+    },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub, {
+    fetch: fetchImpl,
+    URL: {
+      createObjectURL: () => {
+        const id = `blob:zip-${createdUrls.length + 1}`;
+        createdUrls.push(id);
+        return id;
+      },
+      revokeObjectURL: (u) => revokedUrls.push(u),
+    },
+  });
+
+  const multiAtts = [
+    { id: 'a1', fileName: '方案.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', byteSize: 4096, kind: 'attachment', isInline: false },
+    { id: 'a2', fileName: '台账.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', byteSize: 4096, kind: 'attachment', isInline: false },
+    { id: 'a3', fileName: 'logo.png', mimeType: 'image/png', byteSize: 1024, kind: 'inline', isInline: true },
+  ];
+  const baseMsg = {
+    id: 'm_1407',
+    folderId: 'inbox',
+    spamState: 'clean',
+    isRead: true,
+    from: { name: 'Alice', email: addr('alice') },
+    to: [addr('owner')],
+    cc: [],
+    subject: '评审材料',
+    receivedAt: '2026-12-30T00:00:00.000Z',
+    hasAttachment: true,
+    attachments: multiAtts,
+    bodyView: { kind: 'text', text: '请查阅附件' },
+  };
+
+  let r;
+  try {
+    // 1. Reader shows ZIP button for >=2 non-inline attachments on clean message (count excludes inline).
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.Reader, {
+        message: baseMsg,
+        supportsAttachmentDownload: true,
+        supportsReadState: false,
+        onBack() {},
+        onReply() {},
+      }));
+    });
+    const zipBtn = r.root.findByProps({ 'data-testid': 'fmail-attachments-zip-btn' });
+    assert.ok(textOf(zipBtn).includes('打包下载（2）'));
+    await act(async () => {
+      await zipBtn.props.onClick();
+      await settle();
+    });
+    assert.equal(archiveCalls.length, 1);
+    assert.equal(archiveCalls[0].method, 'POST');
+    assert.deepEqual(archiveCalls[0].body, { attachmentIds: ['a1', 'a2'] });
+    assert.deepEqual(createdUrls, ['blob:zip-1']);
+    await act(async () => r.unmount());
+    r = null;
+
+    // 2. Spam message hides ZIP button and single non-inline attachment hides ZIP button.
+    for (const msgOverride of [{ spamState: 'spam' }, { attachments: [multiAtts[0], multiAtts[2]] }]) {
+      await act(async () => {
+        r = TestRenderer.create(React.createElement(ui.Reader, {
+          message: { ...baseMsg, ...msgOverride },
+          supportsAttachmentDownload: true,
+          supportsReadState: false,
+          onBack() {},
+          onReply() {},
+        }));
+      });
+      assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-attachments-zip-btn' }).length, 0);
+      await act(async () => r.unmount());
+      r = null;
+    }
+
+    // 3. Lightbox renders DOCX, XLSX tab switching, PPTX with speaker notes, CSV, Markdown sandboxed iframe, and degradation.
+    const makePreviewStore = (response) => ({
+      apiFetch: async (path) => {
+        if (path.endsWith('/preview')) return response;
+        return { ok: true, status: 200, data: { attachments: [] } };
+      },
+      announce() {},
+    });
+
+    // DOCX
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: makePreviewStore({
+          ok: true,
+          status: 200,
+          data: {
+            preview: {
+              kind: 'docx',
+              truncated: true,
+              stats: { paragraphCount: 2, tableCount: 1, charCount: 20 },
+              blocks: [
+                { type: 'heading', level: 1, runs: [{ text: '项目总结' }] },
+                { type: 'list_item', listKind: 'bullet', runs: [{ text: '重点事项', bold: true }] },
+                { type: 'table', rows: [[{ text: '列A', colSpan: 2 }]] },
+              ],
+            },
+          },
+        }),
+        messageId: 'm_1407',
+        attachment: multiAtts[0],
+        onClose() {},
+      }));
+      await settle();
+    });
+    const docxNode = r.root.findByProps({ 'data-testid': 'fmail-preview-docx' });
+    assert.ok(textOf(docxNode).includes('项目总结'));
+    assert.ok(textOf(docxNode).includes('重点事项'));
+    await act(async () => r.unmount());
+    r = null;
+
+    // XLSX multi-sheet tab switch
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: makePreviewStore({
+          ok: true,
+          status: 200,
+          data: {
+            preview: {
+              kind: 'xlsx',
+              totalSheets: 2,
+              truncatedSheets: false,
+              sheets: [
+                { name: '概览', rows: [['指标', '值'], ['总数', '42']], totalRows: 2, totalCols: 2, truncatedRows: false, truncatedCols: false },
+                { name: '明细', rows: [['部门', '金额'], ['平台', '100']], totalRows: 2, totalCols: 2, truncatedRows: false, truncatedCols: false },
+              ],
+            },
+          },
+        }),
+        messageId: 'm_1407',
+        attachment: multiAtts[1],
+        onClose() {},
+      }));
+      await settle();
+    });
+    const xlsxRoot = r.root.findByProps({ 'data-testid': 'fmail-preview-xlsx' });
+    assert.ok(textOf(xlsxRoot).includes('42'));
+    const tabs = xlsxRoot.findAllByProps({ role: 'tab' });
+    assert.equal(tabs.length, 2);
+    await act(async () => { tabs[1].props.onClick(); });
+    assert.ok(textOf(r.root.findByProps({ 'data-testid': 'fmail-preview-xlsx' })).includes('平台'));
+    await act(async () => r.unmount());
+    r = null;
+
+    // PPTX with speaker notes
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: makePreviewStore({
+          ok: true,
+          status: 200,
+          data: {
+            preview: {
+              kind: 'pptx',
+              totalSlides: 1,
+              truncatedSlides: false,
+              slides: [{ index: 1, title: '年度回顾', paragraphs: [{ text: '成果一', level: 0 }], tables: [], notes: '补充说明' }],
+            },
+          },
+        }),
+        messageId: 'm_1407',
+        attachment: { id: 'p1', fileName: '汇报.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', byteSize: 4096, kind: 'attachment', isInline: false },
+        onClose() {},
+      }));
+      await settle();
+    });
+    const pptxText = textOf(r.root.findByProps({ 'data-testid': 'fmail-preview-pptx' }));
+    assert.ok(pptxText.includes('年度回顾') && pptxText.includes('演讲者备注') && pptxText.includes('补充说明'));
+    await act(async () => r.unmount());
+    r = null;
+
+    // CSV table
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: makePreviewStore({
+          ok: true,
+          status: 200,
+          data: {
+            preview: { kind: 'csv', delimiter: ',', headers: ['姓名', '状态'], rows: [['张三', '完成']], totalRows: 1, totalCols: 2, truncatedRows: false, truncatedCols: false },
+          },
+        }),
+        messageId: 'm_1407',
+        attachment: { id: 'c1', fileName: '清单.csv', mimeType: 'text/csv', byteSize: 128, kind: 'attachment', isInline: false },
+        onClose() {},
+      }));
+      await settle();
+    });
+    assert.ok(textOf(r.root.findByProps({ 'data-testid': 'fmail-preview-csv' })).includes('张三'));
+    await act(async () => r.unmount());
+    r = null;
+
+    // Markdown sandboxed iframe with img-src 'none' CSP
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: makePreviewStore({
+          ok: true,
+          status: 200,
+          data: {
+            preview: { kind: 'markdown', sanitizedHtml: '<h1>文档</h1><p>安全正文</p>', truncated: false, stats: { charCount: 12, lineCount: 2 } },
+          },
+        }),
+        messageId: 'm_1407',
+        attachment: { id: 'md1', fileName: '说明.md', mimeType: 'text/markdown', byteSize: 128, kind: 'attachment', isInline: false },
+        hostTheme: 'dark',
+        onClose() {},
+      }));
+      await settle();
+    });
+    const mdFrame = r.root.findByProps({ 'data-testid': 'fmail-preview-markdown' });
+    assert.equal(mdFrame.props.referrerPolicy, 'no-referrer');
+    assert.equal(mdFrame.props.sandbox, 'allow-popups allow-popups-to-escape-sandbox');
+    assert.ok(mdFrame.props.srcDoc.includes("img-src 'none'"));
+    assert.ok(mdFrame.props.srcDoc.includes('<h1>文档</h1>'));
+    await act(async () => r.unmount());
+    r = null;
+
+    // Corrupt DOCX degrades gracefully while keeping header open/save-as button enabled
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.AttachmentLightbox, {
+        store: makePreviewStore({
+          ok: false,
+          status: 400,
+          code: 'INVALID_INPUT',
+          details: { reason: 'corrupt-document' },
+        }),
+        messageId: 'm_1407',
+        attachment: multiAtts[0],
+        supportsNativeFileActions: true,
+        onClose() {},
+      }));
+      await settle();
+    });
+    assert.ok(textOf(r.root.findByProps({ role: 'alert' })).includes('无法解析该文档'));
+    assert.equal(buttonByText(r, '另存为').props.disabled, false);
+    assert.equal(buttonByText(r, '打开').props.disabled, false);
+  } finally {
+    if (r) await act(async () => r.unmount());
+  }
+});

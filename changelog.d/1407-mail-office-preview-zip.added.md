@@ -1,0 +1,1 @@
+- 小原邮件（`@heluo/forge-plugin-mail`）基于本机受控附件缓存支持 DOCX、XLSX、PPTX 办公文档只读预览，新增 CSV/TSV 表格与经 `parse5` 净化的安全 Markdown 结构化预览，并支持正常邮件多附件一键打包下载（ZIP）（#1407）。

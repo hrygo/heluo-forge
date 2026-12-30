@@ -931,7 +931,14 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 6px 10px;
+}
+
+.fmail-root .fmail-attachments-head-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .fmail-root .fmail-attachments-title {
@@ -1084,6 +1091,297 @@
   color: var(--fmail-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-lightbox-body[data-kind="document"] {
+  padding: 0;
+  overflow: hidden;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.fmail-root .fmail-lightbox-body[data-kind="markdown"] {
+  padding: 0;
+  overflow: hidden;
+  flex: 1;
+}
+
+.fmail-root .fmail-lightbox-markdown {
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  flex: 1;
+  border: 0;
+  background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-preview-truncation-bar {
+  flex: 0 0 auto;
+  padding: 6px 14px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-warn-border);
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+  font: var(--fmail-font-caption);
+}
+
+.fmail-root .fmail-doc-paper {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px 32px;
+  background: var(--fmail-surface);
+  color: var(--fmail-text);
+  font: var(--fmail-font);
+  line-height: 1.72;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+}
+
+.fmail-root .fmail-doc-heading {
+  margin: 8px 0 2px;
+  color: var(--fmail-text);
+  font-weight: 600;
+  line-height: 1.38;
+}
+
+.fmail-root .fmail-doc-heading[data-level="1"] {
+  font: var(--fmail-font-title);
+  font-weight: 600;
+}
+
+.fmail-root .fmail-doc-heading[data-level="2"] {
+  font: var(--fmail-font-heading);
+  font-weight: 600;
+}
+
+.fmail-root .fmail-doc-paragraph {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.fmail-root .fmail-doc-list-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding-left: 8px;
+  overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-doc-list-marker {
+  flex: 0 0 auto;
+  color: var(--fmail-text-muted);
+}
+
+.fmail-root .fmail-doc-inline-code {
+  padding: 1px 4px;
+  border-radius: var(--fmail-radius-xs);
+  background: var(--fmail-surface-subtle);
+  font-family: var(--fmail-font-mono);
+  font-size: 0.92em;
+}
+
+.fmail-root .fmail-doc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  border-radius: var(--fmail-radius-xs);
+}
+
+.fmail-root .fmail-doc-table,
+.fmail-root .fmail-sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--fmail-font-meta);
+  color: var(--fmail-text);
+}
+
+.fmail-root .fmail-doc-table td,
+.fmail-root .fmail-doc-table th {
+  padding: 6px 10px;
+  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fmail-root .fmail-sheet-viewer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-sheet-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-subtle);
+}
+
+.fmail-root .fmail-sheet-tab {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: var(--fmail-hairline) solid transparent;
+  border-radius: var(--fmail-radius-xs);
+  background: transparent;
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-meta);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-sheet-tab:hover {
+    background: var(--fmail-hover);
+    color: var(--fmail-text);
+  }
+}
+
+.fmail-root .fmail-sheet-tab[aria-selected="true"] {
+  background: var(--fmail-surface);
+  border-color: var(--fmail-border);
+  color: var(--fmail-accent-fg);
+  font-weight: 600;
+}
+
+.fmail-root .fmail-sheet-meta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  color: var(--fmail-text-tertiary);
+  font: var(--fmail-font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+}
+
+.fmail-root .fmail-sheet-table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.fmail-root .fmail-sheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 10px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border);
+  border-right: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-subtle);
+  color: var(--fmail-text-secondary);
+  font: var(--fmail-font-meta-strong);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-sheet-table tbody td {
+  padding: 5px 10px;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  border-right: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  max-width: 360px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-slides-viewer {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
+}
+
+.fmail-root .fmail-slide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  border-radius: var(--fmail-radius-md);
+  background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-slide-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fmail-root .fmail-slide-title {
+  margin: 0;
+  font: var(--fmail-font-heading);
+  font-weight: 600;
+  color: var(--fmail-text);
+}
+
+.fmail-root .fmail-slide-index {
+  flex: 0 0 auto;
+  color: var(--fmail-text-tertiary);
+  font: var(--fmail-font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.fmail-root .fmail-slide-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--fmail-text);
+  font: var(--fmail-font-ui);
+}
+
+.fmail-root .fmail-slide-item[data-level="1"] { margin-left: 16px; }
+.fmail-root .fmail-slide-item[data-level="2"] { margin-left: 32px; }
+.fmail-root .fmail-slide-item[data-level="3"],
+.fmail-root .fmail-slide-item[data-level="4"] { margin-left: 48px; }
+
+.fmail-root .fmail-slide-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--fmail-accent-border);
+  border-radius: var(--fmail-radius-xs);
+  background: var(--fmail-surface-subtle);
+  color: var(--fmail-text-secondary);
+  font: var(--fmail-font-meta);
+  white-space: pre-wrap;
+}
+
+.fmail-root .fmail-slide-notes-label {
+  font: var(--fmail-font-caption-strong);
+  color: var(--fmail-text-tertiary);
 }
 
 .fmail-root .fmail-recall-recipients {

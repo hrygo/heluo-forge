@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040H |
 | 文档名称 | 模块 8：Stage 1（V1.0）基础邮件闭环实施合同 |
-| 版本 | V1.3.0 |
+| 版本 | V1.4.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -160,9 +160,10 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | `POST /sync` | `{folderId?,cursor?}` → `{started,syncToken,folderCount,messageCount,nextCursor?,updatedAt}` | 每账号单在途；传入 `cursor` 时必须同时提供 `folderId`，用于增量翻页拉取服务端更早邮件并更新 `mail_folder.sync_cursor`；不替代读取授权 |
 | `GET /folders` | → `{inboxUnreadCount,folders:[{id,name,role,depth,cachedCount,unreadCount?,totalCount?,syncCursor?}]}` | 只返回当前 account，按用户心智顺序（收件箱 → 草稿箱 → 已发送 → 归档/自定义 → 已删除 → 垃圾/病毒）及组内 `sort_order ASC, display_name ASC` 排序；`syncCursor` 非空表示服务端仍有更早分页；`inboxUnreadCount` 为收件箱权威未读合计数（未知时为 `null`） |
 | `GET /messages?folder=&cursor=&limit=&q=&unreadOnly=&hasAttachment=&priority=&triageState=&excludeArchived=` | → `{items:[{id,folderId,spamState,direction,isRead,from,toSummary,hasAttachment,subject,snippet,receivedAt,hasHtml,priority,prioritySource,triageState,snoozeUntil?,threadId,threadCount,replied}],totalCount,nextCursor}` | `limit` 默认 50 最大 100；`q` 经 `trim()` 后最大 64 字符并转义 SQL `LIKE` 通配符；`priority` 支持逗号分隔 `P0,P1,P2` 多值筛选；未传 `triageState` 且 `excludeArchived=1` 时隐藏已归档；`totalCount` 为当前筛选匹配总数 |
-| `GET /messages/:id` | → `{id,folderId,spamState,direction,isRead,headersWhitelist,from,to,cc,subject,receivedAt,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind,contentId?}],priority,prioritySource,triageState,snoozeUntil,undoExpiresAt,threadId,replied,recall}` | `clean` 邮件在线读取/重读采用 `rich` 沙箱模式（离线旧缓存仅返回兼容视图而不覆写库）；`spam`/`unknown` 在 Host 侧强制重清洗为 `strict` 模式（仅 `spam` 锁定正文选择），绝不下发含可点 `href` 或富媒体图片占位的缓存 HTML |
 | `GET /messages/:id` | → `{id,folderId,spamState,direction,isRead,headersWhitelist,from,to,cc,subject,receivedAt,bodyView:{kind:"html\|text",sanitizedHtml?,viewToken?,text?},hasAttachment,attachments:[{id,fileName,mimeType,byteSize,isInline,kind,contentId?,cache?}],priority,prioritySource,triageState,snoozeUntil,undoExpiresAt,threadId,replied,recall}` | `clean` 邮件在线读取/重读采用 `rich` 沙箱模式（离线旧缓存仅返回兼容视图而不覆写库），并异步注册 `clean` 附件至低优静默缓存队列（`cache:{status,downloadedBytes,totalBytes?,errorCode?,isTrs,isDangerous}`）；`spam`/`unknown` 在 Host 侧强制重清洗为 `strict` 模式（仅 `spam` 锁定正文选择），绝不下发含可点 `href` 或富媒体图片占位的缓存 HTML |
 | `GET /messages/:id/attachments` | → `{attachments:[{...meta,cache}]}` | 仅当前账号；返回最新本机附件缓存状态快照，供下载中轮询刷新（零文件名审计） |
+| `GET /messages/:id/attachments/:attachmentId/preview` | → `{preview,fileName,mimeType,byteSize}` | 仅 `clean` 邮件；通过 `attachmentStore` 读取本机缓存（未就绪自动提权，零云端直读），返回 DOCX/XLSX/PPTX（`<= 25 MB`）、CSV/TSV（`<= 5 MB`）或经 `parse5` 净化的 Markdown（`<= 2 MB`）只读预览载荷；加密、损坏、超限、超时均返回 `400 INVALID_INPUT` 与稳定 `details.reason`；审计零文件名 |
+| `POST /messages/:id/attachments/archive` | `{attachmentIds?:string[]}` → `application/zip` 二进制流 | 仅 `clean` 邮件；选定 `2..50` 个非内联附件（总原体积 `<= 100 MB`），逐项经 `attachmentStore` 提权读取本机缓存后打包为 UTF-8 去重 ZIP（`nosniff` + 沙箱 CSP + `no-store`）；审计零文件名与路径 |
 | `POST /messages/:id/attachments/:attachmentId/prepare` | `{}` → `{cache}` | 仅 `clean` 邮件；将附件按需提权加入流式下载队列并执行单飞去重（支持大附件与 TRS 超大附件链接） |
 | `POST /messages/:id/attachments/:attachmentId/cancel` | `{}` → `{cancelled:boolean,cache?}` | 取消在途流式下载并清理 `.tmp/*.part` 临时文件 |
 | `POST /messages/:id/attachments/:attachmentId/open` | `{confirmDangerous?:boolean}` → `{ok:true}` | 仅 `clean` 邮件且 `supportsNativeFileActions === true`；高危扩展名未传 `confirmDangerous: true` 时拒绝确认；审计零文件名与路径 |

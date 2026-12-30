@@ -4,6 +4,7 @@ import { classifyAttachmentPreview, RASTER_IMAGE_MIMES } from '../domain/attachm
 import {
   AttachmentLightbox,
   cancelAttachmentDownload,
+  downloadAttachmentsArchive,
   downloadAttachmentSafely,
   performAttachmentAction,
   prepareAttachmentDownload,
@@ -325,6 +326,7 @@ export function Reader({
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
+  const [archivingAll, setArchivingAll] = React.useState(false);
   const [cacheOverrides, setCacheOverrides] = React.useState<Map<string, MailAttachmentCacheState>>(() => new Map());
   const [pendingDangerOpenAtt, setPendingDangerOpenAtt] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
@@ -619,6 +621,10 @@ export function Reader({
   const hasPendingRemoteImages = !isSpam && !isUnknown && remoteImgUrls.length > 0 && !shouldLoadRemote;
   const hasFailedRemoteImages = !isSpam && !isUnknown && shouldLoadRemote && !loadingRemoteImages && failedRemoteImgUrls.size > 0;
   const showAllAttachmentsBar = attachments.length > 0 || message.hasAttachment;
+  const archiveEligibleAttachments = attachments.filter(
+    (att) => att.kind !== 'inline' && classifyAttachmentPreview(att).reason !== 'exceeds_download_limit',
+  );
+  const canArchiveAll = supportsAttachmentDownload && !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
   const disableNonSafetyActions = isSpam;
 
   return (
@@ -1144,15 +1150,43 @@ export function Reader({
               <span className="fmail-attachments-title">
                 {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
               </span>
-              {isSpam ? (
-                <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
-              ) : isUnknown ? (
-                <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
-              ) : !supportsAttachmentDownload ? (
-                <span className="fmail-attachment-hint">当前网络或邮箱通道暂不可用，请点击顶部刷新重试</span>
-              ) : (
-                <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
-              )}
+              <div className="fmail-attachments-head-actions">
+                {isSpam ? (
+                  <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
+                ) : isUnknown ? (
+                  <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
+                ) : !supportsAttachmentDownload ? (
+                  <span className="fmail-attachment-hint">当前网络或邮箱通道暂不可用，请点击顶部刷新重试</span>
+                ) : (
+                  <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
+                )}
+                {canArchiveAll ? (
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-testid="fmail-attachments-zip-btn"
+                    disabled={archivingAll}
+                    onClick={async () => {
+                      if (archivingAll) return;
+                      setArchivingAll(true);
+                      try {
+                        const out = await downloadAttachmentsArchive({
+                          messageId: message.id,
+                          attachmentIds: archiveEligibleAttachments.map((a) => a.id),
+                          suggestedName: message.subject ? `${message.subject.slice(0, 40)}-打包.zip` : '邮件附件打包.zip',
+                        });
+                        if (!out.ok) onNotify?.(out.message);
+                        else onNotify?.(`已打包下载 ${archiveEligibleAttachments.length} 个附件`);
+                      } finally {
+                        setArchivingAll(false);
+                      }
+                    }}
+                  >
+                    <IconArchive size={12} />
+                    <span>{archivingAll ? '正在打包…' : `打包下载（${archiveEligibleAttachments.length}）`}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className="fmail-attachments-list">
               {attachments.length > 0 ? (
@@ -1167,7 +1201,7 @@ export function Reader({
                   const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
                   const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
                   const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
-                  const canPreview = canAct && previewInfo.previewable && !isDownloadingLocal;
+                  const canPreview = canAct && previewInfo.previewable;
                   const isBusy = downloadingAttId === att.id;
                   const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0
                     ? Math.min(99, Math.max(0, Math.round((cache.receivedBytes / cache.totalBytes) * 100)))
@@ -1471,6 +1505,7 @@ export function Reader({
           messageId={message.id}
           attachment={lightboxAttachment}
           supportsNativeFileActions={supportsNativeFileActions}
+          hostTheme={hostTheme}
           onNotify={onNotify}
           onClose={() => setLightboxAttachment(null)}
         />

@@ -149,6 +149,87 @@ export interface MailAttachmentMeta {
   cache?: MailAttachmentCacheState;
 }
 
+export interface DocxTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  code?: boolean;
+}
+
+export interface DocxTableCell {
+  text: string;
+  colSpan: number;
+}
+
+export type DocxPreviewBlock =
+  | { type: 'heading'; level?: number; runs: DocxTextRun[] }
+  | { type: 'paragraph'; runs: DocxTextRun[] }
+  | { type: 'list_item'; listKind?: 'bullet' | 'ordered'; runs: DocxTextRun[] }
+  | { type: 'table'; rows: DocxTableCell[][] };
+
+export interface DocxPreviewPayload {
+  kind: 'docx';
+  blocks: DocxPreviewBlock[];
+  truncated: boolean;
+  stats: { paragraphCount: number; tableCount: number; charCount: number };
+}
+
+export interface XlsxSheetPreview {
+  name: string;
+  rows: string[][];
+  totalRows: number;
+  totalCols: number;
+  truncatedRows: boolean;
+  truncatedCols: boolean;
+}
+
+export interface XlsxPreviewPayload {
+  kind: 'xlsx';
+  sheets: XlsxSheetPreview[];
+  totalSheets: number;
+  truncatedSheets: boolean;
+}
+
+export interface PptxSlidePreview {
+  index: number;
+  title: string;
+  paragraphs: Array<{ text: string; level: number }>;
+  tables: string[][][];
+  notes: string;
+}
+
+export interface PptxPreviewPayload {
+  kind: 'pptx';
+  slides: PptxSlidePreview[];
+  totalSlides: number;
+  truncatedSlides: boolean;
+}
+
+export interface CsvPreviewPayload {
+  kind: 'csv';
+  delimiter: string;
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  totalCols: number;
+  truncatedRows: boolean;
+  truncatedCols: boolean;
+}
+
+export interface MarkdownPreviewPayload {
+  kind: 'markdown';
+  sanitizedHtml: string;
+  truncated: boolean;
+  stats: { charCount: number; lineCount: number };
+}
+
+export type AttachmentDocumentPreview =
+  | DocxPreviewPayload
+  | XlsxPreviewPayload
+  | PptxPreviewPayload
+  | CsvPreviewPayload
+  | MarkdownPreviewPayload;
+
 export type MailPriority = 'P0' | 'P1' | 'P2';
 export type MailPriorityFilter = '' | 'P0' | 'P1' | 'P2' | 'P0,P1';
 export type MailTriageState = 'open' | 'done' | 'snoozed' | 'archived';

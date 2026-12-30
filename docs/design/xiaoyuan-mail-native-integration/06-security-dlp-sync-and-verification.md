@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040F |
 | 文档名称 | 模块 6：安全、同步与传输（Stage 1） |
-| 版本 | V3.2.0 |
+| 版本 | V3.3.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 桌面壳 Coremail 融合登录桥、主进程流式附件下载（`stream-download`，`<= 2 GB`）、`kind: 'trs-preflight'` 预检（退役 `kind: 'binary'` 全量 `base64` 缓冲）、受控原生文件动作（`coremail-file-actions.mjs`：`open` 高危扩展名二次确认 / `reveal` / `save-as`）、受控 `kind: 'upload'` POST 附件上传代理（`/coremail/XT5/jsp/upload.jsp?func=directData`，`<= 26 MB`）、`mail_attachment_cache` 本机受控附件存储、`parse5` AST 出站 HTML 净化、DLP 附件名/文本扫描、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
+| 门禁 | 桌面壳 Coremail 融合登录桥、主进程流式附件下载（`stream-download`，`<= 2 GB`）、`kind: 'trs-preflight'` 预检（退役 `kind: 'binary'` 全量 `base64` 缓冲）、受控原生文件动作（`coremail-file-actions.mjs`：`open` 高危扩展名二次确认 / `reveal` / `save-as`）、受控 `kind: 'upload'` POST 附件上传代理（`/coremail/XT5/jsp/upload.jsp?func=directData`，`<= 26 MB`）、`mail_attachment_cache` 本机受控附件存储、零外部依赖本机 DOCX/XLSX/PPTX/CSV/Markdown 只读预览与多附件 UTF-8 ZIP 打包导出、`parse5` AST 出站 HTML 净化、DLP 附件名/文本扫描、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 离线实现与单测通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 当前内容规则引擎（`src/content-rules.mjs`、`src/org-policy.mjs`，作为策略服务实现依据；邮件插件不直接导入）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
@@ -92,6 +92,7 @@
    - Client 与 Host 共享纯 ESM 单一真源 `src/domain/attachment-preview.mjs`：端内仅允许安全光栅图（`png`/`jpeg`/`webp`/`gif`/`bmp`/`avif`）、`application/pdf` 与 `≤ 2 MB` 纯文本/代码/配置扩展名；显式禁止 `image/svg+xml`、`text/html`、`application/xhtml+xml` 内联预览。
    - `attachmentStore` 对光栅图与 PDF 均执行魔数嗅探（含 `%PDF`）与主动标记拦截（`<svg`、`<!doctype html`、`<html`）；伪装或不匹配时在缓存元数据与下载响应中统一固定为 `application/octet-stream`，强制 `Content-Disposition: attachment` 与 `Content-Security-Policy: sandbox; default-src 'none'`。下载路由直接信任 `attachmentStore` 嗅探结果，避免再次按扩展名推断而回退降级结论。
    - Client `AttachmentLightbox` 在构造 `Blob` 前校验非空响应 `Content-Type` 与目标类型一致（不符即拒绝渲染并提示风险）；单附件端内媒体预览上限 `100 MB`、纯文本预览上限 `2 MB`、本机流式缓存与下载上限 `2 GB`（超出预览阈值返回 `too_large_for_preview` 并引导本机打开或另存为）；系统原生文件动作经桌面壳 `coremail-file-actions.mjs` 强制将路径锚定在 `<profileDir>/mail-attachments/acc_<accountHash>/`（校验 `lstat`/`realpath` 拦截路径穿越与符号链接），`open` 对可执行/脚本类高危扩展名（`DANGEROUS_OPEN_EXTENSIONS`）强制二次确认，`save-as` 仅返回完成态而不暴露宿主完整路径，审计严禁记录文件名或路径。
+   - **本机结构化只读预览与多附件打包（零外部依赖、零云端直读）**：DOCX / XLSX / PPTX（`<= 25 MB`）、CSV / TSV（`<= 5 MB`）与 Markdown（`<= 2 MB`）预览均通过 `attachmentStore` 读取本机缓存文件（未就绪时自动提权下载，严格 `spam_state === 'clean'`）；纯 Node 内置 ZIP 解析器（`src/domain/zip-codec.mjs`）仅按需解压目标 XML，强制拦截加密包、路径穿越、ZIP64、坏 CRC 与解压膨胀炸弹（单条目 `10 MB`、总解压 `40 MB`、压缩比 `100:1`、解析截止 `2.5s`）；Markdown 渲染经 `parse5` `sanitizeDocumentPreviewHtml` 净化并在 `default-src 'none'; img-src 'none'` 沙箱 `iframe` 内展示（图片降级为纯文本占位符、仅保留 `http:`/`https:` 链接）。多附件 ZIP 打包限制 `2..50` 个附件、总原体积 `<= 100 MB`，执行文件名净化与大小写无关去重，并写入零文件名审计事件。
    - PDF 预览 `<iframe>` 设置 `referrerPolicy="no-referrer"` 且刻意省略 `sandbox`：Chromium/Electron 内置 `MimeHandlerView` PDF 查看器在无 `allow-same-origin` 的 sandboxed iframe 下会阻断 `blob:` PDF 渲染，而 `allow-scripts allow-same-origin` 会抵消沙箱隔离；安全性由 Host `%PDF` 魔数/主动标记校验、Client `Content-Type` 校验与强制 `application/pdf` Blob 共同保障。
 2. **外部图片代理（`GET /messages/:id/remote-image`）威胁模型与防护**：
    - 仅限 `spam_state === 'clean'` 邮件；非 `clean` 拒绝为 `spam-blocked`。
