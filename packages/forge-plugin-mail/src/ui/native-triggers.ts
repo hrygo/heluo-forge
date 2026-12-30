@@ -61,7 +61,7 @@ function formatSerializeError(code: string, details?: Record<string, unknown>): 
  * Native `@` conversation input trigger source (`inputTriggers.registerSource`).
  *
  * Uses `appearance: 'file'` so references validate and render as clickable
- * chips across both DSH `0.3.0-rc.2` and `0.4.0-rc.2`; `0.4.0-rc.2` overrides
+ * chips across locked and newer DSH host runtimes; newer hosts optionally override
  * the glyph via `conversation.input.reference.icon`.
  */
 export function createMailReferenceTriggerSource({
