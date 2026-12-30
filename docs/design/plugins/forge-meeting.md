@@ -260,7 +260,7 @@ flowchart TD
 - 图标 `icon.svg` 与品牌资产 `docs/assets/branding/cyber-long/components/forge-meeting-symbol-on-light.svg` 逐字节一致，由 `tests/brand-assets-closure.test.mjs` 校验。
 - `mediasoup-client` 直接依赖 `supports-color@10`，仓库其他依赖用的是 `@7`。pnpm 据此把打包工具链中 36 条依赖 `debug` 等包的快照从 `supports-color@7` 改记到 `@10` 下——这些包的版本没有变化，桌面打包脚本在 Node 24 下加载正常；`pnpm install --frozen-lockfile` 通过。
 - `cordis.patch.yml` 在源码树恒为中性（子行 `config: {}`）。统一构建只复制 `package.json` 的 `files` 并以 `npm pack --ignore-scripts` 打包，插件 `scripts` 不在出包时执行。
-- 扩展登记表（`services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS`）登记 `{ role: 'meeting', package: '@heluo/forge-plugin-meeting', zoneKey: true }`，并声明 `meeting` 命名空间的单键 `serverUrl`。`deploy/build.json` 把它列入 `build.desktopExtensions` 与 `build.disabledExtensions`（项目负责人 2026-12-29 决定）：随员工包交付，安装器装入归档依赖但不写入 `dsh.profile.bundles`，安装后不启用；由项目负责人在内网手动开启。出包前 `plugin.meeting.serverUrl` 必须已有取值——默认禁用不免除必填，文档缺它时统一构建在第一次构建之前以 `CONFIG_INVALID` 停止。
+- 扩展登记表（`services/forge-desktop/enterprise-config.mjs` 的 `DESKTOP_EXTENSIONS`）登记 `{ role: 'meeting', package: '@heluo/forge-plugin-meeting', zoneKey: true }`，并声明 `meeting` 命名空间的单键 `serverUrl`。`deploy/build.json` 把它列入 `build.desktopExtensions` 与 `build.disabledExtensions`（项目负责人 2026-12-29 决定），并在 `build.extensionZones` 限定为 `"dev"`（项目负责人 2026-12-30 决定）：仅在开发测试网随员工包安装，安装器装入归档依赖但不写入 `dsh.profile.bundles`，安装后默认禁用，由项目负责人在内网手动开启。出包前 `plugin.meeting.serverUrl` 必须已有取值——默认禁用不免除必填，文档缺它时统一构建在第一次构建之前以 `CONFIG_INVALID` 停止。
 - 升级：替换安装包并重启 DSH；本插件无持久化数据，无迁移。
 - 回退：停用或卸载插件；进行中的会议随插件卸载而断开。
 

@@ -341,7 +341,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   const [engineering, xiaoyuanEntry, skillsManager, expertsEntry, workbench, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, mailEntry, meetingEntry] = DESKTOP_EXTENSION_REGISTRY;
   assert.deepEqual(desktopExtensionsOf(repository), [
     engineering, xiaoyuanEntry, skillsManager,
-    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, { ...mailEntry, disabled: true }, { ...meetingEntry, disabled: true },
+    { ...expertsEntry, networkZones: ['dev'], disabled: true }, { ...workbench, disabled: true }, egmEntry, pptReportEntry, desktopActionsEntry, docsEntry, { ...mailEntry, disabled: true }, { ...meetingEntry, networkZones: ['dev'], disabled: true },
   ]);
   const pptArchive = writeSyntheticPptReportArchive(t);
   const pptPointer = pptReportPointerValuesOf(pptArchive);
@@ -374,7 +374,7 @@ test('Xiaoyuan limited to networks carries the connection and the token of those
   });
   assert.deepEqual(production.packages.map(({ role, networkZones }) => [role, networkZones]), [
     ['enterprise', undefined], ['engineering', undefined], ['xiaoyuan', undefined], ['skills-manager', undefined],
-    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['ppt-report', undefined], ['desktop-actions', undefined], ['docs', undefined], ['mail', undefined], ['meeting', undefined],
+    ['experts', ['dev']], ['devops-workbench', undefined], ['egm', undefined], ['ppt-report', undefined], ['desktop-actions', undefined], ['docs', undefined], ['mail', undefined], ['meeting', ['dev']],
   ]);
   assert.deepEqual(enterpriseConfigOf(production.output).config.xiaoyuan, stated.xiaoyuan);
   // The meeting plugin is in the package with its address, and its row says it is not selected on installation.

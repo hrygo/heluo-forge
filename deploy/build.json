@@ -2,7 +2,8 @@
   "build": {
     "desktopExtensions": "forge-engineering-bundle, forge-plugin-xiaoyuan, forge-plugin-skills-manager, forge-plugin-experts, forge-plugin-devops-workbench, forge-plugin-egm, forge-plugin-ppt-report, forge-plugin-desktop-actions, forge-plugin-wps, forge-plugin-mail, forge-plugin-meeting",
     "extensionZones": {
-      "forge-plugin-experts": "dev"
+      "forge-plugin-experts": "dev",
+      "forge-plugin-meeting": "dev"
     },
     "disabledExtensions": "forge-plugin-devops-workbench, forge-plugin-experts, forge-plugin-mail, forge-plugin-meeting"
   }
