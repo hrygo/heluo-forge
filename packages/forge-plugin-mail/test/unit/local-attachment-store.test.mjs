@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 
-import { createAttachmentStore, isDangerousAttachmentFileName } from '../../src/domain/attachment-store.mjs';
+import {
+  createAttachmentStore,
+  hasLowPriorityQuotaHeadroom,
+  isAttachmentDownloadAdmitted,
+  isDangerousAttachmentFileName,
+  writeWindowsMotw,
+} from '../../src/domain/attachment-store.mjs';
 import { addDraftAttachment } from '../../src/domain/draft-attachments.mjs';
 import { createDraft } from '../../src/domain/drafts.mjs';
 import { resolveLiveIamAccount } from '../../src/identity.mjs';
@@ -83,7 +89,7 @@ test('attachment-store: P12 zero startup network, silent queue <=50MB, >50MB/TRS
   const rootDir = mkdtempSync(join(tmpdir(), 'fmail-att-q-'));
   const db = openMailDatabase(':memory:');
   const transport = createFakeTransport({ supportsNativeFileActions: true });
-  const store = createAttachmentStore({ db, getTransport: () => transport, rootDir, maxConcurrency: 1 });
+  const store = createAttachmentStore({ db, getTransport: () => transport, isIamActive: () => true, rootDir, maxConcurrency: 1 });
   try {
     store.recoverOnStartup();
     assert.equal(transport.getDownloadCalls().length, 0, 'startup recovery must perform zero network calls');
@@ -151,6 +157,7 @@ test('attachment-store: elevation/single-flight, cancel cleanup, LRU protecting 
   const store = createAttachmentStore({
     db,
     getTransport: () => transport,
+    isIamActive: () => true,
     rootDir,
     quotaBytes: 30,
     maxConcurrency: 1,
@@ -327,14 +334,29 @@ test('attachment-cache routes: open danger confirm, reveal, save-as, cache stats
     assert.equal(added.status, 201);
     assert.equal(transport.getDownloadCalls().length, dlCountAfterPrep, 'forward reads local attachment cache');
 
-    // Cache stats & clear.
+    // Cache stats & protected clear (active forward draft reference must be retained).
     const stats = await invoke(mounted.handler, 'GET', '/attachments/cache/stats');
     assert.equal(stats.status, 200);
-    assert.equal(stats.json.fileCount, 2);
+    assert.equal(stats.json.readyCount, 2);
+    assert.equal(stats.json.protectedCount, 1);
+    assert.equal(stats.json.usedBytes, 18);
     const cleared = await invoke(mounted.handler, 'POST', '/attachments/cache/clear', { confirm: true });
     assert.equal(cleared.status, 200);
-    assert.equal(cleared.json.clearedCount, 2);
-    assert.equal(cleared.json.stats.fileCount, 0);
+    assert.equal(cleared.json.clearedCount, 1);
+    assert.equal(cleared.json.keptProtectedCount, 1);
+    assert.equal(cleared.json.residualCount, 0);
+    assert.equal(cleared.json.stats.readyCount, 1);
+
+    // After cancelling the draft, the second clear removes the remaining file.
+    const cancelDraft = await invoke(mounted.handler, 'POST', `/drafts/${fwd.json.draftId}/cancel`, {
+      expectedRevision: added.json.revision,
+    });
+    assert.equal(cancelDraft.status, 200);
+    const cleared2 = await invoke(mounted.handler, 'POST', '/attachments/cache/clear', { confirm: true });
+    assert.equal(cleared2.status, 200);
+    assert.equal(cleared2.json.clearedCount, 1);
+    assert.equal(cleared2.json.keptProtectedCount, 0);
+    assert.equal(cleared2.json.stats.readyCount, 0);
 
     // Audit events contain zero filenames or paths.
     const audit = JSON.stringify(mounted.db.prepare('SELECT * FROM mail_audit_event').all());
@@ -343,6 +365,282 @@ test('attachment-cache routes: open danger confirm, reveal, save-as, cache stats
     assert.equal(audit.includes(rootDir), false);
   } finally {
     mounted.teardown();
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('attachment-store P1 #1: IAM admission fail-closed and abort on signed-out, session-changed, and inject release', async () => {
+  assert.equal(isAttachmentDownloadAdmitted({ accountId: 'acc_a', isIamActive: null }), false);
+  assert.equal(isAttachmentDownloadAdmitted({ accountId: '', isIamActive: () => true }), false);
+  assert.equal(isAttachmentDownloadAdmitted({ accountId: 'acc_a', isIamActive: () => false }), false);
+  assert.equal(isAttachmentDownloadAdmitted({ accountId: 'acc_a', isIamActive: () => true }), true);
+
+  for (const trigger of ['signed-out', 'session-changed', 'inject-release']) {
+    const rootDir = mkdtempSync(join(tmpdir(), `fmail-att-iam-${trigger}-`));
+    let currentSubject = 'emp-1';
+    let currentEmail = addr('alice');
+    let signedIn = true;
+    let disposeIam = null;
+    const listeners = new Map();
+    const iam = {
+      getSession: () => (signedIn
+        ? {
+          status: 'ready',
+          signedIn: true,
+          accessExpiresAt: Date.now() + 600_000,
+          principal: { issuer: 'https://iam.corp.example', subject: currentSubject },
+        }
+        : { status: 'signed-out', signedIn: false }),
+      getIdentityProfile: () => ({ email: currentEmail }),
+      resolveIdentityProfile: async () => ({ email: currentEmail }),
+    };
+    const transport = createFakeTransport({ supportsNativeFileActions: true });
+    transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-30T00:00:00.000Z' });
+    let abortObserved = false;
+    let releaseDownload;
+    transport.setDownloadHook(async ({ signal }) => new Promise((_res, rej) => {
+      releaseDownload = () => rej(Object.assign(new Error('late'), { code: 'TRANSPORT_UNAVAILABLE' }));
+      signal.addEventListener('abort', () => {
+        abortObserved = true;
+        rej(Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' }));
+      }, { once: true });
+    }));
+    const scope = { iam, connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) }, 'connection.authentication': {} };
+    const ctx = {
+      get: (n) => (n === 'iam' ? iam : null),
+      inject(deps, cb) {
+        if (!deps.every((d) => Object.prototype.hasOwnProperty.call(scope, d))) return;
+        const cleanup = cb(scope);
+        if (deps.length === 1 && deps[0] === 'iam' && typeof cleanup === 'function') disposeIam = cleanup;
+      },
+      on(ev, cb) {
+        listeners.set(ev, cb);
+        return () => listeners.delete(ev);
+      },
+      effect() {},
+    };
+    const mounted = apply(ctx, {
+      dbPath: ':memory:',
+      attachmentRootDir: rootDir,
+      mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+      transport,
+    });
+    try {
+      const id = resolveLiveIamAccount({ iam, mailConfig: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' } });
+      await mounted.authController.startLogin(id);
+      await new Promise((r) => setTimeout(r, 15));
+      mounted.db.prepare(
+        `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+         VALUES (?, 'inbox', '收件箱', 'inbox', 0, '2026-12-30T00:00:00.000Z')`,
+      ).run(id.accountId);
+      const att = { id: 'a_slow', fileName: 'secret.pdf', mimeType: 'application/pdf', byteSize: 32, kind: 'attachment', isInline: false };
+      seedMsg(mounted.db, { accountId: id.accountId, messageId: 'm_slow', seq: 1, serverMid: 'sm_slow', attachments: [att] });
+      transport.seedAttachmentBytes(id.accountId, 'sm_slow', 'a_slow', { buffer: Buffer.from('%PDF-secret'), contentType: 'application/pdf' });
+
+      const pending = mounted.attachmentStore.prepareAttachment({ accountId: id.accountId, messageId: 'm_slow', attachmentId: 'a_slow', wait: true });
+      await new Promise((r) => setTimeout(r, 15));
+
+      if (trigger === 'signed-out') {
+        signedIn = false;
+        listeners.get('iam/signed-out')?.();
+      } else if (trigger === 'session-changed') {
+        currentSubject = 'emp-2';
+        currentEmail = addr('bob');
+        listeners.get('iam/session-changed')?.();
+      } else {
+        disposeIam?.();
+      }
+
+      await assert.rejects(() => pending);
+      assert.equal(abortObserved, true, `${trigger} must abort in-flight attachment download`);
+      releaseDownload?.();
+      const filesDir = join(rootDir, id.accountId, 'files');
+      assert.equal(existsSync(filesDir), false, `${trigger} must not persist old account files`);
+      const row = mounted.db.prepare('SELECT status FROM mail_attachment_cache WHERE account_id = ? AND message_id = ?').get(id.accountId, 'm_slow');
+      assert.equal(row.status, 'pending');
+
+      // Low-priority silent enqueue and explicit prepare must both refuse inactive old account.
+      const callsBefore = transport.getDownloadCalls().length;
+      mounted.attachmentStore.registerMessageAttachments({ accountId: id.accountId, messageId: 'm_slow', spamState: 'clean', attachments: [att] });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(transport.getDownloadCalls().length, callsBefore, `${trigger} must not start new silent download`);
+      await assert.rejects(
+        () => mounted.attachmentStore.prepareAttachment({ accountId: id.accountId, messageId: 'm_slow', attachmentId: 'a_slow', wait: true }),
+        (err) => err?.code === 'IAM_DENIED',
+      );
+    } finally {
+      mounted.teardown();
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('attachment-store P1 #2: programming errors stay visible (P5) and are not mapped to TRANSPORT_UNAVAILABLE', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'fmail-att-p5-'));
+  const db = openMailDatabase(':memory:');
+  const events = [];
+  const transport = createFakeTransport();
+  transport.setDownloadHook(async () => {
+    throw new TypeError('synthetic programming defect');
+  });
+  const store = createAttachmentStore({
+    db,
+    getTransport: () => transport,
+    isIamActive: () => true,
+    onEvent: (ev) => events.push(ev),
+    rootDir,
+  });
+  try {
+    seedAccount(db, 'acc_p5');
+    const att = { id: 'a1', fileName: 'doc.pdf', mimeType: 'application/pdf', byteSize: 8, kind: 'attachment', isInline: false };
+    seedMsg(db, { accountId: 'acc_p5', messageId: 'm1', seq: 1, serverMid: 'sm1', attachments: [att] });
+
+    await assert.rejects(
+      () => store.prepareAttachment({ accountId: 'acc_p5', messageId: 'm1', attachmentId: 'a1', wait: true }),
+      (err) => err instanceof TypeError && err.message === 'synthetic programming defect',
+    );
+    const row = db.prepare('SELECT status, error_code FROM mail_attachment_cache WHERE account_id = ?').get('acc_p5');
+    assert.equal(row.status, 'pending');
+    assert.equal(row.error_code, null);
+    assert.ok(events.some((e) => e.type === 'attachment.store.error' && e.classification === 'programming_error' && e.errorName === 'TypeError'));
+  } finally {
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('attachment-store P2 #3: low-priority silent queue stops at quota headroom to prevent churn', async () => {
+  assert.equal(hasLowPriorityQuotaHeadroom({ usedBytes: 80, reservedBytes: 10, incomingBytes: 10, quotaBytes: 100 }), true);
+  assert.equal(hasLowPriorityQuotaHeadroom({ usedBytes: 80, reservedBytes: 10, incomingBytes: 11, quotaBytes: 100 }), false);
+
+  const rootDir = mkdtempSync(join(tmpdir(), 'fmail-att-churn-'));
+  const db = openMailDatabase(':memory:');
+  const transport = createFakeTransport();
+  const store = createAttachmentStore({
+    db,
+    getTransport: () => transport,
+    isIamActive: () => true,
+    rootDir,
+    quotaBytes: 100,
+    maxConcurrency: 2,
+  });
+  try {
+    seedAccount(db, 'acc_ch');
+    const atts = Array.from({ length: 20 }, (_, i) => ({
+      id: `a_${i}`,
+      fileName: `f_${i}.bin`,
+      mimeType: 'application/octet-stream',
+      byteSize: 10,
+      kind: 'attachment',
+      isInline: false,
+    }));
+    seedMsg(db, { accountId: 'acc_ch', messageId: 'm_ch', seq: 1, serverMid: 'sm_ch', attachments: atts });
+    for (const att of atts) {
+      transport.seedAttachmentBytes('acc_ch', 'sm_ch', att.id, { buffer: Buffer.alloc(10, 65), contentType: 'application/octet-stream' });
+    }
+
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      store.registerMessageAttachments({ accountId: 'acc_ch', messageId: 'm_ch', spamState: 'clean', attachments: atts });
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.equal(transport.getDownloadCalls().length, 10, 'silent queue must converge at quota capacity with zero churn');
+    assert.equal(store.getAccountCacheStats('acc_ch').readyCount, 10);
+
+    // Explicit user click still elevates past silent cap and evicts oldest item via LRU.
+    await store.prepareAttachment({ accountId: 'acc_ch', messageId: 'm_ch', attachmentId: 'a_19', priority: 'high', wait: true });
+    assert.equal(transport.getDownloadCalls().length, 11);
+    assert.equal(store.getAccountCacheStats('acc_ch').readyCount, 10);
+  } finally {
+    store.dispose();
+    closeMailDatabase(db);
+    rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('attachment-store P2 #6 & P3 #8: locked-file guard prevents DB orphan, rename rollback deletes final file on DB failure, and MOTW helper works', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'fmail-att-win-'));
+  const db = openMailDatabase(':memory:');
+  let clockMs = Date.parse('2026-12-30T00:00:00.000Z');
+  const transport = createFakeTransport();
+  let lockedPath = null;
+  const events = [];
+  const store = createAttachmentStore({
+    db,
+    getTransport: () => transport,
+    isIamActive: () => true,
+    onEvent: (ev) => events.push(ev),
+    rootDir,
+    quotaBytes: 20,
+    maxConcurrency: 1,
+    clock: () => clockMs,
+    removeFile(absPath) {
+      if (lockedPath && absPath === lockedPath) {
+        throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      }
+      rmSync(absPath, { force: true });
+    },
+    fileExists: (absPath) => existsSync(absPath),
+  });
+  try {
+    seedAccount(db, 'acc_win');
+    const a1 = { id: 'a1', fileName: 'locked.txt', mimeType: 'text/plain', byteSize: 10, kind: 'attachment', isInline: false };
+    const a2 = { id: 'a2', fileName: 'free.txt', mimeType: 'text/plain', byteSize: 10, kind: 'attachment', isInline: false };
+    const a3 = { id: 'a3', fileName: 'new.txt', mimeType: 'text/plain', byteSize: 10, kind: 'attachment', isInline: false };
+    const a4 = { id: 'a4', fileName: 'dbfail.txt', mimeType: 'text/plain', byteSize: 10, kind: 'attachment', isInline: false };
+    seedMsg(db, { accountId: 'acc_win', messageId: 'm_win', seq: 1, serverMid: 'sm_win', attachments: [a1, a2, a3, a4] });
+    for (const id of ['a1', 'a2', 'a3', 'a4']) {
+      transport.seedAttachmentBytes('acc_win', 'sm_win', id, { buffer: Buffer.alloc(10, 66), contentType: 'text/plain' });
+    }
+
+    const r1 = await store.prepareAttachment({ accountId: 'acc_win', messageId: 'm_win', attachmentId: 'a1' });
+    lockedPath = r1.absPath;
+    clockMs += 1000;
+    await store.prepareAttachment({ accountId: 'acc_win', messageId: 'm_win', attachmentId: 'a2' });
+    clockMs += 1000;
+    await store.prepareAttachment({ accountId: 'acc_win', messageId: 'm_win', attachmentId: 'a3' });
+
+    const statuses = store.getMessageAttachmentsWithCache({ accountId: 'acc_win', messageId: 'm_win', attachments: [a1, a2, a3] });
+    assert.equal(statuses[0].cache.status, 'ready', 'locked file must remain tracked in DB');
+    assert.equal(statuses[1].cache.status, 'pending', 'next unlocked LRU entry is evicted instead');
+    assert.equal(statuses[2].cache.status, 'ready');
+    assert.ok(events.some((e) => e.type === 'attachment.store.evict_rm_failed' && e.errorCode === 'EBUSY'));
+
+    const cleared = store.clearAccountCache('acc_win');
+    assert.equal(cleared.residualCount, 1);
+    assert.equal(cleared.clearedCount, 1);
+    assert.equal(store.getAccountCacheStats('acc_win').readyCount, 1);
+
+    // Unlock so cleanup succeeds later; now verify rename-before-DB-failure rolls back final file.
+    lockedPath = null;
+    db.exec(
+      `CREATE TRIGGER trg_fail_ready_update
+       BEFORE UPDATE OF status ON mail_attachment_cache
+       WHEN NEW.status = 'ready' AND NEW.attachment_id = 'a4'
+       BEGIN
+         SELECT RAISE(ABORT, 'simulated db failure');
+       END;`,
+    );
+    await assert.rejects(() => store.prepareAttachment({ accountId: 'acc_win', messageId: 'm_win', attachmentId: 'a4' }));
+    const row4 = db.prepare('SELECT status, rel_path FROM mail_attachment_cache WHERE account_id = ? AND attachment_id = ?').get('acc_win', 'a4');
+    assert.equal(row4.status, 'failed');
+    assert.equal(row4.rel_path, null);
+    const filesSubDir = join(rootDir, 'acc_win', 'files');
+    const diskFiles = [];
+    if (existsSync(filesSubDir)) {
+      for (const bucket of readdirSync(filesSubDir)) {
+        for (const f of readdirSync(join(filesSubDir, bucket))) diskFiles.push(f);
+      }
+    }
+    assert.equal(diskFiles.some((f) => f.includes('dbfail.txt')), false, 'DB failure after rename must remove orphaned final file');
+
+    // MOTW helper check.
+    const motwCalls = [];
+    assert.equal(await writeWindowsMotw('C:\\x\\a.pdf', { platform: 'win32', writeFileFn: async (...a) => motwCalls.push(a) }), true);
+    assert.deepEqual(motwCalls, [['C:\\x\\a.pdf:Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n', 'utf8']]);
+  } finally {
+    store.dispose();
+    closeMailDatabase(db);
     rmSync(rootDir, { recursive: true, force: true });
   }
 });

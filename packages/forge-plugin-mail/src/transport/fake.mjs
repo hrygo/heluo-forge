@@ -165,22 +165,6 @@ export function createFakeTransport(options = {}) {
       return { ok: true };
     },
 
-    async downloadAttachment({ accountId, serverMid, attachmentId }) {
-      downloadCalls.push({ accountId, serverMid, attachmentId, mode: 'legacy' });
-      if (!capabilities.available || !capabilities.supportsAttachmentDownload) {
-        throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
-      }
-      const entry = attachmentBytes.get(`${accountId}::${serverMid}::${attachmentId}`);
-      if (!entry) {
-        throw Object.assign(new Error('attachment not found'), { code: 'NOT_FOUND' });
-      }
-      return {
-        buffer: Buffer.from(entry.buffer),
-        contentType: entry.contentType,
-        byteSize: entry.buffer.byteLength,
-      };
-    },
-
     async downloadAttachmentToFile({
       accountId,
       serverMid,

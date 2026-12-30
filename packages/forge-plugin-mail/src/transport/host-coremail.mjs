@@ -17,8 +17,7 @@
  *   refuses persistence + sends `clear-partition` on mismatch (`AUTH_ACCOUNT_MISMATCH`).
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, open, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { extractPlainTextFromHtml } from '../domain/html-sanitizer.mjs';
 import { PING_PAYLOAD } from './keepalive.mjs';
@@ -729,6 +728,7 @@ export function createHostCoremailTransport({
   let sessionVersion = 0; // Incremented on every memorySession mutation to prevent stale restoreSession overwrites.
   const abortEpochByAccount = new Map();
   const silentInFlightByKey = new Map();
+  const activeDownloadControllers = new Set();
 
   function resolveBoundSession({ accountId, accountHash } = {}) {
     if (!memorySession) return null;
@@ -1304,6 +1304,14 @@ export function createHostCoremailTransport({
       abortEpochByAccount.clear();
       silentInFlightByKey.clear();
       probeInFlightByKey.clear();
+      for (const ctrl of activeDownloadControllers) {
+        try {
+          ctrl.abort();
+        } catch {
+          // Ignore abort listener failures during reset.
+        }
+      }
+      activeDownloadControllers.clear();
     },
 
     getOwnerEmails(scope = {}) {
@@ -1499,6 +1507,11 @@ export function createHostCoremailTransport({
       if (signal?.aborted) {
         throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
       }
+      const linkController = new AbortController();
+      const onExternalAbort = () => linkController.abort();
+      if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+      activeDownloadControllers.add(linkController);
+      const effectiveSignal = linkController.signal;
       const boundedMaxBytes = Math.min(
         MAX_ATTACHMENT_BYTES,
         Math.max(1024, Number.isFinite(maxBytes) ? Math.trunc(maxBytes) : MAX_ATTACHMENT_BYTES),
@@ -1559,7 +1572,7 @@ export function createHostCoremailTransport({
       const streamToTempOnce = async (session, targetUrl, headers) => {
         assertAllowedOrigin(targetUrl);
         return withSlot(async () => {
-          if (signal?.aborted) {
+          if (effectiveSignal.aborted) {
             throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
           }
           if (ipcClient && typeof ipcClient.streamDownload === 'function') {
@@ -1573,12 +1586,12 @@ export function createHostCoremailTransport({
                   relTempPath,
                   maxResponseBytes: boundedMaxBytes,
                 },
-                { signal, onProgress },
+                { signal: effectiveSignal, onProgress },
               );
             } catch (error) {
               if (error instanceof TypeError || error instanceof ReferenceError) throw error;
               await rm(destFilePath, { force: true }).catch(() => {});
-              if (error?.code === 'HTTP_ABORTED' || signal?.aborted) {
+              if (error?.code === 'HTTP_ABORTED' || effectiveSignal.aborted) {
                 throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
               }
               return { status: 'request-error' };
@@ -1589,7 +1602,7 @@ export function createHostCoremailTransport({
               if (code === 'HTTP_RESPONSE_TOO_LARGE') {
                 throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
               }
-              if (code === 'HTTP_ABORTED' || signal?.aborted) {
+              if (code === 'HTTP_ABORTED' || effectiveSignal.aborted) {
                 throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
               }
               return { status: 'request-error' };
@@ -1641,7 +1654,7 @@ export function createHostCoremailTransport({
               method: 'GET',
               redirect: 'manual',
               headers,
-              signal,
+              signal: effectiveSignal,
             });
             const ct = String(resp.headers?.get?.('content-type') ?? 'application/octet-stream');
             const cd = String(resp.headers?.get?.('content-disposition') ?? '');
@@ -1721,7 +1734,7 @@ export function createHostCoremailTransport({
             if (error?.code === 'HTTP_RESPONSE_TOO_LARGE') {
               throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
             }
-            if (error?.code === 'HTTP_ABORTED' || error?.name === 'AbortError' || signal?.aborted) {
+            if (error?.code === 'HTTP_ABORTED' || error?.name === 'AbortError' || effectiveSignal.aborted) {
               throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
             }
             if (error?.code === 'INVALID_INPUT' || error?.code === 'TRANSPORT_UNAVAILABLE' || error?.code === 'AUTH_ORIGIN_MISMATCH') {
@@ -1752,7 +1765,7 @@ export function createHostCoremailTransport({
                   cookie: session.cookieString,
                   referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
                 },
-                signal,
+                signal: effectiveSignal,
               });
               if (viewResp.status >= 300 && viewResp.status < 400) return { status: 'suspect-auth' };
               if (viewResp.status === 401 || viewResp.status === 403) return { status: 'suspect-auth' };
@@ -1768,7 +1781,7 @@ export function createHostCoremailTransport({
             }, { priority: priority === 'high' ? 'high' : 'normal' });
           } catch (error) {
             if (error instanceof TypeError || error instanceof ReferenceError) throw error;
-            if (error?.code === 'HTTP_ABORTED' || error?.name === 'AbortError' || signal?.aborted) {
+            if (error?.code === 'HTTP_ABORTED' || error?.name === 'AbortError' || effectiveSignal.aborted) {
               throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
             }
             return { status: 'request-error' };
@@ -1790,16 +1803,21 @@ export function createHostCoremailTransport({
         });
       };
 
-      return runWithSessionRecovery({
-        scope: { accountId },
-        needsCanonicalPing: true,
-        runAttempt: (session) => runOnce(session, 'mbox-data'),
-        onAliveAfterSuspect: async (session) => {
-          if (isTrs) return undefined;
-          const fb = await runOnce(session, 'getMessageData');
-          return fb.status === 'ok' ? fb.value : undefined;
-        },
-      });
+      try {
+        return await runWithSessionRecovery({
+          scope: { accountId },
+          needsCanonicalPing: true,
+          runAttempt: (session) => runOnce(session, 'mbox-data'),
+          onAliveAfterSuspect: async (session) => {
+            if (isTrs) return undefined;
+            const fb = await runOnce(session, 'getMessageData');
+            return fb.status === 'ok' ? fb.value : undefined;
+          },
+        });
+      } finally {
+        activeDownloadControllers.delete(linkController);
+        if (signal) signal.removeEventListener('abort', onExternalAbort);
+      }
     },
 
     async performFileAction({ accountId, action, relPath, suggestedName, confirmDangerous = false } = {}) {
@@ -1817,30 +1835,6 @@ export function createHostCoremailTransport({
         suggestedName,
         confirmDangerous: confirmDangerous === true,
       });
-    },
-
-    /**
-     * Compatibility helper delegating to `downloadAttachmentToFile` in an
-     * ephemeral temp directory. Production routes read strictly from
-     * `attachmentStore` local files.
-     */
-    async downloadAttachment({ accountId, serverMid, attachmentId } = {}) {
-      const tempDir = await mkdtemp(join(tmpdir(), 'fmail-compat-dl-'));
-      const relTempPath = '.tmp/compat.part';
-      try {
-        const result = await this.downloadAttachmentToFile({
-          accountId,
-          serverMid,
-          attachmentId,
-          destAccountDir: tempDir,
-          relTempPath,
-          maxBytes: 25 * 1024 * 1024,
-        });
-        const buffer = await readFile(join(tempDir, relTempPath));
-        return { buffer, contentType: result.contentType, byteSize: buffer.byteLength };
-      } finally {
-        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
-      }
     },
 
     /**

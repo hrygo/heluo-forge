@@ -56,11 +56,6 @@ export function createUnavailableTransport(reason = 'transport-unavailable') {
       err.code = 'TRANSPORT_UNAVAILABLE';
       throw err;
     },
-    async downloadAttachment() {
-      const err = new Error('transport unavailable');
-      err.code = 'TRANSPORT_UNAVAILABLE';
-      throw err;
-    },
     async downloadAttachmentToFile() {
       const err = new Error('transport unavailable');
       err.code = 'TRANSPORT_UNAVAILABLE';

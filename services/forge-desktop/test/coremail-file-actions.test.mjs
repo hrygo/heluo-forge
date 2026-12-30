@@ -9,6 +9,7 @@ import {
   executeCoremailFileAction,
   isDangerousExtension,
   resolveAnchoredAttachmentPath,
+  writeWindowsMotw,
 } from '../src/coremail-file-actions.mjs';
 
 const HASH = '0123456789abcdef';
@@ -87,6 +88,9 @@ test('coremail-file-actions: open enforces dangerous confirmation, reveal invoke
   try {
     assert.equal(isDangerousExtension('tool.sh'), true);
     assert.equal(isDangerousExtension('INSTALL.EXE. '), true);
+    for (const name of ['a.scf', 'b.msc', 'c.inf', 'd.chm', 'e.ws', 'f.sct', 'g.ps1xml', 'h.jnlp', 'i.vhdx', 'j.iso', 'k.img', 'l.website', 'm.search-ms', 'n.application', 'o.gadget', 'p.xll', 'q.iqy', 'r.dotm', 's.xlam', 't.docm', 'u.xlsm', 'v.pptm']) {
+      assert.equal(isDangerousExtension(name), true, `expected dangerous: ${name}`);
+    }
     assert.equal(isDangerousExtension('notes.pdf'), false);
 
     // Safe open succeeds.
@@ -137,6 +141,30 @@ test('coremail-file-actions: open enforces dangerous confirmation, reveal invoke
         { electron, getProfileDir: () => profileDir },
       ),
       { ok: true, cancelled: true },
+    );
+
+    // Save-as invokes writeMotw with user-chosen path.
+    cancelSave = false;
+    const motwTargets = [];
+    await executeCoremailFileAction(
+      { accountHash: HASH, action: 'save-as', relPath: 'files/cd/memo.pdf', suggestedName: 'memo.pdf' },
+      { electron, getProfileDir: () => profileDir, writeMotw: async (p) => { motwTargets.push(p); return true; } },
+    );
+    assert.deepEqual(motwTargets, [saveTarget]);
+
+    // writeWindowsMotw writes Zone.Identifier only on win32, ignores ENOTSUP, rethrows TypeError.
+    const written = [];
+    assert.equal(await writeWindowsMotw('C:\\dl\\a.pdf', { platform: 'darwin', writeFileFn: async (...a) => { written.push(a); } }), false);
+    assert.equal(written.length, 0);
+    assert.equal(await writeWindowsMotw('C:\\dl\\a.pdf', { platform: 'win32', writeFileFn: async (...a) => { written.push(a); } }), true);
+    assert.deepEqual(written, [['C:\\dl\\a.pdf:Zone.Identifier', '[ZoneTransfer]\r\nZoneId=3\r\n', 'utf8']]);
+    assert.equal(
+      await writeWindowsMotw('C:\\dl\\a.pdf', { platform: 'win32', writeFileFn: async () => { throw Object.assign(new Error('unsupported'), { code: 'ENOTSUP' }); } }),
+      false,
+    );
+    await assert.rejects(
+      () => writeWindowsMotw('C:\\dl\\a.pdf', { platform: 'win32', writeFileFn: async () => { throw new TypeError('bug'); } }),
+      (err) => err instanceof TypeError,
     );
   } finally {
     rmSync(profileDir, { recursive: true, force: true });

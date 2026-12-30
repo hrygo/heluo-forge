@@ -8,7 +8,7 @@
  * - Executable/script extensions require explicit `confirmDangerous: true` before `shell.openPath`.
  * - `save-as` never leaks the user-chosen destination path back to the Host or renderer.
  */
-import { copyFile, lstat, realpath } from 'node:fs/promises';
+import { copyFile, lstat, realpath, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 
 export const COREMAIL_FILE_CODES = Object.freeze({
@@ -21,14 +21,35 @@ export const COREMAIL_FILE_CODES = Object.freeze({
 
 export const DANGEROUS_OPEN_EXTENSIONS = Object.freeze([
   '.exe', '.msi', '.msp', '.bat', '.cmd', '.com', '.scr', '.pif',
-  '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.ps1', '.psm1',
-  '.hta', '.cpl', '.jar', '.reg', '.lnk', '.url',
+  '.vbs', '.vbe', '.js', '.jse', '.ws', '.wsf', '.wsh', '.sct', '.ps1', '.psm1', '.ps1xml',
+  '.hta', '.cpl', '.jar', '.jnlp', '.reg', '.lnk', '.url', '.website', '.search-ms',
+  '.scf', '.msc', '.inf', '.chm', '.application', '.gadget',
+  '.vhd', '.vhdx', '.iso', '.img',
+  '.xll', '.iqy', '.dotm', '.xlam', '.docm', '.xlsm', '.pptm',
   '.app', '.dmg', '.pkg', '.mpkg', '.command', '.tool', '.workflow',
   '.action', '.terminal', '.applescript', '.scpt',
   '.sh', '.bash', '.zsh', '.csh', '.ksh', '.run', '.bin',
   '.appimage', '.deb', '.rpm', '.desktop',
   '.py', '.pl', '.rb',
 ]);
+
+const MOTW_PAYLOAD = '[ZoneTransfer]\r\nZoneId=3\r\n';
+const IGNORABLE_MOTW_FS_CODES = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOENT', 'EACCES', 'EPERM', 'EROFS']);
+
+/**
+ * Best-effort Windows Mark-of-the-Web (`Zone.Identifier` ADS) writer for saved attachments.
+ */
+export async function writeWindowsMotw(filePath, { platform = process.platform, writeFileFn = writeFile } = {}) {
+  if (platform !== 'win32' || typeof filePath !== 'string' || filePath === '') return false;
+  try {
+    await writeFileFn(`${filePath}:Zone.Identifier`, MOTW_PAYLOAD, 'utf8');
+    return true;
+  } catch (err) {
+    if (err instanceof TypeError || err instanceof ReferenceError) throw err;
+    if (typeof err?.code === 'string' && IGNORABLE_MOTW_FS_CODES.has(err.code)) return false;
+    return false;
+  }
+}
 
 const DANGEROUS_EXT_SET = new Set(DANGEROUS_OPEN_EXTENSIONS);
 const ACCOUNT_HASH_RE = /^[a-f0-9]{16}$/u;
@@ -159,6 +180,7 @@ export async function executeCoremailFileAction(request, {
   electron,
   getProfileDir,
   getOwnerWindow = () => undefined,
+  writeMotw = writeWindowsMotw,
 } = {}) {
   const action = request?.action;
   if (action !== 'open' && action !== 'reveal' && action !== 'save-as') {
@@ -232,6 +254,7 @@ export async function executeCoremailFileAction(request, {
   }
   try {
     await copyFile(targetPath, dialogRes.filePath);
+    await writeMotw(dialogRes.filePath);
     return { ok: true, cancelled: false };
   } catch {
     return { ok: false, code: COREMAIL_FILE_CODES.ACTION_FAILED };

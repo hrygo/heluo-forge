@@ -571,7 +571,7 @@ test('Settings keeps Save disabled until dirty and maps a service failure to a p
       }
       if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
       if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
-      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { fileCount: 0, totalBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, autoDownloadMaxBytes: 50 * 1024 * 1024 } };
+      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { usedBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, readyCount: 0, downloadingCount: 0, failedCount: 0, protectedCount: 0, autoDownloadMaxBytes: 50 * 1024 * 1024 } };
       if (path === '/settings' && init.method === 'PATCH') {
         return { ok: false, status: 503, code: 'SAFETY_UNAVAILABLE' };
       }
@@ -960,7 +960,7 @@ test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long
       if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalSec: 60, oabSyncIntervalSec: 21600, undoDelayMs: 4500, updatedAt: null } };
       if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
       if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
-      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { fileCount: 0, totalBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, autoDownloadMaxBytes: 50 * 1024 * 1024 } };
+      if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { usedBytes: 0, quotaBytes: 2 * 1024 * 1024 * 1024, readyCount: 0, downloadingCount: 0, failedCount: 0, protectedCount: 0, autoDownloadMaxBytes: 50 * 1024 * 1024 } };
       throw new Error(`unexpected GET ${path}`);
     },
   };

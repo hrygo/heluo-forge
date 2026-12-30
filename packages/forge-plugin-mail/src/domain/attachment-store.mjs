@@ -17,7 +17,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
@@ -31,11 +31,16 @@ export const DEFAULT_AUTO_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 export const MAX_SINGLE_ATTACHMENT_CACHE_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_MAX_CONCURRENCY = 2;
 const PROGRESS_PERSIST_INTERVAL_MS = 150;
+const MOTW_PAYLOAD = '[ZoneTransfer]\r\nZoneId=3\r\n';
+const IGNORABLE_MOTW_FS_CODES = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'ENOENT', 'EACCES', 'EPERM', 'EROFS']);
 
 export const DANGEROUS_OPEN_EXTENSIONS = Object.freeze([
   '.exe', '.msi', '.msp', '.bat', '.cmd', '.com', '.scr', '.pif',
-  '.vbs', '.vbe', '.js', '.jse', '.wsf', '.wsh', '.ps1', '.psm1',
-  '.hta', '.cpl', '.jar', '.reg', '.lnk', '.url',
+  '.vbs', '.vbe', '.js', '.jse', '.ws', '.wsf', '.wsh', '.sct', '.ps1', '.psm1', '.ps1xml',
+  '.hta', '.cpl', '.jar', '.jnlp', '.reg', '.lnk', '.url', '.website', '.search-ms',
+  '.scf', '.msc', '.inf', '.chm', '.application', '.gadget',
+  '.vhd', '.vhdx', '.iso', '.img',
+  '.xll', '.iqy', '.dotm', '.xlam', '.docm', '.xlsm', '.pptm',
   '.app', '.dmg', '.pkg', '.mpkg', '.command', '.tool', '.workflow',
   '.action', '.terminal', '.applescript', '.scpt',
   '.sh', '.bash', '.zsh', '.csh', '.ksh', '.run', '.bin',
@@ -106,8 +111,49 @@ function resolveSafeSniffedMime({ fileName, declaredMime, contentType, headBuffe
   return resolved;
 }
 
+/**
+ * Pure IAM admission check for attachment caching & background downloads (DSH P3: fail closed).
+ */
+export function isAttachmentDownloadAdmitted({ accountId, isIamActive }) {
+  if (typeof accountId !== 'string' || accountId === '') return false;
+  if (typeof isIamActive !== 'function') return false;
+  return Boolean(isIamActive(accountId));
+}
+
+/**
+ * Pure quota-headroom gate for low-priority silent downloads (prevents non-converging churn).
+ */
+export function hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes = 0, incomingBytes = 0, quotaBytes }) {
+  if (!Number.isFinite(quotaBytes) || quotaBytes <= 0) return true;
+  const used = Math.max(0, Number(usedBytes) || 0);
+  const reserved = Math.max(0, Number(reservedBytes) || 0);
+  const incoming = Math.max(0, Number(incomingBytes) || 0);
+  return used + reserved + incoming <= quotaBytes;
+}
+
+function isProgrammingError(error) {
+  return error instanceof TypeError || error instanceof ReferenceError;
+}
+
+/**
+ * Best-effort Windows Mark-of-the-Web (`Zone.Identifier` ADS) writer for downloaded attachments.
+ * Ignores non-NTFS / permission FS codes; preserves programming errors (`TypeError`/`ReferenceError`).
+ */
+export async function writeWindowsMotw(filePath, { platform = process.platform, writeFileFn = writeFile } = {}) {
+  if (platform !== 'win32' || typeof filePath !== 'string' || filePath === '') return false;
+  try {
+    await writeFileFn(`${filePath}:Zone.Identifier`, MOTW_PAYLOAD, 'utf8');
+    return true;
+  } catch (err) {
+    if (isProgrammingError(err)) throw err;
+    if (typeof err?.code === 'string' && IGNORABLE_MOTW_FS_CODES.has(err.code)) return false;
+    return false;
+  }
+}
+
 function mapDownloadErrorCode(error) {
   const code = typeof error?.code === 'string' ? error.code : '';
+  if (code === 'IAM_DENIED' || code === 'IAM_INACTIVE') return 'IAM_DENIED';
   if (code === 'SESSION_EXPIRED') return 'SESSION_EXPIRED';
   if (code === 'AUTH_ACCOUNT_MISMATCH') return 'AUTH_ACCOUNT_MISMATCH';
   if (code === 'HTTP_RESPONSE_TOO_LARGE' || code === 'INVALID_INPUT') return 'INVALID_INPUT';
@@ -128,12 +174,17 @@ function isRegularFilePresent(absPath) {
 export function createAttachmentStore({
   db,
   getTransport,
+  isIamActive = null,
+  onEvent = null,
   rootDir = null,
   dbPath = ':memory:',
   profileDir = null,
   quotaBytes = DEFAULT_ACCOUNT_QUOTA_BYTES,
   maxConcurrency = DEFAULT_MAX_CONCURRENCY,
   clock = () => Date.now(),
+  removeFile = (absPath) => rmSync(absPath, { force: true }),
+  fileExists = (absPath) => existsSync(absPath),
+  writeMotw = writeWindowsMotw,
 }) {
   let resolvedRoot = null;
   let ownedTempRoot = false;
@@ -150,12 +201,68 @@ export function createAttachmentStore({
 
   let disposed = false;
   let activeCount = 0;
+  let progressWithTotalStmt = null;
+  let progressOnlyStmt = null;
   const highQueue = [];
   const lowQueue = [];
   const queuedTasks = new Map();
   const inFlight = new Map();
   const inFlightTempPaths = new Set();
   const activeReadLeases = new Map();
+
+  function emitEvent(event) {
+    if (typeof onEvent !== 'function') return;
+    try {
+      onEvent(event);
+    } catch {
+      // Event observers must never disrupt store state transitions.
+    }
+  }
+
+  function isIamAdmitted(accountId) {
+    return isAttachmentDownloadAdmitted({ accountId, isIamActive });
+  }
+
+  function getProgressStatements() {
+    if (!progressWithTotalStmt) {
+      progressWithTotalStmt = db.prepare(
+        `UPDATE mail_attachment_cache
+         SET received_bytes = ?, byte_size = ?, updated_at = ?
+         WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
+      );
+    }
+    if (!progressOnlyStmt) {
+      progressOnlyStmt = db.prepare(
+        `UPDATE mail_attachment_cache
+         SET received_bytes = ?, updated_at = ?
+         WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
+      );
+    }
+    return { progressWithTotalStmt, progressOnlyStmt };
+  }
+
+  function getAccountReadyAndReservedBytes(accountId, { includeQueuedLow = true } = {}) {
+    const row = db.prepare(
+      `SELECT COALESCE(SUM(byte_size), 0) AS usedBytes
+       FROM mail_attachment_cache
+       WHERE account_id = ? AND status = 'ready'`,
+    ).get(accountId);
+    const usedBytes = Math.max(0, Number(row?.usedBytes ?? 0) || 0);
+    let reservedBytes = 0;
+    for (const entry of inFlight.values()) {
+      if (entry.accountId === accountId) {
+        reservedBytes += Math.max(0, Number(entry.declaredBytes ?? 0) || 0);
+      }
+    }
+    if (includeQueuedLow) {
+      for (const task of queuedTasks.values()) {
+        if (task.accountId === accountId) {
+          reservedBytes += Math.max(0, Number(task.byteSize ?? 0) || 0);
+        }
+      }
+    }
+    return { usedBytes, reservedBytes };
+  }
 
   function accountDirFor(accountId) {
     if (typeof accountId !== 'string' || !SAFE_ACCOUNT_ID_RE.test(accountId)) {
@@ -374,14 +481,31 @@ export function createAttachmentStore({
       if (key === protectKey) continue;
       if ((activeReadLeases.get(key) ?? 0) > 0) continue;
       if (draftProtected.has(`${row.message_id}\0${row.attachment_id}`)) continue;
+      let removed = true;
       if (row.rel_path) {
+        let absPath = null;
         try {
-          const { absPath } = resolveAnchoredPath(accountId, row.rel_path);
-          rmSync(absPath, { force: true });
+          absPath = resolveAnchoredPath(accountId, row.rel_path).absPath;
         } catch {
-          // Ignore already-deleted files during eviction.
+          absPath = null;
+        }
+        if (absPath) {
+          try {
+            removeFile(absPath);
+          } catch (err) {
+            if (isProgrammingError(err)) throw err;
+            emitEvent({
+              type: 'attachment.store.evict_rm_failed',
+              errorCode: typeof err?.code === 'string' ? err.code : 'UNKNOWN',
+            });
+          }
+          // Windows locked-file guard: if file still exists on disk, keep DB row tracking it.
+          if (fileExists(absPath)) {
+            removed = false;
+          }
         }
       }
+      if (!removed) continue;
       db.prepare(
         `UPDATE mail_attachment_cache
          SET status = 'pending', rel_path = NULL, sha256 = NULL, sniffed_mime = NULL,
@@ -425,15 +549,20 @@ export function createAttachmentStore({
       accountId: task.accountId,
       messageId: task.messageId,
       attachmentId: task.attachmentId,
+      declaredBytes: Math.max(0, Number(task.byteSize ?? 0) || 0),
       relTempPath,
     };
 
     const exec = (async () => {
       let lastPersistAt = 0;
+      let renamedFinalAbsPath = null;
       const nowIsoStart = toIsoUtc(clock());
       try {
         if (disposed || controller.signal.aborted) {
           throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+        }
+        if (!isIamAdmitted(task.accountId)) {
+          throw Object.assign(new Error('iam inactive'), { code: 'IAM_INACTIVE' });
         }
         const msgCheck = db.prepare(
           'SELECT server_mid, spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
@@ -465,67 +594,37 @@ export function createAttachmentStore({
             ? Math.trunc(progress.totalBytes)
             : null;
           try {
+            const stmts = getProgressStatements();
             if (total !== null) {
-              db.prepare(
-                `UPDATE mail_attachment_cache
-                 SET received_bytes = ?, byte_size = ?, updated_at = ?
-                 WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
-              ).run(received, total, toIsoUtc(nowMs), task.accountId, task.messageId, task.attachmentId);
+              stmts.progressWithTotalStmt.run(received, total, toIsoUtc(nowMs), task.accountId, task.messageId, task.attachmentId);
             } else {
-              db.prepare(
-                `UPDATE mail_attachment_cache
-                 SET received_bytes = ?, updated_at = ?
-                 WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
-              ).run(received, toIsoUtc(nowMs), task.accountId, task.messageId, task.attachmentId);
+              stmts.progressOnlyStmt.run(received, toIsoUtc(nowMs), task.accountId, task.messageId, task.attachmentId);
             }
           } catch {
-            // Best-effort progress write.
+            // Best-effort progress write while downloading; final DB update is authoritative.
           }
         };
 
-        let result;
-        if (typeof transport.downloadAttachmentToFile === 'function') {
-          result = await transport.downloadAttachmentToFile({
-            accountId: task.accountId,
-            serverMid: msgCheck.server_mid,
-            attachmentId: task.attachmentId,
-            destAccountDir: accountDir,
-            relTempPath,
-            maxBytes: task.maxBytes,
-            priority: task.priority,
-            signal: controller.signal,
-            onProgress,
-          });
-        } else if (typeof transport.downloadAttachment === 'function') {
-          // Legacy unit-test transport adapter fallback: still writes atomically to temp file first.
-          const legacy = await transport.downloadAttachment({
-            accountId: task.accountId,
-            serverMid: msgCheck.server_mid,
-            attachmentId: task.attachmentId,
-            kind: task.kind,
-          });
-          if (controller.signal.aborted) {
-            throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
-          }
-          const buf = Buffer.isBuffer(legacy?.buffer) ? legacy.buffer : Buffer.from(legacy?.buffer ?? []);
-          if (buf.byteLength > task.maxBytes) {
-            throw Object.assign(new Error('attachment too large'), { code: 'HTTP_RESPONSE_TOO_LARGE' });
-          }
-          const { writeFile } = await import('node:fs/promises');
-          await writeFile(tempAbsPath, buf, { mode: 0o600 });
-          const digest = `sha256:${createHash('sha256').update(buf).digest('hex')}`;
-          result = {
-            byteSize: buf.byteLength,
-            sha256: digest,
-            contentType: legacy?.contentType ?? task.mimeType,
-            headBuffer: buf.subarray(0, 8192),
-          };
-        } else {
+        if (typeof transport.downloadAttachmentToFile !== 'function') {
           throw new MailError('TRANSPORT_UNAVAILABLE');
         }
+        const result = await transport.downloadAttachmentToFile({
+          accountId: task.accountId,
+          serverMid: msgCheck.server_mid,
+          attachmentId: task.attachmentId,
+          destAccountDir: accountDir,
+          relTempPath,
+          maxBytes: task.maxBytes,
+          priority: task.priority,
+          signal: controller.signal,
+          onProgress,
+        });
 
         if (disposed || controller.signal.aborted) {
           throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+        }
+        if (!isIamAdmitted(task.accountId)) {
+          throw Object.assign(new Error('iam inactive'), { code: 'IAM_INACTIVE' });
         }
         const postCheck = db.prepare(
           'SELECT spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
@@ -540,6 +639,9 @@ export function createAttachmentStore({
         await mkdir(dirname(finalAbsPath), { recursive: true });
         await rename(tempAbsPath, finalAbsPath);
         tempAbsPath = null;
+        renamedFinalAbsPath = finalAbsPath;
+
+        await writeMotw(finalAbsPath);
 
         const headBuffer = Buffer.isBuffer(result?.headBuffer)
           ? result.headBuffer
@@ -576,6 +678,7 @@ export function createAttachmentStore({
             task.attachmentId,
           );
         });
+        renamedFinalAbsPath = null;
         enforceAccountQuota(task.accountId, key);
 
         const updatedRow = readCacheRow(task.accountId, task.messageId, task.attachmentId);
@@ -599,6 +702,35 @@ export function createAttachmentStore({
         if (tempAbsPath) {
           await rm(tempAbsPath, { force: true }).catch(() => {});
         }
+        if (renamedFinalAbsPath) {
+          await rm(renamedFinalAbsPath, { force: true }).catch(() => {});
+        }
+        if (isProgrammingError(err)) {
+          if (!disposed) {
+            try {
+              const resetIso = toIsoUtc(clock());
+              db.prepare(
+                `UPDATE mail_attachment_cache
+                 SET status = 'pending', received_bytes = 0, error_code = NULL, updated_at = ?
+                 WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
+              ).run(resetIso, task.accountId, task.messageId, task.attachmentId);
+            } catch {
+              // DB may be closing during teardown.
+            }
+          }
+          emitEvent({
+            type: 'attachment.store.error',
+            phase: 'download',
+            classification: 'programming_error',
+            errorName: err.name,
+          });
+          if (entry.waiters.length > 0) {
+            settleWaiters(entry.waiters, err);
+            return null;
+          }
+          if (typeof onEvent !== 'function') throw err;
+          return null;
+        }
         const errCode = mapDownloadErrorCode(err);
         if (!disposed) {
           try {
@@ -607,7 +739,7 @@ export function createAttachmentStore({
             ).get(task.accountId, task.messageId, task.attachmentId);
             if (exists) {
               const failIso = toIsoUtc(clock());
-              if (errCode === 'ABORTED') {
+              if (errCode === 'ABORTED' || errCode === 'IAM_DENIED') {
                 db.prepare(
                   `UPDATE mail_attachment_cache
                    SET status = 'pending', received_bytes = 0, error_code = NULL, updated_at = ?
@@ -624,6 +756,18 @@ export function createAttachmentStore({
           } catch {
             // DB may be closing during teardown.
           }
+        }
+        if (errCode === 'IAM_DENIED') {
+          emitEvent({ type: 'attachment.store.aborted', reason: 'iam-inactive' });
+          settleWaiters(entry.waiters, new MailError('IAM_DENIED', { status: 401 }));
+          return null;
+        }
+        if (errCode !== 'ABORTED') {
+          emitEvent({
+            type: 'attachment.store.failed',
+            errorCode: errCode,
+            rawCode: typeof err?.code === 'string' ? err.code : 'UNKNOWN',
+          });
         }
         const wrapped = err instanceof MailError
           ? err
@@ -663,6 +807,17 @@ export function createAttachmentStore({
       queuedTasks.delete(nextKey);
       if (!task) continue;
       if (inFlight.has(nextKey)) continue;
+      if (!isIamAdmitted(task.accountId)) {
+        emitEvent({ type: 'attachment.store.aborted', reason: 'iam-inactive' });
+        settleWaiters(task.waiters, new MailError('IAM_DENIED', { status: 401 }));
+        continue;
+      }
+      if (task.priority === 'low') {
+        const { usedBytes, reservedBytes } = getAccountReadyAndReservedBytes(task.accountId, { includeQueuedLow: false });
+        if (!hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes, incomingBytes: task.byteSize, quotaBytes })) {
+          continue;
+        }
+      }
       activeCount += 1;
       void runTask(task);
     }
@@ -723,7 +878,7 @@ export function createAttachmentStore({
     // Async non-blocking stale temp cleanup (P12), strictly skipping active in-flight temp files.
     const timer = setImmediate(() => {
       if (disposed || !existsSync(resolvedRoot)) return;
-      import('node:fs/promises').then(async ({ readdir }) => {
+      void (async () => {
         const accounts = await readdir(resolvedRoot, { withFileTypes: true }).catch(() => []);
         for (const dirent of accounts) {
           if (disposed || !dirent.isDirectory()) continue;
@@ -735,7 +890,15 @@ export function createAttachmentStore({
             await rm(candidate, { recursive: true, force: true }).catch(() => {});
           }
         }
-      }).catch(() => {});
+      })().catch((err) => {
+        if (isProgrammingError(err)) throw err;
+        emitEvent({
+          type: 'attachment.store.error',
+          phase: 'recover',
+          classification: 'operational',
+          errorCode: typeof err?.code === 'string' ? err.code : 'UNKNOWN',
+        });
+      });
     });
     timer.unref?.();
   }
@@ -785,14 +948,18 @@ export function createAttachmentStore({
         && effectiveStatus === 'pending'
         && transport?.capabilities?.available
         && transport?.capabilities?.supportsAttachmentDownload
+        && isIamAdmitted(accountId)
       ) {
-        enqueueTask({
-          accountId,
-          messageId,
-          meta,
-          priority: 'low',
-          maxBytes: autoMax,
-        });
+        const { usedBytes, reservedBytes } = getAccountReadyAndReservedBytes(accountId, { includeQueuedLow: true });
+        if (hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes, incomingBytes: meta.byteSize, quotaBytes })) {
+          enqueueTask({
+            accountId,
+            messageId,
+            meta,
+            priority: 'low',
+            maxBytes: autoMax,
+          });
+        }
       }
     }
   }
@@ -801,8 +968,23 @@ export function createAttachmentStore({
     queueMicrotask(() => {
       try {
         registerMessageAttachments(input);
-      } catch {
+      } catch (err) {
+        if (isProgrammingError(err)) {
+          emitEvent({
+            type: 'attachment.store.error',
+            phase: 'register',
+            classification: 'programming_error',
+            errorName: err.name,
+          });
+          throw err;
+        }
         // Silent prefetch registration must never break sync or message reads.
+        emitEvent({
+          type: 'attachment.store.error',
+          phase: 'register',
+          classification: 'operational',
+          errorCode: typeof err?.code === 'string' ? err.code : 'UNKNOWN',
+        });
       }
     });
   }
@@ -831,6 +1013,9 @@ export function createAttachmentStore({
     wait = true,
     maxBytes = MAX_SINGLE_ATTACHMENT_CACHE_BYTES,
   }) {
+    if (!isIamAdmitted(accountId)) {
+      throw new MailError('IAM_DENIED', { status: 401 });
+    }
     const { meta } = assertCleanMessageAndMeta(accountId, messageId, attachmentId);
     const nowIso = toIsoUtc(clock());
     let row = upsertAttachmentMetaRow({ accountId, messageId, meta, nowIso });
@@ -1065,32 +1250,133 @@ export function createAttachmentStore({
     }
   }
 
+  function abortAllTasks() {
+    for (const [key, task] of queuedTasks.entries()) {
+      queuedTasks.delete(key);
+      removeFromQueue(highQueue, key);
+      removeFromQueue(lowQueue, key);
+      settleWaiters(task.waiters, new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'aborted' } }));
+    }
+    for (const entry of inFlight.values()) {
+      entry.controller.abort();
+    }
+  }
+
+  function abortOtherAccountTasks(activeAccountId) {
+    for (const [key, task] of queuedTasks.entries()) {
+      if (task.accountId !== activeAccountId) {
+        queuedTasks.delete(key);
+        removeFromQueue(highQueue, key);
+        removeFromQueue(lowQueue, key);
+        settleWaiters(task.waiters, new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'aborted' } }));
+      }
+    }
+    for (const entry of inFlight.values()) {
+      if (entry.accountId !== activeAccountId) {
+        entry.controller.abort();
+      }
+    }
+  }
+
   function getAccountCacheStats(accountId) {
-    const row = db.prepare(
-      `SELECT COUNT(*) AS fileCount, COALESCE(SUM(byte_size), 0) AS totalBytes
+    const agg = db.prepare(
+      `SELECT
+         SUM(CASE WHEN status = 'ready' THEN 1 ELSE 0 END) AS readyCount,
+         SUM(CASE WHEN status = 'downloading' THEN 1 ELSE 0 END) AS downloadingCount,
+         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failedCount,
+         COALESCE(SUM(CASE WHEN status = 'ready' THEN byte_size ELSE 0 END), 0) AS usedBytes
+       FROM mail_attachment_cache
+       WHERE account_id = ?`,
+    ).get(accountId);
+    const readyRows = db.prepare(
+      `SELECT message_id, attachment_id
        FROM mail_attachment_cache
        WHERE account_id = ? AND status = 'ready'`,
-    ).get(accountId);
+    ).all(accountId);
+    const draftProtected = getProtectedDraftRefs(accountId);
+    let protectedCount = 0;
+    for (const row of readyRows) {
+      const key = makeTaskKey(accountId, row.message_id, row.attachment_id);
+      if ((activeReadLeases.get(key) ?? 0) > 0 || draftProtected.has(`${row.message_id}\0${row.attachment_id}`)) {
+        protectedCount += 1;
+      }
+    }
     return {
-      fileCount: Number(row?.fileCount ?? 0),
-      totalBytes: Number(row?.totalBytes ?? 0),
+      usedBytes: Math.max(0, Number(agg?.usedBytes ?? 0) || 0),
       quotaBytes,
+      readyCount: Math.max(0, Number(agg?.readyCount ?? 0) || 0),
+      downloadingCount: Math.max(0, Number(agg?.downloadingCount ?? 0) || 0),
+      failedCount: Math.max(0, Number(agg?.failedCount ?? 0) || 0),
+      protectedCount,
       autoDownloadMaxBytes: getAutoDownloadMaxBytes(accountId),
     };
   }
 
   function clearAccountCache(accountId) {
     abortAccountTasks(accountId);
-    const stats = getAccountCacheStats(accountId);
-    try {
-      const accountDir = accountDirFor(accountId);
-      rmSync(join(accountDir, 'files'), { recursive: true, force: true });
-      rmSync(join(accountDir, '.tmp'), { recursive: true, force: true });
-    } catch {
-      // Ignore filesystem errors during cache clear.
+    const rows = db.prepare(
+      `SELECT message_id, attachment_id, status, rel_path, byte_size
+       FROM mail_attachment_cache
+       WHERE account_id = ?`,
+    ).all(accountId);
+    const draftProtected = getProtectedDraftRefs(accountId);
+    let clearedCount = 0;
+    let freedBytes = 0;
+    let keptProtectedCount = 0;
+    let residualCount = 0;
+    const delStmt = db.prepare(
+      'DELETE FROM mail_attachment_cache WHERE account_id = ? AND message_id = ? AND attachment_id = ?',
+    );
+
+    for (const row of rows) {
+      const key = makeTaskKey(accountId, row.message_id, row.attachment_id);
+      const isProtected = row.status === 'ready'
+        && ((activeReadLeases.get(key) ?? 0) > 0 || draftProtected.has(`${row.message_id}\0${row.attachment_id}`));
+      if (isProtected) {
+        keptProtectedCount += 1;
+        continue;
+      }
+      if (row.rel_path) {
+        let absPath = null;
+        try {
+          absPath = resolveAnchoredPath(accountId, row.rel_path).absPath;
+        } catch {
+          absPath = null;
+        }
+        if (absPath) {
+          try {
+            removeFile(absPath);
+          } catch (err) {
+            if (isProgrammingError(err)) throw err;
+            emitEvent({
+              type: 'attachment.store.evict_rm_failed',
+              errorCode: typeof err?.code === 'string' ? err.code : 'UNKNOWN',
+            });
+          }
+          // Windows locked-file guard: keep DB row when file cannot be deleted.
+          if (fileExists(absPath)) {
+            residualCount += 1;
+            continue;
+          }
+        }
+      }
+      delStmt.run(accountId, row.message_id, row.attachment_id);
+      if (row.status === 'ready') {
+        clearedCount += 1;
+        freedBytes += Math.max(0, Number(row.byte_size ?? 0) || 0);
+      }
     }
-    db.prepare('DELETE FROM mail_attachment_cache WHERE account_id = ?').run(accountId);
-    return { clearedCount: stats.fileCount, freedBytes: stats.totalBytes };
+
+    try {
+      const tmpDir = join(accountDirFor(accountId), '.tmp');
+      if (fileExists(tmpDir)) {
+        rmSync(tmpDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Best-effort cleanup of idle .tmp directory.
+    }
+
+    return { clearedCount, freedBytes, keptProtectedCount, residualCount };
   }
 
   function purgeAccountFiles(accountId) {
@@ -1155,6 +1441,8 @@ export function createAttachmentStore({
     purgeMessageFiles,
     purgeAccountFiles,
     abortAccountTasks,
+    abortAllTasks,
+    abortOtherAccountTasks,
     ensureAccountDir,
     dispose,
   };

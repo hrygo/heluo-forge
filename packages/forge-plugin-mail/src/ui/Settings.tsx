@@ -816,7 +816,8 @@ export function Settings({ store }: SettingsProps) {
               <div className="fmail-settings-label-col">
                 <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>本地附件空间</span></h3>
                 <span className="fmail-settings-hint">
-                  已缓存 {cacheStats?.fileCount ?? 0} 个附件，占用 {formatStorageBytes(cacheStats?.totalBytes ?? 0)} / {formatStorageBytes(cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024)}。超出配额会自动清理最久未访问的文件，活跃草稿引用不会清理。
+                  已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(cacheStats?.usedBytes ?? 0)} / {formatStorageBytes(cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024)}
+                  {(cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : ''}。超出配额会自动清理最久未访问的文件，活跃草稿引用不会清理。
                 </span>
               </div>
               {inlineConfirm.isArmed('clear_cache') ? (
@@ -827,7 +828,13 @@ export function Settings({ store }: SettingsProps) {
                     data-variant="danger"
                     disabled={busy}
                     onClick={() => void runMutation(async () => {
-                      const res = await store.apiFetch<{ clearedCount: number; freedBytes: number; stats?: MailAttachmentCacheStats }>('/attachments/cache/clear', {
+                      const res = await store.apiFetch<{
+                        clearedCount: number;
+                        freedBytes: number;
+                        keptProtectedCount?: number;
+                        residualCount?: number;
+                        stats?: MailAttachmentCacheStats;
+                      }>('/attachments/cache/clear', {
                         method: 'POST',
                         body: JSON.stringify({ confirm: true }),
                       });
@@ -835,7 +842,14 @@ export function Settings({ store }: SettingsProps) {
                       inlineConfirm.disarm();
                       if (res.ok) {
                         if (res.data.stats) setCacheStats(res.data.stats);
-                        showNotice(`已清理 ${res.data.clearedCount} 个本地附件`, 'ok', 'cache');
+                        const notes = [`已清理 ${res.data.clearedCount} 个本地附件`];
+                        if ((res.data.keptProtectedCount ?? 0) > 0) {
+                          notes.push(`保留 ${res.data.keptProtectedCount} 个受保护附件`);
+                        }
+                        if ((res.data.residualCount ?? 0) > 0) {
+                          notes.push(`${res.data.residualCount} 个文件正被外部程序占用未能删除`);
+                        }
+                        showNotice(notes.join('，'), 'ok', 'cache');
                       } else {
                         showNotice('清理本地附件失败，请稍后重试', 'error', 'cache');
                       }
@@ -856,7 +870,7 @@ export function Settings({ store }: SettingsProps) {
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-compact"
-                  disabled={busy || (cacheStats?.fileCount ?? 0) === 0}
+                  disabled={busy || (cacheStats?.readyCount ?? 0) === 0}
                   onClick={() => inlineConfirm.arm('clear_cache')}
                 >
                   清理本地附件

@@ -19,7 +19,7 @@ import {
   MAIL_API_PREFIX,
   MAX_REQUEST_BODY_BYTES,
 } from './http-utils.mjs';
-import { resolveIamIdentity } from './identity.mjs';
+import { resolveIamIdentity, resolveLiveIamAccount } from './identity.mjs';
 import { handleComposeSendRoutes } from './routes/compose-send-routes.mjs';
 import {
   assertOnlyKeys,
@@ -60,7 +60,15 @@ export function createMailApiHandler({
   onIdentitySeen = () => {},
   clock = () => Date.now(),
 }) {
-  const effectiveAttachmentStore = attachmentStore ?? createAttachmentStore({ db, getTransport, clock });
+  const effectiveAttachmentStore = attachmentStore ?? createAttachmentStore({
+    db,
+    getTransport,
+    isIamActive: (accountId) => {
+      const live = resolveLiveIamAccount({ iam: getIam?.(), mailConfig: getMailConfig?.(), clock });
+      return Boolean(accountId && live && live.accountId === accountId);
+    },
+    clock,
+  });
   async function checkAvailability({ force = false } = {}) {
     if (typeof reachabilityMonitor?.check === 'function') return reachabilityMonitor.check({ force });
     const hasConfig = Boolean(getMailConfig?.()?.webmailUrl);
