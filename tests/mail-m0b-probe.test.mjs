@@ -69,6 +69,9 @@ test('inspectAsarMailCompatibility passes when all slots/services exist and fail
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const allSlotsText = [...MAIL_EXPECTED_SLOTS, ...MAIL_OPTIONAL_SLOTS].join('\n');
+  assert.equal(MAIL_EXPECTED_SLOTS.length, 27);
+  assert.ok(MAIL_EXPECTED_SLOTS.includes('conversation.user.text.node'));
+  assert.ok(MAIL_EXPECTED_SLOTS.includes('userText'));
   const fullAsar = join(dir, 'full.asar');
   writeFileSync(fullAsar, buildSyntheticAsar({
     'dsh/node_modules/@deepseek-ai/dsh-schedule/package.json': JSON.stringify({ version: '0.4.0-rc.2' }),
