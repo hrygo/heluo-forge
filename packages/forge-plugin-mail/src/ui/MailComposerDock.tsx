@@ -7,16 +7,16 @@ export interface MailComposerDockProps {
 }
 
 /**
- * Optional `conversation.composer.dock` strip showing active send relay status
- * and a removable linked mail context chip. Renders nothing when signed out
- * or when neither chip has data.
+ * Optional `conversation.composer.dock` strip showing the removable linked mail
+ * context chip, plus the relay banner fallback when `conversation.input.dock` is
+ * unavailable. Renders nothing when signed out or when neither chip has data.
  */
 export function MailComposerDock({ store }: MailComposerDockProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === 'connected';
-  const relay = snap.relayBanner ?? null;
+  const relay = snap.inputDockMounted ? null : (snap.relayBanner ?? null);
   const linked = snap.linkedContext ?? null;
   if (!isConnected || (!relay && !linked)) return null;
 

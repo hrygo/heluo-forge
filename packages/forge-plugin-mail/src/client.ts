@@ -21,8 +21,11 @@ import {
   MailToolViewCard,
 } from './ui/MailChatCards.tsx';
 import { MailComposerDock } from './ui/MailComposerDock.tsx';
+import { MailInputDock } from './ui/MailInputDock.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { MailRightPane } from './ui/MailRightPane.tsx';
+import { createMailCommandContribution, MAIL_COMMAND_NAME } from './ui/native-commands.ts';
+import { createMailReferenceTriggerSource, MAIL_TRIGGER_SOURCE_NAME } from './ui/native-triggers.ts';
 import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
 import { RecallModal } from './ui/RecallModal.tsx';
@@ -50,10 +53,13 @@ export const MAIN_PANEL_KEY = 'forge-mail';
 export const SETTINGS_SECTION_ORDER = 58;
 export const SIDEBAR_ENTRY_ORDER = 30;
 export const COMPOSER_CAPSULE_ORDER = 25;
+export const INPUT_DOCK_ORDER = 25;
 export const COMPOSER_DOCK_ORDER = 28;
 export const QUICK_OVERLAY_ORDER = 80;
 export const MAIL_AUTH_TURN_TAIL_ORDER = 42;
+export const MAIL_INPUT_DOCK_ID = 'forge-mail-input-dock';
 export const MAIL_DOCK_ID = 'forge-mail-dock';
+export const MAIL_REF_ICON_SLOT = 'conversation.input.reference.icon';
 export const MAIL_LOCALE_NS = 'forge-mail';
 export const MAIL_LOCALE_DICT = {
   zh: {
@@ -118,6 +124,8 @@ export function createMailStore(
     quickOverlayOpen: false,
     pendingNavigation: null,
     globalToastMounted: false,
+    inputDockMounted: false,
+    handoffGuidance: null,
     linkedContext: null,
     rightPaneTarget: null,
   };
@@ -147,6 +155,7 @@ export function createMailStore(
         iamDenied: true,
         linkedContext: null,
         rightPaneTarget: null,
+        handoffGuidance: null,
         pendingNavigation: null,
         quickOverlayOpen: false,
         priorityUnreadCount: 0,
@@ -203,6 +212,7 @@ export function createMailStore(
         emit({
           linkedContext: null,
           rightPaneTarget: null,
+          handoffGuidance: null,
           pendingNavigation: null,
           quickOverlayOpen: false,
           priorityUnreadCount: 0,
@@ -229,6 +239,7 @@ export function createMailStore(
         emit({
           linkedContext: null,
           rightPaneTarget: null,
+          handoffGuidance: null,
           pendingNavigation: null,
           quickOverlayOpen: false,
           priorityUnreadCount: 0,
@@ -354,6 +365,7 @@ export function createMailStore(
           ? {
             linkedContext: null,
             rightPaneTarget: null,
+            handoffGuidance: null,
             pendingNavigation: null,
             quickOverlayOpen: false,
           }
@@ -545,6 +557,19 @@ export function createMailStore(
       const next = Boolean(mounted);
       if (Boolean(snapshot.globalToastMounted) !== next) emit({ globalToastMounted: next });
     },
+    setInputDockMounted(mounted) {
+      const next = Boolean(mounted);
+      if (Boolean(snapshot.inputDockMounted) !== next) emit({ inputDockMounted: next });
+    },
+    setHandoffGuidance(guidance) {
+      const next = guidance && guidance.text ? guidance : null;
+      const prev = snapshot.handoffGuidance ?? null;
+      if (prev === next) return;
+      if (prev && next && prev.text === next.text && prev.messageId === next.messageId && prev.folderId === next.folderId) {
+        return;
+      }
+      emit({ handoffGuidance: next });
+    },
     async handoffToChatDraft(text: string) {
       if (typeof hooks.handoffToChatDraft === 'function') {
         return hooks.handoffToChatDraft(text);
@@ -707,6 +732,10 @@ export function apply(ctx: SlotContext): void {
     register?: (def: Record<string, unknown>) => (() => void) | void;
   } | null = null;
   let sidebarRightScopeSlots: SlotService | null = null;
+  let inputTriggersRef: { registerSource?: (source: unknown) => (() => void) | void } | null = null;
+  let commandUiRef: { register?: (contribution: unknown) => (() => void) | void } | null = null;
+  let inputTriggerDisposer: (() => void) | null = null;
+  let commandUiDisposer: (() => void) | null = null;
   const rightPaneDisposers: Array<() => void> = [];
   let sidebarRightTabRegistered = false;
   let bgSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -921,6 +950,67 @@ export function apply(ctx: SlotContext): void {
   }
 
   const runtimeAuthTurnDefinition = createMailAuthTurnDefinition(scheduleToolRefresh);
+  const mailTriggerSource = createMailReferenceTriggerSource({
+    store,
+    isAvailable: () => mounted && !disposed,
+  });
+  const mailCommandContribution = createMailCommandContribution({
+    store,
+    icon: MailIcon,
+    isAvailable: () => mounted && !disposed,
+  });
+
+  function disposeInputTrigger(): void {
+    const fn = inputTriggerDisposer;
+    inputTriggerDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore host trigger disposal errors.
+      }
+    }
+  }
+
+  function syncInputTriggerRegistration(): void {
+    if (!mounted || disposed || !inputTriggersRef || typeof inputTriggersRef.registerSource !== 'function') {
+      disposeInputTrigger();
+      return;
+    }
+    if (inputTriggerDisposer) return;
+    try {
+      const unregister = inputTriggersRef.registerSource(mailTriggerSource);
+      inputTriggerDisposer = typeof unregister === 'function' ? unregister : () => {};
+    } catch {
+      inputTriggerDisposer = null;
+    }
+  }
+
+  function disposeCommandUi(): void {
+    const fn = commandUiDisposer;
+    commandUiDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore host command disposal errors.
+      }
+    }
+  }
+
+  function syncCommandUiRegistration(): void {
+    if (!mounted || disposed || !commandUiRef || typeof commandUiRef.register !== 'function') {
+      disposeCommandUi();
+      return;
+    }
+    if (commandUiDisposer) return;
+    try {
+      const unregister = commandUiRef.register(mailCommandContribution);
+      commandUiDisposer = typeof unregister === 'function' ? unregister : () => {};
+    } catch {
+      commandUiDisposer = null;
+    }
+  }
 
   function mountRightPaneTab(): void {
     if (!mounted || disposed || sidebarRightTabRegistered) return;
@@ -1056,6 +1146,38 @@ export function apply(ctx: SlotContext): void {
     } catch {
       // Optional uiConversation service unavailable.
     }
+    try {
+      const disposeTriggers = ctx.inject(['inputTriggers'], (scope) => {
+        const owned = (scope as unknown as { inputTriggers?: typeof inputTriggersRef })?.inputTriggers ?? null;
+        inputTriggersRef = owned;
+        syncInputTriggerRegistration();
+        return () => {
+          if (inputTriggersRef === owned) {
+            inputTriggersRef = null;
+            disposeInputTrigger();
+          }
+        };
+      });
+      if (typeof disposeTriggers === 'function') cleanupListeners.push(disposeTriggers as () => void);
+    } catch {
+      // Optional inputTriggers service unavailable.
+    }
+    try {
+      const disposeCommands = ctx.inject(['commandUi'], (scope) => {
+        const owned = (scope as unknown as { commandUi?: typeof commandUiRef })?.commandUi ?? null;
+        commandUiRef = owned;
+        syncCommandUiRegistration();
+        return () => {
+          if (commandUiRef === owned) {
+            commandUiRef = null;
+            disposeCommandUi();
+          }
+        };
+      });
+      if (typeof disposeCommands === 'function') cleanupListeners.push(disposeCommands as () => void);
+    } catch {
+      // Optional commandUi service unavailable.
+    }
   }
 
   function MailIcon({ size = 16 }: { size?: number; active?: boolean }) {
@@ -1172,6 +1294,22 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
+  function InputDockEntry() {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件提示条异常' },
+      React.createElement(MailInputDock, { store }),
+    );
+  }
+
+  function MailRefIconEntry(props: { size?: number; className?: string }) {
+    return React.createElement(
+      'span',
+      { className: props?.className ? `fmail-ref-icon ${props.className}` : 'fmail-ref-icon' },
+      React.createElement(MailIcon, { size: props?.size ?? 14 }),
+    );
+  }
+
   function RightPaneEntry(props: { sessionId?: string | null }) {
     return React.createElement(
       PluginErrorBoundary,
@@ -1266,11 +1404,22 @@ export function apply(ctx: SlotContext): void {
       label: '小原邮件',
     }, CapsuleEntry), true);
 
+    injectSlot('conversation.input.dock', () => ctx.slots!.register({
+      name: 'conversation.input.dock',
+      id: MAIL_INPUT_DOCK_ID,
+      order: INPUT_DOCK_ORDER,
+    }, InputDockEntry), true);
+
     injectSlot('conversation.composer.dock', () => ctx.slots!.register({
       name: 'conversation.composer.dock',
       id: MAIL_DOCK_ID,
       order: COMPOSER_DOCK_ORDER,
     }, ComposerDockEntry), true);
+
+    injectSlot(MAIL_REF_ICON_SLOT, () => ctx.slots!.register({
+      name: MAIL_REF_ICON_SLOT,
+      key: MAIL_TRIGGER_SOURCE_NAME,
+    }, MailRefIconEntry), true);
 
     injectSlot('shell.overlay', () => ctx.slots!.register({
       name: 'shell.overlay',
@@ -1301,6 +1450,8 @@ export function apply(ctx: SlotContext): void {
     }
 
     mountRightPaneTab();
+    syncInputTriggerRegistration();
+    syncCommandUiRegistration();
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
     void store.refreshBootstrap();
@@ -1310,6 +1461,8 @@ export function apply(ctx: SlotContext): void {
   function unmountSlots(): void {
     if (!mounted) return;
     mounted = false;
+    disposeInputTrigger();
+    disposeCommandUi();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -1417,11 +1570,14 @@ export function apply(ctx: SlotContext): void {
     activeInputActions = null;
     activeSessionIdFromCapsule = null;
     lastCapsuleSessionId = null;
+    disposeInputTrigger();
+    disposeCommandUi();
     unmountRightPaneTab();
     clearRetry();
     clearBgSync();
     clearToolRefresh();
     store.clearLinkedContext?.();
+    store.setHandoffGuidance?.(null);
     for (const cleanup of cleanupListeners.splice(0)) {
       try {
         cleanup();
@@ -1461,9 +1617,12 @@ export {
   MailAuthOnboardingCard,
   MailAuthTurnCard,
   MailComposerDock,
+  MailInputDock,
   MailList,
   MailRightPane,
   MailToolViewCard,
+  MAIL_COMMAND_NAME,
+  MAIL_TRIGGER_SOURCE_NAME,
   QuickOverlay,
   Reader,
   RecallModal,

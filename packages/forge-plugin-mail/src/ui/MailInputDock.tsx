@@ -1,0 +1,166 @@
+import * as React from 'react';
+import { IconAlertTriangle, IconClock, IconMail, IconSparkles, IconX } from './icons.tsx';
+import { resolveMailAccess, type MailSharedStore, type SendJobSnapshot } from './types.ts';
+
+export interface MailInputDockProps {
+  store: MailSharedStore;
+}
+
+/**
+ * Optional `conversation.input.dock` priority strip (`order: 25`).
+ * Surfaces live undo-send countdown, unconfirmed/pending confirmation warnings,
+ * and dismissible cross-session handoff guidance. While mounted it sets
+ * `inputDockMounted` so `MailComposerDock` omits duplicate relay banners.
+ */
+export function MailInputDock({ store }: MailInputDockProps) {
+  const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  const [now, setNow] = React.useState(() => Date.now());
+  const [cancellingId, setCancellingId] = React.useState<string | null>(null);
+
+  React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React.useEffect(() => {
+    store.setInputDockMounted?.(true);
+    return () => {
+      store.setInputDockMounted?.(false);
+    };
+  }, [store]);
+
+  const access = resolveMailAccess(snap);
+  const conflictDetected = snap.bootstrap?.legacyConflict?.detected === true;
+  const visible = !snap.iamDenied && !conflictDetected && access.isConnected;
+  const relay = visible ? (snap.relayBanner ?? null) : null;
+  const guidance = visible ? (snap.handoffGuidance ?? null) : null;
+  const isUndoable = Boolean(relay && relay.kind === 'job' && relay.state === 'pending_undo');
+
+  React.useEffect(() => {
+    if (!isUndoable || !relay?.cancelBefore) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isUndoable, relay?.cancelBefore, relay?.id]);
+
+  if (!visible || (!relay && !guidance)) return null;
+
+  const isWarn = Boolean(
+    relay && (
+      relay.state === 'sent_unknown'
+      || relay.kind === 'confirmation'
+      || relay.state === 'pending_confirmation'
+    ),
+  );
+  const remainSec = relay?.cancelBefore
+    ? Math.max(0, Math.ceil((Date.parse(relay.cancelBefore) - now) / 1000))
+    : null;
+
+  const openRelayDetail = () => {
+    if (!relay) return;
+    store.requestNavigation?.(
+      relay.draftId
+        ? { view: 'mail', draftId: relay.draftId }
+        : { view: 'mail', openDrafts: true },
+    );
+    store.openMailPanel?.();
+  };
+
+  const handleCancelUndo = async () => {
+    if (!relay || cancellingId === relay.id) return;
+    setCancellingId(relay.id);
+    try {
+      const res = await store.apiFetch<SendJobSnapshot>(
+        `/send-jobs/${encodeURIComponent(relay.id)}/cancel`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      if (res.ok) {
+        store.announce('已撤销本次发送，草稿已保留');
+        store.setSummaryCounts?.({ relayBanner: null });
+        await store.refreshBootstrap();
+      } else {
+        store.announce('撤销窗口可能已结束，请在小原邮件中查看发送状态');
+        await store.refreshBootstrap();
+      }
+    } finally {
+      setCancellingId((prev) => (prev === relay.id ? null : prev));
+    }
+  };
+
+  return (
+    <div className="fmail-input-dock" data-testid="fmail-input-dock" role="region" aria-label="小原邮件提示条">
+      {relay ? (
+        <div
+          className="fmail-input-dock-row"
+          data-tone={isWarn ? 'warn' : isUndoable ? 'accent' : 'neutral'}
+          data-testid="fmail-input-dock-relay"
+        >
+          <span className="fmail-input-dock-main">
+            {isWarn ? <IconAlertTriangle size={13} /> : isUndoable ? <IconClock size={13} /> : <IconMail size={13} />}
+            <span className="fmail-input-dock-text">{relay.label}</span>
+            {isUndoable && remainSec !== null ? (
+              <span className="fmail-input-dock-badge" data-testid="fmail-input-dock-countdown">
+                {remainSec > 0 ? `${remainSec}s` : '正在提交'}
+              </span>
+            ) : null}
+          </span>
+          <span className="fmail-input-dock-actions">
+            <button
+              type="button"
+              className="fmail-input-dock-btn"
+              onClick={openRelayDetail}
+            >
+              {isWarn ? '立即核对' : '查看详情'}
+            </button>
+            {isUndoable ? (
+              <button
+                type="button"
+                className="fmail-input-dock-btn fmail-input-dock-btn-danger"
+                disabled={cancellingId === relay.id || (remainSec !== null && remainSec <= 0)}
+                onClick={() => void handleCancelUndo()}
+              >
+                {cancellingId === relay.id ? '撤销中…' : '撤销发送'}
+              </button>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
+      {guidance ? (
+        <div
+          className="fmail-input-dock-row"
+          data-tone="accent"
+          data-testid="fmail-input-dock-guidance"
+        >
+          <span className="fmail-input-dock-main">
+            <IconSparkles size={13} />
+            <span className="fmail-input-dock-text">{guidance.text}</span>
+          </span>
+          <span className="fmail-input-dock-actions">
+            {guidance.messageId ? (
+              <button
+                type="button"
+                className="fmail-input-dock-btn"
+                onClick={() => {
+                  store.openRightPane?.({
+                    mode: 'read',
+                    messageId: guidance.messageId!,
+                    ...(guidance.folderId ? { folderId: guidance.folderId } : {}),
+                  });
+                }}
+              >
+                打开伴读
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="fmail-input-dock-dismiss"
+              aria-label="收起提示"
+              title="收起提示"
+              onClick={() => store.setHandoffGuidance?.(null)}
+            >
+              <IconX size={12} />
+            </button>
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}

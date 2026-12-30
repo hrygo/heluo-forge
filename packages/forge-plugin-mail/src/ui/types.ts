@@ -611,6 +611,12 @@ export function resolveMailAccess(
   };
 }
 
+export interface HandoffGuidance {
+  text: string;
+  messageId?: string;
+  folderId?: string;
+}
+
 export interface MailStoreSnapshot {
   initialized: boolean;
   iamDenied: boolean;
@@ -625,6 +631,8 @@ export interface MailStoreSnapshot {
   relayBanner?: RelayBannerSnapshot | null;
   chatTurnTailReady?: boolean;
   globalToastMounted?: boolean;
+  inputDockMounted?: boolean;
+  handoffGuidance?: HandoffGuidance | null;
   linkedContext?: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
   rightPaneTarget?: { mode: 'read' | 'reply'; messageId: string; folderId?: string } | null;
 }
@@ -654,6 +662,8 @@ export interface MailSharedStore {
   setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
   clearLinkedContext?(): void;
   setGlobalToastMounted?(mounted: boolean): void;
+  setInputDockMounted?(mounted: boolean): void;
+  setHandoffGuidance?(guidance: HandoffGuidance | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   apiFetch<T>(
     path: string,
