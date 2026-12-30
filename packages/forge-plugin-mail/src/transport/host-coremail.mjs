@@ -1224,13 +1224,23 @@ export function createHostCoremailTransport({
   }
 
   async function readIdempotentRequest(requestSpec, scope = {}) {
+    const isNonJsonEndpoint = requestSpec.path !== '/coremail/s/json';
     return runWithSessionRecovery({
       scope,
-      needsCanonicalPing: requestSpec.path !== '/coremail/s/json',
+      needsCanonicalPing: isNonJsonEndpoint,
       runAttempt: async (session) => {
         const res = await rawCoremailRequest({ ...requestSpec, session });
         if (res.status === 'alive') return { status: 'ok', value: res.data };
         if (res.status === 'api-rejected') return { status: 'suspect-auth' };
+        if (
+          isNonJsonEndpoint
+          && (
+            res.status === 'health-inconclusive'
+            || (res.status === 'request-error' && res.statusCode === 500)
+          )
+        ) {
+          return { status: 'suspect-auth' };
+        }
         return { status: 'request-error' };
       },
     });

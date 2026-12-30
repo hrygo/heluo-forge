@@ -1826,3 +1826,110 @@ test('M10-03: /briefings routes match forge_mail_briefing tool signals/headline/
     mounted.teardown();
   }
 });
+
+test('GET /messages/:id degrades to cached local body on transient TRANSPORT_UNAVAILABLE while still propagating SESSION_EXPIRED', async () => {
+  const iamSession = {
+    current: {
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: 'https://iam.corp.example', subject: 'u_cached_fallback' },
+    },
+  };
+  const { ctx } = createMockCtx({ iamSession, email: addr('owner') });
+  const transport = createFakeTransport();
+  transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-30T05:00:00.000Z' });
+  transport.abortAuth = async () => ({ ok: true });
+
+  let readBehavior = 'transport-error';
+  transport.syncFolders = async () => ({
+    folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 2, totalCount: 2 }],
+  });
+  transport.syncMessages = async ({ folderId }) => ({
+    items: folderId === '1'
+      ? [
+        {
+          serverMid: 'sm_cached_att',
+          folderId: '1',
+          fromName: 'Alice',
+          fromAddr: addr('alice'),
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Cached body needing attachment metadata',
+          snippet: 'Cached preview',
+          receivedAt: '2026-12-30T05:00:00.000Z',
+          isRead: true,
+          hasAttachment: true,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: 'Already cached local body',
+          bodyHtml: null,
+        },
+        {
+          serverMid: 'sm_uncached',
+          folderId: '1',
+          fromName: 'Bob',
+          fromAddr: addr('bob'),
+          to: [addr('owner')],
+          cc: [],
+          subject: 'Uncached body',
+          snippet: 'Snippet only',
+          receivedAt: '2026-12-30T05:05:00.000Z',
+          isRead: false,
+          hasAttachment: false,
+          attachments: [],
+          headersWhitelist: {},
+          bodyText: null,
+          bodyHtml: null,
+        },
+      ]
+      : [],
+    nextCursor: null,
+  });
+  transport.readMessage = async () => {
+    if (readBehavior === 'transport-error') {
+      throw Object.assign(new Error('upstream 500'), { code: 'TRANSPORT_UNAVAILABLE' });
+    }
+    throw Object.assign(new Error('session expired'), { code: 'SESSION_EXPIRED' });
+  };
+
+  const mounted = apply(ctx, {
+    dbPath: ':memory:',
+    mail: { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' },
+    transport,
+  });
+
+  try {
+    await invoke(mounted.handler, 'GET', '/bootstrap');
+    await invoke(mounted.handler, 'POST', '/auth/start', {});
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await invoke(mounted.handler, 'POST', '/sync', {})).status, 200);
+
+    const list = await invoke(mounted.handler, 'GET', '/messages?folder=1');
+    const cachedItem = list.body.items.find((i) => i.subject === 'Cached body needing attachment metadata');
+    const uncachedItem = list.body.items.find((i) => i.subject === 'Uncached body');
+    assert.ok(cachedItem && uncachedItem);
+
+    // 1. Cached message needing optional attachment refresh degrades cleanly on TRANSPORT_UNAVAILABLE.
+    const cachedRes = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedItem.id)}`);
+    assert.equal(cachedRes.status, 200);
+    assert.equal(cachedRes.body.bodyView.kind, 'text');
+    assert.equal(cachedRes.body.bodyView.text, 'Already cached local body');
+
+    // 2. Uncached message still reports 503 TRANSPORT_UNAVAILABLE when upstream fetch fails.
+    const uncached503 = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(uncachedItem.id)}`);
+    assert.equal(uncached503.status, 503);
+    assert.equal(uncached503.body.error?.code, 'TRANSPORT_UNAVAILABLE');
+
+    // 3. SESSION_EXPIRED always propagates (even for cached messages) and transitions auth to needs-login.
+    readBehavior = 'session-expired';
+    const expiredRes = await invoke(mounted.handler, 'GET', `/messages/${encodeURIComponent(cachedItem.id)}`);
+    assert.equal(expiredRes.status, 401);
+    assert.equal(expiredRes.body.error?.code, 'SESSION_EXPIRED');
+    const bootAfter = await invoke(mounted.handler, 'GET', '/bootstrap');
+    assert.equal(bootAfter.body.auth.state, 'needs-login');
+    assert.equal(bootAfter.body.auth.reason, 'session-expired');
+  } finally {
+    mounted.teardown();
+  }
+});

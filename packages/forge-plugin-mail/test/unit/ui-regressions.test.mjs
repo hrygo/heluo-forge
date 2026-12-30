@@ -3812,3 +3812,115 @@ test('issue #1407 UI regression: Reader ZIP button and AttachmentLightbox DOCX/X
     if (r) await act(async () => r.unmount());
   }
 });
+
+test('App and MailRightPane announce clear session-expired guidance when opening a message fails with SESSION_EXPIRED', async () => {
+  const ui = loadUiClient();
+  const announced = [];
+  const baseBootstrap = {
+    bound: true,
+    iamDenied: false,
+    auth: { state: 'connected', email: addr('owner'), reason: null, lastVerifiedAt: '2026-12-30T05:00:00.000Z' },
+    capabilities: { supportsReadState: true, supportsAttachmentDownload: true, supportsNativeFileActions: true, supportsRecall: true },
+    account: { accountId: 'acc_1', email: addr('owner') },
+  };
+  const listItem = {
+    id: 'msg_exp_1',
+    folderId: '1',
+    spamState: 'clean',
+    direction: 'inbound',
+    isRead: false,
+    from: { name: '架构管理部', email: addr('arch') },
+    to: [addr('owner')],
+    cc: [],
+    subject: '会话过期测试邮件',
+    snippet: '点击打开',
+    receivedAt: '2026-12-30T03:10:41.000Z',
+    hasAttachment: true,
+    priority: 'P2',
+    prioritySource: 'system_default',
+    triageState: 'open',
+    replied: false,
+  };
+
+  let appRenderer = null;
+  let rightRenderer = null;
+  try {
+    const appStore = {
+      getSnapshot: () => ({
+        initialized: true,
+        iamDenied: false,
+        offline: false,
+        statusMessage: '',
+        globalToastMounted: false,
+        bootstrap: baseBootstrap,
+        linkedContext: null,
+        rightPaneTarget: null,
+        priorityUnreadCount: 0,
+        outstandingCommitmentsCount: 0,
+      }),
+      subscribe: () => () => {},
+      announce(msg) { announced.push(msg); },
+      refreshBootstrap: async () => baseBootstrap,
+      startAuth: async () => {},
+      cancelAuth: async () => {},
+      setUnreadCount: () => {},
+      apiFetch: async (path) => {
+        if (path === '/folders') {
+          return { ok: true, status: 200, data: { folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 1, totalCount: 1 }], inboxUnreadCount: 1 } };
+        }
+        if (path.startsWith('/messages?')) {
+          return { ok: true, status: 200, data: { items: [listItem], nextCursor: null } };
+        }
+        if (path === '/messages/msg_exp_1') {
+          return { ok: false, status: 401, code: 'SESSION_EXPIRED' };
+        }
+        if (path.startsWith('/send-jobs')) return { ok: true, status: 200, data: { items: [] } };
+        if (path.startsWith('/drafts')) return { ok: true, status: 200, data: { items: [] } };
+        if (path === '/settings') return { ok: true, status: 200, data: { trustedImageSenders: [] } };
+        return { ok: true, status: 200, data: {} };
+      },
+    };
+
+    await act(async () => {
+      appRenderer = TestRenderer.create(React.createElement(ui.App, { store: appStore }));
+      await settle();
+    });
+    const itemBtn = appRenderer.root.findAllByType('button').find((b) => buttonText(b.props.children).includes('会话过期测试邮件'));
+    assert.ok(itemBtn, 'expected inbox item button to render');
+    await act(async () => {
+      itemBtn.props.onClick();
+      await settle();
+    });
+    assert.ok(
+      announced.some((m) => m.includes('邮箱会话已过期，请重新登录企业邮箱')),
+      `expected session-expired announcement, got: ${JSON.stringify(announced)}`,
+    );
+
+    const rightStore = {
+      ...appStore,
+      getSnapshot: () => ({
+        ...appStore.getSnapshot(),
+        rightPaneTarget: { messageId: 'msg_exp_1', mode: 'read' },
+      }),
+      closeRightPane: () => {},
+      apiFetch: async (path) => {
+        if (path === '/messages/msg_exp_1') {
+          return { ok: false, status: 401, code: 'MAIL_NOT_BOUND', details: { reason: 'session-expired' } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+    };
+    await act(async () => {
+      rightRenderer = TestRenderer.create(React.createElement(ui.MailRightPane, { store: rightStore }));
+      await settle();
+    });
+    const paneText = JSON.stringify(rightRenderer.toJSON());
+    assert.ok(
+      paneText.includes('邮箱会话已过期，请重新登录企业邮箱'),
+      `expected right pane session-expired error text, got: ${paneText}`,
+    );
+  } finally {
+    if (appRenderer) await act(async () => appRenderer.unmount());
+    if (rightRenderer) await act(async () => rightRenderer.unmount());
+  }
+});
