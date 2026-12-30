@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040F |
 | 文档名称 | 模块 6：安全、同步与传输（Stage 1） |
-| 版本 | V3.1.0 |
+| 版本 | V3.3.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 桌面壳 Coremail 融合登录桥、受控 `kind: 'binary'` GET 二进制代理（≤25 MB 过渡桥）、受控 `kind: 'upload'` POST 附件上传代理（`/coremail/XT5/jsp/upload.jsp?func=directData`，`<= 26 MB`）、`parse5` AST 出站 HTML 净化、DLP 附件名/文本扫描、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
+| 门禁 | 桌面壳 Coremail 融合登录桥、主进程流式附件下载（`stream-download`，`<= 2 GB`）、`kind: 'trs-preflight'` 预检（退役 `kind: 'binary'` 全量 `base64` 缓冲）、受控原生文件动作（`coremail-file-actions.mjs`：`open` 高危扩展名二次确认 / `reveal` / `save-as`）、受控 `kind: 'upload'` POST 附件上传代理（`/coremail/XT5/jsp/upload.jsp?func=directData`，`<= 26 MB`）、`mail_attachment_cache` 本机受控附件存储、零外部依赖本机 DOCX/XLSX/PPTX/CSV/Markdown 只读预览与多附件 UTF-8 ZIP 打包导出、`parse5` AST 出站 HTML 净化、DLP 附件名/文本扫描、外部图片防 SSRF/DNS rebinding 代理与邮件安全附件预览已落地并通过离线单测；真实企业 IAM 与 Coremail 实机联调待验。 |
 | 模块状态 | 离线实现与单测通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、`@heluo/forge-core-policy` 当前内容规则引擎（`src/content-rules.mjs`、`src/org-policy.mjs`，作为策略服务实现依据；邮件插件不直接导入）、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）。Stage 1 API、SQLite DDL、状态机与验收唯一以[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）为准。
@@ -42,6 +42,7 @@
 | --- | --- | --- |
 | Coremail 会话、Cookie | 桌面壳持久分区 `persist:coremail-auth-<accountHash>`（仅存 30 天设备信任 Cookie）；Host 受控层 `src/transport/session-store.mjs` 经 `ctx.inject(['credentials'])` 加密持久化 `{ sid, cookieString, auth, canonicalEmail }`（**方案 P2**） | **零用户邮箱密码留存**；严禁写入业务 SQLite，Client 渲染层、日志、审计与工具面严格零接触 Cookie/`sid`；IAM 登出或会话失效立即关窗、清空内存会话句柄与排序缓存 |
 | 已同步邮件摘要与正文缓存 | 插件 SQLite（`mail_message`、`mail_folder`），按 `account_id` 隔离 | 软解绑时停止任务并阻断访问；仅在用户显式清除本地数据时按逆拓扑顺序删除。缓存可由服务端重建 |
+| 本机受控附件文件缓存与元数据 | `<profileDir>/mail-attachments/acc_<accountHash>/` 与插件 SQLite（`mail_attachment_cache`），按 `account_id` 隔离 | 全部读写操作均强制校验 `spam_state === 'clean'`；经 `.tmp/<uuid>.part` 原子落盘并 `rename` 提交；默认低优静默缓存 `<= 50 MB` 非 TRS 附件，单文件与单账号 LRU 配额上限 `2 GB`（保护活跃读租约及活跃草稿/非终态发送作业 `forward_source` 引用）；软解绑、账号错配或用户显式清理时在事务提交后删除对应账号目录 |
 | 企业通讯录最小缓存与显式绑定 | 插件 SQLite（`mail_oab_contact`、`mail_contact_binding`），按 `account_id` 隔离 | **`mail_oab_contact` 落实数据最小化**：仅保留排序与组织亲近度所需结构化字段（`email`、`name`、`duty`、`dept`、`org_order`、`oab_id`），**不落盘明文手机号（`mobile`）与无界 `raw_oab_json`**；IAM 登出或失效即清空内存排序缓存 |
 | 草稿/修订、受保护策略、DLP 评估、确认、作业/尝试、对账证据、设置与审计 | 插件 SQLite（全量 `STRICT`，表结构见模块 8 §6） | 除按设计保留的 `mail_audit_event` 外，全表通过复合 `(account_id, ...)` 外键隔离；审计闭集零正文；卸载时由用户显式选择保留或彻底清理 |
 
@@ -78,7 +79,7 @@
 | `ThreadReadPort`（可选降级） | `json:mbox:listThreads`、`json:mbox:getThreadMessageInfos` | Stage 1：不支持时按 `References`/`In-Reply-To` 回退 |
 | `DirectorySyncPort`（M2 可选） | `oab:getDirectories`、`oab:listEx`、`oab:search` | Stage 1：仅提取 `email`/`name`/`duty`/`dept`/`org_order`/`oab_id` 最小字段，低频刷新（默认 6h），无能力平滑降级 |
 | `DeliveryPort` | `POST /common/mbox/compose.jsp?func=mbox:compose`（`action: "deliver"`） | Stage 1（M2 起）：单次投递，透传预生成 `attempt_correlation_id`，禁止自动重试 |
-| `MailFlagPort` / `AttachmentDownloadPort` / `InlineImagePort` | `updateMessageInfos`、`GET /coremail/mbox-data`、`GET /coremail/s?func=mbox:getMessageData`、`viewDownloadFile.jsp`、`downloadFile.jsp` | 已落地过渡实现（离线单测通过、企业实机待验）：桌面壳 `coremail-http-proxy.mjs` 对受控 `kind: 'binary'` GET 白名单路径强制同源 HTTPS 锁定与单值参数校验，仅允许最多 `3` 跳同源非登录/非脚本路径重定向跟跳（拒绝跨源、登录/认证路径、`;` 矩阵参数、危险编码、`/coremail/s/*` 与非白名单 `*.jsp` 及循环跳转），按 `Domain`/`Path`/`Max-Age`/`Expires` 合并并回传 `Set-Cookie`，上限 `25 MB` / `60s`（支持 `Content-Length` 预检）；仅在 `suspect-auth`（3xx / 401 / 403 / 登录或无附件头 HTML / 含会话拒绝码的 202·XML·JSON）时经单飞 JSON `ping` 探活，存活时对非 TRS 附件回退一次 `mbox:getMessageData`，`request-error`（如 404/500）直接抛 `TRANSPORT_UNAVAILABLE`；后续由 `#1408` 本机静默流式落盘存储替代直传 |
+| `MailFlagPort` / `AttachmentDownloadPort` / `InlineImagePort` | `updateMessageInfos`、`GET /coremail/mbox-data`、`GET /coremail/s?func=mbox:getMessageData`、`viewDownloadFile.jsp`、`downloadFile.jsp` | 已落地并通过离线单测（企业实机待验）：桌面壳 `coremail-http-proxy.mjs` 已退役 `kind: 'binary'` 全量 `base64` 缓冲（返回 `HTTP_INVALID_REQUEST`），改由 `stream-download`（`executeCoremailStreamDownload`）主进程直写磁盘临时文件（`wx` `0o600`、上限 `2 GB`、空闲与总时长双超时、增量 SHA-256 与 `8 KB` `headBase64` 魔数头部、节流进度、非 200 不建文件、取消/超限即删临时文件），配合 `kind: 'trs-preflight'`（`GET /coremail/viewDownloadFile.jsp`，`<= 64 KB` 文本预检）；白名单路径强制同源 HTTPS 锁定与单值参数校验，仅允许最多 `3` 跳同源非登录/非脚本路径重定向跟跳（拒绝跨源、登录/认证路径、`;` 矩阵参数、危险编码、`/coremail/s/*` 与非白名单 `*.jsp` 及循环跳转）并按属性合并 `Set-Cookie`；仅在 `suspect-auth` 时经单飞 JSON `ping` 探活，存活时对非 TRS 附件回退一次 `mbox:getMessageData` |
 | `RemoteImageProxyPort` | Host `GET /messages/:id/remote-image`（直连外部公网光栅图） | 已落地（离线单测通过、企业实机待验）：仅限 `clean` 邮件，防 SSRF / DNS rebinding 与统一失败码（详下） |
 | `ComposeInitPort` / `AttachmentUploadPort` | `mbox:compose`、`POST /coremail/XT5/jsp/upload.jsp?func=directData`（`multipart/form-data`） | 已落地离线实现（桌面端受控 `kind: 'upload'` 代理离线单测通过、重建 `.app` 与企业实机待验）：桌面壳 `coremail-http-proxy.mjs` 仅放行单值 `sid` 与 `composeId` 的 `upload.jsp?func=directData` POST，强制 `multipart/form-data; boundary=...` 请求头、`bodyBase64` 解码上限 `26 MB`、`redirect: 'manual'` 禁止跟跳；`host-coremail.mjs` 在 `compose.jsp` `deliver` 之前顺序上传附件，任一上传失败即失败关闭返回 `rejected_known`，且 `deliver` 透传 `isHtml` 与 `attrs.attachments` 单次不重试 |
 | `RecallExecutorPort` | `json:mbox:recallMessage2` | 已落地离线契约：仅消费 UI 独占人工批准且至多尝试一次，未知落 `recall_unverified` |
@@ -89,8 +90,9 @@
 
 1. **附件预览与受控下载（纵深防御）**：
    - Client 与 Host 共享纯 ESM 单一真源 `src/domain/attachment-preview.mjs`：端内仅允许安全光栅图（`png`/`jpeg`/`webp`/`gif`/`bmp`/`avif`）、`application/pdf` 与 `≤ 2 MB` 纯文本/代码/配置扩展名；显式禁止 `image/svg+xml`、`text/html`、`application/xhtml+xml` 内联预览。
-   - `writeBinaryAttachment` 对光栅图与 PDF 均执行魔数嗅探（含 `%PDF`）与主动标记拦截（`<svg`、`<!doctype html`、`<html`）；伪装或不匹配时强制降级为 `application/octet-stream`、`Content-Disposition: attachment` 与 `Content-Security-Policy: sandbox; default-src 'none'`。
-   - Client `AttachmentLightbox` 在构造 `Blob` 前校验非空响应 `Content-Type` 与目标类型一致（不符即拒绝渲染并提示风险）；下载统一经 `fetch` + 错误码 Toast/alert + `Blob` 保存，防止错误 JSON 落盘为损坏附件；单附件直传上限 `25 MB`（超限禁用预览与下载，后续 `#1408` 切换为本机静默流式落盘）。
+   - `attachmentStore` 对光栅图与 PDF 均执行魔数嗅探（含 `%PDF`）与主动标记拦截（`<svg`、`<!doctype html`、`<html`）；伪装或不匹配时在缓存元数据与下载响应中统一固定为 `application/octet-stream`，强制 `Content-Disposition: attachment` 与 `Content-Security-Policy: sandbox; default-src 'none'`。下载路由直接信任 `attachmentStore` 嗅探结果，避免再次按扩展名推断而回退降级结论。
+   - Client `AttachmentLightbox` 在构造 `Blob` 前校验非空响应 `Content-Type` 与目标类型一致（不符即拒绝渲染并提示风险）；单附件端内媒体预览上限 `100 MB`、纯文本预览上限 `2 MB`、本机流式缓存与下载上限 `2 GB`（超出预览阈值返回 `too_large_for_preview` 并引导本机打开或另存为）；系统原生文件动作经桌面壳 `coremail-file-actions.mjs` 强制将路径锚定在 `<profileDir>/mail-attachments/acc_<accountHash>/`（校验 `lstat`/`realpath` 拦截路径穿越与符号链接），`open` 对可执行/脚本类高危扩展名（`DANGEROUS_OPEN_EXTENSIONS`）强制二次确认，`save-as` 仅返回完成态而不暴露宿主完整路径，审计严禁记录文件名或路径。
+   - **本机结构化只读预览与多附件打包（零外部依赖、零云端直读）**：DOCX / XLSX / PPTX（`<= 25 MB`）、CSV / TSV（`<= 5 MB`）与 Markdown（`<= 2 MB`）预览均通过 `attachmentStore` 读取本机缓存文件（未就绪时自动提权下载，严格 `spam_state === 'clean'`）；纯 Node 内置 ZIP 解析器（`src/domain/zip-codec.mjs`）仅按需解压目标 XML，强制拦截加密包、路径穿越、ZIP64、坏 CRC 与解压膨胀炸弹（单条目 `10 MB`、总解压 `40 MB`、压缩比 `100:1`、解析截止 `2.5s`）；Markdown 渲染经 `parse5` `sanitizeDocumentPreviewHtml` 净化并在 `default-src 'none'; img-src 'none'` 沙箱 `iframe` 内展示（图片降级为纯文本占位符、仅保留 `http:`/`https:` 链接）。多附件 ZIP 打包限制 `2..50` 个附件、总原体积 `<= 100 MB`，执行文件名净化与大小写无关去重，并写入零文件名审计事件。
    - PDF 预览 `<iframe>` 设置 `referrerPolicy="no-referrer"` 且刻意省略 `sandbox`：Chromium/Electron 内置 `MimeHandlerView` PDF 查看器在无 `allow-same-origin` 的 sandboxed iframe 下会阻断 `blob:` PDF 渲染，而 `allow-scripts allow-same-origin` 会抵消沙箱隔离；安全性由 Host `%PDF` 魔数/主动标记校验、Client `Content-Type` 校验与强制 `application/pdf` Blob 共同保障。
 2. **外部图片代理（`GET /messages/:id/remote-image`）威胁模型与防护**：
    - 仅限 `spam_state === 'clean'` 邮件；非 `clean` 拒绝为 `spam-blocked`。

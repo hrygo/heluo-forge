@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -55,6 +55,10 @@ export const STAGE7_TABLES = Object.freeze([
   'mail_draft_attachment',
 ]);
 
+export const STAGE8_TABLES = Object.freeze([
+  'mail_attachment_cache',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_recall_request',
@@ -76,6 +80,7 @@ export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_draft_revision',
   'mail_draft_attachment',
   'mail_draft',
+  'mail_attachment_cache',
   'mail_message',
   'mail_folder',
   'mail_oab_contact',
@@ -637,6 +642,49 @@ export function migrateV6ToV7(db) {
     db.exec('ALTER TABLE mail_draft ADD COLUMN html_body TEXT');
   }
   db.exec(SCHEMA_V7_DDL);
+}
+
+export const SCHEMA_V8_DDL = `
+CREATE TABLE IF NOT EXISTS mail_attachment_cache (
+  account_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  attachment_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('attachment', 'inline', 'trs')),
+  file_name TEXT NOT NULL,
+  declared_mime TEXT NOT NULL,
+  declared_size INTEGER NOT NULL CHECK(declared_size >= 0),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'downloading', 'ready', 'failed')),
+  rel_path TEXT,
+  sha256 TEXT CHECK(sha256 IS NULL OR sha256 GLOB 'sha256:*'),
+  sniffed_mime TEXT,
+  byte_size INTEGER CHECK(byte_size IS NULL OR byte_size >= 0),
+  received_bytes INTEGER NOT NULL DEFAULT 0 CHECK(received_bytes >= 0),
+  error_code TEXT,
+  last_access_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(account_id, message_id, attachment_id),
+  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_mail_att_cache_acct_status
+  ON mail_attachment_cache(account_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_att_cache_acct_lru
+  ON mail_attachment_cache(account_id, status, last_access_at ASC, updated_at ASC);
+`;
+
+/**
+ * Forward idempotent migration v7 -> v8: adds `mail_attachment_cache` STRICT
+ * table and `mail_settings.auto_download_max_bytes` (default 50 MB).
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV7ToV8(db) {
+  db.exec(SCHEMA_V8_DDL);
+  const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => String(c.name)));
+  if (!settingsCols.has('auto_download_max_bytes')) {
+    db.exec('ALTER TABLE mail_settings ADD COLUMN auto_download_max_bytes INTEGER NOT NULL DEFAULT 52428800 CHECK(auto_download_max_bytes BETWEEN 0 AND 2147483648)');
+  }
 }
 
 /**

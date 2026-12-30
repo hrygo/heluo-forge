@@ -1,11 +1,26 @@
 export declare const MAX_ATTACHMENT_DOWNLOAD_BYTES: number;
 export declare const MAX_TEXT_PREVIEW_BYTES: number;
+export declare const MAX_STRUCTURED_TEXT_PREVIEW_BYTES: number;
+export declare const MAX_OFFICE_PREVIEW_BYTES: number;
 export declare const MAX_MEDIA_PREVIEW_BYTES: number;
+export declare const DOCX_MIME: string;
+export declare const XLSX_MIME: string;
+export declare const PPTX_MIME: string;
+export declare const OFFICE_PREVIEW_MIMES: Set<string>;
 export declare const RASTER_IMAGE_MIMES: Set<string>;
 export declare const TEXT_PREVIEW_MIMES: Set<string>;
 export declare const INLINE_PREVIEW_MIMES: Set<string>;
 
-export type AttachmentPreviewKind = 'image' | 'pdf' | 'text' | 'none';
+export type AttachmentPreviewKind =
+  | 'image'
+  | 'pdf'
+  | 'docx'
+  | 'xlsx'
+  | 'pptx'
+  | 'csv'
+  | 'markdown'
+  | 'text'
+  | 'none';
 export type AttachmentPreviewBlockReason =
   | 'exceeds_download_limit'
   | 'too_large_for_preview'

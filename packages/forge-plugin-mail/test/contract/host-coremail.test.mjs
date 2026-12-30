@@ -1270,7 +1270,7 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
     async httpRequest() { return { ok: true, status: 200, headers: {}, bodyText: '{}' }; },
   };
 
-  // Binary-capable IPC fetch reports supportsAttachmentDownload = true and decodes base64 payloads + setCookies.
+  // Binary buffering via createCoremailIpcFetch is retired; TRS preflight routes as kind=trs-preflight.
   const ipcFetchCalls = [];
   const binIpcClient = {
     ...ipcClient,
@@ -1279,11 +1279,13 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
       return {
         ok: true,
         status: 200,
-        headers: { 'content-type': 'application/pdf' },
+        headers: { 'content-type': 'text/html' },
         setCookies: ['TrsDLKey=k77; Path=/'],
-        bodyBase64: Buffer.from([0x25, 0x50, 0x44, 0x46]).toString('base64'),
+        bodyText: '<html>ok</html>',
       };
     },
+    async streamDownload() { return { ok: false, code: 'HTTP_UNAVAILABLE' }; },
+    async fileAction() { return { ok: true }; },
   };
   const ipcFetch = createCoremailIpcFetch(binIpcClient);
   const ipcTransport = createHostCoremailTransport({
@@ -1293,14 +1295,18 @@ test('host-coremail: attachment download (regular + TRS + renewal), UTF-8 IPC ho
     fetchImpl: ipcFetch,
   });
   assert.equal(ipcTransport.capabilities.supportsAttachmentDownload, true);
+  assert.equal(ipcTransport.capabilities.supportsNativeFileActions, true);
   assert.equal(ipcTransport.capabilities.supportsRecall, true);
-  const binResp = await ipcFetch(`${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`, {
+  await assert.rejects(
+    () => ipcFetch(`${BASE}/coremail/mbox-data?sid=s1&mid=m1&part=2`, { method: 'GET', headers: { cookie: 'Coremail.sid=s1' } }),
+    (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+  );
+  const trsResp = await ipcFetch(`${BASE}/coremail/viewDownloadFile.jsp?sid=s1&key=k77&code=c1`, {
     method: 'GET',
     headers: { cookie: 'Coremail.sid=s1' },
   });
-  assert.equal(ipcFetchCalls[0].kind, 'binary');
-  assert.deepEqual(Buffer.from(await binResp.arrayBuffer()), Buffer.from([0x25, 0x50, 0x44, 0x46]));
-  assert.deepEqual(binResp.headers.getSetCookie(), ['TrsDLKey=k77; Path=/']);
+  assert.equal(ipcFetchCalls[0].kind, 'trs-preflight');
+  assert.deepEqual(trsResp.headers.getSetCookie(), ['TrsDLKey=k77; Path=/']);
 
   let recallCalls = 0;
   let recallMode = 'ok';
@@ -1504,25 +1510,19 @@ test('EGM P1-2: deliver rejects Step-1 object shortcut and never treats empty st
 });
 
 test('host-coremail: binary 302 probes JSON ping, falls back to getMessageData, avoids deadlock/races, and guards readMessage.jsp', async () => {
-  // 1. createCoremailIpcFetch routes mbox:getMessageData as kind=binary.
-  const routedCalls = [];
+  // 1. createCoremailIpcFetch rejects retired mbox:getMessageData whole-body buffering.
   const ipcFetch = createCoremailIpcFetch({
-    async httpRequest(req) {
-      routedCalls.push(req);
-      return {
-        ok: true,
-        status: 200,
-        headers: { 'content-type': 'image/png' },
-        bodyBase64: Buffer.from([1, 2, 3]).toString('base64'),
-      };
+    async httpRequest() {
+      throw new Error('must not call httpRequest for retired binary route');
     },
   });
-  const msgDataResp = await ipcFetch(`${BASE}/coremail/s?func=mbox%3AgetMessageData&sid=s1&mid=m1&part=2`, {
-    method: 'GET',
-    headers: { cookie: 'Coremail.sid=s1' },
-  });
-  assert.equal(routedCalls[0].kind, 'binary');
-  assert.deepEqual(Buffer.from(await msgDataResp.arrayBuffer()), Buffer.from([1, 2, 3]));
+  await assert.rejects(
+    () => ipcFetch(`${BASE}/coremail/s?func=mbox%3AgetMessageData&sid=s1&mid=m1&part=2`, {
+      method: 'GET',
+      headers: { cookie: 'Coremail.sid=s1' },
+    }),
+    (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+  );
 
   // Helper to build an isolated transport per scenario.
   function setupScenario({ fetchImpl, onAuthenticate }) {

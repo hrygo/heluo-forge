@@ -3,7 +3,12 @@
  */
 import { deleteContactBinding, listContactBindings, upsertContactBinding } from '../domain/contact-bindings.mjs';
 import { suggestRecipients } from '../domain/contacts-ranking.mjs';
-import { addDraftAttachment, getDraftAttachmentBlob, removeDraftAttachment } from '../domain/draft-attachments.mjs';
+import {
+  addDraftAttachment,
+  getDraftAttachmentBlob,
+  MAX_SINGLE_ATTACHMENT_BYTES,
+  removeDraftAttachment,
+} from '../domain/draft-attachments.mjs';
 import { createDraft, getDraft, listDrafts, reviseDraft, softCancelDraft } from '../domain/drafts.mjs';
 import { syncOabContacts } from '../domain/oab-sync.mjs';
 import { getProtectedPolicy, resetProtectedPolicy, updateProtectedPolicy } from '../domain/protected-recipients.mjs';
@@ -38,6 +43,7 @@ export async function handleComposeSendRoutes({
   accountId,
   identity,
   transport,
+  attachmentStore = null,
   coordinator,
   getPolicy,
   clock,
@@ -128,14 +134,25 @@ export async function handleComposeSendRoutes({
     const meta = sanitizeAttachmentList(safeJsonArray(msgRow.attachments_json))
       .find((item) => item.id === sourceAttachmentId);
     if (!meta) throw new MailError('NOT_FOUND');
-    if (typeof transport?.downloadAttachment !== 'function') {
-      throw new MailError('TRANSPORT_UNAVAILABLE');
+    let dl;
+    if (attachmentStore && typeof attachmentStore.readAttachmentBuffer === 'function') {
+      dl = await attachmentStore.readAttachmentBuffer({
+        accountId,
+        messageId: msgRow.message_id,
+        attachmentId: meta.id,
+        maxBytes: MAX_SINGLE_ATTACHMENT_BYTES,
+        priority: 'high',
+      });
+    } else {
+      if (typeof transport?.downloadAttachment !== 'function') {
+        throw new MailError('TRANSPORT_UNAVAILABLE');
+      }
+      dl = await transport.downloadAttachment({
+        accountId,
+        serverMid: msgRow.server_mid,
+        attachmentId: meta.id,
+      });
     }
-    const dl = await transport.downloadAttachment({
-      accountId,
-      serverMid: msgRow.server_mid,
-      attachmentId: meta.id,
-    });
     const added = addDraftAttachment(db, {
       accountId,
       employeeScope: identity.employeeScope,

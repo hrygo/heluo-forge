@@ -2,7 +2,10 @@
  * Deterministic in-memory `FakeTransport` with zero real network calls and
  * programmable fault injection for M1 unit/integration verification.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, open, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { isDangerousAttachmentFileName } from '../domain/attachment-store.mjs';
 
 export function createFakeTransport(options = {}) {
   const capabilities = {
@@ -12,6 +15,7 @@ export function createFakeTransport(options = {}) {
     supportsOab: options.supportsOab ?? true,
     supportsReadState: options.supportsReadState ?? true,
     supportsAttachmentDownload: options.supportsAttachmentDownload ?? true,
+    supportsNativeFileActions: options.supportsNativeFileActions ?? false,
     supportsRecall: options.supportsRecall ?? true,
     ...(options.reason ? { reason: options.reason } : {}),
   };
@@ -26,12 +30,16 @@ export function createFakeTransport(options = {}) {
   const lookupCalls = [];
   const readStateCalls = [];
   const recallCalls = [];
+  const downloadCalls = [];
+  const fileActionCalls = [];
 
   let deliverFault = options.deliverFault ?? null;
   let syncFault = options.syncFault ?? null;
   let oabFault = options.oabFault ?? null;
   let lookupFault = options.lookupFault ?? null;
   let recallFault = options.recallFault ?? null;
+  let downloadHook = options.downloadHook ?? null;
+  let fileActionHook = options.fileActionHook ?? null;
 
   function ensureList(map, key) {
     let arr = map.get(key);
@@ -86,6 +94,12 @@ export function createFakeTransport(options = {}) {
     setRecallResult(serverMid, recipients) {
       recallResults.set(String(serverMid), recipients);
     },
+    setDownloadHook(fn) {
+      downloadHook = fn;
+    },
+    setFileActionHook(fn) {
+      fileActionHook = fn;
+    },
     getDeliveryCalls() {
       return [...deliveryCalls];
     },
@@ -97,6 +111,12 @@ export function createFakeTransport(options = {}) {
     },
     getRecallCalls() {
       return [...recallCalls];
+    },
+    getDownloadCalls() {
+      return [...downloadCalls];
+    },
+    getFileActionCalls() {
+      return [...fileActionCalls];
     },
 
     async syncFolders({ accountId }) {
@@ -146,6 +166,7 @@ export function createFakeTransport(options = {}) {
     },
 
     async downloadAttachment({ accountId, serverMid, attachmentId }) {
+      downloadCalls.push({ accountId, serverMid, attachmentId, mode: 'legacy' });
       if (!capabilities.available || !capabilities.supportsAttachmentDownload) {
         throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
       }
@@ -158,6 +179,72 @@ export function createFakeTransport(options = {}) {
         contentType: entry.contentType,
         byteSize: entry.buffer.byteLength,
       };
+    },
+
+    async downloadAttachmentToFile({
+      accountId,
+      serverMid,
+      attachmentId,
+      destAccountDir,
+      relTempPath,
+      maxBytes = 2 * 1024 * 1024 * 1024,
+      priority = 'normal',
+      signal,
+      onProgress,
+    }) {
+      downloadCalls.push({ accountId, serverMid, attachmentId, priority, mode: 'stream' });
+      if (!capabilities.available || !capabilities.supportsAttachmentDownload) {
+        throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
+      }
+      if (signal?.aborted) {
+        throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+      }
+      if (typeof downloadHook === 'function') {
+        const hooked = await downloadHook({
+          accountId, serverMid, attachmentId, destAccountDir, relTempPath, maxBytes, priority, signal, onProgress,
+        });
+        if (hooked !== undefined) return hooked;
+      }
+      const entry = attachmentBytes.get(`${accountId}::${serverMid}::${attachmentId}`);
+      if (!entry) {
+        throw Object.assign(new Error('attachment not found'), { code: 'NOT_FOUND' });
+      }
+      if (entry.buffer.byteLength > maxBytes) {
+        throw Object.assign(new Error('attachment too large'), { code: 'HTTP_RESPONSE_TOO_LARGE' });
+      }
+      const destPath = join(destAccountDir, relTempPath);
+      await mkdir(dirname(destPath), { recursive: true });
+      const fh = await open(destPath, 'wx', 0o600);
+      try {
+        await fh.write(entry.buffer, 0, entry.buffer.byteLength);
+        await fh.close();
+      } catch (err) {
+        await fh.close().catch(() => {});
+        await rm(destPath, { force: true }).catch(() => {});
+        throw err;
+      }
+      onProgress?.({ receivedBytes: entry.buffer.byteLength, totalBytes: entry.buffer.byteLength });
+      return {
+        byteSize: entry.buffer.byteLength,
+        sha256: `sha256:${createHash('sha256').update(entry.buffer).digest('hex')}`,
+        contentType: entry.contentType,
+        headBuffer: entry.buffer.subarray(0, 8192),
+      };
+    },
+
+    async performFileAction({ accountId, action, relPath, suggestedName, confirmDangerous = false }) {
+      fileActionCalls.push({ accountId, action, relPath, suggestedName, confirmDangerous });
+      if (!capabilities.available || !capabilities.supportsNativeFileActions) {
+        return { ok: false, code: 'FILE_UNAVAILABLE' };
+      }
+      if (action === 'open' && isDangerousAttachmentFileName(suggestedName || relPath) && !confirmDangerous) {
+        return { ok: false, code: 'FILE_CONFIRM_REQUIRED' };
+      }
+      if (typeof fileActionHook === 'function') {
+        return await fileActionHook({ accountId, action, relPath, suggestedName, confirmDangerous });
+      }
+      if (action === 'save-as') return { ok: true, cancelled: false };
+      return { ok: true };
     },
 
     async recallMessage({ accountId, serverMid }) {

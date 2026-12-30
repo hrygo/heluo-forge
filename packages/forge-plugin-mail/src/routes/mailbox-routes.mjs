@@ -43,6 +43,7 @@ export async function handleMailboxRoutes({
   db,
   accountId,
   transport,
+  attachmentStore = null,
   syncAccountMailbox,
   getPolicy,
   getMailConfig,
@@ -587,6 +588,22 @@ export async function handleMailboxRoutes({
     const bodyView = row.body_html_sanitized
       ? { kind: 'html', sanitizedHtml: row.body_html_sanitized }
       : { kind: 'text', text: row.body_text ?? '' };
+    const cleanAttachments = sanitizeAttachmentList(safeJsonArray(row.attachments_json));
+    if (attachmentStore && row.spam_state === 'clean' && cleanAttachments.length > 0) {
+      attachmentStore.scheduleRegisterMessageAttachments({
+        accountId,
+        messageId: row.message_id,
+        spamState: row.spam_state,
+        attachments: cleanAttachments,
+      });
+    }
+    const enrichedAttachments = attachmentStore && row.spam_state === 'clean'
+      ? attachmentStore.getMessageAttachmentsWithCache({
+        accountId,
+        messageId: row.message_id,
+        attachments: cleanAttachments,
+      })
+      : cleanAttachments;
     writeJson(res, 200, {
       id: row.message_id,
       folderId: row.folder_id,
@@ -601,7 +618,7 @@ export async function handleMailboxRoutes({
       receivedAt: row.received_at,
       bodyView,
       hasAttachment: Number(row.has_attachment ?? 0) === 1,
-      attachments: sanitizeAttachmentList(safeJsonArray(row.attachments_json)),
+      attachments: enrichedAttachments,
       priority: triageRow?.priority ?? 'P2',
       prioritySource: triageRow?.prioritySource ?? (row.spam_state === 'spam' ? 'spam' : 'system_default'),
       triageState: triageRow?.triageState ?? 'open',

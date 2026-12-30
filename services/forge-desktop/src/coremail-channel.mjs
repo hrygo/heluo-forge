@@ -11,9 +11,10 @@
  *   an isolated concurrency queue so auth popups and API/probe calls never block each other.
  */
 import { COREMAIL_HTTP_CODES } from './coremail-http-proxy.mjs';
+import { COREMAIL_FILE_CODES } from './coremail-file-actions.mjs';
 
 export const COREMAIL_CHANNEL = 'heluo-coremail-auth';
-export { COREMAIL_HTTP_CODES };
+export { COREMAIL_HTTP_CODES, COREMAIL_FILE_CODES };
 
 export const COREMAIL_AUTH_CODES = Object.freeze({
   INTERACTIVE_REQUIRED: 'AUTH_INTERACTIVE_REQUIRED',
@@ -27,8 +28,11 @@ export const COREMAIL_AUTH_CODES = Object.freeze({
 
 const VALID_ERROR_CODES = new Set(Object.values(COREMAIL_AUTH_CODES));
 const VALID_HTTP_ERROR_CODES = new Set(Object.values(COREMAIL_HTTP_CODES));
+const VALID_FILE_ERROR_CODES = new Set(Object.values(COREMAIL_FILE_CODES));
+const VALID_FILE_ACTIONS = new Set(['open', 'reveal', 'save-as']);
 const ACCOUNT_HASH_RE = /^[a-f0-9]{16}$/u;
 const MAX_INFLIGHT_HTTP = 8;
+const MAX_INFLIGHT_STREAMS = 4;
 
 export function isValidAccountHash(value) {
   return typeof value === 'string' && ACCOUNT_HASH_RE.test(value);
@@ -56,24 +60,33 @@ function normalizeHttpErrorResult(result) {
   return { ok: false, code };
 }
 
+function normalizeFileErrorResult(result) {
+  const code = VALID_FILE_ERROR_CODES.has(result?.code) ? result.code : COREMAIL_FILE_CODES.ACTION_FAILED;
+  return { ok: false, code };
+}
+
 /**
- * Create the parent-process Coremail auth & HTTP proxy IPC channel handler.
+ * Create the parent-process Coremail auth, HTTP proxy, streaming download,
+ * and anchored file-action IPC channel handler.
  *
  * @param {{
  *   getEmailDomain?: () => string | null,
  *   maxInFlightHttp?: number,
+ *   maxInFlightStreams?: number,
  *   onEvent?: (event: { type: 'channel-error', code: string }) => void,
  * }} [options]
  */
 export function createCoremailChannel({
   getEmailDomain = () => null,
   maxInFlightHttp = MAX_INFLIGHT_HTTP,
+  maxInFlightStreams = MAX_INFLIGHT_STREAMS,
   onEvent = () => {},
 } = {}) {
   let child = null;
   let binding = null;
   let handler = null;
   const inFlightHttp = new Map();
+  const inFlightStreams = new Map();
 
   function abortAllInFlightHttp() {
     for (const controller of inFlightHttp.values()) {
@@ -84,6 +97,14 @@ export function createCoremailChannel({
       }
     }
     inFlightHttp.clear();
+    for (const controller of inFlightStreams.values()) {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort errors during teardown.
+      }
+    }
+    inFlightStreams.clear();
   }
 
   function send(handle, payload) {
@@ -155,6 +176,134 @@ export function createCoremailChannel({
     }
   }
 
+  async function receiveStreamDownload(message, handle) {
+    const { id } = message;
+    const replyType = 'stream-download-result';
+    if (!isValidAccountHash(message.accountHash) || typeof message.relTempPath !== 'string' || message.relTempPath === '') {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+      return;
+    }
+    if (handler === null || typeof handler.streamDownload !== 'function') {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+      return;
+    }
+    if (inFlightStreams.has(id)) {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.INVALID_REQUEST });
+      return;
+    }
+    if (inFlightStreams.size >= maxInFlightStreams) {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+      return;
+    }
+    const controller = new AbortController();
+    inFlightStreams.set(id, controller);
+    try {
+      const result = await handler.streamDownload(
+        {
+          accountHash: message.accountHash,
+          url: message.url,
+          headers: message.headers,
+          relTempPath: message.relTempPath,
+          stallTimeoutMs: message.stallTimeoutMs,
+          maxDurationMs: message.maxDurationMs,
+          maxResponseBytes: message.maxResponseBytes,
+        },
+        {
+          signal: controller.signal,
+          onProgress: (progress) => {
+            if (!handle?.connected || controller.signal.aborted) return;
+            try {
+              handle.send({
+                channel: COREMAIL_CHANNEL,
+                type: 'stream-download-progress',
+                id,
+                receivedBytes: Math.max(0, Number(progress?.receivedBytes ?? 0) || 0),
+                totalBytes: Number.isFinite(progress?.totalBytes) && progress.totalBytes >= 0
+                  ? Math.trunc(progress.totalBytes)
+                  : null,
+              });
+            } catch {
+              // Progress frame errors must never break stream completion.
+            }
+          },
+        },
+      );
+      if (result?.ok === true && Number.isInteger(result.status)) {
+        const reply = {
+          type: replyType,
+          id,
+          ok: true,
+          status: result.status,
+          headers: result.headers && typeof result.headers === 'object' ? result.headers : {},
+          streamed: result.streamed === true,
+        };
+        if (result.streamed === true) {
+          reply.byteSize = Number(result.byteSize ?? 0);
+          reply.sha256 = typeof result.sha256 === 'string' ? result.sha256 : '';
+          reply.headBase64 = typeof result.headBase64 === 'string' ? result.headBase64 : '';
+        } else {
+          reply.bodyText = typeof result.bodyText === 'string' ? result.bodyText : '';
+        }
+        if (Array.isArray(result.setCookies) && result.setCookies.length > 0) {
+          reply.setCookies = result.setCookies.filter((item) => typeof item === 'string' && item !== '');
+        }
+        if (Number.isInteger(result.redirectHops) && result.redirectHops > 0) {
+          reply.redirectHops = result.redirectHops;
+        }
+        send(handle, reply);
+      } else {
+        send(handle, { type: replyType, id, ...normalizeHttpErrorResult(result) });
+      }
+    } catch {
+      onEvent({ type: 'channel-error', code: 'STREAM_FAILED' });
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_HTTP_CODES.UNAVAILABLE });
+    } finally {
+      if (inFlightStreams.get(id) === controller) {
+        inFlightStreams.delete(id);
+      }
+    }
+  }
+
+  async function receiveFileAction(message, handle) {
+    const { id } = message;
+    const replyType = 'file-action-result';
+    if (
+      !isValidAccountHash(message.accountHash)
+      || !VALID_FILE_ACTIONS.has(message.action)
+      || typeof message.relPath !== 'string'
+      || message.relPath === ''
+    ) {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_FILE_CODES.PATH_INVALID });
+      return;
+    }
+    if (handler === null || typeof handler.fileAction !== 'function') {
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_FILE_CODES.UNAVAILABLE });
+      return;
+    }
+    try {
+      const result = await handler.fileAction({
+        accountHash: message.accountHash,
+        action: message.action,
+        relPath: message.relPath,
+        ...(typeof message.suggestedName === 'string' ? { suggestedName: message.suggestedName } : {}),
+        ...(message.confirmDangerous === true ? { confirmDangerous: true } : {}),
+      });
+      if (result?.ok === true) {
+        send(handle, {
+          type: replyType,
+          id,
+          ok: true,
+          ...(typeof result.cancelled === 'boolean' ? { cancelled: result.cancelled } : {}),
+        });
+      } else {
+        send(handle, { type: replyType, id, ...normalizeFileErrorResult(result) });
+      }
+    } catch {
+      onEvent({ type: 'channel-error', code: 'FILE_ACTION_FAILED' });
+      send(handle, { type: replyType, id, ok: false, code: COREMAIL_FILE_CODES.ACTION_FAILED });
+    }
+  }
+
   async function receive(message, handle) {
     if (message === null || typeof message !== 'object' || message.channel !== COREMAIL_CHANNEL) return;
     if (typeof message.id !== 'string' || message.id === '' || message.id.length > MAX_ID_LENGTH) return;
@@ -172,8 +321,30 @@ export function createCoremailChannel({
       return;
     }
 
+    if (type === 'stream-download-abort') {
+      const controller = inFlightStreams.get(id);
+      if (controller) {
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort errors.
+        }
+      }
+      return;
+    }
+
     if (type === 'http-request') {
       await receiveHttpRequest(message, handle);
+      return;
+    }
+
+    if (type === 'stream-download') {
+      await receiveStreamDownload(message, handle);
+      return;
+    }
+
+    if (type === 'file-action') {
+      await receiveFileAction(message, handle);
       return;
     }
 
@@ -263,7 +434,12 @@ export function createCoremailChannel({
 
   return {
     serve(service) {
-      handler = service && (typeof service.authenticate === 'function' || typeof service.httpRequest === 'function')
+      handler = service && (
+        typeof service.authenticate === 'function'
+        || typeof service.httpRequest === 'function'
+        || typeof service.streamDownload === 'function'
+        || typeof service.fileAction === 'function'
+      )
         ? service
         : null;
     },

@@ -333,3 +333,77 @@ test('coremail-channel forwards request bodyBase64 for upload HTTP proxy request
   assert.equal(received?.bodyBase64, b64);
   assert.equal(child.sent[0].ok, true);
 });
+
+test('coremail-channel streams download progress/results, aborts on stream-download-abort, and validates file-action', async () => {
+  const aborted = [];
+  const channel = createCoremailChannel({ getEmailDomain: () => 'corp.example', maxInFlightStreams: 1 });
+  channel.serve({
+    async streamDownload(req, { signal, onProgress }) {
+      onProgress({ receivedBytes: 512, totalBytes: 1024 });
+      if (req.url.includes('slow')) {
+        return new Promise((resolve) => {
+          signal.addEventListener('abort', () => {
+            aborted.push(req.relTempPath);
+            resolve({ ok: false, code: COREMAIL_HTTP_CODES.ABORTED });
+          }, { once: true });
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { 'content-type': 'application/pdf' },
+        streamed: true,
+        byteSize: 1024,
+        sha256: `sha256:${'a'.repeat(64)}`,
+        headBase64: Buffer.from('%PDF').toString('base64'),
+      };
+    },
+    async fileAction(req) {
+      if (req.action === 'open' && !req.confirmDangerous) {
+        return { ok: false, code: 'FILE_CONFIRM_REQUIRED' };
+      }
+      return { ok: true, ...(req.action === 'save-as' ? { cancelled: false } : {}) };
+    },
+  });
+  const child = makeChildHandle();
+  channel.attach(child);
+
+  child.emit('message', {
+    channel: COREMAIL_CHANNEL,
+    type: 'stream-download',
+    id: 'st-1',
+    accountHash: HASH,
+    relTempPath: '.tmp/a.part',
+    url: 'https://mail.corp.example/coremail/mbox-data?sid=s1&mid=m1&part=2',
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(child.sent.some((m) => m.type === 'stream-download-progress' && m.id === 'st-1' && m.receivedBytes === 512));
+  const doneMsg = child.sent.find((m) => m.type === 'stream-download-result' && m.id === 'st-1');
+  assert.equal(doneMsg?.ok, true);
+  assert.equal(doneMsg?.streamed, true);
+  assert.equal(doneMsg?.byteSize, 1024);
+
+  // Abort slow stream.
+  child.emit('message', {
+    channel: COREMAIL_CHANNEL,
+    type: 'stream-download',
+    id: 'st-slow',
+    accountHash: HASH,
+    relTempPath: '.tmp/slow.part',
+    url: 'https://mail.corp.example/coremail/mbox-data?sid=s1&mid=slow&part=2',
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'stream-download-abort', id: 'st-slow' });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(aborted, ['.tmp/slow.part']);
+
+  // File actions validate action/accountHash and preserve confirm error code.
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'file-action', id: 'fa-bad', accountHash: 'BAD', action: 'open', relPath: 'files/a.pdf' });
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'file-action', id: 'fa-confirm', accountHash: HASH, action: 'open', relPath: 'files/a.sh' });
+  child.emit('message', { channel: COREMAIL_CHANNEL, type: 'file-action', id: 'fa-save', accountHash: HASH, action: 'save-as', relPath: 'files/a.pdf', suggestedName: 'a.pdf' });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(child.sent.find((m) => m.id === 'fa-bad')?.code, 'FILE_PATH_INVALID');
+  assert.equal(child.sent.find((m) => m.id === 'fa-confirm')?.code, 'FILE_CONFIRM_REQUIRED');
+  assert.equal(child.sent.find((m) => m.id === 'fa-save')?.ok, true);
+  assert.equal(child.sent.find((m) => m.id === 'fa-save')?.cancelled, false);
+});

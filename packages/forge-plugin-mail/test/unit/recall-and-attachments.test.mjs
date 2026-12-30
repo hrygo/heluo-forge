@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 
 import {
@@ -89,11 +89,19 @@ async function invoke(handler, method, path, body = undefined, extraHeaders = {}
   let status = 200;
   let headers = {};
   const chunks = [];
-  const res = {
-    writeHead(s, h) { status = s; headers = h ?? {}; },
-    end(chunk) { if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))); },
-  };
+  const res = new Writable({
+    write(chunk, _enc, cb) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      cb();
+    },
+  });
+  res.writeHead = (s, h) => { status = s; headers = h ?? {}; };
+  const finished = new Promise((resolve) => {
+    res.once('finish', resolve);
+    res.once('close', resolve);
+  });
   await handler(req, res);
+  if (!res.writableEnded) await finished;
   const buffer = Buffer.concat(chunks);
   let json = null;
   if (String(headers['content-type'] ?? '').includes('application/json') && buffer.length > 0) {

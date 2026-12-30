@@ -18,6 +18,7 @@ export const UNAVAILABLE_CAPABILITIES = Object.freeze({
   supportsOab: false,
   supportsReadState: false,
   supportsAttachmentDownload: false,
+  supportsNativeFileActions: false,
   supportsRecall: false,
   reason: 'transport-unavailable',
 });
@@ -31,6 +32,7 @@ export function createUnavailableTransport(reason = 'transport-unavailable') {
       supportsOab: false,
       supportsReadState: false,
       supportsAttachmentDownload: false,
+      supportsNativeFileActions: false,
       supportsRecall: false,
       reason,
     }),
@@ -58,6 +60,14 @@ export function createUnavailableTransport(reason = 'transport-unavailable') {
       const err = new Error('transport unavailable');
       err.code = 'TRANSPORT_UNAVAILABLE';
       throw err;
+    },
+    async downloadAttachmentToFile() {
+      const err = new Error('transport unavailable');
+      err.code = 'TRANSPORT_UNAVAILABLE';
+      throw err;
+    },
+    async performFileAction() {
+      return { ok: false, code: 'FILE_UNAVAILABLE' };
     },
     async recallMessage() {
       return { outcome: 'rejected_known', errorCode: 'TRANSPORT_UNAVAILABLE' };

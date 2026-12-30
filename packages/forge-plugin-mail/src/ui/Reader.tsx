@@ -1,7 +1,14 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { classifyAttachmentPreview, RASTER_IMAGE_MIMES } from '../domain/attachment-preview.mjs';
-import { AttachmentLightbox, downloadAttachmentSafely } from './AttachmentLightbox.tsx';
+import {
+  AttachmentLightbox,
+  cancelAttachmentDownload,
+  downloadAttachmentsArchive,
+  downloadAttachmentSafely,
+  performAttachmentAction,
+  prepareAttachmentDownload,
+} from './AttachmentLightbox.tsx';
 import {
   EmptyReaderIllustration,
   IconAlertTriangle,
@@ -12,7 +19,9 @@ import {
   IconChevronUp,
   IconClock,
   IconDownload,
+  IconExternalLink,
   IconEye,
+  IconFolder,
   IconForward,
   IconImage,
   IconListPlus,
@@ -28,6 +37,7 @@ import {
   IconThread,
   IconTrackReceipt,
   IconUndoRecall,
+  IconX,
 } from './icons.tsx';
 import { MailContactHeader } from './MailContactHeader.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
@@ -35,6 +45,7 @@ import { RecallModal } from './RecallModal.tsx';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useHostTheme } from './use-host-theme.ts';
 import type {
+  MailAttachmentCacheState,
   MailAttachmentMeta,
   MailBriefingInsight,
   MailDetail,
@@ -53,6 +64,7 @@ export interface ReaderProps {
   folderEmpty?: boolean;
   supportsReadState?: boolean;
   supportsAttachmentDownload?: boolean;
+  supportsNativeFileActions?: boolean;
   supportsRecall?: boolean;
   trustedImageSenders?: string[];
   onTrustImageSender?: (senderEmail: string) => void;
@@ -242,6 +254,7 @@ export function Reader({
   folderEmpty = false,
   supportsReadState = false,
   supportsAttachmentDownload = false,
+  supportsNativeFileActions = false,
   supportsRecall = false,
   trustedImageSenders = [],
   onTrustImageSender,
@@ -313,6 +326,9 @@ export function Reader({
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
+  const [archivingAll, setArchivingAll] = React.useState(false);
+  const [cacheOverrides, setCacheOverrides] = React.useState<Map<string, MailAttachmentCacheState>>(() => new Map());
+  const [pendingDangerOpenAtt, setPendingDangerOpenAtt] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
   const [showRemoteImages, setShowRemoteImages] = React.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React.useState(false);
@@ -347,6 +363,8 @@ export function Reader({
     setActiveEntity(null);
     setLightboxAttachment(null);
     setDownloadingAttId(null);
+    setCacheOverrides(new Map());
+    setPendingDangerOpenAtt(null);
     setRecallOpen(false);
     setShowRemoteImages(false);
     setLoadingRemoteImages(false);
@@ -523,6 +541,38 @@ export function Reader({
     };
   }, [messageId, remoteImgUrls, remoteRetryToken, shouldLoadRemote]);
 
+  const attachments = React.useMemo(() => {
+    const raw = Array.isArray(message?.attachments) ? message.attachments : [];
+    return raw.map((att) => {
+      const override = cacheOverrides.get(att.id);
+      return override ? { ...att, cache: override } : att;
+    });
+  }, [cacheOverrides, message?.attachments]);
+  const hasDownloadingAttachment = !isSpam && !isUnknown && attachments.some((att) => att.cache?.status === 'downloading');
+
+  React.useEffect(() => {
+    if (!messageId || !hasDownloadingAttachment || !store?.apiFetch) return undefined;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(messageId)}/attachments`)
+        .then((res) => {
+          if (cancelled || !res.ok || !Array.isArray(res.data?.attachments)) return;
+          setCacheOverrides((prev) => {
+            const next = new Map(prev);
+            for (const item of res.data.attachments) {
+              if (item.cache) next.set(item.id, item.cache);
+            }
+            return next;
+          });
+        })
+        .catch(() => {});
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [hasDownloadingAttachment, messageId, store]);
+
   if (loading && !message) {
     return (
       <div className="fmail-reader-body" aria-busy="true" aria-label="正在加载邮件正文">
@@ -555,7 +605,6 @@ export function Reader({
   const receivedLabel = formatReceivedAt(message.receivedAt);
   const toList = Array.isArray(message.to) ? message.to : [];
   const ccList = Array.isArray(message.cc) ? message.cc : [];
-  const attachments = message.attachments ?? [];
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
   const paperToggleLabel = paperOverride
@@ -572,6 +621,10 @@ export function Reader({
   const hasPendingRemoteImages = !isSpam && !isUnknown && remoteImgUrls.length > 0 && !shouldLoadRemote;
   const hasFailedRemoteImages = !isSpam && !isUnknown && shouldLoadRemote && !loadingRemoteImages && failedRemoteImgUrls.size > 0;
   const showAllAttachmentsBar = attachments.length > 0 || message.hasAttachment;
+  const archiveEligibleAttachments = attachments.filter(
+    (att) => att.kind !== 'inline' && classifyAttachmentPreview(att).reason !== 'exceeds_download_limit',
+  );
+  const canArchiveAll = supportsAttachmentDownload && !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
   const disableNonSafetyActions = isSpam;
 
   return (
@@ -1097,37 +1150,86 @@ export function Reader({
               <span className="fmail-attachments-title">
                 {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
               </span>
-              {isSpam ? (
-                <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
-              ) : isUnknown ? (
-                <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
-              ) : !supportsAttachmentDownload ? (
-                <span className="fmail-attachment-hint">当前网络或邮箱通道暂不可用，请点击顶部刷新重试</span>
-              ) : (
-                <span className="fmail-attachment-hint">点击预览或直接下载（受当前企业会话保护）</span>
-              )}
+              <div className="fmail-attachments-head-actions">
+                {isSpam ? (
+                  <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
+                ) : isUnknown ? (
+                  <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
+                ) : !supportsAttachmentDownload ? (
+                  <span className="fmail-attachment-hint">当前网络或邮箱通道暂不可用，请点击顶部刷新重试</span>
+                ) : (
+                  <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
+                )}
+                {canArchiveAll ? (
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-testid="fmail-attachments-zip-btn"
+                    disabled={archivingAll}
+                    onClick={async () => {
+                      if (archivingAll) return;
+                      setArchivingAll(true);
+                      try {
+                        const out = await downloadAttachmentsArchive({
+                          messageId: message.id,
+                          attachmentIds: archiveEligibleAttachments.map((a) => a.id),
+                          suggestedName: message.subject ? `${message.subject.slice(0, 40)}-打包.zip` : '邮件附件打包.zip',
+                        });
+                        if (!out.ok) onNotify?.(out.message);
+                        else onNotify?.(`已打包下载 ${archiveEligibleAttachments.length} 个附件`);
+                      } finally {
+                        setArchivingAll(false);
+                      }
+                    }}
+                  >
+                    <IconArchive size={12} />
+                    <span>{archivingAll ? '正在打包…' : `打包下载（${archiveEligibleAttachments.length}）`}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className="fmail-attachments-list">
               {attachments.length > 0 ? (
                 attachments.map((att) => {
                   const sizeLabel = formatByteSize(att.byteSize);
                   const previewInfo = classifyAttachmentPreview(att);
+                  const cache = att.cache ?? null;
+                  const cacheStatus = cache?.status ?? 'pending';
+                  const isDownloadingLocal = cacheStatus === 'downloading';
+                  const isReady = cacheStatus === 'ready';
+                  const isFailed = cacheStatus === 'failed';
+                  const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
                   const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
-                  const canDownload = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
-                  const canPreview = canDownload && previewInfo.previewable;
-                  const isDownloading = downloadingAttId === att.id;
+                  const canAct = supportsAttachmentDownload && !isSpam && !isUnknown && !exceedsLimit;
+                  const canPreview = canAct && previewInfo.previewable;
+                  const isBusy = downloadingAttId === att.id;
+                  const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0
+                    ? Math.min(99, Math.max(0, Math.round((cache.receivedBytes / cache.totalBytes) * 100)))
+                    : null;
+                  const progressLabel = pct !== null
+                    ? `下载中 ${pct}%`
+                    : (cache?.receivedBytes ? `下载中 ${formatByteSize(cache.receivedBytes)}` : '下载中…');
                   const downloadTitle = exceedsLimit
-                    ? '超过 25 MB 暂不支持直传'
+                    ? '超过 2 GB 暂不支持下载'
                     : previewInfo.reason === 'too_large_for_preview'
-                      ? '文本超过 2 MB，请直接下载查看'
+                      ? '文件较大，请保存到本机或用系统默认应用打开'
                       : previewInfo.reason === 'unsupported_type'
-                        ? '当前格式暂仅支持下载查看'
+                        ? '当前格式暂仅支持打开或另存为'
                         : undefined;
+                  const updateCache = (nextCache: MailAttachmentCacheState | null) => {
+                    if (!nextCache) return;
+                    setCacheOverrides((prev) => {
+                      const next = new Map(prev);
+                      next.set(att.id, nextCache);
+                      return next;
+                    });
+                  };
                   return (
                     <span
                       key={att.id}
                       className="fmail-attachment-chip"
-                      data-disabled={canDownload ? 'false' : 'true'}
+                      data-disabled={canAct ? 'false' : 'true'}
+                      data-cache-status={cacheStatus}
                       title={downloadTitle ? `${att.fileName} · ${downloadTitle}` : att.fileName}
                     >
                       <IconPaperclip size={12} />
@@ -1135,8 +1237,44 @@ export function Reader({
                       {sizeLabel ? <span className="fmail-attachment-meta">{sizeLabel}</span> : null}
                       {att.kind === 'inline' ? <span className="fmail-badge">内联</span> : null}
                       {att.kind === 'trs' ? <span className="fmail-badge">超大</span> : null}
+                      {isReady ? <span className="fmail-badge fmail-attachment-status" data-tone="ok">已就绪</span> : null}
+                      {isDownloadingLocal ? (
+                        <span className="fmail-attachment-progress" role="status">{progressLabel}</span>
+                      ) : null}
+                      {isFailed ? (
+                        <span className="fmail-badge fmail-attachment-status" data-tone="danger">下载失败</span>
+                      ) : null}
                       {exceedsLimit ? (
-                        <span className="fmail-attachment-meta" title="当前通道上限为 25 MB">超 25 MB 暂不支持直传</span>
+                        <span className="fmail-attachment-meta" title="当前单文件上限为 2 GB">超 2 GB 暂不支持下载</span>
+                      ) : null}
+                      {canAct && isDownloadingLocal ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link fmail-wb-card-title-row"
+                          onClick={async () => {
+                            const out = await cancelAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
+                            if (!out.ok) onNotify?.(out.message);
+                            else updateCache(out.cache);
+                          }}
+                        >
+                          <IconX size={12} />
+                          <span>取消</span>
+                        </button>
+                      ) : null}
+                      {canAct && !isDownloadingLocal && (isFailed || (cache?.manualRequired && !isReady)) ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link fmail-wb-card-title-row"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            const out = await prepareAttachmentDownload({ store, messageId: message.id, attachmentId: att.id });
+                            if (!out.ok) onNotify?.(out.message);
+                            else updateCache(out.cache);
+                          }}
+                        >
+                          <IconDownload size={12} />
+                          <span>{isFailed ? '重试' : '下载到本机'}</span>
+                        </button>
                       ) : null}
                       {canPreview ? (
                         <button
@@ -1151,25 +1289,91 @@ export function Reader({
                           <span>预览</span>
                         </button>
                       ) : null}
-                      {canDownload ? (
+                      {canAct && !isDownloadingLocal && nativeAvailable ? (
+                        <>
+                          <button
+                            type="button"
+                            className="fmail-inline-link fmail-wb-card-title-row"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              if (cache?.dangerousOpen) {
+                                setPendingDangerOpenAtt(att);
+                                return;
+                              }
+                              setDownloadingAttId(att.id);
+                              try {
+                                const outcome = await performAttachmentAction({
+                                  store,
+                                  messageId: message.id,
+                                  attachmentId: att.id,
+                                  action: 'open',
+                                });
+                                if (!outcome.ok) {
+                                  if (outcome.reason === 'dangerous-confirm') setPendingDangerOpenAtt(att);
+                                  else onNotify?.(outcome.message);
+                                }
+                              } finally {
+                                setDownloadingAttId(null);
+                              }
+                            }}
+                          >
+                            <IconExternalLink size={12} />
+                            <span>打开</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-inline-link fmail-wb-card-title-row"
+                            disabled={isBusy}
+                            onClick={async () => {
+                              setDownloadingAttId(att.id);
+                              try {
+                                const outcome = await performAttachmentAction({
+                                  store,
+                                  messageId: message.id,
+                                  attachmentId: att.id,
+                                  action: 'reveal',
+                                });
+                                if (!outcome.ok) onNotify?.(outcome.message);
+                              } finally {
+                                setDownloadingAttId(null);
+                              }
+                            }}
+                          >
+                            <IconFolder size={12} />
+                            <span>定位</span>
+                          </button>
+                        </>
+                      ) : null}
+                      {canAct && !isDownloadingLocal ? (
                         <button
                           type="button"
                           className="fmail-inline-link fmail-wb-card-title-row"
-                          disabled={isDownloading}
+                          disabled={isBusy}
                           title={downloadTitle}
                           onClick={async () => {
                             if (downloadingAttId) return;
                             setDownloadingAttId(att.id);
                             try {
-                              const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
-                              if (!outcome.ok) onNotify?.(outcome.message);
+                              if (nativeAvailable) {
+                                const outcome = await performAttachmentAction({
+                                  store,
+                                  messageId: message.id,
+                                  attachmentId: att.id,
+                                  action: 'save-as',
+                                });
+                                if (!outcome.ok) onNotify?.(outcome.message);
+                                else if (!outcome.cancelled) onNotify?.('附件已保存到本机');
+                              } else {
+                                const outcome = await downloadAttachmentSafely({ messageId: message.id, attachment: att });
+                                if (!outcome.ok) onNotify?.(outcome.message);
+                              }
                             } finally {
                               setDownloadingAttId(null);
                             }
                           }}
                         >
                           <IconDownload size={12} />
-                          <span>{isDownloading ? '下载中…' : '下载'}</span>
+                          <span>{isBusy ? '处理中…' : (nativeAvailable ? '另存为' : '下载')}</span>
                         </button>
                       ) : null}
                     </span>
@@ -1179,6 +1383,45 @@ export function Reader({
                 <span className="fmail-attachment-meta">此邮件包含附件</span>
               )}
             </div>
+            {pendingDangerOpenAtt ? (
+              <div className="fmail-attachment-danger-confirm" role="alert" data-testid="fmail-danger-open-confirm">
+                <span>「{pendingDangerOpenAtt.fileName}」为可执行程序或脚本文件，打开后可能运行代码。请确认来源可信后再继续。</span>
+                <div className="fmail-settings-actions">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="danger"
+                    disabled={downloadingAttId === pendingDangerOpenAtt.id}
+                    onClick={async () => {
+                      const target = pendingDangerOpenAtt;
+                      setDownloadingAttId(target.id);
+                      try {
+                        const outcome = await performAttachmentAction({
+                          store,
+                          messageId: message.id,
+                          attachmentId: target.id,
+                          action: 'open',
+                          confirmDangerous: true,
+                        });
+                        if (!outcome.ok) onNotify?.(outcome.message);
+                        else setPendingDangerOpenAtt(null);
+                      } finally {
+                        setDownloadingAttId(null);
+                      }
+                    }}
+                  >
+                    确认打开
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    onClick={() => setPendingDangerOpenAtt(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1258,8 +1501,12 @@ export function Reader({
 
       {!onRequestPreviewAttachment && supportsAttachmentDownload && !isSpam && !isUnknown && lightboxAttachment ? (
         <AttachmentLightbox
+          store={store}
           messageId={message.id}
           attachment={lightboxAttachment}
+          supportsNativeFileActions={supportsNativeFileActions}
+          hostTheme={hostTheme}
+          onNotify={onNotify}
           onClose={() => setLightboxAttachment(null)}
         />
       ) : null}

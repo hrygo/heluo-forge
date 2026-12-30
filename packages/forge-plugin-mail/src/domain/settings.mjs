@@ -6,10 +6,13 @@ import { MailError } from '../transport/error-map.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
+export const DEFAULT_AUTO_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
+
 export const DEFAULT_SETTINGS = Object.freeze({
   syncIntervalSec: 60,
   oabSyncIntervalSec: 21600,
   undoDelayMs: 4500,
+  autoDownloadMaxBytes: DEFAULT_AUTO_DOWNLOAD_MAX_BYTES,
   signatureText: '',
   internalDomains: Object.freeze([]),
   trustedImageSenders: Object.freeze([]),
@@ -19,9 +22,18 @@ const SETTING_BOUNDS = Object.freeze({
   syncIntervalSec: Object.freeze({ min: 15, max: 3600 }),
   oabSyncIntervalSec: Object.freeze({ min: 3600, max: 86400 }),
   undoDelayMs: Object.freeze({ min: 0, max: 10000 }),
+  autoDownloadMaxBytes: Object.freeze({ min: 0, max: 2 * 1024 * 1024 * 1024 }),
 });
 
-const ALLOWED_KEYS = new Set(['syncIntervalSec', 'oabSyncIntervalSec', 'undoDelayMs', 'signatureText', 'internalDomains', 'trustedImageSenders']);
+const ALLOWED_KEYS = new Set([
+  'syncIntervalSec',
+  'oabSyncIntervalSec',
+  'undoDelayMs',
+  'autoDownloadMaxBytes',
+  'signatureText',
+  'internalDomains',
+  'trustedImageSenders',
+]);
 const DOMAIN_SUFFIX_RE = /^[a-z0-9.-]+\.[a-z]{2,}$/u;
 const TRUSTED_SENDER_EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[a-z]{2,}$/u;
 
@@ -91,6 +103,7 @@ export function getSettings(db, accountId) {
     `SELECT sync_interval_sec AS syncIntervalSec,
             oab_sync_interval_sec AS oabSyncIntervalSec,
             undo_delay_ms AS undoDelayMs,
+            auto_download_max_bytes AS autoDownloadMaxBytes,
             signature_text AS signatureText,
             internal_domains_json AS internalDomainsJson,
             trusted_image_senders_json AS trustedImageSendersJson,
@@ -103,6 +116,7 @@ export function getSettings(db, accountId) {
       syncIntervalSec: DEFAULT_SETTINGS.syncIntervalSec,
       oabSyncIntervalSec: DEFAULT_SETTINGS.oabSyncIntervalSec,
       undoDelayMs: DEFAULT_SETTINGS.undoDelayMs,
+      autoDownloadMaxBytes: DEFAULT_SETTINGS.autoDownloadMaxBytes,
       signatureText: '',
       internalDomains: [],
       trustedImageSenders: [],
@@ -113,6 +127,9 @@ export function getSettings(db, accountId) {
     syncIntervalSec: Number(row.syncIntervalSec),
     oabSyncIntervalSec: Number(row.oabSyncIntervalSec),
     undoDelayMs: Number(row.undoDelayMs),
+    autoDownloadMaxBytes: row.autoDownloadMaxBytes !== null && row.autoDownloadMaxBytes !== undefined
+      ? Number(row.autoDownloadMaxBytes)
+      : DEFAULT_SETTINGS.autoDownloadMaxBytes,
     signatureText: String(row.signatureText ?? ''),
     internalDomains: parseStringArrayJson(row.internalDomainsJson),
     trustedImageSenders: parseStringArrayJson(row.trustedImageSendersJson),
@@ -143,6 +160,7 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
       syncIntervalSec: patch.syncIntervalSec ?? current.syncIntervalSec,
       oabSyncIntervalSec: patch.oabSyncIntervalSec ?? current.oabSyncIntervalSec,
       undoDelayMs: patch.undoDelayMs ?? current.undoDelayMs,
+      autoDownloadMaxBytes: patch.autoDownloadMaxBytes ?? current.autoDownloadMaxBytes,
       signatureText: patch.signatureText !== undefined ? normalizeSignature(patch.signatureText) : current.signatureText,
       internalDomains: patch.internalDomains !== undefined ? normalizeInternalDomains(patch.internalDomains) : current.internalDomains,
       trustedImageSenders: patch.trustedImageSenders !== undefined ? normalizeTrustedImageSenders(patch.trustedImageSenders) : current.trustedImageSenders,
@@ -150,12 +168,13 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
     db.prepare(
       `INSERT INTO mail_settings (
          account_id, sync_interval_sec, oab_sync_interval_sec, undo_delay_ms,
-         signature_text, internal_domains_json, trusted_image_senders_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         auto_download_max_bytes, signature_text, internal_domains_json, trusted_image_senders_json, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(account_id) DO UPDATE SET
          sync_interval_sec = excluded.sync_interval_sec,
          oab_sync_interval_sec = excluded.oab_sync_interval_sec,
          undo_delay_ms = excluded.undo_delay_ms,
+         auto_download_max_bytes = excluded.auto_download_max_bytes,
          signature_text = excluded.signature_text,
          internal_domains_json = ?,
          trusted_image_senders_json = ?,
@@ -165,6 +184,7 @@ export function updateSettings(db, { accountId, patch, nowIso = toIsoUtc() }) {
       next.syncIntervalSec,
       next.oabSyncIntervalSec,
       next.undoDelayMs,
+      next.autoDownloadMaxBytes,
       next.signatureText,
       JSON.stringify(next.internalDomains),
       JSON.stringify(next.trustedImageSenders),

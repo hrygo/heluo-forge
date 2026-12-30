@@ -16,14 +16,18 @@
  * - After interactive/silent auth returns a ticket, probes server mailbox email and
  *   refuses persistence + sends `clear-partition` on mismatch (`AUTH_ACCOUNT_MISMATCH`).
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { extractPlainTextFromHtml } from '../domain/html-sanitizer.mjs';
 import { PING_PAYLOAD } from './keepalive.mjs';
 
 export const COREMAIL_CHANNEL = 'heluo-coremail-auth';
 export const DEFAULT_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
-export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024 * 1024;
+export const MAX_TRS_PREFLIGHT_BYTES = 64 * 1024;
 export const DEFAULT_MAX_CONCURRENCY = 4;
 
 const SESSION_REJECTION_CODES = new Set(['FA_INVALID_SESSION', 'S_INVALID_SESSION', 'FA_UNAUTHORIZED', 'FA_NEED_LOGIN']);
@@ -362,6 +366,21 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, h
     if (!message || typeof message !== 'object' || message.channel !== COREMAIL_CHANNEL) return;
     const entry = pending.get(message.id);
     if (!entry) return;
+    if (message.type === 'stream-download-progress') {
+      if (typeof entry.onProgress === 'function') {
+        try {
+          entry.onProgress({
+            receivedBytes: Math.max(0, Number(message.receivedBytes ?? 0) || 0),
+            totalBytes: Number.isFinite(message.totalBytes) && message.totalBytes >= 0
+              ? Math.trunc(message.totalBytes)
+              : null,
+          });
+        } catch {
+          // Progress handlers must never break IPC resolution.
+        }
+      }
+      return;
+    }
     pending.delete(message.id);
     clearTimeout(entry.timer);
     entry.cleanup?.();
@@ -384,7 +403,15 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, h
     proc.on('disconnect', onDisconnect);
   }
 
-  function request(payload, { reqTimeoutMs = timeoutMs, unavailableCode = 'AUTH_UNAVAILABLE', timeoutCode = 'AUTH_TIMEOUT', abortCode = 'AUTH_CANCELLED', signal } = {}) {
+  function request(payload, {
+    reqTimeoutMs = timeoutMs,
+    unavailableCode = 'AUTH_UNAVAILABLE',
+    timeoutCode = 'AUTH_TIMEOUT',
+    abortCode = 'AUTH_CANCELLED',
+    abortType = null,
+    onProgress = null,
+    signal,
+  } = {}) {
     if (signal?.aborted) {
       return Promise.resolve({ ok: false, code: abortCode });
     }
@@ -393,40 +420,38 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, h
     }
     ensureAttached();
     const id = `cm_${randomUUID()}`;
+    const resolvedAbortType = abortType ?? (payload.type === 'http-request' ? 'http-abort' : (payload.type === 'stream-download' ? 'stream-download-abort' : null));
     return new Promise((resolve) => {
       const cleanup = () => {
         signal?.removeEventListener?.('abort', onAbort);
+      };
+      const sendAbort = () => {
+        if (resolvedAbortType && typeof proc?.send === 'function' && proc.connected !== false) {
+          try {
+            proc.send({ channel: COREMAIL_CHANNEL, id, type: resolvedAbortType });
+          } catch {
+            // Ignore abort send errors on closing IPC.
+          }
+        }
       };
       const onAbort = () => {
         if (!pending.delete(id)) return;
         clearTimeout(timer);
         cleanup();
-        if (payload.type === 'http-request' && typeof proc?.send === 'function' && proc.connected !== false) {
-          try {
-            proc.send({ channel: COREMAIL_CHANNEL, id, type: 'http-abort' });
-          } catch {
-            // Ignore abort send errors on closing IPC.
-          }
-        }
+        sendAbort();
         resolve({ ok: false, code: abortCode });
       };
       const timer = setTimeout(() => {
         if (!pending.delete(id)) return;
         cleanup();
-        if (payload.type === 'http-request' && typeof proc?.send === 'function' && proc.connected !== false) {
-          try {
-            proc.send({ channel: COREMAIL_CHANNEL, id, type: 'http-abort' });
-          } catch {
-            // Ignore abort send errors on timeout.
-          }
-        }
+        sendAbort();
         resolve({ ok: false, code: timeoutCode });
       }, reqTimeoutMs);
       timer.unref?.();
       if (signal) {
         signal.addEventListener('abort', onAbort, { once: true });
       }
-      pending.set(id, { resolve, timer, cleanup, disconnectCode: unavailableCode });
+      pending.set(id, { resolve, timer, cleanup, onProgress, disconnectCode: unavailableCode });
       try {
         proc.send({ ...payload, channel: COREMAIL_CHANNEL, id });
       } catch {
@@ -473,6 +498,58 @@ export function createCoremailIpcClient(proc = process, { timeoutMs = 310_000, h
         },
       );
     },
+    streamDownload({
+      accountHash,
+      url,
+      headers,
+      relTempPath,
+      stallTimeoutMs,
+      maxDurationMs,
+      maxResponseBytes,
+    }, { signal, onProgress } = {}) {
+      const effectiveTimeout = typeof maxDurationMs === 'number' && Number.isFinite(maxDurationMs) && maxDurationMs > 0
+        ? Math.min(Math.trunc(maxDurationMs) + 10_000, 65 * 60_000)
+        : 31 * 60_000;
+      return request(
+        {
+          type: 'stream-download',
+          accountHash,
+          url,
+          relTempPath,
+          ...(headers !== undefined ? { headers } : {}),
+          ...(stallTimeoutMs !== undefined ? { stallTimeoutMs } : {}),
+          ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
+          ...(maxResponseBytes !== undefined ? { maxResponseBytes } : {}),
+        },
+        {
+          reqTimeoutMs: effectiveTimeout,
+          unavailableCode: 'HTTP_UNAVAILABLE',
+          timeoutCode: 'HTTP_TIMEOUT',
+          abortCode: 'HTTP_ABORTED',
+          abortType: 'stream-download-abort',
+          onProgress,
+          signal,
+        },
+      );
+    },
+    fileAction({ accountHash, action, relPath, suggestedName, confirmDangerous }) {
+      return request(
+        {
+          type: 'file-action',
+          accountHash,
+          action,
+          relPath,
+          ...(typeof suggestedName === 'string' ? { suggestedName } : {}),
+          ...(confirmDangerous === true ? { confirmDangerous: true } : {}),
+        },
+        {
+          reqTimeoutMs: 120_000,
+          unavailableCode: 'FILE_UNAVAILABLE',
+          timeoutCode: 'FILE_ACTION_FAILED',
+          abortCode: 'FILE_ACTION_FAILED',
+        },
+      );
+    },
     dispose() {
       if (attached && typeof proc?.removeListener === 'function') {
         proc.removeListener('message', onMessage);
@@ -515,16 +592,24 @@ function normalizeInitHeaders(rawHeaders) {
   return undefined;
 }
 
-const BINARY_IPC_PATHS = new Set([
+const RETIRED_BINARY_IPC_PATHS = new Set([
   '/coremail/mbox-data',
-  '/coremail/viewDownloadFile.jsp',
   '/coremail/downloadFile.jsp',
 ]);
 
-function isBinaryIpcUrl(rawUrl) {
+function isTrsPreflightUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl));
-    if (BINARY_IPC_PATHS.has(parsed.pathname)) return true;
+    return parsed.pathname === '/coremail/viewDownloadFile.jsp';
+  } catch {
+    return false;
+  }
+}
+
+function isRetiredBinaryIpcUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl));
+    if (RETIRED_BINARY_IPC_PATHS.has(parsed.pathname)) return true;
     return parsed.pathname === '/coremail/s' && parsed.searchParams.get('func') === 'mbox:getMessageData';
   } catch {
     return false;
@@ -533,18 +618,24 @@ function isBinaryIpcUrl(rawUrl) {
 
 /**
  * Create a Fetch-compatible adapter that routes Coremail probe, JSON API, and
- * controlled binary attachment GET requests over `heluo-coremail-auth` IPC to
- * the Electron main process (`electron.net.request`).
+ * lightweight TRS preflight (`viewDownloadFile.jsp`) requests over
+ * `heluo-coremail-auth` IPC. Whole-body binary buffering is retired; binary
+ * attachments must stream directly to disk via `ipcClient.streamDownload`.
  */
 export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES } = {}) {
   const coremailIpcFetch = async function coremailIpcFetch(url, init = {}) {
     const method = String(init?.method ?? 'GET').toUpperCase();
-    const isBinary = method === 'GET' && isBinaryIpcUrl(url);
-    const kind = isBinary ? 'binary' : (method === 'GET' ? 'probe' : 'api');
+    if (method === 'GET' && isRetiredBinaryIpcUrl(url)) {
+      const err = new Error('Coremail binary buffering is retired; use streamDownload');
+      err.code = 'TRANSPORT_UNAVAILABLE';
+      throw err;
+    }
+    const isTrsPreflight = method === 'GET' && isTrsPreflightUrl(url);
+    const kind = isTrsPreflight ? 'trs-preflight' : (method === 'GET' ? 'probe' : 'api');
     const headers = kind === 'probe' ? undefined : normalizeInitHeaders(init?.headers);
     const body = kind === 'api' && typeof init?.body === 'string' ? init.body : undefined;
-    const reqMaxBytes = isBinary ? MAX_ATTACHMENT_BYTES : maxResponseBytes;
-    const reqTimeoutMs = isBinary ? 60_000 : undefined;
+    const reqMaxBytes = isTrsPreflight ? MAX_TRS_PREFLIGHT_BYTES : maxResponseBytes;
+    const reqTimeoutMs = isTrsPreflight ? 30_000 : undefined;
     const result = await ipcClient.httpRequest(
       {
         kind,
@@ -579,19 +670,6 @@ export function createCoremailIpcFetch(ipcClient, { maxResponseBytes = DEFAULT_M
         value: () => [...setCookies],
         configurable: true,
       });
-    }
-    if (isBinary) {
-      const buf = typeof result.bodyBase64 === 'string'
-        ? Buffer.from(result.bodyBase64, 'base64')
-        : Buffer.from(typeof result.bodyText === 'string' ? result.bodyText : '', 'utf8');
-      return {
-        status,
-        ok: status >= 200 && status < 300,
-        headers: respHeaders,
-        arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
-        text: async () => buf.toString('utf8'),
-        body: { cancel: async () => {} },
-      };
     }
     const bodyText = typeof result.bodyText === 'string' ? result.bodyText : '';
     return {
@@ -631,6 +709,7 @@ export function createHostCoremailTransport({
   supportsOab = false,
   supportsReadState = true,
   supportsAttachmentDownload = undefined,
+  supportsNativeFileActions = undefined,
   supportsRecall = true,
   onEvent = () => {},
   clock = () => Date.now(),
@@ -638,6 +717,9 @@ export function createHostCoremailTransport({
   const effectiveSupportsAttachmentDownload = typeof supportsAttachmentDownload === 'boolean'
     ? supportsAttachmentDownload
     : DEFAULT_SUPPORTS_BINARY;
+  const effectiveSupportsNativeFileActions = typeof supportsNativeFileActions === 'boolean'
+    ? supportsNativeFileActions
+    : Boolean(ipcClient && typeof ipcClient.fileAction === 'function');
   const baseUrl = String(config?.webmailUrl ?? '').replace(/\/+$/u, '');
   const allowedOrigin = new URL(baseUrl).origin;
   const emailDomain = String(config?.emailDomain ?? '').trim().toLowerCase();
@@ -1172,6 +1254,7 @@ export function createHostCoremailTransport({
         supportsOab,
         supportsReadState,
         supportsAttachmentDownload: effectiveSupportsAttachmentDownload,
+        supportsNativeFileActions: effectiveSupportsNativeFileActions,
         supportsRecall: Boolean(supportsRecall),
       });
     },
@@ -1389,80 +1472,266 @@ export function createHostCoremailTransport({
     },
 
     /**
-     * Bounded, origin-pinned binary attachment download supporting both regular/inline
-     * XT5 parts (`/coremail/mbox-data`) and TRS large attachments (`viewDownloadFile.jsp`
-     * -> `downloadFile.jsp`). Fails closed on non-binary IPC adapters or >25 MB payloads.
+     * Stream an attachment directly to disk (Electron main-process `streamDownload`
+     * IPC when available; Node streaming fallback for direct `fetchImpl` tests).
+     * Reuses `runWithSessionRecovery` (canonical ping + single fallback to
+     * `mbox:getMessageData` for non-TRS parts) and TRS two-step Cookie handoff.
      */
-    async downloadAttachment({ accountId, serverMid, attachmentId } = {}) {
+    async downloadAttachmentToFile({
+      accountId,
+      serverMid,
+      attachmentId,
+      destAccountDir,
+      relTempPath,
+      maxBytes = MAX_ATTACHMENT_BYTES,
+      priority = 'normal',
+      onProgress,
+      signal,
+    } = {}) {
       if (!effectiveSupportsAttachmentDownload) {
         throw Object.assign(new Error('attachment download unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
       }
       const normalizedMid = typeof serverMid === 'string' ? serverMid.trim() : '';
       const normalizedAtt = typeof attachmentId === 'string' ? attachmentId.trim() : '';
-      if (!normalizedMid || !normalizedAtt) {
+      if (!normalizedMid || !normalizedAtt || !destAccountDir || !relTempPath) {
         throw Object.assign(new Error('invalid attachment input'), { code: 'INVALID_INPUT' });
       }
+      if (signal?.aborted) {
+        throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+      }
+      const boundedMaxBytes = Math.min(
+        MAX_ATTACHMENT_BYTES,
+        Math.max(1024, Number.isFinite(maxBytes) ? Math.trunc(maxBytes) : MAX_ATTACHMENT_BYTES),
+      );
+      const destFilePath = join(destAccountDir, relTempPath);
+      const isTrs = normalizedAtt.startsWith('trs:');
 
-      const readBoundedBinary = async (response) => {
-        const reader = response.body?.getReader?.();
-        if (reader) {
-          const chunks = [];
-          let total = 0;
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
-            total += buf.byteLength;
-            if (total > MAX_ATTACHMENT_BYTES) {
-              await reader.cancel?.();
-              throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
-            }
-            chunks.push(buf);
+      const classifyStreamedHead = async ({ status, headers, bodyText, headBuffer, ctLower, cdLower }) => {
+        if (status >= 300 && status < 400) return { status: 'suspect-auth' };
+        if (status === 401 || status === 403) return { status: 'suspect-auth' };
+        const hasAttachmentDisposition = cdLower.includes('attachment') || cdLower.includes('filename=');
+        if (status === 202 || ctLower.includes('xml')) {
+          const errText = bodyText || headBuffer.toString('utf8');
+          await rm(destFilePath, { force: true }).catch(() => {});
+          return hasSessionRejectionCode(errText)
+            ? { status: 'suspect-auth' }
+            : { status: 'request-error' };
+        }
+        if (status !== 200) {
+          await rm(destFilePath, { force: true }).catch(() => {});
+          return { status: 'request-error' };
+        }
+        const headText = headBuffer.toString('utf8');
+        if (
+          ctLower.includes('text/x-json')
+          || (ctLower.includes('application/json') && !hasAttachmentDisposition)
+        ) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(headText);
+          } catch {
+            parsed = null;
           }
-          return Buffer.concat(chunks, total);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.code === 'string' && parsed.code !== 'S_OK') {
+            await rm(destFilePath, { force: true }).catch(() => {});
+            return SESSION_REJECTION_CODES.has(parsed.code)
+              ? { status: 'suspect-auth' }
+              : { status: 'request-error' };
+          }
         }
-        if (typeof response.arrayBuffer !== 'function') {
-          throw Object.assign(new Error('binary transport unsupported'), { code: 'TRANSPORT_UNAVAILABLE' });
+        if (ctLower.includes('text/html')) {
+          if (looksLikeLoginHtml(headText, ctLower)) {
+            await rm(destFilePath, { force: true }).catch(() => {});
+            return { status: 'suspect-auth' };
+          }
+          if (!hasAttachmentDisposition && !isTrs) {
+            await rm(destFilePath, { force: true }).catch(() => {});
+            return { status: 'suspect-auth' };
+          }
+          if (!hasAttachmentDisposition && isTrs) {
+            await rm(destFilePath, { force: true }).catch(() => {});
+            return { status: 'request-error' };
+          }
         }
-        const ab = await response.arrayBuffer();
-        if (ab.byteLength > MAX_ATTACHMENT_BYTES) {
-          throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
-        }
-        return Buffer.from(ab);
+        return null;
       };
 
-      const fetchBinaryOnce = async (targetUrl, headers, handleResponse) => {
+      const streamToTempOnce = async (session, targetUrl, headers) => {
         assertAllowedOrigin(targetUrl);
         return withSlot(async () => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 60_000);
-          timer.unref?.();
+          if (signal?.aborted) {
+            throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+          }
+          if (ipcClient && typeof ipcClient.streamDownload === 'function') {
+            let res;
+            try {
+              res = await ipcClient.streamDownload(
+                {
+                  accountHash: session.accountHash,
+                  url: targetUrl,
+                  headers,
+                  relTempPath,
+                  maxResponseBytes: boundedMaxBytes,
+                },
+                { signal, onProgress },
+              );
+            } catch (error) {
+              if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+              await rm(destFilePath, { force: true }).catch(() => {});
+              if (error?.code === 'HTTP_ABORTED' || signal?.aborted) {
+                throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+              }
+              return { status: 'request-error' };
+            }
+            if (!res?.ok) {
+              await rm(destFilePath, { force: true }).catch(() => {});
+              const code = typeof res?.code === 'string' ? res.code : 'HTTP_UNAVAILABLE';
+              if (code === 'HTTP_RESPONSE_TOO_LARGE') {
+                throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
+              }
+              if (code === 'HTTP_ABORTED' || signal?.aborted) {
+                throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+              }
+              return { status: 'request-error' };
+            }
+            const ct = String(res.headers?.['content-type'] ?? 'application/octet-stream');
+            const cd = String(res.headers?.['content-disposition'] ?? '');
+            const headBuffer = res.streamed === true && typeof res.headBase64 === 'string'
+              ? Buffer.from(res.headBase64, 'base64')
+              : Buffer.alloc(0);
+            const rejected = await classifyStreamedHead({
+              status: res.status,
+              headers: res.headers,
+              bodyText: typeof res.bodyText === 'string' ? res.bodyText : '',
+              headBuffer,
+              ctLower: ct.toLowerCase(),
+              cdLower: cd.toLowerCase(),
+            });
+            if (rejected) return rejected;
+            if (res.streamed !== true) {
+              await rm(destFilePath, { force: true }).catch(() => {});
+              return { status: 'request-error' };
+            }
+            return {
+              status: 'ok',
+              value: {
+                byteSize: Math.max(0, Number(res.byteSize ?? 0) || 0),
+                sha256: typeof res.sha256 === 'string' ? res.sha256 : '',
+                contentType: ct,
+                headBuffer,
+              },
+            };
+          }
+
+          // Node streaming fallback for direct `fetchImpl` tests (still streams to temp file).
+          let fh = null;
+          let created = false;
+          const cleanupTemp = async () => {
+            if (fh) {
+              await fh.close().catch(() => {});
+              fh = null;
+            }
+            if (created) {
+              created = false;
+              await rm(destFilePath, { force: true }).catch(() => {});
+            }
+          };
           try {
             const resp = await fetchImpl(targetUrl, {
               method: 'GET',
               redirect: 'manual',
               headers,
-              signal: controller.signal,
+              signal,
             });
-            return await handleResponse(resp);
+            const ct = String(resp.headers?.get?.('content-type') ?? 'application/octet-stream');
+            const cd = String(resp.headers?.get?.('content-disposition') ?? '');
+            const status = Number(resp.status ?? 0);
+            if (status >= 300 && status < 400) return { status: 'suspect-auth' };
+            if (status === 401 || status === 403) return { status: 'suspect-auth' };
+            if (status === 202 || ct.toLowerCase().includes('xml')) {
+              const errText = await readBoundedText(resp);
+              return hasSessionRejectionCode(errText) ? { status: 'suspect-auth' } : { status: 'request-error' };
+            }
+            if (status !== 200) return { status: 'request-error' };
+
+            await mkdir(dirname(destFilePath), { recursive: true });
+            fh = await open(destFilePath, 'wx', 0o600);
+            created = true;
+            const hash = createHash('sha256');
+            const headChunks = [];
+            let headBytes = 0;
+            let total = 0;
+            const writeChunk = async (buf) => {
+              total += buf.byteLength;
+              if (total > boundedMaxBytes) {
+                throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
+              }
+              hash.update(buf);
+              if (headBytes < 8192) {
+                const take = Math.min(buf.byteLength, 8192 - headBytes);
+                headChunks.push(Buffer.from(buf.subarray(0, take)));
+                headBytes += take;
+              }
+              let off = 0;
+              while (off < buf.byteLength) {
+                const { bytesWritten } = await fh.write(buf, off, buf.byteLength - off);
+                if (!bytesWritten) throw new Error('short write');
+                off += bytesWritten;
+              }
+              onProgress?.({ receivedBytes: total, totalBytes: null });
+            };
+            const reader = resp.body?.getReader?.();
+            if (reader) {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+                await writeChunk(buf);
+              }
+            } else if (typeof resp.arrayBuffer === 'function') {
+              const ab = await resp.arrayBuffer();
+              await writeChunk(Buffer.from(ab));
+            } else {
+              throw Object.assign(new Error('binary transport unsupported'), { code: 'TRANSPORT_UNAVAILABLE' });
+            }
+            await fh.close();
+            fh = null;
+            const headBuffer = Buffer.concat(headChunks, headBytes);
+            const rejected = await classifyStreamedHead({
+              status: 200,
+              headers: null,
+              bodyText: '',
+              headBuffer,
+              ctLower: ct.toLowerCase(),
+              cdLower: cd.toLowerCase(),
+            });
+            if (rejected) return rejected;
+            return {
+              status: 'ok',
+              value: {
+                byteSize: total,
+                sha256: `sha256:${hash.digest('hex')}`,
+                contentType: ct,
+                headBuffer,
+              },
+            };
           } catch (error) {
-            // P5: Keep programming defects visible; translate IPC size-limit rejections and
-            // treat remaining errors as network/timeout/IPC transport failures.
+            await cleanupTemp();
             if (error instanceof TypeError || error instanceof ReferenceError) throw error;
             if (error?.code === 'HTTP_RESPONSE_TOO_LARGE') {
               throw Object.assign(new Error('attachment too large'), { code: 'INVALID_INPUT' });
+            }
+            if (error?.code === 'HTTP_ABORTED' || error?.name === 'AbortError' || signal?.aborted) {
+              throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
             }
             if (error?.code === 'INVALID_INPUT' || error?.code === 'TRANSPORT_UNAVAILABLE' || error?.code === 'AUTH_ORIGIN_MISMATCH') {
               throw error;
             }
             return { status: 'request-error' };
-          } finally {
-            clearTimeout(timer);
           }
-        }, { priority: 'normal' });
+        }, { priority: priority === 'high' ? 'high' : 'normal' });
       };
 
-      const isTrs = normalizedAtt.startsWith('trs:');
       const runOnce = async (session, source = 'mbox-data') => {
         if (isTrs) {
           const params = new URLSearchParams(normalizedAtt.slice(4));
@@ -1472,13 +1741,19 @@ export function createHostCoremailTransport({
             throw Object.assign(new Error('invalid trs attachment id'), { code: 'INVALID_INPUT' });
           }
           const viewUrl = `${baseUrl}/coremail/viewDownloadFile.jsp?sid=${encodeURIComponent(session.sid)}&key=${encodeURIComponent(key)}&code=${encodeURIComponent(code)}&locale=zh_CN`;
-          const viewOutcome = await fetchBinaryOnce(
-            viewUrl,
-            {
-              cookie: session.cookieString,
-              referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
-            },
-            async (viewResp) => {
+          assertAllowedOrigin(viewUrl);
+          let viewOutcome;
+          try {
+            viewOutcome = await withSlot(async () => {
+              const viewResp = await fetchImpl(viewUrl, {
+                method: 'GET',
+                redirect: 'manual',
+                headers: {
+                  cookie: session.cookieString,
+                  referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+                },
+                signal,
+              });
               if (viewResp.status >= 300 && viewResp.status < 400) return { status: 'suspect-auth' };
               if (viewResp.status === 401 || viewResp.status === 403) return { status: 'suspect-auth' };
               if (!viewResp.ok) return { status: 'request-error' };
@@ -1490,89 +1765,29 @@ export function createHostCoremailTransport({
                 ? viewResp.headers.getSetCookie()
                 : [viewResp.headers?.get?.('set-cookie')].filter(Boolean);
               return { status: 'ok', combinedCookies: mergeCookieString(session.cookieString, setCookies) };
-            },
-          );
+            }, { priority: priority === 'high' ? 'high' : 'normal' });
+          } catch (error) {
+            if (error instanceof TypeError || error instanceof ReferenceError) throw error;
+            if (error?.code === 'HTTP_ABORTED' || error?.name === 'AbortError' || signal?.aborted) {
+              throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+            }
+            return { status: 'request-error' };
+          }
           if (viewOutcome.status !== 'ok') return viewOutcome;
-
           const dlUrl = `${baseUrl}/coremail/downloadFile.jsp?code=${encodeURIComponent(code)}&key=${encodeURIComponent(key)}&drct=`;
-          return fetchBinaryOnce(
-            dlUrl,
-            {
-              cookie: viewOutcome.combinedCookies,
-              referer: viewUrl,
-            },
-            async (dlResp) => {
-              if (dlResp.status >= 300 && dlResp.status < 400) return { status: 'suspect-auth' };
-              if (dlResp.status === 401 || dlResp.status === 403) return { status: 'suspect-auth' };
-              if (!dlResp.ok) return { status: 'request-error' };
-              const ct = String(dlResp.headers?.get?.('content-type') ?? 'application/octet-stream');
-              if (ct.toLowerCase().includes('text/html')) {
-                const html = await readBoundedText(dlResp);
-                return looksLikeLoginHtml(html, ct)
-                  ? { status: 'suspect-auth' }
-                  : { status: 'request-error' };
-              }
-              const buffer = await readBoundedBinary(dlResp);
-              return { status: 'ok', value: { buffer, contentType: ct, byteSize: buffer.byteLength } };
-            },
-          );
+          return streamToTempOnce(session, dlUrl, {
+            cookie: viewOutcome.combinedCookies,
+            referer: viewUrl,
+          });
         }
 
         const targetUrl = source === 'getMessageData'
           ? `${baseUrl}/coremail/s?func=mbox%3AgetMessageData&sid=${encodeURIComponent(session.sid)}&mid=${encodeURIComponent(normalizedMid)}&part=${encodeURIComponent(normalizedAtt)}`
           : `${baseUrl}/coremail/mbox-data?sid=${encodeURIComponent(session.sid)}&mid=${encodeURIComponent(normalizedMid)}&part=${encodeURIComponent(normalizedAtt)}`;
-        return fetchBinaryOnce(
-          targetUrl,
-          {
-            cookie: session.cookieString,
-            referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
-          },
-          async (resp) => {
-            if (resp.status >= 300 && resp.status < 400) return { status: 'suspect-auth' };
-            if (resp.status === 401 || resp.status === 403) return { status: 'suspect-auth' };
-            const ct = String(resp.headers?.get?.('content-type') ?? 'application/octet-stream');
-            const ctLower = ct.toLowerCase();
-            const cdLower = String(resp.headers?.get?.('content-disposition') ?? '').toLowerCase();
-            const hasAttachmentDisposition = cdLower.includes('attachment') || cdLower.includes('filename=');
-            if (resp.status === 202 || ctLower.includes('xml')) {
-              const errText = await readBoundedText(resp);
-              return hasSessionRejectionCode(errText)
-                ? { status: 'suspect-auth' }
-                : { status: 'request-error' };
-            }
-            if (!resp.ok) return { status: 'request-error' };
-            if (
-              ctLower.includes('text/x-json')
-              || (ctLower.includes('application/json') && !hasAttachmentDisposition)
-            ) {
-              const text = await readBoundedText(resp);
-              let parsed = null;
-              try {
-                parsed = JSON.parse(text);
-              } catch {
-                parsed = null;
-              }
-              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.code === 'string' && parsed.code !== 'S_OK') {
-                return SESSION_REJECTION_CODES.has(parsed.code)
-                  ? { status: 'suspect-auth' }
-                  : { status: 'request-error' };
-              }
-              const buffer = Buffer.from(text, 'utf8');
-              return { status: 'ok', value: { buffer, contentType: ct, byteSize: buffer.byteLength } };
-            }
-            if (ctLower.includes('text/html')) {
-              const html = await readBoundedText(resp);
-              if (looksLikeLoginHtml(html, ct)) return { status: 'suspect-auth' };
-              if (hasAttachmentDisposition) {
-                const buffer = Buffer.from(html, 'utf8');
-                return { status: 'ok', value: { buffer, contentType: ct, byteSize: buffer.byteLength } };
-              }
-              return { status: 'suspect-auth' };
-            }
-            const buffer = await readBoundedBinary(resp);
-            return { status: 'ok', value: { buffer, contentType: ct, byteSize: buffer.byteLength } };
-          },
-        );
+        return streamToTempOnce(session, targetUrl, {
+          cookie: session.cookieString,
+          referer: `${baseUrl}/coremail/XT5/index.jsp?sid=${encodeURIComponent(session.sid)}`,
+        });
       };
 
       return runWithSessionRecovery({
@@ -1585,6 +1800,47 @@ export function createHostCoremailTransport({
           return fb.status === 'ok' ? fb.value : undefined;
         },
       });
+    },
+
+    async performFileAction({ accountId, action, relPath, suggestedName, confirmDangerous = false } = {}) {
+      if (!effectiveSupportsNativeFileActions || !ipcClient || typeof ipcClient.fileAction !== 'function') {
+        return { ok: false, code: 'FILE_UNAVAILABLE' };
+      }
+      const session = resolveBoundSession({ accountId });
+      if (!session) {
+        return { ok: false, code: 'FILE_UNAVAILABLE' };
+      }
+      return ipcClient.fileAction({
+        accountHash: session.accountHash,
+        action,
+        relPath,
+        suggestedName,
+        confirmDangerous: confirmDangerous === true,
+      });
+    },
+
+    /**
+     * Compatibility helper delegating to `downloadAttachmentToFile` in an
+     * ephemeral temp directory. Production routes read strictly from
+     * `attachmentStore` local files.
+     */
+    async downloadAttachment({ accountId, serverMid, attachmentId } = {}) {
+      const tempDir = await mkdtemp(join(tmpdir(), 'fmail-compat-dl-'));
+      const relTempPath = '.tmp/compat.part';
+      try {
+        const result = await this.downloadAttachmentToFile({
+          accountId,
+          serverMid,
+          attachmentId,
+          destAccountDir: tempDir,
+          relTempPath,
+          maxBytes: 25 * 1024 * 1024,
+        });
+        const buffer = await readFile(join(tempDir, relTempPath));
+        return { buffer, contentType: result.contentType, byteSize: buffer.byteLength };
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      }
     },
 
     /**

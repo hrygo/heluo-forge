@@ -3,6 +3,7 @@ import { IconActivity, IconMail, IconShieldCheck, IconSliders, IconUsers } from 
 import {
   authCopyFor,
   type ContactBinding,
+  type MailAttachmentCacheStats,
   type MailSettings,
   type MailSharedStore,
 } from './types.ts';
@@ -28,12 +29,29 @@ const UNDO_PRESETS: Array<{ label: string; ms: number }> = [
   { label: '10 秒', ms: 10000 },
 ];
 
+const AUTO_DOWNLOAD_PRESETS: Array<{ label: string; bytes: number }> = [
+  { label: '仅点击时', bytes: 0 },
+  { label: '25 MB', bytes: 25 * 1024 * 1024 },
+  { label: '50 MB', bytes: 50 * 1024 * 1024 },
+  { label: '100 MB', bytes: 100 * 1024 * 1024 },
+  { label: '200 MB', bytes: 200 * 1024 * 1024 },
+];
+
+function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
   if (!saved) return false;
   const sameDomains = JSON.stringify(current.internalDomains ?? []) === JSON.stringify(saved.internalDomains ?? []);
   return Number(current.syncIntervalSec) !== Number(saved.syncIntervalSec)
     || Number(current.oabSyncIntervalSec) !== Number(saved.oabSyncIntervalSec)
     || Number(current.undoDelayMs) !== Number(saved.undoDelayMs)
+    || Number(current.autoDownloadMaxBytes ?? 50 * 1024 * 1024) !== Number(saved.autoDownloadMaxBytes ?? 50 * 1024 * 1024)
     || String(current.signatureText ?? '') !== String(saved.signatureText ?? '')
     || !sameDomains;
 }
@@ -70,10 +88,12 @@ export function Settings({ store }: SettingsProps) {
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
+    autoDownloadMaxBytes: 50 * 1024 * 1024,
     signatureText: '',
     internalDomains: [],
     updatedAt: null,
   });
+  const [cacheStats, setCacheStats] = React.useState<MailAttachmentCacheStats | null>(null);
   const [domainsText, setDomainsText] = React.useState('');
   const [savedSettings, setSavedSettings] = React.useState<MailSettings | null>(null);
   const [bindings, setBindings] = React.useState<ContactBinding[]>([]);
@@ -92,16 +112,16 @@ export function Settings({ store }: SettingsProps) {
   });
   const [newName, setNewName] = React.useState('');
   const [newEmail, setNewEmail] = React.useState('');
-  const inlineConfirm = useInlineConfirm<'reset_protected' | 'clear_trusted'>(6000);
+  const inlineConfirm = useInlineConfirm<'reset_protected' | 'clear_trusted' | 'clear_cache'>(6000);
   const [pendingDeleteBinding, setPendingDeleteBinding] = React.useState<string | null>(null);
   const [showCustomUndoMs, setShowCustomUndoMs] = React.useState(false);
-  const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings'; text: string; tone: 'ok' | 'error' } | null>(null);
+  const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache'; text: string; tone: 'ok' | 'error' } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
   const mountedRef = React.useRef(true);
 
-  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle', section?: 'settings' | 'protected' | 'trusted' | 'bindings') => {
+  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle', section?: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache') => {
     setNotice(message);
     setNoticeTone(tone);
     if (section && (tone === 'ok' || tone === 'error')) {
@@ -128,6 +148,7 @@ export function Settings({ store }: SettingsProps) {
   const supportsFolderRole = snap.bootstrap?.capabilities?.supportsFolderRole === true;
   const supportsSentLookup = snap.bootstrap?.capabilities?.supportsSentLookup === true;
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
+  const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
 
   useAuthorizingPolling(auth?.state, store);
@@ -136,12 +157,14 @@ export function Settings({ store }: SettingsProps) {
     if (!connected) return undefined;
     let cancelled = false;
     void (async () => {
-      const [sRes, bRes, pRes] = await Promise.all([
+      const [sRes, bRes, pRes, cRes] = await Promise.all([
         store.apiFetch<MailSettings>('/settings'),
         store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings'),
         store.apiFetch<{ status: string; version: number | null; recipients: string[]; available: boolean }>('/protected-recipients'),
+        store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats'),
       ]);
       if (cancelled) return;
+      if (cRes.ok) setCacheStats(cRes.data);
       if (sRes.ok) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
@@ -209,6 +232,7 @@ export function Settings({ store }: SettingsProps) {
           syncIntervalSec: Number(settings.syncIntervalSec),
           oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
           undoDelayMs: Number(settings.undoDelayMs),
+          autoDownloadMaxBytes: Number(settings.autoDownloadMaxBytes ?? 50 * 1024 * 1024),
           signatureText: String(settings.signatureText ?? ''),
           internalDomains: settings.internalDomains ?? [],
         }),
@@ -513,6 +537,28 @@ export function Settings({ store }: SettingsProps) {
               </div>
             </div>
 
+            <div className="fmail-settings-control-row">
+              <div className="fmail-settings-label-col">
+                <span className="fmail-settings-label">大附件自动下载上限</span>
+                <span className="fmail-settings-hint">不超过该上限的正常附件将在后台自动缓存到本机；超大附件始终在点击时下载</span>
+              </div>
+              <div className="fmail-settings-control-col">
+                <div className="fmail-preset-group" role="group" aria-label="大附件自动下载上限预设">
+                  {AUTO_DOWNLOAD_PRESETS.map((preset) => (
+                    <button
+                      key={preset.bytes}
+                      type="button"
+                      className="fmail-preset-btn"
+                      data-active={Number(settings.autoDownloadMaxBytes ?? 50 * 1024 * 1024) === preset.bytes ? 'true' : 'false'}
+                      onClick={() => setSettings((s) => ({ ...s, autoDownloadMaxBytes: preset.bytes }))}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             <div className="fmail-settings-control-row fmail-settings-row-stacked">
               <div className="fmail-settings-label-col">
                 <label htmlFor="fmail-signature" className="fmail-settings-label">个人邮件签名</label>
@@ -764,6 +810,65 @@ export function Settings({ store }: SettingsProps) {
               </div>
             ) : null}
           </section>
+
+          <section className="fmail-settings-card" aria-label="本地附件空间">
+            <div className="fmail-settings-card-head">
+              <div className="fmail-settings-label-col">
+                <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>本地附件空间</span></h3>
+                <span className="fmail-settings-hint">
+                  已缓存 {cacheStats?.fileCount ?? 0} 个附件，占用 {formatStorageBytes(cacheStats?.totalBytes ?? 0)} / {formatStorageBytes(cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024)}。超出配额会自动清理最久未访问的文件，活跃草稿引用不会清理。
+                </span>
+              </div>
+              {inlineConfirm.isArmed('clear_cache') ? (
+                <div className="fmail-settings-actions">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-variant="danger"
+                    disabled={busy}
+                    onClick={() => void runMutation(async () => {
+                      const res = await store.apiFetch<{ clearedCount: number; freedBytes: number; stats?: MailAttachmentCacheStats }>('/attachments/cache/clear', {
+                        method: 'POST',
+                        body: JSON.stringify({ confirm: true }),
+                      });
+                      if (!mountedRef.current) return;
+                      inlineConfirm.disarm();
+                      if (res.ok) {
+                        if (res.data.stats) setCacheStats(res.data.stats);
+                        showNotice(`已清理 ${res.data.clearedCount} 个本地附件`, 'ok', 'cache');
+                      } else {
+                        showNotice('清理本地附件失败，请稍后重试', 'error', 'cache');
+                      }
+                    })}
+                  >
+                    确认清理
+                  </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={busy}
+                    onClick={() => inlineConfirm.disarm()}
+                  >
+                    取消
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={busy || (cacheStats?.fileCount ?? 0) === 0}
+                  onClick={() => inlineConfirm.arm('clear_cache')}
+                >
+                  清理本地附件
+                </button>
+              )}
+            </div>
+            {cardNotice?.section === 'cache' ? (
+              <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+                {cardNotice.text}
+              </div>
+            ) : null}
+          </section>
         </>
       ) : null}
 
@@ -793,6 +898,10 @@ export function Settings({ store }: SettingsProps) {
           <div className="fmail-diag-row">
             <span>附件安全下载</span>
             <span>{supportsAttachmentDownload ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>本机文件操作</span>
+            <span>{supportsNativeFileActions ? '支持' : '未启用'}</span>
           </div>
           <div className="fmail-diag-row">
             <span>发后撤回</span>

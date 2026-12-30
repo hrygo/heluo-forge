@@ -649,3 +649,81 @@ export function sanitizeComposeHtml(rawHtml) {
     text: extractPlainTextFromHtml(html),
   };
 }
+
+const DOC_PREVIEW_ALLOWED_TAGS = new Set([
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  'p', 'br', 'hr', 'blockquote', 'pre', 'code',
+  'ul', 'ol', 'li',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'strong', 'b', 'em', 'i', 's', 'del', 'span', 'a',
+]);
+const DOC_PREVIEW_ALLOWED_CLASSES = new Set(['fmail-md-task', 'fmail-md-img-placeholder']);
+const DOC_PREVIEW_ALLOWED_ALIGNS = new Set(['left', 'center', 'right']);
+
+function sanitizeDocPreviewNodes(nodes) {
+  const out = [];
+  for (const node of nodes ?? []) {
+    if (!node) continue;
+    if (node.nodeName === '#text') {
+      out.push(makeText(String(node.value ?? '')));
+      continue;
+    }
+    if (String(node.nodeName ?? '').startsWith('#')) continue;
+    const tag = String(node.tagName ?? node.nodeName ?? '').toLowerCase();
+    // Explicitly drop `img` and all active/embedded subtrees for zero external network requests.
+    if (tag === 'img' || DROP_SUBTREE_TAGS.has(tag)) continue;
+    if (!DOC_PREVIEW_ALLOWED_TAGS.has(tag)) {
+      out.push(...sanitizeDocPreviewNodes(node.childNodes));
+      continue;
+    }
+    const attrs = [];
+    const classTokens = getAttr(node.attrs, 'class')
+      .split(/\s+/u)
+      .filter((tok) => DOC_PREVIEW_ALLOWED_CLASSES.has(tok));
+    if (classTokens.length > 0) {
+      attrs.push({ name: 'class', value: classTokens.join(' ') });
+    }
+    if (tag === 'a') {
+      const rawHref = sanitizeSafeAnchorHref(getAttr(node.attrs, 'href'));
+      // Document preview permits http/https links only (no mailto:, javascript:, or data:).
+      if (rawHref && (rawHref.startsWith('https://') || rawHref.startsWith('http://'))) {
+        attrs.push({ name: 'href', value: rawHref });
+        attrs.push({ name: 'target', value: '_blank' });
+        attrs.push({ name: 'rel', value: 'noopener noreferrer' });
+      }
+    } else if (tag === 'th' || tag === 'td') {
+      for (const spanAttr of ['colspan', 'rowspan']) {
+        const val = getAttr(node.attrs, spanAttr).trim();
+        if (/^\d{1,2}$/u.test(val)) attrs.push({ name: spanAttr, value: val });
+      }
+      const alignVal = getAttr(node.attrs, 'align').trim().toLowerCase();
+      if (DOC_PREVIEW_ALLOWED_ALIGNS.has(alignVal)) {
+        attrs.push({ name: 'align', value: alignVal });
+      }
+    } else if (tag === 'ol') {
+      const startVal = getAttr(node.attrs, 'start').trim();
+      if (/^\d{1,5}$/u.test(startVal)) attrs.push({ name: 'start', value: startVal });
+    }
+    if (tag === 'br' || tag === 'hr') {
+      out.push(makeElement(tag, attrs, []));
+      continue;
+    }
+    out.push(makeElement(tag, attrs, sanitizeDocPreviewNodes(node.childNodes)));
+  }
+  return out;
+}
+
+/**
+ * Sanitize structured document preview HTML (e.g., Markdown preview) via `parse5` AST traversal.
+ * Enforces zero scripts, zero inline styles, zero images, and `http:`/`https:` links only.
+ *
+ * @param {string} rawHtml
+ * @returns {string}
+ */
+export function sanitizeDocumentPreviewHtml(rawHtml) {
+  const input = typeof rawHtml === 'string' ? rawHtml : '';
+  if (input.trim() === '') return '';
+  const parsed = parse(input);
+  const safeNodes = sanitizeDocPreviewNodes(findBodyNodes(parsed));
+  return serialize({ nodeName: '#document-fragment', childNodes: safeNodes }).trim();
+}

@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040K |
 | 文档名称 | 模块 11：小原 Work 桌面壳融合登录、原生连接体验与会话保活设计（Stage 1 / M0） |
-| 版本 | V1.1.3 |
+| 版本 | V1.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -17,9 +17,9 @@
 | 确认日期 | 2026-12-25 |
 | 确认事项 | 确定采用随员工包交付（`HELUO_RELEASE_CONFIG` 存固定 `webmailUrl` 与 `emailDomain`）、`auth-frame` 壳内隔离登录窗（预填锁定用户名 + 官方页输密码与首登 2FA）、零密码留存 + 低频定期只读 `ping` 保活，以及方案 P2（壳取票 + Host 受控层经 `ctx.credentials` 持会话与发请求）；邮箱绑定取自 IAM UserInfo 的 `email` 映射，`principal.subject` 仅作主体标识（不假定其等于工号或邮箱 local-part） |
 | 适用范围 | `@heluo/forge-plugin-mail` 的 M0 桌面壳登录桥、企业配置契约与 M2 实网会话层 |
-| 最后更新 | 2026-12-28 |
+| 最后更新 | 2026-12-30 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 已实现 `services/forge-desktop` Coremail 隔离登录窗（`coremail-login.mjs`）、`heluo-coremail-auth` IPC 通道（`coremail-channel.mjs`）、`plugin.mail.*` 配置声明及 M2 方案 P2 `session-store`/`keepalive`/`host-coremail`；假 Electron 与模拟契约测试已通过，真实企业 IAM（`040K-Q3`）与 Coremail 实机保活（`040K-Q2`）待验。 |
+| 门禁 | 已实现 `services/forge-desktop` Coremail 隔离登录窗（`coremail-login.mjs`）、`heluo-coremail-auth` IPC 通道（`coremail-channel.mjs`）、主进程受控代理与流式下载（`coremail-http-proxy.mjs`：`stream-download`、`kind: 'trs-preflight'`、`kind: 'upload'`，退役 `kind: 'binary'`）、原生文件动作（`coremail-file-actions.mjs`）、`plugin.mail.*` 配置声明及 M2 方案 P2 `session-store`/`keepalive`/`host-coremail`；假 Electron 与模拟契约测试已通过，真实企业 IAM（`040K-Q3`）与 Coremail 实机保活（`040K-Q2`）待验。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[模块 6 安全、同步与传输](06-security-dlp-sync-and-verification.md)（`CORP-DSH-DESIGN-040F`）、[模块 8 Stage 1 实施合同](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[企业配置声明与读取机制](../../architecture/enterprise-config.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`），以及小原 Work 桌面壳既有 `auth-frame.mjs`、`iam-channel.mjs`、`@heluo/forge-plugin-wps` 独立注入范式与上游 Zy-Mail `v2.0.11` 的 `login-state.js`、`keepalive-runner.js`、`session-health.js`。
@@ -125,23 +125,32 @@ flowchart TD
 
 - **请求（Host → 桌面壳）**：
   - 认证控制：`{ channel: 'heluo-coremail-auth', type: 'authenticate' | 'abort' | 'clear-partition', id, mode?: 'silent' | 'interactive', accountHash, canonicalEmail }`；
-  - 受控 HTTP 代理（经桌面壳 Chromium 网络栈 `electron.net.request` 转发）：`{ channel: 'heluo-coremail-auth', type: 'http-request', id, kind: 'probe' | 'api' | 'binary', method, url, headers?, body?, timeoutMs?, maxResponseBytes? }` 与 `{ channel: 'heluo-coremail-auth', type: 'http-abort', id }`。
+  - 受控 HTTP 代理（经桌面壳 Chromium 网络栈 `electron.net.request` 转发）：`{ channel: 'heluo-coremail-auth', type: 'http-request', id, kind: 'probe' | 'api' | 'trs-preflight' | 'upload', method, url, headers?, body?, bodyBase64?, timeoutMs?, maxResponseBytes? }` 与 `{ channel: 'heluo-coremail-auth', type: 'http-abort', id }`（`kind: 'binary'` 全量 `base64` 缓冲已退役并返回 `HTTP_INVALID_REQUEST`）；
+  - 受控主进程流式附件下载（独立 `inFlightStreams` 池，`maxInFlightStreams = 4`）：`{ channel: 'heluo-coremail-auth', type: 'stream-download', id, url, headers?, targetTempPath, maxBytes?, stallTimeoutMs?, maxDurationMs? }` 与 `{ channel: 'heluo-coremail-auth', type: 'stream-download-abort', id }`；
+  - 受控系统原生文件动作：`{ channel: 'heluo-coremail-auth', type: 'file-action', id, action: 'open' | 'reveal' | 'save-as', accountHash, relativePath, suggestedFileName?, confirmDangerous? }`。
 - **响应（桌面壳 → Host）**：
   - 认证成功：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: true, sid, cookieString, auth, finalUrl }`；
   - 认证失败：`{ channel: 'heluo-coremail-auth', type: 'authenticate-result', id, ok: false, code }`，其中 `code` 闭集为 `AUTH_INTERACTIVE_REQUIRED`、`AUTH_CANCELLED`、`AUTH_TIMEOUT`、`AUTH_ORIGIN_MISMATCH`、`AUTH_NETWORK_UNREACHABLE`、`AUTH_UNAVAILABLE`、`AUTH_INVALID_REQUEST`；
-  - HTTP 代理响应：`{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: true, status, headers, bodyText?, bodyBase64?, setCookies?, redirectHops? }`（其中 `kind: 'binary'` 返回 `bodyBase64`、按需附带累积 `setCookies` 与实际跟跳数 `redirectHops`）或 `{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: false, code }`（仅限 `HTTP_*` 闭集错误码）。
+  - HTTP 代理响应：`{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: true, status, headers, bodyText?, setCookies?, redirectHops? }` 或 `{ channel: 'heluo-coremail-auth', type: 'http-request-result', id, ok: false, code }`（仅限 `HTTP_*` 闭集错误码）；
+  - 流式下载进度与结果：`{ channel: 'heluo-coremail-auth', type: 'stream-download-progress', id, downloadedBytes, totalBytes? }` 与 `{ channel: 'heluo-coremail-auth', type: 'stream-download-result', id, ok: true, status, headers, byteSize, sha256, headBase64, setCookies?, redirectHops? }`（失败返回 `ok: false, code`）；断连或重挂时同时中止 HTTP 与流式下载两个池；
+  - 原生文件动作结果：`{ channel: 'heluo-coremail-auth', type: 'file-action-result', id, ok: true, cancelled? }` 或 `{ channel: 'heluo-coremail-auth', type: 'file-action-result', id, ok: false, code }`（仅限 `FILE_*` 闭集错误码，永不返回宿主完整路径）。
 - **隔离硬约束**：消息仅走父子进程内部 IPC，绝不经由渲染进程、WebUI、回环 HTTP 或 `postMessage`；桌面壳对 `canonicalEmail` 校验域名后缀与 `plugin.mail.emailDomain` 一致，异常直接拒绝。
 
 ### 5.2 Host 会话持久化与受控传输边界
 
-- **受控 HTTP 代理白名单（`services/forge-desktop/src/coremail-http-proxy.mjs`）**：`kind: 'api'` 仅放行精确 HTTPS 同源、无片段、单值必选参数的三条 Coremail XT5 `POST` 端点：`/coremail/s/json`（须带单值非空 `func`）、`/coremail/XT5/jsp/readMessage.jsp`（须带单值非空 `sid`）与 `/coremail/common/mbox/compose.jsp`（须带单值非空 `sid` 且 `func=mbox:compose`），严格零跟跳；`kind: 'binary'` 仅放行四条 `GET` 端点：`/coremail/mbox-data`（`sid`/`mid`/`part`）、`/coremail/s`（`func=mbox:getMessageData` 且 `sid`/`mid`/`part`）、`/coremail/viewDownloadFile.jsp`（`sid`/`key`/`code`）与 `/coremail/downloadFile.jsp`（`key`/`code`），支持最多 `3` 跳同源非登录/非脚本路径重定向跟跳（拒绝 `;`、`//`、危险编码、`/coremail/s/*` 与非白名单 `*.jsp`）及按属性 `Set-Cookie` 合并回传，上限 `25 MB` / `60s` 并预检 `Content-Length`；其余一律返回 `HTTP_INVALID_REQUEST`。桌面壳控制器 `services/forge-desktop/src/shell/coremail-controller.mjs` 仅输出闭集 `func`、`redirectTarget`（绝不输出原始路径或 `;jsessionid`）与 `redirectHops` 脱敏日志。
+- **受控 HTTP 代理与主进程流式下载（`services/forge-desktop/src/coremail-http-proxy.mjs`）**：
+  - `kind: 'api'` 仅放行精确 HTTPS 同源、无片段、单值必选参数的三条 Coremail XT5 `POST` 端点：`/coremail/s/json`（须带单值非空 `func`）、`/coremail/XT5/jsp/readMessage.jsp`（须带单值非空 `sid`）与 `/coremail/common/mbox/compose.jsp`（须带单值非空 `sid` 且 `func=mbox:compose`），严格零跟跳；
+  - `kind: 'upload'` 仅放行带单值 `sid` 与 `composeId` 的 `POST /coremail/XT5/jsp/upload.jsp?func=directData`，强制 `multipart/form-data; boundary=...` 请求头、`bodyBase64` 解码上限 `26 MB`、严格零跟跳；
+  - `kind: 'trs-preflight'` 仅放行 `GET /coremail/viewDownloadFile.jsp`（`sid`/`key`/`code`），响应体上限 `64 KB` 文本，支持最多 `3` 跳同源非登录/非脚本路径重定向跟跳与 `Set-Cookie` 合并；`kind: 'binary'` 全量 `base64` 缓冲已退役并拒绝为 `HTTP_INVALID_REQUEST`；
+  - `executeCoremailStreamDownload` 放行受控附件下载 `GET` 端点（`/coremail/mbox-data`、`/coremail/s?func=mbox:getMessageData`、`/coremail/viewDownloadFile.jsp`、`/coremail/downloadFile.jsp`），支持最多 `3` 跳同源非登录/非脚本路径重定向跟跳（拒绝 `;`、`//`、危险编码、`/coremail/s/*` 与非白名单 `*.jsp`），直接以 `wx` `0o600` 流式写入目标临时文件（上限 `2 GB`、空闲 `stallTimeoutMs` 与总时长 `maxDurationMs` 双超时、增量计算 `sha256` 与 `8 KB` `headBase64` 魔数头部、节流回传 `onProgress`；非 200 不建文件，中止/异常/超限即关句柄并删除临时文件）。桌面壳控制器 `services/forge-desktop/src/shell/coremail-controller.mjs` 仅输出闭集 `func`（含 `jsp:upload`）、`redirectTarget`、`redirectHops` 与 `byteSize` 脱敏日志。
+- **受控原生文件动作（`services/forge-desktop/src/coremail-file-actions.mjs`）**：`resolveAnchoredAttachmentPath` 将目标路径严格锚定在 `<profileDir>/mail-attachments/acc_<accountHash>/` 下，阻断 `..`、`\`、绝对路径、控制字符并经 `lstat`+`realpath` 拦截符号链接；`open` 对 `DANGEROUS_OPEN_EXTENSIONS` 可执行/脚本扩展名强制要求 `confirmDangerous: true`；`reveal` 调用 `showItemInFolder`；`save-as` 调用 `showSaveDialog` + `copyFile` 且永不返回宿主 `filePath`。
 - **加密会话存储（`src/transport/session-store.mjs`）**：通过底座 `ctx.inject(['credentials'])` 对接 DSH 唯一权威凭据接口 `resolve(ref)`、`set(ref, value)` 与 `unset(ref)`，将 `{ version: 1, sid, cookieString, auth, canonicalEmail, updatedAt, ownerEmails? }` 序列化为单个非空 JSON 字符串（`ctx.credentials` 单引用只接受非空字符串），加密保存在按 `accountHash` 隔离的凭据引用 `mail_session_<accountHash>` 下；可选 `ownerEmails` 为 `1..16` 个规范化去重邮箱数组，缺失时保持向后兼容，非法值按 `schema-invalid` fail-closed 处理。缺失 `resolve`/`set` 接口、返回非字符串值、缺版本、未知版本、JSON 损坏或解密失败均 fail-closed 视为不可用，不自动清空已存凭据。**严禁写入插件业务 SQLite，严禁保存用户邮箱密码**。
 - **引用名不是访问控制**：`accountHash` 与引用名只做数据分区；同一 Host 进程的同权插件可通过共享 `ctx.credentials` 按引用名读取或覆盖该会话值。本设计保证 Client 渲染层、日志、审计、错误体与工具面不接触 `sid`/Cookie，不宣称对同权 Host 插件隔离；须在威胁模型中接受并复核该残余风险。
 - **邮箱归属反核（`verifyMailboxOwner`）**：Host 获取票据后调用 `user:getAttrs`，主请求体为 `{ attrIds: ['email'], optionalAttrIds: ['primary_email', 'dn_email', 'user_at_domain', 'mainEmail', 'primaryEmail'] }`；仅当响应为 `health-inconclusive` 时有界回退至 `{ attrIds: ['email'] }` 与 `{ optionalAttrIds: ['email', 'primary_email', 'dn_email', 'user_at_domain'] }`。归属判定遍历全部权威邮箱属性（`var.email`、`var.primary_email`、`var.dn_email`、`var.dnemail`、`var.user_at_domain`、`var.mainEmail`、`var.primaryEmail`、`data.email`），任意一项规范化后与 `canonicalEmail` 精确相等即通过（支持工号推导的 `canonicalEmail` 命中 Coremail 工号目录邮箱 `dn_email` 并与拼音主邮箱共存），并收集全部同域权威地址为 `ownerEmails` 供 `reply_all` 与联系人排序排除本人多地址及匹配部门，严禁采信 `alt_email` 等非权威外部邮箱属性。全部缺失或均不一致时一律返回 `AUTH_ACCOUNT_MISMATCH`、拒绝落盘并发送 `clear-partition`；脱敏诊断事件仅记录命中的字段名或已返回字段名列表，不记录任何邮箱地址或凭据。失败归类严格区分：`request-error` 映射 `AUTH_NETWORK_UNREACHABLE`，`api-rejected` 或 `health-inconclusive` 映射 `AUTH_UNAVAILABLE`。
 - **受控传输层与 XT5 协议适配（`src/transport/host-coremail.mjs`）**：
   - 所有 Coremail HTTP 请求统一在此发起，插件领域层、路由层、Client 渲染层、日志、审计与后续工具面严禁接触 `sid` 或 `cookieString`；
   - 强制锁死请求 Origin === `plugin.mail.webmailUrl` Origin；
-  - `probe`/`api` 严格禁止跟随 `3xx` 重定向；`binary` 仅在桌面代理内允许有界同源非登录/非脚本跟跳，遇 `suspect-auth` 时先经单飞 JSON `ping` 探活确认；仅 `AUTH_INTERACTIVE_REQUIRED` 触发 `SESSION_EXPIRED`，瞬时续期错误映射 `TRANSPORT_UNAVAILABLE` 且受连接代际保护避免反杀新会话；
+  - `probe`/`api`/`upload` 严格禁止跟随 `3xx` 重定向；`trs-preflight` 与 `stream-download` 仅在桌面代理内允许有界同源非登录/非脚本跟跳，遇 `suspect-auth` 时先经单飞 JSON `ping` 探活确认；仅 `AUTH_INTERACTIVE_REQUIRED` 触发 `SESSION_EXPIRED`，瞬时续期错误映射 `TRANSPORT_UNAVAILABLE` 且受连接代际保护避免反杀新会话；
   - 强制配置并发上限（控制面/RPC 高优调度、直接槽位交接）、请求超时与响应体字节上限；
   - 遇明确 `api-rejected` 时经单飞锁触发一次 `mode: 'silent'` 刷新，刷新成功则**仅对幂等只读请求**（含 `readMessage.jsp`）重放一次；
   - **目录、列表与正文协议**：`syncFolders` 递归展开 `children`（收件箱子夹继承 `inbox` 角色）并将病毒文件夹 `id: 6` 归类为 `spam`；`syncMessages` 传入 `summaryWindowSize: 50` 与完整查询字段，规范化解析 `"Name <email>"` 地址列表、裸 CST 时间戳（`+08:00` → ISO UTC）与白名单头；`readMessage` 走 `POST /coremail/XT5/jsp/readMessage.jsp` 表单协议，`GET /messages/:id` 对空缓存行懒加载并经 `parse5` 清洗 HTML、`extractPlainTextFromHtml` 提取纯文本后落库缓存；`sync-runner` 冲突更新补齐发件人/时间/地址/头字段而不覆盖已缓存正文；
@@ -171,9 +180,11 @@ flowchart TD
 | **M0** | `docs/contracts/release-config.schema.json` | Modify | 由 `node scripts/env-contract.mjs report` / `schema` 派生更新 |
 | **M0** | `scripts/lib/release-config.mjs`、`scripts/build-employee-package.mjs` | Modify | 注册 `mail` 命名空间与 `role: mail` 映射；增加 `mail` 段条件必填校验、统一配置 `config.mail` 与 manifest `configKeys` 组装 |
 | **M0** | `services/forge-desktop/src/coremail-login.mjs` | Create | 复用 `auth-frame.mjs` 实现交互首登（预填锁 `#uid` + 2FA + 勾选信任设备）与 30s 隐藏静默续期 |
-| **M0** | `services/forge-desktop/src/coremail-channel.mjs` | Create | 参照 `iam-channel.mjs` 实现 `heluo-coremail-auth` 私有父子进程 IPC 通道 |
+| **M0** | `services/forge-desktop/src/coremail-channel.mjs` | Create | 参照 `iam-channel.mjs` 实现 `heluo-coremail-auth` 私有父子进程 IPC 通道（含隔离 `inFlightStreams` 池与 `file-action`） |
+| **M0** | `services/forge-desktop/src/coremail-http-proxy.mjs` | Create | 实现 `probe`/`api`/`trs-preflight`/`upload` 受控代理与 `executeCoremailStreamDownload` 主进程流式落盘 |
+| **M0** | `services/forge-desktop/src/coremail-file-actions.mjs` | Create | 实现锚定目录校验、危险扩展名二次确认及 `open`/`reveal`/`save-as` 原生文件动作 |
 | **M0** | `services/forge-desktop/src/main.mjs` | Modify | 装配 `coremail-channel`、读取发布包统一配置的 `config.mail` 并在 IAM 登出或会话失效时熔断清理 |
-| **M0** | `services/forge-desktop/test/coremail-login.test.mjs`、`coremail-channel.test.mjs`、`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/build-employee-package/extensions-and-config.test.mjs` | Create/Modify | 覆盖 Origin 白名单、预填锁脚本边界、三条件完成判定、隐藏窗拦截、单飞锁与 IPC 闭集错误码；补 `mail` 配置登记、必填校验与统一配置组装正反用例 |
+| **M0** | `services/forge-desktop/test/coremail-login.test.mjs`、`coremail-channel.test.mjs`、`coremail-http-proxy.test.mjs`、`coremail-file-actions.test.mjs`、`tests/env-contract.test.mjs`、`tests/build-employee-package.test.mjs`、`tests/build-employee-package/extensions-and-config.test.mjs` | Create/Modify | 覆盖 Origin 白名单、预填锁脚本边界、三条件完成判定、隐藏窗拦截、单飞锁、IPC 闭集错误码、流式下载与取消/超限清理、原生文件动作安全锚定；补 `mail` 配置登记、必填校验与统一配置组装正反用例 |
 | **M2** | `packages/forge-plugin-mail/src/transport/session-store.mjs` | Create | 独立 `ctx.inject(['credentials'])` 加密持久化带版本的 JSON 会话字符串（零密码、零 SQLite） |
 | **M2** | `packages/forge-plugin-mail/src/transport/keepalive.mjs` | Create | 低频只读 `ping` 保活与三态严格分诊（默认 `900s`） |
 | **M2** | `packages/forge-plugin-mail/src/transport/host-coremail.mjs` | Create | 方案 P2 受控传输适配器（锁 Origin、禁 3xx、响应上限、单飞刷新、投递永不自动重投） |

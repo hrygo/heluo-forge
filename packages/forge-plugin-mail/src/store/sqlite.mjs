@@ -14,6 +14,7 @@ import {
   migrateV4ToV5,
   migrateV5ToV6,
   migrateV6ToV7,
+  migrateV7ToV8,
   SCHEMA_V1_DDL,
   SCHEMA_VERSION,
 } from './migrations.mjs';
@@ -27,6 +28,22 @@ export class MailStoreError extends Error {
 }
 
 const txDepthMap = new WeakMap();
+const dbAttachmentCleanupMap = new WeakMap();
+
+export function registerAccountAttachmentCleanup(db, fn) {
+  if (db && typeof fn === 'function') dbAttachmentCleanupMap.set(db, fn);
+}
+
+function runAccountAttachmentCleanup(db, accountId) {
+  const fn = dbAttachmentCleanupMap.get(db);
+  if (typeof fn === 'function') {
+    try {
+      fn(accountId);
+    } catch {
+      // Best-effort filesystem cleanup after DB state update.
+    }
+  }
+}
 
 /**
  * Format an epoch millisecond timestamp as fixed-width ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`).
@@ -145,13 +162,14 @@ export function migrateDatabase(db) {
       migrateV4ToV5(db);
       migrateV5ToV6(db);
       migrateV6ToV7(db);
+      migrateV7ToV8(db);
       ensureFtsTable(db);
       backfillFtsIfEmpty(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
     } else {
-      // Ensure idempotency even if called on an already migrated v7 DB.
+      // Ensure idempotency even if called on an already migrated v8 DB.
       db.exec(SCHEMA_V1_DDL);
       migrateV1ToV2(db);
       migrateV2ToV3(db);
@@ -159,6 +177,7 @@ export function migrateDatabase(db) {
       migrateV4ToV5(db);
       migrateV5ToV6(db);
       migrateV6ToV7(db);
+      migrateV7ToV8(db);
       ensureFtsTable(db);
       backfillFtsIfEmpty(db);
     }
@@ -230,25 +249,27 @@ export function ensureAccountBinding(db, { accountId, employeeScope, mailboxEmai
  * Soft-unbind an account without deleting historical mail/draft/evidence records.
  */
 export function softUnbindAccount(db, accountId, nowIso = toIsoUtc()) {
-  return withImmediateTransaction(db, () => {
+  const outcome = withImmediateTransaction(db, () => {
     const res = db.prepare(
       'UPDATE account_binding SET active = 0, unbound_at = ? WHERE account_id = ?',
     ).run(nowIso, accountId);
     return { updated: Number(res.changes ?? 0) > 0 };
   });
+  if (outcome.updated) runAccountAttachmentCleanup(db, accountId);
+  return outcome;
 }
 
 /**
- * Permanently purge one account's local rows in strict 14-step reverse-topological
+ * Permanently purge one account's local rows in strict reverse-topological
  * order inside one `BEGIN IMMEDIATE` transaction. Preserves `mail_audit_event`
  * unless `deleteAudit: true` is explicitly requested.
  */
 export function purgeAccountData(db, accountId, { deleteAudit = false } = {}) {
-  return withImmediateTransaction(db, () => {
-    const deleted = {};
+  const deleted = withImmediateTransaction(db, () => {
+    const counts = {};
     for (const table of ACCOUNT_PURGE_ORDER) {
       const res = db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(accountId);
-      deleted[table] = Number(res.changes ?? 0);
+      counts[table] = Number(res.changes ?? 0);
     }
     try {
       const ftsExists = db.prepare(
@@ -256,17 +277,19 @@ export function purgeAccountData(db, accountId, { deleteAudit = false } = {}) {
       ).get();
       if (ftsExists) {
         const res = db.prepare('DELETE FROM mail_message_fts WHERE account_id = ?').run(accountId);
-        deleted.mail_message_fts = Number(res.changes ?? 0);
+        counts.mail_message_fts = Number(res.changes ?? 0);
       }
     } catch {
       // Optional FTS table may be unavailable.
     }
     if (deleteAudit) {
       const res = db.prepare('DELETE FROM mail_audit_event WHERE account_id = ?').run(accountId);
-      deleted.mail_audit_event = Number(res.changes ?? 0);
+      counts.mail_audit_event = Number(res.changes ?? 0);
     }
-    return deleted;
+    return counts;
   });
+  runAccountAttachmentCleanup(db, accountId);
+  return deleted;
 }
 
 /**

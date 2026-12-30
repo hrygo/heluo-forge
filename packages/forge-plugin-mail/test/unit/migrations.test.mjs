@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { SCHEMA_V1_DDL, SCHEMA_VERSION, STAGE1_TABLES, STAGE2_4_TABLES, STAGE3_TABLES, STAGE5_TABLES, STAGE7_TABLES } from '../../src/store/migrations.mjs';
+import { SCHEMA_V1_DDL, SCHEMA_VERSION, STAGE1_TABLES, STAGE2_4_TABLES, STAGE3_TABLES, STAGE5_TABLES, STAGE7_TABLES, STAGE8_TABLES } from '../../src/store/migrations.mjs';
 import {
   closeMailDatabase,
   ensureAccountBinding,
@@ -13,14 +13,14 @@ import {
 
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
-test('M9-01: creates exact 28 STRICT tables, 20 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
+test('M9-01: creates exact 29 STRICT tables, 22 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
   const db = openMailDatabase(':memory:');
   try {
     const tables = db.prepare(
       "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'mail_message_fts%' ORDER BY name ASC",
     ).all();
-    const expectedTables = [...STAGE1_TABLES, ...STAGE3_TABLES, ...STAGE2_4_TABLES, ...STAGE5_TABLES, ...STAGE7_TABLES].sort();
-    assert.equal(tables.length, 28);
+    const expectedTables = [...STAGE1_TABLES, ...STAGE3_TABLES, ...STAGE2_4_TABLES, ...STAGE5_TABLES, ...STAGE7_TABLES, ...STAGE8_TABLES].sort();
+    assert.equal(tables.length, 29);
     assert.deepEqual(tables.map((t) => t.name).sort(), expectedTables);
     for (const table of tables) {
       assert.match(table.sql, /\bSTRICT\b/u, `${table.name} must be STRICT`);
@@ -29,7 +29,9 @@ test('M9-01: creates exact 28 STRICT tables, 20 indexes, optional FTS5 table, an
     const indexes = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC",
     ).all();
-    assert.equal(indexes.length, 20);
+    assert.equal(indexes.length, 22);
+    assert.ok(indexes.some((i) => i.name === 'idx_mail_att_cache_acct_status'));
+    assert.ok(indexes.some((i) => i.name === 'idx_mail_att_cache_acct_lru'));
     assert.ok(indexes.some((i) => i.name === 'mail_one_effective_job_per_draft'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_triage_acct_state_prio'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_todo_acct_status_due'));
@@ -45,7 +47,7 @@ test('M9-01: creates exact 28 STRICT tables, 20 indexes, optional FTS5 table, an
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 7);
+    assert.equal(SCHEMA_VERSION, 8);
 
     const draftCols = new Set(db.prepare('PRAGMA table_info(mail_draft)').all().map((c) => String(c.name)));
     assert.ok(draftCols.has('html_body'), 'mail_draft must include html_body');
@@ -54,6 +56,7 @@ test('M9-01: creates exact 28 STRICT tables, 20 indexes, optional FTS5 table, an
     assert.ok(folderCols.has('total_count'), 'mail_folder must include total_count');
     const settingsCols = new Set(db.prepare('PRAGMA table_info(mail_settings)').all().map((c) => String(c.name)));
     assert.ok(settingsCols.has('trusted_image_senders_json'), 'mail_settings must include trusted_image_senders_json');
+    assert.ok(settingsCols.has('auto_download_max_bytes'), 'mail_settings must include auto_download_max_bytes');
 
     // json_valid constraint rejects invalid JSON.
     ensureAccountBinding(db, {
@@ -74,7 +77,7 @@ test('M9-01: creates exact 28 STRICT tables, 20 indexes, optional FTS5 table, an
 test('M9-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '8' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '9' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -85,6 +88,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
   const db = openMailDatabase(':memory:');
   try {
     // Recreate a pure v1 schema database by dropping mail_message and re-running SCHEMA_V1_DDL.
+    db.exec('DROP TABLE IF EXISTS mail_attachment_cache');
     db.exec('DROP TABLE IF EXISTS mail_draft_attachment');
     db.exec('DROP TABLE mail_message');
     db.exec(SCHEMA_V1_DDL);
@@ -112,7 +116,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 7);
+    assert.equal(migrateDatabase(db), 8);
     const row = db.prepare(
       'SELECT subject, has_attachment, attachments_json FROM mail_message WHERE message_id = ?',
     ).get('m_v1');
@@ -126,7 +130,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
     assert.throws(() => {
       db.prepare("UPDATE mail_message SET attachments_json = 'invalid-json' WHERE message_id = 'm_v1'").run();
     });
-    assert.equal(migrateDatabase(db), 7);
+    assert.equal(migrateDatabase(db), 8);
   } finally {
     closeMailDatabase(db);
   }

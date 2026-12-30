@@ -14,7 +14,7 @@ import { MailError } from './transport/error-map.mjs';
 
 const VALID_FOLDER_ROLES = new Set(['inbox', 'sent', 'archive', 'spam', 'other', 'unknown']);
 
-export function createSyncRunner({ db, getTransport, getMailConfig = null, clock = () => Date.now() }) {
+export function createSyncRunner({ db, getTransport, getMailConfig = null, attachmentStore = null, clock = () => Date.now() }) {
   const syncInFlightByAccount = new Set();
 
   async function syncAccountMailbox({ accountId, folderId = null, cursor = null }) {
@@ -74,7 +74,8 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
         }
       }
 
-      return withImmediateTransaction(db, () => {
+      const syncedCleanAttachments = [];
+      const result = withImmediateTransaction(db, () => {
         if (fetchedFolders.length > 0) {
           const existingCursorStmt = db.prepare(
             'SELECT sync_cursor AS syncCursor FROM mail_folder WHERE account_id = ? AND folder_id = ?',
@@ -279,6 +280,9 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
             snippet: String(msg.snippet ?? '').slice(0, 240),
             body_text: typeof msg.bodyText === 'string' ? msg.bodyText : '',
           });
+          if (spam.spamState === 'clean' && attachmentsArr.length > 0) {
+            syncedCleanAttachments.push({ messageId, spamState: spam.spamState, attachments: attachmentsArr });
+          }
         }
 
         // Backfill inbox unread_count only when server omitted it and the full inbox is cached locally.
@@ -327,6 +331,12 @@ export function createSyncRunner({ db, getTransport, getMailConfig = null, clock
           updatedAt: nowIso,
         };
       });
+      if (attachmentStore && syncedCleanAttachments.length > 0) {
+        for (const item of syncedCleanAttachments) {
+          attachmentStore.scheduleRegisterMessageAttachments({ accountId, ...item });
+        }
+      }
+      return result;
     } finally {
       syncInFlightByAccount.delete(accountId);
     }
