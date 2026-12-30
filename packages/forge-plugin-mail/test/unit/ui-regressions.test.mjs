@@ -5416,7 +5416,7 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
       await settle();
     });
     assert.equal(buttonByText(renderer, '规划今天').props['aria-selected'], true);
-    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-schedule-guide' })).includes('暂不支持自动定时调度'));
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-schedule-guide' })).includes('当前环境未开启自动定时时'));
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-briefing-capacity' })).includes('今日已承载 1 / 5'));
     await act(async () => { buttonByText(renderer, '+ 加入今天').props.onClick(); });
     await act(async () => { await settle(); });
