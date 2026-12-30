@@ -6,6 +6,7 @@ export const MAIL_COMMAND_NAME = 'mail';
 export interface MailCommandOption {
   id: string;
   label: string;
+  badge?: string;
   detail?: string;
   group?: { name: string; label: string };
   active?: boolean;
@@ -25,25 +26,25 @@ const QUICK_ACTIONS: readonly QuickActionDef[] = [
   {
     id: 'action:briefing',
     label: '生成今日晨报摘要',
-    detail: '打开今日晨报抽屉查看风险与待跟进事项',
+    detail: '汇总近 24 小时紧急与重要来信',
     nav: { view: 'today', openBriefing: true },
   },
   {
     id: 'action:today',
     label: '查看今日聚焦',
-    detail: '集中处理今日重点来信与截止事项',
+    detail: '梳理今日到期与待处理重点',
     nav: { view: 'today', todaySubTab: 'today' },
   },
   {
     id: 'action:waiting',
     label: '核对外发派单回执',
-    detail: '查看等待回复的跟进记录',
+    detail: '检查等待他人确认的邮件回执',
     nav: { view: 'today', todaySubTab: 'waiting' },
   },
   {
     id: 'action:workbench',
     label: '打开小原邮件工作台',
-    detail: '进入完整收件箱与邮件工作台',
+    detail: '切换至完整收发箱视图',
     nav: { view: 'mail' },
   },
 ];
@@ -52,6 +53,21 @@ function plainPriority(priority: QuickSummaryItem['priority']): string {
   if (priority === 'P0') return '紧急';
   if (priority === 'P1') return '重要';
   return '';
+}
+
+function formatShortTime(iso: string | undefined): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const dt = new Date(ts);
+  const now = new Date();
+  const sameDay = dt.getFullYear() === now.getFullYear()
+    && dt.getMonth() === now.getMonth()
+    && dt.getDate() === now.getDate();
+  if (sameDay) {
+    return dt.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+  return `${String(dt.getMonth() + 1).padStart(2, '0')}/${String(dt.getDate()).padStart(2, '0')}`;
 }
 
 /**
@@ -112,11 +128,13 @@ export function createMailCommandContribution({
               const optionId = `msg:${item.id}`;
               messageMap.set(optionId, { id: item.id, ...(item.folderId ? { folderId: item.folderId } : {}) });
               const sender = item.from?.name || item.from?.email || '未知发件人';
-              const prio = plainPriority(item.priority);
-              const detail = [prio, sender].filter(Boolean).join(' · ');
+              const time = formatShortTime(item.receivedAt);
+              const badge = plainPriority(item.priority);
+              const detail = [sender, time].filter(Boolean).join(' · ');
               options.push({
                 id: optionId,
                 label: item.subject || '（无主题）',
+                ...(badge ? { badge } : {}),
                 ...(detail ? { detail } : {}),
                 group: PRIORITY_GROUP,
               });
@@ -134,7 +152,10 @@ export function createMailCommandContribution({
         }
         return options;
       },
-      async onSelect(option: MailCommandOption | null | undefined): Promise<void> {
+      async onSelect(
+        option: MailCommandOption | null | undefined,
+        session?: { sessionId?: string } | null,
+      ): Promise<void> {
         if (!option || typeof option.id !== 'string' || !canUse()) return;
         const msgTarget = messageMap.get(option.id);
         if (msgTarget) {
@@ -142,7 +163,7 @@ export function createMailCommandContribution({
             mode: 'read',
             messageId: msgTarget.id,
             ...(msgTarget.folderId ? { folderId: msgTarget.folderId } : {}),
-          });
+          }, session?.sessionId ?? null);
           return;
         }
         const nav = actionMap.get(option.id);

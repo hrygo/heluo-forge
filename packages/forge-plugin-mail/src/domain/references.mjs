@@ -398,7 +398,9 @@ export async function serializeMailReference({
     ruleSetVersion: egress.ruleSetVersion ?? null,
   });
 
-  const formattedText = `${kindHeader}\n${egress.text}${egress.truncated ? '\n（内容已按安全预算截断）' : ''}`;
+  const wireTitle = title.replace(/[\r\n]+/gu, ' ').replace(/\[/gu, '(').replace(/\]/gu, ')').trim().slice(0, 120) || '小原邮件引用';
+  const safeBody = String(egress.text ?? '').replace(/\[\/forge-mail\]/giu, '[/forge-mail ]');
+  const formattedText = `@[${wireTitle}](${parsed.ref})\n${kindHeader}\n${safeBody}${egress.truncated ? '\n（内容已按安全预算截断）' : ''}\n[/forge-mail]`;
   return {
     ref: parsed.ref,
     kind: parsed.kind,

@@ -48,6 +48,11 @@ import {
   type HostShortcutsService,
 } from './ui/native-shortcuts.ts';
 import { createMailReferenceTriggerSource, MAIL_TRIGGER_SOURCE_NAME } from './ui/native-triggers.ts';
+import {
+  MAIL_USER_TEXT_RULE_ID,
+  MailUserTextReference,
+  mailReferenceUserTextRule,
+} from './ui/MailUserTextReference.tsx';
 import { QuickOverlay } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
 import { RecallModal } from './ui/RecallModal.tsx';
@@ -86,7 +91,7 @@ export const MAIN_PANEL_KEY = 'forge-mail';
 export const SETTINGS_SECTION_ORDER = 58;
 export const SIDEBAR_ENTRY_ORDER = 30;
 export const COMPOSER_CAPSULE_ORDER = 25;
-export const INPUT_DOCK_ORDER = 25;
+export const INPUT_DOCK_ORDER = 10;
 export const COMPOSER_DOCK_ORDER = 28;
 export const HEADER_UTILITY_ORDER = 20;
 export const ASSISTANT_ACTIONS_ORDER = 30;
@@ -1342,6 +1347,7 @@ export function apply(ctx: SlotContext): void {
   const runtimeAuthTurnDefinition = createMailAuthTurnDefinition(scheduleToolRefresh);
   const mailTriggerSource = createMailReferenceTriggerSource({
     store,
+    icon: MailIcon,
     isAvailable: () => mounted && !disposed,
   });
   const mailCommandContribution = createMailCommandContribution({
@@ -1597,13 +1603,24 @@ export function apply(ctx: SlotContext): void {
         const uiConv = (scope as unknown as {
           uiConversation?: {
             events?: { register?: (def: unknown) => unknown };
+            userText?: { register?: (rule: unknown) => (() => void) | void };
             binding?: (sid: string) => { target?: (name: string) => { getSnapshot?: () => unknown } | null | undefined } | null | undefined;
           };
         })?.uiConversation ?? null;
         uiConversationRef = uiConv;
+        let disposeUserText: (() => void) | null = null;
+        if (typeof uiConv?.userText?.register === 'function') {
+          try {
+            const ret = uiConv.userText.register(mailReferenceUserTextRule);
+            if (typeof ret === 'function') disposeUserText = ret;
+          } catch {
+            // Optional userText registry rejected duplicate or unsupported rule.
+          }
+        }
         const events = uiConv?.events;
         if (!events || typeof events.register !== 'function') {
           return () => {
+            if (disposeUserText) disposeUserText();
             if (uiConversationRef === uiConv) uiConversationRef = null;
           };
         }
@@ -1613,6 +1630,7 @@ export function apply(ctx: SlotContext): void {
         return () => {
           uiConversationReady = false;
           syncChatTurnTailReady();
+          if (disposeUserText) disposeUserText();
           if (uiConversationRef === uiConv) uiConversationRef = null;
           if (typeof disposeNode === 'function') (disposeNode as () => void)();
         };
@@ -1842,6 +1860,25 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
+  function UserTextRefEntry(props: {
+    sessionId?: string | null;
+    node?: { data?: { ref?: string; kind?: 'msg' | 'todo' | 'knowledge'; targetId?: string; label?: string } };
+    raw?: string;
+    interactive?: boolean;
+  }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件引用' },
+      React.createElement(MailUserTextReference, {
+        store,
+        sessionId: props?.sessionId ?? null,
+        node: props?.node,
+        raw: props?.raw,
+        interactive: props?.interactive,
+      }),
+    );
+  }
+
   function CompanionHeaderUtilityEntry(props: { sessionId?: string | null }) {
     return React.createElement(
       PluginErrorBoundary,
@@ -1972,6 +2009,13 @@ export function apply(ctx: SlotContext): void {
       name: MAIL_REF_ICON_SLOT,
       key: MAIL_TRIGGER_SOURCE_NAME,
     }, MailRefIconEntry), true);
+
+    injectSlot('conversation.user.text.node', () => ctx.slots!.register({
+      name: 'conversation.user.text.node',
+      key: MAIL_USER_TEXT_RULE_ID,
+      priority: 100,
+      inject: (sessionId: string) => ({ sessionId }),
+    } as SlotRegistrationOptions, UserTextRefEntry), true);
 
     injectSlot('conversation.session.header.utilities', () => ctx.slots!.register({
       name: 'conversation.session.header.utilities',
@@ -2199,9 +2243,11 @@ export {
   MailList,
   MailRightPane,
   MailToolViewCard,
+  MailUserTextReference,
   MAIL_COMMAND_NAME,
   MAIL_MESSAGE_MENU_TARGET,
   MAIL_TRIGGER_SOURCE_NAME,
+  MAIL_USER_TEXT_RULE_ID,
   QuickOverlay,
   Reader,
   RecallModal,
@@ -2214,6 +2260,7 @@ export {
   createMailCommandContribution,
   createMailReferenceTriggerSource,
   mailAuthTurnDefinition,
+  mailReferenceUserTextRule,
   readMailShortcutCatalog,
   useAnimatedPresence,
   useFixedPopoverStyle,

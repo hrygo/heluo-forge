@@ -700,8 +700,8 @@ export interface MailSharedStore {
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
-  openRightPane?(target: RightPaneTarget): boolean;
-  toggleRightPane?(): boolean;
+  openRightPane?(target: RightPaneTarget, sessionId?: string | null): boolean;
+  toggleRightPane?(sessionId?: string | null): boolean;
   setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
   clearLinkedContext?(): void;
   setGlobalToastMounted?(mounted: boolean): void;

@@ -183,9 +183,12 @@ test('native @ trigger source searches clean refs, uses appearance=file, opens t
   let triggerDisposed = false;
   let registeredCmd = null;
   let cmdDisposed = false;
+  let registeredUserTextRule = null;
+  let userTextRuleDisposed = false;
   const declaredSlots = new Set([
     'sidebar.panellist', 'main', 'settings.section',
     'conversation.input.dock', 'conversation.composer.dock', 'conversation.input.reference.icon',
+    'conversation.user.text.node',
   ]);
   const slotRegs = [];
   let cleanup = null;
@@ -218,6 +221,19 @@ test('native @ trigger source searches clean refs, uses appearance=file, opens t
         });
         return ret;
       }
+      if (names.length === 1 && names[0] === 'uiConversation') {
+        return cb({
+          uiConversation: {
+            userText: {
+              register(rule) {
+                registeredUserTextRule = rule;
+                return () => { userTextRuleDisposed = true; };
+              },
+            },
+            events: { register: () => () => {} },
+          },
+        });
+      }
       return undefined;
     },
     slots: {
@@ -242,15 +258,21 @@ test('native @ trigger source searches clean refs, uses appearance=file, opens t
   assert.ok(registeredSource, 'inputTriggers source must register once mounted');
   assert.equal(registeredSource.name, 'forge-mail');
   assert.equal(registeredSource.trigger, '@');
+  assert.equal(registeredSource.order, 2);
+  assert.equal(registeredSource.showGroupTitle, false);
   assert.ok(registeredCmd, 'commandUi /mail must register once mounted');
   assert.equal(registeredCmd.name, 'mail');
   assert.equal(registeredCmd.ui.kind, 'popupSelect');
-  assert.ok(slotRegs.some((r) => r.name === 'conversation.input.dock' && r.order === 25));
+  assert.ok(registeredUserTextRule, 'userText folding rule must register');
+  assert.equal(registeredUserTextRule.id, 'forge-mail-ref');
+  assert.ok(slotRegs.some((r) => r.name === 'conversation.input.dock' && r.order === 10));
   assert.ok(slotRegs.some((r) => r.name === 'conversation.input.reference.icon' && r.key === 'forge-mail'));
+  assert.ok(slotRegs.some((r) => r.name === 'conversation.user.text.node' && r.key === 'forge-mail-ref' && r.priority === 100));
 
   cleanup();
   assert.equal(triggerDisposed, true);
   assert.equal(cmdDisposed, true);
+  assert.equal(userTextRuleDisposed, true);
   assert.ok(slotRegs.every((r) => r.released));
 });
 
@@ -439,11 +461,33 @@ test('trigger codec serialize throws plain Chinese copy on DLP block; /mail popu
   await new Promise((r) => setTimeout(r, 30));
 
   const candidates = await liveSrc.candidates({ sessionId: 's1' }, { query: '预算', quoted: false });
-  assert.equal(candidates.length, 1);
-  assert.equal(candidates[0].name, 'forge-mail:msg:m-1');
-  const picked = liveSrc.onPick({ candidate: candidates[0] });
+  assert.equal(candidates.length, 2, 'flat query returns matched item plus drillable directory entry');
+  assert.equal(candidates[0].name, '季度预算复核');
+  assert.equal(candidates[0].label, undefined, 'must omit label so host MenuView never leaks internal ref as itemAlias');
+  assert.equal(candidates[0].section, '小原邮件');
+  assert.equal(candidates[0].name.includes('forge-mail:'), false);
+  assert.equal(candidates[1].drill, true);
+  assert.match(candidates[1].name, /按目录浏览/);
+
+  const drillResult = liveSrc.onPick({ candidate: candidates[1], action: 'drill' });
+  assert.deepEqual(JSON.parse(JSON.stringify(drillResult)), { text: '@mail/', continue: true });
+
+  const rootCrumbs = liveSrc.header({ sessionId: 's1' }, { query: 'mail/', drilled: true });
+  assert.equal(rootCrumbs.length, 1);
+  assert.equal(rootCrumbs[0].label, '小原邮件');
+
+  const rootDirs = await liveSrc.candidates({ sessionId: 's1' }, { query: 'mail/', drilled: true });
+  assert.equal(rootDirs.length, 3);
+  assert.equal(rootDirs.every((d) => d.drill === true), true);
+
+  const subCrumbs = liveSrc.header({ sessionId: 's1' }, { query: 'mail/inbox/', drilled: true });
+  assert.equal(subCrumbs.length, 2);
+  assert.equal(subCrumbs[1].label, '收件箱');
+
+  const picked = liveSrc.onPick({ candidate: candidates[0], action: 'pick' });
   assert.equal(picked.insert.appearance, 'file');
   assert.equal(picked.insert.source, 'forge-mail');
+  assert.equal(picked.insert.ref, 'forge-mail:msg:m-1');
   assert.equal(liveSrc.codec.clipboardText('forge-mail:msg:m-1'), '邮件：季度预算复核');
   assert.equal(await liveSrc.codec.serialize('forge-mail:msg:m-1'), '[引用邮件]\n季度预算复核');
 
@@ -457,12 +501,41 @@ test('trigger codec serialize throws plain Chinese copy on DLP block; /mail popu
     },
   );
 
-  // /mail popupSelect returns 2 groups with plain-language priority label (no P0)
+  // /mail popupSelect returns 2 groups with native badge + plain-language labels (no P0)
   const opts = await liveCmd.ui.options({ sessionId: 's1' });
   assert.equal(opts.length, 5);
   assert.equal(opts[0].group.name, 'priority');
-  assert.match(opts[0].detail, /紧急/);
+  assert.equal(opts[0].badge, '紧急');
+  assert.match(opts[0].detail, /张三/);
   assert.doesNotMatch(opts[0].detail, /P0/);
   assert.equal(opts.slice(1).every((o) => o.group.name === 'actions'), true);
   assert.ok(calls.api.length >= 3);
+});
+
+test('mailReferenceUserTextRule folds serialized mail references and MailUserTextReference opens right pane for session', () => {
+  const { react } = fakeReact();
+  const mod = loadClientModule(react);
+  const sample = '请比对 @[生产网关 TLS 证书续签](forge-mail:msg:m_42)\n[引用邮件]\n周四 18:00 到期\n[/forge-mail] 的切换窗口。';
+  const hit = mod.mailReferenceUserTextRule.match(sample, 0);
+  assert.ok(hit);
+  assert.equal(hit.id, 'forge-mail-ref');
+  assert.equal(hit.data.kind, 'msg');
+  assert.equal(hit.data.targetId, 'm_42');
+  assert.equal(hit.data.label, '生产网关 TLS 证书续签');
+  assert.equal(sample.slice(hit.end), ' 的切换窗口。');
+
+  const opened = [];
+  const store = {
+    openRightPane: (target, sid) => {
+      opened.push({ target, sid });
+      return true;
+    },
+  };
+  const btn = mod.MailUserTextReference({ store, sessionId: 'sid-7', node: { data: hit.data }, raw: sample.slice(hit.start, hit.end), interactive: true });
+  assert.equal(btn.type, 'button');
+  btn.props.onClick();
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [{ target: { mode: 'read', messageId: 'm_42' }, sid: 'sid-7' }]);
+
+  const staticChip = mod.MailUserTextReference({ store, sessionId: 'sid-7', node: { data: hit.data }, interactive: false });
+  assert.equal(staticChip.type, 'span');
 });
