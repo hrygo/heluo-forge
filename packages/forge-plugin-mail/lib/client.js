@@ -8069,10 +8069,16 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
   const [editTagsRaw, setEditTagsRaw] = React15.useState("");
   const confirmDelete = useInlineConfirm(6e3);
   const [busy, setBusy] = React15.useState(false);
+  const busyRef = React15.useRef(false);
   const [errorText, setErrorText] = React15.useState("");
   const [provenanceOpen, setProvenanceOpen] = React15.useState(false);
   const [provenanceState, setProvenanceState] = React15.useState(null);
   const provenanceReqSeqRef = React15.useRef(0);
+  const cardsReqSeqRef = React15.useRef(0);
+  React15.useEffect(() => () => {
+    cardsReqSeqRef.current += 1;
+    provenanceReqSeqRef.current += 1;
+  }, []);
   React15.useEffect(() => {
     if (initialSubTab) setSubTab(mapSubTab(initialSubTab));
   }, [initialSubTab]);
@@ -8082,14 +8088,18 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
     }
   };
   const loadCards = React15.useCallback(async () => {
+    const seq = ++cardsReqSeqRef.current;
     setLoading(true);
     setErrorText("");
     try {
       const res = await store.apiFetch("/knowledge");
+      if (seq !== cardsReqSeqRef.current) return;
       if (res.ok) setCards(res.data.items);
       else setErrorText("\u52A0\u8F7D\u77E5\u8BC6\u5361\u7247\u5931\u8D25");
+    } catch {
+      if (seq === cardsReqSeqRef.current) setErrorText("\u52A0\u8F7D\u77E5\u8BC6\u5361\u7247\u5931\u8D25");
     } finally {
-      setLoading(false);
+      if (seq === cardsReqSeqRef.current) setLoading(false);
     }
   }, [store]);
   React15.useEffect(() => {
@@ -8097,10 +8107,12 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
   }, [loadCards, subTab]);
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (busyRef.current || busy) return;
     if (!title.trim() || !summary.trim()) {
       setErrorText("\u8BF7\u586B\u5199\u6807\u9898\u4E0E\u6458\u8981\u5185\u5BB9");
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setErrorText("");
     try {
@@ -8124,17 +8136,21 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
       } else {
         setErrorText("\u521B\u5EFA\u77E5\u8BC6\u5361\u7247\u5931\u8D25");
       }
+    } catch {
+      setErrorText("\u521B\u5EFA\u77E5\u8BC6\u5361\u7247\u5931\u8D25");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
   const handleSaveEdit = async (event) => {
     event.preventDefault();
-    if (!editingCard) return;
+    if (busyRef.current || busy || !editingCard) return;
     if (!editTitle.trim() || !editSummary.trim()) {
       setErrorText("\u8BF7\u586B\u5199\u6807\u9898\u4E0E\u6458\u8981\u5185\u5BB9");
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setErrorText("");
     try {
@@ -8156,11 +8172,16 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
       } else {
         setErrorText(res.code === "STALE_REVISION" ? "\u5361\u7247\u5DF2\u5728\u522B\u5904\u66F4\u65B0\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5" : "\u4FDD\u5B58\u4FEE\u6539\u5931\u8D25");
       }
+    } catch {
+      setErrorText("\u4FDD\u5B58\u4FEE\u6539\u5931\u8D25");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
   const handleTransition = async (card, action) => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorText("");
     try {
@@ -8174,11 +8195,16 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
       } else {
         setErrorText("\u66F4\u65B0\u77E5\u8BC6\u72B6\u6001\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u77E5\u8BC6\u72B6\u6001\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
   const handleRestore = async (card, targetStatus) => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorText("");
     try {
@@ -8192,11 +8218,16 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
       } else {
         setErrorText("\u6062\u590D\u77E5\u8BC6\u5361\u7247\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u6062\u590D\u77E5\u8BC6\u5361\u7247\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
   const handleDelete = async (card) => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorText("");
     try {
@@ -8211,7 +8242,10 @@ function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpenSetting
       } else {
         setErrorText("\u5220\u9664\u77E5\u8BC6\u5361\u7247\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u5220\u9664\u77E5\u8BC6\u5361\u7247\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -11279,6 +11313,7 @@ function TodayWorkbench({
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React21.useState(null);
   const [triageUndo, setTriageUndo] = React21.useState(null);
   const triageUndoTimerRef = React21.useRef(null);
+  const todayReqSeqRef = React21.useRef(0);
   const [newCmOpen, setNewCmOpen] = React21.useState(false);
   const [cmTitle, setCmTitle] = React21.useState("");
   const [cmRecipients, setCmRecipients] = React21.useState("");
@@ -11294,6 +11329,7 @@ function TodayWorkbench({
     setSubTab(initialSubTab);
   }, [initialSubTab, subTabNonce]);
   React21.useEffect(() => () => {
+    todayReqSeqRef.current += 1;
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
   }, []);
   const showTriageUndo = (messageId, label) => {
@@ -11302,14 +11338,18 @@ function TodayWorkbench({
     triageUndoTimerRef.current = setTimeout(() => setTriageUndo(null), 15e3);
   };
   const loadToday = React21.useCallback(async () => {
+    const seq = ++todayReqSeqRef.current;
     setLoading(true);
     setErrorText("");
     try {
       const res = await store.apiFetch("/today");
+      if (seq !== todayReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText("\u52A0\u8F7D\u4ECA\u65E5\u805A\u7126\u5931\u8D25");
+    } catch {
+      if (seq === todayReqSeqRef.current) setErrorText("\u52A0\u8F7D\u4ECA\u65E5\u805A\u7126\u5931\u8D25");
     } finally {
-      setLoading(false);
+      if (seq === todayReqSeqRef.current) setLoading(false);
     }
   }, [store]);
   React21.useEffect(() => {
@@ -11334,6 +11374,7 @@ function TodayWorkbench({
     }
   };
   const handleTodoPatch = async (todo, patch, message) => {
+    if (busyId) return;
     setBusyId(todo.id);
     try {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
@@ -11346,6 +11387,8 @@ function TodayWorkbench({
       } else {
         setErrorText("\u66F4\u65B0\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
     } finally {
       setBusyId(null);
     }
@@ -12252,20 +12295,26 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
   const undoTimerRef = React22.useRef(null);
   const [evidenceState, setEvidenceState] = React22.useState(null);
   const evidenceReqSeqRef = React22.useRef(0);
+  const todosReqSeqRef = React22.useRef(0);
   const todayDate = getCstTodayDate();
   React22.useEffect(() => () => {
+    todosReqSeqRef.current += 1;
     evidenceReqSeqRef.current += 1;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
   const loadTodos = React22.useCallback(async () => {
+    const seq = ++todosReqSeqRef.current;
     setLoading(true);
     setErrorText("");
     try {
       const res = await store.apiFetch(`/todos?status=${encodeURIComponent(statusFilter)}`);
+      if (seq !== todosReqSeqRef.current) return;
       if (res.ok) setItems(res.data.items);
       else setErrorText("\u52A0\u8F7D\u5F85\u529E\u5217\u8868\u5931\u8D25");
+    } catch {
+      if (seq === todosReqSeqRef.current) setErrorText("\u52A0\u8F7D\u5F85\u529E\u5217\u8868\u5931\u8D25");
     } finally {
-      setLoading(false);
+      if (seq === todosReqSeqRef.current) setLoading(false);
     }
   }, [statusFilter, store]);
   React22.useEffect(() => {
@@ -12300,6 +12349,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText("\u521B\u5EFA\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u65E5\u671F\u683C\u5F0F\uFF08YYYY-MM-DD\uFF09");
       }
+    } catch {
+      setErrorText("\u521B\u5EFA\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u65E5\u671F\u683C\u5F0F\uFF08YYYY-MM-DD\uFF09");
     } finally {
       setBusy(false);
     }
@@ -12342,6 +12393,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText("\u66F4\u65B0\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
@@ -12371,6 +12424,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText("\u64A4\u9500\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u64A4\u9500\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
@@ -12395,6 +12450,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText("\u66F4\u65B0\u4ECA\u65E5\u6392\u671F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u4ECA\u65E5\u6392\u671F\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }
@@ -12418,6 +12475,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText("\u66F4\u65B0\u5F85\u529E\u72B6\u6001\u5931\u8D25");
       }
+    } catch {
+      setErrorText("\u66F4\u65B0\u5F85\u529E\u72B6\u6001\u5931\u8D25");
     } finally {
       setBusy(false);
     }
@@ -12490,6 +12549,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText(res.code === "STALE_REVISION" ? "\u5F85\u529E\u5DF2\u5728\u522B\u5904\u66F4\u65B0\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5" : "\u4FDD\u5B58\u5F85\u529E\u4FEE\u6539\u5931\u8D25");
       }
+    } catch {
+      setErrorText("\u4FDD\u5B58\u5F85\u529E\u4FEE\u6539\u5931\u8D25");
     } finally {
       setBusy(false);
     }
@@ -12501,6 +12562,13 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, { method: "DELETE" });
       if (res.ok) {
         setPendingDeleteId(null);
+        if (undoDone?.id === todo.id) {
+          if (undoTimerRef.current) {
+            clearTimeout(undoTimerRef.current);
+            undoTimerRef.current = null;
+          }
+          setUndoDone(null);
+        }
         if (evidenceState?.todo.id === todo.id) closeEvidence();
         await loadTodos();
         onPlanChanged?.();
@@ -12508,6 +12576,8 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
       } else {
         setErrorText("\u5220\u9664\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
       }
+    } catch {
+      setErrorText("\u5220\u9664\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     } finally {
       setBusy(false);
     }

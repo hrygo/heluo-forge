@@ -89,6 +89,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
   const [editTagsRaw, setEditTagsRaw] = React.useState('');
   const confirmDelete = useInlineConfirm<string>(6000);
   const [busy, setBusy] = React.useState(false);
+  const busyRef = React.useRef(false);
   const [errorText, setErrorText] = React.useState('');
   const [provenanceOpen, setProvenanceOpen] = React.useState(false);
   const [provenanceState, setProvenanceState] = React.useState<{
@@ -98,6 +99,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
     error: string;
   } | null>(null);
   const provenanceReqSeqRef = React.useRef(0);
+  const cardsReqSeqRef = React.useRef(0);
+
+  React.useEffect(() => () => {
+    cardsReqSeqRef.current += 1;
+    provenanceReqSeqRef.current += 1;
+  }, []);
 
   React.useEffect(() => {
     if (initialSubTab) setSubTab(mapSubTab(initialSubTab));
@@ -110,14 +117,18 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
   };
 
   const loadCards = React.useCallback(async () => {
+    const seq = ++cardsReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<{ items: KnowledgeCard[] }>('/knowledge');
+      if (seq !== cardsReqSeqRef.current) return;
       if (res.ok) setCards(res.data.items);
       else setErrorText('加载知识卡片失败');
+    } catch {
+      if (seq === cardsReqSeqRef.current) setErrorText('加载知识卡片失败');
     } finally {
-      setLoading(false);
+      if (seq === cardsReqSeqRef.current) setLoading(false);
     }
   }, [store]);
 
@@ -127,10 +138,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busyRef.current || busy) return;
     if (!title.trim() || !summary.trim()) {
       setErrorText('请填写标题与摘要内容');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setErrorText('');
     try {
@@ -154,18 +167,22 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       } else {
         setErrorText('创建知识卡片失败');
       }
+    } catch {
+      setErrorText('创建知识卡片失败');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleSaveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingCard) return;
+    if (busyRef.current || busy || !editingCard) return;
     if (!editTitle.trim() || !editSummary.trim()) {
       setErrorText('请填写标题与摘要内容');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setErrorText('');
     try {
@@ -187,12 +204,17 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       } else {
         setErrorText(res.code === 'STALE_REVISION' ? '卡片已在别处更新，请刷新重试' : '保存修改失败');
       }
+    } catch {
+      setErrorText('保存修改失败');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleTransition = async (card: KnowledgeCard, action: 'confirm' | 'archive') => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorText('');
     try {
@@ -206,12 +228,17 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       } else {
         setErrorText('更新知识状态失败，请刷新重试');
       }
+    } catch {
+      setErrorText('更新知识状态失败，请刷新重试');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleRestore = async (card: KnowledgeCard, targetStatus: 'draft' | 'confirmed') => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorText('');
     try {
@@ -225,12 +252,17 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       } else {
         setErrorText('恢复知识卡片失败，请刷新重试');
       }
+    } catch {
+      setErrorText('恢复知识卡片失败，请刷新重试');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const handleDelete = async (card: KnowledgeCard) => {
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorText('');
     try {
@@ -245,7 +277,10 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       } else {
         setErrorText('删除知识卡片失败，请刷新重试');
       }
+    } catch {
+      setErrorText('删除知识卡片失败，请刷新重试');
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };

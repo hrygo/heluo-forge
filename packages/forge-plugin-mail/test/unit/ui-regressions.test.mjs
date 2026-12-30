@@ -5933,6 +5933,110 @@ test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Kno
       assert.ok(treeText(meter).includes(expectedPct));
       await act(async () => { renderer.unmount(); renderer = null; });
     }
+
+    // 5. KnowledgeWorkbench P6 single-flight: repeated confirm click while in flight sends only 1 POST
+    let confirmCalls = 0;
+    let resolveConfirm = null;
+    const kbSingleFlightStore = {
+      apiFetch: (path, init = {}) => {
+        if (path === '/knowledge') {
+          return Promise.resolve({
+            ok: true, status: 200,
+            data: {
+              items: [{
+                id: 'kc_sf', kind: 'summary', title: '单飞测试卡', summary: '内容',
+                tags: [], sourceMessageId: null, sourceFolderId: null, status: 'draft', version: 1,
+              }],
+            },
+          });
+        }
+        if (path === '/knowledge/kc_sf/confirm' && init.method === 'POST') {
+          confirmCalls += 1;
+          return new Promise((resolve) => { resolveConfirm = resolve; });
+        }
+        return Promise.resolve({ ok: true, status: 200, data: {} });
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, { store: kbSingleFlightStore }));
+      await settle();
+    });
+    const confirmBtn = buttonByText(renderer, '确认');
+    await act(async () => {
+      confirmBtn.props.onClick();
+      confirmBtn.props.onClick();
+    });
+    assert.equal(confirmCalls, 1);
+    await act(async () => {
+      resolveConfirm({ ok: true, status: 200, data: {} });
+      await settle();
+    });
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 6. TodosPanel race guard: slower stale open list must not overwrite newer done list
+    const pendingTodos = new Map();
+    const todoRaceStore = {
+      apiFetch: (path) => {
+        if (path.startsWith('/todos?status=')) {
+          return new Promise((resolve) => { pendingTodos.set(path, resolve); });
+        }
+        return Promise.resolve({ ok: true, status: 200, data: {} });
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodosPanel, { store: todoRaceStore }));
+      await settle();
+    });
+    await act(async () => { buttonByText(renderer, '已完成').props.onClick(); await settle(); });
+    await act(async () => {
+      pendingTodos.get('/todos?status=done')({
+        ok: true, status: 200,
+        data: { items: [{ id: 'td_done', messageId: null, messageSubject: null, messageFolderId: null, title: '新已完成项', status: 'done', priority: 'normal', dueDate: null, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 2 }] },
+      });
+      await settle();
+    });
+    assert.ok(treeText(renderer.toJSON()).includes('新已完成项'));
+    await act(async () => {
+      pendingTodos.get('/todos?status=open')({
+        ok: true, status: 200,
+        data: { items: [{ id: 'td_old', messageId: null, messageSubject: null, messageFolderId: null, title: '旧待办项', status: 'open', priority: 'normal', dueDate: null, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 }] },
+      });
+      await settle();
+    });
+    assert.ok(treeText(renderer.toJSON()).includes('新已完成项'));
+    assert.equal(treeText(renderer.toJSON()).includes('旧待办项'), false);
+    await act(async () => { renderer.unmount(); renderer = null; });
+
+    // 7. TodosPanel deleting the todo currently inside the 15s undo bar dismisses the bar immediately
+    let undoDeleteItems = [
+      { id: 'td_u', messageId: null, messageSubject: null, messageFolderId: null, title: '可删撤销项', status: 'open', priority: 'normal', dueDate: cstToday, lifecycleBucket: 'active', waitingOn: '', plannedFor: null, version: 1 },
+    ];
+    const todoUndoDelStore = {
+      apiFetch: async (path, init = {}) => {
+        if (path.startsWith('/todos?status=')) return { ok: true, status: 200, data: { items: undoDeleteItems } };
+        if (path === '/todos/td_u' && init.method === 'PATCH') {
+          undoDeleteItems = [{ ...undoDeleteItems[0], status: 'done', version: 2 }];
+          return { ok: true, status: 200, data: undoDeleteItems[0] };
+        }
+        if (path === '/todos/td_u' && init.method === 'DELETE') {
+          undoDeleteItems = [];
+          return { ok: true, status: 200, data: { deleted: true } };
+        }
+        return { ok: true, status: 200, data: {} };
+      },
+      announce() {},
+    };
+    await act(async () => {
+      renderer = TestRenderer.create(React.createElement(ui.TodosPanel, { store: todoUndoDelStore }));
+      await settle();
+    });
+    await act(async () => { buttonByText(renderer, '完成').props.onClick(); await settle(); });
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-todo-undo-bar' }));
+    await act(async () => { buttonByText(renderer, '删除').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '确认删除').props.onClick(); await settle(); });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-todo-undo-bar' }).length, 0);
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

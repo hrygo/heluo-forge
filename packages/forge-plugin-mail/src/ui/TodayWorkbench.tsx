@@ -184,6 +184,7 @@ export function TodayWorkbench({
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
   const [triageUndo, setTriageUndo] = React.useState<{ messageId: string; label: string } | null>(null);
   const triageUndoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const todayReqSeqRef = React.useRef(0);
   const [newCmOpen, setNewCmOpen] = React.useState(false);
   const [cmTitle, setCmTitle] = React.useState('');
   const [cmRecipients, setCmRecipients] = React.useState('');
@@ -201,6 +202,7 @@ export function TodayWorkbench({
   }, [initialSubTab, subTabNonce]);
 
   React.useEffect(() => () => {
+    todayReqSeqRef.current += 1;
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
   }, []);
 
@@ -211,14 +213,18 @@ export function TodayWorkbench({
   };
 
   const loadToday = React.useCallback(async () => {
+    const seq = ++todayReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<TodaySnapshot>('/today');
+      if (seq !== todayReqSeqRef.current) return;
       if (res.ok) setData(res.data);
       else setErrorText('加载今日聚焦失败');
+    } catch {
+      if (seq === todayReqSeqRef.current) setErrorText('加载今日聚焦失败');
     } finally {
-      setLoading(false);
+      if (seq === todayReqSeqRef.current) setLoading(false);
     }
   }, [store]);
 
@@ -246,6 +252,7 @@ export function TodayWorkbench({
   };
 
   const handleTodoPatch = async (todo: TodoItem, patch: Record<string, unknown>, message: string) => {
+    if (busyId) return;
     setBusyId(todo.id);
     try {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
@@ -258,6 +265,8 @@ export function TodayWorkbench({
       } else {
         setErrorText('更新待办失败，请刷新重试');
       }
+    } catch {
+      setErrorText('更新待办失败，请刷新重试');
     } finally {
       setBusyId(null);
     }

@@ -78,23 +78,29 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
     error: string;
   } | null>(null);
   const evidenceReqSeqRef = React.useRef(0);
+  const todosReqSeqRef = React.useRef(0);
 
   const todayDate = getCstTodayDate();
 
   React.useEffect(() => () => {
+    todosReqSeqRef.current += 1;
     evidenceReqSeqRef.current += 1;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
 
   const loadTodos = React.useCallback(async () => {
+    const seq = ++todosReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<{ items: TodoItem[] }>(`/todos?status=${encodeURIComponent(statusFilter)}`);
+      if (seq !== todosReqSeqRef.current) return;
       if (res.ok) setItems(res.data.items);
       else setErrorText('加载待办列表失败');
+    } catch {
+      if (seq === todosReqSeqRef.current) setErrorText('加载待办列表失败');
     } finally {
-      setLoading(false);
+      if (seq === todosReqSeqRef.current) setLoading(false);
     }
   }, [statusFilter, store]);
 
@@ -131,6 +137,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText('创建待办失败，请检查日期格式（YYYY-MM-DD）');
       }
+    } catch {
+      setErrorText('创建待办失败，请检查日期格式（YYYY-MM-DD）');
     } finally {
       setBusy(false);
     }
@@ -176,6 +184,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText('更新待办失败，请刷新重试');
       }
+    } catch {
+      setErrorText('更新待办失败，请刷新重试');
     } finally {
       setBusy(false);
     }
@@ -206,6 +216,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText('撤销失败，请刷新重试');
       }
+    } catch {
+      setErrorText('撤销失败，请刷新重试');
     } finally {
       setBusy(false);
     }
@@ -231,6 +243,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText('更新今日排期失败，请稍后重试');
       }
+    } catch {
+      setErrorText('更新今日排期失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -255,6 +269,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText('更新待办状态失败');
       }
+    } catch {
+      setErrorText('更新待办状态失败');
     } finally {
       setBusy(false);
     }
@@ -331,6 +347,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText(res.code === 'STALE_REVISION' ? '待办已在别处更新，请刷新重试' : '保存待办修改失败');
       }
+    } catch {
+      setErrorText('保存待办修改失败');
     } finally {
       setBusy(false);
     }
@@ -343,6 +361,13 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, { method: 'DELETE' });
       if (res.ok) {
         setPendingDeleteId(null);
+        if (undoDone?.id === todo.id) {
+          if (undoTimerRef.current) {
+            clearTimeout(undoTimerRef.current);
+            undoTimerRef.current = null;
+          }
+          setUndoDone(null);
+        }
         if (evidenceState?.todo.id === todo.id) closeEvidence();
         await loadTodos();
         onPlanChanged?.();
@@ -350,6 +375,8 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
       } else {
         setErrorText('删除待办失败，请稍后重试');
       }
+    } catch {
+      setErrorText('删除待办失败，请稍后重试');
     } finally {
       setBusy(false);
     }
