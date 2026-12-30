@@ -340,11 +340,14 @@ test('Reader shows interactive attachments, outbound recall button, snooze badge
   const text = collectText(renderer.toJSON());
   assert.ok(text.includes('预览'));
   assert.ok(text.includes('下载'));
-  assert.ok(text.includes('撤回邮件'));
   assert.ok(text.includes('已延后至'));
 
+  const moreBtn = renderer.root.findAllByType('button').find((b) => collectText(b).trim() === '更多');
+  await act(async () => { moreBtn.props.onClick(); });
+  assert.ok(collectText(renderer.toJSON()).includes('撤回邮件'));
+
   // Expand rich thread timeline.
-  const threadBtn = renderer.root.findAllByType('button').find((b) => collectText(b).includes('查看往来线索'));
+  const threadBtn = renderer.root.findAllByType('button').find((b) => collectText(b).includes('早期往来'));
   await act(async () => { threadBtn.props.onClick(); });
   const expandedText = collectText(renderer.toJSON());
   assert.ok(expandedText.includes('来信'));

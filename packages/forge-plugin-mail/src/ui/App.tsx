@@ -2070,10 +2070,17 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
           <div className="fmail-title-brand">
-            <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
+            <span className="fmail-brand-mark" aria-hidden="true">
+              <IconMail size={14} />
+              <span
+                className="fmail-brand-status-dot"
+                data-tone={isConnected ? 'ok' : isLocalReadOnly ? 'idle' : 'warn'}
+                aria-hidden="true"
+              />
+            </span>
             <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
           </div>
-          {isConnected ? (
+          {canBrowseLocal ? (
             <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
               {([
                 ['mail', '收发箱', IconInbox, 0],
@@ -2100,6 +2107,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             </nav>
           ) : null}
         </div>
+        <div className="fmail-topbar-spacer" aria-hidden="true" />
         <div className="fmail-topbar-right">
           {lastSyncedLabel ? (
             <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
@@ -2119,14 +2127,41 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           {canBrowseLocal ? (
             <button
               type="button"
-              className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+              className="fmail-btn fmail-btn-toolbar fmail-topbar-search-btn"
               aria-label="全局检索"
               title="全局检索（⇧⌘F / Ctrl+Shift+F）"
               onClick={() => setGlobalSearchOpen(true)}
             >
-              <IconSearch size={14} />
+              <IconSearch size={13} />
+              <span>全局检索</span>
+              <kbd className="fmail-topbar-kbd" aria-hidden="true">⇧⌘F</kbd>
             </button>
           ) : null}
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-toolbar"
+            aria-label={activeDraftCount > 0 ? `本地草稿（${activeDraftCount} 份待编辑）` : '本地草稿'}
+            title="本地草稿（独立于企业邮箱服务器草稿箱）"
+            disabled={!isConnected}
+            onClick={showDrafts}
+          >
+            <IconDrafts size={14} />
+            <span>草稿</span>
+            {activeDraftCount > 0 ? (
+              <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className="fmail-btn"
+            data-variant="primary"
+            disabled={!isConnected || Boolean(composeDraft)}
+            onClick={() => void openDraftFor('new')}
+          >
+            <IconCompose size={13} />
+            <span>写邮件</span>
+          </button>
+          <span className="fmail-toolbar-divider" aria-hidden="true" />
           <button
             type="button"
             className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
@@ -2140,20 +2175,6 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           </button>
           <button
             type="button"
-            className="fmail-btn fmail-btn-toolbar"
-            aria-label={activeDraftCount > 0 ? `本地草稿（${activeDraftCount} 份待编辑）` : '本地草稿'}
-            title="本地草稿（独立于企业邮箱服务器草稿箱）"
-            disabled={!isConnected}
-            onClick={showDrafts}
-          >
-            <IconDrafts size={14} />
-            <span>本地草稿</span>
-            {activeDraftCount > 0 ? (
-              <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
-            ) : null}
-          </button>
-          <button
-            type="button"
             className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
             aria-label="快捷键说明"
             title="快捷键说明（?）"
@@ -2161,17 +2182,6 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             onClick={() => setShortcutsOpen(true)}
           >
             <IconKeyboard size={15} />
-          </button>
-          <span className="fmail-toolbar-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="fmail-btn"
-            data-variant="primary"
-            disabled={!isConnected || Boolean(composeDraft)}
-            onClick={() => void openDraftFor('new')}
-          >
-            <IconCompose size={13} />
-            <span>写邮件</span>
           </button>
           {onOpenSettings ? (
             <button
@@ -2325,90 +2335,87 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                     )}
                   </div>
                 ) : null}
-                {effectiveTab === 'mail' && folders.length > 0 && (messages.length > 0 || displayFolderTotal > 0) ? (
-                  <span className="fmail-list-count-meta" data-testid="fmail-list-total-count">{displayCountLabel}</span>
-                ) : null}
-              </div>
-              {canBrowseLocal ? (
-              <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
-                <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
-                  <button
-                    type="button"
-                    className="fmail-filter-pill"
-                    aria-pressed={!hasFacetFilter}
-                    data-active={!hasFacetFilter ? 'true' : 'false'}
-                    onClick={clearFacetFilters}
-                  >
-                    全部
-                  </button>
-                  {!isSentFolder ? (
-                    <>
+                {canBrowseLocal ? (
+                  <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
+                    <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
                       <button
                         type="button"
                         className="fmail-filter-pill"
-                        aria-pressed={unreadOnly}
-                        data-active={unreadOnly ? 'true' : 'false'}
-                        onClick={() => setUnreadOnly((prev) => !prev)}
+                        aria-pressed={!hasFacetFilter}
+                        data-active={!hasFacetFilter ? 'true' : 'false'}
+                        onClick={clearFacetFilters}
                       >
-                        未读
+                        全部
                       </button>
+                      {!isSentFolder ? (
+                        <>
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            aria-pressed={unreadOnly}
+                            data-active={unreadOnly ? 'true' : 'false'}
+                            onClick={() => setUnreadOnly((prev) => !prev)}
+                          >
+                            未读
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            aria-pressed={priorityFilter === 'P0,P1'}
+                            data-active={priorityFilter === 'P0,P1' ? 'true' : 'false'}
+                            onClick={() => setPriorityFilter((prev) => (prev === 'P0,P1' ? '' : 'P0,P1'))}
+                          >
+                            重要
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            aria-pressed={triageFilter === 'open'}
+                            data-active={triageFilter === 'open' ? 'true' : 'false'}
+                            onClick={() => setTriageFilter((prev) => (prev === 'open' ? '' : 'open'))}
+                          >
+                            待处理
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="fmail-filter-pill"
+                          aria-pressed={hasAttachmentOnly}
+                          data-active={hasAttachmentOnly ? 'true' : 'false'}
+                          onClick={() => setHasAttachmentOnly((prev) => !prev)}
+                        >
+                          有附件
+                        </button>
+                      )}
+                    </div>
+                    <div className="fmail-filter-popover-wrap" ref={filterPopoverRef}>
                       <button
+                        ref={filterTriggerRef}
                         type="button"
-                        className="fmail-filter-pill"
-                        aria-pressed={priorityFilter === 'P0,P1'}
-                        data-active={priorityFilter === 'P0,P1' ? 'true' : 'false'}
-                        onClick={() => setPriorityFilter((prev) => (prev === 'P0,P1' ? '' : 'P0,P1'))}
+                        className="fmail-filter-trigger"
+                        aria-haspopup="dialog"
+                        aria-expanded={filterMenuOpen}
+                        aria-label="筛选条件"
+                        data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
+                        onClick={() => setFilterMenuOpen((prev) => !prev)}
                       >
-                        重要
+                        <IconFilter size={12} />
+                        <span>筛选</span>
+                        {secondaryFilterCount > 0 ? (
+                          <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
+                        ) : null}
                       </button>
-                      <button
-                        type="button"
-                        className="fmail-filter-pill"
-                        aria-pressed={triageFilter === 'open'}
-                        data-active={triageFilter === 'open' ? 'true' : 'false'}
-                        onClick={() => setTriageFilter((prev) => (prev === 'open' ? '' : 'open'))}
-                      >
-                        待处理
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="fmail-filter-pill"
-                      aria-pressed={hasAttachmentOnly}
-                      data-active={hasAttachmentOnly ? 'true' : 'false'}
-                      onClick={() => setHasAttachmentOnly((prev) => !prev)}
-                    >
-                      有附件
-                    </button>
-                  )}
-                </div>
-                <div className="fmail-filter-popover-wrap" ref={filterPopoverRef}>
-                  <button
-                    ref={filterTriggerRef}
-                    type="button"
-                    className="fmail-filter-trigger"
-                    aria-haspopup="dialog"
-                    aria-expanded={filterMenuOpen}
-                    data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
-                    onClick={() => setFilterMenuOpen((prev) => !prev)}
-                  >
-                    <IconFilter size={12} />
-                    <span>筛选</span>
-                    {secondaryFilterCount > 0 ? (
-                      <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
-                    ) : null}
-                  </button>
-                  {filterMenuOpen ? (
-                    <div
-                      ref={filterMenuRef}
-                      className="fmail-filter-popover"
-                      style={filterPopoverStyle}
-                      data-placement={filterPopoverPlacement}
-                      role="dialog"
-                      aria-label="更多筛选条件"
-                      data-testid="fmail-filter-popover"
-                    >
+                      {filterMenuOpen ? (
+                        <div
+                          ref={filterMenuRef}
+                          className="fmail-filter-popover"
+                          style={filterPopoverStyle}
+                          data-placement={filterPopoverPlacement}
+                          role="dialog"
+                          aria-label="更多筛选条件"
+                          data-testid="fmail-filter-popover"
+                        >
                       <div className="fmail-filter-popover-head">
                         <div className="fmail-filter-popover-title-group">
                           <span className="fmail-filter-popover-title">筛选条件</span>
@@ -2540,8 +2547,12 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                     </div>
                   ) : null}
                 </div>
+                </div>
+                ) : null}
+                {effectiveTab === 'mail' && folders.length > 0 && (messages.length > 0 || displayFolderTotal > 0) ? (
+                  <span className="fmail-list-count-meta" data-testid="fmail-list-total-count">{displayCountLabel}</span>
+                ) : null}
               </div>
-              ) : null}
             </div>
           ) : null}
           {undoState && (!detail || detail.id !== undoState.messageId) ? (

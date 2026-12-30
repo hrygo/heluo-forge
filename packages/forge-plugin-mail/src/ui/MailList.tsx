@@ -66,7 +66,7 @@ function formatShortTime(iso: string): string {
   const isYesterday = date.getFullYear() === yesterday.getFullYear()
     && date.getMonth() === yesterday.getMonth()
     && date.getDate() === yesterday.getDate();
-  if (isYesterday) return `昨天 ${hhmm}`;
+  if (isYesterday) return '昨天';
   if (date.getFullYear() === now.getFullYear()) {
     return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
   }
@@ -268,9 +268,11 @@ export function MailList({
   const resolvedTotal = typeof totalCount === 'number' && Number.isFinite(totalCount) && totalCount >= items.length
     ? totalCount
     : null;
+  const loadedPages = Math.max(1, Math.ceil(items.length / 25));
+  const totalPages = resolvedTotal !== null ? Math.max(loadedPages, Math.ceil(resolvedTotal / 25)) : loadedPages;
   const footerMeta = resolvedTotal !== null
-    ? (hasMore ? `已加载 ${items.length} / 共 ${resolvedTotal} 封` : `已显示全部 ${resolvedTotal} 封`)
-    : (hasMore ? `已加载 ${items.length} 封` : `已显示全部 ${items.length} 封`);
+    ? `第 ${loadedPages} / ${totalPages} 页 · 共 ${resolvedTotal} 封`
+    : `第 ${loadedPages} 页 · 已加载 ${items.length} 封`;
 
   return (
     <div className="fmail-list-scroll" ref={listRef}>
@@ -349,12 +351,18 @@ export function MailList({
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
-                    <AvatarBadge
-                      name={sender}
-                      seed={item.from.email || sender}
-                      size={20}
-                      className="fmail-list-avatar"
-                    />
+                    <span
+                      className="fmail-list-lead-slot"
+                      data-checked={batchSet.has(item.id) ? 'true' : 'false'}
+                      data-has-checkbox={showBatchCheck ? 'true' : 'false'}
+                    >
+                      <AvatarBadge
+                        name={sender}
+                        seed={item.from.email || sender}
+                        size={20}
+                        className="fmail-list-avatar"
+                      />
+                    </span>
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
                     {isImportantPriority(item.priority) ? (
                       <span className="fmail-prio-badge" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
@@ -370,27 +378,34 @@ export function MailList({
                     <span className="fmail-list-time">{formatShortTime(item.receivedAt)}</span>
                   </span>
                 </div>
-                <div className="fmail-list-subject">
-                  {highlightMatch(item.subject || '（无主题）', searchQuery)}
+                <div className="fmail-list-subject-row">
+                  <span className="fmail-list-subject">
+                    {highlightMatch(item.subject || '（无主题）', searchQuery)}
+                  </span>
+                  {typeof item.threadCount === 'number' && item.threadCount > 1 ? (
+                    <span className="fmail-list-thread-count" aria-label={`往来 ${item.threadCount} 封`}>
+                      {item.threadCount} 封
+                    </span>
+                  ) : null}
                 </div>
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-snippet">
                     {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
                   </span>
                   {(() => {
-                    const badges: Array<{ key: string; label: string; tone?: 'ok' | 'warn' | 'danger'; testId?: string }> = [];
+                    const badges: Array<{ key: string; label: string; tone?: 'ok' | 'warn' | 'danger' | 'quiet'; testId?: string }> = [];
                     if (item.spamState === 'spam') badges.push({ key: 'spam', label: '垃圾邮件', tone: 'danger' });
                     if (item.spamState === 'unknown') badges.push({ key: 'unknown', label: '未判级', tone: 'warn' });
-                    if (item.triageState === 'archived') badges.push({ key: 'archived', label: '已归档', testId: 'fmail-list-archived-badge' });
+                    if (item.triageState === 'archived') badges.push({ key: 'archived', label: '已归档', tone: 'quiet', testId: 'fmail-list-archived-badge' });
                     if (item.triageState === 'snoozed') badges.push({ key: 'snoozed', label: '已延后', tone: 'warn', testId: 'fmail-list-snoozed-badge' });
-                    if (item.triageState === 'done') badges.push({ key: 'done', label: '已完成', tone: 'ok' });
-                    if (item.replied) badges.push({ key: 'replied', label: '已回复', tone: 'ok' });
+                    if (item.triageState === 'done') badges.push({ key: 'done', label: '已完成', tone: 'quiet' });
+                    if (item.replied) badges.push({ key: 'replied', label: '已回复', tone: 'quiet' });
                     const shown = badges.slice(0, 2);
                     const overflow = badges.length - shown.length;
                     return (
                       <>
                         {shown.map((b) => (
-                          <span key={b.key} className="fmail-badge" data-tone={b.tone} data-testid={b.testId}>{b.label}</span>
+                          <span key={b.key} className="fmail-badge" data-tone={b.tone === 'quiet' ? undefined : b.tone} data-quiet={b.tone === 'quiet' ? 'true' : undefined} data-testid={b.testId}>{b.label}</span>
                         ))}
                         {overflow > 0 ? <span className="fmail-badge" title={badges.slice(2).map((b) => b.label).join('、')}>+{overflow}</span> : null}
                       </>

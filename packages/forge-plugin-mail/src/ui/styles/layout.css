@@ -28,6 +28,7 @@
 }
 
 .fmail-brand-mark {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -92,12 +93,62 @@
   -webkit-app-region: no-drag;
 }
 
+.fmail-brand-status-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  border: 1.5px solid var(--dsw-alias-bg-base);
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.fmail-brand-status-dot[data-tone="warn"] {
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.fmail-brand-status-dot[data-tone="idle"] {
+  background: var(--dsw-alias-label-tertiary);
+}
+
+.fmail-topbar-spacer {
+  flex: 1 1 auto;
+  min-width: 48px;
+  height: 100%;
+  -webkit-app-region: drag;
+}
+
+.fmail-topbar-search-btn {
+  gap: 5px;
+}
+
+.fmail-topbar-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--dsw-radius-xs);
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-tertiary);
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  line-height: 1;
+}
+
+[data-host-platform="win32"] .fmail-topbar,
+.fmail-root[data-platform="win32"] .fmail-topbar {
+  padding-right: 138px;
+}
+
 .fmail-topbar-left {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
 }
 
@@ -190,30 +241,33 @@
 
 .fmail-root .fmail-list-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0 0 6px;
+  flex-direction: row;
+  align-items: center;
+  min-height: 40px;
+  padding: 0;
   background: var(--fmail-surface-recessed);
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
   flex-shrink: 0;
 }
 
 .fmail-root .fmail-list-filter-row {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 0;
   min-width: 0;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
 }
 
 .fmail-root .fmail-list-filter-pills {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   flex-wrap: nowrap;
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .fmail-root .fmail-filter-popover-wrap {

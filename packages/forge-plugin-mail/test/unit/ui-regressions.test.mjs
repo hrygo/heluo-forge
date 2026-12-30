@@ -936,6 +936,9 @@ test('D-11 & D-12 regression: FolderPicker hides 0 counts, Reader collapses long
   assert.ok(buttonByText(r, '收起联系人'));
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-contact-drawer' }).findAllByProps({ className: 'fmail-contact-chip' }).length === 5);
   await act(async () => {
+    buttonByText(r, '更多').props.onClick();
+  });
+  await act(async () => {
     buttonByText(r, '切换白纸').props.onClick();
   });
   assert.ok(r.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
@@ -1490,6 +1493,9 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
   assert.equal(readerText.includes('前往企业邮箱网页版'), false);
   assert.ok(readerText.includes('当前网络或邮箱通道暂不可用'));
   await act(async () => {
+    buttonByText(readerRenderer, '更多').props.onClick();
+  });
+  await act(async () => {
     buttonByText(readerRenderer, '标为未读').props.onClick();
   });
   assert.deepEqual(toggled, [['m_att_1', false]]);
@@ -1626,6 +1632,9 @@ test('dual-theme host sync, inbox/reader ergonomics, cross-field dedup, draft di
       }));
     });
     assert.ok(readerRenderer.root.findByType('iframe').props.srcDoc.includes('data-fmail-paper="light"'));
+    await act(async () => {
+      buttonByText(readerRenderer, '更多').props.onClick();
+    });
     assert.ok(buttonByText(readerRenderer, '纸面：随主题'));
     assert.equal(readerRenderer.root.findAllByProps({ 'data-testid': 'fmail-remote-image-bar' }).length, 0, 'no redundant banner when no blocked remote images');
 
@@ -2050,7 +2059,7 @@ test('review-fix UI regression: local attachment cache UI (>25MB allowed, >2GB b
   const readerText = textOf(readerRenderer.toJSON());
   assert.ok(readerText.includes('下载到本机'), 'TRS >50MB/manualRequired attachment should offer explicit download to local cache');
   assert.equal(readerText.includes('超 25 MB 暂不支持直传'), false, 'retired 25 MB restriction copy must not appear');
-  const previewBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).includes('预览'));
+  const previewBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).trim() === '预览');
   assert.equal(previewBtns.length, 1, 'only okdoc should show preview button');
   const downloadBtns = readerRenderer.root.findAll((n) => n.type === 'button' && buttonText(n).trim() === '下载');
   assert.equal(downloadBtns.length, 3, '30 MB TRS attachment is now allowed over local streaming cache');
@@ -2431,6 +2440,7 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
     }));
   });
   assert.ok(buttonByText(r, '撤销（15 秒）'));
+  await act(async () => { buttonByText(r, '更多').props.onClick(); });
   await act(async () => { buttonByText(r, '已延后').props.onClick(); });
   await act(async () => { buttonByText(r, '取消延后（恢复收件箱）').props.onClick(); });
   assert.deepEqual(triageChanges, [{ id: 'ms', state: 'open' }]);
@@ -2644,7 +2654,7 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
     r = TestRenderer.create(React.createElement(ui.App, { store: appStore }));
     await settle();
   });
-  assert.ok(r.root.findAllByType('button').some((b) => buttonText(b).includes('本地草稿')));
+  assert.ok(r.root.findAllByType('button').some((b) => buttonText(b).includes('草稿') && String(b.props['aria-label'] ?? '').includes('本地草稿')));
   await act(async () => {
     buttonByText(r, '收发箱').props.onClick();
     await settle();
@@ -3270,6 +3280,10 @@ test('PR #1415 review-fix UI regressions: relative fixed RecipientPicker menu, d
     await settle();
   });
   await act(async () => {
+    buttonByText(r, '更多').props.onClick();
+    await settle();
+  });
+  await act(async () => {
     buttonByText(r, '已完成').props.onClick();
     await settle();
   });
@@ -3285,11 +3299,15 @@ test('PR #1415 review-fix UI regressions: relative fixed RecipientPicker menu, d
 
   // Snooze m_u2, then switch back to m_u1 -> list undo bar must NOT claim 已移出当前列表 or 查看已归档.
   await act(async () => {
+    buttonByText(r, '更多').props.onClick();
+    await settle();
+  });
+  await act(async () => {
     buttonByText(r, '延后').props.onClick();
     await settle();
   });
   await act(async () => {
-    const snoozeMenu = r.root.findByProps({ role: 'menu', 'aria-label': '选择延后时间' });
+    const snoozeMenu = r.root.findByProps({ role: 'group', 'aria-label': '选择延后时间' });
     snoozeMenu.findAllByProps({ role: 'menuitem' })[0].props.onClick();
     await settle();
   });
@@ -3306,6 +3324,10 @@ test('PR #1415 review-fix UI regressions: relative fixed RecipientPicker menu, d
   // Archive m_u2, then switch back to m_u1 -> list undo bar MUST show（已移出当前列表）and 查看已归档.
   await act(async () => {
     r.root.findByProps({ 'data-mail-row-id': 'm_u2' }).props.onClick();
+    await settle();
+  });
+  await act(async () => {
+    buttonByText(r, '更多').props.onClick();
     await settle();
   });
   await act(async () => {
@@ -4892,6 +4914,7 @@ test('issue #1442 UI: localReadOnly keeps same-account workspace mounted, disabl
     });
     assert.equal(remoteImgFetches, 0, 'readOnly Reader must never fetch remote images even for trusted senders');
     assert.ok(JSON.stringify(renderer.toJSON()).includes('本机只读模式下已暂停加载外部图片'));
+    await act(async () => { buttonByText(renderer, '更多').props.onClick(); });
     assert.equal(buttonByText(renderer, '归档').props.disabled, true, 'readOnly Reader must disable 归档 even when onUpdateTriage is provided');
     await act(async () => renderer.unmount());
     renderer = null;
@@ -7062,7 +7085,8 @@ test('Wave 6 UX: Today cockpit rail/detail & race guard, App compact subnav & au
       }));
       await settle();
     });
-    // Ordinary 已完成 button is strictly 1-click and never opens dialog
+    // Ordinary 已完成 button lives in 更多 menu, stays strictly 1-click, and never opens dialog
+    await act(async () => { buttonByText(renderer, '更多').props.onClick(); });
     await act(async () => { buttonByText(renderer, '已完成').props.onClick(); });
     assert.deepEqual(triageCalls, [{ id: 'm_w6_r', state: 'done' }]);
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-linked-actions-dialog' }).length, 0);
