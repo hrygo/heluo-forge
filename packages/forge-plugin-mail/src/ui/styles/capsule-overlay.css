@@ -677,3 +677,157 @@
     gap: 2px;
   }
 }
+
+/* Native `conversation.input.dock` priority strip (F17/F20) & `conversation.input.reference.icon` */
+.fmail-input-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 4px;
+}
+
+.fmail-input-dock-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px 4px 10px;
+  border-radius: var(--dsw-radius-sm);
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.fmail-input-dock-row[data-tone="accent"] {
+  border-color: var(--fmail-ref-chip-border);
+  background: var(--fmail-ref-chip-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.fmail-input-dock-row[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 52%, var(--dsw-alias-label-primary));
+}
+
+.fmail-input-dock-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fmail-input-dock-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-input-dock-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-layer-2);
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fmail-input-dock-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fmail-input-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-xs);
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-input-dock-btn-danger {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 38%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.fmail-input-dock-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.fmail-input-dock-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.fmail-input-dock-btn:focus-visible,
+.fmail-input-dock-dismiss:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.fmail-ref-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .fmail-input-dock-btn:hover:not(:disabled) {
+    background: var(--dsw-alias-button-floating-hover);
+  }
+  .fmail-input-dock-btn-danger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);
+  }
+  .fmail-input-dock-dismiss:hover {
+    background: var(--dsw-alias-button-floating-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+@media (max-resolution: 1.5dppx) {
+  .fmail-input-dock-row,
+  .fmail-input-dock-badge,
+  .fmail-input-dock-btn {
+    border-width: 1px;
+  }
+}

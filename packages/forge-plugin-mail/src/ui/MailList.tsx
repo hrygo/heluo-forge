@@ -1,15 +1,19 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
+import { isImeEvent } from '@heluo/forge-ui/runtime';
 import { EmptyMailboxIllustration, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
+import { buildMailMessageMenuActions, type MailMenuAction } from './native-context-menu.ts';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
-import type { MailListItem } from './types.ts';
+import type { MailContextMenuDispatch, MailListItem, MailSharedStore } from './types.ts';
 
 export interface MailListProps {
+  store?: MailSharedStore;
   items: MailListItem[];
   selectedId: string | null;
   activeFolderRole?: string;
   searchQuery?: string;
   onSelect: (id: string) => void;
+  onMenuAction?: MailContextMenuDispatch;
   supportsReadState?: boolean;
   togglingRead?: boolean;
   onToggleRead?: (item: MailListItem, nextIsRead: boolean) => void;
@@ -82,11 +86,13 @@ function highlightMatch(text: string, query: string): React.ReactNode {
 }
 
 export function MailList({
+  store,
   items,
   selectedId,
   activeFolderRole,
   searchQuery = '',
   onSelect,
+  onMenuAction,
   supportsReadState = false,
   togglingRead = false,
   onToggleRead,
@@ -112,6 +118,50 @@ export function MailList({
 }: MailListProps) {
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const prevSelectedIdRef = React.useRef<string | null>(null);
+  const [fallbackMenu, setFallbackMenu] = React.useState<{
+    item: MailListItem;
+    x: number;
+    y: number;
+    expandedGroupId: string | null;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!fallbackMenu || typeof document === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeEvent(event)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setFallbackMenu(null);
+      }
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as { closest?: (sel: string) => Element | null } | null;
+      if (target && typeof target.closest === 'function' && target.closest('.fmail-context-menu')) return;
+      setFallbackMenu(null);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('mousedown', onPointerDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('mousedown', onPointerDown, true);
+    };
+  }, [fallbackMenu]);
+
+  const openItemContextMenu = React.useCallback((item: MailListItem, point: { x: number; y: number }) => {
+    if (store?.openMessageContextMenu?.(item, point)) {
+      setFallbackMenu(null);
+      return;
+    }
+    if (!onMenuAction || readOnly) return;
+    const actions = buildMailMessageMenuActions({
+      item,
+      readOnly,
+      supportsReadState,
+      dispatch: onMenuAction,
+    });
+    if (actions.length === 0) return;
+    setFallbackMenu({ item, x: point.x, y: point.y, expandedGroupId: null });
+  }, [onMenuAction, readOnly, store, supportsReadState]);
 
   React.useEffect(() => {
     if (!selectedId) {
@@ -254,6 +304,21 @@ export function MailList({
                 data-mail-row-id={item.id}
                 tabIndex={item.id === tabbableId ? 0 : -1}
                 onClick={() => onSelect(item.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  openItemContextMenu(item, { x: event.clientX, y: event.clientY });
+                }}
+                onKeyDown={(event) => {
+                  if (isImeEvent(event)) return;
+                  if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                    event.preventDefault();
+                    const rect = event.currentTarget.getBoundingClientRect?.();
+                    openItemContextMenu(item, {
+                      x: rect ? rect.left : 24,
+                      y: rect ? rect.bottom : 24,
+                    });
+                  }
+                }}
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
@@ -350,6 +415,72 @@ export function MailList({
               <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
             ) : null}
           </div>
+        </div>
+      ) : null}
+      {fallbackMenu && onMenuAction ? (
+        <div
+          className="fmail-context-menu"
+          role="menu"
+          aria-label="邮件操作菜单"
+          data-testid="fmail-context-menu"
+          style={{ left: `${fallbackMenu.x}px`, top: `${fallbackMenu.y}px` }}
+        >
+          {buildMailMessageMenuActions({
+            item: fallbackMenu.item,
+            readOnly,
+            supportsReadState,
+            dispatch: (actionId, targetItem) => {
+              setFallbackMenu(null);
+              onMenuAction(actionId, targetItem);
+            },
+          }).map((action: MailMenuAction) => (
+            <React.Fragment key={action.id}>
+              {action.separatorBefore ? <div className="fmail-context-menu-sep" role="separator" /> : null}
+              {action.children ? (
+                <div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={fallbackMenu.expandedGroupId === action.id}
+                    className="fmail-context-menu-item"
+                    onClick={() => setFallbackMenu((prev) => (prev ? {
+                      ...prev,
+                      expandedGroupId: prev.expandedGroupId === action.id ? null : action.id,
+                    } : null))}
+                  >
+                    <span>{action.label}</span>
+                    <span className="fmail-context-menu-hint">▸</span>
+                  </button>
+                  {fallbackMenu.expandedGroupId === action.id ? (
+                    <div className="fmail-context-menu-submenu" role="menu">
+                      {action.children.map((child) => (
+                        <button
+                          key={child.id}
+                          type="button"
+                          role="menuitem"
+                          className="fmail-context-menu-item"
+                          onClick={() => child.run?.()}
+                        >
+                          <span>{child.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fmail-context-menu-item"
+                  onClick={() => action.run?.()}
+                >
+                  <span>{action.label}</span>
+                  {action.shortcutHint ? <span className="fmail-context-menu-hint">{action.shortcutHint}</span> : null}
+                </button>
+              )}
+            </React.Fragment>
+          ))}
         </div>
       ) : null}
     </div>

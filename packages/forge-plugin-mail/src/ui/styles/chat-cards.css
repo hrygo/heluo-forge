@@ -264,3 +264,94 @@
     animation: none;
   }
 }
+
+/* Native session header utility & assistant reverse-actions (F18 / F20) */
+.fmail-header-utility {
+  display: inline-flex;
+  align-items: center;
+}
+
+.fmail-header-utility-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-header-utility-btn[data-active="true"] {
+  background: var(--fmail-ai-action-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.fmail-header-utility-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-state-business-primary);
+}
+
+.fmail-header-utility-btn:focus-visible,
+.fmail-assistant-action-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.fmail-assistant-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fmail-assistant-action-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-ref-chip-border);
+  background: var(--fmail-ai-action-bg);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxxs-strong-11);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-assistant-action-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .fmail-header-utility-btn:hover {
+    background: var(--dsw-alias-button-floating-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .fmail-assistant-action-btn:hover:not(:disabled) {
+    background: var(--fmail-ref-chip-bg);
+  }
+}
+
+@media (max-resolution: 1.5dppx) {
+  .fmail-assistant-action-btn {
+    border-width: 1px;
+  }
+}

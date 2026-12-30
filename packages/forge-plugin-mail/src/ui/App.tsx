@@ -43,9 +43,11 @@ import {
   type DraftSnapshot,
   type MailAttachmentMeta,
   type MailBriefingInsight,
+  type MailContextMenuDispatch,
   type MailDetail,
   type MailFolder,
   type MailListItem,
+  type MailMessageMenuActionId,
   type MailSafeEntity,
   type MailSenderDomainScope,
   type MailSharedStore,
@@ -992,13 +994,25 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       });
       if (res.ok) {
         setHandoffConfirmState(null);
-        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        const outcome = typeof store.handoffToSession === 'function'
+          ? await store.handoffToSession({
+            prompt: res.data.prompt,
+            messageId: message.id,
+            ...(message.folderId ? { folderId: message.folderId } : {}),
+            subject: message.subject || '（无主题）',
+            spamState: message.spamState,
+            guidanceText: '已在新对话填入邮件分析草稿 · 请确认后发送',
+            mode: 'read',
+          })
+          : await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
         store.announce(
-          outcome === 'draft'
-            ? '已填入主对话输入框，确认后发送'
-            : outcome === 'clipboard'
-              ? '已复制分析提示语到剪贴板'
-              : '请手动复制内容前往主对话',
+          outcome === 'session'
+            ? '已在新对话填入分析草稿，确认后发送'
+            : outcome === 'draft'
+              ? '已填入主对话输入框，确认后发送'
+              : outcome === 'clipboard'
+                ? '已复制分析提示语到剪贴板'
+                : '请手动复制内容前往主对话',
         );
       } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
         const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
@@ -1346,6 +1360,92 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
     store.announce(res.ok ? '已生成知识卡片草稿（确认后进入检索）' : '沉淀知识失败，请稍后重试');
   }, [store]);
 
+  const handleContextMenuAction = React.useCallback(async (actionId: MailMessageMenuActionId, item: MailListItem) => {
+    if (!isConnected) {
+      store.announce('当前为本机只读模式，重新验证邮箱后可操作');
+      return;
+    }
+    if (actionId === 'toggle_read') {
+      await toggleReadState(item.id, !item.isRead, false);
+      return;
+    }
+    const fetchMessageDetail = async (): Promise<MailDetail | null> => {
+      if (detail?.id === item.id) return detail;
+      const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(item.id)}`);
+      if (!res.ok) {
+        store.announce('加载邮件详情失败，请稍后重试');
+        return null;
+      }
+      return res.data;
+    };
+    const msg = await fetchMessageDetail();
+    if (!msg) return;
+    if (actionId === 'toggle_done') {
+      await handleUpdateTriage(msg, item.triageState === 'done' ? 'open' : 'done');
+      return;
+    }
+    if (actionId === 'snooze') {
+      await handleUpdateTriage(msg, 'snoozed');
+      return;
+    }
+    if (actionId === 'archive') {
+      await handleUpdateTriage(msg, 'archived');
+      return;
+    }
+    if (msg.spamState === 'spam' || msg.spamState === 'unknown') {
+      store.announce('垃圾或未判级邮件不支持此操作');
+      return;
+    }
+    if (actionId === 'create_todo') {
+      await handleCreateTodoFromMessage(msg);
+      return;
+    }
+    if (actionId === 'create_knowledge') {
+      await handleCreateKnowledgeFromMessage(msg);
+      return;
+    }
+    if (actionId === 'handoff_new') {
+      await handleHandoffToChat(msg, false);
+      return;
+    }
+    if (actionId === 'handoff_current' || actionId === 'extract_todos') {
+      const intent = actionId === 'extract_todos'
+        ? '请从这封邮件中提取可执行待办事项、责任人与截止日期。'
+        : undefined;
+      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
+        method: 'POST',
+        body: JSON.stringify({ confirmDlp: false, ...(intent ? { intent } : {}) }),
+      });
+      if (res.ok) {
+        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        store.announce(
+          outcome === 'draft'
+            ? '已填入当前对话草稿，确认后发送'
+            : outcome === 'clipboard'
+              ? '已复制内容到剪贴板'
+              : '请手动复制内容前往对话',
+        );
+      } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
+        const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
+        const findings = Array.isArray(res.details?.confirmFindings)
+          ? res.details.confirmFindings.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+          : [];
+        setHandoffConfirmState({ message: msg, hitCodes, findings });
+      } else if (res.code === 'DLP_BLOCKED') {
+        store.announce('邮件命中敏感安全阻断规则，无法交给小原分析');
+      } else {
+        store.announce('安全检查不可用或交接失败，请稍后重试');
+      }
+    }
+  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffToChat, handleUpdateTriage, isConnected, store, toggleReadState]);
+
+  React.useEffect(() => {
+    const dispatch: MailContextMenuDispatch = (actionId, item) => {
+      void handleContextMenuAction(actionId, item);
+    };
+    return store.registerContextMenuDispatcher?.(dispatch);
+  }, [handleContextMenuAction, store]);
+
   React.useEffect(() => {
     if (!canBrowseLocal || !detail?.id || detail.spamState !== 'clean') {
       setBriefingInsight(null);
@@ -1621,6 +1721,11 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       setTodaySubTabNonce((n) => n + 1);
     }
     if (nav.openBriefing) openBriefingDrawer('briefing');
+    if (nav.openGlobalSearch) {
+      setActiveTab('mail');
+      setGlobalSearchOpen(true);
+      return;
+    }
     if (nav.openComposeNew) {
       setActiveTab('mail');
       void openDraftFor('new');
@@ -2374,11 +2479,13 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
             </div>
           ) : null}
           <MailList
+            store={store}
             items={messages}
             selectedId={selectedId}
             activeFolderRole={activeFolder?.role}
             searchQuery={debouncedQuery}
             onSelect={(id) => void openMessage(id)}
+            onMenuAction={isConnected ? ((actionId, item) => void handleContextMenuAction(actionId, item)) : undefined}
             supportsReadState={isConnected && supportsReadState}
             togglingRead={togglingRead}
             onToggleRead={isConnected ? ((item, nextIsRead) => void toggleReadState(item.id, nextIsRead, false)) : undefined}

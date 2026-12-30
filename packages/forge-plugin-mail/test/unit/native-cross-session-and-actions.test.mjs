@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const CLIENT_FILE = join(PKG_ROOT, 'lib/client.js');
+
+const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
+
+function fakeReact() {
+  let cleanups = [];
+  const base = {
+    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+    Fragment: Symbol.for('react.fragment'),
+    forwardRef: (render) => render,
+    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useRef: (initial) => ({ current: initial }),
+    useEffect: (fn) => {
+      const c = fn();
+      if (typeof c === 'function') cleanups.push(c);
+    },
+    useLayoutEffect: () => {},
+    useCallback: (cb) => cb,
+    useMemo: (factory) => factory(),
+    useId: () => 'fmail-xsession-test',
+  };
+  return {
+    react: new Proxy(base, {
+      get(target, key) {
+        if (key in target) return target[key];
+        return () => {};
+      },
+    }),
+    runCleanups: () => {
+      for (const fn of cleanups.splice(0)) fn();
+    },
+  };
+}
+
+function loadClient(react, fetchImpl) {
+  const source = readFileSync(CLIENT_FILE, 'utf8');
+  let captured = null;
+  const sandbox = {
+    window: { __ModuleLoader__: { load(def) { captured = def; } }, addEventListener() {}, removeEventListener() {} },
+    document: { hidden: false, head: { appendChild() {} }, querySelector: () => null, createElement: () => ({ dataset: {}, textContent: '', remove() {} }), addEventListener() {}, removeEventListener() {} },
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    URLSearchParams,
+    fetch: fetchImpl ?? (async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ visible: true, reachable: true }) })),
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(source, sandbox, { filename: CLIENT_FILE });
+  return captured.factory((name) => {
+    if (name === 'react') return react;
+    throw new Error(`unexpected require: ${name}`);
+  });
+}
+
+function collectText(node) {
+  if (node == null || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join('');
+  return collectText(node.children);
+}
+
+function findButtons(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const c of node) findButtons(c, out);
+    return out;
+  }
+  if (node.type === 'button') out.push(node);
+  findButtons(node.children, out);
+  return out;
+}
+
+function makeConnectedBootstrap() {
+  return {
+    visible: true,
+    bound: true,
+    account: { accountId: 'acct-1', email: addr('alice') },
+    auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: '2026-12-31T00:00:00.000Z' },
+    transport: { available: true },
+    capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: true },
+    settings: null,
+    sync: { inFlight: false },
+    legacyConflict: { detected: false, pluginId: null },
+  };
+}
+
+async function flush() {
+  for (let i = 0; i < 12; i += 1) await Promise.resolve();
+}
+
+test('P13 + R7: handoffToSession preserves full generic payload across openWorkspace and startSession with zero auto-send', async () => {
+  const { react } = fakeReact();
+  const submitCalls = [];
+  const draftWrites = [];
+  let wsMode = 'openWorkspace';
+
+  const mod = loadClient(react, async (url) => {
+    const p = String(url).replace(/^\/mail\/v1/u, '');
+    if (p === '/availability') return { ok: true, status: 200, text: async () => JSON.stringify({ visible: true, reachable: true }) };
+    if (p === '/bootstrap') return { ok: true, status: 200, text: async () => JSON.stringify(makeConnectedBootstrap()) };
+    return { ok: false, status: 404, text: async () => '{}' };
+  });
+
+  let utilityComp = null;
+  let actionsComp = null;
+  let wsDisposed = false;
+  let cleanup = null;
+
+  mod.apply({
+    effect(cb) {
+      cleanup = cb();
+      return cleanup;
+    },
+    inject(names, cb) {
+      if (names.includes('workspaces') && names.includes('uiWorkspace')) {
+        const ret = cb({
+          workspaces: { activeWorkspaceId: 'ws-1' },
+          uiWorkspace: {
+            openWorkspace: async (wsId, beforeOpen) => {
+              if (wsMode !== 'openWorkspace') throw new Error('force startSession');
+              assert.equal(wsId, 'ws-1');
+              await beforeOpen('sid-explicit');
+              return { sessionId: 'sid-explicit' };
+            },
+            startSession: async (wsId, opts) => {
+              assert.equal(wsId, 'ws-1');
+              assert.equal(opts?.prompt, undefined, 'startSession must never auto-send prompt');
+              return { sessionId: 'sid-started' };
+            },
+          },
+        });
+        return () => {
+          wsDisposed = true;
+          if (typeof ret === 'function') ret();
+        };
+      }
+      if (names.includes('conversation') && names.includes('sessions')) {
+        return cb({
+          conversation: {
+            input: {
+              for: (sid) => ({
+                setDraft: (text) => draftWrites.push({ sid, text }),
+                persistDraft: () => {},
+                focus: () => {},
+                submit: () => submitCalls.push('submit'),
+                send: () => submitCalls.push('send'),
+              }),
+            },
+          },
+          sessions: { getActiveSessionId: () => 'sid-old', binding: () => null },
+        });
+      }
+      if (names.includes('uiConversation')) {
+        return cb({
+          uiConversation: {
+            events: { register: () => () => {} },
+            binding: (sid) => ({
+              target: () => ({
+                getSnapshot: () => [
+                  {
+                    finalNode: { messageId: 'turn-mail-1' },
+                    toolName: 'forge_mail_read_context',
+                    closing: { blocks: [{ type: 'text', text: '建议回复：收到预算方案，周五前完成复核。' }] },
+                  },
+                  {
+                    finalNode: { messageId: 'turn-plain-2' },
+                    closing: { blocks: [{ type: 'text', text: '今天的天气晴朗。' }] },
+                  },
+                ],
+                sessionId: sid,
+              }),
+            }),
+          },
+        });
+      }
+      return undefined;
+    },
+    slots: {
+      inject: (_n, cb) => cb(),
+      register(opts, comp) {
+        if (opts.name === 'conversation.session.header.utilities') {
+          assert.equal(opts.order, 20);
+          utilityComp = comp;
+        }
+        if (opts.name === 'conversation.chat.assistant-actions') {
+          assert.equal(opts.order, 30);
+          actionsComp = comp;
+        }
+        return () => {};
+      },
+    },
+  });
+  await flush();
+
+  assert.ok(utilityComp, 'header utility button must register');
+  assert.ok(actionsComp, 'assistant actions must register');
+
+  const store = utilityComp({ sessionId: 'sid-old' }).children[0].props.store;
+
+  // 1. openWorkspace explicit sessionId channel (P13 generic payload passthrough)
+  const out1 = await store.handoffToSession({
+    prompt: '请分析季度预算邮件',
+    messageId: 'msg-101',
+    folderId: 'inbox',
+    subject: '季度预算',
+    spamState: 'clean',
+    mode: 'reply',
+    customMeta: 'keep-me',
+  });
+  assert.equal(out1, 'session');
+  assert.equal(draftWrites.some((w) => w.sid === 'sid-explicit' && w.text.includes('请分析季度预算邮件')), true);
+  assert.equal(submitCalls.length, 0);
+  const consumed1 = store.consumeSessionHandoff('sid-explicit');
+  assert.equal(consumed1.messageId, 'msg-101');
+  assert.equal(consumed1.mode, 'reply');
+  assert.equal(consumed1.customMeta, 'keep-me');
+
+  // 2. startSession channel (__next__ fallback)
+  wsMode = 'startSession';
+  const out2 = await store.handoffToSession({
+    prompt: '帮我提炼待办',
+    messageId: 'msg-202',
+    folderId: 'sent',
+    subject: '上线排期',
+    spamState: 'clean',
+    customTag: 'p13-check',
+  });
+  assert.equal(out2, 'session');
+  assert.equal(submitCalls.length, 0);
+  const consumed2 = store.consumeSessionHandoff('sid-unrelated-next-key');
+  assert.equal(consumed2.messageId, 'msg-202');
+  assert.equal(consumed2.customTag, 'p13-check');
+
+  // 3. resolveAssistantTurnText distinguishes mail turns from unrelated turns
+  store.setLinkedContext({ messageId: 'msg-101', subject: '季度预算', spamState: 'clean' });
+  const mailTurn = store.resolveAssistantTurnText('sid-explicit', 'turn-mail-1');
+  assert.equal(mailTurn.isMailRelated, true);
+  assert.match(mailTurn.text, /收到预算方案/);
+
+  // Clear linkedContext: plain turn without mail tool must be marked non-mail
+  store.clearLinkedContext();
+  const plainTurn = store.resolveAssistantTurnText('sid-explicit', 'turn-plain-2');
+  assert.equal(plainTurn.isMailRelated, false);
+
+  cleanup();
+  assert.equal(wsDisposed, true);
+});
+
+test('MailCompanionHeaderButton hides when signed out/conflict; MailAssistantActions is conditional & draft-only', async () => {
+  const { react } = fakeReact();
+  const mod = loadClient(react);
+  const apiCalls = [];
+  const rightPaneCalls = [];
+  const announcements = [];
+  let toggleCount = 0;
+
+  let snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: makeConnectedBootstrap(),
+    statusMessage: '',
+    linkedContext: { messageId: 'm-9', folderId: 'inbox', subject: '预算评审', spamState: 'clean' },
+    rightPaneTarget: { mode: 'read', messageId: 'm-9', folderId: 'inbox' },
+  };
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: () => () => {},
+    toggleRightPane: () => { toggleCount += 1; return true; },
+    openRightPane: (t) => { rightPaneCalls.push(t); return true; },
+    announce: (m) => announcements.push(m),
+    async apiFetch(path, init = {}) {
+      apiCalls.push({ path, init });
+      if (path === '/knowledge' && init.method === 'POST') {
+        return { ok: true, status: 201, data: { cardId: 'kc-1' } };
+      }
+      return { ok: false, status: 404, code: 'NOT_FOUND' };
+    },
+  };
+
+  // Connected: button renders and toggles right pane
+  const btnTree = mod.MailCompanionHeaderButton({ store });
+  assert.ok(btnTree);
+  const btn = findButtons(btnTree)[0];
+  btn.props.onClick();
+  assert.equal(toggleCount, 1);
+
+  // IAM denied or legacy conflict: hidden
+  snap = { ...snap, iamDenied: true };
+  assert.equal(mod.MailCompanionHeaderButton({ store }), null);
+  snap = {
+    ...snap,
+    iamDenied: false,
+    bootstrap: { ...makeConnectedBootstrap(), legacyConflict: { detected: true, pluginId: 'dsh-mail' } },
+  };
+  assert.equal(mod.MailCompanionHeaderButton({ store }), null);
+
+  // Restore connected for MailAssistantActions
+  snap = { ...snap, bootstrap: makeConnectedBootstrap() };
+  assert.equal(
+    mod.MailAssistantActions({ store, turnText: '无关回答', isMailTurn: false }),
+    null,
+    'non-mail turns must hide assistant reverse actions',
+  );
+
+  const actionTree = mod.MailAssistantActions({
+    store,
+    turnText: '同意周五前完成复核并反馈风险点。',
+    isMailTurn: true,
+  });
+  const actionButtons = findButtons(actionTree);
+  assert.equal(actionButtons.length, 2);
+
+  // Click "写入回复草稿" -> prefills right pane reply, never sends
+  actionButtons[0].props.onClick();
+  assert.equal(rightPaneCalls.length, 1);
+  assert.equal(rightPaneCalls[0].mode, 'reply');
+  assert.equal(rightPaneCalls[0].prefillSource, 'assistant');
+  assert.match(rightPaneCalls[0].prefillReplyText, /同意周五前完成复核/);
+  assert.equal(apiCalls.length, 0);
+
+  // Click "沉淀为知识" -> POST /knowledge with provenance=ai_assisted, never calls /confirm
+  actionButtons[1].props.onClick();
+  await flush();
+  assert.equal(apiCalls.length, 1);
+  assert.equal(apiCalls[0].path, '/knowledge');
+  const body = JSON.parse(apiCalls[0].init.body);
+  assert.equal(body.provenance, 'ai_assisted');
+  assert.equal(body.sourceMessageId, 'm-9');
+  assert.equal(apiCalls.some((c) => c.path.includes('/confirm')), false);
+  assert.ok(announcements.some((m) => m.includes('知识草稿')));
+});
+
+test('MailRightPane consumes session handoff, shows assistant prefill banner, priority, attachments & confirmation gate label', () => {
+  const { react } = fakeReact();
+  const mod = loadClient(react);
+  const consumedFor = [];
+  const opened = [];
+
+  const store = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      bootstrap: makeConnectedBootstrap(),
+      statusMessage: '',
+      rightPaneTarget: {
+        mode: 'reply',
+        messageId: 'm-1',
+        folderId: 'inbox',
+        prefillReplyText: '收到，明天回复。',
+        prefillSource: 'assistant',
+        prefillNonce: 1,
+      },
+    }),
+    subscribe: () => () => {},
+    consumeSessionHandoff: (sid) => {
+      consumedFor.push(sid);
+      return {
+        prompt: '分析邮件',
+        messageId: 'm-1',
+        folderId: 'inbox',
+        subject: '季度评审',
+        spamState: 'clean',
+        mode: 'reply',
+      };
+    },
+    setLinkedContext: () => {},
+    setHandoffGuidance: () => {},
+    openRightPane: (t) => { opened.push(t); return true; },
+    announce: () => {},
+    async apiFetch() { return { ok: false, status: 404, code: 'NOT_FOUND' }; },
+  };
+
+  const tree = mod.MailRightPane({ store, sessionId: 'sid-new-9' });
+  assert.equal(consumedFor[0], 'sid-new-9');
+  assert.equal(opened[0].messageId, 'm-1');
+  assert.ok(collectText(tree).includes('小原邮件速览'));
+});

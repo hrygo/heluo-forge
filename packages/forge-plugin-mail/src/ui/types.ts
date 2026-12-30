@@ -33,6 +33,7 @@ export interface BootstrapSnapshot {
     supportsAttachmentDownload?: boolean;
     supportsNativeFileActions?: boolean;
     supportsRecall?: boolean;
+    supportsScheduledBriefing?: boolean;
   };
   settings: MailSettings | null;
   effectiveInternalDomains?: string[];
@@ -57,6 +58,7 @@ export interface MailPendingNavigation {
   composeReplyMessageId?: string;
   openComposeNew?: boolean;
   openDrafts?: boolean;
+  openGlobalSearch?: boolean;
 }
 
 export interface QuickSummaryItem {
@@ -98,6 +100,25 @@ export interface QuickSummarySnapshot {
   briefingHeadline?: string;
   relayBanner: RelayBannerSnapshot | null;
   items: QuickSummaryItem[];
+}
+
+export interface BriefingScheduleTask {
+  id: string;
+  active: boolean;
+  status: string;
+  kind: 'weekly' | 'daily';
+  time: string;
+  timeZone: string;
+  weekdays: number[];
+  targetSessionId: string | null;
+  updatedAt: string | null;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+}
+
+export interface BriefingScheduleSnapshot {
+  supported: boolean;
+  task: BriefingScheduleTask | null;
 }
 
 export interface MailSettings {
@@ -591,6 +612,53 @@ export function resolveMailAccess(
   };
 }
 
+export interface HandoffGuidance {
+  text: string;
+  messageId?: string;
+  folderId?: string;
+}
+
+export interface RightPaneTarget {
+  mode: 'read' | 'reply';
+  messageId: string;
+  folderId?: string;
+  prefillReplyText?: string;
+  prefillSource?: 'assistant' | 'manual';
+  prefillNonce?: number;
+}
+
+export interface MailHandoffPayload {
+  [key: string]: unknown;
+  prompt: string;
+  messageId?: string;
+  folderId?: string;
+  subject?: string;
+  spamState?: 'clean' | 'spam' | 'unknown';
+  guidanceText?: string;
+  mode?: 'read' | 'reply';
+}
+
+export type MailMessageMenuActionId =
+  | 'toggle_read'
+  | 'toggle_done'
+  | 'snooze'
+  | 'handoff_new'
+  | 'handoff_current'
+  | 'extract_todos'
+  | 'create_todo'
+  | 'create_knowledge'
+  | 'archive';
+
+export type MailContextMenuDispatch = (actionId: MailMessageMenuActionId, item: MailListItem) => void;
+
+export interface MailShortcutCatalogEntry {
+  id: string;
+  label: string;
+  keys: string;
+  scope: string;
+  note?: string;
+}
+
 export interface MailStoreSnapshot {
   initialized: boolean;
   iamDenied: boolean;
@@ -605,8 +673,10 @@ export interface MailStoreSnapshot {
   relayBanner?: RelayBannerSnapshot | null;
   chatTurnTailReady?: boolean;
   globalToastMounted?: boolean;
+  inputDockMounted?: boolean;
+  handoffGuidance?: HandoffGuidance | null;
   linkedContext?: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
-  rightPaneTarget?: { mode: 'read' | 'reply'; messageId: string; folderId?: string } | null;
+  rightPaneTarget?: RightPaneTarget | null;
 }
 
 export interface MailSharedStore {
@@ -630,11 +700,23 @@ export interface MailSharedStore {
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
-  openRightPane?(target: { mode: 'read' | 'reply'; messageId: string; folderId?: string }): boolean;
+  openRightPane?(target: RightPaneTarget): boolean;
+  toggleRightPane?(): boolean;
   setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
   clearLinkedContext?(): void;
   setGlobalToastMounted?(mounted: boolean): void;
+  setInputDockMounted?(mounted: boolean): void;
+  setHandoffGuidance?(guidance: HandoffGuidance | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
+  handoffToSession?(payload: MailHandoffPayload): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+  consumeSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
+  resolveAssistantTurnText?(
+    sessionId: string | null | undefined,
+    messageId: string,
+  ): { text: string; isMailRelated: boolean } | null;
+  openMessageContextMenu?(item: MailListItem, point: { x: number; y: number }): boolean;
+  registerContextMenuDispatcher?(dispatch: MailContextMenuDispatch | null): () => void;
+  getShortcutCatalog?(): MailShortcutCatalogEntry[];
   apiFetch<T>(
     path: string,
     init?: RequestInit,

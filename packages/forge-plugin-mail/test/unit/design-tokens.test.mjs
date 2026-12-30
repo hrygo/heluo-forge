@@ -109,6 +109,16 @@ test('mail CSS references only live DSH tokens and defines every private alias i
   // Wave 5 typography & safe-area contract guards (DESIGN.md §4.1 & §4.5).
   assert.ok(tokensCss.includes('--fmail-paper-surface:'), 'tokens.css must declare --fmail-paper-surface');
   assert.ok(tokensCss.includes('--fmail-paper-ink:'), 'tokens.css must declare --fmail-paper-ink');
+  assert.ok(tokensCss.includes('--fmail-ref-chip-bg:'), 'tokens.css must declare --fmail-ref-chip-bg');
+  assert.ok(tokensCss.includes('--fmail-ref-chip-border:'), 'tokens.css must declare --fmail-ref-chip-border');
+  assert.ok(tokensCss.includes('--fmail-ai-action-bg:'), 'tokens.css must declare --fmail-ai-action-bg');
+  // Wave 7–8 native DSH slot tokens (DESIGN.md §3).
+  assert.ok(tokensCss.includes('--fmail-ref-chip-bg:'), 'tokens.css must declare --fmail-ref-chip-bg');
+  assert.ok(tokensCss.includes('--fmail-ref-chip-border:'), 'tokens.css must declare --fmail-ref-chip-border');
+  assert.ok(tokensCss.includes('--fmail-ai-action-bg:'), 'tokens.css must declare --fmail-ai-action-bg');
+  for (const standaloneRoot of ['.fmail-input-dock', '.fmail-header-utility', '.fmail-assistant-actions', '.fmail-context-menu']) {
+    assert.ok(tokensCss.includes(standaloneRoot), `tokens.css must scope shared tokens for ${standaloneRoot}`);
+  }
   assert.ok(layoutCss.includes('--dsh-windows-titlebar-height'), 'layout.css must honor --dsh-windows-titlebar-height');
   const capsuleOverlayCss = readFileSync(join(CSS_DIR, 'capsule-overlay.css'), 'utf8');
   assert.ok(capsuleOverlayCss.includes('--dsh-frame-overlay-top'), 'capsule-overlay.css must honor --dsh-frame-overlay-top');

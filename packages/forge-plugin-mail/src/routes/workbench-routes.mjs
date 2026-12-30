@@ -11,6 +11,12 @@ import {
   runAndPersistBriefing,
 } from '../domain/briefing-prep.mjs';
 import {
+  deleteBriefingSchedule,
+  getBriefingScheduleState,
+  runBriefingScheduleNow,
+  upsertBriefingSchedule,
+} from '../domain/briefing-schedule.mjs';
+import {
   cancelCommitment,
   completeCommitment,
   createCommitment,
@@ -49,6 +55,7 @@ import {
   reorderPriorityRules,
   updatePriorityRule,
 } from '../domain/priority-rules.mjs';
+import { searchMailReferences, serializeMailReference } from '../domain/references.mjs';
 import { unifiedSearch } from '../domain/search.mjs';
 import { getSettings } from '../domain/settings.mjs';
 import {
@@ -80,9 +87,15 @@ export async function handleWorkbenchRoutes({
   db,
   accountId,
   identity,
+  transport,
+  localOnly,
+  networkOffline,
+  bodyPrefetcher,
+  getPolicy,
   getMailConfig,
   getDevopsWorkbench,
   getGiteeAdapter,
+  getSchedule = () => null,
   clock,
 }) {
   // Priority rules
@@ -150,6 +163,39 @@ export async function handleWorkbenchRoutes({
     return true;
   }
 
+  // GET /references/search & POST /references/serialize (native `@` reference chips, F17/F20)
+  if (method === 'GET' && pathname === '/references/search') {
+    const sp = rawUrl.searchParams;
+    const limit = parsePositiveIntParam(sp.get('limit'), { fallback: 12, min: 1, max: 20, field: 'limit' });
+    writeJson(res, 200, {
+      items: searchMailReferences(db, {
+        accountId,
+        q: sp.get('q') ?? '',
+        kind: sp.get('kind') ?? 'all',
+        limit,
+        clock,
+      }),
+    });
+    return true;
+  }
+  if (method === 'POST' && pathname === '/references/serialize') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['ref']));
+    writeJson(res, 200, await serializeMailReference({
+      db,
+      accountId,
+      ref: body.ref,
+      transport,
+      localOnly,
+      networkOffline,
+      getMailConfig,
+      getPolicy,
+      bodyPrefetcher,
+      clock,
+    }));
+    return true;
+  }
+
   // GET /search (structured filters + inline operators + FTS5/LIKE)
   if (method === 'GET' && pathname === '/search') {
     const sp = rawUrl.searchParams;
@@ -182,7 +228,29 @@ export async function handleWorkbenchRoutes({
     return true;
   }
 
-  // Briefings
+  // Briefings & optional host schedule control (F10 / F19)
+  if (method === 'GET' && pathname === '/briefing/schedule') {
+    writeJson(res, 200, await getBriefingScheduleState({ schedule: getSchedule?.(), accountId }));
+    return true;
+  }
+  if (method === 'PUT' && pathname === '/briefing/schedule') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['kind', 'time', 'weekdays', 'active', 'timeZone']));
+    writeJson(res, 200, await upsertBriefingSchedule({ schedule: getSchedule?.(), db, accountId, input: body, clock }));
+    return true;
+  }
+  if (method === 'POST' && pathname === '/briefing/schedule/run') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
+    writeJson(res, 200, await runBriefingScheduleNow({ schedule: getSchedule?.(), db, accountId, clock }));
+    return true;
+  }
+  if (method === 'DELETE' && pathname === '/briefing/schedule') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set());
+    writeJson(res, 200, await deleteBriefingSchedule({ schedule: getSchedule?.(), db, accountId, clock }));
+    return true;
+  }
   if (method === 'GET' && pathname === '/briefing-preview') {
     const sinceHours = parsePositiveIntParam(rawUrl.searchParams.get('sinceHours'), { fallback: 24, min: 1, max: 168, field: 'sinceHours' });
     writeJson(res, 200, buildDeterministicBriefing(db, { accountId, sinceHours, nowMs: clock() }));

@@ -1,5 +1,7 @@
 import * as React from 'react';
-import { IconActivity, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
+import { BriefingScheduleCard } from './BriefingScheduleCard.tsx';
+import { IconActivity, IconKeyboard, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
+import { readMailShortcutCatalog } from './native-shortcuts.ts';
 import {
   authCopyFor,
   resolveMailAccess,
@@ -162,6 +164,11 @@ export function Settings({ store }: SettingsProps) {
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
   const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
+  const supportsScheduledBriefing = snap.bootstrap?.capabilities?.supportsScheduledBriefing === true;
+  const shortcutCatalog = React.useMemo(
+    () => (typeof store.getShortcutCatalog === 'function' ? store.getShortcutCatalog() : readMailShortcutCatalog()),
+    [store],
+  );
 
   useAuthorizingPolling(auth?.state, store);
 
@@ -993,8 +1000,35 @@ export function Settings({ store }: SettingsProps) {
               </button>
             </div>
           </section>
+
+          <BriefingScheduleCard store={store} />
         </>
       ) : null}
+
+      <section
+        className="fmail-settings-card"
+        aria-label="快捷键设置 → 小原邮件"
+        data-testid="fmail-settings-shortcuts"
+      >
+        <div className="fmail-settings-card-head">
+          <div className="fmail-settings-label-col">
+            <h3 className="fmail-settings-card-title"><IconKeyboard size={15} /><span>快捷键设置 → 小原邮件</span></h3>
+            <span className="fmail-settings-hint">保留全局 ⌘K 与 ⌘B 不被覆盖</span>
+          </div>
+          <span className="fmail-badge" data-tone="ok">无冲突</span>
+        </div>
+        <div className="fmail-shortcut-catalog">
+          {shortcutCatalog.map((item) => (
+            <div key={item.id} className="fmail-shortcut-catalog-row">
+              <div className="fmail-shortcut-catalog-meta">
+                <span>{item.label}</span>
+                <span className="fmail-settings-hint">{item.scope}{item.note ? ` · ${item.note}` : ''}</span>
+              </div>
+              <kbd className="fmail-kbd">{item.keys}</kbd>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <details className="fmail-diag-drawer">
         <summary className="fmail-diag-summary"><IconActivity size={14} /><span>环境诊断</span></summary>
@@ -1030,6 +1064,10 @@ export function Settings({ store }: SettingsProps) {
           <div className="fmail-diag-row">
             <span>发后撤回</span>
             <span>{supportsRecall ? '支持' : '未启用'}</span>
+          </div>
+          <div className="fmail-diag-row">
+            <span>自动定时晨报</span>
+            <span>{supportsScheduledBriefing ? '支持' : '未启用'}</span>
           </div>
           <div className="fmail-diag-row">
             <span>同步 / 撤销参数</span>
