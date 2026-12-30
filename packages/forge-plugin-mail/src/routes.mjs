@@ -250,6 +250,20 @@ export function createMailApiHandler({
         return writeJson(res, 200, { auth: next });
       }
 
+      // 3b. POST /auth/disconnect (explicit confirmed local wipe & session disconnect)
+      if (method === 'POST' && pathname === '/auth/disconnect') {
+        const body = await readJsonBody(req);
+        assertOnlyKeys(body, new Set(['confirm']));
+        if (body.confirm !== true) {
+          throw new MailError('INVALID_INPUT', { details: { field: 'confirm' } });
+        }
+        if (typeof authController.disconnect !== 'function') {
+          throw new MailError('TRANSPORT_UNAVAILABLE');
+        }
+        const out = await authController.disconnect(identity);
+        return writeJson(res, 200, out);
+      }
+
       // Remaining endpoints require a bound & connected account, or an active local binding
       // on the strict local read-only route whitelist (`CORP-DSH-DESIGN-040K §8.3`).
       const { accountId, localOnly } = resolveRouteAccess(identity, method, pathname);

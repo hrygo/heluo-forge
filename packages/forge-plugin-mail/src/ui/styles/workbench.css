@@ -2264,7 +2264,55 @@
   .fmail-settings .fmail-shortcut-catalog-row,
   .fmail-root .fmail-kbd,
   .fmail-settings .fmail-kbd,
-  .fmail-dock-chip {
+  .fmail-dock-chip,
+  .fmail-settings .fmail-protected-chip,
+  .fmail-settings .fmail-settings-danger-card {
     border-width: 1px;
   }
+}
+
+.fmail-settings .fmail-protected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fmail-settings .fmail-protected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  border: var(--fmail-hairline) solid var(--fmail-border);
+  background: var(--fmail-surface-subtle);
+  color: var(--fmail-text);
+  font: var(--fmail-font-meta);
+}
+
+.fmail-settings .fmail-protected-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: transparent;
+  color: var(--fmail-text-muted);
+  cursor: pointer;
+}
+
+.fmail-settings .fmail-protected-chip-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fmail-settings .fmail-settings-danger-card {
+  border-color: var(--fmail-danger-border);
 }

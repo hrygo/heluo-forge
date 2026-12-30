@@ -240,6 +240,16 @@ export function ConnectCard({
                 copy.actionLabel
               )}
             </button>
+          ) : copy.mode === 'iam' && copy.actionLabel ? (
+            <button
+              type="button"
+              className="fmail-btn fmail-auth-cta"
+              disabled
+              aria-disabled="true"
+              data-testid="fmail-auth-iam-blocked-btn"
+            >
+              {copy.actionLabel}
+            </button>
           ) : copy.mode === 'refresh' && copy.actionLabel ? (
             <button type="button" className="fmail-btn fmail-auth-cta" onClick={onRefresh}>
               {copy.actionLabel}

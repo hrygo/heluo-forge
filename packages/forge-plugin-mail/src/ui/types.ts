@@ -548,7 +548,7 @@ export const SEND_JOB_LABELS: Record<SendJobSnapshot['state'], string> = {
 
 export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { text: string; actionLabel: string | null; mode: 'none' | 'start' | 'refresh' | 'iam' } {
   if (iamDenied) {
-    return { text: '请先登录企业账号。', actionLabel: null, mode: 'iam' };
+    return { text: '请先登录小原 Work 企业账号后再使用小原邮件。', actionLabel: '先登录小原 Work 企业账号', mode: 'iam' };
   }
   if (!auth) {
     return { text: '正在检查邮箱连接…', actionLabel: null, mode: 'none' };

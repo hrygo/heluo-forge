@@ -116,6 +116,38 @@ export function MailAuthOnboardingCard({
     );
   }
 
+  if (snap.iamDenied) {
+    return (
+      <div
+        className="fmail-auth-card"
+        data-compact={compact ? 'true' : 'false'}
+        data-state="iam-denied"
+        data-testid="fmail-auth-onboarding-card"
+      >
+        <div className="fmail-auth-card-head">
+          <div className="fmail-auth-card-title-group">
+            <span className="fmail-auth-card-icon" aria-hidden="true">
+              <IconMail size={15} />
+            </span>
+            <div>
+              <h4 className="fmail-auth-card-title">连接小原邮件</h4>
+              <p className="fmail-auth-card-desc">企业工作邮箱</p>
+            </div>
+          </div>
+          <span className="fmail-auth-pill" data-tone="warn">需登录企业账号</span>
+        </div>
+        <p className="fmail-auth-card-desc">请先登录小原 Work 企业账号后再使用小原邮件。</p>
+        {showActionButton ? (
+          <div className="fmail-auth-actions">
+            <button type="button" className="fmail-chat-btn" disabled aria-disabled="true">
+              先登录小原 Work 企业账号
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   const isExpired = authReason === 'session-expired' || meta?.code === 'SESSION_EXPIRED';
   const isMismatch = authReason === 'account-mismatch' || meta?.code === 'MAIL_ACCOUNT_MISMATCH';
   const isHardUnavailable = authState === 'unavailable' && !isMismatch;
