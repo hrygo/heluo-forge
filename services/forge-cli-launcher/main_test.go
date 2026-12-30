@@ -23,8 +23,28 @@ func TestNoCredentialsRequiredForVersionHelpOrUsage(t *testing.T) {
 	t.Setenv("DSH_HOME", "invalid relative path")
 	t.Run("version", func(t *testing.T) {
 		code, stdout, stderr := invoke("--version")
-		if code != 0 || stdout != "heluo-forge cli/1\n" || stderr != "" {
+		if code != 0 || stdout != "heluo-forge cli/2 (schema=1..2)\n" || stderr != "" {
 			t.Fatalf("version = %d, %q, %q", code, stdout, stderr)
+		}
+	})
+	t.Run("version with injected buildVersion", func(t *testing.T) {
+		prev := buildVersion
+		buildVersion = "0.3.2-alpha-9.5"
+		t.Cleanup(func() { buildVersion = prev })
+		code, stdout, stderr := invoke("--version")
+		if code != 0 || stdout != "heluo-forge cli/2 (0.3.2-alpha-9.5, schema=1..2)\n" || stderr != "" {
+			t.Fatalf("version = %d, %q, %q", code, stdout, stderr)
+		}
+		code, stdout, stderr = invoke("--version", "--json")
+		if code != 0 || stderr != "" {
+			t.Fatalf("version --json = %d, %q, %q", code, stdout, stderr)
+		}
+		var info versionInfo
+		if err := json.Unmarshal([]byte(stdout), &info); err != nil {
+			t.Fatalf("decode version --json: %v (%q)", err, stdout)
+		}
+		if info.LauncherGeneration != 2 || info.MinSchema != 1 || info.MaxSchema != 2 || info.AppVersion != "0.3.2-alpha-9.5" || info.Version != "heluo-forge cli/2 (0.3.2-alpha-9.5, schema=1..2)" {
+			t.Fatalf("unexpected version info: %+v", info)
 		}
 	})
 	t.Run("help", func(t *testing.T) {
@@ -273,10 +293,14 @@ func TestRejectsInvalidTargetBeforeLaunching(t *testing.T) {
 		{"missing selected entry", func(t *testing.T, f targetFixture) {
 			removeFixtureFile(t, f.entry)
 		}, "IAM_CLI_TARGET_UNAVAILABLE"},
-		{"unknown schema", func(t *testing.T, f targetFixture) {
+		{"newer schema", func(t *testing.T, f targetFixture) {
 			f.target.Schema = registrationSchema + 1
 			f.publishTarget(t)
-		}, "IAM_CLI_TARGET_INCOMPATIBLE"},
+		}, "IAM_CLI_LAUNCHER_OUTDATED"},
+		{"outdated schema", func(t *testing.T, f targetFixture) {
+			f.target.Schema = 0
+			f.publishTarget(t)
+		}, "IAM_CLI_TARGET_OUTDATED"},
 		{"relative runtime", func(t *testing.T, f targetFixture) {
 			f.target.Node = "node"
 			f.publishTarget(t)
@@ -377,8 +401,14 @@ func TestManagementDistinguishesLegacyEntryFromBadArguments(t *testing.T) {
 	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "legacy usage")
 	code, stdout, stderr := invoke("client-secret", "set", "--issuer", "https://corp.example", "--client-id", "synthetic",
 		"--method", "client_secret_post", "--ref", "synthetic-ref")
-	if code != exitUnavailable || stdout != "" || !strings.HasPrefix(stderr, "IAM_CLI_TARGET_INCOMPATIBLE: ") {
+	if code != exitUnavailable || stdout != "" || !strings.HasPrefix(stderr, "IAM_CLI_PROTOCOL_MISMATCH: ") || strings.Contains(stderr, "DSH_HOME") {
 		t.Fatalf("legacy usage = %d, %q, %q", code, stdout, stderr)
+	}
+
+	code, stdout, stderr = invoke("auth", "token", "--json")
+	expectLauncherError(t, code, stdout, stderr, "IAM_CLI_PROTOCOL_MISMATCH")
+	if strings.Contains(stderr, "DSH_HOME") || !strings.Contains(stderr, "修复命令行工具") {
+		t.Fatalf("protocol mismatch json = %q", stderr)
 	}
 
 	t.Setenv("FORGE_LAUNCHER_TEST_RESPONSE", "managed usage")

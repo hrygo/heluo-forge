@@ -10,6 +10,8 @@
  * writes only the `firstRun` and `cli` groups of the state.
  */
 
+import { existsSync } from 'node:fs';
+import { isAbsolute, join, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { createMailProbeFetch } from '../coremail-http-proxy.mjs';
@@ -21,6 +23,36 @@ import { TITLE } from './messages.mjs';
 
 const DEFAULT_IAM_WATCH_BACKOFF_MS = Object.freeze([10_000, 15_000, 20_000, 30_000]);
 
+function cliRegistryDirFromEnv(env, platform) {
+  if (!env || typeof env !== 'object') return null;
+  if (platform === 'win32') {
+    const key = Object.keys(env).sort().find((name) => name.toUpperCase() === 'LOCALAPPDATA');
+    const base = key === undefined ? '' : env[key] ?? '';
+    if (!base || !win32.isAbsolute(base) || win32.parse(base).root.length <= 1) return null;
+    return win32.join(base, 'HeluoForge', 'cli');
+  }
+  const home = typeof env.HOME === 'string' ? env.HOME : '';
+  if (!home || !isAbsolute(home)) return null;
+  if (platform === 'darwin') return join(home, 'Library', 'Application Support', 'HeluoForge', 'cli');
+  if (platform === 'linux') return join(home, '.local', 'share', 'heluo-forge', 'cli');
+  return null;
+}
+
+function hasPriorCliRegistration(profileDir, env, platform) {
+  try {
+    if (typeof profileDir === 'string' && profileDir !== '' && existsSync(join(profileDir, '.heluo-iam-cli-target.json'))) {
+      return true;
+    }
+    const registryDir = cliRegistryDirFromEnv(env, platform);
+    if (registryDir !== null && (existsSync(join(registryDir, 'desktop.json')) || existsSync(join(registryDir, 'launcher.json')))) {
+      return true;
+    }
+  } catch {
+    // Best-effort detection; never block or fail startup.
+  }
+  return false;
+}
+
 export function createFirstRunController({ electron, options, context, log, now, record, environment, verifiedAssets, probeIam, bridge, timing, elapsedMs }) {
   const { platform, assetsCandidates, markerPath, profile, embeddedCommand, exec, loadInstaller } = options;
   const setTimer = options.setTimer ?? setTimeout;
@@ -30,6 +62,7 @@ export function createFirstRunController({ electron, options, context, log, now,
     : DEFAULT_IAM_WATCH_BACKOFF_MS;
   const resolveProbeIam = probeIam ?? options.probeIam ?? (async (url) => (await import('../iam-probe.mjs')).probeIam(url));
   let pendingPath = null;
+  let startupCliFailureNotified = false;
 
   function requiresFirstRun() {
     return firstRunNeeded({
@@ -41,7 +74,52 @@ export function createFirstRunController({ electron, options, context, log, now,
     });
   }
 
-  function reportCliOutcome(outcome, { notify = false, note = '' } = {}) {
+  function notifyStartupCliFailure(code) {
+    if (context.lifecycle.quitting || startupCliFailureNotified) return;
+    startupCliFailureNotified = true;
+    const triggerRepair = () => {
+      if (context.lifecycle.quitting) return;
+      const inflight = context.cli.cliRepair;
+      if (inflight !== null) {
+        void inflight.finally(() => {
+          if (!context.lifecycle.quitting) void repairCli({ notify: true });
+        });
+        return;
+      }
+      void repairCli({ notify: true });
+    };
+    const Notification = electron.Notification;
+    const supportsNative = typeof Notification === 'function'
+      && (typeof Notification.isSupported !== 'function' || Notification.isSupported());
+    if (supportsNative) {
+      try {
+        const notification = new Notification({
+          title: `${TITLE} · 命令行工具未更新`,
+          body: '本次启动未能更新命令行工具（heluo-forge），工作台仍可照常使用。点击立即修复，或在托盘菜单选择「修复命令行工具」。',
+          ...(typeof options.windowIcon === 'string' && options.windowIcon !== '' ? { icon: options.windowIcon } : {}),
+        });
+        notification.on?.('click', triggerRepair);
+        notification.show?.();
+        log.warn('cli.startup-repair-prompted', { code, surface: 'notification' });
+        return;
+      } catch (error) {
+        log.warn('cli.startup-repair-prompt-failed', { code, message: error?.message ?? String(error) });
+      }
+    }
+    log.warn('cli.startup-repair-prompted', { code, surface: 'dialog' });
+    void electron.dialog.showMessageBox({
+      type: 'warning',
+      title: TITLE,
+      message: '命令行工具未能自动更新',
+      detail: '本次启动未能更新命令行工具（heluo-forge），小原 Work 工作台仍可照常使用。请点「立即修复」，或稍后在托盘菜单选择「修复命令行工具」。',
+      buttons: ['立即修复', '稍后'],
+      cancelId: 1,
+    }).then(({ response }) => {
+      if (response === 0) triggerRepair();
+    }).catch(() => {});
+  }
+
+  function reportCliOutcome(outcome, { notify = false, note = '', promptStartupFailure = false } = {}) {
     const status = outcome?.status === 'registered' && platform !== 'win32' && options.loginPathVerified?.() === false
       ? 'path-manual' : outcome?.status;
     if (status === 'registered'
@@ -53,9 +131,16 @@ export function createFirstRunController({ electron, options, context, log, now,
       context.cli.cliOutcome = { status: 'unavailable', code };
       // The helper's account of a busy lock names it, its owner and their times, never a path.
       record([`=== ${now().toISOString()} 命令行工具未启用 (${code}) ===`, note].filter(Boolean).join('\n'));
+      log.warn('cli.unavailable', { code, notify, priorRegistration: promptStartupFailure });
     }
     bridge.refreshTray();
-    if (context.lifecycle.quitting || !notify) return;
+    if (context.lifecycle.quitting) return;
+    if (!notify) {
+      if (promptStartupFailure && context.cli.cliOutcome?.status === 'unavailable') {
+        notifyStartupCliFailure(context.cli.cliOutcome.code);
+      }
+      return;
+    }
     const { status: reportedStatus, commandPath } = context.cli.cliOutcome;
     const windows = platform === 'win32';
     const terminal = windows ? 'PowerShell' : '终端';
@@ -203,9 +288,13 @@ export function createFirstRunController({ electron, options, context, log, now,
     const startedAt = performance.now();
     const readyGate = Promise.withResolvers();
     const work = (async () => {
+      let priorRegistration = false;
       try {
+        const initialEnv = await environment.ensureEnv().catch(() => null);
+        priorRegistration = hasPriorCliRegistration(environment.resolvedProfileDir(), initialEnv, platform);
         const input = await cliRepairContext(candidate, { notify: false, freshEnv: false });
         if (input === null) return;
+        priorRegistration = priorRegistration || hasPriorCliRegistration(input.profileDir, input.env, platform);
         const startup = prepareProfileCli(input);
         if (startup !== null) {
           pendingPath = await startup;
@@ -220,15 +309,19 @@ export function createFirstRunController({ electron, options, context, log, now,
           // PATH beside the workspace without rewriting or reverifying the target.
           readyGate.resolve();
           const outcome = await exposeProfileCli(input);
-          reportCliOutcome(outcome, { notify: false });
+          reportCliOutcome(outcome, { notify: false, promptStartupFailure: priorRegistration });
           return;
         }
         // Missing, withdrawn, stale or legacy installers: publish completely
         // before the Host can mount and read the registration.
         const outcome = await repairProfileCli(input);
-        reportCliOutcome(outcome, { notify: false });
+        reportCliOutcome(outcome, { notify: false, promptStartupFailure: priorRegistration });
       } catch (error) {
-        reportCliOutcome({ code: error?.code }, { notify: false, note: typeof error?.details?.note === 'string' ? error.details.note : '' });
+        reportCliOutcome({ code: error?.code }, {
+          notify: false,
+          note: typeof error?.details?.note === 'string' ? error.details.note : '',
+          promptStartupFailure: priorRegistration,
+        });
       } finally {
         timing.stage('cliPrepareMs', startedAt);
         readyGate.resolve();

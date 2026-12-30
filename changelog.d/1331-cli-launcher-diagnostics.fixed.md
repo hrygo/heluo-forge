@@ -1,0 +1,1 @@
+- 修复 `heluo-forge` 启动器代际识别、协议不匹配诊断与桌面端升级期 CLI 失败提示：`--version [--json]` 暴露代际/构建版本与支持的 schema 范围，区分 `IAM_CLI_LAUNCHER_OUTDATED`、`IAM_CLI_TARGET_OUTDATED` 与 `IAM_CLI_PROTOCOL_MISMATCH`（不再误报 `DSH_HOME` 登记不一致），并在存在历史 CLI 登记时对启动期更新失败给出非阻塞修复提示。

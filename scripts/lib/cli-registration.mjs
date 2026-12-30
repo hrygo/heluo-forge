@@ -440,11 +440,13 @@ function canExecute(path) {
   try { accessSync(path, constants.X_OK); return lstatSync(realpathSync(path)).isFile(); } catch { return false; }
 }
 
+const LAUNCHER_VERSION_OUTPUT = /^heluo-forge cli\/[12](?: \([^\r\n]{1,128}\))?\r?\n$/u;
+
 function verifyLauncher(path) {
   if (process.platform !== 'win32' && !canExecute(path)) chmodSync(path, 0o755);
   try {
     const version = execFileSync(path, ['--version'], { windowsHide: true, timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] });
-    if (version.equals(Buffer.from('heluo-forge cli/1\n'))) return;
+    if (LAUNCHER_VERSION_OUTPUT.test(version.toString('utf8'))) return;
   } catch {
     // A staged file that cannot run must stay out of the shared command path.
   }

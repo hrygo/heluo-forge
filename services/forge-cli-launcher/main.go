@@ -14,11 +14,42 @@ import (
 )
 
 const (
-	version         = "heluo-forge cli/1"
-	exitUnavailable = 4
-	exitUsage       = 64
-	maxChildOutput  = 1 << 20
+	launcherGeneration    = 2
+	minRegistrationSchema = 1
+	exitUnavailable       = 4
+	exitUsage             = 64
+	maxChildOutput        = 1 << 20
 )
+
+// buildVersion is optionally injected at build time via:
+// -ldflags "-X main.buildVersion=<semver>"
+var buildVersion = ""
+
+func versionText() string {
+	v := strings.TrimSpace(buildVersion)
+	if v != "" {
+		return fmt.Sprintf("heluo-forge cli/%d (%s, schema=%d..%d)", launcherGeneration, v, minRegistrationSchema, registrationSchema)
+	}
+	return fmt.Sprintf("heluo-forge cli/%d (schema=%d..%d)", launcherGeneration, minRegistrationSchema, registrationSchema)
+}
+
+type versionInfo struct {
+	LauncherGeneration int    `json:"launcherGeneration"`
+	MinSchema          int    `json:"minSchema"`
+	MaxSchema          int    `json:"maxSchema"`
+	AppVersion         string `json:"appVersion,omitempty"`
+	Version            string `json:"version"`
+}
+
+func currentVersionInfo() versionInfo {
+	return versionInfo{
+		LauncherGeneration: launcherGeneration,
+		MinSchema:          minRegistrationSchema,
+		MaxSchema:          registrationSchema,
+		AppVersion:         strings.TrimSpace(buildVersion),
+		Version:            versionText(),
+	}
+}
 
 const usage = `用法：
   heluo-forge auth whoami [--json]
@@ -27,7 +58,7 @@ const usage = `用法：
   heluo-forge client-secret replace --issuer URL --client-id ID --method METHOD --ref REF
                                     --old-issuer URL --old-client-id ID --old-method METHOD
   heluo-forge --help
-  heluo-forge --version
+  heluo-forge --version [--json]
 
   auth 与 client-secret 只针对桌面应用的命令行登记。本机 Web 版已退役，
   --session 不再是有效选项，出现即按用法错误拒绝。
@@ -75,9 +106,12 @@ type diagnostic struct {
 }
 
 var (
-	targetUnavailable   = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标不可用，请检查安装或运行修复。"}
-	targetNotRegistered = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标尚未登记，请安装桌面应用或运行修复。"}
-	targetIncompatible  = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "桌面应用的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
+	targetUnavailable      = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标不可用，请检查安装或运行修复。"}
+	targetNotRegistered    = diagnostic{"IAM_CLI_TARGET_UNAVAILABLE", "桌面应用的命令行目标尚未登记，请安装桌面应用或运行修复。"}
+	targetIncompatible     = diagnostic{"IAM_CLI_TARGET_INCOMPATIBLE", "桌面应用的安装与命令行登记不一致，请检查 DSH_HOME 或修复对应安装。"}
+	targetLauncherOutdated = diagnostic{"IAM_CLI_LAUNCHER_OUTDATED", "命令行启动器版本过旧，与当前小原 Work 版本不匹配。请在小原 Work 托盘菜单选择「修复命令行工具」。"}
+	targetOutdated         = diagnostic{"IAM_CLI_TARGET_OUTDATED", "桌面应用的命令行登记格式过旧，与当前启动器不匹配。请升级小原 Work 或在托盘菜单选择「修复命令行工具」。"}
+	targetProtocolMismatch = diagnostic{"IAM_CLI_PROTOCOL_MISMATCH", "命令行启动器与当前桌面应用内置入口的协议不匹配，请在小原 Work 托盘菜单选择「修复命令行工具」。"}
 )
 
 func report(stderr io.Writer, jsonOutput bool, failure *diagnostic) int {
@@ -95,12 +129,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 1 {
 		switch args[0] {
 		case "--version":
-			fmt.Fprintln(stdout, version)
+			fmt.Fprintln(stdout, versionText())
 			return 0
 		case "--help", "-h":
 			fmt.Fprint(stdout, usage)
 			return 0
 		}
+	}
+	if len(args) == 2 && args[0] == "--version" && args[1] == "--json" {
+		_ = json.NewEncoder(stdout).Encode(currentVersionInfo())
+		return 0
 	}
 	call, valid := parseInvocation(args)
 	if !valid {
@@ -154,7 +192,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		case 2, 3, 4:
 			// IAM application errors retain the original diagnostic and exit code.
 		case exitUsage:
-			return report(stderr, call.json, &targetIncompatible)
+			return report(stderr, call.json, &targetProtocolMismatch)
 		case managedUsageExit:
 			if !call.management {
 				return report(stderr, call.json, &targetUnavailable)

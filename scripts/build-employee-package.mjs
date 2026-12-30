@@ -1319,6 +1319,7 @@ export function buildEmployeePackage(input) {
       repoRoot: root,
       assetsRoot: content,
       enterpriseTarball: delivery.privateTarball,
+      version: packageVersion,
       buildCliLaunchersImpl: input.buildCliLaunchersImpl,
     });
     // Key names only: `config` is never read below this point. Which extensions ship is

@@ -1092,7 +1092,7 @@ test('Windows CI registers and restores the actual user Path', {
     const after = userPath().value;
     assert.equal(after.split(';').at(-1), join(f.home, 'HeluoForge-CLI', 'bin'));
     assert.equal(after.split(';').slice(0, -1).join(';'), before, 'existing user entries and order are preserved');
-    assert.equal(execFileSync('heluo-forge', ['--version'], { env: freshEnv(), encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+    assert.equal(execFileSync('heluo-forge', ['--version'], { env: freshEnv(), encoding: 'utf8' }).trim(), 'heluo-forge cli/2 (schema=1..2)');
     registerCli(desktop);
     assert.equal((await exposeStartupPath(desktop)).status, 'registered');
     assert.equal(userPath().value, after, 'retry does not duplicate the new directory');
@@ -1111,7 +1111,7 @@ test('Windows CI registers and restores the actual user Path', {
     assert.equal(registerCli(desktop).status, 'path-manual');
     assert.equal((await exposeStartupPath(desktop)).status, 'path-manual');
     assert.equal(userPath().value, shadowedPath, 'a conflicting path must be preserved byte for byte');
-    assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/1');
+    assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), 'heluo-forge cli/2 (schema=1..2)');
     writeUserEnvironment(variable, { value: other, kind: 'String' });
     const expandedConflict = [before, `%${variable}%`].filter(Boolean).join(';');
     setUserPath({ value: expandedConflict, kind: 'ExpandString' });
@@ -1383,4 +1383,24 @@ test('a registration lock is kept unless the start time proves the process numbe
   const release = w.lease({ startedAt: () => createdAt + 2_001 });
   release();
   assert.equal(existsSync(w.lock), false);
+});
+
+test('verifyLauncher accepts both legacy cli/1 and generation-2 cli/2 version outputs while rejecting invalid ones', { skip: !posix }, (t) => {
+  for (const versionOutput of [
+    'heluo-forge cli/1',
+    'heluo-forge cli/2 (schema=1..2)',
+    'heluo-forge cli/2 (0.3.2-alpha-9.5, schema=1..2)',
+  ]) {
+    const f = fixture(t, '0.3.2-alpha-9.5', versionOutput, versionOutput);
+    const desktop = f.profile('desktop');
+    const result = registerCli(desktop);
+    assert.equal(result.status, 'registered', versionOutput);
+    assert.equal(execFileSync(result.commandPath, ['--version'], { encoding: 'utf8' }).trim(), versionOutput);
+    assert.equal(unregisterCli(desktop), true);
+  }
+  for (const badOutput of ['heluo-forge cli/3 (schema=1..3)', 'heluo-forge cli/2\nextra-line', 'wrong-binary 1.0.0']) {
+    const f = fixture(t, '0.3.2-alpha-9.5', badOutput, badOutput);
+    const desktop = f.profile('desktop');
+    assert.throws(() => registerCli(desktop), { code: 'IAM_CLI_TARGET_INCOMPATIBLE' }, badOutput);
+  }
 });
