@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040 |
 | 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案 |
-| 版本 | V3.6.2 |
+| 版本 | V3.6.3 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -77,7 +77,7 @@
 | **Stage 3（V2.0）** | 个人工作台与生态联动 | [模块 4](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md)（`040D`）、[模块 5](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md)（`040E`） | **评审稿** | 依赖 Stage 1；附件缓存、主对话交接、peer 只读服务与企业大邮箱 FTS5 逐项过安全与宿主核验门禁 | 承接今日工作台、待办、知识卡片、附件引用、本地检索、确定性规则与 DOP/Gitee 只读联动 |
 | **Stage 4（V2.x）** | 原生 Agent 工具与 Skill | [模块 7](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md)（`040G`） | **评审稿** | 依赖 Stage 1/3；收敛为 7 个只读原生工具 + UI 独占写回 + `CORP-DSH-ENG-006` 常驻上下文门禁（无需扩展 `forge-policy` 写动作目录） | 替代旧 `zy-mail` CLI 55 命令，收口为只读原生工具面与冷热分层随包 Skill |
 | **贯通全阶段** | 统一 SQLite 数据架构 | [模块 9](xiaoyuan-mail-native-integration/09-sqlite-data-model.md)（`040I`） | **草案**（演进蓝图；Stage 1 以模块 8 DDL 为准） | `CORP-DSH-ENG-004` + 目标运行态 `node:sqlite`/FTS5 核验 | 统一全阶段表命名、`account_id` 隔离、`STRICT` 约束与纯增量迁移路径 |
-| **UX 深化** | 全栈体验优化与宿主表面收敛 | [体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`046`） | **评审稿** | 依赖 Stage 1–4 后端与核心视图基座；待代码 PR 迭代与实机双主题验收 | 对照独立端 `Opt-01`–`Opt-19` 与实机观测差距，收敛 DSH 四表面交互、新增 `--fmail-*` 公共语义 Token 与 Stitch `2902248921727723040`（`03` / `F1`–`F15`）目标设计基线 |
+| **UX 深化** | 全栈体验优化与宿主表面收敛 | [体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`046`） | **评审稿** | 依赖 Stage 1–4 后端与核心视图基座；待代码 PR 迭代与实机双主题验收 | 对照独立端 `Opt-01`–`Opt-19` 与实机观测差距，收敛 DSH 四表面交互、新增 `--fmail-*` 公共语义 Token 与 Stitch `2902248921727723040`（`03` / `F1`–`F16`）目标设计基线 |
 | **体验全景** | 离线交互原型 | [coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) | **全阶段体验走查原型** | 全量脱敏 + 阶段徽标标注 | 直观展示 Stage 1–4 目标体验与信息密度，不作为单阶段实现承诺 |
 
 ## 3. 核心架构与安全闭环（Stage 1 基线与演进主干）
@@ -102,7 +102,7 @@ Stage 1.5 与 Stage 2–4 均在上述主干上纯增量挂载：Stage 1.5 在�
 
 ## 4. 离线交互原型与当前验证边界
 
-- **全阶段体验走查原型与目标 UX 基线**：[coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) 已完成敏感信息脱敏、移除违背 M0 红线的插件内密码弹窗，并在界面顶栏与帮助区标注各能力所属阶段（Stage 1 / Stage 2 / Stage 3 / Stage 4）。全栈 UX 深化设计、新增 `--fmail-*` 公共语义 Token 映射及 Stitch `2902248921727723040`（`03` 实测基线与 `F1`–`F15` 目标屏）见[体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`CORP-DSH-DESIGN-046`），上述原型与设计基线用于走查信息密度与指导后续代码迭代，不直接构成实机已交付承诺。
+- **全阶段体验走查原型与目标 UX 基线**：[coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) 已完成敏感信息脱敏、移除违背 M0 红线的插件内密码弹窗，并在界面顶栏与帮助区标注各能力所属阶段（Stage 1 / Stage 2 / Stage 3 / Stage 4）。全栈 UX 深化设计、新增 `--fmail-*` 公共语义 Token 映射及 Stitch `2902248921727723040`（`03` 实测基线与 `F1`–`F16` 目标屏）见[体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`CORP-DSH-DESIGN-046`），上述原型与设计基线用于走查信息密度与指导后续代码迭代，不直接构成实机已交付承诺。
 - **验证边界**：`@heluo/forge-plugin-mail` 已完成离线单测/集成/契约测试（196 项，含 SQLite v8、本机受控附件缓存与流式落盘、零外部依赖 DOCX/XLSX/PPTX/CSV/Markdown 只读预览与多附件 ZIP 打包导出、安全 HTML 富文本与草稿附件暂存、双模式沙箱与防 DNS rebinding 外部图片代理、晨报抽屉跨信关联渲染 `#1430` 及 `M4`/`M5`/`M7`/`M10` 验收回归）、全量静态与 CSS/架构/常驻上下文守卫（812 / 1000 tokens），以及基于 `dev/mock-host.ts` 内存模拟接口的本地无头 Playwright Chromium 双主题交互与布局验证（`1280×800` 阅读区净宽占比 `72.1%`、`1440×900` 占比 `72.8%`、`≥ 6` 行邮件摘要、零横向溢出、`480px` 紧凑分栏）。桌面端主进程流式附件下载（`stream-download`、`<= 2 GB`）、`kind: 'trs-preflight'` 预检、原生文件动作（`open`/`reveal`/`save-as`）与 `kind: 'upload'`（`<= 26 MB`）上传代理均已实现并通过离线单测，`kind: 'binary'` 全量 `base64` 缓冲已退役。真实企业 IAM 与 Coremail M2 实机联调、桌面端流式下载/原生文件动作与上传代理重建 `.app` 与企业实机验收、M0-B 宿主定时/推送/LLM 探针及真实桌面宿主目视验收仍待完成，不得以离线或模拟预览替代企业实机证据。
 
 ## 5. 待确认表
