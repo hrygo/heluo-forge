@@ -6,6 +6,7 @@
 
 - **权威规范**：[小原 Work 插件统一 UI 框架与公共组件规范](../../docs/design/plugin-ui-framework.md)（`CORP-DSH-DESIGN-043`）、[小原 Work 产品 UI 设计规范](../../docs/design/ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）、[DSH 插件高阶规范](../../docs/engineering/dsh-plugin-conventions.md)（`CORP-DSH-ENG-003`）。
 - **零运行时耦合红线（ADR-1 / ADR-3）**：本包仅作为各插件的 `devDependencies`（`"workspace:*"`）在构建期由 `esbuild` 静态内联并 Tree-Shake 进插件单文件 `lib/client.js`，**不声明 `dependencies`、`peerDependencies` 或 `dsh` 字段，不作为独立运行时插件发布**；宿主单例模块（如 `react`、`@deepseek-ai/dsh-client-ui-primitives`）保持运行期 `external` 消费，离线单测或无宿主预览环境自动回退到内置无障碍降级实现。
+- **Agent 协作与路由入口**：见 [AGENTS.md §3.2 专项规范深潜入口](../../AGENTS.md#32-专项规范深潜入口)与 [§5 DSH 插件高阶规范](../../AGENTS.md#5-dsh-插件高阶规范)；需求规划、插件接入、集成修改与 PR 评审流程已联动 [plan-forge-change](../../.agents/skills/plan-forge-change/SKILL.md)、[add-forge-plugin](../../.agents/skills/add-forge-plugin/SKILL.md)、[implement-forge-integration](../../.agents/skills/implement-forge-integration/SKILL.md) 与 [review-forge-pr](../../.agents/skills/review-forge-pr/SKILL.md)。
 
 ## 子路径导出矩阵
 
@@ -177,4 +178,10 @@ node --test packages/forge-ui/test/*.test.mjs
 
 # 运行严格 TypeScript 与 .d.ts 声明校验
 node packages/forge-plugin-mail/node_modules/typescript/bin/tsc --noEmit -p packages/forge-ui/tsconfig.json
+
+# 修改本包后，同步重编静态内联它的下游插件并校验生成物与全局 UI 注册表
+node packages/forge-plugin-mail/scripts/build.mjs
+node packages/forge-plugin-meeting/scripts/build.mjs
+node --run check:mail && node --run check:meeting
+node --test tests/ui-registry.test.mjs
 ```

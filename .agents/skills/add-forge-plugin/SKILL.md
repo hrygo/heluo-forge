@@ -59,7 +59,7 @@ CI      出包：地址写进员工包的配置文件，令牌加密放进密钥
 
 ### 3. 代码
 
-读[DSH 插件高阶规范](../../../docs/engineering/dsh-plugin-conventions.md)的 P1–P12，交付前逐条过[复核清单](../../../docs/engineering/dsh-plugin-conventions.md#4-复核清单)。最容易出问题的是这几条：
+读[DSH 插件高阶规范](../../../docs/engineering/dsh-plugin-conventions.md)的 P1–P13，交付前逐条过[复核清单](../../../docs/engineering/dsh-plugin-conventions.md#4-复核清单)。最容易出问题的是这几条：
 
 - 用到员工身份、员工会话的功能必须经底座的 `forge-iam` 取身份并校验；IAM 缺失、停用或未就绪时入口必须拒绝。配置、缓存和第三方 CLI 的凭据都不能替代它。
 - 企业配置从底座对象读，读法见「怎么取」。不读环境变量，不读统一配置文件，不在运行时导入声明。
@@ -67,6 +67,7 @@ CI      出包：地址写进员工包的配置文件，令牌加密放进密钥
 - 每个对外能力先判准入，拒绝分支都要有用例；对外失败映射到固定错误码；每条结构要求落成会失败的测试。
 - **内置默认启用门槛**：新增插件默认遵循「增量市场优先、默认关闭」；拟在正式 `vX.Y.Z` 标签默认启用时，须满足[平台化拓展指导纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的**开箱即用与 UI 零困扰**红线（[复核清单第 15 项](../../../docs/engineering/dsh-plugin-conventions.md#4-复核清单)），否则严禁默认启用。
 - **常驻上下文 FinOps 门禁**：若插件注册聊天工具（`ctx.tools.register(...)`），必须按[常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)（`CORP-DSH-ENG-006`）在 `package.json` 的 `exports` 中暴露无副作用纯函数子路径 `"./resident-context"`（`describeResidentContext()`），运行时 `apply(ctx)` 消费同一份声明，并配 `test/resident-context.test.mjs` 断言 `runtimeSchemaHash === manifestSchemaHash` 与未声明工具名白名单；在 `config/resident-context-budget.json` 登记正整数 `packageBudgets`（受 `.github/CODEOWNERS` 保护，并受 `office`/`dev` 双分区 Profile 上限与单调不增门禁约束）。若随包携带 `skills/*/SKILL.md`，frontmatter 遵循冷热分层，仅留触发动作/对象与反面边界，长示例下沉正文。
+- **前端 UI 与 `@heluo/forge-ui` 门禁**：带浏览器界面的插件按[插件统一 UI 框架规范](../../../docs/design/plugin-ui-framework.md)（`CORP-DSH-DESIGN-043`）、[产品 UI 设计规范](../../../docs/design/ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）与 [@heluo/forge-ui 接入指南](../../../packages/forge-ui/README.md)实现：① `@heluo/forge-ui` 仅写入 `devDependencies`（`"workspace:*"`）在构建期静态内联进 `lib/client.js`（禁入 `dependencies` / `peerDependencies`），复合前端统一复用 `@heluo/forge-ui/build`、`./jsx-runtime` 与 `checkGeneratedArtifacts`；② 在[全局 UI 注册表](../../../scripts/lib/ui-registry.mjs)登记唯一槽位 `order`、配对图标与 `cssPrefixes`；③ 样式限定 `.fui-scope` / `[data-fui-scope]` 并经 `injectPluginStyles` 托管清理，跨新会话子页面定位复用 `createSessionHandoffStore`（P13），草稿预填复用 `writeComposerDraft`（R7 不自动发送），单测接入 `@heluo/forge-ui/testing`（`runForgeUiDesignGuards`）8 项守卫。
 
 ### 4. 登记表与出包
 
@@ -208,10 +209,11 @@ const token = (await ctx.credentials.resolve('notice_api_token'))?.value;
 
 走 [prepare-forge-pr](../prepare-forge-pr/SKILL.md)。随发布交付的包都取 tag 版本，不用手工改版本号。用户可感知的新增插件与行为变更按 [changelog-entry](../changelog-entry/SKILL.md) 写 `changelog.d/` 碎片，本地 `pnpm check` 已做主路径预检。
 
-## 最容易漏的五处
+## 最容易漏的六处
 
 - 出包用例断言的是整张登记表，加了一行没同步用例，用例就失败。
 - 测试夹具里没加包目录名，出包用例找不到源码。
 - 密钥还按「留空、让管理员在各终端预置」来设计。现在密钥只能随包交付，包里没有的引用在终端上无处补写。
 - 登记了却没把插件目录名写进 `deploy/build.json`，插件不随包；或者让管理员在文档里写 `common.build.desktopExtensions`，暂存步骤会拒绝并指向该文件。
 - 注册聊天工具的新插件未导出 `./resident-context`、未补 `test/resident-context.test.mjs` 或未在 `config/resident-context-budget.json` 登记 `packageBudgets`，会在 `check:static` 的 `check-resident-context.mjs` 阶段直接被拦截。
+- 带浏览器 UI 的新插件未在 [ui-registry.mjs](../../../scripts/lib/ui-registry.mjs) 登记槽位/样式前缀、误将 `@heluo/forge-ui` 写进运行时 `dependencies`/`peerDependencies`，或漏配 `checkGeneratedArtifacts` 与 `@heluo/forge-ui/testing` 8 项守卫，会在 `tests/ui-registry.test.mjs`、依赖规则检查或 UI 设计门禁阶段直接失败。
