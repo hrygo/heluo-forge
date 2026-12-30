@@ -82,6 +82,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   const todayDate = getCstTodayDate();
 
   React.useEffect(() => () => {
+    evidenceReqSeqRef.current += 1;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
 
@@ -102,6 +103,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   }, [loadTodos]);
 
   const submitCreate = async () => {
+    if (busy) return;
     if (!title.trim()) {
       setErrorText('请输入待办标题');
       return;
@@ -146,6 +148,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   };
 
   const handleToggle = async (todo: TodoItem) => {
+    if (busy) return;
     setBusy(true);
     setErrorText('');
     try {
@@ -179,7 +182,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   };
 
   const handleUndoDone = async () => {
-    if (!undoDone) return;
+    if (busy || !undoDone) return;
     const target = undoDone;
     setBusy(true);
     setErrorText('');
@@ -209,6 +212,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   };
 
   const handlePlanToggle = async (todo: TodoItem) => {
+    if (busy) return;
     const isPlannedToday = todo.plannedFor === todayDate;
     setBusy(true);
     setErrorText('');
@@ -233,6 +237,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   };
 
   const handleToggleWaiting = async (todo: TodoItem) => {
+    if (busy) return;
     setBusy(true);
     try {
       const toWaiting = todo.lifecycleBucket !== 'waiting';
@@ -290,7 +295,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
 
   const handleSaveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingTodo) return;
+    if (busy || !editingTodo) return;
     if (!editTitle.trim()) {
       setErrorText('请输入待办标题');
       return;
@@ -332,6 +337,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
   };
 
   const handleDelete = async (todo: TodoItem) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, { method: 'DELETE' });

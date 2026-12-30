@@ -12254,6 +12254,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
   const evidenceReqSeqRef = React22.useRef(0);
   const todayDate = getCstTodayDate();
   React22.useEffect(() => () => {
+    evidenceReqSeqRef.current += 1;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
   const loadTodos = React22.useCallback(async () => {
@@ -12271,6 +12272,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
     void loadTodos();
   }, [loadTodos]);
   const submitCreate = async () => {
+    if (busy) return;
     if (!title.trim()) {
       setErrorText("\u8BF7\u8F93\u5165\u5F85\u529E\u6807\u9898");
       return;
@@ -12312,6 +12314,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
     }
   };
   const handleToggle = async (todo) => {
+    if (busy) return;
     setBusy(true);
     setErrorText("");
     try {
@@ -12344,7 +12347,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
     }
   };
   const handleUndoDone = async () => {
-    if (!undoDone) return;
+    if (busy || !undoDone) return;
     const target = undoDone;
     setBusy(true);
     setErrorText("");
@@ -12373,6 +12376,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
     }
   };
   const handlePlanToggle = async (todo) => {
+    if (busy) return;
     const isPlannedToday = todo.plannedFor === todayDate;
     setBusy(true);
     setErrorText("");
@@ -12396,6 +12400,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
     }
   };
   const handleToggleWaiting = async (todo) => {
+    if (busy) return;
     setBusy(true);
     try {
       const toWaiting = todo.lifecycleBucket !== "waiting";
@@ -12449,7 +12454,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
   };
   const handleSaveEdit = async (event) => {
     event.preventDefault();
-    if (!editingTodo) return;
+    if (busy || !editingTodo) return;
     if (!editTitle.trim()) {
       setErrorText("\u8BF7\u8F93\u5165\u5F85\u529E\u6807\u9898");
       return;
@@ -12490,6 +12495,7 @@ function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }) {
     }
   };
   const handleDelete = async (todo) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, { method: "DELETE" });
