@@ -26,9 +26,27 @@
 .fmail-auth-card-head,
 .fmail-chat-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.fmail-chat-card .fmail-icon,
+.fmail-auth-card .fmail-icon,
+.fmail-header-utility .fmail-icon,
+.fmail-assistant-actions .fmail-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+}
+
+.fmail-chat-card .fmail-wb-card-title-row,
+.fmail-auth-card .fmail-wb-card-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .fmail-auth-card-title-group {

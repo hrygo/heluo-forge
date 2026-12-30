@@ -1,9 +1,11 @@
 import * as React from 'react';
 import {
+  IconAlertTriangle,
   IconBriefing,
   IconCard,
   IconCheckCircle,
   IconMail,
+  IconPaperclip,
   IconSearch,
   IconSunFocus,
 } from './icons.tsx';
@@ -183,12 +185,26 @@ function openRightPaneOrFallback(
   store.openMailPanel?.();
 }
 
+function normalizeSignalsForDisplay(raw: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(raw)) return raw as Array<Record<string, unknown>>;
+  if (!raw || typeof raw !== 'object') return [];
+  const obj = raw as Record<string, unknown>;
+  return [
+    { key: 'risk_count', label: '风险提示', count: Number(obj.risk_count ?? 0) },
+    { key: 'action_create_count', label: '建议新建', count: Number(obj.action_create_count ?? 0) },
+    { key: 'action_relate_count', label: '关联既有', count: Number(obj.action_relate_count ?? 0) },
+    { key: 'action_suggest_count', label: '待评估', count: Number(obj.action_suggest_count ?? 0) },
+    { key: 'gap_count', label: '待补信息', count: Number(obj.gap_count ?? 0) },
+  ].filter((item) => item.count > 0);
+}
+
 function MailBriefingCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const { isConnected } = resolveMailAccess(snap);
   const topActions = Array.isArray(meta.topActions) ? meta.topActions as Array<Record<string, unknown>> : [];
-  const signals = Array.isArray(meta.signals) ? meta.signals as Array<Record<string, unknown>> : [];
+  const signals = normalizeSignalsForDisplay(meta.signals);
+  const counts = meta.counts && typeof meta.counts === 'object' ? meta.counts as Record<string, unknown> : null;
   const promotedRiskCount = Number(meta.promotedRiskCount ?? 0);
   const reportDate = typeof meta.reportDate === 'string' && meta.reportDate ? meta.reportDate : '';
   const batchSeq = Number(meta.batchSeq ?? 0);
@@ -256,10 +272,17 @@ function MailBriefingCard({ store, meta }: { store: MailSharedStore; meta: Recor
         </div>
       </div>
       <p className="fmail-chat-card-meta">{String(meta.headline ?? '')}</p>
-      {signals.length > 0 ? (
+      {counts || signals.length > 0 ? (
         <div className="fmail-chat-card-stats">
+          {counts ? (
+            <>
+              {Number(counts.total ?? 0) > 0 ? <span>共 {Number(counts.total)} 封</span> : null}
+              {Number(counts.p0 ?? 0) > 0 ? <span className="fmail-auth-pill" data-tone="danger">紧急 {Number(counts.p0)}</span> : null}
+              {Number(counts.p1 ?? 0) > 0 ? <span className="fmail-auth-pill" data-tone="warn">重要 {Number(counts.p1)}</span> : null}
+            </>
+          ) : null}
           {signals.slice(0, 4).map((sig, idx) => (
-            <span key={`sig:${idx}`} className="fmail-auth-pill">
+            <span key={`sig:${String(sig.key ?? idx)}`} className="fmail-auth-pill">
               {String(sig.label ?? sig.title ?? sig.kind ?? '')}
               {sig.count !== undefined ? ` ${String(sig.count)}` : ''}
             </span>
@@ -343,6 +366,10 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
   const { isConnected } = resolveMailAccess(snap);
   const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
   const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
+  const attachments = Array.isArray(meta.attachments) ? meta.attachments as Array<Record<string, unknown>> : [];
+  const briefingInsight = meta.briefingInsight && typeof meta.briefingInsight === 'object'
+    ? meta.briefingInsight as { level?: string | null; risk?: string; summary?: string }
+    : null;
   const entities = Array.isArray(meta.entities) ? meta.entities as Array<Record<string, unknown>> : [];
   const peers = (meta.peers && typeof meta.peers === 'object') ? meta.peers as { dop?: boolean; gitee?: boolean } : {};
   const visibleEntities = entities.filter((ent) => (
@@ -444,6 +471,21 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
         {meta.snippetOnly === true ? ' · 仅摘要（未水合全文）' : ''}
         {meta.truncated ? ' · 正文已按安全预算截断' : ''}
       </p>
+      {briefingInsight?.summary || briefingInsight?.risk ? (
+        <p className="fmail-chat-card-meta">
+          {briefingInsight.summary || briefingInsight.risk}
+        </p>
+      ) : null}
+      {attachments.length > 0 ? (
+        <div className="fmail-chat-card-actions" aria-label="邮件附件列表">
+          {attachments.slice(0, 4).map((att, idx) => (
+            <span key={`att:${idx}`} className="fmail-auth-pill fmail-wb-card-title-row">
+              <IconPaperclip size={11} />
+              <span>{String(att.name ?? '附件')}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
       {(meta.senderDomain && typeof meta.senderDomain === 'object') || visibleEntities.length > 0 ? (
         <div className="fmail-chat-card-actions">
           {meta.senderDomain && typeof meta.senderDomain === 'object' ? (
@@ -511,6 +553,44 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
     const folderId = item.messageFolderId ?? item.folderId;
     openRightPaneOrFallback(store, 'read', id, folderId);
   };
+
+  if (meta.kind === 'mail-dlp-confirm') {
+    const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
+    const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
+    const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
+    return (
+      <div className="fmail-chat-card" data-testid="fmail-dlp-confirm-card">
+        <div className="fmail-chat-card-head">
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
+            <IconAlertTriangle size={14} />
+            <span>敏感内容待确认</span>
+          </h4>
+          <span className="fmail-auth-pill" data-tone="warn">需人工确认</span>
+        </div>
+        {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
+        <p className="fmail-chat-card-note">
+          {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认后再继续交接。')}
+        </p>
+        <div className="fmail-chat-card-actions">
+          <button
+            type="button"
+            className="fmail-chat-btn"
+            data-variant="primary"
+            onClick={() => {
+              if (messageId) {
+                store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
+              } else {
+                store.requestNavigation?.({ view: 'mail' });
+              }
+              store.openMailPanel?.();
+            }}
+          >
+            打开工作台确认
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (meta.kind === 'mail-error') {
     return (
@@ -844,21 +924,27 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
 
   if (meta.kind === 'mail-todos') {
     const items = Array.isArray(meta.items) ? meta.items as Array<Record<string, unknown>> : [];
+    const overdueCount = Number(meta.overdueCount ?? 0);
     const BUCKET_LABEL: Record<string, string> = { active: '处理中', today: '今天', waiting: '等待中', following: '持续跟进' };
     return (
       <div className="fmail-chat-card">
         <div className="fmail-chat-card-head">
           <h4 className="fmail-chat-card-title fmail-wb-card-title-row"><IconCheckCircle size={14} /><span>邮件待办（{Number(meta.total ?? items.length)}）</span></h4>
-          <button
-            type="button"
-            className="fmail-chat-btn"
-            onClick={() => {
-              store.requestNavigation?.({ view: 'todos' });
-              store.openMailPanel?.();
-            }}
-          >
-            管理待办
-          </button>
+          <div className="fmail-chat-card-actions">
+            {overdueCount > 0 ? (
+              <span className="fmail-auth-pill" data-tone="danger">逾期 {overdueCount}</span>
+            ) : null}
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              onClick={() => {
+                store.requestNavigation?.({ view: 'todos' });
+                store.openMailPanel?.();
+              }}
+            >
+              管理待办
+            </button>
+          </div>
         </div>
         {items.length > 0 ? (
           <ul className="fmail-chat-list" role="list">
