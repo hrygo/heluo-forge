@@ -67,7 +67,7 @@ import {
   updateCustomTemplate,
 } from '../domain/templates.mjs';
 import { buildTodaySnapshot } from '../domain/today.mjs';
-import { createTodo, deleteTodo, listTodos, updateTodo } from '../domain/todos.mjs';
+import { countTodosByStatus, createTodo, deleteTodo, listTodos, updateTodo } from '../domain/todos.mjs';
 import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import {
@@ -210,6 +210,7 @@ export async function handleWorkbenchRoutes({
       q: sp.get('q') ?? '',
       scope: sp.get('scope') ?? 'all',
       priority: sp.get('priority') ?? null,
+      priorities: sp.get('priorities') ?? null,
       direction: sp.get('direction') ?? null,
       unreadOnly,
       hasAttachment,
@@ -217,6 +218,7 @@ export async function handleWorkbenchRoutes({
       sender: sp.get('sender') ?? null,
       since: sp.get('since') ?? null,
       until: sp.get('until') ?? null,
+      sort: sp.get('sort') ?? 'recent',
       limit: parsePositiveIntParam(sp.get('limit'), { fallback: 20, min: 1, max: 50, field: 'limit' }),
     }));
     return true;
@@ -288,7 +290,10 @@ export async function handleWorkbenchRoutes({
     const status = rawUrl.searchParams.get('status') ?? 'all';
     const messageId = rawUrl.searchParams.get('messageId') || null;
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 100, min: 1, max: 200, field: 'limit' });
-    writeJson(res, 200, { items: listTodos(db, { accountId, status, messageId, limit }) });
+    writeJson(res, 200, {
+      items: listTodos(db, { accountId, status, messageId, limit }),
+      counts: countTodosByStatus(db, accountId),
+    });
     return true;
   }
   if (method === 'POST' && pathname === '/todos') {

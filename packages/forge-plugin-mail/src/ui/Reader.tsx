@@ -141,12 +141,16 @@ function LinkedActionsDialog({
   open,
   message,
   todos,
+  mode = 'manual',
+  onMarkMailOnly,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   message: MailDetail;
   todos: LinkedTodoItem[];
+  mode?: 'triage_done' | 'manual';
+  onMarkMailOnly?: () => Promise<void> | void;
   onCancel: () => void;
   onConfirm: (message: MailDetail, selectedTodos: LinkedTodoItem[], markMailDone: boolean) => Promise<boolean> | boolean | void;
 }) {
@@ -158,7 +162,7 @@ function LinkedActionsDialog({
   const wasOpenRef = React.useRef(false);
   const prevMsgIdRef = React.useRef(message.id);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set(todos.map((t) => t.id)));
-  const [markMailDone, setMarkMailDone] = React.useState(false);
+  const [markMailDone, setMarkMailDone] = React.useState(mode === 'triage_done');
   const [busy, setBusy] = React.useState(false);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
@@ -176,7 +180,7 @@ function LinkedActionsDialog({
     prevMsgIdRef.current = message.id;
     if (justOpened || (open && msgChanged)) {
       setSelectedIds(new Set(todos.map((t) => t.id)));
-      setMarkMailDone(false);
+      setMarkMailDone(mode === 'triage_done');
     } else if (open) {
       const validIds = new Set(todos.map((t) => t.id));
       setSelectedIds((prev) => {
@@ -189,7 +193,7 @@ function LinkedActionsDialog({
         return changed ? next : prev;
       });
     }
-  }, [open, message.id, todos]);
+  }, [open, message.id, mode, todos]);
 
   useModalFocus(open, dialogRef, cancelRef, () => {
     if (!busyRef.current) onCancel();
@@ -213,10 +217,24 @@ function LinkedActionsDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      const result = await onConfirm(message, pickedTodos, markMailDone);
+      const shouldMarkDone = mode === 'triage_done' ? true : markMailDone;
+      const result = await onConfirm(message, pickedTodos, shouldMarkDone);
       if (mountedRef.current && result !== false) onCancel();
     } catch {
       // Keep dialog open on rejection so user can retry or cancel.
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleMarkMailOnlyClick = async () => {
+    if (busyRef.current || !onMarkMailOnly) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await onMarkMailOnly();
+      if (mountedRef.current) onCancel();
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
@@ -230,7 +248,7 @@ function LinkedActionsDialog({
       data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
-      aria-label="关联待办确认"
+      aria-label="标记邮件「已处理」时关联待办怎么安排？"
       data-testid="fmail-linked-actions-dialog"
       onClick={(event) => {
         if (!busyRef.current && event.target === event.currentTarget) onCancel();
@@ -238,10 +256,10 @@ function LinkedActionsDialog({
     >
       <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
         <div className="fmail-modal-head">
-          <h3 className="fmail-title">关联待办确认</h3>
+          <h3 className="fmail-title">标记邮件「已处理」时关联待办怎么安排？</h3>
         </div>
         <div className="fmail-modal-body">
-          <p className="fmail-auth-copy">勾选要一并标为完成的关联待办。普通「已完成」按钮仍保持一键直达。</p>
+          <p className="fmail-auth-copy">此邮件还有 {todos.length} 项未完成关联待办，请选择仅处理邮件或一并完成所选待办。</p>
           <ul className="fmail-linked-actions-list" role="list">
             {todos.map((todo) => (
               <li key={todo.id}>
@@ -260,15 +278,17 @@ function LinkedActionsDialog({
               </li>
             ))}
           </ul>
-          <label className="fmail-linked-mail-toggle">
-            <input
-              type="checkbox"
-              checked={markMailDone}
-              disabled={busy}
-              onChange={(e) => setMarkMailDone(e.target.checked)}
-            />
-            <span>同时将此邮件标为已处理</span>
-          </label>
+          {mode === 'manual' ? (
+            <label className="fmail-linked-mail-toggle">
+              <input
+                type="checkbox"
+                checked={markMailDone}
+                disabled={busy}
+                onChange={(e) => setMarkMailDone(e.target.checked)}
+              />
+              <span>同时将此邮件标为已处理</span>
+            </label>
+          ) : null}
         </div>
         <div className="fmail-modal-foot">
           <button
@@ -280,6 +300,16 @@ function LinkedActionsDialog({
           >
             取消
           </button>
+          {onMarkMailOnly ? (
+            <button
+              type="button"
+              className="fmail-btn"
+              disabled={busy}
+              onClick={() => void handleMarkMailOnlyClick()}
+            >
+              仅处理邮件
+            </button>
+          ) : null}
           <button
             type="button"
             className="fmail-btn"
@@ -287,7 +317,7 @@ function LinkedActionsDialog({
             disabled={busy || pickedTodos.length === 0}
             onClick={() => void handleConfirm()}
           >
-            {busy ? '处理中…' : '确认完成选中项'}
+            {busy ? '处理中…' : (mode === 'triage_done' ? '处理并完成所选' : '确认完成选中项')}
           </button>
         </div>
       </div>
@@ -501,6 +531,7 @@ export function Reader({
   const [pendingDangerOpenAtt, setPendingDangerOpenAtt] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
   const [linkedDialogOpen, setLinkedDialogOpen] = React.useState(false);
+  const [linkedDialogMode, setLinkedDialogMode] = React.useState<'manual' | 'triage_done'>('manual');
   const [showRemoteImages, setShowRemoteImages] = React.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React.useState(false);
   const [remoteRetryToken, setRemoteRetryToken] = React.useState(0);
@@ -971,6 +1002,18 @@ export function Reader({
                           disabled={triageBusy || disableWriteActions}
                           onClick={() => {
                             setMoreOpen(false);
+                            if (
+                              message.triageState !== 'done'
+                              && !isSpam
+                              && !isUnknown
+                              && !disableWriteActions
+                              && Boolean(onConfirmLinkedTodos)
+                              && linkedTodos.length > 0
+                            ) {
+                              setLinkedDialogMode('triage_done');
+                              setLinkedDialogOpen(true);
+                              return;
+                            }
                             onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done');
                           }}
                         >
@@ -1216,7 +1259,10 @@ export function Reader({
                     type="button"
                     className="fmail-btn fmail-btn-compact"
                     data-testid="fmail-linked-todos-trigger"
-                    onClick={() => setLinkedDialogOpen(true)}
+                    onClick={() => {
+                      setLinkedDialogMode('manual');
+                      setLinkedDialogOpen(true);
+                    }}
                   >
                     <IconListPlus size={12} />
                     <span>关联待办（{linkedTodos.length}）</span>
@@ -1920,6 +1966,8 @@ export function Reader({
           open={linkedDialogOpen && !isSpam && !isUnknown && !disableWriteActions && linkedTodos.length > 0}
           message={message}
           todos={linkedTodos}
+          mode={linkedDialogMode}
+          onMarkMailOnly={onUpdateTriage ? (() => onUpdateTriage(message, 'done')) : undefined}
           onCancel={() => setLinkedDialogOpen(false)}
           onConfirm={onConfirmLinkedTodos}
         />

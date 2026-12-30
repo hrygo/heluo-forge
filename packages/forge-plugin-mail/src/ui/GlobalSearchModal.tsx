@@ -1,14 +1,23 @@
 import * as React from 'react';
-import { IconSearch, IconSparkles } from './icons.tsx';
+import { IconPaperclip, IconReply, IconSearch, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailDetail, MailPriority, MailSharedStore, MailTriageState } from './types.ts';
 
 type SearchScope = 'all' | 'mail' | 'todo' | 'knowledge';
+type SearchSort = 'recent' | 'relevance';
+
+interface SearchAttachmentSummary {
+  id: string;
+  name: string;
+  mime: string;
+  sizeBytes: number;
+}
 
 interface GlobalSearchResult {
   engine: string;
+  domainCounts?: { mail: number; todos: number; knowledge: number };
   mail: Array<{
     id: string;
     folderId: string;
@@ -20,10 +29,19 @@ interface GlobalSearchResult {
     receivedAt?: string;
     priority: string;
     hasAttachment?: boolean;
+    attachmentCount?: number;
+    attachments?: SearchAttachmentSummary[];
     direction?: string;
   }>;
   todos: Array<{ id: string; title: string; status: string; dueDate: string | null }>;
   knowledge: Array<{ id: string; title: string; kind: string; status: string }>;
+}
+
+function formatSearchByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatSearchTime(iso: string | undefined): string {
@@ -94,6 +112,7 @@ export interface GlobalSearchModalProps {
   onOpenTodos: () => void;
   onOpenKnowledge: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
+  onReply?: (messageId: string) => void;
 }
 
 export function GlobalSearchModal({
@@ -106,12 +125,14 @@ export function GlobalSearchModal({
   onOpenTodos,
   onOpenKnowledge,
   onHandoffToChat,
+  onReply,
 }: GlobalSearchModalProps) {
   const [query, setQuery] = React.useState('');
   const [scope, setScope] = React.useState<SearchScope>('all');
+  const [sort, setSort] = React.useState<SearchSort>('recent');
   const [unreadOnly, setUnreadOnly] = React.useState(false);
   const [hasAttachment, setHasAttachment] = React.useState(false);
-  const [priority, setPriority] = React.useState<MailPriority | ''>('');
+  const [priorities, setPriorities] = React.useState<MailPriority[]>([]);
   const [direction, setDirection] = React.useState<'inbound' | 'outbound' | ''>('');
   const [triageState, setTriageState] = React.useState<MailTriageState | ''>('');
   const [showAdvanced, setShowAdvanced] = React.useState(false);
@@ -152,22 +173,32 @@ export function GlobalSearchModal({
 
   const effectiveScope: SearchScope = readOnly ? 'mail' : scope;
   const showMailFilters = effectiveScope === 'all' || effectiveScope === 'mail';
+  const togglePriority = (level: MailPriority) => {
+    setPriorities((prev) => (prev.includes(level) ? prev.filter((item) => item !== level) : [...prev, level]));
+  };
+
   const activeTokens = React.useMemo<Array<{ key: string; label: string; remove: () => void }>>(() => {
     if (!showMailFilters) return [];
     const tokens: Array<{ key: string; label: string; remove: () => void }> = [];
     if (unreadOnly) tokens.push({ key: 'unread', label: '未读', remove: () => setUnreadOnly(false) });
     if (hasAttachment) tokens.push({ key: 'att', label: '含附件', remove: () => setHasAttachment(false) });
-    if (priority) tokens.push({ key: 'prio', label: `重要性:${formatPriorityLabel(priority)}`, remove: () => setPriority('') });
-    if (direction) tokens.push({ key: 'dir', label: direction === 'inbound' ? '方向:来信' : '方向:已发送', remove: () => setDirection('') });
+    if (priorities.length > 0) {
+      tokens.push({
+        key: 'prio',
+        label: `重要度：${priorities.map((p) => formatPriorityLabel(p)).join(' / ')}`,
+        remove: () => setPriorities([]),
+      });
+    }
+    if (direction) tokens.push({ key: 'dir', label: direction === 'inbound' ? '方向：来信' : '方向：已发送', remove: () => setDirection('') });
     if (triageState) {
       const stateLabel = triageState === 'open' ? '待处理' : triageState === 'done' ? '已完成' : triageState === 'snoozed' ? '已延后' : '已归档';
-      tokens.push({ key: 'triage', label: `状态:${stateLabel}`, remove: () => setTriageState('') });
+      tokens.push({ key: 'triage', label: `状态：${stateLabel}`, remove: () => setTriageState('') });
     }
-    if (sender.trim()) tokens.push({ key: 'sender', label: `发件人:${sender.trim()}`, remove: () => setSender('') });
-    if (since) tokens.push({ key: 'since', label: `起始:${since}`, remove: () => setSince('') });
-    if (until) tokens.push({ key: 'until', label: `截止:${until}`, remove: () => setUntil('') });
+    if (sender.trim()) tokens.push({ key: 'sender', label: `发件人：${sender.trim()}`, remove: () => setSender('') });
+    if (since) tokens.push({ key: 'since', label: `起始：${since}`, remove: () => setSince('') });
+    if (until) tokens.push({ key: 'until', label: `截止：${until}`, remove: () => setUntil('') });
     return tokens;
-  }, [direction, hasAttachment, priority, sender, showMailFilters, since, triageState, unreadOnly, until]);
+  }, [direction, hasAttachment, priorities, sender, showMailFilters, since, triageState, unreadOnly, until]);
   const hasFilters = activeTokens.length > 0;
 
   React.useEffect(() => {
@@ -184,12 +215,13 @@ export function GlobalSearchModal({
       setLoading(true);
       setErrorText('');
       try {
-        const params = new URLSearchParams({ scope: effectiveScope, limit: '12' });
+        const params = new URLSearchParams({ scope: effectiveScope, limit: '12', sort });
         if (trimmed) params.set('q', trimmed);
         if (showMailFilters) {
           if (unreadOnly) params.set('unreadOnly', '1');
           if (hasAttachment) params.set('hasAttachment', '1');
-          if (priority) params.set('priority', priority);
+          if (priorities.length === 1) params.set('priority', priorities[0]);
+          if (priorities.length > 0) params.set('priorities', priorities.join(','));
           if (direction) params.set('direction', direction);
           if (triageState) params.set('triageState', triageState);
           if (sender.trim()) params.set('sender', sender.trim());
@@ -218,7 +250,7 @@ export function GlobalSearchModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [direction, effectiveScope, hasAttachment, hasFilters, open, priority, query, sender, showMailFilters, since, store, triageState, unreadOnly, until]);
+  }, [direction, effectiveScope, hasAttachment, hasFilters, open, priorities, query, sender, showMailFilters, since, sort, store, triageState, unreadOnly, until]);
 
   React.useEffect(() => {
     if (open) activeOptionRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -330,7 +362,11 @@ export function GlobalSearchModal({
               <IconSearch size={15} />
               <span>{readOnly ? '全局检索（本机邮件）' : '全局检索（邮件 · 待办 · 知识）'}</span>
             </h3>
-            <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>关闭</button>
+            <div className="fmail-batch-actions">
+              <span className="fmail-kbd">⇧⌘F / /</span>
+              <span className="fmail-wb-item-meta">保留全局 ⌘K</span>
+              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClose}>Esc 关闭</button>
+            </div>
           </div>
 
           <div className="fmail-search-box">
@@ -355,38 +391,40 @@ export function GlobalSearchModal({
           <div className="fmail-search-controls">
             {!readOnly ? (
               <div className="fmail-workspace-tabs" role="tablist" aria-label="检索范围">
-                {([
-                  ['all', '全部'],
-                  ['mail', '邮件'],
-                  ['todo', '待办'],
-                  ['knowledge', '知识'],
-                ] as const).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={scope === key}
-                    className="fmail-workspace-tab"
-                    data-active={scope === key ? 'true' : 'false'}
-                    onClick={() => setScope(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
+                {(() => {
+                  const mailCnt = result?.domainCounts?.mail ?? result?.mail.length ?? null;
+                  const todoCnt = result?.domainCounts?.todos ?? result?.todos.length ?? null;
+                  const kbCnt = result?.domainCounts?.knowledge ?? result?.knowledge.length ?? null;
+                  const allCnt = mailCnt !== null && todoCnt !== null && kbCnt !== null ? mailCnt + todoCnt + kbCnt : null;
+                  return ([
+                    ['all', '全部', allCnt],
+                    ['mail', '邮件', mailCnt],
+                    ['todo', '待办', todoCnt],
+                    ['knowledge', '知识', kbCnt],
+                  ] as const).map(([key, label, cnt]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={scope === key}
+                      className="fmail-workspace-tab"
+                      data-active={scope === key ? 'true' : 'false'}
+                      onClick={() => setScope(key)}
+                    >
+                      {cnt !== null ? `${label} ${cnt}` : label}
+                    </button>
+                  ));
+                })()}
               </div>
             ) : null}
             {showMailFilters ? (
               <div className="fmail-list-filter-pills" role="group" aria-label="快捷检索筛选">
                 <button type="button" className="fmail-prio-chip" data-active={unreadOnly ? 'true' : 'false'} onClick={() => setUnreadOnly((v) => !v)}>未读</button>
                 <button type="button" className="fmail-prio-chip" data-active={hasAttachment ? 'true' : 'false'} onClick={() => setHasAttachment((v) => !v)}>有附件</button>
-                <button type="button" className="fmail-prio-chip" data-active={priority === 'P0' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P0' ? '' : 'P0'))}>紧急</button>
-                <button type="button" className="fmail-prio-chip" data-active={priority === 'P1' ? 'true' : 'false'} onClick={() => setPriority((v) => (v === 'P1' ? '' : 'P1'))}>重要</button>
-                <button type="button" className="fmail-prio-chip" data-active={direction === 'inbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'inbound' ? '' : 'inbound'))}>来信</button>
-                <button type="button" className="fmail-prio-chip" data-active={direction === 'outbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'outbound' ? '' : 'outbound'))}>已发送</button>
-                <button type="button" className="fmail-prio-chip" data-active={triageState === 'open' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'open' ? '' : 'open'))}>待处理</button>
-                <button type="button" className="fmail-prio-chip" data-active={triageState === 'archived' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'archived' ? '' : 'archived'))}>已归档</button>
+                <button type="button" className="fmail-prio-chip" data-active={priorities.includes('P0') ? 'true' : 'false'} onClick={() => togglePriority('P0')}>紧急</button>
+                <button type="button" className="fmail-prio-chip" data-active={priorities.includes('P1') ? 'true' : 'false'} onClick={() => togglePriority('P1')}>重要</button>
                 <button type="button" className="fmail-inline-link" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
-                  {showAdvanced ? '收起高级' : '高级筛选'}
+                  {showAdvanced ? '收起条件' : '+ 添加条件'}
                 </button>
                 {(hasFilters || query.trim() !== '') ? (
                   <button
@@ -396,7 +434,7 @@ export function GlobalSearchModal({
                       setQuery('');
                       setUnreadOnly(false);
                       setHasAttachment(false);
-                      setPriority('');
+                      setPriorities([]);
                       setDirection('');
                       setTriageState('');
                       setSender('');
@@ -428,16 +466,18 @@ export function GlobalSearchModal({
             </div>
           ) : null}
 
-          <p className="fmail-wb-item-meta">
-            支持快捷筛选或语法参考：from: / priority:紧急 / has:attachment / is:unread / after:YYYY-MM-DD
-          </p>
-
           {showMailFilters && showAdvanced ? (
-            <div className="fmail-wb-form" data-testid="fmail-search-advanced">
+            <div className="fmail-wb-form fmail-search-condition-builder" data-testid="fmail-search-advanced">
+              <div className="fmail-list-filter-pills" role="group" aria-label="更多筛选条件">
+                <button type="button" className="fmail-prio-chip" data-active={direction === 'inbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'inbound' ? '' : 'inbound'))}>来信</button>
+                <button type="button" className="fmail-prio-chip" data-active={direction === 'outbound' ? 'true' : 'false'} onClick={() => setDirection((v) => (v === 'outbound' ? '' : 'outbound'))}>已发送</button>
+                <button type="button" className="fmail-prio-chip" data-active={triageState === 'open' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'open' ? '' : 'open'))}>待处理</button>
+                <button type="button" className="fmail-prio-chip" data-active={triageState === 'archived' ? 'true' : 'false'} onClick={() => setTriageState((v) => (v === 'archived' ? '' : 'archived'))}>已归档</button>
+              </div>
               <input
                 type="text"
                 className="fmail-wb-input"
-                placeholder="发件人关键词或邮箱"
+                placeholder="发件人关键词或地址"
                 aria-label="发件人筛选"
                 value={sender}
                 onChange={(e) => setSender(e.target.value)}
@@ -488,8 +528,32 @@ export function GlobalSearchModal({
         {result ? (
           <div className={flatEntries.length > 0 ? 'fmail-search-split' : ''}>
             <div className="fmail-wb-scroll fmail-search-results" role="listbox" aria-label="检索结果">
-              <div className="fmail-wb-item-meta">
-                本地全文检索 · ↑↓ 选择 · Enter 打开
+              <div className="fmail-search-result-head">
+                <span className="fmail-wb-item-meta">
+                  {result.mail.length > 0
+                    ? `共命中 ${result.domainCounts?.mail ?? result.mail.length} 封正常邮件`
+                    : '仅检索正常邮件、待办与知识'}
+                </span>
+                {showMailFilters ? (
+                  <div className="fmail-batch-actions" role="group" aria-label="结果排序">
+                    <button
+                      type="button"
+                      className="fmail-prio-chip"
+                      data-active={sort === 'recent' ? 'true' : 'false'}
+                      onClick={() => setSort('recent')}
+                    >
+                      按时间
+                    </button>
+                    <button
+                      type="button"
+                      className="fmail-prio-chip"
+                      data-active={sort === 'relevance' ? 'true' : 'false'}
+                      onClick={() => setSort('relevance')}
+                    >
+                      按相关度
+                    </button>
+                  </div>
+                ) : null}
               </div>
               {result.mail.length > 0 ? (
                 <ul className="fmail-wb-list" role="presentation">
@@ -631,6 +695,24 @@ export function GlobalSearchModal({
                     <p className="fmail-search-preview-body">
                       {highlightSearchText(activeMail.excerpt || activeMail.snippet || '暂无摘要内容。', query)}
                     </p>
+                    {activeMail.attachments && activeMail.attachments.length > 0 ? (
+                      <div className="fmail-search-attachments" data-testid="fmail-search-attachments">
+                        <div className="fmail-wb-item-meta">
+                          命中附件（{activeMail.attachmentCount ?? activeMail.attachments.length}）
+                        </div>
+                        <ul className="fmail-search-att-list" role="list">
+                          {activeMail.attachments.map((att) => (
+                            <li key={att.id} className="fmail-search-att-item">
+                              <IconPaperclip size={12} />
+                              <span>{att.name}</span>
+                              {att.sizeBytes > 0 ? (
+                                <span className="fmail-wb-item-meta">{formatSearchByteSize(att.sizeBytes)}</span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                     {handoffError ? <div className="fmail-danger-note" role="alert">{handoffError}</div> : null}
                     <div className="fmail-batch-actions">
                       <button
@@ -639,8 +721,21 @@ export function GlobalSearchModal({
                         data-variant="accent"
                         onClick={() => openEntry({ kind: 'mail', id: activeMail.id, folderId: activeMail.folderId })}
                       >
-                        打开完整邮件
+                        定位原信
                       </button>
+                      {!readOnly && onReply ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          onClick={() => {
+                            onReply(activeMail.id);
+                            onClose();
+                          }}
+                        >
+                          <IconReply size={12} />
+                          <span>回复</span>
+                        </button>
+                      ) : null}
                       {!readOnly && onHandoffToChat ? (
                         <button
                           type="button"
@@ -702,6 +797,10 @@ export function GlobalSearchModal({
           </p>
         )}
         </div>
+        <footer className="fmail-search-footer">
+          <span className="fmail-wb-item-meta">↑ / ↓ 切换结果 · Enter 定位原信 · Esc 关闭</span>
+          <span className="fmail-wb-item-meta">受企业账号门控 · 仅检索正常邮件</span>
+        </footer>
       </div>
     </div>
   );

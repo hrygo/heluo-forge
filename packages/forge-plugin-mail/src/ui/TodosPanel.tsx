@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { IconCheckCircle, IconPlus, IconSparkles, IconX } from './icons.tsx';
+import { AvatarBadge } from '@heluo/forge-ui/patterns';
+import { IconCheckCircle, IconPlus, IconReply, IconSparkles, IconX } from './icons.tsx';
 import type { MailDetail, MailSharedStore } from './types.ts';
 
 interface TodoItem {
@@ -17,11 +18,20 @@ interface TodoItem {
   version: number;
 }
 
+interface TodoStatusCounts {
+  open: number;
+  waiting: number;
+  done: number;
+  dismissed: number;
+  all: number;
+}
+
 export interface TodosPanelProps {
   store: MailSharedStore;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onPlanChanged?: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
+  onComposeFollowUp?: (message: MailDetail) => void;
 }
 
 function getCstTodayDate(nowMs = Date.now()): string {
@@ -52,9 +62,28 @@ function extractMailExcerpt(msg: MailDetail): string {
   return raw.replace(/\s+/gu, ' ').trim().slice(0, 420);
 }
 
-export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat }: TodosPanelProps) {
+function formatByteSizeCompact(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function todoStatusBadge(todo: TodoItem): { label: string; tone?: 'ok' | 'warn' } {
+  if (todo.status === 'done') return { label: '已完成', tone: 'ok' };
+  if (todo.status === 'dismissed') return { label: '已忽略' };
+  if (todo.lifecycleBucket === 'waiting') return { label: '等待他人反馈', tone: 'warn' };
+  return { label: '处理中' };
+}
+
+export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToChat, onComposeFollowUp }: TodosPanelProps) {
   const [items, setItems] = React.useState<TodoItem[]>([]);
-  const [statusFilter, setStatusFilter] = React.useState<'open' | 'waiting' | 'done' | 'all'>('open');
+  const [counts, setCounts] = React.useState<TodoStatusCounts | null>(null);
+  const [statusFilter, setStatusFilter] = React.useState<'open' | 'waiting' | 'done' | 'dismissed' | 'all'>('open');
+  const [priorityFilter, setPriorityFilter] = React.useState<'all' | 'high' | 'normal' | 'low'>('all');
+  const [plannedFilter, setPlannedFilter] = React.useState<'all' | 'today' | 'unplanned'>('all');
+  const [filterOpen, setFilterOpen] = React.useState(false);
+  const [createOpen, setCreateOpen] = React.useState(false);
   const [title, setTitle] = React.useState('');
   const [priority, setPriority] = React.useState<'high' | 'normal' | 'low'>('normal');
   const [dueDate, setDueDate] = React.useState('');
@@ -93,10 +122,14 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
     setLoading(true);
     setErrorText('');
     try {
-      const res = await store.apiFetch<{ items: TodoItem[] }>(`/todos?status=${encodeURIComponent(statusFilter)}`);
+      const res = await store.apiFetch<{ items: TodoItem[]; counts?: TodoStatusCounts }>(`/todos?status=${encodeURIComponent(statusFilter)}`);
       if (seq !== todosReqSeqRef.current) return;
-      if (res.ok) setItems(res.data.items);
-      else setErrorText('加载待办列表失败');
+      if (res.ok) {
+        setItems(res.data.items);
+        if (res.data.counts) setCounts(res.data.counts);
+      } else {
+        setErrorText('加载待办列表失败');
+      }
     } catch {
       if (seq === todosReqSeqRef.current) setErrorText('加载待办列表失败');
     } finally {
@@ -131,6 +164,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
         setTitle('');
         setDueDate('');
         setWaitingOn('');
+        setCreateOpen(false);
         await loadTodos();
         onPlanChanged?.();
         store.announce('已创建待办');
@@ -384,11 +418,13 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
 
   const renderTodoRow = (todo: TodoItem, prio?: 'P0' | 'P1') => {
     const isPlannedToday = todo.plannedFor === todayDate;
+    const isEvidenceActive = evidenceState?.todo.id === todo.id;
     return (
       <li
         key={todo.id}
         className={prio ? 'fmail-wb-item fmail-wb-item-prio' : 'fmail-wb-item'}
         data-prio={prio}
+        data-selected={isEvidenceActive ? 'true' : 'false'}
       >
         {editingTodo?.id === todo.id ? (
           <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveEdit(e)}>
@@ -442,7 +478,18 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
           </form>
         ) : (
         <>
-        <div className="fmail-wb-item-main">
+        <input
+          type="checkbox"
+          className="fmail-todo-round-check"
+          aria-label={todo.status === 'done' ? `恢复待办：${todo.title}` : `完成待办：${todo.title}`}
+          checked={todo.status === 'done'}
+          disabled={busy || todo.status === 'dismissed'}
+          onChange={() => void handleToggle(todo)}
+        />
+        <div
+          className={todo.messageId ? 'fmail-wb-item-main fmail-todo-row-clickable' : 'fmail-wb-item-main'}
+          onClick={todo.messageId ? () => void openEvidence(todo) : undefined}
+        >
           <span className="fmail-wb-item-title">
             {todo.title}{' '}
             {todo.lifecycleBucket === 'waiting' ? <span className="fmail-badge" data-tone="warn">等待中</span> : null}
@@ -463,10 +510,11 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
               type="button"
               className="fmail-btn fmail-btn-compact"
               data-variant={isPlannedToday ? undefined : 'accent'}
+              aria-label={isPlannedToday ? `已在今天，点击移出今天：${todo.title}` : `加入今天：${todo.title}`}
               disabled={busy}
               onClick={() => void handlePlanToggle(todo)}
             >
-              {isPlannedToday ? '移出今天' : '+ 加入今天'}
+              {isPlannedToday ? '已在今天' : '+ 加入今天'}
             </button>
           ) : null}
           {todo.messageId ? (
@@ -521,9 +569,16 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
     );
   };
 
-  const overdueItems = items.filter((todo) => Boolean(todo.dueDate && todo.dueDate < todayDate));
-  const todayItems = items.filter((todo) => !(todo.dueDate && todo.dueDate < todayDate) && (todo.dueDate === todayDate || todo.plannedFor === todayDate));
-  const laterItems = items.filter((todo) => !(todo.dueDate && todo.dueDate < todayDate) && todo.dueDate !== todayDate && todo.plannedFor !== todayDate);
+  const filteredItems = items.filter((todo) => {
+    if (priorityFilter !== 'all' && todo.priority !== priorityFilter) return false;
+    if (plannedFilter === 'today' && todo.plannedFor !== todayDate) return false;
+    if (plannedFilter === 'unplanned' && todo.plannedFor === todayDate) return false;
+    return true;
+  });
+  const overdueItems = filteredItems.filter((todo) => Boolean(todo.dueDate && todo.dueDate < todayDate));
+  const todayItems = filteredItems.filter((todo) => !(todo.dueDate && todo.dueDate < todayDate) && (todo.dueDate === todayDate || todo.plannedFor === todayDate));
+  const laterItems = filteredItems.filter((todo) => !(todo.dueDate && todo.dueDate < todayDate) && todo.dueDate !== todayDate && todo.plannedFor !== todayDate);
+  const activeFilterCount = (priorityFilter !== 'all' ? 1 : 0) + (plannedFilter !== 'all' ? 1 : 0);
 
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-todos-panel">
@@ -542,69 +597,140 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                 ['open', '待办（含等待）'],
                 ['waiting', '仅等待中'],
                 ['done', '已完成'],
+                ['dismissed', '已忽略'],
                 ['all', '全部'],
-              ] as const).map(([st, label]) => (
-                <button
-                  key={st}
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === st}
-                  className="fmail-workspace-tab"
-                  data-active={statusFilter === st ? 'true' : 'false'}
-                  onClick={() => {
-                    setPendingDeleteId(null);
-                    setStatusFilter(st);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
+              ] as const).map(([st, label]) => {
+                const count = counts ? counts[st] : (statusFilter === st ? items.length : null);
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    role="tab"
+                    aria-selected={statusFilter === st}
+                    className="fmail-workspace-tab"
+                    data-active={statusFilter === st ? 'true' : 'false'}
+                    onClick={() => {
+                      setPendingDeleteId(null);
+                      setStatusFilter(st);
+                    }}
+                  >
+                    {count !== null && count > 0 ? `${label}（${count}）` : label}
+                  </button>
+                );
+              })}
             </div>
+            <div className="fmail-more-wrap">
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((prev) => !prev)}
+              >
+                {activeFilterCount > 0 ? `筛选（${activeFilterCount}）▾` : '筛选 ▾'}
+              </button>
+              {filterOpen ? (
+                <div className="fmail-more-menu fmail-todos-filter-menu" role="group" aria-label="待办筛选条件">
+                  <div className="fmail-wb-item-meta">优先级</div>
+                  <div className="fmail-list-filter-pills">
+                    {([['all', '全部'], ['high', '高优'], ['normal', '普通'], ['low', '低优']] as const).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className="fmail-prio-chip"
+                        data-active={priorityFilter === k ? 'true' : 'false'}
+                        onClick={() => setPriorityFilter(k)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="fmail-wb-item-meta">今日排期</div>
+                  <div className="fmail-list-filter-pills">
+                    {([['all', '全部'], ['today', '已在今天'], ['unplanned', '未排期']] as const).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className="fmail-prio-chip"
+                        data-active={plannedFilter === k ? 'true' : 'false'}
+                        onClick={() => setPlannedFilter(k)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  {activeFilterCount > 0 ? (
+                    <button
+                      type="button"
+                      className="fmail-inline-link"
+                      onClick={() => {
+                        setPriorityFilter('all');
+                        setPlannedFilter('all');
+                      }}
+                    >
+                      清空筛选
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              data-variant="accent"
+              aria-expanded={createOpen}
+              onClick={() => setCreateOpen((prev) => !prev)}
+            >
+              <IconPlus size={13} />
+              <span>新建待办</span>
+            </button>
           </div>
         </header>
 
         <div className="fmail-todos-layout" data-has-evidence={evidenceState ? 'true' : 'false'}>
           <div className="fmail-todos-main">
             <section className="fmail-wb-card">
-              <form className="fmail-form-row-stretch" onSubmit={handleCreate}>
-                <input
-                  className="fmail-wb-input fmail-wb-grow"
-                  placeholder="新增待办事项…"
-                  aria-label="新增待办事项"
-                  value={title}
-                  onKeyDown={handleInputKeyDown}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-                <select
-                  className="fmail-wb-select"
-                  aria-label="优先级"
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value as 'high' | 'normal' | 'low')}
-                >
-                  <option value="high">高优</option>
-                  <option value="normal">普通</option>
-                  <option value="low">低优</option>
-                </select>
-                <input
-                  type="date"
-                  className="fmail-wb-input"
-                  aria-label="截止日期"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                />
-                <input
-                  className="fmail-wb-input"
-                  placeholder="等待对象（可选）"
-                  aria-label="等待对象"
-                  value={waitingOn}
-                  onKeyDown={handleInputKeyDown}
-                  onChange={(e) => setWaitingOn(e.target.value)}
-                />
-                <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
-                  <IconPlus size={13} />
-                  <span>添加</span>
-                </button>
-              </form>
+              {createOpen ? (
+                <form className="fmail-form-row-stretch" data-testid="fmail-todo-create-form" onSubmit={handleCreate}>
+                  <input
+                    className="fmail-wb-input fmail-wb-grow"
+                    placeholder="新增待办事项…"
+                    aria-label="新增待办事项"
+                    value={title}
+                    onKeyDown={handleInputKeyDown}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                  <select
+                    className="fmail-wb-select"
+                    aria-label="优先级"
+                    value={priority}
+                    onChange={(e) => setPriority(e.target.value as 'high' | 'normal' | 'low')}
+                  >
+                    <option value="high">高优</option>
+                    <option value="normal">普通</option>
+                    <option value="low">低优</option>
+                  </select>
+                  <input
+                    type="date"
+                    className="fmail-wb-input"
+                    aria-label="截止日期"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                  />
+                  <input
+                    className="fmail-wb-input"
+                    placeholder="等待对象（可选）"
+                    aria-label="等待对象"
+                    value={waitingOn}
+                    onKeyDown={handleInputKeyDown}
+                    onChange={(e) => setWaitingOn(e.target.value)}
+                  />
+                  <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
+                    <IconPlus size={13} />
+                    <span>添加</span>
+                  </button>
+                  <button type="button" className="fmail-btn" onClick={() => setCreateOpen(false)}>取消</button>
+                </form>
+              ) : null}
 
               {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
@@ -617,12 +743,12 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                 </div>
               ) : null}
 
-              {loading && items.length === 0 ? (
+              {loading && filteredItems.length === 0 ? (
                 <div className="fmail-wb-loading" aria-busy="true" aria-label="正在加载待办">
                   <div className="fmail-skeleton-line fmail-skeleton-md" />
                   <div className="fmail-skeleton-line fmail-skeleton-sm" />
                 </div>
-              ) : items.length === 0 ? (
+              ) : filteredItems.length === 0 ? (
                 <div className="fmail-wb-empty">
                   <IconCheckCircle size={26} className="fmail-empty-icon" />
                   <span>暂无符合条件的待办事项</span>
@@ -632,7 +758,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                   {overdueItems.length > 0 ? (
                     <div className="fmail-todos-group" data-testid="fmail-todos-group-overdue">
                       <div className="fmail-todos-group-head">
-                        <span>已逾期</span>
+                        <span>已逾期（需优先跟进）</span>
                         <span className="fmail-badge" data-tone="danger">{overdueItems.length}</span>
                       </div>
                       <ul className="fmail-wb-list" role="list">
@@ -643,7 +769,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                   {todayItems.length > 0 ? (
                     <div className="fmail-todos-group" data-testid="fmail-todos-group-today">
                       <div className="fmail-todos-group-head">
-                        <span>今日到期与排期</span>
+                        <span>今日到期（{todayItems.length}）</span>
                         <span className="fmail-badge" data-tone="warn">{todayItems.length}</span>
                       </div>
                       <ul className="fmail-wb-list" role="list">
@@ -654,7 +780,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                   {laterItems.length > 0 ? (
                     <div className="fmail-todos-group" data-testid="fmail-todos-group-later">
                       <div className="fmail-todos-group-head">
-                        <span>外发跟进与后续</span>
+                        <span>外发跟进与后续（{laterItems.length}）</span>
                         <span className="fmail-badge">{laterItems.length}</span>
                       </div>
                       <ul className="fmail-wb-list" role="list">
@@ -665,7 +791,7 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                 </>
               ) : (
                 <ul className="fmail-wb-list" role="list">
-                  {items.map((todo) => renderTodoRow(todo))}
+                  {filteredItems.map((todo) => renderTodoRow(todo))}
                 </ul>
               )}
             </section>
@@ -674,7 +800,12 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
           {evidenceState ? (
             <aside className="fmail-evidence-drawer" aria-label="原邮件依据" data-testid="fmail-todo-evidence-drawer">
               <div className="fmail-wb-card-head">
-                <h4 className="fmail-wb-card-title">原邮件依据</h4>
+                <div className="fmail-batch-actions">
+                  <h4 className="fmail-wb-card-title">原邮件依据</h4>
+                  <span className="fmail-badge" data-tone={todoStatusBadge(evidenceState.todo).tone}>
+                    {todoStatusBadge(evidenceState.todo).label}
+                  </span>
+                </div>
                 <button type="button" className="fmail-btn fmail-btn-icon fmail-btn-compact" aria-label="关闭原邮件依据" onClick={closeEvidence}>
                   <IconX size={13} />
                 </button>
@@ -683,42 +814,85 @@ export function TodosPanel({ store, onOpenMessage, onPlanChanged, onHandoffToCha
                 <p className="fmail-wb-item-meta">正在读取原邮件依据…</p>
               ) : evidenceState.error ? (
                 <div className="fmail-danger-note" role="alert">{evidenceState.error}</div>
-              ) : evidenceState.message ? (
-                <>
-                  <div className="fmail-wb-item-main">
-                    <span className="fmail-wb-item-title">{evidenceState.message.subject || '（无主题）'}</span>
-                    <span className="fmail-wb-item-meta">
-                      {[
-                        evidenceState.message.from?.name || evidenceState.message.from?.email || '未知发件人',
-                        formatMessageTime(evidenceState.message.receivedAt),
-                      ].filter(Boolean).join(' · ')}
-                    </span>
-                  </div>
-                  <p className="fmail-evidence-excerpt">{extractMailExcerpt(evidenceState.message) || '暂无正文摘要'}</p>
-                  <div className="fmail-batch-actions">
-                    {onOpenMessage ? (
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        onClick={() => onOpenMessage(evidenceState.message!.folderId || evidenceState.todo.messageFolderId || '', evidenceState.message!.id)}
-                      >
-                        打开完整邮件
-                      </button>
-                    ) : null}
-                    {onHandoffToChat && evidenceState.message.spamState === 'clean' ? (
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        data-variant="accent"
-                        onClick={() => onHandoffToChat(evidenceState.message!)}
-                      >
-                        <IconSparkles size={12} />
-                        <span>交给小原</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
+              ) : evidenceState.message ? (() => {
+                const msg = evidenceState.message;
+                const isOutbound = msg.direction === 'outbound';
+                const firstTo = msg.to?.[0];
+                const firstToLabel = typeof firstTo === 'string'
+                  ? firstTo.trim()
+                  : (firstTo && typeof firstTo === 'object'
+                    ? String((firstTo as { name?: string; email?: string }).name || (firstTo as { name?: string; email?: string }).email || '')
+                    : '');
+                const peerLabel = isOutbound && firstToLabel
+                  ? `致：${firstToLabel}${msg.to && msg.to.length > 1 ? ` 等 ${msg.to.length} 人` : ''}`
+                  : (msg.from?.name || msg.from?.email || '未知发件人');
+                const atts = Array.isArray(msg.attachments) ? msg.attachments : [];
+                const totalAttBytes = atts.reduce((sum, a) => sum + (Number.isFinite(Number(a.byteSize)) ? Number(a.byteSize) : 0), 0);
+                return (
+                  <>
+                    <div className="fmail-evidence-peer">
+                      <AvatarBadge name={peerLabel.replace(/^致：/u, '')} size={28} />
+                      <div className="fmail-wb-item-main">
+                        <span className="fmail-wb-item-title">{msg.subject || '（无主题）'}</span>
+                        <span className="fmail-wb-item-meta">
+                          {[
+                            peerLabel,
+                            formatMessageTime(msg.receivedAt),
+                            atts.length > 0 ? `附件 ${atts.length} 个${totalAttBytes > 0 ? `（${formatByteSizeCompact(totalAttBytes)}）` : ''}` : '',
+                          ].filter(Boolean).join(' · ')}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="fmail-evidence-excerpt">{extractMailExcerpt(msg) || '暂无正文摘要'}</p>
+                    <div className="fmail-evidence-reminder" data-testid="fmail-todo-reminder-card">
+                      <div className="fmail-wb-item-title">跟进提醒状态</div>
+                      <span className="fmail-wb-item-meta">
+                        {[
+                          evidenceState.todo.lifecycleBucket === 'waiting'
+                            ? `等待对象：${evidenceState.todo.waitingOn || '相关同事'}`
+                            : '当前状态：推进处理中',
+                          evidenceState.todo.dueDate ? `截止 ${evidenceState.todo.dueDate}` : '未设截止日期',
+                          evidenceState.todo.plannedFor ? `已排期 ${evidenceState.todo.plannedFor}` : '',
+                        ].filter(Boolean).join(' · ')}
+                      </span>
+                      <span className="fmail-wb-item-meta">收到对方回复后，可在原会话一键闭环对应待办。</span>
+                    </div>
+                    <div className="fmail-batch-actions">
+                      {onOpenMessage ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          onClick={() => onOpenMessage(msg.folderId || evidenceState.todo.messageFolderId || '', msg.id)}
+                        >
+                          打开原信
+                        </button>
+                      ) : null}
+                      {onComposeFollowUp && msg.spamState === 'clean' ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="primary"
+                          onClick={() => onComposeFollowUp(msg)}
+                        >
+                          <IconReply size={12} />
+                          <span>写信追问</span>
+                        </button>
+                      ) : null}
+                      {onHandoffToChat && msg.spamState === 'clean' ? (
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="accent"
+                          onClick={() => onHandoffToChat(msg)}
+                        >
+                          <IconSparkles size={12} />
+                          <span>交给小原</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                );
+              })() : null}
             </aside>
           ) : null}
         </div>

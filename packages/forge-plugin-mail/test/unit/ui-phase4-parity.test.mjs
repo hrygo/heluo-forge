@@ -945,6 +945,9 @@ test('M4-02: TodosPanel blocks Enter during IME composition on create and edit i
   });
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
+  await act(async () => {
+    renderer.root.findAllByType('button').find((b) => collectText(b).includes('新建待办')).props.onClick();
+  });
   const createInput = renderer.root.findByProps({ 'aria-label': '新增待办事项' });
   let createPrevented1 = false;
   createInput.props.onKeyDown({

@@ -109,6 +109,26 @@ function mapTodoRow(row) {
   };
 }
 
+export function countTodosByStatus(db, accountId) {
+  const row = db.prepare(
+    `SELECT
+       SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_cnt,
+       SUM(CASE WHEN status = 'open' AND lifecycle_bucket = 'waiting' THEN 1 ELSE 0 END) AS waiting_cnt,
+       SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done_cnt,
+       SUM(CASE WHEN status = 'dismissed' THEN 1 ELSE 0 END) AS dismissed_cnt,
+       COUNT(*) AS all_cnt
+     FROM mail_todo
+     WHERE account_id = ?`,
+  ).get(accountId);
+  return {
+    open: Number(row?.open_cnt ?? 0),
+    waiting: Number(row?.waiting_cnt ?? 0),
+    done: Number(row?.done_cnt ?? 0),
+    dismissed: Number(row?.dismissed_cnt ?? 0),
+    all: Number(row?.all_cnt ?? 0),
+  };
+}
+
 export function listTodos(db, { accountId, status = null, messageId = null, limit = 100 } = {}) {
   const safeLimit = Math.min(200, Math.max(1, Math.trunc(Number(limit) || 100)));
   const params = [accountId];

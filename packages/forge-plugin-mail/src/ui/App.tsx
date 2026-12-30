@@ -2277,6 +2277,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           onOpenMessage={openMessageFromOtherView}
           onPlanChanged={() => setSyncVersion((v) => v + 1)}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onComposeFollowUp={isConnected ? ((msg) => void openDraftFor('reply', msg.id)) : undefined}
         />
       ) : effectiveTab === 'knowledge' ? (
         <KnowledgeWorkbench
@@ -2740,6 +2741,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         onOpenTodos={() => setActiveTab('todos')}
         onOpenKnowledge={() => setActiveTab('knowledge')}
         onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+        onReply={isConnected ? ((messageId) => void openDraftFor('reply', messageId)) : undefined}
       />
 
       <HandoffConfirmDialog

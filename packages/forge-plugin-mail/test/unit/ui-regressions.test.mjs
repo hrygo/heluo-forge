@@ -5504,7 +5504,7 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     assert.equal(quickText.includes('附件'), false);
     await act(async () => { renderer.unmount(); renderer = null; });
 
-    // 6. GlobalSearchModal: no p:0 jargon, shows priority:紧急 and removable token chips
+    // 6. GlobalSearchModal: zero raw syntax leak, shows clean Chinese filter chips and removable token chips
     await act(async () => {
       renderer = TestRenderer.create(React.createElement(ui.GlobalSearchModal, {
         open: true,
@@ -5518,12 +5518,20 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     });
     const searchText = treeText(renderer.toJSON());
     assert.equal(searchText.includes('p:0'), false);
-    assert.ok(searchText.includes('priority:紧急'));
+    assert.equal(searchText.includes('from:'), false);
+    assert.equal(searchText.includes('priority:紧急'), false);
+    assert.equal(searchText.includes('has:attachment'), false);
+    assert.equal(searchText.includes('is:unread'), false);
+    assert.ok(searchText.includes('+ 添加条件'));
     await act(async () => { buttonByText(renderer, '未读').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '紧急').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '重要').props.onClick(); });
     const tokenBar = renderer.root.findByProps({ 'data-testid': 'fmail-search-token-bar' });
     assert.ok(treeText(tokenBar).includes('未读'));
+    assert.ok(treeText(tokenBar).includes('重要度：紧急 / 重要'));
     await act(async () => {
       renderer.root.findByProps({ 'aria-label': '移除筛选 未读' }).props.onClick();
+      renderer.root.findByProps({ 'aria-label': '移除筛选 重要度：紧急 / 重要' }).props.onClick();
     });
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-search-token-bar' }).length, 0);
     await act(async () => { renderer.unmount(); renderer = null; });
@@ -7090,9 +7098,17 @@ test('Wave 6 UX: Today cockpit rail/detail & race guard, App compact subnav & au
       }));
       await settle();
     });
-    // Ordinary 已完成 button lives in 更多 menu, stays strictly 1-click, and never opens dialog
+    // F11: Clicking 已完成 in 更多 when open linked todos exist auto-opens 3-button LinkedActionsDialog
     await act(async () => { buttonByText(renderer, '更多').props.onClick(); });
-    await act(async () => { buttonByText(renderer, '已完成').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '已完成').props.onClick(); await settle(); });
+    assert.equal(triageCalls.length, 0);
+    const autoDialog = renderer.root.findByProps({ 'data-testid': 'fmail-linked-actions-dialog' });
+    assert.ok(treeText(autoDialog).includes('标记邮件「已处理」时关联待办怎么安排？'));
+    assert.ok(buttonByText(renderer, '取消'));
+    assert.ok(buttonByText(renderer, '仅处理邮件'));
+    assert.ok(buttonByText(renderer, '处理并完成所选'));
+    // Test 仅处理邮件 branch
+    await act(async () => { buttonByText(renderer, '仅处理邮件').props.onClick(); await settle(); });
     assert.deepEqual(triageCalls, [{ id: 'm_w6_r', state: 'done' }]);
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-linked-actions-dialog' }).length, 0);
 
@@ -7122,6 +7138,20 @@ test('Wave 6 UX: Today cockpit rail/detail & race guard, App compact subnav & au
     assert.deepEqual(confirmCalls[0], { id: 'm_w6_r', ids: ['td_1'], markDone: true });
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-linked-actions-dialog' }).length, 0);
 
+    // Re-open via 已完成 in triage_done mode and confirm 处理并完成所选 sends markMailDone=true
+    await act(async () => { buttonByText(renderer, '更多').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '已完成').props.onClick(); await settle(); });
+    const triageConfirmBtn = buttonByText(renderer, '处理并完成所选');
+    await act(async () => {
+      triageConfirmBtn.props.onClick();
+      triageConfirmBtn.props.onClick();
+      await settle();
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+    assert.equal(confirmCalls.length, 2);
+    assert.deepEqual(confirmCalls[1], { id: 'm_w6_r', ids: ['td_1', 'td_2'], markDone: true });
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-linked-actions-dialog' }).length, 0);
+
     // Re-open, clear linkedTodos -> [], then add a new todo on same message: dialog must NOT auto-reopen
     await act(async () => {
       renderer.root.findByProps({ 'data-testid': 'fmail-linked-todos-trigger' }).props.onClick();
@@ -7140,6 +7170,10 @@ test('Wave 6 UX: Today cockpit rail/detail & race guard, App compact subnav & au
       }));
       await settle();
     });
+    // When linkedTodos is empty, 已完成 stays strictly 1-click
+    await act(async () => { buttonByText(renderer, '更多').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '已完成').props.onClick(); });
+    assert.equal(triageCalls.length, 2);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 130));
     });
