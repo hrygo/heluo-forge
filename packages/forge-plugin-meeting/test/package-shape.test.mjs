@@ -142,9 +142,9 @@ test('the client bundle registers its words, its style, the sidebar entry, the c
   // One for each file that builds elements: the plugin's three and the framework's two.
   assert.deepEqual(required.sort(), ['react', 'react', 'react', 'react', 'react']);
   assert.deepEqual(Object.keys(exported).sort(), [
-    'CAPSULE_ORDER', 'Capsule', 'CloseIcon', 'ComposerEntry', 'InMeetingView', 'Lobby', 'LobbyView', 'MeetingIcon', 'MeetingPanel', 'MeetingTopbar', 'NAMESPACE', 'PANEL_ID', 'PLUGIN_ID',
+    'CAPSULE_ORDER', 'Capsule', 'CloseIcon', 'ComposerEntry', 'Dot', 'InMeetingView', 'Lobby', 'LobbyView', 'MeetingIcon', 'MeetingPanel', 'MeetingTopbar', 'NAMESPACE', 'PANEL_ID', 'PLUGIN_ID',
     'Room', 'SHARE_BAR_ORDER', 'SIDEBAR_PANEL_ORDER', 'STYLE_PLUGIN_CSS', 'ShareBar', 'ShareBarLayer', 'Stage',
-    'accountSettingsOpener', 'apply', 'createBarState', 'inject', 'injectMeetingStyles', 'lobbyStatus', 'meetingEngine', 'noticeBanner', 'pressCapsule', 'startAndShare',
+    'accountSettingsOpener', 'apply', 'createBarState', 'inject', 'injectMeetingStyles', 'lobbyStatus', 'meetingEngine', 'meetingTitleOf', 'noticeBanner', 'pressCapsule', 'shareButtonState',
   ]);
   assert.deepEqual(exported.inject, ['slots', 'locale']);
   assert.equal(exported.NAMESPACE, 'forge-meeting');
@@ -178,7 +178,7 @@ test('the client bundle registers its words, its style, the sidebar entry, the c
   const offCapsule = state.injections.get('conversation.input.left')();
   const capsule = state.registrations.find((one) => one.name === 'conversation.input.left');
   assert.deepEqual([capsule.id, capsule.order, capsule.locale], ['meeting', 26, 'forge-meeting'], 'after the mail capsule');
-  assert.equal(capsule.label(), 'forge-meeting:capsule.share', 'the entry is named for what one press does');
+  assert.equal(capsule.label(), 'forge-meeting:title', 'the entry is named for the meeting plugin');
   assert.equal(typeof capsule.component, 'function');
   const offBar = state.injections.get('shell.overlay')();
   const bar = state.registrations.find((one) => one.name === 'shell.overlay');

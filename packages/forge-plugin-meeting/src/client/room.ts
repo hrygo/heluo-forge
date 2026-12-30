@@ -32,7 +32,7 @@ export interface Snapshot {
   readonly connection: 'connected' | 'reconnecting';
   /** Whether this page can send and receive the picture; false when the media could not be set up. */
   readonly media: boolean;
-  readonly invite: 'idle' | 'copied' | 'manual';
+  readonly invite: 'idle' | 'copied' | 'code-copied' | 'manual';
   readonly notice: Notice | null;
   /** Changes each time a picture to show is added or removed. */
   readonly streams: number;
@@ -71,6 +71,10 @@ export interface EngineOptions {
   macOs?: () => boolean;
   writeClipboard?: (text: string) => Promise<void>;
   createRoomId?: () => string;
+  /** Formats the structured invite copied to the clipboard; defaults to the bare invite link. */
+  formatInvite?: (info: { sender: string; title: string; roomId: string; link: string }) => string;
+  /** Default title used when starting a meeting with no custom topic. */
+  defaultTitle?: (displayName: string) => string;
   /** Opens the settings section of the enterprise account, when the Host has one. */
   openAccountSettings?: () => void;
   timeouts?: { join?: number; signal?: number; recheck?: number; copied?: number };
@@ -89,6 +93,7 @@ export interface MeetingEngine {
   share(): Promise<void>;
   stopShare(): Promise<void>;
   copyInvite(): Promise<void>;
+  copyCode(): Promise<void>;
   leave(): Promise<void>;
   /** The picture someone else is sharing, if any. */
   remoteStream(): MediaStream | null;
@@ -96,6 +101,8 @@ export interface MeetingEngine {
   localStream(): MediaStream | null;
   /** The link others paste to join; empty outside a meeting. */
   inviteLink(): string;
+  /** The formatted invite text put on the clipboard; empty outside a meeting. */
+  inviteText(): string;
   readonly openAccountSettings?: () => void;
   /** Ends everything now without a message, as when the plugin is unloaded. */
   dispose(): void;
@@ -119,6 +126,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
   const macOs = options.macOs ?? defaultMacOs;
   const writeClipboard = options.writeClipboard ?? defaultWriteClipboard;
   const newRoomId = options.createRoomId ?? createRoomId;
+  const defaultTitle = options.defaultTitle ?? ((name: string) => `${name}预定的会议`);
 
   let snapshot: Snapshot = INITIAL;
   const listeners = new Set<() => void>();
@@ -427,7 +435,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
     });
   }
 
-  async function enter(roomId: string, topic: string): Promise<void> {
+  async function enter(roomId: string, topic: string, useDefaultTitle = false): Promise<void> {
     if (snapshot.phase !== 'lobby' || snapshot.busy !== '') return;
     const run = ++generation;
     set({ busy: 'join', notice: null });
@@ -440,6 +448,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
     }
     if (run !== generation) return;
     employee = fresh;
+    const resolvedTopic = topic !== '' ? topic : (useDefaultTitle ? defaultTitle(fresh.displayName) : '');
     set({ lobby: 'ready', account: fresh.displayName });
     const line = createSignaling({ connect: options.connect, timeoutMs: timeouts.signal });
     signaling = line;
@@ -451,7 +460,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
       // The participant id is the socket's id: the service keys the room by it and compares it with the socket.
       const userId = line.socketId();
       if (userId === '') throw new MeetingFailure('MEETING_JOIN_TIMEOUT');
-      const welcome = await within(timeouts.join, line.join(roomId, userId, fresh.displayName, topic), 'MEETING_JOIN_TIMEOUT');
+      const welcome = await within(timeouts.join, line.join(roomId, userId, fresh.displayName, resolvedTopic), 'MEETING_JOIN_TIMEOUT');
       if (run !== generation) return;
       joined = true;
       recheckFailures = 0;
@@ -459,7 +468,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
         phase: 'in-meeting',
         roomId,
         me: userId,
-        meetingTitle: welcome.title || topic,
+        meetingTitle: welcome.title || resolvedTopic,
         participants: snapshot.participants.length > 0 ? snapshot.participants : [{ id: userId, name: fresh.displayName }],
         connection: 'connected',
         localSharing: false,
@@ -500,7 +509,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
   }
 
   async function start(topic = ''): Promise<void> {
-    await enter(newRoomId(), topic.trim().slice(0, TOPIC_LIMIT));
+    await enter(newRoomId(), topic.trim().slice(0, TOPIC_LIMIT), true);
   }
 
   async function join(input: string): Promise<void> {
@@ -509,7 +518,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
       if (snapshot.phase === 'lobby' && snapshot.busy === '') set({ notice: errorNotice('MEETING_BAD_INPUT', { example: ROOM_ID_EXAMPLE }) });
       return;
     }
-    await enter(parsed.roomId, '');
+    await enter(parsed.roomId, '', false);
   }
 
   const sharerElsewhere = (): Participant | null => {
@@ -621,27 +630,46 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
   }
 
   const inviteLinkOf = (): string => employee !== null && snapshot.roomId !== null ? inviteLink(employee.serverUrl, snapshot.roomId) : '';
-
-  async function copyInvite(): Promise<void> {
+  const inviteTextOf = (): string => {
     const link = inviteLinkOf();
-    if (link === '' || copying) return;
+    if (link === '' || snapshot.roomId === null) return '';
+    if (!options.formatInvite) return link;
+    return options.formatInvite({
+      sender: employee?.displayName ?? snapshot.account ?? '',
+      title: snapshot.meetingTitle,
+      roomId: snapshot.roomId,
+      link,
+    });
+  };
+
+  async function writeWithFeedback(text: string, target: 'copied' | 'code-copied'): Promise<void> {
+    if (text === '' || copying) return;
     copying = true;
     try {
-      await writeClipboard(link);
+      await writeClipboard(text);
       if (snapshot.phase !== 'in-meeting') return;
       cancelCopied();
-      set({ invite: 'copied' });
+      set({ invite: target });
       copied = setTimeout(() => {
         copied = null;
-        if (snapshot.invite === 'copied') set({ invite: 'idle' });
+        if (snapshot.invite === target) set({ invite: 'idle' });
       }, timeouts.copied);
       copied.unref?.();
     } catch {
-      // The clipboard is not to be had here: the link is shown to be copied by hand.
+      // The clipboard is not to be had here: the invite is shown to be copied by hand.
       if (snapshot.phase === 'in-meeting') set({ invite: 'manual' });
     } finally {
       copying = false;
     }
+  }
+
+  async function copyInvite(): Promise<void> {
+    await writeWithFeedback(inviteTextOf(), 'copied');
+  }
+
+  async function copyCode(): Promise<void> {
+    if (snapshot.roomId === null) return;
+    await writeWithFeedback(snapshot.roomId, 'code-copied');
   }
 
   async function leave(): Promise<void> {
@@ -673,6 +701,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
     share,
     stopShare,
     copyInvite,
+    copyCode,
     leave,
     remoteStream: () => {
       const { sharer } = snapshot;
@@ -680,6 +709,7 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
     },
     localStream: () => (snapshot.localSharing && local !== null ? local : null),
     inviteLink: inviteLinkOf,
+    inviteText: inviteTextOf,
     dispose,
   };
 }

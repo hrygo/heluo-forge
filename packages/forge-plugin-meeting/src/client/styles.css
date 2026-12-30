@@ -1,49 +1,56 @@
 /* 小原会议的样式。只用 @heluo/forge-ui 的语义令牌（令牌定义在 .fui-scope / [data-fui-scope] 上），
- * 规则一律挂在 .fmeet- 下。面板的根由 PluginPageShell 带上 data-fui-scope；对话输入区的胶囊和
- * 输入区上方的小条渲染在页面别处，根元素自己带 .fui-scope。写法上的约定：
+ * 规则一律挂在 .fmeet- 下，视觉与小原邮件 / 企业账号保持一致：95% 中性黑白灰 + 6px 状态圆点。
  * - 字体用 font 简写并带回退，功能字重不超过 500；
- * - 平面用 0.5px 描边，浮层用 border: 0 加投影，两者不叠加；
+ * - 平面用 0.5px 中性描边，浮层用 border: 0 加投影，两者不叠加；
  * - :hover 只在支持悬停的设备上生效，圆形与胶囊配 corner-shape: round。 */
 
 /* 焦点环 */
-.fmeet-shell :is(button, input):focus-visible,
-.fmeet-bar-layer :is(button, input):focus-visible,
+.fmeet-shell :is(button, input, textarea):focus-visible,
+.fmeet-bar-layer :is(button, input, textarea):focus-visible,
 .fmeet-capsule:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
 
-/* 按钮：标准 36px，紧凑 28px */
+/* 按钮：标准 36px，大号 40px，紧凑 28px */
 .fmeet-btn {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
   min-height: 36px;
   padding: 0 14px;
   border: var(--fui-hairline, 0.5px) solid var(--fui-border);
   border-radius: var(--fui-radius-md, 12px);
-  background: transparent;
+  background: var(--fui-surface-base);
   color: var(--fui-ink-primary);
-  font: var(--fui-font-ui, 13px/20px sans-serif);
+  font: var(--fui-font-ui-strong, 500 13px/20px sans-serif);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 100ms var(--fui-ease, ease-in-out), border-color 100ms var(--fui-ease, ease-in-out), color 100ms var(--fui-ease, ease-in-out);
 }
 
+.fmeet-btn-lg {
+  min-height: 40px;
+  padding: 0 20px;
+  font: var(--fui-font-strong, 500 14px/22px sans-serif);
+}
+
 .fmeet-btn-sm {
   min-height: 28px;
   padding: 0 10px;
   border-radius: var(--fui-radius-sm, 8px);
+  font: var(--fui-font-meta-strong, 500 12px/18px sans-serif);
 }
 
 .fmeet-btn-icon {
   width: 28px;
   padding: 0;
   border-color: transparent;
+  background: transparent;
   color: var(--fui-ink-secondary);
 }
 
@@ -53,25 +60,35 @@
   color: var(--fui-ink-on-primary);
 }
 
-.fmeet-btn-danger {
-  border-color: var(--fui-border-danger);
+.fmeet-btn-danger-quiet {
+  border-color: var(--fui-border);
+  background: var(--fui-surface-base);
   color: var(--fui-ink-danger);
 }
 
-.fmeet-btn[aria-pressed="true"] {
-  border-color: var(--fui-border-accent);
-  background: var(--fui-tint-accent);
-  color: var(--fui-ink-accent);
+.fmeet-btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--fui-ink-secondary);
 }
 
 .fmeet-btn:disabled {
+  border-color: var(--fui-border-subtle);
+  background: var(--fui-surface-subtle);
   color: var(--fui-ink-muted);
   cursor: not-allowed;
 }
 
 .fmeet-btn-primary:disabled {
+  border-color: transparent;
   background: var(--fui-surface-subtle);
   color: var(--fui-ink-muted);
+}
+
+.fmeet-btn-quiet:disabled,
+.fmeet-btn-icon:disabled {
+  border-color: transparent;
+  background: transparent;
 }
 
 @media (hover: hover) {
@@ -83,8 +100,40 @@
     background: var(--dsw-alias-button-primary-hover);
   }
 
-  .fmeet-btn-danger:enabled:hover {
-    background: var(--fui-tint-danger);
+  .fmeet-btn-danger-quiet:enabled:hover {
+    background: var(--fui-surface-hover);
+    color: var(--fui-ink-danger);
+  }
+
+  .fmeet-btn-quiet:enabled:hover,
+  .fmeet-btn-icon:enabled:hover {
+    background: var(--fui-surface-hover);
+    color: var(--fui-ink-primary);
+  }
+}
+
+.fmeet-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--fui-radius-sm, 8px);
+  background: transparent;
+  color: var(--fui-ink-secondary);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+  cursor: pointer;
+}
+
+.fmeet-link-btn:disabled {
+  color: var(--fui-ink-muted);
+  cursor: not-allowed;
+}
+
+@media (hover: hover) {
+  .fmeet-link-btn:enabled:hover {
+    background: var(--fui-surface-hover);
+    color: var(--fui-ink-primary);
   }
 }
 
@@ -116,67 +165,152 @@
   cursor: not-allowed;
 }
 
-/* 大厅：两张卡片，宽的时候并排 */
+/* 大厅：单列居中极简流 */
+.fmeet-lobby-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 24px 16px 64px;
+  overflow-y: auto;
+}
+
 .fmeet-lobby {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-}
-
-@container (min-width: 640px) {
-  .fmeet-lobby {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.fmeet-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: stretch;
+  gap: 16px;
+  width: min(400px, 100%);
 }
 
-.fmeet-card .fui-settings-card-head {
-  margin-bottom: 0;
-}
-
-.fmeet-form {
+.fmeet-hero {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  text-align: center;
 }
 
-.fmeet-hint {
+.fmeet-hero-title {
   margin: 0;
-  color: var(--fui-ink-secondary);
-  font: var(--fui-font-meta, 12px/18px sans-serif);
-  overflow-wrap: anywhere;
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-title, 500 18px/26px sans-serif);
 }
 
-.fmeet-actions {
+.fmeet-hero-sub {
+  margin: 0;
+  color: var(--fui-ink-tertiary);
+  font: var(--fui-font-ui, 13px/20px sans-serif);
+}
+
+.fmeet-start-form {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
-.fmeet-card .fmeet-actions {
-  margin-top: auto;
+.fmeet-start-btn {
+  width: 100%;
 }
 
-/* 大厅不能用时的一块说明 */
+.fmeet-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 2px 0;
+}
+
+.fmeet-divider-line {
+  flex: 1 1 auto;
+  height: var(--fui-hairline, 0.5px);
+  background: var(--fui-border-subtle);
+}
+
+.fmeet-divider-text {
+  color: var(--fui-ink-muted);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+}
+
+.fmeet-join-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 5px 0 12px;
+  border: var(--fui-hairline, 0.5px) solid var(--fui-border-strong);
+  border-radius: var(--fui-radius-md, 12px);
+  background: var(--fui-surface-base);
+}
+
+.fmeet-join-row:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.fmeet-join-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-ui, 13px/20px sans-serif);
+}
+
+.fmeet-join-input::placeholder {
+  color: var(--fui-ink-muted);
+}
+
+.fmeet-join-btn {
+  flex: 0 0 auto;
+}
+
+/* 大厅不能用时的一块单色居中说明 */
 .fmeet-state {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
+  padding-bottom: 48px;
+}
+
+.fmeet-checking {
+  margin: 0;
+  color: var(--fui-ink-secondary);
+  font: var(--fui-font-ui, 13px/20px sans-serif);
+}
+
+.fmeet-state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.fmeet-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fui-ink-muted);
+}
+
+.fmeet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 .fmeet-state-actions {
-  justify-content: center;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
-/* 顶栏右侧：登录状态，或会议号与复制邀请 */
+/* 顶栏右侧：无框账号状态，或中性一体化会议号胶囊 + 参会开关 */
 .fmeet-topbar-group {
   display: inline-flex;
   align-items: center;
@@ -201,20 +335,71 @@
   text-overflow: ellipsis;
 }
 
-.fmeet-code {
+.fmeet-invite-pill {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 4px;
+  border: var(--fui-hairline, 0.5px) solid var(--fui-border);
   border-radius: 999px;
   corner-shape: round;
-  background: var(--fui-tint-accent);
-  color: var(--fui-ink-accent);
-  font: var(--fui-font-ui-strong, 500 13px/20px sans-serif);
+  background: var(--fui-surface-subtle);
+  color: var(--fui-ink-primary);
+}
+
+.fmeet-invite-code,
+.fmeet-invite-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: transparent;
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-meta-strong, 500 12px/18px sans-serif);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.fmeet-invite-copy {
+  color: var(--fui-ink-secondary);
+}
+
+.fmeet-invite-sep {
+  width: var(--fui-hairline, 0.5px);
+  height: 12px;
+  background: var(--fui-border);
+}
+
+@media (hover: hover) {
+  .fmeet-invite-code:hover,
+  .fmeet-invite-copy:hover {
+    background: var(--fui-surface-hover);
+    color: var(--fui-ink-primary);
+  }
+}
+
+.fmeet-people-toggle {
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--fui-ink-secondary);
+}
+
+.fmeet-people-toggle[aria-pressed="true"] {
+  border-color: var(--fui-border);
+  background: var(--fui-surface-subtle);
+  color: var(--fui-ink-primary);
+}
+
+.fmeet-people-count {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
 }
 
 .fmeet-dot {
@@ -238,14 +423,23 @@
   background: var(--dsw-alias-state-warn-primary);
 }
 
-/* 会议中：画面铺满，下一条是操作 */
+/* 会议中：舞台 + 可折叠参会人侧栏 + 极简底栏 */
 .fmeet-room {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
   min-height: 0;
   padding: 16px;
+}
+
+.fmeet-room-body {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
 }
 
 .fmeet-stage {
@@ -256,8 +450,10 @@
   flex: 1 1 auto;
   align-items: center;
   justify-content: center;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border: var(--fui-hairline, 0.5px) solid var(--fui-border-subtle);
   border-radius: var(--fui-radius-lg, 16px);
   background: var(--fui-surface-recessed);
 }
@@ -285,135 +481,234 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   max-width: 420px;
   padding: 24px;
-  color: var(--fui-ink-muted);
   text-align: center;
 }
 
-.fmeet-stage-empty-text {
+.fmeet-stage-title {
   margin: 0;
   color: var(--fui-ink-secondary);
-  font: var(--fui-font, 14px/22px sans-serif);
-  overflow-wrap: anywhere;
+  font: var(--fui-font-ui, 13px/20px sans-serif);
 }
 
+.fmeet-stage-code-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.fmeet-stage-code {
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-title, 500 18px/26px sans-serif);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* 顶部居中无边框微浮徽章：不遮挡底部共享内容 */
 .fmeet-caption {
   position: absolute;
-  right: 12px;
-  bottom: 12px;
-  left: 12px;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
   margin: 0;
-  padding: 6px 12px;
-  border-radius: var(--fui-radius-sm, 8px);
-  background: color-mix(in srgb, var(--fui-surface-base) 88%, transparent);
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fui-surface-elevated);
+  box-shadow: var(--fui-elevation-soft);
   color: var(--fui-ink-primary);
-  font: var(--fui-font-meta, 12px/18px sans-serif);
-  text-align: center;
+  font: var(--fui-font-meta-strong, 500 12px/18px sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   pointer-events: none;
 }
 
-/* 参会人员 */
+/* 右侧可折叠参会人侧栏（支持 100 人滚动与搜索） */
 .fmeet-people {
+  box-sizing: border-box;
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 0 240px;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--fui-hairline, 0.5px) solid var(--fui-border-subtle);
+  border-radius: var(--fui-radius-lg, 16px);
+  background: var(--fui-surface-card);
+}
+
+.fmeet-people-head {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 10px 14px;
+  border-bottom: var(--fui-hairline, 0.5px) solid var(--fui-border-subtle);
+}
+
+.fmeet-people-title {
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-ui-strong, 500 13px/20px sans-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.fmeet-people-search-wrap {
+  padding: 8px 10px 4px;
+}
+
+.fmeet-people-search {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--fui-radius-sm, 8px);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+}
+
+.fmeet-people-empty {
+  margin: 0;
+  padding: 18px 14px;
+  color: var(--fui-ink-muted);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+  text-align: center;
 }
 
 .fmeet-people-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
   margin: 0;
-  padding: 0;
+  padding: 8px;
+  overflow-y: auto;
   list-style: none;
 }
 
 .fmeet-person {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  max-width: 200px;
+  gap: 8px;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px 0 3px;
-  border-radius: 999px;
+  padding: 6px;
+  border-radius: var(--fui-radius-sm, 8px);
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-ui, 13px/20px sans-serif);
+}
+
+.fmeet-avatar {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
   corner-shape: round;
   background: var(--fui-surface-subtle);
-  color: var(--fui-ink-primary);
-  font: var(--fui-font-meta, 12px/18px sans-serif);
+  color: var(--fui-ink-secondary);
+  font: var(--fui-font-caption-strong, 500 11px/14px sans-serif);
 }
 
 .fmeet-person-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.fmeet-tag {
+.fmeet-person-tags {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+  gap: 6px;
+}
+
+.fmeet-tag {
+  display: inline-flex;
+  align-items: center;
   height: 18px;
-  padding: 0 6px;
+  padding: 0 5px;
   border-radius: var(--fui-radius-xs, 4px);
-  background: var(--fui-tint-accent);
-  color: var(--fui-ink-accent);
+  background: var(--fui-surface-subtle);
+  color: var(--fui-ink-secondary);
   font: var(--fui-font-caption-strong, 500 11px/14px sans-serif);
 }
 
-.fmeet-tag-sharing {
-  background: var(--fui-tint-danger);
+.fmeet-tag-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--fui-ink-danger);
+  font: var(--fui-font-caption-strong, 500 11px/14px sans-serif);
 }
 
-/* 操作条 */
+/* 极简底栏：只保留右侧必要操作 */
 .fmeet-controls {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  padding-top: 2px;
 }
 
-.fmeet-controls-end {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-left: auto;
+/* 剪贴板不可用时，邀请信息浮于右上角不挤动舞台 */
+.fmeet-manual-pop {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(320px, calc(100% - 32px));
+  padding: 12px;
+  border: 0;
+  border-radius: var(--fui-radius-lg, 16px);
+  background: var(--fui-surface-elevated);
+  box-shadow: var(--fui-elevation-panel);
 }
 
-.fmeet-count {
-  margin-left: 2px;
-  padding: 0 6px;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--fui-surface-subtle);
-  color: var(--fui-ink-secondary);
-}
-
-.fmeet-btn[aria-pressed="true"] .fmeet-count {
-  background: var(--fui-border-accent);
-  color: var(--fui-ink-accent);
-}
-
-/* 剪贴板不可用时，邀请链接摆出来手工复制 */
 .fmeet-manual {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-/* 提示条：只用在小条里；面板的提示走页面外壳的横幅位 */
+.fmeet-manual-text {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: var(--fui-hairline, 0.5px) solid var(--fui-border-strong);
+  border-radius: var(--fui-radius-sm, 8px);
+  background: var(--fui-surface-base);
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+  resize: none;
+}
+
+.fmeet-hint {
+  margin: 0;
+  color: var(--fui-ink-secondary);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+  overflow-wrap: anywhere;
+}
+
+/* 提示条：只用在浮层里；面板提示走页面外壳的横幅位 */
 .fmeet-notice {
   margin: 0;
-  padding: 8px 12px;
-  border-radius: var(--fui-radius-md, 12px);
+  padding: 6px 10px;
+  border-radius: var(--fui-radius-sm, 8px);
   background: var(--fui-surface-subtle);
   color: var(--fui-ink-secondary);
-  font: var(--fui-font-ui, 13px/20px sans-serif);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
   overflow-wrap: anywhere;
 }
 
@@ -427,14 +722,14 @@
   color: var(--fui-ink-success);
 }
 
-/* 对话输入区的胶囊：28px，与邮件的胶囊同一套度量 */
+/* 对话输入区的状态胶囊：28px 纯白细描边，与小原邮件胶囊完全一致 */
 .fmeet-capsule {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 10px 0 9px;
+  padding: 0 10px;
   border: var(--fui-hairline, 0.5px) solid var(--fui-border);
   border-radius: 999px;
   corner-shape: round;
@@ -444,11 +739,6 @@
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 100ms var(--fui-ease, ease-in-out);
-}
-
-.fmeet-capsule:disabled {
-  color: var(--fui-ink-muted);
-  cursor: default;
 }
 
 @media (hover: hover) {
@@ -463,7 +753,7 @@
   }
 }
 
-/* 输入区上方的小条：不挡操作，贴着输入区的左下角 */
+/* 对话浮层容器：不拦点击；卡片默认贴合左下安全区，运行时按胶囊坐标精确锚定在上方 12px */
 .fmeet-bar-layer {
   position: fixed;
   inset: 0;
@@ -487,9 +777,7 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: min(440px, 100%);
-  padding: 12px;
+  width: min(360px, calc(100% - 24px));
   overflow: hidden auto;
   border: 0;
   border-radius: var(--fui-radius-lg, 16px);
@@ -502,21 +790,65 @@
 
 .fmeet-bar-head {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-bottom: var(--fui-hairline, 0.5px) solid var(--fui-border-subtle);
 }
 
-.fmeet-bar-line {
-  display: flex;
-  flex-wrap: wrap;
+.fmeet-bar-status {
+  display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 4px 8px;
-  min-width: 0;
+  gap: 6px;
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-meta-strong, 500 12px/18px sans-serif);
+  white-space: nowrap;
+}
+
+.fmeet-bar-code,
+.fmeet-bar-link {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--fui-radius-xs, 4px);
+  background: transparent;
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-meta-strong, 500 12px/18px sans-serif);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fmeet-bar-link {
+  color: var(--fui-ink-secondary);
+}
+
+@media (hover: hover) {
+  .fmeet-bar-code:hover,
+  .fmeet-bar-link:hover {
+    background: var(--fui-surface-hover);
+    color: var(--fui-ink-primary);
+  }
+}
+
+.fmeet-bar-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
 }
 
 .fmeet-bar-title {
-  color: var(--fui-ink-primary);
-  font: var(--fui-font-strong, 500 14px/22px sans-serif);
+  margin: 0;
+  color: var(--fui-ink-secondary);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fmeet-space {
@@ -525,12 +857,14 @@
 
 .fmeet-bar-actions {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fmeet-capsule {
+  .fmeet-capsule,
+  .fmeet-btn {
     transition-duration: 0.01ms;
   }
 }

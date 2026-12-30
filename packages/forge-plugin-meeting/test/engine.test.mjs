@@ -181,8 +181,8 @@ function fakeTransport(kind) {
 }
 
 /** An engine on a fake service, with the page's abilities replaced by knobs. */
-function world({ service: serviceOptions = {}, mac = false, recheck = 10_000 } = {}) {
-  const service = new FakeService(serviceOptions);
+function world({ service: serviceOptions = {}, mac = false, recheck = 10_000, formatInvite = undefined } = {}) {
+  const service = serviceOptions instanceof FakeService ? serviceOptions : new FakeService(serviceOptions);
   const sockets = [];
   const asked = [];
   const captured = [];
@@ -202,6 +202,7 @@ function world({ service: serviceOptions = {}, mac = false, recheck = 10_000 } =
     displayMedia: () => { captured.push(1); return knobs.capture(); },
     captureAvailable: () => knobs.captureAvailable,
     macOs: () => mac,
+    formatInvite,
     writeClipboard: async (text) => { if (knobs.clipboardFails) throw new Error('NotAllowed'); clipboard.push(text); },
     createRoomId: () => ROOM,
     timeouts: { join: 2_000, signal: 2_000, recheck, copied: 15 },
@@ -664,9 +665,22 @@ test('the invite link is the service page with the code, put on the clipboard an
   assert.deepEqual(w.clipboard, [`${SERVICE}/?roomId=${ROOM}`]);
   assert.equal(w.engine.getSnapshot().invite, 'copied');
   await until(() => w.engine.getSnapshot().invite === 'idle', 'the confirmation passes');
+  await w.engine.copyCode();
+  assert.deepEqual(w.clipboard.at(-1), ROOM);
+  assert.equal(w.engine.getSnapshot().invite, 'code-copied');
+  await until(() => w.engine.getSnapshot().invite === 'idle', 'the code confirmation passes');
   w.knobs.clipboardFails = true;
   await w.engine.copyInvite();
   assert.equal(w.engine.getSnapshot().invite, 'manual', 'the link is shown to be copied by hand');
+});
+
+test('starting with no topic uses the signed-in employee name as a non-empty default title; formatted invite uses sender, title, code and link', async () => {
+  const w = world({ service: new FakeService({ title: '' }), formatInvite: (info) => `${info.sender}|${info.title}|${info.roomId}|${info.link}` });
+  await w.engine.start('   ');
+  assert.equal(w.service.joins[0].meetingTitle, '张三预定的会议');
+  assert.equal(w.engine.getSnapshot().meetingTitle, '张三预定的会议');
+  await w.engine.copyInvite();
+  assert.deepEqual(w.clipboard, [`张三|张三预定的会议|${ROOM}|${SERVICE}/?roomId=${ROOM}`]);
 });
 
 test('disposing ends everything without a word; afterwards nothing listens and nothing is asked', async () => {

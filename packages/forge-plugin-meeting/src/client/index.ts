@@ -4,13 +4,13 @@ import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import fuiTokensCss from '@heluo/forge-ui/tokens.css';
 import { captureAvailable, captureDisplay, connectSocket, createMediasoupDevice } from './adapters.ts';
 import {
-  CAPSULE_ORDER, Capsule, CloseIcon, ComposerEntry, SHARE_BAR_ORDER, ShareBar, ShareBarLayer, createBarState, pressCapsule, startAndShare,
+  CAPSULE_ORDER, Capsule, CloseIcon, ComposerEntry, SHARE_BAR_ORDER, ShareBar, ShareBarLayer, createBarState, pressCapsule,
 } from './composer.ts';
 import { en, zh } from './locales.ts';
 import { createMeetingEngine, type MeetingEngine } from './room.ts';
 import stylesCss from './styles.css';
 import {
-  InMeetingView, Lobby, LobbyView, MeetingIcon, MeetingPanel, MeetingTopbar, PANEL_ID, Room, Stage, type Translate, lobbyStatus, noticeBanner,
+  Dot, InMeetingView, Lobby, LobbyView, MeetingIcon, MeetingPanel, MeetingTopbar, PANEL_ID, Room, Stage, type Translate, lobbyStatus, meetingTitleOf, noticeBanner, shareButtonState,
 } from './views.ts';
 
 const h = React.createElement;
@@ -88,29 +88,6 @@ export function accountSettingsOpener(ctx: ClientContext): (() => void) | undefi
   return undefined;
 }
 
-/**
- * Opens the meeting's panel in the main area, when the Host has a layout
- * service to select it with; the bar offers the panel only when it can.
- */
-function panelOpener(ctx: ClientContext): (() => void) | undefined {
-  let layout: unknown = null;
-  try {
-    layout = typeof ctx.get === 'function' ? ctx.get('layout') : null;
-  } catch {
-    // No layout service here: the bar does without the panel.
-  }
-  if (layout === null || typeof layout !== 'object') return undefined;
-  const select = (layout as Record<string, unknown>).selectPanel;
-  if (typeof select !== 'function') return undefined;
-  return () => {
-    try {
-      (select as (id: string) => void).call(layout, PANEL_ID);
-    } catch {
-      // The Host did not select the panel: opening it is a best effort.
-    }
-  };
-}
-
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NAMESPACE);
   const engine = meetingEngine({
@@ -119,10 +96,11 @@ export function apply(ctx: ClientContext): void {
     displayMedia: captureDisplay,
     captureAvailable,
     openAccountSettings: accountSettingsOpener(ctx),
+    defaultTitle: (name) => t('lobby.defaultTitle', { name }),
+    formatInvite: (info) => t('copy.invite.text', info),
   });
   // Whether the bar over the conversation input is up: the capsule and the bar read it together.
   const bar = createBarState();
-  const openPanel = panelOpener(ctx);
   // A trouble in one of the places the plugin fills is said there, and leaves the rest of the page as it was.
   const guarded = (what: string, component: (props: Record<string, unknown>) => React.ReactElement) =>
     (props: Record<string, unknown>) => h(PluginErrorBoundary, { title: what }, component(props));
@@ -139,14 +117,14 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: PANEL_ID, order: SIDEBAR_PANEL_ORDER, label: () => t('title'), locale: NAMESPACE,
   }, (props?: { size?: number }) => h(MeetingIcon, props ?? {}))), 'forge-meeting: sidebar entry');
-  // The conversation input's entry: one press starts a meeting and shares a screen.
+  // The conversation input's entry: shows live status only while in a meeting (`参会中` / `共享中`).
   optional('conversation.input.left', () => ctx.slots.register({
-    name: 'conversation.input.left', id: PANEL_ID, order: CAPSULE_ORDER, label: () => t('capsule.share'), locale: NAMESPACE,
+    name: 'conversation.input.left', id: PANEL_ID, order: CAPSULE_ORDER, label: () => t('title'), locale: NAMESPACE,
   }, guarded(t('title'), () => h(ComposerEntry, { engine, bar, t }))), 'forge-meeting: conversation entry');
-  // What the press leads to, and the meeting while it lasts: a bar over the input, in the shell's overlay.
+  // What the active capsule opens: a compact bar anchored 12px above the capsule.
   optional('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: PANEL_ID, order: SHARE_BAR_ORDER,
-  }, guarded(t('error.boundary'), () => h(ShareBarLayer, { engine, bar, t, openPanel }))), 'forge-meeting: share bar');
+  }, guarded(t('error.boundary'), () => h(ShareBarLayer, { engine, bar, t }))), 'forge-meeting: share bar');
   ctx.effect(() => ctx.slots.register({
     name: 'main', key: PANEL_ID, locale: NAMESPACE, inject: () => ({ t }),
   }, guarded(t('error.boundary'), () => h(MeetingPanel, { engine, t }))), 'forge-meeting: panel');
@@ -157,6 +135,7 @@ export {
   Capsule,
   CloseIcon,
   ComposerEntry,
+  Dot,
   InMeetingView,
   Lobby,
   LobbyView,
@@ -171,7 +150,8 @@ export {
   Stage,
   createBarState,
   lobbyStatus,
+  meetingTitleOf,
   noticeBanner,
   pressCapsule,
-  startAndShare,
+  shareButtonState,
 };

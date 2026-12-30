@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRoomId, inviteLink, parseRoomInput } from '../src/client/protocol.ts';
+import { createRoomId, defaultInviteText, inviteLink, parseRoomInput } from '../src/client/protocol.ts';
 import { API_PATH, INTENT_HEADER, apiUrl, readSession } from '../src/client/session.ts';
 import { isFailureCode } from '../src/client/failures.ts';
 
@@ -41,6 +41,22 @@ test('a meeting code is read from an invite link, and from nothing else a link c
 test('an invite link is the service page with the code, as the web client writes it', () => {
   assert.equal(inviteLink('http://meeting.corp.example:3000', 'ABC-123-DEF'), 'http://meeting.corp.example:3000/?roomId=ABC-123-DEF');
   assert.equal(inviteLink('http://meeting.corp.example:3000/', 'ABC-123-DEF'), 'http://meeting.corp.example:3000//?roomId=ABC-123-DEF');
+});
+
+test('a meeting code is read from multi-line invite text, and the formatted invite carries sender, title, code and link', () => {
+  const text = defaultInviteText({
+    sender: '张三',
+    title: '张三预定的会议',
+    roomId: 'ABC-123-DEF',
+    link: 'https://meeting.corp.example/?roomId=ABC-123-DEF',
+  });
+  assert.equal(text, '张三 邀请你加入小原会议\n会议主题：张三预定的会议\n会议号：ABC-123-DEF\n邀请链接：https://meeting.corp.example/?roomId=ABC-123-DEF');
+  assert.deepEqual(parseRoomInput(text), { ok: true, roomId: 'ABC-123-DEF' });
+  assert.deepEqual(parseRoomInput('会议号：abc-123-def（点开小原会议输入）'), { ok: true, roomId: 'ABC-123-DEF' });
+  assert.deepEqual(parseRoomInput('请打开 https://meeting.corp.example/?roomId=xyz-789-qwe 加入'), { ok: true, roomId: 'XYZ-789-QWE' });
+  // Longer dashed identifiers must not be misread as a meeting code.
+  assert.deepEqual(parseRoomInput('单号 ABCD-1234-EFGH 已创建'), { ok: false });
+  assert.deepEqual(parseRoomInput('张三 邀请你加入小原会议\n会议主题：周会'), { ok: false });
 });
 
 function sessionResponse(body, { status = 200, broken = false } = {}) {
