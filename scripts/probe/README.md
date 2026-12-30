@@ -194,6 +194,23 @@ node scripts/probe/verify-dual-entry-association.mjs --mode enterprise \
 
 ---
 
+## 9. 小原邮件 M0-B 宿主能力与 FTS5 探针（`run-mail-m0b-probe.mjs`）
+
+```sh
+# 1. 仅运行 node:sqlite FTS5 trigram 基准（5000 封中英混合合成邮件）
+node scripts/probe/run-mail-m0b-probe.mjs --fts5 --json
+
+# 2. 对已打包小原 Work 应用执行 ASAR 槽位兼容 + 隔离 web profile 定时 CRUD 探针
+node scripts/probe/run-mail-m0b-probe.mjs --app <已打包 .app> --json
+
+# 3. 对目标 DSH CLI 可执行文件执行同样核验
+node scripts/probe/run-mail-m0b-probe.mjs --dsh <dsh 可执行文件> --json
+```
+
+覆盖 `040D-Q1`（`ENABLE_FTS5` + `trigram` 建索引与中英短语查询耗时）、`040J-Q1`（隔离 `DSH_HOME` 下 `ctx.schedule` 6 方法与 `sessionController`、`weekly`/`daily` `Asia/Shanghai`、`new_once` 会话预留、`expectedUpdatedAt` 暂停与删除闭环、OS 桌面通知服务缺失确认）、`040B-Q1`（`dsh-web-server` 是否含外层 CSP 头）以及 `#1385` 小原邮件 17 项客户端槽位/关键 API 兼容检查。配套离线单测位于 `tests/mail-m0b-probe.test.mjs`。设计边界见[模块 10 原生每日晨报](../../docs/design/xiaoyuan-mail-native-integration/10-native-daily-briefing.md)与[设计索引 §2.2](../../docs/design/README.md#22-实现与验证入口)。
+
+---
+
 ## 通用边界
 
 - 探针仅证明对应宿主接缝、装配或协议闭环行为；真实企业 IAM、Gitee/DOP 服务端权限、审批通道与目标终端验收须按各模块[设计索引 §2.2](../../docs/design/README.md#22-实现与验证入口)记录独立取证。
