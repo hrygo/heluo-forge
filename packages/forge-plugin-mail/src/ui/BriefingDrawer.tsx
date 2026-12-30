@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { BriefingScheduleCard } from './BriefingScheduleCard.tsx';
 import { IconBriefing, IconSend, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
@@ -978,9 +979,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
         </>
         )}
 
-        <div className="fmail-schedule-guide" role="note" data-testid="fmail-briefing-schedule-guide">
-          定时晨报：当前宿主版本暂不支持自动定时调度，可随时点击「生成新一期晨报」手动汇总。
-        </div>
+        <BriefingScheduleCard store={store} compact />
         </div>
       </div>
     </div>

@@ -11,6 +11,7 @@ import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
 import { AttachmentLightbox } from './ui/AttachmentLightbox.tsx';
 import { BriefingDrawer } from './ui/BriefingDrawer.tsx';
+import { BriefingScheduleCard } from './ui/BriefingScheduleCard.tsx';
 import { Compose } from './ui/Compose.tsx';
 import { ComposerCapsule } from './ui/ComposerCapsule.tsx';
 import { DraftsPanel } from './ui/DraftsPanel.tsx';
@@ -2181,6 +2182,7 @@ export {
   App,
   AttachmentLightbox,
   BriefingDrawer,
+  BriefingScheduleCard,
   Compose,
   ComposerCapsule,
   DraftsPanel,
