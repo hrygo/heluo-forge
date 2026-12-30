@@ -757,7 +757,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                     store.openMailPanel?.();
                   }}
                 >
-                  跟踪 {Number(viewCounts.following ?? 0)}
+                  持续跟进 {Number(viewCounts.following ?? 0)}
                 </button>
               </>
             ) : outstandingCount > 0 ? (

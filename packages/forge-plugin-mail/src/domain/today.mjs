@@ -110,6 +110,41 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
     replied: repliedIds.has(r.id),
   }));
 
+  const rawUnreadFallback = db.prepare(
+    `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId, m.direction,
+            m.subject, m.from_name AS fromName, m.from_addr AS fromAddr,
+            m.snippet, m.received_at AS receivedAt, m.is_read AS isRead,
+            COALESCE(t.priority, 'P2') AS priority,
+            COALESCE(t.triage_state, 'open') AS triageState
+     FROM mail_message m
+     LEFT JOIN mail_folder f ON f.account_id = m.account_id AND f.folder_id = m.folder_id
+     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+     WHERE m.account_id = ?
+       AND m.spam_state = 'clean'
+       AND m.direction = 'inbound'
+       AND m.is_read = 0
+       AND (f.role = 'inbox' OR f.folder_id IS NULL)
+       AND COALESCE(t.triage_state, 'open') = 'open'
+     ORDER BY CASE COALESCE(t.priority, 'P2') WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 ELSE 2 END,
+              m.received_at DESC
+     LIMIT 16`,
+  ).all(accountId);
+  const focusIdSet = new Set(focusMessages.map((m) => m.id));
+  const filteredUnreadFallback = rawUnreadFallback.filter((r) => !focusIdSet.has(r.id)).slice(0, 6);
+  const unreadFallbackRepliedIds = computeRepliedMessageIds(db, accountId, filteredUnreadFallback);
+  const todayUnreadMessages = filteredUnreadFallback.map((r) => ({
+    id: r.id,
+    folderId: r.folderId,
+    subject: r.subject,
+    from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+    snippet: r.snippet ?? '',
+    receivedAt: r.receivedAt,
+    isRead: r.isRead === 1,
+    priority: r.priority,
+    triageState: r.triageState,
+    replied: unreadFallbackRepliedIds.has(r.id),
+  }));
+
   // 3 mutually exclusive todo buckets (040D §2.1).
   const todayTodos = [];
   const waitingTodos = [];
@@ -156,12 +191,14 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
       outstandingCommitments: outstandingCommitments.length,
     },
     focusMessages,
+    todayUnreadMessages,
     dueTodos: openTodos.slice(0, 8),
     pendingConfirmations,
     outstandingCommitments,
     views: {
       today: {
         focusMessages,
+        unreadFallback: todayUnreadMessages,
         todos: todayTodos,
         urgentCommitments,
         pendingConfirmations,

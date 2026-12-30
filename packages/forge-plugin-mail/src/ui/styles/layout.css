@@ -78,7 +78,7 @@
   gap: 8px 12px;
   flex-wrap: nowrap;
   min-height: 40px;
-  padding-top: var(--dsh-frame-top-clearance, 0px);
+  padding-top: max(var(--dsh-frame-top-clearance, 0px), var(--dsh-windows-titlebar-height, 0px));
   padding-left: var(--dsh-frame-leading-clearance, 0px);
   padding-bottom: 10px;
   border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
@@ -192,8 +192,8 @@
 .fmail-root .fmail-list-toolbar {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px 6px;
+  gap: 6px;
+  padding: 0 0 6px;
   background: var(--fmail-surface-recessed);
   flex-shrink: 0;
 }
@@ -203,6 +203,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  padding: 0 10px;
   min-width: 0;
   flex-wrap: nowrap;
 }

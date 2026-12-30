@@ -14,6 +14,7 @@ import {
   createCardFromMessage,
   createKnowledgeCard,
   deleteKnowledgeCard,
+  listKnowledgeCardRevisions,
   listKnowledgeCards,
   restoreKnowledgeCard,
   transitionKnowledgeCardStatus,
@@ -106,7 +107,29 @@ test('knowledge cards enforce draft -> confirmed -> archived state machine and e
     const reArchived = transitionKnowledgeCardStatus(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: restoredDraft.version, targetStatus: 'archived' });
     const restoredConf = restoreKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: reArchived.version, targetStatus: 'confirmed' });
     assert.equal(restoredConf.status, 'confirmed');
+
+    // v10 revision snapshots cover every transition in descending version order and isolate accounts.
+    const history = listKnowledgeCardRevisions(db, { accountId: 'acc_1', cardId: card.id });
+    assert.equal(history.currentVersion, 7);
+    assert.deepEqual(history.revisions.map((r) => [r.version, r.changeAction, r.status]), [
+      [7, 'restore', 'confirmed'],
+      [6, 'archive', 'archived'],
+      [5, 'restore', 'draft'],
+      [4, 'archive', 'archived'],
+      [3, 'confirm', 'confirmed'],
+      [2, 'update', 'draft'],
+      [1, 'create', 'draft'],
+    ]);
+    assert.throws(
+      () => listKnowledgeCardRevisions(db, { accountId: 'acc_other', cardId: card.id }),
+      (err) => err?.code === 'NOT_FOUND',
+    );
+
     assert.deepEqual(deleteKnowledgeCard(db, { accountId: 'acc_1', cardId: card.id, expectedVersion: restoredConf.version }), { deleted: true, id: card.id });
+    assert.equal(
+      db.prepare('SELECT COUNT(*) AS c FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ?').get('acc_1', card.id).c,
+      0,
+    );
 
     assert.equal(createKnowledgeCard(db, { accountId: 'acc_1', title: 'Draft 2', summary: 'text' }).status, 'draft');
     assert.equal(listKnowledgeCards(db, { accountId: 'acc_1', status: 'archived' }).length, 0);
@@ -170,12 +193,22 @@ test('briefing-prep short-circuits empty window, excludes spam/unknown, and feed
     assert.equal(briefing.actions[0].deadlineDisplay.hasConflict, true);
 
     db.prepare("UPDATE mail_folder SET unread_count = 2 WHERE account_id = 'acc_1' AND folder_id = 'inbox'").run();
+    insertMsg(db, { id: 'b_p2_read', seq: 4, subject: '已读普通通知', bodyText: '日常公告', priority: 'P2', receivedAt: '2026-12-28T09:45:00.000Z' });
+    db.prepare("UPDATE mail_message SET is_read = 1 WHERE account_id = 'acc_1' AND message_id = 'b_p2_read'").run();
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES ('acc_1', 'archive_box', '已归档', 'archive', 1, '2026-12-28T09:00:00.000Z')`,
+    ).run();
+    insertMsg(db, { id: 'b_archive_unread', seq: 5, subject: '已归档未读', bodyText: '不应出现在收件箱待阅兜底', priority: 'P2', receivedAt: '2026-12-28T09:50:00.000Z' });
+    db.prepare("UPDATE mail_message SET folder_id = 'archive_box' WHERE account_id = 'acc_1' AND message_id = 'b_archive_unread'").run();
     const today = buildTodaySnapshot(db, { accountId: 'acc_1', nowMs });
     assert.equal(today.counts.unreadClean, 2);
     assert.equal(today.counts.inboxUnread, 2);
     assert.equal(today.counts.cachedInboxUnread, 2);
     assert.equal(today.focusMessages.length, 1);
     assert.equal(today.focusMessages[0].priority, 'P0');
+    assert.deepEqual(today.todayUnreadMessages.map((m) => m.id), ['b_p2_risk']);
+    assert.deepEqual(today.views.today.unreadFallback.map((m) => m.id), ['b_p2_risk']);
   } finally {
     closeMailDatabase(db);
   }

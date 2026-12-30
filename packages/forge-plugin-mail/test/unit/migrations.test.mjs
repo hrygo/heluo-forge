@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { SCHEMA_V1_DDL, SCHEMA_VERSION, STAGE1_TABLES, STAGE2_4_TABLES, STAGE3_TABLES, STAGE5_TABLES, STAGE7_TABLES, STAGE8_TABLES } from '../../src/store/migrations.mjs';
+import { SCHEMA_V1_DDL, SCHEMA_VERSION, STAGE1_TABLES, STAGE10_TABLES, STAGE2_4_TABLES, STAGE3_TABLES, STAGE5_TABLES, STAGE7_TABLES, STAGE8_TABLES } from '../../src/store/migrations.mjs';
 import {
   closeMailDatabase,
   ensureAccountBinding,
@@ -13,14 +13,14 @@ import {
 
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
-test('M9-01: creates exact 29 STRICT tables, 23 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
+test('M10-01: creates exact 30 STRICT tables, 24 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
   const db = openMailDatabase(':memory:');
   try {
     const tables = db.prepare(
       "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'mail_message_fts%' ORDER BY name ASC",
     ).all();
-    const expectedTables = [...STAGE1_TABLES, ...STAGE3_TABLES, ...STAGE2_4_TABLES, ...STAGE5_TABLES, ...STAGE7_TABLES, ...STAGE8_TABLES].sort();
-    assert.equal(tables.length, 29);
+    const expectedTables = [...STAGE1_TABLES, ...STAGE3_TABLES, ...STAGE2_4_TABLES, ...STAGE5_TABLES, ...STAGE7_TABLES, ...STAGE8_TABLES, ...STAGE10_TABLES].sort();
+    assert.equal(tables.length, 30);
     assert.deepEqual(tables.map((t) => t.name).sort(), expectedTables);
     for (const table of tables) {
       assert.match(table.sql, /\bSTRICT\b/u, `${table.name} must be STRICT`);
@@ -29,7 +29,8 @@ test('M9-01: creates exact 29 STRICT tables, 23 indexes, optional FTS5 table, an
     const indexes = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC",
     ).all();
-    assert.equal(indexes.length, 23);
+    assert.equal(indexes.length, 24);
+    assert.ok(indexes.some((i) => i.name === 'idx_mail_knowledge_rev_acct_card'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_message_unhydrated'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_att_cache_acct_status'));
     assert.ok(indexes.some((i) => i.name === 'idx_mail_att_cache_acct_lru'));
@@ -48,7 +49,7 @@ test('M9-01: creates exact 29 STRICT tables, 23 indexes, optional FTS5 table, an
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 9);
+    assert.equal(SCHEMA_VERSION, 10);
 
     const msgCols = new Set(db.prepare('PRAGMA table_info(mail_message)').all().map((c) => String(c.name)));
     assert.ok(msgCols.has('remote_deleted_at'), 'mail_message must include remote_deleted_at');
@@ -78,10 +79,10 @@ test('M9-01: creates exact 29 STRICT tables, 23 indexes, optional FTS5 table, an
   }
 });
 
-test('M9-01: refuses to open database created with a newer schema_version', () => {
+test('M10-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '10' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '11' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -120,7 +121,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 9);
+    assert.equal(migrateDatabase(db), 10);
     const row = db.prepare(
       'SELECT subject, has_attachment, attachments_json, remote_deleted_at FROM mail_message WHERE message_id = ?',
     ).get('m_v1');
@@ -135,7 +136,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
     assert.throws(() => {
       db.prepare("UPDATE mail_message SET attachments_json = 'invalid-json' WHERE message_id = 'm_v1'").run();
     });
-    assert.equal(migrateDatabase(db), 9);
+    assert.equal(migrateDatabase(db), 10);
   } finally {
     closeMailDatabase(db);
   }
@@ -246,13 +247,72 @@ test('migration v8 -> v9 adds remote_deleted_at and idx_mail_message_unhydrated 
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 9);
-    assert.equal(migrateDatabase(db), 9);
+    assert.equal(migrateDatabase(db), 10);
+    assert.equal(migrateDatabase(db), 10);
     const row = db.prepare('SELECT subject, remote_deleted_at FROM mail_message WHERE message_id = ?').get('m_v8');
     assert.equal(row.subject, 'v8 kept row');
     assert.equal(row.remote_deleted_at, null);
     const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_mail_message_unhydrated'").get();
     assert.ok(idx, 'idx_mail_message_unhydrated must be created on v8 -> v9 upgrade');
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('migration v9 -> v10 creates mail_knowledge_revision, backfills existing cards idempotently, blocks cross-account FK, and purges cleanly', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_v9',
+      employeeScope: 'iss:v9',
+      mailboxEmail: addr('v9'),
+      nowIso: '2026-12-30T00:00:00.000Z',
+    });
+    ensureAccountBinding(db, {
+      accountId: 'acc_other',
+      employeeScope: 'iss:other',
+      mailboxEmail: addr('other'),
+      nowIso: '2026-12-30T00:00:00.000Z',
+    });
+    db.exec('DROP TABLE IF EXISTS mail_knowledge_revision');
+    db.prepare("UPDATE mail_meta SET value = '9' WHERE key = 'schema_version'").run();
+    db.prepare(
+      `INSERT INTO mail_knowledge_card (
+         card_id, account_id, kind, title, summary, tags_json, source_message_id,
+         status, provenance, version, created_at, updated_at
+       ) VALUES (
+         'kc_legacy', 'acc_v9', 'decision', '存量决议', '初始摘要内容', '["基线"]', NULL,
+         'confirmed', 'manual', 2, '2026-12-29T00:00:00.000Z', '2026-12-30T01:00:00.000Z'
+       )`,
+    ).run();
+
+    assert.equal(migrateDatabase(db), 10);
+    assert.equal(migrateDatabase(db), 10);
+
+    const revs = db.prepare(
+      'SELECT version, kind, title, summary, tags_json, status, change_action FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ?',
+    ).all('acc_v9', 'kc_legacy');
+    assert.equal(revs.length, 1);
+    assert.equal(revs[0].version, 2);
+    assert.equal(revs[0].title, '存量决议');
+    assert.equal(revs[0].summary, '初始摘要内容');
+    assert.equal(revs[0].status, 'confirmed');
+    assert.equal(revs[0].change_action, 'backfill');
+
+    // Cross-account revision referencing acc_v9's card must fail FK constraint.
+    assert.throws(() => {
+      db.prepare(
+        `INSERT INTO mail_knowledge_revision (
+           account_id, card_id, version, kind, title, summary, tags_json, status, change_action, created_at
+         ) VALUES (
+           'acc_other', 'kc_legacy', 3, 'decision', 'bad', 'bad', '[]', 'draft', 'update', '2026-12-30T02:00:00.000Z'
+         )`,
+      ).run();
+    });
+
+    purgeAccountData(db, 'acc_v9');
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_knowledge_revision WHERE account_id = 'acc_v9'").get().c, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_knowledge_card WHERE account_id = 'acc_v9'").get().c, 0);
   } finally {
     closeMailDatabase(db);
   }

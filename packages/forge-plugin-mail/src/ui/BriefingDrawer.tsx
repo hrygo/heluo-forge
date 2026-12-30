@@ -461,6 +461,14 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const commitments = data?.outstandingCommitments ?? [];
   const plannedTodayTodos = todayPlan?.views?.today?.todos ?? [];
   const followingTodos = todayPlan?.views?.following?.todos ?? [];
+  const planDateStr = todayPlan?.todayDate ?? '';
+  const overdueLoadCount = planDateStr
+    ? plannedTodayTodos.filter((t) => Boolean(t.dueDate && t.dueDate < planDateStr)).length
+    : 0;
+  const dueTodayLoadCount = planDateStr
+    ? plannedTodayTodos.filter((t) => Boolean(t.dueDate && t.dueDate === planDateStr)).length
+    : 0;
+  const followingLoadCount = Math.max(0, plannedTodayTodos.length - overdueLoadCount - dueTodayLoadCount);
   const todayLoadCount = plannedTodayTodos.length;
   const capacityPct = Math.min(100, Math.round((todayLoadCount / 5) * 100));
   const candidateActions = (data?.actions ?? []).filter((a) => !convertedIds.has(a.messageId));
@@ -615,6 +623,9 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   <span className="fmail-capacity-fill" style={{ width: `${capacityPct}%` }} />
                 </span>
               </div>
+              <p className="fmail-wb-item-meta" data-testid="fmail-briefing-capacity-breakdown">
+                已逾期 {overdueLoadCount} + 今日截止 {dueTodayLoadCount} + 持续跟进 {followingLoadCount} = {todayLoadCount} / 5
+              </p>
               {todayLoadCount >= 5 ? (
                 <p className="fmail-wb-item-meta">已达到每日建议承载 5 项；您仍可继续排入，或将非紧急项移出今天。</p>
               ) : null}
@@ -627,7 +638,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
               {loadingPlan && !todayPlan ? (
                 <p className="fmail-wb-item-meta">正在加载待规划事项…</p>
               ) : followingTodos.length === 0 && candidateActions.length === 0 ? (
-                <p className="fmail-wb-item-meta">当前没有待排期的跟踪待办或未转晨报行动。</p>
+                <p className="fmail-wb-item-meta">当前没有待排期的持续跟进待办或未转晨报行动。</p>
               ) : (
                 <ul className="fmail-wb-list" role="list">
                   {followingTodos.map((todo) => (

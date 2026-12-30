@@ -22,6 +22,13 @@ const SYNC_PRESETS: Array<{ label: string; sec: number }> = [
   { label: '15 分钟', sec: 900 },
 ];
 
+const OAB_PRESETS: Array<{ label: string; sec: number }> = [
+  { label: '2 小时', sec: 7200 },
+  { label: '6 小时', sec: 21600 },
+  { label: '12 小时', sec: 43200 },
+  { label: '24 小时', sec: 86400 },
+];
+
 const UNDO_PRESETS: Array<{ label: string; ms: number }> = [
   { label: '关闭', ms: 0 },
   { label: '3 秒', ms: 3000 },
@@ -116,6 +123,8 @@ export function Settings({ store }: SettingsProps) {
   const inlineConfirm = useInlineConfirm<'reset_protected' | 'clear_trusted' | 'clear_cache'>(6000);
   const [pendingDeleteBinding, setPendingDeleteBinding] = React.useState<string | null>(null);
   const [showCustomUndoMs, setShowCustomUndoMs] = React.useState(false);
+  const [showCustomSyncSec, setShowCustomSyncSec] = React.useState(false);
+  const [showCustomOabSec, setShowCustomOabSec] = React.useState(false);
   const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache'; text: string; tone: 'ok' | 'error' } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
@@ -192,6 +201,12 @@ export function Settings({ store }: SettingsProps) {
         setDomainsText((sRes.data.internalDomains ?? []).join('\n'));
         if (!UNDO_PRESETS.some((p) => p.ms === Number(sRes.data.undoDelayMs))) {
           setShowCustomUndoMs(true);
+        }
+        if (!SYNC_PRESETS.some((p) => p.sec === Number(sRes.data.syncIntervalSec))) {
+          setShowCustomSyncSec(true);
+        }
+        if (!OAB_PRESETS.some((p) => p.sec === Number(sRes.data.oabSyncIntervalSec))) {
+          setShowCustomOabSec(true);
         }
       }
       if (bRes.ok) setBindings(bRes.data.bindings);
@@ -402,7 +417,7 @@ export function Settings({ store }: SettingsProps) {
       </h2>
       {snap.bootstrap?.legacyConflict?.detected === true ? (
         <div className="fmail-legacy-banner" role="status" data-testid="fmail-settings-legacy-conflict">
-          <span>检测到旧版 dsh-mail 插件仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
+          <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
           <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
             重新检测
           </button>
@@ -469,17 +484,26 @@ export function Settings({ store }: SettingsProps) {
                     </button>
                   ))}
                 </div>
-                <input
-                  id="fmail-sync-interval"
-                  type="number"
-                  className="fmail-input fmail-settings-number"
-                  aria-label="后台同步间隔（15–3600 秒）"
-                  aria-invalid={syncInvalid || undefined}
-                  min={15}
-                  max={3600}
-                  value={settings.syncIntervalSec}
-                  onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
-                />
+                <button
+                  type="button"
+                  className="fmail-inline-link"
+                  onClick={() => setShowCustomSyncSec((prev) => !prev)}
+                >
+                  {showCustomSyncSec ? '收起自定义秒数' : '自定义秒数'}
+                </button>
+                {showCustomSyncSec ? (
+                  <input
+                    id="fmail-sync-interval"
+                    type="number"
+                    className="fmail-input fmail-settings-number"
+                    aria-label="后台同步间隔（15–3600 秒）"
+                    aria-invalid={syncInvalid || undefined}
+                    min={15}
+                    max={3600}
+                    value={settings.syncIntervalSec}
+                    onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
+                  />
+                ) : null}
                 {syncInvalid ? <span className="fmail-danger-note" role="alert">请输入 15–3600 之间的秒数</span> : null}
               </div>
             </div>
@@ -491,17 +515,39 @@ export function Settings({ store }: SettingsProps) {
                   <span className="fmail-settings-hint">企业通讯录低频刷新周期（3600–86400 秒）</span>
                 </div>
                 <div className="fmail-settings-control-col">
-                  <input
-                    id="fmail-oab-interval"
-                    type="number"
-                    className="fmail-input fmail-settings-number"
-                    aria-label="通讯录刷新间隔（3600–86400 秒）"
-                    aria-invalid={oabInvalid || undefined}
-                    min={3600}
-                    max={86400}
-                    value={settings.oabSyncIntervalSec}
-                    onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
-                  />
+                  <div className="fmail-preset-group" role="group" aria-label="通讯录刷新间隔预设">
+                    {OAB_PRESETS.map((preset) => (
+                      <button
+                        key={preset.sec}
+                        type="button"
+                        className="fmail-preset-btn"
+                        data-active={Number(settings.oabSyncIntervalSec) === preset.sec ? 'true' : 'false'}
+                        onClick={() => setSettings((s) => ({ ...s, oabSyncIntervalSec: preset.sec }))}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="fmail-inline-link"
+                    onClick={() => setShowCustomOabSec((prev) => !prev)}
+                  >
+                    {showCustomOabSec ? '收起自定义通讯录秒数' : '自定义通讯录秒数'}
+                  </button>
+                  {showCustomOabSec ? (
+                    <input
+                      id="fmail-oab-interval"
+                      type="number"
+                      className="fmail-input fmail-settings-number"
+                      aria-label="通讯录刷新间隔（3600–86400 秒）"
+                      aria-invalid={oabInvalid || undefined}
+                      min={3600}
+                      max={86400}
+                      value={settings.oabSyncIntervalSec}
+                      onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
+                    />
+                  ) : null}
                   {oabInvalid ? <span className="fmail-danger-note" role="alert">请输入 3600–86400 之间的秒数</span> : null}
                 </div>
               </div>
@@ -926,6 +972,26 @@ export function Settings({ store }: SettingsProps) {
                 {cardNotice.text}
               </div>
             ) : null}
+          </section>
+
+          <section className="fmail-settings-card" aria-label="规则与模板管理">
+            <div className="fmail-settings-card-head">
+              <div className="fmail-settings-label-col">
+                <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>规则与模板管理</span></h3>
+                <span className="fmail-settings-hint">优先级分诊规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
+              </div>
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-testid="fmail-settings-open-knowledge"
+                onClick={() => {
+                  store.requestNavigation?.({ view: 'knowledge' });
+                  store.openMailPanel?.();
+                }}
+              >
+                前往知识与规则
+              </button>
+            </div>
           </section>
         </>
       ) : null}

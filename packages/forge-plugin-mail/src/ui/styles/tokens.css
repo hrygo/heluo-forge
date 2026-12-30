@@ -27,6 +27,8 @@
   --fmail-diff-del-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   --fmail-token-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
   --fmail-floating-island-bg: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 94%, transparent);
+  --fmail-paper-surface: var(--dsw-alias-bg-layer-1);
+  --fmail-paper-ink: var(--dsw-alias-label-primary);
   --fmail-backdrop: var(--dsw-alias-bg-mask-1);
   --fmail-border-subtle: var(--dsw-alias-border-l2);
   --fmail-border: var(--dsw-alias-border-l3);
