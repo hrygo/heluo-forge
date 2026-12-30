@@ -1417,6 +1417,14 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
         body: JSON.stringify({ confirmDlp: false, ...(intent ? { intent } : {}) }),
       });
       if (res.ok) {
+        if (msg.spamState === 'clean') {
+          store.setLinkedContext?.({
+            messageId: msg.id,
+            ...(msg.folderId ? { folderId: msg.folderId } : {}),
+            subject: msg.subject || '（无主题）',
+            spamState: msg.spamState,
+          });
+        }
         const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
         store.announce(
           outcome === 'draft'

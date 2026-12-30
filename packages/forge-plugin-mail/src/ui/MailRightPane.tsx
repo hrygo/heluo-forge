@@ -3,7 +3,15 @@ import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
 import { EmptyReaderIllustration, IconMail, IconPaperclip, IconSend, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
-import { resolveMailAccess, type DraftSnapshot, type MailDetail, type MailSharedStore, type SendChallenge, type SendJobSnapshot } from './types.ts';
+import {
+  resolveMailAccess,
+  selectRightPaneTarget,
+  type DraftSnapshot,
+  type MailDetail,
+  type MailSharedStore,
+  type SendChallenge,
+  type SendJobSnapshot,
+} from './types.ts';
 
 export interface MailRightPaneProps {
   store: MailSharedStore;
@@ -102,14 +110,16 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
 
   React.useEffect(() => {
     mountedRef.current = true;
+    store.setRightPaneOpen?.(true, sessionId);
     return () => {
       mountedRef.current = false;
+      store.setRightPaneOpen?.(false, sessionId);
     };
-  }, []);
+  }, [sessionId, store]);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
-  const target = snap.rightPaneTarget ?? null;
+  const target = selectRightPaneTarget(snap, sessionId);
   const { isConnected, isLocalReadOnly, canBrowseLocal } = resolveMailAccess(snap);
 
   // Consume P13 cross-session handoff payload on mount and sessionId switch.
@@ -122,7 +132,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
         text: handoff.guidanceText,
         ...(handoff.messageId ? { messageId: handoff.messageId } : {}),
         ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
-      });
+      }, sessionId);
     }
     if (handoff.messageId) {
       if (handoff.spamState !== 'spam') {
@@ -131,13 +141,13 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
           ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
           subject: handoff.subject || '关联邮件',
           ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
-        });
+        }, sessionId);
       }
       store.openRightPane?.({
         mode: handoff.mode === 'reply' ? 'reply' : 'read',
         messageId: handoff.messageId,
         ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
-      });
+      }, sessionId);
     }
   }, [canBrowseLocal, sessionId, store]);
 
@@ -500,7 +510,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                     folderId: detail.folderId,
                     subject: detail.subject || '（无主题）',
                     spamState: detail.spamState,
-                  });
+                  }, sessionId);
                   store.announce('已设为对话关联上下文');
                 }}
               >
@@ -535,6 +545,14 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                   <span>已填入小原建议回复 · 可自由编辑</span>
                 </div>
               ) : null}
+              <div className="fmail-right-pane-reply-meta" data-testid="fmail-right-pane-reply-meta">
+                <span>
+                  {[
+                    `收件人：${detail.from?.name || detail.from?.email || '未知发件人'}`,
+                    formatCcSummary(detail.cc) ? `抄送：${formatCcSummary(detail.cc)}` : '',
+                  ].filter(Boolean).join(' · ')}
+                </span>
+              </div>
               <textarea
                 ref={replyTextareaRef}
                 className="fmail-wb-textarea"

@@ -1,6 +1,11 @@
 import * as React from 'react';
 import { IconBookmark, IconEdit } from './icons.tsx';
-import { resolveMailAccess, type MailSharedStore } from './types.ts';
+import {
+  resolveMailAccess,
+  selectLinkedContext,
+  selectRightPaneTarget,
+  type MailSharedStore,
+} from './types.ts';
 
 export interface MailAssistantActionsProps {
   store: MailSharedStore;
@@ -23,7 +28,8 @@ function deriveKnowledgeTitle(text: string, fallbackSubject?: string): string {
 
 /**
  * Optional `conversation.chat.assistant-actions` reverse-action strip (`order: 30`).
- * Appears ONLY on mail-related assistant turns. Strictly draft-only:
+ * Appears ONLY on mail-related assistant turns inside `MessageIconActions.extraActions`.
+ * Strictly draft-only:
  * - "写入回复草稿" prefills the right-pane reply editor without auto-sending.
  * - "沉淀为知识" creates an unconfirmed `ai_assisted` draft card only.
  */
@@ -51,9 +57,11 @@ export function MailAssistantActions({
   const cleanText = resolved.text.trim();
   if (!cleanText) return null;
 
-  const targetMessageId = snap.rightPaneTarget?.messageId ?? snap.linkedContext?.messageId ?? null;
-  const targetFolderId = snap.rightPaneTarget?.folderId ?? snap.linkedContext?.folderId;
-  const targetSubject = snap.linkedContext?.subject;
+  const paneTarget = selectRightPaneTarget(snap, sessionId);
+  const linked = selectLinkedContext(snap, sessionId);
+  const targetMessageId = paneTarget?.messageId ?? linked?.messageId ?? null;
+  const targetFolderId = paneTarget?.folderId ?? linked?.folderId;
+  const targetSubject = linked?.subject;
 
   const handlePrefillReply = () => {
     if (!targetMessageId) {
@@ -67,8 +75,8 @@ export function MailAssistantActions({
       prefillReplyText: cleanText,
       prefillSource: 'assistant',
       prefillNonce: Date.now(),
-    });
-    store.announce('已将建议内容填入回复草稿，请审阅后发送');
+    }, sessionId);
+    store.announce('已同步建议回复至右侧伴读草稿 · 发信仍需人工确认');
   };
 
   const handleSaveKnowledgeDraft = async () => {
