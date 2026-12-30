@@ -316,6 +316,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
       });
       if (res.ok) {
         confirmDelete.disarm();
+        provenanceReqSeqRef.current += 1;
+        historyReqSeqRef.current += 1;
+        setDetailDrawer('none');
+        setProvenanceState(null);
+        setHistoryState(null);
+        setCompareBaseVersion(null);
         if (selectedCardId === card.id) setSelectedCardId(null);
         await loadCards();
         store.announce('已删除知识卡片');
@@ -758,7 +764,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, onOpenMessage, onOpen
                           <div className="fmail-danger-note" role="alert">{historyState.error}</div>
                         ) : !historyState || historyState.revisions.length <= 1 ? (
                           <span className="fmail-wb-item-meta">
-                            当前仅 1 个版本（v{selectedCard.version}），编辑或状态流转后可在此逐行对比修订差异。
+                            当前仅保留 1 份快照（v{selectedCard.version}），编辑或状态流转后可在此逐行对比修订差异。
                           </span>
                         ) : (() => {
                           const latestRev = historyState.revisions[0];

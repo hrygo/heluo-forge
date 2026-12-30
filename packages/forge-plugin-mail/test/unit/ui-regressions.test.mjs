@@ -6577,7 +6577,7 @@ test('Wave 4 UX: KnowledgeWorkbench mutually-exclusive revision diff & provenanc
     const listBtns = renderer.root.findAllByProps({ className: 'fmail-kb-list-item' });
     await act(async () => { listBtns.find((b) => treeText(b).includes('单版本卡片')).props.onClick(); await settle(); });
     await act(async () => { buttonByText(renderer, '版本对比').props.onClick(); await settle(); });
-    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' })).includes('当前仅 1 个版本（v1）'));
+    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-history' })).includes('当前仅保留 1 份快照（v1）'));
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }

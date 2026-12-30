@@ -625,8 +625,12 @@
 }
 
 @media (max-height: 679px) {
-  .fmail-quick-overlay {
+  .fmail-quick-overlay-card {
     max-height: min(460px, calc(100% - 72px));
+  }
+
+  .fmail-quick-list {
+    min-height: 96px;
   }
 
   .fmail-quick-prompts {
@@ -644,8 +648,12 @@
 }
 
 @media (max-height: 519px) {
-  .fmail-quick-overlay {
+  .fmail-quick-overlay-card {
     max-height: min(380px, calc(100% - 48px));
+  }
+
+  .fmail-quick-list {
+    min-height: 0;
   }
 
   .fmail-quick-headline {

@@ -202,4 +202,7 @@ test('bundled client CSS pairs -webkit-backdrop-filter and keeps L3 elevation + 
   assert.match(workbenchCss, /:nth-child\(n \+ 12\)\s*\{[^}]*content-visibility:\s*auto/u);
   assert.match(listReaderCss, /@media\s*\(hover:\s*none\)\s*\{[\s\S]*fmail-list-check-slot[\s\S]*fmail-list-read-toggle[\s\S]*opacity:\s*1/u);
   assert.ok(listReaderCss.includes('var(--fmail-dur-delay-loader)'));
+  assert.doesNotMatch(capsuleCss, /\.fmail-quick-overlay\s*\{/u, 'dead selector .fmail-quick-overlay must not reappear');
+  assert.match(capsuleCss, /@media\s*\(max-height:\s*679px\)\s*\{[\s\S]*\.fmail-quick-overlay-card\s*\{[\s\S]*\.fmail-quick-list\s*\{/u);
+  assert.match(capsuleCss, /@media\s*\(max-height:\s*519px\)\s*\{[\s\S]*\.fmail-quick-overlay-card\s*\{[\s\S]*\.fmail-quick-list\s*\{/u);
 });
