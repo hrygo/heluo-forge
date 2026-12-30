@@ -992,13 +992,25 @@ export function App({ store, panelActive = true, onOpenSettings }: AppProps) {
       });
       if (res.ok) {
         setHandoffConfirmState(null);
-        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        const outcome = typeof store.handoffToSession === 'function'
+          ? await store.handoffToSession({
+            prompt: res.data.prompt,
+            messageId: message.id,
+            ...(message.folderId ? { folderId: message.folderId } : {}),
+            subject: message.subject || '（无主题）',
+            spamState: message.spamState,
+            guidanceText: '已在新对话填入邮件分析草稿 · 请确认后发送',
+            mode: 'read',
+          })
+          : await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
         store.announce(
-          outcome === 'draft'
-            ? '已填入主对话输入框，确认后发送'
-            : outcome === 'clipboard'
-              ? '已复制分析提示语到剪贴板'
-              : '请手动复制内容前往主对话',
+          outcome === 'session'
+            ? '已在新对话填入分析草稿，确认后发送'
+            : outcome === 'draft'
+              ? '已填入主对话输入框，确认后发送'
+              : outcome === 'clipboard'
+                ? '已复制分析提示语到剪贴板'
+                : '请手动复制内容前往主对话',
         );
       } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
         const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];

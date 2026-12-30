@@ -617,6 +617,26 @@ export interface HandoffGuidance {
   folderId?: string;
 }
 
+export interface RightPaneTarget {
+  mode: 'read' | 'reply';
+  messageId: string;
+  folderId?: string;
+  prefillReplyText?: string;
+  prefillSource?: 'assistant' | 'manual';
+  prefillNonce?: number;
+}
+
+export interface MailHandoffPayload {
+  [key: string]: unknown;
+  prompt: string;
+  messageId?: string;
+  folderId?: string;
+  subject?: string;
+  spamState?: 'clean' | 'spam' | 'unknown';
+  guidanceText?: string;
+  mode?: 'read' | 'reply';
+}
+
 export interface MailStoreSnapshot {
   initialized: boolean;
   iamDenied: boolean;
@@ -634,7 +654,7 @@ export interface MailStoreSnapshot {
   inputDockMounted?: boolean;
   handoffGuidance?: HandoffGuidance | null;
   linkedContext?: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null;
-  rightPaneTarget?: { mode: 'read' | 'reply'; messageId: string; folderId?: string } | null;
+  rightPaneTarget?: RightPaneTarget | null;
 }
 
 export interface MailSharedStore {
@@ -658,13 +678,20 @@ export interface MailSharedStore {
   openMailPanel?(): boolean;
   openChatView?(): boolean;
   openPeerPanel?(panelId: string): boolean;
-  openRightPane?(target: { mode: 'read' | 'reply'; messageId: string; folderId?: string }): boolean;
+  openRightPane?(target: RightPaneTarget): boolean;
+  toggleRightPane?(): boolean;
   setLinkedContext?(ctx: { messageId: string; folderId?: string; subject: string; spamState?: 'clean' | 'spam' | 'unknown' } | null): void;
   clearLinkedContext?(): void;
   setGlobalToastMounted?(mounted: boolean): void;
   setInputDockMounted?(mounted: boolean): void;
   setHandoffGuidance?(guidance: HandoffGuidance | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
+  handoffToSession?(payload: MailHandoffPayload): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+  consumeSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
+  resolveAssistantTurnText?(
+    sessionId: string | null | undefined,
+    messageId: string,
+  ): { text: string; isMailRelated: boolean } | null;
   apiFetch<T>(
     path: string,
     init?: RequestInit,

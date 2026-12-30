@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
-import { EmptyReaderIllustration, IconMail, IconSend } from './icons.tsx';
+import { EmptyReaderIllustration, IconMail, IconPaperclip, IconSend, IconSparkles } from './icons.tsx';
+import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { resolveMailAccess, type DraftSnapshot, type MailDetail, type MailSharedStore, type SendChallenge, type SendJobSnapshot } from './types.ts';
 
 export interface MailRightPaneProps {
@@ -28,6 +30,27 @@ function formatTime(iso: string | undefined): string {
   });
 }
 
+function formatCcSummary(list: unknown[]): string {
+  if (!Array.isArray(list) || list.length === 0) return '';
+  const labels = list.map((entry) => {
+    if (typeof entry === 'string') return entry.trim();
+    if (entry && typeof entry === 'object') {
+      const rec = entry as { name?: string; email?: string };
+      return String(rec.name || rec.email || '').trim();
+    }
+    return '';
+  }).filter(Boolean);
+  if (labels.length === 0) return '';
+  return labels.length > 3 ? `${labels.slice(0, 3).join('、')} 等 ${labels.length} 人` : labels.join('、');
+}
+
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function bodyTextOf(detail: MailDetail): string {
   if (detail.bodyView.kind === 'text') return detail.bodyView.text || '（无正文内容）';
   return detail.bodyView.sanitizedHtml
@@ -53,7 +76,7 @@ function makeKey(prefix: string): string {
  * reply directly beside the active chat conversation. All sends still go through
  * the full SendGate (`/drafts` + `/drafts/:id/send` + `/confirmations/:id/confirm`).
  */
-export function MailRightPane({ store }: MailRightPaneProps) {
+export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [detail, setDetail] = React.useState<MailDetail | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -61,6 +84,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
   const [replyOpen, setReplyOpen] = React.useState(false);
   const [replyDraft, setReplyDraft] = React.useState<DraftSnapshot | null>(null);
   const [replyText, setReplyText] = React.useState('');
+  const [prefillBadge, setPrefillBadge] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [notice, setNotice] = React.useState('');
@@ -73,6 +97,7 @@ export function MailRightPane({ store }: MailRightPaneProps) {
   const reqSeqRef = React.useRef(0);
   const replyBaseQuoteRef = React.useRef('');
   const replyTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const appliedPrefillNonceRef = React.useRef<number | null>(null);
   const mountedRef = React.useRef(true);
 
   React.useEffect(() => {
@@ -86,6 +111,35 @@ export function MailRightPane({ store }: MailRightPaneProps) {
 
   const target = snap.rightPaneTarget ?? null;
   const { isConnected, isLocalReadOnly, canBrowseLocal } = resolveMailAccess(snap);
+
+  // Consume P13 cross-session handoff payload on mount and sessionId switch.
+  React.useEffect(() => {
+    if (!canBrowseLocal) return;
+    const handoff = store.consumeSessionHandoff?.(sessionId);
+    if (!handoff) return;
+    if (handoff.guidanceText) {
+      store.setHandoffGuidance?.({
+        text: handoff.guidanceText,
+        ...(handoff.messageId ? { messageId: handoff.messageId } : {}),
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+      });
+    }
+    if (handoff.messageId) {
+      if (handoff.spamState !== 'spam') {
+        store.setLinkedContext?.({
+          messageId: handoff.messageId,
+          ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+          subject: handoff.subject || '关联邮件',
+          ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
+        });
+      }
+      store.openRightPane?.({
+        mode: handoff.mode === 'reply' ? 'reply' : 'read',
+        messageId: handoff.messageId,
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+      });
+    }
+  }, [canBrowseLocal, sessionId, store]);
 
   const loadMessage = React.useCallback(async (messageId: string, openReply: boolean) => {
     const seq = ++reqSeqRef.current;
@@ -127,12 +181,24 @@ export function MailRightPane({ store }: MailRightPaneProps) {
       setLoading(false);
       setReplyOpen(false);
       setReplyDraft(null);
+      setPrefillBadge(false);
       replyBaseQuoteRef.current = '';
       setConfirmation(null);
       return;
     }
     void loadMessage(target.messageId, isConnected && target.mode === 'reply');
   }, [canBrowseLocal, isConnected, loadMessage, target?.messageId, target?.mode]);
+
+  React.useEffect(() => {
+    if (!isConnected || !target?.prefillReplyText) return;
+    const nonce = target.prefillNonce ?? 0;
+    if (appliedPrefillNonceRef.current === nonce) return;
+    appliedPrefillNonceRef.current = nonce;
+    setReplyOpen(true);
+    setReplyText(target.prefillReplyText);
+    setPrefillBadge(target.prefillSource === 'assistant');
+    setConfirmation(null);
+  }, [isConnected, target?.prefillNonce, target?.prefillReplyText, target?.prefillSource]);
 
   React.useEffect(() => {
     if (replyOpen && detail && detail.spamState !== 'spam') {
@@ -376,11 +442,35 @@ export function MailRightPane({ store }: MailRightPaneProps) {
         </div>
       ) : detail ? (
         <>
-          <div className="fmail-wb-item-main">
-            <h4 className="fmail-right-pane-title">{detail.subject || '（无主题）'}</h4>
-            <span className="fmail-wb-item-meta">
-              {[formatSender(detail), formatTime(detail.receivedAt)].filter(Boolean).join(' · ')}
-            </span>
+          <div className="fmail-right-pane-meta">
+            <div className="fmail-right-pane-subject-row">
+              {detail.priority && isImportantPriority(detail.priority) ? (
+                <span className="fmail-prio-badge" data-prio={detail.priority}>
+                  {formatPriorityLabel(detail.priority)}
+                </span>
+              ) : null}
+              <h4 className="fmail-right-pane-title">{detail.subject || '（无主题）'}</h4>
+            </div>
+            <div className="fmail-right-pane-sender-row">
+              <AvatarBadge name={detail.from?.name || detail.from?.email || '未'} seed={detail.from?.email || detail.from?.name || 'mail'} size={24} />
+              <div className="fmail-wb-item-main">
+                <span className="fmail-wb-item-meta">{formatSender(detail)}</span>
+                <span className="fmail-wb-item-meta">
+                  {[formatTime(detail.receivedAt), formatCcSummary(detail.cc) ? `抄送：${formatCcSummary(detail.cc)}` : ''].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+            </div>
+            {Array.isArray(detail.attachments) && detail.attachments.length > 0 ? (
+              <div className="fmail-right-pane-attach-row" aria-label="附件列表">
+                {detail.attachments.filter((att) => !att.isInline).slice(0, 6).map((att) => (
+                  <span key={att.id} className="fmail-right-pane-attach-chip" title={att.fileName}>
+                    <IconPaperclip size={11} />
+                    <span>{att.fileName}</span>
+                    {att.byteSize > 0 ? <span className="fmail-wb-item-meta">{formatByteSize(att.byteSize)}</span> : null}
+                  </span>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           {isLocalReadOnly ? (
@@ -439,6 +529,12 @@ export function MailRightPane({ store }: MailRightPaneProps) {
 
           {isConnected && replyOpen && detail.spamState !== 'spam' ? (
             <div className="fmail-right-pane-reply" data-testid="fmail-right-pane-reply">
+              {prefillBadge ? (
+                <div className="fmail-right-pane-prefill-note" data-testid="fmail-right-pane-prefill-note">
+                  <IconSparkles size={12} />
+                  <span>已填入小原建议回复 · 可自由编辑</span>
+                </div>
+              ) : null}
               <textarea
                 ref={replyTextareaRef}
                 className="fmail-wb-textarea"
@@ -481,9 +577,20 @@ export function MailRightPane({ store }: MailRightPaneProps) {
                   <button type="button" className="fmail-btn fmail-btn-compact" disabled={saving || submitting} onClick={() => void handleSaveReplyDraft()}>
                     {saving ? '保存中…' : '保存草稿'}
                   </button>
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    disabled={saving || submitting}
+                    onClick={() => {
+                      store.requestNavigation?.({ view: 'mail', composeReplyMessageId: detail.id });
+                      store.openMailPanel?.();
+                    }}
+                  >
+                    完整写信
+                  </button>
                   <button type="button" className="fmail-btn fmail-btn-compact" data-variant="primary" disabled={saving || submitting} onClick={() => void handleSendReply()}>
                     <IconSend size={12} />
-                    <span>{submitting ? '提交中…' : '发送回复'}</span>
+                    <span>{submitting ? '提交中…' : '发送回复（需确认）'}</span>
                   </button>
                 </div>
               )}

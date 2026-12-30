@@ -1,5 +1,11 @@
 import * as React from 'react';
-import { injectPluginStyles, PluginErrorBoundary } from '@heluo/forge-ui/runtime';
+import {
+  createSessionHandoffStore,
+  injectPluginStyles,
+  NEXT_SESSION_HANDOFF_KEY,
+  PluginErrorBoundary,
+  writeComposerDraft,
+} from '@heluo/forge-ui/runtime';
 import fuiTokensCss from '@heluo/forge-ui/tokens.css';
 import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
 import { App } from './ui/App.tsx';
@@ -20,6 +26,8 @@ import {
   mailAuthTurnDefinition,
   MailToolViewCard,
 } from './ui/MailChatCards.tsx';
+import { MailAssistantActions } from './ui/MailAssistantActions.tsx';
+import { MailCompanionHeaderButton } from './ui/MailCompanionHeaderButton.tsx';
 import { MailComposerDock } from './ui/MailComposerDock.tsx';
 import { MailInputDock } from './ui/MailInputDock.tsx';
 import { MailList } from './ui/MailList.tsx';
@@ -38,7 +46,15 @@ import { TodosPanel } from './ui/TodosPanel.tsx';
 import { useAnimatedPresence } from './ui/use-animated-presence.ts';
 import { useFixedPopoverStyle } from './ui/use-fixed-popover-style.ts';
 import { useInlineConfirm } from './ui/use-inline-confirm.ts';
-import { resolveMailAccess, type BootstrapSnapshot, type MailPendingNavigation, type MailSharedStore, type MailStoreSnapshot } from './ui/types.ts';
+import {
+  resolveMailAccess,
+  type BootstrapSnapshot,
+  type MailHandoffPayload,
+  type MailPendingNavigation,
+  type MailSharedStore,
+  type MailStoreSnapshot,
+  type RightPaneTarget,
+} from './ui/types.ts';
 import tokensCss from './ui/styles/tokens.css';
 import layoutCss from './ui/styles/layout.css';
 import listReaderCss from './ui/styles/list-reader.css';
@@ -55,10 +71,14 @@ export const SIDEBAR_ENTRY_ORDER = 30;
 export const COMPOSER_CAPSULE_ORDER = 25;
 export const INPUT_DOCK_ORDER = 25;
 export const COMPOSER_DOCK_ORDER = 28;
+export const HEADER_UTILITY_ORDER = 20;
+export const ASSISTANT_ACTIONS_ORDER = 30;
 export const QUICK_OVERLAY_ORDER = 80;
 export const MAIL_AUTH_TURN_TAIL_ORDER = 42;
 export const MAIL_INPUT_DOCK_ID = 'forge-mail-input-dock';
 export const MAIL_DOCK_ID = 'forge-mail-dock';
+export const HEADER_UTILITY_ID = 'forge-mail-companion';
+export const ASSISTANT_ACTIONS_ID = 'forge-mail-assistant-actions';
 export const MAIL_REF_ICON_SLOT = 'conversation.input.reference.icon';
 export const MAIL_LOCALE_NS = 'forge-mail';
 export const MAIL_LOCALE_DICT = {
@@ -110,10 +130,15 @@ export function createMailStore(
     openMailPanel?: () => boolean;
     openChatView?: () => boolean;
     openPeerPanel?: (panelId: string) => boolean;
-    openRightPane?: (target: { mode: 'read' | 'reply'; messageId: string; folderId?: string }) => boolean;
+    openRightPane?: (target: RightPaneTarget) => boolean;
+    toggleRightPane?: () => boolean;
     handoffToChatDraft?: (text: string) => Promise<'draft' | 'clipboard' | 'unavailable'>;
+    handoffToSession?: (payload: MailHandoffPayload) => Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+    consumeSessionHandoff?: (sessionId: string | null | undefined) => MailHandoffPayload | null;
+    resolveAssistantTurnText?: (sessionId: string | null | undefined, messageId: string) => { text: string; isMailRelated: boolean } | null;
   } = {},
 ): MailSharedStore {
+  const fallbackHandoffStore = createSessionHandoffStore<MailHandoffPayload>();
   let snapshot: MailStoreSnapshot = {
     initialized: false,
     iamDenied: false,
@@ -151,6 +176,7 @@ export function createMailStore(
 
   function applyApiErrorState(code: string, details?: Record<string, unknown>) {
     if (code === 'IAM_DENIED') {
+      fallbackHandoffStore.clear();
       emit({
         iamDenied: true,
         linkedContext: null,
@@ -204,6 +230,9 @@ export function createMailStore(
     }
     if (code === 'MAIL_NOT_BOUND') {
       const reason = typeof details?.reason === 'string' ? details.reason : null;
+      if (reason === 'account-mismatch' || reason === 'email-unmapped' || reason === 'config-missing') {
+        fallbackHandoffStore.clear();
+      }
       if (
         reason === 'account-mismatch'
         || reason === 'email-unmapped'
@@ -357,6 +386,7 @@ export function createMailStore(
       }
       const nextAccess = resolveMailAccess({ iamDenied: false, bootstrap: res.data });
       const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
+      if (!nextAccess.canBrowseLocal || accountChanged) fallbackHandoffStore.clear();
       const nextPatch: Partial<MailStoreSnapshot> = {
         initialized: true,
         iamDenied: false,
@@ -547,6 +577,24 @@ export function createMailStore(
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
       return false;
     },
+    toggleRightPane() {
+      if (typeof hooks.toggleRightPane === 'function' && hooks.toggleRightPane()) return true;
+      if (typeof hooks.openRightPane === 'function' && snapshot.rightPaneTarget) {
+        return hooks.openRightPane(snapshot.rightPaneTarget);
+      }
+      if (snapshot.linkedContext?.messageId) {
+        const target: RightPaneTarget = {
+          mode: 'read',
+          messageId: snapshot.linkedContext.messageId,
+          ...(snapshot.linkedContext.folderId ? { folderId: snapshot.linkedContext.folderId } : {}),
+        };
+        emit({ rightPaneTarget: target });
+        if (typeof hooks.openRightPane === 'function' && hooks.openRightPane(target)) return true;
+      }
+      if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) return true;
+      emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
+      return false;
+    },
     setLinkedContext(ctx) {
       emit({ linkedContext: ctx ?? null });
     },
@@ -574,15 +622,28 @@ export function createMailStore(
       if (typeof hooks.handoffToChatDraft === 'function') {
         return hooks.handoffToChatDraft(text);
       }
-      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        try {
-          await navigator.clipboard.writeText(text);
-          return 'clipboard';
-        } catch {
-          return 'unavailable';
-        }
+      return writeComposerDraft(null, text);
+    },
+    async handoffToSession(payload: MailHandoffPayload) {
+      if (typeof hooks.handoffToSession === 'function') {
+        return hooks.handoffToSession(payload);
       }
-      return 'unavailable';
+      if (!payload?.prompt || snapshot.iamDenied) return 'unavailable';
+      fallbackHandoffStore.register(NEXT_SESSION_HANDOFF_KEY, payload);
+      if (payload.guidanceText) emit({ handoffGuidance: { text: payload.guidanceText, ...(payload.messageId ? { messageId: payload.messageId } : {}), ...(payload.folderId ? { folderId: payload.folderId } : {}) } });
+      return writeComposerDraft(null, payload.prompt);
+    },
+    consumeSessionHandoff(sessionId) {
+      if (typeof hooks.consumeSessionHandoff === 'function') {
+        return hooks.consumeSessionHandoff(sessionId);
+      }
+      return fallbackHandoffStore.consume(sessionId);
+    },
+    resolveAssistantTurnText(sessionId, messageId) {
+      if (typeof hooks.resolveAssistantTurnText === 'function') {
+        return hooks.resolveAssistantTurnText(sessionId, messageId);
+      }
+      return null;
     },
     apiFetch,
     async apiUpload<T>(
@@ -727,7 +788,26 @@ export function apply(ctx: SlotContext): void {
   let sidebarRightRef: {
     mounted?: { getSnapshot?: () => string | null };
     openTab?: (kind: string, options?: unknown) => unknown;
+    closeTab?: (kind: string) => unknown;
+    toggleTab?: (kind: string, options?: unknown) => unknown;
   } | null = null;
+  let workspacesRef: {
+    activeWorkspaceId?: string | null;
+    getActiveWorkspaceId?: () => string | null;
+    current?: { id?: string | null } | null;
+    list?: () => Array<{ id?: string | null }>;
+  } | null = null;
+  let uiWorkspaceRef: {
+    openWorkspace?: (workspaceId: string, beforeOpen?: (sessionId?: string) => unknown, options?: Record<string, unknown>) => unknown;
+    startSession?: (workspaceId: string, options?: Record<string, unknown>) => unknown;
+  } | null = null;
+  let uiConversationRef: {
+    binding?: (sessionId: string) => {
+      target?: (name: string) => { getSnapshot?: () => unknown } | null | undefined;
+    } | null | undefined;
+  } | null = null;
+  let rightPaneOpenHint = false;
+  const sessionHandoffStore = createSessionHandoffStore<MailHandoffPayload>();
   let sidebarRightTabsRef: {
     register?: (def: Record<string, unknown>) => (() => void) | void;
   } | null = null;
@@ -869,9 +949,242 @@ export function apply(ctx: SlotContext): void {
     }
     try {
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
+      rightPaneOpenHint = true;
       return true;
     } catch {
       return false;
+    }
+  };
+
+  const toggleRightPaneHook = (): boolean => {
+    if (!sidebarRightTabRegistered || !sidebarRightRef) return false;
+    try {
+      if (typeof sidebarRightRef.toggleTab === 'function') {
+        sidebarRightRef.toggleTab(MAIN_PANEL_KEY);
+        rightPaneOpenHint = !rightPaneOpenHint;
+        return true;
+      }
+      if (rightPaneOpenHint && typeof sidebarRightRef.closeTab === 'function') {
+        sidebarRightRef.closeTab(MAIN_PANEL_KEY);
+        rightPaneOpenHint = false;
+        return true;
+      }
+      return openRightPaneHook();
+    } catch {
+      return false;
+    }
+  };
+
+  const resolveActiveWorkspaceId = (): string | null => {
+    if (!workspacesRef) return null;
+    try {
+      if (typeof workspacesRef.getActiveWorkspaceId === 'function') {
+        const id = workspacesRef.getActiveWorkspaceId();
+        if (typeof id === 'string' && id.trim()) return id.trim();
+      }
+    } catch {
+      // Ignore optional workspace accessor error.
+    }
+    if (typeof workspacesRef.activeWorkspaceId === 'string' && workspacesRef.activeWorkspaceId.trim()) {
+      return workspacesRef.activeWorkspaceId.trim();
+    }
+    if (typeof workspacesRef.current?.id === 'string' && workspacesRef.current.id.trim()) {
+      return workspacesRef.current.id.trim();
+    }
+    try {
+      const list = typeof workspacesRef.list === 'function' ? workspacesRef.list() : null;
+      if (Array.isArray(list) && typeof list[0]?.id === 'string' && list[0].id.trim()) {
+        return list[0].id.trim();
+      }
+    } catch {
+      // Ignore optional workspace list error.
+    }
+    return null;
+  };
+
+  const writeDraftToSessionId = async (targetSid: string | null, prompt: string): Promise<'draft' | 'clipboard' | 'unavailable'> => {
+    if (!targetSid) return 'unavailable';
+    const inputSvc = conversationRef?.input;
+    if (!inputSvc) return 'unavailable';
+    try {
+      const binding = typeof sessionsRef?.binding === 'function' ? sessionsRef.binding(targetSid) : null;
+      if (binding?.ctx && typeof inputSvc.for === 'function') {
+        const boundFace = inputSvc.for(binding.ctx) as ComposerInputFace | null;
+        if (boundFace) {
+          const outcome = await writeComposerDraft(boundFace, prompt, { whenDraftExists: 'append', clipboard: null });
+          if (outcome === 'draft') return 'draft';
+        }
+      }
+      if (binding && typeof inputSvc.requestDraftInitialization === 'function') {
+        const res = inputSvc.requestDraftInitialization(binding, { prompt, whenDraftExists: 'append' });
+        if (res !== 'blocked') return 'draft';
+      }
+      if (typeof inputSvc.for === 'function') {
+        const face = inputSvc.for(targetSid) as ComposerInputFace | null;
+        if (face) {
+          const outcome = await writeComposerDraft(face, prompt, { whenDraftExists: 'append', clipboard: null });
+          if (outcome === 'draft') return 'draft';
+        }
+      }
+    } catch {
+      // Ignore draft write error on unmounted session.
+    }
+    return 'unavailable';
+  };
+
+  // Cross-session handoff (P13 generic payload + R7 draft-only, strictly zero auto-send).
+  const handoffToSessionHook = async (
+    payload: MailHandoffPayload,
+  ): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'> => {
+    const prompt = String(payload?.prompt ?? '');
+    if (!prompt || store.getSnapshot().iamDenied) return 'unavailable';
+    const clonedPayload: MailHandoffPayload = { ...payload, prompt };
+    if (clonedPayload.messageId && clonedPayload.spamState !== 'spam') {
+      store.setLinkedContext?.({
+        messageId: clonedPayload.messageId,
+        ...(clonedPayload.folderId ? { folderId: clonedPayload.folderId } : {}),
+        subject: clonedPayload.subject || '关联邮件',
+        ...(clonedPayload.spamState ? { spamState: clonedPayload.spamState } : {}),
+      });
+    }
+    const workspaceId = resolveActiveWorkspaceId();
+    if (uiWorkspaceRef && workspaceId) {
+      if (typeof uiWorkspaceRef.openWorkspace === 'function') {
+        try {
+          let capturedSid: string | null = null;
+          let registered = false;
+          const result = await uiWorkspaceRef.openWorkspace(workspaceId, (newSessionId) => {
+            const sid = typeof newSessionId === 'string' && newSessionId.trim() ? newSessionId.trim() : null;
+            capturedSid = sid;
+            sessionHandoffStore.register(sid ?? NEXT_SESSION_HANDOFF_KEY, clonedPayload);
+            registered = true;
+          });
+          const resultSid = result && typeof result === 'object' && typeof (result as { sessionId?: unknown }).sessionId === 'string'
+            ? ((result as { sessionId: string }).sessionId).trim() || null
+            : (typeof result === 'string' && result.trim() ? result.trim() : null);
+          const effectiveSid = resultSid ?? capturedSid;
+          if (!registered || (resultSid && resultSid !== capturedSid)) {
+            sessionHandoffStore.register(effectiveSid ?? NEXT_SESSION_HANDOFF_KEY, clonedPayload);
+          }
+          store.setHandoffGuidance?.({
+            text: clonedPayload.guidanceText || '已在新对话填入邮件分析草稿 · 请确认后发送',
+            ...(clonedPayload.messageId ? { messageId: clonedPayload.messageId } : {}),
+            ...(clonedPayload.folderId ? { folderId: clonedPayload.folderId } : {}),
+          });
+          if (effectiveSid) {
+            await writeDraftToSessionId(effectiveSid, prompt);
+          }
+          return 'session';
+        } catch {
+          // Fall through to startSession or current-session draft fallback.
+        }
+      }
+      if (typeof uiWorkspaceRef.startSession === 'function') {
+        try {
+          sessionHandoffStore.register(NEXT_SESSION_HANDOFF_KEY, clonedPayload);
+          const started = await uiWorkspaceRef.startSession(workspaceId);
+          const startedSid = started && typeof started === 'object' && typeof (started as { sessionId?: unknown }).sessionId === 'string'
+            ? ((started as { sessionId: string }).sessionId).trim() || null
+            : (typeof started === 'string' && started.trim() ? started.trim() : null);
+          if (startedSid) {
+            sessionHandoffStore.register(startedSid, clonedPayload);
+            await writeDraftToSessionId(startedSid, prompt);
+          }
+          store.setHandoffGuidance?.({
+            text: clonedPayload.guidanceText || '已在新对话填入邮件分析草稿 · 请确认后发送',
+            ...(clonedPayload.messageId ? { messageId: clonedPayload.messageId } : {}),
+            ...(clonedPayload.folderId ? { folderId: clonedPayload.folderId } : {}),
+          });
+          return 'session';
+        } catch {
+          // Fall through to current-session draft fallback.
+        }
+      }
+    }
+    const fallbackOutcome = await handoffToChatDraft(prompt);
+    if (fallbackOutcome === 'draft') {
+      store.setHandoffGuidance?.({
+        text: clonedPayload.guidanceText || '已填入当前对话草稿 · 请确认后发送',
+        ...(clonedPayload.messageId ? { messageId: clonedPayload.messageId } : {}),
+        ...(clonedPayload.folderId ? { folderId: clonedPayload.folderId } : {}),
+      });
+    }
+    return fallbackOutcome;
+  };
+
+  const resolveAssistantTurnTextHook = (
+    sessionId: string | null | undefined,
+    messageId: string,
+  ): { text: string; isMailRelated: boolean } | null => {
+    if (!sessionId || !messageId) return null;
+    try {
+      const snap = uiConversationRef?.binding?.(sessionId)?.target?.('chat')?.getSnapshot?.();
+      if (!snap) return null;
+      const rawItems = Array.isArray(snap)
+        ? snap
+        : (typeof snap === 'object'
+          ? (Array.isArray((snap as { nodes?: unknown }).nodes)
+            ? (snap as { nodes: unknown[] }).nodes
+            : (Array.isArray((snap as { entries?: unknown }).entries)
+              ? (snap as { entries: unknown[] }).entries
+              : (snap instanceof Map ? Array.from(snap.values()) : [])))
+          : []);
+      const extractBlocksText = (blocks: unknown): string => {
+        if (!Array.isArray(blocks)) return '';
+        return blocks.map((b) => {
+          if (typeof b === 'string') return b;
+          if (!b || typeof b !== 'object') return '';
+          const rec = b as { type?: string; text?: string; content?: unknown };
+          if (typeof rec.text === 'string') return rec.text;
+          if (Array.isArray(rec.content)) return extractBlocksText(rec.content);
+          return '';
+        }).filter(Boolean).join('\n').trim();
+      };
+      const hasMailToolInValue = (val: unknown): boolean => {
+        if (!val) return false;
+        if (Array.isArray(val)) return val.some(hasMailToolInValue);
+        if (typeof val !== 'object') return false;
+        const r = val as { name?: unknown; toolName?: unknown; toolCalls?: unknown; blocks?: unknown; content?: unknown };
+        const t = r.toolName ?? r.name;
+        if (typeof t === 'string' && (MAIL_TOOL_NAMES as readonly string[]).includes(t)) return true;
+        return hasMailToolInValue(r.toolCalls) || hasMailToolInValue(r.blocks) || hasMailToolInValue(r.content);
+      };
+      let foundText = '';
+      let sawMailTool = false;
+      for (const node of rawItems) {
+        if (!node || typeof node !== 'object') continue;
+        const rec = node as {
+          kind?: string;
+          type?: string;
+          messageId?: string;
+          name?: string;
+          toolName?: string;
+          toolCalls?: unknown;
+          finalNode?: { messageId?: string };
+          closing?: { blocks?: unknown[] };
+          blocks?: unknown[];
+          content?: unknown;
+          text?: string;
+        };
+        const matchesId = rec.finalNode?.messageId === messageId || rec.messageId === messageId;
+        if (!matchesId) continue;
+        if (hasMailToolInValue(rec) || hasMailToolInValue(rec.closing?.blocks)) {
+          sawMailTool = true;
+        }
+        const extracted = extractBlocksText(rec.closing?.blocks)
+          || extractBlocksText(rec.blocks)
+          || (Array.isArray(rec.content) ? extractBlocksText(rec.content) : '')
+          || (typeof rec.text === 'string' ? rec.text.trim() : '');
+        if (extracted) foundText = extracted;
+      }
+      if (!foundText) return null;
+      const storeSnap = store.getSnapshot();
+      const isMailRelated = sawMailTool
+        || Boolean(storeSnap.linkedContext?.messageId)
+        || foundText.includes('forge-mail:');
+      return { text: foundText, isMailRelated };
+    } catch {
+      return null;
     }
   };
 
@@ -880,7 +1193,11 @@ export function apply(ctx: SlotContext): void {
     openChatView,
     openPeerPanel,
     openRightPane: openRightPaneHook,
+    toggleRightPane: toggleRightPaneHook,
     handoffToChatDraft,
+    handoffToSession: handoffToSessionHook,
+    consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
+    resolveAssistantTurnText: resolveAssistantTurnTextHook,
   });
   const chatReadyListeners = new Set<() => void>();
   let currentChatTurnTailReady = false;
@@ -895,6 +1212,7 @@ export function apply(ctx: SlotContext): void {
         activeInputActions = null;
         activeSessionIdFromCapsule = null;
         lastCapsuleSessionId = null;
+        sessionHandoffStore.clear();
       }
     }),
   ];
@@ -1131,20 +1449,51 @@ export function apply(ctx: SlotContext): void {
     }
     try {
       const disposeUiConv = ctx.inject(['uiConversation'], (scope) => {
-        const events = (scope as unknown as { uiConversation?: { events?: { register?: (def: unknown) => unknown } } })?.uiConversation?.events;
-        if (!events || typeof events.register !== 'function') return undefined;
+        const uiConv = (scope as unknown as {
+          uiConversation?: {
+            events?: { register?: (def: unknown) => unknown };
+            binding?: (sid: string) => { target?: (name: string) => { getSnapshot?: () => unknown } | null | undefined } | null | undefined;
+          };
+        })?.uiConversation ?? null;
+        uiConversationRef = uiConv;
+        const events = uiConv?.events;
+        if (!events || typeof events.register !== 'function') {
+          return () => {
+            if (uiConversationRef === uiConv) uiConversationRef = null;
+          };
+        }
         const disposeNode = events.register(runtimeAuthTurnDefinition);
         uiConversationReady = true;
         syncChatTurnTailReady();
         return () => {
           uiConversationReady = false;
           syncChatTurnTailReady();
+          if (uiConversationRef === uiConv) uiConversationRef = null;
           if (typeof disposeNode === 'function') (disposeNode as () => void)();
         };
       });
       if (typeof disposeUiConv === 'function') cleanupListeners.push(disposeUiConv as () => void);
     } catch {
       // Optional uiConversation service unavailable.
+    }
+    try {
+      const disposeWorkspaces = ctx.inject(['workspaces', 'uiWorkspace'], (scope) => {
+        const s = scope as unknown as {
+          workspaces?: typeof workspacesRef;
+          uiWorkspace?: typeof uiWorkspaceRef;
+        };
+        const ws = s?.workspaces ?? null;
+        const uiWs = s?.uiWorkspace ?? null;
+        workspacesRef = ws;
+        uiWorkspaceRef = uiWs;
+        return () => {
+          if (workspacesRef === ws) workspacesRef = null;
+          if (uiWorkspaceRef === uiWs) uiWorkspaceRef = null;
+        };
+      });
+      if (typeof disposeWorkspaces === 'function') cleanupListeners.push(disposeWorkspaces as () => void);
+    } catch {
+      // Optional uiWorkspace cross-session handoff unavailable.
     }
     try {
       const disposeTriggers = ctx.inject(['inputTriggers'], (scope) => {
@@ -1310,6 +1659,26 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
+  function CompanionHeaderUtilityEntry(props: { sessionId?: string | null }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件伴读开关异常' },
+      React.createElement(MailCompanionHeaderButton, { store, sessionId: props?.sessionId ?? null }),
+    );
+  }
+
+  function AssistantActionsEntry(props: { sessionId?: string | null; messageId?: string | null }) {
+    return React.createElement(
+      PluginErrorBoundary,
+      { title: '小原邮件回复动作异常' },
+      React.createElement(MailAssistantActions, {
+        store,
+        sessionId: props?.sessionId ?? null,
+        messageId: props?.messageId ?? null,
+      }),
+    );
+  }
+
   function RightPaneEntry(props: { sessionId?: string | null }) {
     return React.createElement(
       PluginErrorBoundary,
@@ -1420,6 +1789,20 @@ export function apply(ctx: SlotContext): void {
       name: MAIL_REF_ICON_SLOT,
       key: MAIL_TRIGGER_SOURCE_NAME,
     }, MailRefIconEntry), true);
+
+    injectSlot('conversation.session.header.utilities', () => ctx.slots!.register({
+      name: 'conversation.session.header.utilities',
+      id: HEADER_UTILITY_ID,
+      order: HEADER_UTILITY_ORDER,
+      inject: (sessionId: string) => ({ sessionId }),
+    }, CompanionHeaderUtilityEntry), true);
+
+    injectSlot('conversation.chat.assistant-actions', () => ctx.slots!.register({
+      name: 'conversation.chat.assistant-actions',
+      id: ASSISTANT_ACTIONS_ID,
+      order: ASSISTANT_ACTIONS_ORDER,
+      inject: (sessionId: string) => ({ sessionId }),
+    }, AssistantActionsEntry), true);
 
     injectSlot('shell.overlay', () => ctx.slots!.register({
       name: 'shell.overlay',
@@ -1578,6 +1961,7 @@ export function apply(ctx: SlotContext): void {
     clearToolRefresh();
     store.clearLinkedContext?.();
     store.setHandoffGuidance?.(null);
+    sessionHandoffStore.clear();
     for (const cleanup of cleanupListeners.splice(0)) {
       try {
         cleanup();
@@ -1615,7 +1999,9 @@ export {
   GlobalToast,
   KnowledgeWorkbench,
   MailAuthOnboardingCard,
+  MailAssistantActions,
   MailAuthTurnCard,
+  MailCompanionHeaderButton,
   MailComposerDock,
   MailInputDock,
   MailList,
