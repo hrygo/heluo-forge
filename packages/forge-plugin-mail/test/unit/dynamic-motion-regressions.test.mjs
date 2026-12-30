@@ -330,11 +330,15 @@ test('P0-1/P0-2: App hoists AttachmentLightbox & RecallModal directly under .fma
     assert.equal(readerCol.findAllByProps({ 'data-testid': 'fmail-attachment-lightbox' }).length, 0);
     assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-attachment-lightbox' }).length, 1);
     await act(async () => {
-      const lbClose = buttonByText({ root: r.root.findByProps({ 'data-testid': 'fmail-attachment-lightbox' }) }, '关闭');
+      const lbClose = buttonByText({ root: r.root.findByProps({ 'data-testid': 'fmail-attachment-lightbox' }) }, 'Esc 关闭');
       lbClose.props.onClick();
       await settle();
     });
 
+    await act(async () => {
+      buttonByText(r, '更多').props.onClick();
+      await settle();
+    });
     await act(async () => {
       buttonByText(r, '撤回邮件').props.onClick();
       await settle();
@@ -401,10 +405,10 @@ test('P1-10 + Entity race/Escape: Reader menus mutually exclusive, keyboard acce
         onReply: () => {},
       }), {
         createNodeMock: (el) => {
-          if (el.type === 'button' && el.props['aria-haspopup'] === 'menu' && textOf(el).includes('延后')) {
+          if (el.type === 'button' && el.props['aria-haspopup'] === 'menu' && textOf(el).includes('更多')) {
             return { focus: () => { snoozeTriggerFocus += 1; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) };
           }
-          if (el.type === 'div' && el.props.className === 'fmail-snooze-popover') {
+          if (el.type === 'div' && el.props.className === 'fmail-more-menu') {
             return { querySelector: () => itemNodes[0], querySelectorAll: () => itemNodes, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) };
           }
           return null;
@@ -412,24 +416,21 @@ test('P1-10 + Entity race/Escape: Reader menus mutually exclusive, keyboard acce
       });
     });
 
-    await act(async () => { buttonByText(r, '延后').props.onClick(); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-snooze-popover' }).length, 1);
     await act(async () => { buttonByText(r, '更多').props.onClick(); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-snooze-popover' }).length, 0);
     assert.equal(r.root.findAllByProps({ className: 'fmail-more-menu' }).length, 1);
     await act(async () => { buttonByText(r, '延后').props.onClick(); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-more-menu' }).length, 0);
+    assert.equal(r.root.findAllByProps({ className: 'fmail-more-submenu' }).length, 1);
     await act(async () => { await new Promise((res) => setTimeout(res, 5)); });
-    const snoozeMenu = r.root.findByProps({ className: 'fmail-snooze-popover' });
+    const moreMenu = r.root.findByProps({ className: 'fmail-more-menu' });
     docStub.activeElement = itemNodes[0];
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} }); });
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} }); });
     assert.equal(focused.at(-1), 'i1');
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'End', preventDefault() {}, stopPropagation() {} }); });
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'End', preventDefault() {}, stopPropagation() {} }); });
     assert.equal(focused.at(-1), 'i2');
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'Home', preventDefault() {}, stopPropagation() {} }); });
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'Home', preventDefault() {}, stopPropagation() {} }); });
     assert.equal(focused.at(-1), 'i0');
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-snooze-popover' }).length, 0);
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); });
+    assert.equal(r.root.findAllByProps({ className: 'fmail-more-menu' }).length, 0);
     assert.equal(snoozeTriggerFocus, 1);
 
     // Entity lookup race: slower REQ-1 resolves after PR-2 and must NOT overwrite PR-2.

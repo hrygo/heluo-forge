@@ -6,15 +6,15 @@
 
 ## 固定代码基线
 
-离线验证日期：2026-12-30；代码基线：`origin/main`（`d1c25f93`）叠加 `#1430` 晨报抽屉修复与离线验收矩阵补齐；目标 DSH 基线：仓库 `.dsh-version` 锁定的 `0.3.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2026-12-31；代码基线：`origin/main`（`b15d8d580`）叠加 F1–F20 全量对齐提交（SQLite `schema_version = 11`）；目标 DSH 基线：仓库 `.dsh-version` 锁定的 `0.3.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `196/196` 通过（`0` 失败，`0` 跳过，`3.99s`） | 覆盖 Stage 1 收发闭环、SQLite v8（29 张 `STRICT` 表、22 条索引）、本机受控附件缓存与流式下载（IAM 准入与在途中止、P5 异常分类、低优配额余量门控、保护活跃读租约与草稿引用、Windows 锁文件/MOTW）、零外部依赖 DOCX/XLSX/PPTX/CSV/Markdown 只读预览与 ZIP 打包、富文本撰写与草稿附件暂存、双模沙箱与防 SSRF/DNS rebinding 外部图片代理、发后撤回、自定义模板、NFKC 与内联结构化检索、今日驾驶舱与外发承诺、确定性优先级规则与触发器回滚、多批持久化晨报与触发器回滚、`BriefingDrawer` `{P0,P1,P2}` 分组与跨邮件关联渲染（`#1430`）、`TodosPanel` IME Enter 防误触、`040E` 安全实体 `32768` 截断边界与可选 peer 适配、7 个只读原生工具（静态只读隔离守卫 + `7/7` 卡片渲染 + `mail-todos` `处理中` 中文标签）、旧 `dsh-mail` 冲突阻断、3 份冷层参考文档洁净检查与 `dispose` 回收 |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `247/247` 通过（`0` 失败，`0` 跳过） | 覆盖 Stage 1–4 与 F1–F20 全量离线契约：SQLite v11（含 `mail_todo.substeps_json`、`mail_knowledge_revision` 与 `mail_attachment_cache`）、独立断连清空接口 `POST /auth/disconnect`、非阻塞写信抽屉与 `26 MB` 附件上限、全局撤销轻提示与可展开 `+N` 队列、条件化关联待办三按钮弹窗、去语法泄漏全局检索（`domainCounts`/排序/多优先级）、知识版本无损恢复、重算保护手动判级（P0 回归）、`> 2 MB` 纯文本截断预览、撤回倒计时与统一对账台、以及原生 DSH 伴读/引用/右键菜单体验 |
 | 桌面壳 Coremail 契约与跨包守卫单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs` | `39/39` 通过（`0` 失败，`0` 跳过） | 覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`（退役 `kind: 'binary'` 全量 `base64`，落地 `stream-download`、`kind: 'trs-preflight'` 与 `kind: 'upload'`）、`coremail-file-actions`（路径锚定、高危扩展名确认、`Zone.Identifier`）、`coremail-login` 隔离分区预填锁定及跨包高危扩展名漂移守卫 |
-| 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=8533 dev=8533`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 合计 `812 / 1000` tokens，零参数唯一性告警 |
+| 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6395 dev=6395`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
 | 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail run check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
 | 全仓静态门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9433/9490` 通过（`0` 失败，`57` 跳过，`58.36s`） | 含 `check:docs`、`check:repo`、`check:skills`、`check:version`、`docs-lane guard`、本地 PR 策略预检与 `test:unit`（本机宿主 `dsh` 版本高于 `.dsh-version`，故按 `DSH_INSTALL_REHEARSAL=0` 隔离执行） |
 
