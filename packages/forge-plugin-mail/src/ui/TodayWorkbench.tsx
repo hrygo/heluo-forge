@@ -135,6 +135,13 @@ function waitingDaysLabel(sinceIso: string | null): string {
   return diffDays === 0 ? '今日开始等待' : `已等待 ${diffDays} 天`;
 }
 
+function addIsoDays(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
 function buildTodaySnoozePresets(nowMs = Date.now()): Array<{ key: string; label: string; iso: string }> {
   const CST_MS = 8 * 3_600_000;
   const cstNow = new Date(nowMs + CST_MS);
@@ -783,6 +790,11 @@ export function TodayWorkbench({
   const todayTodos = data?.views?.today?.todos ?? [];
   const waitingTodos = data?.views?.waiting?.todos ?? [];
   const followingTodos = data?.views?.following?.todos ?? [];
+  const todayDateStr = data?.todayDate ?? '';
+  const due3dUpper = todayDateStr ? addIsoDays(todayDateStr, 3) : '';
+  const upcoming3dTodos = todayDateStr
+    ? followingTodos.filter((t) => Boolean(t.dueDate && t.dueDate > todayDateStr && t.dueDate <= due3dUpper))
+    : [];
   const urgentCommitments = data?.views?.today?.urgentCommitments ?? [];
   const allCommitments = data?.views?.waiting?.commitments ?? data?.outstandingCommitments ?? [];
   const pendingConfirmations = data?.pendingConfirmations ?? [];
@@ -838,7 +850,7 @@ export function TodayWorkbench({
               {([
                 ['today', `今天 ${todayTodos.length + (data?.focusMessages?.length ?? 0) + urgentCommitments.length + pendingConfirmations.length}`],
                 ['waiting', `等待中 ${waitingTodos.length + allCommitments.length}`],
-                ['following', `持续跟踪 ${followingTodos.length}`],
+                ['following', `持续跟进 ${followingTodos.length}`],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -1057,7 +1069,7 @@ export function TodayWorkbench({
                   className="fmail-capacity-meter"
                   data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'}
                   data-testid="fmail-today-capacity-meter"
-                  title={`每日建议上限 5 项，含手动排期 ${plannedTodayCount} 项，超出可移回持续跟踪`}
+                  title={`每日建议上限 5 项，含手动排期 ${plannedTodayCount} 项，超出可移回持续跟进`}
                   aria-label={`今日已承载 ${todayLoadCount} / 5，含手动排期 ${plannedTodayCount} 项，每日建议上限 5 项`}
                 >
                   <span>今日已承载 {todayLoadCount} / 5（建议上限）</span>
@@ -1087,8 +1099,8 @@ export function TodayWorkbench({
                         </button>
                       ) : null}
                       {todo.plannedFor ? (
-                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { plannedFor: null }, '已移回持续跟踪')}>
-                          移回持续跟踪
+                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { plannedFor: null }, '已移回持续跟进')}>
+                          移回持续跟进
                         </button>
                       ) : null}
                       <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
@@ -1100,6 +1112,36 @@ export function TodayWorkbench({
               </ul>
             )}
           </section>
+          {upcoming3dTodos.length > 0 ? (
+            <details className="fmail-today-fallback" data-testid="fmail-today-fallback-due3d">
+              <summary>未来 3 天临期（{upcoming3dTodos.length}）</summary>
+              <ul className="fmail-wb-list" role="list">
+                {upcoming3dTodos.map((todo) => (
+                  <li key={`due3d-${todo.id}`} className="fmail-wb-item">
+                    <div className="fmail-wb-item-main">
+                      <span className="fmail-wb-item-title">{todo.title}</span>
+                      <span className="fmail-wb-item-meta">{todo.dueDate ? `截止 ${todo.dueDate}` : '临期待办'}</span>
+                    </div>
+                    <div className="fmail-batch-actions">
+                      {todo.messageId && todo.messageFolderId ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                          查看原邮件
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busyId === todo.id || !data?.todayDate}
+                        onClick={() => void handleTodoPatch(todo, { plannedFor: data?.todayDate }, '已安排到今天')}
+                      >
+                        + 加入今天
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
         </>
       ) : null}
 
@@ -1149,9 +1191,9 @@ export function TodayWorkbench({
       ) : null}
 
       {subTab === 'following' ? (
-        <section className="fmail-wb-card" aria-label="持续跟踪待办">
+        <section className="fmail-wb-card" aria-label="持续跟进待办">
           <div className="fmail-wb-card-head">
-            <h4 className="fmail-wb-card-title">持续跟踪（{followingTodos.length}）</h4>
+            <h4 className="fmail-wb-card-title">持续跟进（{followingTodos.length}）</h4>
             <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>管理待办</button>
           </div>
           {followingTodos.length === 0 ? (
