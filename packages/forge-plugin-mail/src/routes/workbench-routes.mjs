@@ -33,6 +33,7 @@ import {
   createKnowledgeCard,
   deleteKnowledgeCard,
   getKnowledgeCard,
+  listKnowledgeCardRevisions,
   listKnowledgeCards,
   restoreKnowledgeCard,
   transitionKnowledgeCardStatus,
@@ -420,6 +421,16 @@ export async function handleWorkbenchRoutes({
       expectedVersion: body.expectedVersion,
       targetStatus: body.targetStatus ?? 'draft',
       clock,
+    }));
+    return true;
+  }
+  const kcRevisionsMatch = /^\/knowledge\/([^/]+)\/revisions$/u.exec(pathname);
+  if (kcRevisionsMatch && method === 'GET') {
+    const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 30, min: 1, max: 50, field: 'limit' });
+    writeJson(res, 200, listKnowledgeCardRevisions(db, {
+      accountId,
+      cardId: safeDecodeParam(kcRevisionsMatch[1]),
+      limit,
     }));
     return true;
   }

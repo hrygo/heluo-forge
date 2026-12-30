@@ -49,7 +49,14 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   const [editEmails, setEditEmails] = React.useState('');
   const [editKeywords, setEditKeywords] = React.useState('');
   const [editToOnly, setEditToOnly] = React.useState(false);
+  const [draggingRule, setDraggingRule] = React.useState<{ id: string; mode: 'fixed' | 'watch' } | null>(null);
+  const [dragOverRuleId, setDragOverRuleId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const rulesReqSeqRef = React.useRef(0);
+
+  React.useEffect(() => () => {
+    rulesReqSeqRef.current += 1;
+  }, []);
 
   const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
@@ -58,18 +65,22 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
   };
 
   const loadRules = React.useCallback(async () => {
+    const seq = ++rulesReqSeqRef.current;
     setLoading(true);
     setErrorText('');
     try {
       const res = await store.apiFetch<{ rules: MailPriorityRule[]; latestReceipt: LatestReceipt | null }>('/priority-rules');
+      if (seq !== rulesReqSeqRef.current) return;
       if (res.ok) {
         setRules(res.data.rules);
         setLatestReceipt(res.data.latestReceipt ?? null);
       } else {
         setErrorText('加载优先级规则失败');
       }
+    } catch {
+      if (seq === rulesReqSeqRef.current) setErrorText('加载优先级规则失败');
     } finally {
-      setLoading(false);
+      if (seq === rulesReqSeqRef.current) setLoading(false);
     }
   }, [store]);
 
@@ -79,6 +90,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     const match = {
       fromDomains: splitKeywords(fromDomains),
       fromEmails: splitKeywords(fromEmails),
@@ -118,12 +130,15 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       } else {
         setErrorText('新增规则失败，请检查输入格式');
       }
+    } catch {
+      setErrorText('新增规则失败，请检查输入格式');
     } finally {
       setBusy(false);
     }
   };
 
   const handleToggle = async (rule: MailPriorityRule) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch<MailPriorityRule>(`/priority-rules/${encodeURIComponent(rule.id)}`, {
@@ -133,13 +148,18 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      } else {
+        setErrorText('更新规则状态失败，请稍后重试');
       }
+    } catch {
+      setErrorText('更新规则状态失败，请稍后重试');
     } finally {
       setBusy(false);
     }
   };
 
   const handleDelete = async (rule: MailPriorityRule) => {
+    if (busy) return;
     setBusy(true);
     try {
       const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
@@ -151,12 +171,15 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       } else {
         setErrorText('删除规则失败，请稍后重试');
       }
+    } catch {
+      setErrorText('删除规则失败，请稍后重试');
     } finally {
       setBusy(false);
     }
   };
 
   const handleMove = async (rule: MailPriorityRule, direction: -1 | 1) => {
+    if (busy) return;
     const group = rules.filter((r) => r.mode === rule.mode).sort((a, b) => a.ordinal - b.ordinal);
     const idx = group.findIndex((r) => r.id === rule.id);
     const nextIdx = idx + direction;
@@ -172,7 +195,44 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
       if (res.ok) {
         setPreview(null);
         await loadRules();
+      } else {
+        setErrorText('调整规则顺序失败，请稍后重试');
       }
+    } catch {
+      setErrorText('调整规则顺序失败，请稍后重试');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReorderDrop = async (sourceId: string, targetId: string, targetMode: 'fixed' | 'watch') => {
+    setDraggingRule(null);
+    setDragOverRuleId(null);
+    if (busy || !sourceId || sourceId === targetId) return;
+    const sourceRule = rules.find((r) => r.id === sourceId);
+    if (!sourceRule || sourceRule.mode !== targetMode) return;
+    const group = rules.filter((r) => r.mode === targetMode).sort((a, b) => a.ordinal - b.ordinal);
+    const fromIdx = group.findIndex((r) => r.id === sourceId);
+    const toIdx = group.findIndex((r) => r.id === targetId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const ids = group.map((r) => r.id);
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    setBusy(true);
+    try {
+      const res = await store.apiFetch('/priority-rules/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ mode: targetMode, orderedIds: ids }),
+      });
+      if (res.ok) {
+        setPreview(null);
+        await loadRules();
+        store.announce('已更新规则排序');
+      } else {
+        setErrorText('调整规则顺序失败，请稍后重试');
+      }
+    } catch {
+      setErrorText('调整规则顺序失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -401,8 +461,37 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
                 {group.map((rule, pos) => {
                   const isFirst = pos <= 0;
                   const isLast = pos >= group.length - 1;
+                  const canDrag = !busy && editingRule?.id !== rule.id;
                   return (
-                    <li key={rule.id} className="fmail-wb-item">
+                    <li
+                      key={rule.id}
+                      className="fmail-wb-item"
+                      draggable={canDrag}
+                      data-dragging={draggingRule?.id === rule.id ? 'true' : undefined}
+                      data-drag-over={dragOverRuleId === rule.id && draggingRule?.mode === rule.mode && draggingRule.id !== rule.id ? 'true' : undefined}
+                      onDragStart={(e) => {
+                        if (!canDrag) return;
+                        setDraggingRule({ id: rule.id, mode: rule.mode });
+                        e.dataTransfer?.setData?.('text/plain', rule.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!draggingRule || draggingRule.mode !== rule.mode || draggingRule.id === rule.id) return;
+                        e.preventDefault();
+                        if (dragOverRuleId !== rule.id) setDragOverRuleId(rule.id);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverRuleId === rule.id) setDragOverRuleId(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const sourceId = draggingRule?.id || e.dataTransfer?.getData?.('text/plain') || '';
+                        void handleReorderDrop(sourceId, rule.id, rule.mode);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingRule(null);
+                        setDragOverRuleId(null);
+                      }}
+                    >
                       {editingRule?.id === rule.id ? (
                         <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSaveRuleEdit(e)}>
                           <div className="fmail-form-row-stretch">
@@ -455,6 +544,7 @@ export function PriorityRulesPanel({ store }: PriorityRulesPanelProps) {
                         </form>
                       ) : (
                         <>
+                          <span className="fmail-drag-grip" aria-hidden="true" title="拖拽调整顺序">⋮⋮</span>
                           <div className="fmail-wb-item-main">
                             <span className="fmail-wb-item-title">
                               <span className="fmail-prio-badge" data-prio={rule.targetPriority}>{formatPriorityLabel(rule.targetPriority)}</span>{' '}

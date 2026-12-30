@@ -170,19 +170,26 @@ export function TemplatesPanel({ store, onOpenSettings }: TemplatesPanelProps) {
             onChange={(e) => setDescription(e.target.value)}
           />
         </div>
-        <textarea
-          className="fmail-wb-textarea"
-          aria-label="模板正文"
-          placeholder="例如：各位好，以下是 {{date}} 的项目进展（{{sender}}）："
-          value={bodyTemplate}
-          onChange={(e) => setBodyTemplate(e.target.value)}
-        />
-        {bodyTemplate.trim() ? (
-          <div className="fmail-insight-card" aria-label="占位符实时预览">
-            <span className="fmail-wb-item-meta">占位符实时预览：</span>
-            <pre className="fmail-lightbox-text">{previewPlaceholders(bodyTemplate, senderEmail)}</pre>
+        <div className="fmail-tpl-split">
+          <textarea
+            className="fmail-wb-textarea"
+            aria-label="模板正文"
+            placeholder="例如：各位好，以下是 {{date}} 的项目进展（{{sender}}）："
+            value={bodyTemplate}
+            onChange={(e) => setBodyTemplate(e.target.value)}
+          />
+          <div className="fmail-tpl-preview" data-testid="fmail-tpl-live-preview" aria-label="占位符实时预览">
+            <span className="fmail-wb-item-meta">占位符实时预览</span>
+            {subjectPrefix.trim() ? (
+              <div className="fmail-tpl-preview-subject">主题前缀：{subjectPrefix.trim()}</div>
+            ) : null}
+            {bodyTemplate.trim() ? (
+              <pre className="fmail-lightbox-text">{previewPlaceholders(bodyTemplate, senderEmail)}</pre>
+            ) : (
+              <span className="fmail-wb-item-meta">输入正文后实时预览 &#123;&#123;date&#125;&#125; 与 &#123;&#123;sender&#125;&#125; 替换效果</span>
+            )}
           </div>
-        ) : null}
+        </div>
         <div className="fmail-batch-actions">
           <button type="submit" className="fmail-btn" data-variant="accent" disabled={busy}>
             {!editing ? <IconPlus size={13} /> : null}

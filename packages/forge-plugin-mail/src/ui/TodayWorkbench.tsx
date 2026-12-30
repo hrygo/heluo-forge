@@ -5,11 +5,12 @@ import {
   EmptyTodayIllustration,
   IconAlertTriangle,
   IconRefresh,
+  IconSparkles,
   IconSunFocus,
   IconTrackReceipt,
 } from './icons.tsx';
 import { useInlineConfirm } from './use-inline-confirm.ts';
-import type { MailCommitmentItem, MailSharedStore } from './types.ts';
+import type { MailCommitmentItem, MailDetail, MailSharedStore } from './types.ts';
 
 interface TodoItem {
   id: string;
@@ -55,6 +56,7 @@ interface TodaySnapshot {
     priority: 'P0' | 'P1' | 'P2';
     replied?: boolean;
   }>;
+  todayUnreadMessages?: TodaySnapshot['focusMessages'];
   pendingConfirmations: Array<{
     confirmationId: string;
     draftId: string;
@@ -65,6 +67,7 @@ interface TodaySnapshot {
   views: {
     today: {
       focusMessages: TodaySnapshot['focusMessages'];
+      unreadFallback?: TodaySnapshot['focusMessages'];
       todos: TodoItem[];
       urgentCommitments: MailCommitmentItem[];
       pendingConfirmations: TodaySnapshot['pendingConfirmations'];
@@ -103,6 +106,7 @@ export interface TodayWorkbenchProps {
   onOpenTodos: () => void;
   onGoMail?: () => void;
   onGoDrafts?: () => void;
+  onHandoffToChat?: (message: MailDetail) => void;
 }
 
 const TIER_LABEL: Record<MailCommitmentItem['reminderTier'], string> = {
@@ -162,6 +166,28 @@ function buildTodaySnoozePresets(nowMs = Date.now()): Array<{ key: string; label
   return presets;
 }
 
+function extractMailExcerpt(msg: MailDetail | null | undefined): string {
+  if (!msg) return '';
+  let raw = '';
+  if (msg.bodyView?.kind === 'text') {
+    raw = msg.bodyView.text ?? '';
+  } else if (msg.bodyView?.kind === 'html') {
+    raw = (msg.bodyView.sanitizedHtml ?? '')
+      .replace(/<style[\s\S]*?<\/style>/giu, ' ')
+      .replace(/<script[\s\S]*?<\/script>/giu, ' ')
+      .replace(/<[^>]+>/gu, ' ')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"');
+  }
+  const normalized = raw.replace(/\s+/gu, ' ').trim();
+  return normalized.slice(0, 360);
+}
+
+type CockpitSelection = { kind: 'focus' | 'unread' | 'todo' | 'commitment'; id: string };
+
 export function TodayWorkbench({
   store,
   initialSubTab = 'today',
@@ -175,16 +201,27 @@ export function TodayWorkbench({
   onOpenTodos,
   onGoMail,
   onGoDrafts,
+  onHandoffToChat,
 }: TodayWorkbenchProps) {
   const [subTab, setSubTab] = React.useState<'today' | 'waiting' | 'following'>(initialSubTab);
   const [data, setData] = React.useState<TodaySnapshot | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [handoffBusyId, setHandoffBusyId] = React.useState<string | null>(null);
+  const handoffSeqRef = React.useRef(0);
   const [errorText, setErrorText] = React.useState('');
   const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React.useState<string | null>(null);
   const [triageUndo, setTriageUndo] = React.useState<{ messageId: string; label: string } | null>(null);
   const triageUndoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const todayReqSeqRef = React.useRef(0);
+  const cockpitDetailSeqRef = React.useRef(0);
+  const [selectedCockpit, setSelectedCockpit] = React.useState<CockpitSelection | null>(null);
+  const [cockpitDetail, setCockpitDetail] = React.useState<{
+    id: string;
+    loading: boolean;
+    excerpt: string;
+    error: string;
+  } | null>(null);
   const [newCmOpen, setNewCmOpen] = React.useState(false);
   const [cmTitle, setCmTitle] = React.useState('');
   const [cmRecipients, setCmRecipients] = React.useState('');
@@ -203,8 +240,82 @@ export function TodayWorkbench({
 
   React.useEffect(() => () => {
     todayReqSeqRef.current += 1;
+    handoffSeqRef.current += 1;
+    cockpitDetailSeqRef.current += 1;
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
   }, []);
+
+  const effectiveCockpit = React.useMemo<CockpitSelection | null>(() => {
+    if (!data) return null;
+    const focus = data.focusMessages ?? [];
+    const todos = data.views?.today?.todos ?? [];
+    const cms = data.views?.today?.urgentCommitments ?? [];
+    const unread = data.todayUnreadMessages ?? data.views?.today?.unreadFallback ?? [];
+    if (selectedCockpit) {
+      if (selectedCockpit.kind === 'focus' && focus.some((m) => m.id === selectedCockpit.id)) return selectedCockpit;
+      if (selectedCockpit.kind === 'todo' && todos.some((t) => t.id === selectedCockpit.id)) return selectedCockpit;
+      if (selectedCockpit.kind === 'commitment' && cms.some((c) => c.id === selectedCockpit.id)) return selectedCockpit;
+      if (selectedCockpit.kind === 'unread' && unread.some((m) => m.id === selectedCockpit.id)) return selectedCockpit;
+    }
+    if (focus[0]) return { kind: 'focus', id: focus[0].id };
+    if (todos[0]) return { kind: 'todo', id: todos[0].id };
+    if (cms[0]) return { kind: 'commitment', id: cms[0].id };
+    if (unread[0]) return { kind: 'unread', id: unread[0].id };
+    return null;
+  }, [data, selectedCockpit]);
+
+  const cockpitMailId = subTab === 'today' && effectiveCockpit && (effectiveCockpit.kind === 'focus' || effectiveCockpit.kind === 'unread')
+    ? effectiveCockpit.id
+    : null;
+
+  React.useEffect(() => {
+    if (!cockpitMailId) {
+      setCockpitDetail(null);
+      return undefined;
+    }
+    const seq = ++cockpitDetailSeqRef.current;
+    setCockpitDetail({ id: cockpitMailId, loading: true, excerpt: '', error: '' });
+    void (async () => {
+      try {
+        const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(cockpitMailId)}`);
+        if (seq !== cockpitDetailSeqRef.current) return;
+        if (res.ok && res.data) {
+          setCockpitDetail({ id: cockpitMailId, loading: false, excerpt: extractMailExcerpt(res.data), error: '' });
+        } else {
+          setCockpitDetail({ id: cockpitMailId, loading: false, excerpt: '', error: '加载正文摘要失败，可直接点击阅读' });
+        }
+      } catch {
+        if (seq !== cockpitDetailSeqRef.current) return;
+        setCockpitDetail({ id: cockpitMailId, loading: false, excerpt: '', error: '加载正文摘要失败，可直接点击阅读' });
+      }
+    })();
+    return () => {
+      cockpitDetailSeqRef.current += 1;
+    };
+  }, [cockpitMailId, store]);
+
+  const handleHandoffFocusMessage = async (messageId: string) => {
+    if (!onHandoffToChat || handoffBusyId === messageId) return;
+    const seq = ++handoffSeqRef.current;
+    setHandoffBusyId(messageId);
+    try {
+      const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(messageId)}`);
+      if (seq !== handoffSeqRef.current) return;
+      if (res.ok && res.data) {
+        if (res.data.spamState !== 'clean') {
+          store.announce('垃圾或未判级邮件不可交给小原');
+          return;
+        }
+        onHandoffToChat(res.data);
+      } else {
+        store.announce('加载原邮件失败，请稍后重试');
+      }
+    } catch {
+      if (seq === handoffSeqRef.current) store.announce('加载原邮件失败，请稍后重试');
+    } finally {
+      if (seq === handoffSeqRef.current) setHandoffBusyId(null);
+    }
+  };
 
   const showTriageUndo = (messageId: string, label: string) => {
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
@@ -500,7 +611,11 @@ export function TodayWorkbench({
     }
   };
 
-  const renderCommitmentsList = (list: MailCommitmentItem[], heading: string) => (
+  const renderCommitmentsList = (
+    list: MailCommitmentItem[],
+    heading: string,
+    cockpitSelection?: { selectedId: string | null; onSelect: (id: string) => void },
+  ) => (
     <section className="fmail-wb-card" aria-label={heading}>
       <div className="fmail-wb-card-head">
         <h4 className="fmail-wb-card-title fmail-wb-card-title-row">
@@ -581,12 +696,14 @@ export function TodayWorkbench({
           {list.map((item) => {
             const isHighlighted = Boolean(highlightedCommitmentId && highlightedCommitmentId === item.id);
             const isEditing = editingCmId === item.id;
+            const isCockpitSelected = Boolean(cockpitSelection && cockpitSelection.selectedId === item.id);
             const confirmKind = pendingCmConfirm.armed?.id === item.id ? pendingCmConfirm.armed.kind : null;
             return (
             <li
               key={item.id}
               className="fmail-wb-commitment"
               data-highlighted={isHighlighted ? 'true' : undefined}
+              data-selected={isCockpitSelected ? 'true' : undefined}
               data-commitment-id={item.id}
             >
               {isEditing ? (
@@ -645,7 +762,18 @@ export function TodayWorkbench({
               ) : (
               <>
               <div className="fmail-wb-item-head">
-                <div className="fmail-wb-item-main">
+                <div
+                  className={`fmail-wb-item-main${cockpitSelection ? ' fmail-wb-item-select' : ''}`}
+                  role={cockpitSelection ? 'button' : undefined}
+                  tabIndex={cockpitSelection ? 0 : undefined}
+                  onClick={cockpitSelection ? () => cockpitSelection.onSelect(item.id) : undefined}
+                  onKeyDown={cockpitSelection ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      cockpitSelection.onSelect(item.id);
+                    }
+                  } : undefined}
+                >
                   <span className="fmail-wb-item-title">
                     <span className="fmail-tier-badge" data-tier={item.reminderTier}>{TIER_LABEL[item.reminderTier]}</span>{' '}
                     {item.title}
@@ -804,6 +932,7 @@ export function TodayWorkbench({
   const upcoming3dTodos = todayDateStr
     ? followingTodos.filter((t) => Boolean(t.dueDate && t.dueDate > todayDateStr && t.dueDate <= due3dUpper))
     : [];
+  const unreadFallbackMessages = data?.todayUnreadMessages ?? data?.views?.today?.unreadFallback ?? [];
   const urgentCommitments = data?.views?.today?.urgentCommitments ?? [];
   const allCommitments = data?.views?.waiting?.commitments ?? data?.outstandingCommitments ?? [];
   const pendingConfirmations = data?.pendingConfirmations ?? [];
@@ -963,113 +1092,10 @@ export function TodayWorkbench({
           </div>
         ) : null}
 
-      {subTab === 'today' ? (
-        <>
-          {(data?.focusMessages ?? []).length === 0 && todayTodos.length === 0 && urgentCommitments.length === 0 && pendingConfirmations.length === 0 && data ? (
-            <div className="fmail-wb-card fmail-wb-empty" data-testid="fmail-today-empty-state">
-              <EmptyTodayIllustration size={52} />
-              <strong>今日必办已清空</strong>
-              {emptyTodayParts.length > 0 ? (
-                <>
-                  <span>{emptyTodayParts.join(' · ')}</span>
-                  <div className="fmail-batch-actions">
-                    <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" onClick={onOpenPlan ?? onOpenBriefing}>
-                      去规划今天
-                    </button>
-                    {openTodoCount > 0 ? (
-                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenTodos}>
-                        查看待办池
-                      </button>
-                    ) : null}
-                    {unreadCleanCount > 0 ? (
-                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onGoMail?.()}>
-                        查看收发箱
-                      </button>
-                    ) : null}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <span>当前无待处理来信与待办，可随时查看晨报回顾。</span>
-                  <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>
-                    查看晨报
-                  </button>
-                </>
-              )}
-            </div>
-          ) : (
-          <section className="fmail-wb-card" aria-label="重点来信">
-            <div className="fmail-wb-card-head">
-              <h4 className="fmail-wb-card-title">紧急与重要待处理</h4>
-            </div>
-            {(data?.focusMessages ?? []).length === 0 ? (
-              <p className="fmail-wb-item-meta">当前没有待处理的紧急或重要邮件。</p>
-            ) : (
-              <ul className="fmail-wb-list" role="list">
-                {(data?.focusMessages ?? []).map((msg) => (
-                  <li key={msg.id} className="fmail-wb-item fmail-wb-item-prio" data-prio={msg.priority}>
-                    <div className="fmail-wb-item-main">
-                      <span className="fmail-wb-item-title">
-                        {!msg.isRead ? <span className="fmail-unread-dot" aria-label="未读" /> : null}
-                        <span className="fmail-prio-badge" data-prio={msg.priority}>{formatPriorityLabel(msg.priority)}</span>{' '}
-                        {msg.subject || '（无主题）'}{' '}
-                        {msg.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
-                      </span>
-                      <span className="fmail-wb-item-meta">
-                        {[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}
-                      </span>
-                      {msg.snippet ? (
-                        <span className="fmail-wb-item-meta fmail-search-excerpt">{msg.snippet}</span>
-                      ) : null}
-                    </div>
-                    <div className="fmail-batch-actions">
-                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
-                        阅读
-                      </button>
-                      <div className="fmail-snooze-wrap">
-                        <button
-                          type="button"
-                          className="fmail-btn fmail-btn-compact"
-                          disabled={busyId === msg.id}
-                          aria-expanded={snoozeOpenMsgId === msg.id}
-                          onClick={() => setSnoozeOpenMsgId((prev) => (prev === msg.id ? null : msg.id))}
-                        >
-                          延后
-                        </button>
-                        {snoozeOpenMsgId === msg.id ? (
-                          <div className="fmail-snooze-popover" role="menu" aria-label="选择延后时间">
-                            {buildTodaySnoozePresets().map((preset) => (
-                              <button
-                                key={preset.key}
-                                type="button"
-                                role="menuitem"
-                                className="fmail-snooze-option"
-                                onClick={() => void handleSnoozeFocusMessage(msg.id, preset.iso)}
-                              >
-                                {preset.label}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        disabled={busyId === msg.id}
-                        onClick={() => void handleMarkMailDone(msg.id)}
-                      >
-                        已处理
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          )}
-
-          {urgentCommitments.length > 0 ? renderCommitmentsList(urgentCommitments, '临期外发派单提醒') : null}
-
+      {subTab === 'today' ? (() => {
+        const focusMessages = data?.focusMessages ?? [];
+        const isTodayEmpty = focusMessages.length === 0 && todayTodos.length === 0 && urgentCommitments.length === 0 && pendingConfirmations.length === 0 && Boolean(data);
+        const renderTodayTodosSection = (selectable: boolean) => (
           <section className="fmail-wb-card" aria-label="到期待办">
             <div className="fmail-wb-card-head">
               <div className="fmail-batch-actions">
@@ -1093,66 +1119,464 @@ export function TodayWorkbench({
               <p className="fmail-wb-item-meta">今日暂无到期或已安排的待办。</p>
             ) : (
               <ul className="fmail-wb-list" role="list">
-                {todayTodos.map((todo) => (
-                  <li key={todo.id} className="fmail-wb-item">
-                    <div className="fmail-wb-item-main">
-                      <span className="fmail-wb-item-title">{todo.title}</span>
-                      <span className="fmail-wb-item-meta">
-                        {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : '', todo.messageSubject ? `关联：${todo.messageSubject}` : ''].filter(Boolean).join(' · ') || '已到期'}
-                      </span>
-                    </div>
-                    <div className="fmail-batch-actions">
-                      {todo.messageId && todo.messageFolderId ? (
-                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
-                          查看原邮件
+                {todayTodos.map((todo) => {
+                  const isSelected = selectable && effectiveCockpit?.kind === 'todo' && effectiveCockpit.id === todo.id;
+                  return (
+                    <li key={todo.id} className="fmail-wb-item" data-selected={isSelected ? 'true' : undefined}>
+                      <div
+                        className={`fmail-wb-item-main${selectable ? ' fmail-wb-item-select' : ''}`}
+                        role={selectable ? 'button' : undefined}
+                        tabIndex={selectable ? 0 : undefined}
+                        onClick={selectable ? () => setSelectedCockpit({ kind: 'todo', id: todo.id }) : undefined}
+                        onKeyDown={selectable ? (e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedCockpit({ kind: 'todo', id: todo.id });
+                          }
+                        } : undefined}
+                      >
+                        <span className="fmail-wb-item-title">{todo.title}</span>
+                        <span className="fmail-wb-item-meta">
+                          {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : '', todo.messageSubject ? `关联：${todo.messageSubject}` : ''].filter(Boolean).join(' · ') || '已到期'}
+                        </span>
+                      </div>
+                      <div className="fmail-batch-actions">
+                        {todo.messageId && todo.messageFolderId ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                            查看原邮件
+                          </button>
+                        ) : null}
+                        {todo.plannedFor ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { plannedFor: null }, '已移回持续跟进')}>
+                            移回持续跟进
+                          </button>
+                        ) : null}
+                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
+                          完成
                         </button>
-                      ) : null}
-                      {todo.plannedFor ? (
-                        <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { plannedFor: null }, '已移回持续跟进')}>
-                          移回持续跟进
-                        </button>
-                      ) : null}
-                      <button type="button" className="fmail-btn fmail-btn-compact" disabled={busyId === todo.id} onClick={() => void handleTodoPatch(todo, { status: 'done' }, '已完成待办')}>
-                        完成
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
-          {upcoming3dTodos.length > 0 ? (
-            <details className="fmail-today-fallback" data-testid="fmail-today-fallback-due3d">
-              <summary>未来 3 天临期（{upcoming3dTodos.length}）</summary>
-              <ul className="fmail-wb-list" role="list">
-                {upcoming3dTodos.map((todo) => (
-                  <li key={`due3d-${todo.id}`} className="fmail-wb-item">
-                    <div className="fmail-wb-item-main">
-                      <span className="fmail-wb-item-title">{todo.title}</span>
-                      <span className="fmail-wb-item-meta">{todo.dueDate ? `截止 ${todo.dueDate}` : '临期待办'}</span>
-                    </div>
+        );
+        const renderFallbackSections = (selectable: boolean) => (
+          <>
+            {upcoming3dTodos.length > 0 ? (
+              <details className="fmail-today-fallback" data-testid="fmail-today-fallback-due3d">
+                <summary>未来 3 天临期（{upcoming3dTodos.length}）</summary>
+                <ul className="fmail-wb-list" role="list">
+                  {upcoming3dTodos.map((todo) => (
+                    <li key={`due3d-${todo.id}`} className="fmail-wb-item">
+                      <div className="fmail-wb-item-main">
+                        <span className="fmail-wb-item-title">{todo.title}</span>
+                        <span className="fmail-wb-item-meta">{todo.dueDate ? `截止 ${todo.dueDate}` : '临期待办'}</span>
+                      </div>
+                      <div className="fmail-batch-actions">
+                        {todo.messageId && todo.messageFolderId ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                            查看原邮件
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          disabled={busyId === todo.id || !data?.todayDate}
+                          onClick={() => void handleTodoPatch(todo, { plannedFor: data?.todayDate }, '已安排到今天')}
+                        >
+                          + 加入今天
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+            {unreadFallbackMessages.length > 0 ? (
+              <details className="fmail-today-fallback" data-testid="fmail-today-fallback-unread">
+                <summary>收件箱待阅来信（{unreadFallbackMessages.length}）</summary>
+                <ul className="fmail-wb-list" role="list">
+                  {unreadFallbackMessages.map((msg) => {
+                    const isSelected = selectable && effectiveCockpit?.kind === 'unread' && effectiveCockpit.id === msg.id;
+                    return (
+                      <li key={`unread-${msg.id}`} className="fmail-wb-item" data-selected={isSelected ? 'true' : undefined}>
+                        <div
+                          className={`fmail-wb-item-main${selectable ? ' fmail-wb-item-select' : ''}`}
+                          role={selectable ? 'button' : undefined}
+                          tabIndex={selectable ? 0 : undefined}
+                          onClick={selectable ? () => setSelectedCockpit({ kind: 'unread', id: msg.id }) : undefined}
+                          onKeyDown={selectable ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setSelectedCockpit({ kind: 'unread', id: msg.id });
+                            }
+                          } : undefined}
+                        >
+                          <span className="fmail-wb-item-title">
+                            {!msg.isRead ? <span className="fmail-unread-dot" aria-label="未读" /> : null}
+                            {msg.subject || '（无主题）'}
+                          </span>
+                          <span className="fmail-wb-item-meta">
+                            {[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}
+                          </span>
+                          {msg.snippet ? (
+                            <span className="fmail-wb-item-meta fmail-search-excerpt">{msg.snippet}</span>
+                          ) : null}
+                        </div>
+                        <div className="fmail-batch-actions">
+                          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
+                            阅读
+                          </button>
+                          {onHandoffToChat ? (
+                            <button
+                              type="button"
+                              className="fmail-btn fmail-btn-compact"
+                              disabled={handoffBusyId === msg.id}
+                              onClick={() => void handleHandoffFocusMessage(msg.id)}
+                            >
+                              <IconSparkles size={12} />
+                              <span>{handoffBusyId === msg.id ? '检查中…' : '交给小原'}</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            ) : null}
+          </>
+        );
+
+        if (isTodayEmpty) {
+          return (
+            <>
+              <div className="fmail-wb-card fmail-wb-empty" data-testid="fmail-today-empty-state">
+                <EmptyTodayIllustration size={52} />
+                <strong>今日必办已清空</strong>
+                {emptyTodayParts.length > 0 ? (
+                  <>
+                    <span>{emptyTodayParts.join(' · ')}</span>
                     <div className="fmail-batch-actions">
-                      {todo.messageId && todo.messageFolderId ? (
-                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
-                          查看原邮件
+                      <button type="button" className="fmail-btn fmail-btn-compact" data-variant="accent" onClick={onOpenPlan ?? onOpenBriefing}>
+                        去规划今天
+                      </button>
+                      {openTodoCount > 0 ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenTodos}>
+                          查看待办池
                         </button>
                       ) : null}
+                      {unreadCleanCount > 0 ? (
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onGoMail?.()}>
+                          查看收发箱
+                        </button>
+                      ) : null}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span>当前无待处理来信与待办，可随时查看晨报回顾。</span>
+                    <button type="button" className="fmail-btn fmail-btn-compact" onClick={onOpenBriefing}>
+                      查看晨报
+                    </button>
+                  </>
+                )}
+              </div>
+              {renderTodayTodosSection(false)}
+              {renderFallbackSections(false)}
+            </>
+          );
+        }
+
+        const selectedFocus = effectiveCockpit?.kind === 'focus'
+          ? focusMessages.find((m) => m.id === effectiveCockpit.id) ?? null
+          : null;
+        const selectedUnread = effectiveCockpit?.kind === 'unread'
+          ? unreadFallbackMessages.find((m) => m.id === effectiveCockpit.id) ?? null
+          : null;
+        const selectedMail = selectedFocus ?? selectedUnread;
+        const selectedTodo = effectiveCockpit?.kind === 'todo'
+          ? todayTodos.find((t) => t.id === effectiveCockpit.id) ?? null
+          : null;
+        const selectedCm = effectiveCockpit?.kind === 'commitment'
+          ? urgentCommitments.find((c) => c.id === effectiveCockpit.id) ?? null
+          : null;
+        const activeDetail = selectedMail && cockpitDetail?.id === selectedMail.id ? cockpitDetail : null;
+
+        return (
+          <div className="fmail-today-cockpit" data-testid="fmail-today-cockpit">
+            <div className="fmail-today-rail" data-testid="fmail-today-rail">
+              <section className="fmail-wb-card" aria-label="重点来信">
+                <div className="fmail-wb-card-head">
+                  <h4 className="fmail-wb-card-title">紧急与重要待处理</h4>
+                </div>
+                {focusMessages.length === 0 ? (
+                  <p className="fmail-wb-item-meta">当前没有待处理的紧急或重要邮件。</p>
+                ) : (
+                  <ul className="fmail-wb-list" role="list">
+                    {focusMessages.map((msg) => {
+                      const isSelected = effectiveCockpit?.kind === 'focus' && effectiveCockpit.id === msg.id;
+                      return (
+                        <li
+                          key={msg.id}
+                          className="fmail-wb-item fmail-wb-item-prio"
+                          data-prio={msg.priority}
+                          data-selected={isSelected ? 'true' : undefined}
+                        >
+                          <div
+                            className="fmail-wb-item-main fmail-wb-item-select"
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setSelectedCockpit({ kind: 'focus', id: msg.id })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                setSelectedCockpit({ kind: 'focus', id: msg.id });
+                              }
+                            }}
+                          >
+                            <span className="fmail-wb-item-title">
+                              {!msg.isRead ? <span className="fmail-unread-dot" aria-label="未读" /> : null}
+                              <span className="fmail-prio-badge" data-prio={msg.priority}>{formatPriorityLabel(msg.priority)}</span>{' '}
+                              {msg.subject || '（无主题）'}{' '}
+                              {msg.replied ? <span className="fmail-badge" data-tone="ok">已回复</span> : null}
+                            </span>
+                            <span className="fmail-wb-item-meta">
+                              {[msg.from.name || msg.from.email || '未知发件人', formatUpdatedAt(msg.receivedAt)].filter(Boolean).join(' · ')}
+                            </span>
+                            {msg.snippet ? (
+                              <span className="fmail-wb-item-meta fmail-search-excerpt">{msg.snippet}</span>
+                            ) : null}
+                          </div>
+                          <div className="fmail-batch-actions">
+                            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(msg.folderId, msg.id)}>
+                              阅读
+                            </button>
+                            {onHandoffToChat ? (
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                disabled={handoffBusyId === msg.id}
+                                onClick={() => void handleHandoffFocusMessage(msg.id)}
+                              >
+                                <IconSparkles size={12} />
+                                <span>{handoffBusyId === msg.id ? '检查中…' : '交给小原'}</span>
+                              </button>
+                            ) : null}
+                            <div className="fmail-snooze-wrap">
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                disabled={busyId === msg.id}
+                                aria-expanded={snoozeOpenMsgId === msg.id}
+                                onClick={() => setSnoozeOpenMsgId((prev) => (prev === msg.id ? null : msg.id))}
+                              >
+                                延后
+                              </button>
+                              {snoozeOpenMsgId === msg.id ? (
+                                <div className="fmail-snooze-popover" role="menu" aria-label="选择延后时间">
+                                  {buildTodaySnoozePresets().map((preset) => (
+                                    <button
+                                      key={preset.key}
+                                      type="button"
+                                      role="menuitem"
+                                      className="fmail-snooze-option"
+                                      onClick={() => void handleSnoozeFocusMessage(msg.id, preset.iso)}
+                                    >
+                                      {preset.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+                            <button
+                              type="button"
+                              className="fmail-btn fmail-btn-compact"
+                              disabled={busyId === msg.id}
+                              onClick={() => void handleMarkMailDone(msg.id)}
+                            >
+                              已处理
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+
+              {urgentCommitments.length > 0 ? renderCommitmentsList(urgentCommitments, '临期外发派单提醒', {
+                selectedId: effectiveCockpit?.kind === 'commitment' ? effectiveCockpit.id : null,
+                onSelect: (id) => setSelectedCockpit({ kind: 'commitment', id }),
+              }) : null}
+
+              {renderTodayTodosSection(true)}
+              {renderFallbackSections(true)}
+            </div>
+
+            <aside className="fmail-today-detail" aria-label="今日事项详情" data-testid="fmail-today-detail">
+              {selectedMail ? (
+                <>
+                  <div className="fmail-wb-card-head">
+                    <span className="fmail-wb-item-meta">
+                      {selectedFocus ? '重点来信' : '待阅来信'}
+                    </span>
+                    {selectedFocus ? (
+                      <span className="fmail-prio-badge" data-prio={selectedFocus.priority}>
+                        {formatPriorityLabel(selectedFocus.priority)}
+                      </span>
+                    ) : null}
+                  </div>
+                  <h4 className="fmail-today-detail-title">{selectedMail.subject || '（无主题）'}</h4>
+                  <p className="fmail-wb-item-meta">
+                    {[selectedMail.from.name || selectedMail.from.email || '未知发件人', formatUpdatedAt(selectedMail.receivedAt)].filter(Boolean).join(' · ')}
+                  </p>
+                  {activeDetail?.loading ? (
+                    <p className="fmail-wb-item-meta">正在加载正文摘要…</p>
+                  ) : activeDetail?.error ? (
+                    <p className="fmail-wb-item-meta">{activeDetail.error}</p>
+                  ) : (
+                    <p className="fmail-today-detail-excerpt">
+                      {activeDetail?.excerpt || selectedMail.snippet || '暂无正文摘要，可点击下方阅读全文。'}
+                    </p>
+                  )}
+                  <div className="fmail-batch-actions">
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="accent"
+                      onClick={() => onOpenMessage(selectedMail.folderId, selectedMail.id)}
+                    >
+                      阅读全文
+                    </button>
+                    {onHandoffToChat ? (
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
-                        disabled={busyId === todo.id || !data?.todayDate}
-                        onClick={() => void handleTodoPatch(todo, { plannedFor: data?.todayDate }, '已安排到今天')}
+                        disabled={handoffBusyId === selectedMail.id}
+                        onClick={() => void handleHandoffFocusMessage(selectedMail.id)}
                       >
-                        + 加入今天
+                        <IconSparkles size={12} />
+                        <span>{handoffBusyId === selectedMail.id ? '检查中…' : '交给小原'}</span>
                       </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </>
-      ) : null}
+                    ) : null}
+                    {selectedFocus ? (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busyId === selectedFocus.id}
+                        onClick={() => void handleMarkMailDone(selectedFocus.id)}
+                      >
+                        已处理
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : selectedTodo ? (
+                <>
+                  <div className="fmail-wb-card-head">
+                    <span className="fmail-wb-item-meta">今日待办</span>
+                  </div>
+                  <h4 className="fmail-today-detail-title">{selectedTodo.title}</h4>
+                  <p className="fmail-wb-item-meta">
+                    {[
+                      selectedTodo.dueDate ? `截止 ${selectedTodo.dueDate}` : '',
+                      selectedTodo.plannedFor ? `计划 ${selectedTodo.plannedFor}` : '',
+                      selectedTodo.messageSubject ? `关联来信：${selectedTodo.messageSubject}` : '',
+                    ].filter(Boolean).join(' · ') || '已到期'}
+                  </p>
+                  <div className="fmail-batch-actions">
+                    {selectedTodo.messageId && selectedTodo.messageFolderId ? (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => onOpenMessage(selectedTodo.messageFolderId!, selectedTodo.messageId!)}
+                      >
+                        查看原邮件
+                      </button>
+                    ) : null}
+                    {selectedTodo.plannedFor ? (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busyId === selectedTodo.id}
+                        onClick={() => void handleTodoPatch(selectedTodo, { plannedFor: null }, '已移回持续跟进')}
+                      >
+                        移回持续跟进
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      disabled={busyId === selectedTodo.id}
+                      onClick={() => void handleTodoPatch(selectedTodo, { status: 'done' }, '已完成待办')}
+                    >
+                      完成
+                    </button>
+                  </div>
+                </>
+              ) : selectedCm ? (
+                <>
+                  <div className="fmail-wb-card-head">
+                    <span className="fmail-wb-item-meta">外发派单</span>
+                    <span className="fmail-tier-badge" data-tier={selectedCm.reminderTier}>
+                      {TIER_LABEL[selectedCm.reminderTier]}
+                    </span>
+                  </div>
+                  <h4 className="fmail-today-detail-title">{selectedCm.title}</h4>
+                  <p className="fmail-wb-item-meta">
+                    {[
+                      selectedCm.deadlineDate ? `截止 ${selectedCm.deadlineDate}` : '未设截止',
+                      selectedCm.nextFollowUpAt ? `下次跟进 ${selectedCm.nextFollowUpAt.slice(0, 10)}` : '',
+                      `已回 ${selectedCm.counts.confirmed}/${selectedCm.counts.total}`,
+                    ].filter(Boolean).join(' · ')}
+                  </p>
+                  {selectedCm.notes ? (
+                    <p className="fmail-today-detail-excerpt">{selectedCm.notes}</p>
+                  ) : null}
+                  <div className="fmail-batch-actions">
+                    {selectedCm.sourceMessageId && selectedCm.sourceFolderId ? (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        onClick={() => onOpenMessage(selectedCm.sourceFolderId!, selectedCm.sourceMessageId!)}
+                      >
+                        查看原邮件
+                      </button>
+                    ) : null}
+                    {!selectedCm.canComplete ? (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        disabled={busyId === `follow_${selectedCm.id}`}
+                        onClick={() => void handleDraftFollowUp(selectedCm)}
+                      >
+                        催办草稿
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        disabled={busyId === selectedCm.id}
+                        onClick={() => void handleCompleteCommitment(selectedCm)}
+                      >
+                        结案
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="fmail-wb-item-meta">选择左侧重点来信、待办或外发派单查看摘要与快捷操作。</p>
+              )}
+            </aside>
+          </div>
+        );
+      })() : null}
 
       {subTab === 'waiting' ? (
         <>
@@ -1206,7 +1630,7 @@ export function TodayWorkbench({
             <button type="button" className="fmail-inline-link" onClick={onOpenTodos}>管理待办</button>
           </div>
           {followingTodos.length === 0 ? (
-            <p className="fmail-wb-item-meta">暂无远期或未排期跟踪项。</p>
+            <p className="fmail-wb-item-meta">暂无远期或未排期持续跟进项。</p>
           ) : (
             <ul className="fmail-wb-list" role="list">
               {followingTodos.map((todo) => (

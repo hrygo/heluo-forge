@@ -1687,9 +1687,18 @@ test('issue #1410 routes: resolve sent_unknown, unified inbox unread, quick-summ
     });
     assert.equal(kcRestored.status, 200);
     assert.equal(kcRestored.body.status, 'confirmed');
+    const kcRevs = await invoke(mounted.handler, 'GET', `/knowledge/${kc.body.id}/revisions`);
+    assert.equal(kcRevs.status, 200);
+    assert.equal(kcRevs.body.currentVersion, 3);
+    assert.deepEqual(
+      kcRevs.body.revisions.map((r) => [r.version, r.changeAction]),
+      [[3, 'restore'], [2, 'archive'], [1, 'create']],
+    );
+    assert.equal((await invoke(mounted.handler, 'GET', `/knowledge/${kc.body.id}/revisions?limit=0`)).status, 400);
     const kcDeleted = await invoke(mounted.handler, 'DELETE', `/knowledge/${kc.body.id}?expectedVersion=${kcRestored.body.version}`);
     assert.equal(kcDeleted.status, 200);
     assert.equal(kcDeleted.body.deleted, true);
+    assert.equal((await invoke(mounted.handler, 'GET', `/knowledge/${kc.body.id}/revisions`)).status, 404);
 
     // EGM PR #1415 route contract guards:
     // 1) GET /folders returns authoritative inboxUnreadCount.
@@ -2519,6 +2528,7 @@ test('issue #1442: localReadOnly workbench allows strict local read-only whiteli
       ['GET', '/today', undefined],
       ['GET', '/todos', undefined],
       ['GET', '/knowledge', undefined],
+      ['GET', '/knowledge/kc_ro_1/revisions', undefined],
       ['GET', '/protected-recipients', undefined],
       ['GET', '/contact-bindings', undefined],
       ['GET', '/recall-requests', undefined],

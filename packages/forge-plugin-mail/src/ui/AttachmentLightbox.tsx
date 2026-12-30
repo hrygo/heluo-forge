@@ -88,7 +88,7 @@ export function buildMarkdownPreviewSrcDoc(sanitizedHtml: string, theme: 'light'
   const link = isDark ? '#6ca8ff' : '#1d5bd6';
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MARKDOWN_IFRAME_CSP}"><style>
 body{margin:0;padding:20px 26px;background:${bg};color:${fg};font:14px/1.72 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;word-break:break-word;}
-h1,h2,h3,h4,h5,h6{margin:16px 0 8px;line-height:1.35;font-weight:600;}
+h1,h2,h3,h4,h5,h6{margin:16px 0 8px;line-height:1.35;font-weight:500;}
 h1{font-size:20px;border-bottom:1px solid ${border};padding-bottom:6px;}
 h2{font-size:17px;}
 h3{font-size:15px;}
@@ -100,7 +100,7 @@ code{padding:1px 4px;border-radius:3px;background:${subtle};font:0.92em ui-monos
 pre code{padding:0;background:transparent;}
 table{width:100%;border-collapse:collapse;font-size:13px;}
 th,td{padding:6px 10px;border:1px solid ${border};text-align:left;}
-th{background:${subtle};font-weight:600;}
+th{background:${subtle};font-weight:500;}
 hr{border:0;border-top:1px solid ${border};margin:16px 0;}
 a{color:${link};text-decoration:none;}
 a:hover{text-decoration:underline;}

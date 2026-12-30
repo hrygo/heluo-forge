@@ -42,8 +42,10 @@ import {
 import { MailContactHeader } from './MailContactHeader.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { RecallModal } from './RecallModal.tsx';
+import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import { useHostTheme } from './use-host-theme.ts';
+import { useModalFocus } from './use-modal-focus.ts';
 import type {
   MailAttachmentCacheState,
   MailAttachmentMeta,
@@ -56,6 +58,15 @@ import type {
   MailThreadItem,
   MailTriageState,
 } from './types.ts';
+
+export interface LinkedTodoItem {
+  id: string;
+  title: string;
+  dueDate: string | null;
+  status: 'open' | 'done' | 'dismissed';
+  version: number;
+  messageId: string | null;
+}
 
 export interface ReaderProps {
   store?: MailSharedStore;
@@ -78,6 +89,8 @@ export interface ReaderProps {
   onCreateTodo?: (message: MailDetail) => void;
   onCreateKnowledge?: (message: MailDetail) => void;
   onCreateCommitment?: (message: MailDetail) => void;
+  linkedTodos?: LinkedTodoItem[];
+  onConfirmLinkedTodos?: (message: MailDetail, selectedTodos: LinkedTodoItem[], markMailDone: boolean) => Promise<boolean> | boolean | void;
   briefingInsight?: MailBriefingInsight | null;
   onOpenBriefing?: () => void;
   senderDomain?: MailSenderDomainScope | null;
@@ -86,6 +99,7 @@ export interface ReaderProps {
   peerAvailability?: { dop: boolean; gitee: boolean };
   onLookupEntity?: (entity: MailSafeEntity) => Promise<Record<string, unknown> | null>;
   onInsertEntityFactDraft?: (message: MailDetail, text: string) => void;
+  onQuickReplyDraft?: (message: MailDetail, text: string) => boolean | void | Promise<boolean | void>;
   onOpenPeerPanel?: (panelId: string) => void;
   undoVisible?: boolean;
   undoLabel?: string;
@@ -121,6 +135,164 @@ function unescapeHtmlAttr(value: string): string {
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&');
+}
+
+function LinkedActionsDialog({
+  open,
+  message,
+  todos,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  message: MailDetail;
+  todos: LinkedTodoItem[];
+  onCancel: () => void;
+  onConfirm: (message: MailDetail, selectedTodos: LinkedTodoItem[], markMailDone: boolean) => Promise<boolean> | boolean | void;
+}) {
+  const backdropRef = React.useRef<HTMLDivElement | null>(null);
+  const dialogRef = React.useRef<HTMLDivElement | null>(null);
+  const cancelRef = React.useRef<HTMLButtonElement | null>(null);
+  const busyRef = React.useRef(false);
+  const mountedRef = React.useRef(true);
+  const wasOpenRef = React.useRef(false);
+  const prevMsgIdRef = React.useRef(message.id);
+  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set(todos.map((t) => t.id)));
+  const [markMailDone, setMarkMailDone] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    const msgChanged = prevMsgIdRef.current !== message.id;
+    wasOpenRef.current = open;
+    prevMsgIdRef.current = message.id;
+    if (justOpened || (open && msgChanged)) {
+      setSelectedIds(new Set(todos.map((t) => t.id)));
+      setMarkMailDone(false);
+    } else if (open) {
+      const validIds = new Set(todos.map((t) => t.id));
+      setSelectedIds((prev) => {
+        let changed = false;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (validIds.has(id)) next.add(id);
+          else changed = true;
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [open, message.id, todos]);
+
+  useModalFocus(open, dialogRef, cancelRef, () => {
+    if (!busyRef.current) onCancel();
+  });
+
+  if (!presence.mounted) return null;
+
+  const toggleId = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const pickedTodos = todos.filter((t) => selectedIds.has(t.id));
+
+  const handleConfirm = async () => {
+    if (busyRef.current || pickedTodos.length === 0) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const result = await onConfirm(message, pickedTodos, markMailDone);
+      if (mountedRef.current && result !== false) onCancel();
+    } catch {
+      // Keep dialog open on rejection so user can retry or cancel.
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      ref={backdropRef}
+      className="fmail-modal-backdrop"
+      data-motion={presence.phase}
+      role="dialog"
+      aria-modal="true"
+      aria-label="关联待办确认"
+      data-testid="fmail-linked-actions-dialog"
+      onClick={(event) => {
+        if (!busyRef.current && event.target === event.currentTarget) onCancel();
+      }}
+    >
+      <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
+        <div className="fmail-modal-head">
+          <h3 className="fmail-title">关联待办确认</h3>
+        </div>
+        <div className="fmail-modal-body">
+          <p className="fmail-auth-copy">勾选要一并标为完成的关联待办。普通「已完成」按钮仍保持一键直达。</p>
+          <ul className="fmail-linked-actions-list" role="list">
+            {todos.map((todo) => (
+              <li key={todo.id}>
+                <label className="fmail-linked-action-item">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(todo.id)}
+                    disabled={busy}
+                    onChange={() => toggleId(todo.id)}
+                  />
+                  <div>
+                    <div>{todo.title}</div>
+                    {todo.dueDate ? <div className="fmail-linked-action-meta">截止 {todo.dueDate}</div> : null}
+                  </div>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <label className="fmail-linked-mail-toggle">
+            <input
+              type="checkbox"
+              checked={markMailDone}
+              disabled={busy}
+              onChange={(e) => setMarkMailDone(e.target.checked)}
+            />
+            <span>同时将此邮件标为已处理</span>
+          </label>
+        </div>
+        <div className="fmail-modal-foot">
+          <button
+            ref={cancelRef}
+            type="button"
+            className="fmail-btn"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="fmail-btn"
+            data-variant="primary"
+            disabled={busy || pickedTodos.length === 0}
+            onClick={() => void handleConfirm()}
+          >
+            {busy ? '处理中…' : '确认完成选中项'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function buildSnoozePresets(nowMs = Date.now()): Array<{ key: string; label: string; iso: string }> {
@@ -270,6 +442,8 @@ export function Reader({
   onCreateTodo,
   onCreateKnowledge,
   onCreateCommitment,
+  linkedTodos = [],
+  onConfirmLinkedTodos,
   briefingInsight = null,
   onOpenBriefing,
   senderDomain = null,
@@ -278,6 +452,7 @@ export function Reader({
   peerAvailability = { dop: false, gitee: false },
   onLookupEntity,
   onInsertEntityFactDraft,
+  onQuickReplyDraft,
   onOpenPeerPanel,
   undoVisible = false,
   undoLabel = '已更新状态',
@@ -327,6 +502,8 @@ export function Reader({
   });
   const [activeEntity, setActiveEntity] = React.useState<{ entity: MailSafeEntity; loading: boolean; data: Record<string, unknown> | null } | null>(null);
   const entityReqSeqRef = React.useRef(0);
+  const [quickReplyText, setQuickReplyText] = React.useState('');
+  const [quickReplyBusy, setQuickReplyBusy] = React.useState(false);
   const [paperOverride, setPaperOverride] = React.useState<'light' | 'dark' | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = React.useState<MailAttachmentMeta | null>(null);
   const [downloadingAttId, setDownloadingAttId] = React.useState<string | null>(null);
@@ -334,6 +511,7 @@ export function Reader({
   const [cacheOverrides, setCacheOverrides] = React.useState<Map<string, MailAttachmentCacheState>>(() => new Map());
   const [pendingDangerOpenAtt, setPendingDangerOpenAtt] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
+  const [linkedDialogOpen, setLinkedDialogOpen] = React.useState(false);
   const [showRemoteImages, setShowRemoteImages] = React.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React.useState(false);
   const [remoteRetryToken, setRemoteRetryToken] = React.useState(0);
@@ -371,11 +549,14 @@ export function Reader({
     setSnoozeOpen(false);
     setMoreOpen(false);
     setActiveEntity(null);
+    setQuickReplyText('');
+    setQuickReplyBusy(false);
     setLightboxAttachment(null);
     setDownloadingAttId(null);
     setCacheOverrides(new Map());
     setPendingDangerOpenAtt(null);
     setRecallOpen(false);
+    setLinkedDialogOpen(false);
     setShowRemoteImages(false);
     setLoadingRemoteImages(false);
     setRemoteRetryToken(0);
@@ -384,6 +565,12 @@ export function Reader({
     setRemoteImageUris(new Map());
     setFailedRemoteImgUrls(new Set());
   }, [messageId]);
+
+  React.useEffect(() => {
+    if (linkedTodos.length === 0 && linkedDialogOpen) {
+      setLinkedDialogOpen(false);
+    }
+  }, [linkedDialogOpen, linkedTodos.length]);
 
   React.useEffect(() => {
     if (!snoozeOpen) return undefined;
@@ -862,7 +1049,7 @@ export function Reader({
                 onClick={() => onHandoffToChat(message)}
               >
                 <IconSparkles size={13} />
-                {handoffBusy ? '检查中…' : '交给小原分析'}
+                {handoffBusy ? '检查中…' : '交给小原'}
               </button>
             ) : null}
             {!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || (message.direction === 'outbound' && onCreateCommitment)) ? (
@@ -1031,125 +1218,144 @@ export function Reader({
           onCopyEmail={onCopyEmail}
         />
 
-        {briefingInsight?.available && !isSpam && !isUnknown ? (
-          <div className="fmail-insight-card" data-testid="fmail-reader-insight-card">
-            <div className="fmail-wb-item-head">
-              <div className="fmail-batch-actions">
-                <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{formatPriorityLabel(briefingInsight.level ?? 'P2')}</span>
-                <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
-                {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
-                {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
-              </div>
-              <div className="fmail-batch-actions">
-                <button
-                  type="button"
-                  className="fmail-inline-link"
-                  aria-expanded={insightExpanded}
-                  onClick={() => setInsightExpanded((prev) => !prev)}
-                >
-                  {insightExpanded ? '收起' : '展开详情'}
-                </button>
-                {onOpenBriefing ? (
-                  <button type="button" className="fmail-inline-link" onClick={onOpenBriefing}>
-                    查看完整晨报
-                  </button>
-                ) : null}
-              </div>
-            </div>
-            {insightExpanded ? (
-              <div>
-                {briefingInsight.summary ? <p>{briefingInsight.summary}</p> : null}
-                {briefingInsight.risk ? <p>风险提示：{briefingInsight.risk}</p> : null}
-                {(briefingInsight.evidenceGaps?.length ?? 0) > 0 ? (
-                  <p>缺口：{briefingInsight.evidenceGaps?.join('；')}</p>
-                ) : null}
-                {(briefingInsight.deadlines?.length ?? 0) > 0 ? (
-                  <p>提取截止日：{briefingInsight.deadlines?.join('、')}</p>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         {(() => {
+          const showInsight = Boolean(briefingInsight?.available && !isSpam && !isUnknown);
           const visibleEntities = entities.filter((entity) => (
             entity.kind === 'dop_req' ? peerAvailability.dop : peerAvailability.gitee
           ));
-          if (isSpam || isUnknown || (visibleEntities.length === 0 && !activeEntity)) return null;
+          const showEntities = !isSpam && !isUnknown && (visibleEntities.length > 0 || Boolean(activeEntity));
+          const showLinkedTodos = !isSpam && !isUnknown && !disableWriteActions && Boolean(onConfirmLinkedTodos) && linkedTodos.length > 0;
+          if (!showInsight && !showEntities && !showLinkedTodos) return null;
           return (
-          <div className="fmail-entity-shelf" data-testid="fmail-entity-shelf">
-            <div className="fmail-entity-row">
-              {visibleEntities.map((entity) => (
-                <button
-                  key={`${entity.kind}:${entity.value}`}
-                  type="button"
-                  className="fmail-entity-pill"
-                  disabled={!onLookupEntity}
-                  title={onLookupEntity ? '点击发起单次只读查询' : '本机只读模式下暂不支持外部协同查询'}
-                  onClick={async () => {
-                    if (!onLookupEntity) return;
-                    const seq = ++entityReqSeqRef.current;
-                    setActiveEntity({ entity, loading: true, data: null });
-                    const data = await onLookupEntity(entity);
-                    if (seq !== entityReqSeqRef.current) return;
-                    setActiveEntity({ entity, loading: false, data });
-                  }}
-                >
-                  {entity.kind === 'dop_req' ? `查看 DOP：${entity.value}` : `查看 Gitee：${entity.value}`}
-                </button>
-              ))}
-              {entitiesTruncated ? <span className="fmail-wb-item-meta">仅检查了前段，未列出全部</span> : null}
-            </div>
-            {activeEntity ? (
-              <div className="fmail-entity-popover" role="region" aria-label="协同只读查询结果">
-                <div className="fmail-wb-item-head">
-                  <strong>{activeEntity.entity.value}</strong>
-                  <button type="button" className="fmail-inline-link" onClick={() => setActiveEntity(null)}>关闭</button>
+            <div className="fmail-context-strip" data-testid="fmail-reader-context-strip">
+              {showLinkedTodos ? (
+                <div className="fmail-linked-todos-row">
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-testid="fmail-linked-todos-trigger"
+                    onClick={() => setLinkedDialogOpen(true)}
+                  >
+                    <IconListPlus size={12} />
+                    <span>关联待办（{linkedTodos.length}）</span>
+                  </button>
                 </div>
-                {activeEntity.loading ? (
-                  <span>查询中…</span>
-                ) : activeEntity.data ? (
-                  <>
-                    <span>标题：{String(activeEntity.data.title ?? '未提供')}</span>
-                    <span>状态：{String(activeEntity.data.status ?? '未提供')}</span>
-                    {activeEntity.data.owner ? <span>负责人：{String(activeEntity.data.owner)}</span> : null}
-                    {Array.isArray(activeEntity.data.partialErrors) && activeEntity.data.partialErrors.length > 0 ? (
-                      <span>结果不完整：{activeEntity.data.partialErrors.map(String).join('；')}</span>
-                    ) : null}
+              ) : null}
+              {showInsight && briefingInsight ? (
+                <div className="fmail-insight-card" data-testid="fmail-reader-insight-card">
+                  <div className="fmail-wb-item-head">
                     <div className="fmail-batch-actions">
-                      {onInsertEntityFactDraft ? (
-                        <button
-                          type="button"
-                          className="fmail-btn fmail-btn-compact"
-                          onClick={() => {
-                            const lines = [
-                              `引用协同对象：${activeEntity.entity.value}`,
-                              `标题：${String(activeEntity.data?.title ?? '未提供')}`,
-                              `状态：${String(activeEntity.data?.status ?? '未提供')}`,
-                            ];
-                            onInsertEntityFactDraft(message, lines.join('\n'));
-                          }}
-                        >
-                          带入回复草稿
-                        </button>
-                      ) : null}
-                      {activeEntity.entity.kind === 'dop_req' && onOpenPeerPanel ? (
-                        <button
-                          type="button"
-                          className="fmail-btn fmail-btn-compact"
-                          onClick={() => onOpenPeerPanel('forge-devops-workbench')}
-                        >
-                          在 DOP 工作台查看
+                      <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{formatPriorityLabel(briefingInsight.level ?? 'P2')}</span>
+                      <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
+                      {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
+                      {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
+                    </div>
+                    <div className="fmail-batch-actions">
+                      <button
+                        type="button"
+                        className="fmail-inline-link"
+                        aria-expanded={insightExpanded}
+                        onClick={() => setInsightExpanded((prev) => !prev)}
+                      >
+                        {insightExpanded ? '收起' : '展开详情'}
+                      </button>
+                      {onOpenBriefing ? (
+                        <button type="button" className="fmail-inline-link" onClick={onOpenBriefing}>
+                          查看完整晨报
                         </button>
                       ) : null}
                     </div>
-                  </>
-                ) : (
-                  <span>未查询到匹配记录或协同服务暂不可用。</span>
-                )}
-              </div>
-            ) : null}
-          </div>
+                  </div>
+                  {insightExpanded ? (
+                    <div>
+                      {briefingInsight.summary ? <p>{briefingInsight.summary}</p> : null}
+                      {briefingInsight.risk ? <p>风险提示：{briefingInsight.risk}</p> : null}
+                      {(briefingInsight.evidenceGaps?.length ?? 0) > 0 ? (
+                        <p>缺口：{briefingInsight.evidenceGaps?.join('；')}</p>
+                      ) : null}
+                      {(briefingInsight.deadlines?.length ?? 0) > 0 ? (
+                        <p>提取截止日：{briefingInsight.deadlines?.join('、')}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              {showEntities ? (
+                <div className="fmail-entity-shelf" data-testid="fmail-entity-shelf">
+                  <div className="fmail-entity-row">
+                    {visibleEntities.map((entity) => (
+                      <button
+                        key={`${entity.kind}:${entity.value}`}
+                        type="button"
+                        className="fmail-entity-pill"
+                        disabled={!onLookupEntity}
+                        title={onLookupEntity ? '点击发起单次只读查询' : '本机只读模式下暂不支持外部协同查询'}
+                        onClick={async () => {
+                          if (!onLookupEntity) return;
+                          const seq = ++entityReqSeqRef.current;
+                          setActiveEntity({ entity, loading: true, data: null });
+                          const data = await onLookupEntity(entity);
+                          if (seq !== entityReqSeqRef.current) return;
+                          setActiveEntity({ entity, loading: false, data });
+                        }}
+                      >
+                        {entity.kind === 'dop_req' ? `查看 DOP：${entity.value}` : `查看 Gitee：${entity.value}`}
+                      </button>
+                    ))}
+                    {entitiesTruncated ? <span className="fmail-wb-item-meta">仅检查了前段，未列出全部</span> : null}
+                  </div>
+                  {activeEntity ? (
+                    <div className="fmail-entity-popover" role="region" aria-label="协同只读查询结果">
+                      <div className="fmail-wb-item-head">
+                        <strong>{activeEntity.entity.value}</strong>
+                        <button type="button" className="fmail-inline-link" onClick={() => setActiveEntity(null)}>关闭</button>
+                      </div>
+                      {activeEntity.loading ? (
+                        <span>查询中…</span>
+                      ) : activeEntity.data ? (
+                        <>
+                          <span>标题：{String(activeEntity.data.title ?? '未提供')}</span>
+                          <span>状态：{String(activeEntity.data.status ?? '未提供')}</span>
+                          {activeEntity.data.owner ? <span>负责人：{String(activeEntity.data.owner)}</span> : null}
+                          {Array.isArray(activeEntity.data.partialErrors) && activeEntity.data.partialErrors.length > 0 ? (
+                            <span>结果不完整：{activeEntity.data.partialErrors.map(String).join('；')}</span>
+                          ) : null}
+                          <div className="fmail-batch-actions">
+                            {onInsertEntityFactDraft ? (
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                onClick={() => {
+                                  const lines = [
+                                    `引用协同对象：${activeEntity.entity.value}`,
+                                    `标题：${String(activeEntity.data?.title ?? '未提供')}`,
+                                    `状态：${String(activeEntity.data?.status ?? '未提供')}`,
+                                  ];
+                                  onInsertEntityFactDraft(message, lines.join('\n'));
+                                }}
+                              >
+                                带入回复草稿
+                              </button>
+                            ) : null}
+                            {activeEntity.entity.kind === 'dop_req' && onOpenPeerPanel ? (
+                              <button
+                                type="button"
+                                className="fmail-btn fmail-btn-compact"
+                                onClick={() => onOpenPeerPanel('forge-devops-workbench')}
+                              >
+                                在 DOP 工作台查看
+                              </button>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : (
+                        <span>未查询到匹配记录或协同服务暂不可用。</span>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           );
         })()}
 
@@ -1642,6 +1848,52 @@ export function Reader({
         )}
       </div>
 
+      {!isSpam && !isUnknown && !disableWriteActions && onQuickReplyDraft ? (
+        <form
+          className="fmail-quick-reply-bar"
+          data-testid="fmail-quick-reply-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = quickReplyText.trim();
+            if (!trimmed || quickReplyBusy) return;
+            setQuickReplyBusy(true);
+            void Promise.resolve(onQuickReplyDraft(message, trimmed))
+              .then((result) => {
+                if (result !== false && activeMessageIdRef.current === message.id) setQuickReplyText('');
+              })
+              .catch(() => {
+                // Keep user-entered draft text intact when opening the draft fails.
+              })
+              .finally(() => {
+                if (activeMessageIdRef.current === message.id) setQuickReplyBusy(false);
+              });
+          }}
+        >
+          <input
+            type="text"
+            className="fmail-quick-reply-input"
+            aria-label="快速回复草稿输入"
+            placeholder={`快速回复给 ${message.from.name || message.from.email || '发件人'}（打开写信草稿，发送前需人工确认）…`}
+            value={quickReplyText}
+            disabled={quickReplyBusy}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent | undefined)?.isComposing || e.keyCode === 229)) {
+                e.preventDefault();
+              }
+            }}
+            onChange={(e) => setQuickReplyText(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="fmail-btn fmail-btn-compact"
+            data-variant="accent"
+            disabled={!quickReplyText.trim() || quickReplyBusy}
+          >
+            {quickReplyBusy ? '打开草稿中…' : '打开回复草稿'}
+          </button>
+        </form>
+      ) : null}
+
       {!onRequestPreviewAttachment && !isSpam && !isUnknown && lightboxAttachment && (lightboxAttachment.cache?.status === 'ready' || supportsAttachmentDownload) ? (
         <AttachmentLightbox
           store={store}
@@ -1662,6 +1914,16 @@ export function Reader({
           store={store}
           onClose={() => setRecallOpen(false)}
           onRecallUpdated={(recall) => onRecallUpdated(recall)}
+        />
+      ) : null}
+
+      {onConfirmLinkedTodos ? (
+        <LinkedActionsDialog
+          open={linkedDialogOpen && !isSpam && !isUnknown && !disableWriteActions && linkedTodos.length > 0}
+          message={message}
+          todos={linkedTodos}
+          onCancel={() => setLinkedDialogOpen(false)}
+          onConfirm={onConfirmLinkedTodos}
         />
       ) : null}
     </>
