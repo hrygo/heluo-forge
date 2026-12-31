@@ -5,13 +5,17 @@ function registeredWorkspacePaths(ctx) {
     if (!registry || typeof registry.list !== "function" || !registry.environments || typeof registry.environments.get !== "function") {
       return void 0;
     }
+    const workspaces = registry.list();
+    if (!Array.isArray(workspaces)) return void 0;
     const seen = /* @__PURE__ */ new Set();
     const paths = [];
-    for (const workspace of registry.list()) {
+    let resolvedAnyEnvironment = false;
+    for (const workspace of workspaces) {
       const envId = typeof workspace?.defaultEnvironmentId === "string" ? workspace.defaultEnvironmentId.trim() : "";
-      if (!envId) return void 0;
+      if (!envId) continue;
       const environment = registry.environments.get(envId);
-      if (!environment || !Array.isArray(environment.resources)) return void 0;
+      if (!environment || !Array.isArray(environment.resources)) continue;
+      resolvedAnyEnvironment = true;
       for (const resource of environment.resources) {
         if (resource?.kind !== "dir" || typeof resource.path !== "string") continue;
         const trimmed = resource.path.trim();
@@ -20,6 +24,7 @@ function registeredWorkspacePaths(ctx) {
         paths.push(trimmed);
       }
     }
+    if (workspaces.length > 0 && !resolvedAnyEnvironment) return void 0;
     return paths;
   } catch {
     return void 0;

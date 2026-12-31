@@ -1502,6 +1502,28 @@ test('波次 3：§6.8 事件折叠器、turnTail 交付卡片、双通道下载
     /工作区文件通道：远程主机离线；同源 HTTP 通道：HTTP 502 Bad Gateway/u,
   );
 
+  // 显式传入 hostId: undefined（调用方已解析本机无远程 hostId）时不再二次调用 sessions.binding
+  let bindingLookupCount = 0;
+  const countingSessions = {
+    binding: () => {
+      bindingLookupCount += 1;
+      return { session: { projections: { faceOf: () => ({ getSnapshot: () => null }) } } };
+    },
+  };
+  const preResolvedHostId = plugin.resolveSessionHostId(countingSessions, 'sess-local-1');
+  assert.equal(preResolvedHostId, undefined);
+  assert.equal(bindingLookupCount, 1);
+  const localOnceRes = await plugin.downloadDeliverableFile({
+    delivery: state.deliveries[0],
+    sessionId: 'sess-local-1',
+    hostId: preResolvedHostId,
+    sessions: countingSessions,
+    workspaceFiles: { readBytes: async () => ({ ok: true, value: { data: [80, 75] } }) },
+    fileActions: { save: async () => ({ status: 'saved', path: '/tmp/local.docx' }) },
+  });
+  assert.equal(localOnceRes.ok, true);
+  assert.equal(bindingLookupCount, 1, '已显式传入 hostId: undefined 时不得二次调用 resolveSessionHostId');
+
   // 5. ReqDeliverToolRow 四态渲染验证
   hookIdx = 0;
   const rPrep = plugin.ReqDeliverToolRow({ phase: 'preparing' });

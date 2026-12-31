@@ -49,7 +49,7 @@ const makeRegistry = () => registered === null ? undefined : ({
   environments: {
     get: (envId) => {
       const hit = registered.find((w) => w.defaultEnvironmentId === envId);
-      return hit ? { id: envId, resources: hit.dirs.map((p) => ({ kind: "dir", path: p })) } : undefined;
+      return hit && !hit.missingEnv ? { id: envId, resources: hit.dirs.map((p) => ({ kind: "dir", path: p })) } : undefined;
     },
   },
 });
@@ -177,6 +177,23 @@ try {
 
   response = await post("/delete", { workspace: join(temporary, "work", "unregistered"), root: root.key, name: "global-skill" });
   assert.equal(response.status, 400, "未登记工作区不能删除");
+
+  // 8. 单个工作区缺失 defaultEnvironmentId 或环境记录损坏时仅跳过该工作区，不清空其余健康工作区；全部缺失 0.4 环境时仍不回退旧 path。
+  const savedWithDangling = registered;
+  registered = [
+    ...defaultEntries(),
+    { id: "broken-no-env", title: "broken-no-env", defaultEnvironmentId: "", dirs: [plain] },
+    { id: "broken-missing-env", title: "broken-missing-env", defaultEnvironmentId: "env-missing", missingEnv: true, dirs: [plain] },
+  ];
+  const listWithBroken = await get("/workspaces");
+  assert.equal(listWithBroken.items.length, 4, "空或悬空 defaultEnvironmentId 工作区仅跳过自身，不影响其余 4 个健康工作区");
+  registered = [
+    { id: "legacy-only-a", title: "legacy-a", defaultEnvironmentId: "", dirs: [plain] },
+    { id: "legacy-only-b", title: "legacy-b", defaultEnvironmentId: "env-missing", missingEnv: true, dirs: [gitProject] },
+  ];
+  const allUnresolved = await get("/workspaces");
+  assert.deepEqual(allUnresolved.items, [], "全部工作区均无可用 0.4 环境时返回空列表");
+  registered = savedWithDangling;
 
   console.log("工作区列表：折叠行轻量、按项目展开、合并子目录、失效路径、登记校验与项目内启停均通过");
 } finally {

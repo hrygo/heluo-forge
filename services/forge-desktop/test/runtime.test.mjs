@@ -802,4 +802,17 @@ test('early exit or preflight reporting UPGRADE_STATE_FAILED yields stable UPGRA
     assert.deepEqual(error.details, { reason: 'upgrade_state_unreadable' });
     return true;
   });
+
+  // Bare or empty-detail UPGRADE_STATE_FAILED line still classifies as UPGRADE_STATE_FAILED rather than EXITED_BEFORE_READY.
+  const fxEmptyDetail = fixture();
+  const startingEmptyDetail = fxEmptyDetail.runtime.start();
+  fxEmptyDetail.fake.complain('UPGRADE_STATE_FAILED UPGRADE_STATE_UNREADABLE: \n');
+  fxEmptyDetail.fake.exit({ code: 1, signal: null });
+  await assert.rejects(startingEmptyDetail, (error) => {
+    assert.ok(error instanceof ShellError);
+    assert.equal(error.code, 'UPGRADE_STATE_FAILED');
+    assert.deepEqual(error.details, { reason: 'upgrade_state_unreadable' });
+    return true;
+  });
 });
+

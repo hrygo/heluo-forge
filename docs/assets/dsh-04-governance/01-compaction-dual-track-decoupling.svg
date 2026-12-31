@@ -48,7 +48,7 @@
   <line x1="460" y1="170" x2="460" y2="238" fill="none" stroke="#2575FC" stroke-width="1.8" />
 
   <text class="t-lbl" x="248" y="195" text-anchor="middle" dominant-baseline="central">轨道 A：常规累积区（0 → 223,232）</text>
-  <text class="t-sub" x="248" y="215" text-anchor="middle" dominant-baseline="central">历史对话 + 工具输出 + 多模态图片（≤ 2000px · 768 KiB，满 50 张按 10 张卸载）</text>
+  <text class="t-sub" x="248" y="215" text-anchor="middle" dominant-baseline="central">历史对话 · 工具输出 · 多模态图片（≤2000px / 768KiB）</text>
 
   <text class="t-sub" x="498" y="195" text-anchor="middle" dominant-baseline="central">1/4 缓冲</text>
   <text class="t-code" x="498" y="215" text-anchor="middle" dominant-baseline="central">8,192</text>
@@ -63,6 +63,6 @@
   <text class="t-sub" x="724" y="263" text-anchor="end" dominant-baseline="central">heluo-compaction-defaults 覆写（防上游 65,536 超内网网关单次输出限制）</text>
 
   <rect x="36" y="274" width="424" height="42" rx="8" fill="#DCF3E4" stroke="#228A49" stroke-width="1.2" />
-  <text class="t-lbl" x="248" y="295" text-anchor="middle" dominant-baseline="central">轨道 B：独立单轮回复输出 maxTokens（8K / 32K / 64K / 128K 自由选）</text>
+  <text class="t-lbl" x="248" y="295" text-anchor="middle" dominant-baseline="central">轨道 B：独立单轮输出 maxTokens（8K～128K）</text>
   <text class="t-sub" x="476" y="295" dominant-baseline="central">独立预算轨道，零扣减上方压缩预留空间</text>
 </svg>

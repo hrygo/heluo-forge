@@ -344,7 +344,8 @@ export function apply(ctx, rawConfig = {}, { env = process.env, ipc = process } 
           if (!id) return false;
           if (hasViewModels) return view.models.some((item) => item?.id === id && item.enabled === true);
           if (Array.isArray(view?.enabled)) return view.enabled.includes(id);
-          return true;
+          // Before `llm` mounts `managedRuntime`, do not trust unverified host selections.
+          return false;
         };
         try {
           const adm = agentDefaultModelService ?? getContextService('agentDefaultModel');

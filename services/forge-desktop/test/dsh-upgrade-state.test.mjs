@@ -332,3 +332,66 @@ test('verifySnapshot and restoreSnapshot reject tampered files, target version m
   // Read-only permission tightening helper restoration for cleanup.
   chmodSync(snap.snapshotDir, 0o700);
 });
+
+test('inspectUpgradeState and restoreSnapshot follow symlinked DSH_HOME and preserve backupDir on ShellError', (t) => {
+  const scratch = makeTempDir(t);
+  const realHome = join(scratch, 'real-dsh-home');
+  mkdirSync(realHome, { recursive: true });
+  writeStorageDoc(realHome, 'workspace', 2, { title: 'ws-v2' });
+
+  // Valid directory symlink for DSH_HOME works end-to-end.
+  const dirLink = join(scratch, 'dir-link');
+  symlinkSync(realHome, dirLink);
+  const inspectedViaLink = inspectUpgradeState(dirLink);
+  assert.equal(inspectedViaLink.needsSnapshot, true);
+  const snap = ensureUpgradeState({ dshHome: dirLink, targetDshVersion: '0.4.0-rc.2' });
+  assert.equal(snap.status, 'created');
+
+  // Dangling symlink and file symlink for DSH_HOME fail closed.
+  const danglingLink = join(scratch, 'dangling-link');
+  symlinkSync(join(scratch, 'nonexistent-target'), danglingLink);
+  assert.throws(
+    () => inspectUpgradeState(danglingLink),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_UNREADABLE',
+  );
+  assert.throws(
+    () => restoreSnapshot({ dshHome: danglingLink, snapshotDir: snap.snapshotDir, targetDshVersion: '0.4.0-rc.2' }),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_RESTORE_FAILED',
+  );
+
+  const regularFile = join(scratch, 'plain-file');
+  writeFileSync(regularFile, 'not-a-dir');
+  const fileLink = join(scratch, 'file-link');
+  symlinkSync(regularFile, fileLink);
+  assert.throws(
+    () => inspectUpgradeState(fileLink),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_UNREADABLE',
+  );
+  assert.throws(
+    () => restoreSnapshot({ dshHome: fileLink, snapshotDir: snap.snapshotDir, targetDshVersion: '0.4.0-rc.2' }),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_RESTORE_FAILED',
+  );
+
+  // When onRestoreStep throws a ShellError after moving active files aside, error.details.backup is preserved.
+  const v3Ws = writeStorageDoc(realHome, 'workspace', 3, { title: 'ws-v3' });
+  assert.throws(
+    () => restoreSnapshot({
+      dshHome: realHome,
+      snapshotDir: snap.snapshotDir,
+      targetDshVersion: '0.4.0-rc.2',
+      onRestoreStep: (step) => {
+        if (step === 'after-move-aside') {
+          throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', 'injected shell failure');
+        }
+      },
+    }),
+    (error) => {
+      assert.ok(error instanceof ShellError);
+      assert.equal(error.code, 'UPGRADE_STATE_RESTORE_FAILED');
+      assert.equal(typeof error.details?.backup, 'string');
+      assert.equal(readFileSync(join(error.details.backup, 'storages', 'workspace.json'), 'utf8'), v3Ws.content);
+      return true;
+    },
+  );
+});
+

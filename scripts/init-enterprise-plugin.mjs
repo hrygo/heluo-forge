@@ -219,7 +219,7 @@ export const USAGE = [
   '  --prepare-desktop-rollback',
   '                     覆盖桌面应用前，按已有安装回执保留可核验的旧插件归档。',
   '  --restore-dsh-state <快照目录>',
-  '                     重装上一 0.3.x 应用前，在停宿主维护态核验并恢复升级状态快照。',
+  '                     重装上一 0.3.x 应用前，在已完全退出桌面应用与 DSH Host 的 --maintenance 离线维护态核验并恢复升级状态快照。',
   '  --preserve-engineering-state',
   '                     仅适用于同时指定 --engineering 的受管交付：保留已卸载状态；',
   '                     不写包时保留匹配的原生套件，不生成受管安装证据。',
@@ -6041,6 +6041,7 @@ function computeDshStateSourceDigest(stateVersions, files) {
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
 }
 
+// Keep restore helpers self-contained inside this single-file installer (copied standalone by copyEmployeeInstaller).
 function writeAndFsyncPrivateFile(filePath, content, mode = 0o600) {
   const fd = openSync(filePath, 'wx', mode);
   try {
@@ -6049,6 +6050,21 @@ function writeAndFsyncPrivateFile(filePath, content, mode = 0o600) {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+}
+
+function fsyncDirectoryBestEffort(dirPath) {
+  if (process.platform === 'win32') return;
+  let fd;
+  try {
+    fd = openSync(dirPath, 'r');
+    fsyncSync(fd);
+  } catch {
+    // Some filesystems do not support directory fsync; file fsyncs already succeeded.
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
   }
 }
 
@@ -6179,8 +6195,13 @@ function ensurePrivateRestoreDir(dirPath) {
 
 function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
   const homeStat = lstatSync(dshHome, { throwIfNoEntry: false });
-  if (homeStat !== undefined && !homeStat.isSymbolicLink() && !homeStat.isDirectory()) {
-    throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');
+  if (homeStat !== undefined) {
+    const resolvedHomeStat = homeStat.isSymbolicLink()
+      ? statSync(dshHome, { throwIfNoEntry: false })
+      : homeStat;
+    if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
+      throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');
+    }
   }
   const storagesDir = join(dshHome, 'storages');
   const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
@@ -6262,6 +6283,7 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
       renameSync(active.activePath, join(backupDir, ...relativePath.split('/')));
       movedAside.push(relativePath);
     }
+    fsyncDirectoryBestEffort(backupStoragesDir);
 
     onRestoreStep?.('after-move-aside', { backupDir, storagesDir });
 
@@ -6272,6 +6294,7 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
       stagedTempFiles.delete(entry.unit);
       restored.push(entry.relativePath);
     }
+    if (needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
 
     writeReceipt({
       schema: DSH_STATE_RESTORE_RECEIPT_SCHEMA,
@@ -6281,6 +6304,7 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
       movedAside,
       restored,
     });
+    fsyncDirectoryBestEffort(backupDir);
   } catch (error) {
     for (const tempPath of stagedTempFiles.values()) {
       try { rmSync(tempPath, { force: true }); } catch {}
@@ -6413,11 +6437,22 @@ export async function runInit(input = {}) {
     }
     if (options.restoreDshState !== undefined) {
       const dshHome = dshHomeOf(env, home);
+      const homeStat = lstatSync(dshHome, { throwIfNoEntry: false });
+      if (homeStat !== undefined) {
+        const resolvedHomeStat = homeStat.isSymbolicLink()
+          ? statSync(dshHome, { throwIfNoEntry: false })
+          : homeStat;
+        if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
+          throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');
+        }
+      }
       const expectedHostVersion = typeof input.hostVersion === 'string' && input.hostVersion.trim() !== ''
         ? input.hostVersion.trim()
         : DEFAULT_HOST_VERSION;
       const verifiedSnapshot = verifyDshStateSnapshotForRestore(options.restoreDshState, expectedHostVersion);
       const dir = join(dshHome, 'profiles', options.profile);
+      // Serializes offline installer/maintenance operations (.heluo-desktop.heluo-foundation-lock);
+      // the desktop app and DSH Host must already be stopped as required by --maintenance.
       releaseLock = acquireFoundationLock({ name: options.profile, dir });
       const restoredOutcome = executeDshStateRestore({
         dshHome,

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="276" viewBox="0 0 760 276" role="img" aria-labelledby="title desc">
   <title id="title">U0 导入 DSH 前状态版本门禁与惰性迁移纯 v2 快照保护流程</title>
-  <desc id="desc">桌面壳与维护脚本在导入 DSH 模块前执行 ensureUpgradeState，扫描 workspace.json 与 schedule.json 的 unit.version。若全部大于等于 3，或在 workspace 为 v3、schedule 惰性保持 v2 的混合态下命中已校验纯 v2 快照，则免写放行并保护原始纯 v2 快照；若首次检出低于 3 的旧版文件，则校验 2 倍空间加 1MiB 余量、原子写盘并 fsync 快照与 current.json，失败则以 UPGRADE_STATE_FAILED 闭合阻断启动。</desc>
+  <desc id="desc">产品托管嵌入入口 services/forge-desktop/src/embedded-cli.mjs 在动态导入 DSH 模块前执行 ensureUpgradeState，扫描 workspace.json 与 schedule.json 的 unit.version。若全部大于等于 3，或在 workspace 为 v3、schedule 惰性保持 v2 的混合态下命中已校验纯 v2 快照，则免写放行并保护原始纯 v2 快照；若首次检出低于 3 的旧版文件，则校验 2 倍空间加 1MiB 余量、原子写盘并 fsync 快照与 current.json，失败则以 UPGRADE_STATE_FAILED 闭合阻断启动。</desc>
   <style>
     text {
       font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;

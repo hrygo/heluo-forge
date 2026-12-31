@@ -168,14 +168,14 @@ window.__ModuleLoader__.load({
         // Transitional fallback: only when the environments observable does not
         // exist on the host service at all may workspace.path stand in once list is ready.
         if (envSource === undefined) {
-          return { available: false, ready: true, byId: new Map() };
+          return { available: false, ready: true, rawCount: 0, byId: new Map() };
         }
         if (typeof envSource?.getSnapshot !== 'function') {
-          return { available: true, ready: false, byId: new Map() };
+          return { available: true, ready: false, rawCount: 0, byId: new Map() };
         }
         const raw = envSource.getSnapshot();
         if (raw === null || raw === undefined) {
-          return { available: true, ready: false, byId: new Map() };
+          return { available: true, ready: false, rawCount: 0, byId: new Map() };
         }
         let entries;
         if (Array.isArray(raw)) {
@@ -183,7 +183,7 @@ window.__ModuleLoader__.load({
         } else if (typeof raw === 'object' && (raw.phase === undefined || raw.phase === 'ready') && Array.isArray(raw.items)) {
           entries = raw.items;
         } else {
-          return { available: true, ready: false, byId: new Map() };
+          return { available: true, ready: false, rawCount: 0, byId: new Map() };
         }
         const byId = new Map();
         for (const entry of entries) {
@@ -202,7 +202,7 @@ window.__ModuleLoader__.load({
           }
           byId.set(id, dirs);
         }
-        return { available: true, ready: true, byId };
+        return { available: true, ready: true, rawCount: entries.length, byId };
       }
 
       function workspaceItems() {
@@ -451,12 +451,15 @@ window.__ModuleLoader__.load({
           && (workspaceList.phase === undefined || workspaceList.phase === 'ready')
           && Array.isArray(workspaceList.items);
         const envState = readEnvironmentsState();
+        const hasReferencedEnv = workspaceList?.items?.some((item) => (
+          typeof item?.defaultEnvironmentId === 'string' && item.defaultEnvironmentId !== ''
+        )) === true;
+        // Wait while environments snapshot is still an unhydrated empty list despite
+        // workspaces referencing defaultEnvironmentId; once environment records arrive,
+        // a single dangling/malformed workspace must not lock out healthy workspaces.
         const envHydrated = !envState.available || (
           envState.ready
-          && workspaceList?.items?.every((item) => {
-            const envId = typeof item?.defaultEnvironmentId === 'string' ? item.defaultEnvironmentId : '';
-            return envId !== '' && envState.byId.has(envId);
-          }) === true
+          && (!hasReferencedEnv || envState.rawCount > 0)
         );
         return typeof services.uiWorkspace?.openWorkspace === 'function'
           && typeof services.sessions?.binding === 'function'

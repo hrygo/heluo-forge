@@ -14,7 +14,7 @@
 | 审核 | 待定 |
 | 批准 | 待定 |
 | 最后更新 | 2026-12-31 |
-| 门禁 | G1 宿主契约、双阶段辅助模型探针与 `0.3.0-rc.2 ↔ 0.4.0-rc.2` 状态升级恢复演练已在 `darwin-arm64` 实测通过；跨平台安装包及企业生产网关实机联调见 §10、§11 |
+| 门禁 | 发布前须通过 §10 所列全部单元测试、锁定 `0.4.0-rc.2` 宿主契约探针、`0.3.0-rc.2 ↔ 0.4.0-rc.2` 状态升级与离线恢复演练，并在跨平台安装包与企业生产网关完成联调验收（未决事项见 §11） |
 
 > 编制依据：锁定基线 `@deepseek-ai/dsh@0.4.0-rc.2`（上游 tag `dsh-v0.4.0-rc.2`）、`@deepseek-ai/cordis@4.3.0`、`@deepseek-ai/dsh-compaction-basic@0.4.0-rc.2`、`@deepseek-ai/dsh-auxiliary-model@0.4.0-rc.2` 及 `@earendil-works/pi-ai` 0.4 多模态图片管线接口核验结果（核验日期：2026-12-31）。
 >
@@ -26,7 +26,7 @@
 
 1. **上下文管理与压缩预算双轨解耦（U2 / D2 & U8 / D3）**：在 `@heluo/forge-enterprise-bundle` 中仅覆写压缩摘要输出上限 `maxTokens: 12000`（防止上游 `65536` 默认值超出内网网关单次输出限制），其余参数对齐 DSH 0.4 `retainTail: false` 模型；在 `@heluo/forge-core-iam` 中解除 `0.3` 时代的 `maxSolvableMaxTokens` 反向钳制，使常规对话单轮最大输出 `maxTokens`（`8K`～`128K`）与压缩预留空间彻底解耦，并统一执行三段式窗口水位门禁、升级脏覆写自动清洗、分模型 `modelPolicies` 自动下限派生及 `2000px` / `768 KiB` 多模态图片体积治理。
 2. **辅助模型公网封堵与两阶段企业接管（U9 / D5）**：停用上游 4 条用户级辅助模型设置插槽并清空公网 `candidates`，终端不向用户开放辅助模型配置；`auto-review` 安全审查固定绑定当前会话 `'primary'` 模型不降级；`session-title`、`timeline-report`、`translation` 三类轻量后台任务采用**两阶段路由**——阶段一（当前默认，`plugin.iam.auxiliaryModel` 未配置）动态跟随**用户选定的默认模型**，阶段二（后续企业统一指定 `plugin.iam.auxiliaryModel`）静默切流至企业网关目录内的流式轻量模型，对主对话选择器隐藏且严格按 4 类辅助 `purpose` 最小权限放行。
-3. **桌面壳导入前状态快照门禁与离线原子回滚（U0）**：在 `services/forge-desktop` 与 `scripts/init-enterprise-plugin.mjs` 导入 DSH 模块前拦截扫描 `storages/{workspace,schedule}.json`；检出 `unit.version < 3` 时先完成空间核验、原子落盘与 SHA-256 校验快照（在 `workspace=v3 / schedule=v2` 惰性迁移混合态下自动保护并复用升级前纯 `v2` 快照），失败则以 `UPGRADE_STATE_FAILED` 闭合阻断，配套 `--restore-dsh-state` 三步无损离线回滚事务。
+3. **产品托管入口导入前状态快照门禁与离线原子回滚（U0）**：在产品托管嵌入入口 `services/forge-desktop/src/embedded-cli.mjs` 动态导入 DSH 模块前拦截扫描 `storages/{workspace,schedule}.json`（`scripts/init-enterprise-plugin.mjs` 仅在 `--dsh` 指向该嵌入入口时间接经过同一门禁，并直接提供离线 `--restore-dsh-state` 恢复 CLI）；检出 `unit.version < 3` 时先完成空间核验、原子落盘与 SHA-256 校验快照（在 `workspace=v3 / schedule=v2` 惰性迁移混合态下自动保护并复用升级前纯 `v2` 快照），失败则以 `UPGRADE_STATE_FAILED` 闭合阻断，配套 `--restore-dsh-state` 三步无损离线回滚事务。
 
 ## 2. 目标与非目标
 
@@ -45,8 +45,8 @@
 |---|---|---|
 | `@heluo/forge-enterprise-bundle` | `cordis.patch.yml`、`src/compaction-defaults.mjs`、`src/cua-defaults.mjs` | 停用 `ui-settings-models` 与 4 条 `auxiliary-model-*` 插槽，清空 `auxiliary-model.candidates`；通过全局前置 `internal/config` 钩子注入 `compaction-basic` 的 `maxTokens: 12000` 默认值并自动派生 `modelPolicies[].minSummaryTokens` |
 | `@heluo/forge-core-iam` | `src/model-options.mjs`、`src/managed-models.mjs`、`src/auxiliary-model.mjs`、`src/index.mjs`、`client.js` | 维护 0.4 压缩预算镜像与 `computeCompactionBudget` 可解性门禁、升级期历史覆写清洗、多模态图片 `768 KiB` 预算配置，以及辅助模型两阶段偏好注册与 `request.purpose` 准入守卫 |
-| `services/forge-desktop` | `src/dsh-upgrade-state.mjs`、`src/embedded-cli.mjs` | 在加载嵌入式 DSH 前执行 `ensureUpgradeState` 状态扫描、空间检查、原子快照、纯 `v2` 快照保护与 `UPGRADE_STATE_FAILED` 诊断页闭合；提供 `restoreSnapshot` 三步原子回滚内核 |
-| 维护与安装入口 | `scripts/init-enterprise-plugin.mjs`、`scripts/lib/enterprise-config.mjs` | 暴露 `--restore-dsh-state <snapshot-dir> --profile heluo-desktop --maintenance --json` 离线恢复 CLI；声明并校验 `plugin.iam.maxContextWindow` 与 `plugin.iam.auxiliaryModel` 发行配置项 |
+| `services/forge-desktop` | `src/dsh-upgrade-state.mjs`、`src/embedded-cli.mjs`、`enterprise-config.mjs` | 在加载嵌入式 DSH 前由 `embedded-cli.mjs` 统一执行 `ensureUpgradeState` 状态扫描、空间检查、原子快照、纯 `v2` 快照保护与 `UPGRADE_STATE_FAILED` 诊断页闭合；提供 `restoreSnapshot` 三步原子回滚内核；声明 `plugin.iam.maxContextWindow` 与 `plugin.iam.auxiliaryModel` 发行配置项 |
+| 维护与契约工具 | `scripts/init-enterprise-plugin.mjs`、`scripts/env-contract.mjs` | 保持单文件自包含安装器契约，在停宿主 `--maintenance` 锁保护下暴露 `--restore-dsh-state <snapshot-dir> --profile heluo-desktop --maintenance --json` 离线恢复 CLI；派生并校验 `docs/contracts/release-config.schema.json` |
 
 ## 4. 上下文管理与压缩预算解耦设计（U2 / D2 & U8 / D3）
 
@@ -146,7 +146,7 @@ DSH `0.4.0-rc.2` 新增 `@deepseek-ai/dsh-auxiliary-model` 统一调度四类任
 
 DSH `0.4.0-rc.2` 将 `$DSH_HOME/storages/workspace.json` 与 `schedule.json` 的存储 schema 升级至 `unit.version = 3`：其中 `workspace.json` 在宿主启动阶段立即迁移写盘至 `v3`，而 `schedule.json` 声明 `compatibleVersions: [1, 2]`，在未发生定时计划变更前保持 `v2` 不写盘。
 
-为防止无备份就地改写，并防止第二次启动时混合态覆盖原始 `v2` 快照，`services/forge-desktop/src/dsh-upgrade-state.mjs` 在 `embedded-cli.mjs` 与 `scripts/init-enterprise-plugin.mjs` **动态 `import` DSH 之前**执行 `ensureUpgradeState`：
+为防止无备份就地改写，并防止第二次启动时混合态覆盖原始 `v2` 快照，产品托管嵌入入口 `services/forge-desktop/src/embedded-cli.mjs` 在**动态 `import()` DSH 之前**统一调用 `services/forge-desktop/src/dsh-upgrade-state.mjs` 的 `ensureUpgradeState`（桌面壳与随包 CLI 均走该入口；`scripts/init-enterprise-plugin.mjs` 本身不直接动态导入 DSH，仅在 `--dsh` 调用随包嵌入 CLI 时自动命中该门禁）：
 
 ![U0 导入 DSH 前状态版本门禁与惰性迁移纯 v2 快照保护流程](../assets/dsh-04-governance/05-u0-pre-import-snapshot-gate.svg)
 
@@ -158,7 +158,7 @@ DSH `0.4.0-rc.2` 将 `$DSH_HOME/storages/workspace.json` 与 `schedule.json` 的
 
 ### 6.2 `--restore-dsh-state` 三步无损离线回滚事务
 
-当升级异常中断或终端需紧急回退至 `0.3.x` 客户端时，在退出桌面端进程后通过 `restoreSnapshot` 执行三步原子置换：
+当升级异常中断或终端需紧急回退至 `0.3.x` 客户端时，须先完全退出桌面应用与 DSH Host 进程，再在 `--maintenance` 维护锁（`.heluo-desktop.heluo-foundation-lock`，串行化离线维护与安装器事务）保护下执行三步原子置换（桌面壳内核 `restoreSnapshot` 与单文件自包含安装器 `executeDshStateRestore` 保持等价语义与目录级 `fsync`）：
 
 ![U0 --restore-dsh-state 三步无损离线回滚事务](../assets/dsh-04-governance/06-u0-atomic-restore-transaction.svg)
 
@@ -185,7 +185,7 @@ DSH `0.4.0-rc.2` 将 `$DSH_HOME/storages/workspace.json` 与 `schedule.json` 的
 | 配置的 `plugin.iam.auxiliaryModel` 不在网关目录或 `streaming: false` | `@heluo/forge-core-iam` | 辅助请求在本地守卫直接以 `ENTERPRISE_MODEL_NOT_ALLOWED` 失败闭合；因 `candidates: []` 绝不回退探测公网 | 后台标题／翻译／时间线摘要失败并在宿主日志记录模型失败诊断码，不影响主对话收发 |
 | 普通对话（非辅助 `purpose`）尝试调用未启用的 `auxiliaryModel` | `@heluo/forge-core-iam` | `dispatchableModel` 判定未启用且非辅助用途，返回 `ENTERPRISE_MODEL_NOT_ALLOWED` | 提示“该模型在本机未启用，请在设置中启用” |
 | 升级启动前状态文件损坏、软链接异常或磁盘可用空间不足 `2x + 1 MiB` | `services/forge-desktop` | DSH 模块不被导入，不触碰原状态文件，抛出 `UPGRADE_STATE_UNREADABLE` / `UPGRADE_STATE_SNAPSHOT_NO_SPACE` 并汇总为壳层 `UPGRADE_STATE_FAILED` | 桌面壳展示 `status.html` 升级状态保护阻断诊断页，附失败原因码 |
-| 离线执行 `--restore-dsh-state` 时快照哈希不匹配或 `target.dshVersion` 不一致 | `services/forge-desktop` / `init-enterprise-plugin.mjs` | 在步骤 1 预检阶段抛出 `UPGRADE_STATE_INVALID_SNAPSHOT`，现存 `storages/` 零改动，CLI 以非零退出码输出 JSON 错误 | JSON 输出包含 `code` 与具体校验失败项 |
+| 离线恢复状态快照时清单/哈希校验失败或 `target.dshVersion` 不一致 | `services/forge-desktop` / `scripts/init-enterprise-plugin.mjs` | 在步骤 1 预检阶段直接拒绝，现存 `storages/` 零改动：壳层 `verifySnapshot` 抛出 `UPGRADE_STATE_INVALID_SNAPSHOT`；维护 CLI `--restore-dsh-state` 区分返回 `DSH_STATE_SNAPSHOT_INVALID`（清单/摘要损坏）或 `DSH_STATE_VERSION_MISMATCH`（目标 DSH 版本不一致）并以非零退出码退出 | JSON 输出包含对应 `error.code`、具体校验失败项与修复提示 |
 
 ## 9. 可观测性与诊断产物
 
@@ -196,15 +196,15 @@ DSH `0.4.0-rc.2` 将 `$DSH_HOME/storages/workspace.json` 与 `schedule.json` 的
 | 离线回滚事务回执 | `$DSH_HOME/enterprise-archives/dsh-state/restore-before-<UTC>/restore-receipt.json` | `in-progress` / `dsh-state-restored` / `failed` 状态、源快照路径、`movedAside` 与 `restored` 列表 | 随挪旁归档保留供审计与二次排查 |
 | IAM 模型视图与失败诊断 | `/api/forge-iam` 视图帧 `compactionBudget`、宿主日志 `forge-iam: model call failure` | 仅输出固定错误码映射与 `DEFAULT_COMPACTION_BUDGET` 参数，绝不打印访问令牌、个人网关凭证或对话正文 | 内存视图实时计算；宿主日志按宿主标准轮转 |
 
-## 10. 验证矩阵与实测证据边界
+## 10. 验证矩阵与准出准则
 
-| 层级 | 覆盖范围 | 可复跑验证命令 | 当前实测状态（2026-12-31） |
+| 层级 | 覆盖范围 | 可复跑验证命令 | 准出判定准则 |
 |---|---|---|---|
-| 单元测试（上下文与辅助模型） | `computeCompactionBudget` 三段式边界、历史覆写恢复清洗、`maxTokens` 解耦、辅助模型两阶段偏好读取与 `purpose` 准入、`compaction-defaults` `modelPolicies` 派生 | `node --test packages/forge-core-iam/test/auxiliary-model.test.mjs packages/forge-core-iam/test/managed-models.test.mjs packages/forge-core-iam/test/client-managed-models.test.mjs packages/forge-enterprise-bundle/test/*.test.mjs` | 已实测通过（`darwin-arm64`，Node `24.22.3`） |
-| 单元测试（U0 状态升级与回滚） | `inspectUpgradeState`、软链接与坏 JSON 拒绝、磁盘不足闭合、混合 `v3/v2` 纯 `v2` 快照保护、`restoreSnapshot` 三步置换与故障注入 | `node --test services/forge-desktop/test/*.test.mjs` | 已实测通过（`darwin-arm64`，Node `24.22.3`） |
-| 真实宿主探针（锁定 `0.4.0-rc.2`） | 真实 `@deepseek-ai/dsh@0.4.0-rc.2` 宿主下双阶段辅助模型调用、公网候选 `0` 次调用、`dsh_session_log` `0` 泄漏、`720×2800 → 514×2000` 长截图缩放与 `<= 768 KiB` 预算、流中断 `agent/request-finish` 重试 | `node scripts/probe/run-iam-managed-models-probe.mjs && node scripts/probe/run-iam-stream-interruption-probe.mjs` | 已实测通过（`darwin-arm64`） |
-| 双版本升级与离线回滚演练 | 真实 `0.3.0-rc.2 → 0.4.0-rc.2` 启动快照生成、二次重启 `schedule.json` 惰性 `v2` 纯快照保留、`--restore-dsh-state` 字节级 SHA-256 还原 | `node scripts/init-enterprise-plugin.mjs --restore-dsh-state ... --profile heluo-desktop --maintenance --json` | 已实测通过（`darwin-arm64`） |
-| 跨平台安装包与企业生产网关 | `win32-x64`、`win-arm64`、`linux-x64`、`linux-arm64` 打包冒烟及企业生产 AI 网关选定阶段二轻量 `auxiliaryModel` 实机联调 | 跨平台 CI 构建流水线与内网预发环境联调 | 未联调（待跨平台 CI 与企业内网预发验收） |
+| 单元测试（上下文与辅助模型） | `computeCompactionBudget` 三段式边界、`maxContextWindow >= 32769` 校验、历史覆写恢复清洗、`maxTokens` 解耦、辅助模型两阶段偏好读取（含 `llm` 未挂载前防误信）与 `purpose` 准入、`compaction-defaults` `modelPolicies` 派生 | `node --test packages/forge-core-iam/test/config.test.mjs packages/forge-core-iam/test/auxiliary-model.test.mjs packages/forge-core-iam/test/managed-models.test.mjs packages/forge-core-iam/test/client-managed-models.test.mjs packages/forge-enterprise-bundle/test/*.test.mjs` | 全部断言零失败、零跳过 |
+| 单元测试（U0 状态升级与回滚） | `inspectUpgradeState`、软链接与坏 JSON 拒绝、磁盘不足闭合、混合 `v3/v2` 纯 `v2` 快照保护、`restoreSnapshot` / `--restore-dsh-state` 三步置换与故障注入回执 | `node --test services/forge-desktop/test/*.test.mjs tests/init-enterprise-plugin.test.mjs` | 全部断言零失败，故障注入不遗留半写文件且保留旁路回执 |
+| 真实宿主探针（锁定 `0.4.0-rc.2`） | 真实 `@deepseek-ai/dsh@0.4.0-rc.2` 宿主下双阶段辅助模型调用、公网候选 `0` 次调用、`dsh_session_log` `0` 泄漏、`720×2800 → 514×2000` 长截图缩放与 `<= 768 KiB` 预算、流中断 `agent/request-finish` 重试 | `node scripts/probe/run-iam-managed-models-probe.mjs && node scripts/probe/run-iam-stream-interruption-probe.mjs` | 锁定目标宿主下探针退出码为 `0`，公网旁路与会话日志泄漏计数均为 `0` |
+| 双版本升级与离线回滚演练 | 真实 `0.3.0-rc.2 → 0.4.0-rc.2` 启动快照生成、二次重启 `schedule.json` 惰性 `v2` 纯快照保留、`--restore-dsh-state` 字节级 SHA-256 还原与 `0.3.x` 重装打开验证 | `node scripts/init-enterprise-plugin.mjs --restore-dsh-state <snapshot-dir> --profile heluo-desktop --maintenance --json` | 还原后状态文件字节与升级前 `v2` 快照 SHA-256 完全一致，`restore-receipt.json` 状态为 `dsh-state-restored` |
+| 跨平台安装包与企业生产网关 | macOS / Windows 真实打包产物启动、原生加载器与 CUA 载荷核验，以及企业内网 AI 网关选定阶段二轻量 `auxiliaryModel` 实机联调 | 跨平台发行构建流水线与企业内网预发环境联调 | 正式发布前双平台制品启动与网关实测通过，并保留上一 `0.3.x` 发行安装包供回滚获取 |
 
 ## 11. 未决事项
 

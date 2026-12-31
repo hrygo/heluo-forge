@@ -274,4 +274,27 @@ test('upgrade state gate runs before load() and runCli(), snapshots v2 state, an
   assert.equal(loadCalledOnFailure, false, 'DSH entry must not be loaded when upgrade gate fails');
   assert.equal(process.exitCode, 1);
   assert.deepEqual(failureStderr, ['UPGRADE_STATE_FAILED UPGRADE_STATE_SNAPSHOT_NO_SPACE: disk full before DSH load\n']);
+
+  // Empty or whitespace-only error message still emits a non-empty UPGRADE_STATE_FAILED detail line.
+  const emptyMsgStderr = [];
+  process.exitCode = 0;
+  await assert.rejects(
+    runEmbeddedCli({
+      dshEntry: '/apps/Resources/dsh/lib/bin.js',
+      nodeEntry: 'node',
+      pnpmEntry: 'pnpm',
+      dshHome,
+      targetDshVersion: '0.4.0-rc.2',
+      checkUpgradeState: async () => {
+        throw new ShellError('UPGRADE_STATE_UNREADABLE', '   \n  ');
+      },
+      writeStderr: (line) => emptyMsgStderr.push(line),
+      load: async () => ({ runCli() {} }),
+    }),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_UNREADABLE',
+  );
+  assert.deepEqual(emptyMsgStderr, [
+    'UPGRADE_STATE_FAILED UPGRADE_STATE_UNREADABLE: upgrade state snapshot failed; existing data has not been migrated\n',
+  ]);
 });
+

@@ -677,6 +677,7 @@ test('a bad value is refused by name, before anything is built', () => {
     ['plugin.iam.modelStreamIdleTimeoutMs', 'soon', /plugin\.iam\.modelStreamIdleTimeoutMs must be a non-negative integer/],
     ['plugin.iam.modelStreamMaxRetries', '-1', /plugin\.iam\.modelStreamMaxRetries must be a non-negative integer/],
     ['plugin.iam.maxContextWindow', '0', /plugin\.iam\.maxContextWindow must be a positive safe integer/],
+    ['plugin.iam.maxContextWindow', '32768', /IAM runtime validation rejected plugin\.iam\.maxContextWindow/],
     ['plugin.iam.maxContextWindow', '-1', /plugin\.iam\.maxContextWindow must be a non-negative integer/],
     ['plugin.iam.maxContextWindow', '256K', /plugin\.iam\.maxContextWindow must be a non-negative integer/],
     ['plugin.iam.discoveryUrl', 'ftp://idp-7f3a.corp.example', /plugin\.iam\.discoveryUrl must be an https URL/],

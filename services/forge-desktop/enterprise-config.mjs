@@ -198,7 +198,7 @@ export const ENTERPRISE_CONFIG = Object.freeze({
       },
       maxContextWindow: {
         sensitivity: 'private', kind: 'integer', required: false,
-        description: '企业模型上下文窗口的系统强制上限（Token 数），缺省 256000（256K）；任何用户设置及历史配置恢复均不得超过此上限',
+        description: '企业模型上下文窗口的系统强制上限（Token 数），须为不小于 32769（大于压缩预留空间 32768）的安全整数，缺省 256000（256K）；任何用户设置及历史配置恢复均不得超过此上限',
       },
       gatewayConsoleUrl: {
         sensitivity: 'private', kind: 'url', required: false,

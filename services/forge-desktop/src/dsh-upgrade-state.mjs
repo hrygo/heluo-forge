@@ -11,6 +11,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   statfsSync,
   writeFileSync,
 } from 'node:fs';
@@ -184,8 +185,13 @@ export function inspectUpgradeState(input = {}) {
   const options = typeof input === 'string' ? { dshHome: input } : (input ?? {});
   const resolvedDshHome = resolveUpgradeDshHome(options);
   const homeStat = lstatSync(resolvedDshHome, { throwIfNoEntry: false });
-  if (homeStat !== undefined && !homeStat.isSymbolicLink() && !homeStat.isDirectory()) {
-    throw new ShellError('UPGRADE_STATE_UNREADABLE', 'DSH_HOME is not a directory');
+  if (homeStat !== undefined) {
+    const resolvedHomeStat = homeStat.isSymbolicLink()
+      ? statSync(resolvedDshHome, { throwIfNoEntry: false })
+      : homeStat;
+    if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
+      throw new ShellError('UPGRADE_STATE_UNREADABLE', 'DSH_HOME is not a directory');
+    }
   }
   const storagesDir = join(resolvedDshHome, 'storages');
   const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
@@ -719,8 +725,13 @@ export function restoreSnapshot(input = {}) {
   const verified = verifySnapshot(snapshotDir, { expectedTargetDshVersion: normalizedTargetVersion });
 
   const homeStat = lstatSync(resolvedDshHome, { throwIfNoEntry: false });
-  if (homeStat !== undefined && !homeStat.isSymbolicLink() && !homeStat.isDirectory()) {
-    throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME is not a directory');
+  if (homeStat !== undefined) {
+    const resolvedHomeStat = homeStat.isSymbolicLink()
+      ? statSync(resolvedDshHome, { throwIfNoEntry: false })
+      : homeStat;
+    if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
+      throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME is not a directory');
+    }
   }
   const storagesDir = join(resolvedDshHome, 'storages');
   const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
@@ -854,7 +865,12 @@ export function restoreSnapshot(input = {}) {
         // Keep moved-aside files intact even if receipt update fails.
       }
     }
-    if (error instanceof ShellError) throw error;
+    if (error instanceof ShellError) {
+      if (existsSync(backupDir)) {
+        error.details = { ...(isPlainObject(error.details) ? error.details : {}), backup: backupDir };
+      }
+      throw error;
+    }
     throw new ShellError(
       'UPGRADE_STATE_RESTORE_FAILED',
       `failed to restore DSH state snapshot (${error?.code ?? error?.message ?? 'UNKNOWN'})`,

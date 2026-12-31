@@ -1522,3 +1522,19 @@ test('client cold-start loading and absent-model views preserve single maxTokens
   assert.equal(by('最大输出 Token 1').props.value, '256K');
   assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算/u);
 });
+
+test('non-object legacy option entries for sub-32769 models are normalized and pruned on restore', async t => {
+  const { by, writes, click } = await contextPanel(
+    t,
+    { chat: true, 'tiny-legacy': true },
+    [
+      { id: 'chat', contextWindow: 256000, maxTokens: 32000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 },
+      { id: 'tiny-legacy', contextWindow: 16384, maxTokens: 4096, gatewayContextWindow: 16384, gatewayMaxTokens: 4096, enabled: false },
+    ],
+  );
+  assert.ok(by('一键启用 tiny-legacy'), 'non-object legacy entry on < 32769 model must be pruned instead of kept enabled');
+  await click('配置 chat');
+  await click('上下文预设 128K 1');
+  assert.deepEqual(writes, [{ chat: { contextWindow: '128K' } }]);
+});
+

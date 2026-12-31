@@ -38,6 +38,7 @@
   <line class="guide" x1="154" y1="108" x2="154" y2="244" />
   <line class="guide" x1="376" y1="48" x2="376" y2="86" />
   <line class="guide" x1="376" y1="108" x2="376" y2="244" />
+  <line class="guide" x1="462" y1="76" x2="462" y2="244" />
 
   <path class="axis" d="M 86 48 L 86 244 L 720 244" />
 
@@ -56,7 +57,7 @@
   <text class="t-tick" x="120" y="150" text-anchor="middle">拦截区</text>
   <text class="t-note" x="154" y="98" text-anchor="middle">准入下限 32,769</text>
   <text class="t-note" x="376" y="98" text-anchor="middle">默认上限 256K</text>
-  <text class="t-note" x="474" y="168">327,680 拐点（右段切为 10%W 比例预留）</text>
+  <text class="t-note" x="462" y="66">327,680 拐点（右段切为 10%W 比例预留）</text>
 
   <text class="t-tick" x="76" y="80" text-anchor="end" dominant-baseline="central">100,000</text>
   <text class="t-tick" x="76" y="142" text-anchor="end" dominant-baseline="central">51,200</text>

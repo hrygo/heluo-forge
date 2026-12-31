@@ -164,7 +164,7 @@ export function createRuntime({
       });
     };
     const upgradeStateVerdict = () => {
-      const match = /^UPGRADE_STATE_FAILED ([A-Z0-9_]+): [^\r\n]+$/mu.exec(err.current());
+      const match = /^UPGRADE_STATE_FAILED ([A-Z0-9_]+)(?::[^\r\n]*)?$/mu.exec(err.current());
       if (!match) return null;
       const subCode = match[1];
       const reason = /^[A-Z0-9_]{1,64}$/u.test(subCode) ? subCode.toLowerCase() : 'upgrade_state_failed';

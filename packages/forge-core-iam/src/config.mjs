@@ -1,4 +1,4 @@
-import { isModelId, MAX_USER_CONTEXT_WINDOW, validateManagedModels } from './model-options.mjs';
+import { isModelId, MAX_USER_CONTEXT_WINDOW, MIN_CONTEXT_WINDOW, validateManagedModels } from './model-options.mjs';
 import { parseHttpUrl, parseHttpsOrLoopbackUrl, parseRedirectUri } from './http-url.mjs';
 import { RESERVED_REQUEST_HEADERS } from './header-contract.mjs';
 
@@ -485,8 +485,8 @@ export function validateConfig(input) {
   }
 
   if (source.maxContextWindow !== undefined && source.maxContextWindow !== null) {
-    if (!Number.isSafeInteger(source.maxContextWindow) || source.maxContextWindow <= 0) {
-      issues.push(issue('maxContextWindow', 'maxContextWindow must be a positive safe integer'));
+    if (!Number.isSafeInteger(source.maxContextWindow) || source.maxContextWindow < MIN_CONTEXT_WINDOW) {
+      issues.push(issue('maxContextWindow', `maxContextWindow must be a safe integer >= ${MIN_CONTEXT_WINDOW}`));
     } else {
       value.maxContextWindow = source.maxContextWindow;
     }

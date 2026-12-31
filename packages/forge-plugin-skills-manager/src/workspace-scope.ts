@@ -12,15 +12,19 @@ export function registeredWorkspacePaths(ctx: HostContext): string[] | undefined
     ) {
       return undefined;
     }
+    const workspaces = registry.list();
+    if (!Array.isArray(workspaces)) return undefined;
     const seen = new Set<string>();
     const paths: string[] = [];
-    for (const workspace of registry.list()) {
+    let resolvedAnyEnvironment = false;
+    for (const workspace of workspaces) {
       const envId = typeof workspace?.defaultEnvironmentId === "string"
         ? workspace.defaultEnvironmentId.trim()
         : "";
-      if (!envId) return undefined;
+      if (!envId) continue;
       const environment = registry.environments.get(envId);
-      if (!environment || !Array.isArray(environment.resources)) return undefined;
+      if (!environment || !Array.isArray(environment.resources)) continue;
+      resolvedAnyEnvironment = true;
       for (const resource of environment.resources) {
         if (resource?.kind !== "dir" || typeof resource.path !== "string") continue;
         const trimmed = resource.path.trim();
@@ -29,6 +33,7 @@ export function registeredWorkspacePaths(ctx: HostContext): string[] | undefined
         paths.push(trimmed);
       }
     }
+    if (workspaces.length > 0 && !resolvedAnyEnvironment) return undefined;
     return paths;
   } catch {
     return undefined;

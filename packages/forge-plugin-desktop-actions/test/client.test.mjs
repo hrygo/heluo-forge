@@ -669,3 +669,23 @@ test('客户端注册：注入宿主槽位、登记文案、安装并回收页�
   assert.equal(windowObject.__heluoDesktopAction, undefined);
   assert.equal(plugin.NS, 'desktop-actions');
 });
+
+test('环境快照已就绪时，单个缺失或损坏环境的工作区不锁死其余健康工作区', async () => {
+  const harness = createHarness({
+    workspaces: [
+      { workspaceId: 'w-healthy', defaultEnvironmentId: 'env-healthy', path: '/work/healthy', sessionIds: [] },
+      { workspaceId: 'w-dangling', defaultEnvironmentId: 'env-missing', path: '/work/dangling', sessionIds: [] },
+      { workspaceId: 'w-no-env', defaultEnvironmentId: '', path: '/work/no-env', sessionIds: [] },
+    ],
+    environments: [
+      { environmentId: 'env-healthy', resources: [{ kind: 'dir', path: '/work/healthy' }] },
+      { environmentId: 'env-malformed', resources: null },
+    ],
+  });
+  assert.equal(harness.controller.ready(), true);
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/healthy/src/app.ts'] }), true);
+  await waitFor(() => harness.drafts.length === 1);
+  assert.deepEqual(harness.opened, [{ workspaceId: 'w-healthy', sessionId: 'session-1' }]);
+  assert.deepEqual(draftPrompts(harness), ['@src/app.ts']);
+});
+

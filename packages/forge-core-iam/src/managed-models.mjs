@@ -1802,13 +1802,13 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
   // re-prepare and refresh authorization on the retried stream). The provider's
   // built-in retry policy stays disabled so it cannot add extra retries.
   const offRetry = host.on('agent/request-finish', async (payload, next) => {
+    if (payload?.config?.provider !== provider) return next();
     const kind = payload?.reason?.kind;
     const signal = payload?.signal;
     if (kind !== 'error') {
       if (signal) interruptedCalls.delete(signal);
       return next();
     }
-    if (payload?.config?.provider !== provider) return next();
     const retry = signal ? interruptedCalls.get(signal) : undefined;
     const failure = payload?.reason?.failure;
     const agent = payload?.agent;

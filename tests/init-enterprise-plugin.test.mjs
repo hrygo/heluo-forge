@@ -8717,4 +8717,16 @@ test('--restore-dsh-state：USAGE/CAPABILITIES 声明、--maintenance 门禁、v
   const receipt = JSON.parse(readFileSync(join(failedMidway.result.backup, 'restore-receipt.json'), 'utf8'));
   assert.equal(receipt.status, 'failed');
   assert.equal(readdirSync(storagesDir).some((name) => name.startsWith('.tmp-restore-')), false);
+
+  // Dangling symlink DSH_HOME fails closed with DSH_STATE_RESTORE_FAILED.
+  const danglingHome = join(root, 'dangling-dsh-home');
+  symlinkSync(join(root, 'missing-target'), danglingHome);
+  const danglingRestore = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: danglingHome },
+    home: root,
+  });
+  assert.equal(danglingRestore.code, 1);
+  assert.equal(danglingRestore.result.error.code, 'DSH_STATE_RESTORE_FAILED');
 });
+

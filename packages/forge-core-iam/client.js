@@ -2996,11 +2996,7 @@ window.__ModuleLoader__.load({
       const baseById = new Map((Array.isArray(models) ? models : []).filter(m => m && typeof m.id === 'string').map(m => [m.id, m]));
       const restoredEntries = [];
       for (const [id, opt] of Object.entries(options)) {
-        if (!opt || typeof opt !== 'object' || Array.isArray(opt)) {
-          restoredEntries.push([id, opt]);
-          continue;
-        }
-        const fields = { ...opt };
+        const fields = opt && typeof opt === 'object' && !Array.isArray(opt) ? { ...opt } : {};
         const ctxErr = contextWindowError(fields.contextWindow, limit, compactionBudget);
         if (ctxErr) {
           const parsedCtx = parseCapacity(fields.contextWindow);

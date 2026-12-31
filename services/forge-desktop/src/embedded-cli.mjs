@@ -36,6 +36,7 @@ function resolveEmbeddedTargetDshVersion(dshEntry, explicitTargetVersion) {
     }
   }
   try {
+    // Packaged inside app.asar by scripts/build-desktop-installer.mjs alongside src/**/* and package.json.
     const lock = JSON.parse(readFileSync(new URL('../runtime-lock.json', import.meta.url), 'utf8'));
     if (typeof lock?.dsh?.version === 'string' && lock.dsh.version.trim() !== '') {
       return lock.dsh.version.trim();
@@ -135,9 +136,8 @@ export async function runEmbeddedCli({
       const subCode = typeof error?.code === 'string' && /^[A-Z0-9_]+$/u.test(error.code)
         ? error.code
         : 'UPGRADE_STATE_FAILED';
-      const detail = String(error?.message ?? 'upgrade state snapshot failed; existing data has not been migrated')
-        .replace(/[\r\n]+/gu, ' ')
-        .trim();
+      const rawDetail = String(error?.message ?? '').replace(/[\r\n]+/gu, ' ').trim();
+      const detail = rawDetail || 'upgrade state snapshot failed; existing data has not been migrated';
       writeStderr(`UPGRADE_STATE_FAILED ${subCode}: ${detail}\n`);
       process.exitCode = 1;
       const wrapped = error instanceof ShellError ? error : new ShellError(subCode, detail);

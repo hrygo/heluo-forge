@@ -2845,3 +2845,97 @@ test('U9: missing or non-streaming auxiliaryModel fails closed without falling b
   const nonStreamOut = await chunks(fNonStream.guard({ provider: 'enterprise', model: 'batch-only-aux', purpose: 'session-title', messages: [] }, () => fNonStream.adapter.stream(options)));
   assert.equal(nonStreamOut.at(-1)?.reason?.failure?.code, 'ENTERPRISE_MODEL_NOT_ALLOWED');
 });
+
+test('U1: non-enterprise agent/request-finish events never clear an enterprise interruptedCalls entry sharing a signal', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('ok', {
+    status: 200,
+    headers: { 'x-request-id': 'req-u1' },
+  }));
+  const protocol = {
+    async *streamSimple(model, _context, opts) {
+      const res = await (opts.fetch ?? fetch)(`${model.baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: opts.signal,
+        body: '{}',
+        headers: new Headers(opts.headers),
+      });
+      await res.text();
+      yield { type: 'text-delta', text: 'part' };
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'cut' } } };
+    },
+  };
+  class PiAiAdapter {
+    constructor(opts) { this.opts = opts; }
+    async resolveModel(provider, model) { return { provider, id: model, name: model }; }
+    async prepareCall(provider, model) { return { model: { provider, id: model, name: model }, stream: opts => this.stream(opts) }; }
+    async *stream(opts) {
+      const profile = this.opts.profiles().get('enterprise');
+      await this.opts.resolveApiKey('enterprise', profile);
+      yield* profile.piProvider.streamSimple(profile.piProvider.getModels()[0], {}, { signal: opts.signal });
+    }
+  }
+  let adapter;
+  let guard;
+  let finishHook;
+  const host = {
+    llm: { registerAdapter(_routes, value) { adapter = value; return () => {}; } },
+    on(name, callback) {
+      if (name === 'llm/stream') guard = callback;
+      if (name === 'agent/request-finish') finishHook = callback;
+      return () => {};
+    },
+    emit() {},
+    loader: {
+      async import(specifier) {
+        if (specifier === '@deepseek-ai/dsh-llm-pi-ai') return { PiAiAdapter };
+        if (specifier === '@earendil-works/pi-ai/api/openai-completions.lazy') return { openAICompletionsApi: () => protocol };
+        throw new Error(`unexpected import: ${specifier}`);
+      },
+    },
+  };
+  const f = fixture({
+    host,
+    createAdapter: opts => createNativeGatewayAdapter({
+      ...opts,
+      resolveIamToken: async () => 'synthetic-iam-token',
+    }),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+
+  const turnController = new AbortController();
+  const req = {
+    provider: 'enterprise',
+    model: 'enterprise-chat',
+    sessionId: 'sess-u1',
+    signal: turnController.signal,
+    messages: [],
+  };
+  const prepared = await adapter.prepareCall('enterprise', 'enterprise-chat', turnController.signal);
+  const interrupted = await chunks(guard(req, next => prepared.stream(next)));
+  assert.equal(interrupted.at(-1)?.reason?.failure?.code, 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED');
+
+  // Foreign provider finishes (stop / aborted) sharing the same signal must NOT delete the enterprise interruptedCall.
+  let nextCalls = 0;
+  for (const kind of ['stop', 'aborted']) {
+    const res = await finishHook(
+      { config: { provider: 'foreign-provider' }, signal: turnController.signal, reason: { kind } },
+      async () => { nextCalls += 1; return 'passed'; },
+    );
+    assert.equal(res, 'passed');
+  }
+  assert.equal(nextCalls, 2);
+
+  // When the matching enterprise error finish arrives, its interruptedCall entry is still intact and schedules retry.
+  const retryDecision = await finishHook(
+    {
+      config: { provider: 'enterprise' },
+      signal: turnController.signal,
+      agent: { session: { id: 'sess-u1' } },
+      reason: { kind: 'error', failure: { code: 'ENTERPRISE_GATEWAY_STREAM_INTERRUPTED' } },
+    },
+    async () => 'unexpected-next',
+  );
+  assert.deepEqual(retryDecision, { kind: 'retry' });
+});
+

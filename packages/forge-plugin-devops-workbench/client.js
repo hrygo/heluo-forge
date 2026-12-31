@@ -14039,16 +14039,18 @@ ${CFG_CSS}`;
       }
     }
 
-    async function downloadDeliverableFile({
-      delivery,
-      sessionId = null,
-      hostId = undefined,
-      sessions = null,
-      workspaceFiles = null,
-      fileActions = null,
-      downloadBlob = workbenchApi.downloadDeliverableBlob,
-      signal,
-    } = {}) {
+    async function downloadDeliverableFile(options = {}) {
+      const {
+        delivery,
+        sessionId = null,
+        hostId = undefined,
+        sessions = null,
+        workspaceFiles = null,
+        fileActions = null,
+        downloadBlob = workbenchApi.downloadDeliverableBlob,
+        signal,
+      } = options ?? {};
+      const hasExplicitHostId = Boolean(options && typeof options === 'object' && Object.hasOwn(options, 'hostId'));
       if (!delivery || !delivery.deliveryId) {
         throw new Error('缺少有效交付记录标识');
       }
@@ -14063,7 +14065,7 @@ ${CFG_CSS}`;
       );
       const effectiveHostId = typeof hostId === 'string' && hostId.trim() !== ''
         ? hostId.trim()
-        : (hostId === undefined ? resolveSessionHostId(sessions, sessionId) : undefined);
+        : (!hasExplicitHostId ? resolveSessionHostId(sessions, sessionId) : undefined);
       let channel1Failure = null;
 
       // 通道 1：优先走宿主 workspaceFiles.readBytes + fileActions.save（仅接受绝对路径）
