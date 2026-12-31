@@ -9,6 +9,8 @@ const execFileAsync = promisify(execFile);
 
 const LOCK_ERROR_PATTERN = /\b(EBUSY|EPERM|ETXTBSY)\b/u;
 const TIMEOUT_CODE_PATTERN = /^(ETIMEDOUT|ABORT_ERR)$/u;
+const SAFE_PACKAGE_NAME_PATTERN = /^(?!-)(?:@(?!-)[0-9A-Za-z._~-]+\/)?(?!-)[0-9A-Za-z._~-]+$/u;
+const SAFE_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,127}$/u;
 
 function defaultExec(command, args, options) {
   return execFileAsync(command, args, {
@@ -40,10 +42,15 @@ const WORKSPACE_MIN_RELEASE_AGE_KEY = /^minimumReleaseAge\s*:/mu;
 
 function upsertWorkspaceSetting(content, keyPattern, line) {
   if (keyPattern.test(content)) {
-    return content.replace(new RegExp(`${keyPattern.source}.*$`, 'mu'), line);
+    return content.replace(new RegExp(`${keyPattern.source}.*$`, 'mu'), (matched) => {
+      const commentMatch = matched.match(/(\s+#.*)$/u);
+      const comment = commentMatch ? commentMatch[1] : '';
+      return `${line}${comment}`;
+    });
   }
-  const prefix = content.length > 0 && !content.endsWith('\n') ? `${content}\n` : content;
-  return `${prefix}${line}\n`;
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const prefix = content.length > 0 && !content.endsWith('\n') ? `${content}${eol}` : content;
+  return `${prefix}${line}${eol}`;
 }
 
 /**
@@ -88,7 +95,12 @@ function sanitizeErrorDetail(error, fallback = 'pnpm add failed') {
     .map((line) => line.trim())
     .filter((line) => line !== '');
   if (lines.length === 0) return fallback;
-  const tail = lines.slice(-3).join(' | ').replace(/https?:\/\/[^/\s@]+@/giu, 'https://***@');
+  const tail = lines
+    .slice(-3)
+    .join(' | ')
+    .replace(/(https?:\/\/)[^/\s@]+@/giu, '$1***@')
+    .replace(/\b(Bearer\s+)\S+/giu, '$1***')
+    .replace(/(_authToken|token)=([^\s&|;,"']+)/giu, '$1=***');
   return tail.length > 240 ? `${tail.slice(0, 237)}...` : tail;
 }
 
@@ -144,6 +156,9 @@ export function createPnpmRunner({
     if (typeof packageName !== 'string' || packageName.trim() === '') {
       return Object.freeze({ ok: false, reason: 'no-package', latestVersion: null });
     }
+    if (!SAFE_PACKAGE_NAME_PATTERN.test(packageName)) {
+      return Object.freeze({ ok: false, reason: 'invalid-package', message: 'invalid package name', latestVersion: null });
+    }
     try {
       const result = await exec(
         command,
@@ -158,6 +173,9 @@ export function createPnpmRunner({
       const latestVersion = String(result?.stdout ?? '').trim().split(/\r?\n/u).pop()?.trim() ?? '';
       if (latestVersion === '') {
         return Object.freeze({ ok: false, reason: 'empty-version', latestVersion: null });
+      }
+      if (!SAFE_VERSION_PATTERN.test(latestVersion)) {
+        return Object.freeze({ ok: false, reason: 'invalid-version', message: 'invalid version returned by registry', latestVersion: null });
       }
       return Object.freeze({ ok: true, reason: null, latestVersion });
     } catch (error) {
@@ -179,8 +197,14 @@ export function createPnpmRunner({
     if (typeof packageName !== 'string' || packageName.trim() === '') {
       return Object.freeze({ ok: false, locked: false, reason: 'no-package', message: 'package name is not configured' });
     }
-    ensureRuntimeDepsManifest(rootDir);
+    if (!SAFE_PACKAGE_NAME_PATTERN.test(packageName)) {
+      return Object.freeze({ ok: false, locked: false, reason: 'invalid-package', message: 'invalid package name' });
+    }
     const normalizedVersion = typeof version === 'string' && version.trim() !== '' ? version.trim() : null;
+    if (normalizedVersion !== null && !SAFE_VERSION_PATTERN.test(normalizedVersion)) {
+      return Object.freeze({ ok: false, locked: false, reason: 'invalid-version', message: 'invalid target version' });
+    }
+    ensureRuntimeDepsManifest(rootDir);
     const targetSpec = normalizedVersion !== null ? `${packageName}@${normalizedVersion}` : `${packageName}@latest`;
     try {
       await exec(

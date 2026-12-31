@@ -583,6 +583,19 @@ test('pnpm-runner: writes dangerouslyAllowAllBuilds in pnpm-workspace.yaml so pn
   assert.match(updatedYaml, /^packages:$/mu);
   assert.match(updatedYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
   assert.match(updatedYaml, /^minimumReleaseAge:\s*0$/mu);
+
+  // Preserves CRLF line endings and inline comments on update and append
+  writeFileSync(
+    join(rootDir, 'pnpm-workspace.yaml'),
+    'packages:\r\n  - "."\r\ndangerouslyAllowAllBuilds: false  # managed by bundle\r\n',
+    'utf8',
+  );
+  await runner.installOrUpdate('@example/gh');
+  const crlfYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
+  assert.equal(
+    crlfYaml,
+    'packages:\r\n  - "."\r\ndangerouslyAllowAllBuilds: true  # managed by bundle\r\nminimumReleaseAge: 0\r\n',
+  );
 });
 
 test('resolver & bin-export: resolves and exports native Go binary when package.json bin points to a JS wrapper', (t) => {
@@ -883,4 +896,123 @@ test('pnpm-runner & manager: pins checked version, disables prefer-offline, sani
   assert.equal(mismatch.reason, 'version-mismatch');
   assert.match(mismatch.message, /2\.3\.4/);
   assert.match(mismatch.message, /1\.0\.0/);
+
+  // After version-mismatch, cached target version is invalidated so retry falls back to @latest (null)
+  const retryResult = await manager.deps.install('devops-cli', { priority: 'high' });
+  assert.deepEqual(receivedVersions, ['2.3.4', null]);
+  assert.equal(retryResult.ok, true);
+  assert.equal(retryResult.reason, null);
+});
+
+test('pnpm-runner: validates package/version allowlist and redacts http/Bearer/_authToken/query tokens', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-runner-security-');
+  let execCalls = 0;
+  const runner = createPnpmRunner({
+    rootDir,
+    exec: async (_cmd, args) => {
+      execCalls += 1;
+      if (args.includes('view') && args.includes('@example/poisoned-version')) {
+        return { stdout: '--registry=https://evil.example\n', stderr: '' };
+      }
+      if (args.includes('view') && args.includes('@example/secret-leak')) {
+        const err = new Error('view failed');
+        const httpAuthUrl = ['http://', 'demo', ':', 'http-secret', '@npm.corp.example/pkg?token=query-secret&a=1'].join('');
+        err.stderr = [
+          `GET ${httpAuthUrl}`,
+          'Authorization: Bearer bearer-secret-value',
+          '//npm.corp.example/:_authToken=npmrc-secret-value',
+        ].join('\n');
+        throw err;
+      }
+      return { stdout: '', stderr: '' };
+    },
+  });
+
+  // Invalid package names are rejected before spawning pnpm
+  for (const badPkg of ['--global', '-x', '@-bad/pkg', '@scope/-bad', '@example/bad name', '@example/pkg@1.0.0', '../../outside']) {
+    const viewRes = await runner.checkUpdate(badPkg);
+    assert.equal(viewRes.ok, false);
+    assert.equal(viewRes.reason, 'invalid-package');
+    const installRes = await runner.installOrUpdate(badPkg);
+    assert.equal(installRes.ok, false);
+    assert.equal(installRes.reason, 'invalid-package');
+  }
+  assert.equal(execCalls, 0);
+
+  // Invalid target versions are rejected before spawning pnpm
+  for (const badVersion of ['--global', '2.3.4 --registry=evil', '2.3.4\n--flag', 'a'.repeat(129)]) {
+    const installRes = await runner.installOrUpdate('@example/dop', { version: badVersion });
+    assert.equal(installRes.ok, false);
+    assert.equal(installRes.reason, 'invalid-version');
+  }
+  assert.equal(execCalls, 0);
+
+  // Poisoned version output from pnpm view is rejected
+  const poisonedView = await runner.checkUpdate('@example/poisoned-version');
+  assert.equal(poisonedView.ok, false);
+  assert.equal(poisonedView.reason, 'invalid-version');
+  assert.equal(poisonedView.latestVersion, null);
+
+  // Valid prerelease/build semver tags pass
+  const okInstall = await runner.installOrUpdate('@example/dop', { version: '2.3.4-alpha.1+build.42' });
+  assert.equal(okInstall.ok, true);
+
+  // Redacts URL basic auth (preserving http://), Bearer tokens, _authToken, and query token
+  const leaked = await runner.checkUpdate('@example/secret-leak');
+  assert.equal(leaked.ok, false);
+  assert.match(leaked.message, /http:\/\/\*\*\*@npm\.corp\.example\/pkg\?token=\*\*\*&a=1/);
+  assert.match(leaked.message, /Bearer \*\*\*/);
+  assert.match(leaked.message, /_authToken=\*\*\*/);
+  for (const secret of ['http-secret', 'query-secret', 'bearer-secret-value', 'npmrc-secret-value']) {
+    assert.equal(leaked.message.includes(secret), false, `expected secret ${secret} to be redacted`);
+  }
+});
+
+test('manager: invalidates lastCheckedVersions on non-lock install failure, preserves on lock, and allows direct cold-start install', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-checked-version-invalidation-');
+  installFakePackage(rootDir, '@example/dop', { version: '1.0.0', bin: { dop: 'bin/dop' } }, { 'bin/dop': 'x' });
+
+  const receivedVersions = [];
+  let nextResult = { ok: false, locked: false, reason: 'install-failed', message: 'yanked' };
+  const manager = createRuntimeDepsManager({
+    rootDir,
+    zone: 'dev',
+    enterpriseConfig: { 'devops-cli': { kind: 'cli', bin: 'dop', package: '@example/dop' } },
+    defaults: {},
+    runner: {
+      checkUpdate: async () => ({ ok: true, reason: null, latestVersion: '2.3.4' }),
+      installOrUpdate: async (_pkg, opts) => {
+        receivedVersions.push(opts?.version ?? null);
+        return nextResult;
+      },
+    },
+    pollIntervalMs: 0,
+  });
+  t.after(() => manager.dispose());
+
+  // Cold-start direct install without prior checkUpdates falls back to @latest (null) and does not trigger version-mismatch
+  nextResult = { ok: true, locked: false, reason: null };
+  const directInstall = await manager.deps.install('devops-cli', { priority: 'high' });
+  assert.equal(directInstall.ok, true);
+  assert.equal(directInstall.reason, null);
+  assert.deepEqual(receivedVersions, [null]);
+
+  // After checkUpdates, file-locked failure keeps the checked target version for retry
+  await manager.checkUpdates({ autoEnqueue: false, forceCheck: true });
+  nextResult = { ok: false, locked: true, reason: 'file-locked', code: 'EBUSY' };
+  const locked = await manager.deps.install('devops-cli', { priority: 'high' });
+  assert.equal(locked.ok, false);
+  assert.equal(locked.locked, true);
+
+  // Retry after lock still pins 2.3.4; non-lock failure invalidates the cached version
+  nextResult = { ok: false, locked: false, reason: 'install-failed', message: '404' };
+  const failed = await manager.deps.install('devops-cli', { priority: 'high' });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.reason, 'install-failed');
+
+  // Subsequent retry without checkUpdates falls back to @latest (null)
+  nextResult = { ok: true, locked: false, reason: null };
+  const recovered = await manager.deps.install('devops-cli', { priority: 'high' });
+  assert.equal(recovered.ok, true);
+  assert.deepEqual(receivedVersions, [null, '2.3.4', '2.3.4', null]);
 });

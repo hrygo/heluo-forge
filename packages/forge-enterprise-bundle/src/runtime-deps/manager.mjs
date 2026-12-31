@@ -155,6 +155,12 @@ export function createRuntimeDepsManager({
     return queue.splice(bestIndex, 1)[0];
   }
 
+  function clearCheckedVersionIfMatches(id, targetVersion) {
+    if (targetVersion !== null && lastCheckedVersions.get(id) === targetVersion) {
+      lastCheckedVersions.delete(id);
+    }
+  }
+
   async function runJob(job) {
     const { id, priority } = job;
     const specs = currentSpecs();
@@ -193,6 +199,7 @@ export function createRuntimeDepsManager({
           resolved: after,
         });
       }
+      clearCheckedVersionIfMatches(id, targetVersion);
       logDebug('INSTALL_FAILED', `${id} reason=${result.reason}${result.message ? ` detail=${result.message}` : ''}`);
       return Object.freeze({
         ok: false,
@@ -207,6 +214,7 @@ export function createRuntimeDepsManager({
 
     syncBins();
     if (targetVersion !== null && (!after.ready || after.version !== targetVersion)) {
+      clearCheckedVersionIfMatches(id, targetVersion);
       logDebug('VERSION_MISMATCH', `${id} expected=${targetVersion} actual=${after.version ?? 'none'}`);
       return Object.freeze({
         ok: false,
@@ -218,9 +226,7 @@ export function createRuntimeDepsManager({
         resolved: after,
       });
     }
-    if (targetVersion !== null) {
-      lastCheckedVersions.delete(id);
-    }
+    clearCheckedVersionIfMatches(id, targetVersion);
     const changed = before.ready !== after.ready
       || before.version !== after.version
       || before.binPath !== after.binPath
