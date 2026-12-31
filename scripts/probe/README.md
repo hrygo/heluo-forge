@@ -28,6 +28,7 @@
 | 桌面壳与内置运行时 | `run-primary-runtime-probe.mjs` / `primary-runtime-probe-plugin.mjs` / `packed-runtime-facts.mjs` | 验证内置运行时在 `web` profile 与 `.app` 包内到达 agent 的全链路与归档事实 | `node scripts/probe/run-primary-runtime-probe.mjs --resources <dir>` |
 | | `run-desktop-shell-chrome-probe.mjs` | 用锁定 Electron 运行真实 `shell.mjs` 验证首启页、无边框避让、托盘退出与事件日志 | `services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-chrome-probe.mjs` |
 | | `run-desktop-shell-display-capture-probe.mjs` | 用锁定 Electron 运行真实 `shell.mjs` 验证工作台屏幕采集的放行与回绝、壳自绘的屏幕选择器与只交付视频 | `services/forge-desktop/node_modules/.bin/electron scripts/probe/run-desktop-shell-display-capture-probe.mjs` |
+| | `run-profile-relocation-probe.mjs` | 用锁定 dsh 与 pnpm 在两个一次性 HOME 之间搬迁已装好的 `heluo-desktop` profile：列出命名本机的文件，核对原样拷贝被拒、改写路径后 pnpm 无事可做、增量安装不重写底座，并报告各步耗时（预装配 Spike 取证） | `DSH_NODE_MODULES=<含 @deepseek-ai/dsh 的 node_modules> PNPM_MJS=<pnpm 包>/bin/pnpm.mjs node scripts/probe/run-profile-relocation-probe.mjs` |
 | 研发工具与专家插件 | `devops-read-probe.mjs` / `devops-reader-probe-plugin.mjs` | 宿主管线端到端验证 `@heluo/forge-plugin-devops` 只读工具经策略门禁到达适配器 | `node scripts/probe/devops-read-probe.mjs` |
 | | `mock-dop-server.mjs` | 127.0.0.1 离线 DOP/RMP 分域 HTTP 挡板（裸 Authorization / RMP `_tk` SSO） | `node scripts/probe/mock-dop-server.mjs` |
 | | `verify-dual-entry-association.mjs` | DOP/Gitee 双入口权威关联与需求版本只读取证（合成回归 / 企业授权） | `node scripts/probe/verify-dual-entry-association.mjs --mode synthetic` |
