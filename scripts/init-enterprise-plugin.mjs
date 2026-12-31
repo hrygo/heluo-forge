@@ -6436,7 +6436,7 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
     for (const tempPath of stagedTempFiles.values()) {
       try { rmSync(tempPath, { force: true }); } catch {}
     }
-    const rollback = movedAside.length === 0
+    const rollback = movedAside.length === 0 && restored.length === 0
       ? { rolledBack: [], rollbackFailures: [] }
       : rollbackMovedAside();
     if (existsSync(backupDir)) {

@@ -8880,6 +8880,63 @@ test('--restore-dsh-state：失败回滚同时删除恢复前不存在的已恢�
   assert.deepEqual(receipt.rollbackFailures, []);
 });
 
+test('--restore-dsh-state：恢复前没有活动文件时失败也会删除已恢复文件并记录回执', async (t) => {
+  const root = tempRoot(t);
+  const dshHome = join(root, 'dsh-home');
+  const storagesDir = join(dshHome, 'storages');
+  mkdirSync(storagesDir, { recursive: true });
+  const makeDoc = (unit, version, label) => `${JSON.stringify({ unit: { name: unit, version }, records: { v: label } }, null, 2)}\n`;
+  const wsV2 = makeDoc('workspace', 2, 'w2');
+  const scV2 = makeDoc('schedule', 2, 's2');
+  const stateVersions = { workspace: 2, schedule: 2 };
+  const files = [
+    { unit: 'workspace', relativePath: 'storages/workspace.json', present: true, bytes: Buffer.byteLength(wsV2), sha256: createHash('sha256').update(wsV2).digest('hex') },
+    { unit: 'schedule', relativePath: 'storages/schedule.json', present: true, bytes: Buffer.byteLength(scV2), sha256: createHash('sha256').update(scV2).digest('hex') },
+  ];
+  const sourceDigest = createHash('sha256').update(JSON.stringify({
+    stateVersions,
+    files: files.map(({ unit, present, bytes, sha256 }) => ({ unit, present, bytes, sha256 })),
+  })).digest('hex');
+  const snapDir = join(dshHome, 'enterprise-archives', 'dsh-state', `snap-20261230T110000000Z-${sourceDigest.slice(0, 12)}`);
+  mkdirSync(join(snapDir, 'storages'), { recursive: true });
+  writeFileSync(join(snapDir, 'storages', 'workspace.json'), wsV2);
+  writeFileSync(join(snapDir, 'storages', 'schedule.json'), scV2);
+  writeFileSync(join(snapDir, 'manifest.json'), `${JSON.stringify({
+    schema: 'heluo-dsh-state-backup/1',
+    createdAt: '2026-12-30T11:00:00.000Z',
+    source: { profile: 'heluo-desktop', appVersion: '0.4.0', stateVersions },
+    target: { dshVersion: DEFAULT_HOST_VERSION },
+    sourceDigest,
+    files,
+  }, null, 2)}\n`);
+  // Both active files are absent before the restore, so movedAside stays empty.
+  rmSync(storagesDir, { recursive: true, force: true });
+
+  const failed = await runInit({
+    argv: ['--restore-dsh-state', snapDir, '--profile', 'heluo-desktop', '--maintenance', '--json'],
+    env: { DSH_HOME: dshHome },
+    home: root,
+    onRestoreStep: (step, context) => {
+      if (step === 'after-restore-file' && context.relativePath === 'storages/workspace.json') {
+        throw Object.assign(new Error('disk error'), { code: 'EIO' });
+      }
+    },
+  });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.result.error.code, 'DSH_STATE_RESTORE_FAILED');
+  assert.equal(failed.result.error.next, '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。');
+  assert.equal(existsSync(join(storagesDir, 'workspace.json')), false);
+  assert.equal(existsSync(join(storagesDir, 'schedule.json')), false);
+  assert.deepEqual(readdirSync(storagesDir), []);
+  const receipt = JSON.parse(readFileSync(join(failed.result.backup, 'restore-receipt.json'), 'utf8'));
+  assert.equal(receipt.status, 'failed');
+  assert.deepEqual(receipt.movedAside, []);
+  assert.deepEqual(receipt.restored, ['storages/workspace.json']);
+  assert.deepEqual(receipt.rolledBack, ['storages/workspace.json']);
+  assert.deepEqual(receipt.rollbackFailures, []);
+  assert.equal(receipt.error, 'EIO');
+});
+
 test('--restore-dsh-state：快照校验拒绝摘要篡改、路径越界、符号链接、absent 不一致与不可读文件', async (t) => {
   const root = tempRoot(t);
   const dshHome = join(root, 'dsh-home');

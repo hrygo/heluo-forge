@@ -478,6 +478,44 @@ test('mid-restore failure also removes snapshot files that did not exist before 
   );
 });
 
+test('failure rollback also runs when no active file had to be moved aside', (t) => {
+  const dshHome = makeTempDir(t);
+  writeStorageDoc(dshHome, 'workspace', 2, { id: 'pre-ws' });
+  writeStorageDoc(dshHome, 'schedule', 2, { id: 'pre-sc' });
+  const snap = ensureUpgradeState({ dshHome, targetDshVersion: '0.4.0-rc.2', appVersion: '0.4.0' });
+  assert.equal(snap.status, 'created');
+  // Active state files are absent before the restore, so movedAside stays empty.
+  rmSync(join(dshHome, 'storages'), { recursive: true, force: true });
+
+  assert.throws(
+    () => restoreSnapshot({
+      dshHome,
+      snapshotDir: snap.snapshotDir,
+      targetDshVersion: '0.4.0-rc.2',
+      onRestoreStep: (step, context) => {
+        if (step === 'after-restore-file' && context.relativePath === 'storages/workspace.json') {
+          throw Object.assign(new Error('disk error'), { code: 'EIO' });
+        }
+      },
+    }),
+    (error) => {
+      assert.ok(error instanceof ShellError);
+      assert.equal(error.code, 'UPGRADE_STATE_RESTORE_FAILED');
+      assert.equal(error.details.rollback, 'completed');
+      assert.equal(existsSync(join(dshHome, 'storages', 'workspace.json')), false);
+      assert.equal(existsSync(join(dshHome, 'storages', 'schedule.json')), false);
+      const receipt = JSON.parse(readFileSync(join(error.details.backup, 'restore-receipt.json'), 'utf8'));
+      assert.equal(receipt.status, 'failed');
+      assert.deepEqual(receipt.movedAside, []);
+      assert.deepEqual(receipt.restored, ['storages/workspace.json']);
+      assert.deepEqual(receipt.rolledBack, ['storages/workspace.json']);
+      assert.deepEqual(receipt.rollbackFailures, []);
+      assert.equal(receipt.error, 'EIO');
+      return true;
+    },
+  );
+});
+
 test('unreadable DSH_HOME is classified as UPGRADE_STATE_UNREADABLE instead of raw EACCES', (t) => {
   if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
     t.skip('POSIX non-root permissions are required');
