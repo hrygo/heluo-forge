@@ -114,8 +114,9 @@ export function plainTextToComposeHtml(text: string): string {
       if (block.startsWith('---------- ')) {
         return `<blockquote class="ReferenceQuote">${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</blockquote>`;
       }
-      if (block.startsWith('-- \n')) {
-        return `<div data-mail-block="signature"><hr /><p>${escapeHtmlBasic(block.slice(4)).replaceAll('\n', '<br />')}</p></div>`;
+      if (/^--[ \t]*\n/u.test(block)) {
+        const sigBody = block.replace(/^--[ \t]*\n/u, '');
+        return `<div data-mail-block="signature"><hr /><p>${escapeHtmlBasic(sigBody).replaceAll('\n', '<br />')}</p></div>`;
       }
       return `<p>${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</p>`;
     })
@@ -134,6 +135,16 @@ export function composeHtmlToPlainText(html: string): string {
         const el = node as HTMLElement;
         const tag = el.tagName.toLowerCase();
         if (tag === 'script' || tag === 'style') return '';
+        if (el.getAttribute?.('data-mail-block') === 'signature') {
+          const sigParts = Array.from(el.childNodes)
+            .filter((child) => !(child.nodeType === 1 && (child as HTMLElement).tagName.toLowerCase() === 'hr'))
+            .map(walk)
+            .join('')
+            .replace(/[ \t]+\n/gu, '\n')
+            .replace(/\n{3,}/gu, '\n\n')
+            .trim();
+          return sigParts ? '\n\n-- \n' + sigParts + '\n' : '';
+        }
         if (tag === 'br') return '\n';
         if (tag === 'hr') return '\n---\n';
         const inner = Array.from(el.childNodes).map(walk).join('');
@@ -143,7 +154,9 @@ export function composeHtmlToPlainText(html: string): string {
         return inner;
       };
       return walk(doc.body)
-        .replace(/[ \t]+\n/gu, '\n')
+        .split('\n')
+        .map((line) => (line === '-- ' ? line : line.replace(/[ \t]+$/u, '')))
+        .join('\n')
         .replace(/\n{3,}/gu, '\n\n')
         .trim();
     } catch {

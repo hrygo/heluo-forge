@@ -953,9 +953,13 @@ export function installPreviewFetchMock(): void {
       const id = String(body.templateId ?? '');
       const custom = customTemplates.find((t) => t.id === id);
       if (custom) {
+        const ctx = (body.context && typeof body.context === 'object') ? body.context as Record<string, unknown> : {};
         const expanded = custom.bodyTemplate
-          .replace(/\{\{\s*date\s*\}\}/gu, '2026-12-29')
-          .replace(/\{\{\s*sender\s*\}\}/gu, DEMO_EMAIL);
+          .replace(/\{\{\s*(date|日期|sender|发件人|subject|主题)\s*\}\}/gu, (_m, k) => {
+            if (k === 'date' || k === '日期') return String(ctx.date ?? '2026-12-29');
+            if (k === 'sender' || k === '发件人') return String(ctx.sender ?? DEMO_EMAIL);
+            return String(ctx.subject ?? '');
+          });
         return jsonRes({
           templateId: custom.id,
           source: 'custom',
@@ -963,11 +967,15 @@ export function installPreviewFetchMock(): void {
           text: body.includeSignature ? `${expanded}\n\n-- \n${settings.signatureText}` : expanded,
         });
       }
+      const rawBody = String(body.text ?? '').replace(/(?:^(?:[ \t]*\r?\n)*|(?:\r?\n){2})--[ \t]*\r?\n[\s\S]*$/u, '').trim();
+      const assembled = `您好：\n\n${rawBody || '请查收相关工作事项。'}\n\n如有疑问请随时沟通，谢谢。`;
       return jsonRes({
         templateId: id,
         source: 'builtin',
         subjectPrefix: '',
-        text: `您好：\n\n${String(body.text ?? '').trim() || '请查收相关工作事项。'}\n\n如有疑问请随时沟通，谢谢。${body.includeSignature ? `\n\n-- \n${settings.signatureText}` : ''}`,
+        replaceText: body.includeSignature ? `${assembled}\n\n-- \n${settings.signatureText}` : assembled,
+        insertText: rawBody || '请查收相关工作事项。',
+        text: body.includeSignature ? `${assembled}\n\n-- \n${settings.signatureText}` : assembled,
       });
     }
     const tplMatch = /^\/templates\/([^/]+)$/u.exec(path);

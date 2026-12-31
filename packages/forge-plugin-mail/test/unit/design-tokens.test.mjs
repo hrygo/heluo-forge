@@ -221,9 +221,11 @@ test('bundled client CSS pairs -webkit-backdrop-filter and keeps L3 elevation + 
   const workbenchCss = readFileSync(join(CSS_DIR, 'workbench.css'), 'utf8');
   const layoutCss = readFileSync(join(CSS_DIR, 'layout.css'), 'utf8');
   const overlaysCss = readFileSync(join(CSS_DIR, 'overlays.css'), 'utf8');
-  assert.match(listReaderCss, /\.fmail-lightbox-modal\s*\{[^}]*--dsw-elevation-prominent/u);
+  const composeCss = readFileSync(join(CSS_DIR, 'compose.css'), 'utf8');
+  assert.match(composeCss, /\.fmail-root\s+\.fmail-modal\.fmail-tpl-gallery-modal\s*\{/u, 'template gallery modal width must outrank base .fmail-root .fmail-modal');
+  assert.match(listReaderCss, /\.fmail-root\s+\.fmail-modal\.fmail-lightbox-modal\s*\{[^}]*--dsw-elevation-prominent/u);
   assert.doesNotMatch(listReaderCss, /max-height:\s*620px/u);
-  assert.match(workbenchCss, /\.fmail-search-modal\s*\{[^}]*--dsw-elevation-prominent/u);
+  assert.match(workbenchCss, /\.fmail-root\s+\.fmail-modal\.fmail-search-modal\s*\{[^}]*--dsw-elevation-prominent/u);
   assert.match(layoutCss, /\.fmail-toast\s*\{[^}]*margin-inline:\s*auto/u);
   assert.match(workbenchCss, /\.fmail-global-toast\s*\{[^}]*margin-inline:\s*auto/u);
   assert.match(overlaysCss, /\.fmail-job-progress\s*\{[^}]*transform-origin:\s*left/u);

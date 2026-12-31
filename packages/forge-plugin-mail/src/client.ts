@@ -48,6 +48,7 @@ import {
   registerMailShortcuts,
   type HostShortcutsService,
 } from './ui/native-shortcuts.ts';
+import { purgeMailBrowserStorage } from './ui/storage-hygiene.ts';
 import { createMailReferenceTriggerSource, MAIL_TRIGGER_SOURCE_NAME } from './ui/native-triggers.ts';
 import {
   MAIL_USER_TEXT_RULE_ID,
@@ -224,12 +225,16 @@ export function createMailStore(
   }
 
   let bootstrapInFlight: Promise<BootstrapSnapshot | null> | null = null;
+  let bootstrapSeq = 0;
+  let inputDockMountCount = 0;
 
   function applyApiErrorState(code: string, details?: Record<string, unknown>) {
     if (code === 'IAM_DENIED') {
       fallbackHandoffStore.clear();
+      purgeMailBrowserStorage(null);
       emit({
         iamDenied: true,
+        statusMessage: '',
         ...emptySessionState,
         pendingNavigation: null,
         quickOverlayOpen: false,
@@ -281,6 +286,7 @@ export function createMailStore(
       const reason = typeof details?.reason === 'string' ? details.reason : null;
       if (reason === 'account-mismatch' || reason === 'email-unmapped' || reason === 'config-missing') {
         fallbackHandoffStore.clear();
+        purgeMailBrowserStorage(null);
       }
       if (
         reason === 'account-mismatch'
@@ -288,6 +294,7 @@ export function createMailStore(
         || reason === 'config-missing'
       ) {
         emit({
+          statusMessage: '',
           ...emptySessionState,
           pendingNavigation: null,
           quickOverlayOpen: false,
@@ -420,18 +427,24 @@ export function createMailStore(
     return { ok: true, status: response.status, data: parsed as T };
   }
 
-  async function refreshBootstrap(): Promise<BootstrapSnapshot | null> {
-    if (bootstrapInFlight) return bootstrapInFlight;
+  async function refreshBootstrap(options?: { force?: boolean }): Promise<BootstrapSnapshot | null> {
+    if (bootstrapInFlight && !options?.force) return bootstrapInFlight;
+    const seq = ++bootstrapSeq;
     const run = (async (): Promise<BootstrapSnapshot | null> => {
       const prevAccountId = snapshot.bootstrap?.account?.accountId ?? null;
       const res = await apiFetch<BootstrapSnapshot>('/bootstrap');
+      if (seq !== bootstrapSeq) return null;
       if (!res.ok) {
         emit({ initialized: true });
         return null;
       }
       const nextAccess = resolveMailAccess({ iamDenied: false, bootstrap: res.data });
       const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
-      if (!nextAccess.canBrowseLocal || accountChanged) fallbackHandoffStore.clear();
+      if (!nextAccess.canBrowseLocal || accountChanged) {
+        fallbackHandoffStore.clear();
+        if (accountChanged) purgeMailBrowserStorage(prevAccountId);
+        if (!nextAccess.canBrowseLocal) purgeMailBrowserStorage(null);
+      }
       const nextPatch: Partial<MailStoreSnapshot> = {
         initialized: true,
         iamDenied: false,
@@ -484,11 +497,15 @@ export function createMailStore(
         await refreshBootstrap();
         return;
       }
+      if (isHardUnavailable) {
+        fallbackHandoffStore.clear();
+        purgeMailBrowserStorage(null);
+      }
       emit({
         ...(isHardUnavailable
           ? {
-            linkedContext: null,
-            rightPaneTarget: null,
+            statusMessage: '',
+            ...emptySessionState,
             pendingNavigation: null,
             quickOverlayOpen: false,
             priorityUnreadCount: 0,
@@ -717,7 +734,8 @@ export function createMailStore(
       if (Boolean(snapshot.globalToastMounted) !== next) emit({ globalToastMounted: next });
     },
     setInputDockMounted(mounted) {
-      const next = Boolean(mounted);
+      inputDockMountCount = Math.max(0, inputDockMountCount + (mounted ? 1 : -1));
+      const next = inputDockMountCount > 0;
       if (Boolean(snapshot.inputDockMounted) !== next) emit({ inputDockMounted: next });
     },
     setHandoffGuidance(guidance, sessionId) {
@@ -1369,8 +1387,10 @@ export function apply(ctx: SlotContext): void {
         return blocks.map((b) => {
           if (typeof b === 'string') return b;
           if (!b || typeof b !== 'object') return '';
-          const rec = b as { type?: string; text?: string; content?: unknown };
-          if (typeof rec.text === 'string') return rec.text;
+          const rec = b as { type?: string; kind?: string; text?: string; content?: unknown };
+          if (typeof rec.text === 'string' && (!rec.kind || rec.kind === 'text') && (!rec.type || rec.type === 'text')) {
+            return rec.text;
+          }
           if (Array.isArray(rec.content)) return extractBlocksText(rec.content);
           return '';
         }).filter(Boolean).join('\n').trim();
@@ -1380,20 +1400,37 @@ export function apply(ctx: SlotContext): void {
         if (typeof val === 'string') return val.includes('forge-mail:');
         if (Array.isArray(val)) return val.some(hasMailToolInValue);
         if (typeof val !== 'object') return false;
-        const r = val as { name?: unknown; toolName?: unknown; toolCalls?: unknown; blocks?: unknown; content?: unknown; text?: unknown };
+        const r = val as {
+          name?: unknown;
+          toolName?: unknown;
+          toolCalls?: unknown;
+          subCalls?: unknown;
+          root?: unknown;
+          blocks?: unknown;
+          content?: unknown;
+          text?: unknown;
+          data?: unknown;
+        };
         const t = r.toolName ?? r.name;
         if (typeof t === 'string' && (MAIL_TOOL_NAMES as readonly string[]).includes(t)) return true;
-        return hasMailToolInValue(r.toolCalls) || hasMailToolInValue(r.blocks) || hasMailToolInValue(r.content) || hasMailToolInValue(r.text);
+        return hasMailToolInValue(r.toolCalls)
+          || hasMailToolInValue(r.subCalls)
+          || hasMailToolInValue(r.root)
+          || hasMailToolInValue(r.blocks)
+          || hasMailToolInValue(r.content)
+          || hasMailToolInValue(r.text)
+          || hasMailToolInValue(r.data);
       };
 
-      const mailTurns = new Set<number>();
-      let targetTurn: number | null = null;
+      const mailTurns = new Set<number | string>();
+      let targetTurn: number | string | null = null;
       let foundText = '';
       let sawMailTool = false;
 
       for (const node of rawItems) {
         if (!node || typeof node !== 'object') continue;
         const rec = node as {
+          turn?: unknown;
           location?: { turn?: unknown };
           data?: {
             turn?: unknown;
@@ -1415,9 +1452,8 @@ export function apply(ctx: SlotContext): void {
           content?: unknown;
           text?: string;
         };
-        const turnNum = typeof rec.data?.turn === 'number'
-          ? rec.data.turn
-          : (typeof rec.location?.turn === 'number' ? rec.location.turn : null);
+        const rawTurn = rec.data?.turn ?? rec.location?.turn ?? rec.turn;
+        const turnNum = typeof rawTurn === 'number' || typeof rawTurn === 'string' ? rawTurn : null;
         if (turnNum !== null && (hasMailToolInValue(rec) || hasMailToolInValue(rec.data))) {
           mailTurns.add(turnNum);
         }
@@ -2213,7 +2249,7 @@ export function apply(ctx: SlotContext): void {
     );
   }
 
-  function ToolViewEntry(props: { block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> }; phase?: string }) {
+  function ToolViewEntry(props: { block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> }; phase?: string; sessionId?: string }) {
     const [tailReady, setTailReady] = React.useState(currentChatTurnTailReady);
     React.useEffect(() => {
       const listener = () => setTailReady(currentChatTurnTailReady);
@@ -2231,6 +2267,7 @@ export function apply(ctx: SlotContext): void {
         block: props?.block,
         phase: props?.phase,
         showLoginButton: !tailReady,
+        sessionId: props?.sessionId,
       }),
     );
   }
@@ -2352,6 +2389,7 @@ export function apply(ctx: SlotContext): void {
       injectSlot('tool.call.toolview', () => ctx.slots!.register({
         name: 'tool.call.toolview',
         key: toolName,
+        inject: (sessionId: string) => ({ sessionId }),
       }, ToolViewEntry), true);
     }
 

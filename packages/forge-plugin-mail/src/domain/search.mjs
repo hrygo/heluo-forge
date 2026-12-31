@@ -16,7 +16,8 @@ const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2']);
 const VALID_DIRECTIONS = new Set(['inbound', 'outbound']);
 const VALID_TRIAGE = new Set(['open', 'done', 'snoozed', 'archived']);
 const VALID_SORTS = new Set(['recent', 'relevance']);
-const OPERATOR_TOKEN_RE = /\b(from|has|is|p|priority|dir|after|before):([^\s]+)/giu;
+const OPERATOR_TOKEN_RE = /(?:^|(?<=\s))(from|has|is|p|priority|dir|after|before|发件人|重要度|方向|日期后|日期前)[:：]([^\s]+)/giu;
+const STANDALONE_CN_OPERATOR_RE = /(?:^|(?<=\s))(含附件|未读)(?=\s|$)/gu;
 const PRIORITY_OPERATOR_MAP = new Map([
   ['0', 'P0'],
   ['P0', 'P0'],
@@ -49,10 +50,15 @@ export function normalizeSearchText(raw) {
 export function parseSearchOperators(rawQuery) {
   const normalized = normalizeSearchText(rawQuery);
   const ops = {};
-  const residual = normalized.replace(OPERATOR_TOKEN_RE, (full, rawKey, rawVal) => {
+  const withoutStandalone = normalized.replace(STANDALONE_CN_OPERATOR_RE, (_full, token) => {
+    if (token === '含附件') { ops.hasAttachment = true; return ' '; }
+    if (token === '未读') { ops.unreadOnly = true; return ' '; }
+    return token;
+  });
+  const residual = withoutStandalone.replace(OPERATOR_TOKEN_RE, (full, rawKey, rawVal) => {
     const key = rawKey.toLowerCase();
     const val = rawVal.trim();
-    if (key === 'from' && val) {
+    if ((key === 'from' || key === '发件人') && val) {
       ops.sender = val.toLowerCase();
       return ' ';
     }
@@ -65,20 +71,20 @@ export function parseSearchOperators(rawQuery) {
       if (lower === 'unread') { ops.unreadOnly = true; return ' '; }
       if (lower === 'read') { ops.unreadOnly = false; return ' '; }
     }
-    if (key === 'p' || key === 'priority') {
+    if (key === 'p' || key === 'priority' || key === '重要度') {
       const mapped = PRIORITY_OPERATOR_MAP.get(val.toUpperCase()) ?? PRIORITY_OPERATOR_MAP.get(val);
       if (mapped) { ops.priority = mapped; return ' '; }
     }
-    if (key === 'dir') {
+    if (key === 'dir' || key === '方向') {
       const lower = val.toLowerCase();
-      if (lower === 'in' || lower === 'inbound') { ops.direction = 'inbound'; return ' '; }
-      if (lower === 'out' || lower === 'outbound') { ops.direction = 'outbound'; return ' '; }
+      if (lower === 'in' || lower === 'inbound' || lower === '来信' || lower === '收件' || lower === '收信') { ops.direction = 'inbound'; return ' '; }
+      if (lower === 'out' || lower === 'outbound' || lower === '已发送' || lower === '发件' || lower === '发信') { ops.direction = 'outbound'; return ' '; }
     }
-    if (key === 'after' && isValidCalendarDate(val)) {
+    if ((key === 'after' || key === '日期后') && isValidCalendarDate(val)) {
       ops.since = val;
       return ' ';
     }
-    if (key === 'before' && isValidCalendarDate(val)) {
+    if ((key === 'before' || key === '日期前') && isValidCalendarDate(val)) {
       ops.until = val;
       return ' ';
     }

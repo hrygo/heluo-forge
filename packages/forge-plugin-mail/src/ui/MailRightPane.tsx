@@ -3,6 +3,7 @@ import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
 import { EmptyReaderIllustration, IconMail, IconPaperclip, IconSend, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
+import { decodeHtmlEntities } from './text-utils.ts';
 import {
   resolveMailAccess,
   selectRightPaneTarget,
@@ -61,16 +62,13 @@ function formatByteSize(bytes: number): string {
 
 function bodyTextOf(detail: MailDetail): string {
   if (detail.bodyView.kind === 'text') return detail.bodyView.text || '（无正文内容）';
-  return detail.bodyView.sanitizedHtml
+  const stripped = detail.bodyView.sanitizedHtml
     .replace(/<style[\s\S]*?<\/style>/giu, ' ')
     .replace(/<script[\s\S]*?<\/script>/giu, ' ')
     .replace(/<br\s*\/?>/giu, '\n')
     .replace(/<\/(?:p|div|li|tr|h[1-6])>/giu, '\n')
-    .replace(/<[^>]+>/gu, '')
-    .replace(/&nbsp;/gu, ' ')
-    .replace(/&lt;/gu, '<')
-    .replace(/&gt;/gu, '>')
-    .replace(/&amp;/gu, '&')
+    .replace(/<[^>]+>/gu, '');
+  return decodeHtmlEntities(stripped)
     .replace(/\n{3,}/gu, '\n\n')
     .trim() || '（无正文内容）';
 }

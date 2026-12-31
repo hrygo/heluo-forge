@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconClock } from './icons.tsx';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import {
   resolveMailAccess,
   type BriefingScheduleSnapshot,
@@ -74,6 +75,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
   const [active, setActive] = React.useState(true);
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
+  const confirmDelete = useInlineConfirm<'delete'>(6000);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
@@ -411,15 +413,40 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
                   {busy ? '保存中…' : (task ? '保存计划' : '创建计划')}
                 </button>
                 {task ? (
-                  <button
-                    type="button"
-                    className="fmail-btn fmail-btn-compact"
-                    data-variant="danger"
-                    disabled={busy}
-                    onClick={() => void handleDelete()}
-                  >
-                    删除计划
-                  </button>
+                  confirmDelete.isArmed('delete') ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="danger"
+                        disabled={busy}
+                        onClick={() => {
+                          confirmDelete.disarm();
+                          void handleDelete();
+                        }}
+                      >
+                        确认删除
+                      </button>
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        disabled={busy}
+                        onClick={() => confirmDelete.disarm()}
+                      >
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="danger"
+                      disabled={busy}
+                      onClick={() => confirmDelete.arm('delete')}
+                    >
+                      删除计划
+                    </button>
+                  )
                 ) : (
                   <button
                     type="button"

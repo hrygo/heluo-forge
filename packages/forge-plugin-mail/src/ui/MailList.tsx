@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
-import { isImeEvent } from '@heluo/forge-ui/runtime';
+import { isImeEvent, useEscapeLayer } from '@heluo/forge-ui/runtime';
 import { EmptyMailboxIllustration, IconMailRead, IconMailUnread, IconPaperclip } from './icons.tsx';
 import { buildMailMessageMenuActions, type MailMenuAction } from './native-context-menu.ts';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
@@ -138,6 +138,19 @@ export function MailList({
   } | null>(null);
 
   const fallbackMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const fallbackTriggerRef = React.useRef<HTMLElement | null>(null);
+
+  useEscapeLayer(
+    Boolean(fallbackMenu),
+    () => {
+      setFallbackMenu(null);
+      const trigger = fallbackTriggerRef.current;
+      fallbackTriggerRef.current = null;
+      if (trigger?.isConnected) trigger.focus();
+      return true;
+    },
+    { priority: 35 },
+  );
 
   React.useEffect(() => {
     if (!fallbackMenu || typeof document === 'undefined') return undefined;
@@ -149,25 +162,25 @@ export function MailList({
       : null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeEvent(event)) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setFallbackMenu(null);
-        return;
-      }
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
         const itemsEls = Array.from(fallbackMenuRef.current?.querySelectorAll?.('[role="menuitem"]') ?? []) as HTMLElement[];
         if (itemsEls.length === 0) return;
         event.preventDefault();
         const curIdx = itemsEls.findIndex((el) => el === document.activeElement);
-        const nextIdx = event.key === 'ArrowDown'
-          ? (curIdx < 0 ? 0 : (curIdx + 1) % itemsEls.length)
-          : (curIdx <= 0 ? itemsEls.length - 1 : curIdx - 1);
+        const nextIdx = event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? itemsEls.length - 1
+            : event.key === 'ArrowDown'
+              ? (curIdx < 0 ? 0 : (curIdx + 1) % itemsEls.length)
+              : (curIdx <= 0 ? itemsEls.length - 1 : curIdx - 1);
         itemsEls[nextIdx]?.focus?.();
       }
     };
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as { closest?: (sel: string) => Element | null } | null;
       if (target && typeof target.closest === 'function' && target.closest('.fmail-context-menu')) return;
+      fallbackTriggerRef.current = null;
       setFallbackMenu(null);
     };
     document.addEventListener('keydown', onKeyDown, true);
@@ -182,6 +195,9 @@ export function MailList({
   }, [fallbackMenu]);
 
   const openItemContextMenu = React.useCallback((item: MailListItem, point: { x: number; y: number }) => {
+    if (typeof document !== 'undefined' && typeof HTMLElement === 'function' && document.activeElement instanceof HTMLElement) {
+      fallbackTriggerRef.current = document.activeElement;
+    }
     if (store?.openMessageContextMenu?.(item, point)) {
       setFallbackMenu(null);
       return;

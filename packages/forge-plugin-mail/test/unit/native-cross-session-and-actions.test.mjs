@@ -596,3 +596,107 @@ test('Commit A regression: claimSessionHandoff atomically populates guidance, li
   assert.equal(toggledSids[0], 'sid-seed');
   assert.equal(store.getSnapshot().rightPaneTargetBySession['sid-seed']?.messageId, 'm-seed-1');
 });
+
+test('Round 2: tool.call.toolview injects sessionId, resolveAssistantTurnText excludes reasoning CoT and checks nested data.root/subCalls/turn', async () => {
+  const { react } = fakeReact();
+  const toolRegs = [];
+  let utilityComp = null;
+  let cleanup = null;
+
+  const mod = loadClient(react, async (url) => {
+    const p = String(url).replace(/^\/mail\/v1/u, '');
+    if (p === '/availability') return { ok: true, status: 200, text: async () => JSON.stringify({ visible: true, reachable: true }) };
+    if (p === '/bootstrap') return { ok: true, status: 200, text: async () => JSON.stringify(makeConnectedBootstrap()) };
+    return { ok: false, status: 404, text: async () => '{}' };
+  });
+
+  mod.apply({
+    effect(cb) { cleanup = cb(); return cleanup; },
+    inject(names, cb) {
+      if (names.includes('uiConversation')) {
+        return cb({
+          uiConversation: {
+            events: { register: () => () => {} },
+            binding: () => ({
+              target: () => ({
+                getSnapshot: () => [
+                  {
+                    turn: 11,
+                    data: {
+                      root: {
+                        subCalls: [{ name: 'forge_mail_search' }],
+                      },
+                    },
+                  },
+                  {
+                    turn: 11,
+                    closing: {
+                      finalNode: { messageId: 'msg-r2-cot' },
+                      blocks: [
+                        { kind: 'reasoning', type: 'text', text: '内部思考链不应写入草稿。' },
+                        { type: 'reasoning', text: '另一个思考块。' },
+                        { kind: 'text', type: 'text', text: '这是正式对外答复建议。' },
+                      ],
+                    },
+                  },
+                ],
+              }),
+            }),
+          },
+        });
+      }
+      return undefined;
+    },
+    slots: {
+      inject: (_n, cb) => cb(),
+      register(opts, comp) {
+        if (opts.name === 'tool.call.toolview') toolRegs.push({ opts, comp });
+        if (opts.name === 'conversation.session.header.utilities') utilityComp = comp;
+        return () => {};
+      },
+    },
+  });
+  await flush();
+
+  assert.ok(toolRegs.length >= 7);
+  for (const reg of toolRegs) {
+    assert.equal(typeof reg.opts.inject, 'function', `toolview ${reg.opts.key} must inject sessionId`);
+    assert.deepEqual(JSON.parse(JSON.stringify(reg.opts.inject('sid-tv-9'))), { sessionId: 'sid-tv-9' });
+  }
+
+  const tvEntry = toolRegs.find((r) => r.opts.key === 'forge_mail_read_context').comp;
+  const tvTree = tvEntry({
+    sessionId: 'sid-tv-9',
+    phase: 'result',
+    block: { meta: { kind: 'mail-context', messageId: 'm-tv-1', folderId: 'inbox', subject: '跨会话卡片' } },
+  });
+  assert.equal(tvTree.children[0].props.sessionId, 'sid-tv-9');
+
+  const opened = [];
+  const cardStore = {
+    getSnapshot: () => ({ initialized: true, iamDenied: false, offline: false, bootstrap: makeConnectedBootstrap(), statusMessage: '' }),
+    subscribe: () => () => {},
+    getActiveSessionId: () => 'sid-wrong-active',
+    openRightPane: (target, sid) => { opened.push({ target, sid }); return true; },
+  };
+  const cardTree = mod.MailToolViewCard({
+    store: cardStore,
+    phase: 'result',
+    sessionId: 'sid-tv-9',
+    block: { meta: { kind: 'mail-context', messageId: 'm-tv-1', folderId: 'inbox', subject: '跨会话卡片' } },
+  });
+  const renderedCard = typeof cardTree?.type === 'function' ? cardTree.type(cardTree.props) : cardTree;
+  const viewBtn = findButtons(renderedCard).find((b) => collectText(b).includes('查看原邮件'));
+  assert.ok(viewBtn);
+  viewBtn.props.onClick();
+  assert.equal(opened[0]?.sid, 'sid-tv-9', 'card button must route to its own sessionId, not activeSessionId');
+
+  const store = utilityComp({ sessionId: 'sid-x' }).children[0].props.store;
+  const turn = store.resolveAssistantTurnText('sid-x', 'msg-r2-cot');
+  assert.equal(turn.isMailRelated, true);
+  assert.equal(turn.text, '这是正式对外答复建议。');
+  assert.equal(turn.text.includes('内部思考链'), false);
+  assert.equal(turn.text.includes('另一个思考块'), false);
+
+  cleanup?.();
+});

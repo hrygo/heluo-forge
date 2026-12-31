@@ -200,12 +200,22 @@ test('enterprise patterns satisfy S1-S6 contracts, honest counts, C3 confirmer, 
   );
   assert.match(batchHtml, /已选 4 封/);
 
-  // QuickOverlay three-tier budget calculator.
+  // QuickOverlay three-tier budget calculator & dialog aria-labelledby pairing.
   assert.equal(Patterns.resolveQuickOverlayLayout(760, 1).tier, 'normal');
   assert.equal(Patterns.resolveQuickOverlayLayout(600, 2).tier, 'compact');
   assert.equal(Patterns.resolveQuickOverlayLayout(600, 2).bannerBudget, 1);
   assert.equal(Patterns.resolveQuickOverlayLayout(420, 2).tier, 'minimal');
   assert.equal(Patterns.resolveQuickOverlayLayout(420, 2).bannerBudget, 0);
+  const drawerHtml = renderToHtml(
+    React.createElement(Patterns.SideDrawer, { open: true, title: '详情抽屉', onClose: () => {} }, '内容'),
+  );
+  const drawerLabelId = /aria-labelledby="([^"]+)"/.exec(drawerHtml)?.[1];
+  assert.ok(drawerLabelId && drawerHtml.includes(`<strong id="${drawerLabelId}">详情抽屉</strong>`));
+  const quickHtml = renderToHtml(
+    React.createElement(Patterns.QuickOverlay, { open: true, title: '邮件速览', onClose: () => {} }, '列表'),
+  );
+  const quickLabelId = /aria-labelledby="([^"]+)"/.exec(quickHtml)?.[1];
+  assert.ok(quickLabelId && quickHtml.includes(`<strong id="${quickLabelId}">邮件速览</strong>`));
 
   // AvatarBadge deterministic 6-hue mapping & root barrel re-exports.
   const avatarHtml = renderToHtml(React.createElement(Patterns.AvatarBadge, { name: '小原', seed: 'xy-1', size: 28 }));

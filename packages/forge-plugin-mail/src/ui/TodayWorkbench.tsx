@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge, WorkspaceState } from '@heluo/forge-ui/patterns';
 import { formatPriorityLabel } from './priority-labels.ts';
+import { decodeHtmlEntities } from './text-utils.ts';
 import {
   EmptyTodayIllustration,
   IconAlertTriangle,
@@ -206,15 +207,12 @@ function extractMailExcerpt(msg: MailDetail | null | undefined): string {
   if (msg.bodyView?.kind === 'text') {
     raw = msg.bodyView.text ?? '';
   } else if (msg.bodyView?.kind === 'html') {
-    raw = (msg.bodyView.sanitizedHtml ?? '')
-      .replace(/<style[\s\S]*?<\/style>/giu, ' ')
-      .replace(/<script[\s\S]*?<\/script>/giu, ' ')
-      .replace(/<[^>]+>/gu, ' ')
-      .replaceAll('&nbsp;', ' ')
-      .replaceAll('&amp;', '&')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"');
+    raw = decodeHtmlEntities(
+      (msg.bodyView.sanitizedHtml ?? '')
+        .replace(/<style[\s\S]*?<\/style>/giu, ' ')
+        .replace(/<script[\s\S]*?<\/script>/giu, ' ')
+        .replace(/<[^>]+>/gu, ' '),
+    );
   }
   const normalized = raw.replace(/\s+/gu, ' ').trim();
   return normalized.slice(0, 360);

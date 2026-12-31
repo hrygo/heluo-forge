@@ -31,10 +31,11 @@ import {
 } from './icons.tsx';
 import { RecipientPicker, type RecipientPickerHandle } from './RecipientPicker.tsx';
 import { evaluateDraftWarnings } from '../domain/draft-warnings.mjs';
+import { buildDraftBackupKey } from './storage-hygiene.ts';
 import {
   applySignatureToHtml,
   applySignatureToText,
-  SIGNATURE_DELIMITER,
+  findSignatureMarkerInText,
   stripSignatureFromHtml,
   stripSignatureFromText,
 } from '../domain/signature.mjs';
@@ -78,17 +79,16 @@ interface ComposeFields {
 
 const AUTOSAVE_IDLE_MS = 1000;
 const MAX_DRAFT_BYTES = 262_144;
-const DRAFT_BACKUP_PREFIX = 'fmail_draft_backup:';
 
 interface DraftBackupPayload extends ComposeFields {
   savedAt: string;
 }
 
-function readDraftBackup(draftId: string): DraftBackupPayload | null {
-  if (!draftId) return null;
+function readDraftBackup(backupKey: string): DraftBackupPayload | null {
+  if (!backupKey) return null;
   try {
     if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(`${DRAFT_BACKUP_PREFIX}${draftId}`);
+    const raw = sessionStorage.getItem(backupKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<DraftBackupPayload>;
     if (!Array.isArray(parsed.to) || !Array.isArray(parsed.cc) || !Array.isArray(parsed.bcc)) return null;
@@ -106,22 +106,22 @@ function readDraftBackup(draftId: string): DraftBackupPayload | null {
   }
 }
 
-function writeDraftBackup(draftId: string, fields: ComposeFields): void {
-  if (!draftId) return;
+function writeDraftBackup(backupKey: string, fields: ComposeFields): void {
+  if (!backupKey) return;
   try {
     if (typeof sessionStorage === 'undefined') return;
     const payload: DraftBackupPayload = { ...fields, savedAt: new Date().toISOString() };
-    sessionStorage.setItem(`${DRAFT_BACKUP_PREFIX}${draftId}`, JSON.stringify(payload));
+    sessionStorage.setItem(backupKey, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or restricted test environments.
   }
 }
 
-function clearDraftBackup(draftId: string): void {
-  if (!draftId) return;
+function clearDraftBackup(backupKey: string): void {
+  if (!backupKey) return;
   try {
     if (typeof sessionStorage === 'undefined') return;
-    sessionStorage.removeItem(`${DRAFT_BACKUP_PREFIX}${draftId}`);
+    sessionStorage.removeItem(backupKey);
   } catch {
     // Ignore storage errors.
   }
@@ -132,9 +132,9 @@ function renderSafeRichPreview(rawText: string, rawHtml: string): React.ReactNod
   const quoteIdx = normalized.indexOf('\n\n---------- ');
   const mainPart = quoteIdx >= 0 ? normalized.slice(0, quoteIdx) : normalized;
   const quotePart = quoteIdx >= 0 ? normalized.slice(quoteIdx + 2) : '';
-  const sigIdx = mainPart.indexOf(SIGNATURE_DELIMITER);
-  const bodyPart = sigIdx >= 0 ? mainPart.slice(0, sigIdx) : mainPart;
-  const sigPart = sigIdx >= 0 ? mainPart.slice(sigIdx + SIGNATURE_DELIMITER.length) : '';
+  const sigMarker = findSignatureMarkerInText(mainPart);
+  const bodyPart = sigMarker ? mainPart.slice(0, sigMarker.index) : mainPart;
+  const sigPart = sigMarker ? mainPart.slice(sigMarker.contentStart) : '';
   const paragraphs = bodyPart.split(/\n{2,}/u).filter((p) => p.length > 0);
   const hasRichMarkup = /<(?:h2|h3|strong|b|em|i|u|s|del|ul|ol|li|blockquote|pre|code|a|hr|div\s+data-mail-block)/iu.test(rawHtml);
 
@@ -273,7 +273,7 @@ export function Compose({
   const [editorFormat, setEditorFormat] = React.useState<'rich' | 'plain'>('rich');
   const [sourceTodos, setSourceTodos] = React.useState<Array<{ id: string; title: string }>>([]);
   const [includeSignature, setIncludeSignature] = React.useState(
-    () => initialDraft.text.includes(SIGNATURE_DELIMITER) || Boolean(initialDraft.html?.includes('data-mail-block="signature"')),
+    () => Boolean(findSignatureMarkerInText(initialDraft.text)) || Boolean(initialDraft.html?.includes('data-mail-block="signature"')),
   );
   const [trackReceipt, setTrackReceipt] = React.useState(false);
   const [builtinTemplates, setBuiltinTemplates] = React.useState<MailTemplateItem[]>([]);
@@ -281,14 +281,17 @@ export function Compose({
   const templatesLoadedRef = React.useRef(false);
   const discardConfirm = useInlineConfirm<'discard'>(6000);
 
-  const unsavedBackupKey = React.useMemo(() => {
-    const accountId = store.getSnapshot?.()?.bootstrap?.account?.accountId ?? '';
-    const scope = String(accountId || initialDraft.from || 'default').trim().toLowerCase();
-    return `unsaved:${scope || 'default'}`;
-  }, [initialDraft.from, store]);
-  const activeBackupKey = draftId || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
+  const backupAccountId = store.getSnapshot?.()?.bootstrap?.account?.accountId ?? '';
+  const unsavedBackupKey = React.useMemo(
+    () => buildDraftBackupKey(backupAccountId, 'unsaved'),
+    [backupAccountId],
+  );
+  const draftBackupKey = draftId ? buildDraftBackupKey(backupAccountId, draftId) : '';
+  const activeBackupKey = draftBackupKey || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
   const [pendingBackup, setPendingBackup] = React.useState<DraftBackupPayload | null>(() => {
-    const initKey = initialDraft.draftId || (initialDraft.kind === 'new' ? unsavedBackupKey : '');
+    const initKey = initialDraft.draftId
+      ? buildDraftBackupKey(backupAccountId, initialDraft.draftId)
+      : (initialDraft.kind === 'new' ? unsavedBackupKey : '');
     if (!initKey) return null;
     const existing = readDraftBackup(initKey);
     if (!existing) return null;
@@ -472,7 +475,7 @@ export function Compose({
 
   React.useEffect(() => {
     if (clearBackup) {
-      clearDraftBackup(draftId);
+      clearDraftBackup(draftBackupKey);
       clearDraftBackup(unsavedBackupKey);
       setPendingBackup(null);
       return;
@@ -545,7 +548,7 @@ export function Compose({
         setLastSavedLabel(formatSavedTime(Date.now()));
         setAutoSavePaused(false);
         clearDraftBackup(unsavedBackupKey);
-        if (effectiveDraftId) clearDraftBackup(effectiveDraftId);
+        if (effectiveDraftId) clearDraftBackup(buildDraftBackupKey(backupAccountId, effectiveDraftId));
         setPendingBackup(null);
         setStatus(silent ? '' : '已保存草稿', silent ? 'idle' : 'success');
         return { ok: true as const, draftId: effectiveDraftId, revision: res.data.revision, digest: res.data.draftDigest };
@@ -818,7 +821,7 @@ export function Compose({
           digest: saved.digest,
         });
       } else {
-        clearDraftBackup(targetDraftId);
+        clearDraftBackup(buildDraftBackupKey(backupAccountId, targetDraftId));
         clearDraftBackup(unsavedBackupKey);
         onJobCreated({
           id: res.data.sendJobId,
@@ -850,7 +853,7 @@ export function Compose({
         },
       );
       if (res.ok) {
-        clearDraftBackup(draftId);
+        clearDraftBackup(draftBackupKey);
         clearDraftBackup(unsavedBackupKey);
         setConfirmation(null);
         onJobCreated({
@@ -917,7 +920,7 @@ export function Compose({
         setStatus('舍弃草稿失败，请稍后重试。', 'error');
         return;
       }
-      clearDraftBackup(draftId);
+      clearDraftBackup(draftBackupKey);
       clearDraftBackup(unsavedBackupKey);
       discardConfirm.disarm();
       onClose();
@@ -1099,7 +1102,7 @@ export function Compose({
     setSubject(pendingBackup.subject);
     setText(pendingBackup.text);
     setHtml(pendingBackup.html || plainTextToComposeHtml(pendingBackup.text));
-    setIncludeSignature(pendingBackup.text.includes(SIGNATURE_DELIMITER) || pendingBackup.html.includes('data-mail-block="signature"'));
+    setIncludeSignature(Boolean(findSignatureMarkerInText(pendingBackup.text)) || pendingBackup.html.includes('data-mail-block="signature"'));
     setPendingBackup(null);
     setStatus('已恢复本地暂存内容', 'success');
   }

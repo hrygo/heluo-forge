@@ -1435,7 +1435,7 @@ window.__ModuleLoader__.load({
   background: color-mix(in srgb, var(--dsw-alias-bg-mask-1) 76%, transparent);
 }
 .fexp-overlay-panel {
-  width: min(820px, 94vw);
+  width: min(820px, 94%);
   height: 100%;
   overflow-y: auto;
   background: var(--dsw-alias-bg-layer-1);

@@ -539,3 +539,136 @@ test('mailReferenceUserTextRule folds serialized mail references and MailUserTex
   const staticChip = mod.MailUserTextReference({ store, sessionId: 'sid-7', node: { data: hit.data }, interactive: false });
   assert.equal(staticChip.type, 'span');
 });
+
+test('Round 2: trigger byRef and command messageMap caches clear on account switch and IAM denial', async () => {
+  const { react } = fakeReact();
+  let activeAccountId = 'acct-a';
+  let iamDeniedNow = false;
+  let quickSummaryCount = 0;
+
+  const sourceText = readFileSync(CLIENT_FILE, 'utf8');
+  let captured = null;
+  const sandbox = {
+    window: { __ModuleLoader__: { load(def) { captured = def; } }, addEventListener() {}, removeEventListener() {} },
+    document: { hidden: false, head: { appendChild() {} }, querySelector: () => null, createElement: () => ({ dataset: {}, textContent: '', remove() {} }), addEventListener() {}, removeEventListener() {} },
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    URLSearchParams,
+    fetch: async (url) => {
+      const path = String(url).replace(/^\/mail\/v1/u, '');
+      if (path === '/availability' || path.startsWith('/availability?')) {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ visible: true, reachable: true }) };
+      }
+      if (path === '/bootstrap') {
+        if (iamDeniedNow) {
+          return { ok: false, status: 403, text: async () => JSON.stringify({ error: { code: 'IAM_DENIED' } }) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            bound: true,
+            account: { accountId: activeAccountId, email: addr(activeAccountId) },
+            auth: { state: 'connected', email: addr(activeAccountId), lastVerifiedAt: '2026-12-31T00:00:00.000Z' },
+            transport: { available: true },
+            capabilities: { supportsFolderRole: true },
+            settings: null,
+            sync: { inFlight: false },
+            legacyConflict: { detected: false, pluginId: null },
+          }),
+        };
+      }
+      if (path.startsWith('/references/search')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            items: [{
+              ref: 'forge-mail:msg:m-secret-a',
+              kind: 'message',
+              id: 'm-secret-a',
+              folderId: 'inbox',
+              title: '账号 A 私密邮件',
+              subtitle: '财务部',
+              categoryLabel: '邮件',
+              spamState: 'clean',
+            }],
+          }),
+        };
+      }
+      if (path === '/quick-summary') {
+        quickSummaryCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            counts: { unreadClean: 1, activeDrafts: 0, pendingConfirmations: 0, activeJobs: 0 },
+            relayBanner: null,
+            items: [{
+              id: `m-cmd-${quickSummaryCount}`,
+              folderId: 'inbox',
+              subject: `账号 ${activeAccountId} 邮件`,
+              from: { name: '张三', email: addr('zhangsan') },
+              receivedAt: '2026-12-31T01:00:00.000Z',
+              isRead: false,
+              priority: 'P0',
+            }],
+          }),
+        };
+      }
+      return { ok: false, status: 404, text: async () => '{}' };
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(sourceText, sandbox, { filename: 'lib/client.js' });
+  const m = captured.factory((name) => (name === 'react' ? react : null));
+
+  let liveSrc = null;
+  let liveCmd = null;
+  let overlayComp = null;
+  let cleanup = null;
+  m.apply({
+    effect: (cb) => { cleanup = cb(); return cleanup; },
+    inject: (names, cb) => {
+      if (names[0] === 'inputTriggers') return cb({ inputTriggers: { registerSource(s) { liveSrc = s; return () => {}; } } });
+      if (names[0] === 'commandUi') return cb({ commandUi: { register(c) { liveCmd = c; return () => {}; } } });
+      return undefined;
+    },
+    slots: {
+      inject: (_n, cb) => cb(),
+      register(opts, comp) {
+        if (opts.name === 'shell.overlay') overlayComp = comp;
+        return () => {};
+      },
+    },
+  });
+  await new Promise((r) => setTimeout(r, 30));
+
+  const store = overlayComp({}).children[0].props.store;
+  await liveSrc.candidates({ sessionId: 's1' }, { query: '私密', quoted: false });
+  assert.equal(liveSrc.codec.clipboardText('forge-mail:msg:m-secret-a'), '邮件：账号 A 私密邮件');
+
+  const cmdOptsA = await liveCmd.ui.options({ sessionId: 's1' });
+  const firstMsgOpt = cmdOptsA.find((o) => o.group?.name === 'priority');
+  assert.ok(firstMsgOpt);
+
+  // Switch account: cached clipboard label for account A must be cleared.
+  activeAccountId = 'acct-b';
+  await store.refreshBootstrap();
+  assert.equal(liveSrc.codec.clipboardText('forge-mail:msg:m-secret-a'), '小原邮件引用');
+
+  // Execute old command option from account A after switch -> must not navigate to stale message.
+  const navBefore = store.getSnapshot().pendingNavigation;
+  liveCmd.ui.onSelect?.(firstMsgOpt);
+  assert.equal(store.getSnapshot().pendingNavigation, navBefore);
+
+  // IAM denial also keeps trigger/command cache purged.
+  iamDeniedNow = true;
+  await store.refreshBootstrap();
+  assert.equal(store.getSnapshot().iamDenied, true);
+  assert.equal(liveSrc.codec.clipboardText('forge-mail:msg:m-secret-a'), '小原邮件引用');
+  cleanup?.();
+});

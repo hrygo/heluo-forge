@@ -61,8 +61,59 @@ const ALLOWED_CSS_PROPS = new Set([
 
 const FORBIDDEN_CSS_VALUE_RE = /url\s*\(|expression\s*\(|@import|javascript\s*:|vbscript\s*:|behavior\s*:|-moz-binding|data\s*:/iu;
 
-function sanitizeStyle(rawValue) {
+const NAMED_CSS_COLORS = new Map([
+  ['black', [0, 0, 0]],
+  ['windowtext', [0, 0, 0]],
+  ['white', [255, 255, 255]],
+  ['gray', [128, 128, 128]],
+  ['grey', [128, 128, 128]],
+]);
+
+function parseCssColorRgb(rawVal) {
+  const s = String(rawVal ?? '').trim().toLowerCase();
+  if (!s || s === 'transparent' || s === 'inherit' || s === 'initial' || s === 'currentcolor') return null;
+  const cleaned = s.replace(/\s*!important\s*$/u, '').trim();
+  const named = NAMED_CSS_COLORS.get(cleaned);
+  if (named) return named;
+  const hex3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/u.exec(cleaned);
+  if (hex3) {
+    return [parseInt(hex3[1] + hex3[1], 16), parseInt(hex3[2] + hex3[2], 16), parseInt(hex3[3] + hex3[3], 16)];
+  }
+  const hex6 = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/u.exec(cleaned);
+  if (hex6) {
+    if (hex6[4] !== undefined && parseInt(hex6[4], 16) < 128) return null;
+    return [parseInt(hex6[1], 16), parseInt(hex6[2], 16), parseInt(hex6[3], 16)];
+  }
+  const rgbMatch = /^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/u.exec(cleaned);
+  if (rgbMatch) {
+    if (rgbMatch[4] !== undefined) {
+      const alpha = rgbMatch[4].endsWith('%') ? Number(rgbMatch[4].slice(0, -1)) / 100 : Number(rgbMatch[4]);
+      if (!Number.isFinite(alpha) || alpha < 0.5) return null;
+    }
+    const r = Math.min(255, Number(rgbMatch[1]));
+    const g = Math.min(255, Number(rgbMatch[2]));
+    const b = Math.min(255, Number(rgbMatch[3]));
+    return [r, g, b];
+  }
+  return null;
+}
+
+function rgbLuminance([r, g, b]) {
+  const lin = (v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function rgbChroma([r, g, b]) {
+  return (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+}
+
+function analyzeStyleDeclarations(rawValue) {
   const safe = [];
+  let fgRgb = null;
+  let bgRgb = null;
   for (const decl of String(rawValue ?? '').split(';')) {
     const colon = decl.indexOf(':');
     if (colon <= 0) continue;
@@ -74,8 +125,21 @@ function sanitizeStyle(rawValue) {
     if (FORBIDDEN_CSS_VALUE_RE.test(val)) continue;
     if (/[<>\\]/u.test(val)) continue;
     safe.push(`${prop}: ${val}`);
+    if (prop === 'color') fgRgb = parseCssColorRgb(val);
+    if (prop === 'background-color') bgRgb = parseCssColorRgb(val);
   }
-  return safe.join('; ');
+  const hasLightNeutralBg = Boolean(bgRgb && rgbLuminance(bgRgb) > 0.9 && rgbChroma(bgRgb) <= 0.08);
+  const hasColoredBg = Boolean(bgRgb && !hasLightNeutralBg);
+  const hasDarkInk = Boolean(fgRgb && rgbLuminance(fgRgb) < 0.25 && !hasColoredBg);
+  return {
+    style: safe.join('; '),
+    darkInk: hasDarkInk,
+    lightBg: hasLightNeutralBg,
+  };
+}
+
+function sanitizeStyle(rawValue) {
+  return analyzeStyleDeclarations(rawValue).style;
 }
 
 function escapeHtmlText(text) {
@@ -207,8 +271,10 @@ function sanitizeAttrs(tagName, attrs = [], { preserveBlockedMarkers = false, mo
     }
     if (!ALLOWED_GLOBAL_ATTRS.has(name) && !(tagAllowed && tagAllowed.has(name))) continue;
     if (name === 'style') {
-      const cleaned = sanitizeStyle(attr.value);
-      if (cleaned) out.push({ name: 'style', value: cleaned });
+      const analyzed = analyzeStyleDeclarations(attr.value);
+      if (analyzed.style) out.push({ name: 'style', value: analyzed.style });
+      if (analyzed.darkInk) out.push({ name: 'data-fmail-dark-ink', value: '1' });
+      if (analyzed.lightBg) out.push({ name: 'data-fmail-light-bg', value: '1' });
       continue;
     }
     out.push({ name, value: String(attr.value ?? '') });
@@ -408,13 +474,13 @@ function sanitizeEmailHtmlInternal(rawHtml, {
         + 'body[data-fmail-spam-locked="1"]{pointer-events:none;user-select:none;-webkit-user-select:none;}'
         + 'span[data-fmail-blocked-img],img[data-fmail-blocked-img],span[data-fmail-inline-att],span[data-fmail-remote-img]{display:inline-flex;align-items:center;margin:2px 0;padding:3px 9px;border:1px dashed var(--fmail-paper-border);border-radius:6px;background:var(--fmail-paper-code-bg);font-size:12px;line-height:1.45;color:var(--fmail-paper-muted);}'
         + 'blockquote{margin:10px 0;padding:6px 14px;border-left:3px solid var(--fmail-paper-accent);background:var(--fmail-paper-code-bg);border-radius:0 6px 6px 0;color:var(--fmail-paper-muted);}'
-        + 'pre{overflow:auto;padding:10px 12px;background:var(--fmail-paper-code-bg);border:1px solid var(--fmail-paper-border);border-radius:6px;font-family:"SF Mono",Consolas,Menlo,monospace;font-size:12px;line-height:1.55;}'
+        + 'pre{overflow:auto;padding:10px 12px;background:var(--fmail-paper-code-bg);border:1px solid var(--fmail-paper-border);border-radius:6px;font-family:ui-monospace,SFMono-Regular,"SF Mono",Consolas,Menlo;font-size:12px;line-height:1.55;}'
         + 'mark{background:var(--fmail-paper-mark);color:inherit;border-radius:2px;padding:0 2px;}'
         + 'table{border-collapse:collapse;max-width:100%;margin:8px 0;}'
         + 'th,td{border:1px solid var(--fmail-paper-border);padding:6px 10px;text-align:left;vertical-align:top;}'
         + 'th{background:var(--fmail-paper-code-bg);font-weight:500;}'
-        + ':root[data-fmail-paper="dark"] [style*="color:#000"],:root[data-fmail-paper="dark"] [style*="color: #000"],:root[data-fmail-paper="dark"] [style*="color:black"],:root[data-fmail-paper="dark"] [style*="color: black"],:root[data-fmail-paper="dark"] [style*="color:#111"],:root[data-fmail-paper="dark"] [style*="color: #111"],:root[data-fmail-paper="dark"] [style*="color:#222"],:root[data-fmail-paper="dark"] [style*="color: #222"],:root[data-fmail-paper="dark"] [style*="color:#333"],:root[data-fmail-paper="dark"] [style*="color: #333"],:root[data-fmail-paper="dark"] [style*="color:#444"],:root[data-fmail-paper="dark"] [style*="color: #444"],:root[data-fmail-paper="dark"] [style*="color:#0f172a" i],:root[data-fmail-paper="dark"] [style*="color: #0f172a" i],:root[data-fmail-paper="dark"] [style*="color:#1f2937" i],:root[data-fmail-paper="dark"] [style*="color: #1f2937" i],:root[data-fmail-paper="dark"] [style*="color:#172b4d" i],:root[data-fmail-paper="dark"] [style*="color: #172b4d" i]{color:var(--fmail-paper-text) !important;}'
-        + ':root[data-fmail-paper="dark"] [style*="background-color:#fff" i],:root[data-fmail-paper="dark"] [style*="background-color: #fff" i],:root[data-fmail-paper="dark"] [style*="background-color:#f8fafc" i],:root[data-fmail-paper="dark"] [style*="background-color: #f8fafc" i],:root[data-fmail-paper="dark"] [style*="background-color:#f9fafb" i],:root[data-fmail-paper="dark"] [style*="background-color: #f9fafb" i]{background-color:transparent !important;}',
+        + ':root[data-fmail-paper="dark"] [data-fmail-dark-ink="1"]{color:var(--fmail-paper-text) !important;}'
+        + ':root[data-fmail-paper="dark"] [data-fmail-light-bg="1"]{background-color:transparent !important;}',
       ),
     ]),
   ]);

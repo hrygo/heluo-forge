@@ -9,7 +9,7 @@ import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 import { computeDraftDigest, normalizeBodyText, normalizeSubject } from './digest.mjs';
 import { deleteAllDraftAttachments, listDraftAttachments } from './draft-attachments.mjs';
-import { sanitizeComposeHtml } from './html-sanitizer.mjs';
+import { extractPlainTextFromHtml, sanitizeComposeHtml } from './html-sanitizer.mjs';
 import { applySignatureToHtml, applySignatureToText } from './signature.mjs';
 
 export const MAX_DRAFT_BYTES = 262_144;
@@ -318,12 +318,40 @@ export function createDraft(db, {
       if (!subject && msg.subject) {
         subject = kind === 'forward' ? `Fwd: ${msg.subject}` : `Re: ${msg.subject}`;
       }
-      if (!text && msg.body_text) {
-        const quoted = normalizeBodyText(msg.body_text)
-          .split('\n')
-          .map((line) => `> ${line}`)
-          .join('\n');
-        text = `\n\n${kind === 'forward' ? '---------- 转发邮件 ----------' : '---------- 原始邮件 ----------'}\n${quoted}`;
+      const divider = kind === 'forward' ? '---------- 转发邮件 ----------' : '---------- 原始邮件 ----------';
+      const rawSourceBody = (typeof msg.body_text === 'string' && msg.body_text.trim() !== '')
+        ? msg.body_text
+        : (msg.body_html_sanitized ? extractPlainTextFromHtml(msg.body_html_sanitized) : '');
+      if (rawSourceBody && !text.includes('---------- 原始邮件 ----------') && !text.includes('---------- 转发邮件 ----------')) {
+        const normalizedSource = normalizeBodyText(rawSourceBody);
+        const signatureReserve = signatureText ? Buffer.byteLength(String(signatureText), 'utf8') + 64 : 0;
+        const baseBytes = Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') + Buffer.byteLength(divider, 'utf8') + signatureReserve + 128;
+        const quoteBudget = Math.max(0, MAX_DRAFT_BYTES - baseBytes);
+        if (quoteBudget > 64) {
+          let quoted = normalizedSource
+            .split('\n')
+            .map((line) => `> ${line}`)
+            .join('\n');
+          const marker = '\n[原邮件较长，已截断引用]';
+          if (Buffer.byteLength(quoted, 'utf8') > quoteBudget) {
+            const target = Math.max(0, quoteBudget - Buffer.byteLength(marker, 'utf8'));
+            let sliceLen = Math.min(quoted.length, target);
+            while (sliceLen > 0 && Buffer.byteLength(quoted.slice(0, sliceLen), 'utf8') > target) {
+              sliceLen = Math.floor(sliceLen * 0.9);
+            }
+            quoted = `${quoted.slice(0, sliceLen).trimEnd()}${marker}`;
+          }
+          const quoteBlock = `${divider}\n${quoted}`;
+          text = text.trim() ? `${text.trimEnd()}\n\n${quoteBlock}` : `\n\n${quoteBlock}`;
+          if (html && !html.includes('ReferenceQuote')) {
+            const escapedQuote = quoteBlock
+              .replaceAll('&', '&amp;')
+              .replaceAll('<', '&lt;')
+              .replaceAll('>', '&gt;')
+              .replaceAll('\n', '<br />');
+            html = sanitizeComposeHtml(`${html}<blockquote class="ReferenceQuote">${escapedQuote}</blockquote>`).html;
+          }
+        }
       }
     }
 

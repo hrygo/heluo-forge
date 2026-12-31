@@ -9,12 +9,15 @@ export declare function injectPluginStyles(
 ): (() => void) | null;
 export declare function detectHostTheme(): HostTheme;
 export declare function useHostTheme(): HostTheme;
-export declare function isImeEvent(event: { isComposing?: boolean; keyCode?: number } | null | undefined): boolean;
+export declare function isImeEvent(
+  event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } } | null | undefined,
+): boolean;
 export declare function useModalFocus(
   active: boolean,
   containerRef: React.RefObject<HTMLElement | null>,
   initialFocusRef: React.RefObject<HTMLElement | null> | null | undefined,
   onEscape: () => void,
+  options?: { escapePriority?: number },
 ): void;
 
 export type MotionPhase = 'open' | 'closing';
@@ -90,9 +93,11 @@ export interface EscapeStack {
   dispatch: (event?: {
     isComposing?: boolean;
     keyCode?: number;
+    nativeEvent?: { isComposing?: boolean; keyCode?: number };
     key?: string;
     preventDefault?: () => void;
     stopPropagation?: () => void;
+    stopImmediatePropagation?: () => void;
   }) => boolean;
   size: () => number;
 }

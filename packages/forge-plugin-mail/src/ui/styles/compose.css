@@ -1231,13 +1231,14 @@
   user-select: none;
 }
 
-.fmail-root .fmail-tpl-gallery-modal {
-  width: min(760px, 100%);
+.fmail-root .fmail-modal.fmail-tpl-gallery-modal {
+  width: min(760px, calc(100% - 32px));
   max-height: min(620px, calc(100% - 32px));
 }
 
-.fmail-root .fmail-tpl-gallery-body {
+.fmail-root .fmail-modal-body.fmail-tpl-gallery-body {
   gap: 10px;
+  overflow-x: hidden;
 }
 
 .fmail-root .fmail-tpl-cats {

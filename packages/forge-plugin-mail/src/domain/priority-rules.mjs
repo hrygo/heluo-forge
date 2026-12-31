@@ -361,7 +361,7 @@ export function countRuleHits(db, accountId) {
      JOIN mail_message m ON m.account_id = t.account_id AND m.message_id = t.message_id
      WHERE t.account_id = ?
        AND m.spam_state = 'clean'
-       AND t.priority_source != 'manual'
+       AND t.priority_source NOT IN ('manual', 'user_manual')
        AND t.priority_rule_id IS NOT NULL
      GROUP BY t.priority_rule_id`,
   ).all(accountId);
@@ -384,7 +384,7 @@ export function ensureMessageTriageRow(db, { accountId, messageRow, rules = null
        priority_source = excluded.priority_source,
        priority_rule_id = excluded.priority_rule_id,
        updated_at = excluded.updated_at
-     WHERE mail_triage.priority_source != 'manual'`,
+     WHERE mail_triage.priority_source NOT IN ('manual', 'user_manual')`,
   ).run(accountId, messageRow.message_id ?? messageRow.id, verdict.priority, verdict.source, verdict.ruleId, nowIso);
   return verdict;
 }
@@ -405,7 +405,7 @@ function evaluateAccountRows(db, accountId, selfEmails) {
   const breakdown = { P0: 0, P1: 0, P2: 0 };
   let skippedManualCount = 0;
   for (const row of rows) {
-    if (row.current_source === 'manual') {
+    if (row.current_source === 'manual' || row.current_source === 'user_manual') {
       skippedManualCount += 1;
       const kept = VALID_PRIORITIES.has(row.current_priority) ? row.current_priority : 'P2';
       breakdown[kept] += 1;
@@ -462,7 +462,7 @@ export function applyPriorityRecalculation(db, accountId, selfEmails = [], clock
          priority_source = excluded.priority_source,
          priority_rule_id = excluded.priority_rule_id,
          updated_at = excluded.updated_at
-       WHERE mail_triage.priority_source != 'manual'`,
+       WHERE mail_triage.priority_source NOT IN ('manual', 'user_manual')`,
     );
     for (const change of result.changes) {
       upsert.run(accountId, change.messageId, change.toPriority, change.source, change.ruleId, nowIso);

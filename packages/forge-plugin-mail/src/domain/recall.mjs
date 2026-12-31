@@ -150,11 +150,17 @@ export function createRecallRequest(db, { accountId, messageId, clock = () => Da
   });
 }
 
+const inFlightRecallConfirmIds = new Set();
+
 export async function confirmRecallRequest(db, { accountId, recallId, transport, clock = () => Date.now() }) {
   const id = typeof recallId === 'string' ? recallId.trim() : '';
   if (!id) throw new MailError('INVALID_INPUT', { details: { field: 'recallId' } });
+  const lockKey = `${accountId}:${id}`;
 
   const claimed = withImmediateTransaction(db, () => {
+    if (inFlightRecallConfirmIds.has(lockKey)) {
+      throw new MailError('STALE_REVISION', { details: { reason: 'submitting' } });
+    }
     const row = db.prepare(
       'SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?',
     ).get(accountId, id);
@@ -169,6 +175,7 @@ export async function confirmRecallRequest(db, { accountId, recallId, transport,
     ) {
       throw new MailError('TRANSPORT_UNAVAILABLE');
     }
+    inFlightRecallConfirmIds.add(lockKey);
     return { recallId: row.recall_id, serverMid: row.server_mid };
   });
 
@@ -178,6 +185,8 @@ export async function confirmRecallRequest(db, { accountId, recallId, transport,
     result = await transport.recallMessage({ accountId, serverMid: claimed.serverMid });
   } catch (err) {
     result = { outcome: 'unknown', errorCode: typeof err?.code === 'string' ? err.code : 'RECALL_UNVERIFIED' };
+  } finally {
+    inFlightRecallConfirmIds.delete(lockKey);
   }
 
   const nowIso = toIsoUtc(clock());
@@ -295,7 +304,10 @@ export async function reconcileRecallRequest(db, { accountId, recallId, transpor
       } else if (check?.outcome === 'rejected_known' || check?.outcome === 'delivered') {
         settledOutcome = 'failed_known';
       }
-    } catch {
+    } catch (err) {
+      if (err?.code === 'AUTH_ACCOUNT_MISMATCH' || err?.code === 'SESSION_EXPIRED') {
+        throw err;
+      }
       settledOutcome = null;
     }
   }
@@ -303,17 +315,27 @@ export async function reconcileRecallRequest(db, { accountId, recallId, transpor
   const nowIso = toIsoUtc(clock());
   return withImmediateTransaction(db, () => {
     if (settledOutcome === 'recalled') {
-      db.prepare(
+      const upd = db.prepare(
         `UPDATE mail_recall_request
          SET state = 'recalled', recipients_result_json = ?, error_code = NULL, updated_at = ?
          WHERE account_id = ? AND recall_id = ? AND state = 'recall_unverified'`,
       ).run(JSON.stringify(recipientsResult), nowIso, accountId, id);
+      if (Number(upd.changes ?? 0) !== 1) {
+        const current = db.prepare('SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?').get(accountId, id);
+        if (!current) throw new MailError('NOT_FOUND');
+        return { ...formatRecallRow(current), checkedAt: nowIso, verified: false };
+      }
     } else if (settledOutcome === 'failed_known') {
-      db.prepare(
+      const upd = db.prepare(
         `UPDATE mail_recall_request
          SET state = 'failed_known', error_code = 'RECALL_NOT_APPLIED', updated_at = ?
          WHERE account_id = ? AND recall_id = ? AND state = 'recall_unverified'`,
       ).run(nowIso, accountId, id);
+      if (Number(upd.changes ?? 0) !== 1) {
+        const current = db.prepare('SELECT * FROM mail_recall_request WHERE account_id = ? AND recall_id = ?').get(accountId, id);
+        if (!current) throw new MailError('NOT_FOUND');
+        return { ...formatRecallRow(current), checkedAt: nowIso, verified: false };
+      }
     } else {
       db.prepare(
         `UPDATE mail_recall_request

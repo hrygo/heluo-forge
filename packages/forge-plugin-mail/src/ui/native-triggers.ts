@@ -146,6 +146,20 @@ export function createMailReferenceTriggerSource({
 }) {
   const byCandidate = new WeakMap<object, MailReferenceItem>();
   const byRef = new Map<string, MailReferenceItem>();
+  const MAX_REF_CACHE = 200;
+  let lastCacheKey = '';
+  const clearStaleRefCache = () => {
+    const snap = store.getSnapshot();
+    const acct = snap.bootstrap?.account?.accountId ?? '';
+    const ok = !snap.iamDenied && !snap.offline && snap.bootstrap?.legacyConflict?.detected !== true && resolveMailAccess(snap).isConnected;
+    const key = ok && acct ? acct : '';
+    if (key !== lastCacheKey) {
+      byRef.clear();
+      lastCacheKey = key;
+    }
+  };
+  clearStaleRefCache();
+  store.subscribe?.(clearStaleRefCache);
 
   function canQuery(): boolean {
     if (!isAvailable()) return false;
@@ -214,7 +228,12 @@ export function createMailReferenceTriggerSource({
       const out: MailTriggerCandidate[] = [];
       for (const item of items) {
         if (!item || typeof item.ref !== 'string' || !parseRef(item.ref)) continue;
+        byRef.delete(item.ref);
         byRef.set(item.ref, item);
+        if (byRef.size > MAX_REF_CACHE) {
+          const oldest = byRef.keys().next().value;
+          if (typeof oldest === 'string') byRef.delete(oldest);
+        }
         const detail = [item.badge, item.subtitle, item.meta].filter(Boolean).join(' · ');
         // Keep `name` human-readable and omit a mismatched `label` so host MenuView
         // never renders raw internal `forge-mail:...` identifiers as `itemAlias`.

@@ -185,7 +185,22 @@ test('html-sanitizer.mjs uses parse5 AST to strip XSS/meta, inject single CSP, d
   assert.ok(clean.includes('--fmail-paper-v3:1'));
   assert.ok(clean.includes('data-fmail-spam-locked="1"'));
   assert.ok(clean.includes('#232324'), 'dark paper palette must match DSH bg-layer-1 #232324');
-  assert.ok(clean.includes(':root[data-fmail-paper="dark"] [style*="color:#000"]'), 'dark inline color correction must be present');
+  assert.ok(clean.includes(':root[data-fmail-paper="dark"] [data-fmail-dark-ink="1"]{color:var(--fmail-paper-text) !important;}'), 'dark inline color correction must use data-fmail-dark-ink');
+  assert.ok(clean.includes(':root[data-fmail-paper="dark"] [data-fmail-light-bg="1"]{background-color:transparent !important;}'), 'dark light background correction must use data-fmail-light-bg');
+  assert.ok(clean.includes('data-fmail-dark-ink="1"'), 'dark inline text #111 must receive data-fmail-dark-ink');
+  const coloredCallout = sanitizeEmailHtml(
+    '<div style="background-color:#fef3c7;color:#92400e">重要提醒</div><p style="background-color:#f5f5f5;color:#222">灰底正文</p>',
+  );
+  assert.ok(
+    /<div[^>]*>重要提醒<\/div>/u.test(coloredCallout)
+    && !/<div[^>]*data-fmail-(?:dark-ink|light-bg)="1"[^>]*>重要提醒/u.test(coloredCallout),
+    'colored callout (#fef3c7/#92400e) must keep its own background and text contrast',
+  );
+  assert.match(
+    coloredCallout,
+    /<p[^>]*data-fmail-dark-ink="1"[^>]*data-fmail-light-bg="1"[^>]*>灰底正文/u,
+    'neutral light background with dark ink must receive dark-mode remap markers',
+  );
   assert.ok(!clean.includes('#111827'), 'must not hardcode cold navy #111827');
   assert.ok(clean.includes('background:var(--fmail-paper-bg)'));
   assert.ok(!clean.includes('background: #ffffff'));

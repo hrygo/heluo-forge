@@ -97,7 +97,7 @@ function scheduleTagForAccount(accountId) {
 function projectTask(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const status = typeof raw.status === 'string' ? raw.status : (raw.active === false ? 'paused' : 'active');
-  const active = status === 'active' || (raw.active === true && status !== 'paused');
+  const active = status === 'active';
   const kind = raw.kind === 'daily' || raw.timing?.kind === 'daily' ? 'daily' : 'weekly';
   const rawTime = typeof raw.time === 'string'
     ? raw.time

@@ -6,24 +6,24 @@
 
 ## 固定代码基线
 
-离线验证日期：2026-12-31；代码基线：`origin/main`（`b15d8d580`）叠加 F1–F20 全量对齐提交（SQLite `schema_version = 11`）；目标 DSH 基线：仓库 `.dsh-version` 锁定的 `0.3.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2026-12-31；代码基线：`origin/main`（`26c066ac9`）叠加小原邮件与共享 UI 二轮宿主契约及健壮性加固提交（SQLite `schema_version = 11`）；目标 DSH 基线：仓库 `.dsh-version` 锁定的 `0.3.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `254/254` 通过（`0` 失败，`0` 跳过，`5.69s`） | 覆盖 Stage 1–4、F1–F20 二轮对抗审计闭环及 Playwright 视觉回归修复：`QuickOverlay` 顶栏锚点自动翻转、`GlobalToast` 倒计时上限钳位、列表工具栏纵向堆叠、窄屏顶栏去占位坍缩及原位隐藏搜索双清空钮；其余覆盖 SQLite v11、发信无头轮询与 `recall_unverified` 对账、15s 撤销保护、`claimSessionHandoff` 原子交接、写信编辑器模式切换保稿、`localReadOnly` 严守 `#1442` 契约、今日聚焦/晨报/待办/全局检索/知识 Markdown/规则安全名单/模板主题透传 |
-| 桌面壳 Coremail 契约与跨包守卫单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs` | `39/39` 通过（`0` 失败，`0` 跳过，`1.24s`） | 覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`（退役 `kind: 'binary'` 全量 `base64`，落地 `stream-download`、`kind: 'trs-preflight'` 与 `kind: 'upload'`）、`coremail-file-actions`（路径锚定、高危扩展名确认、`Zone.Identifier`）、`coremail-login` 隔离分区预填锁定及跨包高危扩展名漂移守卫 |
-| 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm --filter @heluo/forge-plugin-meeting verify` | `97/97` 通过（`0` 失败，`0` 跳过，`0.51s`） | 同步重建 `packages/forge-plugin-meeting/lib/client.js`，验证 `UnifiedBannerSlot` 队列抢占复位改动零破坏 |
-| 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6395 dev=6395`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
-| 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail run check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓静态门禁 | `pnpm check:static` | 通过（`38s`） | 含 `check:skills-manager`、`check:mail`、`check:meeting`、`check:docs`、`check:repo`、`check:skills`、`check:context`、`check:version`、`bundles: 22 packed, 892 files`、`changelog: ok` 与本地 PR 策略预检 |
-| 全仓全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm run test:unit` | `9669/9730` 通过（`0` 失败，`61` 跳过，`90.66s`） | 本机宿主 `dsh` 版本高于 `.dsh-version`，故按 `DSH_INSTALL_REHEARSAL=0` 隔离执行；Commit H 新增 `QuickOverlay` 顶栏翻转与 `GlobalToast` 倒计时上限钳位回归用例后整套一次通过（`0` 失败） |
+| 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.15s`） | 覆盖 `EscapeStack` 单监听 `stopImmediatePropagation()`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent` `nativeEvent` 兼容、`aria-labelledby` 稳定 ID 与收紧后的视口单位/双边框守卫 |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `259/259` 通过（`0` 失败，`0` 跳过，`5.23s`） | 覆盖 Stage 1–4、F1–F20 及二轮加固：`disconnect()` 序列号栅栏与 `reset('initial')` 清理、`mail.auth.disconnect` 审计、账号隔离 `fmail_draft_backup:<accountId>:<id>`、触发/命令缓存切换清空、`tool.call.toolview` `sessionId` 注入、CoT 推理块剔除与深层 `data.root`/`subCalls`/顶层 `turn` 归因、深色正文 `data-fmail-dark-ink`/`data-fmail-light-bg` 保色、`web:linux` 快捷键白名单省略、模板单遍回调占位符、嵌套 `<div>` 与 RFC 3676 签名解析、撤回并发锁与 `AUTH_ACCOUNT_MISMATCH` 透传、同步 `connectionSeq` 栅栏、HTML-only 引用回退、`priority-rules` `user_manual` 锁定、`briefing-schedule` `status='paused'` 投影与二步删除确认 |
+| 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.12s`） | 覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、跨包高危扩展名漂移守卫与 M0-B 探针脚本 |
+| 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.41s`） | `2 generated files match source`，TypeScript 零错误，验证 `@heluo/forge-ui` 加固零破坏 |
+| 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6189 dev=6189`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
+| 前端生成物一致性与类型检查 | `pnpm run check:mail` | 通过 | `4 generated files match source`，TypeScript 零错误 |
+| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9723/9784` 通过（`0` 失败，`61` 跳过，`53.52s`） | 含 `docs: ok`（365 文件）、`repo: ok`（2979 跟踪文件）、`skills: ok`（18 文件）、`bundles: 22 packed, 890 files`、`changelog: ok`（碎片 `changelog.d/1311-mail-round2-host-and-craft-hardening.changed.md`）；本机宿主 `dsh` 版本高于 `.dsh-version`，故按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
 - 本地预览台 `packages/forge-plugin-mail/dev/serve-preview.mjs` 活体冒烟已通过（`GET /` 与 `GET /preview-bundle.js` 均返回 `200`，含完整注入样式标签、`ds-theme-source="manual"`、精确 `DSH_LIGHT_PALETTE`/`DSH_DARK_PALETTE` 令牌及真实存在的 `m_101` 示例数据，无失效 `m_001` 引用），测试后已清理进程。
-- 本地 mock-host Playwright（Chromium `device_scale_factor=2`）15 视图活体视觉与运行态审计已覆盖 `1440×900`（内嵌 `1056px` 舞台）亮暗双主题及 `480px` 窄视口（含收发箱、写信面板、今日聚焦、待办、知识卡片、优先级规则、办公模板、晨报与规划、全局检索、设置页、对话宿主与速览浮窗）：`console_errors = []`、`page_errors = []`、`bad_responses = []`、水平溢出为 `0`、顶栏与列表子栏零裁切（`收件箱`、`全部`、`未读 4`、`重要`、`待处理` 与筛选图标完整显示，无冗余 `加载更多`），并目视核验了 `QuickOverlay` 顶栏锚点自动下翻、`GlobalToast` 倒计时上限钳位（`29.3 / 30.0 秒`）、`GlobalSearchModal` 单清空钮与附件文件名显示及「办公模板」分栏编辑器高度均衡；测试后预览进程已退出。
+- 本地 mock-host Chromium 19 视图双主题与交互态视觉验证已覆盖亮暗双主题、`480px` 窄视口、全局检索、模板图库弹窗、今日延后菜单、设置页与附件灯箱：`consoleErrors = []`、`pageErrors = []`、`scrollOverflowX = false`、`modalW = 760`（修复弹窗基础选择器覆盖级联后）、`sigMarkerCount = 1`（修复 RFC 3676 `-- ` 签名往返后）、`lightboxW = 1040`、`overflowX = false`，且验证结束后无残留 Chromium 进程。
 - 本机模拟 IAM（`run-installed-mock-iam.mjs`）仅用于核验桌面测试包与模拟网关交互链路，未携带真实企业 `plugin.mail.webmailUrl` / `plugin.mail.emailDomain`。
 - **证据边界**：上述本地模拟预览与模拟 IAM 记录**不替代**真实企业 IAM、真实 Coremail XT5 或真实桌面宿主实机验收。
 

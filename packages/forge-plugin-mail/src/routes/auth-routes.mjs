@@ -1,6 +1,9 @@
 /**
  * Auth lifecycle sub-router: `/auth/start`, `/auth/cancel`, and confirmed `/auth/disconnect`.
  */
+import { appendAuditEvent } from '../domain/audit.mjs';
+import { deleteBriefingSchedule } from '../domain/briefing-schedule.mjs';
+import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { assertOnlyKeys, readJsonBody, writeJson } from './helpers.mjs';
 
@@ -12,6 +15,10 @@ export async function handleAuthRoutes({
   identity,
   authController,
   checkAvailability,
+  attachmentStore = null,
+  getSchedule = null,
+  db = null,
+  clock = () => Date.now(),
 }) {
   if (method === 'POST' && pathname === '/auth/start') {
     const body = await readJsonBody(req);
@@ -57,6 +64,30 @@ export async function handleAuthRoutes({
       throw new MailError('TRANSPORT_UNAVAILABLE');
     }
     const out = await authController.disconnect(identity);
+    if (identity?.ok && identity.accountId) {
+      try {
+        const schedule = typeof getSchedule === 'function' ? getSchedule() : null;
+        if (schedule && db) {
+          await deleteBriefingSchedule({ schedule, db, accountId: identity.accountId, clock });
+        }
+      } catch {
+        // Best-effort schedule cleanup during disconnect; never block disconnect completion.
+      }
+      attachmentStore?.purgeAccountFiles?.(identity.accountId);
+      if (db && typeof db.prepare === 'function') {
+        try {
+          appendAuditEvent(db, {
+            at: toIsoUtc(clock()),
+            accountId: identity.accountId,
+            actorEvent: 'user',
+            action: 'mail.auth.disconnect',
+            outcome: 'ok',
+          });
+        } catch {
+          // Audit append is best-effort after purge.
+        }
+      }
+    }
     writeJson(res, 200, out);
     return true;
   }

@@ -1,5 +1,19 @@
 import * as React from 'react';
-import { PluginErrorBoundary, useAnimatedPresence, useFixedPopoverStyle, useHostTheme, useModalFocus } from './runtime.ts';
+import { PluginErrorBoundary, useAnimatedPresence, useEscapeLayer, useFixedPopoverStyle, useHostTheme, useModalFocus } from './runtime.ts';
+
+let fallbackIdCounter = 0;
+
+function useStableId(prefix: string): string {
+  if (typeof React.useId === 'function') {
+    return `${prefix}-${React.useId().replace(/[:]/g, '')}`;
+  }
+  const ref = React.useRef<string | null>(null);
+  if (ref.current === null) {
+    fallbackIdCounter += 1;
+    ref.current = `${prefix}-${fallbackIdCounter}`;
+  }
+  return ref.current;
+}
 
 export type BannerLevel = 'p1' | 'p2' | 'p3' | 'p4';
 
@@ -21,20 +35,24 @@ export function UnifiedBannerSlot(props: {
   const [index, setIndex] = React.useState(0);
   const [queueOpen, setQueueOpen] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
+  useEscapeLayer(
+    queueOpen,
+    () => {
+      setQueueOpen(false);
+      return true;
+    },
+    { priority: 30 },
+  );
+
   React.useEffect(() => {
     if (!queueOpen || typeof document === 'undefined') return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setQueueOpen(false);
-    };
     const onPointerDown = (event: MouseEvent) => {
       if (wrapRef.current && event.target instanceof Node && !wrapRef.current.contains(event.target)) {
         setQueueOpen(false);
       }
     };
-    document.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onPointerDown);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [queueOpen]);
@@ -289,6 +307,16 @@ export function FilterPopover(props: {
     popoverRef,
   });
 
+  useEscapeLayer(
+    open,
+    () => {
+      setOpen(false);
+      triggerRef.current?.focus();
+      return true;
+    },
+    { priority: 30 },
+  );
+
   React.useEffect(() => {
     if (!open || typeof document === 'undefined') return undefined;
     const onPointerDown = (event: MouseEvent) => {
@@ -296,17 +324,9 @@ export function FilterPopover(props: {
         setOpen(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!event.isComposing && event.keyCode !== 229 && event.key === 'Escape') {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
     document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
     };
   }, [open]);
 
@@ -367,6 +387,7 @@ export function SideDrawer(props: {
   const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const drawerRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const titleId = useStableId('drawer-title');
   const presence = useAnimatedPresence(props.open, { exitMs: 130, elementRef: backdropRef });
 
   const attemptClose = () => {
@@ -396,12 +417,13 @@ export function SideDrawer(props: {
         'data-motion': presence.phase,
         role: 'dialog',
         'aria-modal': 'true',
+        'aria-labelledby': titleId,
         tabIndex: -1,
       },
       React.createElement(
         'header',
         { className: 'fui-topbar' },
-        React.createElement('strong', null, props.title),
+        React.createElement('strong', { id: titleId }, props.title),
         React.createElement('button', { ref: closeRef, type: 'button', className: 'fui-btn', onClick: attemptClose }, '关闭'),
       ),
       props.children,
@@ -815,6 +837,7 @@ export function QuickOverlay(props: {
   const layerRef = React.useRef<HTMLDivElement | null>(null);
   const cardRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
+  const titleId = useStableId('quick-title');
   const presence = useAnimatedPresence(props.open, { exitMs: 110, elementRef: layerRef });
   useModalFocus(props.open, cardRef, closeRef, props.onClose);
 
@@ -831,13 +854,14 @@ export function QuickOverlay(props: {
         'data-motion': presence.phase,
         role: 'dialog',
         'aria-modal': 'false',
+        'aria-labelledby': titleId,
         tabIndex: -1,
         style: { maxHeight: `${layout.maxHeight}px` },
       },
       React.createElement(
         'header',
         { className: 'fui-topbar' },
-        React.createElement('strong', null, props.title),
+        React.createElement('strong', { id: titleId }, props.title),
         React.createElement('button', { ref: closeRef, type: 'button', className: 'fui-btn', onClick: props.onClose }, '收起'),
       ),
       props.children,

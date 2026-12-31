@@ -1404,6 +1404,29 @@ export function createHostCoremailTransport({
       activeDownloadControllers.clear();
     },
 
+    async disconnect({ accountHash } = {}) {
+      // Bump epochs and clear memory synchronously before awaiting IPC/keychain teardown.
+      this.reset();
+      if (accountHash) {
+        abortEpochByAccount.set(accountHash, (abortEpochByAccount.get(accountHash) ?? 0) + 1);
+        try {
+          await ipcClient.abort(accountHash);
+        } catch {
+          // Best-effort abort during disconnect.
+        }
+        try {
+          await sessionStore.remove(accountHash);
+        } catch {
+          // Best-effort persisted session removal.
+        }
+        try {
+          await ipcClient.clearPartition(accountHash);
+        } catch {
+          // Best-effort webview partition cleanup.
+        }
+      }
+    },
+
     getOwnerEmails(scope = {}) {
       const session = resolveBoundSession(scope);
       if (!session) return [];
