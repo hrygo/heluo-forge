@@ -1,9 +1,10 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { fail } from './errors.mjs';
+import { fail, ShellError } from './errors.mjs';
 import { listenForCacheFlush, reportHostStartup } from './compile-cache.mjs';
+import { ensureUpgradeState } from './dsh-upgrade-state.mjs';
 import { APP_ARCHIVE_PARTS, DSH_ENTRY_PARTS, PRIMARY_RUNTIME_PNPM_PARTS, primaryRuntimeNodeParts } from './layout.mjs';
 import { installLazyOfficeEngine } from './office-engine.mjs';
 import { archiveRootOf, installPhysicalPaths } from './physical-paths.mjs';
@@ -14,6 +15,36 @@ import { archiveRootOf, installPhysicalPaths } from './physical-paths.mjs';
  * so nothing here imports `electron`; the real Electron process is `main.mjs`.
  */
 export { EMBEDDED_ENTRY } from './layout.mjs';
+
+const UPGRADE_STATE_REPORTED = Symbol('upgradeStateReported');
+
+function resolveEmbeddedTargetDshVersion(dshEntry, explicitTargetVersion) {
+  if (typeof explicitTargetVersion === 'string' && explicitTargetVersion.trim() !== '') {
+    return explicitTargetVersion.trim();
+  }
+  if (typeof dshEntry === 'string' && dshEntry !== '') {
+    const candidatePkg = join(dirname(dshEntry), '..', 'package.json');
+    try {
+      if (existsSync(candidatePkg)) {
+        const parsed = JSON.parse(readFileSync(candidatePkg, 'utf8'));
+        if (typeof parsed?.version === 'string' && parsed.version.trim() !== '') {
+          return parsed.version.trim();
+        }
+      }
+    } catch {
+      // Fall back to runtime-lock.json when synthetic entry has no adjacent package.json.
+    }
+  }
+  try {
+    const lock = JSON.parse(readFileSync(new URL('../runtime-lock.json', import.meta.url), 'utf8'));
+    if (typeof lock?.dsh?.version === 'string' && lock.dsh.version.trim() !== '') {
+      return lock.dsh.version.trim();
+    }
+  } catch {
+    // Let ensureUpgradeState fail closed if version still cannot be determined.
+  }
+  return '';
+}
 
 /**
  * How dsh reaches pnpm for every package operation: the Node and the pnpm of
@@ -42,14 +73,25 @@ const loadEntry = (path) => import(pathToFileURL(path).href);
  * manager. dsh's public entry takes the package manager as an option, which is
  * how the install reaches pnpm: nothing of dsh is modified or wrapped.
  *
- * @param {{dshEntry: string, nodeEntry: string, pnpmEntry: string, resourcesPath?: string, install?: Function, installOfficeEngine?: Function, load?: Function, writeProbe?: Function, ipc?: object}} input
- *   `install`, `installOfficeEngine`, and `load` are injection points for tests.
+ * @param {{dshEntry: string, nodeEntry: string, pnpmEntry: string, resourcesPath?: string,
+ *   dshHome?: string, env?: Record<string, string|undefined>, home?: string,
+ *   targetDshVersion?: string, appVersion?: string, checkUpgradeState?: Function,
+ *   writeStderr?: Function, install?: Function, installOfficeEngine?: Function,
+ *   load?: Function, writeProbe?: Function, ipc?: object}} input
+ *   `install`, `installOfficeEngine`, `checkUpgradeState`, and `load` are injection points for tests.
  */
 export async function runEmbeddedCli({
   dshEntry,
   nodeEntry,
   pnpmEntry,
   resourcesPath,
+  dshHome,
+  env,
+  home,
+  targetDshVersion,
+  appVersion,
+  checkUpgradeState,
+  writeStderr = (line) => process.stderr.write(line),
   install = installPhysicalPaths,
   installOfficeEngine = installLazyOfficeEngine,
   load = loadEntry,
@@ -68,6 +110,42 @@ export async function runEmbeddedCli({
     installOfficeEngine({ resourcesPath: resolvedResources });
   }
   const hostHookSetupMs = Math.max(0, Math.round(performance.now() - hookStart));
+
+  const shouldRunUpgradeGate = checkUpgradeState !== undefined
+    || dshHome !== undefined
+    || env !== undefined
+    || home !== undefined
+    || targetDshVersion !== undefined
+    || load === loadEntry
+    || (typeof dshEntry === 'string' && dshEntry !== '' && existsSync(dshEntry));
+
+  if (shouldRunUpgradeGate) {
+    const gate = checkUpgradeState ?? ensureUpgradeState;
+    const resolvedTargetVersion = resolveEmbeddedTargetDshVersion(dshEntry, targetDshVersion);
+    try {
+      await gate({
+        dshHome,
+        ...(env === undefined ? {} : { env }),
+        ...(home === undefined ? {} : { home }),
+        profile: 'heluo-desktop',
+        targetDshVersion: resolvedTargetVersion,
+        ...(appVersion === undefined ? {} : { appVersion }),
+      });
+    } catch (error) {
+      const subCode = typeof error?.code === 'string' && /^[A-Z0-9_]+$/u.test(error.code)
+        ? error.code
+        : 'UPGRADE_STATE_FAILED';
+      const detail = String(error?.message ?? 'upgrade state snapshot failed; existing data has not been migrated')
+        .replace(/[\r\n]+/gu, ' ')
+        .trim();
+      writeStderr(`UPGRADE_STATE_FAILED ${subCode}: ${detail}\n`);
+      process.exitCode = 1;
+      const wrapped = error instanceof ShellError ? error : new ShellError(subCode, detail);
+      Object.defineProperty(wrapped, UPGRADE_STATE_REPORTED, { value: true });
+      throw wrapped;
+    }
+  }
+
   const loadStart = performance.now();
   const entry = await load(dshEntry);
   // The pinned entry can load in under one millisecond. The imports inside
@@ -136,7 +214,9 @@ if (import.meta.main) {
     .then((paths) => runEmbeddedCli(paths))
     .catch((error) => {
       // What the command printed is on the streams already; this is only why it ended.
-      process.stderr.write(`${error?.stack ?? String(error)}\n`);
+      if (!error?.[UPGRADE_STATE_REPORTED]) {
+        process.stderr.write(`${error?.stack ?? String(error)}\n`);
+      }
       process.exitCode = 1;
     });
 }

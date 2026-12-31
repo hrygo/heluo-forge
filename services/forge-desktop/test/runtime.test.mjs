@@ -773,3 +773,33 @@ test('workspace preflight refusal preserves ShellError details on the rejected p
   });
   assert.equal(refused.snapshot().phase, 'failed');
 });
+
+test('early exit or preflight reporting UPGRADE_STATE_FAILED yields stable UPGRADE_STATE_FAILED code and unmigrated message', async () => {
+  const fx = fixture();
+  const starting = fx.runtime.start();
+  fx.fake.complain('UPGRADE_STATE_FAILED UPGRADE_STATE_SNAPSHOT_NO_SPACE: insufficient disk space for upgrade state snapshot\n');
+  fx.fake.exit({ code: 1, signal: null });
+  await assert.rejects(starting, (error) => {
+    assert.ok(error instanceof ShellError);
+    assert.equal(error.code, 'UPGRADE_STATE_FAILED');
+    assert.match(error.message, /数据尚未迁移/u);
+    assert.deepEqual(error.details, { reason: 'upgrade_state_snapshot_no_space' });
+    return true;
+  });
+  assert.equal(fx.runtime.snapshot().phase, 'failed');
+  assert.equal(fx.runtime.snapshot().failure.code, 'UPGRADE_STATE_FAILED');
+  assert.match(fx.runtime.snapshot().failure.message, /数据尚未迁移/u);
+
+  const preflightRefused = createRuntime({
+    beforeStart: async () => {
+      throw new ShellError('UPGRADE_STATE_FAILED', '升级前未能完成本地状态备份，原有数据尚未迁移', { reason: 'upgrade_state_unreadable' });
+    },
+    spawn: () => assert.fail('a refused upgrade gate preflight must not spawn'),
+  });
+  await assert.rejects(preflightRefused.start(), (error) => {
+    assert.ok(error instanceof ShellError);
+    assert.equal(error.code, 'UPGRADE_STATE_FAILED');
+    assert.deepEqual(error.details, { reason: 'upgrade_state_unreadable' });
+    return true;
+  });
+});

@@ -5,8 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -193,4 +194,84 @@ test('importing the entry starts nothing; only the packaged app can run it as a 
   assert.deepEqual(primaryRuntimeNodeParts('linux'), ['primary-runtime', 'dependencies', 'node', 'bin', 'node']);
   assert.deepEqual(primaryRuntimeNodeParts('win32'), ['primary-runtime', 'dependencies', 'node', 'bin', 'node.exe']);
   assert.deepEqual(DSH_ENTRY_PARTS, ['dsh', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js']);
+});
+
+test('upgrade state gate runs before load() and runCli(), snapshots v2 state, and blocks loading on failure', async (t) => {
+  const prevExitCode = process.exitCode;
+  t.after(() => { process.exitCode = prevExitCode; });
+
+  const dshHome = mkdtempSync(join(tmpdir(), 'heluo-embedded-upgrade-'));
+  t.after(() => rmSync(dshHome, { recursive: true, force: true }));
+  mkdirSync(join(dshHome, 'storages'), { recursive: true });
+  writeFileSync(
+    join(dshHome, 'storages', 'workspace.json'),
+    JSON.stringify({ unit: { name: 'workspace', version: 2 }, records: { w: 1 } }),
+  );
+
+  const order = [];
+  const stderrLines = [];
+  await runEmbeddedCli({
+    dshEntry: '/apps/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js',
+    nodeEntry: '/apps/Resources/primary-runtime/dependencies/node/bin/node',
+    pnpmEntry: '/apps/Resources/primary-runtime/dependencies/pnpm/bin/pnpm.mjs',
+    dshHome,
+    targetDshVersion: '0.4.0-rc.2',
+    install: () => { order.push('install'); },
+    installOfficeEngine: () => { order.push('office'); },
+    checkUpgradeState: async (opts) => {
+      order.push(`gate:${opts.profile}:${opts.targetDshVersion}`);
+    },
+    writeStderr: (line) => stderrLines.push(line),
+    load: async () => {
+      order.push('load');
+      return {
+        runCli: async () => {
+          order.push('runCli');
+        },
+      };
+    },
+  });
+  assert.deepEqual(order, ['install', 'office', 'gate:heluo-desktop:0.4.0-rc.2', 'load', 'runCli']);
+  assert.deepEqual(stderrLines, []);
+
+  // Real default ensureUpgradeState creates verified snapshot before load() runs.
+  let snapshotExistedDuringLoad = false;
+  await runEmbeddedCli({
+    dshEntry: '/apps/Resources/dsh/lib/bin.js',
+    nodeEntry: 'node',
+    pnpmEntry: 'pnpm',
+    dshHome,
+    targetDshVersion: '0.4.0-rc.2',
+    load: async () => {
+      snapshotExistedDuringLoad = existsSync(join(dshHome, 'enterprise-archives', 'dsh-state', 'current.json'));
+      return { runCli() {} };
+    },
+  });
+  assert.equal(snapshotExistedDuringLoad, true);
+
+  // Gate failure writes UPGRADE_STATE_FAILED marker to stderr, sets exitCode=1, and never calls load().
+  let loadCalledOnFailure = false;
+  const failureStderr = [];
+  process.exitCode = 0;
+  await assert.rejects(
+    runEmbeddedCli({
+      dshEntry: '/apps/Resources/dsh/lib/bin.js',
+      nodeEntry: 'node',
+      pnpmEntry: 'pnpm',
+      dshHome,
+      targetDshVersion: '0.4.0-rc.2',
+      checkUpgradeState: async () => {
+        throw new ShellError('UPGRADE_STATE_SNAPSHOT_NO_SPACE', 'disk full before DSH load');
+      },
+      writeStderr: (line) => failureStderr.push(line),
+      load: async () => {
+        loadCalledOnFailure = true;
+        return { runCli() {} };
+      },
+    }),
+    (error) => error instanceof ShellError && error.code === 'UPGRADE_STATE_SNAPSHOT_NO_SPACE',
+  );
+  assert.equal(loadCalledOnFailure, false, 'DSH entry must not be loaded when upgrade gate fails');
+  assert.equal(process.exitCode, 1);
+  assert.deepEqual(failureStderr, ['UPGRADE_STATE_FAILED UPGRADE_STATE_SNAPSHOT_NO_SPACE: disk full before DSH load\n']);
 });

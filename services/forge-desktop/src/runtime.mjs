@@ -163,13 +163,27 @@ export function createRuntime({
         deliver(...verdict());
       });
     };
+    const upgradeStateVerdict = () => {
+      const match = /^UPGRADE_STATE_FAILED ([A-Z0-9_]+): [^\r\n]+$/mu.exec(err.current());
+      if (!match) return null;
+      const subCode = match[1];
+      const reason = /^[A-Z0-9_]{1,64}$/u.test(subCode) ? subCode.toLowerCase() : 'upgrade_state_failed';
+      const message = subCode === 'UPGRADE_STATE_SNAPSHOT_NO_SPACE'
+        ? '升级前未能完成本地状态备份（磁盘空间不足），原有数据尚未迁移'
+        : subCode === 'UPGRADE_STATE_UNREADABLE'
+          ? '升级前未能读取或校验本地状态文件，原有数据尚未迁移'
+          : subCode === 'UPGRADE_STATE_SNAPSHOT_WRITE_FAILED'
+            ? '升级前未能写入本地状态备份，原有数据尚未迁移'
+            : '升级前未能完成本地状态备份，原有数据尚未迁移';
+      return ['UPGRADE_STATE_FAILED', message, { reason }];
+    };
     const portConflictVerdict = () => (addressInUse(err.current()) ? ['PORT_CONFLICT', 'the web profile could not bind its port'] : null);
     const incompatibleVerdict = () => (profileIncompatible(err.current()) ? ['PROFILE_INCOMPATIBLE', 'the web profile has plugins incompatible with the embedded dsh'] : null);
     // The native required-entry audit prints this row only when it couldn't
     // activate. Don't infer Foundation failure from a generic missing service.
     const foundationVerdict = () => foundation && /^[ \t]+web-runtime \(required\)[ \t]+[^\r\n]*\bforgeEnterpriseBase\b/mu.test(err.current())
       ? ['WORKSPACE_FOUNDATION_UNVERIFIED', 'the live enterprise base did not activate', foundationFailureDetails(err.current())] : null;
-    const failureVerdict = () => portConflictVerdict() ?? foundationVerdict() ?? incompatibleVerdict();
+    const failureVerdict = () => upgradeStateVerdict() ?? portConflictVerdict() ?? foundationVerdict() ?? incompatibleVerdict();
     const settleReady = (lines) => {
       let url;
       try {
@@ -289,7 +303,7 @@ export function createRuntime({
       kill(handle, 'SIGKILL');
       retiring = handle;
       failAfterOutput(
-        () => portConflictVerdict() ?? foundationVerdict() ?? ['START_TIMEOUT', `the web profile did not announce its address within ${startTimeoutMs} ms`],
+        () => upgradeStateVerdict() ?? portConflictVerdict() ?? foundationVerdict() ?? ['START_TIMEOUT', `the web profile did not announce its address within ${startTimeoutMs} ms`],
         { waitExit: true },
       );
     }, startTimeoutMs);
@@ -318,7 +332,9 @@ export function createRuntime({
         preflight = null;
         starting = null;
         check.reject(failWith(
-          'WORKSPACE_FOUNDATION_UNVERIFIED',
+          error instanceof ShellError && error.code === 'UPGRADE_STATE_FAILED'
+            ? 'UPGRADE_STATE_FAILED'
+            : 'WORKSPACE_FOUNDATION_UNVERIFIED',
           error instanceof ShellError ? error.message : 'the managed enterprise profile could not be verified',
           error instanceof ShellError ? error.details : undefined,
         ));

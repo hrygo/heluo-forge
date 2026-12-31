@@ -972,6 +972,17 @@ export async function verifyProfileForWorkspace({ profileDir, verifyInstalled, p
       ...(inactiveStandalone.length === 0 ? {} : { inactiveStandalone }),
     };
   } catch (error) {
+    const combined = `${error?.reason ?? ''}\n${error?.message ?? ''}`;
+    const upgradeMatch = /UPGRADE_STATE_FAILED ([A-Z0-9_]+):/u.exec(combined);
+    if (upgradeMatch !== null) {
+      const subCode = upgradeMatch[1];
+      const reason = /^[A-Z0-9_]{1,64}$/u.test(subCode) ? subCode.toLowerCase() : 'upgrade_state_failed';
+      fail(
+        'UPGRADE_STATE_FAILED',
+        '升级前未能完成本地状态备份，原有数据尚未迁移',
+        { reason },
+      );
+    }
     // Do not send raw dump/config/error details into the desktop logs; emit only a controlled reason token.
     const reason = classifyFoundationVerifyReason(error);
     fail(
