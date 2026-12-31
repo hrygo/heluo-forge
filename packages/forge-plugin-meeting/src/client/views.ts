@@ -654,14 +654,15 @@ export function MeetingPanel({ engine, popout, t }: { engine: MeetingEngine; pop
   );
   const inMeeting = state.phase === 'in-meeting';
   const [showPeople, setShowPeople] = React.useState(false);
+  const [popoutBlocked, setPopoutBlocked] = React.useState(false);
   React.useEffect(() => {
     if (!inMeeting) {
       setShowPeople(false);
+      setPopoutBlocked(false);
       popout?.close();
       void engine.refreshAccount();
     }
   }, [engine, popout, inMeeting]);
-  const [popoutBlocked, setPopoutBlocked] = React.useState(false);
   const handlePopout = popout
     ? () => {
       const ok = popout.open();
