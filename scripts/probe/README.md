@@ -78,7 +78,7 @@ DSH_HOST_PROBE_DISABLE_OFFICIAL=0 node scripts/probe/run-host-probe.mjs  # 负�
 node scripts/probe/run-bundle-install-rehearsal.mjs
 ```
 
-在临时目录内对真实 tarball 执行「安装 → 组合 A/B → 升级 → 回退 → 卸载」，核对用户文件与 `git status --porcelain` 未受影响，结果写入临时 `install-rehearsal.json`（退出码 0/1/2）。支持 `DSH_BIN`、`DSH_HOST_PROBE_PROFILE` 与 `DSH_INSTALL_REHEARSAL=0`（跳过）。
+在临时目录内对真实 tarball 执行「安装 → 组合 A/B → 升级 → 回退 → 卸载」，核对用户文件与 `git status --porcelain` 未受影响，结果写入临时 `install-rehearsal.json`（退出码 0/1/2）。演练同时在真实 Cordis Loader 与目标宿主上验证企业压缩默认钩子的 `maxTokens` 注入，以及低 `headroomTokens` 的 `modelPolicies` 自动派生 `minSummaryTokens`。支持 `DSH_BIN`、`DSH_HOST_PROBE_PROFILE` 与 `DSH_INSTALL_REHEARSAL=0`（跳过）。
 
 ---
 

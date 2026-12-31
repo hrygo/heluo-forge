@@ -270,7 +270,7 @@ async function probeCompactionDefaults(host, profileRows) {
     return { ...preset, config: { ...preset.config, plugins: [compaction] } };
   });
 
-  async function readBudgets(overrides = {}) {
+  async function readBudgets(overrides = {}, { compactionConfig } = {}) {
     const ctx = new Context();
     try {
       const baseUrl = pathToFileURL(host.resolve('@deepseek-ai/dsh/package.json')).href;
@@ -278,7 +278,20 @@ async function probeCompactionDefaults(host, profileRows) {
       ctx.loader.builtins.group = Group;
       for (const name of ['llm', 'tokenMeter', 'sessions', 'agents', 'forgeEnterpriseBase']) ctx.provide(name, {});
       ctx.provide('sessionProjections', { register: () => ({}) });
-      const rows = structuredClone([...startup, ...compactionPresets, { ...budgetRow, name: budgetUrl, ...overrides }]);
+      // This isolated probe provides forgeEnterpriseBase immediately, so the budget hook
+      // must load before compaction instead of relying on the production base's wait barrier.
+      const rows = structuredClone([{ ...budgetRow, name: budgetUrl, ...overrides }, ...startup, ...compactionPresets]);
+      if (compactionConfig !== undefined) {
+        const patchCompactionConfig = (entries) => {
+          for (const row of entries) {
+            if (!row || typeof row !== 'object') continue;
+            if (row.name === compactionName) row.config = { ...row.config, ...structuredClone(compactionConfig) };
+            if (row.group && Array.isArray(row.config)) patchCompactionConfig(row.config);
+            if (Array.isArray(row.config?.plugins)) patchCompactionConfig(row.config.plugins);
+          }
+        };
+        patchCompactionConfig(rows);
+      }
       await ctx.loader.root.update(rows);
       await ctx.loader.await();
       if (Object.keys(overrides).length === 0) {
@@ -291,9 +304,17 @@ async function probeCompactionDefaults(host, profileRows) {
         record('installed-compaction-defaults-mount-once', before === 1 && after === 1, { profile, before, after });
       }
       const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens, engine.config.minSummaryTokens] : null;
+      const policyTarget = { provider: 'corp-gateway', model: 'small-headroom' };
+      const readPolicy = engine => engine?.config.modelPolicies
+        ?.find(policy => policy.provider === policyTarget.provider && policy.model === policyTarget.model);
       const budgets = new Map();
-      if (rootCompaction) budgets.set('root', read(ctx.get('compaction')));
-      if (!registry) return budgets;
+      const policies = new Map();
+      if (rootCompaction) {
+        const engine = ctx.get('compaction');
+        budgets.set('root', read(engine));
+        policies.set('root', readPolicy(engine));
+      }
+      if (!registry) return { budgets, policies };
       const presets = ctx.get('agentPresets');
       if (!presets) throw new Error(`installed ${profile} preset registry did not start`);
       // 由真实注册表挂载预设组（不再自行实例化压缩引擎），这样读到的是预设中实际生效的
@@ -303,12 +324,14 @@ async function probeCompactionDefaults(host, profileRows) {
         try {
           scope = createScope(ctx, {});
           await presets.mount(scope.ctx, id);
-          budgets.set(`preset/${id}`, read(presets.serviceFor({ ctx: scope.ctx }, 'compaction')));
+          const engine = presets.serviceFor({ ctx: scope.ctx }, 'compaction');
+          budgets.set(`preset/${id}`, read(engine));
+          policies.set(`preset/${id}`, readPolicy(engine));
         } finally {
           await scope?.dispose();
         }
       }
-      return budgets;
+      return { budgets, policies };
     } finally {
       await ctx.fiber.dispose();
     }
@@ -317,9 +340,14 @@ async function probeCompactionDefaults(host, profileRows) {
   record('installed-compaction-defaults-only-sets-summary-max-tokens',
     Object.keys(budgetRow.config ?? {}).length === 1 && budgetRow.config?.maxTokens === 12_000 && budgetRow.config?.minSummaryTokens === undefined,
     { config: budgetRow.config });
-  const enabledBudgets = await readBudgets();
-  const disabledBudgets = await readBudgets({ disabled: true });
-  const invalidBudgets = await readBudgets({ config: { ...budgetRow.config, maxTokens: -1 } });
+  const { budgets: enabledBudgets } = await readBudgets();
+  const { budgets: disabledBudgets } = await readBudgets({ disabled: true });
+  const { budgets: invalidBudgets } = await readBudgets({ config: { ...budgetRow.config, maxTokens: -1 } });
+  const { budgets: policyBudgets, policies } = await readBudgets({}, {
+    compactionConfig: {
+      modelPolicies: [{ provider: 'corp-gateway', model: 'small-headroom', headroomTokens: 12_000 }],
+    },
+  });
   for (const [id, enabled] of enabledBudgets) {
     const disabled = disabledBudgets.get(id);
     const invalid = invalidBudgets.get(id);
@@ -329,6 +357,15 @@ async function probeCompactionDefaults(host, profileRows) {
       { profile, enabled, disabled });
     record(`installed-invalid-compaction-defaults-leave-the-host-budget/${id}`,
       invalid?.[0] === 32_768 && invalid[1] === 65_536 && invalid[2] === 16_384, { profile, invalid });
+  }
+  for (const id of enabledBudgets.keys()) {
+    const policy = policies.get(id);
+    const budget = policyBudgets.get(id);
+    record(`installed-compaction-policy-auto-derives-min-summary/${id}`,
+      budget?.[0] === 32_768 && budget[1] === 12_000 && budget[2] === 12_000
+        && policy?.headroomTokens === 12_000 && (policy.maxTokens ?? budget[1]) === 12_000
+        && policy.minSummaryTokens === 9_000,
+      { profile, budget, policy });
   }
 }
 

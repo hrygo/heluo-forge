@@ -453,15 +453,21 @@ export function buildThinkingLevelMap(reasoningEfforts) {
   return hasEnabled ? map : undefined;
 }
 
-/** Overlay fine-grained user options onto discovered gateway models. */
-export function applyModelOptions(rawModels, options = {}) {
+/**
+ * Overlay fine-grained user options onto discovered gateway models. Undeclared
+ * capacities use DSH defaults capped by the enterprise context window ceiling,
+ * so manual routes cannot claim a window larger than the SSOT allows.
+ */
+export function applyModelOptions(rawModels, options = {}, maxContextWindow = MAX_USER_CONTEXT_WINDOW) {
   if (!Array.isArray(rawModels)) return [];
+  const contextCeiling = Number.isSafeInteger(maxContextWindow) && maxContextWindow > 0
+    ? maxContextWindow : MAX_USER_CONTEXT_WINDOW;
   return rawModels.map(item => {
     const opt = options?.[item.id] || {};
     const parsedContext = parseCapacity(opt.contextWindow);
     const parsedMaxTokens = parseCapacity(opt.maxTokens);
-    const contextWindow = parsedContext ?? item.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
-    const maxTokens = parsedMaxTokens ?? item.maxTokens ?? DEFAULT_MAX_TOKENS;
+    const contextWindow = parsedContext ?? item.contextWindow ?? Math.min(DEFAULT_CONTEXT_WINDOW, contextCeiling);
+    const maxTokens = parsedMaxTokens ?? item.maxTokens ?? defaultMaxTokensForContext(contextWindow);
     const name = typeof opt.name === 'string' && opt.name.trim() ? opt.name.trim() : (item.name || item.id);
     const input = Array.isArray(opt.inputModalities) && opt.inputModalities.length > 0
       ? opt.inputModalities.filter(m => m === 'text' || m === 'image')

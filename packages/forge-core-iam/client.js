@@ -5335,7 +5335,7 @@ window.__ModuleLoader__.load({
       const compactionBudget = resolveCompactionBudget(view);
       const initialModels = Array.isArray(view?.modelAccess?.models) ? view.modelAccess.models : [];
       const lastSyncedOptions = React.useRef(null);
-      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget, true);
+      lastSyncedOptions.current ??= restoredModelOptions(readModelOptions(), contextLimit, initialModels, compactionBudget);
       const [cachedModels, setCachedModels] = React.useState([]);
       const cacheKeyRef = React.useRef(null);
       const [modelOptions, setModelOptions] = React.useState(lastSyncedOptions.current);
@@ -5608,7 +5608,7 @@ window.__ModuleLoader__.load({
         // that never adopted the saved set would replace choices this panel has
         // not seen with the one row the person just toggled.
         if (!access || !access.modelOptions || typeof access.modelOptions !== 'object' || Array.isArray(access.modelOptions)) return;
-        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView), access.models, resolveCompactionBudget(nextView), true);
+        const hostOptions = restoredModelOptions(access.modelOptions, resolveMaxUserContextWindow(nextView), access.models, resolveCompactionBudget(nextView));
         const signature = JSON.stringify([nextView.subject ?? nextView.principal, hostOptions]);
         if (optionsSync.current.signature === signature) return;
         optionsSync.current.signature = signature;

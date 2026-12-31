@@ -105,7 +105,7 @@ solvable         = (W > 32768) && (summaryCapTokens >= 12000)
      ```text
      derivedMinSummaryTokens = min(min(16384, effectiveMaxTokens), floor(3 * effectiveHeadroom / 4))
      ```
-   - 该规则绝不覆盖管理员显式填写的 `minSummaryTokens`；当 `effectiveHeadroom >= 21846` 且沿用 `maxTokens: 12000` 时可自动满足宿主校验，若需将 `headroomTokens` 压低至 `< 21846`，管理员须在对应 policy 内显式同时下调 `maxTokens` 与 `minSummaryTokens`。
+   - 该规则绝不覆盖管理员显式填写的 `minSummaryTokens`；只要派生的 `min(hostDefaultMin, feasibleMin)` 是至少为 `1` 的整数，钩子就写入该值并交由宿主校验；未派生或显式配置不可行时由宿主报错。
 
 ## 5. 辅助模型企业接管与两阶段路由设计（U9 / D5）
 
@@ -176,7 +176,7 @@ DSH `0.4.0-rc.2` 将 `$DSH_HOME/storages/workspace.json` 与 `schedule.json` 的
 | **企业开放 `512K` / `1M` 超长上下文模型**（平台运维） | `HELUO_RELEASE_CONFIG` → `plugin.iam.maxContextWindow` | `256000`（`256K`） | 构建期物化至企业 IAM 配置，前后端同步放宽上下文窗口预设与校验上限；`W > 327,680` 时自动切为 `90%` 水位触发压缩 |
 | **员工单次生成超长代码或长篇报告**（终端员工） | 设置 → 企业账号 → 模型参数 → `maxTokens` | 目录声明值或 `min(32000, W - 1)` | 与压缩预算完全解耦，可在 `8K`～`128K` 间自由调整，不再受 `headroomTokens` 钳制 |
 | **网关 `/models` 未声明准确窗口需手动修正**（终端员工） | 设置 → 企业账号 → 模型参数 → `contextWindow` | 目录声明值或 `min(256000, maxContextWindow)` | 可在 `[32769, maxContextWindow]` 可解区间内覆写（支持 `64K`、`128K`、`256K` 等格式） |
-| **运维针对特殊模型微调压缩水位**（平台运维） | `compaction-basic` → `modelPolicies[]` | 未配置（沿用全局 `headroomTokens: 32768`、`maxTokens: 12000`） | `headroomTokens >= 21846` 时钩子自动派生合法的 `minSummaryTokens`；若需压至 `< 21846`，须在同条 policy 内显式同时下调 `maxTokens` 与 `minSummaryTokens` |
+| **运维针对特殊模型微调压缩水位**（平台运维） | `compaction-basic` → `modelPolicies[]` | 未配置（沿用全局 `headroomTokens: 32768`、`maxTokens: 12000`） | `minSummaryTokens` 未显式设置且派生值不小于 `1` 时，钩子自动补齐；显式字段、无法派生的组合或不可行配置由宿主校验报错 |
 | **企业统一指定后台轻量辅助模型**（平台运维） | `HELUO_RELEASE_CONFIG` → `plugin.iam.auxiliaryModel` | `""`（阶段一：跟随用户所选默认模型） | 阶段二填入企业网关 `/models` 目录内支持流式的轻量模型 ID 后，`session-title`、`timeline-report`、`translation` 全员静默切流，`auto-review` 仍保持 `'primary'` |
 | **客户端回退 `0.3.x` 时离线还原本地状态**（运维／技术支持） | `node scripts/init-enterprise-plugin.mjs --restore-dsh-state <snapshot-dir> --profile heluo-desktop --maintenance --json` | 自动读取快照目录 `manifest.json` | 须先退出桌面端进程再执行；恢复前现存 `v3` 文件自动归档在 `enterprise-archives/dsh-state/restore-before-<UTC>/` |
 

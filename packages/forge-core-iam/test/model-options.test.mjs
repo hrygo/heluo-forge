@@ -185,6 +185,21 @@ test('applyModelOptions overlays custom options on raw model lists and defaults 
   assert.equal(formatCapacity(overlaid[2].maxTokens), '32K');
 });
 
+test('applyModelOptions caps undeclared capacities to the configured maxContextWindow', () => {
+  const raw = [{ id: 'manual' }];
+  const [capped] = applyModelOptions(raw, {}, 128000);
+  assert.equal(capped.contextWindow, 128000);
+  assert.equal(capped.maxTokens, 32000);
+
+  const [tiny] = applyModelOptions(raw, {}, 16000);
+  assert.equal(tiny.contextWindow, 16000);
+  assert.equal(tiny.maxTokens, 15999);
+
+  const [standard] = applyModelOptions(raw, {});
+  assert.equal(standard.contextWindow, 256000);
+  assert.equal(standard.maxTokens, 32000);
+});
+
 test('buildReasoningEffortRange and getReasoningEffortBounds support lower and upper bound selection', () => {
   assert.deepEqual(REASONING_EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh', 'max']);
   assert.equal(buildReasoningEffortRange('off', 'off'), undefined);

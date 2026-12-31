@@ -2756,6 +2756,44 @@ test('very small SSOT config.maxContextWindow (< MIN_CONTEXT_WINDOW) caps defaul
   assert.deepEqual(f.runtime.getView().modelOptions, {});
 });
 
+test('manual models keep the SSOT-capped default context in view and adapter entries', async t => {
+  let adapterModels;
+  const f = fixture({
+    config: { maxContextWindow: 128000 },
+    fetch: async () => new Response(JSON.stringify({ data: [{ id: 'chat' }] })),
+    selection: {
+      saved: true,
+      subject: 'user-1',
+      defaultModelId: 'chat',
+      models: { chat: {}, manual: {} },
+      manual: [{ id: 'manual', addedAt: '2026-12-27T00:00:00Z' }],
+    },
+    createAdapter: async ({ config }) => {
+      adapterModels = config.managedModels.models.map(({ id, contextWindow, maxTokens }) => ({ id, contextWindow, maxTokens }));
+      return {
+        providerInfo: id => ({ id, name: id }),
+        providerRetryPolicy: () => undefined,
+        imageRequestPricing: () => undefined,
+        imageRequestTarget: (_provider, _model, input) => input,
+        async resolveModel(provider, model) { return { provider, id: model, name: model }; },
+        async prepareCall(provider, model) { return { model: await this.resolveModel(provider, model), stream: () => { } }; },
+        async *stream() { },
+      };
+    },
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+
+  const view = f.runtime.getView();
+  const manual = view.models.find(model => model.id === 'manual');
+  assert.equal(view.maxContextWindow, 128000);
+  assert.equal(manual.contextWindow, 128000);
+  assert.equal(manual.maxTokens, 32000);
+  assert.deepEqual(adapterModels?.find(model => model.id === 'manual'), {
+    id: 'manual', contextWindow: 128000, maxTokens: 32000,
+  });
+});
+
 test('U1: agent/request-finish returns undefined for stop/length/tool-calls/aborted and non-matching errors without beforeResend', async t => {
   const f = fixture();
   t.after(() => f.runtime.dispose());
@@ -2938,4 +2976,3 @@ test('U1: non-enterprise agent/request-finish events never clear an enterprise i
   );
   assert.deepEqual(retryDecision, { kind: 'retry' });
 });
-

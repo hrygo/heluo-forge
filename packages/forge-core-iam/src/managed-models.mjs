@@ -845,7 +845,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
             // Directory metadata still belongs to this account and gateway.
             // Install a route only after reading the new login's selection.
             manualModels = []; manualTruncated = 0;
-            syncRawModels(); models = applyModelOptions(rawModels, modelOptions);
+            syncRawModels(); models = applyModelOptions(rawModels, modelOptions, maxContextWindow);
             backend = undefined; installedModels.clear(); adapterError = null;
           }
           publish();
@@ -1572,7 +1572,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
       // selection belonging to the verified connection can seed a local route.
       const selectionSubject = await loadSelection(settings); current();
       syncRawModels();
-      const available = applyModelOptions(rawModels, modelOptions);
+      const available = applyModelOptions(rawModels, modelOptions, maxContextWindow);
       let builtLocally = false;
       if (process.env.DBG304) console.error('LOCAL', JSON.stringify({sel: selectionSubject, principal: iam.getView().principal, subject: connection.subject, backend: Boolean(backend), avail: available.map(m=>m.id), inst: [...installedModels.keys()]}));
       if (selectionSubject === iam.getView().principal && selectionSubject === connection.subject
@@ -1650,7 +1650,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
         }
       }
       nextOptions = normalizeSelection(nextOptions, { restoring: true, models: nextRawModels, maxContextWindow });
-      const entries = applyModelOptions(nextRawModels, nextOptions);
+      const entries = applyModelOptions(nextRawModels, nextOptions, maxContextWindow);
       const callableInNext = id => Object.hasOwn(nextOptions, id)
         && nextRawModels.find(item => item.id === id)?.streaming !== false
         && compactionSolvableEntry(entries.find(item => item.id === id));
@@ -2140,7 +2140,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
     const nextManual = merged?.manual ?? manualModels;
     const nextRawModels = merged ? mergeAvailableModels(catalogModels, nextManual) : rawModels;
     const savedOptions = merged?.models ? normalizeSelection(merged.models, { restoring: true, models: nextRawModels, maxContextWindow }) : nextMap;
-    const nextModels = applyModelOptions(nextRawModels, savedOptions);
+    const nextModels = applyModelOptions(nextRawModels, savedOptions, maxContextWindow);
     let install;
     if (nextRawModels.length > 0) {
       try {
@@ -2240,7 +2240,7 @@ export function createManagedModelRuntime({ host, iam, config, createAdapter = c
 
     const { persisted } = await persistSelection(settings, { models: nextOptions, defaultModelId: nextDefault, manual: nextManual });
     if (stale()) throw error('IAM_MODEL_CONTEXT_CHANGED');
-    const nextModels = applyModelOptions(nextRawModels, nextOptions);
+    const nextModels = applyModelOptions(nextRawModels, nextOptions, maxContextWindow);
     let install;
     let rebuildError = null;
     try {
