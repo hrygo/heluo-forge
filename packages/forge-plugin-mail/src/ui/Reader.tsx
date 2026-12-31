@@ -1530,7 +1530,7 @@ export function Reader({
                 <span>该邮件图片较多，出于性能保护仅自动加载前 24 张内联图与前 24 张外部图。</span>
               </div>
             ) : null}
-            <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
+            <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
               <iframe
                 className="fmail-reader-iframe"
                 title={message.subject || '邮件正文'}

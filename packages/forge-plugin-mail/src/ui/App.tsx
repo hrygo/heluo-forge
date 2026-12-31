@@ -3153,6 +3153,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           if (lightboxState) setLightboxState({ messageId: lightboxState.messageId, attachment: nextAtt });
         }}
         supportsNativeFileActions={supportsNativeFileActions}
+        supportsAttachmentDownload={isConnected && supportsAttachmentDownload}
+        onOpenSettings={onOpenSettings}
         onNotify={(msg) => store.announce(msg)}
         onCacheStale={(msgId) => {
           void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(msgId)}/attachments`)

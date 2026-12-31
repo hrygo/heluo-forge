@@ -33,7 +33,7 @@ function checkDeadline(deadlineMs) {
   }
 }
 
-function decodeTextWithFallback(buffer) {
+export function decodeTextWithFallback(buffer) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer ?? 0);
   let text;
   try {

@@ -7,6 +7,7 @@
  */
 import {
   buildDocumentPreview,
+  decodeTextWithFallback,
   DocumentPreviewError,
 } from '../domain/attachment-document-preview.mjs';
 import {
@@ -342,8 +343,30 @@ export async function handleAttachmentCacheRoutes({
         opened.stream.destroy?.();
         opened.release();
       }
-      const prefixBuf = Buffer.concat(chunks, collected);
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(prefixBuf);
+      let prefixBuf = Buffer.concat(chunks, collected);
+      // Avoid bisecting a trailing multi-byte UTF-8 sequence at the 2 MB byte boundary.
+      if (prefixBuf.byteLength > 0 && prefixBuf.byteLength >= MAX_TEXT_PREVIEW_BYTES) {
+        let trim = 0;
+        let idx = prefixBuf.byteLength - 1;
+        while (idx >= 0 && trim < 3 && (prefixBuf[idx] & 0b1100_0000) === 0b1000_0000) {
+          trim += 1;
+          idx -= 1;
+        }
+        if (idx >= 0) {
+          const lead = prefixBuf[idx];
+          const expected = (lead & 0b1110_0000) === 0b1100_0000
+            ? 2
+            : (lead & 0b1111_0000) === 0b1110_0000
+              ? 3
+              : (lead & 0b1111_1000) === 0b1111_0000
+                ? 4
+                : 1;
+          if (expected > 1 && trim + 1 < expected) {
+            prefixBuf = prefixBuf.subarray(0, idx);
+          }
+        }
+      }
+      const text = decodeTextWithFallback(prefixBuf);
       appendAuditEvent(db, {
         at: toIsoUtc(clock()),
         accountId,

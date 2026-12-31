@@ -51,6 +51,12 @@ const RECALL_WINDOW_MS = 24 * 3_600_000;
 
 function formatCountdownMmSs(remainingMs: number): string {
   const clamped = Math.max(0, Math.floor(remainingMs / 1000));
+  if (clamped >= 3600) {
+    const hours = Math.floor(clamped / 3600);
+    const mins = Math.floor((clamped % 3600) / 60);
+    const secs = clamped % 60;
+    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
@@ -321,7 +327,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
             ref={cancelRef}
             type="button"
             className="fmail-btn"
-            data-variant={isTerminal ? 'primary' : undefined}
+            data-variant="primary"
             data-modal-autofocus="true"
             disabled={submitting}
             onClick={onClose}

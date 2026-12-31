@@ -764,3 +764,22 @@ test('F15: reconcileRecallRequest never re-invokes recallMessage and resolveReca
     closeMailDatabase(db);
   }
 });
+
+test('Commit C regression: AttachmentLightbox blocks SVG/HTML/unsupported tabs, aligns DSH dark palette, excludes inline from ZIP, and RecallModal formats HH:MM:SS', async () => {
+  const { readFileSync } = await import('node:fs');
+  const lbSrc = readFileSync(new URL('../../src/ui/AttachmentLightbox.tsx', import.meta.url), 'utf8');
+  assert.match(lbSrc, /!previewInfo\.previewable \|\| previewInfo\.reason === 'unsupported_type'/);
+  assert.match(lbSrc, /const bg = isDark \? '#232324' : '#ffffff'/);
+  assert.match(lbSrc, /const fg = isDark \? '#f9fafb' : '#0f1115'/);
+  assert.match(lbSrc, /const link = isDark \? '#679efe' : '#4176e6'/);
+  assert.match(lbSrc, /att\.kind !== 'inline'/);
+  assert.match(lbSrc, /archiveEligible\.length > 50 \|\| archiveTotalBytes > 100 \* 1024 \* 1024/);
+  assert.doesNotMatch(lbSrc, /图片\/PDF\/音视频/);
+  const recallSrc = readFileSync(new URL('../../src/ui/RecallModal.tsx', import.meta.url), 'utf8');
+  assert.match(recallSrc, /if \(clamped >= 3600\)/);
+  assert.match(recallSrc, /data-variant="primary"[\s\S]*取消撤回（默认）/);
+  const readerSrc = readFileSync(new URL('../../src/ui/Reader.tsx', import.meta.url), 'utf8');
+  assert.match(readerSrc, /className="fmail-reader-stage" data-host-theme=\{hostTheme\} data-paper=\{effectivePaper\}/);
+  const routeSrc = readFileSync(new URL('../../src/routes/attachment-cache-routes.mjs', import.meta.url), 'utf8');
+  assert.match(routeSrc, /decodeTextWithFallback\(prefixBuf\)/);
+});
