@@ -39,11 +39,13 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
   const isUndoable = Boolean(relay && relay.kind === 'job' && relay.state === 'pending_undo');
   const refreshedZeroIdRef = React.useRef<string | null>(null);
 
-  // Fallback when MailRightPane does not mount (sidebarRightTabs absent): claim session handoff guidance.
+  // Fallback when MailRightPane does not mount (sidebarRightTabs absent): claim session handoff atomically.
   React.useEffect(() => {
     if (!visible || guidance || !sessionId) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff
+      ? store.claimSessionHandoff(sessionId)
+      : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.guidanceText) {
       store.setHandoffGuidance?.({
         text: handoff.guidanceText,
@@ -57,6 +59,11 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
         ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
         subject: handoff.subject || '关联邮件',
         ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
+      }, sessionId);
+      store.openRightPane?.({
+        mode: handoff.mode === 'reply' ? 'reply' : 'read',
+        messageId: handoff.messageId,
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
       }, sessionId);
     }
   }, [guidance, sessionId, store, visible]);

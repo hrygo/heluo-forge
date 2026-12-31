@@ -748,6 +748,8 @@ test('F15: reconcileRecallRequest never re-invokes recallMessage and resolveReca
     assert.equal(recallCalls, 1, 'reconcileRecallRequest must NEVER re-invoke recallMessage');
     assert.equal(checked.state, 'recall_unverified');
     assert.equal(checked.verified, false);
+    assert.equal(checked.subject, 'Recall test');
+    assert.equal(checked.toSummary, addr('bob'));
 
     assert.throws(
       () => resolveRecallRequest(db, { accountId: 'acc_rcl', recallId: created.id, resolution: 'mark_delivered', confirm: false }),
@@ -756,6 +758,8 @@ test('F15: reconcileRecallRequest never re-invokes recallMessage and resolveReca
     const resolved = resolveRecallRequest(db, { accountId: 'acc_rcl', recallId: created.id, resolution: 'mark_delivered', confirm: true });
     assert.equal(resolved.state, 'failed_known');
     assert.equal(resolved.errorCode, 'USER_MARKED_DELIVERED');
+    assert.equal(resolved.subject, 'Recall test');
+    assert.equal(resolved.toSummary, addr('bob'));
   } finally {
     closeMailDatabase(db);
   }

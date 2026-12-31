@@ -318,6 +318,8 @@ export interface MailRecallRequest {
   state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'failed_known' | 'recall_unverified' | 'cancelled';
   recipientsResult: MailRecallRecipientResult[];
   errorCode: string | null;
+  subject?: string | null;
+  toSummary?: string | null;
   createdAt?: string;
   requestedAt?: string;
   updatedAt: string;
@@ -785,6 +787,7 @@ export interface MailSharedStore {
   setHandoffGuidance?(guidance: HandoffGuidance | null, sessionId?: string | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   handoffToSession?(payload: MailHandoffPayload): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+  claimSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
   consumeSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
   resolveAssistantTurnText?(
     sessionId: string | null | undefined,

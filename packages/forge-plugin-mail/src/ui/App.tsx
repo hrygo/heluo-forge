@@ -139,7 +139,15 @@ function saveActiveTab(accountId: string | undefined, tab: MailWorkspaceTab): vo
   }
 }
 
-function InlineToast({ message }: { message: string }) {
+function InlineToast({
+  message,
+  actionLabel,
+  onAction,
+}: {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
   const toastRef = React.useRef<HTMLDivElement | null>(null);
   const lastMessageRef = React.useRef('');
   if (message) lastMessageRef.current = message;
@@ -148,7 +156,16 @@ function InlineToast({ message }: { message: string }) {
   if (!presence.mounted || !display) return null;
   return (
     <div ref={toastRef} className="fmail-toast" data-motion={presence.phase} role="status" aria-live="polite">
-      {display}
+      <span>{display}</span>
+      {actionLabel && onAction ? (
+        <button
+          type="button"
+          className="fmail-btn fmail-btn-compact"
+          onClick={onAction}
+        >
+          {actionLabel}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -427,9 +444,14 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
 
   React.useEffect(() => {
     if (!snap.statusMessage) return undefined;
-    const timer = window.setTimeout(() => store.announce(''), 3500);
+    // Let GlobalToast drive expiry when mounted; otherwise respect toastItem.expiresAt (e.g. 15s undo).
+    if (snap.globalToastMounted && snap.toastItem) return undefined;
+    const delayMs = snap.toastItem?.expiresAt
+      ? Math.max(1000, snap.toastItem.expiresAt - Date.now())
+      : 3500;
+    const timer = window.setTimeout(() => store.announce(''), delayMs);
     return () => window.clearTimeout(timer);
-  }, [snap.statusMessage, store]);
+  }, [snap.globalToastMounted, snap.statusMessage, snap.toastItem, store]);
 
   composeDraftRef.current = composeDraft;
 
@@ -1665,12 +1687,20 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     const entry = pendingTrackReceiptsRef.current.get(jobId);
     if (!entry) return;
     pendingTrackReceiptsRef.current.delete(jobId);
+    const followUp = new Date();
+    let workdaysAdded = 0;
+    while (workdaysAdded < 2) {
+      followUp.setUTCDate(followUp.getUTCDate() + 1);
+      const day = followUp.getUTCDay();
+      if (day !== 0 && day !== 6) workdaysAdded += 1;
+    }
     try {
       const res = await store.apiFetch('/commitments', {
         method: 'POST',
         body: JSON.stringify({
           title: entry.title,
           recipients: entry.recipients,
+          nextFollowUpAt: followUp.toISOString(),
         }),
       });
       if (res.ok) {
@@ -1683,6 +1713,67 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       store.announce('自动创建回执追踪失败，可在已发送邮件中手动开启');
     }
   }, [store]);
+
+  const nonTerminalJobIds = jobs
+    .filter((j) => NON_TERMINAL_JOB_STATES.has(j.state))
+    .map((j) => j.id)
+    .join(',');
+  const prevJobStateByIdRef = React.useRef<Map<string, SendJobSnapshot['state']>>(new Map());
+  React.useEffect(() => {
+    const prevMap = prevJobStateByIdRef.current;
+    for (const job of jobs) {
+      prevMap.set(job.id, job.state);
+    }
+  }, [jobs]);
+
+  React.useEffect(() => {
+    if (!nonTerminalJobIds || isLocalReadOnly || !snap.globalToastMounted || reconcileDrawerOpen) return undefined;
+    let disposed = false;
+    let polling = false;
+    const poll = async () => {
+      if (disposed || polling || document.hidden) return;
+      polling = true;
+      try {
+        const targets = jobsRef.current.filter((j) => NON_TERMINAL_JOB_STATES.has(j.state)).slice(0, 3);
+        for (const job of targets) {
+          if (disposed) break;
+          const res = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(job.id)}`);
+          if (!disposed && res.ok && (
+            res.data.state !== job.state
+            || res.data.cancelBefore !== job.cancelBefore
+            || (res.data.errorCode ?? null) !== (job.errorCode ?? null)
+            || (res.data.subject ?? '') !== (job.subject ?? '')
+          )) {
+            const nextJob = { ...job, ...res.data };
+            const prevState = prevJobStateByIdRef.current.get(job.id) ?? job.state;
+            prevJobStateByIdRef.current.set(job.id, nextJob.state);
+            if (NON_TERMINAL_JOB_STATES.has(nextJob.state)) {
+              sessionJobIdsRef.current.add(nextJob.id);
+            }
+            if (nextJob.state === 'cancelled' || nextJob.state === 'expired_unsent') {
+              pendingTrackReceiptsRef.current.delete(nextJob.id);
+            }
+            setJobs((prev) => prev.map((j) => (j.id === nextJob.id ? nextJob : j)));
+            if (NON_TERMINAL_JOB_STATES.has(prevState) && nextJob.state === 'sent') {
+              void createAutoTrackedCommitment(nextJob.id);
+              setSyncVersion((v) => v + 1);
+              void syncSentFolderSilently(false);
+              void store.refreshBootstrap();
+            } else if (NON_TERMINAL_JOB_STATES.has(prevState) && !NON_TERMINAL_JOB_STATES.has(nextJob.state)) {
+              void store.refreshBootstrap();
+            }
+          }
+        }
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [createAutoTrackedCommitment, isLocalReadOnly, nonTerminalJobIds, reconcileDrawerOpen, snap.globalToastMounted, store, syncSentFolderSilently]);
 
   const handleLookupEntity = React.useCallback(async (entity: MailSafeEntity): Promise<Record<string, unknown> | null> => {
     if (!detail?.id) return null;
@@ -2099,13 +2190,19 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     });
   }
   const unverifiedJobs = jobs.filter((j) => j.state === 'sent_unknown' || j.state === 'failed_known');
-  if (unverifiedJobs.length > 0 && !dismissedBannerIds.has('send-reconcile')) {
+  const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === 'recall_unverified');
+  const totalReconcileCount = unverifiedJobs.length + activeUnverifiedRecalls.length;
+  if (totalReconcileCount > 0 && !dismissedBannerIds.has('send-reconcile')) {
+    const hasUnknown = unverifiedJobs.some((j) => j.state === 'sent_unknown');
+    const bannerMessage = activeUnverifiedRecalls.length > 0 && unverifiedJobs.length === 0
+      ? `最近撤回结果待核验（${activeUnverifiedRecalls.length} 封），已暂停自动重试。`
+      : hasUnknown || activeUnverifiedRecalls.length > 0
+        ? `投递或撤回结果待核验（${totalReconcileCount} 项），已暂停自动重试。`
+        : `最近投递存在失败记录（${unverifiedJobs.length} 封），请人工核对处置。`;
     banners.push({
       id: 'send-reconcile',
       level: 'p2',
-      message: unverifiedJobs.some((j) => j.state === 'sent_unknown')
-        ? `最近投递结果待核验（${unverifiedJobs.length} 封），已暂停自动重发。`
-        : `最近投递存在失败记录（${unverifiedJobs.length} 封），请人工核对处置。`,
+      message: bannerMessage,
       action: (
         <button
           type="button"
@@ -2146,7 +2243,20 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const todayAlertCount = (snap.priorityUnreadCount ?? 0) + (snap.outstandingCommitmentsCount ?? 0);
   return (
     <div className="fmail-root" data-fui-scope="">
-      {!snap.globalToastMounted ? <InlineToast message={snap.statusMessage} /> : null}
+      {!snap.globalToastMounted ? (
+        <InlineToast
+          message={snap.toastItem?.message || snap.statusMessage}
+          actionLabel={snap.toastItem?.actionLabel}
+          onAction={snap.toastItem?.onAction
+            ? () => {
+              const fn = snap.toastItem?.onAction;
+              store.showToast?.(null);
+              store.announce('');
+              fn?.();
+            }
+            : undefined}
+        />
+      ) : null}
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
@@ -2919,6 +3029,32 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           onJobCreated={(job, options) => {
             sessionJobIdsRef.current.add(job.id);
             setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+            if (job.state === 'pending_undo') {
+              const recips = (options?.recipients ?? [])
+                .map((r) => (typeof r === 'string' ? r.trim() : ''))
+                .filter(Boolean);
+              const firstRaw = recips[0] ?? '';
+              const lt = firstRaw.lastIndexOf('<');
+              const gt = firstRaw.lastIndexOf('>');
+              const firstLabel = lt > 0 && gt > lt
+                ? (firstRaw.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || firstRaw.slice(lt + 1, gt).trim())
+                : firstRaw;
+              const recipientSummary = firstLabel
+                ? (recips.length > 1 ? `${firstLabel} 等 ${recips.length} 人` : firstLabel)
+                : '';
+              store.setSummaryCounts?.({
+                relayBanner: {
+                  kind: 'job',
+                  id: job.id,
+                  draftId: job.draftId,
+                  state: 'pending_undo',
+                  label: '待发送（可撤销）',
+                  cancelBefore: job.cancelBefore ?? null,
+                  recipientSummary,
+                  undoWindowMs: snap.bootstrap?.settings?.undoDelayMs ?? 4500,
+                },
+              });
+            }
             if (options?.trackReceipt) {
               const cleanRecipients = (options.recipients ?? [])
                 .map((r) => (typeof r === 'string' ? r.trim() : ''))

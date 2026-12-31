@@ -125,8 +125,10 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   // Consume P13 cross-session handoff payload on mount and sessionId switch.
   React.useEffect(() => {
     if (!canBrowseLocal) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff
+      ? store.claimSessionHandoff(sessionId)
+      : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.guidanceText) {
       store.setHandoffGuidance?.({
         text: handoff.guidanceText,
@@ -184,6 +186,15 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   }, [store]);
 
   const loadedMsgIdRef = React.useRef<string | null>(null);
+  const prevSessionIdRef = React.useRef<string | null | undefined>(sessionId);
+
+  React.useEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      appliedPrefillNonceRef.current = null;
+      loadedMsgIdRef.current = null;
+    }
+  }, [sessionId]);
 
   React.useEffect(() => {
     if (!canBrowseLocal || !target?.messageId) {
@@ -199,13 +210,14 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
       setConfirmation(null);
       return;
     }
-    if (loadedMsgIdRef.current === target.messageId) {
+    const loadKey = `${sessionId ?? ''}::${target.messageId}`;
+    if (loadedMsgIdRef.current === loadKey) {
       if (isConnected && target.mode === 'reply') setReplyOpen(true);
       return;
     }
-    loadedMsgIdRef.current = target.messageId;
+    loadedMsgIdRef.current = loadKey;
     void loadMessage(target.messageId, isConnected && target.mode === 'reply');
-  }, [canBrowseLocal, isConnected, loadMessage, target?.messageId, target?.mode]);
+  }, [canBrowseLocal, isConnected, loadMessage, sessionId, target?.messageId, target?.mode]);
 
   React.useEffect(() => {
     if (!isConnected || !target?.prefillReplyText) return;

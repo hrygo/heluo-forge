@@ -13598,7 +13598,8 @@ function SendJobStatus({
     ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state) && j.state !== "sent_unknown")
   ];
   const activeJobs = prioritized.slice(0, 3);
-  if (activeJobs.length === 0) return null;
+  const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === "recall_unverified");
+  if (activeJobs.length === 0 && activeUnverifiedRecalls.length === 0) return null;
   async function refreshSingleJob(job) {
     const refreshed = await store.apiFetch(`/send-jobs/${encodeURIComponent(job.id)}`);
     if (refreshed.ok) {
@@ -13690,7 +13691,7 @@ function SendJobStatus({
           await onJobResolved?.({ ...job, ...res.data }, resolution);
         } catch {
         }
-        const msg = resolution === "mark_sent" ? "\u5DF2\u4EBA\u5DE5\u6807\u8BB0\u4E3A\u5DF2\u53D1\u9001" : resolution === "discard_draft" ? "\u5DF2\u5173\u95ED\u4F5C\u4E1A\u5E76\u820D\u5F03\u672C\u5730\u8349\u7A3F" : "\u5DF2\u5173\u95ED\u4F5C\u4E1A\u5E76\u89E3\u9501\u8349\u7A3F\uFF08\u4E0D\u4F1A\u81EA\u52A8\u91CD\u53D1\uFF09";
+        const msg = resolution === "mark_sent" ? "\u5DF2\u4EBA\u5DE5\u6807\u8BB0\u4E3A\u5DF2\u53D1\u9001" : resolution === "mark_failed" ? "\u5DF2\u4EBA\u5DE5\u6807\u8BB0\u4E3A\u53D1\u9001\u5931\u8D25\uFF08\u4E0D\u4F1A\u81EA\u52A8\u91CD\u53D1\uFF09" : resolution === "discard_draft" ? "\u5DF2\u5173\u95ED\u4F5C\u4E1A\u5E76\u820D\u5F03\u672C\u5730\u8349\u7A3F" : "\u5DF2\u5173\u95ED\u4F5C\u4E1A\u5E76\u89E3\u9501\u8349\u7A3F\uFF08\u4E0D\u4F1A\u81EA\u52A8\u91CD\u53D1\uFF09";
         store.announce(msg);
       } else {
         await refreshSingleJob(job);
@@ -13743,7 +13744,6 @@ function SendJobStatus({
     }
   };
   const unknownJobsCount = activeJobs.filter((j) => j.state === "sent_unknown").length;
-  const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === "recall_unverified");
   const pendingVerifyTotal = unknownJobsCount + activeUnverifiedRecalls.length;
   return /* @__PURE__ */ jsxs("div", { className: "fmail-job-stack", children: [
     pendingVerifyTotal > 0 ? /* @__PURE__ */ jsxs("div", { className: "fmail-job-reconcile-header", role: "status", "data-testid": "fmail-reconcile-desk", children: [
@@ -13757,9 +13757,16 @@ function SendJobStatus({
     ] }) : null,
     activeUnverifiedRecalls.map((recall) => {
       const confirming = pendingRecallResolve?.recallId === recall.id ? pendingRecallResolve.resolution : null;
+      const recallMeta = [
+        recall.subject ? `\u300C${recall.subject}\u300D` : "",
+        recall.toSummary ? `\u81F4 ${recall.toSummary}` : ""
+      ].filter(Boolean).join(" \xB7 ");
       return /* @__PURE__ */ jsxs("div", { className: "fmail-job-bar", "data-tone": "warn", role: "status", children: [
         /* @__PURE__ */ jsxs("span", { className: "fmail-job-copy", children: [
-          /* @__PURE__ */ jsx("span", { children: "\u64A4\u56DE\u7ED3\u679C\u5F85\u6838\u9A8C \u2014 \u8BF7\u5728\u4F01\u4E1A\u90AE\u7BB1\u786E\u8BA4" }),
+          /* @__PURE__ */ jsxs("span", { children: [
+            "\u64A4\u56DE\u7ED3\u679C\u5F85\u6838\u9A8C",
+            recallMeta ? ` \xB7 ${recallMeta}` : " \u2014 \u8BF7\u5728\u4F01\u4E1A\u90AE\u7BB1\u786E\u8BA4"
+          ] }),
           /* @__PURE__ */ jsx("span", { className: "fmail-job-hint", children: "\u7CFB\u7EDF\u4E0D\u4F1A\u81EA\u52A8\u91CD\u590D\u89E6\u53D1\u64A4\u56DE\uFF0C\u8BF7\u5148\u6838\u5B9E\u518D\u4EBA\u5DE5\u6807\u8BB0\u3002" })
         ] }),
         !readOnly ? /* @__PURE__ */ jsxs("div", { className: "fmail-job-actions", children: [
@@ -13782,10 +13789,20 @@ function SendJobStatus({
               onClick: () => setPendingRecallResolve({ recallId: recall.id, resolution: "mark_delivered" }),
               children: "\u6807\u8BB0\u4ECD\u5DF2\u9001\u8FBE"
             }
+          ),
+          /* @__PURE__ */ jsx(
+            "button",
+            {
+              type: "button",
+              className: "fmail-btn fmail-btn-compact",
+              disabled: busyId === recall.id,
+              onClick: () => setPendingRecallResolve({ recallId: recall.id, resolution: "mark_recalled" }),
+              children: "\u6807\u8BB0\u5DF2\u64A4\u56DE"
+            }
           )
         ] }) : null,
         confirming ? /* @__PURE__ */ jsxs("div", { className: "fmail-job-confirm", role: "group", "aria-label": "\u64A4\u56DE\u4EBA\u5DE5\u6838\u9A8C\u786E\u8BA4", children: [
-          /* @__PURE__ */ jsx("span", { children: "\u8BF7\u786E\u8BA4\u5DF2\u5728\u4F01\u4E1A\u90AE\u7BB1\u6838\u5B9E\u539F\u90AE\u4EF6\u4ECD\u5DF2\u9001\u8FBE\u3002" }),
+          /* @__PURE__ */ jsx("span", { children: confirming === "mark_recalled" ? "\u8BF7\u786E\u8BA4\u5DF2\u5728\u4F01\u4E1A\u90AE\u7BB1\u6838\u5B9E\u539F\u90AE\u4EF6\u5DF2\u88AB\u64A4\u56DE\u3002" : "\u8BF7\u786E\u8BA4\u5DF2\u5728\u4F01\u4E1A\u90AE\u7BB1\u6838\u5B9E\u539F\u90AE\u4EF6\u4ECD\u5DF2\u9001\u8FBE\u3002" }),
           /* @__PURE__ */ jsxs("div", { className: "fmail-batch-actions", children: [
             /* @__PURE__ */ jsx(
               "button",
@@ -13795,7 +13812,7 @@ function SendJobStatus({
                 "data-variant": "primary",
                 disabled: busyId === recall.id,
                 onClick: () => void handleResolveRecall(recall, confirming),
-                children: "\u786E\u8BA4\u6807\u8BB0\u4ECD\u5DF2\u9001\u8FBE"
+                children: confirming === "mark_recalled" ? "\u786E\u8BA4\u6807\u8BB0\u5DF2\u64A4\u56DE" : "\u786E\u8BA4\u6807\u8BB0\u4ECD\u5DF2\u9001\u8FBE"
               }
             ),
             /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-btn fmail-btn-compact", onClick: () => setPendingRecallResolve(null), children: "\u53D6\u6D88" })
@@ -14240,11 +14257,11 @@ function TodayWorkbench({
         body: JSON.stringify({ expectedVersion: todo.version, ...patch })
       });
       if (res.ok) {
-        if (patch.status === "done" && todo.status !== "done") {
+        if (patch.status === "done" && todo.status !== "done" && typeof store.showToast === "function") {
           const nextVer = Number(res.data?.version ?? todo.version + 1);
           const undoInfo = { todoId: todo.id, prevStatus: todo.status, version: nextVer };
           setLastTodoUndo(undoInfo);
-          store.showToast?.({
+          store.showToast({
             kind: "undo",
             message,
             actionLabel: "\u64A4\u9500",
@@ -14259,8 +14276,9 @@ function TodayWorkbench({
               });
             }
           });
+        } else {
+          store.announce(message);
         }
-        store.announce(message);
         await loadToday();
       } else {
         setErrorText("\u66F4\u65B0\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u5237\u65B0\u91CD\u8BD5");
@@ -16523,14 +16541,29 @@ function saveActiveTab(accountId, tab) {
   } catch {
   }
 }
-function InlineToast({ message }) {
+function InlineToast({
+  message,
+  actionLabel,
+  onAction
+}) {
   const toastRef = React25.useRef(null);
   const lastMessageRef = React25.useRef("");
   if (message) lastMessageRef.current = message;
   const presence = useAnimatedPresence(Boolean(message), { exitMs: 100, elementRef: toastRef });
   const display = message || lastMessageRef.current;
   if (!presence.mounted || !display) return null;
-  return /* @__PURE__ */ jsx("div", { ref: toastRef, className: "fmail-toast", "data-motion": presence.phase, role: "status", "aria-live": "polite", children: display });
+  return /* @__PURE__ */ jsxs("div", { ref: toastRef, className: "fmail-toast", "data-motion": presence.phase, role: "status", "aria-live": "polite", children: [
+    /* @__PURE__ */ jsx("span", { children: display }),
+    actionLabel && onAction ? /* @__PURE__ */ jsx(
+      "button",
+      {
+        type: "button",
+        className: "fmail-btn fmail-btn-compact",
+        onClick: onAction,
+        children: actionLabel
+      }
+    ) : null
+  ] });
 }
 function HandoffConfirmDialog({
   open,
@@ -16768,9 +16801,11 @@ function App({ store, panelActive = true, onOpenSettings, useContextMenu }) {
   }, [highlightedCommitmentId]);
   React25.useEffect(() => {
     if (!snap.statusMessage) return void 0;
-    const timer = window.setTimeout(() => store.announce(""), 3500);
+    if (snap.globalToastMounted && snap.toastItem) return void 0;
+    const delayMs = snap.toastItem?.expiresAt ? Math.max(1e3, snap.toastItem.expiresAt - Date.now()) : 3500;
+    const timer = window.setTimeout(() => store.announce(""), delayMs);
     return () => window.clearTimeout(timer);
-  }, [snap.statusMessage, store]);
+  }, [snap.globalToastMounted, snap.statusMessage, snap.toastItem, store]);
   composeDraftRef.current = composeDraft;
   const auth = snap.bootstrap?.auth ?? null;
   const access = resolveMailAccess(snap);
@@ -17832,12 +17867,20 @@ function App({ store, panelActive = true, onOpenSettings, useContextMenu }) {
     const entry = pendingTrackReceiptsRef.current.get(jobId);
     if (!entry) return;
     pendingTrackReceiptsRef.current.delete(jobId);
+    const followUp = /* @__PURE__ */ new Date();
+    let workdaysAdded = 0;
+    while (workdaysAdded < 2) {
+      followUp.setUTCDate(followUp.getUTCDate() + 1);
+      const day = followUp.getUTCDay();
+      if (day !== 0 && day !== 6) workdaysAdded += 1;
+    }
     try {
       const res = await store.apiFetch("/commitments", {
         method: "POST",
         body: JSON.stringify({
           title: entry.title,
-          recipients: entry.recipients
+          recipients: entry.recipients,
+          nextFollowUpAt: followUp.toISOString()
         })
       });
       if (res.ok) {
@@ -17850,6 +17893,57 @@ function App({ store, panelActive = true, onOpenSettings, useContextMenu }) {
       store.announce("\u81EA\u52A8\u521B\u5EFA\u56DE\u6267\u8FFD\u8E2A\u5931\u8D25\uFF0C\u53EF\u5728\u5DF2\u53D1\u9001\u90AE\u4EF6\u4E2D\u624B\u52A8\u5F00\u542F");
     }
   }, [store]);
+  const nonTerminalJobIds = jobs.filter((j) => NON_TERMINAL_JOB_STATES.has(j.state)).map((j) => j.id).join(",");
+  const prevJobStateByIdRef = React25.useRef(/* @__PURE__ */ new Map());
+  React25.useEffect(() => {
+    const prevMap = prevJobStateByIdRef.current;
+    for (const job of jobs) {
+      prevMap.set(job.id, job.state);
+    }
+  }, [jobs]);
+  React25.useEffect(() => {
+    if (!nonTerminalJobIds || isLocalReadOnly || !snap.globalToastMounted || reconcileDrawerOpen) return void 0;
+    let disposed = false;
+    let polling = false;
+    const poll = async () => {
+      if (disposed || polling || document.hidden) return;
+      polling = true;
+      try {
+        const targets = jobsRef.current.filter((j) => NON_TERMINAL_JOB_STATES.has(j.state)).slice(0, 3);
+        for (const job of targets) {
+          if (disposed) break;
+          const res = await store.apiFetch(`/send-jobs/${encodeURIComponent(job.id)}`);
+          if (!disposed && res.ok && (res.data.state !== job.state || res.data.cancelBefore !== job.cancelBefore || (res.data.errorCode ?? null) !== (job.errorCode ?? null) || (res.data.subject ?? "") !== (job.subject ?? ""))) {
+            const nextJob = { ...job, ...res.data };
+            const prevState = prevJobStateByIdRef.current.get(job.id) ?? job.state;
+            prevJobStateByIdRef.current.set(job.id, nextJob.state);
+            if (NON_TERMINAL_JOB_STATES.has(nextJob.state)) {
+              sessionJobIdsRef.current.add(nextJob.id);
+            }
+            if (nextJob.state === "cancelled" || nextJob.state === "expired_unsent") {
+              pendingTrackReceiptsRef.current.delete(nextJob.id);
+            }
+            setJobs((prev) => prev.map((j) => j.id === nextJob.id ? nextJob : j));
+            if (NON_TERMINAL_JOB_STATES.has(prevState) && nextJob.state === "sent") {
+              void createAutoTrackedCommitment(nextJob.id);
+              setSyncVersion((v) => v + 1);
+              void syncSentFolderSilently(false);
+              void store.refreshBootstrap();
+            } else if (NON_TERMINAL_JOB_STATES.has(prevState) && !NON_TERMINAL_JOB_STATES.has(nextJob.state)) {
+              void store.refreshBootstrap();
+            }
+          }
+        }
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [createAutoTrackedCommitment, isLocalReadOnly, nonTerminalJobIds, reconcileDrawerOpen, snap.globalToastMounted, store, syncSentFolderSilently]);
   const handleLookupEntity = React25.useCallback(async (entity) => {
     if (!detail?.id) return null;
     if (entity.kind === "dop_req") {
@@ -18191,11 +18285,15 @@ function App({ store, panelActive = true, onOpenSettings, useContextMenu }) {
     });
   }
   const unverifiedJobs = jobs.filter((j) => j.state === "sent_unknown" || j.state === "failed_known");
-  if (unverifiedJobs.length > 0 && !dismissedBannerIds.has("send-reconcile")) {
+  const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === "recall_unverified");
+  const totalReconcileCount = unverifiedJobs.length + activeUnverifiedRecalls.length;
+  if (totalReconcileCount > 0 && !dismissedBannerIds.has("send-reconcile")) {
+    const hasUnknown = unverifiedJobs.some((j) => j.state === "sent_unknown");
+    const bannerMessage = activeUnverifiedRecalls.length > 0 && unverifiedJobs.length === 0 ? `\u6700\u8FD1\u64A4\u56DE\u7ED3\u679C\u5F85\u6838\u9A8C\uFF08${activeUnverifiedRecalls.length} \u5C01\uFF09\uFF0C\u5DF2\u6682\u505C\u81EA\u52A8\u91CD\u8BD5\u3002` : hasUnknown || activeUnverifiedRecalls.length > 0 ? `\u6295\u9012\u6216\u64A4\u56DE\u7ED3\u679C\u5F85\u6838\u9A8C\uFF08${totalReconcileCount} \u9879\uFF09\uFF0C\u5DF2\u6682\u505C\u81EA\u52A8\u91CD\u8BD5\u3002` : `\u6700\u8FD1\u6295\u9012\u5B58\u5728\u5931\u8D25\u8BB0\u5F55\uFF08${unverifiedJobs.length} \u5C01\uFF09\uFF0C\u8BF7\u4EBA\u5DE5\u6838\u5BF9\u5904\u7F6E\u3002`;
     banners.push({
       id: "send-reconcile",
       level: "p2",
-      message: unverifiedJobs.some((j) => j.state === "sent_unknown") ? `\u6700\u8FD1\u6295\u9012\u7ED3\u679C\u5F85\u6838\u9A8C\uFF08${unverifiedJobs.length} \u5C01\uFF09\uFF0C\u5DF2\u6682\u505C\u81EA\u52A8\u91CD\u53D1\u3002` : `\u6700\u8FD1\u6295\u9012\u5B58\u5728\u5931\u8D25\u8BB0\u5F55\uFF08${unverifiedJobs.length} \u5C01\uFF09\uFF0C\u8BF7\u4EBA\u5DE5\u6838\u5BF9\u5904\u7F6E\u3002`,
+      message: bannerMessage,
       action: /* @__PURE__ */ jsx(
         "button",
         {
@@ -18224,7 +18322,19 @@ function App({ store, panelActive = true, onOpenSettings, useContextMenu }) {
   const showInlineJobs = !snap.globalToastMounted || reconcileDrawerOpen;
   const todayAlertCount = (snap.priorityUnreadCount ?? 0) + (snap.outstandingCommitmentsCount ?? 0);
   return /* @__PURE__ */ jsxs("div", { className: "fmail-root", "data-fui-scope": "", children: [
-    !snap.globalToastMounted ? /* @__PURE__ */ jsx(InlineToast, { message: snap.statusMessage }) : null,
+    !snap.globalToastMounted ? /* @__PURE__ */ jsx(
+      InlineToast,
+      {
+        message: snap.toastItem?.message || snap.statusMessage,
+        actionLabel: snap.toastItem?.actionLabel,
+        onAction: snap.toastItem?.onAction ? () => {
+          const fn = snap.toastItem?.onAction;
+          store.showToast?.(null);
+          store.announce("");
+          fn?.();
+        } : void 0
+      }
+    ) : null,
     /* @__PURE__ */ jsxs("header", { className: "fmail-topbar", children: [
       /* @__PURE__ */ jsxs("div", { className: "fmail-topbar-left", children: [
         /* @__PURE__ */ jsxs("div", { className: "fmail-title-brand", children: [
@@ -19003,6 +19113,26 @@ function App({ store, panelActive = true, onOpenSettings, useContextMenu }) {
         onJobCreated: (job, options) => {
           sessionJobIdsRef.current.add(job.id);
           setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+          if (job.state === "pending_undo") {
+            const recips = (options?.recipients ?? []).map((r) => typeof r === "string" ? r.trim() : "").filter(Boolean);
+            const firstRaw = recips[0] ?? "";
+            const lt = firstRaw.lastIndexOf("<");
+            const gt = firstRaw.lastIndexOf(">");
+            const firstLabel = lt > 0 && gt > lt ? firstRaw.slice(0, lt).trim().replace(/^["']|["']$/gu, "").trim() || firstRaw.slice(lt + 1, gt).trim() : firstRaw;
+            const recipientSummary = firstLabel ? recips.length > 1 ? `${firstLabel} \u7B49 ${recips.length} \u4EBA` : firstLabel : "";
+            store.setSummaryCounts?.({
+              relayBanner: {
+                kind: "job",
+                id: job.id,
+                draftId: job.draftId,
+                state: "pending_undo",
+                label: "\u5F85\u53D1\u9001\uFF08\u53EF\u64A4\u9500\uFF09",
+                cancelBefore: job.cancelBefore ?? null,
+                recipientSummary,
+                undoWindowMs: snap.bootstrap?.settings?.undoDelayMs ?? 4500
+              }
+            });
+          }
           if (options?.trackReceipt) {
             const cleanRecipients = (options.recipients ?? []).map((r) => typeof r === "string" ? r.trim() : "").filter((r) => r.includes("@"));
             if (cleanRecipients.length > 0) {
@@ -19656,11 +19786,12 @@ function metaFromBlock(block) {
 }
 function openRightPaneOrFallback(store, mode, messageId, folderId) {
   if (!messageId) return;
+  const activeSessionId = store.getActiveSessionId?.() ?? null;
   const openedRight = store.openRightPane?.({
     mode,
     messageId,
     ...folderId ? { folderId } : {}
-  });
+  }, activeSessionId);
   if (openedRight) return;
   if (typeof store.openRightPane === "function") return;
   store.requestNavigation?.(
@@ -20668,14 +20799,19 @@ function MailComposerDock({ store, sessionId = null }) {
   const paneSynced = Boolean(linked && selectRightPaneOpen(snap, sessionId));
   React32.useEffect(() => {
     if (!isConnected || linked || !sessionId) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff ? store.claimSessionHandoff(sessionId) : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.messageId && handoff.spamState !== "spam") {
       store.setLinkedContext?.({
         messageId: handoff.messageId,
         ...handoff.folderId ? { folderId: handoff.folderId } : {},
         subject: handoff.subject || "\u5173\u8054\u90AE\u4EF6",
         ...handoff.spamState ? { spamState: handoff.spamState } : {}
+      }, sessionId);
+      store.openRightPane?.({
+        mode: handoff.mode === "reply" ? "reply" : "read",
+        messageId: handoff.messageId,
+        ...handoff.folderId ? { folderId: handoff.folderId } : {}
       }, sessionId);
     }
     if (handoff.guidanceText) {
@@ -20783,8 +20919,8 @@ function MailInputDock({ store, sessionId = null }) {
   const refreshedZeroIdRef = React33.useRef(null);
   React33.useEffect(() => {
     if (!visible || guidance || !sessionId) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff ? store.claimSessionHandoff(sessionId) : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.guidanceText) {
       store.setHandoffGuidance?.({
         text: handoff.guidanceText,
@@ -20798,6 +20934,11 @@ function MailInputDock({ store, sessionId = null }) {
         ...handoff.folderId ? { folderId: handoff.folderId } : {},
         subject: handoff.subject || "\u5173\u8054\u90AE\u4EF6",
         ...handoff.spamState ? { spamState: handoff.spamState } : {}
+      }, sessionId);
+      store.openRightPane?.({
+        mode: handoff.mode === "reply" ? "reply" : "read",
+        messageId: handoff.messageId,
+        ...handoff.folderId ? { folderId: handoff.folderId } : {}
       }, sessionId);
     }
   }, [guidance, sessionId, store, visible]);
@@ -21008,8 +21149,8 @@ function MailRightPane({ store, sessionId = null }) {
   const { isConnected, isLocalReadOnly, canBrowseLocal } = resolveMailAccess(snap);
   React34.useEffect(() => {
     if (!canBrowseLocal) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff ? store.claimSessionHandoff(sessionId) : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.guidanceText) {
       store.setHandoffGuidance?.({
         text: handoff.guidanceText,
@@ -21060,6 +21201,14 @@ function MailRightPane({ store, sessionId = null }) {
     }
   }, [store]);
   const loadedMsgIdRef = React34.useRef(null);
+  const prevSessionIdRef = React34.useRef(sessionId);
+  React34.useEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      appliedPrefillNonceRef.current = null;
+      loadedMsgIdRef.current = null;
+    }
+  }, [sessionId]);
   React34.useEffect(() => {
     if (!canBrowseLocal || !target?.messageId) {
       reqSeqRef.current += 1;
@@ -21074,13 +21223,14 @@ function MailRightPane({ store, sessionId = null }) {
       setConfirmation(null);
       return;
     }
-    if (loadedMsgIdRef.current === target.messageId) {
+    const loadKey = `${sessionId ?? ""}::${target.messageId}`;
+    if (loadedMsgIdRef.current === loadKey) {
       if (isConnected && target.mode === "reply") setReplyOpen(true);
       return;
     }
-    loadedMsgIdRef.current = target.messageId;
+    loadedMsgIdRef.current = loadKey;
     void loadMessage(target.messageId, isConnected && target.mode === "reply");
-  }, [canBrowseLocal, isConnected, loadMessage, target?.messageId, target?.mode]);
+  }, [canBrowseLocal, isConnected, loadMessage, sessionId, target?.messageId, target?.mode]);
   React34.useEffect(() => {
     if (!isConnected || !target?.prefillReplyText) return;
     const nonce = target.prefillNonce ?? 0;
@@ -26047,7 +26197,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       return false;
     },
     openRightPane(target, sessionId) {
-      const sid = normSid(sessionId);
+      const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
       if (sid) {
         emit({
           rightPaneTargetBySession: { ...snapshot.rightPaneTargetBySession ?? {}, [sid]: target }
@@ -26066,25 +26216,25 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       return false;
     },
     toggleRightPane(sessionId) {
-      const sid = normSid(sessionId);
-      if (typeof hooks.toggleRightPane === "function" && hooks.toggleRightPane(sid)) return true;
+      const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
       const scopedTarget = sid ? snapshot.rightPaneTargetBySession?.[sid] : snapshot.rightPaneTarget;
-      if (typeof hooks.openRightPane === "function" && scopedTarget) {
-        return hooks.openRightPane(scopedTarget, sid);
-      }
       const linked = selectLinkedContext(snapshot, sid);
-      if (linked?.messageId) {
-        const target = {
+      if (!selectRightPaneOpen(snapshot, sid) && !scopedTarget && linked?.messageId) {
+        const seeded = {
           mode: "read",
           messageId: linked.messageId,
           ...linked.folderId ? { folderId: linked.folderId } : {}
         };
         if (sid) {
-          emit({ rightPaneTargetBySession: { ...snapshot.rightPaneTargetBySession ?? {}, [sid]: target } });
+          emit({ rightPaneTargetBySession: { ...snapshot.rightPaneTargetBySession ?? {}, [sid]: seeded } });
         } else {
-          emit({ rightPaneTarget: target });
+          emit({ rightPaneTarget: seeded });
         }
-        if (typeof hooks.openRightPane === "function" && hooks.openRightPane(target, sid)) return true;
+      }
+      if (typeof hooks.toggleRightPane === "function" && hooks.toggleRightPane(sid)) return true;
+      const effectiveTarget = (sid ? snapshot.rightPaneTargetBySession?.[sid] : snapshot.rightPaneTarget) ?? scopedTarget;
+      if (typeof hooks.openRightPane === "function" && effectiveTarget) {
+        return hooks.openRightPane(effectiveTarget, sid);
       }
       if (typeof hooks.openMailPanel === "function" && hooks.openMailPanel()) return true;
       emit({ statusMessage: "\u8BF7\u70B9\u51FB\u5DE6\u4FA7\u680F\u201C\u5C0F\u539F\u90AE\u4EF6\u201D\u5165\u53E3\u67E5\u770B" });
@@ -26169,6 +26319,52 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       fallbackHandoffStore.register(NEXT_SESSION_HANDOFF_KEY, payload);
       if (payload.guidanceText) emit({ handoffGuidance: { text: payload.guidanceText, ...payload.messageId ? { messageId: payload.messageId } : {}, ...payload.folderId ? { folderId: payload.folderId } : {} } });
       return writeComposerDraft(null, payload.prompt);
+    },
+    claimSessionHandoff(sessionId) {
+      const sid = normSid(sessionId);
+      const handoff = typeof hooks.consumeSessionHandoff === "function" ? hooks.consumeSessionHandoff(sessionId) : fallbackHandoffStore.consume(sessionId);
+      if (!handoff) return null;
+      if (handoff.guidanceText) {
+        const guidance = {
+          text: handoff.guidanceText,
+          ...handoff.messageId ? { messageId: handoff.messageId } : {},
+          ...handoff.folderId ? { folderId: handoff.folderId } : {}
+        };
+        if (sid) {
+          emit({ handoffGuidanceBySession: { ...snapshot.handoffGuidanceBySession ?? {}, [sid]: guidance } });
+        } else {
+          emit({ handoffGuidance: guidance });
+        }
+      }
+      if (handoff.messageId) {
+        if (handoff.spamState !== "spam") {
+          const ctx = {
+            messageId: handoff.messageId,
+            ...handoff.folderId ? { folderId: handoff.folderId } : {},
+            subject: handoff.subject || "\u5173\u8054\u90AE\u4EF6",
+            ...handoff.spamState ? { spamState: handoff.spamState } : {}
+          };
+          if (sid) {
+            emit({ linkedContextBySession: { ...snapshot.linkedContextBySession ?? {}, [sid]: ctx } });
+          } else {
+            emit({ linkedContext: ctx });
+          }
+        }
+        const target = {
+          mode: handoff.mode === "reply" ? "reply" : "read",
+          messageId: handoff.messageId,
+          ...handoff.folderId ? { folderId: handoff.folderId } : {}
+        };
+        if (sid) {
+          emit({ rightPaneTargetBySession: { ...snapshot.rightPaneTargetBySession ?? {}, [sid]: target } });
+        } else {
+          emit({ rightPaneTarget: target });
+        }
+        if (typeof hooks.openRightPane === "function") {
+          hooks.openRightPane(target, sid);
+        }
+      }
+      return handoff;
     },
     consumeSessionHandoff(sessionId) {
       if (typeof hooks.consumeSessionHandoff === "function") {

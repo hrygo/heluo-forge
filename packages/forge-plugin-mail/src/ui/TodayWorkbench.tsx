@@ -416,11 +416,11 @@ export function TodayWorkbench({
         body: JSON.stringify({ expectedVersion: todo.version, ...patch }),
       });
       if (res.ok) {
-        if (patch.status === 'done' && todo.status !== 'done') {
+        if (patch.status === 'done' && todo.status !== 'done' && typeof store.showToast === 'function') {
           const nextVer = Number(res.data?.version ?? todo.version + 1);
           const undoInfo = { todoId: todo.id, prevStatus: todo.status, version: nextVer };
           setLastTodoUndo(undoInfo);
-          store.showToast?.({
+          store.showToast({
             kind: 'undo',
             message,
             actionLabel: '撤销',
@@ -432,8 +432,9 @@ export function TodayWorkbench({
               }).then(() => { setLastTodoUndo(null); void loadToday(); });
             },
           });
+        } else {
+          store.announce(message);
         }
-        store.announce(message);
         await loadToday();
       } else {
         setErrorText('更新待办失败，请刷新重试');

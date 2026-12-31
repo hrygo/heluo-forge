@@ -632,7 +632,7 @@ export function createMailStore(
       return false;
     },
     openRightPane(target, sessionId) {
-      const sid = normSid(sessionId);
+      const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
       if (sid) {
         emit({
           rightPaneTargetBySession: { ...(snapshot.rightPaneTargetBySession ?? {}), [sid]: target },
@@ -653,25 +653,25 @@ export function createMailStore(
       return false;
     },
     toggleRightPane(sessionId) {
-      const sid = normSid(sessionId);
-      if (typeof hooks.toggleRightPane === 'function' && hooks.toggleRightPane(sid)) return true;
+      const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
       const scopedTarget = sid ? snapshot.rightPaneTargetBySession?.[sid] : snapshot.rightPaneTarget;
-      if (typeof hooks.openRightPane === 'function' && scopedTarget) {
-        return hooks.openRightPane(scopedTarget, sid);
-      }
       const linked = selectLinkedContext(snapshot, sid);
-      if (linked?.messageId) {
-        const target: RightPaneTarget = {
+      if (!selectRightPaneOpen(snapshot, sid) && !scopedTarget && linked?.messageId) {
+        const seeded: RightPaneTarget = {
           mode: 'read',
           messageId: linked.messageId,
           ...(linked.folderId ? { folderId: linked.folderId } : {}),
         };
         if (sid) {
-          emit({ rightPaneTargetBySession: { ...(snapshot.rightPaneTargetBySession ?? {}), [sid]: target } });
+          emit({ rightPaneTargetBySession: { ...(snapshot.rightPaneTargetBySession ?? {}), [sid]: seeded } });
         } else {
-          emit({ rightPaneTarget: target });
+          emit({ rightPaneTarget: seeded });
         }
-        if (typeof hooks.openRightPane === 'function' && hooks.openRightPane(target, sid)) return true;
+      }
+      if (typeof hooks.toggleRightPane === 'function' && hooks.toggleRightPane(sid)) return true;
+      const effectiveTarget = (sid ? snapshot.rightPaneTargetBySession?.[sid] : snapshot.rightPaneTarget) ?? scopedTarget;
+      if (typeof hooks.openRightPane === 'function' && effectiveTarget) {
+        return hooks.openRightPane(effectiveTarget, sid);
       }
       if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) return true;
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
@@ -756,6 +756,54 @@ export function createMailStore(
       fallbackHandoffStore.register(NEXT_SESSION_HANDOFF_KEY, payload);
       if (payload.guidanceText) emit({ handoffGuidance: { text: payload.guidanceText, ...(payload.messageId ? { messageId: payload.messageId } : {}), ...(payload.folderId ? { folderId: payload.folderId } : {}) } });
       return writeComposerDraft(null, payload.prompt);
+    },
+    claimSessionHandoff(sessionId) {
+      const sid = normSid(sessionId);
+      const handoff = typeof hooks.consumeSessionHandoff === 'function'
+        ? hooks.consumeSessionHandoff(sessionId)
+        : fallbackHandoffStore.consume(sessionId);
+      if (!handoff) return null;
+      if (handoff.guidanceText) {
+        const guidance = {
+          text: handoff.guidanceText,
+          ...(handoff.messageId ? { messageId: handoff.messageId } : {}),
+          ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+        };
+        if (sid) {
+          emit({ handoffGuidanceBySession: { ...(snapshot.handoffGuidanceBySession ?? {}), [sid]: guidance } });
+        } else {
+          emit({ handoffGuidance: guidance });
+        }
+      }
+      if (handoff.messageId) {
+        if (handoff.spamState !== 'spam') {
+          const ctx: MailLinkedContext = {
+            messageId: handoff.messageId,
+            ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+            subject: handoff.subject || '关联邮件',
+            ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
+          };
+          if (sid) {
+            emit({ linkedContextBySession: { ...(snapshot.linkedContextBySession ?? {}), [sid]: ctx } });
+          } else {
+            emit({ linkedContext: ctx });
+          }
+        }
+        const target: RightPaneTarget = {
+          mode: handoff.mode === 'reply' ? 'reply' : 'read',
+          messageId: handoff.messageId,
+          ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+        };
+        if (sid) {
+          emit({ rightPaneTargetBySession: { ...(snapshot.rightPaneTargetBySession ?? {}), [sid]: target } });
+        } else {
+          emit({ rightPaneTarget: target });
+        }
+        if (typeof hooks.openRightPane === 'function') {
+          hooks.openRightPane(target, sid);
+        }
+      }
+      return handoff;
     },
     consumeSessionHandoff(sessionId) {
       if (typeof hooks.consumeSessionHandoff === 'function') {

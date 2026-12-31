@@ -27,14 +27,21 @@ export function MailComposerDock({ store, sessionId = null }: MailComposerDockPr
 
   React.useEffect(() => {
     if (!isConnected || linked || !sessionId) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff
+      ? store.claimSessionHandoff(sessionId)
+      : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.messageId && handoff.spamState !== 'spam') {
       store.setLinkedContext?.({
         messageId: handoff.messageId,
         ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
         subject: handoff.subject || '关联邮件',
         ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
+      }, sessionId);
+      store.openRightPane?.({
+        mode: handoff.mode === 'reply' ? 'reply' : 'read',
+        messageId: handoff.messageId,
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
       }, sessionId);
     }
     if (handoff.guidanceText) {

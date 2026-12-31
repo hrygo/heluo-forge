@@ -170,11 +170,12 @@ function openRightPaneOrFallback(
   folderId?: string,
 ) {
   if (!messageId) return;
+  const activeSessionId = store.getActiveSessionId?.() ?? null;
   const openedRight = store.openRightPane?.({
     mode,
     messageId,
     ...(folderId ? { folderId } : {}),
-  });
+  }, activeSessionId);
   if (openedRight) return;
   if (typeof store.openRightPane === 'function') return;
   store.requestNavigation?.(

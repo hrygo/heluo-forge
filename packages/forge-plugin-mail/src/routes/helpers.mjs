@@ -152,7 +152,24 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
       const parsedTo = JSON.parse(String(topJob.draftToJson));
       if (Array.isArray(parsedTo) && parsedTo.length > 0) {
         const first = parsedTo[0];
-        recipientSummary = String(first?.name || first?.email || first?.address || '').trim();
+        let firstLabel = '';
+        if (typeof first === 'string') {
+          const raw = first.trim();
+          const lt = raw.lastIndexOf('<');
+          const gt = raw.lastIndexOf('>');
+          if (lt > 0 && gt > lt) {
+            firstLabel = raw.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || raw.slice(lt + 1, gt).trim();
+          } else if (lt === 0 && gt > lt) {
+            firstLabel = raw.slice(1, gt).trim();
+          } else {
+            firstLabel = raw;
+          }
+        } else if (first && typeof first === 'object') {
+          firstLabel = String(first.name || first.email || first.address || '').trim();
+        }
+        recipientSummary = firstLabel
+          ? (parsedTo.length > 1 ? `${firstLabel} 等 ${parsedTo.length} 人` : firstLabel)
+          : '';
       }
     } catch {
       recipientSummary = '';
