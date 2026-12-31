@@ -250,7 +250,7 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 ### 5.1.10 自动电脑操作的平台准入与安全默认值
 
-官方 Computer Use 只支持 macOS 14+ 与 Windows 11 x64，不支持 WSL。企业底座 `cordis.patch.yml` 对上游 `ui-cua` 行加 `name: '@deepseek-ai/dsh-cua'` 守卫、`inject: ['forgeEnterpriseBase']` 启动顺序依赖（不写行级 `config`），并把 `disabled` 设为平台准入：macOS 的 Darwin 主版本 < 23、Windows 非 x64 或 NT build < 22000、其他平台为真。为适配 DSH 0.4 上游默认开启 CUA 及系统输入请求变更，`src/cua-defaults.mjs` 在 `heluo-compaction-defaults` 同一 `internal/config` 钩子生命周期内：为未显式设置 `enabled` 的 `@deepseek-ai/dsh-cua` 补 `enabled: false`（默认关闭，用户仍可在支持平台手动开启），并为未显式设置 `blockSystemInput` 的 `@deepseek-ai/dsh-cua-macos` / `@deepseek-ai/dsh-cua-windows` 补 `blockSystemInput: true`（在原生 provider 层默认阻止系统键鼠输入，设置页呈只读，仅管理员显式配置 `false` 例外开启）。支持矩阵、求值判据与未实机验收项见[桌面壳详细设计 §3.1](../services/desktop-shell.md#31-自动电脑操作平台准入)。
+官方 Computer Use 只支持 macOS 14+ 与 Windows 11 x64，不支持 WSL。企业底座 `cordis.patch.yml` 对上游 `ui-cua` 行加 `name: '@deepseek-ai/dsh-cua'` 守卫、`inject: ['forgeEnterpriseBase']` 启动顺序依赖（不写行级 `config`），并把 `disabled` 设为平台准入：macOS 的 Darwin 主版本 < 23、Windows 非 x64 或 NT build < 22000、其他平台为真。为适配 DSH 0.4 上游默认开启 CUA 及系统输入请求变更，`src/cua-defaults.mjs` 在 `heluo-compaction-defaults` 同一 `internal/config` 钩子生命周期内：为未显式设置 `enabled` 的 `@deepseek-ai/dsh-cua` 补 `enabled: false`（默认关闭，用户仍可在支持平台手动开启），并为未显式设置 `blockSystemInput` 的 `@deepseek-ai/dsh-cua-macos` / `@deepseek-ai/dsh-cua-windows` 补 `blockSystemInput: true`（在原生 provider 层默认阻止系统键鼠输入，设置页呈只读，仅管理员显式配置 `false` 例外开启）。CUA 监听不设 `prepend`：Cordis 4.3 的内置 `internal/config` 监听先 `next()` 再执行 schema 校验，非前置监听先拿到原始配置、补默认值后再由 schema 生成 `enabled`；若前置会拿到已校验的 `enabled: true`（Volatile）而无法覆盖。支持矩阵、求值判据与未实机验收项见[桌面壳详细设计 §3.1](../services/desktop-shell.md#31-自动电脑操作平台准入)。
 
 ### 5.1.11 应用投屏实时预览降级
 

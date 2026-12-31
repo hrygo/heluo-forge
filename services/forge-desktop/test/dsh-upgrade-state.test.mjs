@@ -389,9 +389,116 @@ test('inspectUpgradeState and restoreSnapshot follow symlinked DSH_HOME and pres
       assert.ok(error instanceof ShellError);
       assert.equal(error.code, 'UPGRADE_STATE_RESTORE_FAILED');
       assert.equal(typeof error.details?.backup, 'string');
-      assert.equal(readFileSync(join(error.details.backup, 'storages', 'workspace.json'), 'utf8'), v3Ws.content);
+      assert.equal(error.details.rollback, 'completed');
+      assert.equal(readFileSync(join(realHome, 'storages', 'workspace.json'), 'utf8'), v3Ws.content);
+      const receipt = JSON.parse(readFileSync(join(error.details.backup, 'restore-receipt.json'), 'utf8'));
+      assert.equal(receipt.status, 'failed');
+      assert.deepEqual(receipt.movedAside, ['storages/workspace.json']);
+      assert.deepEqual(receipt.rolledBack, ['storages/workspace.json']);
+      assert.deepEqual(receipt.rollbackFailures, []);
+      assert.equal(existsSync(join(error.details.backup, 'storages', 'workspace.json')), false);
       return true;
     },
   );
+});
+
+test('mid-restore failure rolls restored files back to the original active state with receipt evidence', (t) => {
+  const dshHome = makeTempDir(t);
+  writeStorageDoc(dshHome, 'workspace', 2, { id: 'pre-ws' });
+  writeStorageDoc(dshHome, 'schedule', 2, { id: 'pre-sc' });
+  const snap = ensureUpgradeState({ dshHome, targetDshVersion: '0.4.0-rc.2', appVersion: '0.4.0' });
+  assert.equal(snap.status, 'created');
+  const wsV3 = writeStorageDoc(dshHome, 'workspace', 3, { id: 'post-ws' });
+  const scV3 = writeStorageDoc(dshHome, 'schedule', 3, { id: 'post-sc' });
+
+  assert.throws(
+    () => restoreSnapshot({
+      dshHome,
+      snapshotDir: snap.snapshotDir,
+      targetDshVersion: '0.4.0-rc.2',
+      onRestoreStep: (step, context) => {
+        if (step === 'after-restore-file' && context.relativePath === 'storages/schedule.json') {
+          throw Object.assign(new Error('disk error'), { code: 'EIO' });
+        }
+      },
+    }),
+    (error) => {
+      assert.ok(error instanceof ShellError);
+      assert.equal(error.code, 'UPGRADE_STATE_RESTORE_FAILED');
+      assert.equal(error.details.rollback, 'completed');
+      assert.equal(readFileSync(join(dshHome, 'storages', 'workspace.json'), 'utf8'), wsV3.content);
+      assert.equal(readFileSync(join(dshHome, 'storages', 'schedule.json'), 'utf8'), scV3.content);
+      const receipt = JSON.parse(readFileSync(join(error.details.backup, 'restore-receipt.json'), 'utf8'));
+      assert.equal(receipt.status, 'failed');
+      assert.deepEqual(receipt.restored.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+      assert.deepEqual(receipt.rolledBack.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+      assert.deepEqual(receipt.rollbackFailures, []);
+      assert.equal(readdirSync(join(dshHome, 'storages')).some((name) => name.startsWith('.tmp-restore-')), false);
+      return true;
+    },
+  );
+});
+
+test('mid-restore failure also removes snapshot files that did not exist before the restore', (t) => {
+  const dshHome = makeTempDir(t);
+  writeStorageDoc(dshHome, 'workspace', 2, { id: 'pre-ws' });
+  writeStorageDoc(dshHome, 'schedule', 2, { id: 'pre-sc' });
+  const snap = ensureUpgradeState({ dshHome, targetDshVersion: '0.4.0-rc.2', appVersion: '0.4.0' });
+  assert.equal(snap.status, 'created');
+  const wsV3 = writeStorageDoc(dshHome, 'workspace', 3, { id: 'post-ws' });
+  // The schedule file is absent before the restore (simulating an active tree where it was cleared).
+  rmSync(join(dshHome, 'storages', 'schedule.json'));
+
+  assert.throws(
+    () => restoreSnapshot({
+      dshHome,
+      snapshotDir: snap.snapshotDir,
+      targetDshVersion: '0.4.0-rc.2',
+      onRestoreStep: (step, context) => {
+        if (step === 'after-restore-file' && context.relativePath === 'storages/schedule.json') {
+          throw Object.assign(new Error('disk error'), { code: 'EIO' });
+        }
+      },
+    }),
+    (error) => {
+      assert.ok(error instanceof ShellError);
+      assert.equal(error.code, 'UPGRADE_STATE_RESTORE_FAILED');
+      assert.equal(error.details.rollback, 'completed');
+      assert.equal(readFileSync(join(dshHome, 'storages', 'workspace.json'), 'utf8'), wsV3.content);
+      assert.equal(existsSync(join(dshHome, 'storages', 'schedule.json')), false);
+      assert.deepEqual(readdirSync(join(dshHome, 'storages')), ['workspace.json']);
+      const receipt = JSON.parse(readFileSync(join(error.details.backup, 'restore-receipt.json'), 'utf8'));
+      assert.equal(receipt.status, 'failed');
+      assert.deepEqual(receipt.movedAside, ['storages/workspace.json']);
+      assert.deepEqual(receipt.restored, ['storages/workspace.json', 'storages/schedule.json']);
+      assert.deepEqual(receipt.rolledBack.sort(), ['storages/schedule.json', 'storages/workspace.json']);
+      assert.deepEqual(receipt.rollbackFailures, []);
+      return true;
+    },
+  );
+});
+
+test('unreadable DSH_HOME is classified as UPGRADE_STATE_UNREADABLE instead of raw EACCES', (t) => {
+  if (process.platform === 'win32' || (typeof process.getuid === 'function' && process.getuid() === 0)) {
+    t.skip('POSIX non-root permissions are required');
+    return;
+  }
+  const scratch = makeTempDir(t);
+  const dshHome = join(scratch, 'dsh-home');
+  writeStorageDoc(dshHome, 'workspace', 2);
+  chmodSync(dshHome, 0o000);
+  try {
+    assert.throws(
+      () => ensureUpgradeState({ dshHome, targetDshVersion: '0.4.0-rc.2' }),
+      (error) => {
+        assert.ok(error instanceof ShellError);
+        assert.equal(error.code, 'UPGRADE_STATE_UNREADABLE');
+        assert.doesNotMatch(error.message, /permission denied|EACCES: permission/iu);
+        return true;
+      },
+    );
+  } finally {
+    chmodSync(dshHome, 0o700);
+  }
 });
 

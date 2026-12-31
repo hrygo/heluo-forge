@@ -1255,6 +1255,7 @@ test('波次 3：§6.8 事件折叠器、turnTail 交付卡片、双通道下载
       return d;
     }
     if (deps.includes('remote:workspaceFiles')) {
+      assert.equal(deps.includes('remote'), true, '严格注入：访问 scope.remote 必须同时声明 remote');
       const d = cb({
         remote: {
           workspaceFiles: {
@@ -4204,6 +4205,7 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
       });
     }
     if (deps.includes('remote:workspaceFiles')) {
+      assert.equal(deps.includes('remote'), true, '严格注入：访问 scope.remote 必须同时声明 remote');
       return cb({
         remote: {
           workspaceFiles: {

@@ -344,61 +344,116 @@ async function probeCuaAndAuxiliaryComposition(host, baselineRows, patchedById) 
   mkdirSync(probeDir, { recursive: true });
   const observedPath = join(probeDir, 'observed.mjs');
   writeFileSync(observedPath, 'export const observed = {};\n');
-  const stubPlugin = (key, injectList) => {
-    const p = join(probeDir, `${key}.mjs`);
-    writeFileSync(p, `import { observed } from './observed.mjs';\nexport const name = ${JSON.stringify(key)};\nexport const inject = ${JSON.stringify(injectList)};\nexport function apply(_ctx, cfg) { observed[${JSON.stringify(key)}] = cfg; }\n`);
-    return pathToFileURL(p).href;
-  };
-  const uiStubUrl = stubPlugin('uiCua', ['forgeEnterpriseBase']);
-  const macStubUrl = stubPlugin('macProvider', ['forgeEnterpriseBase']);
-  const winStubUrl = stubPlugin('winProvider', ['forgeEnterpriseBase']);
-  const ctx = new Context();
-  let observed;
+  // Real plugin Config schemas (including dsh-cua's enabled default true) must run in
+  // validation; schema-less stubs bypassed the default-override bug this probe guards.
+  let cuaRequire = host;
   try {
-    await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(enterpriseDir, 'package.json')).href }).await();
-    // Load CUA entries BEFORE heluo-compaction-defaults in array order to prove
-    // inject: ['forgeEnterpriseBase'] + waitForCompactionDefaults guarantees ordering.
-    await ctx.loader.root.update([
-      { id: 'ui-cua', name: '@deepseek-ai/dsh-cua' },
-      { id: 'cua-macos', name: '@deepseek-ai/dsh-cua-macos' },
-      { id: 'cua-windows', name: '@deepseek-ai/dsh-cua-windows' },
-      { ...defaultsRow, name: defaultsUrl },
-    ].map((row) => {
-      if (row.id === 'ui-cua') return { ...row, url: uiStubUrl };
-      if (row.id === 'cua-macos') return { ...row, url: macStubUrl };
-      if (row.id === 'cua-windows') return { ...row, url: winStubUrl };
-      return row;
-    }));
-    await waitForCompactionDefaults(ctx);
-    // Verify internal/config hook attached by heluo-compaction-defaults before base publishes
-    const readEffective = (pluginName, initial = {}) => {
-      const entry = { options: { name: pluginName } };
-      const fiber = { entry, parent: { fiber: null }, runtime: { callback: {} } };
-      return ctx.waterfall('internal/config', fiber, () => initial);
-    };
-    observed = {
-      uiCua: readEffective('@deepseek-ai/dsh-cua', {}),
-      uiCuaExplicitTrue: readEffective('@deepseek-ai/dsh-cua', { enabled: true }),
-      macProvider: readEffective('@deepseek-ai/dsh-cua-macos', {}),
-      winProvider: readEffective('@deepseek-ai/dsh-cua-windows', {}),
-      macExplicitFalse: readEffective('@deepseek-ai/dsh-cua-macos', { blockSystemInput: false }),
-    };
+    const hostRequire = createRequire(host.resolve('@deepseek-ai/dsh/package.json'));
+    cuaRequire = createRequire(hostRequire.resolve('@deepseek-ai/dsh-web-app/package.json'));
+  } catch {
+    cuaRequire = host;
+  }
+  const resolveRealCua = (name) => {
+    try { return cuaRequire.resolve(name); } catch { return null; }
+  };
+  const cuaModule = resolveRealCua('@deepseek-ai/dsh-cua');
+  const nativeModules = [
+    ['macProvider', '@deepseek-ai/dsh-cua-macos'],
+    ['winProvider', '@deepseek-ai/dsh-cua-windows'],
+  ].map(([key, name]) => ({ key, name, modulePath: resolveRealCua(name) }))
+    .filter(({ modulePath }) => modulePath !== null);
+  // Loader resolves entry `name` from its config project scope; expose same-named
+  // wrapper packages there so entries keep the production names matched by the hooks
+  // while Config is the real upstream schema and apply() observes validated config.
+  const projectDir = join(probeDir, 'project');
+  mkdirSync(join(projectDir, 'node_modules'), { recursive: true });
+  writeFileSync(join(projectDir, 'package.json'), JSON.stringify({ name: 'cua-probe-project', private: true, type: 'module' }));
+  const installSchemaWrapper = (name, realModule) => {
+    const pkgDir = join(projectDir, 'node_modules', ...name.split('/'));
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name, version: '0.0.0', type: 'module', main: 'index.mjs' }));
+    writeFileSync(join(pkgDir, 'index.mjs'), [
+      `import * as real from ${JSON.stringify(pathToFileURL(realModule).href)};`,
+      `import { observed } from ${JSON.stringify(pathToFileURL(observedPath).href)};`,
+      `export const name = ${JSON.stringify(name)};`,
+      `export const Config = real.Config;`,
+      `export function apply(ctx, cfg) { observed[ctx.fiber.entry.options.id] = cfg; }`,
+      '',
+    ].join('\n'));
+  };
+  if (cuaModule !== null) installSchemaWrapper('@deepseek-ai/dsh-cua', cuaModule);
+  for (const { name, modulePath } of nativeModules) installSchemaWrapper(name, modulePath);
+  const ctx = new Context();
+  let observed = {};
+  const loadErrors = [];
+  try {
+    if (cuaModule !== null && defaultsRow !== undefined) {
+      const entries = [
+        { id: 'ui-cua', name: '@deepseek-ai/dsh-cua' },
+        { id: 'ui-cua-explicit-true', name: '@deepseek-ai/dsh-cua', config: { enabled: true } },
+      ];
+      for (const { key, name } of nativeModules) {
+        entries.push({ id: `cua-${key}`, name });
+        entries.push({ id: `cua-${key}-explicit-false`, name, config: { blockSystemInput: false } });
+      }
+      entries.push({ ...defaultsRow, name: defaultsUrl });
+      await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(projectDir, 'package.json')).href }).await();
+      await ctx.loader.root.update(entries);
+      await waitForCompactionDefaults(ctx);
+      // The defaults row installed both internal/config hooks before its fiber resolved.
+      // Neither CUA entry was initialized earlier, so their validated apply() runs only now.
+      for (const entry of ctx.loader.entries()) {
+        if (entry.options?.id === defaultsRow?.id) continue;
+        try {
+          if (!entry.fiber) await entry.init();
+        } catch (error) {
+          loadErrors.push({ id: entry.options?.id, message: error?.message ?? String(error) });
+        }
+      }
+      observed = (await import(pathToFileURL(observedPath).href)).observed;
+      const expected = ['ui-cua', 'ui-cua-explicit-true', ...nativeModules.flatMap(({ key }) => [`cua-${key}`, `cua-${key}-explicit-false`])];
+      for (let attempt = 0; attempt < 300 && !expected.every((id) => observed[id] !== undefined); attempt++) {
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
+      }
+    }
   } finally {
     await ctx.fiber.dispose();
   }
+  const readConfigValue = (value) => (
+    value !== null && typeof value === 'object' && typeof value.get === 'function' ? value.get() : value
+  );
+  const summarizeConfig = (cfg) => (
+    cfg === null || typeof cfg !== 'object'
+      ? null
+      : Object.fromEntries(Object.entries(cfg).map(([key, value]) => [key, readConfigValue(value)]))
+  );
   const uiCuaPatchClean = !baselineRows.has('ui-cua') || (
     uiCuaRow?.config === undefined
       && (Array.isArray(uiCuaRow?.inject) ? uiCuaRow.inject.includes('forgeEnterpriseBase') : uiCuaRow?.inject?.forgeEnterpriseBase !== undefined)
   );
+  const uiCuaObserved = observed['ui-cua'];
+  const uiCuaExplicitObserved = observed['ui-cua-explicit-true'];
+  const nativeObserved = nativeModules.every(({ key }) => {
+    const resolved = observed[`cua-${key}`];
+    const explicitFalse = observed[`cua-${key}-explicit-false`];
+    return resolved?.blockSystemInput !== undefined
+      && readConfigValue(resolved.blockSystemInput) === true
+      && readConfigValue(explicitFalse?.blockSystemInput) === false;
+  });
   record('installed-cua-defaults-enforce-disabled-and-block-input',
-    Boolean(defaultsRow) && uiCuaPatchClean
-      && observed?.uiCua?.enabled === false
-      && observed?.uiCuaExplicitTrue?.enabled === true
-      && observed?.macProvider?.blockSystemInput === true
-      && observed?.winProvider?.blockSystemInput === true
-      && observed?.macExplicitFalse?.blockSystemInput === false,
-    { uiCuaPatchClean, observed });
-
+    Boolean(defaultsRow) && uiCuaPatchClean && cuaModule !== null
+      && loadErrors.length === 0
+      && typeof uiCuaObserved?.enabled?.get === 'function'
+      && uiCuaObserved.enabled.get() === false
+      && readConfigValue(uiCuaExplicitObserved?.enabled) === true
+      && nativeObserved,
+    {
+      uiCuaPatchClean,
+      schemaBacked: cuaModule,
+      nativeProviders: nativeModules.map(({ name }) => name),
+      loadErrors,
+      observed: Object.fromEntries(Object.entries(observed).map(([id, cfg]) => [id, summarizeConfig(cfg)])),
+    });
   const auxSlots = [
     'auxiliary-model-session-title',
     'auxiliary-model-timeline-report',

@@ -151,7 +151,12 @@ function fsyncDirectoryBestEffort(dirPath) {
 }
 
 function ensurePrivateDirectory(dirPath, errorCode) {
-  const stat = lstatSync(dirPath, { throwIfNoEntry: false });
+  let stat;
+  try {
+    stat = lstatSync(dirPath, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new ShellError(errorCode, `could not inspect directory (${error?.code ?? 'UNKNOWN'})`);
+  }
   if (stat !== undefined) {
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new ShellError(errorCode, `${dirPath} must be a real directory, not a file or symbolic link`);
@@ -176,6 +181,22 @@ function isStrictChildPath(parentDir, childPath) {
   return rel !== '' && !rel.startsWith('..') && !rel.includes(`..${sep}`) && !isAbsolute(rel);
 }
 
+function lstatOrShellError(path, errorCode, label) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new ShellError(errorCode, `cannot inspect ${label} (${error?.code ?? 'UNKNOWN'})`);
+  }
+}
+
+function statOrShellError(path, errorCode, label) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new ShellError(errorCode, `cannot inspect ${label} (${error?.code ?? 'UNKNOWN'})`);
+  }
+}
+
 /**
  * Inspect `<DSH_HOME>/storages/workspace.json` and `schedule.json` without modifying disk.
  *
@@ -184,17 +205,17 @@ function isStrictChildPath(parentDir, childPath) {
 export function inspectUpgradeState(input = {}) {
   const options = typeof input === 'string' ? { dshHome: input } : (input ?? {});
   const resolvedDshHome = resolveUpgradeDshHome(options);
-  const homeStat = lstatSync(resolvedDshHome, { throwIfNoEntry: false });
+  const homeStat = lstatOrShellError(resolvedDshHome, 'UPGRADE_STATE_UNREADABLE', 'DSH_HOME');
   if (homeStat !== undefined) {
     const resolvedHomeStat = homeStat.isSymbolicLink()
-      ? statSync(resolvedDshHome, { throwIfNoEntry: false })
+      ? statOrShellError(resolvedDshHome, 'UPGRADE_STATE_UNREADABLE', 'DSH_HOME')
       : homeStat;
     if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
       throw new ShellError('UPGRADE_STATE_UNREADABLE', 'DSH_HOME is not a directory');
     }
   }
   const storagesDir = join(resolvedDshHome, 'storages');
-  const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
+  const storagesStat = lstatOrShellError(storagesDir, 'UPGRADE_STATE_UNREADABLE', 'DSH_HOME/storages');
   if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
     throw new ShellError('UPGRADE_STATE_UNREADABLE', 'DSH_HOME/storages is not a regular directory');
   }
@@ -271,20 +292,26 @@ export function verifySnapshot(snapshotDir, { expectedTargetDshVersion } = {}) {
     throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot directory path is required');
   }
   const resolvedDir = resolve(snapshotDir.trim());
-  const dirStat = lstatSync(resolvedDir, { throwIfNoEntry: false });
+  const dirStat = lstatOrShellError(resolvedDir, 'UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot directory');
   if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
     throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot directory does not exist or is a symbolic link');
   }
 
   const manifestPath = join(resolvedDir, 'manifest.json');
-  const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+  const manifestStat = lstatOrShellError(manifestPath, 'UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot manifest.json');
   if (manifestStat === undefined || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
     throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot manifest.json is missing or not a regular file');
   }
 
+  let manifestText;
+  try {
+    manifestText = readFileSync(manifestPath, 'utf8');
+  } catch (error) {
+    throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', `snapshot manifest.json cannot be read (${error?.code ?? 'UNKNOWN'})`);
+  }
   let manifest;
   try {
-    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest = JSON.parse(manifestText);
   } catch {
     throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot manifest.json is not valid JSON');
   }
@@ -321,7 +348,7 @@ export function verifySnapshot(snapshotDir, { expectedTargetDshVersion } = {}) {
   }
 
   const storagesDir = join(resolvedDir, 'storages');
-  const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
+  const storagesStat = lstatOrShellError(storagesDir, 'UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot storages directory');
   if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
     throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', 'snapshot storages entry is not a regular directory');
   }
@@ -351,7 +378,7 @@ export function verifySnapshot(snapshotDir, { expectedTargetDshVersion } = {}) {
       if (storagesStat === undefined) {
         throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', `snapshot storages directory is missing for ${expected.unit}`);
       }
-      const fileStat = lstatSync(candidatePath, { throwIfNoEntry: false });
+      const fileStat = lstatOrShellError(candidatePath, 'UPGRADE_STATE_INVALID_SNAPSHOT', `snapshot file ${entry.relativePath}`);
       if (fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) {
         throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', `snapshot file ${entry.relativePath} is missing or not a regular file`);
       }
@@ -381,7 +408,7 @@ export function verifySnapshot(snapshotDir, { expectedTargetDshVersion } = {}) {
       if (entry.bytes !== 0 || entry.sha256 !== null) {
         throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', `absent snapshot unit ${expected.unit} must record 0 bytes and null sha256`);
       }
-      if (lstatSync(candidatePath, { throwIfNoEntry: false }) !== undefined) {
+      if (lstatOrShellError(candidatePath, 'UPGRADE_STATE_INVALID_SNAPSHOT', `absent snapshot unit ${expected.unit}`) !== undefined) {
         throw new ShellError('UPGRADE_STATE_INVALID_SNAPSHOT', `absent snapshot unit ${expected.unit} unexpectedly exists on disk`);
       }
     } else {
@@ -408,7 +435,12 @@ function isPurePreUpgradeSnapshot(manifest) {
 
 function tryReuseCurrentSnapshot(snapshotRoot, targetDshVersion, inspected) {
   const currentPath = join(snapshotRoot, 'current.json');
-  const currentStat = lstatSync(currentPath, { throwIfNoEntry: false });
+  let currentStat;
+  try {
+    currentStat = lstatSync(currentPath, { throwIfNoEntry: false });
+  } catch {
+    return null;
+  }
   if (currentStat === undefined || currentStat.isSymbolicLink() || !currentStat.isFile()) return null;
   let pointer;
   try {
@@ -480,7 +512,12 @@ function pruneOldSnapshots(snapshotRoot, currentSnapshotDir, maxRetained = MAX_R
   for (const name of entries) {
     if (!name.startsWith('snap-')) continue;
     const candidateDir = join(snapshotRoot, name);
-    const stat = lstatSync(candidateDir, { throwIfNoEntry: false });
+    let stat;
+    try {
+      stat = lstatSync(candidateDir, { throwIfNoEntry: false });
+    } catch {
+      continue;
+    }
     if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) continue;
     try {
       const verified = verifySnapshot(candidateDir);
@@ -596,7 +633,14 @@ export function ensureUpgradeState(input = {}) {
   if (Number.isNaN(stampDate.getTime())) stampDate = new Date();
   const digestPrefix = inspected.sourceDigest.slice(0, 12);
   let snapName = `snap-${compactUtcStamp(stampDate)}-${digestPrefix}`;
-  while (lstatSync(join(snapshotRoot, snapName), { throwIfNoEntry: false }) !== undefined) {
+  const snapshotPathExists = (path) => {
+    try {
+      return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+    } catch (error) {
+      throw new ShellError('UPGRADE_STATE_SNAPSHOT_WRITE_FAILED', `failed to inspect snapshot directory (${error?.code ?? 'UNKNOWN'})`);
+    }
+  };
+  while (snapshotPathExists(join(snapshotRoot, snapName))) {
     stampDate = new Date(stampDate.getTime() + 1);
     snapName = `snap-${compactUtcStamp(stampDate)}-${digestPrefix}`;
   }
@@ -724,17 +768,17 @@ export function restoreSnapshot(input = {}) {
   const resolvedDshHome = resolveUpgradeDshHome(input);
   const verified = verifySnapshot(snapshotDir, { expectedTargetDshVersion: normalizedTargetVersion });
 
-  const homeStat = lstatSync(resolvedDshHome, { throwIfNoEntry: false });
+  const homeStat = lstatOrShellError(resolvedDshHome, 'UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME');
   if (homeStat !== undefined) {
     const resolvedHomeStat = homeStat.isSymbolicLink()
-      ? statSync(resolvedDshHome, { throwIfNoEntry: false })
+      ? statOrShellError(resolvedDshHome, 'UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME')
       : homeStat;
     if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
       throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME is not a directory');
     }
   }
   const storagesDir = join(resolvedDshHome, 'storages');
-  const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
+  const storagesStat = lstatOrShellError(storagesDir, 'UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME/storages');
   if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
     throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', 'DSH_HOME/storages is not a regular directory');
   }
@@ -742,7 +786,7 @@ export function restoreSnapshot(input = {}) {
   const activeFiles = new Map();
   for (const { unit, relativePath } of STATE_UNITS) {
     const activePath = join(resolvedDshHome, ...relativePath.split('/'));
-    const stat = lstatSync(activePath, { throwIfNoEntry: false });
+    const stat = lstatOrShellError(activePath, 'UPGRADE_STATE_RESTORE_FAILED', `active ${relativePath}`);
     if (stat !== undefined && (stat.isSymbolicLink() || !stat.isFile())) {
       throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', `active ${relativePath} is not a regular file`);
     }
@@ -766,7 +810,14 @@ export function restoreSnapshot(input = {}) {
   let stampDate = new Date(now());
   if (Number.isNaN(stampDate.getTime())) stampDate = new Date();
   let backupDir = join(stateRoot, `restore-before-${compactUtcStamp(stampDate)}`);
-  while (lstatSync(backupDir, { throwIfNoEntry: false }) !== undefined) {
+  const backupPathExists = (path) => {
+    try {
+      return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+    } catch (error) {
+      throw new ShellError('UPGRADE_STATE_RESTORE_FAILED', `failed to inspect backup directory (${error?.code ?? 'UNKNOWN'})`);
+    }
+  };
+  while (backupPathExists(backupDir)) {
     stampDate = new Date(stampDate.getTime() + 1);
     backupDir = join(stateRoot, `restore-before-${compactUtcStamp(stampDate)}`);
   }
@@ -785,6 +836,66 @@ export function restoreSnapshot(input = {}) {
     } finally {
       try { rmSync(tmpReceipt, { force: true }); } catch {}
     }
+  };
+
+  // Best-effort return to the exact pre-restore active state after a failed transaction:
+  // moved-aside originals live in backupDir/storages and restored snapshot files replace
+  // active paths; files that did not exist before the restore are removed again.
+  const rollbackMovedAside = () => {
+    const rolledBack = [];
+    const rollbackFailures = [];
+    for (const relativePath of [...movedAside].reverse()) {
+      const activePath = join(resolvedDshHome, ...relativePath.split('/'));
+      const asidePath = join(backupDir, ...relativePath.split('/'));
+      try {
+        const asideStat = lstatSync(asidePath, { throwIfNoEntry: false });
+        if (asideStat === undefined || asideStat.isSymbolicLink() || !asideStat.isFile()) {
+          throw Object.assign(new Error('aside backup is missing'), { code: 'ASIDE_MISSING' });
+        }
+        const activeStat = lstatSync(activePath, { throwIfNoEntry: false });
+        let replacedPath = null;
+        if (activeStat !== undefined) {
+          if (!restored.includes(relativePath) || activeStat.isSymbolicLink() || !activeStat.isFile()) {
+            throw Object.assign(new Error('active path is occupied'), { code: 'ACTIVE_OCCUPIED' });
+          }
+          replacedPath = join(backupDir, `.rollback-replaced-${relativePath.replace(/\//gu, '-')}-${randomUUID()}`);
+          renameSync(activePath, replacedPath);
+        }
+        try {
+          renameSync(asidePath, activePath);
+        } catch (renameError) {
+          if (replacedPath !== null) {
+            try { renameSync(replacedPath, activePath); } catch {}
+          }
+          throw renameError;
+        }
+        if (replacedPath !== null) {
+          try { rmSync(replacedPath, { force: true }); } catch {}
+        }
+        rolledBack.push(relativePath);
+      } catch (error) {
+        rollbackFailures.push({ relativePath, code: error?.code ?? error?.message ?? 'UNKNOWN' });
+      }
+    }
+    // Restored files with no moved-aside original were absent before this restore.
+    for (const relativePath of [...restored].reverse()) {
+      if (movedAside.includes(relativePath)) continue;
+      const activePath = join(resolvedDshHome, ...relativePath.split('/'));
+      try {
+        const activeStat = lstatSync(activePath, { throwIfNoEntry: false });
+        if (activeStat !== undefined) {
+          if (activeStat.isSymbolicLink() || !activeStat.isFile()) {
+            throw Object.assign(new Error('restored path is not a regular file'), { code: 'ACTIVE_OCCUPIED' });
+          }
+          rmSync(activePath, { force: true });
+        }
+        rolledBack.push(relativePath);
+      } catch (error) {
+        rollbackFailures.push({ relativePath, code: error?.code ?? error?.message ?? 'UNKNOWN' });
+      }
+    }
+    if (rolledBack.length > 0 && needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
+    return { rolledBack, rollbackFailures };
   };
 
   try {
@@ -834,6 +945,7 @@ export function restoreSnapshot(input = {}) {
       renameSync(tempRestorePath, activePath);
       stagedTempFiles.delete(entry.unit);
       restored.push(entry.relativePath);
+      onRestoreStep?.('after-restore-file', { relativePath: entry.relativePath, backupDir, storagesDir });
     }
     if (needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
 
@@ -850,6 +962,9 @@ export function restoreSnapshot(input = {}) {
     for (const tempPath of stagedTempFiles.values()) {
       try { rmSync(tempPath, { force: true }); } catch {}
     }
+    const rollback = movedAside.length === 0
+      ? { rolledBack: [], rollbackFailures: [] }
+      : rollbackMovedAside();
     if (existsSync(backupDir)) {
       try {
         writeReceipt({
@@ -859,22 +974,33 @@ export function restoreSnapshot(input = {}) {
           snapshot: verified.snapshotDir,
           movedAside,
           restored,
+          rolledBack: rollback.rolledBack,
+          rollbackFailures: rollback.rollbackFailures,
           error: error?.code ?? error?.message ?? 'UNKNOWN',
         });
       } catch {
-        // Keep moved-aside files intact even if receipt update fails.
+        // Keep the original failure; rollback evidence stays in the backup receipt when writable.
       }
+      fsyncDirectoryBestEffort(backupDir);
     }
+    const rollbackDetails = {
+      rollback: rollback.rollbackFailures.length === 0 ? 'completed' : 'incomplete',
+      ...(rollback.rollbackFailures.length === 0 ? {} : { rollbackFailures: rollback.rollbackFailures }),
+    };
     if (error instanceof ShellError) {
       if (existsSync(backupDir)) {
-        error.details = { ...(isPlainObject(error.details) ? error.details : {}), backup: backupDir };
+        error.details = {
+          ...(isPlainObject(error.details) ? error.details : {}),
+          backup: backupDir,
+          ...rollbackDetails,
+        };
       }
       throw error;
     }
     throw new ShellError(
       'UPGRADE_STATE_RESTORE_FAILED',
       `failed to restore DSH state snapshot (${error?.code ?? error?.message ?? 'UNKNOWN'})`,
-      { backup: backupDir },
+      existsSync(backupDir) ? { backup: backupDir, ...rollbackDetails } : undefined,
     );
   }
 

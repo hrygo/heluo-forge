@@ -1634,6 +1634,16 @@ export async function initializeProfile({ assets, installer, env, exec, scriptEx
   const failure = outcome?.result?.error;
   const code = typeof failure?.code === 'string' ? failure.code : 'UNKNOWN';
   if (outcome?.code !== 0 || outcome?.result?.ok !== true) {
+    if (code === 'UPGRADE_STATE_FAILED') {
+      // A failed pre-upgrade snapshot gate stopped the installer's first host
+      // verification. Keep it a top-level upgrade-state failure so the shell
+      // shows the "data not migrated yet" guidance and retries setup.
+      const rawReason = typeof failure?.reason === 'string' ? failure.reason : '';
+      const reason = /^(?:UPGRADE_STATE_)?[A-Za-z0-9_]{1,64}$/u.test(rawReason)
+        ? rawReason.toLowerCase()
+        : 'upgrade_state_failed';
+      fail('UPGRADE_STATE_FAILED', '升级前未能完成本地状态备份，原有数据尚未迁移', { reason });
+    }
     // The message repeats only the installer's code; its text is carried in the details.
     // What the installer printed before it stopped is the record of how far the run got;
     // how long its finished steps took says where the time went.

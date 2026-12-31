@@ -14,8 +14,9 @@ function mount(config) {
   const ctx = {
     on(event, callback, options) {
       assert.equal(event, 'internal/config');
-      assert.deepEqual(options, { global: true, prepend: true });
-      listeners.unshift(callback);
+      assert.equal(options?.global, true);
+      if (options?.prepend) listeners.unshift(callback);
+      else listeners.push(callback);
     },
   };
   apply(ctx, config);

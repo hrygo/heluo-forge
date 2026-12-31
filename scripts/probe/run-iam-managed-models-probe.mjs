@@ -254,7 +254,7 @@ try {
         label: taskId,
         defaultModel: taskId === 'auto-review' ? 'primary' : 'auxiliary',
         defaultEffort: 'lowest',
-      }, 'none'));
+      }, 'builtin'));
     }
     owned.effect(() => () => runtime.dispose());
   } });

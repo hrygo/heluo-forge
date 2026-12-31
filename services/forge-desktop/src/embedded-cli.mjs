@@ -18,7 +18,7 @@ export { EMBEDDED_ENTRY } from './layout.mjs';
 
 const UPGRADE_STATE_REPORTED = Symbol('upgradeStateReported');
 
-function resolveEmbeddedTargetDshVersion(dshEntry, explicitTargetVersion) {
+export function resolveEmbeddedTargetDshVersion(dshEntry, explicitTargetVersion) {
   if (typeof explicitTargetVersion === 'string' && explicitTargetVersion.trim() !== '') {
     return explicitTargetVersion.trim();
   }
@@ -112,12 +112,14 @@ export async function runEmbeddedCli({
   }
   const hostHookSetupMs = Math.max(0, Math.round(performance.now() - hookStart));
 
+  // The snapshot gate is the default for any real embedded entry, including when a
+  // test or wrapper injects `load`; only a non-existent synthetic path skips it unless
+  // an explicit gate, DSH_HOME or version input was supplied.
   const shouldRunUpgradeGate = checkUpgradeState !== undefined
     || dshHome !== undefined
     || env !== undefined
     || home !== undefined
     || targetDshVersion !== undefined
-    || load === loadEntry
     || (typeof dshEntry === 'string' && dshEntry !== '' && existsSync(dshEntry));
 
   if (shouldRunUpgradeGate) {
@@ -133,14 +135,18 @@ export async function runEmbeddedCli({
         ...(appVersion === undefined ? {} : { appVersion }),
       });
     } catch (error) {
-      const subCode = typeof error?.code === 'string' && /^[A-Z0-9_]+$/u.test(error.code)
+      const subCode = typeof error?.code === 'string' && /^UPGRADE_STATE_[A-Z0-9_]+$/u.test(error.code)
         ? error.code
         : 'UPGRADE_STATE_FAILED';
       const rawDetail = String(error?.message ?? '').replace(/[\r\n]+/gu, ' ').trim();
       const detail = rawDetail || 'upgrade state snapshot failed; existing data has not been migrated';
       writeStderr(`UPGRADE_STATE_FAILED ${subCode}: ${detail}\n`);
       process.exitCode = 1;
-      const wrapped = error instanceof ShellError ? error : new ShellError(subCode, detail);
+      // Only the gate's own UPGRADE_STATE_* codes are stable markers; raw filesystem
+      // codes (EACCES, EIO, ...) are reclassified so callers can trust the prefix.
+      const wrapped = error instanceof ShellError && error.code === subCode
+        ? error
+        : new ShellError(subCode, detail);
       Object.defineProperty(wrapped, UPGRADE_STATE_REPORTED, { value: true });
       throw wrapped;
     }

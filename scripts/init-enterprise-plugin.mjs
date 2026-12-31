@@ -3968,6 +3968,22 @@ function checkFoundationSelection(profile, { version, writesBase = false, engine
 
 async function verifyFoundationHost(exec, launch, env, foundation) {
   const result = await runStep(exec, launch, ['--version'], VERIFY_TIMEOUT_MS, 'HOST_VERSION_UNVERIFIED', { env });
+  if (result.code !== 0 || result.stdout.trim() !== foundation.verifiedDsh) {
+    // The embedded entry may stop before any DSH module loads on a failed
+    // pre-upgrade snapshot gate. Preserve its stable marker instead of
+    // misreporting it as a host version mismatch.
+    const upgradeMatch = /^UPGRADE_STATE_FAILED ([A-Z0-9_]+):/mu.exec(result.stderr);
+    if (upgradeMatch !== null) {
+      const subCode = upgradeMatch[1];
+      const reason = /^UPGRADE_STATE_[A-Z0-9_]+$/u.test(subCode) ? subCode.toLowerCase() : 'upgrade_state_failed';
+      throw new InitError(
+        'UPGRADE_STATE_FAILED',
+        '升级前未能完成本地状态备份，原有数据尚未迁移',
+        '请根据提示检查磁盘空间与目录读写权限后重试。',
+        { reason },
+      );
+    }
+  }
   assertHostVersion(result.code === 0 ? result.stdout.trim() : null, foundation);
 }
 
@@ -6075,19 +6091,32 @@ function verifyDshStateSnapshotForRestore(snapshotDir, expectedHostVersion) {
     '请确认传入由升级状态门禁生成的完整快照目录，且当前安装器随包的 DSH 版本与快照 target.dshVersion 一致。',
   );
   if (typeof snapshotDir !== 'string' || snapshotDir.trim() === '') throw invalid('未提供快照目录');
+  const invalidStat = (path, label) => {
+    try {
+      return lstatSync(path, { throwIfNoEntry: false });
+    } catch (error) {
+      throw invalid(`${label} 无法读取（${error?.code ?? 'UNKNOWN'}）`);
+    }
+  };
   const resolvedDir = resolve(snapshotDir.trim());
-  const dirStat = lstatSync(resolvedDir, { throwIfNoEntry: false });
+  const dirStat = invalidStat(resolvedDir, '快照目录');
   if (dirStat === undefined || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
     throw invalid('快照目录不存在或为符号链接');
   }
   const manifestPath = join(resolvedDir, 'manifest.json');
-  const manifestStat = lstatSync(manifestPath, { throwIfNoEntry: false });
+  const manifestStat = invalidStat(manifestPath, 'manifest.json');
   if (manifestStat === undefined || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
     throw invalid('快照目录缺少普通文件 manifest.json');
   }
+  let manifestText;
+  try {
+    manifestText = readFileSync(manifestPath, 'utf8');
+  } catch (error) {
+    throw invalid(`manifest.json 无法读取（${error?.code ?? 'UNKNOWN'}）`);
+  }
   let manifest;
   try {
-    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest = JSON.parse(manifestText);
   } catch {
     throw invalid('manifest.json 不是有效 JSON');
   }
@@ -6119,7 +6148,7 @@ function verifyDshStateSnapshotForRestore(snapshotDir, expectedHostVersion) {
     throw invalid('manifest.files 条目数量无效');
   }
   const storagesDir = join(resolvedDir, 'storages');
-  const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
+  const storagesStat = invalidStat(storagesDir, '快照内 storages');
   if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
     throw invalid('快照内 storages 不是普通目录');
   }
@@ -6142,11 +6171,16 @@ function verifyDshStateSnapshotForRestore(snapshotDir, expectedHostVersion) {
         || typeof entry.sha256 !== 'string' || !SHA256.test(entry.sha256)) {
         throw invalid(`${expected.unit} 清单元数据无效`);
       }
-      const fileStat = lstatSync(candidatePath, { throwIfNoEntry: false });
+      const fileStat = invalidStat(candidatePath, `快照文件 ${entry.relativePath}`);
       if (storagesStat === undefined || fileStat === undefined || fileStat.isSymbolicLink() || !fileStat.isFile()) {
         throw invalid(`快照文件 ${entry.relativePath} 缺失或不是普通文件`);
       }
-      const rawBytes = readFileSync(candidatePath);
+      let rawBytes;
+      try {
+        rawBytes = readFileSync(candidatePath);
+      } catch (error) {
+        throw invalid(`快照文件 ${entry.relativePath} 无法读取（${error?.code ?? 'UNKNOWN'}）`);
+      }
       const digest = createHash('sha256').update(rawBytes).digest('hex');
       if (rawBytes.length !== entry.bytes || digest !== entry.sha256) {
         throw invalid(`快照文件 ${entry.relativePath} 字节数或 SHA-256 摘要不匹配`);
@@ -6167,7 +6201,7 @@ function verifyDshStateSnapshotForRestore(snapshotDir, expectedHostVersion) {
       if (recordedVersion !== null || entry.bytes !== 0 || entry.sha256 !== null) {
         throw invalid(`absent 单元 ${expected.unit} 的清单字段无效`);
       }
-      if (lstatSync(candidatePath, { throwIfNoEntry: false }) !== undefined) {
+      if (invalidStat(candidatePath, `absent 单元 ${expected.unit}`) !== undefined) {
         throw invalid(`absent 单元 ${expected.unit} 在快照目录内不应存在文件`);
       }
     } else {
@@ -6180,8 +6214,32 @@ function verifyDshStateSnapshotForRestore(snapshotDir, expectedHostVersion) {
   return { snapshotDir: resolvedDir, manifest, rawByUnit };
 }
 
+function lstatRestoreOrThrow(path, label) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 无法检查${label}（${error?.code ?? 'UNKNOWN'}）`,
+      '检查 DSH_HOME 目录权限与结构后重试。',
+    );
+  }
+}
+
+function statRestoreOrThrow(path, label) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 无法检查${label}（${error?.code ?? 'UNKNOWN'}）`,
+      '检查 DSH_HOME 目录权限与结构后重试。',
+    );
+  }
+}
+
 function ensurePrivateRestoreDir(dirPath) {
-  const stat = lstatSync(dirPath, { throwIfNoEntry: false });
+  const stat = lstatRestoreOrThrow(dirPath, `目录 ${dirPath}`);
   if (stat !== undefined) {
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new InitError('DSH_STATE_RESTORE_FAILED', `init: 目录 ${dirPath} 不是普通目录`, '检查 DSH_HOME 目录结构与符号链接后重试。');
@@ -6189,29 +6247,37 @@ function ensurePrivateRestoreDir(dirPath) {
     try { chmodSync(dirPath, 0o700); } catch {}
     return;
   }
-  mkdirSync(dirPath, { mode: 0o700 });
-  try { chmodSync(dirPath, 0o700); } catch {}
+  try {
+    mkdirSync(dirPath, { mode: 0o700 });
+    try { chmodSync(dirPath, 0o700); } catch {}
+  } catch (error) {
+    throw new InitError(
+      'DSH_STATE_RESTORE_FAILED',
+      `init: 无法创建目录 ${dirPath}（${error?.code ?? 'UNKNOWN'}）`,
+      '检查 DSH_HOME 目录权限与结构后重试。',
+    );
+  }
 }
 
 function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
-  const homeStat = lstatSync(dshHome, { throwIfNoEntry: false });
+  const homeStat = lstatRestoreOrThrow(dshHome, ' DSH_HOME');
   if (homeStat !== undefined) {
     const resolvedHomeStat = homeStat.isSymbolicLink()
-      ? statSync(dshHome, { throwIfNoEntry: false })
+      ? statRestoreOrThrow(dshHome, ' DSH_HOME')
       : homeStat;
     if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
       throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');
     }
   }
   const storagesDir = join(dshHome, 'storages');
-  const storagesStat = lstatSync(storagesDir, { throwIfNoEntry: false });
+  const storagesStat = lstatRestoreOrThrow(storagesDir, ' DSH_HOME/storages');
   if (storagesStat !== undefined && (storagesStat.isSymbolicLink() || !storagesStat.isDirectory())) {
     throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME/storages 不是普通目录', '检查 DSH_HOME/storages 目录权限与结构后重试。');
   }
   const activeFiles = new Map();
   for (const { unit, relativePath } of DSH_STATE_UNITS) {
     const activePath = join(dshHome, ...relativePath.split('/'));
-    const stat = lstatSync(activePath, { throwIfNoEntry: false });
+    const stat = lstatRestoreOrThrow(activePath, `当前活动文件 ${relativePath}`);
     if (stat !== undefined && (stat.isSymbolicLink() || !stat.isFile())) {
       throw new InitError('DSH_STATE_RESTORE_FAILED', `init: 当前活动文件 ${relativePath} 不是普通文件`, '请人工核查后再恢复。');
     }
@@ -6229,7 +6295,7 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
   let stampDate = new Date();
   const compact = (d) => d.toISOString().replace(/[-:.]/gu, '');
   let backupDir = join(stateRoot, `restore-before-${compact(stampDate)}`);
-  while (lstatSync(backupDir, { throwIfNoEntry: false }) !== undefined) {
+  while (lstatRestoreOrThrow(backupDir, '备份目录') !== undefined) {
     stampDate = new Date(stampDate.getTime() + 1);
     backupDir = join(stateRoot, `restore-before-${compact(stampDate)}`);
   }
@@ -6247,6 +6313,66 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
     } finally {
       try { rmSync(tmpReceipt, { force: true }); } catch {}
     }
+  };
+
+  // Best-effort return to the exact pre-restore active state after a failed transaction:
+  // moved-aside originals go back to active paths, and files that did not exist before
+  // the restore are removed again.
+  const rollbackMovedAside = () => {
+    const rolledBack = [];
+    const rollbackFailures = [];
+    for (const relativePath of [...movedAside].reverse()) {
+      const activePath = join(dshHome, ...relativePath.split('/'));
+      const asidePath = join(backupDir, ...relativePath.split('/'));
+      try {
+        const asideStat = lstatSync(asidePath, { throwIfNoEntry: false });
+        if (asideStat === undefined || asideStat.isSymbolicLink() || !asideStat.isFile()) {
+          throw Object.assign(new Error('aside backup is missing'), { code: 'ASIDE_MISSING' });
+        }
+        const activeStat = lstatSync(activePath, { throwIfNoEntry: false });
+        let replacedPath = null;
+        if (activeStat !== undefined) {
+          if (!restored.includes(relativePath) || activeStat.isSymbolicLink() || !activeStat.isFile()) {
+            throw Object.assign(new Error('active path is occupied'), { code: 'ACTIVE_OCCUPIED' });
+          }
+          replacedPath = join(backupDir, `.rollback-replaced-${relativePath.replace(/\//gu, '-')}-${randomUUID()}`);
+          renameSync(activePath, replacedPath);
+        }
+        try {
+          renameSync(asidePath, activePath);
+        } catch (renameError) {
+          if (replacedPath !== null) {
+            try { renameSync(replacedPath, activePath); } catch {}
+          }
+          throw renameError;
+        }
+        if (replacedPath !== null) {
+          try { rmSync(replacedPath, { force: true }); } catch {}
+        }
+        rolledBack.push(relativePath);
+      } catch (error) {
+        rollbackFailures.push({ relativePath, code: error?.code ?? error?.message ?? 'UNKNOWN' });
+      }
+    }
+    // Restored files with no moved-aside original were absent before this restore.
+    for (const relativePath of [...restored].reverse()) {
+      if (movedAside.includes(relativePath)) continue;
+      const activePath = join(dshHome, ...relativePath.split('/'));
+      try {
+        const activeStat = lstatSync(activePath, { throwIfNoEntry: false });
+        if (activeStat !== undefined) {
+          if (activeStat.isSymbolicLink() || !activeStat.isFile()) {
+            throw Object.assign(new Error('restored path is not a regular file'), { code: 'ACTIVE_OCCUPIED' });
+          }
+          rmSync(activePath, { force: true });
+        }
+        rolledBack.push(relativePath);
+      } catch (error) {
+        rollbackFailures.push({ relativePath, code: error?.code ?? error?.message ?? 'UNKNOWN' });
+      }
+    }
+    if (rolledBack.length > 0 && needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
+    return { rolledBack, rollbackFailures };
   };
 
   try {
@@ -6293,6 +6419,7 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
       renameSync(tempRestorePath, activeFiles.get(entry.unit).activePath);
       stagedTempFiles.delete(entry.unit);
       restored.push(entry.relativePath);
+      onRestoreStep?.('after-restore-file', { relativePath: entry.relativePath, backupDir, storagesDir });
     }
     if (needsStoragesDir) fsyncDirectoryBestEffort(storagesDir);
 
@@ -6309,6 +6436,9 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
     for (const tempPath of stagedTempFiles.values()) {
       try { rmSync(tempPath, { force: true }); } catch {}
     }
+    const rollback = movedAside.length === 0
+      ? { rolledBack: [], rollbackFailures: [] }
+      : rollbackMovedAside();
     if (existsSync(backupDir)) {
       try {
         writeReceipt({
@@ -6318,18 +6448,26 @@ function executeDshStateRestore({ dshHome, verifiedSnapshot, onRestoreStep }) {
           snapshot: verifiedSnapshot.snapshotDir,
           movedAside,
           restored,
+          rolledBack: rollback.rolledBack,
+          rollbackFailures: rollback.rollbackFailures,
           error: error?.code ?? error?.message ?? 'UNKNOWN',
         });
       } catch {}
+      fsyncDirectoryBestEffort(backupDir);
     }
+    const rollbackComplete = rollback.rollbackFailures.length === 0;
+    const rollbackNext = rollbackComplete
+      ? '恢复失败，已自动回滚并保留恢复前活动状态；请检查 restore-receipt.json 与目录权限后重试。'
+      : '恢复失败且部分活动状态未能自动回滚，请根据 restore-receipt.json 与旁路备份人工核查。';
     if (error instanceof InitError) {
       if (existsSync(backupDir)) error.backup = backupDir;
+      error.next = rollbackNext;
       throw error;
     }
     throw new InitError(
       'DSH_STATE_RESTORE_FAILED',
       `init: 恢复状态快照失败（${error?.code ?? error?.message ?? 'UNKNOWN'}）`,
-      `当前活动状态已保留在旁路目录 ${backupDir}，请核查目录权限与 restore-receipt.json 后处理。`,
+      rollbackNext,
       existsSync(backupDir) ? { backup: backupDir } : undefined,
     );
   }
@@ -6437,10 +6575,10 @@ export async function runInit(input = {}) {
     }
     if (options.restoreDshState !== undefined) {
       const dshHome = dshHomeOf(env, home);
-      const homeStat = lstatSync(dshHome, { throwIfNoEntry: false });
+      const homeStat = lstatRestoreOrThrow(dshHome, ' DSH_HOME');
       if (homeStat !== undefined) {
         const resolvedHomeStat = homeStat.isSymbolicLink()
-          ? statSync(dshHome, { throwIfNoEntry: false })
+          ? statRestoreOrThrow(dshHome, ' DSH_HOME')
           : homeStat;
         if (resolvedHomeStat === undefined || !resolvedHomeStat.isDirectory()) {
           throw new InitError('DSH_STATE_RESTORE_FAILED', 'init: DSH_HOME 不是目录', '检查 DSH_HOME 路径后重试。');

@@ -62,7 +62,7 @@ Windows 安装器把应用包直接解到安装目录，每个文件只写一次
 
 回退到尚未管理随包小原AI助手的桌面版本时，先在当前客户端的 DSH「插件」页关闭小原AI助手，再退出客户端并回退。旧版安装器会拒绝选中与目标底座不匹配的扩展，错误码为 `EXTENSION_VERSION_MISMATCH`。
 
-跨 DSH 0.4 存储迁移（`storages/workspace.json` 与 `schedule.json` 升至 `unit.version = 3`）的发行与回滚约束：`release-bundle` 发行渠道必须保留上一旧版正式安装包可供下载；`--prepare-desktop-rollback` 仅负责受管插件归档，不承担状态快照或旧版应用备份。新版首次通过 `runEmbeddedCli` 启动时自动在 `<DSH_HOME>/enterprise-archives/dsh-state/` 生成状态快照。需要回退时，须按固定顺序操作：① 完全退出 DSH 0.4 应用并确认 Host 已停止 → ② 使用当前随包安装器在 `--maintenance` 下执行 `--restore-dsh-state <快照目录> --profile heluo-desktop --json`（当前 v3 文件先移入 `restore-before-*`，再原子恢复 v2 状态）→ ③ 从发行渠道重新安装上一旧版应用并启动。在 DSH 0.4 中打开运行过的会话因包含 `environment/change` 事件，回退后旧版无法读取；未在 DSH 0.4 运行过的历史会话可正常读取。
+跨 DSH 0.4 存储迁移（`storages/workspace.json` 与 `schedule.json` 升至 `unit.version = 3`）的发行与回滚约束：`release-bundle` 发行渠道必须保留上一旧版正式安装包可供下载；`--prepare-desktop-rollback` 仅负责受管插件归档，不承担状态快照或旧版应用备份。新版首次通过 `runEmbeddedCli` 启动时自动在 `<DSH_HOME>/enterprise-archives/dsh-state/` 生成状态快照。需要回退时，须按固定顺序操作：① 完全退出 DSH 0.4 应用并确认 Host 已停止 → ② 使用当前随包安装器在 `--maintenance` 下执行 `--restore-dsh-state <快照目录> --profile heluo-desktop --json`（当前 v3 文件先移入 `restore-before-*`，再原子恢复 v2 状态；挪旁后任一步失败会回滚到恢复前活动状态并在 `restore-receipt.json` 记录 `rolledBack` / `rollbackFailures`）→ ③ 从发行渠道重新安装上一旧版应用并启动。在 DSH 0.4 中打开运行过的会话因包含 `environment/change` 事件，回退后旧版无法读取；未在 DSH 0.4 运行过的历史会话可正常读取。
 
 主进程在用户数据目录 `updates/notice.json` 保存待确认目标、延后时间和已确认版本。安装交接后按已知进程状态显示「等待安装完成」或「更新安装未完成」。上次安装结果未知时保留等待状态，分别标明待确认版本和可定位的已校验包版本。已确认的安装失败仅影响同一目标的操作。运行版本与记录目标匹配、工作台就绪且提示实际展示后，记录一次「已更新」。普通安装交接失败后，在确认工作台已停止时恢复工作台。停止超时会结束本次安装请求，迟到的退出回执只触发工作台恢复。
 

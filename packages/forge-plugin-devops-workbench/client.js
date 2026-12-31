@@ -16339,7 +16339,7 @@ ${CFG_CSS}`;
           };
         });
 
-        ctx.inject(['remote:workspaceFiles'], (scope) => {
+        ctx.inject(['remote', 'remote:workspaceFiles'], (scope) => {
           const bound = scope?.remote?.workspaceFiles ?? null;
           workspaceFilesRef = bound;
           return () => {
