@@ -354,6 +354,24 @@ export function reorderPriorityRules(db, { accountId, mode, orderedIds, clock = 
   });
 }
 
+export function countRuleHits(db, accountId) {
+  const rows = db.prepare(
+    `SELECT t.priority_rule_id AS ruleId, COUNT(*) AS hitCount
+     FROM mail_triage t
+     JOIN mail_message m ON m.account_id = t.account_id AND m.message_id = t.message_id
+     WHERE t.account_id = ?
+       AND m.spam_state = 'clean'
+       AND t.priority_source != 'manual'
+       AND t.priority_rule_id IS NOT NULL
+     GROUP BY t.priority_rule_id`,
+  ).all(accountId);
+  const map = new Map();
+  for (const row of rows) {
+    map.set(row.ruleId, Number(row.hitCount ?? 0));
+  }
+  return map;
+}
+
 export function ensureMessageTriageRow(db, { accountId, messageRow, rules = null, selfEmails = [], nowIso = toIsoUtc() }) {
   const activeRules = rules ?? listPriorityRules(db, accountId);
   const verdict = evaluateMessagePriority(messageRow, { rules: activeRules, selfEmails });
@@ -365,7 +383,8 @@ export function ensureMessageTriageRow(db, { accountId, messageRow, rules = null
        priority = excluded.priority,
        priority_source = excluded.priority_source,
        priority_rule_id = excluded.priority_rule_id,
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE mail_triage.priority_source != 'manual'`,
   ).run(accountId, messageRow.message_id ?? messageRow.id, verdict.priority, verdict.source, verdict.ruleId, nowIso);
   return verdict;
 }
@@ -378,13 +397,20 @@ function evaluateAccountRows(db, accountId, selfEmails) {
             t.priority AS current_priority, t.priority_source AS current_source, t.priority_rule_id AS current_rule_id
      FROM mail_message m
      LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
-     WHERE m.account_id = ?
+     WHERE m.account_id = ? AND m.spam_state = 'clean'
      ORDER BY m.received_at DESC, m.message_id DESC`,
   ).all(accountId);
 
   const changes = [];
   const breakdown = { P0: 0, P1: 0, P2: 0 };
+  let skippedManualCount = 0;
   for (const row of rows) {
+    if (row.current_source === 'manual') {
+      skippedManualCount += 1;
+      const kept = VALID_PRIORITIES.has(row.current_priority) ? row.current_priority : 'P2';
+      breakdown[kept] += 1;
+      continue;
+    }
     const next = evaluateMessagePriority(row, { rules, selfEmails });
     breakdown[next.priority] += 1;
     const prevPriority = row.current_priority ?? null;
@@ -401,7 +427,7 @@ function evaluateAccountRows(db, accountId, selfEmails) {
       });
     }
   }
-  return { evaluatedCount: rows.length, changes, breakdown, ruleSnapshotHash };
+  return { evaluatedCount: rows.length, skippedManualCount, changes, breakdown, ruleSnapshotHash };
 }
 
 export function previewPriorityRecalculation(db, accountId, selfEmails = []) {
@@ -409,6 +435,7 @@ export function previewPriorityRecalculation(db, accountId, selfEmails = []) {
   return {
     dryRun: true,
     evaluatedCount: result.evaluatedCount,
+    skippedManualCount: result.skippedManualCount,
     changedCount: result.changes.length,
     breakdown: result.breakdown,
     ruleSnapshotHash: result.ruleSnapshotHash,
@@ -434,7 +461,8 @@ export function applyPriorityRecalculation(db, accountId, selfEmails = [], clock
          priority = excluded.priority,
          priority_source = excluded.priority_source,
          priority_rule_id = excluded.priority_rule_id,
-         updated_at = excluded.updated_at`,
+         updated_at = excluded.updated_at
+       WHERE mail_triage.priority_source != 'manual'`,
     );
     for (const change of result.changes) {
       upsert.run(accountId, change.messageId, change.toPriority, change.source, change.ruleId, nowIso);
@@ -458,6 +486,7 @@ export function applyPriorityRecalculation(db, accountId, selfEmails = [], clock
       dryRun: false,
       receiptId,
       evaluatedCount: result.evaluatedCount,
+      skippedManualCount: result.skippedManualCount,
       changedCount: result.changes.length,
       breakdown: result.breakdown,
       ruleSnapshotHash: result.ruleSnapshotHash,

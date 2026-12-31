@@ -210,10 +210,14 @@ export function createSyncRunner({
              updated_at = excluded.updated_at`,
         );
 
+        let addedCount = 0;
+        let updatedCount = 0;
         for (const { folder, msg } of syncedMessages) {
           const existing = db.prepare(
             'SELECT message_id, ingest_seq, body_text, body_html_sanitized, remote_deleted_at FROM mail_message WHERE account_id = ? AND server_mid = ?',
           ).get(accountId, String(msg.serverMid));
+          if (existing) updatedCount += 1;
+          else addedCount += 1;
           const messageId = existing?.message_id ?? `msg_${randomUUID()}`;
           const ingestSeq = existing ? Number(existing.ingest_seq) : (nextSeq += 1);
           const spam = classifySpamState({
@@ -347,6 +351,8 @@ export function createSyncRunner({
           syncToken: `sync_${randomUUID().slice(0, 8)}`,
           folderCount: fetchedFolders.length || targetFolders.length,
           messageCount: syncedMessages.length,
+          addedCount,
+          updatedCount,
           nextCursor: folderId ? (folderCursorById.get(String(folderId)) ?? null) : null,
           updatedAt: nowIso,
         };

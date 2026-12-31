@@ -8,6 +8,8 @@ import {
   createRecallRequest,
   getLatestRecallForMessage,
   listRecallRequests,
+  reconcileRecallRequest,
+  resolveRecallRequest,
 } from '../../src/domain/recall.mjs';
 import { normalizeSearchText, parseSearchOperators, unifiedSearch } from '../../src/domain/search.mjs';
 import { apply } from '../../src/index.mjs';
@@ -704,4 +706,80 @@ test('isPrivateOrReservedIp strictly restricts IPv6 to global unicast 2000::/3 a
   } finally {
     closeMailDatabase(db);
   }
+});
+
+test('F15: reconcileRecallRequest never re-invokes recallMessage and resolveRecallRequest settles recall_unverified', async () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_rcl',
+      employeeScope: 'iss:acc_rcl',
+      mailboxEmail: addr('alice'),
+      nowIso: '2026-12-28T00:00:00.000Z',
+    });
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, sync_cursor, updated_at)
+       VALUES ('acc_rcl', 'sent', '已发送', 'sent', 0, NULL, '2026-12-28T00:00:00.000Z')`,
+    ).run();
+    db.prepare(
+      `INSERT INTO mail_message (
+         account_id, message_id, ingest_seq, server_mid, folder_id, direction, is_read,
+         spam_state, spam_source, spam_rule_version, from_name, from_addr, to_json, cc_json,
+         subject, received_at, snippet, body_text, raw_headers_whitelist_json, updated_at
+       ) VALUES ('acc_rcl', 'm_rcl', 1, 'sm_rcl', 'sent', 'outbound', 1,
+         'clean', 'folder_role', 'v1', 'Alice', ?, ?, '[]',
+         'Recall test', '2026-12-28T08:00:00.000Z', '', '', '{}', '2026-12-28T08:00:00.000Z')`,
+    ).run(addr('alice'), JSON.stringify([addr('bob')]));
+
+    const created = createRecallRequest(db, { accountId: 'acc_rcl', messageId: 'm_rcl' });
+    let recallCalls = 0;
+    const flakyTransport = {
+      capabilities: { available: true, supportsRecall: true },
+      async recallMessage() {
+        recallCalls += 1;
+        throw new Error('timeout');
+      },
+    };
+    const unsettled = await confirmRecallRequest(db, { accountId: 'acc_rcl', recallId: created.id, transport: flakyTransport });
+    assert.equal(unsettled.state, 'recall_unverified');
+    assert.equal(recallCalls, 1);
+
+    const checked = await reconcileRecallRequest(db, { accountId: 'acc_rcl', recallId: created.id, transport: flakyTransport });
+    assert.equal(recallCalls, 1, 'reconcileRecallRequest must NEVER re-invoke recallMessage');
+    assert.equal(checked.state, 'recall_unverified');
+    assert.equal(checked.verified, false);
+    assert.equal(checked.subject, 'Recall test');
+    assert.equal(checked.toSummary, addr('bob'));
+
+    assert.throws(
+      () => resolveRecallRequest(db, { accountId: 'acc_rcl', recallId: created.id, resolution: 'mark_delivered', confirm: false }),
+      (err) => err?.code === 'INVALID_INPUT',
+    );
+    const resolved = resolveRecallRequest(db, { accountId: 'acc_rcl', recallId: created.id, resolution: 'mark_delivered', confirm: true });
+    assert.equal(resolved.state, 'failed_known');
+    assert.equal(resolved.errorCode, 'USER_MARKED_DELIVERED');
+    assert.equal(resolved.subject, 'Recall test');
+    assert.equal(resolved.toSummary, addr('bob'));
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('Commit C regression: AttachmentLightbox blocks SVG/HTML/unsupported tabs, aligns DSH dark palette, excludes inline from ZIP, and RecallModal formats HH:MM:SS', async () => {
+  const { readFileSync } = await import('node:fs');
+  const lbSrc = readFileSync(new URL('../../src/ui/AttachmentLightbox.tsx', import.meta.url), 'utf8');
+  assert.match(lbSrc, /!previewInfo\.previewable \|\| previewInfo\.reason === 'unsupported_type'/);
+  assert.match(lbSrc, /const bg = isDark \? '#232324' : '#ffffff'/);
+  assert.match(lbSrc, /const fg = isDark \? '#f9fafb' : '#0f1115'/);
+  assert.match(lbSrc, /const link = isDark \? '#679efe' : '#4176e6'/);
+  assert.match(lbSrc, /att\.kind !== 'inline'/);
+  assert.match(lbSrc, /archiveEligible\.length > 50 \|\| archiveTotalBytes > 100 \* 1024 \* 1024/);
+  assert.doesNotMatch(lbSrc, /图片\/PDF\/音视频/);
+  const recallSrc = readFileSync(new URL('../../src/ui/RecallModal.tsx', import.meta.url), 'utf8');
+  assert.match(recallSrc, /if \(clamped >= 3600\)/);
+  assert.match(recallSrc, /data-variant="primary"[\s\S]*取消撤回（默认）/);
+  const readerSrc = readFileSync(new URL('../../src/ui/Reader.tsx', import.meta.url), 'utf8');
+  assert.match(readerSrc, /className="fmail-reader-stage" data-host-theme=\{hostTheme\} data-paper=\{effectivePaper\}/);
+  const routeSrc = readFileSync(new URL('../../src/routes/attachment-cache-routes.mjs', import.meta.url), 'utf8');
+  assert.match(routeSrc, /decodeTextWithFallback\(prefixBuf\)/);
 });

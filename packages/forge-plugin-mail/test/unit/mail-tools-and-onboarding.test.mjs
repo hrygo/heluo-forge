@@ -251,6 +251,16 @@ test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DL
       const res = await harness.registeredTools.get('forge_mail_read_context').execute({ messageId: 'm_eg' });
       assert.equal(res.ok, false, label);
       assert.equal(res.code, expectedCode, label);
+      assert.equal(String(res.message ?? '').includes('fail-closed'), false, `${label}: user-facing message must avoid internal jargon`);
+      const readMeta = harness.registeredTools.get('forge_mail_read_context').output.presentationMeta({ messageId: 'm_eg' }, res);
+      if (expectedCode === 'DLP_CONFIRM_REQUIRED') {
+        assert.equal(readMeta.kind, 'mail-dlp-confirm');
+        assert.equal(readMeta.messageId, 'm_eg');
+        assert.equal(readMeta.folderId, 'inbox');
+        assert.equal(JSON.stringify(readMeta).includes('Sensitive text'), false);
+      } else {
+        assert.equal(readMeta.kind, 'mail-error');
+      }
 
       // EGM P0-1: forge_mail_search must never leak body_text excerpts (bypassing ContextEgressGate).
       const searchRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sub', scope: 'mail' });
@@ -358,6 +368,24 @@ test('MailAuthOnboardingCard renders zero network requests, supports one-click l
   // 4) MailToolViewCard respects showLoginButton=false when turnTail already owns the button.
   const inlineDedup = exported.MailToolViewCard({ store, phase: 'result', block: { meta: loc.value.auth }, showLoginButton: false });
   assert.equal(inlineDedup.props.showActionButton, false);
+
+  // 5) MailToolViewCard renders MailDlpConfirmCard (never null) for mail-dlp-confirm meta.
+  const dlpCard = exported.MailToolViewCard({
+    store,
+    phase: 'result',
+    block: {
+      meta: {
+        kind: 'mail-dlp-confirm',
+        code: 'DLP_CONFIRM_REQUIRED',
+        messageId: 'm_dlp_1',
+        folderId: 'inbox',
+        subject: '敏感材料核对',
+        message: '邮件正文命中敏感内容确认规则，请前往小原邮件工作台确认后再交接分析。',
+      },
+    },
+  });
+  assert.ok(dlpCard);
+  assert.equal(dlpCard.props['data-testid'], 'fmail-dlp-confirm-card');
 });
 
 test('chat-cards.css satisfies live DSH token, bare color, and geometry/elevation guards', () => {
@@ -468,30 +496,46 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
     const todayRes = await harness.registeredTools.get('forge_mail_today').execute({});
     assert.equal(todayRes.ok, true);
     assert.equal(typeof todayRes.viewCounts.today, 'number');
+    const todayMeta = harness.registeredTools.get('forge_mail_today').output.presentationMeta({}, todayRes);
+    assert.deepEqual(todayMeta.viewCounts, todayRes.viewCounts);
+    assert.ok(Array.isArray(todayMeta.outstandingCommitments));
 
     const briefRes = await harness.registeredTools.get('forge_mail_briefing').execute({});
     assert.equal(briefRes.ok, true);
     assert.equal(briefRes.persistedRunId, null);
+    const briefMeta0 = harness.registeredTools.get('forge_mail_briefing').output.presentationMeta({}, briefRes);
+    assert.ok(Array.isArray(briefMeta0.signals), 'briefing presentationMeta.signals must be normalized array');
 
     const todosRes = await harness.registeredTools.get('forge_mail_todos').execute({ status: 'waiting' });
     assert.equal(todosRes.ok, true);
     assert.deepEqual(todosRes.items, []);
+    const todosMeta = harness.registeredTools.get('forge_mail_todos').output.presentationMeta({}, {
+      ok: true,
+      items: [{ id: 't_ov', title: '逾期项', status: 'open', dueDate: '2020-01-01' }],
+    });
+    assert.equal(todosMeta.overdueCount, 1);
 
     const knowRes = await harness.registeredTools.get('forge_mail_knowledge').execute({ includeTemplates: true });
     assert.equal(knowRes.ok, true);
     assert.equal(knowRes.templates.length, 4);
+    const knowMeta = harness.registeredTools.get('forge_mail_knowledge').output.presentationMeta({}, knowRes);
+    assert.equal(knowMeta.templates.length, 4);
 
-    // Wave D: read_context presentationMeta exposes folderId and peers.
+    // Wave D: read_context presentationMeta exposes folderId, peers, attachments, briefingInsight.
     const readTool = harness.registeredTools.get('forge_mail_read_context');
     const readMeta = readTool.output.presentationMeta({ messageId: 'm_ext_snip' }, hydratedCtx);
     assert.equal(readMeta.folderId, 'inbox');
     assert.deepEqual(readMeta.peers, { dop: true, gitee: false });
+    assert.ok(Array.isArray(readMeta.attachments));
+    assert.equal('briefingInsight' in readMeta, true);
 
     // Wave D: briefing with explicit sinceHours returns live window_preview even when archived batch exists.
     runAndPersistBriefing(mounted.db, { accountId: acct, sinceHours: 24 });
     const persistedRes = await harness.registeredTools.get('forge_mail_briefing').execute({});
     assert.equal(persistedRes.ok, true);
     assert.ok(persistedRes.persistedRunId);
+    const persistedMeta = harness.registeredTools.get('forge_mail_briefing').output.presentationMeta({}, persistedRes);
+    assert.ok(persistedMeta.reportDate);
     const livePreviewRes = await harness.registeredTools.get('forge_mail_briefing').execute({ sinceHours: 72 });
     assert.equal(livePreviewRes.ok, true);
     assert.equal(livePreviewRes.mode, 'window_preview');

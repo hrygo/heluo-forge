@@ -47,10 +47,27 @@ function recipientStatusText(status: number, label?: string): string {
  * Initial focus lands safely on 「取消」; ambiguous transport responses land
  * conservatively in `recall_unverified` and are never retried automatically.
  */
+const RECALL_WINDOW_MS = 24 * 3_600_000;
+
+function formatCountdownMmSs(remainingMs: number): string {
+  const clamped = Math.max(0, Math.floor(remainingMs / 1000));
+  if (clamped >= 3600) {
+    const hours = Math.floor(clamped / 3600);
+    const mins = Math.floor((clamped % 3600) / 60);
+    const secs = clamped % 60;
+    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function RecallModal({ open, message, store, onClose, onRecallUpdated }: RecallModalProps) {
   const [submitting, setSubmitting] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
   const [result, setResult] = React.useState<MailRecallRequest | null>(message.recall ?? null);
+  const [pendingManualResolve, setPendingManualResolve] = React.useState<'mark_delivered' | 'mark_recalled' | null>(null);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
 
   const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
@@ -62,6 +79,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
   React.useEffect(() => {
     if (!open) return undefined;
     setErrorText('');
+    setPendingManualResolve(null);
     const initial = message.recall ?? null;
     setResult(initial);
     if (isRecallTerminalState(initial?.state)) return undefined;
@@ -82,6 +100,13 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
     };
   }, [message.id, message.recall, open, store]);
 
+  React.useEffect(() => {
+    if (!open || isRecallTerminalState(result?.state)) return undefined;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [open, result?.state]);
+
   useModalFocus(open, dialogRef, cancelRef, () => {
     if (!submitting) onClose();
   });
@@ -89,9 +114,12 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
   if (!presence.mounted) return null;
 
   const isTerminal = isRecallTerminalState(result?.state);
+  const isUnverified = result?.state === 'recall_unverified' && Boolean(result.id);
   const hasPendingApproval = result?.state === 'pending_approval' && Boolean(result.id);
   const toList = Array.isArray(message.to) ? message.to.map(String).filter(Boolean) : [];
   const stateMeta = result ? RECALL_STATE_META[result.state] : null;
+  const baseTs = Date.parse(message.receivedAt || result?.createdAt || '');
+  const remainingWindowMs = Number.isNaN(baseTs) ? null : Math.max(0, baseTs + RECALL_WINDOW_MS - nowMs);
 
   const handleConfirmRecall = async () => {
     if (submitting || isTerminal) return;
@@ -159,6 +187,49 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
     }
   };
 
+  const handleReconcileRecall = async () => {
+    if (submitting || !isUnverified || !result) return;
+    setSubmitting(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<MailRecallRequest & { verified?: boolean }>(
+        `/recall-requests/${encodeURIComponent(result.id)}/reconcile`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      if (res.ok) {
+        setResult(res.data);
+        onRecallUpdated(res.data);
+        store.announce(res.data.verified ? '已复核并更新撤回状态' : '暂无法自动核验，请前往企业邮箱确认后人工标记');
+      } else {
+        setErrorText('复核撤回状态失败，请稍后重试。');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResolveRecall = async (resolution: 'mark_delivered' | 'mark_recalled') => {
+    if (submitting || !isUnverified || !result) return;
+    setSubmitting(true);
+    setErrorText('');
+    try {
+      const res = await store.apiFetch<MailRecallRequest>(
+        `/recall-requests/${encodeURIComponent(result.id)}/resolve`,
+        { method: 'POST', body: JSON.stringify({ resolution, confirm: true }) },
+      );
+      if (res.ok) {
+        setPendingManualResolve(null);
+        setResult(res.data);
+        onRecallUpdated(res.data);
+        store.announce(resolution === 'mark_recalled' ? '已标记撤回成功' : '已标记仍已送达');
+      } else {
+        setErrorText('更新人工核验结果失败，请刷新重试。');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
       ref={backdropRef}
@@ -175,6 +246,11 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
       <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
         <div className="fmail-modal-head">
           <h3 className="fmail-title fmail-title-brand"><IconUndoRecall size={16} /><span>撤回已发送邮件</span></h3>
+          {!isTerminal && remainingWindowMs !== null ? (
+            <span className="fmail-badge" data-tone={remainingWindowMs > 0 ? 'warn' : 'danger'} data-testid="fmail-recall-countdown">
+              {remainingWindowMs > 0 ? `有效倒计时 ${formatCountdownMmSs(remainingWindowMs)}` : '参考撤回窗口已过'}
+            </span>
+          ) : null}
         </div>
         <div className="fmail-modal-body">
           <div className="fmail-confirm-summary">
@@ -184,7 +260,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
 
           <div className="fmail-banner fmail-confirm-challenge" role="note">
             <strong className="fmail-wb-card-title-row"><IconAlertTriangle size={14} /><span>请了解撤回限制（不可逆操作）</span></strong>
-            <span>仅同域企业邮箱且对方尚未阅读的邮件可能撤回成功；发往外部域的邮件通常无法撤回。网络异常时系统不会自动重试，避免重复触发。</span>
+            <span>仅同域企业邮箱且对方尚未阅读的邮件可能撤回成功；发往外部域的邮件通常无法撤回。助手无权自动撤回，网络异常时系统不会自动重试，避免重复触发。</span>
           </div>
 
           {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
@@ -214,6 +290,34 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
                   ))}
                 </div>
               ) : null}
+              {isUnverified && pendingManualResolve ? (
+                <div className="fmail-job-confirm" role="group" aria-label="撤回核验人工确认">
+                  <span>
+                    {pendingManualResolve === 'mark_recalled'
+                      ? '请确认已在企业邮箱核实邮件已被撤回。'
+                      : '请确认已在企业邮箱核实邮件仍处于已送达状态。'}
+                  </span>
+                  <div className="fmail-batch-actions">
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      data-variant="primary"
+                      disabled={submitting}
+                      onClick={() => void handleResolveRecall(pendingManualResolve)}
+                    >
+                      确认标记
+                    </button>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      disabled={submitting}
+                      onClick={() => setPendingManualResolve(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -223,11 +327,12 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
             ref={cancelRef}
             type="button"
             className="fmail-btn"
-            data-variant={isTerminal ? 'primary' : undefined}
+            data-variant="primary"
+            data-modal-autofocus="true"
             disabled={submitting}
             onClick={onClose}
           >
-            {isTerminal ? '关闭' : '取消'}
+            {isTerminal ? '关闭' : '取消撤回（默认）'}
           </button>
           {hasPendingApproval ? (
             <button
@@ -239,6 +344,35 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
               取消撤回申请
             </button>
           ) : null}
+          {isUnverified ? (
+            <>
+              <button
+                type="button"
+                className="fmail-btn"
+                disabled={submitting}
+                onClick={() => void handleReconcileRecall()}
+              >
+                复核状态
+              </button>
+              <button
+                type="button"
+                className="fmail-btn"
+                disabled={submitting}
+                onClick={() => setPendingManualResolve('mark_delivered')}
+              >
+                标记仍已送达
+              </button>
+              <button
+                type="button"
+                className="fmail-btn"
+                data-variant="accent"
+                disabled={submitting}
+                onClick={() => setPendingManualResolve('mark_recalled')}
+              >
+                标记已撤回
+              </button>
+            </>
+          ) : null}
           {!isTerminal ? (
             <button
               type="button"
@@ -247,7 +381,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
               disabled={submitting}
               onClick={() => void handleConfirmRecall()}
             >
-              {submitting ? '撤回中…' : '确认撤回'}
+              {submitting ? '撤回中…' : '确认执行撤回'}
             </button>
           ) : null}
         </div>

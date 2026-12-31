@@ -110,6 +110,8 @@ export interface ReaderProps {
   onHandoffToChat?: (message: MailDetail) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
+  positionIndex?: number;
+  positionTotal?: number;
   onPrev?: () => void;
   onNext?: () => void;
   onCopyEmail?: (message: string) => void;
@@ -141,12 +143,16 @@ function LinkedActionsDialog({
   open,
   message,
   todos,
+  mode = 'manual',
+  onMarkMailOnly,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   message: MailDetail;
   todos: LinkedTodoItem[];
+  mode?: 'triage_done' | 'manual';
+  onMarkMailOnly?: () => Promise<void> | void;
   onCancel: () => void;
   onConfirm: (message: MailDetail, selectedTodos: LinkedTodoItem[], markMailDone: boolean) => Promise<boolean> | boolean | void;
 }) {
@@ -158,7 +164,7 @@ function LinkedActionsDialog({
   const wasOpenRef = React.useRef(false);
   const prevMsgIdRef = React.useRef(message.id);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(() => new Set(todos.map((t) => t.id)));
-  const [markMailDone, setMarkMailDone] = React.useState(false);
+  const [markMailDone, setMarkMailDone] = React.useState(mode === 'triage_done');
   const [busy, setBusy] = React.useState(false);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
@@ -176,7 +182,7 @@ function LinkedActionsDialog({
     prevMsgIdRef.current = message.id;
     if (justOpened || (open && msgChanged)) {
       setSelectedIds(new Set(todos.map((t) => t.id)));
-      setMarkMailDone(false);
+      setMarkMailDone(mode === 'triage_done');
     } else if (open) {
       const validIds = new Set(todos.map((t) => t.id));
       setSelectedIds((prev) => {
@@ -189,7 +195,7 @@ function LinkedActionsDialog({
         return changed ? next : prev;
       });
     }
-  }, [open, message.id, todos]);
+  }, [open, message.id, mode, todos]);
 
   useModalFocus(open, dialogRef, cancelRef, () => {
     if (!busyRef.current) onCancel();
@@ -213,10 +219,24 @@ function LinkedActionsDialog({
     busyRef.current = true;
     setBusy(true);
     try {
-      const result = await onConfirm(message, pickedTodos, markMailDone);
+      const shouldMarkDone = mode === 'triage_done' ? true : markMailDone;
+      const result = await onConfirm(message, pickedTodos, shouldMarkDone);
       if (mountedRef.current && result !== false) onCancel();
     } catch {
       // Keep dialog open on rejection so user can retry or cancel.
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleMarkMailOnlyClick = async () => {
+    if (busyRef.current || !onMarkMailOnly) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await onMarkMailOnly();
+      if (mountedRef.current) onCancel();
     } finally {
       busyRef.current = false;
       if (mountedRef.current) setBusy(false);
@@ -230,7 +250,7 @@ function LinkedActionsDialog({
       data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
-      aria-label="关联待办确认"
+      aria-label="标记邮件「已处理」时关联待办怎么安排？"
       data-testid="fmail-linked-actions-dialog"
       onClick={(event) => {
         if (!busyRef.current && event.target === event.currentTarget) onCancel();
@@ -238,10 +258,10 @@ function LinkedActionsDialog({
     >
       <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
         <div className="fmail-modal-head">
-          <h3 className="fmail-title">关联待办确认</h3>
+          <h3 className="fmail-title">标记邮件「已处理」时关联待办怎么安排？</h3>
         </div>
         <div className="fmail-modal-body">
-          <p className="fmail-auth-copy">勾选要一并标为完成的关联待办。普通「已完成」按钮仍保持一键直达。</p>
+          <p className="fmail-auth-copy">此邮件还有 {todos.length} 项未完成关联待办，请选择仅处理邮件或一并完成所选待办。</p>
           <ul className="fmail-linked-actions-list" role="list">
             {todos.map((todo) => (
               <li key={todo.id}>
@@ -260,15 +280,17 @@ function LinkedActionsDialog({
               </li>
             ))}
           </ul>
-          <label className="fmail-linked-mail-toggle">
-            <input
-              type="checkbox"
-              checked={markMailDone}
-              disabled={busy}
-              onChange={(e) => setMarkMailDone(e.target.checked)}
-            />
-            <span>同时将此邮件标为已处理</span>
-          </label>
+          {mode === 'manual' ? (
+            <label className="fmail-linked-mail-toggle">
+              <input
+                type="checkbox"
+                checked={markMailDone}
+                disabled={busy}
+                onChange={(e) => setMarkMailDone(e.target.checked)}
+              />
+              <span>同时将此邮件标为已处理</span>
+            </label>
+          ) : null}
         </div>
         <div className="fmail-modal-foot">
           <button
@@ -280,6 +302,16 @@ function LinkedActionsDialog({
           >
             取消
           </button>
+          {onMarkMailOnly ? (
+            <button
+              type="button"
+              className="fmail-btn"
+              disabled={busy}
+              onClick={() => void handleMarkMailOnlyClick()}
+            >
+              仅处理邮件
+            </button>
+          ) : null}
           <button
             type="button"
             className="fmail-btn"
@@ -287,7 +319,7 @@ function LinkedActionsDialog({
             disabled={busy || pickedTodos.length === 0}
             onClick={() => void handleConfirm()}
           >
-            {busy ? '处理中…' : '确认完成选中项'}
+            {busy ? '处理中…' : (mode === 'triage_done' ? '处理并完成所选' : '确认完成选中项')}
           </button>
         </div>
       </div>
@@ -463,6 +495,8 @@ export function Reader({
   onHandoffToChat,
   hasPrev = false,
   hasNext = false,
+  positionIndex,
+  positionTotal,
   onPrev,
   onNext,
   onCopyEmail,
@@ -478,20 +512,9 @@ export function Reader({
   const [insightExpanded, setInsightExpanded] = React.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
-  const snoozeWrapRef = React.useRef<HTMLDivElement | null>(null);
-  const snoozeTriggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const snoozeMenuRef = React.useRef<HTMLDivElement | null>(null);
   const moreWrapRef = React.useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const { style: snoozePopoverStyle, placement: snoozePlacement } = useFixedPopoverStyle(snoozeOpen, snoozeTriggerRef, {
-    align: 'left',
-    minWidth: 148,
-    maxWidth: 260,
-    zIndex: 100,
-    gap: 4,
-    popoverRef: snoozeMenuRef,
-  });
   const { style: morePopoverStyle, placement: morePlacement } = useFixedPopoverStyle(moreOpen, moreTriggerRef, {
     align: 'right',
     minWidth: 144,
@@ -512,6 +535,7 @@ export function Reader({
   const [pendingDangerOpenAtt, setPendingDangerOpenAtt] = React.useState<MailAttachmentMeta | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
   const [linkedDialogOpen, setLinkedDialogOpen] = React.useState(false);
+  const [linkedDialogMode, setLinkedDialogMode] = React.useState<'manual' | 'triage_done'>('manual');
   const [showRemoteImages, setShowRemoteImages] = React.useState(false);
   const [loadingRemoteImages, setLoadingRemoteImages] = React.useState(false);
   const [remoteRetryToken, setRemoteRetryToken] = React.useState(0);
@@ -571,35 +595,6 @@ export function Reader({
       setLinkedDialogOpen(false);
     }
   }, [linkedDialogOpen, linkedTodos.length]);
-
-  React.useEffect(() => {
-    if (!snoozeOpen) return undefined;
-    const focusTimer = window.setTimeout(() => {
-      const menu = snoozeMenuRef.current;
-      if (menu && !menu.contains?.(document.activeElement)) {
-        menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-      }
-    }, 0);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setSnoozeOpen(false);
-        snoozeTriggerRef.current?.focus();
-      }
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      if (!snoozeWrapRef.current?.contains(e.target as Node)) {
-        setSnoozeOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', onKey);
-      document.removeEventListener('pointerdown', onPointerDown);
-    };
-  }, [snoozeOpen]);
 
   React.useEffect(() => {
     if (!moreOpen) return undefined;
@@ -836,6 +831,9 @@ export function Reader({
   if (loading && !message) {
     return (
       <div className="fmail-reader-body" aria-busy="true" aria-label="正在加载邮件正文">
+        <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
+          ← 返回列表
+        </button>
         <div className="fmail-reader-skeleton">
           <div className="fmail-skeleton-line fmail-skeleton-md" />
           <div className="fmail-skeleton-line fmail-skeleton-sm" />
@@ -853,6 +851,9 @@ export function Reader({
     }
     return (
       <div className="fmail-reader-body">
+        <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
+          ← 返回列表
+        </button>
         <div className="fmail-empty fmail-empty-reader">
           <EmptyReaderIllustration size={56} className="fmail-empty-icon" />
           <span>选择一封邮件查看内容</span>
@@ -868,8 +869,8 @@ export function Reader({
   const effectivePaper = paperOverride ?? hostTheme;
   const oppositePaper: 'light' | 'dark' = hostTheme === 'dark' ? 'light' : 'dark';
   const paperToggleLabel = paperOverride
-    ? '跟随主题'
-    : (hostTheme === 'dark' ? '浅色纸面' : '深色纸面');
+    ? (paperOverride === 'light' ? '纸面：白纸 · 切换随主题' : '纸面：暗纸 · 切换随主题')
+    : (hostTheme === 'dark' ? '切换白纸' : '纸面：随主题');
   const hydratedHtml = !isSpam && htmlBody
     ? replaceImagePlaceholders(
       replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris, failedInlineAttIds),
@@ -889,9 +890,26 @@ export function Reader({
     return att.cache?.status === 'ready' || supportsAttachmentDownload;
   });
   const canArchiveAll = !isSpam && !isUnknown && archiveEligibleAttachments.length >= 2;
+  const firstPreviewableAtt = !isSpam && !isUnknown
+    ? attachments.find((att) => {
+        const previewInfo = classifyAttachmentPreview(att);
+        const isReady = att.cache?.status === 'ready';
+        const isRemoteDeletedAtt = att.cache?.status === 'failed' && att.cache?.errorCode === 'NOT_FOUND';
+        const exceedsLimit = previewInfo.reason === 'exceeds_download_limit';
+        return (isReady || supportsAttachmentDownload) && !exceedsLimit && !isRemoteDeletedAtt && previewInfo.previewable;
+      }) ?? null
+    : null;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === 'ready').length;
   const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
   const disableWriteActions = isSpam || readOnly;
+  const showMoreMenu = Boolean(
+    (supportsReadState && onToggleRead)
+    || onUpdateTriage
+    || (!isSpam && !isUnknown && message.direction === 'outbound' && supportsRecall && store)
+    || !isSpam
+    || (!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || (message.direction === 'outbound' && onCreateCommitment)))
+    || !disableWriteActions,
+  );
 
   return (
     <>
@@ -900,12 +918,25 @@ export function Reader({
         <div className="fmail-reader-toolbar">
           <div className="fmail-reader-actions">
             <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
-              返回列表
+              ← 返回列表
             </button>
+            {onHandoffToChat && !isSpam && !isUnknown ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
+                data-variant="accent"
+                disabled={handoffBusy}
+                onClick={() => onHandoffToChat(message)}
+              >
+                <IconSparkles size={13} />
+                <span className="fmail-reader-ai-full">{handoffBusy ? '检查中…' : '交给小原'}</span>
+                <span className="fmail-reader-ai-short">{handoffBusy ? '检查中' : '小原'}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="fmail-btn fmail-btn-compact"
-              data-variant="accent"
+              data-variant={onHandoffToChat && !isSpam && !isUnknown ? undefined : 'accent'}
               disabled={disableWriteActions}
               onClick={() => onReply('reply', message)}
             >
@@ -914,7 +945,7 @@ export function Reader({
             </button>
             <button
               type="button"
-              className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
+              className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-reader-secondary-btn"
               disabled={disableWriteActions}
               onClick={() => onReply('reply_all', message)}
             >
@@ -923,136 +954,48 @@ export function Reader({
             </button>
             <button
               type="button"
-              className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
+              className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-reader-secondary-btn"
               disabled={disableWriteActions}
               onClick={() => onReply('forward', message)}
             >
               <IconForward size={13} />
               转发
             </button>
-            {(supportsReadState && onToggleRead) || onUpdateTriage || (!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || onHandoffToChat)) ? (
-              <span className="fmail-toolbar-divider" aria-hidden="true" />
-            ) : null}
-            {supportsReadState && onToggleRead ? (
+            {onUpdateTriage && !isSpam && !isUnknown ? (
               <button
                 type="button"
                 className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                disabled={togglingRead}
-                onClick={() => onToggleRead(message, !message.isRead)}
-              >
-                {message.isRead ? <IconMailUnread size={13} /> : <IconMailRead size={13} />}
-                {message.isRead ? '标为未读' : '标为已读'}
-              </button>
-            ) : null}
-            {onUpdateTriage ? (
-              <>
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                  disabled={triageBusy || disableWriteActions}
-                  onClick={() => onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done')}
-                >
-                  <IconCheck size={13} />
-                  {message.triageState === 'done' ? '重新打开' : '已完成'}
-                </button>
-                <div className="fmail-snooze-wrap" ref={snoozeWrapRef}>
-                  <button
-                    ref={snoozeTriggerRef}
-                    type="button"
-                    className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                    disabled={triageBusy || disableWriteActions}
-                    aria-haspopup="menu"
-                    aria-expanded={snoozeOpen}
-                    onClick={() => {
-                      if (onSnoozePreset) {
-                        setMoreOpen(false);
-                        setSnoozeOpen((prev) => !prev);
-                      } else {
-                        onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
-                      }
-                    }}
-                  >
-                    <IconClock size={13} />
-                    {message.triageState === 'snoozed' ? '已延后' : '延后'}
-                  </button>
-                  {snoozeOpen && onSnoozePreset ? (
-                    <div
-                      ref={snoozeMenuRef}
-                      className="fmail-snooze-popover"
-                      style={snoozePopoverStyle}
-                      data-placement={snoozePlacement}
-                      role="menu"
-                      aria-label="选择延后时间"
-                      onKeyDown={(e) => handleMenuKeyDown(e, snoozeMenuRef, () => setSnoozeOpen(false), snoozeTriggerRef)}
-                    >
-                      {message.triageState === 'snoozed' ? (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="fmail-snooze-option"
-                          onClick={() => {
-                            setSnoozeOpen(false);
-                            onUpdateTriage(message, 'open');
-                          }}
-                        >
-                          取消延后（恢复收件箱）
-                        </button>
-                      ) : null}
-                      {buildSnoozePresets().map((preset) => (
-                        <button
-                          key={preset.key}
-                          type="button"
-                          role="menuitem"
-                          className="fmail-snooze-option"
-                          onClick={() => {
-                            setSnoozeOpen(false);
-                            onSnoozePreset(message, preset.iso);
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                  disabled={triageBusy || disableWriteActions}
-                  onClick={() => onUpdateTriage(message, message.triageState === 'archived' ? 'open' : 'archived')}
-                >
-                  <IconArchive size={13} />
-                  {message.triageState === 'archived' ? '取消归档' : '归档'}
-                </button>
-              </>
-            ) : null}
-            {!isSpam && !isUnknown && message.direction === 'outbound' && supportsRecall && store ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact"
-                data-variant={message.recall?.state === 'recalled' ? undefined : 'danger'}
-                disabled={message.recall?.state === 'recalled' || message.recall?.state === 'recall_unverified'}
+                disabled={triageBusy || disableWriteActions}
                 onClick={() => {
-                  if (onRequestRecall) onRequestRecall(message);
-                  else setRecallOpen(true);
+                  if (
+                    message.triageState !== 'done'
+                    && !disableWriteActions
+                    && Boolean(onConfirmLinkedTodos)
+                    && linkedTodos.length > 0
+                  ) {
+                    setLinkedDialogMode('triage_done');
+                    setLinkedDialogOpen(true);
+                    return;
+                  }
+                  onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done');
                 }}
               >
-                <IconUndoRecall size={13} />
-                撤回邮件
+                <IconCheck size={13} />
+                <span>{message.triageState === 'done' ? '重开' : '已处理'}</span>
               </button>
             ) : null}
-            {onHandoffToChat && !isSpam && !isUnknown ? (
+            {!isSpam ? (
               <button
                 type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
-                disabled={handoffBusy}
-                onClick={() => onHandoffToChat(message)}
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-reader-secondary-btn"
+                title={paperToggleLabel}
+                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
               >
-                <IconSparkles size={13} />
-                {handoffBusy ? '检查中…' : '交给小原'}
+                {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+                <span>{paperToggleLabel}</span>
               </button>
             ) : null}
-            {!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || (message.direction === 'outbound' && onCreateCommitment)) ? (
+            {showMoreMenu ? (
               <div className="fmail-more-wrap" ref={moreWrapRef}>
                 <button
                   ref={moreTriggerRef}
@@ -1079,7 +1022,131 @@ export function Reader({
                     aria-label="更多邮件操作"
                     onKeyDown={(e) => handleMenuKeyDown(e, moreMenuRef, () => setMoreOpen(false), moreTriggerRef)}
                   >
-                    {onCreateTodo ? (
+                    {supportsReadState && onToggleRead ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="fmail-more-option"
+                        disabled={togglingRead}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          onToggleRead(message, !message.isRead);
+                        }}
+                      >
+                        {message.isRead ? <IconMailUnread size={13} /> : <IconMailRead size={13} />}
+                        <span>{message.isRead ? '标为未读' : '标为已读'}</span>
+                      </button>
+                    ) : null}
+                    {onUpdateTriage ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="fmail-more-option"
+                          disabled={triageBusy || disableWriteActions}
+                          onClick={() => {
+                            setMoreOpen(false);
+                            if (
+                              message.triageState !== 'done'
+                              && !isSpam
+                              && !isUnknown
+                              && !disableWriteActions
+                              && Boolean(onConfirmLinkedTodos)
+                              && linkedTodos.length > 0
+                            ) {
+                              setLinkedDialogMode('triage_done');
+                              setLinkedDialogOpen(true);
+                              return;
+                            }
+                            onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done');
+                          }}
+                        >
+                          <IconCheck size={13} />
+                          <span>{message.triageState === 'done' ? '重新打开' : '已完成'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="fmail-more-option"
+                          disabled={triageBusy || disableWriteActions}
+                          aria-expanded={onSnoozePreset ? snoozeOpen : undefined}
+                          onClick={() => {
+                            if (onSnoozePreset) {
+                              setSnoozeOpen((prev) => !prev);
+                            } else {
+                              setMoreOpen(false);
+                              onUpdateTriage(message, message.triageState === 'snoozed' ? 'open' : 'snoozed');
+                            }
+                          }}
+                        >
+                          <IconClock size={13} />
+                          <span>{message.triageState === 'snoozed' ? '已延后' : '延后'}</span>
+                        </button>
+                        {snoozeOpen && onSnoozePreset ? (
+                          <div className="fmail-more-submenu" role="group" aria-label="选择延后时间">
+                            {message.triageState === 'snoozed' ? (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="fmail-more-option"
+                                onClick={() => {
+                                  setSnoozeOpen(false);
+                                  setMoreOpen(false);
+                                  onUpdateTriage(message, 'open');
+                                }}
+                              >
+                                <span>取消延后（恢复收件箱）</span>
+                              </button>
+                            ) : null}
+                            {buildSnoozePresets().map((preset) => (
+                              <button
+                                key={preset.key}
+                                type="button"
+                                role="menuitem"
+                                className="fmail-more-option"
+                                onClick={() => {
+                                  setSnoozeOpen(false);
+                                  setMoreOpen(false);
+                                  onSnoozePreset(message, preset.iso);
+                                }}
+                              >
+                                <span>{preset.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="fmail-more-option"
+                          disabled={triageBusy || disableWriteActions}
+                          onClick={() => {
+                            setMoreOpen(false);
+                            onUpdateTriage(message, message.triageState === 'archived' ? 'open' : 'archived');
+                          }}
+                        >
+                          <IconArchive size={13} />
+                          <span>{message.triageState === 'archived' ? '取消归档' : '归档'}</span>
+                        </button>
+                      </>
+                    ) : null}
+                    {!isSpam && !isUnknown && message.direction === 'outbound' && supportsRecall && store ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="fmail-more-option"
+                        disabled={message.recall?.state === 'recalled'}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          if (onRequestRecall) onRequestRecall(message);
+                          else setRecallOpen(true);
+                        }}
+                      >
+                        <IconUndoRecall size={13} />
+                        <span>{message.recall?.state === 'recall_unverified' ? '核验撤回结果' : '撤回邮件'}</span>
+                      </button>
+                    ) : null}
+                    {!isSpam && !isUnknown && onCreateTodo ? (
                       <button
                         type="button"
                         role="menuitem"
@@ -1093,7 +1160,7 @@ export function Reader({
                         <span>转待办</span>
                       </button>
                     ) : null}
-                    {onCreateKnowledge ? (
+                    {!isSpam && !isUnknown && onCreateKnowledge ? (
                       <button
                         type="button"
                         role="menuitem"
@@ -1107,7 +1174,7 @@ export function Reader({
                         <span>沉淀知识</span>
                       </button>
                     ) : null}
-                    {message.direction === 'outbound' && onCreateCommitment ? (
+                    {!isSpam && !isUnknown && message.direction === 'outbound' && onCreateCommitment ? (
                       <button
                         type="button"
                         role="menuitem"
@@ -1126,21 +1193,12 @@ export function Reader({
               </div>
             ) : null}
           </div>
-          <div className="fmail-reader-nav" aria-label="邮件步进与纸面">
-            {message.bodyView.kind === 'html' && !isSpam ? (
-              <button
-                type="button"
-                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-paper-toggle"
-                aria-label={paperToggleLabel}
-                title={paperToggleLabel}
-                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
-              >
-                {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                <span>{paperToggleLabel}</span>
-              </button>
-            ) : null}
+          <div className="fmail-reader-nav" aria-label="邮件步进">
             {onPrev || onNext ? (
               <>
+                {typeof positionIndex === 'number' && typeof positionTotal === 'number' && positionTotal > 0 ? (
+                  <span className="fmail-wb-item-meta" data-testid="fmail-reader-pos">{positionIndex} / {positionTotal}</span>
+                ) : null}
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
@@ -1166,6 +1224,12 @@ export function Reader({
           </div>
         </div>
         <h2 className="fmail-reader-subject">
+          {isImportantPriority(message.priority) ? (
+            <>
+              <span className="fmail-prio-badge" data-prio={message.priority}>{formatPriorityLabel(message.priority)}</span>
+              {' '}
+            </>
+          ) : null}
           {message.subject || '（无主题）'}
           {message.replied ? (
             <>
@@ -1234,7 +1298,10 @@ export function Reader({
                     type="button"
                     className="fmail-btn fmail-btn-compact"
                     data-testid="fmail-linked-todos-trigger"
-                    onClick={() => setLinkedDialogOpen(true)}
+                    onClick={() => {
+                      setLinkedDialogMode('manual');
+                      setLinkedDialogOpen(true);
+                    }}
                   >
                     <IconListPlus size={12} />
                     <span>关联待办（{linkedTodos.length}）</span>
@@ -1249,6 +1316,11 @@ export function Reader({
                       <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
                       {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
                       {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
+                      {!insightExpanded && briefingInsight.summary ? (
+                        <span className="fmail-wb-item-meta fmail-insight-inline-summary" title={briefingInsight.summary}>
+                          {briefingInsight.summary}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="fmail-batch-actions">
                       <button
@@ -1372,12 +1444,12 @@ export function Reader({
           <div className="fmail-thread-panel">
             <button
               type="button"
-              className="fmail-inline-link fmail-wb-card-title-row"
+              className="fmail-thread-strip"
               aria-expanded={threadExpanded}
               onClick={() => setThreadExpanded((prev) => !prev)}
             >
               <IconThread size={13} />
-              <span>{threadExpanded ? '收起往来线索' : `查看往来线索（${threadItems.length} 封）`}</span>
+              <span>{threadExpanded ? '收起往来线索' : `早期往来 ${threadItems.length - 1} 封，点击展开`}</span>
             </button>
             {threadExpanded ? (
               <ul className="fmail-thread-list" role="list">
@@ -1428,8 +1500,99 @@ export function Reader({
         {isUnknown ? (
           <div className="fmail-banner">此邮件尚未完成垃圾邮件判级，请谨慎确认发件人后再回复或转发。</div>
         ) : null}
+      </div>
 
-        {showAllAttachmentsBar ? (
+      <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
+        {message.bodyUnavailableReason === 'remote_deleted' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
+            <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
+          </div>
+        ) : message.bodyUnavailableReason === 'offline_uncached' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-offline-uncached-bar">
+            <span>当前处于本机只读模式，该邮件尚未缓存完整正文，当前仅展示已缓存摘要；重新验证邮箱后可加载全文。</span>
+          </div>
+        ) : null}
+        {message.bodyView.kind === 'html' ? (
+          <>
+            {!isSpam && !isUnknown && readOnly && remoteImgUrls.length > 0 ? (
+              <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-image-bar">
+                <div className="fmail-security-bar-main">
+                  <IconImage size={13} className="fmail-security-shield" />
+                  <span className="fmail-security-summary">本机只读模式下已暂停加载外部图片，重新验证邮箱后可查看。</span>
+                </div>
+              </div>
+            ) : !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
+              <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
+                <div className="fmail-security-bar-main">
+                  <IconImage size={13} className="fmail-security-shield" />
+                  <span className="fmail-security-summary">
+                    {loadingRemoteImages
+                      ? '正在加载外部图片…'
+                      : hasFailedRemoteImages
+                        ? `${failedRemoteImgUrls.size} 张外部图片加载失败`
+                        : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
+                  </span>
+                </div>
+                <div className="fmail-reader-utility-actions">
+                  {hasPendingRemoteImages ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => setShowRemoteImages(true)}
+                      >
+                        显示外部图片
+                      </button>
+                      {senderEmail && onTrustImageSender ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => {
+                            onTrustImageSender(senderEmail);
+                            setShowRemoteImages(true);
+                          }}
+                        >
+                          始终信任此发件人
+                        </button>
+                      ) : null}
+                    </>
+                  ) : hasFailedRemoteImages ? (
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      onClick={() => setRemoteRetryToken((n) => n + 1)}
+                    >
+                      重试
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            {!isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? (
+              <div className="fmail-reader-utility-bar" role="status">
+                <span>该邮件图片较多，出于性能保护仅自动加载前 24 张内联图与前 24 张外部图。</span>
+              </div>
+            ) : null}
+            <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
+              <iframe
+                className="fmail-reader-iframe"
+                title={message.subject || '邮件正文'}
+                sandbox={isSpam ? '' : 'allow-popups allow-popups-to-escape-sandbox'}
+                srcDoc={applyPaperMode(hydratedHtml, effectivePaper)}
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          </>
+        ) : (
+          <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
+            <pre className="fmail-reader-text">{message.bodyView.text}</pre>
+          </div>
+        )}
+      </div>
+
+      {showAllAttachmentsBar ? (
+        <div className="fmail-reader-attachments-below">
           <div className="fmail-attachments-bar" data-spam-locked={isSpam ? 'true' : 'false'} aria-label="附件列表">
             <div className="fmail-attachments-head">
               <span className="fmail-attachments-title">
@@ -1457,6 +1620,20 @@ export function Reader({
                 ) : (
                   <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
                 )}
+                {firstPreviewableAtt ? (
+                  <button
+                    type="button"
+                    className="fmail-btn fmail-btn-compact"
+                    data-testid="fmail-attachments-preview-all-btn"
+                    onClick={() => {
+                      if (onRequestPreviewAttachment) onRequestPreviewAttachment(message.id, firstPreviewableAtt);
+                      else setLightboxAttachment(firstPreviewableAtt);
+                    }}
+                  >
+                    <IconEye size={12} />
+                    <span>预览全部</span>
+                  </button>
+                ) : null}
                 {canArchiveAll ? (
                   <button
                     type="button"
@@ -1484,7 +1661,15 @@ export function Reader({
                     }}
                   >
                     <IconArchive size={12} />
-                    <span>{archivingAll ? '正在打包…' : `打包下载（${archiveEligibleAttachments.length}）`}</span>
+                    <span>
+                      {archivingAll
+                        ? '正在打包…'
+                        : (() => {
+                          const total = archiveEligibleAttachments.reduce((s, a) => s + (Number.isFinite(Number(a.byteSize)) ? Number(a.byteSize) : 0), 0);
+                          const lbl = formatByteSize(total);
+                          return `打包下载（${archiveEligibleAttachments.length}）${lbl ? ` · ${lbl}` : ''}`;
+                        })()}
+                    </span>
                   </button>
                 ) : null}
               </div>
@@ -1756,97 +1941,8 @@ export function Reader({
               </div>
             ) : null}
           </div>
-        ) : null}
-      </div>
-
-      <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
-        {message.bodyUnavailableReason === 'remote_deleted' ? (
-          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
-            <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
-          </div>
-        ) : message.bodyUnavailableReason === 'offline_uncached' ? (
-          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-offline-uncached-bar">
-            <span>当前处于本机只读模式，该邮件尚未缓存完整正文，当前仅展示已缓存摘要；重新验证邮箱后可加载全文。</span>
-          </div>
-        ) : null}
-        {message.bodyView.kind === 'html' ? (
-          <>
-            {!isSpam && !isUnknown && readOnly && remoteImgUrls.length > 0 ? (
-              <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-image-bar">
-                <div className="fmail-security-bar-main">
-                  <IconImage size={13} className="fmail-security-shield" />
-                  <span className="fmail-security-summary">本机只读模式下已暂停加载外部图片，重新验证邮箱后可查看。</span>
-                </div>
-              </div>
-            ) : !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
-              <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
-                <div className="fmail-security-bar-main">
-                  <IconImage size={13} className="fmail-security-shield" />
-                  <span className="fmail-security-summary">
-                    {loadingRemoteImages
-                      ? '正在加载外部图片…'
-                      : hasFailedRemoteImages
-                        ? `${failedRemoteImgUrls.size} 张外部图片加载失败`
-                        : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
-                  </span>
-                </div>
-                <div className="fmail-reader-utility-actions">
-                  {hasPendingRemoteImages ? (
-                    <>
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        data-variant="accent"
-                        onClick={() => setShowRemoteImages(true)}
-                      >
-                        显示外部图片
-                      </button>
-                      {senderEmail && onTrustImageSender ? (
-                        <button
-                          type="button"
-                          className="fmail-inline-link"
-                          onClick={() => {
-                            onTrustImageSender(senderEmail);
-                            setShowRemoteImages(true);
-                          }}
-                        >
-                          始终信任此发件人
-                        </button>
-                      ) : null}
-                    </>
-                  ) : hasFailedRemoteImages ? (
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      onClick={() => setRemoteRetryToken((n) => n + 1)}
-                    >
-                      重试
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-            {!isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? (
-              <div className="fmail-reader-utility-bar" role="status">
-                <span>该邮件图片较多，出于性能保护仅自动加载前 24 张内联图与前 24 张外部图。</span>
-              </div>
-            ) : null}
-            <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
-              <iframe
-                className="fmail-reader-iframe"
-                title={message.subject || '邮件正文'}
-                sandbox={isSpam ? '' : 'allow-popups allow-popups-to-escape-sandbox'}
-                srcDoc={applyPaperMode(hydratedHtml, effectivePaper)}
-                referrerPolicy="no-referrer"
-              />
-            </div>
-          </>
-        ) : (
-          <div className="fmail-reader-stage" data-spam-locked={isSpam ? 'true' : 'false'}>
-            <pre className="fmail-reader-text">{message.bodyView.text}</pre>
-          </div>
-        )}
-      </div>
+        </div>
+      ) : null}
 
       {!isSpam && !isUnknown && !disableWriteActions && onQuickReplyDraft ? (
         <form
@@ -1873,7 +1969,7 @@ export function Reader({
             type="text"
             className="fmail-quick-reply-input"
             aria-label="快速回复草稿输入"
-            placeholder={`快速回复给 ${message.from.name || message.from.email || '发件人'}（打开写信草稿，发送前需人工确认）…`}
+            placeholder={`快速回复给 ${message.from.name || message.from.email || '发件人'}（仅存草稿，不自动发送）…`}
             value={quickReplyText}
             disabled={quickReplyBusy}
             onKeyDown={(e) => {
@@ -1899,6 +1995,8 @@ export function Reader({
           store={store}
           messageId={message.id}
           attachment={lightboxAttachment}
+          attachments={attachments}
+          onSelectAttachment={(nextAtt) => setLightboxAttachment(nextAtt)}
           supportsNativeFileActions={supportsNativeFileActions}
           hostTheme={hostTheme}
           onNotify={onNotify}
@@ -1922,6 +2020,8 @@ export function Reader({
           open={linkedDialogOpen && !isSpam && !isUnknown && !disableWriteActions && linkedTodos.length > 0}
           message={message}
           todos={linkedTodos}
+          mode={linkedDialogMode}
+          onMarkMailOnly={onUpdateTriage ? (() => onUpdateTriage(message, 'done')) : undefined}
           onCancel={() => setLinkedDialogOpen(false)}
           onConfirm={onConfirmLinkedTodos}
         />

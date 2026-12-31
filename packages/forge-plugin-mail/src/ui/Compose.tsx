@@ -262,6 +262,7 @@ export function Compose({
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'success' | 'error'>('idle');
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
   const [galleryOpen, setGalleryOpen] = React.useState(false);
+  const [galleryInitialId, setGalleryInitialId] = React.useState('');
   const [snippetsOpen, setSnippetsOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [draftSwitcherOpen, setDraftSwitcherOpen] = React.useState(false);
@@ -269,6 +270,8 @@ export function Compose({
   const [switcherLoading, setSwitcherLoading] = React.useState(false);
   const [templateUndo, setTemplateUndo] = React.useState<{ text: string; html: string; subject: string } | null>(null);
   const [viewMode, setViewMode] = React.useState<'write' | 'plain' | 'preview'>('write');
+  const [editorFormat, setEditorFormat] = React.useState<'rich' | 'plain'>('rich');
+  const [sourceTodos, setSourceTodos] = React.useState<Array<{ id: string; title: string }>>([]);
   const [includeSignature, setIncludeSignature] = React.useState(
     () => initialDraft.text.includes(SIGNATURE_DELIMITER) || Boolean(initialDraft.html?.includes('data-mail-block="signature"')),
   );
@@ -393,7 +396,27 @@ export function Compose({
   const totalAttachmentBytes = attachments.reduce((sum, a) => sum + (a.byteSize || 0), 0);
   const activeDraftCount = Number(store.getSnapshot?.().bootstrap?.activeDraftCount ?? 0);
   const composeStats = React.useMemo(() => calculateComposeStats(text), [text]);
-  const sourceAttachments: MailAttachmentMeta[] = initialDraft.kind === 'forward' ? (initialDraft.sourceAttachments ?? []) : [];
+  const sourceAttachments: MailAttachmentMeta[] = initialDraft.sourceAttachments ?? [];
+
+  React.useEffect(() => {
+    const srcId = initialDraft.sourceMessageId;
+    if (!srcId || sessionExpired) {
+      setSourceTodos([]);
+      return undefined;
+    }
+    let active = true;
+    void store.apiFetch<{ items?: Array<{ id?: string; title?: string; status?: string }> }>(
+      `/todos?messageId=${encodeURIComponent(srcId)}&status=open&limit=6`,
+    ).then((res) => {
+      if (!active || !res.ok || !Array.isArray(res.data?.items)) return;
+      setSourceTodos(
+        res.data.items
+          .filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string' && item.status !== 'done' && item.status !== 'dismissed')
+          .map((item) => ({ id: String(item.id), title: String(item.title) })),
+      );
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [initialDraft.sourceMessageId, sessionExpired, store]);
 
   const ensureTemplatesLoaded = React.useCallback(() => {
     if (templatesLoadedRef.current) return;
@@ -416,11 +439,12 @@ export function Compose({
     });
   }, [store]);
 
-  const openTemplateGallery = () => {
+  const openTemplateGallery = (initialId?: string) => {
     ensureTemplatesLoaded();
     setSnippetsOpen(false);
     setShortcutsOpen(false);
     setDraftSwitcherOpen(false);
+    setGalleryInitialId(typeof initialId === 'string' ? initialId : '');
     setGalleryOpen(true);
   };
 
@@ -600,7 +624,7 @@ export function Compose({
     }
     const extraBytes = files.reduce((s, f) => s + (f.size || 0), 0);
     if (totalAttachmentBytes + extraBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-      setStatus('附件总大小超过 25 MB 上限，请精简后再添加', 'error');
+      setStatus('附件总大小超过 26 MB 上限，请精简后再添加', 'error');
       return;
     }
     const persisted = await ensurePersistedDraft();
@@ -1135,7 +1159,7 @@ export function Compose({
           <div className="fmail-compose-dropzone" aria-hidden="true">
             <IconPaperclip size={22} />
             <strong>松开即可添加附件</strong>
-            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个附件，总计不超过 25 MB</span>
+            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个附件，总计不超过 26 MB</span>
           </div>
         ) : null}
 
@@ -1358,6 +1382,7 @@ export function Compose({
               inputId="fmail-to"
               values={to}
               contextEmails={contextEmails}
+              internalDomains={internalDomains}
               otherFieldRecipients={[
                 ...cc.map((email) => ({ email, label: '抄送' })),
                 ...bcc.map((email) => ({ email, label: '密送' })),
@@ -1374,6 +1399,7 @@ export function Compose({
                   inputId="fmail-cc"
                   values={cc}
                   contextEmails={contextEmails}
+                  internalDomains={internalDomains}
                   otherFieldRecipients={[
                     ...to.map((email) => ({ email, label: '收件人' })),
                     ...bcc.map((email) => ({ email, label: '密送' })),
@@ -1395,6 +1421,7 @@ export function Compose({
                   inputId="fmail-bcc"
                   values={bcc}
                   contextEmails={contextEmails}
+                  internalDomains={internalDomains}
                   otherFieldRecipients={[
                     ...to.map((email) => ({ email, label: '收件人' })),
                     ...cc.map((email) => ({ email, label: '抄送' })),
@@ -1463,6 +1490,22 @@ export function Compose({
           </div>
         ) : null}
 
+        {!zenMode ? (
+          <div className="fmail-compose-tpl-pills" role="group" aria-label="快捷办公模板">
+            {(builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES).slice(0, 4).map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className="fmail-compose-tpl-pill"
+                disabled={submitting || sessionExpired}
+                onClick={() => openTemplateGallery(tpl.id)}
+              >
+                {tpl.name}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         <ComposeRichEditor
           html={html}
           text={text}
@@ -1476,7 +1519,7 @@ export function Compose({
             setText(nextText);
             if (templateUndo) setTemplateUndo(null);
           }}
-          onOpenTemplates={openTemplateGallery}
+          onOpenTemplates={() => openTemplateGallery()}
           onOpenSnippets={() => {
             setShortcutsOpen(false);
             setDraftSwitcherOpen(false);
@@ -1490,6 +1533,12 @@ export function Compose({
           }}
           viewMode={viewMode === 'preview' ? 'preview' : 'write'}
           onViewModeChange={(mode) => setViewMode(mode === 'preview' ? 'preview' : 'write')}
+          editorFormat={editorFormat}
+          onEditorFormatChange={(fmt) => {
+            setEditorFormat(fmt);
+            if (fmt === 'plain') setHtml('');
+          }}
+          sourceTodos={sourceTodos}
           snippetsTriggerRef={snippetsBtnRef}
           shortcutsTriggerRef={shortcutsBtnRef}
           snippetsOpen={snippetsOpen}
@@ -1544,9 +1593,9 @@ export function Compose({
             </div>
             <div className="fmail-compose-att-meta">
               {attachments.length > 0 ? (
-                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 25 MB</span>
+                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 26 MB</span>
               ) : (
-                <span>支持点击「添加附件」或拖拽文件到此处（总计上限 25 MB）</span>
+                <span>支持点击「添加附件」或拖拽文件到此处（总计上限 26 MB）</span>
               )}
             </div>
           </div>
@@ -1572,7 +1621,7 @@ export function Compose({
                 checked={trackReceipt}
                 onChange={(e) => setTrackReceipt(e.target.checked)}
               />
-              <span>发后追踪回执</span>
+              <span>发后追踪回执（2 个工作日未复提醒）</span>
             </label>
           </div>
           <div className="fmail-topbar-right">
@@ -1608,6 +1657,15 @@ export function Compose({
             <button
               type="button"
               className="fmail-btn"
+              disabled={saving || submitting || sessionExpired}
+              onClick={() => void handleSaveDraft()}
+            >
+              <span>存草稿</span>
+              <kbd className="fmail-compose-kbd" aria-hidden="true">⌘Enter</kbd>
+            </button>
+            <button
+              type="button"
+              className="fmail-btn"
               data-variant="primary"
               title={undoSecLabel ? `点击发送后 ${undoSecLabel}内可撤销；命中受保护收件人或安全规则将先确认` : '命中受保护收件人或安全规则将先确认'}
               disabled={saving || submitting || uploadingAttachment || sessionExpired || overCapacity}
@@ -1623,6 +1681,7 @@ export function Compose({
 
       <ComposeTemplateGallery
         open={galleryOpen}
+        initialTemplateId={galleryInitialId}
         builtinTemplates={builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES}
         customTemplates={customTemplates}
         currentText={text}
@@ -1649,6 +1708,9 @@ export function Compose({
           <div className="fmail-modal" data-motion={confirmPresence.phase} ref={dialogRef} tabIndex={-1}>
             <div className="fmail-modal-head">
               <h3 className="fmail-title">发送前请确认</h3>
+              {!displayConfirmation.challenges.some((ch) => ch.kind !== 'protected_recipients') ? (
+                <span className="fmail-badge" data-tone="ok" data-testid="fmail-sendgate-dlp-ok">内容检查已通过</span>
+              ) : null}
             </div>
             <div className="fmail-modal-body">
               <div className="fmail-confirm-summary">
@@ -1675,22 +1737,24 @@ export function Compose({
                   )}
                 </div>
               ))}
-              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。</p>
+              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。默认焦点为「取消发送」，防止回车误发。</p>
             </div>
             <div className="fmail-modal-foot">
               <button
                 ref={cancelButtonRef}
                 type="button"
                 className="fmail-btn"
+                data-variant="primary"
+                data-modal-autofocus="true"
                 disabled={submitting}
                 onClick={() => void handleCancelConfirmation()}
               >
-                返回修改
+                取消发送（默认）
               </button>
               <button
                 type="button"
                 className="fmail-btn"
-                data-variant="primary"
+                data-variant="danger"
                 disabled={submitting || sessionExpired}
                 onClick={() => void handleConfirmSend()}
               >

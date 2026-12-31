@@ -28,9 +28,10 @@ export function createPreviewBootstrap() {
     account: { accountId: 'acc_demo000000000000', email: DEMO_EMAIL },
     bound: true,
     auth: {
-      state: 'connected' as const,
-      email: DEMO_EMAIL,
-      lastVerifiedAt: '2026-12-29T08:00:00.000Z',
+      state: 'connected' as 'needs-login' | 'authorizing' | 'connected' | 'unavailable',
+      email: DEMO_EMAIL as string | null,
+      reason: undefined as string | undefined,
+      lastVerifiedAt: '2026-12-29T08:00:00.000Z' as string | null,
     },
     transport: { available: true },
     capabilities: {
@@ -381,7 +382,22 @@ export function installPreviewFetchMock(): void {
     },
   ];
 
-  const todos = [
+  const todos: Array<{
+    id: string;
+    messageId: string | null;
+    messageSubject: string | null;
+    messageFolderId: string | null;
+    title: string;
+    status: 'open' | 'done' | 'dismissed';
+    priority: 'high' | 'normal' | 'low';
+    dueDate: string | null;
+    lifecycleBucket: 'active' | 'waiting';
+    waitingOn: string;
+    waitingSince: string | null;
+    plannedFor: string | null;
+    snoozedUntil: string | null;
+    version: number;
+  }> = [
     {
       id: 'td_1',
       messageId: 'm_101',
@@ -477,7 +493,18 @@ export function installPreviewFetchMock(): void {
     },
   ];
 
-  const knowledgeCards = [
+  const knowledgeCards: Array<{
+    id: string;
+    kind: 'fact' | 'decision' | 'contact_note' | 'process' | 'summary';
+    title: string;
+    summary: string;
+    tags: string[];
+    sourceMessageId: string | null;
+    sourceFolderId?: string | null;
+    status: 'draft' | 'confirmed' | 'archived';
+    version: number;
+    updatedAt?: string;
+  }> = [
     {
       id: 'kc_1',
       kind: 'decision' as const,
@@ -500,7 +527,18 @@ export function installPreviewFetchMock(): void {
     },
   ];
 
-  const priorityRules = [
+  const priorityRules: Array<{
+    id: string;
+    mode: string;
+    targetPriority: string;
+    ordinal: number;
+    enabled: boolean;
+    match: { fromDomains: string[]; fromEmails: string[]; subjectKeywords: string[]; toOnly: boolean };
+    label: string;
+    hitCount?: number;
+    createdAt: string;
+    updatedAt: string;
+  }> = [
     {
       id: 'pr_1', mode: 'fixed', targetPriority: 'P0', ordinal: 1, enabled: true,
       match: { fromDomains: [], fromEmails: [addr('wang')], subjectKeywords: ['加急'], toOnly: false },
@@ -524,8 +562,14 @@ export function installPreviewFetchMock(): void {
   }
 
   function toMessageDetail(m: MockMessage) {
+    const folder = folders.find((f) => f.id === m.folderId);
     return {
       ...m,
+      folderName: folder?.name ?? m.folderId,
+      attachments: m.attachments.map((att) => ({
+        ...att,
+        cache: { status: 'ready' as const, localBytes: att.byteSize, downloadedAt: m.receivedAt },
+      })),
       bodyView: m.hasHtml && m.bodyHtml
         ? { kind: 'html', sanitizedHtml: m.bodyHtml }
         : { kind: 'text', text: m.bodyText },
@@ -558,7 +602,7 @@ export function installPreviewFetchMock(): void {
         following: { todos: [] },
       },
       latestRecalcReceipt: { evaluatedCount: messages.length, changedCount: 2, appliedAt: '2026-12-29T01:30:00.000Z' },
-      briefingSummary: { headline: '今日 1 封 P0、2 封 P1 待处理，1 项派单等待回执确认。', emptyWindow: false },
+      briefingSummary: { headline: '今日 1 封紧急、2 封重要待处理，1 项派单等待回执确认。', emptyWindow: false },
     };
   }
 
@@ -584,9 +628,64 @@ export function installPreviewFetchMock(): void {
     }
     if (method === 'GET' && path === '/folders') {
       const unread = messages.filter((m) => m.folderId === 'inbox' && !m.isRead).length;
-      return jsonRes({ folders: folders.map((f) => (f.id === 'inbox' ? { ...f, unreadCount: unread } : f)) });
+      return jsonRes({
+        folders: folders.map((f) => {
+          const count = messages.filter((m) => m.folderId === f.id).length;
+          return {
+            ...f,
+            unreadCount: f.id === 'inbox' ? unread : f.unreadCount,
+            totalCount: count,
+            cachedCount: count,
+          };
+        }),
+      });
     }
     if (method === 'POST' && path === '/sync') return jsonRes({ ok: true, synced: messages.length });
+    if (method === 'POST' && path === '/auth/start') {
+      bootstrap.auth = { ...bootstrap.auth, state: 'connected', reason: undefined, lastVerifiedAt: new Date().toISOString() };
+      return jsonRes({ auth: bootstrap.auth });
+    }
+    if (method === 'POST' && path === '/auth/cancel') {
+      bootstrap.auth = { ...bootstrap.auth, state: 'needs-login', reason: 'cancelled' };
+      return jsonRes({ auth: bootstrap.auth });
+    }
+    if (method === 'POST' && path === '/auth/disconnect') {
+      bootstrap.auth = { ...bootstrap.auth, state: 'needs-login', reason: 'initial', lastVerifiedAt: null };
+      return jsonRes({ ok: true, cleared: true, auth: bootstrap.auth });
+    }
+    if (method === 'GET' && path === '/attachments/cache/stats') {
+      return jsonRes({ fileCount: 3, totalBytes: 245760, limitBytes: 2 * 1024 ** 3 });
+    }
+    if (method === 'POST' && path === '/attachments/cache/clear') {
+      return jsonRes({ ok: true, removedFiles: 0, reclaimedBytes: 0, fileCount: 0, totalBytes: 0, limitBytes: 2 * 1024 ** 3 });
+    }
+    const attPreviewMatch = /^\/messages\/([^/]+)\/attachments\/([^/]+)\/preview$/u.exec(path);
+    if (method === 'GET' && attPreviewMatch) {
+      const msg = messages.find((m) => m.id === decodeURIComponent(attPreviewMatch[1]));
+      const att = msg?.attachments.find((a) => a.id === decodeURIComponent(attPreviewMatch[2]));
+      if (!att) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      return jsonRes({
+        kind: 'text',
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+        byteSize: att.byteSize,
+        text: `示例预览内容：${att.fileName}\n生成时间：2026-12-29\n`,
+        truncated: false,
+      });
+    }
+    if (method === 'POST' && path === '/messages/batch') {
+      const body = parseBody();
+      const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+      const action = String(body.action ?? '');
+      for (const m of messages) {
+        if (!ids.includes(m.id)) continue;
+        if (action === 'mark_read') m.isRead = true;
+        else if (action === 'mark_unread') m.isRead = false;
+        else if (action === 'triage_done') m.triageState = 'done';
+        else if (action === 'triage_archive') m.triageState = 'archived';
+      }
+      return jsonRes({ ok: true, updated: ids.length });
+    }
 
     // Attachment binary download / inline preview
     const attMatch = /^\/messages\/([^/]+)\/attachments\/([^/]+)\/download$/u.exec(path);
@@ -757,7 +856,8 @@ export function installPreviewFetchMock(): void {
           activeJobs: 0,
           outstandingCommitments: commitments.length,
         },
-        briefingHeadline: '今日 1 封 P0、2 封 P1 待处理，1 项派单等待回执确认。',
+        briefingHeadline: '今日 1 封紧急、2 封重要待处理，1 项派单等待回执确认。',
+        totalMatching: items.length,
         relayBanner: null,
         items,
       });
@@ -793,13 +893,33 @@ export function installPreviewFetchMock(): void {
       if (method === 'GET') return jsonRes(d);
       if (method === 'PATCH') {
         const body = parseBody();
-        const patch = (body.patch ?? {}) as Partial<typeof d>;
+        const patch = (body.patch ?? body) as Partial<typeof d>;
         Object.assign(d, patch);
         d.revision += 1;
         d.draftDigest = `sha256:r${d.revision}`;
         d.updatedAt = new Date().toISOString();
-        return jsonRes({ revision: d.revision, draftDigest: d.draftDigest });
+        return jsonRes({ ...d });
       }
+    }
+    const draftSendMatch = /^\/drafts\/([^/]+)\/send$/u.exec(path);
+    if (method === 'POST' && draftSendMatch) {
+      const d = drafts.find((item) => item.draftId === decodeURIComponent(draftSendMatch[1]));
+      if (!d) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      const jobId = `job_${++nextId}`;
+      const cancelBefore = new Date(Date.now() + 4500).toISOString();
+      d.lockedByJobId = jobId;
+      return jsonRes({ kind: 'job', sendJobId: jobId, state: 'pending_undo', cancelBefore }, 202);
+    }
+    const jobActionMatch = /^\/send-jobs\/([^/]+)\/(cancel|reconcile|resolve)$/u.exec(path);
+    if (method === 'POST' && jobActionMatch) {
+      const jobId = decodeURIComponent(jobActionMatch[1]);
+      const actName = jobActionMatch[2];
+      const nextState = actName === 'cancel' ? 'cancelled' : actName === 'reconcile' ? 'sent' : 'failed_known';
+      return jsonRes({ id: jobId, state: nextState, cancelBefore: null, draftUnlocked: actName === 'cancel' });
+    }
+    const confActionMatch = /^\/confirmations\/([^/]+)\/(confirm|cancel)$/u.exec(path);
+    if (method === 'POST' && confActionMatch) {
+      return jsonRes({ ok: true, id: decodeURIComponent(confActionMatch[1]), action: confActionMatch[2] });
     }
     const draftCancelMatch = /^\/drafts\/([^/]+)\/cancel$/u.exec(path);
     if (method === 'POST' && draftCancelMatch) {
@@ -875,7 +995,7 @@ export function installPreviewFetchMock(): void {
       return jsonRes({
         mode: 'incremental',
         sinceHours: Number(url.searchParams.get('sinceHours') ?? 24),
-        headline: '今日 1 封 P0、2 封 P1 待处理，1 项派单等待回执确认。',
+        headline: '今日 1 封紧急、2 封重要待处理，1 项派单等待回执确认。',
         emptyWindow: false,
         counts: { total: 6, p0: 1, p1: 2, p2: 3 },
         signals: { risk_count: 1, action_create_count: 2, action_relate_count: 1, action_suggest_count: 1, gap_count: 1 },
@@ -888,6 +1008,22 @@ export function installPreviewFetchMock(): void {
       });
     }
     if (method === 'GET' && path === '/briefings') return jsonRes({ items: [] });
+    if (method === 'POST' && path === '/briefings/run') {
+      return jsonRes({
+        runId: `br_${++nextId}`,
+        reportDate: '2026-12-29',
+        batchSeq: 1,
+        mode: 'incremental',
+        sinceHours: 24,
+        headline: '今日 1 封紧急、2 封重要待处理，1 项派单等待回执确认。',
+        emptyWindow: false,
+        counts: { total: 6, p0: 1, p1: 2, p2: 3 },
+        signals: { risk_count: 1, action_create_count: 2, action_relate_count: 1, action_suggest_count: 1, gap_count: 1 },
+        actions: [],
+        promotedP2Risks: [],
+        outstandingCommitments: commitments,
+      }, 201);
+    }
 
     if (method === 'GET' && path === '/commitments') return jsonRes({ items: commitments });
     if (method === 'POST' && path === '/commitments') {
@@ -934,6 +1070,7 @@ export function installPreviewFetchMock(): void {
 
     if (method === 'GET' && path === '/references/search') {
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+      const kindFilter = (url.searchParams.get('kind') ?? '').trim().toLowerCase();
       const items = [
         ...messages.filter((m) => m.spamState === 'clean').map((m) => ({
           ref: `forge-mail:msg:${m.id}`,
@@ -970,7 +1107,10 @@ export function installPreviewFetchMock(): void {
           meta: k.summary.slice(0, 60),
           spamState: 'clean',
         })),
-      ].filter((item) => !q || `${item.title} ${item.subtitle}`.toLowerCase().includes(q)).slice(0, 12);
+      ]
+        .filter((item) => !kindFilter || kindFilter === 'all' || item.kind === kindFilter || (kindFilter === 'msg' && item.kind === 'message'))
+        .filter((item) => !q || `${item.title} ${item.subtitle}`.toLowerCase().includes(q))
+        .slice(0, 12);
       return jsonRes({ items });
     }
     if (method === 'POST' && path === '/references/serialize') {
@@ -978,12 +1118,14 @@ export function installPreviewFetchMock(): void {
       const ref = String(body.ref ?? '');
       const msgMatch = /^forge-mail:msg:(.+)$/u.exec(ref);
       const msg = msgMatch ? messages.find((m) => m.id === msgMatch[1]) : null;
+      const title = msg?.subject ?? '引用内容';
+      const inner = msg ? `[引用邮件]\n主题：${msg.subject}\n${msg.bodyText}` : `[引用内容]\n${ref}`;
       return jsonRes({
         ref,
         kind: msgMatch ? 'message' : 'knowledge',
         id: msgMatch ? msgMatch[1] : ref,
-        title: msg?.subject ?? '引用内容',
-        text: msg ? `[引用邮件]\n主题：${msg.subject}\n${msg.bodyText}` : `[引用内容]\n${ref}`,
+        title,
+        text: `@[${title}](${ref})\n${inner}\n[/forge-mail]`,
         truncated: false,
         ruleSetVersion: 'sha256:mock',
       });
@@ -1018,9 +1160,136 @@ export function installPreviewFetchMock(): void {
       return jsonRes({ supported: true, task: null });
     }
 
-    if (method === 'GET' && path === '/todos') return jsonRes({ items: todos });
+    if (method === 'GET' && path === '/recall-requests') return jsonRes({ items: [] });
+    if (method === 'GET' && path === '/todos') {
+      const msgIdFilter = url.searchParams.get('messageId');
+      const filtered = msgIdFilter ? todos.filter((t) => t.messageId === msgIdFilter) : todos;
+      return jsonRes({ items: filtered, counts: { open: todos.filter((t) => t.status === 'open').length, waiting: todos.filter((t) => t.lifecycleBucket === 'waiting').length, done: todos.filter((t) => t.status === 'done').length, dismissed: todos.filter((t) => t.status === 'dismissed').length, all: todos.length } });
+    }
+    if (method === 'POST' && path === '/todos') {
+      const body = parseBody();
+      const created = {
+        id: `td_${++nextId}`,
+        messageId: typeof body.messageId === 'string' ? body.messageId : null,
+        messageSubject: null,
+        messageFolderId: null,
+        title: String(body.title ?? '新建待办'),
+        status: 'open' as const,
+        priority: (String(body.priority ?? 'normal') as 'high' | 'normal' | 'low'),
+        dueDate: typeof body.dueDate === 'string' ? body.dueDate : null,
+        lifecycleBucket: 'active' as const,
+        waitingOn: String(body.waitingOn ?? ''),
+        waitingSince: null,
+        plannedFor: typeof body.plannedFor === 'string' ? body.plannedFor : null,
+        snoozedUntil: null,
+        version: 1,
+      };
+      todos.unshift(created);
+      return jsonRes(created, 201);
+    }
+    const todoIdMatch = /^\/todos\/([^/]+)$/u.exec(path);
+    if (todoIdMatch) {
+      const idx = todos.findIndex((t) => t.id === decodeURIComponent(todoIdMatch[1]));
+      if (idx < 0) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      if (method === 'DELETE') {
+        todos.splice(idx, 1);
+        return jsonRes({ deleted: true });
+      }
+      if (method === 'PATCH') {
+        Object.assign(todos[idx], parseBody(), { version: todos[idx].version + 1 });
+        return jsonRes(todos[idx]);
+      }
+    }
     if (method === 'GET' && path === '/knowledge') return jsonRes({ items: knowledgeCards });
+    if (method === 'POST' && path === '/knowledge') {
+      const body = parseBody();
+      const card = {
+        id: `kb_${++nextId}`,
+        kind: (String(body.kind ?? 'summary') as typeof knowledgeCards[number]['kind']),
+        title: String(body.title ?? '新建知识'),
+        summary: String(body.summary ?? ''),
+        tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+        sourceMessageId: null,
+        sourceFolderId: null,
+        status: 'draft' as const,
+        version: 1,
+        updatedAt: new Date().toISOString(),
+      };
+      knowledgeCards.unshift(card);
+      return jsonRes(card, 201);
+    }
+    const kbRevMatch = /^\/knowledge\/([^/]+)\/revisions$/u.exec(path);
+    if (method === 'GET' && kbRevMatch) {
+      const card = knowledgeCards.find((k) => k.id === decodeURIComponent(kbRevMatch[1]));
+      if (!card) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      return jsonRes({ cardId: card.id, currentVersion: card.version, revisions: [{ version: card.version, kind: card.kind, title: card.title, summary: card.summary, tags: card.tags, status: card.status, changeAction: 'create', createdAt: card.updatedAt }] });
+    }
+    const kbActMatch = /^\/knowledge\/([^/]+)\/(confirm|archive|demote|revisions\/\d+\/restore)$/u.exec(path);
+    if (method === 'POST' && kbActMatch) {
+      const card = knowledgeCards.find((k) => k.id === decodeURIComponent(kbActMatch[1]));
+      if (!card) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      const act = kbActMatch[2];
+      if (act === 'confirm') card.status = 'confirmed';
+      else if (act === 'archive') card.status = 'archived';
+      else if (act === 'demote') card.status = 'draft';
+      card.version += 1;
+      card.updatedAt = new Date().toISOString();
+      return jsonRes(card);
+    }
+    const kbIdMatch = /^\/knowledge\/([^/]+)$/u.exec(path);
+    if (kbIdMatch) {
+      const idx = knowledgeCards.findIndex((k) => k.id === decodeURIComponent(kbIdMatch[1]));
+      if (idx < 0) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      if (method === 'DELETE') {
+        knowledgeCards.splice(idx, 1);
+        return jsonRes({ deleted: true });
+      }
+      if (method === 'PATCH') {
+        Object.assign(knowledgeCards[idx], parseBody(), { version: knowledgeCards[idx].version + 1, updatedAt: new Date().toISOString() });
+        return jsonRes(knowledgeCards[idx]);
+      }
+    }
     if (method === 'GET' && path === '/priority-rules') return jsonRes({ rules: priorityRules, latestReceipt: null });
+    if (method === 'POST' && path === '/priority-rules/recalculate') {
+      return jsonRes({ dryRun: true, evaluatedCount: messages.length, skippedManualCount: 0, changedCount: 0, breakdown: { P0: 1, P1: 2, P2: Math.max(0, messages.length - 3) }, samples: [] });
+    }
+    if (method === 'POST' && path === '/priority-rules') {
+      const body = parseBody();
+      const now = new Date().toISOString();
+      const rawMatch = (body.match && typeof body.match === 'object' ? body.match : {}) as Record<string, unknown>;
+      const rule = {
+        id: `pr_${++nextId}`,
+        label: String(body.label ?? '新规则'),
+        mode: String(body.mode ?? 'watch'),
+        targetPriority: String(body.targetPriority ?? 'P1'),
+        ordinal: priorityRules.length + 1,
+        enabled: body.enabled !== false,
+        match: {
+          fromDomains: Array.isArray(rawMatch.fromDomains) ? rawMatch.fromDomains.map(String) : [],
+          fromEmails: Array.isArray(rawMatch.fromEmails) ? rawMatch.fromEmails.map(String) : [],
+          subjectKeywords: Array.isArray(rawMatch.subjectKeywords) ? rawMatch.subjectKeywords.map(String) : [],
+          toOnly: Boolean(rawMatch.toOnly),
+        },
+        hitCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      priorityRules.push(rule);
+      return jsonRes(rule, 201);
+    }
+    const ruleIdMatch = /^\/priority-rules\/([^/]+)$/u.exec(path);
+    if (ruleIdMatch) {
+      const idx = priorityRules.findIndex((r) => r.id === decodeURIComponent(ruleIdMatch[1]));
+      if (idx < 0) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
+      if (method === 'DELETE') {
+        priorityRules.splice(idx, 1);
+        return jsonRes({ deleted: true });
+      }
+      if (method === 'PATCH') {
+        Object.assign(priorityRules[idx], parseBody());
+        return jsonRes(priorityRules[idx]);
+      }
+    }
 
     if (method === 'GET' && path === '/search') {
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase();
@@ -1036,11 +1305,22 @@ export function installPreviewFetchMock(): void {
         if (q && !`${m.subject} ${m.snippet} ${m.from.name}`.toLowerCase().includes(q)) return false;
         return true;
       });
+      const hitTodos = q ? todos.filter((t) => `${t.title} ${t.messageSubject ?? ''}`.toLowerCase().includes(q)) : todos.slice(0, 1);
+      const hitKb = q ? knowledgeCards.filter((k) => `${k.title} ${k.summary}`.toLowerCase().includes(q)) : knowledgeCards.slice(0, 1);
       return jsonRes({
         engine: q.length >= 3 ? 'fts5_trigram' : 'like',
-        mail: hitMail,
-        todos: q ? todos.filter((t) => `${t.title} ${t.messageSubject ?? ''}`.toLowerCase().includes(q)) : todos.slice(0, 1),
-        knowledge: q ? knowledgeCards.filter((k) => `${k.title} ${k.summary}`.toLowerCase().includes(q)) : knowledgeCards.slice(0, 1),
+        domainCounts: { mail: hitMail.length, todos: hitTodos.length, knowledge: hitKb.length },
+        mail: hitMail.map((m) => ({
+          ...m,
+          attachments: m.attachments.map((a) => ({
+            id: a.id,
+            name: a.fileName,
+            mime: a.mimeType,
+            sizeBytes: a.byteSize,
+          })),
+        })),
+        todos: hitTodos,
+        knowledge: hitKb,
       });
     }
 
@@ -1066,6 +1346,14 @@ export function installPreviewFetchMock(): void {
       });
     }
     if (method === 'GET' && path === '/protected-recipients') {
+      return jsonRes({ status: 'ready', version: 1, recipients: [addr('wang')], available: true });
+    }
+    if (method === 'PUT' && path === '/protected-recipients') {
+      const body = parseBody();
+      const recipients = Array.isArray(body.recipients) ? body.recipients.map(String) : [];
+      return jsonRes({ status: 'ready', version: Number(body.expectedVersion ?? 1) + 1, recipients, available: true });
+    }
+    if (method === 'POST' && path === '/protected-recipients/reset') {
       return jsonRes({ status: 'ready', version: 1, recipients: [addr('wang')], available: true });
     }
 

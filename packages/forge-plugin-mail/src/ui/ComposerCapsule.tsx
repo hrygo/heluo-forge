@@ -16,25 +16,30 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
-  if (!snap.initialized || snap.bootstrap === null || snap.bootstrap.legacyConflict?.detected === true) {
+  if (!snap.initialized || snap.iamDenied || snap.bootstrap === null || snap.bootstrap.legacyConflict?.detected === true) {
     return null;
   }
 
   const auth = snap.bootstrap.auth;
-  const isConnected = !snap.iamDenied && auth.state === 'connected';
-  const needsLogin = !snap.iamDenied && (auth.state === 'needs-login' || auth.state === 'unavailable');
-  const dotTone = snap.offline
+  const isConnected = auth.state === 'connected';
+  const isLocalReadOnly = !isConnected && snap.bootstrap.localReadOnly === true;
+  const isOfflineReadOnly = snap.offline || (isLocalReadOnly && snap.bootstrap.reachability?.reachable === false);
+  const isSyncing = isConnected && !isOfflineReadOnly && Boolean(snap.syncInFlight || snap.bootstrap.sync?.inFlight);
+  const needsLogin = !isOfflineReadOnly && (auth.state === 'needs-login' || auth.state === 'unavailable');
+  const dotTone = isOfflineReadOnly
     ? 'idle'
     : needsLogin
       ? 'warn'
-      : isConnected
-        ? 'ok'
-        : 'idle';
+      : isSyncing
+        ? 'accent'
+        : isConnected
+          ? 'ok'
+          : 'idle';
 
-  const unread = isConnected && typeof snap.bootstrap.unreadCount === 'number' && snap.bootstrap.unreadCount > 0
+  const unread = isConnected && !isOfflineReadOnly && typeof snap.bootstrap.unreadCount === 'number' && snap.bootstrap.unreadCount > 0
     ? snap.bootstrap.unreadCount
     : null;
-  const priorityUnread = isConnected && typeof snap.priorityUnreadCount === 'number' && snap.priorityUnreadCount > 0
+  const priorityUnread = isConnected && !isOfflineReadOnly && typeof snap.priorityUnreadCount === 'number' && snap.priorityUnreadCount > 0
     ? snap.priorityUnreadCount
     : null;
   const activeDrafts = isConnected && typeof snap.bootstrap.activeDraftCount === 'number' && snap.bootstrap.activeDraftCount > 0
@@ -44,7 +49,16 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
     ? snap.outstandingCommitmentsCount
     : null;
 
+  const stateSuffix = isOfflineReadOnly
+    ? '离线只读'
+    : needsLogin
+      ? '需验证'
+      : isSyncing
+        ? '同步中'
+        : null;
+
   const tooltipParts = ['点击展开速览', '⌘/Ctrl+点击打开小原邮件面板'];
+  if (stateSuffix) tooltipParts.push(`当前状态：${stateSuffix}`);
   if (priorityUnread !== null) tooltipParts.push(`重点未读 ${priorityUnread} 封`);
   if (unread !== null) tooltipParts.push(`未读 ${unread} 封`);
   if (activeDrafts !== null) tooltipParts.push(`本地草稿 ${activeDrafts} 份`);
@@ -59,7 +73,12 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
   };
 
   return (
-    <div className="fmail-capsule" data-fmail-capsule-anchor="true" data-testid="fmail-composer-capsule">
+    <div
+      className="fmail-capsule"
+      data-fmail-capsule-anchor="true"
+      data-state={isOfflineReadOnly ? 'offline' : needsLogin ? 'warn' : isSyncing ? 'syncing' : (unread !== null ? 'unread' : 'idle')}
+      data-testid="fmail-composer-capsule"
+    >
       <button
         type="button"
         className="fmail-capsule-main"
@@ -70,18 +89,17 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
       >
         <span className="fmail-capsule-dot" data-tone={dotTone} aria-hidden="true" />
         <span>小原邮件</span>
-        {priorityUnread !== null ? (
-          <CountText
-            scope="total"
-            value={priorityUnread}
-            className="fmail-capsule-badge fmail-capsule-badge-danger"
-            ariaLabel={`${priorityUnread} 封重点未读`}
-          />
+        {stateSuffix ? (
+          <span className="fmail-capsule-state" data-tone={dotTone}>{stateSuffix}</span>
         ) : null}
-        {unread !== null && priorityUnread === null ? (
-          <CountText scope="total" value={unread} className="fmail-capsule-badge" ariaLabel={`${unread} 封未读`} />
+        {!stateSuffix && unread !== null ? (
+          unread > 99 ? (
+            <span className="fmail-capsule-badge" aria-label={`${unread} 封未读`}>99+</span>
+          ) : (
+            <CountText scope="total" value={unread} className="fmail-capsule-badge" ariaLabel={`${unread} 封未读`} />
+          )
         ) : null}
-        {activeDrafts !== null && unread === null && priorityUnread === null ? (
+        {!stateSuffix && activeDrafts !== null && unread === null ? (
           <span className="fmail-capsule-badge" data-tone="draft" aria-label={`${activeDrafts} 份本地草稿`}>
             草稿 {activeDrafts}
           </span>

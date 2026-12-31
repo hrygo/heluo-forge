@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { IconMail } from './icons.tsx';
-import { resolveMailAccess, selectLinkedContext, type MailSharedStore } from './types.ts';
+import { resolveMailAccess, selectLinkedContext, selectRightPaneOpen, type MailSharedStore } from './types.ts';
 
 export interface MailCompanionHeaderButtonProps {
   store: MailSharedStore;
@@ -22,6 +22,7 @@ export function MailCompanionHeaderButton({ store, sessionId = null }: MailCompa
 
   const linked = selectLinkedContext(snap, sessionId);
   const hasLinked = Boolean(linked?.messageId);
+  const paneOpen = selectRightPaneOpen(snap, sessionId);
 
   const handleClick = () => {
     if (typeof store.toggleRightPane === 'function') {
@@ -44,13 +45,15 @@ export function MailCompanionHeaderButton({ store, sessionId = null }: MailCompa
       <button
         type="button"
         className="fmail-header-utility-btn"
-        data-active={hasLinked ? 'true' : undefined}
+        data-active={paneOpen || hasLinked ? 'true' : undefined}
+        aria-pressed={paneOpen}
         aria-label="打开或切换小原邮件伴读栏"
         title={hasLinked ? `伴读栏：${linked?.subject || '关联邮件'}` : '打开小原邮件伴读栏'}
         onClick={handleClick}
       >
         <IconMail size={14} />
-        {hasLinked ? <span className="fmail-header-utility-dot" aria-hidden="true" /> : null}
+        <span className="fmail-header-utility-label">{paneOpen ? '小原邮件伴读 · 已展开' : '伴读'}</span>
+        {hasLinked && !paneOpen ? <span className="fmail-header-utility-dot" aria-hidden="true" /> : null}
       </button>
     </span>
   );

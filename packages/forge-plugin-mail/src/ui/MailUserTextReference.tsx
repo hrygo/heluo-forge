@@ -1,4 +1,4 @@
-import { IconMail } from './icons.tsx';
+import { IconBookRules, IconCheckCircle, IconMail } from './icons.tsx';
 import type { MailSharedStore } from './types.ts';
 
 export const MAIL_USER_TEXT_RULE_ID = 'forge-mail-ref';
@@ -35,9 +35,16 @@ export const mailReferenceUserTextRule = {
     const mentionEnd = start + match[0].length;
     let end = mentionEnd;
     if (text.startsWith('\n', mentionEnd)) {
-      const closeAt = text.indexOf(MAIL_USER_TEXT_CLOSE_TAG, mentionEnd + 1);
-      if (closeAt >= 0) {
-        end = closeAt + MAIL_USER_TEXT_CLOSE_TAG.length;
+      const afterNewline = text.slice(mentionEnd + 1);
+      const startsMailBlock = afterNewline.startsWith('[引用邮件]')
+        || afterNewline.startsWith('[引用邮件待办]')
+        || afterNewline.startsWith('[引用已确认邮件知识]');
+      if (startsMailBlock) {
+        const closeAt = text.indexOf(MAIL_USER_TEXT_CLOSE_TAG, mentionEnd + 1);
+        const nextMention = text.indexOf('@[', mentionEnd + 1);
+        if (closeAt >= 0 && (nextMention < 0 || nextMention > closeAt)) {
+          end = closeAt + MAIL_USER_TEXT_CLOSE_TAG.length;
+        }
       }
     }
     return {
@@ -83,11 +90,12 @@ export function MailUserTextReference({
   const label = data?.label || raw || '小原邮件引用';
   const kind = data?.kind ?? 'msg';
   const targetId = data?.targetId ?? '';
+  const RefIcon = kind === 'todo' ? IconCheckCircle : kind === 'knowledge' ? IconBookRules : IconMail;
 
   if (!interactive || !targetId) {
     return (
       <span className="fmail-user-ref-chip" title={label}>
-        <IconMail size={13} />
+        <RefIcon size={13} />
         <span className="fmail-user-ref-chip-label">{label}</span>
       </span>
     );
@@ -98,7 +106,11 @@ export function MailUserTextReference({
       store.openRightPane?.({ mode: 'read', messageId: targetId }, sessionId);
       return;
     }
-    store.requestNavigation?.({ view: kind === 'todo' ? 'todos' : 'knowledge' });
+    store.requestNavigation?.(
+      kind === 'todo'
+        ? { view: 'todos', todoId: targetId }
+        : { view: 'knowledge', cardId: targetId },
+    );
     store.openMailPanel?.();
   };
 
@@ -110,7 +122,7 @@ export function MailUserTextReference({
       title={`查看：${label}`}
       onClick={handleOpen}
     >
-      <IconMail size={13} />
+      <RefIcon size={13} />
       <span className="fmail-user-ref-chip-label">{label}</span>
     </button>
   );

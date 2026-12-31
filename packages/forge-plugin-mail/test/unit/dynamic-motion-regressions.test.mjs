@@ -330,11 +330,15 @@ test('P0-1/P0-2: App hoists AttachmentLightbox & RecallModal directly under .fma
     assert.equal(readerCol.findAllByProps({ 'data-testid': 'fmail-attachment-lightbox' }).length, 0);
     assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-attachment-lightbox' }).length, 1);
     await act(async () => {
-      const lbClose = buttonByText({ root: r.root.findByProps({ 'data-testid': 'fmail-attachment-lightbox' }) }, '关闭');
+      const lbClose = buttonByText({ root: r.root.findByProps({ 'data-testid': 'fmail-attachment-lightbox' }) }, 'Esc 关闭');
       lbClose.props.onClick();
       await settle();
     });
 
+    await act(async () => {
+      buttonByText(r, '更多').props.onClick();
+      await settle();
+    });
     await act(async () => {
       buttonByText(r, '撤回邮件').props.onClick();
       await settle();
@@ -401,10 +405,10 @@ test('P1-10 + Entity race/Escape: Reader menus mutually exclusive, keyboard acce
         onReply: () => {},
       }), {
         createNodeMock: (el) => {
-          if (el.type === 'button' && el.props['aria-haspopup'] === 'menu' && textOf(el).includes('延后')) {
+          if (el.type === 'button' && el.props['aria-haspopup'] === 'menu' && textOf(el).includes('更多')) {
             return { focus: () => { snoozeTriggerFocus += 1; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) };
           }
-          if (el.type === 'div' && el.props.className === 'fmail-snooze-popover') {
+          if (el.type === 'div' && el.props.className === 'fmail-more-menu') {
             return { querySelector: () => itemNodes[0], querySelectorAll: () => itemNodes, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }) };
           }
           return null;
@@ -412,24 +416,21 @@ test('P1-10 + Entity race/Escape: Reader menus mutually exclusive, keyboard acce
       });
     });
 
-    await act(async () => { buttonByText(r, '延后').props.onClick(); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-snooze-popover' }).length, 1);
     await act(async () => { buttonByText(r, '更多').props.onClick(); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-snooze-popover' }).length, 0);
     assert.equal(r.root.findAllByProps({ className: 'fmail-more-menu' }).length, 1);
     await act(async () => { buttonByText(r, '延后').props.onClick(); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-more-menu' }).length, 0);
+    assert.equal(r.root.findAllByProps({ className: 'fmail-more-submenu' }).length, 1);
     await act(async () => { await new Promise((res) => setTimeout(res, 5)); });
-    const snoozeMenu = r.root.findByProps({ className: 'fmail-snooze-popover' });
+    const moreMenu = r.root.findByProps({ className: 'fmail-more-menu' });
     docStub.activeElement = itemNodes[0];
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} }); });
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} }); });
     assert.equal(focused.at(-1), 'i1');
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'End', preventDefault() {}, stopPropagation() {} }); });
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'End', preventDefault() {}, stopPropagation() {} }); });
     assert.equal(focused.at(-1), 'i2');
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'Home', preventDefault() {}, stopPropagation() {} }); });
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'Home', preventDefault() {}, stopPropagation() {} }); });
     assert.equal(focused.at(-1), 'i0');
-    await act(async () => { snoozeMenu.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); });
-    assert.equal(r.root.findAllByProps({ className: 'fmail-snooze-popover' }).length, 0);
+    await act(async () => { moreMenu.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); });
+    assert.equal(r.root.findAllByProps({ className: 'fmail-more-menu' }).length, 0);
     assert.equal(snoozeTriggerFocus, 1);
 
     // Entity lookup race: slower REQ-1 resolves after PR-2 and must NOT overwrite PR-2.
@@ -561,6 +562,29 @@ test('P0-4/P1-5/P1-7/P1-8/P1-9/M-GPU: QuickOverlay anchor+Tab trap, Search top-a
     assert.equal(textOf(r.root.findByProps({ 'data-testid': 'fmail-global-toast' })), '已保存');
     await act(async () => r.unmount());
     r = null;
+
+    // F7: GlobalToast renders interactive pending_undo countdown with recipient and 立即撤销发送.
+    snap = {
+      ...snap,
+      relayBanner: {
+        kind: 'job',
+        id: 'sj_global_1',
+        draftId: 'dr_global_1',
+        state: 'pending_undo',
+        label: '待发送（可撤销）',
+        cancelBefore: new Date(Date.now() + 4200).toISOString(),
+        recipientSummary: '陈明远',
+        undoWindowMs: 4500,
+      },
+    };
+    await act(async () => { r = TestRenderer.create(React.createElement(ui.GlobalToast, { store })); });
+    const undoToastText = textOf(r.root.findByProps({ 'data-testid': 'fmail-global-toast' }));
+    assert.ok(undoToastText.includes('致 陈明远'), `expected recipient in GlobalToast, got: ${undoToastText}`);
+    assert.ok(undoToastText.includes('/ 4.5'), `expected total seconds in GlobalToast, got: ${undoToastText}`);
+    assert.ok(undoToastText.includes('立即撤销发送'), `expected 立即撤销发送 button, got: ${undoToastText}`);
+    await act(async () => r.unmount());
+    r = null;
+    snap = { ...snap, relayBanner: null };
 
     // MailRightPane auto-focuses quick reply textarea when reply opens.
     let replyTextareaFocused = 0;
@@ -760,6 +784,93 @@ test('AttachmentLightbox: keeps blobUrl alive during closing animation and revok
     assert.equal(revoked.length, 1);
     assert.equal(revoked[0], 'blob:mock-1');
     assert.equal(r.toJSON(), null);
+  } finally {
+    if (r) await act(async () => r.unmount());
+  }
+});
+
+test('Commit H: QuickOverlay flips below top-edge anchors and GlobalToast clamps remainSec <= totalSec', async () => {
+  const docStub = {
+    hidden: false,
+    body: { tagName: 'BODY' },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector(sel) {
+      if (sel === '[data-fmail-capsule-anchor="true"]') {
+        return { getBoundingClientRect: () => ({ left: 260, top: 8, width: 120, height: 28, right: 380, bottom: 36 }) };
+      }
+      return null;
+    },
+    createElement() { return { dataset: {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub);
+  let snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    statusNonce: 0,
+    quickOverlayOpen: true,
+    relayBanner: null,
+    bootstrap: { bound: true, auth: { state: 'connected', reason: null, lastVerifiedAt: null }, capabilities: {}, unreadCount: 2, activeDraftCount: 0 },
+  };
+  const listeners = new Set();
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    setQuickOverlayOpen() {},
+    setActiveDraftCount() {},
+    setSummaryCounts() {},
+    setGlobalToastMounted() {},
+    announce() {},
+    apiFetch: async (path) => {
+      if (path === '/quick-summary') {
+        return { ok: true, status: 200, data: { counts: { inboxUnread: 2, unreadClean: 2, priorityUnread: 1, activeDrafts: 0, pendingConfirmations: 0, activeJobs: 0, outstandingCommitments: 0 }, relayBanner: null, items: [] } };
+      }
+      return { ok: true, status: 200, data: { items: [] } };
+    },
+  };
+  let r = null;
+  try {
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.QuickOverlay, { store, viewportHeight: 900 }));
+      await settle();
+    });
+    const card = r.root.findByProps({ className: 'fmail-quick-overlay-card' });
+    assert.equal(card.props.style.left, '260px');
+    assert.equal(card.props.style.top, '44px');
+    assert.equal(card.props.style.bottom, undefined);
+    await act(async () => r.unmount());
+    r = null;
+
+    snap = {
+      ...snap,
+      relayBanner: {
+        kind: 'job',
+        id: 'sj_clamp_1',
+        draftId: 'dr_clamp_1',
+        state: 'pending_undo',
+        label: '待发送（可撤销）',
+        cancelBefore: new Date(Date.now() + 12_000).toISOString(),
+        recipientSummary: 'Bob',
+        undoWindowMs: 4500,
+      },
+    };
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.GlobalToast, { store }));
+    });
+    const toastNode = r.root.findByProps({ 'data-testid': 'fmail-global-toast' });
+    const toastText = textOf(toastNode);
+    const m = /(\d+\.\d+)\s*\/\s*(\d+\.\d+)/u.exec(toastText);
+    assert.ok(m, `expected countdown remain/total in GlobalToast, got: ${toastText}`);
+    const remainSec = Number(m[1]);
+    const totalSec = Number(m[2]);
+    assert.ok(remainSec <= totalSec, `expected remainSec (${remainSec}) <= totalSec (${totalSec})`);
+    const bar = r.root.findByProps({ className: 'fmail-global-toast-progress' });
+    const sx = /scaleX\(([^)]+)\)/u.exec(String(bar.props.style?.transform ?? ''));
+    assert.ok(sx && Number(sx[1]) <= 1, `expected progress scaleX <= 1, got: ${bar.props.style?.transform}`);
   } finally {
     if (r) await act(async () => r.unmount());
   }

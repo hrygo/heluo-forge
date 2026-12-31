@@ -125,8 +125,10 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   // Consume P13 cross-session handoff payload on mount and sessionId switch.
   React.useEffect(() => {
     if (!canBrowseLocal) return;
-    const handoff = store.consumeSessionHandoff?.(sessionId);
-    if (!handoff) return;
+    const handoff = store.claimSessionHandoff
+      ? store.claimSessionHandoff(sessionId)
+      : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
     if (handoff.guidanceText) {
       store.setHandoffGuidance?.({
         text: handoff.guidanceText,
@@ -183,9 +185,21 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
     }
   }, [store]);
 
+  const loadedMsgIdRef = React.useRef<string | null>(null);
+  const prevSessionIdRef = React.useRef<string | null | undefined>(sessionId);
+
+  React.useEffect(() => {
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      appliedPrefillNonceRef.current = null;
+      loadedMsgIdRef.current = null;
+    }
+  }, [sessionId]);
+
   React.useEffect(() => {
     if (!canBrowseLocal || !target?.messageId) {
       reqSeqRef.current += 1;
+      loadedMsgIdRef.current = null;
       setDetail(null);
       setErrorText('');
       setLoading(false);
@@ -196,8 +210,14 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
       setConfirmation(null);
       return;
     }
+    const loadKey = `${sessionId ?? ''}::${target.messageId}`;
+    if (loadedMsgIdRef.current === loadKey) {
+      if (isConnected && target.mode === 'reply') setReplyOpen(true);
+      return;
+    }
+    loadedMsgIdRef.current = loadKey;
     void loadMessage(target.messageId, isConnected && target.mode === 'reply');
-  }, [canBrowseLocal, isConnected, loadMessage, target?.messageId, target?.mode]);
+  }, [canBrowseLocal, isConnected, loadMessage, sessionId, target?.messageId, target?.mode]);
 
   React.useEffect(() => {
     if (!isConnected || !target?.prefillReplyText) return;
@@ -409,10 +429,10 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
       <div className="fmail-right-pane-head">
         <div className="fmail-title-brand">
           <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={13} /></span>
-          <h3 className="fmail-right-pane-title">小原邮件速览</h3>
+          <h3 className="fmail-right-pane-title">小原邮件</h3>
         </div>
         <button type="button" className="fmail-btn fmail-btn-compact" onClick={openFullWorkbench}>
-          打开完整工作台
+          在工作台打开
         </button>
       </div>
 
@@ -454,6 +474,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
         <>
           <div className="fmail-right-pane-meta">
             <div className="fmail-right-pane-subject-row">
+              {detail.folderName ? <span className="fmail-badge">{detail.folderName}</span> : null}
               {detail.priority && isImportantPriority(detail.priority) ? (
                 <span className="fmail-prio-badge" data-prio={detail.priority}>
                   {formatPriorityLabel(detail.priority)}
@@ -600,8 +621,22 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                     className="fmail-btn fmail-btn-compact"
                     disabled={saving || submitting}
                     onClick={() => {
-                      store.requestNavigation?.({ view: 'mail', composeReplyMessageId: detail.id });
-                      store.openMailPanel?.();
+                      void (async () => {
+                        if (replyText.trim()) {
+                          const saved = await handleSaveReplyDraft({ silent: true });
+                          if (saved?.draftId) {
+                            store.requestNavigation?.({ view: 'mail', draftId: saved.draftId });
+                            store.openMailPanel?.();
+                            return;
+                          }
+                        } else if (replyDraft?.draftId) {
+                          store.requestNavigation?.({ view: 'mail', draftId: replyDraft.draftId });
+                          store.openMailPanel?.();
+                          return;
+                        }
+                        store.requestNavigation?.({ view: 'mail', composeReplyMessageId: detail.id });
+                        store.openMailPanel?.();
+                      })();
                     }}
                   >
                     完整写信

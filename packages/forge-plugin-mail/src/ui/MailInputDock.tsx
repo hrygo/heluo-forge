@@ -37,9 +37,40 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
   const relay = visible ? (snap.relayBanner ?? null) : null;
   const guidance = visible ? selectHandoffGuidance(snap, sessionId) : null;
   const isUndoable = Boolean(relay && relay.kind === 'job' && relay.state === 'pending_undo');
+  const refreshedZeroIdRef = React.useRef<string | null>(null);
+
+  // Fallback when MailRightPane does not mount (sidebarRightTabs absent): claim session handoff atomically.
+  React.useEffect(() => {
+    if (!visible || guidance || !sessionId) return;
+    const handoff = store.claimSessionHandoff
+      ? store.claimSessionHandoff(sessionId)
+      : store.consumeSessionHandoff?.(sessionId);
+    if (!handoff || store.claimSessionHandoff) return;
+    if (handoff.guidanceText) {
+      store.setHandoffGuidance?.({
+        text: handoff.guidanceText,
+        ...(handoff.messageId ? { messageId: handoff.messageId } : {}),
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+      }, sessionId);
+    }
+    if (handoff.messageId && handoff.spamState !== 'spam') {
+      store.setLinkedContext?.({
+        messageId: handoff.messageId,
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+        subject: handoff.subject || '关联邮件',
+        ...(handoff.spamState ? { spamState: handoff.spamState } : {}),
+      }, sessionId);
+      store.openRightPane?.({
+        mode: handoff.mode === 'reply' ? 'reply' : 'read',
+        messageId: handoff.messageId,
+        ...(handoff.folderId ? { folderId: handoff.folderId } : {}),
+      }, sessionId);
+    }
+  }, [guidance, sessionId, store, visible]);
 
   React.useEffect(() => {
     if (!isUndoable || !relay?.cancelBefore) return undefined;
+    refreshedZeroIdRef.current = null;
     setNow(Date.now());
     const timer = setInterval(() => {
       setNow(Date.now());
@@ -47,18 +78,26 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
     return () => clearInterval(timer);
   }, [isUndoable, relay?.cancelBefore, relay?.id]);
 
+  const remainSec = relay?.cancelBefore
+    ? Math.max(0, Math.ceil((Date.parse(relay.cancelBefore) - now) / 1000))
+    : null;
+
+  React.useEffect(() => {
+    if (!isUndoable || !relay?.id || remainSec !== 0) return;
+    if (refreshedZeroIdRef.current === relay.id) return;
+    refreshedZeroIdRef.current = relay.id;
+    void store.refreshBootstrap();
+  }, [isUndoable, relay?.id, remainSec, store]);
+
   if (!visible || (!relay && !guidance)) return null;
 
-  const isWarn = Boolean(
+  const needsVerify = Boolean(
     relay && (
       relay.state === 'sent_unknown'
       || relay.kind === 'confirmation'
       || relay.state === 'pending_confirmation'
     ),
   );
-  const remainSec = relay?.cancelBefore
-    ? Math.max(0, Math.ceil((Date.parse(relay.cancelBefore) - now) / 1000))
-    : null;
 
   const openRelayDetail = () => {
     if (!relay) return;
@@ -96,15 +135,17 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
       {relay ? (
         <div
           className="fmail-input-dock-row"
-          data-tone={isWarn ? 'warn' : isUndoable ? 'accent' : 'neutral'}
+          data-tone={needsVerify || isUndoable ? 'warn' : 'neutral'}
           data-testid="fmail-input-dock-relay"
         >
           <span className="fmail-input-dock-main">
-            {isWarn ? <IconAlertTriangle size={13} /> : isUndoable ? <IconClock size={13} /> : <IconMail size={13} />}
-            <span className="fmail-input-dock-text">{relay.label}</span>
+            {needsVerify ? <IconAlertTriangle size={13} /> : isUndoable ? <IconClock size={13} /> : <IconMail size={13} />}
+            <span className="fmail-input-dock-text">
+              {isUndoable && relay.recipientSummary ? `${relay.label} · 致 ${relay.recipientSummary}` : relay.label}
+            </span>
             {isUndoable && remainSec !== null ? (
               <span className="fmail-input-dock-badge" data-testid="fmail-input-dock-countdown">
-                {remainSec > 0 ? `${remainSec}s` : '正在提交'}
+                {remainSec > 0 ? `剩余 ${remainSec} 秒` : '正在提交'}
               </span>
             ) : null}
           </span>
@@ -114,12 +155,12 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
               className="fmail-input-dock-btn"
               onClick={openRelayDetail}
             >
-              {isWarn ? '立即核对' : '查看详情'}
+              {needsVerify ? '立即核对' : '查看详情'}
             </button>
             {isUndoable ? (
               <button
                 type="button"
-                className="fmail-input-dock-btn fmail-input-dock-btn-danger"
+                className="fmail-input-dock-btn fmail-input-dock-btn-warn"
                 disabled={cancellingId === relay.id || (remainSec !== null && remainSec <= 0)}
                 onClick={() => void handleCancelUndo()}
               >

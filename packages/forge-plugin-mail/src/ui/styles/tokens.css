@@ -108,6 +108,8 @@
 .fmail-chat-card,
 .fmail-auth-card,
 .fmail-input-dock,
+.fmail-composer-dock,
+.fmail-user-ref-chip,
 .fmail-header-utility,
 .fmail-assistant-actions,
 .fmail-context-menu {
@@ -295,11 +297,36 @@
 
 @media (max-resolution: 1.5dppx) {
   .fmail-root,
-  .fmail-settings {
+  .fmail-settings,
+  .fmail-capsule,
+  .fmail-quick-overlay-layer,
+  .fmail-global-toast,
+  .fmail-right-pane,
+  .fmail-chat-card,
+  .fmail-auth-card,
+  .fmail-input-dock,
+  .fmail-composer-dock,
+  .fmail-user-ref-chip,
+  .fmail-header-utility,
+  .fmail-assistant-actions,
+  .fmail-context-menu {
     --fmail-hairline: 1px;
     --fmail-border: var(--dsw-alias-border-l2);
     --fmail-border-strong: var(--dsw-alias-border-l3);
   }
+}
+
+.fmail-root strong,
+.fmail-root b,
+.fmail-settings strong,
+.fmail-settings b,
+.fmail-right-pane strong,
+.fmail-right-pane b,
+.fmail-chat-card strong,
+.fmail-chat-card b,
+.fmail-quick-overlay-layer strong,
+.fmail-quick-overlay-layer b {
+  font-weight: 500;
 }
 
 @media (pointer: coarse) {
@@ -328,7 +355,13 @@
   .fmail-global-toast,
   .fmail-right-pane,
   .fmail-chat-card,
-  .fmail-auth-card {
+  .fmail-auth-card,
+  .fmail-input-dock,
+  .fmail-composer-dock,
+  .fmail-user-ref-chip,
+  .fmail-header-utility,
+  .fmail-assistant-actions,
+  .fmail-context-menu {
     --fmail-dur-fast: 0.01ms;
     --fmail-dur-base: 0.01ms;
     --fmail-dur-sheet: 0.01ms;
@@ -347,7 +380,19 @@
   .fmail-chat-card,
   .fmail-chat-card *,
   .fmail-auth-card,
-  .fmail-auth-card * {
+  .fmail-auth-card *,
+  .fmail-input-dock,
+  .fmail-input-dock *,
+  .fmail-composer-dock,
+  .fmail-composer-dock *,
+  .fmail-user-ref-chip,
+  .fmail-user-ref-chip *,
+  .fmail-header-utility,
+  .fmail-header-utility *,
+  .fmail-assistant-actions,
+  .fmail-assistant-actions *,
+  .fmail-context-menu,
+  .fmail-context-menu * {
     scroll-behavior: auto !important;
   }
   .fmail-root .fmail-skeleton-line,

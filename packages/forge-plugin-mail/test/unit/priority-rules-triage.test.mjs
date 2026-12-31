@@ -146,6 +146,46 @@ test('priority rules engine honors spam/unknown, P0 inTo guard, routine vs actio
   }
 });
 
+test('F14 P0: priority recalculation evaluates only clean mails and never overwrites manual priority', () => {
+  const self = [addr('alice')];
+  const db = openMailDatabase(':memory:');
+  try {
+    seedAccountAndFolder(db);
+    seedMsg(db, { id: 'm_clean_manual', seq: 1, to: [], fromAddr: addr('ops'), subject: '一般通知' });
+    seedMsg(db, { id: 'm_clean_auto', seq: 2, to: self, fromAddr: addr('lead'), subject: '请审批发布方案' });
+    seedMsg(db, { id: 'm_spam', seq: 3, to: self, fromAddr: addr('spammer'), subject: '请审批中奖邮件', spamState: 'spam' });
+
+    db.prepare(
+      `INSERT INTO mail_triage (account_id, message_id, priority, priority_source, priority_rule_id, triage_state, updated_at)
+       VALUES ('acc_1', 'm_clean_manual', 'P0', 'manual', NULL, 'open', '2026-12-28T08:00:00.000Z')`,
+    ).run();
+
+    const preview = previewPriorityRecalculation(db, 'acc_1', self);
+    assert.equal(preview.evaluatedCount, 2, 'must exclude spam mail from evaluation');
+    assert.equal(preview.skippedManualCount, 1, 'must report skipped manual override count');
+    assert.equal(preview.changedCount, 1, 'must only change non-manual clean mail');
+    assert.equal(preview.samples.some((s) => s.messageId === 'm_clean_manual'), false);
+
+    const applied = applyPriorityRecalculation(db, 'acc_1', self);
+    assert.equal(applied.evaluatedCount, 2);
+    assert.equal(applied.skippedManualCount, 1);
+    assert.equal(applied.changedCount, 1);
+
+    const manualRow = db.prepare(
+      "SELECT priority, priority_source FROM mail_triage WHERE account_id = 'acc_1' AND message_id = 'm_clean_manual'",
+    ).get();
+    assert.equal(manualRow.priority, 'P0');
+    assert.equal(manualRow.priority_source, 'manual');
+
+    const spamRow = db.prepare(
+      "SELECT priority FROM mail_triage WHERE account_id = 'acc_1' AND message_id = 'm_spam'",
+    ).get();
+    assert.equal(spamRow, undefined);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
 test('triage 5s undo window, bounded batch <= 50, cross-account isolation, and strict thread_id timeline', async () => {
   const db = openMailDatabase(':memory:');
   let now = Date.parse('2026-12-28T09:00:00.000Z');
@@ -345,6 +385,13 @@ test('M4-03 & M4-05: confirmedKnowledgeOnly excludes draft/archived cards and re
     const kbConfirmed = unifiedSearch(db, { accountId: 'acc_m4', q: '部署窗口', scope: 'knowledge', confirmedKnowledgeOnly: true });
     assert.deepEqual(kbConfirmed.knowledge.map((k) => k.id), [confDone.id]);
     assert.equal(kbConfirmed.knowledge.some((k) => k.id === draftCard.id), false);
+
+    // Filter-only mail query under scope='all' must NOT dump unrelated todos or knowledge cards.
+    const filterOnly = unifiedSearch(db, { accountId: 'acc_m4', q: '', scope: 'all', unreadOnly: true, priority: 'P0' });
+    assert.deepEqual(filterOnly.todos, []);
+    assert.deepEqual(filterOnly.knowledge, []);
+    assert.equal(filterOnly.domainCounts.todos, 0);
+    assert.equal(filterOnly.domainCounts.knowledge, 0);
 
     // Fault injection: abort mail_priority_history_receipt insert -> mail_triage must roll back too.
     db.exec(`

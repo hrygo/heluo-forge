@@ -33,6 +33,7 @@ export interface MailListProps {
   batchBusy?: boolean;
   loading: boolean;
   totalCount?: number | null;
+  totalCountLabel?: string;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -66,7 +67,7 @@ function formatShortTime(iso: string): string {
   const isYesterday = date.getFullYear() === yesterday.getFullYear()
     && date.getMonth() === yesterday.getMonth()
     && date.getDate() === yesterday.getDate();
-  if (isYesterday) return `昨天 ${hhmm}`;
+  if (isYesterday) return '昨天';
   if (date.getFullYear() === now.getFullYear()) {
     return `${String(date.getMonth() + 1).padStart(2, '0')}/${String(date.getDate()).padStart(2, '0')}`;
   }
@@ -113,6 +114,7 @@ export function MailList({
   batchBusy = false,
   loading,
   totalCount = null,
+  totalCountLabel,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -135,13 +137,32 @@ export function MailList({
     expandedGroupId: string | null;
   } | null>(null);
 
+  const fallbackMenuRef = React.useRef<HTMLDivElement | null>(null);
+
   React.useEffect(() => {
     if (!fallbackMenu || typeof document === 'undefined') return undefined;
+    const focusTimer = typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+      ? window.setTimeout(() => {
+          const firstItem = fallbackMenuRef.current?.querySelector?.('[role="menuitem"]') as HTMLElement | null;
+          firstItem?.focus?.();
+        }, 0)
+      : null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeEvent(event)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         setFallbackMenu(null);
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const itemsEls = Array.from(fallbackMenuRef.current?.querySelectorAll?.('[role="menuitem"]') ?? []) as HTMLElement[];
+        if (itemsEls.length === 0) return;
+        event.preventDefault();
+        const curIdx = itemsEls.findIndex((el) => el === document.activeElement);
+        const nextIdx = event.key === 'ArrowDown'
+          ? (curIdx < 0 ? 0 : (curIdx + 1) % itemsEls.length)
+          : (curIdx <= 0 ? itemsEls.length - 1 : curIdx - 1);
+        itemsEls[nextIdx]?.focus?.();
       }
     };
     const onPointerDown = (event: MouseEvent) => {
@@ -152,6 +173,9 @@ export function MailList({
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('mousedown', onPointerDown, true);
     return () => {
+      if (focusTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(focusTimer);
+      }
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown, true);
     };
@@ -170,7 +194,11 @@ export function MailList({
       dispatch: onMenuAction,
     });
     if (actions.length === 0) return;
-    setFallbackMenu({ item, x: point.x, y: point.y, expandedGroupId: null });
+    const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760;
+    const clampedX = Math.max(8, Math.min(point.x, vw - 220));
+    const clampedY = Math.max(8, Math.min(point.y, vh - 280));
+    setFallbackMenu({ item, x: clampedX, y: clampedY, expandedGroupId: null });
   }, [onMenuAction, readOnly, store, supportsReadState]);
 
   React.useEffect(() => {
@@ -228,34 +256,41 @@ export function MailList({
 
   if (items.length === 0) {
     return (
-      <div className="fmail-list-scroll">
-        {renderUnreadReconcileBanner()}
-        <div className="fmail-empty fmail-empty-state">
-          <EmptyMailboxIllustration size={52} className="fmail-empty-icon" />
-          <strong className="fmail-empty-title">
-            {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
-          </strong>
-          <p className="fmail-empty-copy">
-            {hasActiveFilter
-              ? '可调整关键词或清除筛选条件。'
-              : connected
-                ? '可点击下方按钮刷新最新邮件。'
-                : readOnly
-                  ? '本机只读模式下当前文件夹暂无已缓存邮件。'
-                  : '连接邮箱后即可查看邮件。'}
-          </p>
-          {emptyHint}
-          {hasActiveFilter && onClearFilters ? (
-            <button type="button" className="fmail-btn" onClick={onClearFilters}>
-              清除筛选
-            </button>
-          ) : connected && onSync ? (
-            <button type="button" className="fmail-btn" disabled={syncing} onClick={onSync}>
-              {syncing ? '同步中…' : '刷新同步'}
-            </button>
-          ) : null}
+      <>
+        <div className="fmail-list-scroll">
+          {renderUnreadReconcileBanner()}
+          <div className="fmail-empty fmail-empty-state">
+            <EmptyMailboxIllustration size={52} className="fmail-empty-icon" />
+            <strong className="fmail-empty-title">
+              {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
+            </strong>
+            <p className="fmail-empty-copy">
+              {hasActiveFilter
+                ? '可调整关键词或清除筛选条件。'
+                : connected
+                  ? '可点击下方按钮刷新最新邮件。'
+                  : readOnly
+                    ? '本机只读模式下当前文件夹暂无已缓存邮件。'
+                    : '连接邮箱后即可查看邮件。'}
+            </p>
+            {emptyHint}
+            {hasActiveFilter && onClearFilters ? (
+              <button type="button" className="fmail-btn" onClick={onClearFilters}>
+                清除筛选
+              </button>
+            ) : connected && onSync ? (
+              <button type="button" className="fmail-btn" disabled={syncing} onClick={onSync}>
+                {syncing ? '同步中…' : '刷新同步'}
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+        <div className="fmail-list-more">
+          <span className="fmail-list-more-meta">
+            <span data-testid="fmail-list-total-count">{totalCountLabel ?? '共 0 封'}</span>
+          </span>
+        </div>
+      </>
     );
   }
 
@@ -268,11 +303,13 @@ export function MailList({
   const resolvedTotal = typeof totalCount === 'number' && Number.isFinite(totalCount) && totalCount >= items.length
     ? totalCount
     : null;
-  const footerMeta = resolvedTotal !== null
-    ? (hasMore ? `已加载 ${items.length} / 共 ${resolvedTotal} 封` : `已显示全部 ${resolvedTotal} 封`)
-    : (hasMore ? `已加载 ${items.length} 封` : `已显示全部 ${items.length} 封`);
+  const loadedPages = Math.max(1, Math.ceil(items.length / 50));
+  const totalPages = resolvedTotal !== null ? Math.max(loadedPages, Math.ceil(resolvedTotal / 50)) : loadedPages;
+  const pagePrefix = resolvedTotal !== null ? `第 ${loadedPages} / ${totalPages} 页 · ` : `第 ${loadedPages} 页 · `;
+  const totalLabel = totalCountLabel ?? (resolvedTotal !== null ? `共 ${resolvedTotal} 封` : `已加载 ${items.length} 封`);
 
   return (
+    <>
     <div className="fmail-list-scroll" ref={listRef}>
       {renderUnreadReconcileBanner()}
       <ul className="fmail-message-list" role="list" aria-label="邮件列表">
@@ -349,12 +386,18 @@ export function MailList({
               >
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-sender">
-                    <AvatarBadge
-                      name={sender}
-                      seed={item.from.email || sender}
-                      size={20}
-                      className="fmail-list-avatar"
-                    />
+                    <span
+                      className="fmail-list-lead-slot"
+                      data-checked={batchSet.has(item.id) ? 'true' : 'false'}
+                      data-has-checkbox={showBatchCheck ? 'true' : 'false'}
+                    >
+                      <AvatarBadge
+                        name={sender}
+                        seed={item.from.email || sender}
+                        size={20}
+                        className="fmail-list-avatar"
+                      />
+                    </span>
                     {!item.isRead ? <span className="fmail-unread-dot" aria-hidden="true" /> : null}
                     {isImportantPriority(item.priority) ? (
                       <span className="fmail-prio-badge" data-prio={item.priority}>{formatPriorityLabel(item.priority)}</span>
@@ -370,27 +413,34 @@ export function MailList({
                     <span className="fmail-list-time">{formatShortTime(item.receivedAt)}</span>
                   </span>
                 </div>
-                <div className="fmail-list-subject">
-                  {highlightMatch(item.subject || '（无主题）', searchQuery)}
+                <div className="fmail-list-subject-row">
+                  <span className="fmail-list-subject">
+                    {highlightMatch(item.subject || '（无主题）', searchQuery)}
+                  </span>
+                  {typeof item.threadCount === 'number' && item.threadCount > 1 ? (
+                    <span className="fmail-list-thread-count" aria-label={`往来 ${item.threadCount} 封`}>
+                      {item.threadCount} 封
+                    </span>
+                  ) : null}
                 </div>
                 <div className="fmail-list-row-head">
                   <span className="fmail-list-snippet">
                     {item.snippet ? highlightMatch(item.snippet, searchQuery) : ' '}
                   </span>
                   {(() => {
-                    const badges: Array<{ key: string; label: string; tone?: 'ok' | 'warn' | 'danger'; testId?: string }> = [];
+                    const badges: Array<{ key: string; label: string; tone?: 'ok' | 'warn' | 'danger' | 'quiet'; testId?: string }> = [];
                     if (item.spamState === 'spam') badges.push({ key: 'spam', label: '垃圾邮件', tone: 'danger' });
                     if (item.spamState === 'unknown') badges.push({ key: 'unknown', label: '未判级', tone: 'warn' });
-                    if (item.triageState === 'archived') badges.push({ key: 'archived', label: '已归档', testId: 'fmail-list-archived-badge' });
+                    if (item.triageState === 'archived') badges.push({ key: 'archived', label: '已归档', tone: 'quiet', testId: 'fmail-list-archived-badge' });
                     if (item.triageState === 'snoozed') badges.push({ key: 'snoozed', label: '已延后', tone: 'warn', testId: 'fmail-list-snoozed-badge' });
-                    if (item.triageState === 'done') badges.push({ key: 'done', label: '已完成', tone: 'ok' });
-                    if (item.replied) badges.push({ key: 'replied', label: '已回复', tone: 'ok' });
+                    if (item.triageState === 'done') badges.push({ key: 'done', label: '已完成', tone: 'quiet' });
+                    if (item.replied) badges.push({ key: 'replied', label: '已回复', tone: 'quiet' });
                     const shown = badges.slice(0, 2);
                     const overflow = badges.length - shown.length;
                     return (
                       <>
                         {shown.map((b) => (
-                          <span key={b.key} className="fmail-badge" data-tone={b.tone} data-testid={b.testId}>{b.label}</span>
+                          <span key={b.key} className="fmail-badge" data-tone={b.tone === 'quiet' ? undefined : b.tone} data-quiet={b.tone === 'quiet' ? 'true' : undefined} data-testid={b.testId}>{b.label}</span>
                         ))}
                         {overflow > 0 ? <span className="fmail-badge" title={badges.slice(2).map((b) => b.label).join('、')}>+{overflow}</span> : null}
                       </>
@@ -419,14 +469,6 @@ export function MailList({
           );
         })}
       </ul>
-      <div className="fmail-list-more">
-        <span className="fmail-list-more-meta">{footerMeta}</span>
-        {hasMore && onLoadMore ? (
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? '加载中…' : '加载更多'}
-          </button>
-        ) : null}
-      </div>
       {selectedBatchIds.length > 0 && onBatchAction ? (
         <div className="fmail-batch-bar fmail-floating-island" role="status" data-testid="fmail-batch-bar">
           <span className="fmail-floating-island-count">已选 {selectedBatchIds.length} 封</span>
@@ -436,18 +478,35 @@ export function MailList({
                 {allPageSelected ? '取消全选' : (items.length > 50 ? '全选前 50 封' : '本页全选')}
               </button>
             ) : null}
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+            {supportsReadState ? (
+              <>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+              </>
+            ) : null}
             <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_done')}>已完成</button>
             <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_archive')}>归档</button>
             {onClearBatch ? (
-              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
+              <button type="button" className="fmail-btn fmail-btn-compact" aria-label="清除选择" onClick={onClearBatch}>×</button>
             ) : null}
           </div>
         </div>
       ) : null}
+    </div>
+    <div className="fmail-list-more">
+      <span className="fmail-list-more-meta">
+        {pagePrefix}
+        <span data-testid="fmail-list-total-count">{totalLabel}</span>
+      </span>
+      {hasMore && onLoadMore ? (
+        <button type="button" className="fmail-btn fmail-btn-compact" disabled={loadingMore} onClick={onLoadMore}>
+          {loadingMore ? '加载中…' : '加载更多'}
+        </button>
+      ) : null}
+    </div>
       {fallbackMenu && onMenuAction ? (
         <div
+          ref={fallbackMenuRef}
           className="fmail-context-menu"
           role="menu"
           aria-label="邮件操作菜单"
@@ -513,6 +572,6 @@ export function MailList({
           ))}
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

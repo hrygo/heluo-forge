@@ -46,6 +46,10 @@ function mapCardRow(row) {
     tags,
     sourceMessageId: row.source_message_id ?? null,
     sourceFolderId: row.source_folder_id ?? null,
+    sourceSubject: row.source_subject ?? null,
+    sourceFromName: row.source_from_name ?? null,
+    sourceFromAddr: row.source_from_addr ?? null,
+    sourceReceivedAt: row.source_received_at ?? null,
     status: row.status,
     provenance: row.provenance,
     version: Number(row.version),
@@ -124,7 +128,9 @@ export function listKnowledgeCards(db, { accountId, status = null, limit = 100 }
   }
   params.push(safeLimit);
   return db.prepare(
-    `SELECT k.*, m.folder_id AS source_folder_id
+    `SELECT k.*, m.folder_id AS source_folder_id,
+            m.subject AS source_subject, m.from_name AS source_from_name,
+            m.from_addr AS source_from_addr, m.received_at AS source_received_at
      FROM mail_knowledge_card k
      LEFT JOIN mail_message m
        ON m.account_id = k.account_id AND m.message_id = k.source_message_id
@@ -136,7 +142,9 @@ export function listKnowledgeCards(db, { accountId, status = null, limit = 100 }
 
 export function getKnowledgeCard(db, { accountId, cardId }) {
   const row = db.prepare(
-    `SELECT k.*, m.folder_id AS source_folder_id
+    `SELECT k.*, m.folder_id AS source_folder_id,
+            m.subject AS source_subject, m.from_name AS source_from_name,
+            m.from_addr AS source_from_addr, m.received_at AS source_received_at
      FROM mail_knowledge_card k
      LEFT JOIN mail_message m
        ON m.account_id = k.account_id AND m.message_id = k.source_message_id
@@ -362,6 +370,107 @@ export function restoreKnowledgeCard(db, {
       actorEvent: 'user',
       action: 'knowledge.restore',
       outcome: targetStatus,
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function demoteKnowledgeCard(db, {
+  accountId,
+  cardId,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    if (existing.status !== 'confirmed') {
+      throw new MailError('STALE_REVISION', { details: { reason: 'not_confirmed' } });
+    }
+    const nextVersion = expectedVersion + 1;
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET status = 'draft', version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ? AND version = ?`,
+    ).run(nextVersion, nowIso, accountId, cardId, expectedVersion);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind: existing.kind,
+      title: existing.title,
+      summary: existing.summary,
+      tagsJson: existing.tags_json,
+      status: 'draft',
+      changeAction: 'update',
+      createdAt: nowIso,
+    });
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.demote_draft',
+      outcome: 'ok',
+    });
+    return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
+  });
+}
+
+export function restoreKnowledgeRevision(db, {
+  accountId,
+  cardId,
+  targetVersion,
+  expectedVersion,
+  clock = () => Date.now(),
+}) {
+  if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'expectedVersion' } });
+  }
+  if (!Number.isSafeInteger(targetVersion) || targetVersion < 1) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'targetVersion' } });
+  }
+  const nowIso = toIsoUtc(clock());
+  return withImmediateTransaction(db, () => {
+    const existing = db.prepare(
+      'SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?',
+    ).get(accountId, cardId);
+    if (!existing) throw new MailError('NOT_FOUND');
+    if (Number(existing.version) !== expectedVersion) throw new MailError('STALE_REVISION');
+    const rev = db.prepare(
+      'SELECT * FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ? AND version = ?',
+    ).get(accountId, cardId, targetVersion);
+    if (!rev) throw new MailError('NOT_FOUND');
+    const nextVersion = expectedVersion + 1;
+    db.prepare(
+      `UPDATE mail_knowledge_card
+       SET kind = ?, title = ?, summary = ?, tags_json = ?, status = 'draft', version = ?, updated_at = ?
+       WHERE account_id = ? AND card_id = ? AND version = ?`,
+    ).run(rev.kind, rev.title, rev.summary, rev.tags_json, nextVersion, nowIso, accountId, cardId, expectedVersion);
+    recordKnowledgeRevision(db, {
+      accountId,
+      cardId,
+      version: nextVersion,
+      kind: rev.kind,
+      title: rev.title,
+      summary: rev.summary,
+      tagsJson: rev.tags_json,
+      status: 'draft',
+      changeAction: 'restore',
+      createdAt: nowIso,
+    });
+    appendAuditEvent(db, {
+      at: nowIso,
+      accountId,
+      actorEvent: 'user',
+      action: 'knowledge.restore_revision',
+      outcome: 'ok',
     });
     return mapCardRow(db.prepare('SELECT * FROM mail_knowledge_card WHERE account_id = ? AND card_id = ?').get(accountId, cardId));
   });

@@ -21,13 +21,12 @@ import {
   MAX_REQUEST_BODY_BYTES,
 } from './http-utils.mjs';
 import { resolveIamIdentity, resolveLiveIamAccount } from './identity.mjs';
+import { handleAuthRoutes } from './routes/auth-routes.mjs';
 import { handleComposeSendRoutes } from './routes/compose-send-routes.mjs';
 import {
-  assertOnlyKeys,
   queryActiveDraftCount,
   queryCapsuleSummary,
   queryInboxUnreadCount,
-  readJsonBody,
   writeJson,
 } from './routes/helpers.mjs';
 import { handleMailboxRoutes } from './routes/mailbox-routes.mjs';
@@ -217,37 +216,9 @@ export function createMailApiHandler({
         });
       }
 
-      // 2. POST /auth/start
-      if (method === 'POST' && pathname === '/auth/start') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set(['revalidate']));
-        if (body.revalidate !== undefined && typeof body.revalidate !== 'boolean') {
-          throw new MailError('INVALID_INPUT', { details: { field: 'revalidate' } });
-        }
-        const availability = await checkAvailability();
-        if (!availability.reachable) {
-          throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: availability.reason } });
-        }
-        const current = authController.getAuthSnapshot(identity);
-        if (current.state === 'connected' && body.revalidate !== true) {
-          return writeJson(res, 200, { auth: current });
-        }
-        if (current.state === 'unavailable' && current.reason !== 'account-mismatch') {
-          throw new MailError('MAIL_NOT_BOUND', { details: { reason: current.reason } });
-        }
-        const next = await authController.startLogin(identity, { revalidate: body.revalidate === true });
-        if (next.state === 'unavailable') {
-          throw new MailError('MAIL_NOT_BOUND', { details: { reason: next.reason } });
-        }
-        return writeJson(res, next.state === 'connected' ? 200 : 202, { auth: next });
-      }
-
-      // 3. POST /auth/cancel
-      if (method === 'POST' && pathname === '/auth/cancel') {
-        const body = await readJsonBody(req);
-        assertOnlyKeys(body, new Set());
-        const next = await authController.cancelLogin(identity);
-        return writeJson(res, 200, { auth: next });
+      // 2. Auth lifecycle routes (/auth/start, /auth/cancel, /auth/disconnect)
+      if (await handleAuthRoutes({ req, res, method, pathname, identity, authController, checkAvailability })) {
+        return undefined;
       }
 
       // Remaining endpoints require a bound & connected account, or an active local binding

@@ -100,6 +100,16 @@ function buildAuthRequiredResult({ auth, identity, webmailHost }) {
 
 function authMetaOf(value) {
   if (!value || value.ok !== false) return null;
+  if (value.code === 'DLP_CONFIRM_REQUIRED') {
+    return {
+      kind: 'mail-dlp-confirm',
+      code: 'DLP_CONFIRM_REQUIRED',
+      message: String(value.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台确认后再交接分析。'),
+      messageId: value.messageId ? String(value.messageId) : '',
+      folderId: value.folderId ? String(value.folderId) : '',
+      subject: value.subject ? String(value.subject) : '',
+    };
+  }
   if (value.status === 'needs_user_action') {
     return {
       kind: 'mail-auth-required',
@@ -116,6 +126,32 @@ function authMetaOf(value) {
     code: String(value.code ?? 'MAIL_ERROR'),
     message: String(value.message ?? '操作未完成'),
   };
+}
+
+function normalizeBriefingSignals(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (!raw || typeof raw !== 'object') return [];
+  return [
+    { key: 'risk_count', label: '风险提示', count: Number(raw.risk_count ?? 0) },
+    { key: 'action_create_count', label: '建议新建', count: Number(raw.action_create_count ?? 0) },
+    { key: 'action_relate_count', label: '关联既有', count: Number(raw.action_relate_count ?? 0) },
+    { key: 'action_suggest_count', label: '待评估', count: Number(raw.action_suggest_count ?? 0) },
+    { key: 'gap_count', label: '待补信息', count: Number(raw.gap_count ?? 0) },
+  ].filter((item) => item.count > 0);
+}
+
+function countOverdueTodos(items, nowMs = Date.now()) {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  const d = new Date(nowMs);
+  const todayYmd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return items.filter((item) => (
+    item
+    && item.status !== 'done'
+    && item.status !== 'dismissed'
+    && typeof item.dueDate === 'string'
+    && /^\d{4}-\d{2}-\d{2}/.test(item.dueDate)
+    && item.dueDate.slice(0, 10) < todayYmd
+  )).length;
 }
 
 function queryQuickCounts(db, accountId, nowIso, nowMs) {
@@ -222,6 +258,13 @@ export function buildMailTools({
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-today',
           counts: value.counts,
+          viewCounts: value.viewCounts && typeof value.viewCounts === 'object'
+            ? {
+                today: Number(value.viewCounts.today ?? 0),
+                waiting: Number(value.viewCounts.waiting ?? 0),
+                following: Number(value.viewCounts.following ?? 0),
+              }
+            : null,
           headline: String(value.briefingSummary?.headline ?? ''),
           items: (value.focusMessages ?? []).slice(0, PREVIEW_LIMIT).map((m) => ({
             id: m.id,
@@ -232,6 +275,14 @@ export function buildMailTools({
             receivedAt: m.receivedAt,
             replied: m.replied === true,
           })),
+          outstandingCommitments: Array.isArray(value.outstandingCommitments)
+            ? value.outstandingCommitments.slice(0, PREVIEW_LIMIT).map((c) => ({
+                id: c.id,
+                title: c.title,
+                deadlineDate: c.deadlineDate ?? null,
+                reminderTier: c.reminderTier ?? null,
+              }))
+            : [],
         },
       },
       async execute() {
@@ -357,6 +408,20 @@ export function buildMailTools({
           bodyHydrated: value.bodyHydrated === true,
           snippetOnly: value.snippetOnly === true,
           attachmentCount: Array.isArray(value.attachments) ? value.attachments.length : 0,
+          attachments: Array.isArray(value.attachments)
+            ? value.attachments.slice(0, PREVIEW_LIMIT).map((att) => ({
+                name: String(att?.name ?? att?.filename ?? ''),
+                sizeBytes: Number(att?.sizeBytes ?? att?.size ?? 0),
+                isInline: att?.isInline === true,
+              })).filter((att) => att.name)
+            : [],
+          briefingInsight: value.briefingInsight && typeof value.briefingInsight === 'object'
+            ? {
+                level: value.briefingInsight.level ? String(value.briefingInsight.level) : null,
+                risk: value.briefingInsight.risk ? String(value.briefingInsight.risk) : '',
+                summary: value.briefingInsight.summary ? String(value.briefingInsight.summary) : '',
+              }
+            : null,
           senderDomain: value.senderDomain ?? null,
           recallStatus: value.recallStatus ?? null,
           entities: Array.isArray(value.entities) ? value.entities.slice(0, PREVIEW_LIMIT) : [],
@@ -463,12 +528,17 @@ export function buildMailTools({
             ok: false,
             status: egress.code === 'DLP_CONFIRM_REQUIRED' ? 'needs_user_action' : 'blocked',
             code: egress.code,
+            ...(egress.code === 'DLP_CONFIRM_REQUIRED' ? {
+              messageId,
+              folderId: anchorRow.folder_id ?? '',
+              subject: entries[0]?.subject ?? '',
+            } : {}),
             message: egress.code === 'DLP_CONFIRM_REQUIRED'
               ? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台确认后再交接分析。'
               : egress.code === 'DLP_BLOCKED'
                 ? '邮件正文命中内容安全阻断规则，已拒绝返回给模型。'
                 : egress.code === 'SAFETY_UNAVAILABLE'
-                  ? '内容安全策略暂不可用，已按 fail-closed 策略拒绝返回邮件正文。'
+                  ? '内容安全策略暂不可用，已拒绝返回邮件正文。'
                   : '仅允许读取已判定正常的邮件内容。',
           };
         }
@@ -533,9 +603,10 @@ export function buildMailTools({
           headline: String(value.headline ?? ''),
           emptyWindow: value.emptyWindow === true,
           persistedRunId: value.persistedRunId ? String(value.persistedRunId) : null,
+          reportDate: value.reportDate ? String(value.reportDate) : null,
           batchSeq: value.batchSeq ? Number(value.batchSeq) : null,
           counts: value.counts,
-          signals: value.signals,
+          signals: normalizeBriefingSignals(value.signals),
           promotedRiskCount: (value.promotedP2Risks ?? []).length,
           topActions: (value.actions ?? []).slice(0, PREVIEW_LIMIT).map((a) => ({
             messageId: a.messageId,
@@ -594,6 +665,7 @@ export function buildMailTools({
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-todos',
           total: (value.items ?? []).length,
+          overdueCount: countOverdueTodos(value.items, clock()),
           items: (value.items ?? []).slice(0, PREVIEW_LIMIT).map((t) => ({
             id: t.id,
             title: t.title,
@@ -642,6 +714,14 @@ export function buildMailTools({
             kind: c.kind,
             tags: c.tags,
           })),
+          ...(Array.isArray(value.templates)
+            ? {
+                templates: value.templates.slice(0, 6).map((tpl) => ({
+                  id: String(tpl.id ?? ''),
+                  name: String(tpl.name ?? ''),
+                })),
+              }
+            : {}),
         },
       },
       async execute(args) {

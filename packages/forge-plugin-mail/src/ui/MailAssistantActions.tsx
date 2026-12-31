@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { IconBookmark, IconEdit } from './icons.tsx';
+import { IconBookmark, IconReply } from './icons.tsx';
 import {
   resolveMailAccess,
   selectLinkedContext,
@@ -76,6 +76,11 @@ export function MailAssistantActions({
       prefillSource: 'assistant',
       prefillNonce: Date.now(),
     }, sessionId);
+    store.setHandoffGuidance?.({
+      text: '已同步建议回复至右侧伴读草稿 · 发信仍需人工确认',
+      messageId: targetMessageId,
+      ...(targetFolderId ? { folderId: targetFolderId } : {}),
+    }, sessionId);
     store.announce('已同步建议回复至右侧伴读草稿 · 发信仍需人工确认');
   };
 
@@ -111,7 +116,7 @@ export function MailAssistantActions({
         className="fmail-assistant-action-btn"
         onClick={handlePrefillReply}
       >
-        <IconEdit size={12} />
+        <IconReply size={12} />
         <span>写入回复草稿</span>
       </button>
       <button

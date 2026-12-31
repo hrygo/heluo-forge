@@ -83,10 +83,16 @@ function settingsSaveError(code: string, details?: Record<string, unknown>): str
   return '保存设置失败，请稍后重试。';
 }
 
-function connectionPill(authState: string | undefined, iamDenied: boolean): { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' } {
-  if (iamDenied) return { label: '需登录账号', tone: 'warn' };
+function connectionPill(
+  authState: string | undefined,
+  authReason: string | undefined,
+  iamDenied: boolean,
+): { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' } {
+  if (iamDenied) return { label: '需登录账号', tone: 'error' };
   if (authState === 'connected') return { label: '已连接', tone: 'ok' };
   if (authState === 'authorizing') return { label: '验证中', tone: 'warn' };
+  if (authReason === 'session-expired') return { label: '已过期', tone: 'warn' };
+  if (authReason === 'account-mismatch') return { label: '归属不一致', tone: 'error' };
   if (authState === 'needs-login') return { label: '待连接', tone: 'warn' };
   if (authState === 'unavailable') return { label: '暂不可用', tone: 'error' };
   return { label: '检查中', tone: 'idle' };
@@ -122,18 +128,22 @@ export function Settings({ store }: SettingsProps) {
   });
   const [newName, setNewName] = React.useState('');
   const [newEmail, setNewEmail] = React.useState('');
-  const inlineConfirm = useInlineConfirm<'reset_protected' | 'clear_trusted' | 'clear_cache'>(6000);
+  const inlineConfirm = useInlineConfirm<'reset_protected' | 'clear_trusted' | 'clear_cache' | 'disconnect'>(6000);
+  const [protectedInput, setProtectedInput] = React.useState('');
+  const [protectedInputError, setProtectedInputError] = React.useState('');
+  const protectedDirtyRef = React.useRef(false);
   const [pendingDeleteBinding, setPendingDeleteBinding] = React.useState<string | null>(null);
   const [showCustomUndoMs, setShowCustomUndoMs] = React.useState(false);
   const [showCustomSyncSec, setShowCustomSyncSec] = React.useState(false);
   const [showCustomOabSec, setShowCustomOabSec] = React.useState(false);
-  const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache'; text: string; tone: 'ok' | 'error' } | null>(null);
+  const [legacyGuideOpen, setLegacyGuideOpen] = React.useState(false);
+  const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache' | 'disconnect'; text: string; tone: 'ok' | 'error' } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
   const mountedRef = React.useRef(true);
 
-  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle', section?: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache') => {
+  const showNotice = React.useCallback((message: string, tone: 'idle' | 'ok' | 'error' = 'idle', section?: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache' | 'disconnect') => {
     setNotice(message);
     setNoticeTone(tone);
     if (section && (tone === 'ok' || tone === 'error')) {
@@ -188,9 +198,9 @@ export function Settings({ store }: SettingsProps) {
       setSavedSettings(null);
       setDomainsText('');
       setBindings([]);
-      setCacheStats(null);
       setProtectedList({ status: 'ready', version: 1, recipientsText: '', savedRecipientsText: '', available: true });
       setCardNotice(null);
+      setCacheStats(null);
       return undefined;
     }
     let cancelled = false;
@@ -218,7 +228,7 @@ export function Settings({ store }: SettingsProps) {
         }
       }
       if (bRes.ok) setBindings(bRes.data.bindings);
-      if (pRes.ok) {
+      if (pRes.ok && !protectedDirtyRef.current) {
         const text = (pRes.data.recipients ?? []).join('\n');
         setProtectedList({
           status: pRes.data.status,
@@ -232,10 +242,10 @@ export function Settings({ store }: SettingsProps) {
     return () => {
       cancelled = true;
     };
-  }, [accountId, connected, store]);
+  }, [accountId, connected, snap.iamDenied, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
-  const pill = connectionPill(auth?.state, snap.iamDenied);
+  const pill = connectionPill(auth?.state, auth?.reason, snap.iamDenied);
   const dirty = settingsDirty(settings, savedSettings);
   const syncNum = Number(settings.syncIntervalSec);
   const oabNum = Number(settings.oabSyncIntervalSec);
@@ -253,6 +263,43 @@ export function Settings({ store }: SettingsProps) {
     [parsedProtectedLines],
   );
   const protectedDirty = protectedList.recipientsText !== protectedList.savedRecipientsText;
+  protectedDirtyRef.current = protectedDirty;
+
+  function addProtectedRecipient() {
+    const tokens = protectedInput.split(/[\n,;，；\s]+/u).map((item) => item.trim().toLowerCase()).filter(Boolean);
+    if (tokens.length === 0) return;
+    const bad = tokens.filter((t) => !EMAIL_RE.test(t));
+    if (bad.length > 0) {
+      setProtectedInputError(`邮箱格式不正确：${bad[0]}`);
+      return;
+    }
+    const merged = [...new Set([...parsedProtectedLines.map((e) => e.toLowerCase()), ...tokens])];
+    setProtectedList((p) => ({ ...p, recipientsText: merged.join('\n') }));
+    setProtectedInput('');
+    setProtectedInputError('');
+  }
+
+  function removeProtectedRecipient(email: string) {
+    const next = parsedProtectedLines.filter((item) => item.toLowerCase() !== email.toLowerCase());
+    setProtectedList((p) => ({ ...p, recipientsText: next.join('\n') }));
+  }
+
+  function disconnectMailbox() {
+    return runMutation(async () => {
+      const res = await store.apiFetch<{ ok: boolean; disconnected: boolean }>('/auth/disconnect', {
+        method: 'POST',
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (!mountedRef.current) return;
+      inlineConfirm.disarm();
+      if (res.ok) {
+        showNotice('已断开企业邮箱并清空本机数据', 'ok', 'disconnect');
+        await store.refreshBootstrap();
+      } else {
+        showNotice('断开邮箱失败，请稍后重试', 'error', 'disconnect');
+      }
+    });
+  }
   const lastVerifiedLabel = auth?.lastVerifiedAt && !Number.isNaN(Date.parse(auth.lastVerifiedAt))
     ? new Date(auth.lastVerifiedAt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
     : '尚未验证';
@@ -421,14 +468,31 @@ export function Settings({ store }: SettingsProps) {
     <div className="fmail-settings" data-fui-scope="">
       <h2 className="fmail-settings-page-title">
         <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
-        <span>小原邮件</span>
+        <span>小原邮件设置</span>
       </h2>
       {snap.bootstrap?.legacyConflict?.detected === true ? (
         <div className="fmail-legacy-banner" role="status" data-testid="fmail-settings-legacy-conflict">
-          <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
-            重新检测
-          </button>
+          <div className="fmail-settings-label-col">
+            <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
+            {legacyGuideOpen ? (
+              <span className="fmail-settings-hint">
+                步骤：打开宿主「设置 → 扩展与插件」，找到旧版外部邮件扩展并切换为停用，然后点击右侧「重新检测」。
+              </span>
+            ) : null}
+          </div>
+          <div className="fmail-settings-actions">
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              aria-expanded={legacyGuideOpen}
+              onClick={() => setLegacyGuideOpen((prev) => !prev)}
+            >
+              {legacyGuideOpen ? '收起指引' : '停用指引'}
+            </button>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+              重新检测
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -710,7 +774,7 @@ export function Settings({ store }: SettingsProps) {
               <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>受保护收件人</span></h3>
               <span className="fmail-badge">{parsedProtectedLines.length} 人</span>
             </div>
-            <p className="fmail-settings-hint">每行一个邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
+            <p className="fmail-settings-hint">添加受保护邮箱地址。向名单中地址发送邮件前会要求再次确认。</p>
             {!protectedList.available ? (
               <div className="fmail-danger-note">
                 当前受保护收件人策略不可用，发送已被阻止。
@@ -730,15 +794,57 @@ export function Settings({ store }: SettingsProps) {
                 )}
               </div>
             ) : null}
-            <textarea
-              className="fmail-input"
-              rows={4}
-              aria-label="受保护收件人邮箱列表"
-              aria-invalid={invalidProtectedEmails.length > 0 || undefined}
-              value={protectedList.recipientsText}
-              disabled={!protectedList.available}
-              onChange={(e) => setProtectedList((p) => ({ ...p, recipientsText: e.target.value }))}
-            />
+            <div className="fmail-protected-chips" data-testid="fmail-protected-chip-editor">
+              {parsedProtectedLines.map((email) => (
+                <span key={email} className="fmail-protected-chip">
+                  <span>{email}</span>
+                  <button
+                    type="button"
+                    className="fmail-protected-chip-remove"
+                    aria-label={`移除受保护收件人 ${email}`}
+                    disabled={!protectedList.available}
+                    onClick={() => removeProtectedRecipient(email)}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              {parsedProtectedLines.length === 0 ? (
+                <span className="fmail-settings-hint">暂无受保护收件人</span>
+              ) : null}
+            </div>
+            <div className="fmail-protected-chip-form">
+              <input
+                type="email"
+                className="fmail-input"
+                aria-label="受保护收件人邮箱列表"
+                placeholder="输入邮箱地址后回车或点击添加"
+                value={protectedInput}
+                disabled={!protectedList.available}
+                aria-invalid={Boolean(protectedInputError) || invalidProtectedEmails.length > 0 || undefined}
+                onChange={(e) => {
+                  setProtectedInput(e.target.value);
+                  if (protectedInputError) setProtectedInputError('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addProtectedRecipient();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="fmail-btn"
+                disabled={!protectedList.available || !protectedInput.trim()}
+                onClick={addProtectedRecipient}
+              >
+                添加
+              </button>
+            </div>
+            {protectedInputError ? (
+              <div className="fmail-danger-note" role="alert">{protectedInputError}</div>
+            ) : null}
             {invalidProtectedEmails.length > 0 ? (
               <div className="fmail-danger-note" role="alert">
                 格式异常：{invalidProtectedEmails.slice(0, 3).join('、')}
@@ -885,7 +991,10 @@ export function Settings({ store }: SettingsProps) {
               </div>
             ) : null}
           </section>
+        </>
+      ) : null}
 
+      {connected && !snap.iamDenied ? (
           <section className="fmail-settings-card" aria-label="本地附件空间">
             {(() => {
               const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
@@ -981,7 +1090,10 @@ export function Settings({ store }: SettingsProps) {
               </div>
             ) : null}
           </section>
+      ) : null}
 
+      {connected ? (
+        <>
           <section className="fmail-settings-card" aria-label="规则与模板管理">
             <div className="fmail-settings-card-head">
               <div className="fmail-settings-label-col">
@@ -1044,6 +1156,68 @@ export function Settings({ store }: SettingsProps) {
           上方快捷键已纳入宿主统一管理并可按设备改键，保留全局 ⌘K 与 ⌘B 不被覆盖。
         </span>
       </section>
+
+      <section className="fmail-settings-card" aria-label="停用指引" data-testid="fmail-settings-disable-guide">
+        <div className="fmail-settings-card-head">
+          <div className="fmail-settings-label-col">
+            <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>停用指引</span></h3>
+            <span className="fmail-settings-hint">
+              如需暂时停止使用，可在扩展管理中关闭「小原邮件」。停用不会影响企业邮箱服务器上的原始邮件与文件夹，重新启用后即可恢复。
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {!snap.iamDenied && (connected || access.isLocalReadOnly || auth?.reason === 'account-mismatch') ? (
+        <section className="fmail-settings-card fmail-settings-danger-card" aria-label="断开并清空" data-testid="fmail-settings-disconnect-card">
+          <div className="fmail-settings-card-head">
+            <div className="fmail-settings-label-col">
+              <h3 className="fmail-settings-card-title"><IconShieldCheck size={15} /><span>断开并清空</span></h3>
+              <span className="fmail-settings-hint">
+                清除本机保存的邮箱会话、邮件缓存、草稿与本地附件文件；企业邮箱服务器上的邮件不受影响。
+              </span>
+            </div>
+            {inlineConfirm.isArmed('disconnect') ? (
+              <div className="fmail-settings-actions">
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  data-variant="danger"
+                  disabled={busy}
+                  data-testid="fmail-settings-disconnect-confirm"
+                  onClick={() => void disconnectMailbox()}
+                >
+                  确认断开并清空
+                </button>
+                <button
+                  type="button"
+                  className="fmail-btn fmail-btn-compact"
+                  disabled={busy}
+                  onClick={() => inlineConfirm.disarm()}
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact"
+                data-variant="danger"
+                disabled={busy}
+                data-testid="fmail-settings-disconnect-btn"
+                onClick={() => inlineConfirm.arm('disconnect')}
+              >
+                断开并清空
+              </button>
+            )}
+          </div>
+          {cardNotice?.section === 'disconnect' ? (
+            <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+              {cardNotice.text}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       <details className="fmail-diag-drawer">
         <summary className="fmail-diag-summary"><IconActivity size={14} /><span>环境诊断</span></summary>

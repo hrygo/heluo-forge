@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { IconAlertTriangle, IconInfo, IconLock, IconMail, IconShieldCheck, IconWifiOff, IconXCircle } from './icons.tsx';
+import { IconAlertTriangle, IconInfo, IconLock, IconMail, IconShieldCheck, IconWifiOff, IconXCircle, TrustVerifyIllustration } from './icons.tsx';
 import { authCopyFor, type AuthSnapshot } from './types.ts';
 
 export interface ConnectCardProps {
@@ -17,7 +17,7 @@ export interface ConnectCardProps {
 type StatusTone = 'neutral' | 'info' | 'warn' | 'danger';
 
 function resolveStatusTone(auth: AuthSnapshot | null, iamDenied: boolean): StatusTone {
-  if (iamDenied) return 'neutral';
+  if (iamDenied) return 'danger';
   if (!auth) return 'neutral';
   if (auth.state === 'authorizing') return 'info';
   if (auth.state === 'needs-login') {
@@ -240,6 +240,16 @@ export function ConnectCard({
                 copy.actionLabel
               )}
             </button>
+          ) : copy.mode === 'iam' && copy.actionLabel ? (
+            <button
+              type="button"
+              className="fmail-btn fmail-auth-cta"
+              disabled
+              aria-disabled="true"
+              data-testid="fmail-auth-iam-blocked-btn"
+            >
+              {copy.actionLabel}
+            </button>
           ) : copy.mode === 'refresh' && copy.actionLabel ? (
             <button type="button" className="fmail-btn fmail-auth-cta" onClick={onRefresh}>
               {copy.actionLabel}
@@ -253,6 +263,7 @@ export function ConnectCard({
 
         {showTrustFooter && !isAuthorizing ? (
           <footer className="fmail-auth-trust" aria-label="安全说明">
+            <TrustVerifyIllustration size={28} className="fmail-auth-trust-spot" />
             <div className="fmail-auth-trust-row">
               <span className="fmail-auth-trust-icon">
                 <IconShieldCheck size={14} />

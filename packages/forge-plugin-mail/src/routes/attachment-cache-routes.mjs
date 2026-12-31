@@ -7,6 +7,7 @@
  */
 import {
   buildDocumentPreview,
+  decodeTextWithFallback,
   DocumentPreviewError,
 } from '../domain/attachment-document-preview.mjs';
 import {
@@ -314,6 +315,79 @@ export async function handleAttachmentCacheRoutes({
     const meta = sanitizeAttachmentList(safeJsonArray(row.attachments_json)).find((a) => a.id === attachmentId);
     if (!meta) throw new MailError('NOT_FOUND');
     const classification = classifyAttachmentPreview(meta);
+    if (classification.kind === 'text' && classification.truncated) {
+      const opened = await attachmentStore.acquireReadStream({
+        accountId,
+        messageId,
+        attachmentId,
+        priority: 'high',
+        localOnly,
+      });
+      const chunks = [];
+      let collected = 0;
+      try {
+        for await (const chunk of opened.stream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const remaining = MAX_TEXT_PREVIEW_BYTES - collected;
+          if (remaining <= 0) break;
+          if (buf.byteLength >= remaining) {
+            chunks.push(buf.subarray(0, remaining));
+            collected += remaining;
+            opened.stream.destroy?.();
+            break;
+          }
+          chunks.push(buf);
+          collected += buf.byteLength;
+        }
+      } finally {
+        opened.stream.destroy?.();
+        opened.release();
+      }
+      let prefixBuf = Buffer.concat(chunks, collected);
+      // Avoid bisecting a trailing multi-byte UTF-8 sequence at the 2 MB byte boundary.
+      if (prefixBuf.byteLength > 0 && prefixBuf.byteLength >= MAX_TEXT_PREVIEW_BYTES) {
+        let trim = 0;
+        let idx = prefixBuf.byteLength - 1;
+        while (idx >= 0 && trim < 3 && (prefixBuf[idx] & 0b1100_0000) === 0b1000_0000) {
+          trim += 1;
+          idx -= 1;
+        }
+        if (idx >= 0) {
+          const lead = prefixBuf[idx];
+          const expected = (lead & 0b1110_0000) === 0b1100_0000
+            ? 2
+            : (lead & 0b1111_0000) === 0b1110_0000
+              ? 3
+              : (lead & 0b1111_1000) === 0b1111_0000
+                ? 4
+                : 1;
+          if (expected > 1 && trim + 1 < expected) {
+            prefixBuf = prefixBuf.subarray(0, idx);
+          }
+        }
+      }
+      const text = decodeTextWithFallback(prefixBuf);
+      appendAuditEvent(db, {
+        at: toIsoUtc(clock()),
+        accountId,
+        actorEvent: 'user',
+        action: 'attachment.preview',
+        outcome: 'ok',
+        count: prefixBuf.byteLength,
+      });
+      writeJson(res, 200, {
+        preview: {
+          kind: 'text',
+          text,
+          truncated: true,
+          totalBytes: opened.byteSize,
+        },
+        fileName: meta.fileName,
+        mimeType: opened.mimeType,
+        byteSize: opened.byteSize,
+      });
+      return true;
+    }
     const structuredKinds = new Set(['docx', 'xlsx', 'pptx', 'csv', 'markdown']);
     if (!classification.previewable || !structuredKinds.has(classification.kind)) {
       const reason = classification.reason === 'too_large_for_preview' || classification.reason === 'exceeds_download_limit'

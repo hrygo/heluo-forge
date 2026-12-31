@@ -49,7 +49,7 @@ test('M10-01: creates exact 30 STRICT tables, 24 indexes, optional FTS5 table, a
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 10);
+    assert.equal(SCHEMA_VERSION, 11);
 
     const msgCols = new Set(db.prepare('PRAGMA table_info(mail_message)').all().map((c) => String(c.name)));
     assert.ok(msgCols.has('remote_deleted_at'), 'mail_message must include remote_deleted_at');
@@ -82,7 +82,7 @@ test('M10-01: creates exact 30 STRICT tables, 24 indexes, optional FTS5 table, a
 test('M10-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '11' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '12' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -121,7 +121,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 10);
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
     const row = db.prepare(
       'SELECT subject, has_attachment, attachments_json, remote_deleted_at FROM mail_message WHERE message_id = ?',
     ).get('m_v1');
@@ -136,7 +136,7 @@ test('Stage 1.x migration v1 -> v2 preserves existing rows and enforces attachme
     assert.throws(() => {
       db.prepare("UPDATE mail_message SET attachments_json = 'invalid-json' WHERE message_id = 'm_v1'").run();
     });
-    assert.equal(migrateDatabase(db), 10);
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
   } finally {
     closeMailDatabase(db);
   }
@@ -247,8 +247,8 @@ test('migration v8 -> v9 adds remote_deleted_at and idx_mail_message_unhydrated 
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 10);
-    assert.equal(migrateDatabase(db), 10);
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
     const row = db.prepare('SELECT subject, remote_deleted_at FROM mail_message WHERE message_id = ?').get('m_v8');
     assert.equal(row.subject, 'v8 kept row');
     assert.equal(row.remote_deleted_at, null);
@@ -286,8 +286,8 @@ test('migration v9 -> v10 creates mail_knowledge_revision, backfills existing ca
        )`,
     ).run();
 
-    assert.equal(migrateDatabase(db), 10);
-    assert.equal(migrateDatabase(db), 10);
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
+    assert.equal(migrateDatabase(db), SCHEMA_VERSION);
 
     const revs = db.prepare(
       'SELECT version, kind, title, summary, tags_json, status, change_action FROM mail_knowledge_revision WHERE account_id = ? AND card_id = ?',
@@ -313,6 +313,35 @@ test('migration v9 -> v10 creates mail_knowledge_revision, backfills existing ca
     purgeAccountData(db, 'acc_v9');
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_knowledge_revision WHERE account_id = 'acc_v9'").get().c, 0);
     assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_knowledge_card WHERE account_id = 'acc_v9'").get().c, 0);
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('migration v10 -> v11 adds substeps_json column idempotently with json_valid CHECK', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_v11',
+      employeeScope: 'iss:v11',
+      mailboxEmail: addr('v11'),
+      nowIso: '2026-12-30T00:00:00.000Z',
+    });
+    db.prepare("UPDATE mail_meta SET value = '10' WHERE key = 'schema_version'").run();
+    db.prepare(
+      `INSERT INTO mail_todo (
+         todo_id, account_id, message_id, title, status, priority, provenance, version, created_at, updated_at
+       ) VALUES (
+         'td_v10', 'acc_v11', NULL, '存量待办', 'open', 'normal', 'manual', 1, '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z'
+       )`,
+    ).run();
+    assert.equal(migrateDatabase(db), 11);
+    assert.equal(migrateDatabase(db), 11);
+    const row = db.prepare("SELECT substeps_json FROM mail_todo WHERE todo_id = 'td_v10'").get();
+    assert.equal(row.substeps_json, '[]');
+    assert.throws(() => {
+      db.prepare("UPDATE mail_todo SET substeps_json = 'not-json' WHERE todo_id = 'td_v10'").run();
+    });
   } finally {
     closeMailDatabase(db);
   }

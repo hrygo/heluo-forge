@@ -47,6 +47,45 @@ function normalizeWaitingOn(raw) {
   return raw.trim().slice(0, 120);
 }
 
+function normalizeSubsteps(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 20) {
+    throw new MailError('INVALID_INPUT', { details: { field: 'substeps' } });
+  }
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') {
+      throw new MailError('INVALID_INPUT', { details: { field: 'substeps' } });
+    }
+    const text = typeof item.text === 'string' ? item.text.trim().slice(0, 200) : '';
+    if (!text) continue;
+    const rawId = typeof item.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 64) : `step_${randomUUID().slice(0, 8)}`;
+    const id = seen.has(rawId) ? `step_${randomUUID().slice(0, 8)}` : rawId;
+    seen.add(id);
+    out.push({ id, text, done: item.done === true });
+  }
+  return out;
+}
+
+function parseSubstepsJson(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed
+          .filter((item) => item && typeof item === 'object' && typeof item.text === 'string' && item.text.trim())
+          .map((item) => ({
+            id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `step_${String(item.text).length}`,
+            text: item.text.trim().slice(0, 200),
+            done: item.done === true,
+          }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 function mapTodoRow(row) {
   return {
     id: row.todo_id,
@@ -62,6 +101,7 @@ function mapTodoRow(row) {
     waitingSince: row.waiting_since ?? null,
     plannedFor: row.planned_for ?? null,
     snoozedUntil: row.snoozed_until ?? null,
+    substeps: parseSubstepsJson(row.substeps_json),
     provenance: row.provenance,
     version: Number(row.version),
     createdAt: row.created_at,
@@ -69,10 +109,34 @@ function mapTodoRow(row) {
   };
 }
 
-export function listTodos(db, { accountId, status = null, limit = 100 } = {}) {
+export function countTodosByStatus(db, accountId) {
+  const row = db.prepare(
+    `SELECT
+       SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_cnt,
+       SUM(CASE WHEN status = 'open' AND lifecycle_bucket = 'waiting' THEN 1 ELSE 0 END) AS waiting_cnt,
+       SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done_cnt,
+       SUM(CASE WHEN status = 'dismissed' THEN 1 ELSE 0 END) AS dismissed_cnt,
+       COUNT(*) AS all_cnt
+     FROM mail_todo
+     WHERE account_id = ?`,
+  ).get(accountId);
+  return {
+    open: Number(row?.open_cnt ?? 0),
+    waiting: Number(row?.waiting_cnt ?? 0),
+    done: Number(row?.done_cnt ?? 0),
+    dismissed: Number(row?.dismissed_cnt ?? 0),
+    all: Number(row?.all_cnt ?? 0),
+  };
+}
+
+export function listTodos(db, { accountId, status = null, messageId = null, limit = 100 } = {}) {
   const safeLimit = Math.min(200, Math.max(1, Math.trunc(Number(limit) || 100)));
   const params = [accountId];
   let where = 't.account_id = ?';
+  if (messageId) {
+    where += ' AND t.message_id = ?';
+    params.push(String(messageId).trim());
+  }
   if (status && status !== 'all') {
     if (!VALID_LIST_FILTERS.has(status)) throw new MailError('INVALID_INPUT', { details: { field: 'status' } });
     if (status === 'waiting') {
@@ -109,6 +173,7 @@ export function createTodo(db, {
   waitingOn = '',
   plannedFor = null,
   snoozedUntil = null,
+  substeps = undefined,
   provenance = 'manual',
   clock = () => Date.now(),
 }) {
@@ -119,6 +184,7 @@ export function createTodo(db, {
   const normalizedDue = normalizeOptionalDate(dueDate, 'dueDate');
   const normalizedPlanned = normalizeOptionalDate(plannedFor, 'plannedFor');
   const normalizedSnoozed = normalizeSnoozedUntil(snoozedUntil);
+  const normalizedSubsteps = normalizeSubsteps(substeps);
   const cleanWaitingOn = normalizeWaitingOn(waitingOn);
   const bucket = lifecycleBucket !== undefined
     ? lifecycleBucket
@@ -143,12 +209,12 @@ export function createTodo(db, {
       `INSERT INTO mail_todo (
          todo_id, account_id, message_id, title, status, priority, due_date,
          lifecycle_bucket, waiting_on, waiting_since, planned_for, snoozed_until,
-         provenance, version, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+         substeps_json, provenance, version, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     ).run(
       todoId, accountId, normalizedMsgId, cleanTitle, priority, normalizedDue,
       bucket, cleanWaitingOn, waitingSince, normalizedPlanned, normalizedSnoozed,
-      provenance, nowIso, nowIso,
+      JSON.stringify(normalizedSubsteps), provenance, nowIso, nowIso,
     );
 
     appendAuditEvent(db, {
@@ -193,6 +259,9 @@ export function updateTodo(db, { accountId, todoId, expectedVersion, patch, cloc
     const dueDate = patch.dueDate !== undefined ? normalizeOptionalDate(patch.dueDate, 'dueDate') : existing.due_date;
     const plannedFor = patch.plannedFor !== undefined ? normalizeOptionalDate(patch.plannedFor, 'plannedFor') : (existing.planned_for ?? null);
     const snoozedUntil = patch.snoozedUntil !== undefined ? normalizeSnoozedUntil(patch.snoozedUntil) : (existing.snoozed_until ?? null);
+    const substepsJson = patch.substeps !== undefined
+      ? JSON.stringify(normalizeSubsteps(patch.substeps))
+      : (existing.substeps_json ?? '[]');
     const waitingOn = patch.waitingOn !== undefined ? normalizeWaitingOn(patch.waitingOn) : (existing.waiting_on ?? '');
     let lifecycleBucket = patch.lifecycleBucket !== undefined
       ? patch.lifecycleBucket
@@ -212,12 +281,12 @@ export function updateTodo(db, { accountId, todoId, expectedVersion, patch, cloc
       `UPDATE mail_todo
        SET title = ?, status = ?, priority = ?, due_date = ?,
            lifecycle_bucket = ?, waiting_on = ?, waiting_since = ?, planned_for = ?, snoozed_until = ?,
-           version = ?, updated_at = ?
+           substeps_json = ?, version = ?, updated_at = ?
        WHERE account_id = ? AND todo_id = ?`,
     ).run(
       title, status, priority, dueDate,
       lifecycleBucket, waitingOn, waitingSince, plannedFor, snoozedUntil,
-      nextVersion, nowIso, accountId, todoId,
+      substepsJson, nextVersion, nowIso, accountId, todoId,
     );
 
     appendAuditEvent(db, {

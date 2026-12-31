@@ -18,6 +18,7 @@ export interface ComposeTemplateGalleryProps {
   fromAddress?: string;
   store: MailSharedStore;
   onClose: () => void;
+  initialTemplateId?: string;
   onApply: (choice: {
     templateId: string;
     templateName: string;
@@ -40,6 +41,7 @@ export function ComposeTemplateGallery({
   fromAddress = '',
   store,
   onClose,
+  initialTemplateId = '',
   onApply,
   onManageTemplates,
 }: ComposeTemplateGalleryProps) {
@@ -58,6 +60,7 @@ export function ComposeTemplateGallery({
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
   const closeRef = React.useRef<HTMLButtonElement | null>(null);
   const reqSeqRef = React.useRef(0);
+  const appliedInitialRef = React.useRef(false);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
   useModalFocus(open, dialogRef, closeRef, onClose);
@@ -73,11 +76,20 @@ export function ComposeTemplateGallery({
   }, [allTemplates, category]);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      appliedInitialRef.current = false;
+      return;
+    }
+    if (!appliedInitialRef.current && initialTemplateId && allTemplates.some((t) => t.id === initialTemplateId)) {
+      appliedInitialRef.current = true;
+      setCategory('all');
+      setSelectedId(initialTemplateId);
+      return;
+    }
     if (!selectedId || !allTemplates.some((t) => t.id === selectedId)) {
       setSelectedId(filtered[0]?.id ?? allTemplates[0]?.id ?? '');
     }
-  }, [allTemplates, filtered, open, selectedId]);
+  }, [allTemplates, filtered, initialTemplateId, open, selectedId]);
 
   React.useEffect(() => {
     if (!open || !selectedId) return undefined;

@@ -199,7 +199,8 @@
   color: var(--fmail-text-muted);
 }
 
-.fmail-root .fmail-kbd {
+.fmail-root .fmail-kbd,
+.fmail-settings .fmail-kbd {
   display: inline-block;
   padding: 2px 6px;
   border-radius: var(--fmail-radius-xs);
@@ -321,6 +322,7 @@
   background: var(--fmail-surface-subtle);
   color: var(--fmail-text);
   font: var(--fmail-font-ui);
+  font-variant-numeric: tabular-nums;
 }
 
 .fmail-root .fmail-job-copy {
@@ -378,7 +380,8 @@
   color: var(--fmail-danger-text);
 }
 
-.fmail-root .fmail-danger-note {
+.fmail-root .fmail-danger-note,
+.fmail-settings .fmail-danger-note {
   padding: 8px 10px;
   border-radius: var(--fmail-radius-md);
   border: var(--fmail-hairline) solid var(--fmail-danger-border);
@@ -407,7 +410,7 @@
 /* Native / fallback mail message context menu (F19) */
 .fmail-context-menu {
   position: fixed;
-  z-index: 900;
+  z-index: var(--fui-z-drawer-popover, 520);
   min-width: 196px;
   max-width: 260px;
   padding: 4px;
@@ -487,4 +490,74 @@
   .fmail-context-menu-item:hover {
     background: var(--dsw-alias-button-floating-hover);
   }
+}
+
+.fmail-root .fmail-lightbox-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.fmail-root .fmail-lightbox-tabs .fmail-workspace-tab[data-blocked="true"] {
+  color: var(--fmail-danger-text);
+}
+
+.fmail-root .fmail-lightbox-actions-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 20px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface);
+}
+
+.fmail-root .fmail-lightbox-actions-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.fmail-root .fmail-office-readonly-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--fmail-radius-sm);
+  border: var(--fmail-hairline) solid var(--fmail-success-border);
+  background: var(--fmail-success-bg);
+}
+
+.fmail-root .fmail-lightbox-policy-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 20px;
+  border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  background: var(--fmail-surface-recessed);
+  color: var(--fmail-text-muted);
+  font: var(--fmail-font-caption);
+}
+
+.fmail-root .fmail-job-reconcile-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--fmail-radius-sm);
+  border: var(--fmail-hairline) solid var(--fmail-warn-border);
+  background: var(--fmail-warn-bg);
+  color: var(--fmail-warn-text);
+  font: var(--fmail-font-meta-strong);
+  font-weight: 500;
 }

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { BriefingScheduleCard } from './BriefingScheduleCard.tsx';
-import { IconBriefing, IconSend, IconSparkles } from './icons.tsx';
+import { IconBriefing, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
@@ -449,13 +449,29 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       }
     }
     const text = summaryLines.join('\n');
-    const outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
-    const notice = outcome === 'draft'
-      ? '已填入主对话输入框（不自动发送）。'
-      : outcome === 'clipboard'
-        ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
-        : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
-    setHandoffFeedback({ outcome, text, notice });
+    const firstAction = data.actions[0];
+    let outcome: 'session' | 'draft' | 'clipboard' | 'unavailable' = 'unavailable';
+    if (typeof store.handoffToSession === 'function' && firstAction?.messageId) {
+      outcome = await store.handoffToSession({
+        prompt: text,
+        messageId: firstAction.messageId,
+        ...(firstAction.folderId ? { folderId: firstAction.folderId } : {}),
+        subject: data.headline || firstAction.title || '晨报摘要',
+        spamState: 'clean',
+        guidanceText: '已将晨报摘要填入对话草稿 · 请确认后发送',
+        mode: 'read',
+      });
+    } else {
+      outcome = await store.handoffToChatDraft?.(text) ?? 'unavailable';
+    }
+    const notice = outcome === 'session'
+      ? '已在新对话填入晨报摘要草稿（不自动发送）。'
+      : outcome === 'draft'
+        ? '已填入主对话输入框（不自动发送）。'
+        : outcome === 'clipboard'
+          ? '当前无法直接填入输入框，已复制晨报摘要到剪贴板，请前往主对话粘贴。'
+          : '当前无法直接填入主对话输入框，请复制下方摘要文本后前往主对话粘贴。';
+    setHandoffFeedback({ outcome: outcome === 'session' ? 'draft' : outcome, text, notice });
     store.announce(notice);
   };
 
@@ -472,7 +488,40 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const followingLoadCount = Math.max(0, plannedTodayTodos.length - overdueLoadCount - dueTodayLoadCount);
   const todayLoadCount = plannedTodayTodos.length;
   const capacityPct = Math.min(100, Math.round((todayLoadCount / 5) * 100));
-  const candidateActions = (data?.actions ?? []).filter((a) => !convertedIds.has(a.messageId));
+  const remainingSeats = Math.max(0, 5 - todayLoadCount);
+  const alreadyTodoMessageIds = new Set<string>([
+    ...convertedIds,
+    ...plannedTodayTodos.map((t) => t.messageId).filter((id): id is string => Boolean(id)),
+    ...followingTodos.map((t) => t.messageId).filter((id): id is string => Boolean(id)),
+  ]);
+  const candidateActions = (data?.actions ?? []).filter((a) => !alreadyTodoMessageIds.has(a.messageId));
+  const plannedTodoIdSet = new Set(plannedTodayTodos.map((t) => t.id));
+  const handleAdoptPromotedRisk = async (riskItem: { id: string; subject: string; risk: string }) => {
+    if (convertingId || alreadyTodoMessageIds.has(riskItem.id)) return;
+    setConvertingId(riskItem.id);
+    try {
+      const res = await store.apiFetch('/todos', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: (riskItem.subject || riskItem.risk || '跟进隐性风险邮件').slice(0, 180),
+          messageId: riskItem.id,
+          priority: 'high',
+          ...(todayPlan?.todayDate ? { plannedFor: todayPlan.todayDate } : {}),
+          provenance: 'briefing',
+        }),
+      });
+      if (res.ok) {
+        setConvertedIds((prev) => new Set([...prev, riskItem.id]));
+        await loadTodayPlan();
+        onPlanChanged?.();
+        store.announce('已采纳为今日事项');
+      } else {
+        setErrorText('采纳风险事项失败');
+      }
+    } finally {
+      setConvertingId(null);
+    }
+  };
 
   return (
     <div
@@ -509,7 +558,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                 data-active={drawerMode === 'briefing' ? 'true' : 'false'}
                 onClick={() => setDrawerMode('briefing')}
               >
-                晨报重点
+                晨报重点{data && !data.emptyWindow ? `（${data.counts.total}）` : ''}
               </button>
               <button
                 type="button"
@@ -522,36 +571,11 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   void loadTodayPlan();
                 }}
               >
-                规划今天
+                规划今天{todayPlan ? `（${todayLoadCount}/5）` : ''}
               </button>
             </div>
             {drawerMode === 'briefing' ? (
               <>
-                <div className="fmail-workspace-tabs" role="tablist" aria-label="晨报视图模式">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedRunId === 'live'}
-                    className="fmail-workspace-tab"
-                    data-active={selectedRunId === 'live' ? 'true' : 'false'}
-                    onClick={() => setSelectedRunId('live')}
-                  >
-                    实时窗口预览
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedRunId !== 'live'}
-                    className="fmail-workspace-tab"
-                    data-active={selectedRunId !== 'live' ? 'true' : 'false'}
-                    disabled={history.length === 0}
-                    onClick={() => {
-                      if (history[0]?.runId) setSelectedRunId(history[0].runId);
-                    }}
-                  >
-                    归档批次
-                  </button>
-                </div>
                 <select
                   className="fmail-wb-select"
                   aria-label="切换历史晨报"
@@ -570,8 +594,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   <span>{running ? '生成中…' : '生成新一期晨报'}</span>
                 </button>
                 <button type="button" className="fmail-btn" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
-                  <IconSend size={13} />
-                  <span>填入对话草稿深挖</span>
+                  <IconSparkles size={13} />
+                  <span>交给小原</span>
                 </button>
               </>
             ) : null}
@@ -616,7 +640,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
               <div className="fmail-wb-card-head">
                 <h4 className="fmail-wb-card-title">今日已承载 {todayLoadCount} / 5</h4>
                 <span className="fmail-badge" data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'}>
-                  {todayLoadCount >= 5 ? '已达建议上限' : '容量健康'}
+                  {todayLoadCount >= 5 ? '已达建议上限' : `剩余 ${remainingSeats} 席位`}
                 </span>
               </div>
               <div className="fmail-capacity-meter" data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'}>
@@ -634,18 +658,65 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
 
             {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
 
-            <section className="fmail-wb-card" aria-label="可排入今日">
-              <h4 className="fmail-wb-card-title">可排入今日（持续跟进 {followingTodos.length} · 晨报行动 {candidateActions.length}）</h4>
+            <section className="fmail-wb-card" aria-label="已选入今天">
+              <div className="fmail-wb-card-head">
+                <h4 className="fmail-wb-card-title">已选入今天（{plannedTodayTodos.length}）</h4>
+                <span className="fmail-wb-item-meta">剩余 {remainingSeats} 席位</span>
+              </div>
+              {plannedTodayTodos.length === 0 ? (
+                <p className="fmail-wb-item-meta">今日尚未排入待办，可从下方待选工作池加入。</p>
+              ) : (
+                <ul className="fmail-wb-list" role="list">
+                  {plannedTodayTodos.map((todo) => (
+                    <li key={`today-${todo.id}`} className="fmail-wb-item">
+                      <div className="fmail-wb-item-main">
+                        <span className="fmail-wb-item-title">{todo.title}</span>
+                        <span className="fmail-wb-item-meta">
+                          {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : ''].filter(Boolean).join(' · ') || '已到期'}
+                        </span>
+                      </div>
+                      <div className="fmail-batch-actions">
+                        {todo.messageId && todo.messageFolderId ? (
+                          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
+                            查看原邮件
+                          </button>
+                        ) : null}
+                        {todo.plannedFor && !(todo.dueDate && planDateStr && todo.dueDate <= planDateStr) ? (
+                          <button
+                            type="button"
+                            className="fmail-btn fmail-btn-compact"
+                            disabled={planningId === todo.id}
+                            onClick={() => void handlePlanTodo(todo, null)}
+                          >
+                            移出今天
+                          </button>
+                        ) : (
+                          <span className="fmail-badge" data-tone="accent">已在今天</span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="fmail-wb-card" aria-label="待选工作池">
+              <h4 className="fmail-wb-card-title">待选工作池（持续跟进 {followingTodos.length} · 晨报行动 {candidateActions.length}）</h4>
               {loadingPlan && !todayPlan ? (
                 <p className="fmail-wb-item-meta">正在加载待规划事项…</p>
               ) : followingTodos.length === 0 && candidateActions.length === 0 ? (
                 <p className="fmail-wb-item-meta">当前没有待排期的持续跟进待办或未转晨报行动。</p>
               ) : (
                 <ul className="fmail-wb-list" role="list">
-                  {followingTodos.map((todo) => (
+                  {followingTodos.map((todo) => {
+                    const alreadyPlanned = plannedTodoIdSet.has(todo.id);
+                    return (
                     <li key={`plan-todo-${todo.id}`} className="fmail-wb-item">
                       <div className="fmail-wb-item-main">
-                        <span className="fmail-wb-item-title">{todo.title}</span>
+                        <span className="fmail-wb-item-title">
+                          {todo.title}
+                          {alreadyPlanned ? <span className="fmail-badge" data-tone="ok"> 已在今天</span> : null}
+                        </span>
                         <span className="fmail-wb-item-meta">{todo.dueDate ? `截止 ${todo.dueDate}` : '未设截止日'}</span>
                       </div>
                       <div className="fmail-batch-actions">
@@ -658,14 +729,15 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                           type="button"
                           className="fmail-btn fmail-btn-compact"
                           data-variant="accent"
-                          disabled={planningId === todo.id || !todayPlan?.todayDate}
+                          disabled={alreadyPlanned || planningId === todo.id || !todayPlan?.todayDate}
                           onClick={() => void handlePlanTodo(todo, todayPlan?.todayDate ?? null)}
                         >
-                          + 加入今天
+                          {alreadyPlanned ? '已在今天' : '+ 加入今天'}
                         </button>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                   {candidateActions.map((action) => (
                     <li key={`plan-act-${action.messageId}`} className="fmail-wb-item">
                       <div className="fmail-wb-item-main">
@@ -697,42 +769,11 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
               )}
             </section>
 
-            <section className="fmail-wb-card" aria-label="今日已承载事项">
-              <h4 className="fmail-wb-card-title">今日已承载事项（{plannedTodayTodos.length}）</h4>
-              {plannedTodayTodos.length === 0 ? (
-                <p className="fmail-wb-item-meta">今日尚未排入待办，可从上方候选池加入。</p>
-              ) : (
-                <ul className="fmail-wb-list" role="list">
-                  {plannedTodayTodos.map((todo) => (
-                    <li key={`today-${todo.id}`} className="fmail-wb-item">
-                      <div className="fmail-wb-item-main">
-                        <span className="fmail-wb-item-title">{todo.title}</span>
-                        <span className="fmail-wb-item-meta">
-                          {[todo.dueDate ? `截止 ${todo.dueDate}` : '', todo.plannedFor ? `计划 ${todo.plannedFor}` : ''].filter(Boolean).join(' · ') || '已到期'}
-                        </span>
-                      </div>
-                      <div className="fmail-batch-actions">
-                        {todo.messageId && todo.messageFolderId ? (
-                          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(todo.messageFolderId!, todo.messageId!)}>
-                            查看原邮件
-                          </button>
-                        ) : null}
-                        {todo.plannedFor ? (
-                          <button
-                            type="button"
-                            className="fmail-btn fmail-btn-compact"
-                            disabled={planningId === todo.id}
-                            onClick={() => void handlePlanTodo(todo, null)}
-                          >
-                            移出今天
-                          </button>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <div className="fmail-wb-plan-footer">
+              <button type="button" className="fmail-btn" data-variant="primary" onClick={onClose}>
+                完成规划
+              </button>
+            </div>
           </>
         ) : (
         <>
@@ -796,11 +837,11 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             <div className="fmail-wb-card">
               <strong>{data.headline}</strong>
               <div className="fmail-briefing-kpis" aria-label="晨报分级统计">
-                <span className="fmail-briefing-kpi" data-tone={data.counts.p0 > 0 ? 'danger' : undefined}>紧急 {data.counts.p0}</span>
-                <span className="fmail-briefing-kpi" data-tone={data.counts.p1 > 0 ? 'warn' : undefined}>重要 {data.counts.p1}</span>
-                <span className="fmail-briefing-kpi">普通 {data.counts.p2}</span>
-                <span className="fmail-briefing-kpi" data-tone={data.signals.risk_count > 0 ? 'danger' : undefined}>风险 {data.signals.risk_count}</span>
-                <span className="fmail-briefing-kpi" data-tone={data.signals.gap_count > 0 ? 'warn' : undefined}>缺口 {data.signals.gap_count}</span>
+                {data.counts.p0 > 0 ? <span className="fmail-briefing-kpi" data-tone="danger">紧急 {data.counts.p0}</span> : null}
+                {data.counts.p1 > 0 ? <span className="fmail-briefing-kpi" data-tone="warn">重要 {data.counts.p1}</span> : null}
+                {data.counts.p2 > 0 ? <span className="fmail-briefing-kpi">普通 {data.counts.p2}</span> : null}
+                {data.signals.risk_count > 0 ? <span className="fmail-briefing-kpi" data-tone="danger">风险 {data.signals.risk_count}</span> : null}
+                {data.signals.gap_count > 0 ? <span className="fmail-briefing-kpi" data-tone="warn">缺口 {data.signals.gap_count}</span> : null}
               </div>
             </div>
 
@@ -811,12 +852,44 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   {data.promotedP2Risks.map((item) => (
                     <li key={item.id} className="fmail-wb-item">
                       <span className="fmail-wb-item-title">{item.subject || '（无主题）'}：{item.risk}</span>
-                      <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(item.folderId, item.id)}>查看原邮件</button>
+                      <div className="fmail-batch-actions">
+                        <button
+                          type="button"
+                          className="fmail-btn fmail-btn-compact"
+                          data-variant="accent"
+                          disabled={convertingId === item.id || alreadyTodoMessageIds.has(item.id)}
+                          onClick={() => void handleAdoptPromotedRisk(item)}
+                        >
+                          {alreadyTodoMessageIds.has(item.id) ? '已采纳' : '+ 采纳为今天'}
+                        </button>
+                        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => onOpenMessage(item.folderId, item.id)}>查看原邮件</button>
+                      </div>
                     </li>
                   ))}
                 </ul>
               </div>
             ) : null}
+
+            {(() => {
+              const visibleConns = normalizeBriefingConnections(data.connections);
+              if (visibleConns.length === 0) return null;
+              const firstAction = data.actions[0];
+              return (
+                <div className="fmail-briefing-corr-banner" role="status" data-testid="fmail-briefing-corr-banner">
+                  <strong>跨邮件关联（{visibleConns.length}）</strong>
+                  <span>{visibleConns.map((c) => c.topic || c.note).filter(Boolean).slice(0, 2).join(' · ')}</span>
+                  {firstAction?.messageId && firstAction?.folderId ? (
+                    <button
+                      type="button"
+                      className="fmail-inline-link"
+                      onClick={() => onOpenMessage(firstAction.folderId, firstAction.messageId)}
+                    >
+                      查看关联邮件 →
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })()}
 
             <section className="fmail-wb-card" aria-label="排序后的行动项">
               <h4 className="fmail-wb-card-title">建议跟进行动（{data.actions.length}）</h4>
@@ -844,10 +917,10 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                         <button
                           type="button"
                           className="fmail-btn fmail-btn-compact"
-                          disabled={convertingId === action.messageId || convertedIds.has(action.messageId)}
+                          disabled={convertingId === action.messageId || alreadyTodoMessageIds.has(action.messageId)}
                           onClick={() => void handleConvertTodo(action)}
                         >
-                          {convertedIds.has(action.messageId) ? '已转待办' : convertingId === action.messageId ? '转换中…' : '转待办'}
+                          {alreadyTodoMessageIds.has(action.messageId) ? '已转待办' : convertingId === action.messageId ? '转换中…' : '转待办'}
                         </button>
                       </div>
                     </li>
@@ -976,10 +1049,9 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             ) : null}
           </section>
         ) : null}
+        <BriefingScheduleCard store={store} compact />
         </>
         )}
-
-        <BriefingScheduleCard store={store} compact />
         </div>
       </div>
     </div>

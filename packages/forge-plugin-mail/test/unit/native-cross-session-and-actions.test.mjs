@@ -122,9 +122,15 @@ test('P13 + R7: handoffToSession preserves full generic payload across openWorks
       return cleanup;
     },
     inject(names, cb) {
-      if (names.includes('workspaces') && names.includes('uiWorkspace')) {
+      if (names.includes('workspaces')) {
+        const ret = cb({ workspaces: { activeWorkspaceId: 'ws-1' } });
+        return () => {
+          wsDisposed = true;
+          if (typeof ret === 'function') ret();
+        };
+      }
+      if (names.includes('uiWorkspace')) {
         const ret = cb({
-          workspaces: { activeWorkspaceId: 'ws-1' },
           uiWorkspace: {
             openWorkspace: async (wsId, beforeOpen) => {
               if (wsMode !== 'openWorkspace') throw new Error('force startSession');
@@ -278,13 +284,17 @@ test('P13 strict session isolation + SnapshotStore workspaces.list + office star
   mod.apply({
     effect(cb) { cleanup = cb(); return cleanup; },
     inject(names, cb) {
-      if (names.includes('workspaces') && names.includes('uiWorkspace')) {
+      if (names.includes('workspaces')) {
         return cb({
           workspaces: {
             list: {
               getSnapshot: () => ({ items: [] }),
             },
           },
+        });
+      }
+      if (names.includes('uiWorkspace')) {
+        return cb({
           uiWorkspace: {
             startSession: async (wsId, opts) => {
               startSessionCalls.push({ wsId, opts });
@@ -537,5 +547,52 @@ test('MailRightPane consumes session handoff, shows assistant prefill banner, pr
   const tree = mod.MailRightPane({ store, sessionId: 'sid-new-9' });
   assert.equal(consumedFor[0], 'sid-new-9');
   assert.equal(opened[0].messageId, 'm-1');
-  assert.ok(collectText(tree).includes('小原邮件速览'));
+  assert.ok(collectText(tree).includes('小原邮件'));
+});
+
+test('Commit A regression: claimSessionHandoff atomically populates guidance, linkedContext & rightPane, and toggleRightPane seeds linkedContext', () => {
+  const { react } = fakeReact();
+  const mod = loadClient(react);
+  const openedPanes = [];
+  const toggledSids = [];
+  let pendingHandoff = {
+    prompt: '请分析',
+    guidanceText: '已同步至伴读草稿',
+    messageId: 'm-handoff-1',
+    folderId: 'inbox',
+    subject: '评审材料',
+    spamState: 'clean',
+    mode: 'reply',
+  };
+  const store = mod.createMailStore('/mail/v1', {
+    getActiveSessionId: () => 'sid-active',
+    consumeSessionHandoff: (sid) => {
+      if (sid !== 'sid-handoff') return null;
+      const val = pendingHandoff;
+      pendingHandoff = null;
+      return val;
+    },
+    openRightPane: (target, sid) => { openedPanes.push({ target, sid }); return true; },
+    toggleRightPane: (sid) => { toggledSids.push(sid); return true; },
+  });
+
+  // First caller atomically populates all three slots and opens right pane
+  const claimed = store.claimSessionHandoff('sid-handoff');
+  assert.equal(claimed?.messageId, 'm-handoff-1');
+  assert.equal(store.claimSessionHandoff('sid-handoff'), null);
+  const snap1 = store.getSnapshot();
+  assert.equal(snap1.handoffGuidanceBySession['sid-handoff']?.text, '已同步至伴读草稿');
+  assert.equal(snap1.linkedContextBySession['sid-handoff']?.messageId, 'm-handoff-1');
+  assert.equal(snap1.rightPaneTargetBySession['sid-handoff']?.mode, 'reply');
+  assert.equal(openedPanes[0]?.sid, 'sid-handoff');
+
+  // openRightPane without explicit sessionId falls back to getActiveSessionId()
+  store.openRightPane({ mode: 'read', messageId: 'm-card-1', folderId: 'inbox' });
+  assert.equal(store.getSnapshot().rightPaneTargetBySession['sid-active']?.messageId, 'm-card-1');
+
+  // toggleRightPane seeds rightPaneTargetBySession from linkedContext before invoking host toggle
+  store.setLinkedContext({ messageId: 'm-seed-1', folderId: 'inbox', subject: '关联邮件', spamState: 'clean' }, 'sid-seed');
+  store.toggleRightPane('sid-seed');
+  assert.equal(toggledSids[0], 'sid-seed');
+  assert.equal(store.getSnapshot().rightPaneTargetBySession['sid-seed']?.messageId, 'm-seed-1');
 });

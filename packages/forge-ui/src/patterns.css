@@ -250,6 +250,7 @@
 
 .fui-scope .fui-banner-slot,
 [data-fui-scope] .fui-banner-slot {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -259,6 +260,84 @@
   border-bottom: var(--fui-hairline) solid var(--fui-border-subtle);
   background: var(--fui-surface-subtle);
   color: var(--fui-ink-primary);
+}
+
+.fui-scope .fui-banner-queue,
+[data-fui-scope] .fui-banner-queue {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 12px;
+  z-index: var(--fui-z-popover, 100);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(460px, calc(100% - 24px));
+  padding: 6px;
+  border: 0;
+  border-radius: var(--fui-radius-md);
+  background: var(--fui-surface-elevated);
+  box-shadow: var(--fui-elevation-panel);
+  color: var(--fui-ink-primary);
+}
+
+.fui-scope .fui-banner-queue-item,
+[data-fui-scope] .fui-banner-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--fui-radius-sm);
+  background: transparent;
+}
+
+.fui-scope .fui-banner-queue-item[data-active="true"],
+[data-fui-scope] .fui-banner-queue-item[data-active="true"] {
+  background: var(--fui-surface-active);
+}
+
+.fui-scope .fui-banner-queue-select,
+[data-fui-scope] .fui-banner-queue-select {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: var(--fui-font-meta);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fui-scope .fui-banner-queue-select:focus-visible,
+[data-fui-scope] .fui-banner-queue-select:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset: 2px;
+  border-radius: var(--fui-radius-xs);
+}
+
+@media (hover: hover) {
+  .fui-scope .fui-banner-queue-item:hover,
+  [data-fui-scope] .fui-banner-queue-item:hover {
+    background: var(--fui-surface-hover);
+  }
+}
+
+.fui-scope .fui-banner-queue-level,
+[data-fui-scope] .fui-banner-queue-level {
+  flex: 0 0 auto;
+  font-weight: 500;
+  color: var(--fui-ink-secondary);
+}
+
+.fui-scope .fui-banner-queue-msg,
+[data-fui-scope] .fui-banner-queue-msg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fui-scope .fui-banner-msg,

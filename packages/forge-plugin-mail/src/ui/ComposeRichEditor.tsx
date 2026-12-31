@@ -40,6 +40,9 @@ export interface ComposeRichEditorProps {
   onToggleShortcuts: (anchorRef: React.RefObject<HTMLButtonElement | null>) => void;
   viewMode: 'write' | 'preview';
   onViewModeChange: (mode: 'write' | 'preview') => void;
+  editorFormat?: 'rich' | 'plain';
+  onEditorFormatChange?: (format: 'rich' | 'plain') => void;
+  sourceTodos?: ReadonlyArray<{ id: string; title: string }>;
   snippetsTriggerRef: React.RefObject<HTMLButtonElement | null>;
   shortcutsTriggerRef: React.RefObject<HTMLButtonElement | null>;
   snippetsOpen: boolean;
@@ -71,6 +74,9 @@ export function ComposeRichEditor({
   onToggleShortcuts,
   viewMode,
   onViewModeChange,
+  editorFormat = 'rich',
+  onEditorFormatChange,
+  sourceTodos = [],
   snippetsTriggerRef,
   shortcutsTriggerRef,
   snippetsOpen,
@@ -109,16 +115,19 @@ export function ComposeRichEditor({
     popoverRef: linkMenuRef,
   });
 
-  // Hydrate contentEditable only when external state diverges from latest DOM write.
+  // Hydrate contentEditable on mount/remount and when external state diverges from latest DOM write.
   React.useEffect(() => {
     const el = editableRef.current;
-    if (!el || viewMode !== 'write') return;
+    if (!el || viewMode !== 'write' || editorFormat !== 'rich') {
+      lastHtmlRef.current = '';
+      return;
+    }
     const desired = html || plainTextToComposeHtml(text);
     if (desired !== lastHtmlRef.current && el.innerHTML !== desired) {
       el.innerHTML = desired;
       lastHtmlRef.current = desired;
     }
-  }, [editableRef, html, text, viewMode]);
+  }, [editableRef, editorFormat, html, text, viewMode]);
 
   React.useEffect(() => {
     if (!moreOpen && !linkOpen) return undefined;
@@ -215,8 +224,61 @@ export function ComposeRichEditor({
     setLinkOpen(false);
   }
 
+  const slashItems = React.useMemo(() => {
+    const todoItems = sourceTodos.slice(0, 6).map((todo) => ({
+      id: `todo:${todo.id}`,
+      title: `跟进：${todo.title}`,
+      desc: '插入原邮件未完成待办',
+      insertText: `跟进事项：${todo.title}`,
+    }));
+    return [
+      ...todoItems,
+      ...SLASH_ITEMS.map((item) => ({ ...item, insertText: '' })),
+    ];
+  }, [sourceTodos]);
+
+  function deleteSlashTrigger() {
+    const el = editableRef.current;
+    if (el && typeof window !== 'undefined' && typeof window.getSelection === 'function' && typeof document.execCommand === 'function') {
+      const sel = window.getSelection();
+      const node = sel?.anchorNode;
+      const offset = sel?.anchorOffset ?? 0;
+      if (node && node.nodeType === 3 && offset > 0 && node.textContent?.[offset - 1] === '/') {
+        const range = document.createRange();
+        range.setStart(node, offset - 1);
+        range.setEnd(node, offset);
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        document.execCommand('delete', false);
+        return true;
+      }
+    }
+    return false;
+  }
+
   function runSlashAction(id: string) {
     setSlashOpen(false);
+    const removedDomSlash = deleteSlashTrigger();
+    const matchedTodo = id.startsWith('todo:') ? slashItems.find((item) => item.id === id) : null;
+    if (matchedTodo && matchedTodo.insertText) {
+      const safe = escapeHtmlBasic(matchedTodo.insertText);
+      if (removedDomSlash) {
+        insertSnippetHtml(`<p>${safe}</p>`, matchedTodo.insertText);
+      } else {
+        const cleanText = text.endsWith('/') ? text.slice(0, -1) : text;
+        const cleanHtml = (html || plainTextToComposeHtml(cleanText)).replace(/\/(<\/p>)?$/u, '$1');
+        onChange({
+          html: `${cleanHtml}<p>${safe}</p>`,
+          text: cleanText ? `${cleanText}\n${matchedTodo.insertText}` : matchedTodo.insertText,
+        });
+      }
+      return;
+    }
+    if (!removedDomSlash && text.endsWith('/')) {
+      const strippedText = text.slice(0, -1);
+      const strippedHtml = (html || plainTextToComposeHtml(strippedText)).replace(/\/(<\/p>)?$/u, '$1');
+      onChange({ html: strippedHtml, text: strippedText });
+    }
     if (id === 'template') {
       onOpenTemplates();
     } else if (id === 'snippet') {
@@ -245,22 +307,22 @@ export function ComposeRichEditor({
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSlashIndex((prev) => (prev + 1) % SLASH_ITEMS.length);
+        setSlashIndex((prev) => (prev + 1) % slashItems.length);
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSlashIndex((prev) => (prev - 1 + SLASH_ITEMS.length) % SLASH_ITEMS.length);
+        setSlashIndex((prev) => (prev - 1 + slashItems.length) % slashItems.length);
         return;
       }
       if (e.key === 'Enter') {
         e.preventDefault();
-        const item = SLASH_ITEMS[slashIndex];
+        const item = slashItems[slashIndex];
         if (item) runSlashAction(item.id);
         return;
       }
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    if (e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       e.stopPropagation();
       captureSelection();
@@ -268,9 +330,24 @@ export function ComposeRichEditor({
       return;
     }
     if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      setSlashIndex(0);
-      setSlashOpen(true);
-    } else if (slashOpen && e.key === 'Backspace') {
+      // Trigger slash menu only at line start or after whitespace (avoid dates like 2026/12/31 or URLs).
+      let allowSlash = true;
+      try {
+        const sel = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
+        const anchorNode = sel?.anchorNode;
+        const offset = sel?.anchorOffset ?? 0;
+        if (anchorNode && anchorNode.nodeType === 3) {
+          const prevChar = (anchorNode.textContent ?? '').slice(Math.max(0, offset - 1), offset);
+          allowSlash = prevChar === '' || /\s/u.test(prevChar);
+        }
+      } catch {
+        allowSlash = true;
+      }
+      if (allowSlash) {
+        setSlashIndex(0);
+        setSlashOpen(true);
+      }
+    } else if (slashOpen && (e.key === 'Backspace' || e.key === ' ' || e.key === 'Tab')) {
       setSlashOpen(false);
     }
   }
@@ -294,6 +371,7 @@ export function ComposeRichEditor({
   }
 
   const preventBlur = (e: React.MouseEvent<HTMLButtonElement>) => e.preventDefault();
+  const richToolsDisabled = disabled || viewMode !== 'write' || editorFormat !== 'rich';
 
   return (
     <div className="fmail-rich-wrap">
@@ -306,32 +384,32 @@ export function ComposeRichEditor({
             <IconRedo size={13} />
           </button>
           <span className="fmail-rich-sep" aria-hidden="true" />
-          <button type="button" className="fmail-rich-btn" aria-label="加粗" title="加粗 (⌘/Ctrl+B)" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('bold')}>
+          <button type="button" className="fmail-rich-btn" aria-label="加粗" title="加粗 (⌘/Ctrl+B)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('bold')}>
             <IconBold size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="斜体" title="斜体 (⌘/Ctrl+I)" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('italic')}>
+          <button type="button" className="fmail-rich-btn" aria-label="斜体" title="斜体 (⌘/Ctrl+I)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('italic')}>
             <IconItalic size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="下划线" title="下划线 (⌘/Ctrl+U)" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('underline')}>
+          <button type="button" className="fmail-rich-btn" aria-label="下划线" title="下划线 (⌘/Ctrl+U)" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('underline')}>
             <IconUnderline size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="删除线" title="删除线" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('strikeThrough')}>
+          <button type="button" className="fmail-rich-btn" aria-label="删除线" title="删除线" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('strikeThrough')}>
             <IconStrike size={13} />
           </button>
           <span className="fmail-rich-sep" aria-hidden="true" />
-          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="二级标题" title="二级标题" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h2')}>
+          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="二级标题" title="二级标题" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h2')}>
             H2
           </button>
-          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="三级标题" title="三级标题" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h3')}>
+          <button type="button" className="fmail-rich-btn fmail-rich-btn-text" aria-label="三级标题" title="三级标题" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'h3')}>
             H3
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="项目符号" title="项目符号" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('insertUnorderedList')}>
+          <button type="button" className="fmail-rich-btn" aria-label="项目符号" title="项目符号" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('insertUnorderedList')}>
             <IconListBullet size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="编号列表" title="编号列表" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('insertOrderedList')}>
+          <button type="button" className="fmail-rich-btn" aria-label="编号列表" title="编号列表" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('insertOrderedList')}>
             <IconListOrdered size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="引用块" title="引用块" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'blockquote')}>
+          <button type="button" className="fmail-rich-btn" aria-label="引用块" title="引用块" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('formatBlock', 'blockquote')}>
             <IconQuote size={13} />
           </button>
           <button
@@ -341,8 +419,8 @@ export function ComposeRichEditor({
             aria-label="插入超链接"
             aria-haspopup="dialog"
             aria-expanded={linkOpen}
-            title="插入超链接 (⌘/Ctrl+K)"
-            disabled={disabled || viewMode !== 'write'}
+            title="插入超链接 (⇧⌘/Ctrl+K)"
+            disabled={richToolsDisabled}
             onMouseDown={preventBlur}
             onClick={() => {
               captureSelection();
@@ -353,13 +431,24 @@ export function ComposeRichEditor({
             <IconLink size={13} />
           </button>
           <button
+            type="button"
+            className="fmail-rich-btn fmail-rich-btn-text"
+            aria-label="清除格式"
+            title="清除所选文本格式"
+            disabled={richToolsDisabled}
+            onMouseDown={preventBlur}
+            onClick={() => runCommand('removeFormat')}
+          >
+            清除格式
+          </button>
+          <button
             ref={moreBtnRef}
             type="button"
             className="fmail-rich-btn fmail-rich-btn-text"
             aria-label="更多格式选项"
             aria-haspopup="menu"
             aria-expanded={moreOpen}
-            disabled={disabled || viewMode !== 'write'}
+            disabled={richToolsDisabled}
             onMouseDown={preventBlur}
             onClick={() => {
               captureSelection();
@@ -393,6 +482,28 @@ export function ComposeRichEditor({
             <IconPaperclip size={12} />
             <span>添加附件</span>
           </button>
+          {onEditorFormatChange ? (
+            <div className="fmail-workspace-tabs" role="group" aria-label="格式切换">
+              <button
+                type="button"
+                className="fmail-workspace-tab"
+                aria-pressed={editorFormat === 'rich'}
+                data-active={editorFormat === 'rich' ? 'true' : 'false'}
+                onClick={() => onEditorFormatChange('rich')}
+              >
+                富文本
+              </button>
+              <button
+                type="button"
+                className="fmail-workspace-tab"
+                aria-pressed={editorFormat === 'plain'}
+                data-active={editorFormat === 'plain' ? 'true' : 'false'}
+                onClick={() => onEditorFormatChange('plain')}
+              >
+                纯文本
+              </button>
+            </div>
+          ) : null}
           <div className="fmail-workspace-tabs" role="tablist" aria-label="正文编辑模式">
             <button
               type="button"
@@ -487,24 +598,40 @@ export function ComposeRichEditor({
 
       {viewMode === 'write' ? (
         <div className="fmail-rich-stage">
-          <div
-            ref={editableRef}
-            className="fmail-rich-editable"
-            contentEditable={!disabled}
-            suppressContentEditableWarning
-            role="textbox"
-            aria-multiline="true"
-            aria-label="邮件正文"
-            data-placeholder="输入邮件正文，输入 / 可唤起快捷命令…"
-            data-testid="fmail-compose-rich-editor"
-            data-text={text}
-            onInput={emitFromEditable}
-            onPaste={handlePaste}
-            onKeyDown={handleEditableKeyDown}
-          />
-          {slashOpen ? (
+          {editorFormat === 'plain' ? (
+            <textarea
+              className="fmail-compose-plain-textarea"
+              aria-label="纯文本邮件正文"
+              placeholder="输入纯文本邮件正文…"
+              data-testid="fmail-compose-plain-editor"
+              disabled={disabled}
+              value={text}
+              onChange={(e) => {
+                const nextText = e.target.value;
+                onChange({ text: nextText, html: '' });
+              }}
+            />
+          ) : (
+            <div
+              ref={editableRef}
+              className="fmail-rich-editable"
+              contentEditable={!disabled}
+              suppressContentEditableWarning
+              role="textbox"
+              aria-multiline="true"
+              aria-label="邮件正文"
+              data-placeholder="输入邮件正文，输入 / 可唤起快捷命令…"
+              data-testid="fmail-compose-rich-editor"
+              data-text={text}
+              onInput={emitFromEditable}
+              onPaste={handlePaste}
+              onKeyDown={handleEditableKeyDown}
+              onBlur={() => setSlashOpen(false)}
+            />
+          )}
+          {slashOpen && editorFormat === 'rich' ? (
             <div className="fmail-slash-menu" role="menu" aria-label="命令菜单" data-testid="fmail-slash-menu">
-              {SLASH_ITEMS.map((item, idx) => (
+              {slashItems.map((item, idx) => (
                 <button
                   key={item.id}
                   type="button"
@@ -530,6 +657,11 @@ export function ComposeRichEditor({
                 />
                 <span>附带签名</span>
               </label>
+              {includeSignature ? (
+                <span className="fmail-rich-sig-preview" title={signatureText}>
+                  预览：{signatureText.replace(/\s+/gu, ' ').slice(0, 64)}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </div>

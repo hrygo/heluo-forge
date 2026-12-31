@@ -53,6 +53,8 @@ export interface MailPendingNavigation {
   messageId?: string;
   draftId?: string;
   folderId?: string;
+  todoId?: string;
+  cardId?: string;
   todaySubTab?: 'today' | 'waiting' | 'following';
   openBriefing?: boolean;
   composeReplyMessageId?: string;
@@ -82,6 +84,17 @@ export interface RelayBannerSnapshot {
   state: string;
   label: string;
   cancelBefore: string | null;
+  recipientSummary?: string | null;
+  undoWindowMs?: number | null;
+}
+
+export interface MailToastItem {
+  id: string;
+  kind: 'info' | 'sync' | 'undo';
+  message: string;
+  actionLabel?: string;
+  expiresAt?: number | null;
+  onAction?: () => void;
 }
 
 export interface QuickSummarySnapshot {
@@ -99,6 +112,7 @@ export interface QuickSummarySnapshot {
   };
   briefingHeadline?: string;
   relayBanner: RelayBannerSnapshot | null;
+  totalMatching?: number;
   items: QuickSummaryItem[];
 }
 
@@ -274,6 +288,7 @@ export interface MailPriorityRule {
     toOnly: boolean;
   };
   label: string;
+  hitCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -304,6 +319,8 @@ export interface MailRecallRequest {
   state: 'pending_approval' | 'submitting' | 'recalled' | 'failed' | 'failed_known' | 'recall_unverified' | 'cancelled';
   recipientsResult: MailRecallRecipientResult[];
   errorCode: string | null;
+  subject?: string | null;
+  toSummary?: string | null;
   createdAt?: string;
   requestedAt?: string;
   updatedAt: string;
@@ -346,6 +363,7 @@ export interface MailListItem {
 export interface MailDetail {
   id: string;
   folderId: string;
+  folderName?: string | null;
   spamState: 'clean' | 'spam' | 'unknown';
   direction?: 'inbound' | 'outbound';
   isRead: boolean;
@@ -456,7 +474,7 @@ export interface SendChallenge {
   count?: number;
 }
 
-export type SendJobResolution = 'mark_sent' | 'unlock_draft' | 'retry_edit' | 'discard_draft';
+export type SendJobResolution = 'mark_sent' | 'mark_failed' | 'unlock_draft' | 'retry_edit' | 'discard_draft';
 
 export interface SendJobSnapshot {
   id: string;
@@ -537,7 +555,7 @@ export const SEND_JOB_LABELS: Record<SendJobSnapshot['state'], string> = {
 
 export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { text: string; actionLabel: string | null; mode: 'none' | 'start' | 'refresh' | 'iam' } {
   if (iamDenied) {
-    return { text: '请先登录企业账号。', actionLabel: null, mode: 'iam' };
+    return { text: '请先登录小原 Work 企业账号后再使用小原邮件。', actionLabel: '先登录小原 Work 企业账号', mode: 'iam' };
   }
   if (!auth) {
     return { text: '正在检查邮箱连接…', actionLabel: null, mode: 'none' };
@@ -642,6 +660,9 @@ export type MailMessageMenuActionId =
   | 'toggle_read'
   | 'toggle_done'
   | 'snooze'
+  | 'snooze_2h'
+  | 'snooze_tomorrow9'
+  | 'snooze_nextmon9'
   | 'handoff_new'
   | 'handoff_current'
   | 'extract_todos'
@@ -673,6 +694,8 @@ export interface MailStoreSnapshot {
   bootstrap: BootstrapSnapshot | null;
   statusMessage: string;
   statusNonce?: number;
+  toastItem?: MailToastItem | null;
+  syncInFlight?: boolean;
   quickOverlayOpen?: boolean;
   pendingNavigation?: MailPendingNavigation | null;
   priorityUnreadCount?: number;
@@ -738,6 +761,8 @@ export interface MailSharedStore {
   startAuth(revalidate?: boolean): Promise<void>;
   cancelAuth(): Promise<void>;
   announce(message: string): void;
+  showToast?(item: Omit<MailToastItem, 'id'> | null): void;
+  setSyncInFlight?(inFlight: boolean): void;
   setOffline(offline: boolean): void;
   setUnreadCount?(count: number | null): void;
   setActiveDraftCount?(count: number): void;
@@ -755,6 +780,7 @@ export interface MailSharedStore {
   openRightPane?(target: RightPaneTarget, sessionId?: string | null): boolean;
   toggleRightPane?(sessionId?: string | null): boolean;
   setRightPaneOpen?(open: boolean, sessionId?: string | null): void;
+  getActiveSessionId?(): string | null;
   setLinkedContext?(ctx: MailLinkedContext | null, sessionId?: string | null): void;
   clearLinkedContext?(sessionId?: string | null): void;
   setGlobalToastMounted?(mounted: boolean): void;
@@ -762,6 +788,7 @@ export interface MailSharedStore {
   setHandoffGuidance?(guidance: HandoffGuidance | null, sessionId?: string | null): void;
   handoffToChatDraft?(text: string): Promise<'draft' | 'clipboard' | 'unavailable'>;
   handoffToSession?(payload: MailHandoffPayload): Promise<'session' | 'draft' | 'clipboard' | 'unavailable'>;
+  claimSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
   consumeSessionHandoff?(sessionId: string | null | undefined): MailHandoffPayload | null;
   resolveAssistantTurnText?(
     sessionId: string | null | undefined,

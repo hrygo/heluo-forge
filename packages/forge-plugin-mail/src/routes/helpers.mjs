@@ -128,18 +128,53 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
   const priorityUnread = Number(prioRow?.count ?? 0);
   const outstandingCommitments = listCommitments(db, { accountId, status: 'outstanding', nowMs }).length;
   const topJob = db.prepare(
-    `SELECT job_id AS id, draft_id AS draftId, state, cancel_before AS cancelBefore, updated_at AS updatedAt
-     FROM mail_send_job
-     WHERE account_id = ? AND state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
+    `SELECT j.job_id AS id, j.draft_id AS draftId, j.state, j.cancel_before AS cancelBefore,
+            j.updated_at AS updatedAt, d.to_json AS draftToJson, d.subject AS draftSubject
+     FROM mail_send_job j
+     LEFT JOIN mail_draft d ON d.account_id = j.account_id AND d.draft_id = j.draft_id
+     WHERE j.account_id = ? AND j.state IN ('pending_undo', 'ready', 'sending', 'sent_unknown')
      ORDER BY
-       CASE state
+       CASE j.state
          WHEN 'pending_undo' THEN 0
          WHEN 'sent_unknown' THEN 1
          ELSE 2
        END,
-       updated_at DESC
+       j.updated_at DESC
      LIMIT 1`,
   ).get(accountId) ?? null;
+  const settingsRow = db.prepare(
+    'SELECT undo_delay_ms AS undoDelayMs FROM mail_settings WHERE account_id = ?',
+  ).get(accountId);
+  const undoWindowMs = Math.max(1000, Math.min(10_000, Number(settingsRow?.undoDelayMs ?? 4500) || 4500));
+  let recipientSummary = '';
+  if (topJob?.draftToJson) {
+    try {
+      const parsedTo = JSON.parse(String(topJob.draftToJson));
+      if (Array.isArray(parsedTo) && parsedTo.length > 0) {
+        const first = parsedTo[0];
+        let firstLabel = '';
+        if (typeof first === 'string') {
+          const raw = first.trim();
+          const lt = raw.lastIndexOf('<');
+          const gt = raw.lastIndexOf('>');
+          if (lt > 0 && gt > lt) {
+            firstLabel = raw.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || raw.slice(lt + 1, gt).trim();
+          } else if (lt === 0 && gt > lt) {
+            firstLabel = raw.slice(1, gt).trim();
+          } else {
+            firstLabel = raw;
+          }
+        } else if (first && typeof first === 'object') {
+          firstLabel = String(first.name || first.email || first.address || '').trim();
+        }
+        recipientSummary = firstLabel
+          ? (parsedTo.length > 1 ? `${firstLabel} 等 ${parsedTo.length} 人` : firstLabel)
+          : '';
+      }
+    } catch {
+      recipientSummary = '';
+    }
+  }
   const topConf = db.prepare(
     `SELECT confirmation_id AS id, draft_id AS draftId, state, created_at AS updatedAt
      FROM mail_send_confirmation
@@ -162,6 +197,8 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
       state: topJob.state,
       label: JOB_LABELS[topJob.state] ?? '发送处理中',
       cancelBefore: topJob.cancelBefore ?? null,
+      recipientSummary: recipientSummary || null,
+      undoWindowMs,
     };
   } else if (topConf) {
     relayBanner = {
@@ -171,12 +208,14 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
       state: topConf.state,
       label: '待确认发送',
       cancelBefore: null,
+      recipientSummary: null,
+      undoWindowMs: null,
     };
   }
   return { priorityUnread, outstandingCommitments, relayBanner };
 }
 
-export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.now() }) {
+export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIso, nowMs = Date.now() }) {
   const unreadStats = queryInboxUnreadStats(db, accountId);
   const inboxUnread = unreadStats.inboxUnread;
   const unreadClean = inboxUnread;
@@ -201,11 +240,24 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
   const trimmed = q.trim();
   const params = [accountId];
   let where = "m.account_id = ? AND m.spam_state = 'clean' AND m.direction = 'inbound'";
+  if (filter === 'unread') {
+    where += ' AND m.is_read = 0';
+  } else if (filter === 'urgent') {
+    where += " AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')";
+  }
   if (trimmed !== '') {
     const pattern = `%${escapeSqlLike(trimmed)}%`;
     where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')";
     params.push(pattern, pattern, pattern);
   }
+  const totalRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_message m
+     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+     WHERE ${where}`,
+  ).get(...params);
+  const totalMatching = Number(totalRow?.count ?? 0);
+
   const rows = db.prepare(
     `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
             m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
@@ -248,6 +300,7 @@ export function queryQuickSummary(db, { accountId, q = '', nowIso, nowMs = Date.
     },
     briefingHeadline,
     relayBanner,
+    totalMatching,
     // Strictly pure metadata items: NEVER include snippet, body_text, or body_html (ABS-05).
     items: rows.map((r) => {
       const latestOut = r.threadId ? latestOutboundByThread.get(r.threadId) : null;

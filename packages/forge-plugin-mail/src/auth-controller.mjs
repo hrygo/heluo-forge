@@ -3,7 +3,7 @@
  * Extracted from `index.mjs` for single responsibility and isolated testability.
  */
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
-import { ensureAccountBinding, toIsoUtc } from './store/sqlite.mjs';
+import { ensureAccountBinding, purgeAccountData, toIsoUtc } from './store/sqlite.mjs';
 
 const AUTH_ERROR_REASON = Object.freeze({
   AUTH_ACCOUNT_MISMATCH: 'account-mismatch',
@@ -266,6 +266,53 @@ export function createAuthStateController({
     return restoreInFlight;
   }
 
+  async function disconnect(identity) {
+    if (!identity?.ok) {
+      return { ok: false, disconnected: false, auth: getAuthSnapshot(identity) };
+    }
+    syncPrincipal(identity);
+    // Stop keepalive and abort background prefetcher/coordinator before clearing/purging local data.
+    try {
+      onSessionExpired();
+    } catch {
+      // Best-effort stop.
+    }
+    const transport = getTransport();
+    if (typeof transport?.abortAuth === 'function') {
+      try {
+        await transport.abortAuth({ accountHash: identity.accountHash });
+      } catch {
+        // Best-effort abort.
+      }
+    }
+    if (typeof transport?.clearSession === 'function') {
+      try {
+        await transport.clearSession(identity.accountHash);
+      } catch {
+        // Best-effort remote/keychain clear.
+      }
+    }
+    if (typeof transport?.clearMemorySession === 'function') {
+      try {
+        transport.clearMemorySession();
+      } catch {
+        // Best-effort memory clear.
+      }
+    }
+    let purged = {};
+    if (identity.accountId && typeof db?.exec === 'function') {
+      purged = purgeAccountData(db, identity.accountId, { deleteAudit: false });
+    }
+    reset('initial');
+    onEvent({ type: 'coremail.auth.state', state: 'needs-login', reason: 'initial', code: 'AUTH_DISCONNECTED' });
+    return {
+      ok: true,
+      disconnected: true,
+      purged,
+      auth: getAuthSnapshot(identity),
+    };
+  }
+
   return {
     getAuthSnapshot,
     getConnectionSeq() {
@@ -277,6 +324,7 @@ export function createAuthStateController({
     ensureRestored,
     startLogin,
     cancelLogin,
+    disconnect,
     markConnected(verifiedAt) {
       revalidatingFromConnected = false;
       mismatchBlocked = false;

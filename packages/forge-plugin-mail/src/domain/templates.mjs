@@ -131,9 +131,11 @@ function expandTemplatePlaceholders(body, context = {}, nowMs = Date.now()) {
     ? context.date.trim()
     : formatCstDate(nowMs);
   const senderStr = typeof context?.sender === 'string' ? context.sender.trim().slice(0, 80) : '';
+  const subjectStr = typeof context?.subject === 'string' ? context.subject.trim().slice(0, 160) : '';
   return String(body ?? '')
-    .replace(/\{\{\s*date\s*\}\}/gu, dateStr)
-    .replace(/\{\{\s*sender\s*\}\}/gu, senderStr);
+    .replace(/\{\{\s*(?:date|日期)\s*\}\}/gu, dateStr)
+    .replace(/\{\{\s*(?:sender|发件人)\s*\}\}/gu, senderStr)
+    .replace(/\{\{\s*(?:subject|主题)\s*\}\}/gu, subjectStr);
 }
 
 function formatCustomTemplateRow(row) {

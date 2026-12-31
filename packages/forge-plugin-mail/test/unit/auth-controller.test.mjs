@@ -235,3 +235,116 @@ test('auth-controller clears revalidatingFromConnected on markSessionExpired dur
   assert.ok(events.some((e) => e.code === 'AUTH_CANCELLED' && e.state === 'needs-login' && e.reason === 'cancelled'));
   releaseAuth?.({ ok: false, code: 'AUTH_CANCELLED' });
 });
+
+test('F3: auth-controller.disconnect requires valid IAM, clears session, purges account rows + attachments, and POST /auth/disconnect enforces confirm:true', async () => {
+  const { closeMailDatabase, ensureAccountBinding, openMailDatabase, registerAccountAttachmentCleanup } = await import('../../src/store/sqlite.mjs');
+  const { createMailApiHandler } = await import('../../src/routes.mjs');
+  const { resolveIamIdentity } = await import('../../src/identity.mjs');
+
+  const mailConfig = { webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' };
+  const fakeIam = {
+    getSession: () => ({
+      status: 'ready',
+      signedIn: true,
+      accessExpiresAt: Date.now() + 600_000,
+      principal: { issuer: IDENTITY.issuer, subject: IDENTITY.subject },
+    }),
+    getIdentityProfile: () => ({ email: IDENTITY.canonicalEmail }),
+    resolveIdentityProfile: async () => ({ email: IDENTITY.canonicalEmail }),
+  };
+  const liveIdentity = await resolveIamIdentity({
+    getIam: () => fakeIam,
+    getMailConfig: () => mailConfig,
+    clock: () => Date.parse('2026-12-30T00:00:00.000Z'),
+  });
+
+  const db = openMailDatabase(':memory:');
+  try {
+    const purgedAccounts = [];
+    registerAccountAttachmentCleanup(db, (acctId) => purgedAccounts.push(acctId));
+    ensureAccountBinding(db, {
+      accountId: liveIdentity.accountId,
+      employeeScope: liveIdentity.employeeScope,
+      mailboxEmail: liveIdentity.canonicalEmail,
+    });
+    db.prepare(
+      `INSERT INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
+       VALUES (?, 'inbox', '收件箱', 'inbox', 1, '2026-12-30T00:00:00.000Z')`,
+    ).run(liveIdentity.accountId);
+
+    let clearedSessions = 0;
+    let resetCalls = 0;
+    const events = [];
+    const controller = createAuthStateController({
+      getMailConfig: () => mailConfig,
+      getTransport: () => ({
+        capabilities: { available: true },
+        clearSession: async () => { clearedSessions += 1; },
+        clearMemorySession: () => {},
+      }),
+      db,
+      clock: () => Date.parse('2026-12-30T00:00:00.000Z'),
+      onEvent: (ev) => events.push(ev),
+      onReset: () => { resetCalls += 1; },
+    });
+
+    // IAM missing fails closed without purging.
+    const denied = await controller.disconnect({ ok: false, reason: 'signed-out' });
+    assert.equal(denied.ok, false);
+    assert.equal(purgedAccounts.length, 0);
+
+    controller.markConnected('2026-12-30T00:00:00.000Z');
+    const handler = createMailApiHandler({
+      db,
+      authController: controller,
+      getConnection: () => ({ admit: () => ({ peer: { principal: { kind: 'owner' } } }) }),
+      getIam: () => fakeIam,
+      getMailConfig: () => mailConfig,
+      getTransport: () => ({ capabilities: { available: true } }),
+      getPolicy: () => null,
+      attachmentStore: { purgeAccountFiles: (acctId) => purgedAccounts.push(acctId) },
+      clock: () => Date.parse('2026-12-30T00:00:00.000Z'),
+    });
+
+    const invoke = async (bodyObj) => {
+      const buf = Buffer.from(JSON.stringify(bodyObj), 'utf8');
+      let statusCode = 200;
+      let text = '';
+      const req = {
+        method: 'POST',
+        url: '/mail/v1/auth/disconnect',
+        headers: {
+          host: '127.0.0.1:30810',
+          origin: 'http://127.0.0.1:30810',
+          'x-heluo-mail': '1',
+          'content-type': 'application/json',
+        },
+        socket: { remoteAddress: '127.0.0.1' },
+        async *[Symbol.asyncIterator]() { yield buf; },
+      };
+      const res = {
+        writeHead(s) { statusCode = s; },
+        setHeader() {},
+        end(chunk) { text += String(chunk ?? ''); },
+      };
+      await handler(req, res);
+      return { statusCode, json: JSON.parse(text) };
+    };
+
+    const rejected = await invoke({});
+    assert.equal(rejected.statusCode, 400);
+    assert.equal(purgedAccounts.length, 0);
+
+    const okRes = await invoke({ confirm: true });
+    assert.equal(okRes.statusCode, 200);
+    assert.equal(okRes.json.disconnected, true);
+    assert.equal(clearedSessions, 1);
+    assert.equal(resetCalls, 1);
+    assert.ok(purgedAccounts.includes(liveIdentity.accountId));
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM mail_folder WHERE account_id = ?').get(liveIdentity.accountId).c, 0);
+    assert.equal(controller.getAuthSnapshot(liveIdentity).state, 'needs-login');
+    assert.ok(events.some((e) => e.code === 'AUTH_DISCONNECTED'));
+  } finally {
+    closeMailDatabase(db);
+  }
+});

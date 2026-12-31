@@ -11,8 +11,8 @@ import { appendAuditEvent } from './audit.mjs';
 import { computeDraftDigest } from './digest.mjs';
 
 export const MAX_DRAFT_ATTACHMENTS = 20;
-export const MAX_SINGLE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
-export const MAX_TOTAL_DRAFT_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const MAX_SINGLE_ATTACHMENT_BYTES = 26 * 1024 * 1024;
+export const MAX_TOTAL_DRAFT_ATTACHMENT_BYTES = 26 * 1024 * 1024;
 
 // eslint-disable-next-line no-control-regex
 const UNSAFE_NAME_CHAR_RE = /[\\/\u0000-\u001f\u007f<>:"|?*]/gu;

@@ -820,3 +820,23 @@ export function EmptyTodayIllustration({ size = 56, className }: IconProps) {
     </svg>
   );
 }
+
+export function TrustVerifyIllustration({ size = 56, className }: IconProps) {
+  return (
+    <svg
+      className={className ? `fmail-illustration ${className}` : 'fmail-illustration'}
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M32 10 15 17v14c0 11 7.2 20.3 17 23 9.8-2.7 17-12 17-23V17L32 10Z" fill="currentColor" fillOpacity="0.06" strokeOpacity="0.55" />
+      <path d="m24.5 32.5 5 5 10-10.5" strokeOpacity="0.85" />
+    </svg>
+  );
+}

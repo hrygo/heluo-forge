@@ -99,6 +99,7 @@ function collectText(node) {
   if (node == null || typeof node === 'boolean') return '';
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (Array.isArray(node)) return node.map(collectText).join('');
+  if (typeof node.type === 'function') return collectText(node.type(node.props ?? {}));
   return collectText(node.children);
 }
 
@@ -128,6 +129,27 @@ test('ABS-03: ComposerCapsule and QuickOverlay fail closed before bootstrap and 
   assert.equal(conflict.exported.ComposerCapsule({ store: conflict.store }), null);
   assert.equal(conflict.exported.QuickOverlay({ store: conflict.store }), null);
   assert.equal(conflict.keyListeners.length, 0, 'legacyConflict must not keep any keydown listener');
+
+  // F4 fail-closed: IAM denied with lingering bootstrap must still hide capsule & overlay.
+  const iamDenied = loadComponents({
+    initialized: true,
+    iamDenied: true,
+    offline: false,
+    bootstrap: {
+      bound: true,
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      account: null,
+      policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+      sync: { inFlight: false },
+      unreadCount: 5,
+      activeDraftCount: 1,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+    statusMessage: '',
+    quickOverlayOpen: true,
+  });
+  assert.equal(iamDenied.exported.ComposerCapsule({ store: iamDenied.store }), null);
+  assert.equal(iamDenied.exported.QuickOverlay({ store: iamDenied.store }), null);
 });
 
 test('ABS-04: capsule renders unread badge, opens panel on Ctrl/Cmd+Click, overlay obeys 3 height tiers and zero fake buttons', () => {
@@ -173,6 +195,25 @@ test('ABS-04: capsule renders unread badge, opens panel on Ctrl/Cmd+Click, overl
   assert.ok(env.keyListeners.length > 0);
   env.keyListeners[0]({ key: 'Escape', isComposing: true, keyCode: 229, target: {}, preventDefault() {} });
   assert.equal(env.calls.overlayOpen.length, 1, 'IME Escape must not dismiss overlay');
+
+  // F6: 4 capsule states (syncing, warn, unread, offline).
+  const baseBoot = {
+    bound: true,
+    account: null,
+    policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+    sync: { inFlight: false },
+    unreadCount: 0,
+    activeDraftCount: 0,
+    legacyConflict: { detected: false, pluginId: null },
+  };
+  env.setSnap({ iamDenied: false, offline: false, syncInFlight: true, bootstrap: { ...baseBoot, auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' } } });
+  assert.ok(collectText(env.exported.ComposerCapsule({ store: env.store })).includes('同步中'));
+  env.setSnap({ syncInFlight: false, offline: false, bootstrap: { ...baseBoot, auth: { state: 'needs-login', reason: 'session-expired', lastVerifiedAt: null, message: '' } } });
+  assert.ok(collectText(env.exported.ComposerCapsule({ store: env.store })).includes('需验证'));
+  env.setSnap({ syncInFlight: false, offline: true, bootstrap: { ...baseBoot, localReadOnly: true, auth: { state: 'needs-login', reason: 'session-expired', lastVerifiedAt: null, message: '' } } });
+  assert.ok(collectText(env.exported.ComposerCapsule({ store: env.store })).includes('离线只读'));
+  env.setSnap({ syncInFlight: false, offline: false, priorityUnreadCount: 2, bootstrap: { ...baseBoot, unreadCount: 7, auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' } } });
+  assert.ok(collectText(env.exported.ComposerCapsule({ store: env.store })).includes('7'), 'capsule unread badge must stay synced with total unreadCount');
 });
 
 test('capsule-overlay.css satisfies live DSH token, bare color, and geometry/elevation guards', () => {

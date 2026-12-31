@@ -19,9 +19,7 @@ export interface FolderPickerProps {
 }
 
 function folderLabel(folder: MailFolder): string {
-  return typeof folder.unreadCount === 'number' && folder.unreadCount > 0
-    ? `${folder.name} (${folder.unreadCount})`
-    : folder.name;
+  return folder.name;
 }
 
 function isPrimarySystemFolder(folder: MailFolder): boolean {
@@ -115,6 +113,7 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
         type="button"
         className="fmail-btn fmail-folder-trigger"
         data-open={open ? 'true' : 'false'}
+        title={active ? (typeof active.unreadCount === 'number' && active.unreadCount > 0 ? `${active.name}（${active.unreadCount} 封未读）` : active.name) : '选择文件夹'}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}

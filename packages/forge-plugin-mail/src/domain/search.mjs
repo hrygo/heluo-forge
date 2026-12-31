@@ -15,6 +15,7 @@ const VALID_SCOPES = new Set(['all', 'mail', 'todo', 'knowledge']);
 const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2']);
 const VALID_DIRECTIONS = new Set(['inbound', 'outbound']);
 const VALID_TRIAGE = new Set(['open', 'done', 'snoozed', 'archived']);
+const VALID_SORTS = new Set(['recent', 'relevance']);
 const OPERATOR_TOKEN_RE = /\b(from|has|is|p|priority|dir|after|before):([^\s]+)/giu;
 const PRIORITY_OPERATOR_MAP = new Map([
   ['0', 'P0'],
@@ -167,7 +168,11 @@ export function rebuildAccountFts(db, accountId) {
 function buildMailFilterClauses(filters) {
   const clauses = [];
   const params = [];
-  if (filters.priority) {
+  if (Array.isArray(filters.priorities) && filters.priorities.length > 0) {
+    const placeholders = filters.priorities.map(() => '?').join(', ');
+    clauses.push(`COALESCE(t.priority, 'P2') IN (${placeholders})`);
+    params.push(...filters.priorities);
+  } else if (filters.priority) {
     clauses.push("COALESCE(t.priority, 'P2') = ?");
     params.push(filters.priority);
   }
@@ -264,13 +269,85 @@ export function buildMatchExcerpt({ snippet = '', bodyText = '', query = '', max
   return fallback.length > limit ? `${fallback.slice(0, limit - 1).trim()}…` : fallback;
 }
 
-function searchMail(db, { accountId, freeText, filters, limit, includeBodyExcerpt = true }) {
+function parseAttachmentSummary(rawJson) {
+  try {
+    const parsed = JSON.parse(String(rawJson ?? '[]'));
+    if (!Array.isArray(parsed)) return { attachmentCount: 0, attachments: [] };
+    const safe = parsed
+      .filter((item) => item && typeof item === 'object')
+      .slice(0, 6)
+      .map((item, idx) => ({
+        id: String(item.id ?? item.attachmentId ?? `att_${idx}`),
+        name: String(item.name ?? item.fileName ?? item.filename ?? '未命名附件').slice(0, 160),
+        mime: String(item.mime ?? item.mimeType ?? 'application/octet-stream').slice(0, 120),
+        sizeBytes: Number.isFinite(Number(item.byteSize ?? item.sizeBytes ?? item.size))
+          ? Math.max(0, Number(item.byteSize ?? item.sizeBytes ?? item.size))
+          : 0,
+      }));
+    return { attachmentCount: parsed.length, attachments: safe };
+  } catch {
+    return { attachmentCount: 0, attachments: [] };
+  }
+}
+
+function computeMailRelevanceScore(row, needleLower) {
+  if (!needleLower) return 0;
+  let score = 0;
+  if (String(row.subject ?? '').toLowerCase().includes(needleLower)) score += 3;
+  if (String(row.fromName ?? '').toLowerCase().includes(needleLower) || String(row.fromAddr ?? '').toLowerCase().includes(needleLower)) score += 2;
+  if (String(row.snippet ?? '').toLowerCase().includes(needleLower) || String(row.bodyText ?? '').toLowerCase().includes(needleLower)) score += 1;
+  return score;
+}
+
+function countMailMatches(db, { accountId, freeText, filters }) {
+  const trimmed = freeText.trim();
+  const extra = buildMailFilterClauses(filters);
+  if (trimmed.length >= 3 && hasFtsTable(db)) {
+    try {
+      const sqlClauses = [
+        'f.account_id = ?',
+        "m.spam_state = 'clean'",
+        'mail_message_fts MATCH ?',
+        ...extra.clauses,
+      ];
+      const row = db.prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM mail_message_fts f
+         JOIN mail_message m ON m.account_id = f.account_id AND m.message_id = f.message_id
+         LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+         WHERE ${sqlClauses.join(' AND ')}`,
+      ).get(accountId, toFtsPhrase(trimmed), ...extra.params);
+      return Number(row?.cnt ?? 0);
+    } catch {
+      // Fall through to bounded LIKE count.
+    }
+  }
+  const sqlClauses = ['m.account_id = ?', "m.spam_state = 'clean'"];
+  const params = [accountId];
+  if (trimmed !== '') {
+    const pattern = `%${escapeSqlLike(trimmed)}%`;
+    sqlClauses.push("(m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\' OR COALESCE(m.snippet, '') LIKE ? ESCAPE '\\' OR COALESCE(m.body_text, '') LIKE ? ESCAPE '\\')");
+    params.push(pattern, pattern, pattern, pattern, pattern);
+  }
+  sqlClauses.push(...extra.clauses);
+  params.push(...extra.params);
+  const row = db.prepare(
+    `SELECT COUNT(*) AS cnt
+     FROM mail_message m
+     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+     WHERE ${sqlClauses.join(' AND ')}`,
+  ).get(...params);
+  return Number(row?.cnt ?? 0);
+}
+
+function searchMail(db, { accountId, freeText, filters, limit, sort = 'recent', includeBodyExcerpt = true }) {
   const trimmed = freeText.trim();
   const useFts = trimmed.length >= 3 && hasFtsTable(db);
   let rows = [];
   let engine = 'like';
   const extra = buildMailFilterClauses(filters);
   const bodySelect = includeBodyExcerpt ? ', m.body_text AS bodyText' : '';
+  const queryLimit = sort === 'relevance' && trimmed ? Math.min(200, Math.max(limit * 4, 48)) : limit;
 
   if (useFts) {
     try {
@@ -280,11 +357,11 @@ function searchMail(db, { accountId, freeText, filters, limit, includeBodyExcerp
         'mail_message_fts MATCH ?',
         ...extra.clauses,
       ];
-      const params = [accountId, toFtsPhrase(trimmed), ...extra.params, limit];
+      const params = [accountId, toFtsPhrase(trimmed), ...extra.params, queryLimit];
       rows = db.prepare(
         `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
-                m.direction, m.has_attachment AS hasAttachment, m.subject,
-                m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
+                m.direction, m.has_attachment AS hasAttachment, m.attachments_json AS attachmentsJson,
+                m.subject, m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
                 m.snippet${bodySelect}, m.received_at AS receivedAt, m.is_read AS isRead,
                 COALESCE(t.priority, 'P2') AS priority,
                 COALESCE(t.triage_state, 'open') AS triageState
@@ -316,11 +393,11 @@ function searchMail(db, { accountId, freeText, filters, limit, includeBodyExcerp
       }
     }
     sqlClauses.push(...extra.clauses);
-    params.push(...extra.params, limit);
+    params.push(...extra.params, queryLimit);
     rows = db.prepare(
       `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
-              m.direction, m.has_attachment AS hasAttachment, m.subject,
-              m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
+              m.direction, m.has_attachment AS hasAttachment, m.attachments_json AS attachmentsJson,
+              m.subject, m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
               m.snippet${bodySelect}, m.received_at AS receivedAt, m.is_read AS isRead,
               COALESCE(t.priority, 'P2') AS priority,
               COALESCE(t.triage_state, 'open') AS triageState
@@ -332,28 +409,77 @@ function searchMail(db, { accountId, freeText, filters, limit, includeBodyExcerp
     ).all(...params);
   }
 
+  if (sort === 'relevance' && trimmed) {
+    const needleLower = trimmed.toLowerCase();
+    rows = rows
+      .map((row) => ({ row, score: computeMailRelevanceScore(row, needleLower) }))
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const tDiff = String(b.row.receivedAt ?? '').localeCompare(String(a.row.receivedAt ?? ''));
+        if (tDiff !== 0) return tDiff;
+        return String(b.row.id ?? '').localeCompare(String(a.row.id ?? ''));
+      })
+      .slice(0, limit)
+      .map((entry) => entry.row);
+  } else if (rows.length > limit) {
+    rows = rows.slice(0, limit);
+  }
+
   const repliedIds = computeRepliedMessageIds(db, accountId, rows);
   return {
     engine,
-    items: rows.map((r) => ({
-      id: r.id,
-      folderId: r.folderId,
-      subject: r.subject,
-      from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
-      toSummary: formatSearchToSummary(r.toJson),
-      snippet: r.snippet ?? '',
-      ...(includeBodyExcerpt
-        ? { excerpt: buildMatchExcerpt({ snippet: r.snippet, bodyText: r.bodyText, query: trimmed }) }
-        : {}),
-      receivedAt: r.receivedAt,
-      isRead: r.isRead === 1,
-      hasAttachment: r.hasAttachment === 1,
-      direction: r.direction ?? 'inbound',
-      priority: r.priority,
-      triageState: r.triageState,
-      replied: repliedIds.has(r.id),
-    })),
+    items: rows.map((r) => {
+      const attSummary = r.hasAttachment === 1
+        ? parseAttachmentSummary(r.attachmentsJson)
+        : { attachmentCount: 0, attachments: [] };
+      return {
+        id: r.id,
+        folderId: r.folderId,
+        subject: r.subject,
+        from: { name: r.fromName ?? '', email: r.fromAddr ?? '' },
+        toSummary: formatSearchToSummary(r.toJson),
+        snippet: r.snippet ?? '',
+        ...(includeBodyExcerpt
+          ? { excerpt: buildMatchExcerpt({ snippet: r.snippet, bodyText: r.bodyText, query: trimmed }) }
+          : {}),
+        receivedAt: r.receivedAt,
+        isRead: r.isRead === 1,
+        hasAttachment: r.hasAttachment === 1,
+        attachmentCount: attSummary.attachmentCount,
+        attachments: attSummary.attachments,
+        direction: r.direction ?? 'inbound',
+        priority: r.priority,
+        triageState: r.triageState,
+        replied: repliedIds.has(r.id),
+      };
+    }),
   };
+}
+
+function countTodoMatches(db, { accountId, q }) {
+  const trimmed = q.trim();
+  const params = [accountId];
+  let where = 'account_id = ?';
+  if (trimmed !== '') {
+    where += " AND title LIKE ? ESCAPE '\\'";
+    params.push(`%${escapeSqlLike(trimmed)}%`);
+  }
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM mail_todo WHERE ${where}`).get(...params);
+  return Number(row?.cnt ?? 0);
+}
+
+function countKnowledgeMatches(db, { accountId, q, confirmedOnly = false }) {
+  const trimmed = q.trim();
+  const params = [accountId];
+  let where = 'account_id = ?';
+  if (confirmedOnly) where += " AND status = 'confirmed'";
+  if (trimmed !== '') {
+    const pattern = `%${escapeSqlLike(trimmed)}%`;
+    where += " AND (title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR tags_json LIKE ? ESCAPE '\\')";
+    params.push(pattern, pattern, pattern);
+  }
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM mail_knowledge_card WHERE ${where}`).get(...params);
+  return Number(row?.cnt ?? 0);
 }
 
 function searchTodos(db, { accountId, q, limit }) {
@@ -419,6 +545,7 @@ export function unifiedSearch(db, {
   q = '',
   scope = 'all',
   priority = null,
+  priorities = null,
   direction = null,
   unreadOnly = undefined,
   hasAttachment = undefined,
@@ -426,13 +553,27 @@ export function unifiedSearch(db, {
   sender = null,
   since = null,
   until = null,
+  sort = 'recent',
   confirmedKnowledgeOnly = false,
   includeBodyExcerpt = true,
   limit = 20,
 }) {
   if (!VALID_SCOPES.has(scope)) throw new MailError('INVALID_INPUT', { details: { field: 'scope' } });
+  if (!VALID_SORTS.has(sort)) throw new MailError('INVALID_INPUT', { details: { field: 'sort' } });
   if (priority !== null && priority !== undefined && priority !== '' && !VALID_PRIORITIES.has(priority)) {
     throw new MailError('INVALID_INPUT', { details: { field: 'priority' } });
+  }
+  const normalizedPriorities = [];
+  if (priorities !== null && priorities !== undefined && priorities !== '') {
+    const list = Array.isArray(priorities)
+      ? priorities
+      : String(priorities).split(',').map((item) => item.trim()).filter(Boolean);
+    for (const item of list) {
+      if (!VALID_PRIORITIES.has(item)) {
+        throw new MailError('INVALID_INPUT', { details: { field: 'priorities' } });
+      }
+      if (!normalizedPriorities.includes(item)) normalizedPriorities.push(item);
+    }
   }
   if (direction !== null && direction !== undefined && direction !== '' && !VALID_DIRECTIONS.has(direction)) {
     throw new MailError('INVALID_INPUT', { details: { field: 'direction' } });
@@ -452,8 +593,15 @@ export function unifiedSearch(db, {
   const safeLimit = Math.min(50, Math.max(1, Math.trunc(Number(limit) || 20)));
   const { freeText, operators } = parseSearchOperators(q);
 
+  const effectivePriorities = normalizedPriorities.length > 0
+    ? normalizedPriorities
+    : (priority && VALID_PRIORITIES.has(priority)
+      ? [priority]
+      : (operators.priority ? [operators.priority] : []));
+
   const appliedFilters = {
-    priority: (priority && VALID_PRIORITIES.has(priority)) ? priority : (operators.priority ?? null),
+    priority: effectivePriorities.length === 1 ? effectivePriorities[0] : (operators.priority ?? null),
+    priorities: effectivePriorities,
     direction: (direction && VALID_DIRECTIONS.has(direction)) ? direction : (operators.direction ?? null),
     unreadOnly: typeof unreadOnly === 'boolean' ? unreadOnly : operators.unreadOnly,
     hasAttachment: hasAttachment === true ? true : (operators.hasAttachment === true ? true : undefined),
@@ -465,21 +613,42 @@ export function unifiedSearch(db, {
     until: (until && isValidCalendarDate(until)) ? until : (operators.until ?? null),
   };
 
+  const mailOnlyFilterActive = Boolean(
+    appliedFilters.sender
+    || appliedFilters.priority
+    || appliedFilters.priorities.length > 0
+    || appliedFilters.direction
+    || appliedFilters.unreadOnly
+    || appliedFilters.hasAttachment
+    || appliedFilters.triageState
+    || appliedFilters.since
+    || appliedFilters.until,
+  );
+  const skipNonMailInAll = scope === 'all' && freeText === '' && mailOnlyFilterActive;
+
   const mailRes = (scope === 'all' || scope === 'mail')
-    ? searchMail(db, { accountId, freeText, filters: appliedFilters, limit: safeLimit, includeBodyExcerpt })
+    ? searchMail(db, { accountId, freeText, filters: appliedFilters, limit: safeLimit, sort, includeBodyExcerpt })
     : { engine: 'skipped', items: [] };
-  const todos = (scope === 'all' || scope === 'todo')
+  const todos = (scope === 'todo' || (scope === 'all' && !skipNonMailInAll))
     ? searchTodos(db, { accountId, q: freeText, limit: safeLimit })
     : [];
-  const knowledge = (scope === 'all' || scope === 'knowledge')
+  const knowledge = (scope === 'knowledge' || (scope === 'all' && !skipNonMailInAll))
     ? searchKnowledge(db, { accountId, q: freeText, confirmedOnly: confirmedKnowledgeOnly, limit: safeLimit })
     : [];
+  const domainCounts = {
+    mail: countMailMatches(db, { accountId, freeText, filters: appliedFilters }),
+    todos: skipNonMailInAll ? 0 : countTodoMatches(db, { accountId, q: freeText }),
+    knowledge: skipNonMailInAll ? 0 : countKnowledgeMatches(db, { accountId, q: freeText, confirmedOnly: confirmedKnowledgeOnly }),
+  };
 
   return {
     q: q.trim(),
     scope,
+    sort,
     priority: appliedFilters.priority,
+    priorities: appliedFilters.priorities,
     appliedFilters,
+    domainCounts,
     engine: mailRes.engine,
     mail: mailRes.items,
     todos,

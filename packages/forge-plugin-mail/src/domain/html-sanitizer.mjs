@@ -397,9 +397,9 @@ function sanitizeEmailHtmlInternal(rawHtml, {
     makeElement('style', [], [
       makeText(
         `:root{${paperVersionMarker};color-scheme:light dark;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}`
-        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}}'
+        + '@media (prefers-color-scheme: dark){:root{--fmail-paper-bg:#232324;--fmail-paper-text:#f9fafb;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}}'
         + ':root[data-fmail-paper="light"]{color-scheme:light;--fmail-paper-bg:#ffffff;--fmail-paper-text:#0f1115;--fmail-paper-muted:#61666b;--fmail-paper-border:#d8dce2;--fmail-paper-code-bg:#f5f6f7;--fmail-paper-mark:#fef3c7;--fmail-paper-accent:#335aab;}'
-        + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#232324;--fmail-paper-text:#f3f4f6;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}'
+        + ':root[data-fmail-paper="dark"]{color-scheme:dark;--fmail-paper-bg:#232324;--fmail-paper-text:#f9fafb;--fmail-paper-muted:#b4b9c0;--fmail-paper-border:#3c3d41;--fmail-paper-code-bg:#1b1b1c;--fmail-paper-mark:#5a4318;--fmail-paper-accent:#8ab4ff;}'
         + 'html{background:var(--fmail-paper-bg);}'
         + 'body{background:var(--fmail-paper-bg);color:var(--fmail-paper-text);font:14px/1.68 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;word-break:break-word;}'
         + 'img{max-width:100%;height:auto;border-radius:6px;}'
@@ -412,7 +412,7 @@ function sanitizeEmailHtmlInternal(rawHtml, {
         + 'mark{background:var(--fmail-paper-mark);color:inherit;border-radius:2px;padding:0 2px;}'
         + 'table{border-collapse:collapse;max-width:100%;margin:8px 0;}'
         + 'th,td{border:1px solid var(--fmail-paper-border);padding:6px 10px;text-align:left;vertical-align:top;}'
-        + 'th{background:var(--fmail-paper-code-bg);font-weight:600;}'
+        + 'th{background:var(--fmail-paper-code-bg);font-weight:500;}'
         + ':root[data-fmail-paper="dark"] [style*="color:#000"],:root[data-fmail-paper="dark"] [style*="color: #000"],:root[data-fmail-paper="dark"] [style*="color:black"],:root[data-fmail-paper="dark"] [style*="color: black"],:root[data-fmail-paper="dark"] [style*="color:#111"],:root[data-fmail-paper="dark"] [style*="color: #111"],:root[data-fmail-paper="dark"] [style*="color:#222"],:root[data-fmail-paper="dark"] [style*="color: #222"],:root[data-fmail-paper="dark"] [style*="color:#333"],:root[data-fmail-paper="dark"] [style*="color: #333"],:root[data-fmail-paper="dark"] [style*="color:#444"],:root[data-fmail-paper="dark"] [style*="color: #444"],:root[data-fmail-paper="dark"] [style*="color:#0f172a" i],:root[data-fmail-paper="dark"] [style*="color: #0f172a" i],:root[data-fmail-paper="dark"] [style*="color:#1f2937" i],:root[data-fmail-paper="dark"] [style*="color: #1f2937" i],:root[data-fmail-paper="dark"] [style*="color:#172b4d" i],:root[data-fmail-paper="dark"] [style*="color: #172b4d" i]{color:var(--fmail-paper-text) !important;}'
         + ':root[data-fmail-paper="dark"] [style*="background-color:#fff" i],:root[data-fmail-paper="dark"] [style*="background-color: #fff" i],:root[data-fmail-paper="dark"] [style*="background-color:#f8fafc" i],:root[data-fmail-paper="dark"] [style*="background-color: #f8fafc" i],:root[data-fmail-paper="dark"] [style*="background-color:#f9fafb" i],:root[data-fmail-paper="dark"] [style*="background-color: #f9fafb" i]{background-color:transparent !important;}',
       ),

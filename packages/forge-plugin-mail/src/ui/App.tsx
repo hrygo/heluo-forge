@@ -48,6 +48,7 @@ import {
   type MailFolder,
   type MailListItem,
   type MailMessageMenuActionId,
+  type MailRecallRequest,
   type MailSafeEntity,
   type MailSenderDomainScope,
   type MailSharedStore,
@@ -83,10 +84,12 @@ function isServerActiveJob(job: SendJobSnapshot): boolean {
 }
 
 const SHORTCUT_ITEMS: Array<{ keys: string; desc: string }> = [
+  { keys: '⌥⌘M', desc: '打开小原邮件工作台（宿主可改）' },
+  { keys: '⌥⌘E', desc: '展开 / 收起邮件速览浮窗（宿主可改）' },
   { keys: 'j / ↓', desc: '下一封邮件' },
   { keys: 'k / ↑', desc: '上一封邮件' },
   { keys: '/', desc: '收发箱聚焦搜索框，其他页打开全局检索' },
-  { keys: '⇧⌘F / Ctrl+Shift+F', desc: '打开全局检索（邮件 · 待办 · 知识）' },
+  { keys: '⇧⌘F / ⌥⇧⌘F（Web）', desc: '打开全局检索（邮件 · 待办 · 知识）' },
   { keys: 'u', desc: '切换当前邮件已读 / 未读' },
   { keys: '⌘A / Ctrl+A', desc: '列表本页全选/取消全选' },
   { keys: 'c', desc: '写新邮件' },
@@ -136,7 +139,15 @@ function saveActiveTab(accountId: string | undefined, tab: MailWorkspaceTab): vo
   }
 }
 
-function InlineToast({ message }: { message: string }) {
+function InlineToast({
+  message,
+  actionLabel,
+  onAction,
+}: {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
   const toastRef = React.useRef<HTMLDivElement | null>(null);
   const lastMessageRef = React.useRef('');
   if (message) lastMessageRef.current = message;
@@ -145,7 +156,16 @@ function InlineToast({ message }: { message: string }) {
   if (!presence.mounted || !display) return null;
   return (
     <div ref={toastRef} className="fmail-toast" data-motion={presence.phase} role="status" aria-live="polite">
-      {display}
+      <span>{display}</span>
+      {actionLabel && onAction ? (
+        <button
+          type="button"
+          className="fmail-btn fmail-btn-compact"
+          onClick={onAction}
+        >
+          {actionLabel}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -297,10 +317,14 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const [draftsError, setDraftsError] = React.useState('');
   const [discardingDraftId, setDiscardingDraftId] = React.useState<string | null>(null);
   const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
+  const [dismissedBannerIds, setDismissedBannerIds] = React.useState<Set<string>>(() => new Set());
+  const [reconcileDrawerOpen, setReconcileDrawerOpen] = React.useState(false);
   const [activeTab, setActiveTabState] = React.useState<MailWorkspaceTab>('mail');
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
   const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React.useState<'knowledge' | 'rules' | 'templates' | undefined>(undefined);
+  const [focusTodoId, setFocusTodoId] = React.useState<string | null>(null);
+  const [focusCardId, setFocusCardId] = React.useState<string | null>(null);
   const restoredAccountRef = React.useRef<string | null>(null);
   const accountIdForPrefs = snap.bootstrap?.account?.accountId ?? '';
   const setActiveTab = React.useCallback((next: MailWorkspaceTab, persist = true) => {
@@ -332,6 +356,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
   const [lightboxState, setLightboxState] = React.useState<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
+  const [unverifiedRecalls, setUnverifiedRecalls] = React.useState<MailRecallRequest[]>([]);
   const [priorityFilter, setPriorityFilter] = React.useState<MailPriorityFilter>('');
   const [triageFilter, setTriageFilter] = React.useState<MailTriageState | ''>('');
   const [selectedBatchIds, setSelectedBatchIds] = React.useState<string[]>([]);
@@ -348,6 +373,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     message: MailDetail;
     hitCodes: string[];
     findings: Array<Record<string, unknown>>;
+    mode?: 'new' | 'current';
+    intent?: string;
+    sessionId?: string | null;
   } | null>(null);
   const [briefingInsight, setBriefingInsight] = React.useState<MailBriefingInsight | null>(null);
   const [linkedOpenTodos, setLinkedOpenTodos] = React.useState<LinkedTodoItem[]>([]);
@@ -416,9 +444,14 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
 
   React.useEffect(() => {
     if (!snap.statusMessage) return undefined;
-    const timer = window.setTimeout(() => store.announce(''), 3500);
+    // Let GlobalToast drive expiry when mounted; otherwise respect toastItem.expiresAt (e.g. 15s undo).
+    if (snap.globalToastMounted && snap.toastItem) return undefined;
+    const delayMs = snap.toastItem?.expiresAt
+      ? Math.max(1000, snap.toastItem.expiresAt - Date.now())
+      : 3500;
+    const timer = window.setTimeout(() => store.announce(''), delayMs);
     return () => window.clearTimeout(timer);
-  }, [snap.statusMessage, store]);
+  }, [snap.globalToastMounted, snap.statusMessage, snap.toastItem, store]);
 
   composeDraftRef.current = composeDraft;
 
@@ -694,6 +727,23 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     }
   }, [store]);
 
+  React.useEffect(() => {
+    if (!isConnected || !supportsRecall) {
+      setUnverifiedRecalls([]);
+      return undefined;
+    }
+    let cancelled = false;
+    void store.apiFetch<{ items?: MailRecallRequest[] }>('/recall-requests?limit=20')
+      .then((res) => {
+        if (cancelled || !res.ok || !Array.isArray(res.data?.items)) return;
+        setUnverifiedRecalls(res.data.items.filter((item) => item?.state === 'recall_unverified'));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, store, supportsRecall, syncVersion]);
+
   const refreshActiveJobs = React.useCallback(async ({ resolvedJobId }: { resolvedJobId?: string } = {}): Promise<boolean> => {
     const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5');
     if (jRes.ok) {
@@ -746,7 +796,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       loadedAccountIdRef.current = currentAccountId;
       if (!isConnected || folderCount !== 0 || autoSyncRef.current) return;
       autoSyncRef.current = true;
-      const syncRes = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
+      const syncRes = await store.apiFetch<{ addedCount?: number; updatedCount?: number }>('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (cancelled) return;
       if (!syncRes.ok) {
         store.announce('首次同步失败，请点击“刷新同步”重试');
@@ -756,7 +806,22 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       if (!cancelled) {
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
         setSyncVersion((v) => v + 1);
-        store.announce('邮箱同步完成');
+        const added = Number(syncRes.data?.addedCount ?? 0);
+        const updated = Number(syncRes.data?.updatedCount ?? 0);
+        if (store.showToast) {
+          store.showToast({
+            kind: 'sync',
+            message: `增量同步完成 · 新增 ${added} 封，更新 ${updated} 封`,
+            actionLabel: '查看详情',
+            expiresAt: Date.now() + 4500,
+            onAction: () => {
+              setActiveTab('mail');
+              setSyncVersion((v) => v + 1);
+            },
+          });
+        } else {
+          store.announce('邮箱同步完成');
+        }
       }
     })();
     return () => {
@@ -952,8 +1017,19 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           return filtered;
         });
         const label = effectiveState === 'done' ? '已标为已完成' : effectiveState === 'archived' ? '已归档' : effectiveState === 'snoozed' ? '已延后 4 小时' : '已恢复待处理';
+        const subjectSnippet = message.subject ? `「${message.subject.slice(0, 24)}」` : '';
         setUndoState({ messageId: message.id, label, targetState: effectiveState, removedFromList: shouldRemoveFromCurrentList });
-        store.announce?.(`${label}（15 秒内可撤销，也可随时在筛选中恢复）`);
+        if (store.showToast) {
+          store.showToast({
+            kind: 'undo',
+            message: `${label}${subjectSnippet}`,
+            actionLabel: '撤销（15s）',
+            expiresAt: Date.now() + 15_000,
+            onAction: () => void handleUndoTriage({ id: message.id } as MailDetail),
+          });
+        } else {
+          store.announce?.(`${label}（15 秒内可撤销，也可随时在筛选中恢复）`);
+        }
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
         undoTimerRef.current = setTimeout(() => setUndoState(null), 15_000);
       } else {
@@ -1047,19 +1123,38 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const handleSync = React.useCallback(async (silent = false) => {
     if (syncingRef.current || !isConnected) return;
     syncingRef.current = true;
+    store.setSyncInFlight?.(true);
     if (!silent) setSyncing(true);
     try {
-      const res = await store.apiFetch('/sync', { method: 'POST', body: JSON.stringify({}) });
+      const res = await store.apiFetch<{ addedCount?: number; updatedCount?: number }>('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (res.ok) {
         await loadMailbox();
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
         setSyncVersion((v) => v + 1);
-        if (!silent) store.announce('同步完成');
+        if (!silent) {
+          const added = Number(res.data?.addedCount ?? 0);
+          const updated = Number(res.data?.updatedCount ?? 0);
+          if (store.showToast) {
+            store.showToast({
+              kind: 'sync',
+              message: `增量同步完成 · 新增 ${added} 封，更新 ${updated} 封`,
+              actionLabel: '查看详情',
+              expiresAt: Date.now() + 4500,
+              onAction: () => {
+                setActiveTab('mail');
+                setSyncVersion((v) => v + 1);
+              },
+            });
+          } else {
+            store.announce('同步完成');
+          }
+        }
       } else if (!silent) {
         store.announce('同步失败，请检查网络后重试');
       }
     } finally {
       syncingRef.current = false;
+      store.setSyncInFlight?.(false);
       if (!silent) setSyncing(false);
     }
   }, [isConnected, loadMailbox, store]);
@@ -1363,6 +1458,65 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     store.announce(res.ok ? '已生成知识卡片草稿（确认后进入检索）' : '沉淀知识失败，请稍后重试');
   }, [store]);
 
+  const handleSnoozeWithPresetRef = React.useRef<((msg: MailDetail, snoozeUntilIso: string) => Promise<void>) | null>(null);
+
+  const handleHandoffCurrentToChat = React.useCallback(async (
+    msg: MailDetail,
+    confirmDlp = false,
+    intent?: string,
+    targetSessionId?: string | null,
+  ) => {
+    setHandoffBusy(true);
+    try {
+      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
+        method: 'POST',
+        body: JSON.stringify({ confirmDlp, ...(intent ? { intent } : {}) }),
+      });
+      if (res.ok) {
+        setHandoffConfirmState(null);
+        const resolvedSid = targetSessionId ?? store.getActiveSessionId?.() ?? null;
+        if (msg.spamState === 'clean') {
+          store.setLinkedContext?.({
+            messageId: msg.id,
+            ...(msg.folderId ? { folderId: msg.folderId } : {}),
+            subject: msg.subject || '（无主题）',
+            spamState: msg.spamState,
+          }, resolvedSid);
+        }
+        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        if (outcome === 'draft') {
+          store.openChatView?.();
+        }
+        store.announce(
+          outcome === 'draft'
+            ? '已填入当前对话草稿，确认后发送'
+            : outcome === 'clipboard'
+              ? '已复制内容到剪贴板'
+              : '请手动复制内容前往对话',
+        );
+      } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
+        const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
+        const findings = Array.isArray(res.details?.confirmFindings)
+          ? res.details.confirmFindings.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+          : [];
+        setHandoffConfirmState({
+          message: msg,
+          hitCodes,
+          findings,
+          mode: 'current',
+          ...(intent ? { intent } : {}),
+          sessionId: targetSessionId ?? store.getActiveSessionId?.() ?? null,
+        });
+      } else if (res.code === 'DLP_BLOCKED') {
+        store.announce('邮件命中敏感安全阻断规则，无法交给小原分析');
+      } else {
+        store.announce('安全检查不可用或交接失败，请稍后重试');
+      }
+    } finally {
+      setHandoffBusy(false);
+    }
+  }, [store]);
+
   const handleContextMenuAction = React.useCallback(async (actionId: MailMessageMenuActionId, item: MailListItem) => {
     if (!isConnected) {
       store.announce('当前为本机只读模式，重新验证邮箱后可操作');
@@ -1384,11 +1538,47 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     const msg = await fetchMessageDetail();
     if (!msg) return;
     if (actionId === 'toggle_done') {
+      if (item.triageState !== 'done' && item.spamState === 'clean') {
+        try {
+          const tdRes = await store.apiFetch<{ items?: LinkedTodoItem[] }>(
+            `/todos?status=open&messageId=${encodeURIComponent(msg.id)}`,
+          );
+          const openLinked = tdRes.ok && Array.isArray(tdRes.data?.items)
+            ? tdRes.data.items.filter((t) => t.messageId === msg.id && t.status === 'open')
+            : [];
+          if (openLinked.length > 0) {
+            await openMessage(msg.id);
+            setLinkedOpenTodos(openLinked);
+            store.announce('该邮件有关联待办，请在阅读器中确认是否一并完成');
+            return;
+          }
+        } catch {
+          // Fall through to standard triage update when todos query fails.
+        }
+      }
       await handleUpdateTriage(msg, item.triageState === 'done' ? 'open' : 'done');
       return;
     }
     if (actionId === 'snooze') {
       await handleUpdateTriage(msg, 'snoozed');
+      return;
+    }
+    if (actionId === 'snooze_2h' || actionId === 'snooze_tomorrow9' || actionId === 'snooze_nextmon9') {
+      const nowMs = Date.now();
+      const cstMs = 8 * 3_600_000;
+      const cst = new Date(nowMs + cstMs);
+      const y = cst.getUTCFullYear();
+      const m = cst.getUTCMonth();
+      const d = cst.getUTCDate();
+      const dow = cst.getUTCDay();
+      const toUtcIso = (year: number, month: number, day: number, hour: number) =>
+        new Date(Date.UTC(year, month, day, hour, 0) - cstMs).toISOString();
+      const targetIso = actionId === 'snooze_2h'
+        ? new Date(nowMs + 2 * 3_600_000).toISOString()
+        : actionId === 'snooze_tomorrow9'
+          ? toUtcIso(y, m, d + 1, 9)
+          : toUtcIso(y, m, d + (dow === 0 ? 1 : 8 - dow), 9);
+      await handleSnoozeWithPresetRef.current?.(msg, targetIso);
       return;
     }
     if (actionId === 'archive') {
@@ -1415,40 +1605,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       const intent = actionId === 'extract_todos'
         ? '请从这封邮件中提取可执行待办事项、责任人与截止日期。'
         : undefined;
-      const res = await store.apiFetch<{ prompt: string }>(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
-        method: 'POST',
-        body: JSON.stringify({ confirmDlp: false, ...(intent ? { intent } : {}) }),
-      });
-      if (res.ok) {
-        if (msg.spamState === 'clean') {
-          store.setLinkedContext?.({
-            messageId: msg.id,
-            ...(msg.folderId ? { folderId: msg.folderId } : {}),
-            subject: msg.subject || '（无主题）',
-            spamState: msg.spamState,
-          });
-        }
-        const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
-        store.announce(
-          outcome === 'draft'
-            ? '已填入当前对话草稿，确认后发送'
-            : outcome === 'clipboard'
-              ? '已复制内容到剪贴板'
-              : '请手动复制内容前往对话',
-        );
-      } else if (res.code === 'DLP_CONFIRM_REQUIRED') {
-        const hitCodes = Array.isArray(res.details?.hitCodes) ? res.details.hitCodes.map(String) : [];
-        const findings = Array.isArray(res.details?.confirmFindings)
-          ? res.details.confirmFindings.filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
-          : [];
-        setHandoffConfirmState({ message: msg, hitCodes, findings });
-      } else if (res.code === 'DLP_BLOCKED') {
-        store.announce('邮件命中敏感安全阻断规则，无法交给小原分析');
-      } else {
-        store.announce('安全检查不可用或交接失败，请稍后重试');
-      }
+      await handleHandoffCurrentToChat(msg, false, intent, store.getActiveSessionId?.() ?? null);
     }
-  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffToChat, handleUpdateTriage, isConnected, store, toggleReadState]);
+  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffCurrentToChat, handleHandoffToChat, handleUpdateTriage, isConnected, store, toggleReadState]);
 
   React.useEffect(() => {
     const dispatch: MailContextMenuDispatch = (actionId, item) => {
@@ -1493,7 +1652,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     const msgId = detail.id;
     void (async () => {
       try {
-        const res = await store.apiFetch<{ items?: LinkedTodoItem[] }>('/todos?status=open');
+        const res = await store.apiFetch<{ items?: LinkedTodoItem[] }>(
+          `/todos?status=open&messageId=${encodeURIComponent(msgId)}`,
+        );
         if (cancelled) return;
         const items = res.ok && Array.isArray(res.data?.items) ? res.data.items : [];
         setLinkedOpenTodos(items.filter((item) => item.messageId === msgId && item.status === 'open'));
@@ -1549,12 +1710,20 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     const entry = pendingTrackReceiptsRef.current.get(jobId);
     if (!entry) return;
     pendingTrackReceiptsRef.current.delete(jobId);
+    const followUp = new Date();
+    let workdaysAdded = 0;
+    while (workdaysAdded < 2) {
+      followUp.setUTCDate(followUp.getUTCDate() + 1);
+      const day = followUp.getUTCDay();
+      if (day !== 0 && day !== 6) workdaysAdded += 1;
+    }
     try {
       const res = await store.apiFetch('/commitments', {
         method: 'POST',
         body: JSON.stringify({
           title: entry.title,
           recipients: entry.recipients,
+          nextFollowUpAt: followUp.toISOString(),
         }),
       });
       if (res.ok) {
@@ -1567,6 +1736,67 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       store.announce('自动创建回执追踪失败，可在已发送邮件中手动开启');
     }
   }, [store]);
+
+  const nonTerminalJobIds = jobs
+    .filter((j) => NON_TERMINAL_JOB_STATES.has(j.state))
+    .map((j) => j.id)
+    .join(',');
+  const prevJobStateByIdRef = React.useRef<Map<string, SendJobSnapshot['state']>>(new Map());
+  React.useEffect(() => {
+    const prevMap = prevJobStateByIdRef.current;
+    for (const job of jobs) {
+      prevMap.set(job.id, job.state);
+    }
+  }, [jobs]);
+
+  React.useEffect(() => {
+    if (!nonTerminalJobIds || isLocalReadOnly || !snap.globalToastMounted || reconcileDrawerOpen) return undefined;
+    let disposed = false;
+    let polling = false;
+    const poll = async () => {
+      if (disposed || polling || document.hidden) return;
+      polling = true;
+      try {
+        const targets = jobsRef.current.filter((j) => NON_TERMINAL_JOB_STATES.has(j.state)).slice(0, 3);
+        for (const job of targets) {
+          if (disposed) break;
+          const res = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(job.id)}`);
+          if (!disposed && res.ok && (
+            res.data.state !== job.state
+            || res.data.cancelBefore !== job.cancelBefore
+            || (res.data.errorCode ?? null) !== (job.errorCode ?? null)
+            || (res.data.subject ?? '') !== (job.subject ?? '')
+          )) {
+            const nextJob = { ...job, ...res.data };
+            const prevState = prevJobStateByIdRef.current.get(job.id) ?? job.state;
+            prevJobStateByIdRef.current.set(job.id, nextJob.state);
+            if (NON_TERMINAL_JOB_STATES.has(nextJob.state)) {
+              sessionJobIdsRef.current.add(nextJob.id);
+            }
+            if (nextJob.state === 'cancelled' || nextJob.state === 'expired_unsent') {
+              pendingTrackReceiptsRef.current.delete(nextJob.id);
+            }
+            setJobs((prev) => prev.map((j) => (j.id === nextJob.id ? nextJob : j)));
+            if (NON_TERMINAL_JOB_STATES.has(prevState) && nextJob.state === 'sent') {
+              void createAutoTrackedCommitment(nextJob.id);
+              setSyncVersion((v) => v + 1);
+              void syncSentFolderSilently(false);
+              void store.refreshBootstrap();
+            } else if (NON_TERMINAL_JOB_STATES.has(prevState) && !NON_TERMINAL_JOB_STATES.has(nextJob.state)) {
+              void store.refreshBootstrap();
+            }
+          }
+        }
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = window.setInterval(() => void poll(), 1500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [createAutoTrackedCommitment, isLocalReadOnly, nonTerminalJobIds, reconcileDrawerOpen, snap.globalToastMounted, store, syncSentFolderSilently]);
 
   const handleLookupEntity = React.useCallback(async (entity: MailSafeEntity): Promise<Record<string, unknown> | null> => {
     if (!detail?.id) return null;
@@ -1711,6 +1941,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       setTriageBusy(false);
     }
   }, [store]);
+  handleSnoozeWithPresetRef.current = handleSnoozeWithPreset;
 
   // Panel-scoped keyboard shortcuts (040A §5.2 & 040D §5: never hijack host Cmd/Ctrl+K).
   // One-shot navigation consumer from capsule / quick overlay / chat cards.
@@ -1727,6 +1958,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       return;
     }
     if (nav.view) setActiveTab(nav.view);
+    if (nav.todoId) setFocusTodoId(nav.todoId);
+    if (nav.cardId) setFocusCardId(nav.cardId);
     if (nav.todaySubTab) {
       setTodaySubTab(nav.todaySubTab);
       setTodaySubTabNonce((n) => n + 1);
@@ -1781,8 +2014,17 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       || filterMenuOpen
     ) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        (event.metaKey || event.ctrlKey)
+        && event.shiftKey
+        && event.key.toLowerCase() === 'f'
+      ) {
+        const isWebAvoid = typeof navigator !== 'undefined' && !/electron/iu.test(String(navigator.userAgent ?? ''));
+        if (isWebAvoid && !event.altKey) {
+          // On Web, Shift+Cmd+F belongs to host session fork; require Opt+Shift+Cmd+F.
+          return;
+        }
         event.preventDefault();
         setGlobalSearchOpen((prev) => !prev);
         return;
@@ -1970,7 +2212,33 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       message: '当前网络不可用，正在保留当前编辑内容并自动重连。',
     });
   }
-  if (showLegacyConflict) {
+  const unverifiedJobs = jobs.filter((j) => j.state === 'sent_unknown' || j.state === 'failed_known');
+  const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === 'recall_unverified');
+  const totalReconcileCount = unverifiedJobs.length + activeUnverifiedRecalls.length;
+  if (totalReconcileCount > 0 && !dismissedBannerIds.has('send-reconcile')) {
+    const hasUnknown = unverifiedJobs.some((j) => j.state === 'sent_unknown');
+    const bannerMessage = activeUnverifiedRecalls.length > 0 && unverifiedJobs.length === 0
+      ? `最近撤回结果待核验（${activeUnverifiedRecalls.length} 封），已暂停自动重试。`
+      : hasUnknown || activeUnverifiedRecalls.length > 0
+        ? `投递或撤回结果待核验（${totalReconcileCount} 项），已暂停自动重试。`
+        : `最近投递存在失败记录（${unverifiedJobs.length} 封），请人工核对处置。`;
+    banners.push({
+      id: 'send-reconcile',
+      level: 'p2',
+      message: bannerMessage,
+      action: (
+        <button
+          type="button"
+          className="fmail-btn fmail-btn-compact"
+          onClick={() => setReconcileDrawerOpen((prev) => !prev)}
+        >
+          {reconcileDrawerOpen ? '收起对账' : '打开对账台'}
+        </button>
+      ),
+      dismissible: true,
+    });
+  }
+  if (showLegacyConflict && !dismissedBannerIds.has('legacy-conflict')) {
     banners.push({
       id: 'legacy-conflict',
       level: 'p3',
@@ -1980,30 +2248,48 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         </span>
       ),
       action: (
-        <>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
-            重新检测
-          </button>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLegacyBannerDismissed(true)}>
-            关闭
-          </button>
-        </>
+        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+          重新检测
+        </button>
       ),
+      dismissible: true,
     });
   }
+  const visibleBanners = banners.filter((b) => !dismissedBannerIds.has(b.id));
+  const showInlineJobs = !snap.globalToastMounted || reconcileDrawerOpen;
 
   const todayAlertCount = (snap.priorityUnreadCount ?? 0) + (snap.outstandingCommitmentsCount ?? 0);
   return (
     <div className="fmail-root" data-fui-scope="">
-      {!snap.globalToastMounted ? <InlineToast message={snap.statusMessage} /> : null}
+      {!snap.globalToastMounted ? (
+        <InlineToast
+          message={snap.toastItem?.message || snap.statusMessage}
+          actionLabel={snap.toastItem?.actionLabel}
+          onAction={snap.toastItem?.onAction
+            ? () => {
+              const fn = snap.toastItem?.onAction;
+              store.showToast?.(null);
+              store.announce('');
+              fn?.();
+            }
+            : undefined}
+        />
+      ) : null}
 
       <header className="fmail-topbar">
         <div className="fmail-topbar-left">
           <div className="fmail-title-brand">
-            <span className="fmail-brand-mark" aria-hidden="true"><IconMail size={14} /></span>
+            <span className="fmail-brand-mark" aria-hidden="true">
+              <IconMail size={14} />
+              <span
+                className="fmail-brand-status-dot"
+                data-tone={isConnected ? 'ok' : isLocalReadOnly ? 'idle' : 'warn'}
+                aria-hidden="true"
+              />
+            </span>
             <h1 className="fmail-title" ref={headingRef} tabIndex={-1}>小原邮件</h1>
           </div>
-          {isConnected ? (
+          {canBrowseLocal ? (
             <nav className="fmail-workspace-tabs" aria-label="工作台视图切换">
               {([
                 ['mail', '收发箱', IconInbox, 0],
@@ -2015,7 +2301,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                   key={key}
                   type="button"
                   className="fmail-workspace-tab"
-                  data-active={activeTab === key ? 'true' : 'false'}
+                  disabled={!isConnected && key !== 'mail'}
+                  data-active={effectiveTab === key ? 'true' : 'false'}
                   onClick={() => setActiveTab(key)}
                 >
                   <NavIcon size={13} />
@@ -2030,6 +2317,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             </nav>
           ) : null}
         </div>
+        <div className="fmail-topbar-spacer" aria-hidden="true" />
         <div className="fmail-topbar-right">
           {lastSyncedLabel ? (
             <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
@@ -2049,14 +2337,41 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           {canBrowseLocal ? (
             <button
               type="button"
-              className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
+              className="fmail-btn fmail-btn-toolbar fmail-topbar-search-btn"
               aria-label="全局检索"
               title="全局检索（⇧⌘F / Ctrl+Shift+F）"
               onClick={() => setGlobalSearchOpen(true)}
             >
-              <IconSearch size={14} />
+              <IconSearch size={13} />
+              <span>全局检索</span>
+              <kbd className="fmail-topbar-kbd" aria-hidden="true">⇧⌘F</kbd>
             </button>
           ) : null}
+          <button
+            type="button"
+            className="fmail-btn fmail-btn-toolbar"
+            aria-label={activeDraftCount > 0 ? `本地草稿（${activeDraftCount} 份待编辑）` : '本地草稿'}
+            title="本地草稿（独立于企业邮箱服务器草稿箱）"
+            disabled={!isConnected}
+            onClick={showDrafts}
+          >
+            <IconDrafts size={14} />
+            <span>草稿</span>
+            {activeDraftCount > 0 ? (
+              <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className="fmail-btn"
+            data-variant="primary"
+            disabled={!isConnected || Boolean(composeDraft)}
+            onClick={() => void openDraftFor('new')}
+          >
+            <IconCompose size={13} />
+            <span>写邮件</span>
+          </button>
+          <span className="fmail-toolbar-divider" aria-hidden="true" />
           <button
             type="button"
             className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
@@ -2070,20 +2385,6 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           </button>
           <button
             type="button"
-            className="fmail-btn fmail-btn-toolbar"
-            aria-label={activeDraftCount > 0 ? `本地草稿（${activeDraftCount} 份待编辑）` : '本地草稿'}
-            title="本地草稿（独立于企业邮箱服务器草稿箱）"
-            disabled={!isConnected}
-            onClick={showDrafts}
-          >
-            <IconDrafts size={14} />
-            <span>本地草稿</span>
-            {activeDraftCount > 0 ? (
-              <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
-            ) : null}
-          </button>
-          <button
-            type="button"
             className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
             aria-label="快捷键说明"
             title="快捷键说明（?）"
@@ -2091,17 +2392,6 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             onClick={() => setShortcutsOpen(true)}
           >
             <IconKeyboard size={15} />
-          </button>
-          <span className="fmail-toolbar-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="fmail-btn"
-            data-variant="primary"
-            disabled={!isConnected || Boolean(composeDraft)}
-            onClick={() => void openDraftFor('new')}
-          >
-            <IconCompose size={13} />
-            <span>写邮件</span>
           </button>
           {onOpenSettings ? (
             <button
@@ -2117,14 +2407,30 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         </div>
       </header>
 
-      <UnifiedBannerSlot items={banners} />
+      <UnifiedBannerSlot
+        items={visibleBanners}
+        onDismiss={(id) => {
+          if (id === 'legacy-conflict') setLegacyBannerDismissed(true);
+          setDismissedBannerIds((prev) => new Set([...prev, id]));
+        }}
+      />
 
+      {showInlineJobs ? (
       <SendJobStatus
         key={snap.bootstrap?.account?.accountId ?? 'none'}
         jobs={jobs}
         store={store}
         readOnly={isLocalReadOnly}
         supportsSentLookup={isConnected && snap.bootstrap?.capabilities?.supportsSentLookup === true}
+        unverifiedRecalls={unverifiedRecalls}
+        onRecallUpdated={(recall) => {
+          setUnverifiedRecalls((prev) => (
+            recall.state === 'recall_unverified'
+              ? [recall, ...prev.filter((item) => item.id !== recall.id)]
+              : prev.filter((item) => item.id !== recall.id)
+          ));
+          setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
+        }}
         onJobUpdated={(updated) => {
           if (NON_TERMINAL_JOB_STATES.has(updated.state)) {
             sessionJobIdsRef.current.add(updated.id);
@@ -2157,6 +2463,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           void store.refreshBootstrap();
         }}
       />
+      ) : null}
 
       {effectiveTab === 'today' ? (
         <TodayWorkbench
@@ -2186,17 +2493,42 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       ) : effectiveTab === 'todos' ? (
         <TodosPanel
           store={store}
+          focusTodoId={focusTodoId}
           onOpenMessage={openMessageFromOtherView}
           onPlanChanged={() => setSyncVersion((v) => v + 1)}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onComposeFollowUp={isConnected ? ((msg) => void openDraftFor('reply', msg.id)) : undefined}
         />
       ) : effectiveTab === 'knowledge' ? (
         <KnowledgeWorkbench
           store={store}
           initialSubTab={knowledgeInitialSubTab}
+          focusCardId={focusCardId}
+          currentMailSubject={detail?.subject}
+          currentMailSender={detail?.from?.name || detail?.from?.email}
           onOpenMessage={openMessageFromOtherView}
           onOpenSettings={onOpenSettings}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+          onTryTemplateInCompose={isConnected ? ((tpl) => {
+            if (composeDraftRef.current) {
+              store.announce('请先保存或收起当前草稿');
+              return;
+            }
+            const sigText = (store.getSnapshot?.().bootstrap?.settings?.signatureText ?? '').trim();
+            setComposeDraft({
+              draftId: '',
+              kind: 'new',
+              revision: 0,
+              state: 'active',
+              from: store.getSnapshot?.().bootstrap?.auth?.email ?? '',
+              to: [],
+              cc: [],
+              bcc: [],
+              subject: tpl.subjectPrefix ? `${tpl.subjectPrefix} ` : '',
+              text: sigText ? applySignatureToText(tpl.text, sigText) : tpl.text,
+              draftDigest: '',
+            });
+          }) : undefined}
         />
       ) : (
         <main className="fmail-main-grid" data-mobile-view={mobileView}>
@@ -2208,129 +2540,92 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                   <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
                 ) : null}
                 {canBrowseLocal ? (
-                  <div className="fmail-search-box">
-                    <IconSearch size={13} className="fmail-search-icon" />
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      className="fmail-search-input"
-                      aria-label="搜索邮件"
-                      placeholder="搜索邮件…"
-                      value={searchInput}
-                      onChange={(event) => setSearchInput(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          event.preventDefault();
-                          if (searchInput) {
-                            setSearchInput('');
-                            setDebouncedQuery('');
-                          } else {
-                            event.currentTarget.blur();
-                          }
-                        }
-                      }}
-                    />
-                    {searchInput ? (
-                      <button
-                        type="button"
-                        className="fmail-search-clear"
-                        aria-label="清空搜索"
-                        onClick={() => {
-                          setSearchInput('');
-                          setDebouncedQuery('');
-                        }}
-                      >
-                        ×
-                      </button>
-                    ) : (
-                      <kbd className="fmail-search-kbd" aria-hidden="true">/</kbd>
-                    )}
-                  </div>
-                ) : null}
-                {effectiveTab === 'mail' && folders.length > 0 && (messages.length > 0 || displayFolderTotal > 0) ? (
-                  <span className="fmail-list-count-meta" data-testid="fmail-list-total-count">{displayCountLabel}</span>
-                ) : null}
-              </div>
-              {canBrowseLocal ? (
-              <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
-                <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
-                  <button
-                    type="button"
-                    className="fmail-filter-pill"
-                    aria-pressed={!hasFacetFilter}
-                    data-active={!hasFacetFilter ? 'true' : 'false'}
-                    onClick={clearFacetFilters}
-                  >
-                    全部
-                  </button>
-                  {!isSentFolder ? (
-                    <>
+                  <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
+                    <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
                       <button
                         type="button"
                         className="fmail-filter-pill"
-                        aria-pressed={unreadOnly}
-                        data-active={unreadOnly ? 'true' : 'false'}
-                        onClick={() => setUnreadOnly((prev) => !prev)}
+                        aria-pressed={!hasFacetFilter}
+                        data-active={!hasFacetFilter ? 'true' : 'false'}
+                        onClick={clearFacetFilters}
                       >
-                        未读
+                        全部
                       </button>
+                      {!isSentFolder ? (
+                        <>
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            aria-label="仅看未读"
+                            aria-pressed={unreadOnly}
+                            data-active={unreadOnly ? 'true' : 'false'}
+                            onClick={() => setUnreadOnly((prev) => !prev)}
+                          >
+                            <span>未读</span>
+                            {(activeFolder?.unreadCount ?? 0) > 0 ? (
+                              <span className="fmail-pill-count">{' '}{activeFolder!.unreadCount}</span>
+                            ) : null}
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            aria-pressed={priorityFilter === 'P0,P1'}
+                            data-active={priorityFilter === 'P0,P1' ? 'true' : 'false'}
+                            onClick={() => setPriorityFilter((prev) => (prev === 'P0,P1' ? '' : 'P0,P1'))}
+                          >
+                            重要
+                          </button>
+                          <button
+                            type="button"
+                            className="fmail-filter-pill"
+                            aria-pressed={triageFilter === 'open'}
+                            data-active={triageFilter === 'open' ? 'true' : 'false'}
+                            onClick={() => setTriageFilter((prev) => (prev === 'open' ? '' : 'open'))}
+                          >
+                            待处理
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="fmail-filter-pill"
+                          aria-pressed={hasAttachmentOnly}
+                          data-active={hasAttachmentOnly ? 'true' : 'false'}
+                          onClick={() => setHasAttachmentOnly((prev) => !prev)}
+                        >
+                          有附件
+                        </button>
+                      )}
+                    </div>
+                    <div className="fmail-filter-popover-wrap" ref={filterPopoverRef}>
                       <button
+                        ref={filterTriggerRef}
                         type="button"
-                        className="fmail-filter-pill"
-                        aria-pressed={priorityFilter === 'P0,P1'}
-                        data-active={priorityFilter === 'P0,P1' ? 'true' : 'false'}
-                        onClick={() => setPriorityFilter((prev) => (prev === 'P0,P1' ? '' : 'P0,P1'))}
+                        className="fmail-filter-trigger"
+                        data-compact="icon"
+                        aria-haspopup="dialog"
+                        aria-expanded={filterMenuOpen}
+                        aria-label="筛选条件"
+                        title="筛选条件"
+                        data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
+                        onClick={() => setFilterMenuOpen((prev) => !prev)}
                       >
-                        重要
+                        <IconFilter size={13} />
+                        <span className="fmail-sr-only">筛选</span>
+                        {secondaryFilterCount > 0 ? (
+                          <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
+                        ) : null}
                       </button>
-                      <button
-                        type="button"
-                        className="fmail-filter-pill"
-                        aria-pressed={triageFilter === 'open'}
-                        data-active={triageFilter === 'open' ? 'true' : 'false'}
-                        onClick={() => setTriageFilter((prev) => (prev === 'open' ? '' : 'open'))}
-                      >
-                        待处理
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="fmail-filter-pill"
-                      aria-pressed={hasAttachmentOnly}
-                      data-active={hasAttachmentOnly ? 'true' : 'false'}
-                      onClick={() => setHasAttachmentOnly((prev) => !prev)}
-                    >
-                      有附件
-                    </button>
-                  )}
-                </div>
-                <div className="fmail-filter-popover-wrap" ref={filterPopoverRef}>
-                  <button
-                    ref={filterTriggerRef}
-                    type="button"
-                    className="fmail-filter-trigger"
-                    aria-haspopup="dialog"
-                    aria-expanded={filterMenuOpen}
-                    data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
-                    onClick={() => setFilterMenuOpen((prev) => !prev)}
-                  >
-                    <IconFilter size={12} />
-                    <span>筛选</span>
-                    {secondaryFilterCount > 0 ? (
-                      <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
-                    ) : null}
-                  </button>
-                  {filterMenuOpen ? (
-                    <div
-                      ref={filterMenuRef}
-                      className="fmail-filter-popover"
-                      style={filterPopoverStyle}
-                      data-placement={filterPopoverPlacement}
-                      role="dialog"
-                      aria-label="更多筛选条件"
-                      data-testid="fmail-filter-popover"
-                    >
+                      {filterMenuOpen ? (
+                        <div
+                          ref={filterMenuRef}
+                          className="fmail-filter-popover"
+                          style={filterPopoverStyle}
+                          data-placement={filterPopoverPlacement}
+                          role="dialog"
+                          aria-label="更多筛选条件"
+                          data-testid="fmail-filter-popover"
+                        >
                       <div className="fmail-filter-popover-head">
                         <div className="fmail-filter-popover-title-group">
                           <span className="fmail-filter-popover-title">筛选条件</span>
@@ -2462,7 +2757,50 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                     </div>
                   ) : null}
                 </div>
+                </div>
+                ) : null}
               </div>
+              {canBrowseLocal ? (
+                <div className="fmail-list-search-row">
+                  <div className="fmail-search-box">
+                    <IconSearch size={13} className="fmail-search-icon" />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      className="fmail-search-input"
+                      aria-label="搜索邮件"
+                      placeholder="搜索邮件…"
+                      value={searchInput}
+                      onChange={(event) => setSearchInput(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          if (searchInput) {
+                            setSearchInput('');
+                            setDebouncedQuery('');
+                          } else {
+                            event.currentTarget.blur();
+                          }
+                        }
+                      }}
+                    />
+                    {searchInput ? (
+                      <button
+                        type="button"
+                        className="fmail-search-clear"
+                        aria-label="清空搜索"
+                        onClick={() => {
+                          setSearchInput('');
+                          setDebouncedQuery('');
+                        }}
+                      >
+                        ×
+                      </button>
+                    ) : (
+                      <kbd className="fmail-search-kbd" aria-hidden="true">/</kbd>
+                    )}
+                  </div>
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -2509,6 +2847,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             batchBusy={batchBusy}
             loading={loadingList}
             totalCount={displayFolderTotal}
+            totalCountLabel={displayCountLabel}
             hasMore={hasMoreMessages}
             loadingMore={loadingMore}
             onLoadMore={() => void loadMoreMessages()}
@@ -2568,6 +2907,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             supportsAttachmentDownload={isConnected && supportsAttachmentDownload}
             supportsNativeFileActions={supportsNativeFileActions}
             supportsRecall={isConnected && supportsRecall}
+            positionIndex={selectedIndex >= 0 ? selectedIndex + 1 : undefined}
+            positionTotal={messages.length}
             trustedImageSenders={trustedImageSenders}
             onTrustImageSender={isConnected ? ((email) => void handleTrustImageSender(email)) : undefined}
             togglingRead={togglingRead}
@@ -2648,9 +2989,16 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           setGlobalSearchInitialQuery('');
         }}
         onOpenMessage={openMessageFromOtherView}
-        onOpenTodos={() => setActiveTab('todos')}
-        onOpenKnowledge={() => setActiveTab('knowledge')}
+        onOpenTodos={(todoId) => {
+          setActiveTab('todos');
+          setFocusTodoId(todoId ?? null);
+        }}
+        onOpenKnowledge={(cardId) => {
+          setActiveTab('knowledge');
+          setFocusCardId(cardId ?? null);
+        }}
         onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
+        onReply={isConnected ? ((messageId) => void openDraftFor('reply', messageId)) : undefined}
       />
 
       <HandoffConfirmDialog
@@ -2660,8 +3008,13 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         busy={handoffBusy}
         onCancel={() => setHandoffConfirmState(null)}
         onConfirm={() => {
-          const target = handoffConfirmState?.message;
-          if (target) void handleHandoffToChat(target, true);
+          const st = handoffConfirmState;
+          if (!st?.message) return;
+          if (st.mode === 'current') {
+            void handleHandoffCurrentToChat(st.message, true, st.intent, st.sessionId);
+          } else {
+            void handleHandoffToChat(st.message, true);
+          }
         }}
       />
 
@@ -2711,6 +3064,32 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           onJobCreated={(job, options) => {
             sessionJobIdsRef.current.add(job.id);
             setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+            if (job.state === 'pending_undo') {
+              const recips = (options?.recipients ?? [])
+                .map((r) => (typeof r === 'string' ? r.trim() : ''))
+                .filter(Boolean);
+              const firstRaw = recips[0] ?? '';
+              const lt = firstRaw.lastIndexOf('<');
+              const gt = firstRaw.lastIndexOf('>');
+              const firstLabel = lt > 0 && gt > lt
+                ? (firstRaw.slice(0, lt).trim().replace(/^["']|["']$/gu, '').trim() || firstRaw.slice(lt + 1, gt).trim())
+                : firstRaw;
+              const recipientSummary = firstLabel
+                ? (recips.length > 1 ? `${firstLabel} 等 ${recips.length} 人` : firstLabel)
+                : '';
+              store.setSummaryCounts?.({
+                relayBanner: {
+                  kind: 'job',
+                  id: job.id,
+                  draftId: job.draftId,
+                  state: 'pending_undo',
+                  label: '待发送（可撤销）',
+                  cancelBefore: job.cancelBefore ?? null,
+                  recipientSummary,
+                  undoWindowMs: snap.bootstrap?.settings?.undoDelayMs ?? 4500,
+                },
+              });
+            }
             if (options?.trackReceipt) {
               const cleanRecipients = (options.recipients ?? [])
                 .map((r) => (typeof r === 'string' ? r.trim() : ''))
@@ -2804,7 +3183,13 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         store={store}
         messageId={lightboxState?.messageId ?? ''}
         attachment={lightboxState?.attachment ?? null}
+        attachments={detail && lightboxState?.messageId === detail.id ? detail.attachments : undefined}
+        onSelectAttachment={(nextAtt) => {
+          if (lightboxState) setLightboxState({ messageId: lightboxState.messageId, attachment: nextAtt });
+        }}
         supportsNativeFileActions={supportsNativeFileActions}
+        supportsAttachmentDownload={isConnected && supportsAttachmentDownload}
+        onOpenSettings={onOpenSettings}
         onNotify={(msg) => store.announce(msg)}
         onCacheStale={(msgId) => {
           void store.apiFetch<{ attachments: MailAttachmentMeta[] }>(`/messages/${encodeURIComponent(msgId)}/attachments`)
@@ -2824,6 +3209,11 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           store={store}
           onClose={() => setRecallOpen(false)}
           onRecallUpdated={(recall) => {
+            setUnverifiedRecalls((prev) => (
+              recall.state === 'recall_unverified'
+                ? [recall, ...prev.filter((item) => item.id !== recall.id)]
+                : prev.filter((item) => item.id !== recall.id)
+            ));
             setDetail((prev) => (prev && prev.id === recall.messageId ? { ...prev, recall } : prev));
           }}
         />

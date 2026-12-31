@@ -38,15 +38,18 @@ import {
   createCardFromMessage,
   createKnowledgeCard,
   deleteKnowledgeCard,
+  demoteKnowledgeCard,
   getKnowledgeCard,
   listKnowledgeCardRevisions,
   listKnowledgeCards,
   restoreKnowledgeCard,
+  restoreKnowledgeRevision,
   transitionKnowledgeCardStatus,
   updateKnowledgeCard,
 } from '../domain/knowledge.mjs';
 import {
   applyPriorityRecalculation,
+  countRuleHits,
   createPriorityRule,
   deletePriorityRule,
   getLatestRecalcReceipt,
@@ -67,7 +70,7 @@ import {
   updateCustomTemplate,
 } from '../domain/templates.mjs';
 import { buildTodaySnapshot } from '../domain/today.mjs';
-import { createTodo, deleteTodo, listTodos, updateTodo } from '../domain/todos.mjs';
+import { countTodosByStatus, createTodo, deleteTodo, listTodos, updateTodo } from '../domain/todos.mjs';
 import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import {
@@ -100,8 +103,12 @@ export async function handleWorkbenchRoutes({
 }) {
   // Priority rules
   if (method === 'GET' && pathname === '/priority-rules') {
+    const hitMap = countRuleHits(db, accountId);
     writeJson(res, 200, {
-      rules: listPriorityRules(db, accountId),
+      rules: listPriorityRules(db, accountId).map((rule) => ({
+        ...rule,
+        hitCount: hitMap.get(rule.id) ?? 0,
+      })),
       latestReceipt: getLatestRecalcReceipt(db, accountId),
     });
     return true;
@@ -210,6 +217,7 @@ export async function handleWorkbenchRoutes({
       q: sp.get('q') ?? '',
       scope: sp.get('scope') ?? 'all',
       priority: sp.get('priority') ?? null,
+      priorities: sp.get('priorities') ?? null,
       direction: sp.get('direction') ?? null,
       unreadOnly,
       hasAttachment,
@@ -217,6 +225,7 @@ export async function handleWorkbenchRoutes({
       sender: sp.get('sender') ?? null,
       since: sp.get('since') ?? null,
       until: sp.get('until') ?? null,
+      sort: sp.get('sort') ?? 'recent',
       limit: parsePositiveIntParam(sp.get('limit'), { fallback: 20, min: 1, max: 50, field: 'limit' }),
     }));
     return true;
@@ -286,13 +295,17 @@ export async function handleWorkbenchRoutes({
   // Todos
   if (method === 'GET' && pathname === '/todos') {
     const status = rawUrl.searchParams.get('status') ?? 'all';
+    const messageId = rawUrl.searchParams.get('messageId') || null;
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 100, min: 1, max: 200, field: 'limit' });
-    writeJson(res, 200, { items: listTodos(db, { accountId, status, limit }) });
+    writeJson(res, 200, {
+      items: listTodos(db, { accountId, status, messageId, limit }),
+      counts: countTodosByStatus(db, accountId),
+    });
     return true;
   }
   if (method === 'POST' && pathname === '/todos') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'provenance']));
+    assertOnlyKeys(body, new Set(['title', 'messageId', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'substeps', 'provenance']));
     writeJson(res, 201, createTodo(db, {
       accountId,
       title: body.title,
@@ -303,6 +316,7 @@ export async function handleWorkbenchRoutes({
       waitingOn: body.waitingOn ?? '',
       plannedFor: body.plannedFor ?? null,
       snoozedUntil: body.snoozedUntil ?? null,
+      substeps: body.substeps,
       provenance: body.provenance ?? 'manual',
       clock,
     }));
@@ -311,7 +325,7 @@ export async function handleWorkbenchRoutes({
   const todoMatch = /^\/todos\/([^/]+)$/u.exec(pathname);
   if (todoMatch && method === 'PATCH') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil']));
+    assertOnlyKeys(body, new Set(['expectedVersion', 'title', 'status', 'priority', 'dueDate', 'lifecycleBucket', 'waitingOn', 'plannedFor', 'snoozedUntil', 'substeps']));
     const { expectedVersion, ...patch } = body;
     writeJson(res, 200, updateTodo(db, { accountId, todoId: safeDecodeParam(todoMatch[1]), expectedVersion, patch, clock }));
     return true;
@@ -492,6 +506,31 @@ export async function handleWorkbenchRoutes({
     }));
     return true;
   }
+  const kcDemoteMatch = /^\/knowledge\/([^/]+)\/demote$/u.exec(pathname);
+  if (kcDemoteMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion']));
+    writeJson(res, 200, demoteKnowledgeCard(db, {
+      accountId,
+      cardId: safeDecodeParam(kcDemoteMatch[1]),
+      expectedVersion: body.expectedVersion,
+      clock,
+    }));
+    return true;
+  }
+  const kcRestoreRevMatch = /^\/knowledge\/([^/]+)\/revisions\/(\d+)\/restore$/u.exec(pathname);
+  if (kcRestoreRevMatch && method === 'POST') {
+    const body = await readJsonBody(req);
+    assertOnlyKeys(body, new Set(['expectedVersion']));
+    writeJson(res, 200, restoreKnowledgeRevision(db, {
+      accountId,
+      cardId: safeDecodeParam(kcRestoreRevMatch[1]),
+      targetVersion: parsePositiveIntParam(kcRestoreRevMatch[2], { min: 1, max: Number.MAX_SAFE_INTEGER, field: 'version' }),
+      expectedVersion: body.expectedVersion,
+      clock,
+    }));
+    return true;
+  }
   const kcRevisionsMatch = /^\/knowledge\/([^/]+)\/revisions$/u.exec(pathname);
   if (kcRevisionsMatch && method === 'GET') {
     const limit = parsePositiveIntParam(rawUrl.searchParams.get('limit'), { fallback: 30, min: 1, max: 50, field: 'limit' });
@@ -571,10 +610,11 @@ export async function handleWorkbenchRoutes({
       if (!body.context || typeof body.context !== 'object' || Array.isArray(body.context)) {
         throw new MailError('INVALID_INPUT', { details: { field: 'context' } });
       }
-      assertOnlyKeys(body.context, new Set(['date', 'sender']));
+      assertOnlyKeys(body.context, new Set(['date', 'sender', 'subject']));
       safeContext = {
         ...(typeof body.context.date === 'string' ? { date: body.context.date } : {}),
         ...(typeof body.context.sender === 'string' ? { sender: body.context.sender } : {}),
+        ...(typeof body.context.subject === 'string' ? { subject: body.context.subject } : {}),
       };
     }
     if (!safeContext.sender || !safeContext.sender.trim()) {

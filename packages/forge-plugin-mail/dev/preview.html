@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ds-theme-source="manual">
 <head>
   <meta charset="utf-8" />
   <title>小原邮件 Stage 1.x 本地交互预览台</title>
@@ -30,14 +30,22 @@
       --dsw-alias-bg-base: rgb(255, 255, 255);
       --dsw-alias-bg-layer-1: rgb(255, 255, 255);
       --dsw-alias-bg-layer-2: rgb(255, 255, 255);
+      --dsw-alias-bg-layer-3: rgb(255, 255, 255);
       --dsw-alias-bg-module-platform: rgb(245, 246, 248);
       --dsw-alias-bg-overlay: rgb(233, 236, 242);
+      --dsw-alias-bg-skeleton: rgb(234, 236, 240);
       --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.24);
-      --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
-      --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
-      --dsw-alias-border-l4: rgba(0, 0, 0, 0.16);
-      --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
-      --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+      --dsw-alias-border-l1: rgba(15, 17, 21, 0.18);
+      --dsw-alias-border-l2: rgba(15, 17, 21, 0.12);
+      --dsw-alias-border-l3: rgba(15, 17, 21, 0.08);
+      --dsw-alias-border-l4: rgba(15, 17, 21, 0.05);
+      --dsw-alias-interactive-bg-hover: rgba(15, 17, 21, 0.05);
+      --dsw-alias-interactive-bg-active: rgba(15, 17, 21, 0.09);
+      --dsw-alias-settings-card-fill: rgb(248, 249, 251);
+      --dsw-alias-settings-card-stroke: rgba(15, 17, 21, 0.08);
+      --dsw-alias-card-fill: rgb(248, 249, 251);
+      --dsw-alias-card-fill-hover: rgb(241, 243, 246);
+      --dsw-focus-ring-color: rgb(65, 118, 230);
       --dsw-alias-label-primary: rgb(15, 17, 21);
       --dsw-alias-label-secondary: rgb(97, 102, 107);
       --dsw-alias-label-tertiary: rgb(129, 133, 140);
@@ -60,14 +68,22 @@
       --dsw-alias-bg-base: rgb(21, 21, 23);
       --dsw-alias-bg-layer-1: rgb(35, 35, 36);
       --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+      --dsw-alias-bg-layer-3: rgb(52, 52, 55);
       --dsw-alias-bg-module-platform: rgb(27, 27, 28);
       --dsw-alias-bg-overlay: rgb(97, 102, 107);
+      --dsw-alias-bg-skeleton: rgb(56, 56, 60);
       --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
-      --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
-      --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
-      --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
-      --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
-      --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+      --dsw-alias-border-l1: rgba(255, 255, 255, 0.2);
+      --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+      --dsw-alias-border-l3: rgba(255, 255, 255, 0.09);
+      --dsw-alias-border-l4: rgba(255, 255, 255, 0.06);
+      --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.06);
+      --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.1);
+      --dsw-alias-settings-card-fill: rgb(30, 30, 32);
+      --dsw-alias-settings-card-stroke: rgba(255, 255, 255, 0.08);
+      --dsw-alias-card-fill: rgb(30, 30, 32);
+      --dsw-alias-card-fill-hover: rgb(38, 38, 41);
+      --dsw-focus-ring-color: rgb(103, 158, 254);
       --dsw-alias-label-primary: rgb(249, 250, 251);
       --dsw-alias-label-secondary: rgb(207, 211, 214);
       --dsw-alias-label-tertiary: rgb(173, 178, 184);
@@ -91,14 +107,22 @@
         --dsw-alias-bg-base: rgb(21, 21, 23);
         --dsw-alias-bg-layer-1: rgb(35, 35, 36);
         --dsw-alias-bg-layer-2: rgb(44, 44, 46);
+        --dsw-alias-bg-layer-3: rgb(52, 52, 55);
         --dsw-alias-bg-module-platform: rgb(27, 27, 28);
         --dsw-alias-bg-overlay: rgb(97, 102, 107);
+        --dsw-alias-bg-skeleton: rgb(56, 56, 60);
         --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
-        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
-        --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
-        --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
-        --dsw-alias-settings-card-fill: var(--dsw-alias-bg-layer-2);
-        --dsw-alias-settings-card-stroke: var(--dsw-alias-border-l4);
+        --dsw-alias-border-l1: rgba(255, 255, 255, 0.2);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+        --dsw-alias-border-l3: rgba(255, 255, 255, 0.09);
+        --dsw-alias-border-l4: rgba(255, 255, 255, 0.06);
+        --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.06);
+        --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.1);
+        --dsw-alias-settings-card-fill: rgb(30, 30, 32);
+        --dsw-alias-settings-card-stroke: rgba(255, 255, 255, 0.08);
+        --dsw-alias-card-fill: rgb(30, 30, 32);
+        --dsw-alias-card-fill-hover: rgb(38, 38, 41);
+        --dsw-focus-ring-color: rgb(103, 158, 254);
         --dsw-alias-label-primary: rgb(249, 250, 251);
         --dsw-alias-label-secondary: rgb(207, 211, 214);
         --dsw-alias-label-tertiary: rgb(173, 178, 184);
@@ -187,6 +211,7 @@
         <strong>小原邮件 · 开发态预览</strong>
         <button id="btn-view-mail" type="button" class="preview-btn">小原邮件</button>
         <button id="btn-view-settings" type="button" class="preview-btn">邮箱设置</button>
+        <button id="btn-view-chat" type="button" class="preview-btn">对话宿主（F8/F17–F20）</button>
         <span id="fmail-capsule-slot"></span>
       </div>
       <div class="preview-group">
