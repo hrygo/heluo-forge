@@ -43,7 +43,11 @@
     "./cli-entry/path": "./src/cli-entry/entry-path.mjs",
     "./cli-entry/form": "./src/cli-entry/entry-form.mjs",
     "./cli-entry/resolve": "./src/cli-entry/entry-resolve.mjs",
-    "./cli-selfcheck": "./src/cli-entry/selfcheck.mjs"
+    "./cli-selfcheck": "./src/cli-entry/selfcheck.mjs",
+    "./cli-runner": "./src/cli-runner/index.mjs",
+    "./cli-runner/env": "./src/cli-runner/env.mjs",
+    "./cli-runner/redaction": "./src/cli-runner/redaction.mjs",
+    "./cli-runner/exec": "./src/cli-runner/exec.mjs"
   },
   "files": [
     "src",

@@ -23,7 +23,7 @@
 |---|---|---|
 | 装配与路由 | `src/index.mjs`、`src/http.mjs`、`client.js`、`cordis.patch.yml` | Host 唯一装配点、同源配置端点 `/api/forge-gitee/config`、Web 设置面板与补丁层 |
 | 配置与入口解析 | `src/runtime-config.mjs`、`src/config-access.mjs`、`src/cli-entry.mjs`、`src/selfcheck.mjs`、`src/credential-descriptor.mjs` | 5 键校验与三层读面、可执行入口解析与启动自检（复用 `@heluo/forge-enterprise-bundle/cli-entry/*` 与 `cli-selfcheck`，由 `tests/cli-entry-parity.test.mjs` 守门）、内置凭据条目描述 |
-| CLI 与适配层 | `src/gitee-cli.mjs`、`src/gitee-adapter.mjs`、`src/gitee-guard.mjs`、`src/gitee-next-action.mjs` | 唯一子进程出口（`execFile` + `shell: false` + 1 MiB 截断 + 脱敏）、实测白名单字段投影（`GITEE_FIELD_PROJECTIONS`）与壳剥离、策略包装与下一步动作枚举 |
+| CLI 与适配层 | `src/gitee-cli.mjs`、`src/gitee-adapter.mjs`、`src/gitee-guard.mjs`、`src/gitee-next-action.mjs` | 唯一子进程出口（复用 `@heluo/forge-enterprise-bundle/cli-runner` 的 `execFile` + `shell: false` + 先脱敏后截断与基础环境白名单）、实测白名单字段投影（`GITEE_FIELD_PROJECTIONS`）与壳剥离、策略包装与下一步动作枚举 |
 | 业务能力与工具 | `src/gitee-tools.mjs`、`src/gitee-read.mjs`、`src/gitee-actions.mjs`、`src/gitee-git.mjs`、`src/git-message.mjs`、`src/gitee-delivery.mjs`、`src/gitee-review.mjs`、`src/gitee-snapshot.mjs`、`src/gitee-session.mjs` | 11 个工具定义、只读/受控写、本地 git 提交校验、交付判定、`review.md` AI/人工分栏、代码快照 `contentId` 与 6 小时进程内幂等台账 |
 
 ## 安装与共存形态

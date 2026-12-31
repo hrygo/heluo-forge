@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-010 |
 | 文档名称 | Gitee 接入详细设计 |
-| 版本 | V0.7.2 |
+| 版本 | V0.7.3 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-28 |
+| 最后更新 | 2026-12-31 |
 | 门禁 | G1 |
 | 模块状态 | 可用（离线用例全绿；设置页与配置端点为 r15 新增，企业 CLI 未联调，见 §12） |
 
@@ -27,13 +27,13 @@
 
 用已有的 `gh` 兼容 CLI 查询 Gitee 的仓库、Issue 与合并请求，并在策略门禁之后提供受控写与交付判定；不自建 MCP，也不交叉编译。`@heluo/forge-plugin-gitee` 可独立打包，也可由研发套件随带；两种形态都必须使用同一 profile 内版本匹配且实际挂载的[企业底座](forge-enterprise.md)，不能在裸宿主单装运行。
 
-与 DevOps 面（`@heluo/forge-plugin-devops`）**按平台分流**，不是"同一个适配器换个字段名"：动作命名空间 `gitee.*`、字段表 `GITEE_*`（snake_case）、GitHub 语义字段进黑名单；两边不共享源码，只共享不变量与契约测试（§13）。
+与 DevOps 面（`@heluo/forge-plugin-devops`）**按平台分流**，不是"同一个适配器换个字段名"：动作命名空间 `gitee.*`、字段表 `GITEE_*`（snake_case）、GitHub 语义字段进黑名单；跨平台通用执行/脱敏原语经企业底座子路径共享，业务适配层保持独立并由契约测试守护（§13）。
 
 四条决定性判断：
 
 1. **平台靠常量声明，不靠调用点推断**。`GITEE_PLATFORM='gitee'` 落在每个信封与返回体上；`gitee-guard` 在入口断言动作前缀，非 `gitee.*` 动作直接拒绝且**零子进程**。本包只服务 Gitee 一个平台，「结果来自别的 provider」不是可发生的事实，因此没有对应原因码，字段表也只有白名单一份。
 2. **共用底座策略，不按扩展分域**。唯一 `heluo-policy` 及六条写动作目录由企业底座持有。DevOps/Gitee 可各自选择，也可由套件一起装配；单装 Gitee 与套件中的 Gitee 共用 `heluo-gitee-gate` 及子行 `heluo-gitee`，不重复注册。受管安装不接受同一能力的双来源选中。
-3. **受控重复 + 静态门禁替代抽公共包**。唯一子进程出口、幂等键公式、审查渲染各自实现，用禁项扫描、枚举一致性、出口唯一性测试防漂移（§13）。
+3. **通用执行原语收敛底座 + 业务语义各自守护**。受控 `execFile`、基础运行态环境白名单与先脱敏后截断内核由 `@heluo/forge-enterprise-bundle/cli-runner` 唯一提供；策略门禁、幂等键与审查渲染按平台语义各自实现，并用禁项扫描、枚举一致性、出口唯一性测试防漂移（§13）。
 4. **配置为 5 个扁平键**。设置页与配置端点见 §5.4；`host` 与 `authEnv` 可省略，未配 `authEnv` 时 `preflight()` 的 `tokenSource: 'none'` 只表明未从命名变量观察到令牌，不代表 CLI 无凭据或服务端允许访问。
 
 边界：查询为已实现基线；四个受控写与 `git push` 共**五个**写动作随包登记，但登记只决定由门禁负责，放行由内置分类与门禁决定（无 IAM 身份或审计不可写时 `denied`）。`git commit` 是**本地动作**、不进策略目录：受控写恒需身份与前置执行记录，而提交必须发生，两者冲突；首行 `[变更号]` 由 `git-message.mjs` 强校验（不合规即 `COMMIT_MESSAGE_INVALID`）。`gitee.delivery.judge` 是**只读判定**：随包登记、开箱可用，但只判定不执行（`executed: false`、`remote_calls: 0`），不构成写能力开闸。不代理用户权限，授权由 Gitee 服务端校验；包内没有合并、关闭、发版、触发流水线的入口。
@@ -78,7 +78,7 @@
 | 项 | 内容 |
 |---|---|
 | 形态 | 工具面接入：11 个具名工具 + 固定命令面 + 策略门禁；含本机设置页与配置端点，无独立 MCP 服务端或常驻服务 |
-| 运行位置 | 本机 Host；唯一子进程出口 `src/gitee-cli.mjs`（gitee CLI 与 git **共用**：`run()` / `runGit()`，`shell: false`、固定 argv、超时、1 MiB 截断、凭据脱敏都在这一处） |
+| 运行位置 | 本机 Host；唯一子进程出口 `src/gitee-cli.mjs`（gitee CLI 与 git **共用**：`run()` / `runGit()`，底层委托 `@heluo/forge-enterprise-bundle/cli-runner`，统一执行 `shell: false`、固定 argv、超时、先脱敏后截断与共享 `BASE_ENV_ALLOWLIST` + `GITEE_TOKEN`） |
 | 分层 | 出口（`gitee-cli`）→ 适配器（`gitee-adapter`/`gitee-git`）→ 语义（`gitee-read`/`gitee-actions`/`gitee-review`/`gitee-delivery`/`git-message`）→ 门禁（`gitee-guard`）→ 注册（`gitee-tools`）→ 装配（`index`），另有 `runtime-config`/`gitee-session` |
 | 使用的 seam 或服务 | `tools`（注册）、`policy`（目录 + 审计 + `executeAction`）；不写 `tools` 映射到策略（重复准入与重复审计） |
 | 不修改的核心 | 无；不导入 `forge-devops` 任何源码 |
@@ -322,7 +322,7 @@ flowchart LR
 - **交付判定**：`judgeCloseReadiness()` 只判定不执行——验收、已合入、无未完成交付、针对当前 commit 的人工确认四项；`unknown` 不计入通过。判定器**不校验变更号真实性**：变更号只用于组织提交信息与台账坐标，是否存在、属于哪张工单由提交人、评审人与远端 Issue/PR 记录决定；`ready: true` 只是"四项条件成立"，不构成平台对变更真实性的背书。这是设计如此，不是校验缺口。条件未满足时信封是 `status: failed` + `reason: null` + `next_action: complete-delivery-criteria`（有明确的"补齐关闭条件"动作，不伪装成参数或策略错误）。它与写共用门禁但不共用权限事实：`gitee.delivery.judge` 随包登记为只读（`kind: read`、`target` 逐字 `change`、`egress: 'allow'`），信封带 `executed: false` 与 `remote_calls: 0` 作为"只判定"的运行时证据；包里没有 close/merge 入口（白名单天然缺失）。
 - **更强模型交叉审查**：AI 意见与人工确认分开留痕并绑定版本；不让模型自填确认人，不把聊天"同意"冒充 Gitee 的正式批准。
 
-**与 `@heluo/forge-plugin-devops` 的分流与受控重复（R-2）**：r10 按平台切库之后，同一个事实只有一份实现——提交信息校验在 `src/git-message.mjs`、关闭就绪判定在 `src/gitee-delivery.mjs`、仓库/Issue/PR 的读写都在本包；devops 的 `commit-message`/`report`/`review`/`gh-adapter`/`actions`/`repo-ref`/`repository-resolver` 七个模块连同其用例一起删除（删除清单与理由逐条登记在交付说明与 `delivery-selfcheck.test.mjs` 的文件清单里，不静默减少覆盖）。**刻意保留**的受控重复只有两条：失败面脱敏（devops 的 `failure-face.mjs` 与本包出口的 `scrubSecrets`）与策略目标准入（`policy-guard` 与本包 `gitee-guard`）——两者 egress/confirm 语义不同，合并会把两类平台的写语义搅在一起；AGENTS.md §4 也要求包间不跨源码导入。守门：`test/adapter.test.mjs` 断言 `src/` 零 GitHub 语义标识与字段分表、`test/cli.test.mjs` 断言出口唯一性（`execFile` 只出现在 `gitee-cli.mjs`，git 复用同文件的 `runGit` 而不是新起一个出口）、`test/session.test.mjs` 断言幂等键逐字一致（`sha256(changeId|action|objectType|target|title)` 前 16 位）；`test/actions.test.mjs` 另断言 `review.publish` 与 `review.record` 同变更同提交时键不同，防止跨对象误判 `reused`。
+**与 `@heluo/forge-plugin-devops` 的分流与受控边界（R-2）**：按平台切库之后，同一业务事实只有一份实现——提交信息校验在 `src/git-message.mjs`、关闭就绪判定在 `src/gitee-delivery.mjs`、仓库/Issue/PR 的读写都在本包；跨平台通用的受控 `execFile`、基础运行态环境变量白名单（含 `HELUO_FORGE_BIN` 等 IAM 桥接键）、出口先脱敏后截断（`sealOutput` / `scrubSecrets` / `redactionKinds`）与错误对象凭据回收已统一收敛至 `@heluo/forge-enterprise-bundle/cli-runner` 由两包通过企业底座 peer 依赖共用。**刻意保持独立**的仅剩平台语义各异的失败面文案（devops 的 `failure-face.mjs`）与策略目标准入（`policy-guard` 与本包 `gitee-guard`）——两者 egress/confirm 语义不同，包间不跨源码导入（AGENTS.md §4）。守门：`test/adapter.test.mjs` 断言 `src/` 零 GitHub 语义标识与字段分表、`test/cli.test.mjs` 与底座 `cli-runner-kernel.test.mjs` 断言出口唯一性（`gitee-cli.mjs` 仅委托底座唯一受控 `execFile` 内核，git 复用同文件的 `runGit`）、`test/session.test.mjs` 断言幂等键逐字一致（`sha256(changeId|action|objectType|target|title)` 前 16 位）；`test/actions.test.mjs` 另断言 `review.publish` 与 `review.record` 同变更同提交时键不同，防止跨对象误判 `reused`。
 
 ## 实现与验证记录
 

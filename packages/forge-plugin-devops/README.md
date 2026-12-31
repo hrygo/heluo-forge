@@ -22,7 +22,7 @@
 | `src/index.mjs` | 唯一 Host 装配点：配置三层合并 → 子进程出口 → `dop` 适配器 → 策略门禁 → 流程协作者 → 工具/路由注册 |
 | `src/cli-access.mjs` / `src/cli-config.mjs` / `src/runtime-config.mjs` | 三层配置合并、校验唯一真源（`validateConfigField`）、脱敏状态输出（`describeRuntimeConfig`） |
 | `src/cli-discovery.mjs` | 只读有界 `dop` 自动发现（保存侧 `isStorableEntry`、启动侧 `isSpawnableEntry` 与 npm shim 原生解析复用 `@heluo/forge-enterprise-bundle/cli-entry/*`） |
-| `src/cli-runner.mjs` / `src/dop-adapter.mjs` / `src/failure-face.mjs` | 唯一子进程出口（`execFile` + `shell: false` + 固定 argv + 超时/单流上限）、`dop` 适配与脱敏失败归因 |
+| `src/cli-runner.mjs` / `src/dop-adapter.mjs` / `src/failure-face.mjs` | 唯一子进程出口（复用 `@heluo/forge-enterprise-bundle/cli-runner` 的 `execFile` + `shell: false` + 固定 argv + 先脱敏后截断与基础环境白名单）、`dop` 适配与脱敏失败归因 |
 | `src/read.mjs` / `src/change-context.mjs` / `src/flow.mjs` / `src/policy-guard.mjs` | 变更枚举只读端口（`change.read`/`change.list`）、上下文卡聚合、流程组合根与策略门禁包装 |
 | `src/tools.mjs` / `src/artifacts.mjs` / `src/clarify.mjs` / `src/plan.mjs` | 4 个模型可见工具及 `clarify`/`plan` 纯函数机检与产物落盘 |
 | `src/http.mjs` / `src/changes-api.mjs` / `src/prompt-api.mjs` / `src/prompt-template.mjs` / `src/readiness.mjs` | 同源 HTTP API（`/api/forge-devops/*`）、变更选择器接口、提示词模板唯一真源与本机就绪检查 |

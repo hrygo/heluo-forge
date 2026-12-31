@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-009 |
 | 文档名称 | DevOps 接入详细设计 |
-| 版本 | V0.15.5 |
+| 版本 | V0.15.6 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
+| 最后更新 | 2026-12-31 |
 | 门禁 | G1 |
 | 模块状态 | 可用（四个工具：只读 runner（`change.read` / `change.list`）、上下文卡、受控写回（`change update`）、产物落盘（含 clarify/plan 机检）；新会话编辑器提供变更选择器（只读清单 + 模板插入）；写回默认关闭，企业 dop CLI 未联调，见设计索引 §2.2） |
 
@@ -331,6 +331,6 @@ flowchart TD
 
 ## 准入核对要点
 
-**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），状态胶囊与展示入口以实际生效快照（`snapshot.ready` 与 `entries.dopBin`）为准，独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 使用 `ENV_ALLOWLIST`（含 `HELUO_FORGE_IAM_URL`、`HELUO_FORGE_BIN`、`HELUO_IAM_DESKTOP`）与托管优先链；真实 `dop` 系统凭据库未联调。
+**设计与接入边界**：容器在场时 `devops` 配置面板挂入 `heluo.engineering.tab`/order 10（页首不再叠就绪总览），状态胶囊与展示入口以实际生效快照（`snapshot.ready` 与 `entries.dopBin`）为准，独立回退保留 `devops-readiness`/29 与 `devops`/60；凭据卡片内置于 DevOps 面板，`cli-runner.mjs` 委托 `@heluo/forge-enterprise-bundle/cli-runner`（共享 `BASE_ENV_ALLOWLIST` + `DEVOPS_API_KEY`、先脱敏后截断 `sealOutput` 与错误对象凭据回收）及托管优先链；真实 `dop` 系统凭据库未联调。
 
 **准入关注点**：系统变更/独立验收映射、aarch64 产物、凭据/输出；受控写范围、C3 分类与回查待批待验；真实 `dop` 凭据库未联调。

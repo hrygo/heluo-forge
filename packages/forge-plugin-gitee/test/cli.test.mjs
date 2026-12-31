@@ -662,9 +662,11 @@ test('真实子进程端到端：成功 / 非零退出 / 超时三终态（不�
 
 /* ───────────── 静态出口唯一性 ───────────── */
 
-test('源码只有一个 execFile 出口，无 spawn/同步执行/shell 拼串/switch 入口', () => {
+test('源码唯一委托企业底座共享受控 execFile 内核，无 spawn/同步执行/shell 拼串/switch 入口', () => {
   const text = readFileSync(CLI_SRC, 'utf8');
-  assert.equal((text.match(/execFile\(/g) ?? []).length, 1, 'AC-23：唯一子进程出口');
+  assert.ok(text.includes("'@heluo/forge-enterprise-bundle/cli-runner'"), 'AC-23：复用底座唯一受控执行器');
+  assert.equal((text.match(/\bexecuteControlledCli\s*\(/g) ?? []).length, 1, 'AC-23：本模块仅有一处内核调用点');
+  assert.equal((text.match(/\bexecFile\s*\(/g) ?? []).length, 0, 'AC-23：本模块不自建第二条 execFile 调用');
   assert.doesNotMatch(text, /\bspawn\s*\(/);
   assert.doesNotMatch(text, /execSync\s*\(/);
   assert.doesNotMatch(text, /\bexec\s*\(/);
@@ -852,4 +854,115 @@ test('子进程启动后立即关闭 stdin，且 stdin.end() 抛错不影响返�
   const res2 = await tolerant.run({ bin: 'gh', args: ['version'] });
   assert.equal(res2.exitCode, 0);
   assert.equal(res2.stdout, 'ok-after-throw');
+});
+
+/* ───────────── PR 2 跨包漂移回归（#758 / #926 / #1328） ───────────── */
+
+test('HELUO_FORGE_BIN 随共享基础白名单透传至子进程（修复 #1328 漂移）', async () => {
+  const { execFile, calls } = fakeExecFile(() => ({ stdout: '' }));
+  const forgeBin = ['', 'synthetic', 'heluo', 'bin', 'heluo-forge'].join('/');
+  const runner = createGiteeRunner({
+    execFile,
+    env: { PATH: '/usr/bin', HELUO_FORGE_BIN: forgeBin },
+  });
+  await runner.run({ bin: 'gh', args: ['version'] });
+  assert.ok(ENV_ALLOWLIST.includes('HELUO_FORGE_BIN'));
+  assert.equal(calls[0].options.env.HELUO_FORGE_BIN, forgeBin);
+});
+
+test('令牌跨越截断边界时先脱敏再截断，回调与 Promise 两路均不残留前缀（修复 #926 漂移）', async () => {
+  const sample = ['synthetic', 'gitee', 'boundary', '0001'].join('-');
+  const filler = 'x'.repeat(20);
+  const tail = 'z'.repeat(20);
+
+  const cbRunner = createGiteeRunner({
+    execFile: fakeExecFile(() => ({ stdout: `${filler} key=${sample} ${tail}`, stderr: '' })).execFile,
+    env: { GH_TOKEN: sample },
+    authEnv: ['GH_TOKEN'],
+    maxOutputBytes: 30,
+  });
+  const cbRes = await cbRunner.run({ bin: 'gh', args: ['version'] });
+  assert.equal(cbRes.truncated, true);
+  assert.equal(cbRes.redacted, true);
+  assert.deepEqual(cbRes.redactionKinds, ['token']);
+  assert.equal(cbRes.stdout, `${filler} key=*** z`);
+  assert.equal(cbRes.stdout.includes(sample.slice(0, 4)), false, '截断边界不得残留令牌前缀');
+
+  const promiseRunner = createGiteeRunner({
+    execFile: async () => ({ exitCode: 0, stdout: `${filler} key=${sample} ${tail}`, stderr: '' }),
+    env: { GH_TOKEN: sample },
+    authEnv: ['GH_TOKEN'],
+    maxOutputBytes: 30,
+  });
+  const promiseRes = await promiseRunner.run({ bin: 'gh', args: ['version'] });
+  assert.equal(promiseRes.truncated, true);
+  assert.equal(promiseRes.redacted, true);
+  assert.deepEqual(promiseRes.redactionKinds, ['token']);
+  assert.equal(promiseRes.stdout, `${filler} key=*** z`);
+  assert.equal(promiseRes.stdout.includes(sample.slice(0, 4)), false);
+});
+
+test('resolveChildEnv 抛错（含 cause 链/抛错 getter）或返回 ok:false 时错误消息同样脱敏', async () => {
+  const known = ['synthetic', 'gitee', 'known', '001'].join('-');
+  const fresh = ['synthetic', 'gitee', 'fresh', '002'].join('-');
+  const causeVal = ['synthetic', 'gitee', 'cause', '003'].join('-');
+
+  const throwingRunner = createGiteeRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    env: { GITEE_TOKEN: known },
+    resolveChildEnv: async () => {
+      const err = new Error(`resolve failed known=${known} fresh=${fresh} cause=${causeVal}`, {
+        cause: Object.assign(new Error(`upstream ${causeVal}`), {
+          headers: { authorization: `Bearer ${causeVal}` },
+        }),
+      });
+      err.GITEE_TOKEN = fresh;
+      Object.defineProperty(err, 'badGetter', {
+        enumerable: true,
+        get() { throw new Error('getter exploded'); },
+      });
+      throw err;
+    },
+  });
+  await assert.rejects(
+    throwingRunner.run({ bin: 'gh', args: ['version'] }),
+    (error) => {
+      assert.ok(error instanceof GiteeCliError);
+      assert.equal(error.message, 'resolve failed known=*** fresh=*** cause=***');
+      assert.equal(error.message.includes(known), false);
+      assert.equal(error.message.includes(fresh), false);
+      assert.equal(error.message.includes(causeVal), false);
+      return true;
+    },
+  );
+
+  const deniedRunner = createGiteeRunner({
+    execFile: () => { throw new Error('不应启动子进程'); },
+    env: { GITEE_TOKEN: known },
+    resolveChildEnv: async () => ({
+      ok: false,
+      code: 'OWNER_MISMATCH',
+      GITEE_TOKEN: fresh,
+      message: `denied known=${known} fresh=${fresh}`,
+    }),
+  });
+  await assert.rejects(
+    deniedRunner.run({ bin: 'gh', args: ['version'] }),
+    (error) => {
+      assert.ok(error instanceof GiteeCliError);
+      assert.equal(error.code, 'OWNER_MISMATCH');
+      assert.equal(error.message, 'denied known=*** fresh=***');
+      return true;
+    },
+  );
+});
+
+test('默认空 authEnv 下白名单透传的 GITEE_TOKEN 在出口同样逐字脱敏', async () => {
+  const sample = ['synthetic', 'plain', 'gitee', '99'].join('-');
+  const { execFile } = fakeExecFile(() => ({ stdout: `echo ${sample}\n`, stderr: '' }));
+  const runner = createGiteeRunner({ execFile, env: { GITEE_TOKEN: sample } });
+  const result = await runner.run({ bin: 'gh', args: ['version'] });
+  assert.equal(result.stdout, 'echo ***\n');
+  assert.equal(result.redacted, true);
+  assert.deepEqual(result.redactionKinds, ['token']);
 });
