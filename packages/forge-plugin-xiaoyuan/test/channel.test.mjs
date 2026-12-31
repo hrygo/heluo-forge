@@ -42,11 +42,27 @@ const closedCard = (card) => ({
   ...card, data: { state: 'closed', interactionId: card.data.interactionId },
 });
 
-async function until(predicate, betweenChecks = setImmediate) {
-  for (let count = 0; count < 100; count += 1) {
-    if (await predicate()) return;
-    await betweenChecks();
+async function until(predicate, betweenChecks) {
+  if (betweenChecks) {
+    for (let count = 0; count < 100; count += 1) {
+      if (await predicate()) return;
+      await betweenChecks();
+    }
+    assert.fail('Host did not reach the expected state');
   }
+  // Keep fast setImmediate polling for in-memory transitions, then fall back
+  // to timer polling so real async I/O (e.g. fs.promises.stat in workspace checks)
+  // does not exhaust the poll budget under contended CI load.
+  for (let count = 0; count < 20; count += 1) {
+    if (await predicate()) return;
+    await setImmediate();
+  }
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await setTimeout(10);
+  }
+  if (await predicate()) return;
   assert.fail('Host did not reach the expected state');
 }
 
