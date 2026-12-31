@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, win32 } from 'node:path';
 import test from 'node:test';
 
 import { buildProfileTemplate, captureProfileTemplate, parseArguments, platformOfTarget } from '../scripts/build-profile-template.mjs';
@@ -62,7 +62,7 @@ test('the capture keeps the machine’s own files out, and only the roots the pr
   assert.equal(JSON.parse(readFileSync(join(root, 'resources', 'profile-template', 'manifest.json'), 'utf8')).schema, manifest.schema);
 });
 
-test('a file that must never travel stops the build; so does a link to an absolute path', (t) => {
+test('a file that must never travel stops the build; so does a link that leaves the profile, while one that stays is kept', (t) => {
   const secret = installed(t, { extra: (profileDir) => put(join(profileDir, 'secrets', 'gateway.json'), '{}\n') });
   assert.throws(secret.capture, code('PROFILE_TEMPLATE_FORBIDDEN_CONTENT'));
   const config = installed(t, { extra: (profileDir) => put(join(profileDir, 'enterprise-config.json'), '{}\n') });
@@ -72,6 +72,31 @@ test('a file that must never travel stops the build; so does a link to an absolu
     symlinkSync(join(home, 'elsewhere', 'tool'), join(profileDir, 'node_modules', '.bin', 'tool'));
   } });
   assert.throws(absolute.capture, code('PROFILE_TEMPLATE_LINK_UNSAFE'));
+  // Relative, and out of the profile all the same: refused here rather than at the first run.
+  const outside = installed(t, { extra: (profileDir) => {
+    mkdirSync(join(profileDir, 'node_modules', '.bin'));
+    symlinkSync('../../../elsewhere/tool', join(profileDir, 'node_modules', '.bin', 'tool'));
+  } });
+  assert.throws(outside.capture, code('PROFILE_TEMPLATE_LINK_UNSAFE'));
+  const inside = installed(t, { extra: (profileDir) => {
+    mkdirSync(join(profileDir, 'node_modules', '.bin'));
+    symlinkSync('../base/index.mjs', join(profileDir, 'node_modules', '.bin', 'tool'));
+  } });
+  assert.deepEqual(inside.capture().links, [{ path: 'node_modules/.bin/tool', target: '../base/index.mjs' }]);
+});
+
+test('a directory the profile names in another form than it is spelled is a root the manifest records', (t) => {
+  // With forward separators where pnpm writes them, as a URI elsewhere: neither is the root's own spelling.
+  const { root, profileDir } = installed(t);
+  const runner = process.platform === 'win32' ? win32.join('C:', 'ci', 'runner') : join(root, '构建', 'runner');
+  const other = process.platform === 'win32' ? runner.split('\\').join('/') : encodeURI(runner);
+  put(join(profileDir, 'state.json'), `${JSON.stringify({ storeDir: `${other}/x` })}\n`);
+  const manifest = captureProfileTemplate({
+    profileDir, outputDir: join(root, 'resources', 'profile-template'),
+    identity: { manifestDigest: 'a'.repeat(64), dshVersion: '0.3.0-rc.2', platform: `${process.platform}-${process.arch}` },
+    roots: { home: join(root, 'build', 'home'), runner },
+  });
+  assert.deepEqual(Object.keys(manifest.roots).sort(), ['home', 'runner'], 'without the root the first run could neither rewrite it nor see it stay');
 });
 
 test('a profile without an installation is not captured', (t) => {

@@ -21,10 +21,13 @@
  *
  * The archive is the shell's deterministic single-archive format, the one the
  * Office engine travels in; it carries regular files, so links travel in the
- * manifest, each with a relative target that stays inside the tree.
+ * manifest, each with a relative target that stays inside the tree — and never
+ * beneath another link of the manifest, where a path would not mean where it
+ * says. A staging directory an earlier first run was killed out of is removed
+ * before a new one is made: the shell is single-instance, so none is in use.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { PROFILE_TEMPLATE_DIR, PROFILE_TEMPLATE_MANIFEST_PARTS } from './layout.mjs';
@@ -119,23 +122,34 @@ const escaped = (text) => JSON.stringify(text).slice(1, -1);
 
 /** The forms one path is written in: plainly, and as a JSON string (its separators escaped); as a URI when it is not plain ASCII. */
 function forms(path) {
-  const list = [path, escaped(path)];
-  if (/[^\x21-\x7e]/u.test(path)) list.push(encodeURI(path));
-  return list;
+  return [...new Set([path, escaped(path), ...(/[^\x21-\x7e]/u.test(path) ? [encodeURI(path)] : [])])];
 }
 
-/** Every occurrence of each `from` in `text` becomes the `to` written in the same form; a `to` of null leaves it. */
-function retext(text, pairs) {
-  let out = text;
-  for (const { from, to } of pairs) {
-    const sources = forms(from);
-    const targets = to === null ? sources : forms(to);
-    sources.forEach((form, at) => {
-      out = out.split(form).join(targets[at] ?? targets[0]);
-    });
-  }
-  return out;
+/** A Windows directory as it is also written with forward separators, `C:\a\b` as `C:/a/b`; any other path in itself alone. */
+const spellings = (path) => (path.includes('\\') ? [path, path.split('\\').join('/')] : [path]);
+
+/** Every form a directory's path can be written in. The one list the shell rewrites by, and the one the build reads to know which roots a profile names. */
+export const profileRootForms = (path) => spellings(path).flatMap(forms);
+
+/**
+ * Every root in every form it can be written in, each with the path it takes
+ * here written in the same form, most specific first. A root this machine has
+ * no directory for pairs with itself: nothing is rewritten for it, and it is
+ * what `remaining` then finds.
+ */
+function pairsOf(roots, targets) {
+  const pairs = Object.keys(roots).flatMap((key) => {
+    const sources = profileRootForms(roots[key]);
+    const to = typeof targets?.[key] === 'string' && targets[key] !== '' ? targets[key] : null;
+    const replaced = to === null ? sources : profileRootForms(to);
+    return sources.map((from, at) => ({ from, to: replaced[at] ?? replaced[0] }));
+  });
+  if (pairs.length === 0) reject('PROFILE_TEMPLATE_MANIFEST_INVALID', 'the profile template names no build directory');
+  return pairs.sort((left, right) => right.from.length - left.from.length);
 }
+
+/** Every occurrence of each `from` in `text` becomes its `to`. */
+const retext = (text, pairs) => pairs.reduce((out, { from, to }) => out.split(from).join(to), text);
 
 const textOf = (bytes) => {
   if (bytes.length > TEXT_BYTES || bytes.subarray(0, Math.min(bytes.length, TEXT_BYTES)).includes(0)) return null;
@@ -153,18 +167,15 @@ function* filesOf(root) {
 /**
  * Make the tree name this machine where it names the build machine.
  *
- * `pairs` are the roots the manifest recorded, longest first, each with the path
- * it takes here or null when this machine has no such directory. A file whose
- * text still names a build root afterwards is reported in `remaining`: the tree
- * is then not this machine's and must not be put in place.
+ * `roots` are the directories the manifest recorded, each with the path it
+ * takes here (`targets`) or nothing when this machine has no such directory. A
+ * file whose text still names a build root afterwards is reported in
+ * `remaining`: the tree is then not this machine's and must not be put in place.
  *
  * @returns {{rewritten: string[], remaining: string[]}} paths relative to `tree`
  */
 export function relocateProfileTemplate(tree, { roots, targets, storeDir = null }) {
-  const pairs = Object.keys(roots)
-    .map((key) => ({ from: roots[key], to: typeof targets?.[key] === 'string' && targets[key] !== '' ? targets[key] : null }))
-    .sort((left, right) => right.from.length - left.from.length);
-  if (pairs.length === 0) reject('PROFILE_TEMPLATE_MANIFEST_INVALID', 'the profile template names no build directory');
+  const pairs = pairsOf(roots, targets);
   const rewritten = [];
   const remaining = [];
   const modulesPath = join(tree, ...MODULES_FILE.split('/'));
@@ -192,7 +203,26 @@ export function relocateProfileTemplate(tree, { roots, targets, storeDir = null 
   return { rewritten, remaining };
 }
 
-/** The symbolic links the archive does not carry, each relative and inside the tree. */
+/**
+ * Whether every directory from `tree` down to `parent` that exists is a
+ * directory and not a link. The archive carries no link, so a link on the way
+ * down was made by an entry of the manifest: beneath it a path no longer means
+ * where it says, and a target checked against the tree would not hold.
+ */
+function solidDirectories(tree, parent) {
+  let at = tree;
+  for (const part of relative(tree, parent).split(sep).filter((part) => part !== '')) {
+    at = join(at, part);
+    const info = lstatSync(at, { throwIfNoEntry: false });
+    if (info !== undefined && !info.isDirectory()) return false;
+  }
+  return true;
+}
+
+/**
+ * The symbolic links the archive does not carry: each relative, inside the
+ * tree, and not beneath another link of the manifest.
+ */
 export function linkProfileTemplate(tree, links, { platform = process.platform } = {}) {
   if (links.length === 0) return 0;
   if (platform === 'win32') reject('PROFILE_TEMPLATE_LINK_UNSUPPORTED', 'the profile template names links this platform cannot create');
@@ -203,11 +233,37 @@ export function linkProfileTemplate(tree, links, { platform = process.platform }
     if (!(target === tree || target.startsWith(`${tree}${sep}`))) {
       reject('PROFILE_TEMPLATE_LINK_UNSAFE', 'the profile template names a link that leaves the profile');
     }
-    if (existsSync(path)) reject('PROFILE_TEMPLATE_LINK_UNSAFE', 'the profile template names a link where a file is');
+    if (!solidDirectories(tree, dirname(path))) {
+      reject('PROFILE_TEMPLATE_LINK_UNSAFE', 'the profile template names a link beneath a link or a file');
+    }
+    // Not `existsSync`: it follows a link, so a dangling one would only fail in `symlinkSync`.
+    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) {
+      reject('PROFILE_TEMPLATE_LINK_UNSAFE', 'the profile template names a link where something is');
+    }
     mkdirSync(dirname(path), { recursive: true });
     symlinkSync(link.target, path);
   }
   return links.length;
+}
+
+/**
+ * Remove the staging directories a first run that was killed outright left
+ * behind. The shell is single-instance, so none of them is in use; only a
+ * directory is removed, never a link that merely carries such a name.
+ */
+function reclaimStaleStaging(profiles, profile) {
+  const prefix = `.${profile}.template-`;
+  let reclaimed = 0;
+  for (const entry of readdirSync(profiles, { withFileTypes: true })) {
+    if (!entry.name.startsWith(prefix) || !entry.isDirectory()) continue;
+    try {
+      rmSync(join(profiles, entry.name), { recursive: true, force: true });
+      reclaimed += 1;
+    } catch {
+      // Best-effort: one that will not go does not keep the template from being put in place.
+    }
+  }
+  return reclaimed;
 }
 
 /**
@@ -222,7 +278,7 @@ export function linkProfileTemplate(tree, links, { platform = process.platform }
  *   `resolveStoreDir` asks this machine's pnpm for its store, with the unpacked
  *   profile as the working directory; the shell hands over the bundled pnpm.
  * @returns {Promise<{status: 'absent'|'skipped'|'failed'|'staged', reason?: string, code?: string, ms: number,
- *   files?: number, links?: number, storeDir?: string}>}
+ *   files?: number, links?: number, storeDir?: string, reclaimed?: number}>}
  */
 export async function stageProfileTemplate({
   resourcesPath, manifestDigest, dshVersion, profile, dshHome, env = process.env, resolveStoreDir,
@@ -252,13 +308,14 @@ export async function stageProfileTemplate({
   try {
     const archivePath = join(resourcesPath, PROFILE_TEMPLATE_DIR, manifest.archive);
     const info = lstatSync(archivePath, { throwIfNoEntry: false });
-    if (!info.isFile() || info.size !== manifest.compressedBytes || info.size > limits.compressedBytes) {
+    if (!info?.isFile() || info.size !== manifest.compressedBytes || info.size > limits.compressedBytes) {
       reject('PROFILE_TEMPLATE_ARCHIVE_REJECTED', 'the profile template archive is not the one the manifest names');
     }
     const bytes = readFileSync(archivePath);
     if (sha256Hex(bytes) !== manifest.sha256) reject('PROFILE_TEMPLATE_ARCHIVE_REJECTED', 'the profile template archive does not match its digest');
 
     mkdirSync(profiles, { recursive: true });
+    const reclaimed = reclaimStaleStaging(profiles, profile);
     mkdirSync(staging);
     let unpacked;
     try {
@@ -290,7 +347,7 @@ export async function stageProfileTemplate({
     }
     if (lstatSync(profileDir, { throwIfNoEntry: false }) !== undefined) return done({ status: 'skipped', reason: 'profile-exists' });
     renameSync(staging, profileDir);
-    return done({ status: 'staged', files: unpacked.fileCount, links, storeDir });
+    return done({ status: 'staged', files: unpacked.fileCount, links, storeDir, ...(reclaimed === 0 ? {} : { reclaimed }) });
   } catch (error) {
     return done({ status: 'failed', code: error instanceof ProfileTemplateError ? error.code : 'PROFILE_TEMPLATE_FAILED' });
   } finally {

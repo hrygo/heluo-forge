@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import {
   chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -43,7 +43,7 @@ import {
   primaryRuntimeNodeParts,
 } from '../services/forge-desktop/src/layout.mjs';
 import { packOfficeEngineArchive } from '../services/forge-desktop/src/office-engine.mjs';
-import { PROFILE_TEMPLATE_ARCHIVE, PROFILE_TEMPLATE_SCHEMA } from '../services/forge-desktop/src/profile-template.mjs';
+import { PROFILE_TEMPLATE_ARCHIVE, PROFILE_TEMPLATE_SCHEMA, profileRootForms } from '../services/forge-desktop/src/profile-template.mjs';
 import { runCommand } from '../services/forge-desktop/src/process.mjs';
 
 const PROFILE = 'heluo-desktop';
@@ -98,7 +98,6 @@ const excluded = (rel) => rel.endsWith('.log')
   || PROFILE_TEMPLATE_EXCLUDED.includes(rel.split('/')[0]);
 const forbidden = (rel) => rel.split('/').some((part) => PROFILE_TEMPLATE_FORBIDDEN.includes(part));
 const textOf = (bytes) => (bytes.length > TEXT_BYTES || bytes.subarray(0, Math.min(bytes.length, TEXT_BYTES)).includes(0) ? null : bytes.toString('utf8'));
-const escaped = (text) => JSON.stringify(text).slice(1, -1);
 
 /** Every entry below `root`, its path relative to it with `/` separators, and what it is. */
 function* entriesOf(dir, root, prefix = '') {
@@ -127,7 +126,7 @@ export function captureProfileTemplate({ profileDir, outputDir, identity, roots,
     fail('PROFILE_TEMPLATE_INCOMPLETE', 'the profile does not carry an installation');
   }
   const named = Object.entries(roots).filter(([, value]) => typeof value === 'string' && isAbsolute(value) && value !== dirname(value));
-  const namesRoot = (text) => named.some(([, value]) => text.includes(value) || text.includes(escaped(value)));
+  const names = (text, value) => profileRootForms(value).some((form) => text.includes(form));
 
   const links = [];
   const relocatable = [];
@@ -139,7 +138,12 @@ export function captureProfileTemplate({ profileDir, outputDir, identity, roots,
     if (entry.kind === 'other') fail('PROFILE_TEMPLATE_INCOMPLETE', `the profile carries an entry that is neither a file nor a link: ${entry.rel}`);
     if (entry.kind === 'link') {
       const target = readlinkSync(entry.path);
+      // What the shell refuses at the first run is refused here, where the build can still be fixed.
       if (isAbsolute(target)) fail('PROFILE_TEMPLATE_LINK_UNSAFE', `a link in the profile names an absolute path: ${entry.rel}`);
+      const lands = resolve(dirname(entry.path), target);
+      if (lands !== root && !lands.startsWith(`${root}${sep}`)) {
+        fail('PROFILE_TEMPLATE_LINK_UNSAFE', `a link in the profile leaves the profile: ${entry.rel}`);
+      }
       links.push({ path: entry.rel, target });
       continue;
     }
@@ -149,14 +153,15 @@ export function captureProfileTemplate({ profileDir, outputDir, identity, roots,
       continue;
     }
     for (const [key, value] of named) {
-      if (text.includes(value) || text.includes(escaped(value))) used.add(key);
+      if (names(text, value)) used.add(key);
     }
-    if (namesRoot(text)) relocatable.push(entry.rel);
+    if (named.some(([, value]) => names(text, value))) relocatable.push(entry.rel);
     files.push(entry);
   }
   if (used.size === 0) fail('PROFILE_TEMPLATE_INCOMPLETE', 'the installed profile names none of this machine\'s directories');
 
-  // The archive carries the files alone: the format has no link entry, so links travel in the manifest.
+  // The archive carries the files alone: the format has no link entry, so links travel in the manifest,
+  // each with a relative target that stays inside the profile.
   const copy = mkdtempSync(join(tmpdir(), 'forge-profile-template-pack-'));
   try {
     for (const { rel, path } of files) {

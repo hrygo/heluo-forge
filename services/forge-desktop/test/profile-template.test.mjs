@@ -7,7 +7,7 @@ import test from 'node:test';
 import { captureProfileTemplate } from '../../../scripts/build-profile-template.mjs';
 import { extractOfficeEngineArchive } from '../src/office-engine.mjs';
 import {
-  PROFILE_TEMPLATE_SCHEMA, profileTemplateApplies, readProfileTemplateManifest, relocateProfileTemplate, stageProfileTemplate,
+  PROFILE_TEMPLATE_SCHEMA, linkProfileTemplate, profileTemplateApplies, readProfileTemplateManifest, relocateProfileTemplate, stageProfileTemplate,
 } from '../src/profile-template.mjs';
 
 const put = (path, content, mode = 0o644) => {
@@ -269,10 +269,83 @@ test('a link that leaves the profile, or one this platform cannot make, is refus
   });
   assert.equal((await stage(unsafe.resources)).code, 'PROFILE_TEMPLATE_LINK_UNSAFE');
   assert.equal(existsSync(join(target.dshHome, 'profiles', 'heluo-desktop')), false);
+  // Each link's target is inside the profile as far as the path says; beneath the first, the second would point out of it.
+  const chained = templateOf(machine, { touch: (dir) => {
+    const path = join(dir, 'manifest.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    manifest.links = [{ path: 'a/b/sub', target: '../..' }, { path: 'a/b/sub/out', target: '../../outside' }];
+    writeFileSync(path, json(manifest));
+  } });
+  assert.equal((await stage(chained.resources)).code, 'PROFILE_TEMPLATE_LINK_UNSAFE');
+  assert.deepEqual(readdirSync(join(target.dshHome, 'profiles')), [], 'nothing is put in place, nothing is left, nothing lands outside the profile');
   if (process.platform !== 'win32') {
     const windows = templateOf(machine, { identity: { ...machine.identity, platform: `win32-${process.arch}` } });
     assert.equal((await stage(windows.resources, 'win32')).code, 'PROFILE_TEMPLATE_LINK_UNSUPPORTED');
   }
+});
+
+test('a link beneath a link or a file, and a link where a link already is, are refused before they are made', (t) => {
+  const tree = mkdtempSync(join(tmpdir(), 'forge-profile-links-'));
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  mkdirSync(join(tree, 'a', 'b'), { recursive: true });
+  put(join(tree, 'package.json'), '{}');
+  const refused = (links) => assert.throws(
+    () => linkProfileTemplate(tree, links),
+    (error) => error?.code === 'PROFILE_TEMPLATE_LINK_UNSAFE' && /beneath a link or a file|where something is/u.test(error.message),
+  );
+  refused([{ path: 'a/b/sub', target: '../..' }, { path: 'a/b/sub/out', target: '../../outside' }]);
+  assert.equal(existsSync(join(tree, 'out')), false, 'the second link would have landed at the profile root, pointing beside the profile');
+  refused([{ path: 'package.json/tool', target: '.' }]);
+  refused([{ path: 'dangling', target: 'not-there' }, { path: 'dangling', target: 'package.json' }]);
+  assert.equal(readlinkSync(join(tree, 'dangling')), 'not-there', 'the refusal says why, and leaves what was made as it was');
+  assert.equal(linkProfileTemplate(tree, [{ path: 'a/bin', target: '../package.json' }, { path: 'b/sub/bin', target: '../../package.json' }]), 2);
+  assert.equal(readlinkSync(join(tree, 'a', 'bin')), '../package.json');
+});
+
+test('a manifest without its archive is a refused archive, not a template that merely failed', async (t) => {
+  const machine = buildMachine(t);
+  const target = targetMachine(t);
+  const { resources } = templateOf(machine, { touch: (dir) => rmSync(join(dir, 'profile.tar.zst')) });
+  const outcome = await stageProfileTemplate({
+    resourcesPath: resources, manifestDigest: machine.identity.manifestDigest, dshVersion: machine.identity.dshVersion, profile: 'heluo-desktop', dshHome: target.dshHome, env: { HOME: target.home },
+    resolveStoreDir: async () => target.storeDir,
+  });
+  assert.equal(outcome.status, 'failed');
+  assert.equal(outcome.code, 'PROFILE_TEMPLATE_ARCHIVE_REJECTED');
+  assert.equal(existsSync(target.dshHome), false);
+});
+
+test('staging directories a killed first run left behind are removed before a new one is made', async (t) => {
+  const machine = buildMachine(t);
+  const target = targetMachine(t);
+  const { resources } = templateOf(machine);
+  const profiles = join(target.dshHome, 'profiles');
+  put(join(profiles, '.heluo-desktop.template-4242-abcdefghij', 'package.json'), '{}');
+  put(join(profiles, '.heluo-desktop.template-7-zzzzzzzzzz', 'node_modules', 'base', 'index.mjs'), 'left by a power loss\n');
+  // Neither is a staging directory of this profile: another profile's, and a file with the name of one.
+  put(join(profiles, '.heluo-desktop.other-1', 'keep.txt'), 'kept\n');
+  put(join(profiles, '.heluo-desktop.template-9-x'), 'a file, not a directory\n');
+  const outcome = await stageProfileTemplate({
+    resourcesPath: resources, manifestDigest: machine.identity.manifestDigest, dshVersion: machine.identity.dshVersion, profile: 'heluo-desktop', dshHome: target.dshHome, env: { HOME: target.home },
+    resolveStoreDir: async () => target.storeDir,
+  });
+  assert.equal(outcome.status, 'staged', outcome.code);
+  assert.equal(outcome.reclaimed, 2);
+  assert.deepEqual(readdirSync(profiles).sort(), ['.heluo-desktop.other-1', '.heluo-desktop.template-9-x', 'heluo-desktop']);
+});
+
+test('a Windows directory is rewritten in its forward-separator form as well, and is reported when it has nothing to become', (t) => {
+  const tree = join(tmpdir(), `forge-profile-relocate-forward-${process.pid}`);
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  const forward = (path) => path.split('\\').join('/');
+  const runner = win32.join('C:', 'ci', 'runner');
+  const here = win32.join('D:', 'target');
+  // The same directory as pnpm writes it with its own separators, as a JSON string, and with forward separators.
+  put(join(tree, 'state.json'), json({ own: runner, storeDir: forward(win32.join(runner, 'x')) }));
+  assert.deepEqual(relocateProfileTemplate(tree, { roots: { runner }, targets: { runner: here } }), { rewritten: ['state.json'], remaining: [] });
+  assert.deepEqual(JSON.parse(readFileSync(join(tree, 'state.json'), 'utf8')), { own: here, storeDir: forward(win32.join(here, 'x')) });
+  put(join(tree, 'stayed.txt'), `path: ${forward(win32.join(runner, 'x'))}\n`);
+  assert.deepEqual(relocateProfileTemplate(tree, { roots: { runner }, targets: {} }), { rewritten: [], remaining: ['stayed.txt'] });
 });
 
 test('relocation writes each path in the form it was written in, most specific root first', (t) => {

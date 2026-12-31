@@ -46,7 +46,7 @@
 | `src/office-engine.mjs` | Windows 单文件 Office 引擎归档打包与首次使用按需解压：校验 SHA-256 与磁盘空间，跨进程加锁原子解压至非漫游缓存 `%LOCALAPPDATA%\heluo-forge\office-engine\`，版本与摘要不变时跨升级复用并清理旧槽位 | 修改上游 DSH；非 Windows 目标的引擎布局 |
 | `src/primary-runtime.mjs` | 校验随包的内置运行时，给出交给子进程的环境变量 | 读取载荷内容；安装或运行其中的解释器 |
 | `src/pnpm-store.mjs` | 当 `profiles/heluo-desktop/node_modules/.modules.yaml` 已存在时，向载荷的 pnpm 问一次它为本机的 profile 解析出的 store 目录，交给首启；尚无 `.modules.yaml` 时跳过探测 | 比对 store（安装器的职责）；修复（安装器的职责） |
-| `src/profile-template.mjs` | 构建期预装配的 `heluo-desktop` profile（`resources/profile-template/`）在首启前的落位：按员工包摘要、宿主版本与平台核对模板身份，解压到同卷临时目录并恢复清单内的相对符号链接，向随包 pnpm 询问本机 store，把命名构建机的目录全部改写为本机目录并确认无残留后一次 rename 到位；落位得到的 store 交给安装器做既有预检。任一环节不成立即清理并回落到现场安装，已有 profile 不替换 | 生成模板（构建期 `scripts/build-profile-template.mjs`，经 `stage-desktop-payload.mjs --profile-template` 显式请求）；安装与制品证据核验（安装器的职责） |
+| `src/profile-template.mjs` | 构建期预装配的 `heluo-desktop` profile（`resources/profile-template/`）在首启前的落位：按员工包摘要、宿主版本与平台核对模板身份，解压到同卷临时目录并恢复清单内的相对符号链接（不得位于另一条链接或文件之下），向随包 pnpm 询问本机 store，把命名构建机的目录全部改写为本机目录并确认无残留后一次 rename 到位；落位得到的 store 交给安装器做既有预检。任一环节不成立即清理并回落到现场安装，已有 profile 不替换 | 生成模板（构建期 `scripts/build-profile-template.mjs`，经 `stage-desktop-payload.mjs --profile-template` 显式请求）；安装与制品证据核验（安装器的职责） |
 | `src/diagnostic.mjs` | 失败时告诉人什么：安装器结论的提取、日志条目、交给状态页的参数；首启日志的体积上限与轮转 | 窗口、日志文件的位置（由装配层给） |
 | `src/install-environment.mjs` | Windows 首启旁路探测安装盘介质类型与已登记杀软产品：首启完成并启动工作区后经无壳 PowerShell 读取，显式以 UTF-8 输出并清洗为受控字词与截断后的产品名，调用方记录探测耗时；盘符经分区映射到所属磁盘，解析不到时返回未知；失败或其他平台返回空或未知 | 阻塞启动；记录任意系统路径或原始输出 |
 | `src/first-run.mjs` | 企业资产的发现、校验与首启初始化 | 安装细节（委托安装器） |
