@@ -50,8 +50,8 @@ test('geometry, elevation, hover and reduced motion hold', () => {
   for (const sheet of [ownCss, frameworkCss]) assertGeometryAndElevation(sheet);
   assertHoverAndReducedMotion(ownCss, { requireHoverMedia: true, requireReducedMotion: true });
   assertHoverAndReducedMotion(frameworkCss, { requireHoverMedia: true });
-  // The bar floats over the input: it takes its layer from the framework's scale, and no rule names a number of its own.
-  assert.deepEqual([...ownCss.matchAll(/z-index\s*:\s*([^;]+);/gu)].map(([, value]) => value.trim()), ['var(--fui-z-drawer, 500)']);
+  // Fullscreen stage fill and the bar over the input both take their layers from the framework's scale.
+  assert.deepEqual([...ownCss.matchAll(/z-index\s*:\s*([^;]+);/gu)].map(([, value]) => value.trim()), ['var(--fui-z-modal, 900)', 'var(--fui-z-drawer, 500)']);
 });
 
 test('what is read on what clears WCAG AA in the light and the dark palette', () => {

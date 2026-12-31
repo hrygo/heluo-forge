@@ -156,6 +156,30 @@ export function permissionAllowed(permission, details, isTrustedPage) {
   return permission === 'clipboard-sanitized-write' && trustedMainFrame(details, isTrustedPage);
 }
 
+/** Whether a trusted main-frame document (or the meeting popout) may enter fullscreen. */
+export function fullscreenAllowed(permission, details, isTrustedPage) {
+  return permission === 'fullscreen' && trustedMainFrame(details, isTrustedPage);
+}
+
+/** The sole frame name the shell allows for the meeting popout window. */
+export const MEETING_POPOUT_FRAME_NAME = 'forge-meeting-popout';
+
+/**
+ * Whether the loaded workspace may open the single independent meeting window.
+ * Only an empty or `about:blank` popout under the fixed frame name with no POST
+ * body is allowed; every other popup remains denied.
+ */
+export function meetingPopoutAllowed(details, { ready = false } = {}) {
+  if (!ready) return false;
+  if (details?.frameName !== MEETING_POPOUT_FRAME_NAME) return false;
+  if (details?.postBody != null) return false;
+  if (details?.url !== '' && details?.url !== 'about:blank') return false;
+  if (details?.disposition !== undefined && details.disposition !== 'new-window' && details.disposition !== 'foreground-tab') {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Whether a `media` request asks for the screen rather than a camera or a
  * microphone. Chromium reports a display capture (`getDisplayMedia`) with an

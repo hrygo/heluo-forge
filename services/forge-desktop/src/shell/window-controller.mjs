@@ -17,7 +17,7 @@ import { createDisplayCapture } from '../display-capture.mjs';
 import { diagnosisRecord, externalOpenFailed, failureRecord, firstRunStopped, installerVerdict, readDiagnosisTarget, rendererCrashRecord, statusQuery } from '../diagnostic.mjs';
 import { closeAction } from '../lifecycle.mjs';
 import { consoleLevel } from '../log.mjs';
-import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, displayCaptureAllowed, isDesktopIamTarget, parseShellPageUrl, permissionAllowed } from '../navigation.mjs';
+import { classifyTarget, DESKTOP_IAM_SIGN_IN_PATH, displayCaptureAllowed, fullscreenAllowed, isDesktopIamTarget, MEETING_POPOUT_FRAME_NAME, meetingPopoutAllowed, parseShellPageUrl, permissionAllowed } from '../navigation.mjs';
 import { crashEvent } from '../telemetry/crash.mjs';
 import { createRendererHealth } from '../renderer-health.mjs';
 import { summarizeUserPluginsForLog } from '../user-plugins.mjs';
@@ -151,6 +151,13 @@ export function createWindowController({ electron, options, context, log, now, r
   // (`display-capture.mjs`); wired in `openWindow`, where the workspace and its session are.
   let cancelDisplayCapture = () => {};
   let disposeDisplayCapture = () => {};
+  // Single controlled meeting popout window opened from the loaded workspace.
+  let meetingPopout = null;
+  function closeMeetingPopout() {
+    const child = meetingPopout;
+    meetingPopout = null;
+    if (child && !child.isDestroyed?.()) child.close?.();
+  }
   // Held only while the user is actively playing the optional first-run mini-game
   // on a visible status page; never exposed on context or sent to the page.
   let pendingWorkspaceHandoff = null;
@@ -250,6 +257,7 @@ export function createWindowController({ electron, options, context, log, now, r
     context.update.updateNotice?.hide();
     void iamLogin.cancel();
     cancelDisplayCapture();
+    closeMeetingPopout();
     log.info('window.status', { state: query?.state, ...(query?.code === undefined ? {} : { code: query.code }) });
     context.ui.statusAction = query?.action ?? null;
     context.ui.statusQuery = query ?? null;
@@ -652,6 +660,7 @@ export function createWindowController({ electron, options, context, log, now, r
       // The page is no longer live: a power recovery or an update must not treat it as one.
       bridge.workspaceLeft();
       cancelDisplayCapture();
+      closeMeetingPopout();
       context.update.updateNotice?.hide();
       if (context.update.updateOperation || context.update.updateStopPending) {
         // The update flow owns the window now; the recovery waits for it to end.
@@ -885,6 +894,7 @@ export function createWindowController({ electron, options, context, log, now, r
       clearPendingHandoff();
       void iamLogin.cancel();
       cancelDisplayCapture();
+      closeMeetingPopout();
     });
     // The local web profile loads in this view. Ordinary external web links
     // go to the system browser and legacy IAM authorization links are blocked.
@@ -915,10 +925,42 @@ export function createWindowController({ electron, options, context, log, now, r
     content.webContents.on('will-redirect', (event, url) => {
       if (classifyTarget(url, { origin: context.ui.trustedOrigin ?? undefined }) !== 'load') event.preventDefault();
     });
-    workspace.setWindowOpenHandler(({ url, postBody }) => {
+    workspace.setWindowOpenHandler((details) => {
+      const workspaceReady = context.ui.workspaceLoaded && !context.ui.onStatusPage
+        && !context.lifecycle.quitting && context.update.updateFeedback?.phase !== 'installing' && !context.update.updateStopPending;
+      if (meetingPopoutAllowed(details, { ready: workspaceReady })) {
+        if (meetingPopout !== null && !meetingPopout.isDestroyed?.()) {
+          meetingPopout.show?.();
+          meetingPopout.focus?.();
+          return { action: 'deny' };
+        }
+        log.info('window.meeting-popout', { event: 'allow' });
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 960,
+            height: 640,
+            minWidth: 560,
+            minHeight: 400,
+            title: '小原会议',
+            autoHideMenuBar: true,
+            fullscreenable: true,
+            backgroundColor: themeBackgroundColor({ dark: Boolean(electron.nativeTheme?.shouldUseDarkColors) }),
+            ...(options.windowIcon ? { icon: options.windowIcon } : {}),
+            webPreferences: {
+              contextIsolation: true,
+              sandbox: true,
+              nodeIntegration: false,
+              webSecurity: true,
+              devTools: false,
+              backgroundThrottling: false,
+            },
+          },
+        };
+      }
+      const { url, postBody } = details ?? {};
       const action = guard(url);
-      if (action === 'load' && postBody == null && context.ui.workspaceLoaded && !context.ui.onStatusPage
-          && !context.lifecycle.quitting && context.update.updateFeedback?.phase !== 'installing' && !context.update.updateStopPending) {
+      if (action === 'load' && postBody == null && workspaceReady) {
         // Reuse the workbench view and its session for same-origin links.
         void workspace.loadURL(url).catch((error) => {
           if (error?.code !== 'ERR_ABORTED') {
@@ -928,22 +970,46 @@ export function createWindowController({ electron, options, context, log, now, r
       }
       return { action: 'deny' };
     });
+    workspace.on?.('did-create-window', (child, details) => {
+      if (details?.frameName !== MEETING_POPOUT_FRAME_NAME) {
+        child?.close?.();
+        return;
+      }
+      if (meetingPopout !== null && meetingPopout !== child && !meetingPopout.isDestroyed?.()) {
+        meetingPopout.close?.();
+      }
+      meetingPopout = child;
+      child.webContents?.on?.('will-navigate', stay);
+      child.webContents?.on?.('will-redirect', stay);
+      child.webContents?.setWindowOpenHandler?.(() => ({ action: 'deny' }));
+      child.on?.('closed', () => {
+        if (meetingPopout === child) meetingPopout = null;
+      });
+    });
     bridge.attachNativeUx?.({ window, workspace, openExternal: guard });
-    // The status page is trusted for a clipboard write; the loaded workspace alone for a screen.
+    // The status page is trusted for a clipboard write; the loaded workspace alone for a screen or fullscreen.
     const isWorkspacePage = (url) => !context.ui.onStatusPage && context.ui.workspaceLoaded
       && context.ui.trustedOrigin !== null && classifyTarget(url, { origin: context.ui.trustedOrigin }) === 'load';
     const isTrustedClipboardPage = (url) => context.ui.onStatusPage
       ? parseShellPageUrl(url, options.statusPage) !== null
       : isWorkspacePage(url);
+    const isMeetingPopoutContents = (contents) => meetingPopout !== null
+      && !meetingPopout.isDestroyed?.() && contents === meetingPopout.webContents;
+    const isMeetingPopoutPage = (url) => url === 'about:blank' || url === '' || isWorkspacePage(url);
     const allowsPermission = (contents, permission, details) => contents === workspace
       && !context.lifecycle.quitting && permissionAllowed(permission, details, isTrustedClipboardPage);
+    const allowsFullscreen = (contents, permission, details) => !context.lifecycle.quitting
+      && ((contents === workspace && fullscreenAllowed(permission, details, isWorkspacePage))
+        || (isMeetingPopoutContents(contents) && fullscreenAllowed(permission, details, isMeetingPopoutPage)));
     electron.session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       callback(allowsPermission(contents, permission, details)
+        || allowsFullscreen(contents, permission, details)
         || (contents === workspace && !context.lifecycle.quitting && displayCaptureAllowed(permission, details, isWorkspacePage)));
     });
     // The check carries no media list, so it could not tell a screen from a camera: it grants none.
     electron.session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
-      return allowsPermission(contents, permission, details);
+      return allowsPermission(contents, permission, details)
+        || allowsFullscreen(contents, permission, details);
     });
     // What the workspace may show of this desktop: a screen or a window the person chose, one request
     // at a time. The picker is loaded when it is first needed; the handler itself is only registered.
@@ -1113,6 +1179,7 @@ export function createWindowController({ electron, options, context, log, now, r
       clearStatusReloadTimer();
       clearPendingHandoff();
       disposeDisplayCapture();
+      closeMeetingPopout();
       if (reloadTimer !== null) {
         clearTimer(reloadTimer);
         reloadTimer = null;

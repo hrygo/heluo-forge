@@ -180,11 +180,9 @@ async function main() {
       check(a.title === '探针会议', 'the topic A gave is the title of the meeting', String(a.title));
       const roomId = a.roomId;
 
-      // B joins by the invite link.
-      const link = await run(A, `return __engine.inviteLink()`);
-      check(link === `${serverUrl}/?roomId=${roomId}`, 'the invite link is the service page with the code', String(link));
-      const b = await run(B, `__probe.make('乙'); await __engine.join(${JSON.stringify(link)}); return __probe.snap()`);
-      check(b.phase === 'in-meeting' && b.media === true && b.roomId === roomId, 'B joins by the invite link and its media is ready', JSON.stringify(b));
+      // B joins by the meeting code (closed-loop, no web link).
+      const b = await run(B, `__probe.make('乙'); await __engine.join(${JSON.stringify(roomId)}); return __probe.snap()`);
+      check(b.phase === 'in-meeting' && b.media === true && b.roomId === roomId, 'B joins by the meeting code and its media is ready', JSON.stringify(b));
       const seen = await run(A, `return __probe.until((s) => s.participants.length === 2, 5000)`);
       check(seen === true && b.title === a.title, 'A lists both participants, and B reads the title the room was created with', JSON.stringify({ seen, title: b.title }));
 

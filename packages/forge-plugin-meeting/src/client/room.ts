@@ -1,5 +1,5 @@
 import { IDENTITY_LOST, MeetingFailure, failureOf, within, type FailureCode } from './failures.ts';
-import { ROOM_ID_EXAMPLE, createRoomId, inviteLink, parseRoomInput } from './protocol.ts';
+import { ROOM_ID_EXAMPLE, createRoomId, defaultInviteText, parseRoomInput } from './protocol.ts';
 import { readSession, type Session } from './session.ts';
 import { createSignaling, type Connect, type ConnectionState, type Participant, type RoomEvent, type Signaling } from './signaling.ts';
 import { createSfu, type DeviceFactory, type Sfu, type SfuTrackSource } from './sfu.ts';
@@ -71,8 +71,8 @@ export interface EngineOptions {
   macOs?: () => boolean;
   writeClipboard?: (text: string) => Promise<void>;
   createRoomId?: () => string;
-  /** Formats the structured invite copied to the clipboard; defaults to the bare invite link. */
-  formatInvite?: (info: { sender: string; title: string; roomId: string; link: string }) => string;
+  /** Formats the structured invite copied to the clipboard; never carries a web URL. */
+  formatInvite?: (info: { sender: string; title: string; roomId: string }) => string;
   /** Default title used when starting a meeting with no custom topic. */
   defaultTitle?: (displayName: string) => string;
   /** Opens the settings section of the enterprise account, when the Host has one. */
@@ -99,8 +99,6 @@ export interface MeetingEngine {
   remoteStream(): MediaStream | null;
   /** This side's own picture while it shares. */
   localStream(): MediaStream | null;
-  /** The link others paste to join; empty outside a meeting. */
-  inviteLink(): string;
   /** The formatted invite text put on the clipboard; empty outside a meeting. */
   inviteText(): string;
   readonly openAccountSettings?: () => void;
@@ -630,17 +628,14 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
     endShare(infoNotice('MEETING_SHARE_ENDED'));
   }
 
-  const inviteLinkOf = (): string => employee !== null && snapshot.roomId !== null ? inviteLink(employee.serverUrl, snapshot.roomId) : '';
   const inviteTextOf = (): string => {
-    const link = inviteLinkOf();
-    if (link === '' || snapshot.roomId === null) return '';
-    if (!options.formatInvite) return link;
-    return options.formatInvite({
+    if (snapshot.roomId === null) return '';
+    const info = {
       sender: employee?.displayName ?? snapshot.account ?? '',
       title: snapshot.meetingTitle,
       roomId: snapshot.roomId,
-      link,
-    });
+    };
+    return options.formatInvite ? options.formatInvite(info) : defaultInviteText(info);
   };
 
   async function writeWithFeedback(text: string, target: 'copied' | 'code-copied'): Promise<void> {
@@ -709,7 +704,6 @@ export function createMeetingEngine(options: EngineOptions): MeetingEngine {
       return sharer === null ? null : watched.get(sharer.id)?.stream ?? null;
     },
     localStream: () => (snapshot.localSharing && local !== null ? local : null),
-    inviteLink: inviteLinkOf,
     inviteText: inviteTextOf,
     dispose,
   };

@@ -44,8 +44,7 @@ function fakeEngine(state, stream = null) {
     refreshAccount: name('refreshAccount'), start: name('start'), join: name('join'), share: name('share'),
     stopShare: name('stopShare'), copyInvite: name('copyInvite'), copyCode: name('copyCode'), leave: name('leave'), dispose: name('dispose'),
     remoteStream: () => stream, localStream: () => stream,
-    inviteLink: () => 'http://meeting.corp.example:3000/?roomId=ABC-123-DEF',
-    inviteText: () => '张三 邀请你加入小原会议\n会议主题：张三预定的会议\n会议号：ABC-123-DEF\n邀请链接：http://meeting.corp.example:3000/?roomId=ABC-123-DEF',
+    inviteText: () => '张三 邀请你加入小原会议\n会议主题：张三预定的会议\n会议号：ABC-123-DEF\n打开「小原 Work → 小原会议」，输入会议号加入',
     openAccountSettings: undefined,
   };
 }
@@ -124,7 +123,7 @@ test('the lobby offers to open the settings only when the Host can, and shows no
   has(lobbyHtml(signedOut, opener), '打开设置');
 
   const refused = lobbyHtml(snap({ notice: { code: 'MEETING_BAD_INPUT', params: { example: ROOM_ID_EXAMPLE }, tone: 'error' } }));
-  has(refused, `请输入正确的会议号（如 ${ROOM_ID_EXAMPLE}）或邀请信息`);
+  has(refused, `请输入正确的 9 位会议号（如 ${ROOM_ID_EXAMPLE}）`);
   assert.match(refused, /class="fui-banner-slot" data-level="p2" role="alert"/u);
 
   const quiet = lobbyHtml(snap({ notice: { code: 'MEETING_LEFT', tone: 'info' } }));
@@ -251,8 +250,18 @@ test('the empty stage groups title, code, copy invite, and share screen together
   assert.match(sharing, /<div class="fmeet-picture" style="--fmeet-ratio:1\.7777777777777777"><video[^>]*class="fmeet-video"[^>]*muted=""/u);
   has(sharing, '你正在共享屏幕 · ABC-123-DEF');
   assert.match(sharing, /class="fmeet-caption" role="status"/u);
+  assert.match(sharing, /aria-label="全屏"/u);
   has(sharing, '停止共享');
   assert.equal(sharing.includes('fmeet-btn-primary'), false, 'no primary action while sharing');
+
+  const popped = renderToStaticMarkup(renderRoom(meeting({ localSharing: true }), fakeEngine(meeting({ localSharing: true }), stream), {
+    poppedOut: true,
+    actions: { ...roomActions, focusPopout: () => {}, closePopout: () => {} },
+  }));
+  has(popped, '会议已在独立窗口中打开');
+  has(popped, '切换到窗口');
+  has(popped, '收回主窗口');
+  assert.equal(popped.includes('<video'), false, 'main panel renders no duplicate video while popped out');
 
   const watchingState = meeting({ sharer: { id: 'socket-2', name: '李四' } });
   const watching = roomHtml(watchingState, fakeEngine(watchingState, stream));
@@ -414,7 +423,7 @@ test('the words exist in both languages, with the same placeholders, and every o
     assert.deepEqual(placeholders(en[key]), placeholders(chinese), key);
     assert.equal(chinese.endsWith('。'), false, `${key} ends in a full stop`);
   }
-  const sources = ['views.ts', 'composer.ts', 'index.ts'].map((name) => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8'));
+  const sources = ['views.ts', 'composer.ts', 'popout.ts', 'index.ts'].map((name) => readFileSync(new URL(`../src/client/${name}`, import.meta.url), 'utf8'));
   const asked = new Set(sources.flatMap((source) => [...source.matchAll(/\bt\('([^']+)'/gu)].map(([, key]) => key)));
   for (const lobby of ['checking', ...blocked]) asked.add(`lobby.${lobby}`);
   for (const code of FAILURE_CODES) asked.add(`notice.${code}`);

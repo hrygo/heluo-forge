@@ -287,20 +287,20 @@ test('starting a meeting joins it as the socket id, with the employee name and t
   assert.deepEqual(asked.slice(0, 5), ['join-room', 'get-router-rtp-capabilities', 'create-webrtc-transport', 'create-webrtc-transport']);
 });
 
-test('joining reads a meeting code or an invite link; what is neither is said before anything is asked', async () => {
+test('joining reads a meeting code or closed-loop invite text; web URLs and nonsense are refused before anything is asked', async () => {
   const w = world();
   await w.engine.join('abc 123 def');
   await until(() => w.engine.getSnapshot().media, 'joined by typed code');
   assert.equal(w.service.joins[0].roomId, ROOM);
   await w.engine.leave();
-  await w.engine.join(`http://meeting.corp.example:3000/?roomId=${ROOM}`);
-  await until(() => w.engine.getSnapshot().media, 'joined by link');
+  await w.engine.join(`张三 邀请你加入小原会议\n会议号：${ROOM}`);
+  await until(() => w.engine.getSnapshot().media, 'joined by closed-loop invite text');
   assert.equal(w.service.joins[1].roomId, ROOM);
   assert.equal(w.service.joins[1].meetingTitle, '');
   await w.engine.leave();
 
   const quiet = world();
-  for (const input of ['', 'nonsense', 'http://x/?roomId=nope']) await quiet.engine.join(input);
+  for (const input of ['', 'nonsense', `http://meeting.corp.example:3000/?roomId=${ROOM}`, 'http://x/?roomId=nope']) await quiet.engine.join(input);
   assert.equal(quiet.service.sockets.length, 0, 'nothing is connected for an input that is no code');
   assert.equal(quiet.asked.length, 0);
   const state = quiet.engine.getSnapshot();
@@ -681,18 +681,21 @@ test('leaving tells the service, closes everything, and brings the person to a l
   assert.equal(state.localSharing, false);
   assert.equal(state.connection, 'connected');
   assert.equal(state.media, false);
-  assert.equal(w.engine.inviteLink(), '');
+  assert.equal(w.engine.inviteText(), '');
   assert.equal(w.engine.remoteStream(), null);
   await w.engine.leave();
   assert.equal(w.service.told.filter(([event]) => event === 'leave-room').length, 1);
 });
 
-test('the invite link is the service page with the code, put on the clipboard and confirmed for a moment', async () => {
+test('the invite copies closed-loop meeting code guidance with no web URL, confirmed for a moment', async () => {
   const w = world();
   await inMeeting(w);
-  assert.equal(w.engine.inviteLink(), `${SERVICE}/?roomId=${ROOM}`);
+  assert.equal(w.engine.inviteText().includes('http'), false, 'no web address in invite text');
+  assert.ok(w.engine.inviteText().includes(ROOM));
   await w.engine.copyInvite();
-  assert.deepEqual(w.clipboard, [`${SERVICE}/?roomId=${ROOM}`]);
+  assert.equal(w.clipboard.length, 1);
+  assert.equal(w.clipboard[0].includes('http'), false);
+  assert.ok(w.clipboard[0].includes(ROOM));
   assert.equal(w.engine.getSnapshot().invite, 'copied');
   await until(() => w.engine.getSnapshot().invite === 'idle', 'the confirmation passes');
   await w.engine.copyCode();
@@ -701,16 +704,16 @@ test('the invite link is the service page with the code, put on the clipboard an
   await until(() => w.engine.getSnapshot().invite === 'idle', 'the code confirmation passes');
   w.knobs.clipboardFails = true;
   await w.engine.copyInvite();
-  assert.equal(w.engine.getSnapshot().invite, 'manual', 'the link is shown to be copied by hand');
+  assert.equal(w.engine.getSnapshot().invite, 'manual', 'the invite text is shown to be copied by hand');
 });
 
-test('starting with no topic uses the signed-in employee name as a non-empty default title; formatted invite uses sender, title, code and link', async () => {
-  const w = world({ service: new FakeService({ title: '' }), formatInvite: (info) => `${info.sender}|${info.title}|${info.roomId}|${info.link}` });
+test('starting with no topic uses the signed-in employee name as a non-empty default title; formatted invite uses sender, title and code only', async () => {
+  const w = world({ service: new FakeService({ title: '' }), formatInvite: (info) => `${info.sender}|${info.title}|${info.roomId}` });
   await w.engine.start('   ');
   assert.equal(w.service.joins[0].meetingTitle, '张三预定的会议');
   assert.equal(w.engine.getSnapshot().meetingTitle, '张三预定的会议');
   await w.engine.copyInvite();
-  assert.deepEqual(w.clipboard, [`张三|张三预定的会议|${ROOM}|${SERVICE}/?roomId=${ROOM}`]);
+  assert.deepEqual(w.clipboard, [`张三|张三预定的会议|${ROOM}`]);
 });
 
 test('disposing ends everything without a word; afterwards nothing listens and nothing is asked', async () => {
