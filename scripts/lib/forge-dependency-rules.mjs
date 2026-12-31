@@ -1,5 +1,6 @@
 /** Product release roles. New Forge bundles inherit the hard-base rule. */
 export const ENTERPRISE_BASE = '@heluo/forge-enterprise-bundle';
+export const BUILD_TIME_UI_SDK = '@heluo/forge-ui';
 export const LEGACY_MARKET = '@heluo/forge-plugin-market';
 export const INTERNAL_MEMBERS = Object.freeze([
   '@heluo/forge-core-brand',
@@ -26,6 +27,7 @@ export const exactEnterpriseVersion = (value) => typeof value === 'string' && ex
 export function forgePackageRole(pkg) {
   const name = pkg?.name;
   if (name === ENTERPRISE_BASE) return 'base';
+  if (name === BUILD_TIME_UI_SDK) return 'build-only';
   if (name === LEGACY_MARKET) return 'historical';
   if (INTERNAL_MEMBERS.includes(name)) return 'internal';
   if (existingConsumers.has(name) || (name?.startsWith?.('@heluo/forge-') && pkg.dsh !== undefined)) return 'consumer';
@@ -33,7 +35,7 @@ export function forgePackageRole(pkg) {
 
 export function forgeReleaseRootError(pkg) {
   const role = forgePackageRole(pkg);
-  return role === 'internal' || role === 'historical' ? `${pkg.name} (${role}) must not be a release root` : null;
+  return role === 'internal' || role === 'historical' || role === 'build-only' ? `${pkg.name} (${role}) must not be a release root` : null;
 }
 
 export function hasEnterpriseContract(pkg) {
@@ -43,11 +45,34 @@ export function hasEnterpriseContract(pkg) {
 /** Validate the same dependency boundary for source and independently read tarballs. */
 export function forgeDependencyErrors(label, pkg, { source = false, root = false, packed = [] } = {}) {
   const errors = [];
+  if (pkg?.name !== BUILD_TIME_UI_SDK) {
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      if (pkg?.[field]?.[BUILD_TIME_UI_SDK] !== undefined) {
+        errors.push(`${label}: ${BUILD_TIME_UI_SDK} is a build-time-only SDK and must not appear in ${field}; move it to devDependencies ("workspace:*") and inline it via @heluo/forge-ui/build`);
+      }
+    }
+    if (['bundledDependencies', 'bundleDependencies'].some((field) => Array.isArray(pkg?.[field]) && pkg[field].includes(BUILD_TIME_UI_SDK))
+      || packed.some((path) => path.includes(`node_modules/${BUILD_TIME_UI_SDK}/`))) {
+      errors.push(`${label}: ${BUILD_TIME_UI_SDK} must not be bundled or packed into runtime artifacts; inline it at build time via @heluo/forge-ui/build`);
+    }
+    if (source && pkg?.devDependencies?.[BUILD_TIME_UI_SDK] !== undefined && pkg.devDependencies[BUILD_TIME_UI_SDK] !== 'workspace:*') {
+      errors.push(`${label}: devDependencies.${BUILD_TIME_UI_SDK} must use "workspace:*"`);
+    }
+  }
   const role = forgePackageRole(pkg);
   if (role === undefined) return errors;
   if (root) {
     const refusal = forgeReleaseRootError(pkg);
     if (refusal !== null) errors.push(`${label}: ${refusal}`);
+  }
+  if (role === 'build-only') {
+    if (pkg.dsh !== undefined) errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must not declare a dsh manifest; keep it build-time-only`);
+    for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      if (Object.keys(pkg[field] ?? {}).length > 0) errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must keep zero runtime ${field}`);
+    }
+    for (const field of ['bundledDependencies', 'bundleDependencies']) {
+      if (Array.isArray(pkg[field]) && pkg[field].length > 0) errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must not declare ${field}`);
+    }
   }
   if (role === 'internal' && pkg.dsh?.bundle !== undefined) errors.push(`${label}: enterprise base member must not declare a bundle`);
   if (role === 'consumer' && (source || root) && pkg.dsh?.bundle === undefined) errors.push(`${label}: downstream release must declare a bundle`);

@@ -73,3 +73,9 @@ test('checkUiRegistry rejects void-returning style helper in TypeScript source',
   });
   assert.ok(errors.some((e) => e.includes('ensureSidebarEntryStyle')));
 });
+
+test('checkUiRegistry rejects unregistered UI-bearing packages', () => {
+  const withoutMail = UI_REGISTRY.filter((entry) => entry.packageName !== '@heluo/forge-plugin-mail');
+  const errors = checkUiRegistry(ROOT, { registry: withoutMail });
+  assert.ok(errors.some((e) => e.includes('@heluo/forge-plugin-mail') && e.includes('not registered in scripts/lib/ui-registry.mjs')));
+});

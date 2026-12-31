@@ -10,6 +10,7 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 import { auditTarball, checkBundleClosure } from '../scripts/lib/bundle-rules.mjs';
+import { BUILD_TIME_UI_SDK, forgeDependencyErrors } from '../scripts/lib/forge-dependency-rules.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const base = '@heluo/forge-enterprise-bundle';
@@ -110,6 +111,48 @@ test('raw archives cannot opt out or copy a second base, and internal packages c
   assert.match(auditTarball({ label, manifest: good, packed: [...packed, { path: `node_modules/${base}/package.json` }] }).join('\n'), /enterprise base/u);
   assert.throws(() => buildBundle({ entry: '@heluo/forge-core-iam', destination: temp(t) }), /internal.*release root/u);
   assert.throws(() => buildBundle({ entry: '@heluo/forge-plugin-market', destination: temp(t) }), /historical.*release root/u);
+  assert.throws(() => buildBundle({ entry: BUILD_TIME_UI_SDK, destination: temp(t) }), /build-only.*release root/u);
+});
+
+test('@heluo/forge-ui stays build-time-only with zero runtime coupling', () => {
+  const packed = ['package.json', 'README.md'].map((path) => ({ path }));
+  const basePlugin = {
+    name: '@heluo/forge-plugin-mail',
+    version: exact,
+    peerDependencies: { [base]: exact },
+  };
+  assert.deepEqual(
+    forgeDependencyErrors('ok-dev', { ...basePlugin, peerDependencies: { [base]: 'workspace:*' }, devDependencies: { [BUILD_TIME_UI_SDK]: 'workspace:*' } }, { source: true }),
+    [],
+  );
+  for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+    const mutated = { ...basePlugin, [field]: { ...(basePlugin[field] ?? {}), [BUILD_TIME_UI_SDK]: exact } };
+    assert.match(auditTarball({ label: `bad-${field}`, manifest: mutated, packed }).join('\n'), /build-time-only SDK/u);
+  }
+  assert.match(
+    auditTarball({ label: 'bad-bundled', manifest: { ...basePlugin, bundledDependencies: [BUILD_TIME_UI_SDK] }, packed }).join('\n'),
+    /must not be bundled or packed/u,
+  );
+  assert.match(
+    auditTarball({ label: 'bad-packed', manifest: basePlugin, packed: [...packed, { path: `node_modules/${BUILD_TIME_UI_SDK}/package.json` }] }).join('\n'),
+    /must not be bundled or packed/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-dev-spec', { ...basePlugin, peerDependencies: { [base]: 'workspace:*' }, devDependencies: { [BUILD_TIME_UI_SDK]: '^0.1.0' } }, { source: true }).join('\n'),
+    /must use "workspace:\*"/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-ui-dsh', { name: BUILD_TIME_UI_SDK, dsh: { client: { platform: 'web' } } }, { source: true }).join('\n'),
+    /must not declare a dsh manifest/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-ui-deps', { name: BUILD_TIME_UI_SDK, dependencies: { react: '^19.0.0' } }, { source: true }).join('\n'),
+    /must keep zero runtime dependencies/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-ui-peer', { name: BUILD_TIME_UI_SDK, peerDependencies: { react: '^19.0.0' } }, { source: true }).join('\n'),
+    /must keep zero runtime peerDependencies/u,
+  );
 });
 
 test('the complete workspace satisfies the dependency contract', () => {

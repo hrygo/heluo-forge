@@ -1,8 +1,96 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, resolve, sep } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const packages = new URL('../packages/', import.meta.url);
+// Shrinking ratchet: remove packages once their detail pages stop linking outside the package root.
+const LEGACY_ESCAPING_DETAIL_ALLOWLIST = new Set(['@heluo/forge-core-brand']);
+
+function flattenKeys(value, prefix = '') {
+  const keys = new Set();
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return keys;
+  for (const [key, nested] of Object.entries(value)) {
+    const full = prefix ? `${prefix}.${key}` : key;
+    if (nested !== null && typeof nested === 'object' && !Array.isArray(nested)) {
+      for (const child of flattenKeys(nested, full)) keys.add(child);
+    } else {
+      keys.add(full);
+    }
+  }
+  return keys;
+}
+
+function findEscapingDetailLinks(pkgRoot, detailRel, detailText) {
+  const escaping = [];
+  const baseDir = dirname(resolve(pkgRoot, detailRel));
+  const pkgPrefix = `${resolve(pkgRoot)}${sep}`;
+  for (const match of detailText.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
+    let target = match[1].trim();
+    if (target.startsWith('<')) target = target.slice(1, target.indexOf('>')).trim();
+    else target = target.split(/\s+/u)[0];
+    target = target.split('#')[0].split('?')[0].trim();
+    if (!target || /^[a-z][a-z0-9+.-]*:/iu.test(target)) continue;
+    const resolved = resolve(baseDir, target);
+    if (!resolved.startsWith(pkgPrefix) && resolved !== resolve(pkgRoot)) {
+      escaping.push(target);
+    }
+  }
+  return escaping;
+}
+
+function validatePluginDisplayMetadata({
+  pkgName,
+  pkgRoot,
+  files,
+  locales,
+  readDetail,
+  allowEscaping = false,
+}) {
+  const errors = [];
+  const zh = locales.zh;
+  const en = locales.en;
+  if (!zh || !en) {
+    errors.push(`${pkgName}: must ship both locale/zh.json and locale/en.json`);
+    return { errors, escapingCount: 0 };
+  }
+  const zhKeys = flattenKeys(zh);
+  const enKeys = flattenKeys(en);
+  for (const key of zhKeys) {
+    if (!enKeys.has(key)) errors.push(`${pkgName}: locale key "${key}" present in zh.json but missing in en.json`);
+  }
+  for (const key of enKeys) {
+    if (!zhKeys.has(key)) errors.push(`${pkgName}: locale key "${key}" present in en.json but missing in zh.json`);
+  }
+  let escapingCount = 0;
+  for (const language of ['zh', 'en']) {
+    const meta = locales[language]?.meta ?? {};
+    for (const field of ['title', 'description', 'detail']) {
+      if (typeof meta[field] !== 'string' || !meta[field].trim()) {
+        errors.push(`${pkgName} (${language}): meta.${field} must be a non-empty string`);
+      }
+    }
+    if (typeof meta.detail !== 'string' || !meta.detail.trim()) continue;
+    if (/^readme\.md$/iu.test(basename(meta.detail))) {
+      errors.push(`${pkgName} (${language}): meta.detail must not point to README.md (got "${meta.detail}")`);
+    }
+    if (!files.some((file) => meta.detail === file || meta.detail.startsWith(`${file}/`))) {
+      errors.push(`${pkgName} (${language}): meta.detail "${meta.detail}" must ship in package.json#files`);
+    }
+    const text = readDetail(meta.detail);
+    const [heading] = text.split(/\r?\n/u, 1);
+    if (typeof meta.title === 'string' && meta.title.trim() && heading !== `# ${meta.title}`) {
+      errors.push(`${pkgName} (${language}): first heading "${heading}" must match "# ${meta.title}"`);
+    }
+    const escaping = findEscapingDetailLinks(pkgRoot, meta.detail, text);
+    escapingCount += escaping.length;
+    if (!allowEscaping && escaping.length > 0) {
+      errors.push(`${pkgName} (${language}): ${meta.detail} has relative link(s) escaping package root: ${escaping.join(', ')}`);
+    }
+  }
+  return { errors, escapingCount };
+}
 
 for (const entry of readdirSync(packages, { withFileTypes: true })) {
   if (!entry.isDirectory() || !entry.name.startsWith('forge-')) continue;
@@ -13,18 +101,73 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   if (!manifest.files?.includes('locale')) continue;
 
-  for (const language of ['zh', 'en']) {
-    test(`${manifest.name} ships the ${language} plugin details under the localized title`, () => {
-      const { meta } = JSON.parse(readFileSync(new URL(`locale/${language}.json`, root), 'utf8'));
-      assert.ok(meta.title?.trim(), 'the plugin list needs a display title');
-      assert.ok(meta.detail?.trim(), 'the plugin list needs a detail document');
-      assert.ok(
-        manifest.files.some(file => meta.detail === file || meta.detail.startsWith(`${file}/`)),
-        `${meta.detail} must ship in the package`,
-      );
-
-      const [heading] = readFileSync(new URL(meta.detail, root), 'utf8').split(/\r?\n/u, 1);
-      assert.equal(heading, `# ${meta.title}`);
+  test(`${manifest.name} ships parity zh/en plugin metadata and valid user-facing details`, () => {
+    const pkgRoot = fileURLToPath(root);
+    const locales = {};
+    for (const language of ['zh', 'en']) {
+      const localeUrl = new URL(`locale/${language}.json`, root);
+      locales[language] = existsSync(localeUrl) ? JSON.parse(readFileSync(localeUrl, 'utf8')) : null;
+    }
+    const allowEscaping = LEGACY_ESCAPING_DETAIL_ALLOWLIST.has(manifest.name);
+    const { errors, escapingCount } = validatePluginDisplayMetadata({
+      pkgName: manifest.name,
+      pkgRoot,
+      files: manifest.files,
+      locales,
+      readDetail: (detailRel) => readFileSync(new URL(detailRel, root), 'utf8'),
+      allowEscaping,
     });
-  }
+    assert.deepEqual(errors, []);
+    if (allowEscaping) {
+      assert.ok(escapingCount > 0, `${manifest.name} no longer has escaping detail links; remove it from LEGACY_ESCAPING_DETAIL_ALLOWLIST`);
+    }
+  });
 }
+
+test('plugin display metadata validator rejects missing description, locale mismatch, README detail, and escaping links', () => {
+  const pkgRoot = '/synthetic/packages/forge-demo';
+  const baseZh = { meta: { title: '示例', description: '说明', detail: 'docs/DETAIL.zh.md' } };
+  const baseEn = { meta: { title: 'Demo', description: 'Desc', detail: 'docs/DETAIL.md' } };
+  const readOk = (rel) => (rel.endsWith('.zh.md') ? '# 示例\n' : '# Demo\n');
+
+  assert.deepEqual(
+    validatePluginDisplayMetadata({ pkgName: '@heluo/forge-demo', pkgRoot, files: ['locale', 'docs'], locales: { zh: baseZh, en: baseEn }, readDetail: readOk }).errors,
+    [],
+  );
+
+  const missingDesc = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'docs'],
+    locales: { zh: { meta: { title: '示例', description: ' ', detail: 'docs/DETAIL.zh.md' } }, en: baseEn },
+    readDetail: readOk,
+  }).errors;
+  assert.ok(missingDesc.some((e) => e.includes('meta.description')), missingDesc.join('\n'));
+
+  const keyMismatch = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'docs'],
+    locales: { zh: { ...baseZh, extra: 'x' }, en: baseEn },
+    readDetail: readOk,
+  }).errors;
+  assert.ok(keyMismatch.some((e) => e.includes('missing in en.json')), keyMismatch.join('\n'));
+
+  const readmeDetail = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'README.md'],
+    locales: { zh: { meta: { ...baseZh.meta, detail: 'README.md' } }, en: { meta: { ...baseEn.meta, detail: 'docs/DETAIL.md' } } },
+    readDetail: (rel) => (rel === 'README.md' ? '# 示例\n' : '# Demo\n'),
+  }).errors;
+  assert.ok(readmeDetail.some((e) => e.includes('must not point to README.md')), readmeDetail.join('\n'));
+
+  const escaping = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'docs'],
+    locales: { zh: baseZh, en: baseEn },
+    readDetail: (rel) => (rel.endsWith('.zh.md') ? '# 示例\n\n见 [外部](../../other/spec.md)\n' : '# Demo\n'),
+  }).errors;
+  assert.ok(escaping.some((e) => e.includes('escaping package root')), escaping.join('\n'));
+});

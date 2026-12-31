@@ -339,3 +339,90 @@ test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
     assert.equal(prompts.includes(spec), true, `prompts.md 缺少规范章节：${spec}`);
   }
 });
+
+const FORBIDDEN_BRAND_PATTERN = /小芳办公|XiaoFang\s*Work|小原[Ww]ork|小原办公(?!网)/gu;
+
+function findForbiddenBrandTerms(text) {
+  return [...text.matchAll(FORBIDDEN_BRAND_PATTERN)].map((match) => match[0]);
+}
+
+function collectBrandCheckedFiles(root) {
+  const files = [];
+  const skipDirs = new Set(['node_modules', '.git', 'test', 'tests', 'spec', 'dist', 'build', 'coverage']);
+  const walkText = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (skipDirs.has(entry.name)) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walkText(full);
+      else if (
+        entry.isFile()
+        && /\.(?:mjs|cjs|js|ts|tsx|json|md|html|css)$/iu.test(entry.name)
+        && !/\.(?:test|case)\./iu.test(entry.name)
+      ) {
+        files.push(full);
+      }
+    }
+  };
+  const pkgBase = join(root, 'packages');
+  if (existsSync(pkgBase)) {
+    for (const entry of readdirSync(pkgBase, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const pkgDir = join(pkgBase, entry.name);
+      walkText(join(pkgDir, 'src'));
+      const clientJs = join(pkgDir, 'client.js');
+      if (existsSync(clientJs)) files.push(clientJs);
+      const localeDir = join(pkgDir, 'locale');
+      if (existsSync(localeDir)) {
+        for (const lf of readdirSync(localeDir, { withFileTypes: true })) {
+          if (!lf.isFile() || !lf.name.endsWith('.json')) continue;
+          const localePath = join(localeDir, lf.name);
+          files.push(localePath);
+          try {
+            const detailRel = JSON.parse(readFileSync(localePath, 'utf8'))?.meta?.detail;
+            if (typeof detailRel === 'string' && detailRel.trim()) {
+              const detailPath = join(pkgDir, detailRel);
+              if (existsSync(detailPath)) files.push(detailPath);
+            }
+          } catch {
+            // Invalid JSON is reported by plugin-display-metadata.test.mjs.
+          }
+        }
+      }
+    }
+  }
+  const svcBase = join(root, 'services');
+  if (existsSync(svcBase)) {
+    for (const entry of readdirSync(svcBase, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const svcDir = join(svcBase, entry.name);
+      walkText(join(svcDir, 'src'));
+      const entCfg = join(svcDir, 'enterprise-config.mjs');
+      if (existsSync(entCfg)) files.push(entCfg);
+    }
+  }
+  return files.sort();
+}
+
+test('品牌称谓隔离守卫：仅根 README 保持小芳办公，随包源码/语言包/详情页禁用错写与扩散', () => {
+  const readmeFirstLine = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8').split(/\r?\n/u, 1)[0];
+  assert.equal(readmeFirstLine, '# 小芳办公（XiaoFang Work）');
+
+  const violations = [];
+  for (const file of collectBrandCheckedFiles(REPO_ROOT)) {
+    const hits = findForbiddenBrandTerms(readFileSync(file, 'utf8'));
+    if (hits.length > 0) {
+      violations.push(`${relative(REPO_ROOT, file)}: ${[...new Set(hits)].join(', ')}`);
+    }
+  }
+  assert.deepEqual(violations, []);
+
+  assert.deepEqual(findForbiddenBrandTerms('小芳办公 XiaoFang Work 小原work 小原Work 小原办公'), [
+    '小芳办公',
+    'XiaoFang Work',
+    '小原work',
+    '小原Work',
+    '小原办公',
+  ]);
+  assert.deepEqual(findForbiddenBrandTerms('小原 Work XiaoYuan Work 小原办公网（OA 环境）'), []);
+});

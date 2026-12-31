@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -349,4 +349,27 @@ test('parseFrontmatter keeps flat strictness by default and parses upstream YAML
   assert.ok(parseFrontmatter('---\nname: broken\ndescription: >-\nnot-indented\n---\n', { allowBlockScalars: true }).error);
   assert.ok(parseFrontmatter('# no frontmatter\n', { allowBlockScalars: true }).error);
   assert.ok(parseFrontmatter('---\nname: broken\ndescription: unclosed\n', { allowBlockScalars: true }).error);
+});
+
+function findUnroutedProjectSkills(root) {
+  const skillsDir = join(root, '.agents', 'skills');
+  const agentsMd = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  const missing = [];
+  for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const rel = `.agents/skills/${entry.name}/SKILL.md`;
+    if (!existsSync(join(root, rel))) continue;
+    if (!agentsMd.includes(`(${rel})`)) missing.push(rel);
+  }
+  return missing.sort();
+}
+
+test('AGENTS.md routes every project skill under .agents/skills/', (t) => {
+  assert.deepEqual(findUnroutedProjectSkills(repoRoot), []);
+
+  const root = tempRoot(t, 'forge-skill-route-');
+  put(root, 'AGENTS.md', '# AGENTS\n\n[ok](.agents/skills/known-skill/SKILL.md)\n');
+  writeSkill(root, { directory: 'known-skill' });
+  writeSkill(root, { directory: 'orphan-skill' });
+  assert.deepEqual(findUnroutedProjectSkills(root), ['.agents/skills/orphan-skill/SKILL.md']);
 });

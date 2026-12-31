@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -341,6 +341,31 @@ export function checkUiRegistry(root, options = {}) {
       }
       if (joinedSource && !hasOrderInSource(joinedSource, panel.id, panel.order)) {
         errors.push(`${entry.packageName}: sidebar.panellist "${panel.id}" expected order ${panel.order} not found in source`);
+      }
+    }
+  }
+
+  if (options.checkCoverage !== false) {
+    const packagesDir = join(root, 'packages');
+    const readDir = options.readDir ?? readdirSync;
+    if (fileExists(packagesDir)) {
+      for (const entry of readDir(packagesDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !entry.name.startsWith('forge-')) continue;
+        const pkgRoot = join(packagesDir, entry.name);
+        const manifestPath = join(pkgRoot, 'package.json');
+        if (!fileExists(manifestPath)) continue;
+        let pkg;
+        try {
+          pkg = JSON.parse(readText(manifestPath));
+        } catch {
+          continue;
+        }
+        const hasClient = Boolean(pkg.dsh?.client)
+          || fileExists(join(pkgRoot, 'client.js'))
+          || fileExists(join(pkgRoot, 'lib', 'client.js'));
+        if (hasClient && typeof pkg.name === 'string' && !seenPackages.has(pkg.name)) {
+          errors.push(`${pkg.name} (packages/${entry.name}) ships a client UI but is not registered in scripts/lib/ui-registry.mjs; add a UI_REGISTRY entry with unique slot orders, icon coverage, and cssPrefixes`);
+        }
       }
     }
   }
