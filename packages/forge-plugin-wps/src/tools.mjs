@@ -118,6 +118,38 @@ function listMeta(value, source) {
 }
 
 /**
+ * 列表投影：默认只回卡片、分享链接契约与跨调用定位所需字段；
+ * `driveId` 是服务端已知时的定位身份（搜索可能混合多个盘，后续 meta/download/list
+ * 必须按每项的盘定位，不能回退到账号默认盘），长 path/owner/revision 按需取。
+ * 投影在 hydrateLinks 之后执行，不影响链接补查。
+ */
+const DEFAULT_ITEM_FIELDS = ['id', 'name', 'isDir', 'size', 'mtime', 'shared', 'url', 'driveId'];
+const EXTRA_ITEM_FIELDS = new Set(['path', 'driveId', 'owner', 'revision']);
+
+function projectItems(items, extra) {
+  const allow = new Set(DEFAULT_ITEM_FIELDS);
+  if (Array.isArray(extra)) {
+    for (const key of extra) {
+      if (EXTRA_ITEM_FIELDS.has(key)) allow.add(key);
+    }
+  }
+  return items.map((item) => {
+    const out = {};
+    for (const key of allow) {
+      if (key === 'shared') out.shared = item.shared === true ? true : item.shared === false ? false : null;
+      else if (key === 'url') out.url = String(item.url ?? '');
+      else if (key === 'name') out.name = String(item.name ?? '');
+      else if (key === 'id') out.id = String(item.id ?? '');
+      else if (key === 'isDir') out.isDir = item.isDir === true;
+      else if (key === 'size') out.size = Number(item.size ?? 0);
+      else if (key === 'mtime') out.mtime = String(item.mtime ?? '');
+      else if (key in item) out[key] = item[key];
+    }
+    return out;
+  });
+}
+
+/**
  * 文件名清洗：远端 name 可能带路径分隔符或控制字符，落盘前只取最后一段并替换非法字符。
  *
  * 先把反斜杠归一成 `/` 再取 basename：POSIX 上反斜杠是合法文件名字符，但服务端返回的
@@ -997,17 +1029,22 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_list',
       description:
-        'List entries under one cloud docs folder. Read-only. parentId is a folder id; use "0" for the drive root (the id of any folder comes from a previous list result). Returns items with id, name, size, mtime, shared and url (the link_url share/open link). Always include each folder and file name together with its exact url verbatim when presenting the list to the user and never omit links; when shared is false, show "未开启分享" for that entry instead of inventing a link. A nextCursor enables paging.',
+        'List entries in one folder. Read-only. parentId: folder id ("0" = drive root). Returns items '
+        + '(id, name, size, mtime, shared, url=link_url, driveId) and nextCursor. Use item driveId '
+        + 'for meta/download/list. Always show each name with its exact '
+        + 'url verbatim; never omit links; if shared is false show "未开启分享", never invent a link.',
       parameters: {
         type: 'object',
         properties: {
-          parentId: {
-            type: 'string',
-            description: 'Folder id to list. Use "0" for the drive root; take child folder ids from a previous list result.',
+          parentId: { type: 'string', description: 'Folder id; "0" = drive root.' },
+          driveId: { type: 'string', description: 'Drive id; omit for default.' },
+          limit: { type: 'number', description: 'Max entries (1-200); default 30.' },
+          cursor: { type: 'string', description: 'Opaque paging cursor.' },
+          fields: {
+            type: 'array',
+            items: { type: 'string', enum: ['path', 'driveId', 'owner', 'revision'] },
+            description: 'Extra fields.',
           },
-          driveId: { type: 'string', description: 'Drive id. Omit to use the first drive of the current account.' },
-          limit: { type: 'number', description: 'Max entries to return, 1-200. Default 50.' },
-          cursor: { type: 'string', description: 'Opaque cursor (next_page_token) from a previous call.' },
         },
         required: [],
         additionalProperties: false,
@@ -1019,7 +1056,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
       },
       async execute(args) {
         const parentId = typeof args?.parentId === 'string' && args.parentId !== '' ? args.parentId : '0';
-        const limit = Math.min(Math.max(Number(args?.limit ?? 50) || 50, 1), 200);
+        const limit = Math.min(Math.max(Number(args?.limit ?? 30) || 30, 1), 200);
         try {
           const driveId = await driveIdOf(args?.driveId);
           const out = await kso.listChildren({
@@ -1029,7 +1066,11 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
             pageToken: args?.cursor ?? '',
           });
           await hydrateLinks(out.items, { driveId });
-          return { ok: true, parentId, ...out };
+          // 列目录时已知整页都属于所选盘：补到每一项，后续列子目录或 meta/download 不丢定位。
+          for (const item of out.items) {
+            if (item && !item.driveId) item.driveId = driveId;
+          }
+          return { ok: true, parentId, ...out, items: projectItems(out.items, args?.fields) };
         } catch (err) {
           log('docs.tool.failed', { tool: 'list', reason: err?.reason });
           return toEnvelope('forge_docs_list', err);
@@ -1040,18 +1081,26 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_search',
       description:
-        'Full-text search cloud docs by keyword. Read-only. scope defaults to all; use file_name to match names only. Returns matched items with id, name, size, mtime, shared and url (the link_url share/open link). Always include each folder and file name together with its exact url verbatim when presenting results to the user and never omit links; when shared is false, show "未开启分享" for that entry instead of inventing a link.',
+        'Full-text search cloud docs by keyword. Read-only. scope: all (default), file_name, content. '
+        + 'Returns items (id, name, size, mtime, shared, url=link_url, driveId) and nextCursor. '
+        + 'Results may span drives; use item driveId. Always show each name '
+        + 'with its exact url verbatim; never omit links; if shared is false show "未开启分享", never invent a link.',
       parameters: {
         type: 'object',
         properties: {
-          keyword: { type: 'string', description: 'Search keyword, at least one character.' },
-          limit: { type: 'number', description: 'Max results, 1-100. Default 20.' },
+          keyword: { type: 'string', description: 'Non-empty keyword.' },
+          limit: { type: 'number', description: 'Max results (1-100); default 10.' },
           scope: {
             type: 'string',
             enum: ['all', 'file_name', 'content'],
-            description: 'Where to match: all (default), file_name, or content.',
+            description: 'all (default), file_name, or content.',
           },
-          cursor: { type: 'string', description: 'Opaque cursor (next_page_token) from a previous call.' },
+          cursor: { type: 'string', description: 'Opaque paging cursor.' },
+          fields: {
+            type: 'array',
+            items: { type: 'string', enum: ['path', 'driveId', 'owner', 'revision'] },
+            description: 'Extra fields.',
+          },
         },
         required: ['keyword'],
         additionalProperties: false,
@@ -1072,7 +1121,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
             }),
           );
         }
-        const limit = Math.min(Math.max(Number(args?.limit ?? 20) || 20, 1), 100);
+        const limit = Math.min(Math.max(Number(args?.limit ?? 10) || 10, 1), 100);
         const scope = ['all', 'file_name', 'content'].includes(args?.scope) ? args.scope : 'all';
         try {
           const out = await kso.search({
@@ -1090,7 +1139,7 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
             }
           }
           await hydrateLinks(out.items, { driveId: fallbackDrive });
-          return { ok: true, keyword, scope, ...out };
+          return { ok: true, keyword, scope, ...out, items: projectItems(out.items, args?.fields) };
         } catch (err) {
           log('docs.tool.failed', { tool: 'search', reason: err?.reason });
           return toEnvelope('forge_docs_search', err);
@@ -1245,42 +1294,33 @@ export function buildDocsActions({ kso, broker, baselines = null, config, logger
     {
       name: 'forge_docs_upload',
       description:
-        'Upload a local file into a cloud docs folder. This is ALWAYS two calls. First call WITHOUT '
-        + 'decisionToken is a read-only pre-check: it never writes anything and returns status "ready" '
-        + '(no same-name file) or "conflict" (same-name file, with evidence on whether someone modified '
-        + 'it after your download) plus a one-time decisionToken. Show the evidence to the user and let '
-        + 'them choose; NEVER pick for them. Second call MUST include resolution ("create" for ready, '
-        + '"overwrite" or "copy" for conflict) and the same decisionToken to actually upload. On success '
-        + 'returns fileName, fileId and url (the share/open link); always report both the name and the link.',
+        'Upload a local file in two calls. Call 1 (without decisionToken): read-only pre-check, never writes; '
+        + 'returns status "ready"/"conflict" plus a one-time decisionToken. Show conflict evidence to the user '
+        + 'and let them choose; NEVER pick for them. Call 2 with resolution ("create"/"overwrite"/"copy") and '
+        + 'that token to upload; returns fileName, fileId, url (share link) — always report name and link.',
       parameters: {
         type: 'object',
         properties: {
           filePath: {
             type: 'string',
-            description: 'Absolute path of a regular local file inside the current workspace to upload. Symlinks and protected files (e.g. .env, *.key) are refused.',
+            description: 'Absolute path of a regular local file inside the current workspace. Symlinks and protected files (.env, *.key) are refused.',
           },
-          parentId: { type: 'string', description: 'Target folder id. Use "0" for the drive root.' },
-          driveId: { type: 'string', description: 'Drive id. Omit to use the default drive.' },
-          fileName: {
-            type: 'string',
-            description: 'Name in the cloud folder. Defaults to the local file name.',
-          },
+          parentId: { type: 'string', description: 'Target folder id; "0" = drive root.' },
+          driveId: { type: 'string', description: 'Drive id; omit for default.' },
+          fileName: { type: 'string', description: 'Cloud name; defaults to local name.' },
           onConflict: {
             type: 'string',
             enum: ['ask', 'copy', 'overwrite'],
-            description:
-              'Legacy hint for the pre-check. The pre-check is read-only; the actual action is chosen '
-              + 'by resolution on the second call. ask (default): report conflicts. '
-              + 'copy: keep both. overwrite: replace an existing file.',
+            description: 'Legacy pre-check hint; call 2 action is chosen by resolution.',
           },
           resolution: {
             type: 'string',
             enum: ['create', 'overwrite', 'copy'],
-            description: 'Second-call action: create (from a ready pre-check), overwrite or copy (from a conflict). Requires decisionToken.',
+            description: 'Call 2 action: create (ready) or overwrite/copy (conflict). Requires decisionToken.',
           },
           decisionToken: {
             type: 'string',
-            description: 'One-time token from the first pre-check response. Binds the target and the local file fingerprint.',
+            description: 'One-time token from call 1; binds target and local file fingerprint.',
           },
         },
         required: ['filePath'],

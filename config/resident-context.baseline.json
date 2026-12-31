@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "estimatorVersion": "weighted-v1",
-  "generatedAt": "2026-12-30T03:22:00.193Z",
+  "generatedAt": "2026-12-31T01:17:27.334Z",
   "pendingMigrationPackages": [],
   "toolPackages": {
     "forge-core-policy": {
@@ -376,8 +376,8 @@
       ]
     },
     "forge-plugin-wps": {
-      "totalTokens": 1494,
-      "manifestHash": "3f518676a9524ab31502fc7ff8bf78f4b02530a120216691b4667f1df60c56b7",
+      "totalTokens": 1288,
+      "manifestHash": "1950606947fb99c74ffdcf3865486c197fee341a2eaa6d44dbbea3fed81e2adf",
       "items": [
         {
           "id": "forge_docs_whoami",
@@ -387,14 +387,14 @@
         },
         {
           "id": "forge_docs_list",
-          "tokens": 309,
-          "schemaHash": "bb3ed1227317e690e7cbb05038ce6d14eae6591b0baac5e64b31261ca3f77581",
+          "tokens": 256,
+          "schemaHash": "c7c98d092710a9e93e7f24ad84387e6447cf726fca3162506894856d5c69b88c",
           "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
         },
         {
           "id": "forge_docs_search",
-          "tokens": 277,
-          "schemaHash": "a052fc28e8de7ff56b7d52e3d5e6e1e71605fc65b33b442b5fe17f168291f478",
+          "tokens": 272,
+          "schemaHash": "d15f2de083c429d41199c939b6983370041c4058a656b3f51a209a37fbdcbe1d",
           "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
         },
         {
@@ -411,8 +411,8 @@
         },
         {
           "id": "forge_docs_upload",
-          "tokens": 545,
-          "schemaHash": "be6307f65172666e0e2cf5711cf1b55d8bed9a471726079a9008e6a6659183a4",
+          "tokens": 397,
+          "schemaHash": "ce5d340711332da619e9d2322ac48f2bfc5728f84e1a55fb5d62a43f4a2fb54b",
           "sourceFile": "packages/forge-plugin-wps/src/tools.mjs"
         }
       ]
@@ -485,14 +485,14 @@
   },
   "profiles": {
     "office": {
-      "toolsTokens": 6127,
+      "toolsTokens": 5921,
       "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 6395
+      "staticTotalTokens": 6189
     },
     "dev": {
-      "toolsTokens": 6127,
+      "toolsTokens": 5921,
       "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 6395
+      "staticTotalTokens": 6189
     }
   }
 }
