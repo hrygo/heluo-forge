@@ -255,7 +255,11 @@ test('writeFailureOf：未启动 = failed（无副作用）；其他失败返回
 test('静态守门：不 import read.mjs（防环）、不碰子进程、不拼 shell', () => {
   const source = readFileSync(MODULE_FILE, 'utf8');
   const imports = [...source.matchAll(/from\s+'([^']+)'/gu)].map((match) => match[1]);
-  assert.deepEqual(imports.sort(), ['./cli-config.mjs', './entry-form.mjs'], '叶子模块只依赖指导引与形态判定');
+  assert.deepEqual(
+    imports.sort(),
+    ['./cli-config.mjs', '@heluo/forge-enterprise-bundle/cli-entry/form'],
+    '叶子模块只依赖指引与底座形态判定',
+  );
   assert.ok(!imports.includes('./read.mjs'), '不得 import read.mjs（read.mjs 反向依赖本模块，会成环）');
   assert.doesNotMatch(source, /child_process/u);
   assert.doesNotMatch(source, /shell:\s*true/u);

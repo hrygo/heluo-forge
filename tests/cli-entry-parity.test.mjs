@@ -1,28 +1,32 @@
 /**
- * CLI 入口判定的跨包交叉对齐（r18 / 裁决 C：两个包各自实现，靠本文件守住等价）。
+ * CLI 入口判定的跨包一致性与单一真源守门（issue #758 PR 1）。
  *
  * 背景：`dop` 与 `gh` 的入口判定必须对同一件事给出同一个答案——"这个路径在本插件的启动方式
- * （`execFile`、`shell:false`）下能不能起来"。r18 曾把这份判定抽成共享包，用户裁决改为
- * **各自实现 + 交叉对齐**：`@heluo/forge-plugin-devops` 与 `@heluo/forge-plugin-gitee` 各留一份，
- * 任一侧单独漂移（改词表、改谓词、改 shim 解析规则）都会在这里变红。
+ * （`execFile`、`shell:false`）下能不能起来"。入口路径、形态判定与 npm shim 解析内核已收敛至
+ * `@heluo/forge-enterprise-bundle/cli-entry/*`，`@heluo/forge-plugin-devops` 与
+ * `@heluo/forge-plugin-gitee` 通过既有的企业底座 peer 依赖共用同一份实现。
  *
- * 这里只做两件事：
- *   1. **行为对齐**：同一组输入（形态矩阵、npm 全局布局、POSIX 执行位、解析失败路径）
- *      两边结果逐条相等；
- *   2. **存在性守门**：两份实现都还在（防止有人把一侧改成转发或干脆删掉）。
+ * 这里守两件事：
+ *   1. **行为对齐**：同一组输入（形态矩阵、npm 全局布局、POSIX 执行位、解析失败路径）下，
+ *      `forge-plugin-devops` 与 `forge-plugin-gitee` 的薄适配层结论逐条相等；
+ *   2. **单一真源守门**：两包不再保留本地 `entry-{path,form,resolve}.mjs` 副本，也未回流重复声明。
  *
  * 边界：全部离线。`platform`、`env`、`fs` 全部注入，Windows 语义在 POSIX 主机上确定可测；
  * **Windows 实机与真实 npm 前缀仍是 NOT RUN**（由验收阶段取证）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
-import * as devopsForm from '../packages/forge-plugin-devops/src/entry-form.mjs';
-import * as devopsResolve from '../packages/forge-plugin-devops/src/entry-resolve.mjs';
-import * as giteeForm from '../packages/forge-plugin-gitee/src/entry-form.mjs';
-import * as giteeResolve from '../packages/forge-plugin-gitee/src/entry-resolve.mjs';
+import * as sharedForm from '@heluo/forge-enterprise-bundle/cli-entry/form';
+import * as sharedResolve from '@heluo/forge-enterprise-bundle/cli-entry/resolve';
+import * as devopsDiscovery from '../packages/forge-plugin-devops/src/cli-discovery.mjs';
 import { resolveCliEntry } from '../packages/forge-plugin-gitee/src/cli-entry.mjs';
+
+const devopsForm = sharedForm;
+const devopsResolve = sharedResolve;
+const giteeForm = sharedForm;
+const giteeResolve = sharedResolve;
 
 const WIN = 'win32';
 const POSIX = 'linux';
@@ -302,27 +306,31 @@ test('显式 shim 路径且不给 tool：原生名按 basename 推，包内多�
   assert.equal(giteeOut.path, NATIVE);
 });
 
-test('两份实现都还在，而且都是本包内的实现（不是转发）', () => {
-  const devopsText = readFileSync(new URL('../packages/forge-plugin-devops/src/entry-form.mjs', import.meta.url), 'utf8');
-  const giteeText = readFileSync(new URL('../packages/forge-plugin-gitee/src/entry-form.mjs', import.meta.url), 'utf8');
-  for (const [label, text] of [['devops', devopsText], ['gitee', giteeText]]) {
-    assert.match(text, /export\s+const\s+WRAPPER_SUFFIXES\b/u, `${label} 必须自己声明词表`);
-    assert.match(text, /export\s+function\s+isSpawnableEntry\b/u, `${label} 必须自己实现启动侧谓词`);
-    assert.match(text, /export\s+function\s+isStorableEntry\b/u, `${label} 必须自己实现保存侧谓词`);
-    assert.equal(
-      /from\s+'@heluo\/forge-cli-entry/u.test(text),
-      false,
-      `${label} 不得再依赖共享入口包（r18 裁决 C：各自实现）`,
-    );
+test('单一真源守门：实现收敛至企业底座，devops 与 gitee 不再保留重复副本', () => {
+  const kernelForm = readFileSync(
+    new URL('../packages/forge-enterprise-bundle/src/cli-entry/entry-form.mjs', import.meta.url),
+    'utf8',
+  );
+  const kernelResolve = readFileSync(
+    new URL('../packages/forge-enterprise-bundle/src/cli-entry/entry-resolve.mjs', import.meta.url),
+    'utf8',
+  );
+  assert.match(kernelForm, /export\s+const\s+WRAPPER_SUFFIXES\b/u, '底座必须声明词表唯一真源');
+  assert.match(kernelForm, /export\s+function\s+isSpawnableEntry\b/u, '底座必须实现启动侧谓词');
+  assert.match(kernelForm, /export\s+function\s+isStorableEntry\b/u, '底座必须实现保存侧谓词');
+  assert.match(kernelResolve, /export\s+function\s+resolveCommandEntry\b/u, '底座必须实现入口解析');
+
+  for (const pkg of ['forge-plugin-devops', 'forge-plugin-gitee']) {
+    for (const file of ['entry-path.mjs', 'entry-form.mjs', 'entry-resolve.mjs']) {
+      assert.equal(
+        existsSync(new URL(`../packages/${pkg}/src/${file}`, import.meta.url)),
+        false,
+        `${pkg} 不得再保留重复副本 src/${file}`,
+      );
+    }
   }
-  const devopsResolveText = readFileSync(
-    new URL('../packages/forge-plugin-devops/src/entry-resolve.mjs', import.meta.url),
-    'utf8',
-  );
-  const giteeResolveText = readFileSync(
-    new URL('../packages/forge-plugin-gitee/src/entry-resolve.mjs', import.meta.url),
-    'utf8',
-  );
-  assert.match(devopsResolveText, /export\s+function\s+resolveCommandEntry\b/u);
-  assert.match(giteeResolveText, /export\s+function\s+resolveCommandEntry\b/u);
+  // devops cli-discovery 的再导出与底座实现必须是同一引用（防静默复制一份）。
+  assert.equal(devopsDiscovery.WRAPPER_SUFFIXES, sharedForm.WRAPPER_SUFFIXES);
+  assert.equal(devopsDiscovery.isStorableEntry, sharedForm.isStorableEntry);
+  assert.equal(devopsDiscovery.isSpawnableEntry, sharedForm.isSpawnableEntry);
 });

@@ -27,8 +27,8 @@
  *   - 解析失败**不阻断**装配：调用方保留原值启动、把这里的原因码与指引放进配置面；
  *     解析通道本身缺失或抛错同样只是"这次解析不了"，绝不因此挂载失败。
  */
-import { entryFormOf } from './entry-form.mjs';
-import { RESOLVE_REASONS, looksLikePathValue, resolveCommandEntry } from './entry-resolve.mjs';
+import { entryFormOf } from '@heluo/forge-enterprise-bundle/cli-entry/form';
+import { RESOLVE_REASONS, looksLikePathValue, resolveCommandEntry } from '@heluo/forge-enterprise-bundle/cli-entry/resolve';
 
 /** 默认工具名：与 `runtime-config.DEFAULT_CLI_PATH` 同源（`gh`）。 */
 const DEFAULT_TOOL = 'gh';

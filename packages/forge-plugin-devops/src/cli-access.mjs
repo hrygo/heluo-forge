@@ -25,7 +25,7 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 
-import { resolveCommandEntry } from './entry-resolve.mjs';
+import { resolveCommandEntry } from '@heluo/forge-enterprise-bundle/cli-entry/resolve';
 
 import {
   CLI_FIELDS,

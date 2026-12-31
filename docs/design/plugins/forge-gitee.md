@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-010 |
 | 文档名称 | Gitee 接入详细设计 |
-| 版本 | V0.7.1 |
+| 版本 | V0.7.2 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-09 |
+| 最后更新 | 2026-12-28 |
 | 门禁 | G1 |
 | 模块状态 | 可用（离线用例全绿；设置页与配置端点为 r15 新增，企业 CLI 未联调，见 §12） |
 
@@ -100,7 +100,7 @@
 
 `cliPath` 只说明"用户指定了哪个程序名/路径"，不等于"运行时真的能启动它"。Windows 上 npm 全局安装通常只留 `gh`/`gh.cmd`/`gh.ps1` 包装脚本，原生程序在 `<prefix>\node_modules\<包>\bin\gh.exe`；`execFile(..., {shell:false})` 起不来包装脚本，运行期只会落 `SPAWN_FAILED`。因此 `src/cli-entry.mjs` 把三件事收成一处（零 IO、零子进程、全注入）：
 
-- `resolveCliEntry({cliPath, platform, env, fs, tool})`：显式路径直接判定，裸名按候选名表扫 `PATH`；遇到包装脚本时用本包 `src/entry-resolve.mjs` 沿 shim 文本解析包内原生程序（读 shim 有 16 KiB 上限、拒绝路径穿越），失败返回原因码而不抛错。本包与 `@heluo/forge-plugin-devops` 各存一份实现（r18 裁决：不新增共享包），等价性由根目录 `tests/cli-entry-parity.test.mjs` 守住。
+- `resolveCliEntry({cliPath, platform, env, fs, tool})`：显式路径直接判定，裸名按候选名表扫 `PATH`；遇到包装脚本时复用 `@heluo/forge-enterprise-bundle/cli-entry/resolve` 沿 shim 文本解析包内原生程序（读 shim 有 16 KiB 上限、拒绝路径穿越），失败返回原因码而不抛错。本包与 `@heluo/forge-plugin-devops` 共用企业底座的唯一实现，一致性与零重复副本由根目录 `tests/cli-entry-parity.test.mjs` 守住。
 - `runtimeBinOf(...)`：装配期把**解析后的原生路径**注入适配器；解析器整体不可用或解析失败时保留原值、不阻断装配，归因仍由运行期 `SPAWN_FAILED` 兜底。
 - `entryFactsOf(...)`：把解析事实投影进同源快照的 `entries.cliPath`（`form`、`spawnable`、`bin`、`resolvedFrom`、`candidates`、`rejected`、`reason`、`guidance`），配置页据此显示"运行时启动哪个程序"或"为什么起不来"。`describeGiteeConfig()` 的脱敏口径不变：路径一个字都不出该结构。
 

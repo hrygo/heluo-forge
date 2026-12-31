@@ -33,7 +33,7 @@
  */
 
 import { CLI_PAGE_HINT } from './cli-config.mjs';
-import { ENTRY_FORMS, entryFormOf, wrapperSuffixOf } from './entry-form.mjs';
+import { ENTRY_FORMS, entryFormOf, wrapperSuffixOf } from '@heluo/forge-enterprise-bundle/cli-entry/form';
 
 /**
  * 未启动的固定原因码（读信封 `detail.reason` 与写动作 `reason` 共用）。
