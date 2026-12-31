@@ -3,15 +3,28 @@
  */
 export const SIGNATURE_DELIMITER = '\n\n-- \n';
 
+const TEXT_SIGNATURE_MARKER_RE = /(?:^(?:[ \t]*\r?\n)*|(?:\r?\n){2})--[ \t]*\r?\n/u;
+
+export function findSignatureMarkerInText(rawText) {
+  const text = String(rawText ?? '');
+  const exactIdx = text.indexOf(SIGNATURE_DELIMITER);
+  if (exactIdx >= 0) {
+    return { index: exactIdx, contentStart: exactIdx + SIGNATURE_DELIMITER.length };
+  }
+  const match = TEXT_SIGNATURE_MARKER_RE.exec(text);
+  if (!match) return null;
+  return { index: match.index, contentStart: match.index + match[0].length };
+}
+
 export function stripSignatureFromText(rawText) {
   const text = String(rawText ?? '');
-  const idx = text.indexOf(SIGNATURE_DELIMITER);
-  if (idx < 0) return text;
-  const quoteMarkerIdx = text.indexOf('\n\n---------- ', idx);
+  const marker = findSignatureMarkerInText(text);
+  if (!marker) return text;
+  const quoteMarkerIdx = text.indexOf('\n\n---------- ', marker.contentStart);
   if (quoteMarkerIdx >= 0) {
-    return `${text.slice(0, idx)}${text.slice(quoteMarkerIdx)}`;
+    return `${text.slice(0, marker.index)}${text.slice(quoteMarkerIdx)}`;
   }
-  return text.slice(0, idx);
+  return text.slice(0, marker.index);
 }
 
 export function applySignatureToText(rawText, signatureText = '') {
@@ -28,7 +41,8 @@ export function applySignatureToText(rawText, signatureText = '') {
   return trimmedBase ? `${trimmedBase}${SIGNATURE_DELIMITER}${cleanSig}` : `${SIGNATURE_DELIMITER}${cleanSig}`;
 }
 
-const HTML_SIGNATURE_BLOCK_RE = /<div\b[^>]*data-mail-block="signature"[^>]*>[\s\S]*?<\/div>/giu;
+const HTML_SIGNATURE_OPEN_RE = /<div\b[^>]*data-mail-block="signature"[^>]*>/giu;
+const HTML_DIV_TOKEN_RE = /<\/?div\b[^>]*>/giu;
 const HTML_QUOTE_BLOCK_RE = /<blockquote\b[^>]*class="ReferenceQuote"[^>]*>/iu;
 
 function escapeHtmlForSignature(value) {
@@ -41,7 +55,42 @@ function escapeHtmlForSignature(value) {
 }
 
 export function stripSignatureFromHtml(rawHtml) {
-  return String(rawHtml ?? '').replace(HTML_SIGNATURE_BLOCK_RE, '');
+  const input = String(rawHtml ?? '');
+  if (!input.toLowerCase().includes('data-mail-block="signature"')) return input;
+  let out = '';
+  let cursor = 0;
+  HTML_SIGNATURE_OPEN_RE.lastIndex = 0;
+  let openMatch;
+  while ((openMatch = HTML_SIGNATURE_OPEN_RE.exec(input)) !== null) {
+    const start = openMatch.index;
+    const openEnd = start + openMatch[0].length;
+    if (start < cursor) continue;
+    out += input.slice(cursor, start);
+    if (/\/\s*>$/u.test(openMatch[0])) {
+      cursor = openEnd;
+      continue;
+    }
+    let depth = 1;
+    HTML_DIV_TOKEN_RE.lastIndex = openEnd;
+    let tok;
+    let end = input.length;
+    while ((tok = HTML_DIV_TOKEN_RE.exec(input)) !== null) {
+      const raw = tok[0];
+      if (raw.startsWith('</')) {
+        depth -= 1;
+        if (depth === 0) {
+          end = tok.index + raw.length;
+          break;
+        }
+      } else if (!/\/\s*>$/u.test(raw)) {
+        depth += 1;
+      }
+    }
+    cursor = end;
+    HTML_SIGNATURE_OPEN_RE.lastIndex = end;
+  }
+  out += input.slice(cursor);
+  return out;
 }
 
 export function applySignatureToHtml(rawHtml, signatureText = '') {

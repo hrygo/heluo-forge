@@ -460,7 +460,7 @@
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--dsw-radius-lg);
   background: var(--fmail-surface);
-  contain: layout style;
+  contain: style;
 }
 
 .fmail-root .fmail-wb-card.fmail-warning-banner {
@@ -648,7 +648,7 @@
   scrollbar-color: var(--dsh-scrollbar-thumb) transparent;
 }
 
-.fmail-root .fmail-search-modal {
+.fmail-root .fmail-modal.fmail-search-modal {
   width: min(820px, calc(100% - 32px));
   max-height: min(640px, calc(100% - 80px));
   display: flex;

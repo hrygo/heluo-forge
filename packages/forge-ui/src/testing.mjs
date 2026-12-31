@@ -242,7 +242,7 @@ export function assertDualThemeWcagContrast(css, checks = [], options = {}) {
 export function assertGeometryAndElevation(css, options = {}) {
   const clean = stripCssComments(css);
   if (options.banViewportUnits !== false) {
-    const vp = clean.match(/\b100(?:vw|vh|dvh)\b/gi) ?? [];
+    const vp = clean.match(/\b\d+(?:\.\d+)?(?:vw|vh|dvh|svh|lvh|dvw|svw|lvw)\b/gi) ?? [];
     assert.deepEqual(vp, [], `forbidden viewport unit(s): ${vp.join(', ')}`);
   }
   if (options.banFontShorthandInFontSize !== false) {
@@ -260,7 +260,7 @@ export function assertGeometryAndElevation(css, options = {}) {
       assert.match(body, /corner-shape\s*:\s*round\b/i, `selector "${selector}" uses circular/pill border-radius without corner-shape: round`);
     }
     const decls = body.split(';').map((d) => d.trim()).filter(Boolean);
-    const hasElevation = decls.some((d) => /^box-shadow\s*:.*(?:--dsw-elevation-|--fui-elevation-)/i.test(d));
+    const hasElevation = decls.some((d) => /^box-shadow\s*:.*(?:--dsw-elevation-|--fui-elevation-|--[a-z0-9-]+-shadow\b)/i.test(d));
     const hasVisibleBorder = decls.some((d) => {
       const m = /^border(?:-(?:top|right|bottom|left))?\s*:\s*(.+)$/i.exec(d);
       if (!m) return false;

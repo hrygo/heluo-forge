@@ -757,7 +757,7 @@ export function selectRightPaneOpen(
 export interface MailSharedStore {
   getSnapshot(): MailStoreSnapshot;
   subscribe(listener: () => void): () => void;
-  refreshBootstrap(): Promise<BootstrapSnapshot | null>;
+  refreshBootstrap(options?: { force?: boolean }): Promise<BootstrapSnapshot | null>;
   startAuth(revalidate?: boolean): Promise<void>;
   cancelAuth(): Promise<void>;
   announce(message: string): void;

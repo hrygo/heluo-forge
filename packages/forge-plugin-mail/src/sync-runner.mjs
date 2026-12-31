@@ -20,6 +20,7 @@ export function createSyncRunner({
   getMailConfig = null,
   attachmentStore = null,
   bodyPrefetcher = null,
+  getConnectionSeq = null,
   clock = () => Date.now(),
 }) {
   const syncInFlightByAccount = new Set();
@@ -36,6 +37,7 @@ export function createSyncRunner({
       throw new MailError('RATE_LIMITED');
     }
     syncInFlightByAccount.add(accountId);
+    const connSeqAtStart = typeof getConnectionSeq === 'function' ? getConnectionSeq() : null;
     const nowIso = toIsoUtc(clock());
     const normalizedCursor = typeof cursor === 'string' && cursor.trim() !== '' ? cursor.trim() : null;
     try {
@@ -84,6 +86,13 @@ export function createSyncRunner({
       const syncedCleanAttachments = [];
       const syncedCleanMessageIds = [];
       const result = withImmediateTransaction(db, () => {
+        if (connSeqAtStart !== null && typeof getConnectionSeq === 'function' && getConnectionSeq() !== connSeqAtStart) {
+          throw new MailError('SESSION_EXPIRED');
+        }
+        const activeBinding = db.prepare('SELECT 1 FROM account_binding WHERE account_id = ?').get(accountId);
+        if (!activeBinding) {
+          throw new MailError('MAIL_NOT_BOUND');
+        }
         if (fetchedFolders.length > 0) {
           const existingCursorStmt = db.prepare(
             'SELECT sync_cursor AS syncCursor FROM mail_folder WHERE account_id = ? AND folder_id = ?',

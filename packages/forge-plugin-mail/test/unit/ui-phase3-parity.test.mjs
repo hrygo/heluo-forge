@@ -363,7 +363,7 @@ test('Compose supports blur-guard Send, Write/Preview, inline signature toggle, 
     setItem: (k, v) => memStorage.set(k, String(v)),
     removeItem: (k) => memStorage.delete(k),
   };
-  memStorage.set('fmail_draft_backup:dr_p3', JSON.stringify({
+  memStorage.set('fmail_draft_backup:acc_p3:dr_p3', JSON.stringify({
     to: [addr('bob')],
     cc: [],
     bcc: [],
@@ -473,7 +473,7 @@ test('Compose supports blur-guard Send, Write/Preview, inline signature toggle, 
   // Saving draft clears sessionStorage backup.
   const saveBtn = renderer.root.findAllByType('button').find((b) => collectText(b) === '保存草稿');
   await act(async () => { saveBtn.props.onClick(); });
-  assert.equal(memStorage.has('fmail_draft_backup:dr_p3'), false);
+  assert.equal(memStorage.has('fmail_draft_backup:acc_p3:dr_p3'), false);
 
   await act(async () => { renderer.unmount(); });
 });

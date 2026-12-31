@@ -230,7 +230,21 @@ test('BriefingScheduleCard renders summary, jump-to-schedules action, and editor
 
   saveBtn.props.onClick();
   runBtn.props.onClick();
-  deleteBtn.props.onClick();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Re-open editor state with a fresh hook cursor to verify 2-step inline delete confirmation.
+  stateList[3] = true;
+  const deleteReadyTree = loadClient(fakeReact(stateList)).BriefingScheduleCard({ store });
+  const deleteBtn2 = findButtons(deleteReadyTree).find((b) => collectText(b).includes('删除计划'));
+  assert.ok(deleteBtn2, '删除计划 button must render when editor is open');
+  deleteBtn2.props.onClick();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(apiCalls.some((c) => c.path === '/briefing/schedule' && c.method === 'DELETE'), false);
+
+  const armedTree = loadClient(fakeReact(stateList)).BriefingScheduleCard({ store });
+  const confirmDelBtn = findButtons(armedTree).find((b) => collectText(b).includes('确认删除'));
+  assert.ok(confirmDelBtn, 'second-step 确认删除 button must appear after arming delete');
+  confirmDelBtn.props.onClick();
   await new Promise((r) => setTimeout(r, 15));
 
   assert.ok(apiCalls.some((c) => c.path === '/briefing/schedule' && c.method === 'GET'));

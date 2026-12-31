@@ -110,6 +110,8 @@ function createSimulatedShortcutRegistry() {
     'web:linux': { modifiers: ['primary', 'shift'], code: 'KeyF' },
   });
 
+  const webLinuxAllowed = new Set(['primary+Slash', 'primary+shift+Comma', 'primary+shift+Period']);
+
   return {
     entries,
     register(entry) {
@@ -117,6 +119,10 @@ function createSimulatedShortcutRegistry() {
       assert.ok(entry.label().length > 0, `shortcut ${entry.id} label must return non-empty text`);
       assert.ok(Array.isArray(entry.regions), `shortcut ${entry.id} regions must be an array`);
       assert.ok(Array.isArray(entry.modals), `shortcut ${entry.id} modals must be an array`);
+      if (entry.defaults?.['web:linux']) {
+        const key = chordKey(entry.defaults['web:linux']);
+        assert.ok(webLinuxAllowed.has(key), `web:linux binding ${key} for ${entry.id} is outside host allowlist`);
+      }
       reserve(entry.id, entry.defaults);
       entries.set(entry.id, entry);
       return () => {
@@ -167,10 +173,15 @@ test('native shortcuts pass simulated DSH ShortcutRegistry matrix with zero conf
   assert.equal(registry.entries.has('forge-mail.compose'), false, 'panel-scoped bare C stays read-only');
 
   const openDef = registry.entries.get('forge-mail.open');
+  assert.equal(openDef.defaults['web:linux'], undefined, 'forge-mail.open must omit web:linux');
   assert.equal(openDef.resolve({ isComposing: false }).status, 'handled');
   assert.equal(openDef.resolve({ isComposing: true }).status, 'pass', 'IME composition always passes');
 
+  const overlayDef = registry.entries.get('forge-mail.quickOverlay');
+  assert.equal(overlayDef.defaults['web:linux'], undefined, 'forge-mail.quickOverlay must omit web:linux');
+
   const searchDef = registry.entries.get('forge-mail.globalSearch');
+  assert.equal(searchDef.defaults['web:linux'], undefined, 'forge-mail.globalSearch must omit web:linux');
   assert.deepEqual(JSON.parse(JSON.stringify(searchDef.defaults['desktop:macos'].modifiers)), ['primary', 'shift']);
   assert.deepEqual(JSON.parse(JSON.stringify(searchDef.defaults['web:macos'].modifiers)), ['primary', 'alt', 'shift']);
   assert.equal(searchDef.resolve({ isComposing: false }).status, 'handled');

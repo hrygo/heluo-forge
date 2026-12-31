@@ -439,10 +439,12 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       if (event.key === 'Escape') {
         if (query.trim() !== '') {
           event.preventDefault();
+          event.stopPropagation();
           setQuery('');
           return;
         }
         event.preventDefault();
+        event.stopPropagation();
         store.setQuickOverlayOpen?.(false);
         return;
       }
@@ -489,6 +491,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         return;
       }
       if (isEditableTarget(event.target)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       const lower = event.key.toLowerCase();
       if (lower === 'p') {

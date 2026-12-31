@@ -2794,7 +2794,7 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
   // P1-5 & P1-4 & P2 #4: lazy unsaved draft uses stable account-scoped backup key (never empty key),
   // supports recovery across reopen, clears orphan backup on save, and sends explicit includeSignature.
   const sentBodies = [];
-  const unsavedKey = 'fmail_draft_backup:unsaved:acc_lazy_1';
+  const unsavedKey = 'fmail_draft_backup:acc_lazy_1:unsaved';
   const lazyStore = {
     getSnapshot: () => ({ bootstrap: { account: { accountId: 'acc_lazy_1', email: addr('alice') }, auth: { email: addr('alice') }, settings: { signatureText: 'Alice Sig', undoDelayMs: 4500 } } }),
     apiFetch: async (path, init = {}) => {
@@ -2836,7 +2836,7 @@ test('EGM PR #1415 regression fixes: P1-3..P1-10 UI state, cleanup, keyboard, un
     await settle();
   });
   assert.equal(mem.has(unsavedKey), false, 'saving must clear unsaved local backup key');
-  assert.equal(mem.has('fmail_draft_backup:dr_new_1'), false, 'saving must clear target draft backup key');
+  assert.equal(mem.has('fmail_draft_backup:acc_lazy_1:dr_new_1'), false, 'saving must clear target draft backup key');
   const postDraft = sentBodies.find((c) => c.path === '/drafts');
   assert.ok(postDraft);
   assert.equal(postDraft.body.includeSignature, false);

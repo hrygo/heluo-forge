@@ -157,7 +157,7 @@ test('auth-controller pauses keepalive on authorizing, resumes on cancelled reva
     }),
     db: {
       exec() {},
-      prepare: () => ({ get: () => undefined, run() {} }),
+      prepare: () => ({ get: () => undefined, run: () => ({ changes: 0 }) }),
     },
     clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
     onConnected: () => lifecycle.push('connected'),
@@ -212,7 +212,7 @@ test('auth-controller clears revalidatingFromConnected on markSessionExpired dur
     }),
     db: {
       exec() {},
-      prepare: () => ({ get: () => undefined, run() {} }),
+      prepare: () => ({ get: () => undefined, run: () => ({ changes: 0 }) }),
     },
     clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
     onEvent: (ev) => events.push(ev),
@@ -347,4 +347,62 @@ test('F3: auth-controller.disconnect requires valid IAM, clears session, purges 
   } finally {
     closeMailDatabase(db);
   }
+});
+
+test('auth-controller disconnect syncs principal, fences in-flight restore, blocks startLogin until teardown completes', async () => {
+  const events = [];
+  let resolveRestore = null;
+  let resolveDisconnect = null;
+  const disconnectCalls = [];
+  let startAuthCalls = 0;
+
+  const controller = createAuthStateController({
+    getMailConfig: () => ({ webmailUrl: 'https://mail.corp.example', emailDomain: 'corp.example' }),
+    getTransport: () => ({
+      capabilities: { available: true },
+      restoreSession: () => new Promise((resolve) => { resolveRestore = resolve; }),
+      startInteractiveAuth: async () => {
+        startAuthCalls += 1;
+        return { ok: true, email: IDENTITY.canonicalEmail, verifiedAt: '2026-12-28T06:10:00.000Z' };
+      },
+      disconnect: (opts) => new Promise((resolve) => {
+        disconnectCalls.push(opts);
+        resolveDisconnect = resolve;
+      }),
+    }),
+    db: {
+      exec() {},
+      prepare: () => ({ get: () => undefined, run: () => ({ changes: 0 }) }),
+    },
+    clock: () => Date.parse('2026-12-28T06:00:00.000Z'),
+    onEvent: (ev) => events.push(ev),
+    onReset() {},
+  });
+
+  // Start restoreSession, then immediately disconnect before restore resolves.
+  const restorePromise = controller.ensureRestored(IDENTITY);
+  const disconnectPromise = controller.disconnect(IDENTITY);
+
+  // Starting login while disconnect is still tearing down must wait / not prematurely overwrite disconnecting state.
+  let loginResolved = false;
+  const loginPromise = controller.startLogin(IDENTITY).then((snap) => {
+    loginResolved = true;
+    return snap;
+  });
+  await Promise.resolve();
+  assert.equal(loginResolved, false);
+  assert.equal(startAuthCalls, 0);
+
+  // Resolving stale restore after disconnect must NOT flip state back to connected.
+  resolveRestore?.({ status: 'ok', session: { updatedAt: '2026-12-28T05:59:00.000Z' } });
+  await restorePromise;
+  assert.equal(controller.getAuthSnapshot(IDENTITY).state, 'needs-login');
+
+  resolveDisconnect?.({ ok: true });
+  await disconnectPromise;
+  await loginPromise;
+  assert.equal(disconnectCalls.length, 1);
+  assert.equal(disconnectCalls[0].accountHash, IDENTITY.accountHash);
+  assert.ok(events.some((e) => e.code === 'AUTH_DISCONNECTED'));
+  assert.equal(startAuthCalls, 1);
 });

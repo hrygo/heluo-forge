@@ -128,14 +128,15 @@ function formatCstDate(ms = Date.now()) {
 
 function expandTemplatePlaceholders(body, context = {}, nowMs = Date.now()) {
   const dateStr = typeof context?.date === 'string' && context.date.trim() !== ''
-    ? context.date.trim()
+    ? context.date.trim().slice(0, 32)
     : formatCstDate(nowMs);
   const senderStr = typeof context?.sender === 'string' ? context.sender.trim().slice(0, 80) : '';
   const subjectStr = typeof context?.subject === 'string' ? context.subject.trim().slice(0, 160) : '';
-  return String(body ?? '')
-    .replace(/\{\{\s*(?:date|日期)\s*\}\}/gu, dateStr)
-    .replace(/\{\{\s*(?:sender|发件人)\s*\}\}/gu, senderStr)
-    .replace(/\{\{\s*(?:subject|主题)\s*\}\}/gu, subjectStr);
+  return String(body ?? '').replace(/\{\{\s*(date|日期|sender|发件人|subject|主题)\s*\}\}/gu, (_match, key) => {
+    if (key === 'date' || key === '日期') return dateStr;
+    if (key === 'sender' || key === '发件人') return senderStr;
+    return subjectStr;
+  });
 }
 
 function formatCustomTemplateRow(row) {

@@ -168,14 +168,17 @@ function openRightPaneOrFallback(
   mode: 'read' | 'reply',
   messageId: string,
   folderId?: string,
+  sessionId?: string | null,
 ) {
   if (!messageId) return;
-  const activeSessionId = store.getActiveSessionId?.() ?? null;
+  const targetSessionId = (typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null)
+    ?? store.getActiveSessionId?.()
+    ?? null;
   const openedRight = store.openRightPane?.({
     mode,
     messageId,
     ...(folderId ? { folderId } : {}),
-  }, activeSessionId);
+  }, targetSessionId);
   if (openedRight) return;
   if (typeof store.openRightPane === 'function') return;
   store.requestNavigation?.(
@@ -199,7 +202,7 @@ function normalizeSignalsForDisplay(raw: unknown): Array<Record<string, unknown>
   ].filter((item) => item.count > 0);
 }
 
-function MailBriefingCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
+function MailBriefingCard({ store, meta, sessionId }: { store: MailSharedStore; meta: Record<string, unknown>; sessionId?: string | null }) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const { isConnected } = resolveMailAccess(snap);
@@ -302,7 +305,7 @@ function MailBriefingCard({ store, meta }: { store: MailSharedStore; meta: Recor
                 <button
                   type="button"
                   className="fmail-chat-row-btn"
-                  onClick={() => openRightPaneOrFallback(store, 'read', msgId, folderId)}
+                  onClick={() => openRightPaneOrFallback(store, 'read', msgId, folderId, sessionId)}
                 >
                   <span className="fmail-chat-row-title">{String(act.title ?? '')}</span>
                   <span>{act.hasConflict ? '期限冲突' : String(act.deadline ?? (act.level ? formatPriorityLabel(String(act.level)) : ''))}</span>
@@ -361,7 +364,7 @@ function formatEntityLookupFact(data: Record<string, unknown>): string {
   return parts.length > 0 ? parts.join(' · ') : '已查到关联记录（只读）。';
 }
 
-function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
+function MailContextCard({ store, meta, sessionId }: { store: MailSharedStore; meta: Record<string, unknown>; sessionId?: string | null }) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const { isConnected } = resolveMailAccess(snap);
@@ -449,7 +452,7 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
                 className="fmail-chat-btn"
                 disabled={!isConnected}
                 title={!isConnected ? '重新验证邮箱后可用' : undefined}
-                onClick={() => openRightPaneOrFallback(store, 'reply', messageId, folderId)}
+                onClick={() => openRightPaneOrFallback(store, 'reply', messageId, folderId, sessionId)}
               >
                 起草回复
               </button>
@@ -458,7 +461,7 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
           <button
             type="button"
             className="fmail-chat-btn"
-            onClick={() => openRightPaneOrFallback(store, 'read', messageId, folderId)}
+            onClick={() => openRightPaneOrFallback(store, 'read', messageId, folderId, sessionId)}
           >
             查看原邮件
           </button>
@@ -531,9 +534,10 @@ export interface MailToolViewCardProps {
   block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> };
   phase?: string;
   showLoginButton?: boolean;
+  sessionId?: string | null;
 }
 
-export function MailToolViewCard({ store, block, phase = 'result', showLoginButton = true }: MailToolViewCardProps) {
+export function MailToolViewCard({ store, block, phase = 'result', showLoginButton = true, sessionId }: MailToolViewCardProps) {
   if (phase !== 'result') {
     return (
       <div className="fmail-chat-card">
@@ -552,7 +556,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   const navigateMail = (item: { id?: string; messageId?: string; folderId?: string; messageFolderId?: string }) => {
     const id = item.messageId ?? item.id ?? '';
     const folderId = item.messageFolderId ?? item.folderId;
-    openRightPaneOrFallback(store, 'read', id, folderId);
+    openRightPaneOrFallback(store, 'read', id, folderId, sessionId);
   };
 
   if (meta.kind === 'mail-dlp-confirm') {
@@ -754,7 +758,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                     className="fmail-chat-btn"
                     disabled={!canWrite}
                     title={!canWrite ? '重新验证邮箱后可用' : undefined}
-                    onClick={() => openRightPaneOrFallback(store, 'reply', String(item.id), typeof item.folderId === 'string' ? item.folderId : undefined)}
+                    onClick={() => openRightPaneOrFallback(store, 'reply', String(item.id), typeof item.folderId === 'string' ? item.folderId : undefined, sessionId)}
                   >
                     起草回复
                   </button>
@@ -910,7 +914,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                     className="fmail-chat-btn"
                     disabled={!canWrite}
                     title={!canWrite ? '重新验证邮箱后可用' : undefined}
-                    onClick={() => openRightPaneOrFallback(store, 'reply', String(item.id), typeof item.folderId === 'string' ? item.folderId : undefined)}
+                    onClick={() => openRightPaneOrFallback(store, 'reply', String(item.id), typeof item.folderId === 'string' ? item.folderId : undefined, sessionId)}
                   >
                     起草回复
                   </button>
@@ -945,7 +949,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   }
 
   if (meta.kind === 'mail-briefing') {
-    return <MailBriefingCard store={store} meta={meta} />;
+    return <MailBriefingCard store={store} meta={meta} sessionId={sessionId} />;
   }
 
   if (meta.kind === 'mail-todos') {
@@ -1075,7 +1079,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   }
 
   if (meta.kind === 'mail-context') {
-    return <MailContextCard store={store} meta={meta} />;
+    return <MailContextCard store={store} meta={meta} sessionId={sessionId} />;
   }
 
   return null;

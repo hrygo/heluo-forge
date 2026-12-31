@@ -107,6 +107,8 @@ test('isImeEvent guards both isComposing and keyCode 229, and RESERVED_HOST_COMB
   assert.equal(isImeEvent({ isComposing: false, keyCode: 13 }), false);
   assert.equal(isImeEvent({ isComposing: true, keyCode: 13 }), true);
   assert.equal(isImeEvent({ isComposing: false, keyCode: 229 }), true);
+  assert.equal(isImeEvent({ isComposing: false, keyCode: 13, nativeEvent: { isComposing: true } }), true);
+  assert.equal(isImeEvent({ isComposing: false, keyCode: 13, nativeEvent: { keyCode: 229 } }), true);
   for (const key of ['mod+k', 'mod+b', '@', '/']) {
     assert.ok(RESERVED_HOST_COMBOS.has(key), `reserved host combo missing ${key}`);
   }
@@ -127,11 +129,20 @@ test('createEscapeStack pops 5 layers in priority/LIFO order and ignores IME com
   assert.deepEqual(closed, []);
 
   let prevented = 0;
+  let stopped = 0;
+  let stoppedImmediate = 0;
   assert.equal(
-    stack.dispatch({ key: 'Escape', preventDefault: () => { prevented += 1; } }),
+    stack.dispatch({
+      key: 'Escape',
+      preventDefault: () => { prevented += 1; },
+      stopPropagation: () => { stopped += 1; },
+      stopImmediatePropagation: () => { stoppedImmediate += 1; },
+    }),
     true,
   );
   assert.equal(prevented, 1);
+  assert.equal(stopped, 1);
+  assert.equal(stoppedImmediate, 1);
   assert.deepEqual(closed, ['lightbox']);
 
   offDrawer();

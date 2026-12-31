@@ -473,7 +473,6 @@
   background: var(--fmail-surface);
   font: var(--fmail-font-ui-strong);
   font-weight: 500;
-  box-shadow: var(--fmail-shadow-sm);
 }
 
 .fmail-root .fmail-list-header .fmail-folder-trigger[data-open="true"] {
@@ -1242,7 +1241,7 @@
   font: var(--fmail-font-meta);
 }
 
-.fmail-root .fmail-lightbox-modal {
+.fmail-root .fmail-modal.fmail-lightbox-modal {
   width: min(1040px, calc(100% - 32px));
   height: min(86%, 920px);
   max-height: calc(100% - 32px);
@@ -1250,7 +1249,7 @@
   box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
 }
 
-.fmail-root .fmail-lightbox-body-wrap {
+.fmail-root .fmail-modal-body.fmail-lightbox-body-wrap {
   padding: 12px 16px 16px;
   overflow: hidden;
 }

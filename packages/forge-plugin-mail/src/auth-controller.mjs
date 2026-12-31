@@ -37,6 +37,7 @@ export function createAuthStateController({
   let connectionSeq = 0;
   let inFlightPromise = null;
   let restoreInFlight = null;
+  let disconnectInFlight = null;
   let restoredAttemptedForKey = null;
 
   function reset(nextReason = 'initial') {
@@ -103,6 +104,13 @@ export function createAuthStateController({
   }
 
   async function startLogin(identity, { revalidate = false } = {}) {
+    if (disconnectInFlight) {
+      try {
+        await disconnectInFlight;
+      } catch {
+        // Proceed after prior disconnect teardown settles.
+      }
+    }
     syncPrincipal(identity);
     const snapshot = getAuthSnapshot(identity);
     const canRetryMismatch = snapshot.state === 'unavailable' && snapshot.reason === 'account-mismatch';
@@ -232,11 +240,13 @@ export function createAuthStateController({
     if (typeof transport?.restoreSession !== 'function') return;
     if (restoreInFlight) return restoreInFlight;
     const keyAtStart = activeKey;
+    const attemptSeqAtStart = authAttemptSeq;
+    const connSeqAtStart = connectionSeq;
     restoredAttemptedForKey = keyAtStart;
     restoreInFlight = Promise.resolve()
       .then(() => transport.restoreSession(identity.accountHash))
       .then((loaded) => {
-        if (activeKey !== keyAtStart) return;
+        if (activeKey !== keyAtStart || attemptSeqAtStart !== authAttemptSeq || connSeqAtStart !== connectionSeq) return;
         if (loaded?.status === 'unavailable') {
           if (restoredAttemptedForKey === keyAtStart) {
             restoredAttemptedForKey = null;
@@ -261,7 +271,7 @@ export function createAuthStateController({
         // Fail closed into needs-login; explicit recovery uses retryRestore().
       })
       .finally(() => {
-        if (activeKey === keyAtStart) restoreInFlight = null;
+        if (activeKey === keyAtStart && attemptSeqAtStart === authAttemptSeq) restoreInFlight = null;
       });
     return restoreInFlight;
   }
@@ -271,6 +281,17 @@ export function createAuthStateController({
       return { ok: false, disconnected: false, auth: getAuthSnapshot(identity) };
     }
     syncPrincipal(identity);
+    revalidatingFromConnected = false;
+    mismatchBlocked = false;
+    authAttemptSeq += 1;
+    connectionSeq += 1;
+    inFlightPromise = null;
+    restoreInFlight = null;
+    restoredAttemptedForKey = activeKey;
+    state = 'needs-login';
+    reason = 'initial';
+    lastVerifiedAt = null;
+    clearAllContactsCaches();
     // Stop keepalive and abort background prefetcher/coordinator before clearing/purging local data.
     try {
       onSessionExpired();
@@ -278,33 +299,56 @@ export function createAuthStateController({
       // Best-effort stop.
     }
     const transport = getTransport();
-    if (typeof transport?.abortAuth === 'function') {
-      try {
-        await transport.abortAuth({ accountHash: identity.accountHash });
-      } catch {
-        // Best-effort abort.
-      }
-    }
-    if (typeof transport?.clearSession === 'function') {
-      try {
-        await transport.clearSession(identity.accountHash);
-      } catch {
-        // Best-effort remote/keychain clear.
-      }
-    }
-    if (typeof transport?.clearMemorySession === 'function') {
-      try {
-        transport.clearMemorySession();
-      } catch {
-        // Best-effort memory clear.
-      }
-    }
     let purged = {};
-    if (identity.accountId && typeof db?.exec === 'function') {
-      purged = purgeAccountData(db, identity.accountId, { deleteAudit: false });
+    const runTeardown = async () => {
+      if (typeof transport?.disconnect === 'function') {
+        try {
+          await transport.disconnect({ accountHash: identity.accountHash });
+        } catch {
+          // Best-effort transport disconnect.
+        }
+      } else {
+        if (typeof transport?.abortAuth === 'function') {
+          try {
+            await transport.abortAuth({ accountHash: identity.accountHash });
+          } catch {
+            // Best-effort abort.
+          }
+        }
+        if (typeof transport?.clearSession === 'function') {
+          try {
+            await transport.clearSession(identity.accountHash);
+          } catch {
+            // Best-effort remote/keychain clear.
+          }
+        }
+        if (typeof transport?.clearMemorySession === 'function') {
+          try {
+            transport.clearMemorySession();
+          } catch {
+            // Best-effort memory clear.
+          }
+        } else if (typeof transport?.reset === 'function') {
+          try {
+            transport.reset();
+          } catch {
+            // Best-effort transport reset.
+          }
+        }
+      }
+      if (identity.accountId && typeof db?.exec === 'function') {
+        purged = purgeAccountData(db, identity.accountId, { deleteAudit: false });
+      }
+      reset('initial');
+      onEvent({ type: 'coremail.auth.state', state: 'needs-login', reason: 'initial', code: 'AUTH_DISCONNECTED' });
+    };
+    const p = runTeardown();
+    disconnectInFlight = p;
+    try {
+      await p;
+    } finally {
+      if (disconnectInFlight === p) disconnectInFlight = null;
     }
-    reset('initial');
-    onEvent({ type: 'coremail.auth.state', state: 'needs-login', reason: 'initial', code: 'AUTH_DISCONNECTED' });
     return {
       ok: true,
       disconnected: true,

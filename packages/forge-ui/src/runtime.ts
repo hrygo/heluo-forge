@@ -97,24 +97,39 @@ export function useHostTheme(): HostTheme {
   return theme;
 }
 
-export function isImeEvent(event: { isComposing?: boolean; keyCode?: number } | null | undefined): boolean {
+export function isImeEvent(
+  event: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } } | null | undefined,
+): boolean {
   if (!event) return false;
-  return Boolean(event.isComposing) || event.keyCode === 229;
+  return Boolean(event.isComposing)
+    || event.keyCode === 229
+    || Boolean(event.nativeEvent?.isComposing)
+    || event.nativeEvent?.keyCode === 229;
 }
 
 /**
  * Modal focus containment: move focus in (honoring `initialFocusRef` or
  * `[data-modal-autofocus]` per CORP-DSH-DESIGN-043 §4.1), trap Tab/Shift+Tab,
- * close on Escape (with IME guard), and restore trigger focus on close/unmount.
+ * route Escape through the shared Escape stack, and restore trigger focus on close/unmount.
  */
 export function useModalFocus(
   active: boolean,
   containerRef: React.RefObject<HTMLElement | null>,
   initialFocusRef: React.RefObject<HTMLElement | null> | null | undefined,
   onEscape: () => void,
+  options?: { escapePriority?: number },
 ): void {
   const onEscapeRef = React.useRef(onEscape);
   onEscapeRef.current = onEscape;
+
+  useEscapeLayer(
+    active,
+    () => {
+      onEscapeRef.current();
+      return true;
+    },
+    { priority: options?.escapePriority ?? 20 },
+  );
 
   React.useEffect(() => {
     if (!active || typeof document === 'undefined') return undefined;
@@ -130,12 +145,6 @@ export function useModalFocus(
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeEvent(event)) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onEscapeRef.current();
-        return;
-      }
       if (event.key !== 'Tab') return;
       const container = containerRef.current;
       if (!container) return;
@@ -570,28 +579,24 @@ export function useInlineConfirm<T = string>(timeoutMs = 6000): InlineConfirmSta
     return false;
   }, [armed]);
 
+  useEscapeLayer(
+    armed !== null,
+    () => {
+      setArmed(null);
+      return true;
+    },
+    { priority: 40 },
+  );
+
   React.useEffect(() => {
     if (armed === null) return undefined;
     let timerId: number | null = null;
     if (timeoutMs > 0 && typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
       timerId = window.setTimeout(() => setArmed(null), timeoutMs);
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeEvent(event)) return;
-      if (event.key === 'Escape') {
-        setArmed(null);
-      }
-    };
-    const hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function';
-    if (hasDoc) {
-      document.addEventListener('keydown', onKeyDown);
-    }
     return () => {
       if (timerId !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
         window.clearTimeout(timerId);
-      }
-      if (hasDoc) {
-        document.removeEventListener('keydown', onKeyDown);
       }
     };
   }, [armed, timeoutMs]);
@@ -676,7 +681,15 @@ export function useScopedHotkeys(
 
 export interface EscapeStack {
   push: (handler: () => boolean | void, priority?: number) => () => void;
-  dispatch: (event?: { isComposing?: boolean; keyCode?: number; key?: string; preventDefault?: () => void; stopPropagation?: () => void }) => boolean;
+  dispatch: (event?: {
+    isComposing?: boolean;
+    keyCode?: number;
+    nativeEvent?: { isComposing?: boolean; keyCode?: number };
+    key?: string;
+    preventDefault?: () => void;
+    stopPropagation?: () => void;
+    stopImmediatePropagation?: () => void;
+  }) => boolean;
   size: () => number;
 }
 
@@ -716,6 +729,7 @@ export function createEscapeStack(maxLayers = 5): EscapeStack {
         if (result !== false) {
           event?.preventDefault?.();
           event?.stopPropagation?.();
+          event?.stopImmediatePropagation?.();
           return true;
         }
       }
@@ -728,6 +742,7 @@ export function createEscapeStack(maxLayers = 5): EscapeStack {
 }
 
 const defaultEscapeStack = createEscapeStack(5);
+const stackDocumentListeners = new WeakMap<EscapeStack, { doc: Document; count: number; listener: (event: KeyboardEvent) => void }>();
 
 export function useEscapeLayer(
   active: boolean,
@@ -745,14 +760,33 @@ export function useEscapeLayer(
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
       return remove;
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        stack.dispatch(event);
+    const currentDoc = document;
+    let entry = stackDocumentListeners.get(stack);
+    if (!entry || entry.doc !== currentDoc) {
+      if (entry && typeof entry.doc.removeEventListener === 'function') {
+        entry.doc.removeEventListener('keydown', entry.listener, true);
       }
-    };
-    document.addEventListener('keydown', onKeyDown, true);
+      const listener = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          stack.dispatch(event);
+        }
+      };
+      entry = { doc: currentDoc, count: 0, listener };
+      stackDocumentListeners.set(stack, entry);
+    }
+    if (entry.count === 0) {
+      currentDoc.addEventListener('keydown', entry.listener, true);
+    }
+    entry.count += 1;
+    const attachedEntry = entry;
     return () => {
-      document.removeEventListener('keydown', onKeyDown, true);
+      attachedEntry.count = Math.max(0, attachedEntry.count - 1);
+      if (attachedEntry.count === 0 && typeof attachedEntry.doc.removeEventListener === 'function') {
+        attachedEntry.doc.removeEventListener('keydown', attachedEntry.listener, true);
+        if (stackDocumentListeners.get(stack) === attachedEntry) {
+          stackDocumentListeners.delete(stack);
+        }
+      }
       remove();
     };
   }, [active, priority, stack]);

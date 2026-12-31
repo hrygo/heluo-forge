@@ -43,7 +43,6 @@ const ALL_PLATFORMS: readonly ShortcutPlatformKey[] = [
   'desktop:linux',
   'web:macos',
   'web:windows',
-  'web:linux',
 ];
 
 function allPlatforms(chord: ShortcutChord): Partial<Record<ShortcutPlatformKey, ShortcutChord>> {
@@ -90,7 +89,6 @@ export const MAIL_SHORTCUT_DEFS: readonly MailShortcutDefinition[] = Object.free
       'desktop:linux': { modifiers: ['primary', 'shift'], code: 'KeyF' },
       'web:macos': { modifiers: ['primary', 'alt', 'shift'], code: 'KeyF' },
       'web:windows': { modifiers: ['primary', 'alt', 'shift'], code: 'KeyF' },
-      'web:linux': { modifiers: ['primary', 'alt', 'shift'], code: 'KeyF' },
     },
     regions: ['page', 'editable'],
     modals: [],

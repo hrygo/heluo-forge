@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconAlertTriangle, IconUndoRecall } from './icons.tsx';
+import { parseContactEntry } from './MailContactHeader.tsx';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useModalFocus } from './use-modal-focus.ts';
 import type { MailDetail, MailRecallRequest, MailSharedStore } from './types.ts';
@@ -116,7 +117,9 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
   const isTerminal = isRecallTerminalState(result?.state);
   const isUnverified = result?.state === 'recall_unverified' && Boolean(result.id);
   const hasPendingApproval = result?.state === 'pending_approval' && Boolean(result.id);
-  const toList = Array.isArray(message.to) ? message.to.map(String).filter(Boolean) : [];
+  const toList = Array.isArray(message.to)
+    ? message.to.map((entry) => parseContactEntry(entry)?.raw ?? '').filter(Boolean)
+    : [];
   const stateMeta = result ? RECALL_STATE_META[result.state] : null;
   const baseTs = Date.parse(message.receivedAt || result?.createdAt || '');
   const remainingWindowMs = Number.isNaN(baseTs) ? null : Math.max(0, baseTs + RECALL_WINDOW_MS - nowMs);

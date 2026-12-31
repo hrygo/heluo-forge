@@ -88,6 +88,20 @@ export function createMailCommandContribution({
     QUICK_ACTIONS.map((action) => [action.id, action.nav]),
   );
 
+  let lastCacheKey = '';
+  const clearStaleCache = () => {
+    const snap = store.getSnapshot();
+    const acct = snap.bootstrap?.account?.accountId ?? '';
+    const connected = !snap.iamDenied && resolveMailAccess(snap).isConnected;
+    const key = connected && acct ? acct : '';
+    if (key !== lastCacheKey) {
+      messageMap.clear();
+      lastCacheKey = key;
+    }
+  };
+  clearStaleCache();
+  store.subscribe?.(clearStaleCache);
+
   function canUse(): boolean {
     if (!isAvailable()) return false;
     const snap = store.getSnapshot();

@@ -88,6 +88,7 @@ export function createMailApiHandler({
     getMailConfig,
     attachmentStore: effectiveAttachmentStore,
     bodyPrefetcher,
+    getConnectionSeq: () => (typeof authController.getConnectionSeq === 'function' ? authController.getConnectionSeq() : null),
     clock,
   });
   const { syncAccountMailbox } = syncRunner;
@@ -217,7 +218,19 @@ export function createMailApiHandler({
       }
 
       // 2. Auth lifecycle routes (/auth/start, /auth/cancel, /auth/disconnect)
-      if (await handleAuthRoutes({ req, res, method, pathname, identity, authController, checkAvailability })) {
+      if (await handleAuthRoutes({
+        req,
+        res,
+        method,
+        pathname,
+        identity,
+        authController,
+        checkAvailability,
+        attachmentStore: effectiveAttachmentStore,
+        getSchedule,
+        db,
+        clock,
+      })) {
         return undefined;
       }
 
