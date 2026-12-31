@@ -110,6 +110,8 @@ export interface ReaderProps {
   onHandoffToChat?: (message: MailDetail) => void;
   hasPrev?: boolean;
   hasNext?: boolean;
+  positionIndex?: number;
+  positionTotal?: number;
   onPrev?: () => void;
   onNext?: () => void;
   onCopyEmail?: (message: string) => void;
@@ -493,6 +495,8 @@ export function Reader({
   onHandoffToChat,
   hasPrev = false,
   hasNext = false,
+  positionIndex,
+  positionTotal,
   onPrev,
   onNext,
   onCopyEmail,
@@ -827,6 +831,9 @@ export function Reader({
   if (loading && !message) {
     return (
       <div className="fmail-reader-body" aria-busy="true" aria-label="正在加载邮件正文">
+        <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
+          ← 返回列表
+        </button>
         <div className="fmail-reader-skeleton">
           <div className="fmail-skeleton-line fmail-skeleton-md" />
           <div className="fmail-skeleton-line fmail-skeleton-sm" />
@@ -844,6 +851,9 @@ export function Reader({
     }
     return (
       <div className="fmail-reader-body">
+        <button type="button" className="fmail-btn fmail-back-btn" onClick={onBack}>
+          ← 返回列表
+        </button>
         <div className="fmail-empty fmail-empty-reader">
           <EmptyReaderIllustration size={56} className="fmail-empty-icon" />
           <span>选择一封邮件查看内容</span>
@@ -951,6 +961,40 @@ export function Reader({
               <IconForward size={13} />
               转发
             </button>
+            {onUpdateTriage && !isSpam && !isUnknown ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
+                disabled={triageBusy || disableWriteActions}
+                onClick={() => {
+                  if (
+                    message.triageState !== 'done'
+                    && !disableWriteActions
+                    && Boolean(onConfirmLinkedTodos)
+                    && linkedTodos.length > 0
+                  ) {
+                    setLinkedDialogMode('triage_done');
+                    setLinkedDialogOpen(true);
+                    return;
+                  }
+                  onUpdateTriage(message, message.triageState === 'done' ? 'open' : 'done');
+                }}
+              >
+                <IconCheck size={13} />
+                <span>{message.triageState === 'done' ? '重开' : '已处理'}</span>
+              </button>
+            ) : null}
+            {!isSpam ? (
+              <button
+                type="button"
+                className="fmail-btn fmail-btn-compact fmail-btn-toolbar fmail-reader-secondary-btn"
+                title={paperToggleLabel}
+                onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
+              >
+                {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+                <span>{paperToggleLabel}</span>
+              </button>
+            ) : null}
             {showMoreMenu ? (
               <div className="fmail-more-wrap" ref={moreWrapRef}>
                 <button
@@ -1102,20 +1146,6 @@ export function Reader({
                         <span>{message.recall?.state === 'recall_unverified' ? '核验撤回结果' : '撤回邮件'}</span>
                       </button>
                     ) : null}
-                    {!isSpam ? (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="fmail-more-option"
-                        onClick={() => {
-                          setMoreOpen(false);
-                          setPaperOverride((prev) => (prev ? null : oppositePaper));
-                        }}
-                      >
-                        {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                        <span>{paperToggleLabel}</span>
-                      </button>
-                    ) : null}
                     {!isSpam && !isUnknown && onCreateTodo ? (
                       <button
                         type="button"
@@ -1166,6 +1196,9 @@ export function Reader({
           <div className="fmail-reader-nav" aria-label="邮件步进">
             {onPrev || onNext ? (
               <>
+                {typeof positionIndex === 'number' && typeof positionTotal === 'number' && positionTotal > 0 ? (
+                  <span className="fmail-wb-item-meta" data-testid="fmail-reader-pos">{positionIndex} / {positionTotal}</span>
+                ) : null}
                 <button
                   type="button"
                   className="fmail-btn fmail-btn-icon fmail-btn-toolbar"
@@ -1191,6 +1224,12 @@ export function Reader({
           </div>
         </div>
         <h2 className="fmail-reader-subject">
+          {isImportantPriority(message.priority) ? (
+            <>
+              <span className="fmail-prio-badge" data-prio={message.priority}>{formatPriorityLabel(message.priority)}</span>
+              {' '}
+            </>
+          ) : null}
           {message.subject || '（无主题）'}
           {message.replied ? (
             <>
@@ -1277,6 +1316,11 @@ export function Reader({
                       <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
                       {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
                       {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
+                      {!insightExpanded && briefingInsight.summary ? (
+                        <span className="fmail-wb-item-meta fmail-insight-inline-summary" title={briefingInsight.summary}>
+                          {briefingInsight.summary}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="fmail-batch-actions">
                       <button

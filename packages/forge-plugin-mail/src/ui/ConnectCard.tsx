@@ -17,7 +17,7 @@ export interface ConnectCardProps {
 type StatusTone = 'neutral' | 'info' | 'warn' | 'danger';
 
 function resolveStatusTone(auth: AuthSnapshot | null, iamDenied: boolean): StatusTone {
-  if (iamDenied) return 'neutral';
+  if (iamDenied) return 'danger';
   if (!auth) return 'neutral';
   if (auth.state === 'authorizing') return 'info';
   if (auth.state === 'needs-login') {

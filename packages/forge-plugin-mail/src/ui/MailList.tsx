@@ -33,6 +33,7 @@ export interface MailListProps {
   batchBusy?: boolean;
   loading: boolean;
   totalCount?: number | null;
+  totalCountLabel?: string;
   hasMore?: boolean;
   loadingMore?: boolean;
   onLoadMore?: () => void;
@@ -113,6 +114,7 @@ export function MailList({
   batchBusy = false,
   loading,
   totalCount = null,
+  totalCountLabel,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -228,34 +230,41 @@ export function MailList({
 
   if (items.length === 0) {
     return (
-      <div className="fmail-list-scroll">
-        {renderUnreadReconcileBanner()}
-        <div className="fmail-empty fmail-empty-state">
-          <EmptyMailboxIllustration size={52} className="fmail-empty-icon" />
-          <strong className="fmail-empty-title">
-            {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
-          </strong>
-          <p className="fmail-empty-copy">
-            {hasActiveFilter
-              ? '可调整关键词或清除筛选条件。'
-              : connected
-                ? '可点击下方按钮刷新最新邮件。'
-                : readOnly
-                  ? '本机只读模式下当前文件夹暂无已缓存邮件。'
-                  : '连接邮箱后即可查看邮件。'}
-          </p>
-          {emptyHint}
-          {hasActiveFilter && onClearFilters ? (
-            <button type="button" className="fmail-btn" onClick={onClearFilters}>
-              清除筛选
-            </button>
-          ) : connected && onSync ? (
-            <button type="button" className="fmail-btn" disabled={syncing} onClick={onSync}>
-              {syncing ? '同步中…' : '刷新同步'}
-            </button>
-          ) : null}
+      <>
+        <div className="fmail-list-scroll">
+          {renderUnreadReconcileBanner()}
+          <div className="fmail-empty fmail-empty-state">
+            <EmptyMailboxIllustration size={52} className="fmail-empty-icon" />
+            <strong className="fmail-empty-title">
+              {hasActiveFilter ? '没有符合筛选条件的邮件' : '当前文件夹暂无邮件'}
+            </strong>
+            <p className="fmail-empty-copy">
+              {hasActiveFilter
+                ? '可调整关键词或清除筛选条件。'
+                : connected
+                  ? '可点击下方按钮刷新最新邮件。'
+                  : readOnly
+                    ? '本机只读模式下当前文件夹暂无已缓存邮件。'
+                    : '连接邮箱后即可查看邮件。'}
+            </p>
+            {emptyHint}
+            {hasActiveFilter && onClearFilters ? (
+              <button type="button" className="fmail-btn" onClick={onClearFilters}>
+                清除筛选
+              </button>
+            ) : connected && onSync ? (
+              <button type="button" className="fmail-btn" disabled={syncing} onClick={onSync}>
+                {syncing ? '同步中…' : '刷新同步'}
+              </button>
+            ) : null}
+          </div>
         </div>
-      </div>
+        <div className="fmail-list-more">
+          <span className="fmail-list-more-meta">
+            <span data-testid="fmail-list-total-count">{totalCountLabel ?? '共 0 封'}</span>
+          </span>
+        </div>
+      </>
     );
   }
 
@@ -268,13 +277,13 @@ export function MailList({
   const resolvedTotal = typeof totalCount === 'number' && Number.isFinite(totalCount) && totalCount >= items.length
     ? totalCount
     : null;
-  const loadedPages = Math.max(1, Math.ceil(items.length / 25));
-  const totalPages = resolvedTotal !== null ? Math.max(loadedPages, Math.ceil(resolvedTotal / 25)) : loadedPages;
-  const footerMeta = resolvedTotal !== null
-    ? `第 ${loadedPages} / ${totalPages} 页 · 共 ${resolvedTotal} 封`
-    : `第 ${loadedPages} 页 · 已加载 ${items.length} 封`;
+  const loadedPages = Math.max(1, Math.ceil(items.length / 50));
+  const totalPages = resolvedTotal !== null ? Math.max(loadedPages, Math.ceil(resolvedTotal / 50)) : loadedPages;
+  const pagePrefix = resolvedTotal !== null ? `第 ${loadedPages} / ${totalPages} 页 · ` : `第 ${loadedPages} 页 · `;
+  const totalLabel = totalCountLabel ?? (resolvedTotal !== null ? `共 ${resolvedTotal} 封` : `已加载 ${items.length} 封`);
 
   return (
+    <>
     <div className="fmail-list-scroll" ref={listRef}>
       {renderUnreadReconcileBanner()}
       <ul className="fmail-message-list" role="list" aria-label="邮件列表">
@@ -434,14 +443,6 @@ export function MailList({
           );
         })}
       </ul>
-      <div className="fmail-list-more">
-        <span className="fmail-list-more-meta">{footerMeta}</span>
-        {hasMore && onLoadMore ? (
-          <button type="button" className="fmail-btn fmail-btn-compact" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? '加载中…' : '加载更多'}
-          </button>
-        ) : null}
-      </div>
       {selectedBatchIds.length > 0 && onBatchAction ? (
         <div className="fmail-batch-bar fmail-floating-island" role="status" data-testid="fmail-batch-bar">
           <span className="fmail-floating-island-count">已选 {selectedBatchIds.length} 封</span>
@@ -451,16 +452,32 @@ export function MailList({
                 {allPageSelected ? '取消全选' : (items.length > 50 ? '全选前 50 封' : '本页全选')}
               </button>
             ) : null}
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
-            <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+            {supportsReadState ? (
+              <>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_read')}>已读</button>
+                <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('mark_unread')}>未读</button>
+              </>
+            ) : null}
             <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_done')}>已完成</button>
             <button type="button" className="fmail-btn fmail-btn-compact" disabled={batchBusy} onClick={() => onBatchAction('triage_archive')}>归档</button>
             {onClearBatch ? (
-              <button type="button" className="fmail-btn fmail-btn-compact" onClick={onClearBatch}>取消</button>
+              <button type="button" className="fmail-btn fmail-btn-compact" aria-label="清除选择" onClick={onClearBatch}>×</button>
             ) : null}
           </div>
         </div>
       ) : null}
+    </div>
+    <div className="fmail-list-more">
+      <span className="fmail-list-more-meta">
+        {pagePrefix}
+        <span data-testid="fmail-list-total-count">{totalLabel}</span>
+      </span>
+      {hasMore && onLoadMore ? (
+        <button type="button" className="fmail-btn fmail-btn-compact" disabled={loadingMore} onClick={onLoadMore}>
+          {loadingMore ? '加载中…' : '加载更多'}
+        </button>
+      ) : null}
+    </div>
       {fallbackMenu && onMenuAction ? (
         <div
           className="fmail-context-menu"
@@ -528,6 +545,6 @@ export function MailList({
           ))}
         </div>
       ) : null}
-    </div>
+    </>
   );
 }

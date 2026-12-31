@@ -139,8 +139,16 @@
 }
 
 [data-host-platform="win32"] .fmail-topbar,
-.fmail-root[data-platform="win32"] .fmail-topbar {
+.fmail-root[data-platform="win32"] .fmail-topbar,
+html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   padding-right: 138px;
+}
+
+@container fmail-root (max-width: 1040px) {
+  .fmail-topbar .fmail-topbar-kbd,
+  .fmail-topbar .fmail-sync-clock {
+    display: none;
+  }
 }
 
 .fmail-topbar-left {
@@ -188,8 +196,9 @@
   min-height: 0;
   gap: 0;
   overflow: hidden;
-  border: var(--fmail-hairline) solid var(--fmail-border);
-  border-radius: var(--fmail-radius-lg);
+  border: 0;
+  border-top: var(--fmail-hairline) solid var(--fmail-border);
+  border-radius: 0;
   background: var(--fmail-surface);
 }
 

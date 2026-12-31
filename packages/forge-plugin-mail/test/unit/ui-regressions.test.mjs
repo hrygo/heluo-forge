@@ -1561,7 +1561,7 @@ test('P1-B UI regression: Sent toSummary, attachment icon & Reader bar, read-sta
     await settle();
   });
   await act(async () => {
-    buttonByText(mainRenderer, '未读').props.onClick();
+    buttons(mainRenderer).find((b) => buttonText(b).trim().startsWith('未读')).props.onClick();
     buttonByText(mainRenderer, '筛选').props.onClick();
     await settle();
   });
@@ -7018,8 +7018,9 @@ test('Wave 6 UX: Today cockpit rail/detail & race guard, App compact subnav & au
       await settle();
     });
     const subnav = renderer.root.findByProps({ 'data-testid': 'fmail-list-subnav' });
-    assert.ok(subnav.findByProps({ 'aria-label': '搜索邮件' }));
-    assert.ok(subnav.findByProps({ 'data-testid': 'fmail-list-total-count' }));
+    assert.ok(subnav);
+    assert.ok(renderer.root.findByProps({ 'aria-label': '搜索邮件' }));
+    assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-list-total-count' }));
     assert.ok(renderer.root.findByProps({ 'data-testid': 'fmail-single-filter-row' }));
     assert.equal(renderer.root.findAllByProps({ className: 'fmail-search-row' }).length, 0);
 
@@ -7198,4 +7199,95 @@ test('Wave 6 UX: Today cockpit rail/detail & race guard, App compact subnav & au
   } finally {
     if (renderer) await act(async () => renderer.unmount());
   }
+});
+
+test('Commit D regressions: localReadOnly Settings controls, Reader back button on loading/empty, MailList 50-item paging & floating island read gate, disconnected tabs disabled', async () => {
+  const ui = loadUiClient();
+  // 1. Reader shows ← 返回列表 during loading and empty states
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Reader, { message: null, loading: true, onBack() {}, onReply() {} }));
+  });
+  assert.ok(buttonByText(r, '← 返回列表'));
+  await act(async () => r.unmount());
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Reader, { message: null, loading: false, onBack() {}, onReply() {} }));
+  });
+  assert.ok(buttonByText(r, '← 返回列表'));
+  await act(async () => r.unmount());
+
+  // 2. MailList computes pages by 50 and hides 已读/未读 in floating island when supportsReadState=false
+  const items31 = Array.from({ length: 31 }, (_, i) => ({
+    id: `m_d_${i}`, folderId: 'inbox', spamState: 'clean', isRead: false,
+    from: { name: 'Bob', email: addr('bob') }, subject: `主题 ${i}`, snippet: '',
+    receivedAt: '2026-12-30T08:00:00.000Z', hasHtml: false,
+  }));
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.MailList, {
+      items: items31, totalCount: 31, selectedId: null, loading: false,
+      supportsReadState: false, selectedBatchIds: ['m_d_0'],
+      onSelect() {}, onBatchAction() {}, onToggleBatchId() {}, onClearBatch() {},
+    }));
+  });
+  const moreText = buttonText(r.root.findByProps({ className: 'fmail-list-more-meta' }));
+  assert.ok(moreText.includes('第 1 / 1 页'), `expected 1/1 page for 31 items, got: ${moreText}`);
+  const island = r.root.findByProps({ 'data-testid': 'fmail-batch-bar' });
+  assert.equal(island.findAllByType('button').some((b) => buttonText(b).trim() === '已读'), false);
+  assert.equal(island.findAllByType('button').some((b) => buttonText(b).trim() === '未读'), false);
+  await act(async () => r.unmount());
+
+  // 3. Settings exposes 断开并清空 and 本地附件空间 in localReadOnly mode
+  const roStore = {
+    getSnapshot: () => ({
+      initialized: true, iamDenied: false, offline: false, loading: false,
+      bootstrap: {
+        iamUser: { email: addr('alice'), displayName: 'Alice' },
+        auth: { state: 'needs-login', reason: 'session-expired', email: addr('alice'), lastVerifiedAt: null },
+        localReadOnly: true,
+        capabilities: { supportsOab: false, supportsScheduledBriefing: false },
+        legacyConflict: { detected: false, plugins: [] },
+        settings: { syncIntervalMs: 300000, undoDelayMs: 4500, signature: '', internalDomains: ['corp.example'], trustedImageSenders: [] },
+      },
+    }),
+    subscribe: () => () => {},
+    apiFetch: async (path) => {
+      if (path === '/attachments/cache/stats') {
+        return { ok: true, status: 200, data: { fileCount: 2, totalBytes: 4096, limitBytes: 2 * 1024 ** 3 } };
+      }
+      if (path === '/protected-recipients') return { ok: true, status: 200, data: { recipients: [], version: 1 } };
+      if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalMs: 300000, undoDelayMs: 4500, signature: '', internalDomains: ['corp.example'], trustedImageSenders: [] } };
+      return { ok: true, status: 200, data: {} };
+    },
+    refreshBootstrap: async () => {},
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    announce: () => {},
+  };
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.Settings, { store: roStore }));
+    await settle();
+  });
+  assert.ok(buttonByText(r, '断开并清空'));
+  assert.ok(r.root.findByProps({ 'aria-label': '本地附件空间' }));
+  await act(async () => r.unmount());
+
+  // 4. App disables non-mail workspace tabs when disconnected
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.App, {
+      store: {
+        ...roStore,
+        apiFetch: async (path) => {
+          if (path === '/folders') return { ok: true, status: 200, data: { folders: [{ id: 'inbox', name: '收件箱', role: 'inbox', unreadCount: 0, totalCount: 0 }] } };
+          if (path.startsWith('/messages?')) return { ok: true, status: 200, data: { items: [], totalCount: 0, nextCursor: null } };
+          if (path.startsWith('/send-jobs?')) return { ok: true, status: 200, data: { items: [] } };
+          return { ok: true, status: 200, data: {} };
+        },
+      },
+    }));
+    await settle();
+  });
+  const tabs = r.root.findAllByProps({ className: 'fmail-workspace-tab' });
+  const todayTab = tabs.find((b) => buttonText(b).includes('今日聚焦'));
+  assert.equal(todayTab.props.disabled, true);
+  await act(async () => r.unmount());
 });

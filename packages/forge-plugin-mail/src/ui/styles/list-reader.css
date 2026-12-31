@@ -394,17 +394,31 @@
   height: 40px;
   min-height: 40px;
   padding: 0 8px;
-  gap: 6px;
+  gap: 4px;
   border-bottom: 0;
   flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
+}
+
+.fmail-root .fmail-list-search-row {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 6px;
+  border-bottom: 0;
+}
+
+.fmail-root .fmail-list-search-row .fmail-search-box {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: var(--fmail-radius-sm);
 }
 
 .fmail-root .fmail-list-header.fmail-list-subnav .fmail-folder-picker {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 0;
-  max-width: 140px;
+  max-width: 104px;
 }
 
 .fmail-root .fmail-list-header.fmail-list-subnav .fmail-folder-trigger {
@@ -547,10 +561,24 @@
 .fmail-root .fmail-contact-card {
   display: flex;
   flex-direction: column;
-  border: var(--fmail-hairline) solid var(--fmail-border-subtle);
-  border-radius: var(--fmail-radius-md);
-  background: var(--fmail-surface-subtle);
+  border: 0;
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  border-radius: 0;
+  background: transparent;
   overflow: hidden;
+}
+
+.fmail-root .fmail-insight-inline-summary {
+  max-width: 380px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmail-root .fmail-filter-trigger[data-compact="icon"] {
+  min-width: 26px;
+  padding: 0 5px;
+  justify-content: center;
 }
 
 .fmail-root .fmail-contact-card[data-interactive="true"] .fmail-contact-main {
@@ -859,7 +887,8 @@
   font: var(--fmail-font-ui-strong);
 }
 
-.fmail-root .fmail-inline-link {
+.fmail-root .fmail-inline-link,
+.fmail-settings .fmail-inline-link {
   flex: 0 0 auto;
   padding: 0 4px;
   border: 0;
@@ -873,7 +902,8 @@
 }
 
 @media (hover: hover) {
-  .fmail-root .fmail-inline-link:hover {
+  .fmail-root .fmail-inline-link:hover,
+  .fmail-settings .fmail-inline-link:hover {
     background: var(--fmail-hover);
   }
 }

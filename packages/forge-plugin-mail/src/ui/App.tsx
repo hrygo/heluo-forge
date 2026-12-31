@@ -2283,7 +2283,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                   key={key}
                   type="button"
                   className="fmail-workspace-tab"
-                  data-active={activeTab === key ? 'true' : 'false'}
+                  disabled={!isConnected && key !== 'mail'}
+                  data-active={effectiveTab === key ? 'true' : 'false'}
                   onClick={() => setActiveTab(key)}
                 >
                   <NavIcon size={13} />
@@ -2519,46 +2520,6 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                   <FolderPicker folders={folders} activeFolderId={activeFolderId} onSelect={changeFolder} />
                 ) : null}
                 {canBrowseLocal ? (
-                  <div className="fmail-search-box">
-                    <IconSearch size={13} className="fmail-search-icon" />
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      className="fmail-search-input"
-                      aria-label="搜索邮件"
-                      placeholder="搜索邮件…"
-                      value={searchInput}
-                      onChange={(event) => setSearchInput(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          event.preventDefault();
-                          if (searchInput) {
-                            setSearchInput('');
-                            setDebouncedQuery('');
-                          } else {
-                            event.currentTarget.blur();
-                          }
-                        }
-                      }}
-                    />
-                    {searchInput ? (
-                      <button
-                        type="button"
-                        className="fmail-search-clear"
-                        aria-label="清空搜索"
-                        onClick={() => {
-                          setSearchInput('');
-                          setDebouncedQuery('');
-                        }}
-                      >
-                        ×
-                      </button>
-                    ) : (
-                      <kbd className="fmail-search-kbd" aria-hidden="true">/</kbd>
-                    )}
-                  </div>
-                ) : null}
-                {canBrowseLocal ? (
                   <div className="fmail-list-filter-row" data-testid="fmail-single-filter-row">
                     <div className="fmail-list-filter-pills" role="group" aria-label="快捷筛选">
                       <button
@@ -2575,11 +2536,15 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                           <button
                             type="button"
                             className="fmail-filter-pill"
+                            aria-label="仅看未读"
                             aria-pressed={unreadOnly}
                             data-active={unreadOnly ? 'true' : 'false'}
                             onClick={() => setUnreadOnly((prev) => !prev)}
                           >
-                            未读
+                            <span>未读</span>
+                            {(activeFolder?.unreadCount ?? 0) > 0 ? (
+                              <span className="fmail-pill-count">{' '}{activeFolder!.unreadCount}</span>
+                            ) : null}
                           </button>
                           <button
                             type="button"
@@ -2617,14 +2582,16 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                         ref={filterTriggerRef}
                         type="button"
                         className="fmail-filter-trigger"
+                        data-compact="icon"
                         aria-haspopup="dialog"
                         aria-expanded={filterMenuOpen}
                         aria-label="筛选条件"
+                        title="筛选条件"
                         data-active={secondaryFilterCount > 0 || filterMenuOpen ? 'true' : 'false'}
                         onClick={() => setFilterMenuOpen((prev) => !prev)}
                       >
-                        <IconFilter size={12} />
-                        <span>筛选</span>
+                        <IconFilter size={13} />
+                        <span className="fmail-sr-only">筛选</span>
                         {secondaryFilterCount > 0 ? (
                           <span className="fmail-filter-trigger-badge">{secondaryFilterCount}</span>
                         ) : null}
@@ -2772,10 +2739,49 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                 </div>
                 </div>
                 ) : null}
-                {effectiveTab === 'mail' && folders.length > 0 && (messages.length > 0 || displayFolderTotal > 0) ? (
-                  <span className="fmail-list-count-meta" data-testid="fmail-list-total-count">{displayCountLabel}</span>
-                ) : null}
               </div>
+              {canBrowseLocal ? (
+                <div className="fmail-list-search-row">
+                  <div className="fmail-search-box">
+                    <IconSearch size={13} className="fmail-search-icon" />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      className="fmail-search-input"
+                      aria-label="搜索邮件"
+                      placeholder="搜索邮件…"
+                      value={searchInput}
+                      onChange={(event) => setSearchInput(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          if (searchInput) {
+                            setSearchInput('');
+                            setDebouncedQuery('');
+                          } else {
+                            event.currentTarget.blur();
+                          }
+                        }
+                      }}
+                    />
+                    {searchInput ? (
+                      <button
+                        type="button"
+                        className="fmail-search-clear"
+                        aria-label="清空搜索"
+                        onClick={() => {
+                          setSearchInput('');
+                          setDebouncedQuery('');
+                        }}
+                      >
+                        ×
+                      </button>
+                    ) : (
+                      <kbd className="fmail-search-kbd" aria-hidden="true">/</kbd>
+                    )}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
           {undoState && (!detail || detail.id !== undoState.messageId) ? (
@@ -2821,6 +2827,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             batchBusy={batchBusy}
             loading={loadingList}
             totalCount={displayFolderTotal}
+            totalCountLabel={displayCountLabel}
             hasMore={hasMoreMessages}
             loadingMore={loadingMore}
             onLoadMore={() => void loadMoreMessages()}
@@ -2880,6 +2887,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             supportsAttachmentDownload={isConnected && supportsAttachmentDownload}
             supportsNativeFileActions={supportsNativeFileActions}
             supportsRecall={isConnected && supportsRecall}
+            positionIndex={selectedIndex >= 0 ? selectedIndex + 1 : undefined}
+            positionTotal={messages.length}
             trustedImageSenders={trustedImageSenders}
             onTrustImageSender={isConnected ? ((email) => void handleTrustImageSender(email)) : undefined}
             togglingRead={togglingRead}

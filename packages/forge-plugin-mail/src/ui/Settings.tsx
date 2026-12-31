@@ -83,10 +83,16 @@ function settingsSaveError(code: string, details?: Record<string, unknown>): str
   return '保存设置失败，请稍后重试。';
 }
 
-function connectionPill(authState: string | undefined, iamDenied: boolean): { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' } {
-  if (iamDenied) return { label: '需登录账号', tone: 'warn' };
+function connectionPill(
+  authState: string | undefined,
+  authReason: string | undefined,
+  iamDenied: boolean,
+): { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' } {
+  if (iamDenied) return { label: '需登录账号', tone: 'error' };
   if (authState === 'connected') return { label: '已连接', tone: 'ok' };
   if (authState === 'authorizing') return { label: '验证中', tone: 'warn' };
+  if (authReason === 'session-expired') return { label: '已过期', tone: 'warn' };
+  if (authReason === 'account-mismatch') return { label: '归属不一致', tone: 'error' };
   if (authState === 'needs-login') return { label: '待连接', tone: 'warn' };
   if (authState === 'unavailable') return { label: '暂不可用', tone: 'error' };
   return { label: '检查中', tone: 'idle' };
@@ -130,6 +136,7 @@ export function Settings({ store }: SettingsProps) {
   const [showCustomUndoMs, setShowCustomUndoMs] = React.useState(false);
   const [showCustomSyncSec, setShowCustomSyncSec] = React.useState(false);
   const [showCustomOabSec, setShowCustomOabSec] = React.useState(false);
+  const [legacyGuideOpen, setLegacyGuideOpen] = React.useState(false);
   const [cardNotice, setCardNotice] = React.useState<{ section: 'settings' | 'protected' | 'trusted' | 'bindings' | 'cache' | 'disconnect'; text: string; tone: 'ok' | 'error' } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [notice, setNotice] = React.useState('');
@@ -191,9 +198,16 @@ export function Settings({ store }: SettingsProps) {
       setSavedSettings(null);
       setDomainsText('');
       setBindings([]);
-      setCacheStats(null);
       setProtectedList({ status: 'ready', version: 1, recipientsText: '', savedRecipientsText: '', available: true });
       setCardNotice(null);
+      if (access.isLocalReadOnly && !snap.iamDenied) {
+        let cancelled = false;
+        void store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats').then((cRes) => {
+          if (!cancelled && cRes.ok) setCacheStats(cRes.data);
+        });
+        return () => { cancelled = true; };
+      }
+      setCacheStats(null);
       return undefined;
     }
     let cancelled = false;
@@ -235,10 +249,10 @@ export function Settings({ store }: SettingsProps) {
     return () => {
       cancelled = true;
     };
-  }, [accountId, connected, store]);
+  }, [access.isLocalReadOnly, accountId, connected, snap.iamDenied, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
-  const pill = connectionPill(auth?.state, snap.iamDenied);
+  const pill = connectionPill(auth?.state, auth?.reason, snap.iamDenied);
   const dirty = settingsDirty(settings, savedSettings);
   const syncNum = Number(settings.syncIntervalSec);
   const oabNum = Number(settings.oabSyncIntervalSec);
@@ -465,10 +479,27 @@ export function Settings({ store }: SettingsProps) {
       </h2>
       {snap.bootstrap?.legacyConflict?.detected === true ? (
         <div className="fmail-legacy-banner" role="status" data-testid="fmail-settings-legacy-conflict">
-          <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
-            重新检测
-          </button>
+          <div className="fmail-settings-label-col">
+            <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
+            {legacyGuideOpen ? (
+              <span className="fmail-settings-hint">
+                步骤：打开宿主「设置 → 扩展与插件」，找到旧版外部邮件扩展并切换为停用，然后点击右侧「重新检测」。
+              </span>
+            ) : null}
+          </div>
+          <div className="fmail-settings-actions">
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              aria-expanded={legacyGuideOpen}
+              onClick={() => setLegacyGuideOpen((prev) => !prev)}
+            >
+              {legacyGuideOpen ? '收起指引' : '停用指引'}
+            </button>
+            <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+              重新检测
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -967,7 +998,10 @@ export function Settings({ store }: SettingsProps) {
               </div>
             ) : null}
           </section>
+        </>
+      ) : null}
 
+      {(connected || access.isLocalReadOnly) && !snap.iamDenied ? (
           <section className="fmail-settings-card" aria-label="本地附件空间">
             {(() => {
               const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
@@ -1063,7 +1097,10 @@ export function Settings({ store }: SettingsProps) {
               </div>
             ) : null}
           </section>
+      ) : null}
 
+      {connected ? (
+        <>
           <section className="fmail-settings-card" aria-label="规则与模板管理">
             <div className="fmail-settings-card-head">
               <div className="fmail-settings-label-col">
@@ -1138,7 +1175,7 @@ export function Settings({ store }: SettingsProps) {
         </div>
       </section>
 
-      {connected ? (
+      {!snap.iamDenied && (connected || access.isLocalReadOnly || auth?.reason === 'account-mismatch') ? (
         <section className="fmail-settings-card fmail-settings-danger-card" aria-label="断开并清空" data-testid="fmail-settings-disconnect-card">
           <div className="fmail-settings-card-head">
             <div className="fmail-settings-label-col">

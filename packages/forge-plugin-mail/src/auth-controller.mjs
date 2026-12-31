@@ -271,6 +271,12 @@ export function createAuthStateController({
       return { ok: false, disconnected: false, auth: getAuthSnapshot(identity) };
     }
     syncPrincipal(identity);
+    // Stop keepalive and abort background prefetcher/coordinator before clearing/purging local data.
+    try {
+      onSessionExpired();
+    } catch {
+      // Best-effort stop.
+    }
     const transport = getTransport();
     if (typeof transport?.abortAuth === 'function') {
       try {

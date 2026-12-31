@@ -136,16 +136,36 @@
   position: sticky;
   bottom: 10px;
   z-index: var(--fui-z-local-overlay, 30);
-  margin: 8px 10px;
-  padding: 8px 12px;
+  margin: 6px 8px;
+  padding: 5px 10px;
   border: 0;
-  border-radius: var(--dsw-radius-lg);
+  border-radius: 999px;
+  corner-shape: round;
   background: var(--fmail-floating-island-bg);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   box-shadow: var(--dsw-elevation-prominent), var(--fmail-elevated-rim);
   color: var(--fmail-text);
   font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fmail-root .fmail-floating-island .fmail-batch-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.fmail-root .fmail-floating-island .fmail-btn {
+  padding: 0 6px;
+  white-space: nowrap;
 }
 
 .fmail-root .fmail-floating-island-count {
@@ -2606,7 +2626,8 @@
   gap: 3px;
 }
 
-.fmail-root .fmail-rules-switch {
+.fmail-root .fmail-rules-switch,
+.fmail-settings .fmail-rules-switch {
   display: inline-flex;
   align-items: center;
   height: 24px;
@@ -2621,7 +2642,8 @@
   cursor: pointer;
 }
 
-.fmail-root .fmail-rules-switch[data-checked="true"] {
+.fmail-root .fmail-rules-switch[data-checked="true"],
+.fmail-settings .fmail-rules-switch[data-checked="true"] {
   border-color: var(--fmail-accent-border);
   background: var(--fmail-accent-bg);
   color: var(--fmail-accent-fg);
