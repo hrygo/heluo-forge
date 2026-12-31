@@ -37,7 +37,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
   const [createOpen, setCreateOpen] = React.useState(false);
   const [samplesExpanded, setSamplesExpanded] = React.useState(false);
   const [safeLists, setSafeLists] = React.useState<{
-    protectedRecipients: Array<{ id?: string; displayName?: string; email?: string; kind?: string }>;
+    protectedRecipients: Array<string | { id?: string; displayName?: string; email?: string; kind?: string }>;
     trustedImageSenders: string[];
     internalDomains: string[];
   } | null>(null);
@@ -97,28 +97,35 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
     void loadRules();
   }, [loadRules]);
 
-  React.useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const [protRes, setRes] = await Promise.all([
-          store.apiFetch<{ recipients?: Array<{ id?: string; displayName?: string; email?: string; kind?: string }> }>('/protected-recipients'),
-          store.apiFetch<{ trustedImageSenders?: string[]; internalDomains?: string[] }>('/settings'),
-        ]);
-        if (cancelled) return;
-        setSafeLists({
-          protectedRecipients: protRes.ok && Array.isArray(protRes.data?.recipients) ? protRes.data.recipients : [],
-          trustedImageSenders: setRes.ok && Array.isArray(setRes.data?.trustedImageSenders) ? setRes.data.trustedImageSenders : [],
-          internalDomains: setRes.ok && Array.isArray(setRes.data?.internalDomains) ? setRes.data.internalDomains : [],
-        });
-      } catch {
-        // Keep rules panel usable even when safe-list endpoints are unavailable in mock tests.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+  const loadSafeLists = React.useCallback(async () => {
+    try {
+      const [protRes, setRes] = await Promise.all([
+        store.apiFetch<{ recipients?: Array<string | { id?: string; displayName?: string; email?: string; kind?: string }> }>('/protected-recipients'),
+        store.apiFetch<{ trustedImageSenders?: string[]; internalDomains?: string[] }>('/settings'),
+      ]);
+      setSafeLists({
+        protectedRecipients: protRes.ok && Array.isArray(protRes.data?.recipients) ? protRes.data.recipients : [],
+        trustedImageSenders: setRes.ok && Array.isArray(setRes.data?.trustedImageSenders) ? setRes.data.trustedImageSenders : [],
+        internalDomains: setRes.ok && Array.isArray(setRes.data?.internalDomains) ? setRes.data.internalDomains : [],
+      });
+    } catch {
+      // Keep rules panel usable even when safe-list endpoints are unavailable in mock tests.
+    }
   }, [store]);
+
+  const settingsSigRef = React.useRef('');
+  React.useEffect(() => {
+    void loadSafeLists();
+    if (typeof store.subscribe !== 'function') return undefined;
+    return store.subscribe(() => {
+      const settings = store.getSnapshot?.().bootstrap?.settings;
+      const sig = JSON.stringify([settings?.internalDomains ?? [], settings?.trustedImageSenders ?? []]);
+      if (settingsSigRef.current && settingsSigRef.current !== sig) {
+        void loadSafeLists();
+      }
+      settingsSigRef.current = sig;
+    });
+  }, [loadSafeLists, store]);
 
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -691,7 +698,22 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
               <span className="fmail-wb-item-title">受保护收件人（{safeLists.protectedRecipients.length}）</span>
               <span className="fmail-wb-item-meta">
                 {safeLists.protectedRecipients.length > 0
-                  ? safeLists.protectedRecipients.slice(0, 6).map((r) => r.displayName || r.email || '受保护联系人').join(' · ')
+                  ? safeLists.protectedRecipients.slice(0, 6).map((r, idx) => {
+                      const label = typeof r === 'string' ? r : (r.displayName || r.email || '受保护联系人');
+                      const email = typeof r === 'string' ? r : (r.email || '');
+                      const domain = email.includes('@') ? email.split('@').pop()!.toLowerCase() : '';
+                      const isInternal = Boolean(domain && safeLists.internalDomains.some((d) => d.toLowerCase() === domain));
+                      return (
+                        <span key={`${email || label}-${idx}`} className="fmail-safe-list-chip">
+                          <span>{label}</span>
+                          {email ? (
+                            <span className="fmail-badge" data-tone={isInternal ? 'accent' : 'warn'}>
+                              {isInternal ? '内部核心' : '外部保护'}
+                            </span>
+                          ) : null}
+                        </span>
+                      );
+                    })
                   : '暂未配置受保护收件人（可在设置页添加外部保护或内部核心联系人）'}
               </span>
             </div>

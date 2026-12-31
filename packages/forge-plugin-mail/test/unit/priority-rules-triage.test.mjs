@@ -386,6 +386,13 @@ test('M4-03 & M4-05: confirmedKnowledgeOnly excludes draft/archived cards and re
     assert.deepEqual(kbConfirmed.knowledge.map((k) => k.id), [confDone.id]);
     assert.equal(kbConfirmed.knowledge.some((k) => k.id === draftCard.id), false);
 
+    // Filter-only mail query under scope='all' must NOT dump unrelated todos or knowledge cards.
+    const filterOnly = unifiedSearch(db, { accountId: 'acc_m4', q: '', scope: 'all', unreadOnly: true, priority: 'P0' });
+    assert.deepEqual(filterOnly.todos, []);
+    assert.deepEqual(filterOnly.knowledge, []);
+    assert.equal(filterOnly.domainCounts.todos, 0);
+    assert.equal(filterOnly.domainCounts.knowledge, 0);
+
     // Fault injection: abort mail_priority_history_receipt insert -> mail_triage must roll back too.
     db.exec(`
       CREATE TRIGGER trig_fail_recalc_receipt

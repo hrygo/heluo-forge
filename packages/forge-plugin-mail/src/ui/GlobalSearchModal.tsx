@@ -33,8 +33,8 @@ interface GlobalSearchResult {
     attachments?: SearchAttachmentSummary[];
     direction?: string;
   }>;
-  todos: Array<{ id: string; title: string; status: string; dueDate: string | null }>;
-  knowledge: Array<{ id: string; title: string; kind: string; status: string }>;
+  todos: Array<{ id: string; title: string; status: string; priority?: string; dueDate: string | null }>;
+  knowledge: Array<{ id: string; title: string; kind: string; status: string; summary?: string; tags?: string[] }>;
 }
 
 function formatSearchByteSize(bytes: number): string {
@@ -109,8 +109,8 @@ export interface GlobalSearchModalProps {
   initialQuery?: string;
   onClose: () => void;
   onOpenMessage: (folderId: string, messageId: string) => void;
-  onOpenTodos: () => void;
-  onOpenKnowledge: () => void;
+  onOpenTodos: (todoId?: string) => void;
+  onOpenKnowledge: (cardId?: string) => void;
   onHandoffToChat?: (message: MailDetail) => void;
   onReply?: (messageId: string) => void;
 }
@@ -273,8 +273,8 @@ export function GlobalSearchModal({
     if (!entry) return;
     if (query.trim()) setRecentList(recordRecentSearch(query));
     if (entry.kind === 'mail') onOpenMessage(entry.folderId ?? '', entry.id);
-    else if (!readOnly && entry.kind === 'todo') onOpenTodos();
-    else if (!readOnly && entry.kind === 'knowledge') onOpenKnowledge();
+    else if (!readOnly && entry.kind === 'todo') onOpenTodos(entry.id);
+    else if (!readOnly && entry.kind === 'knowledge') onOpenKnowledge(entry.id);
     onClose();
   };
 
@@ -753,8 +753,16 @@ export function GlobalSearchModal({
                   <>
                     <div className="fmail-batch-actions">
                       <span className="fmail-badge">待办</span>
+                      {activeTodo.priority ? (
+                        <span className="fmail-badge" data-tone={activeTodo.priority === 'high' ? 'warn' : undefined}>
+                          {activeTodo.priority === 'high' ? '高优' : activeTodo.priority === 'low' ? '低优' : '普通'}
+                        </span>
+                      ) : null}
+                      <span className="fmail-badge">
+                        {activeTodo.status === 'done' ? '已完成' : activeTodo.status === 'dismissed' ? '已忽略' : '待处理'}
+                      </span>
                     </div>
-                    <h4 className="fmail-search-preview-title">{activeTodo.title}</h4>
+                    <h4 className="fmail-search-preview-title">{highlightSearchText(activeTodo.title, query)}</h4>
                     <span className="fmail-wb-item-meta">
                       {activeTodo.dueDate ? `截止日期：${activeTodo.dueDate}` : '未设置截止日期'}
                     </span>
@@ -773,9 +781,21 @@ export function GlobalSearchModal({
                   <>
                     <div className="fmail-batch-actions">
                       <span className="fmail-badge">知识</span>
+                      <span className="fmail-badge">
+                        {activeKnowledge.status === 'confirmed' ? '已确认' : activeKnowledge.status === 'archived' ? '已归档' : '草稿'}
+                      </span>
                     </div>
-                    <h4 className="fmail-search-preview-title">{activeKnowledge.title}</h4>
-                    <span className="fmail-wb-item-meta">在知识与规则工作台中查看完整内容与原信溯源。</span>
+                    <h4 className="fmail-search-preview-title">{highlightSearchText(activeKnowledge.title, query)}</h4>
+                    {activeKnowledge.summary ? (
+                      <p className="fmail-search-preview-excerpt">{highlightSearchText(activeKnowledge.summary, query)}</p>
+                    ) : (
+                      <span className="fmail-wb-item-meta">在知识与规则工作台中查看完整内容与原信溯源。</span>
+                    )}
+                    {Array.isArray(activeKnowledge.tags) && activeKnowledge.tags.length > 0 ? (
+                      <div className="fmail-wb-tags">
+                        {activeKnowledge.tags.map((tag) => <span key={tag} className="fmail-wb-tag">{tag}</span>)}
+                      </div>
+                    ) : null}
                     <div className="fmail-batch-actions">
                       <button
                         type="button"

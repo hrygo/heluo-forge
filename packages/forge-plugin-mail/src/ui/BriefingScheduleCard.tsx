@@ -202,7 +202,8 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         }),
       });
       if (res.ok) {
-        setTask(res.data.task ?? { ...task, active: !task.active });
+        const nextTask = res.data.task ?? { ...task, active: !task.active };
+        hydrateFromTask(nextTask);
         setNotice(!task.active ? '已开启定时晨报' : '已暂停定时晨报');
         setNoticeTone('ok');
         store.announce(!task.active ? '已开启定时晨报' : '已暂停定时晨报');
@@ -331,9 +332,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
           {showEditor ? (
             <>
               <div className="fmail-schedule-row">
-                <label className="fmail-settings-hint" htmlFor={compact ? 'fmail-sched-time-compact' : 'fmail-sched-time'}>
-                  汇总频率
-                </label>
+                <span className="fmail-settings-hint">汇总频率</span>
                 <div className="fmail-batch-actions">
                   <button
                     type="button"

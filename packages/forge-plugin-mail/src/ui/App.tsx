@@ -1535,6 +1535,24 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     const msg = await fetchMessageDetail();
     if (!msg) return;
     if (actionId === 'toggle_done') {
+      if (item.triageState !== 'done' && item.spamState === 'clean') {
+        try {
+          const tdRes = await store.apiFetch<{ items?: LinkedTodoItem[] }>(
+            `/todos?status=open&messageId=${encodeURIComponent(msg.id)}`,
+          );
+          const openLinked = tdRes.ok && Array.isArray(tdRes.data?.items)
+            ? tdRes.data.items.filter((t) => t.messageId === msg.id && t.status === 'open')
+            : [];
+          if (openLinked.length > 0) {
+            await openMessage(msg.id);
+            setLinkedOpenTodos(openLinked);
+            store.announce('该邮件有关联待办，请在阅读器中确认是否一并完成');
+            return;
+          }
+        } catch {
+          // Fall through to standard triage update when todos query fails.
+        }
+      }
       await handleUpdateTriage(msg, item.triageState === 'done' ? 'open' : 'done');
       return;
     }
@@ -1631,7 +1649,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     const msgId = detail.id;
     void (async () => {
       try {
-        const res = await store.apiFetch<{ items?: LinkedTodoItem[] }>('/todos?status=open');
+        const res = await store.apiFetch<{ items?: LinkedTodoItem[] }>(
+          `/todos?status=open&messageId=${encodeURIComponent(msgId)}`,
+        );
         if (cancelled) return;
         const items = res.ok && Array.isArray(res.data?.items) ? res.data.items : [];
         setLinkedOpenTodos(items.filter((item) => item.messageId === msgId && item.status === 'open'));
@@ -2481,6 +2501,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           store={store}
           initialSubTab={knowledgeInitialSubTab}
           focusCardId={focusCardId}
+          currentMailSubject={detail?.subject}
+          currentMailSender={detail?.from?.name || detail?.from?.email}
           onOpenMessage={openMessageFromOtherView}
           onOpenSettings={onOpenSettings}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
@@ -2964,8 +2986,14 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           setGlobalSearchInitialQuery('');
         }}
         onOpenMessage={openMessageFromOtherView}
-        onOpenTodos={() => setActiveTab('todos')}
-        onOpenKnowledge={() => setActiveTab('knowledge')}
+        onOpenTodos={(todoId) => {
+          setActiveTab('todos');
+          setFocusTodoId(todoId ?? null);
+        }}
+        onOpenKnowledge={(cardId) => {
+          setActiveTab('knowledge');
+          setFocusCardId(cardId ?? null);
+        }}
         onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
         onReply={isConnected ? ((messageId) => void openDraftFor('reply', messageId)) : undefined}
       />

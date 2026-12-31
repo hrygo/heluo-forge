@@ -31,6 +31,10 @@ interface KnowledgeCard {
   tags: string[];
   sourceMessageId?: string | null;
   sourceFolderId?: string | null;
+  sourceSubject?: string | null;
+  sourceFromName?: string | null;
+  sourceFromAddr?: string | null;
+  sourceReceivedAt?: string | null;
   status: 'draft' | 'confirmed' | 'archived';
   version: number;
   updatedAt?: string;
@@ -83,29 +87,144 @@ function renderSafeMarkdownInline(text: string): React.ReactNode[] {
 function renderSafeMarkdownBody(raw: string): React.ReactNode {
   const lines = String(raw ?? '').split('\n');
   const blocks: React.ReactNode[] = [];
-  let listBuf: string[] = [];
-  const flushList = (keySeed: number) => {
-    if (listBuf.length === 0) return;
+  let ulBuf: string[] = [];
+  let olBuf: string[] = [];
+  let codeBuf: string[] = [];
+  let inCodeBlock = false;
+  let quoteBuf: string[] = [];
+  let tableBuf: string[] = [];
+
+  const flushUl = (keySeed: number) => {
+    if (ulBuf.length === 0) return;
     blocks.push(
       <ul key={`ul-${keySeed}`} className="fmail-kb-md-list">
-        {listBuf.map((item, i) => (
-          <li key={i}>{renderSafeMarkdownInline(item)}</li>
-        ))}
+        {ulBuf.map((item, i) => <li key={i}>{renderSafeMarkdownInline(item)}</li>)}
       </ul>,
     );
-    listBuf = [];
+    ulBuf = [];
   };
+  const flushOl = (keySeed: number) => {
+    if (olBuf.length === 0) return;
+    blocks.push(
+      <ol key={`ol-${keySeed}`} className="fmail-kb-md-list fmail-kb-md-olist">
+        {olBuf.map((item, i) => <li key={i}>{renderSafeMarkdownInline(item)}</li>)}
+      </ol>,
+    );
+    olBuf = [];
+  };
+  const flushQuote = (keySeed: number) => {
+    if (quoteBuf.length === 0) return;
+    blocks.push(
+      <blockquote key={`bq-${keySeed}`} className="fmail-kb-md-quote">
+        {quoteBuf.map((qLine, i) => <p key={i} className="fmail-kb-md-p">{renderSafeMarkdownInline(qLine)}</p>)}
+      </blockquote>,
+    );
+    quoteBuf = [];
+  };
+  const flushTable = (keySeed: number) => {
+    if (tableBuf.length === 0) return;
+    const parseCells = (row: string) => row.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((c) => c.trim());
+    const headerCells = parseCells(tableBuf[0]);
+    const isSep = tableBuf.length >= 2 && /^[\s|:-]+$/u.test(tableBuf[1]);
+    const bodyRows = tableBuf.slice(isSep ? 2 : 1).map(parseCells);
+    blocks.push(
+      <div key={`tbl-${keySeed}`} className="fmail-kb-md-table-wrap">
+        <table className="fmail-kb-md-table">
+          <thead>
+            <tr>{headerCells.map((c, i) => <th key={i}>{renderSafeMarkdownInline(c)}</th>)}</tr>
+          </thead>
+          {bodyRows.length > 0 ? (
+            <tbody>
+              {bodyRows.map((row, rIdx) => (
+                <tr key={rIdx}>{row.map((c, cIdx) => <td key={cIdx}>{renderSafeMarkdownInline(c)}</td>)}</tr>
+              ))}
+            </tbody>
+          ) : null}
+        </table>
+      </div>,
+    );
+    tableBuf = [];
+  };
+  const flushAllText = (keySeed: number) => {
+    flushUl(keySeed);
+    flushOl(keySeed);
+    flushQuote(keySeed);
+    flushTable(keySeed);
+  };
+
   lines.forEach((line, idx) => {
-    const bullet = /^\s*[-*•]\s+(.*)$/u.exec(line);
-    if (bullet) {
-      listBuf.push(bullet[1]);
+    if (/^\s*```/u.test(line)) {
+      flushAllText(idx);
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        codeBuf = [];
+      } else {
+        blocks.push(
+          <pre key={`code-${idx}`} className="fmail-kb-md-code">
+            <code>{codeBuf.join('\n')}</code>
+          </pre>,
+        );
+        codeBuf = [];
+        inCodeBlock = false;
+      }
       return;
     }
-    flushList(idx);
+    if (inCodeBlock) {
+      codeBuf.push(line);
+      return;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/u.exec(line.trim());
+    if (heading) {
+      flushAllText(idx);
+      const level = heading[1].length;
+      blocks.push(
+        <h5 key={`h-${idx}`} className="fmail-kb-md-heading" data-level={level}>
+          {renderSafeMarkdownInline(heading[2])}
+        </h5>,
+      );
+      return;
+    }
+    if (/^\s*\|.+\|\s*$/u.test(line)) {
+      flushUl(idx);
+      flushOl(idx);
+      flushQuote(idx);
+      tableBuf.push(line);
+      return;
+    }
+    flushTable(idx);
+    const quote = /^\s*>\s?(.*)$/u.exec(line);
+    if (quote) {
+      flushUl(idx);
+      flushOl(idx);
+      quoteBuf.push(quote[1]);
+      return;
+    }
+    flushQuote(idx);
+    const bullet = /^\s*[-*•]\s+(.*)$/u.exec(line);
+    if (bullet) {
+      flushOl(idx);
+      ulBuf.push(bullet[1]);
+      return;
+    }
+    const ordered = /^\s*\d+[.)]\s+(.*)$/u.exec(line);
+    if (ordered) {
+      flushUl(idx);
+      olBuf.push(ordered[1]);
+      return;
+    }
+    flushUl(idx);
+    flushOl(idx);
     if (!line.trim()) return;
     blocks.push(<p key={`p-${idx}`} className="fmail-kb-md-p">{renderSafeMarkdownInline(line)}</p>);
   });
-  flushList(lines.length);
+  if (inCodeBlock) {
+    blocks.push(
+      <pre key="code-end" className="fmail-kb-md-code">
+        <code>{codeBuf.join('\n')}</code>
+      </pre>,
+    );
+  }
+  flushAllText(lines.length);
   return blocks.length > 0 ? blocks : <p className="fmail-kb-md-p">{raw}</p>;
 }
 
@@ -137,13 +256,15 @@ export interface KnowledgeWorkbenchProps {
   store: MailSharedStore;
   initialSubTab?: 'knowledge' | 'rules' | 'templates';
   focusCardId?: string | null;
+  currentMailSubject?: string;
+  currentMailSender?: string;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onOpenSettings?: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
   onTryTemplateInCompose?: (draft: { subjectPrefix: string; text: string }) => void;
 }
 
-export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, onOpenMessage, onOpenSettings, onHandoffToChat, onTryTemplateInCompose }: KnowledgeWorkbenchProps) {
+export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, currentMailSubject, currentMailSender, onOpenMessage, onOpenSettings, onHandoffToChat, onTryTemplateInCompose }: KnowledgeWorkbenchProps) {
   const mapSubTab = (t?: 'knowledge' | 'rules' | 'templates'): 'cards' | 'rules' | 'templates' => (
     t === 'rules' ? 'rules' : t === 'templates' ? 'templates' : 'cards'
   );
@@ -611,7 +732,13 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, o
         {subTab === 'rules' ? (
           <PriorityRulesPanel store={store} onOpenSettings={onOpenSettings} />
         ) : subTab === 'templates' ? (
-          <TemplatesPanel store={store} onOpenSettings={onOpenSettings} onTryTemplateInCompose={onTryTemplateInCompose} />
+          <TemplatesPanel
+            store={store}
+            currentMailSubject={currentMailSubject}
+            currentMailSender={currentMailSender}
+            onOpenSettings={onOpenSettings}
+            onTryTemplateInCompose={onTryTemplateInCompose}
+          />
         ) : (
           <section className="fmail-wb-card">
             <div className="fmail-kb-subbar">
@@ -828,6 +955,29 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, o
                           查看原邮件
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        onClick={() => {
+                          const text = `请结合这条知识卡片协助我处理后续工作：\n标题：${selectedCard.title}\n内容：${selectedCard.summary}`;
+                          if (selectedCard.sourceMessageId && typeof store.handoffToSession === 'function') {
+                            void store.handoffToSession({
+                              prompt: text,
+                              messageId: selectedCard.sourceMessageId,
+                              ...(selectedCard.sourceFolderId ? { folderId: selectedCard.sourceFolderId } : {}),
+                              subject: selectedCard.sourceSubject || selectedCard.title,
+                              spamState: 'clean',
+                              guidanceText: '已将知识卡片关联上下文填入对话草稿 · 请确认后发送',
+                              mode: 'read',
+                            });
+                          } else {
+                            void store.handoffToChatDraft?.(text);
+                          }
+                        }}
+                      >
+                        <IconSparkles size={12} />
+                        <span>交给小原</span>
+                      </button>
                       {selectedCard.status !== 'archived' ? (
                         <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(selectedCard)}>
                           编辑
@@ -876,7 +1026,16 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, o
                     </div>
                     {selectedCard.sourceMessageId ? (
                       <div className="fmail-kb-provenance-footer">
-                        <span className="fmail-wb-item-meta">已绑定来源邮件（仅正常邮件）</span>
+                        <span className="fmail-wb-item-meta">
+                          {(() => {
+                            const parts = [
+                              selectedCard.sourceFromName || selectedCard.sourceFromAddr || '',
+                              selectedCard.sourceSubject || '',
+                              formatShortCardDate(selectedCard.sourceReceivedAt ?? undefined),
+                            ].filter(Boolean);
+                            return parts.length > 0 ? `来源：${parts.join(' · ')}` : '已绑定来源邮件（仅正常邮件）';
+                          })()}
+                        </span>
                         <button
                           type="button"
                           className="fmail-inline-link"
@@ -892,33 +1051,43 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, o
 
               {selectedCard && detailDrawer !== 'none' ? (
                 <aside className="fmail-kb-side-drawer" aria-label={detailDrawer === 'history' ? '版本对比' : '原信溯源'}>
-                  <div className="fmail-workspace-tabs" role="tablist" aria-label="详情抽屉切换">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={detailDrawer === 'history'}
-                      className="fmail-workspace-tab"
-                      data-active={detailDrawer === 'history' ? 'true' : 'false'}
-                      onClick={() => {
-                        if (detailDrawer !== 'history') void toggleHistory(selectedCard);
-                      }}
-                    >
-                      版本对比
-                    </button>
-                    {selectedCard.sourceMessageId ? (
+                  <div className="fmail-wb-card-head">
+                    <div className="fmail-workspace-tabs" role="tablist" aria-label="详情抽屉切换">
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={detailDrawer === 'provenance'}
+                        aria-selected={detailDrawer === 'history'}
                         className="fmail-workspace-tab"
-                        data-active={detailDrawer === 'provenance' ? 'true' : 'false'}
+                        data-active={detailDrawer === 'history' ? 'true' : 'false'}
                         onClick={() => {
-                          if (detailDrawer !== 'provenance') void toggleProvenance(selectedCard);
+                          if (detailDrawer !== 'history') void toggleHistory(selectedCard);
                         }}
                       >
-                        原信溯源
+                        版本对比
                       </button>
-                    ) : null}
+                      {selectedCard.sourceMessageId ? (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={detailDrawer === 'provenance'}
+                          className="fmail-workspace-tab"
+                          data-active={detailDrawer === 'provenance' ? 'true' : 'false'}
+                          onClick={() => {
+                            if (detailDrawer !== 'provenance') void toggleProvenance(selectedCard);
+                          }}
+                        >
+                          原信溯源
+                        </button>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-icon fmail-btn-compact"
+                      aria-label="关闭右侧抽屉"
+                      onClick={() => setDetailDrawer('none')}
+                    >
+                      ×
+                    </button>
                   </div>
                   {detailDrawer === 'history' ? (
                     <div className="fmail-kb-history" data-testid="fmail-knowledge-history">
@@ -1002,6 +1171,9 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, o
                                 恢复 v{baseRev.version} 为新版
                               </button>
                             </div>
+                            <span className="fmail-wb-item-meta">
+                              恢复历史版本将生成新版本，不会直接覆写当前已确认内容。
+                            </span>
                           </>
                         );
                       })()}

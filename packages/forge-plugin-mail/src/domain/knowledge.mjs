@@ -46,6 +46,10 @@ function mapCardRow(row) {
     tags,
     sourceMessageId: row.source_message_id ?? null,
     sourceFolderId: row.source_folder_id ?? null,
+    sourceSubject: row.source_subject ?? null,
+    sourceFromName: row.source_from_name ?? null,
+    sourceFromAddr: row.source_from_addr ?? null,
+    sourceReceivedAt: row.source_received_at ?? null,
     status: row.status,
     provenance: row.provenance,
     version: Number(row.version),
@@ -124,7 +128,9 @@ export function listKnowledgeCards(db, { accountId, status = null, limit = 100 }
   }
   params.push(safeLimit);
   return db.prepare(
-    `SELECT k.*, m.folder_id AS source_folder_id
+    `SELECT k.*, m.folder_id AS source_folder_id,
+            m.subject AS source_subject, m.from_name AS source_from_name,
+            m.from_addr AS source_from_addr, m.received_at AS source_received_at
      FROM mail_knowledge_card k
      LEFT JOIN mail_message m
        ON m.account_id = k.account_id AND m.message_id = k.source_message_id
@@ -136,7 +142,9 @@ export function listKnowledgeCards(db, { accountId, status = null, limit = 100 }
 
 export function getKnowledgeCard(db, { accountId, cardId }) {
   const row = db.prepare(
-    `SELECT k.*, m.folder_id AS source_folder_id
+    `SELECT k.*, m.folder_id AS source_folder_id,
+            m.subject AS source_subject, m.from_name AS source_from_name,
+            m.from_addr AS source_from_addr, m.received_at AS source_received_at
      FROM mail_knowledge_card k
      LEFT JOIN mail_message m
        ON m.account_id = k.account_id AND m.message_id = k.source_message_id

@@ -2386,7 +2386,7 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
     await settle();
   });
   await act(async () => {
-    await buttonByText(r, '填入对话草稿深挖').props.onClick();
+    await buttonByText(r, '交给小原').props.onClick();
     await settle();
   });
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-briefing-handoff-status' }));
@@ -5357,7 +5357,7 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     const emptyText = treeText(renderer.root.findByProps({ 'data-testid': 'fmail-today-empty-state' }));
     assert.ok(emptyText.includes('今日必办已清空'));
     assert.ok(emptyText.includes('待阅 3 封 · 待办池 4 件'));
-    assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-today-capacity-meter' })).includes('今日已承载 0 / 5'));
+    assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-today-capacity-meter' }).length, 0);
     assert.equal(treeText(renderer.toJSON()).includes('今日已排期'), false);
     await act(async () => { buttonByText(renderer, '去规划今天').props.onClick(); });
     assert.equal(openedPlan, 1);
@@ -5890,7 +5890,8 @@ test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Kno
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-detail' })).includes('发布门禁决议'));
     await act(async () => { buttonByText(renderer, '展开原信溯源').props.onClick(); await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-provenance' })).includes('溯源正文段落'));
-    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); });
+    const provAside = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-provenance' });
+    await act(async () => { provAside.findAllByType('button').find((b) => treeText(b).includes('交给小原')).props.onClick(); });
     assert.equal(kbHandoff?.id, 'm_kb_1');
     const rail = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-kind-rail' });
     await act(async () => { rail.findAllByType('button').find((b) => treeText(b).includes('事实')).props.onClick(); });
@@ -7289,5 +7290,89 @@ test('Commit D regressions: localReadOnly Settings controls, Reader back button 
   const tabs = r.root.findAllByProps({ className: 'fmail-workspace-tab' });
   const todayTab = tabs.find((b) => buttonText(b).includes('今日聚焦'));
   assert.equal(todayTab.props.disabled, true);
+  await act(async () => r.unmount());
+});
+
+test('Commit F regressions: PriorityRulesPanel string[] protected recipients, Today !data gate & 待确认 copy, Briefing single 交给小原 button, Knowledge Markdown blocks & source meta, Templates currentMailSubject passthrough', async () => {
+  const ui = loadUiClient();
+  // 1. PriorityRulesPanel (via KnowledgeWorkbench rules subTab) renders real email strings from GET /protected-recipients (not 受保护联系人)
+  let r;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.KnowledgeWorkbench, {
+      initialSubTab: 'rules',
+      store: {
+        getSnapshot: () => ({
+          initialized: true, iamDenied: false, offline: false, loading: false,
+          bootstrap: { auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: null }, settings: { internalDomains: ['corp.example'], trustedImageSenders: [] } },
+        }),
+        subscribe: () => () => {},
+        announce: () => {},
+        apiFetch: async (path) => {
+          if (path === '/priority-rules') return { ok: true, status: 200, data: { rules: [], latestReceipt: null } };
+          if (path === '/protected-recipients') return { ok: true, status: 200, data: { recipients: [addr('board', 'corp.example'), addr('audit', 'partner.example')] } };
+          if (path === '/settings') return { ok: true, status: 200, data: { internalDomains: ['corp.example'], trustedImageSenders: [] } };
+          if (path.startsWith('/knowledge')) return { ok: true, status: 200, data: { items: [] } };
+          return { ok: true, status: 200, data: {} };
+        },
+      },
+    }));
+    await settle();
+  });
+  const safeText = buttonText(r.root.findByProps({ 'data-testid': 'fmail-safe-lists-card' }).props.children);
+  assert.ok(safeText.includes(addr('board', 'corp.example')));
+  assert.ok(safeText.includes(addr('audit', 'partner.example')));
+  assert.ok(safeText.includes('内部核心'));
+  assert.ok(safeText.includes('外部保护'));
+  assert.equal(safeText.includes('受保护联系人'), false);
+  await act(async () => r.unmount());
+
+  // 2. TodayWorkbench hides cockpit while !data is loading (no fake 0 / 5 flash)
+  let resolveToday;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.TodayWorkbench, {
+      store: {
+        getSnapshot: () => ({ initialized: true, iamDenied: false, offline: false, loading: false, bootstrap: { auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: null } } }),
+        subscribe: () => () => {},
+        announce: () => {},
+        apiFetch: () => new Promise((res) => { resolveToday = res; }),
+      },
+      onOpenMessage() {},
+      onOpenBriefing() {},
+      onOpenTodos() {},
+    }));
+  });
+  assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-today-cockpit' }).length, 0);
+  await act(async () => {
+    resolveToday({ ok: true, status: 200, data: { todayDate: '2026-12-31', counts: { unreadClean: 0, outstandingCommitments: 0, openTodoCount: 0, pendingSends: 0 }, focusMessages: [], views: { today: { todos: [], urgentCommitments: [] }, waiting: { todos: [], commitments: [] }, following: { todos: [] } }, pendingConfirmations: [], briefingSummary: { headline: '', emptyWindow: true } } });
+    await settle();
+  });
+  // Empty Today shows clean empty card without redundant 0 / 5 capacity meter card
+  assert.ok(r.root.findByProps({ 'data-testid': 'fmail-today-empty-state' }));
+  assert.equal(r.root.findAllByProps({ 'data-testid': 'fmail-today-capacity-meter' }).length, 0);
+  await act(async () => r.unmount());
+
+  // 3. TemplatesPanel does not bake literal 当前邮件主题示例 into real draft try action when no active subject
+  let triedDraft = null;
+  await act(async () => {
+    r = TestRenderer.create(React.createElement(ui.TemplatesPanel, {
+      store: {
+        getSnapshot: () => ({ bootstrap: { auth: { email: addr('alice') } } }),
+        subscribe: () => () => {},
+        announce: () => {},
+        apiFetch: async () => ({
+          ok: true, status: 200,
+          data: {
+            builtin: [{ id: 'b1', name: '进度同步', description: '同步模板', bodyTemplate: '主题：{{主题}}，来自 {{发件人}}', source: 'builtin' }],
+            custom: [],
+          },
+        }),
+      },
+      onTryTemplateInCompose: (d) => { triedDraft = d; },
+    }));
+    await settle();
+  });
+  await act(async () => buttonByText(r, '在写信抽屉中试用').props.onClick());
+  assert.ok(triedDraft);
+  assert.equal(triedDraft.text.includes('当前邮件主题示例'), false);
   await act(async () => r.unmount());
 });

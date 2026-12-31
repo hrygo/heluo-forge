@@ -613,19 +613,32 @@ export function unifiedSearch(db, {
     until: (until && isValidCalendarDate(until)) ? until : (operators.until ?? null),
   };
 
+  const mailOnlyFilterActive = Boolean(
+    appliedFilters.sender
+    || appliedFilters.priority
+    || appliedFilters.priorities.length > 0
+    || appliedFilters.direction
+    || appliedFilters.unreadOnly
+    || appliedFilters.hasAttachment
+    || appliedFilters.triageState
+    || appliedFilters.since
+    || appliedFilters.until,
+  );
+  const skipNonMailInAll = scope === 'all' && freeText === '' && mailOnlyFilterActive;
+
   const mailRes = (scope === 'all' || scope === 'mail')
     ? searchMail(db, { accountId, freeText, filters: appliedFilters, limit: safeLimit, sort, includeBodyExcerpt })
     : { engine: 'skipped', items: [] };
-  const todos = (scope === 'all' || scope === 'todo')
+  const todos = (scope === 'todo' || (scope === 'all' && !skipNonMailInAll))
     ? searchTodos(db, { accountId, q: freeText, limit: safeLimit })
     : [];
-  const knowledge = (scope === 'all' || scope === 'knowledge')
+  const knowledge = (scope === 'knowledge' || (scope === 'all' && !skipNonMailInAll))
     ? searchKnowledge(db, { accountId, q: freeText, confirmedOnly: confirmedKnowledgeOnly, limit: safeLimit })
     : [];
   const domainCounts = {
     mail: countMailMatches(db, { accountId, freeText, filters: appliedFilters }),
-    todos: countTodoMatches(db, { accountId, q: freeText }),
-    knowledge: countKnowledgeMatches(db, { accountId, q: freeText, confirmedOnly: confirmedKnowledgeOnly }),
+    todos: skipNonMailInAll ? 0 : countTodoMatches(db, { accountId, q: freeText }),
+    knowledge: skipNonMailInAll ? 0 : countKnowledgeMatches(db, { accountId, q: freeText, confirmedOnly: confirmedKnowledgeOnly }),
   };
 
   return {
