@@ -13,6 +13,12 @@ const OBSERVATION_EXPIRED = Symbol('pending observation expired');
 // is never retried in this process.
 const DISCOVERY_RETRY_BACKOFF_MS = 5000;
 const DISCOVERY_RETRY_MAX_BACKOFF_MS = 30000;
+// A captive portal or a misconfigured proxy answers Discovery with a 200 HTML
+// page: the endpoint is reachable, so unlike a dead network the probe keeps
+// escalating past the transport cap up to this slower limit instead of polling
+// it every 30s forever. The portal session can still complete later, so
+// probing never stops outright.
+const DISCOVERY_INVALID_RESPONSE_MAX_BACKOFF_MS = 300000;
 
 // Only transport-level and retryable status failures can recover on their own.
 // A discovery document that violates the config contract will not change by
@@ -102,10 +108,15 @@ export function createReconciler(env) {
     retry.timer.unref?.();
   }
 
-  function scheduleDiscoveryRetry(targetStore, targetCredentials, authEpoch, attempt) {
+  function scheduleDiscoveryRetry(targetStore, targetCredentials, authEpoch, attempt, cause = null) {
+    // A reachable endpoint that lies about its document (captive portal) keeps
+    // escalating past the transport cap; a genuinely unreachable one stops at
+    // the transport cap and probes again sooner.
     const delay = Math.min(
-      DISCOVERY_RETRY_BACKOFF_MS * 2 ** Math.min(attempt, 3),
-      DISCOVERY_RETRY_MAX_BACKOFF_MS,
+      DISCOVERY_RETRY_BACKOFF_MS * 2 ** attempt,
+      cause?.code === 'IAM_INVALID_RESPONSE'
+        ? DISCOVERY_INVALID_RESPONSE_MAX_BACKOFF_MS
+        : DISCOVERY_RETRY_MAX_BACKOFF_MS,
     );
     scheduleRead({ store: targetStore, credentials: targetCredentials, authEpoch, observation: null,
       grant: null, discovery: true, discoveryAttempt: attempt + 1 }, delay);
@@ -389,7 +400,7 @@ export function createReconciler(env) {
         // The saved grant is intact; the issuer could not be resolved yet.
         // Publish a retryable recovery state instead of a terminal context
         // mismatch so the next backoff can restore the session on its own.
-        const delay = scheduleDiscoveryRetry(targetStore, targetCredentials, syncEpoch, retry?.discoveryAttempt ?? 0);
+        const delay = scheduleDiscoveryRetry(targetStore, targetCredentials, syncEpoch, retry?.discoveryAttempt ?? 0, discoveryFailure);
         // The scheduled retry must fetch again instead of reusing this failure.
         issuerResolution = null;
         const entering = ctx.state !== 'unreachable' || ctx.error !== 'IAM_CREDENTIALS_UNAVAILABLE'
@@ -556,6 +567,13 @@ export function createReconciler(env) {
         assertClientAuthCurrent(authentication);
       }
     } catch (cause) {
+      // A transient discovery failure must not outlive a sync that failed to
+      // read its grant: the deferred read after a lock timeout and every later
+      // recovery sync must re-probe a possibly recovered Discovery instead of
+      // reusing the stale result. A sync that ends without a failed grant read
+      // (signed out, pending refusal) keeps the cache, so background syncs do
+      // not probe a broken document without a session waiting for it.
+      if (discoveryFailure) issuerResolution = null;
       if (!isCurrent()) return ctx.view();
       if (reading && cause?.code === 'CRED_LOCK_TIMEOUT' && deferRead({ targetStore, targetCredentials,
         authEpoch: syncEpoch, grant: expectedGrant, observation, recovery }, retry)) return ctx.view();

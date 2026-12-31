@@ -16,8 +16,10 @@ const config = {
 const key = `uag-${'a'.repeat(32)}`;
 
 // `discoveryFailures` lists the outcome of successive Discovery requests:
-// `'network'` rejects like an unreachable host, `'invalid-document'` returns a
-// non-object JSON body, and an integer is returned as that HTTP status.
+// `'network'` rejects like an unreachable host, `'captive-portal'` answers
+// with a 200 HTML body (a lying but reachable endpoint), `'invalid-document'`
+// returns a non-object JSON body, and an integer is returned as that HTTP
+// status.
 async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant = {}, discoveredIssuer = issuerA, fetchOther, discoveryFailures = [], discoveryFails = false } = {}) {
   let instant = clock;
   let discoveryGate = null;
@@ -49,6 +51,10 @@ async function fixture(t, { trusted = false, gatewayTrusted = false, pin, grant 
         if (failures.length > 0) {
           const mode = failures.shift();
           if (mode === 'network') throw new Error('synthetic discovery failure');
+          if (mode === 'captive-portal') {
+            return new Response('<html>captive portal sign-in required</html>',
+              { status: 200, headers: { 'content-type': 'text/html' } });
+          }
           if (mode === 'invalid-document') return Response.json(null);
           if (Number.isInteger(mode)) return new Response(null, { status: mode });
           throw new Error(`unknown synthetic discovery failure: ${mode}`);
@@ -208,6 +214,94 @@ test('repeated transient discovery failures back off before a later retry restor
   assert.equal(f.service.getView().principal, 'synthetic-subject');
   assert.equal(f.mutations(), 0);
   assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
+});
+
+test('a deferred read after a lock timeout re-probes Discovery instead of reusing the cached transient failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, { discoveryFailures: ['network'] });
+  // The first durable grant read hits a cross-process lock timeout, the same
+  // early exit real SQLite contention produces during a cold start.
+  const readRecord = f.credentials.readRecord.bind(f.credentials);
+  let lockedReads = 1;
+  f.credentials.readRecord = async (key) => {
+    if (lockedReads > 0 && key === DESKTOP_GRANT_KEY) {
+      lockedReads -= 1;
+      const cause = new Error('synthetic read lock timeout');
+      cause.code = 'CRED_LOCK_TIMEOUT';
+      throw cause;
+    }
+    return readRecord(key);
+  };
+  await f.service.hydrate();
+  assert.equal(f.service.getView().state, 'unreachable');
+  assert.equal(f.service.getView().error, 'IAM_CREDENTIALS_UNAVAILABLE');
+  assert.equal(f.requests.length, 1);
+  const lockRow = f.events.find((row) => row.reason === 'read-lock-timeout');
+  assert.ok(lockRow, 'the deferred read must be recorded');
+  assert.equal(lockRow.causeCode, 'CRED_LOCK_TIMEOUT');
+  assert.equal(lockRow.delayMs, 1000);
+  // The deferred read re-probes Discovery itself; a stale cached transient
+  // would keep the old failure and enter the 5s unreachable backoff instead
+  // of restoring the session on this read.
+  t.mock.timers.tick(1000);
+  await until(() => f.service.getView().state === 'ready', 'the deferred read did not re-probe Discovery and restore the session');
+  assert.deepEqual(f.requests.map((request) => request.url), [config.discoveryUrl, config.discoveryUrl]);
+  assert.equal(f.events.some((row) => row.reason === 'discovery-unreachable'), false);
+  assert.equal(f.service.getView().principal, 'synthetic-subject');
+  assert.equal(f.mutations(), 0);
+});
+
+test('a captive portal discovery response backs off past the transport cap and still recovers on its own', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, {
+    discoveryFailures: ['captive-portal', 'captive-portal', 'captive-portal', 'captive-portal',
+      'captive-portal', 'captive-portal', 'captive-portal'],
+  });
+  await f.service.hydrate();
+  assert.equal(f.service.getView().state, 'unreachable');
+  assert.equal(f.requests.length, 1);
+  // Escalation keeps growing past the 30s transport cap instead of polling
+  // the reachable-but-lying endpoint every 30s forever.
+  for (const [index, delay] of [5000, 10000, 20000, 40000, 80000, 160000].entries()) {
+    t.mock.timers.tick(delay);
+    await until(() => f.events.filter((row) => row.reason === 'discovery-unreachable').length === index + 2
+      && f.requests.length === index + 2, `captive-portal retry ${index + 1} did not run`);
+  }
+  const rows = f.events.filter((row) => row.reason === 'discovery-unreachable');
+  assert.deepEqual(rows.map((row) => row.delayMs), [5000, 10000, 20000, 40000, 80000, 160000, 300000]);
+  assert.ok(rows.every((row) => row.causeCode === 'IAM_INVALID_RESPONSE'), 'every failure must be the invalid-response cause');
+  assert.ok(rows[3].delayMs > 30000, 'the escalation must leave the transport cap behind');
+  // Once the portal session completes, the next probe restores the session
+  // without a new sign-in.
+  t.mock.timers.tick(300000);
+  await until(() => f.service.getView().state === 'ready', 'the post-portal probe did not restore the session');
+  assert.equal(f.requests.length, 8);
+  assert.equal(f.service.getView().principal, 'synthetic-subject');
+  assert.equal(f.service.getView().error, null);
+  assert.equal(f.mutations(), 0);
+  assert.deepEqual(await f.credentials.readRecord(DESKTOP_GRANT_KEY), f.original);
+});
+
+test('transport-level discovery failures keep the 30s backoff cap', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await fixture(t, {
+    discoveryFailures: ['network', 'network', 'network', 'network', 'network'],
+  });
+  await f.service.hydrate();
+  assert.equal(f.service.getView().state, 'unreachable');
+  for (const [index, delay] of [5000, 10000, 20000, 30000].entries()) {
+    t.mock.timers.tick(delay);
+    await until(() => f.events.filter((row) => row.reason === 'discovery-unreachable').length === index + 2
+      && f.requests.length === index + 2, `transport retry ${index + 1} did not run`);
+  }
+  const rows = f.events.filter((row) => row.reason === 'discovery-unreachable');
+  assert.deepEqual(rows.map((row) => row.delayMs), [5000, 10000, 20000, 30000, 30000]);
+  // A dead network probes again sooner than a captive portal would.
+  t.mock.timers.tick(30000);
+  await until(() => f.service.getView().state === 'ready', 'the post-outage probe did not restore the session');
+  assert.equal(f.requests.length, 6);
+  assert.equal(f.service.getView().principal, 'synthetic-subject');
+  assert.equal(f.mutations(), 0);
 });
 
 for (const trusted of [false, true]) {
