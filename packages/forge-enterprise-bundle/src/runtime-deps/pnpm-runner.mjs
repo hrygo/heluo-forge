@@ -35,12 +35,22 @@ function isTimeoutError(error) {
 
 const WORKSPACE_ALLOW_ALL_BUILDS_LINE = 'dangerouslyAllowAllBuilds: true';
 const WORKSPACE_ALLOW_ALL_BUILDS_KEY = /^dangerouslyAllowAllBuilds\s*:/mu;
+const WORKSPACE_MIN_RELEASE_AGE_LINE = 'minimumReleaseAge: 0';
+const WORKSPACE_MIN_RELEASE_AGE_KEY = /^minimumReleaseAge\s*:/mu;
+
+function upsertWorkspaceSetting(content, keyPattern, line) {
+  if (keyPattern.test(content)) {
+    return content.replace(new RegExp(`${keyPattern.source}.*$`, 'mu'), line);
+  }
+  const prefix = content.length > 0 && !content.endsWith('\n') ? `${content}\n` : content;
+  return `${prefix}${line}\n`;
+}
 
 /**
  * Ensure `<DSH_HOME>/runtime-deps/package.json` and `pnpm-workspace.yaml` exist so
- * `pnpm add --dir <rootDir>` works reliably under pnpm 11+ and allows build scripts
- * (`postinstall`) for all dependencies inside the isolated runtime-deps directory
- * (pnpm 11 ignores `package.json#pnpm` and requires `pnpm-workspace.yaml`).
+ * `pnpm add --dir <rootDir>` works reliably under pnpm 11+, allows build scripts
+ * (`postinstall`), and disables `minimumReleaseAge` cooldown for managed runtime
+ * dependencies (pnpm 11 ignores `package.json#pnpm` and requires `pnpm-workspace.yaml`).
  */
 export function ensureRuntimeDepsManifest(rootDir) {
   mkdirSync(rootDir, { recursive: true });
@@ -53,26 +63,23 @@ export function ensureRuntimeDepsManifest(rootDir) {
     );
   }
 
+  const defaultYaml = `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n${WORKSPACE_MIN_RELEASE_AGE_LINE}\n`;
   const workspacePath = join(rootDir, 'pnpm-workspace.yaml');
   if (!existsSync(workspacePath)) {
-    writeFileSync(workspacePath, `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
+    writeFileSync(workspacePath, defaultYaml, 'utf8');
     return;
   }
   try {
     const existing = readFileSync(workspacePath, 'utf8');
-    if (WORKSPACE_ALLOW_ALL_BUILDS_KEY.test(existing)) {
-      const updated = existing.replace(/^dangerouslyAllowAllBuilds\s*:.*$/mu, WORKSPACE_ALLOW_ALL_BUILDS_LINE);
-      if (updated !== existing) writeFileSync(workspacePath, updated, 'utf8');
-    } else {
-      const prefix = existing.length > 0 && !existing.endsWith('\n') ? `${existing}\n` : existing;
-      writeFileSync(workspacePath, `${prefix}${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
-    }
+    let updated = upsertWorkspaceSetting(existing, WORKSPACE_ALLOW_ALL_BUILDS_KEY, WORKSPACE_ALLOW_ALL_BUILDS_LINE);
+    updated = upsertWorkspaceSetting(updated, WORKSPACE_MIN_RELEASE_AGE_KEY, WORKSPACE_MIN_RELEASE_AGE_LINE);
+    if (updated !== existing) writeFileSync(workspacePath, updated, 'utf8');
   } catch {
-    writeFileSync(workspacePath, `${WORKSPACE_ALLOW_ALL_BUILDS_LINE}\n`, 'utf8');
+    writeFileSync(workspacePath, defaultYaml, 'utf8');
   }
 }
 
-function sanitizeErrorDetail(error) {
+function sanitizeErrorDetail(error, fallback = 'pnpm add failed') {
   const raw = typeof error?.stderr === 'string' && error.stderr.trim() !== ''
     ? error.stderr
     : (typeof error?.message === 'string' ? error.message : '');
@@ -80,7 +87,7 @@ function sanitizeErrorDetail(error) {
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line !== '');
-  if (lines.length === 0) return 'pnpm add failed';
+  if (lines.length === 0) return fallback;
   const tail = lines.slice(-3).join(' | ').replace(/https?:\/\/[^/\s@]+@/giu, 'https://***@');
   return tail.length > 240 ? `${tail.slice(0, 237)}...` : tail;
 }
@@ -157,24 +164,28 @@ export function createPnpmRunner({
       return Object.freeze({
         ok: false,
         reason: isTimeoutError(error) ? 'timeout' : 'network-error',
+        message: sanitizeErrorDetail(error, 'pnpm view failed'),
         latestVersion: null,
       });
     }
   }
 
   /**
-   * Install or upgrade a package into `<DSH_HOME>/runtime-deps/` via `pnpm add <pkg>@latest --dir <rootDir>`.
+   * Install or upgrade a package into `<DSH_HOME>/runtime-deps/` via
+   * `pnpm add <pkg>@<version|latest> --prefer-offline=false --dir <rootDir>`.
    * Catches Windows `EBUSY`/`EPERM` file-lock errors cleanly as `{ ok: false, locked: true }`.
    */
-  async function installOrUpdate(packageName, { timeoutMs = installTimeoutMs } = {}) {
+  async function installOrUpdate(packageName, { timeoutMs = installTimeoutMs, version = null } = {}) {
     if (typeof packageName !== 'string' || packageName.trim() === '') {
       return Object.freeze({ ok: false, locked: false, reason: 'no-package', message: 'package name is not configured' });
     }
     ensureRuntimeDepsManifest(rootDir);
+    const normalizedVersion = typeof version === 'string' && version.trim() !== '' ? version.trim() : null;
+    const targetSpec = normalizedVersion !== null ? `${packageName}@${normalizedVersion}` : `${packageName}@latest`;
     try {
       await exec(
         command,
-        [...baseArgs, 'add', `${packageName}@latest`, '--dir', rootDir],
+        [...baseArgs, 'add', targetSpec, '--prefer-offline=false', '--dir', rootDir],
         {
           cwd: rootDir,
           env: runEnv(),

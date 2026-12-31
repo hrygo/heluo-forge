@@ -1,0 +1,1 @@
+- 修复运行期依赖（runtime-deps）因 pnpm 11 默认发布冷却期（minimumReleaseAge）、离线元数据缓存及未校验落盘版本导致无法安装最新版的问题：在受管 pnpm-workspace.yaml 写入 minimumReleaseAge: 0，安装命令显式传入 --prefer-offline=false 与精确目标版本，并在 manager.mjs 校验安装后实际版本（不符时返回 version-mismatch），同时在 checkUpdate 失败时保留脱敏后的 stderr 摘要（#1452）。

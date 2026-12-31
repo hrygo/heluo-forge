@@ -61,6 +61,8 @@ export function createRuntimeDepsManager({
   let activeId = null;
   /** @type {Map<string, Promise<object>>} */
   const inFlightViews = new Map();
+  /** @type {Map<string, string>} */
+  const lastCheckedVersions = new Map();
 
   /** @type {Map<string, Set<(resolved: object) => void>>} */
   const listeners = new Map();
@@ -170,7 +172,10 @@ export function createRuntimeDepsManager({
     }
 
     const before = resolveById(id);
-    const result = await runner.installOrUpdate(spec.packageName);
+    const targetVersion = lastCheckedVersions.get(id) ?? null;
+    const result = targetVersion !== null
+      ? await runner.installOrUpdate(spec.packageName, { version: targetVersion })
+      : await runner.installOrUpdate(spec.packageName);
     const after = resolveById(id);
 
     if (!result.ok) {
@@ -201,6 +206,21 @@ export function createRuntimeDepsManager({
     }
 
     syncBins();
+    if (targetVersion !== null && (!after.ready || after.version !== targetVersion)) {
+      logDebug('VERSION_MISMATCH', `${id} expected=${targetVersion} actual=${after.version ?? 'none'}`);
+      return Object.freeze({
+        ok: false,
+        id,
+        changed: false,
+        locked: false,
+        reason: 'version-mismatch',
+        message: `安装后版本不符：预期 ${targetVersion}，实际 ${after.version ?? '未安装'}`,
+        resolved: after,
+      });
+    }
+    if (targetVersion !== null) {
+      lastCheckedVersions.delete(id);
+    }
     const changed = before.ready !== after.ready
       || before.version !== after.version
       || before.binPath !== after.binPath
@@ -340,7 +360,7 @@ export function createRuntimeDepsManager({
 
         const checked = await checkPackageVersion(spec.packageName);
         if (!checked.ok) {
-          logDebug('CHECK_SKIPPED', `${spec.id} reason=${checked.reason}`);
+          logDebug('CHECK_SKIPPED', `${spec.id} reason=${checked.reason}${checked.message ? ` detail=${checked.message}` : ''}`);
           return Object.freeze({
             id: spec.id,
             status: 'check-skipped',
@@ -351,6 +371,9 @@ export function createRuntimeDepsManager({
           });
         }
 
+        if (typeof checked.latestVersion === 'string' && checked.latestVersion !== '') {
+          lastCheckedVersions.set(spec.id, checked.latestVersion);
+        }
         const needsUpdate = current.version !== checked.latestVersion;
         if (needsUpdate && autoEnqueue && !disposed) {
           void install(spec.id, { priority: effectivePriority });

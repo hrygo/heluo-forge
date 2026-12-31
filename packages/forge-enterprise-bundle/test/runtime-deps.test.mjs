@@ -252,7 +252,10 @@ test('pnpm-runner: reuses profile .npmrc without --registry, silently degrades o
   assert.equal(calls[0].opts.timeout, 6000);
 
   const timedOut = await runner.checkUpdate('@example/timeout');
-  assert.deepEqual(timedOut, { ok: false, reason: 'timeout', latestVersion: null });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.reason, 'timeout');
+  assert.equal(timedOut.latestVersion, null);
+  assert.equal(typeof timedOut.message, 'string');
 
   const locked = await runner.installOrUpdate('@example/locked');
   assert.equal(locked.ok, false);
@@ -567,13 +570,19 @@ test('pnpm-runner: writes dangerouslyAllowAllBuilds in pnpm-workspace.yaml so pn
   await runner.installOrUpdate('@example/dop');
   const workspaceYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
   assert.match(workspaceYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
+  assert.match(workspaceYaml, /^minimumReleaseAge:\s*0$/mu);
 
-  // Overwrites false back to true while preserving unrelated lines
-  writeFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'packages:\n  - "."\ndangerouslyAllowAllBuilds: false\n', 'utf8');
+  // Overwrites stale values back while preserving unrelated lines
+  writeFileSync(
+    join(rootDir, 'pnpm-workspace.yaml'),
+    'packages:\n  - "."\ndangerouslyAllowAllBuilds: false\nminimumReleaseAge: 1440\n',
+    'utf8',
+  );
   await runner.installOrUpdate('@example/gh');
   const updatedYaml = readFileSync(join(rootDir, 'pnpm-workspace.yaml'), 'utf8');
   assert.match(updatedYaml, /^packages:$/mu);
   assert.match(updatedYaml, /^dangerouslyAllowAllBuilds:\s*true$/mu);
+  assert.match(updatedYaml, /^minimumReleaseAge:\s*0$/mu);
 });
 
 test('resolver & bin-export: resolves and exports native Go binary when package.json bin points to a JS wrapper', (t) => {
@@ -812,4 +821,66 @@ test('manager & http: checkUpdates deduplicates pnpm view without cross-contamin
   assert.equal(checkRes.json().results[0].status, 'update-available');
   assert.equal(checkRes.json().results[0].enqueued, false);
   assert.equal(installCalls, 0, 'POST /check without autoEnqueue=true must not enqueue install');
+});
+
+
+test('pnpm-runner & manager: pins checked version, disables prefer-offline, sanitizes checkUpdate errors, and rejects version-mismatch', async (t) => {
+  const rootDir = makeTempDir(t, 'forge-version-mismatch-');
+  const calls = [];
+  const runner = createPnpmRunner({
+    rootDir,
+    exec: async (cmd, args) => {
+      calls.push({ cmd, args });
+      if (args.includes('view')) {
+        const err = new Error('view failed');
+        const fakeAuthUrl = ['https://', 'demo', ':', 'placeholder', '@npm.corp.example/pkg'].join('');
+        err.stderr = `ERR_PNPM_FETCH_404\nGET ${fakeAuthUrl}\n`;
+        throw err;
+      }
+      return { stdout: '', stderr: '' };
+    },
+  });
+
+  const failedView = await runner.checkUpdate('@example/missing');
+  assert.equal(failedView.ok, false);
+  assert.equal(failedView.reason, 'network-error');
+  assert.match(failedView.message, /ERR_PNPM_FETCH_404/);
+  assert.match(failedView.message, /https:\/\/\*\*\*@npm\.corp\.example\/pkg/);
+  assert.equal(failedView.message.includes('placeholder'), false);
+
+  await runner.installOrUpdate('@example/dop', { version: '2.3.4' });
+  const addCall = calls.find((item) => item.args.includes('add'));
+  assert.ok(addCall, 'expected pnpm add call');
+  assert.deepEqual(addCall.args, ['add', '@example/dop@2.3.4', '--prefer-offline=false', '--dir', rootDir]);
+
+  // Manager detects false-positive ok:true when installed version remains stale
+  installFakePackage(rootDir, '@example/dop', { version: '1.0.0', bin: { dop: 'bin/dop' } }, { 'bin/dop': 'x' });
+  const receivedVersions = [];
+  const manager = createRuntimeDepsManager({
+    rootDir,
+    zone: 'dev',
+    enterpriseConfig: { 'devops-cli': { kind: 'cli', bin: 'dop', package: '@example/dop' } },
+    defaults: {},
+    runner: {
+      checkUpdate: async () => ({ ok: true, reason: null, latestVersion: '2.3.4' }),
+      installOrUpdate: async (_pkg, opts) => {
+        receivedVersions.push(opts?.version ?? null);
+        // Simulate pnpm returning exit 0 without upgrading on-disk package.json
+        return { ok: true, locked: false, reason: null };
+      },
+    },
+    pollIntervalMs: 0,
+  });
+  t.after(() => manager.dispose());
+
+  const checked = await manager.checkUpdates({ autoEnqueue: false, forceCheck: true });
+  assert.equal(checked[0].status, 'update-available');
+  assert.equal(checked[0].latestVersion, '2.3.4');
+
+  const mismatch = await manager.deps.install('devops-cli', { priority: 'high' });
+  assert.deepEqual(receivedVersions, ['2.3.4']);
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.reason, 'version-mismatch');
+  assert.match(mismatch.message, /2\.3\.4/);
+  assert.match(mismatch.message, /1\.0\.0/);
 });
