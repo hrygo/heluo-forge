@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { unfenced } from '../scripts/lib/doc-rules.mjs';
 
 const packages = new URL('../packages/', import.meta.url);
 // Shrinking ratchet: remove packages once their detail pages stop linking outside the package root.
@@ -26,12 +27,24 @@ function findEscapingDetailLinks(pkgRoot, detailRel, detailText) {
   const escaping = [];
   const baseDir = dirname(resolve(pkgRoot, detailRel));
   const pkgPrefix = `${resolve(pkgRoot)}${sep}`;
-  for (const match of detailText.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
+  const visibleText = unfenced(detailText).join('\n');
+  for (const match of visibleText.matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/gu)) {
     let target = match[1].trim();
-    if (target.startsWith('<')) target = target.slice(1, target.indexOf('>')).trim();
-    else target = target.split(/\s+/u)[0];
+    if (target.startsWith('<')) {
+      const closing = target.indexOf('>');
+      target = closing === -1
+        ? target.slice(1).trim().split(/\s+/u)[0]
+        : target.slice(1, closing).trim();
+    } else {
+      target = target.split(/\s+/u)[0];
+    }
     target = target.split('#')[0].split('?')[0].trim();
-    if (!target || /^[a-z][a-z0-9+.-]*:/iu.test(target)) continue;
+    if (!target) continue;
+    if (/^file:/iu.test(target) || /^[a-z]:[\\/]/iu.test(target)) {
+      escaping.push(target);
+      continue;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/iu.test(target)) continue;
     const resolved = resolve(baseDir, target);
     if (!resolved.startsWith(pkgPrefix) && resolved !== resolve(pkgRoot)) {
       escaping.push(target);
@@ -79,6 +92,10 @@ function validatePluginDisplayMetadata({
       errors.push(`${pkgName} (${language}): meta.detail "${meta.detail}" must ship in package.json#files`);
     }
     const text = readDetail(meta.detail);
+    if (typeof text !== 'string') {
+      errors.push(`${pkgName} (${language}): meta.detail "${meta.detail}" does not exist`);
+      continue;
+    }
     const [heading] = text.split(/\r?\n/u, 1);
     if (typeof meta.title === 'string' && meta.title.trim() && heading !== `# ${meta.title}`) {
       errors.push(`${pkgName} (${language}): first heading "${heading}" must match "# ${meta.title}"`);
@@ -114,7 +131,12 @@ for (const entry of readdirSync(packages, { withFileTypes: true })) {
       pkgRoot,
       files: manifest.files,
       locales,
-      readDetail: (detailRel) => readFileSync(new URL(detailRel, root), 'utf8'),
+      readDetail: (detailRel) => {
+        const detailPath = resolve(pkgRoot, detailRel);
+        const pkgPrefix = `${resolve(pkgRoot)}${sep}`;
+        if (!detailPath.startsWith(pkgPrefix)) return null;
+        return existsSync(detailPath) ? readFileSync(detailPath, 'utf8') : null;
+      },
       allowEscaping,
     });
     assert.deepEqual(errors, []);
@@ -170,4 +192,45 @@ test('plugin display metadata validator rejects missing description, locale mism
     readDetail: (rel) => (rel.endsWith('.zh.md') ? '# 示例\n\n见 [外部](../../other/spec.md)\n' : '# Demo\n'),
   }).errors;
   assert.ok(escaping.some((e) => e.includes('escaping package root')), escaping.join('\n'));
+
+  assert.deepEqual(
+    validatePluginDisplayMetadata({
+      pkgName: '@heluo/forge-demo',
+      pkgRoot,
+      files: ['locale', 'docs'],
+      locales: { zh: baseZh, en: baseEn },
+      readDetail: (rel) => (rel.endsWith('.zh.md') ? '# 示例\n\n```md\n[外部](../../other/spec.md)\n```\n' : '# Demo\n'),
+    }).errors,
+    [],
+  );
+
+  const localSchemeErrors = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'docs'],
+    locales: { zh: baseZh, en: baseEn },
+    readDetail: (rel) => (rel.endsWith('.zh.md')
+      ? '# 示例\n\n[本地](file:///etc/passwd) [盘符](C:/demo/spec.md)\n'
+      : '# Demo\n'),
+  }).errors;
+  assert.ok(localSchemeErrors.some((e) => e.includes('escaping package root') && e.includes('file:///etc/passwd')), localSchemeErrors.join('\n'));
+  assert.ok(localSchemeErrors.some((e) => e.includes('escaping package root') && e.includes('C:/demo/spec.md')), localSchemeErrors.join('\n'));
+
+  const unclosedAngleErrors = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'docs'],
+    locales: { zh: baseZh, en: baseEn },
+    readDetail: (rel) => (rel.endsWith('.zh.md') ? '# 示例\n\n[broken](<../../other/spec.md)\n' : '# Demo\n'),
+  }).errors;
+  assert.ok(unclosedAngleErrors.some((e) => e.includes('escaping package root') && e.includes('../../other/spec.md')), unclosedAngleErrors.join('\n'));
+
+  const missingDetailErrors = validatePluginDisplayMetadata({
+    pkgName: '@heluo/forge-demo',
+    pkgRoot,
+    files: ['locale', 'docs'],
+    locales: { zh: baseZh, en: baseEn },
+    readDetail: (rel) => (rel.endsWith('.zh.md') ? null : '# Demo\n'),
+  }).errors;
+  assert.ok(missingDetailErrors.some((e) => e.includes('does not exist')), missingDetailErrors.join('\n'));
 });

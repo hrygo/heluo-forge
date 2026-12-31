@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { checkSkills } from '../scripts/check-skills.mjs';
+import { unfenced } from '../scripts/lib/doc-rules.mjs';
 import { assembleEnterpriseSkills, loadClausePack } from '../packages/forge-engineering-bundle/src/skills.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -351,15 +352,20 @@ test('parseFrontmatter keeps flat strictness by default and parses upstream YAML
   assert.ok(parseFrontmatter('---\nname: broken\ndescription: unclosed\n', { allowBlockScalars: true }).error);
 });
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
 function findUnroutedProjectSkills(root) {
   const skillsDir = join(root, '.agents', 'skills');
-  const agentsMd = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  const visibleAgentsMd = unfenced(readFileSync(join(root, 'AGENTS.md'), 'utf8')).join('\n');
   const missing = [];
   for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const rel = `.agents/skills/${entry.name}/SKILL.md`;
     if (!existsSync(join(root, rel))) continue;
-    if (!agentsMd.includes(`(${rel})`)) missing.push(rel);
+    const linkPattern = new RegExp(`\\]\\(\\s*<?${escapeRegExp(rel)}(?:#[^)\\s>]*)?>?\\s*\\)`, 'u');
+    if (!linkPattern.test(visibleAgentsMd)) missing.push(rel);
   }
   return missing.sort();
 }
@@ -368,8 +374,22 @@ test('AGENTS.md routes every project skill under .agents/skills/', (t) => {
   assert.deepEqual(findUnroutedProjectSkills(repoRoot), []);
 
   const root = tempRoot(t, 'forge-skill-route-');
-  put(root, 'AGENTS.md', '# AGENTS\n\n[ok](.agents/skills/known-skill/SKILL.md)\n');
+  put(root, 'AGENTS.md', [
+    '# AGENTS',
+    '',
+    '[ok](.agents/skills/known-skill/SKILL.md)',
+    '[anchored](.agents/skills/anchored-skill/SKILL.md#section)',
+    '```md',
+    '[fenced](.agents/skills/fenced-skill/SKILL.md)',
+    '```',
+    '',
+  ].join('\n'));
   writeSkill(root, { directory: 'known-skill' });
+  writeSkill(root, { directory: 'anchored-skill' });
+  writeSkill(root, { directory: 'fenced-skill' });
   writeSkill(root, { directory: 'orphan-skill' });
-  assert.deepEqual(findUnroutedProjectSkills(root), ['.agents/skills/orphan-skill/SKILL.md']);
+  assert.deepEqual(findUnroutedProjectSkills(root), [
+    '.agents/skills/fenced-skill/SKILL.md',
+    '.agents/skills/orphan-skill/SKILL.md',
+  ]);
 });

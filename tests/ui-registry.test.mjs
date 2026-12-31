@@ -79,3 +79,20 @@ test('checkUiRegistry rejects unregistered UI-bearing packages', () => {
   const errors = checkUiRegistry(ROOT, { registry: withoutMail });
   assert.ok(errors.some((e) => e.includes('@heluo/forge-plugin-mail') && e.includes('not registered in scripts/lib/ui-registry.mjs')));
 });
+
+test('checkUiRegistry rejects unregistered package declaring exports["./client"] only', () => {
+  const synthRoot = '/synthetic';
+  const packagesDir = join(synthRoot, 'packages');
+  const manifestPath = join(packagesDir, 'forge-plugin-synth', 'package.json');
+  const errors = checkUiRegistry(synthRoot, {
+    registry: [],
+    exists: (p) => p === packagesDir || p === manifestPath,
+    readDir: () => [{ name: 'forge-plugin-synth', isDirectory: () => true }],
+    readFile: (p) => (
+      p === manifestPath
+        ? JSON.stringify({ name: '@heluo/forge-plugin-synth', exports: { './client': './dist/client.js' } })
+        : ''
+    ),
+  });
+  assert.ok(errors.some((e) => e.includes('@heluo/forge-plugin-synth') && e.includes('not registered in scripts/lib/ui-registry.mjs')));
+});

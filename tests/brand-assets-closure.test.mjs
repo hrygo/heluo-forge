@@ -340,7 +340,7 @@ test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
   }
 });
 
-const FORBIDDEN_BRAND_PATTERN = /小芳办公|XiaoFang\s*Work|小原[Ww]ork|小原办公(?!网)/gu;
+const FORBIDDEN_BRAND_PATTERN = /小芳|xiaofang|小原work|小原办公(?!网)/giu;
 
 function findForbiddenBrandTerms(text) {
   return [...text.matchAll(FORBIDDEN_BRAND_PATTERN)].map((match) => match[0]);
@@ -369,7 +369,10 @@ function collectBrandCheckedFiles(root) {
     for (const entry of readdirSync(pkgBase, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const pkgDir = join(pkgBase, entry.name);
+      const pkgManifest = join(pkgDir, 'package.json');
+      if (existsSync(pkgManifest)) files.push(pkgManifest);
       walkText(join(pkgDir, 'src'));
+      walkText(join(pkgDir, 'skills'));
       const clientJs = join(pkgDir, 'client.js');
       if (existsSync(clientJs)) files.push(clientJs);
       const localeDir = join(pkgDir, 'locale');
@@ -396,6 +399,8 @@ function collectBrandCheckedFiles(root) {
     for (const entry of readdirSync(svcBase, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const svcDir = join(svcBase, entry.name);
+      const svcManifest = join(svcDir, 'package.json');
+      if (existsSync(svcManifest)) files.push(svcManifest);
       walkText(join(svcDir, 'src'));
       const entCfg = join(svcDir, 'enterprise-config.mjs');
       if (existsSync(entCfg)) files.push(entCfg);
@@ -404,7 +409,7 @@ function collectBrandCheckedFiles(root) {
   return files.sort();
 }
 
-test('品牌称谓隔离守卫：仅根 README 保持小芳办公，随包源码/语言包/详情页禁用错写与扩散', () => {
+test('品牌称谓隔离守卫：仅根 README 保持小芳办公，随包源码/清单/技能/语言包/详情页禁用错写与扩散', () => {
   const readmeFirstLine = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8').split(/\r?\n/u, 1)[0];
   assert.equal(readmeFirstLine, '# 小芳办公（XiaoFang Work）');
 
@@ -417,9 +422,11 @@ test('品牌称谓隔离守卫：仅根 README 保持小芳办公，随包源码
   }
   assert.deepEqual(violations, []);
 
-  assert.deepEqual(findForbiddenBrandTerms('小芳办公 XiaoFang Work 小原work 小原Work 小原办公'), [
-    '小芳办公',
-    'XiaoFang Work',
+  assert.deepEqual(findForbiddenBrandTerms('小芳 小芳办公 XiaoFang xiaofang 小原work 小原Work 小原办公'), [
+    '小芳',
+    '小芳',
+    'XiaoFang',
+    'xiaofang',
     '小原work',
     '小原Work',
     '小原办公',

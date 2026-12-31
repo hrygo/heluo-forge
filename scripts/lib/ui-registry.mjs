@@ -361,6 +361,7 @@ export function checkUiRegistry(root, options = {}) {
           continue;
         }
         const hasClient = Boolean(pkg.dsh?.client)
+          || Boolean(pkg.exports?.['./client'])
           || fileExists(join(pkgRoot, 'client.js'))
           || fileExists(join(pkgRoot, 'lib', 'client.js'));
         if (hasClient && typeof pkg.name === 'string' && !seenPackages.has(pkg.name)) {
