@@ -471,6 +471,21 @@ async function main() {
       if (!existsSync(join(cwd, 'node_modules', '.modules.yaml'))) return null;
       return resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd, env, isolateUserConfig: true });
     },
+    // The profile the build pre-assembled, put in place where there is none; the
+    // store it must record is asked of the bundled pnpm, as the probe above asks it.
+    // Parsed only when a first run has no profile: the archive code it needs is not
+    // read on the way to the window.
+    stageProfileTemplate: async (input) => {
+      const env = requireResolvedEnv();
+      const { stageProfileTemplate } = await import('./profile-template.mjs');
+      return stageProfileTemplate({
+        ...input,
+        resourcesPath: process.resourcesPath,
+        dshHome: dshHomeDirectory(env),
+        env,
+        resolveStoreDir: ({ cwd }) => resolvePnpmStore({ nodeEntry: RUNTIME_NODE, pnpmEntry: RUNTIME_PNPM, cwd, env, isolateUserConfig: true }),
+      });
+    },
     runtimePatch: FOUNDATION_WEB_PATCH,
     installerMatchesBundled: (path) => installerMatchesBundled(path, BUNDLED_INSTALLER),
     // The packaged shell owns revalidation. First run provides no cancellation

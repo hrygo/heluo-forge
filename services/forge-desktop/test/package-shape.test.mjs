@@ -144,7 +144,7 @@ test('桌面入口从 ASAR 固定相对路径延迟加载同源核验器', async
 });
 
 /** Loaded where each is first used — a sign-in, a trusted open or a screen to choose asked for, a diagnosis run, an updater at hand — and never on the way to the window. */
-export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs', 'embedded-cli.mjs', 'office-engine.mjs', 'physical-paths.mjs', 'display-picker.mjs'];
+export const ON_DEMAND_MODULES = ['iam-login.mjs', 'auth-frame.mjs', 'trusted-open.mjs', 'iam-window-size.mjs', 'iam-probe.mjs', 'updater.mjs', 'update-notice-state.mjs', 'embedded-cli.mjs', 'profile-template.mjs', 'office-engine.mjs', 'physical-paths.mjs', 'display-picker.mjs'];
 
 /** The modules a source imports as it is evaluated — `import … from`, `export … from`, a bare `import '…'` — and never `import(…)`. */
 export function staticImports(source) {

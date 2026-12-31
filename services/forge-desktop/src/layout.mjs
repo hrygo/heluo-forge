@@ -115,6 +115,14 @@ export const OFFICE_ENGINE_DIR = 'office-engine';
 export const OFFICE_ENGINE_MANIFEST_PARTS = [OFFICE_ENGINE_DIR, 'manifest.json'];
 
 /**
+ * Where the profile the build pre-assembled travels, resources-relative:
+ * `profile-template/manifest.json` and the archive it names. Put in place by
+ * a first run that finds no profile; absent, the first run installs as before.
+ */
+export const PROFILE_TEMPLATE_DIR = 'profile-template';
+export const PROFILE_TEMPLATE_MANIFEST_PARTS = [PROFILE_TEMPLATE_DIR, 'manifest.json'];
+
+/**
  * Where the source of the Office engine is published, resources-relative: the
  * staging leaves the engine's sources out of the package, and this file names
  * the package that carries them. Nothing in the app reads it; it is for whoever

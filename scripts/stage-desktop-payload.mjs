@@ -14,6 +14,8 @@
  *   <output>/resources/brand/update.html                        local update notice
  *   <output>/resources/brand/display-picker.html                 local screen picker
  *   <output>/resources/enterprise-assets/                       optional employee package
+ *   <output>/resources/profile-template/                        optional, with --profile-template: the
+ *                                                                profile a first run puts in place
  *
  * The pnpm every package operation runs is the one of the primary runtime:
  * `stage-primary-runtime.mjs` unpacks it from the same `runtime-lock.json` row
@@ -44,7 +46,13 @@
  *   node scripts/stage-desktop-payload.mjs --output <dir> --dsh-tgz <path.tgz> \
  *     [--target <mac-arm64|mac-x64|win-x64|linux-x64|linux-arm64>] [--brand-dir <dir>] \
  *     [--employee-assets <dir>] [--pulsar-sdk <dir>] [--lock <runtime-lock.json>] \
- *     [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--json]
+ *     [--max-dsh-bytes <n>] [--max-dsh-files <n>] [--profile-template] [--json]
+ *
+ * `--profile-template` runs the employee package's installer once against the
+ * staged runtime in a throwaway home and keeps what it installed as
+ * `resources/profile-template/`, the profile a first run puts in place
+ * (`scripts/build-profile-template.mjs`). It needs an employee package
+ * (`--employee-assets`) and a target the machine can run.
  */
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -312,6 +320,7 @@ export function parseArguments(argv) {
     lock: undefined,
     maxDshBytes: undefined,
     maxDshFiles: undefined,
+    profileTemplate: false,
     json: false,
   };
   const valued = new Map([
@@ -337,6 +346,10 @@ export function parseArguments(argv) {
         options[field] = value;
       }
       index += 1;
+      continue;
+    }
+    if (argument === '--profile-template') {
+      options.profileTemplate = true;
       continue;
     }
     if (argument === '--json') {
@@ -1256,8 +1269,17 @@ async function main() {
     maxDshBytes: options.maxDshBytes,
     maxDshFiles: options.maxDshFiles,
   });
-  if (options.json) process.stdout.write(`${JSON.stringify(record, null, 2)}\n`);
-  else process.stdout.write(`staged: ${resolve(options.output)} (dsh ${record.dsh.version}, closure ${record.dshClosure.packages} pkgs / ${record.dshClosure.bytes} B, tray ${record.tray.source}${record.assets ? `, assets ${record.assets}` : ''}${record.pulsarSdk ? `, pulsar ${record.pulsarSdk.entries} entries / ${record.pulsarSdk.bytes} B` : ''})\n`);
+  let profileTemplate = null;
+  if (options.profileTemplate) {
+    // The template is assembled from what was just staged, so it follows the layout gates.
+    const resourcesDir = join(resolve(options.output), 'resources');
+    const { buildProfileTemplate } = await import('./build-profile-template.mjs');
+    profileTemplate = await buildProfileTemplate({ resourcesDir, target: options.target });
+    writeFileSync(join(resourcesDir, 'staging-manifest.json'), `${JSON.stringify({ ...record, profileTemplate }, null, 2)}\n`);
+  }
+  const reported = profileTemplate === null ? record : { ...record, profileTemplate };
+  if (options.json) process.stdout.write(`${JSON.stringify(reported, null, 2)}\n`);
+  else process.stdout.write(`staged: ${resolve(options.output)} (dsh ${record.dsh.version}, closure ${record.dshClosure.packages} pkgs / ${record.dshClosure.bytes} B, tray ${record.tray.source}${record.assets ? `, assets ${record.assets}` : ''}${record.pulsarSdk ? `, pulsar ${record.pulsarSdk.entries} entries / ${record.pulsarSdk.bytes} B` : ''}${profileTemplate ? `, profile template ${profileTemplate.fileCount} files / ${profileTemplate.compressedBytes} B` : ''})\n`);
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
