@@ -115,8 +115,10 @@ function fixtureCheckout(t, version = process.versions.node) {
   for (const path of [
     'scripts/run-ci-platform.mjs',
     'scripts/lib/bundle-rules.mjs',
+    'scripts/lib/doc-rules.mjs',
     'scripts/lib/forge-dependency-rules.mjs',
     'scripts/lib/peer-rules.mjs',
+    'scripts/lib/skill-format.mjs',
     'scripts/link-workspace.mjs',
   ]) {
     const target = join(directory, path);

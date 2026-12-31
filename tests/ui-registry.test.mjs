@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -7,8 +8,8 @@ import { checkUiRegistry, UI_REGISTRY } from '../scripts/lib/ui-registry.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
-test('UI_REGISTRY covers all 14 UI-bearing packages and passes checkUiRegistry', () => {
-  assert.equal(UI_REGISTRY.length, 14);
+test('UI_REGISTRY covers all UI-bearing packages and passes checkUiRegistry', () => {
+  assert.ok(UI_REGISTRY.length > 0);
   const errors = checkUiRegistry(ROOT);
   assert.deepEqual(errors, []);
 });
@@ -72,4 +73,123 @@ test('checkUiRegistry rejects void-returning style helper in TypeScript source',
     readFile: (p) => (p === targetAbs ? leaked : readFileSync(p, 'utf8')),
   });
   assert.ok(errors.some((e) => e.includes('ensureSidebarEntryStyle')));
+});
+
+test('checkUiRegistry rejects unregistered UI-bearing packages', () => {
+  const withoutMail = UI_REGISTRY.filter((entry) => entry.packageName !== '@heluo/forge-plugin-mail');
+  const errors = checkUiRegistry(ROOT, { registry: withoutMail });
+  assert.ok(errors.some((e) => e.includes('@heluo/forge-plugin-mail') && e.includes('not registered in scripts/lib/ui-registry.mjs')));
+});
+
+test('checkUiRegistry rejects unregistered package declaring exports["./client"] only', () => {
+  const synthRoot = resolve(tmpdir(), 'forge-ui-registry-synth');
+  const packagesDir = join(synthRoot, 'packages');
+  const manifestPath = join(packagesDir, 'custom-ui', 'package.json');
+  const errors = checkUiRegistry(synthRoot, {
+    registry: [],
+    exists: (p) => p === packagesDir || p === manifestPath,
+    readDir: () => [{ name: 'custom-ui', isDirectory: () => true }],
+    readFile: (p) => (
+      p === manifestPath
+        ? JSON.stringify({ name: '@heluo/custom-ui', exports: { './client': './dist/client.js' } })
+        : ''
+    ),
+  });
+  assert.ok(errors.some((e) => e.includes('@heluo/custom-ui') && e.includes('not registered in scripts/lib/ui-registry.mjs')));
+});
+
+test('checkUiRegistry enforces non-empty sourceFiles, zIndexCeiling, comments, balanced ensureStyle, injectPluginStyles, duplicates, and valid JSON', () => {
+  const synthRoot = resolve(tmpdir(), 'forge-ui-registry-guards');
+  const entryA = join(synthRoot, 'packages', 'forge-a', 'client.js');
+  const entryB = join(synthRoot, 'packages', 'forge-b', 'client.js');
+  const makeEntry = (overrides = {}) => ({
+    packageName: '@heluo/forge-a',
+    dir: 'packages/forge-a',
+    clientEntry: 'client.js',
+    sourceFiles: ['client.js'],
+    cssPrefixes: ['fa-'],
+    settingsSections: [],
+    sidebarPanels: [],
+    zIndexCeiling: 1000,
+    requiresStyleDisposal: true,
+    ...overrides,
+  });
+
+  const emptySourceErrors = checkUiRegistry(synthRoot, {
+    registry: [makeEntry({ sourceFiles: [] })],
+    checkCoverage: false,
+    exists: (p) => p === entryA,
+    readFile: () => '',
+  });
+  assert.ok(emptySourceErrors.some((e) => e.includes('sourceFiles must not be empty')));
+
+  const zIndexErrors = checkUiRegistry(synthRoot, {
+    registry: [makeEntry()],
+    checkCoverage: false,
+    exists: (p) => p === entryA,
+    readFile: () => 'const style = { zIndex: 9999 };',
+  });
+  assert.ok(zIndexErrors.some((e) => e.includes('z-index 9999 exceeds')));
+
+  const commentOrderErrors = checkUiRegistry(synthRoot, {
+    registry: [makeEntry({ settingsSections: [{ id: 'sec-a', order: 42, requiresIcon: false }] })],
+    checkCoverage: false,
+    exists: (p) => p === entryA,
+    readFile: () => '// id: "sec-a", order: 42\nconst x = 1;',
+  });
+  assert.ok(commentOrderErrors.some((e) => e.includes('expected order 42 not found')));
+
+  const balancedOk = checkUiRegistry(synthRoot, {
+    registry: [makeEntry()],
+    checkCoverage: false,
+    exists: (p) => p === entryA,
+    readFile: () => [
+      'function ensureAStyle() {',
+      '  if (typeof document === "undefined") {',
+      '    return null;',
+      '  }',
+      '  const el = document.createElement("style");',
+      '  document.head.appendChild(el);',
+      '  return () => el.remove();',
+      '}',
+    ].join('\n'),
+  });
+  assert.deepEqual(balancedOk, []);
+
+  const discardedInject = checkUiRegistry(synthRoot, {
+    registry: [makeEntry()],
+    checkCoverage: false,
+    exists: (p) => p === entryA,
+    readFile: () => '  injectPluginStyles("a", ".fa-x {}");\n',
+  });
+  assert.ok(discardedInject.some((e) => e.includes('injectPluginStyles() return value is discarded')));
+
+  const dupErrors = checkUiRegistry(synthRoot, {
+    registry: [
+      makeEntry({ settingsSections: [{ id: 'dup', order: 1, requiresIcon: false }] }),
+      makeEntry({
+        packageName: '@heluo/forge-a',
+        dir: 'packages/forge-a',
+        cssPrefixes: ['fa-'],
+        settingsSections: [{ id: 'dup', order: 2, requiresIcon: false }],
+      }),
+    ],
+    checkCoverage: false,
+    exists: (p) => p === entryA || p === entryB,
+    readFile: () => 'const a = { id: "dup", order: 1 }; const b = { id: "dup", order: 2 };',
+  });
+  assert.ok(dupErrors.some((e) => e.includes('duplicate packageName')));
+  assert.ok(dupErrors.some((e) => e.includes('duplicate dir')));
+  assert.ok(dupErrors.some((e) => e.includes('duplicate CSS prefix "fa-"')));
+  assert.ok(dupErrors.some((e) => e.includes('duplicate settings.section id "dup"')));
+
+  const badJsonDir = join(synthRoot, 'packages');
+  const badJsonManifest = join(badJsonDir, 'broken', 'package.json');
+  const badJsonErrors = checkUiRegistry(synthRoot, {
+    registry: [],
+    exists: (p) => p === badJsonDir || p === badJsonManifest,
+    readDir: () => [{ name: 'broken', isDirectory: () => true }],
+    readFile: () => '{not valid json',
+  });
+  assert.ok(badJsonErrors.some((e) => e.includes('packages/broken/package.json: invalid JSON')));
 });

@@ -14,7 +14,8 @@
   },
   "scripts": {
     "check": "node --run check:static && node --run test:unit",
-    "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node --run check:mail && node --run check:meeting && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/ci/check-docs-lane-guard.mjs && node scripts/check-skills.mjs && node scripts/check-resident-context.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check && node scripts/check-pr-local.mjs",
+    "check:static": "node scripts/link-workspace.mjs && node --run check:skills-manager && node --run check:mail && node --run check:meeting && node scripts/check-docs.mjs && node scripts/check-repo.mjs && node scripts/lib/ui-registry.mjs && node scripts/ci/check-docs-lane-guard.mjs && node scripts/check-skills.mjs && node scripts/check-resident-context.mjs && node scripts/check-bundle-tarballs.mjs && node scripts/dsh-version.mjs check && node scripts/changelog.mjs check && node scripts/check-pr-local.mjs",
+    "check:ui-registry": "node scripts/lib/ui-registry.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:changelog": "node scripts/changelog.mjs check",
     "check:pr": "node scripts/changelog.mjs check-pr --worktree",

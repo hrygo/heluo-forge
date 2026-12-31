@@ -3,8 +3,19 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, dirname, sep } from 'node:path';
 
 import { checkBundleClosure } from './bundle-rules.mjs';
+import { forgeDependencyErrors } from './forge-dependency-rules.mjs';
 import { RELEASE_CONFIG_SECRET, RELEASE_TOKEN_SECRET } from './release-config.mjs';
 import { HOST_PATH, SECRETS } from './sensitive-patterns.mjs';
+
+export const FORBIDDEN_BRAND_PATTERN = /小芳|xiao\s*fang|\bxiaoyuanwork\b|小原\u00A0?work|小原办公(?!网(?:$|[（(的，。、\s"”'）)]))/giu;
+
+export function findForbiddenBrandTerms(text) {
+  return [...text.matchAll(FORBIDDEN_BRAND_PATTERN)].map((match) => match[0]);
+}
+
+const BRAND_TEXT_EXTENSIONS = /\.(?:md|mjs|cjs|js|ts|tsx|json|ya?ml|html|css|svg|sh|ps1|go|nsh|txt)$/iu;
+const BRAND_SCOPE = /^(?:packages\/|services\/|deploy\/|scripts\/init-enterprise-plugin\.mjs$)/u;
+const BRAND_SKIP = /(?:^|\/)(?:test|tests|spec|fixtures)\//u;
 
 const REQUIRED = [
   'README.md',
@@ -540,6 +551,7 @@ export function checkRepo(root) {
       if (!pkg.engines?.node) errors.push('repo: package.json must declare engines.node');
       if (!pkg.scripts?.check) errors.push('repo: package.json must define a check script');
       if (pkg.workspaces) errors.push('repo: list workspaces in pnpm-workspace.yaml, not package.json');
+      errors.push(...forgeDependencyErrors('bundle: root', pkg, { source: true }));
     }
   }
 
@@ -707,19 +719,40 @@ export function checkRepo(root) {
     if (!existsSync(full) || !statSync(full).isFile()) continue;
     const size = statSync(full).size;
     if (size > 5 * 1024 * 1024) errors.push(`repo: ${path} exceeds 5 MiB`);
-    if (!TEXT_EXTENSIONS.test(path)) continue;
+    const checkBrand = BRAND_SCOPE.test(path)
+      && BRAND_TEXT_EXTENSIONS.test(path)
+      && !BRAND_SKIP.test(path)
+      && !/\.(?:test|case)\./iu.test(path);
+    const checkText = TEXT_EXTENSIONS.test(path);
+    if (!checkText && !checkBrand) continue;
     const text = readFileSync(full, 'utf8');
-    if (RUNTIME_SOURCE.test(path) && !VENDORED_DIRECTORY.test(path) && RELEASE_CONFIG_READ.test(text)) {
+    if (checkText && /^services\/[^/]+\/package\.json$/u.test(path)) {
+      try {
+        const svcPkg = JSON.parse(text);
+        errors.push(...forgeDependencyErrors(`bundle: ${path.replace(/\/package\.json$/u, '')}`, svcPkg, { source: true }));
+      } catch {
+        // Invalid JSON is reported by the services/*/package.json check above.
+      }
+    }
+    if (checkText && RUNTIME_SOURCE.test(path) && !VENDORED_DIRECTORY.test(path) && RELEASE_CONFIG_READ.test(text)) {
       errors.push(`repo: ${path} reads the release configuration document at run time; only the build tools read it`);
     }
     text.split('\n').forEach((line, index) => {
       if (line.includes(ALLOW_MARKER)) return;
-      if (HOST_PATH.test(line)) {
-        errors.push(`repo: ${path}:${index + 1} contains a host-specific absolute path`);
+      if (checkText) {
+        if (HOST_PATH.test(line)) {
+          errors.push(`repo: ${path}:${index + 1} contains a host-specific absolute path`);
+        }
+        for (const [pattern, label] of SECRETS) {
+          if (pattern.test(line)) {
+            errors.push(`repo: ${path}:${index + 1} contains a possible ${label} (value not printed)`);
+          }
+        }
       }
-      for (const [pattern, label] of SECRETS) {
-        if (pattern.test(line)) {
-          errors.push(`repo: ${path}:${index + 1} contains a possible ${label} (value not printed)`);
+      if (checkBrand) {
+        const brandHits = findForbiddenBrandTerms(line);
+        if (brandHits.length > 0) {
+          errors.push(`repo: ${path}:${index + 1} contains forbidden brand term(s): ${[...new Set(brandHits)].join(', ')}`);
         }
       }
     });

@@ -15,5 +15,4 @@ Provides the display name, logo, accent colour, default theme, footer text and s
 ## Boundaries
 
 - Branding never hides or weakens safety notices, approval or audit entries; no white labelling and no multi-tenant theming.
-- The macOS Web verification on 2026-12-01 used DSH `0.2.2-rc.5` and the then-current display name “河洛”. On 2026-12-04, the brand package was loaded separately in an isolated macOS Web profile to verify the expanded and collapsed sidebar in both themes and the riding interaction at wide and narrow viewport sizes. The desktop shell, Windows, target deployment and theme token coverage require separate acceptance. See the [implementation and verification record](../../../docs/design/plugins/forge-brand.md#实现与验证记录).
 - The upstream host does not read the `forge-brand` token service. The service supplies tokens to other members of the bundle. The plugin list uses the Cyber-Long emblem. The welcome animation and its frame sequence are available to authorised private enterprise builds.

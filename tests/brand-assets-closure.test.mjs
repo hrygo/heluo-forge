@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { findForbiddenBrandTerms } from '../scripts/lib/repo-rules.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BRAND_DIR = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long');
@@ -338,4 +339,18 @@ test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
   ]) {
     assert.equal(prompts.includes(spec), true, `prompts.md 缺少规范章节：${spec}`);
   }
+});
+
+test('品牌称谓隔离守卫：仅根 README 保持小芳办公，禁用变体正反例成立', () => {
+  const readmeFirstLine = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8').split(/\r?\n/u, 1)[0];
+  assert.equal(readmeFirstLine, '# 小芳办公（XiaoFang Work）');
+
+  assert.deepEqual(
+    findForbiddenBrandTerms('小芳 小芳办公 XiaoFang Xiao Fang xiaofang XiaoYuanWork 小原work 小原Work 小原\u00A0Work 小原办公 小原办公网助手'),
+    ['小芳', '小芳', 'XiaoFang', 'Xiao Fang', 'xiaofang', 'XiaoYuanWork', '小原work', '小原Work', '小原\u00A0Work', '小原办公', '小原办公'],
+  );
+  assert.deepEqual(
+    findForbiddenBrandTerms('小原 Work XiaoYuan Work 小原办公网（OA 环境） XiaoYuanWorkOpenFile.workflow'),
+    [],
+  );
 });

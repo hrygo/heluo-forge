@@ -7,10 +7,12 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix, relative, sep } from 'node:path';
 
-import { ENTERPRISE_BASE, forgeDependencyErrors, patchMemberName, forgePackageRole } from './forge-dependency-rules.mjs';
+import { extractMarkdownLinks } from './doc-rules.mjs';
+import { BUILD_TIME_UI_SDK, ENTERPRISE_BASE, bundledInfo, forgeDependencyErrors, patchMemberName, forgePackageRole } from './forge-dependency-rules.mjs';
 import { HOST_PEERS, peerDependencyErrors } from './peer-rules.mjs';
+import { isLocalOnlyLink } from './skill-format.mjs';
 
 export { HOST_PEERS, peerDependencyErrors };
 
@@ -271,15 +273,322 @@ function checkPatchLayer(label, base, pkg, known, errors) {
   }
 }
 
-function checkLocaleParity(label, base, pkg, errors) {
-  const en = join(base, 'locale', 'en.json');
-  if (!existsSync(en)) return;
-  if (!existsSync(join(base, 'locale', 'zh.json'))) {
-    errors.push(`bundle: ${label}/locale must ship both en.json and zh.json`);
+const FORGE_UI_RUNTIME_IMPORT = /(?:^|[\s;{}(),])(?:from\s+|require\s*\(\s*|import\s*\(\s*)['"]@heluo\/forge-ui(?:\/[^'"]*)?['"]/u;
+const README_VARIANT = /^readme(?:\.[a-z0-9-]+)?\.md$/iu;
+
+function toPosix(path) {
+  return path.split(sep).join('/');
+}
+
+function normalizePkgPath(raw) {
+  return raw.replaceAll('\\', '/').replace(/^(?:\.\/)+/u, '').replace(/\/+$/u, '');
+}
+
+function hasInvalidRelativePkgPath(raw) {
+  if (typeof raw !== 'string') return true;
+  const slash = raw.replaceAll('\\', '/').trim();
+  if (!slash || slash.startsWith('/') || /^[a-z]:/iu.test(slash)) return true;
+  return slash.split('/').includes('..');
+}
+
+function normalizeFilesList(files) {
+  if (!Array.isArray(files)) return [];
+  return files
+    .filter((entry) => typeof entry === 'string')
+    .map((entry) => normalizePkgPath(entry))
+    .filter(Boolean);
+}
+
+function isCoveredByFiles(normalizedPath, normalizedFiles) {
+  return normalizedFiles.some((file) => normalizedPath === file || normalizedPath.startsWith(`${file}/`));
+}
+
+function stripRuntimeJsComments(source) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += next;
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      if (i < source.length) out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n';
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    out += ch;
   }
-  const files = Array.isArray(pkg.files) ? pkg.files : [];
-  if (!files.some((entry) => entry === 'locale' || entry.startsWith('locale/'))) {
+  return out;
+}
+
+function checkForgeUiRuntimeImports(label, base, pkg, errors, { release = false } = {}) {
+  if (pkg?.name === BUILD_TIME_UI_SDK) return;
+  const targets = release
+    ? [base]
+    : ['src', 'bin', 'client.js', 'lib/client.js'].map((entry) => join(base, entry)).filter((entry) => existsSync(entry));
+  const files = targets.flatMap((entry) => (statSync(entry).isDirectory() ? walkFiles(entry) : [entry]));
+  for (const full of files) {
+    const rel = toPosix(relative(base, full));
+    if (!/\.(?:mjs|cjs|js)$/iu.test(rel)) continue;
+    if (/(?:^|\/)(?:test|tests|spec|scripts|fixtures)\//u.test(rel) || /\.(?:test|case)\./iu.test(rel)) continue;
+    if (release && rel.includes('node_modules/')) continue;
+    const text = stripRuntimeJsComments(readFileSync(full, 'utf8'));
+    if (FORGE_UI_RUNTIME_IMPORT.test(text)) {
+      errors.push(`bundle: ${label} imports ${BUILD_TIME_UI_SDK} at runtime in ${rel}; inline it at build time via @heluo/forge-ui/build`);
+    }
+  }
+}
+
+function flattenKeys(value, prefix = '') {
+  const keys = new Set();
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    if (prefix) keys.add(prefix);
+    return keys;
+  }
+  const entries = Object.entries(value);
+  if (entries.length === 0) {
+    if (prefix) keys.add(prefix);
+    return keys;
+  }
+  for (const [key, nested] of entries) {
+    const full = prefix ? `${prefix}.${key}` : key;
+    for (const child of flattenKeys(nested, full)) keys.add(child);
+  }
+  return keys;
+}
+
+function parseDetailLinkTarget(rawTarget) {
+  let target = rawTarget.trim();
+  if (target.startsWith('<')) {
+    const closing = target.indexOf('>');
+    target = closing === -1
+      ? target.slice(1).trim().split(/\s+/u)[0]
+      : target.slice(1, closing).trim();
+  } else {
+    target = target.split(/\s+/u)[0];
+  }
+  return target.split('#')[0].split('?')[0].trim();
+}
+
+function analyzeDetailLinks(detailRel, detailText, { normalizedFiles = null, exists = null, isFile = null } = {}) {
+  const escaping = [];
+  const missing = [];
+  const unpackaged = [];
+  const baseDir = posix.dirname(normalizePkgPath(detailRel));
+  for (const rawTarget of extractMarkdownLinks(detailText)) {
+    const target = parseDetailLinkTarget(rawTarget);
+    if (!target) continue;
+    let decoded = target;
+    try {
+      decoded = decodeURIComponent(target);
+    } catch {
+      decoded = target;
+    }
+    if (isLocalOnlyLink(target) || isLocalOnlyLink(decoded) || target.startsWith('/') || decoded.startsWith('/')) {
+      escaping.push(target);
+      continue;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/iu.test(decoded)) continue;
+    const normalized = decoded.replaceAll('\\', '/');
+    const resolvedPosix = posix.normalize(baseDir === '.' ? normalized : posix.join(baseDir, normalized));
+    if (resolvedPosix === '..' || resolvedPosix.startsWith('../') || resolvedPosix.startsWith('/')) {
+      escaping.push(target);
+      continue;
+    }
+    if (exists && isFile) {
+      if (!exists(resolvedPosix) || !isFile(resolvedPosix)) {
+        missing.push(resolvedPosix);
+        continue;
+      }
+    }
+    if (normalizedFiles !== null && !isCoveredByFiles(resolvedPosix, normalizedFiles)) {
+      unpackaged.push(resolvedPosix);
+    }
+  }
+  return { escaping, missing, unpackaged };
+}
+
+export function findEscapingDetailLinks(_pkgRoot, detailRel, detailText) {
+  return analyzeDetailLinks(detailRel, detailText).escaping;
+}
+
+export function validatePluginDisplayMetadata({
+  pkgName,
+  files,
+  locales,
+  readDetail,
+  existsDetail = null,
+  isFileDetail = null,
+  requireDetail = true,
+  labelPrefix = '',
+}) {
+  const errors = [];
+  const zh = locales.zh;
+  const en = locales.en;
+  if (!zh || !en) {
+    errors.push(`${labelPrefix}${pkgName}: must ship both locale/zh.json and locale/en.json`);
+    return { errors };
+  }
+  const normalizedFiles = normalizeFilesList(files);
+  const zhKeys = flattenKeys(zh);
+  const enKeys = flattenKeys(en);
+  for (const key of zhKeys) {
+    if (!enKeys.has(key)) errors.push(`${labelPrefix}${pkgName}: locale key "${key}" present in zh.json but missing in en.json`);
+  }
+  for (const key of enKeys) {
+    if (!zhKeys.has(key)) errors.push(`${labelPrefix}${pkgName}: locale key "${key}" present in en.json but missing in zh.json`);
+  }
+  for (const language of ['zh', 'en']) {
+    const meta = locales[language]?.meta ?? {};
+    const requiredFields = requireDetail ? ['title', 'description', 'detail'] : ['title', 'description'];
+    for (const field of requiredFields) {
+      if (typeof meta[field] !== 'string' || !meta[field].trim()) {
+        errors.push(`${labelPrefix}${pkgName} (${language}): meta.${field} must be a non-empty string`);
+      }
+    }
+    if (typeof meta.detail !== 'string' || !meta.detail.trim()) continue;
+    if (hasInvalidRelativePkgPath(meta.detail)) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): meta.detail "${meta.detail}" must be a relative path inside the package without ".."`);
+      continue;
+    }
+    const detailNorm = normalizePkgPath(meta.detail);
+    if (README_VARIANT.test(posix.basename(detailNorm))) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): meta.detail must not point to README.md (got "${meta.detail}")`);
+    }
+    if (!isCoveredByFiles(detailNorm, normalizedFiles)) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): meta.detail "${detailNorm}" must ship in package.json#files`);
+    }
+    const text = readDetail(detailNorm);
+    if (typeof text !== 'string') {
+      errors.push(`${labelPrefix}${pkgName} (${language}): meta.detail "${detailNorm}" does not exist`);
+      continue;
+    }
+    const [heading] = text.split(/\r?\n/u, 1);
+    if (typeof meta.title === 'string' && meta.title.trim() && heading !== `# ${meta.title}`) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): first heading "${heading}" must match "# ${meta.title}"`);
+    }
+    const { escaping, missing, unpackaged } = analyzeDetailLinks(detailNorm, text, {
+      normalizedFiles,
+      exists: existsDetail,
+      isFile: isFileDetail,
+    });
+    if (escaping.length > 0) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): ${detailNorm} has relative link(s) escaping package root: ${escaping.join(', ')}`);
+    }
+    if (missing.length > 0) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): ${detailNorm} has broken package-relative link(s): ${missing.join(', ')}`);
+    }
+    if (unpackaged.length > 0) {
+      errors.push(`${labelPrefix}${pkgName} (${language}): ${detailNorm} links to unpackaged file(s) missing from package.json#files: ${unpackaged.join(', ')}`);
+    }
+  }
+  return { errors };
+}
+
+function readLocaleJson(filePath, label, errors) {
+  if (!existsSync(filePath)) return null;
+  try {
+    return JSON.parse(readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    errors.push(`bundle: ${label} is not valid JSON (${error.message})`);
+    return undefined;
+  }
+}
+
+function checkLocaleMetadata(label, base, pkg, errors) {
+  const localeDir = join(base, 'locale');
+  const normalizedFiles = normalizeFilesList(pkg.files);
+  const filesDeclaresLocale = normalizedFiles.some((entry) => entry === 'locale' || entry.startsWith('locale/'));
+  const hasLocaleDir = existsSync(localeDir);
+  if (!hasLocaleDir && !filesDeclaresLocale) return;
+
+  if (!filesDeclaresLocale) {
     errors.push(`bundle: ${label}/package.json files must include the locale directory`);
+  }
+  if (!hasLocaleDir) {
+    errors.push(`bundle: ${label}/package.json files declares locale but locale/ directory is missing`);
+    return;
+  }
+
+  const readDetail = (detailNorm) => {
+    const full = join(base, detailNorm);
+    if (!existsSync(full) || !statSync(full).isFile()) return null;
+    return readFileSync(full, 'utf8');
+  };
+  const existsDetail = (relNorm) => existsSync(join(base, relNorm));
+  const isFileDetail = (relNorm) => existsSync(join(base, relNorm)) && statSync(join(base, relNorm)).isFile();
+
+  const zhTop = readLocaleJson(join(localeDir, 'zh.json'), `${label}/locale/zh.json`, errors);
+  const enTop = readLocaleJson(join(localeDir, 'en.json'), `${label}/locale/en.json`, errors);
+  if (zhTop !== undefined && enTop !== undefined) {
+    if (!isCoveredByFiles('locale/zh.json', normalizedFiles) || !isCoveredByFiles('locale/en.json', normalizedFiles)) {
+      errors.push(`bundle: ${label}/package.json files must cover both locale/en.json and locale/zh.json`);
+    }
+    if (!zhTop || !enTop) {
+      errors.push(`bundle: ${label}/locale must ship both en.json and zh.json`);
+    } else {
+      errors.push(...validatePluginDisplayMetadata({
+        pkgName: pkg.name ?? label,
+        files: pkg.files ?? [],
+        locales: { zh: zhTop, en: enTop },
+        readDetail,
+        existsDetail,
+        isFileDetail,
+        requireDetail: true,
+        labelPrefix: 'bundle: ',
+      }).errors);
+    }
+  }
+
+  for (const entry of readdirSync(localeDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const subDir = join(localeDir, entry.name);
+    const subRel = `locale/${entry.name}`;
+    const hasJson = readdirSync(subDir).some((name) => name.endsWith('.json'));
+    if (!hasJson) continue;
+    const zhSub = readLocaleJson(join(subDir, 'zh.json'), `${label}/${subRel}/zh.json`, errors);
+    const enSub = readLocaleJson(join(subDir, 'en.json'), `${label}/${subRel}/en.json`, errors);
+    if (zhSub === undefined || enSub === undefined) continue;
+    if (!isCoveredByFiles(`${subRel}/zh.json`, normalizedFiles) || !isCoveredByFiles(`${subRel}/en.json`, normalizedFiles)) {
+      errors.push(`bundle: ${label}/package.json files must cover both ${subRel}/en.json and ${subRel}/zh.json`);
+    }
+    if (!zhSub || !enSub) {
+      errors.push(`bundle: ${label}/${subRel} must ship both en.json and zh.json`);
+      continue;
+    }
+    const hasAnyDetail = Boolean(zhSub?.meta?.detail || enSub?.meta?.detail);
+    errors.push(...validatePluginDisplayMetadata({
+      pkgName: `${pkg.name ?? label} (${subRel})`,
+      files: pkg.files ?? [],
+      locales: { zh: zhSub, en: enSub },
+      readDetail,
+      existsDetail,
+      isFileDetail,
+      requireDetail: hasAnyDetail,
+      labelPrefix: 'bundle: ',
+    }).errors);
   }
 }
 
@@ -312,8 +621,9 @@ export function checkBundleClosure(root, errors) {
     checkEntryPoints(label, base, pkg, errors);
     checkWorkspaceDeps(label, pkg, known, errors);
     checkDeepImports(label, base, errors);
+    checkForgeUiRuntimeImports(label, base, pkg, errors);
     checkPatchLayer(label, base, pkg, known, errors);
-    checkLocaleParity(label, base, pkg, errors);
+    checkLocaleMetadata(label, base, pkg, errors);
   }
 }
 
@@ -332,7 +642,7 @@ export function auditTarball({ label, manifest, packed }) {
     }
   }
   errors.push(...forgeDependencyErrors(`bundle: ${label} tarball`, manifest, { packed: [...paths.keys()] }));
-  const bundled = new Set(manifest.bundledDependencies ?? []);
+  const bundled = new Set(bundledInfo(manifest).names);
   for (const [name, spec] of Object.entries(manifest.dependencies ?? {})) {
     if (!bundled.has(name) || typeof spec !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(spec)) {
       errors.push(`bundle: ${label} tarball has unclosed runtime dependency ${name} (${spec})`);
@@ -415,9 +725,10 @@ export function auditReleaseClosure(base, { allowInstalledBinLinks = false, plat
     }
     checkFileList(`release ${pkg.name}`, dir, pkg, errors);
     checkEntryPoints(`release ${pkg.name}`, dir, pkg, errors, { platform, gitStatus });
-    const bundled = new Set(pkg.bundledDependencies ?? []);
+    const bundled = new Set(bundledInfo(pkg).names);
     errors.push(...peerDependencyErrors(pkg.name, pkg, { prefix: 'bundle: release ' }));
     errors.push(...forgeDependencyErrors(`bundle: release ${pkg.name}`, pkg, { root: dir === base }));
+    checkForgeUiRuntimeImports(`release ${pkg.name}`, dir, pkg, errors, { release: true });
     for (const [name, spec] of Object.entries(pkg.dependencies ?? {})) {
       const member = join(rootModules, name);
       if (!name.startsWith('@heluo/forge-') || typeof spec !== 'string' || !/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u.test(spec)) {

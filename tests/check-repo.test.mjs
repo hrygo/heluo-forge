@@ -97,6 +97,29 @@ test('valid repository skeleton passes', () => {
   }
 });
 
+test('checkRepo enforces brand term isolation across packages, services, and deploy surfaces', () => {
+  const root = fixture();
+  try {
+    const targets = [
+      'packages/forge-demo/bin/cli.mjs',
+      'packages/forge-demo/locale/sub/zh.json',
+      'services/forge-desktop/resources/status.html',
+      'services/forge-cli-launcher/main.go',
+      'services/market-index/aihub-gate.mjs',
+      'deploy/clients/installer.nsh',
+    ];
+    for (const rel of targets) write(root, rel, 'title = "小原办公"\n');
+    const { errors } = checkRepo(root);
+    for (const rel of targets) {
+      assert.ok(errors.some((e) => e.includes(rel) && e.includes('forbidden brand term')), `${rel}: ${errors.join('\n')}`);
+    }
+    write(root, 'packages/forge-demo/bin/cli.mjs', 'title = "小原办公" // security-scan: allow\n');
+    assert.ok(!checkRepo(root).errors.some((e) => e.includes('packages/forge-demo/bin/cli.mjs')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('missing required entry is reported', () => {
   const root = fixture();
   try {

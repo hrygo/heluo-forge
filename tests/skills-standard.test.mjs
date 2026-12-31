@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkSkills } from '../scripts/check-skills.mjs';
+import { checkSkills, findUnroutedProjectSkills } from '../scripts/check-skills.mjs';
 import { assembleEnterpriseSkills, loadClausePack } from '../packages/forge-engineering-bundle/src/skills.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -98,7 +98,7 @@ test('a valid minimal skill passes, including an existing reference, an anchor a
 
 test('shared agent instructions reject personal paths and machine-only file links', (t) => {
   const root = tempRoot(t);
-  put(root, 'AGENTS.md', '# 项目约定\n\n[手册](file:///tmp/personal-guide.md)\n');
+  put(root, 'AGENTS.md', '# 项目约定\n\n[手册](file:///tmp/personal-guide.md)\n[team](.agents/skills/team-skill/SKILL.md)\n');
   writeSkill(root, {
     directory: 'team-skill',
     body: '# 团队技能\n\n见 [手册](references/guide.md)。\n',
@@ -124,7 +124,7 @@ test('shared skills resolve links inside the repository on a fresh checkout', (t
   });
   assert.deepEqual(checkSkills(root).errors, []);
 
-  put(root, 'AGENTS.md', '# 项目约定\n\n[仓库外资料](../external.md)\n');
+  put(root, 'AGENTS.md', '# 项目约定\n\n[仓库外资料](../external.md)\n[team](.agents/skills/team-skill/SKILL.md)\n');
   assert.deepEqual(checkSkills(root).errors, ['AGENTS.md: file link points outside the repository']);
 });
 
@@ -349,4 +349,46 @@ test('parseFrontmatter keeps flat strictness by default and parses upstream YAML
   assert.ok(parseFrontmatter('---\nname: broken\ndescription: >-\nnot-indented\n---\n', { allowBlockScalars: true }).error);
   assert.ok(parseFrontmatter('# no frontmatter\n', { allowBlockScalars: true }).error);
   assert.ok(parseFrontmatter('---\nname: broken\ndescription: unclosed\n', { allowBlockScalars: true }).error);
+});
+
+test('checkSkills enforces AGENTS.md routing for every project skill including nested dirs', (t) => {
+  assert.deepEqual(findUnroutedProjectSkills(repoRoot), []);
+
+  const root = tempRoot(t, 'forge-skill-route-');
+  put(root, 'AGENTS.md', [
+    '# AGENTS',
+    '',
+    '### 3.1 项目技能路由',
+    '',
+    '[ok](.agents/skills/known-skill/SKILL.md)',
+    '[anchored](./.agents/skills/anchored-skill/SKILL.md#section "title")',
+    '```md',
+    '[fenced](.agents/skills/fenced-skill/SKILL.md)',
+    '```',
+    '<!-- [commented](.agents/skills/commented-skill/SKILL.md) -->',
+    '`[inline](.agents/skills/inline-skill/SKILL.md)`',
+    '',
+    '### 3.2 其他',
+    '[elsewhere](.agents/skills/outside-section-skill/SKILL.md)',
+    '',
+  ].join('\n'));
+  writeSkill(root, { directory: 'known-skill' });
+  writeSkill(root, { directory: 'anchored-skill' });
+  writeSkill(root, { directory: 'fenced-skill' });
+  writeSkill(root, { directory: 'commented-skill' });
+  writeSkill(root, { directory: 'inline-skill' });
+  writeSkill(root, { directory: 'outside-section-skill' });
+  writeSkill(root, { directory: 'group/nested-skill', name: 'nested-skill' });
+  writeSkill(root, { directory: 'orphan-skill' });
+  assert.deepEqual(findUnroutedProjectSkills(root), [
+    '.agents/skills/commented-skill/SKILL.md',
+    '.agents/skills/fenced-skill/SKILL.md',
+    '.agents/skills/group/nested-skill/SKILL.md',
+    '.agents/skills/inline-skill/SKILL.md',
+    '.agents/skills/orphan-skill/SKILL.md',
+    '.agents/skills/outside-section-skill/SKILL.md',
+  ]);
+  const { errors } = checkSkills(root);
+  assert.ok(errors.some((e) => e.includes('orphan-skill/SKILL.md') && e.includes('not routed')));
+  assert.ok(errors.some((e) => e.includes('group/nested-skill/SKILL.md') && e.includes('not routed')));
 });

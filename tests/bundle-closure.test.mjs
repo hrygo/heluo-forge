@@ -216,14 +216,18 @@ test('package name must match its directory and the namespace', () => {
 
 test('locale files must ship both languages and be packaged', () => {
   withFixture((root) => {
+    const zhMeta = { meta: { title: '示例', description: '说明', detail: 'docs/DETAIL.zh.md' } };
+    const enMeta = { meta: { title: 'Sample', description: 'Desc', detail: 'docs/DETAIL.md' } };
     addPackage(root, 'forge-sample', { files: ['src', 'README.md'] });
-    write(root, 'packages/forge-sample/locale/en.json', '{}\n');
-    const errors = run(root);
-    assert.ok(errors.some((error) => error.includes('must ship both en.json and zh.json')), errors.join('\n'));
-    assert.ok(errors.some((error) => error.includes('must include the locale directory')), errors.join('\n'));
+    write(root, 'packages/forge-sample/locale/zh.json', `${JSON.stringify(zhMeta)}\n`);
+    const zhOnlyErrors = run(root);
+    assert.ok(zhOnlyErrors.some((error) => error.includes('must include the locale directory')), zhOnlyErrors.join('\n'));
+    assert.ok(zhOnlyErrors.some((error) => error.includes('must ship both en.json and zh.json')), zhOnlyErrors.join('\n'));
 
-    write(root, 'packages/forge-sample/locale/zh.json', '{}\n');
-    addPackage(root, 'forge-sample', { files: ['src', 'locale', 'README.md'] });
+    write(root, 'packages/forge-sample/locale/en.json', `${JSON.stringify(enMeta)}\n`);
+    write(root, 'packages/forge-sample/docs/DETAIL.zh.md', '# 示例\n');
+    write(root, 'packages/forge-sample/docs/DETAIL.md', '# Sample\n');
+    addPackage(root, 'forge-sample', { files: ['src', 'locale', 'docs', 'README.md'] });
     assert.deepEqual(run(root), []);
   });
 });

@@ -1,5 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const toPosix = (p) => p.split(sep).join('/');
 
 /**
  * Global static UI registry for all UI-bearing `@heluo/*` packages.
@@ -12,7 +15,7 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-core-brand',
     clientEntry: 'client.js',
     sourceFiles: Object.freeze(['client.js']),
-    cssPrefixes: Object.freeze(['heluo-forge-brand-']),
+    cssPrefixes: Object.freeze(['heluo-forge-brand-', 'heluo-hero-', 'heluo-cangchi-', 'heluo-rider-']),
     settingsSections: Object.freeze([]),
     sidebarPanels: Object.freeze([]),
     zIndexCeiling: 1200,
@@ -23,14 +26,14 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-core-iam',
     clientEntry: 'client.js',
     sourceFiles: Object.freeze(['client.js']),
-    cssPrefixes: Object.freeze(['fiam-', 'heluo-iam-']),
+    cssPrefixes: Object.freeze(['fiam-', 'heluo-iam-', 'forge-iam-']),
     settingsSections: Object.freeze([
       Object.freeze({ id: 'forge-iam', order: -10, requiresIcon: true }),
       Object.freeze({ id: 'forge-my-stats', order: -5, requiresIcon: true }),
       Object.freeze({ id: 'forge-models', order: 10, requiresIcon: true }),
     ]),
     sidebarPanels: Object.freeze([]),
-    zIndexCeiling: 1100,
+    zIndexCeiling: 1200,
     requiresStyleDisposal: true,
   }),
   Object.freeze({
@@ -51,10 +54,10 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-plugin-desktop-actions',
     clientEntry: 'client.js',
     sourceFiles: Object.freeze(['client.js']),
-    cssPrefixes: Object.freeze(['heluo-desktop-actions-']),
+    cssPrefixes: Object.freeze(['hda-', 'heluo-desktop-actions-']),
     settingsSections: Object.freeze([]),
     sidebarPanels: Object.freeze([]),
-    zIndexCeiling: 1000,
+    zIndexCeiling: 2147483000,
     requiresStyleDisposal: false,
   }),
   Object.freeze({
@@ -62,14 +65,14 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-plugin-devops',
     clientEntry: 'client.js',
     sourceFiles: Object.freeze(['client.js']),
-    cssPrefixes: Object.freeze(['heluo-devops-']),
+    cssPrefixes: Object.freeze(['fdv-', 'heluo-devops-']),
     settingsSections: Object.freeze([
       Object.freeze({ id: 'devops-readiness', order: 29, requiresIcon: false }),
       Object.freeze({ id: 'devops', order: 60, requiresIcon: false }),
     ]),
     sidebarPanels: Object.freeze([]),
-    zIndexCeiling: 1000,
-    requiresStyleDisposal: false,
+    zIndexCeiling: 9999,
+    requiresStyleDisposal: true,
   }),
   Object.freeze({
     packageName: '@heluo/forge-plugin-devops-workbench',
@@ -81,7 +84,7 @@ export const UI_REGISTRY = Object.freeze([
     sidebarPanels: Object.freeze([
       Object.freeze({ id: 'forge-devops-workbench', order: 20 }),
     ]),
-    zIndexCeiling: 1100,
+    zIndexCeiling: 1200,
     requiresStyleDisposal: true,
   }),
   Object.freeze({
@@ -96,7 +99,7 @@ export const UI_REGISTRY = Object.freeze([
     sidebarPanels: Object.freeze([
       Object.freeze({ id: 'forge-experts-directory', order: 25 }),
     ]),
-    zIndexCeiling: 1100,
+    zIndexCeiling: 9999,
     requiresStyleDisposal: true,
   }),
   Object.freeze({
@@ -104,13 +107,13 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-plugin-gitee',
     clientEntry: 'client.js',
     sourceFiles: Object.freeze(['client.js']),
-    cssPrefixes: Object.freeze(['heluo-gitee-']),
+    cssPrefixes: Object.freeze(['fge-', 'heluo-gitee-']),
     settingsSections: Object.freeze([
       Object.freeze({ id: 'gitee', order: 50, requiresIcon: false }),
     ]),
     sidebarPanels: Object.freeze([]),
     zIndexCeiling: 1000,
-    requiresStyleDisposal: false,
+    requiresStyleDisposal: true,
   }),
   Object.freeze({
     packageName: '@heluo/forge-plugin-mail',
@@ -189,7 +192,7 @@ export const UI_REGISTRY = Object.freeze([
     dir: 'packages/forge-plugin-xiaoyuan',
     clientEntry: 'client.js',
     sourceFiles: Object.freeze(['client.js']),
-    cssPrefixes: Object.freeze(['xy-', 'hxy-']),
+    cssPrefixes: Object.freeze(['xy-', 'hxy-', 'forge-xiaoyuan-', 'xiaoyuan-']),
     settingsSections: Object.freeze([
       Object.freeze({ id: 'xiaoyuan', order: 55, requiresIcon: true }),
     ]),
@@ -199,11 +202,86 @@ export const UI_REGISTRY = Object.freeze([
   }),
 ]);
 
+function stripComments(source) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) {
+        out += next;
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/' && source[i - 1] !== ':' && source[i - 1] !== '\\') {
+      while (i < source.length && source[i] !== '\n') i += 1;
+      if (i < source.length) out += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') out += '\n';
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractBalancedBody(source, openBraceIndex) {
+  let depth = 0;
+  let quote = null;
+  for (let i = openBraceIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === '\\' && i + 1 < source.length) i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openBraceIndex + 1, i);
+    }
+  }
+  return null;
+}
+
 function hasOrderInSource(source, sectionId, expectedOrder) {
   const escapedId = sectionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const direct = new RegExp(`id\\s*:\\s*['"]${escapedId}['"][\\s\\S]{0,160}?order\\s*:\\s*${expectedOrder}\\b`);
-  if (direct.test(source)) return true;
-  if (new RegExp(`\\border\\s*:\\s*${expectedOrder}\\b`).test(source)) return true;
+  const ids = [escapedId];
+  for (const aliasMatch of source.matchAll(new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*['"]${escapedId}['"]`, 'g'))) {
+    ids.push(aliasMatch[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  }
+  for (const idToken of ids) {
+    const isLiteral = idToken === escapedId;
+    const idExpr = isLiteral ? `['"]${idToken}['"]` : `\\b${idToken}\\b`;
+    if (new RegExp(`id\\s*:\\s*${idExpr}[\\s\\S]{0,220}?order\\s*:\\s*${expectedOrder}\\b`).test(source)) return true;
+    if (new RegExp(`order\\s*:\\s*${expectedOrder}\\b[\\s\\S]{0,220}?id\\s*:\\s*${idExpr}`).test(source)) return true;
+  }
+  if (sectionId === 'forge-my-stats') {
+    if (new RegExp(`statsSlot\\s*\\([^,]+,\\s*['"]settings\\.section['"]\\s*,\\s*\\{[\\s\\S]{0,160}?order\\s*:\\s*${expectedOrder}\\b`).test(source)) {
+      return true;
+    }
+  }
   if (new RegExp(`(?:SECTION_ORDER|SETTINGS_SECTION_ORDER|SIDEBAR_ENTRY_ORDER|SIDEBAR_PANEL_ORDER)\\s*=\\s*${expectedOrder}\\b`).test(source)) {
     return true;
   }
@@ -228,22 +306,47 @@ function hasSectionIconInSource(source, sectionId) {
   return false;
 }
 
-function inspectStyleDisposal(filePath, source) {
+function inspectStyleDisposal(filePath, rawSource) {
+  const source = stripComments(rawSource);
   const issues = [];
-  if (!/createElement\s*\(\s*['"]style['"]\s*\)/.test(source)) return issues;
-  const hasRemove = /\.(?:remove\s*\(|remove\?\.\s*\(|removeChild\s*\()/.test(source);
-  if (!hasRemove) {
-    issues.push(`${filePath}: injects <style> via createElement('style') without calling .remove() / removeChild()`);
-  }
-  const fnPattern = /function\s+(ensure[A-Za-z0-9_]*Style[A-Za-z0-9_]*)\s*\([^)]*\)(?:\s*:\s*([^{]+))?\s*\{([\s\S]*?)\n\s*\}/g;
-  for (const match of source.matchAll(fnPattern)) {
-    const [, fnName, returnType, body] = match;
-    if (returnType && /\bvoid\b/.test(returnType) && !/=>\s*void/.test(returnType)) {
-      issues.push(`${filePath}: ${fnName} declares void return instead of returning a style disposer`);
-      continue;
+  if (/createElement\s*\(\s*['"]style['"]\s*\)/.test(source)) {
+    const hasRemove = /\.(?:remove\s*\(|remove\?\.\s*\(|removeChild\s*\()/.test(source);
+    if (!hasRemove) {
+      issues.push(`${filePath}: injects <style> via createElement('style') without calling .remove() / removeChild()`);
     }
-    if (!/return\s*\(\s*\)\s*=>/.test(body)) {
-      issues.push(`${filePath}: ${fnName} does not return a disposer callback`);
+    const fnPattern = /function\s+(ensure[A-Za-z0-9_]*Style[A-Za-z0-9_]*)\s*\([^)]*\)(?:\s*:\s*([^{]+))?\s*\{/g;
+    for (const match of source.matchAll(fnPattern)) {
+      const [, fnName, returnType] = match;
+      if (returnType && /\bvoid\b/.test(returnType) && !/=>\s*void/.test(returnType)) {
+        issues.push(`${filePath}: ${fnName} declares void return instead of returning a style disposer`);
+        continue;
+      }
+      const openIdx = match.index + match[0].length - 1;
+      const body = extractBalancedBody(source, openIdx);
+      if (body === null || !/return\s*\(\s*\)\s*=>/.test(body)) {
+        issues.push(`${filePath}: ${fnName} does not return a disposer callback`);
+      }
+    }
+  }
+  for (const match of source.matchAll(/\binjectPluginStyles\s*\(/g)) {
+    const before = source.slice(Math.max(0, match.index - 80), match.index);
+    const linePrefix = before.slice(before.lastIndexOf('\n') + 1);
+    const trimmed = linePrefix.trim();
+    if (trimmed === '' || trimmed === ';' || trimmed === '{' || trimmed === '}') {
+      issues.push(`${filePath}: injectPluginStyles() return value is discarded; register its disposer with ctx.effect`);
+    }
+  }
+  return issues;
+}
+
+function inspectZIndexCeiling(filePath, rawSource, ceiling) {
+  if (typeof ceiling !== 'number') return [];
+  const source = stripComments(rawSource);
+  const issues = [];
+  for (const match of source.matchAll(/(?:zIndex|z-index|Z_INDEX)\s*[:=]\s*['"]?(\d+)/gi)) {
+    const value = Number(match[1]);
+    if (value > ceiling) {
+      issues.push(`${filePath}: z-index ${value} exceeds UI_REGISTRY zIndexCeiling ${ceiling}`);
     }
   }
   return issues;
@@ -283,15 +386,20 @@ export function checkUiRegistry(root, options = {}) {
       }
     }
 
+    const entryRel = toPosix(join(entry.dir, entry.clientEntry));
     const entryPath = join(root, entry.dir, entry.clientEntry);
     if (!fileExists(entryPath)) {
-      errors.push(`${entry.packageName}: missing clientEntry ${join(entry.dir, entry.clientEntry)}`);
+      errors.push(`${entry.packageName}: missing clientEntry ${entryRel}`);
+    }
+
+    if (!Array.isArray(entry.sourceFiles) || entry.sourceFiles.length === 0) {
+      errors.push(`${entry.packageName}: UI_REGISTRY sourceFiles must not be empty`);
     }
 
     const combinedSources = [];
     for (const rel of entry.sourceFiles ?? []) {
-      const relPath = join(entry.dir, rel);
-      const absPath = join(root, relPath);
+      const relPath = toPosix(join(entry.dir, rel));
+      const absPath = join(root, entry.dir, rel);
       if (!fileExists(absPath)) {
         errors.push(`${entry.packageName}: missing source file ${relPath}`);
         continue;
@@ -301,9 +409,10 @@ export function checkUiRegistry(root, options = {}) {
       if (entry.requiresStyleDisposal) {
         errors.push(...inspectStyleDisposal(relPath, source));
       }
+      errors.push(...inspectZIndexCeiling(relPath, source, entry.zIndexCeiling));
     }
 
-    const joinedSource = combinedSources.map((item) => item.source).join('\n');
+    const joinedSource = stripComments(combinedSources.map((item) => item.source).join('\n'));
 
     for (const section of entry.settingsSections ?? []) {
       const prevId = seenSettingsIds.get(section.id);
@@ -345,5 +454,49 @@ export function checkUiRegistry(root, options = {}) {
     }
   }
 
+  if (options.checkCoverage !== false) {
+    const packagesDir = join(root, 'packages');
+    const readDir = options.readDir ?? readdirSync;
+    if (fileExists(packagesDir)) {
+      for (const entry of readDir(packagesDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const pkgRoot = join(packagesDir, entry.name);
+        const manifestPath = join(pkgRoot, 'package.json');
+        if (!fileExists(manifestPath)) continue;
+        let pkg;
+        try {
+          pkg = JSON.parse(readText(manifestPath));
+        } catch (error) {
+          errors.push(`packages/${entry.name}/package.json: invalid JSON (${error.message})`);
+          continue;
+        }
+        const hasClient = Boolean(pkg.dsh?.client)
+          || Boolean(pkg.exports?.['./client'])
+          || Boolean(pkg.exports?.['./client.js'])
+          || fileExists(join(pkgRoot, 'client.js'))
+          || fileExists(join(pkgRoot, 'client.mjs'))
+          || fileExists(join(pkgRoot, 'lib', 'client.js'))
+          || fileExists(join(pkgRoot, 'dist', 'client.js'));
+        if (hasClient && typeof pkg.name === 'string' && !seenPackages.has(pkg.name)) {
+          errors.push(`${pkg.name} (packages/${entry.name}) ships a client UI but is not registered in scripts/lib/ui-registry.mjs; add a UI_REGISTRY entry with unique slot orders, icon coverage, and cssPrefixes`);
+        }
+      }
+    }
+  }
+
   return errors;
 }
+
+function main() {
+  const root = resolve(process.argv[2] ?? process.cwd());
+  const errors = checkUiRegistry(root);
+  console.log(`ui-registry: ${UI_REGISTRY.length} packages`);
+  for (const error of errors) console.error(`- ${error}`);
+  if (errors.length > 0) {
+    console.error(`ui-registry: ${errors.length} error(s)`);
+    process.exit(1);
+  }
+  console.log('ui-registry: ok');
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
