@@ -23,10 +23,10 @@ description: 端到端制作小原 Work 系列 16:9 电影级宣传片。覆盖�
    ```bash
    python3 scripts/promo-kit/sync_audio_srt.py output/<slug>/project.json
    ```
-4. **场景精绘**：UI/交互/数据分镜优先走 HyperFrames（`scripts/promo-kit/hf-template/` + `render_hf.sh`），静态合成复用 `promo_kit`；渲染前按 [SOP Phase 4](../../../scripts/promo-kit/SOP.md) 逐条核对 11 条视觉规范与垂直安全带（`y=52..116` 眉标、`y=170..845` 主体禁入、`y=870..938` 标语、`y=988..1044` 字幕）。
-5. **压制双母带**：Vids 素材齐备后执行：
+4. **场景精绘**：UI/交互/数据分镜优先走 HyperFrames（`bash scripts/promo-kit/render_hf.sh <hf_dir> <out.mp4>`，模板在 `scripts/promo-kit/hf-template/`），静态合成复用 `promo_kit` 并按项目编写 `output/<slug>/scripts/render_scenes.py`（仓内无通用模板）；渲染前按 [SOP Phase 4](../../../scripts/promo-kit/SOP.md) 逐条核对 11 条视觉规范与垂直安全带（`y=52..116` 眉标、`y=170..845` 主体禁入、`y=870..938` 标语、`y=988..1044` 字幕）。
+5. **压制双母带**：先确认已跑 `bash scripts/promo-kit/fetch_assets.sh` 且 Vids 素材齐备，再执行：
    ```bash
    python3 output/<slug>/scripts/render_scenes.py
    bash scripts/promo-kit/build_master.sh output/<slug>/project.json
    ```
-6. **QA 抽帧验收**：核查 `output/<slug>/assets/qa_frames/` 中的封面、每镜 `entry` / `mid` / `exit（-0.3s）` 与 1:1 局部放大图，逐项对照 [SOP Phase 6](../../../scripts/promo-kit/SOP.md) 的 8 项必过清单后交付。
+6. **QA 抽帧验收**：核查 `output/<slug>/assets/qa_frames/` 中 `build_master.sh` 自动生成的 `qa_00_cover.png` 与每镜 `entry` / `mid` 两帧（`exit（-0.3s）` 与 1:1 局部放大图按 SOP 需要时用 `ffmpeg` 额外抽取），逐项对照 [SOP Phase 6](../../../scripts/promo-kit/SOP.md) 的 8 项必过清单后交付。

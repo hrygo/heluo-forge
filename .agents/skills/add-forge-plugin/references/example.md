@@ -25,7 +25,7 @@ packages/forge-plugin-notice/
   "type": "module",
   "icon": "./icon.svg",
   "description": "服务公告插件",
-  "engines": { "dsh": ">=0.2.2-rc.5" },
+  "engines": { "dsh": ">=<对齐 .dsh-version 主次线>" },
   "scripts": { "test": "node --test" },
   "main": "./src/index.mjs",
   "exports": {
@@ -98,12 +98,13 @@ packages/forge-plugin-notice/
 Object.freeze({ role: 'notice', package: '@heluo/forge-plugin-notice', zoneKey: true }),
 ```
 
-同步 `tests/build-employee-package.test.mjs` 整表断言与 `tests/support/employee-package-fixture.mjs` 的 `copyExtensionSources`，再在 `deploy/build.json` 写入插件目录名与区域：
+同步 `scripts/lib/forge-dependency-rules.mjs`、`tests/forge-enterprise-dependencies.test.mjs`、`scripts/lib/ui-registry.mjs`（含唯一槽位 `order`、图标与 `cssPrefixes`）、`docs/assets/branding/cyber-long/manifest.json`（图标逐字节登记）、`tests/build-employee-package.test.mjs` 整表断言与 `tests/support/employee-package-fixture.mjs` 的 `copyExtensionSources`，再在 `deploy/build.json` 写入插件目录名与区域（默认关闭的插件必须同步列入 `build.disabledExtensions`，否则安装后默认激活并计入活跃 FinOps 预算）：
 
 ```json
 {
   "build": {
     "desktopExtensions": "forge-engineering-bundle, forge-plugin-skills-manager, forge-plugin-notice",
+    "disabledExtensions": "forge-plugin-notice",
     "extensionZones": { "forge-plugin-notice": "office" }
   }
 }
@@ -150,7 +151,7 @@ export function noticeConfigOf(record = {}, { listed = false, secrets = [] } = {
 }
 ```
 
-管理员配置片段（配合 `common.networkZones` 两个入口，保存前用 `node scripts/env-contract.mjs validate <文件>` 核验，步骤见[配置规范 §5.1](../../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)）：
+管理员配置片段（**须合入 `node scripts/env-contract.mjs template` 生成的完整文档**再跑 `node scripts/env-contract.mjs validate <文件>`，直接校验此片段会因缺 `common.packageSources.*` 等必填键失败；步骤见[配置规范 §5.1](../../../../docs/engineering/env-and-private-config-conventions.md#51-github-环境)）：
 
 ```json
 {
@@ -174,7 +175,7 @@ export async function apply(ctx, hostConfig = {}) {
 }
 ```
 
-分网络地址与令牌分别声明 `dev.*`/`office.*` 与 `<net>.secrets.*`（引用名为 `notice_dev_api_token` / `notice_office_api_token`），按 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选择。无员工包的开发 profile 直接写在行配置（令牌用 `ctx.credentials.set` 或仓库外 `$DSH_HOME/.env`，禁写进 YAML）：
+分网络地址与令牌分别声明 `dev.*`/`office.*` 与 `<net>.secrets.*`（引用名为 `notice_dev_api_token` / `notice_office_api_token`），按 `ctx.get('forgeEnterpriseBase')?.network?.zone` 选择。`validateConfig`/`mergeConfig` 来自插件自建 `src/config.mjs`；复合 UI 插件走 TSX + `@heluo/forge-ui/build` → `lib/client.js`（参考 `packages/forge-plugin-mail/scripts/build.mjs`），不要在 Host `src/` 或打包产物中保留运行期 `@heluo/forge-ui` 导入。无员工包的开发 profile 直接写在行配置（`$DSH_HOME/.env` 仅是 DSH 默认本地凭据服务的存储介质，插件严禁直接读 `process.env`，令牌通过 `ctx.credentials.set` 写入，禁写进 YAML）：
 
 ```yaml
 - id: forge-notice

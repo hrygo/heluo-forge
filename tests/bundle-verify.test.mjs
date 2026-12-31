@@ -244,7 +244,29 @@ test('only the ppt-report plugin may keep its opaque upstream tree verbatim', (t
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const tarball = join(dir, 'ppt-report.tgz');
   const base = (name) => [
-    { name: 'package/package.json', body: json({ name, version: '0.1.0' }) },
+    {
+      name: 'package/package.json',
+      body: json({
+        name,
+        version: '0.1.0',
+        peerDependencies: { '@heluo/forge-enterprise-bundle': '0.1.0' },
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+      }),
+    },
+    {
+      name: 'package/cordis.patch.yml',
+      body: [
+        '- insert:',
+        '    - id: heluo-ppt-report-gate',
+        '      name: cordis:group',
+        '      group: true',
+        "      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }",
+        '      config:',
+        '        - id: heluo-ppt-report-skills',
+        `          name: '${name}'`,
+        '',
+      ].join('\n'),
+    },
     { name: 'package/README.md', body: '# PPT report shell\n' },
     { name: 'package/upstream/tests/fixtures/components.json', body: '{"components":[]}\n' },
   ];

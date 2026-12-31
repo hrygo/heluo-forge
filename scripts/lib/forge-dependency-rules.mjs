@@ -19,10 +19,47 @@ export function patchMemberName(owner, name) {
   if (owner !== ENGINEERING_SUITE) return name;
   return Object.keys(embeddedSuiteEntries).find(key => embeddedSuiteEntries[key] === name) ?? name;
 }
-const existingConsumers = new Set([...suiteMembers, ENGINEERING_SUITE, '@heluo/forge-plugin-devops-workbench', '@heluo/forge-plugin-experts', '@heluo/forge-plugin-skills-manager', '@heluo/forge-plugin-xiaoyuan']);
+const existingConsumers = new Set([
+  ...suiteMembers,
+  ENGINEERING_SUITE,
+  '@heluo/forge-plugin-desktop-actions',
+  '@heluo/forge-plugin-devops-workbench',
+  '@heluo/forge-plugin-egm',
+  '@heluo/forge-plugin-experts',
+  '@heluo/forge-plugin-mail',
+  '@heluo/forge-plugin-meeting',
+  '@heluo/forge-plugin-ppt-report',
+  '@heluo/forge-plugin-skills-manager',
+  '@heluo/forge-plugin-wps',
+  '@heluo/forge-plugin-xiaoyuan',
+]);
 const exact = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
 
 export const exactEnterpriseVersion = (value) => typeof value === 'string' && exact.test(value);
+
+export function bundledInfo(pkg) {
+  const names = new Set();
+  let declaredTrue = false;
+  for (const field of ['bundledDependencies', 'bundleDependencies']) {
+    const value = pkg?.[field];
+    if (value === true) {
+      declaredTrue = true;
+      for (const dep of Object.keys(pkg?.dependencies ?? {})) names.add(dep);
+    } else if (Array.isArray(value)) {
+      for (const dep of value) names.add(dep);
+    }
+  }
+  return { names: [...names], declaredTrue };
+}
+
+function isForgeUiReference(name, spec) {
+  if (name === BUILD_TIME_UI_SDK) return true;
+  if (typeof spec !== 'string') return false;
+  const trimmed = spec.trim();
+  if (/^(?:npm:|workspace:)?@heluo\/forge-ui(?:@|\/|$)/iu.test(trimmed)) return true;
+  if (/^(?:file|link):/iu.test(trimmed) && /(?:^|[\\/])forge-ui(?:[\\/]|$)/iu.test(trimmed)) return true;
+  return false;
+}
 
 export function forgePackageRole(pkg) {
   const name = pkg?.name;
@@ -45,21 +82,38 @@ export function hasEnterpriseContract(pkg) {
 /** Validate the same dependency boundary for source and independently read tarballs. */
 export function forgeDependencyErrors(label, pkg, { source = false, root = false, packed = [] } = {}) {
   const errors = [];
+  const packedNorm = packed.map((path) => (typeof path === 'string' ? path.replaceAll('\\', '/') : ''));
+  const bundled = bundledInfo(pkg);
+  const role = forgePackageRole(pkg);
   if (pkg?.name !== BUILD_TIME_UI_SDK) {
     for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
-      if (pkg?.[field]?.[BUILD_TIME_UI_SDK] !== undefined) {
-        errors.push(`${label}: ${BUILD_TIME_UI_SDK} is a build-time-only SDK and must not appear in ${field}; move it to devDependencies ("workspace:*") and inline it via @heluo/forge-ui/build`);
+      for (const [depName, depSpec] of Object.entries(pkg?.[field] ?? {})) {
+        if (isForgeUiReference(depName, depSpec)) {
+          errors.push(`${label}: ${BUILD_TIME_UI_SDK} is a build-time-only SDK and must not appear in ${field}; move it to devDependencies ("workspace:*") and inline it via @heluo/forge-ui/build`);
+        }
       }
     }
-    if (['bundledDependencies', 'bundleDependencies'].some((field) => Array.isArray(pkg?.[field]) && pkg[field].includes(BUILD_TIME_UI_SDK))
-      || packed.some((path) => path.includes(`node_modules/${BUILD_TIME_UI_SDK}/`))) {
+    if (bundled.names.includes(BUILD_TIME_UI_SDK)
+      || packedNorm.some((path) => path.includes(`node_modules/${BUILD_TIME_UI_SDK}/`))) {
       errors.push(`${label}: ${BUILD_TIME_UI_SDK} must not be bundled or packed into runtime artifacts; inline it at build time via @heluo/forge-ui/build`);
     }
-    if (source && pkg?.devDependencies?.[BUILD_TIME_UI_SDK] !== undefined && pkg.devDependencies[BUILD_TIME_UI_SDK] !== 'workspace:*') {
-      errors.push(`${label}: devDependencies.${BUILD_TIME_UI_SDK} must use "workspace:*"`);
+    if (source) {
+      for (const [depName, depSpec] of Object.entries(pkg?.devDependencies ?? {})) {
+        if (isForgeUiReference(depName, depSpec) && (depName !== BUILD_TIME_UI_SDK || depSpec !== 'workspace:*')) {
+          errors.push(`${label}: devDependencies.${BUILD_TIME_UI_SDK} must use "workspace:*"`);
+        }
+      }
     }
   }
-  const role = forgePackageRole(pkg);
+  if (role !== 'base') {
+    for (const field of ['dependencies', 'optionalDependencies', 'devDependencies']) {
+      if (pkg?.[field]?.[ENTERPRISE_BASE] !== undefined) errors.push(`${label}: enterprise base must never be a ${field} entry`);
+    }
+    if (bundled.names.includes(ENTERPRISE_BASE)
+      || packedNorm.some((path) => path.includes(`node_modules/${ENTERPRISE_BASE}/`))) {
+      errors.push(`${label}: enterprise base must never be bundled into another package`);
+    }
+  }
   if (role === undefined) return errors;
   if (root) {
     const refusal = forgeReleaseRootError(pkg);
@@ -70,8 +124,11 @@ export function forgeDependencyErrors(label, pkg, { source = false, root = false
     for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
       if (Object.keys(pkg[field] ?? {}).length > 0) errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must keep zero runtime ${field}`);
     }
-    for (const field of ['bundledDependencies', 'bundleDependencies']) {
-      if (Array.isArray(pkg[field]) && pkg[field].length > 0) errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must not declare ${field}`);
+    if (bundled.declaredTrue || bundled.names.length > 0) {
+      errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must not declare bundledDependencies`);
+    }
+    if (Object.keys(pkg.devDependencies ?? {}).some((name) => name.startsWith('@heluo/forge-'))) {
+      errors.push(`${label}: ${BUILD_TIME_UI_SDK} (build-only) must not depend on downstream @heluo/forge-* packages (devDependencies)`);
     }
   }
   if (role === 'internal' && pkg.dsh?.bundle !== undefined) errors.push(`${label}: enterprise base member must not declare a bundle`);
@@ -93,7 +150,7 @@ export function forgeDependencyErrors(label, pkg, { source = false, root = false
       errors.push(`${label}: enterprise base may carry only its four internal members`);
     }
     for (const field of ['peerDependencies', 'optionalDependencies', 'devDependencies']) {
-      if (Object.keys(pkg[field] ?? {}).some((name) => name.startsWith('@heluo/forge-') && !INTERNAL_MEMBERS.includes(name))) {
+      if (Object.keys(pkg[field] ?? {}).some((name) => name.startsWith('@heluo/forge-') && !INTERNAL_MEMBERS.includes(name) && !(field === 'devDependencies' && name === BUILD_TIME_UI_SDK))) {
         errors.push(`${label}: enterprise base must not depend on downstream packages (${field})`);
       }
     }
@@ -101,25 +158,27 @@ export function forgeDependencyErrors(label, pkg, { source = false, root = false
   if (role === 'internal' && dependencies.some((name) => name.startsWith('@heluo/forge-') && !INTERNAL_MEMBERS.includes(name))) {
     errors.push(`${label}: enterprise base member must not depend on downstream packages`);
   }
-  for (const field of ['dependencies', 'optionalDependencies', 'devDependencies']) {
-    if (pkg[field]?.[ENTERPRISE_BASE] !== undefined) errors.push(`${label}: enterprise base must never be a ${field} entry`);
-  }
-  if (['bundledDependencies', 'bundleDependencies'].some((field) => Array.isArray(pkg[field]) && pkg[field].includes(ENTERPRISE_BASE))
-    || packed.some((path) => path.includes(`node_modules/${ENTERPRISE_BASE}/`))) {
-    errors.push(`${label}: enterprise base must never be bundled into another package`);
+  if (role === 'base') {
+    for (const field of ['dependencies', 'optionalDependencies', 'devDependencies']) {
+      if (pkg[field]?.[ENTERPRISE_BASE] !== undefined) errors.push(`${label}: enterprise base must never be a ${field} entry`);
+    }
+    if (bundled.names.includes(ENTERPRISE_BASE)
+      || packedNorm.some((path) => path.includes(`node_modules/${ENTERPRISE_BASE}/`))) {
+      errors.push(`${label}: enterprise base must never be bundled into another package`);
+    }
   }
   if (role === 'consumer') {
     for (const name of INTERNAL_MEMBERS) {
       if (['dependencies', 'optionalDependencies', 'devDependencies', 'peerDependencies'].some((field) => pkg[field]?.[name] !== undefined)
-        || packed.some((path) => path.includes(`node_modules/${name}/`))) {
+        || packedNorm.some((path) => path.includes(`node_modules/${name}/`))) {
         errors.push(`${label}: use the enterprise base service instead of copying ${name}`);
       }
     }
     const extraLayer = /^cordis\.patch\..+\.ya?ml$/u;
-    if ([...(Array.isArray(pkg.files) ? pkg.files : []), ...packed].some(path => extraLayer.test(path))) {
+    if ([...(Array.isArray(pkg.files) ? pkg.files : []), ...packedNorm].some(path => extraLayer.test(path))) {
       errors.push(`${label}: downstream release must not ship extra patch layers`);
     }
-    const embedded = [...dependencies, ...(Array.isArray(pkg.bundledDependencies) ? pkg.bundledDependencies : [])];
+    const embedded = [...dependencies, ...bundled.names];
     if (embedded.some((name) => name.startsWith('@heluo/forge-') && !(pkg.name === ENGINEERING_SUITE && suiteMembers.has(name)))) {
       errors.push(`${label}: only the engineering suite may carry DOP/Gitee downstream members`);
     }

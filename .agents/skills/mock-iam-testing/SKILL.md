@@ -14,20 +14,20 @@ description: 在 macOS 上用本机模拟 IAM 与模型网关验收 Heluo Forge 
 ## 主流程
 
 1. **固定事实**：记录制品版本与摘要、架构、DSH 版本、profile 与凭据根目录及目标 `cordis.patch.yml` / `.heluo-enterprise-config.json`。
-2. **写运行期补丁**：在 `<DSH_HOME>/profiles/heluo-desktop/cordis.patch.yml` 加 `- id: heluo-iam`，只改 `discoveryUrl` 与 `managedModels.baseURL`。**统一配置包必须保留 `configFrom: unified-file`**（DSH 对 `config` 整段替换不深合并，丢失即报 `IAM_UNCONFIGURED`）；旧内联包复制完整 config 且禁加 `configFrom`。用 `dsh --profile heluo-desktop --dump-config` 核对生效值并记下 `authMode`、`clientId`、`clientSecretRef`、`clientAuthMethod`。
-3. **遇首启阻塞**：安装器只读包内 Discovery 绑定不读补丁；确认日志为 `already-installed` 且停在 `FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）` 时，按[已安装测试包的首启与升级](../../../packages/forge-core-iam/docs/local-mock-testing.md#已安装测试包的首启与升级)在 mock profile 写 `first-run.json`（`heluo-first-run/2`、`manifestDigest`、`profile`、`dshVersion`）。切勿留在接真实企业 IAM 的安装上。
+2. **写运行期补丁**：在 `<DSH_HOME>/profiles/heluo-desktop/cordis.patch.yml` 的 `config:` 下改 `- id: heluo-iam` 的 `discoveryUrl`（默认 `http://127.0.0.1:15599/.well-known/openid-configuration`，须保留尾段）与 `managedModels.baseURL`（默认 `http://127.0.0.1:15600/v1`）。**统一配置包必须保留 `configFrom: unified-file`**（DSH 对 `config` 整段替换不深合并，丢失即报 `IAM_UNCONFIGURED`）；旧内联包复制完整 `config` 且禁加 `configFrom`。用 `dsh --profile heluo-desktop --dump-config` 核对生效值并记下 `authMode`、`clientId`、`clientSecretRef`、`clientAuthMethod`。
+3. **遇首启阻塞**：安装器只读包内 Discovery 绑定不读补丁；确认日志为 `already-installed` 且停在 `FIRST_RUN_FAILED（安装器 IAM_DISCOVERY_FAILED）` 时，按[已安装测试包的首启与升级](../../../packages/forge-core-iam/docs/local-mock-testing.md#已安装测试包的首启与升级)在 **Electron `<userData>/first-run.json`**（macOS 默认 `~/Library/Application Support/@heluo/forge-desktop/first-run.json`，**不是 mock profile 目录**）写入标记（含 `"schema": "heluo-first-run/2"`、`manifestDigest` 为 `<app>/Contents/Resources/enterprise-assets/employee-manifest.json` 的 SHA-256、`profile`、`dshVersion`）。因 `--isolated-home` 仍共用 `userData`，收尾必须清理此标记，切勿留在接真实企业 IAM 的安装上。
 4. **机密模式预置密钥**（`public` 跳过）：用 `node` 直接运行 profile 内 `.../heluo-forge.mjs client-secret set …`（完整命令见[手动启动模拟服务](../../../packages/forge-core-iam/docs/local-mock-testing.md#手动启动模拟服务)），`--issuer` 取 Discovery 文档的 issuer（非 `discoveryUrl`），合成密钥经 stdin 传入。**不要用已安装的 `heluo-forge` 启动器**（会触发 `IAM_CLI_BINDING_MISMATCH`，勿伪造门禁变量或 `--managed-client-secret`）；同一 ref 改绑定走 `client-secret replace`。
 5. **拉起模拟 IAM 与 App**：
    ```sh
    node scripts/probe/run-installed-mock-iam.mjs
    ```
    临时覆盖机密密钥设 `MOCK_IAM_CLIENT_SECRET`；需隔离 `DSH_HOME` 用 `--isolated-home`（仅隔离 `DSH_HOME`，userData/凭据库/CLI 登记仍共用）。**仅关闭窗口不会退出 App 或停 mock**，收尾须 `⌘Q` 或 `Ctrl+C`（或显式 `--quit-old-app`）。
-6. **逐环验收**：以 `mock-user` / `mock-password` / `123456` 登录；`auth whoami --json` 核对 `status=ready`、`signedIn=true` 及工号匹配；发测试消息确认 `gw POST /v1/chat/completions 200`（无 token `/v1/models` 401 不算可用）；续期查 `logs/forge-iam-session-renewal.jsonl` 同 `renewalId` 的 `renewal-fired` 与 `refresh-committed` 跨过 TTL。
+6. **逐环验收**：以 `mock-user` / `mock-password` / `123456` 登录；用 `node .../heluo-forge.mjs auth whoami --json`（或已安装启动器 `heluo-forge auth whoami --json`，仅读本地快照）核对 `status=ready`、`signedIn=true` 及工号匹配；发测试消息确认 `gw POST /v1/chat/completions 200`（无 token `/v1/models` 401 不算可用）；续期查 `<DSH_HOME>/logs/forge-iam-session-renewal.jsonl` 同 `renewalId` 的 `renewal-fired` 与 `refresh-committed` 跨过 TTL。
 7. **收尾清理**：`⌘Q` / `Ctrl+C` 停止本轮进程，按需 `unset MOCK_IAM_CLIENT_SECRET`，按[停止与清理](../../../packages/forge-core-iam/docs/local-mock-testing.md#停止与清理)恢复补丁/首启标记并删临时目录。结论标注「mock 通过（本机模拟）」。
 
 ## 手动启动要点
 
-排障或自定义参数时按[手动启动模拟服务](../../../packages/forge-core-iam/docs/local-mock-testing.md#手动启动模拟服务)运行 [mock-iam-gateway.mjs](../../../scripts/probe/mock-iam-gateway.mjs)：`MOCK_GATEWAY_URL` 仅接已有用户网关且与 `MOCK_GATEWAY_HOSTNAME` / `PORT` / `PREFIX` 互斥（禁拼真实 Key）；App 须带 `HELUO_DESKTOP_IAM_MOCK=1`（仅放行回环 HTTP 授权地址）并用 `env -u ELECTRON_RUN_AS_NODE` 启动。
+排障或自定义参数时按[手动启动模拟服务](../../../packages/forge-core-iam/docs/local-mock-testing.md#手动启动模拟服务)运行 [mock-iam-gateway.mjs](../../../scripts/probe/mock-iam-gateway.mjs)：`MOCK_GATEWAY_URL` 仅接已有用户网关且与 `MOCK_GATEWAY_HOSTNAME` / `PORT` / `PREFIX` 互斥（禁拼真实 Key）；App 须带 `HELUO_DESKTOP_IAM_MOCK=1`（仅放行回环 HTTP 授权地址）并用 `env -u ELECTRON_RUN_AS_NODE /Applications/heluo-forge-enterprise.app/Contents/MacOS/heluo-forge-enterprise` 启动。
 
 ## 常见阻断排查
 

@@ -24,17 +24,153 @@ export function unfenced(text) {
   const lines = [];
   let fence = null;
   for (const line of text.split('\n')) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line);
-    if (marker) {
-      const char = marker[1][0];
-      if (fence === null) fence = char;
-      else if (fence === char) fence = null;
-      lines.push('');
+    if (fence === null) {
+      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+      if (open) {
+        const char = open[1][0];
+        const info = open[2];
+        // CommonMark: backtick fence info strings cannot contain backticks, so
+        // inline spans like ```` ```foo``` ```` at line start do not open a fence.
+        if (char !== '`' || !info.includes('`')) {
+          fence = { char, len: open[1].length };
+          lines.push('');
+          continue;
+        }
+      }
+      lines.push(line);
       continue;
     }
-    lines.push(fence ? '' : line);
+    const close = new RegExp(`^ {0,3}${fence.char}{${fence.len},}[ \\t]*\\r?$`, 'u').exec(line);
+    if (close) fence = null;
+    lines.push('');
   }
   return lines;
+}
+
+function stripInlineCode(text) {
+  let out = '';
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== '`') {
+      out += text[index];
+      index += 1;
+      continue;
+    }
+    let tickEnd = index;
+    while (tickEnd < text.length && text[tickEnd] === '`') tickEnd += 1;
+    const ticks = tickEnd - index;
+    const needle = '`'.repeat(ticks);
+    let searchFrom = tickEnd;
+    let matchedEnd = -1;
+    while (searchFrom < text.length) {
+      const found = text.indexOf(needle, searchFrom);
+      if (found === -1) break;
+      let runEnd = found;
+      while (runEnd < text.length && text[runEnd] === '`') runEnd += 1;
+      if (runEnd - found === ticks) {
+        matchedEnd = runEnd;
+        break;
+      }
+      searchFrom = runEnd;
+    }
+    if (matchedEnd === -1) {
+      out += text.slice(index, tickEnd);
+      index = tickEnd;
+    } else {
+      out += text.slice(index, matchedEnd).replace(/[^\n]/gu, ' ');
+      index = matchedEnd;
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract raw Markdown and HTML link targets outside fenced code blocks,
+ * HTML comments, and inline code spans (pure in-memory, zero FS).
+ * Covers inline links (including nested brackets and balanced parens),
+ * reference-style definitions, and HTML href/src attributes.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function extractMarkdownLinks(text) {
+  const withoutComments = unfenced(text)
+    .join('\n')
+    .replace(/<!--[\s\S]*?-->/gu, (match) => match.replace(/[^\n]/gu, ' '));
+  const cleaned = stripInlineCode(withoutComments);
+  const targets = [];
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    if (cleaned[i] !== '[' || (i > 0 && cleaned[i - 1] === '\\')) continue;
+    let depth = 1;
+    let close = -1;
+    for (let j = i + 1; j < cleaned.length; j += 1) {
+      const ch = cleaned[j];
+      if (ch === '\n') break;
+      if (ch === '\\') {
+        j += 1;
+        continue;
+      }
+      if (ch === '[') depth += 1;
+      else if (ch === ']') {
+        depth -= 1;
+        if (depth === 0) {
+          close = j;
+          break;
+        }
+      }
+    }
+    if (close === -1 || cleaned[close + 1] !== '(') continue;
+    let pos = close + 2;
+    while (pos < cleaned.length && (cleaned[pos] === ' ' || cleaned[pos] === '\t')) pos += 1;
+    if (pos >= cleaned.length || cleaned[pos] === '\n') continue;
+    let parenDepth = 1;
+    let inAngle = false;
+    let firstCloseParen = -1;
+    let end = -1;
+    for (let j = pos; j < cleaned.length; j += 1) {
+      const ch = cleaned[j];
+      if (ch === '\n') break;
+      if (ch === '\\') {
+        j += 1;
+        continue;
+      }
+      if (inAngle) {
+        if (ch === '>') inAngle = false;
+        else if (ch === ')' && firstCloseParen === -1) firstCloseParen = j;
+        continue;
+      }
+      if (j === pos && ch === '<') {
+        inAngle = true;
+        continue;
+      }
+      if (ch === '(') parenDepth += 1;
+      else if (ch === ')') {
+        parenDepth -= 1;
+        if (parenDepth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end === -1 && inAngle && firstCloseParen !== -1) end = firstCloseParen;
+    if (end !== -1) {
+      const raw = cleaned.slice(pos, end).trim();
+      if (raw) targets.push(raw);
+    }
+  }
+
+  for (const match of cleaned.matchAll(/^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]+>|[^\s]+)/gmu)) {
+    const raw = match[1].trim();
+    if (raw) targets.push(raw);
+  }
+
+  for (const match of cleaned.matchAll(/<(?:a|img|link|source)\b[^>]*?\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/giu)) {
+    const raw = (match[1] ?? match[2] ?? '').trim();
+    if (raw) targets.push(raw);
+  }
+
+  return targets;
 }
 
 function toPosix(path) {

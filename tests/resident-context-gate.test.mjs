@@ -536,3 +536,9 @@ test('CLI emits non-blocking soft warning for cold SKILL.md body and includes de
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('CODEOWNERS explicitly protects both resident-context budget and baseline files', () => {
+  const codeowners = readFileSync(join(REPO_ROOT, '.github', 'CODEOWNERS'), 'utf8');
+  assert.match(codeowners, /^\/config\/resident-context-\*\.json\s+@/mu);
+  assert.match(codeowners, /^\/config\/resident-context\.baseline\.json\s+@/mu);
+});

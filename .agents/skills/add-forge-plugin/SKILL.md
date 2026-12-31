@@ -44,18 +44,18 @@ CI      出包：非密配置写进统一配置文件，密钥加密进 secrets/
 
 - **身份与凭据**：涉及员工身份/会话的功能必须经底座 `forge-iam` 校验，不可用时拒绝；业务凭据经 `ctx.credentials` 保存（[凭据接入指南 §3.4](../../../packages/forge-core-iam/docs/credential-access.md#34-保存业务插件自己的凭据)），禁入日志/视图/错误体。
 - **配置来源**：仅从底座对象读取（见「怎么取」），禁读环境变量、统一配置文件或运行时导入声明文件。
-- **默认启用门槛**：默认关闭、走市场优先；拟在正式 `vX.Y.Z` 默认启用须满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的开箱即用与 UI 零困扰红线。
+- **默认启用门槛**：默认关闭、走市场优先——除了 `cordis.patch.yml` 设 `enabled: false` 外，**必须同步把插件目录名列入 [deploy/build.json](../../../deploy/build.json) 的 `build.disabledExtensions`**（未列入的扩展安装后即默认启用并计入活跃 FinOps 预算）。拟在正式 `vX.Y.Z` 默认启用须满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)。
 - **常驻上下文 FinOps**：注册聊天工具（`ctx.tools.register`）须按[常驻上下文 FinOps 规范](../../../docs/engineering/resident-context-finops-conventions.md)暴露纯导出 `"./resident-context"`（`describeResidentContext()`），配 `test/resident-context.test.mjs` 断言哈希一致与白名单，并在受 `CODEOWNERS` 保护的 `config/resident-context-budget.json` 登记 `packageBudgets`；随包 `SKILL.md` frontmatter 按冷热分层。
-- **前端 UI**：遵循[插件统一 UI 框架规范](../../../docs/design/plugin-ui-framework.md)、[产品 UI 设计规范](../../../docs/design/ui-design-guidelines.md)与 [@heluo/forge-ui 接入指南](../../../packages/forge-ui/README.md)，在[全局 UI 注册表](../../../scripts/lib/ui-registry.mjs)登记唯一槽位 `order`、配对图标与 `cssPrefixes`；跨新会话定位用 `createSessionHandoffStore`（P13），草稿预填用 `writeComposerDraft`（R7 不自动发送），单测接入 `@heluo/forge-ui/testing` 8 项守卫。
+- **前端 UI**：遵循[插件统一 UI 框架规范](../../../docs/design/plugin-ui-framework.md)、[产品 UI 设计规范](../../../docs/design/ui-design-guidelines.md)与 [@heluo/forge-ui 接入指南](../../../packages/forge-ui/README.md)，在[全局 UI 注册表](../../../scripts/lib/ui-registry.mjs)登记唯一槽位 `order`、配对图标与 `cssPrefixes`；跨新会话定位用 `createSessionHandoffStore`（P13），草稿预填用 `writeComposerDraft`（R7 不自动发送），单测接入 `@heluo/forge-ui/testing` 8 项守卫；复合 UI 插件采用 TSX → `@heluo/forge-ui/build` → `lib/client.js` + `check-generated.mjs` 轨道，而 `icon.svg` 须在 `docs/assets/branding/cyber-long/manifest.json` 登记并逐字节一致。
 
 ### 4. 登记表与出包接线
 
 参考[实施方案 §6](../../../docs/plans/2026-12-13-desktop-extensions-single-lane.md#6-新增一个扩展时改哪里)（随包列表现已迁至 `deploy/build.json`，以本文为准）：
 
 1. 在 [enterprise-config.mjs](../../../services/forge-desktop/enterprise-config.mjs) 的 `DESKTOP_EXTENSIONS` 加 `{ role, package, zoneKey }`。`zoneKey: true` 会自动产生 `build.extensionZones.<插件目录名>`，启用区域限定后配置文档必须同时提供 `common.networkZones.dev` 与 `common.networkZones.office`。
-2. 同步两处测试：[build-employee-package.test.mjs](../../../tests/build-employee-package.test.mjs) 整表断言，以及 [employee-package-fixture.mjs](../../../tests/support/employee-package-fixture.mjs) 的 `copyExtensionSources`。
+2. 同步三处：`scripts/lib/forge-dependency-rules.mjs` 的 `existingConsumers`、`tests/forge-enterprise-dependencies.test.mjs` 现役包列表与 [build-employee-package.test.mjs](../../../tests/build-employee-package.test.mjs) 整表断言，以及 [employee-package-fixture.mjs](../../../tests/support/employee-package-fixture.mjs) 的 `copyExtensionSources`。
 3. 仅在需要平台原生库或特殊打包逻辑时改 [stage-desktop-payload.mjs](../../../scripts/stage-desktop-payload.mjs) 或 [build-enterprise-bundle.mjs](../../../scripts/build-enterprise-bundle.mjs)（并在 PR 说明为何扩展点不足）。
-4. 把插件在 `packages/` 下的目录名写进 [deploy/build.json](../../../deploy/build.json) 的 `build.desktopExtensions`。草稿不发布任何插件 tarball。
+4. 把插件在 `packages/` 下的目录名写进 [deploy/build.json](../../../deploy/build.json) 的 `build.desktopExtensions`（默认关闭者同步写入 `build.disabledExtensions`）。草稿不发布任何插件 tarball。
 
 ## 怎么放：声明配置键与管理员录入
 
@@ -103,7 +103,7 @@ export const inject = ['credentials', 'forgeEnterpriseBase'];
 export async function apply(ctx, hostConfig = {}) {
   const base = ctx.forgeEnterpriseBase;
   const row = ctx.fiber?.rawConfig ?? hostConfig; // 必须取 rawConfig，避免 hostConfig 默认值盖掉文件值
-  const config = validate(merge(base?.notice ?? {}, row)).value;
+  const config = validateConfig(mergeConfig(base?.notice ?? {}, row)).value; // 来自插件自建 src/config.mjs
   const zone = ctx.get('forgeEnterpriseBase')?.network?.zone; // 'dev' | 'office' | null
 }
 ```

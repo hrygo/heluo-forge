@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { findForbiddenBrandTerms } from '../scripts/lib/repo-rules.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BRAND_DIR = join(REPO_ROOT, 'docs', 'assets', 'branding', 'cyber-long');
@@ -340,96 +341,16 @@ test('生图规范 prompts.md 与退役归档及新组件族谱同步', () => {
   }
 });
 
-const FORBIDDEN_BRAND_PATTERN = /小芳|xiaofang|小原work|小原办公(?!网)/giu;
-
-function findForbiddenBrandTerms(text) {
-  return [...text.matchAll(FORBIDDEN_BRAND_PATTERN)].map((match) => match[0]);
-}
-
-function collectBrandCheckedFiles(root) {
-  const files = [];
-  const skipDirs = new Set(['node_modules', '.git', 'test', 'tests', 'spec', 'dist', 'build', 'coverage']);
-  const walkText = (dir) => {
-    if (!existsSync(dir)) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (skipDirs.has(entry.name)) continue;
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) walkText(full);
-      else if (
-        entry.isFile()
-        && /\.(?:mjs|cjs|js|ts|tsx|json|md|html|css)$/iu.test(entry.name)
-        && !/\.(?:test|case)\./iu.test(entry.name)
-      ) {
-        files.push(full);
-      }
-    }
-  };
-  const pkgBase = join(root, 'packages');
-  if (existsSync(pkgBase)) {
-    for (const entry of readdirSync(pkgBase, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const pkgDir = join(pkgBase, entry.name);
-      const pkgManifest = join(pkgDir, 'package.json');
-      if (existsSync(pkgManifest)) files.push(pkgManifest);
-      walkText(join(pkgDir, 'src'));
-      walkText(join(pkgDir, 'skills'));
-      const clientJs = join(pkgDir, 'client.js');
-      if (existsSync(clientJs)) files.push(clientJs);
-      const localeDir = join(pkgDir, 'locale');
-      if (existsSync(localeDir)) {
-        for (const lf of readdirSync(localeDir, { withFileTypes: true })) {
-          if (!lf.isFile() || !lf.name.endsWith('.json')) continue;
-          const localePath = join(localeDir, lf.name);
-          files.push(localePath);
-          try {
-            const detailRel = JSON.parse(readFileSync(localePath, 'utf8'))?.meta?.detail;
-            if (typeof detailRel === 'string' && detailRel.trim()) {
-              const detailPath = join(pkgDir, detailRel);
-              if (existsSync(detailPath)) files.push(detailPath);
-            }
-          } catch {
-            // Invalid JSON is reported by plugin-display-metadata.test.mjs.
-          }
-        }
-      }
-    }
-  }
-  const svcBase = join(root, 'services');
-  if (existsSync(svcBase)) {
-    for (const entry of readdirSync(svcBase, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      const svcDir = join(svcBase, entry.name);
-      const svcManifest = join(svcDir, 'package.json');
-      if (existsSync(svcManifest)) files.push(svcManifest);
-      walkText(join(svcDir, 'src'));
-      const entCfg = join(svcDir, 'enterprise-config.mjs');
-      if (existsSync(entCfg)) files.push(entCfg);
-    }
-  }
-  return files.sort();
-}
-
-test('品牌称谓隔离守卫：仅根 README 保持小芳办公，随包源码/清单/技能/语言包/详情页禁用错写与扩散', () => {
+test('品牌称谓隔离守卫：仅根 README 保持小芳办公，禁用变体正反例成立', () => {
   const readmeFirstLine = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8').split(/\r?\n/u, 1)[0];
   assert.equal(readmeFirstLine, '# 小芳办公（XiaoFang Work）');
 
-  const violations = [];
-  for (const file of collectBrandCheckedFiles(REPO_ROOT)) {
-    const hits = findForbiddenBrandTerms(readFileSync(file, 'utf8'));
-    if (hits.length > 0) {
-      violations.push(`${relative(REPO_ROOT, file)}: ${[...new Set(hits)].join(', ')}`);
-    }
-  }
-  assert.deepEqual(violations, []);
-
-  assert.deepEqual(findForbiddenBrandTerms('小芳 小芳办公 XiaoFang xiaofang 小原work 小原Work 小原办公'), [
-    '小芳',
-    '小芳',
-    'XiaoFang',
-    'xiaofang',
-    '小原work',
-    '小原Work',
-    '小原办公',
-  ]);
-  assert.deepEqual(findForbiddenBrandTerms('小原 Work XiaoYuan Work 小原办公网（OA 环境）'), []);
+  assert.deepEqual(
+    findForbiddenBrandTerms('小芳 小芳办公 XiaoFang Xiao Fang xiaofang XiaoYuanWork 小原work 小原Work 小原\u00A0Work 小原办公 小原办公网助手'),
+    ['小芳', '小芳', 'XiaoFang', 'Xiao Fang', 'xiaofang', 'XiaoYuanWork', '小原work', '小原Work', '小原\u00A0Work', '小原办公', '小原办公'],
+  );
+  assert.deepEqual(
+    findForbiddenBrandTerms('小原 Work XiaoYuan Work 小原办公网（OA 环境） XiaoYuanWorkOpenFile.workflow'),
+    [],
+  );
 });

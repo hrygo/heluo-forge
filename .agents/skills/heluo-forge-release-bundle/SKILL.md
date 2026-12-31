@@ -40,7 +40,7 @@ git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}"
 
 ### 核对工作流
 
-确认 `check.yml`（`push` 或同 tag 手动 `workflow_dispatch`）与 `release-bundle` 的 `headBranch`、`headSha` 均等于远端 tag 提交且 `conclusion: success`。逐个核对 `build-employee-bundle`、四个桌面作业、`build-download-site` 与 `verify-draft-assets`（含人工审批节点，见[工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)）。
+确认 `check.yml`（`push` 或同 tag 手动 `workflow_dispatch`）与 `release-bundle` 的 `headBranch`、`headSha` 均等于远端 tag 提交且 `conclusion: success`。逐个核对 `validate-release-note`、`build-employee-bundle`、`run-desktop-runtime-preparation`、四个桌面作业、`build-download-site` 与 `verify-draft-assets`（含人工审批节点，见[工程检查与发布约定](../../../docs/engineering/development-conventions.md#6-检查与-ci)）。
 
 ```sh
 gh run list --repo "$repo" --workflow check.yml --branch "$tag" --commit "$commit" \
@@ -53,9 +53,10 @@ gh run view "$run_id" --repo "$repo" --json workflowName,headBranch,headSha,even
 
 ### 核对草稿与资产
 
-草稿终检由 `scripts/verify-draft-release.mjs` 执行（绑定 Release ID、tag、`draft: true`、`CHANGELOG.md` 严格提取正文摘要、`heluo-forge-release-manifest.json`、四件桌面包及其 `.receipt.json`、Windows blockmap、无插件 tarball、站点 ZIP 与回执、以及核验前后二次快照一致）。本地复跑：
+草稿终检由 `scripts/verify-draft-release.mjs` 执行（绑定 Release ID、tag、`draft: true`、`CHANGELOG.md` 严格提取正文摘要、`heluo-forge-release-manifest.json`、四件桌面包及其 `.receipt.json`、Windows blockmap、无插件 tarball、站点 ZIP 与回执、以及核验前后二次快照一致）。本地复跑前须先切到 tag 对应提交 `$commit`（否则报 `SOURCE_CHECKOUT_MISMATCH`），`$repo`/`$tag`/`$commit`/`$run_id`/`$evidence_dir` 均取自本次发布运行：
 
 ```sh
+git checkout --detach "$commit"
 gh run download "$run_id" --repo "$repo" --name employee-source-receipt --dir "$evidence_dir"
 GH_TOKEN="$(gh auth token)" node scripts/verify-draft-release.mjs \
   --tag "$tag" --commit "$commit" --repo "$repo" \
@@ -65,7 +66,7 @@ GH_TOKEN="$(gh auth token)" node scripts/verify-draft-release.mjs \
 
 有取件权限时在受控临时目录解压站点 ZIP 跑 `sha256sum -c SHA256SUMS`，并在仅验收人员可达的本地静态服务按 `/heluo-forge/` 核对下载页与站点回执（[下载核对步骤](../../../deploy/clients/README.md#部署与回退步骤目标内网待验)）。
 
-**禁止人工改写草稿正文**（否则触发 `RELEASE_NOTES_MISMATCH`）；更新说明须改 `CHANGELOG.md` 并重跑构建。获准修改草稿标题等字段前先保存固定 Release ID 快照并核对 `draft: true` / `published_at: null`，请求显式带 `tag_name` 与 `draft: true`，写完立即以同一 ID 回读对比并重验远端 tag；不符或结果不明时停止后续写入：
+**禁止人工改写草稿正文**（否则触发 `RELEASE_NOTES_MISMATCH`）；更新说明须改 `CHANGELOG.md` 并重跑构建。获准仅修改草稿标题时，先经 `gh api "repos/$repo/releases" --jq '.[] | select(.draft and .tag_name==$t) | .id'` 定位 `$release_id` 并保存快照、核对 `draft: true` / `published_at: null`，请求显式带 `tag_name` 与 `draft: true`（**不要携带 `body`**；若确需按 tag 复写正文，须先用 `node scripts/changelog.mjs extract --tag "$tag" --strict --output "$notes"` 生成 `$notes` 再传 `--field body=@"$notes"`），写完立即以同一 ID 回读对比并重验远端 tag；不符或结果不明时停止后续写入：
 
 ```sh
 git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}"
@@ -73,7 +74,7 @@ gh api "repos/$repo/releases/$release_id" \
   --jq '{id,tag_name,draft,published_at,assets:([.assets[]|{id,name,size,state,digest}]|sort_by(.id))}'
 gh api --method PATCH "repos/$repo/releases/$release_id" \
   --raw-field tag_name="$tag" --field draft=true --raw-field name="$title" \
-  --field body=@"$notes" --jq '{id,tag_name,draft,published_at}'
+  --jq '{id,tag_name,draft,published_at}'
 gh api "repos/$repo/releases/$release_id" \
   --jq '{id,tag_name,draft,published_at,assets:([.assets[]|{id,name,size,state,digest}]|sort_by(.id))}'
 git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}"
@@ -88,7 +89,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 ### 核对覆盖换版与旧版清理
 
 1. 完全退出旧 App 与 Host、停本轮保活任务并确认端口释放（只停确认属于本次验收的进程）。
-2. 覆盖前确认底座及已装研发套件有可核验回滚归档；旧归档在 App 内时按[安装、首启与更新](../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)确认保留路径或先执行 `--prepare-desktop-rollback` 确认返回 `desktop-rollback-prepared`。会移除唯一归档时停止覆盖。
+2. 覆盖前确认底座及已装研发套件有可核验回滚归档；旧归档在 App 内时按[安装、首启与更新](../../../docs/architecture/public-enterprise-bundle.md#43-安装首启与更新)确认保留路径，或先执行 `node scripts/init-enterprise-plugin.mjs --prepare-desktop-rollback --profile heluo-desktop --maintenance --json`（目标机用 `ELECTRON_RUN_AS_NODE=1 <app-bin> <安装器路径> ...`）确认返回 `desktop-rollback-prepared`。会移除唯一归档时停止覆盖。
 3. 替换新制品、完成首启与所需凭据预置，核对账号/设置/数据及 IAM 与模型验收后再清理旧 App。遇 `ROLLBACK_UNAVAILABLE` 或回退未确认时保持目标 Host 停止并保留现场、回执、日志与维护锁。
 
 ### 核对 IAM 登录与 AI 服务
@@ -105,7 +106,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 - **托管 runner 未获取**：`release-runner-recovery` 仅自动重跑单作业 `runner_id == 0` 取消且最多尝试到第 3 次；超限、真实失败、人工取消或多作业异常须人工定位。
 - **`Stage the release configuration` 失败**：`CONFIG_UNREADABLE` 表示缺 Secret `HELUO_RELEASE_CONFIG`；其余错误指向路径（不打印值）。修仓库外文档并 `validate` 后重存 Secret 重跑；若指向 `deploy/build.json`，须修代码并打新 tag。
 - **Post-Fetch `RESIDENT_CONTEXT_EXCEEDED`**：严禁跳过门禁或剔除核心插件；按[常驻上下文 FinOps 门禁设计](../../../docs/design/resident-context-finops-gate.md)压降修复后打修正 tag 重建。
-- **回执仍在 7 天保留期且草稿匹配**：优先 `gh run rerun "$run_id" --repo "$repo" --failed` 复用原员工 ZIP；手工补件须保证源回执、`employeeSource` 与 EXE/blockmap 成对匹配。
+- **回执与制品仍在保留期内且草稿匹配**：`employee-source-receipt` 保留 **7 天**，但 4 个桌面作业依赖的 `desktop-runtime-artifacts` 仅保留 **1 天**；仅在 `desktop-runtime-artifacts` 未过期时优先 `gh run rerun "$run_id" --repo "$repo" --failed` 复用原员工 ZIP（超过 1 天须整轮重跑）；手工补件须保证源回执、`employeeSource` 与 EXE/blockmap 成对匹配。
 - **回执过期/源字节变化**：在原 tag 用更高 `private_build` 触发 `gh workflow run release-bundle.yml --repo "$repo" --ref "$tag" -f private_build="$next_build"`（构建号只升不降）；修源码/工作流须打新 tag，**严禁移动既有 tag**。
 
 小原 AI 助手配置见 [小原企业打包配置](../../../packages/forge-plugin-xiaoyuan/README.md#企业打包)：`deploy/build.json` 列出 `forge-plugin-xiaoyuan` 后，不写区域须齐 9 键，限定单网络须齐 5 键（令牌在 `<net>.secrets.pulsarToken`），仅在员工包带小原时按架构装配 Pulsar SDK；核对四份桌面回执 `xiaoyuanConfigEmbedded` 一致。
@@ -115,7 +116,7 @@ git ls-remote --exit-code "https://github.com/$repo.git" "refs/tags/$tag" "refs/
 - 正式 `vX.Y.Z` 内置默认启用功能须满足开箱即用与 UI 零困扰红线；不达标者严禁默认启用或正式发布。
 - 统一构建只读单 Secret `HELUO_RELEASE_CONFIG`，不读仓库变量或逐键 Secret。随包密钥仅含密文（`0600`）；解密材料随安装器分发，含密钥制品**仅经获准且按收件人授权渠道分发，不上无认证下载站**。
 - 官方 DSH 宿主原样使用，不重签、不公证、不修改官方载荷。
-- 企业地址默认 HTTPS；确需内网 HTTP 须先说明明文风险并获明确确认后才写 `plugin.iam.allowInsecureHttp=true`。桌面更新源独立控制，同理确认后才写 `common.desktop.allowInsecureHttp=true`（不验签时留空 `common.desktop.publicKey`；2026-12-02 负责人已裁决企业内网更新源采用 `http://` 且不验签）。
+- 企业地址默认 HTTPS；确需内网 HTTP 须先说明明文风险并获明确确认后才写 `plugin.iam.allowInsecureHttp=true`。桌面更新源独立控制，同理确认后才写 `common.desktop.allowInsecureHttp=true`（不验签时留空 `common.desktop.publicKey`；当前企业内网更新源按已批准裁决采用 `http://` 且不验签）。
 - 运行期挂载只能在宿主「设置 → 插件」确认；工具输出 `mounted=unknown` 属正常，不得写成挂载证据。
 
 ## 按需材料

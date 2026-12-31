@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,7 @@ import { readBundleEntries } from '../scripts/lib/bundle-archive.mjs';
 import { writeBundleTarball } from '../scripts/lib/bundle-write.mjs';
 import { verifyBundle } from '../scripts/verify-enterprise-bundle.mjs';
 import { auditTarball, checkBundleClosure } from '../scripts/lib/bundle-rules.mjs';
-import { BUILD_TIME_UI_SDK, forgeDependencyErrors } from '../scripts/lib/forge-dependency-rules.mjs';
+import { BUILD_TIME_UI_SDK, forgeDependencyErrors, forgePackageRole } from '../scripts/lib/forge-dependency-rules.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const base = '@heluo/forge-enterprise-bundle';
@@ -114,13 +114,26 @@ test('raw archives cannot opt out or copy a second base, and internal packages c
   assert.throws(() => buildBundle({ entry: BUILD_TIME_UI_SDK, destination: temp(t) }), /build-only.*release root/u);
 });
 
-test('@heluo/forge-ui stays build-time-only with zero runtime coupling', () => {
+test('every active package without dsh still resolves as consumer when dsh is stripped', () => {
+  for (const dir of readdirSync(join(root, 'packages'), { withFileTypes: true })) {
+    if (!dir.isDirectory()) continue;
+    let pkg;
+    try { pkg = JSON.parse(readFileSync(join(root, 'packages', dir.name, 'package.json'), 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (pkg.name === base || pkg.name === BUILD_TIME_UI_SDK || dir.name === historical || internal.includes(dir.name)) continue;
+    assert.equal(forgePackageRole({ name: pkg.name }), 'consumer', `${pkg.name} must remain classified as consumer without dsh`);
+  }
+});
+
+test('@heluo/forge-ui stays build-time-only with zero runtime coupling', (t) => {
   const packed = ['package.json', 'README.md'].map((path) => ({ path }));
   const basePlugin = {
     name: '@heluo/forge-plugin-mail',
     version: exact,
     peerDependencies: { [base]: exact },
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
   };
+  assert.deepEqual(auditTarball({ label: 'ok-tarball', manifest: basePlugin, packed }), []);
   assert.deepEqual(
     forgeDependencyErrors('ok-dev', { ...basePlugin, peerDependencies: { [base]: 'workspace:*' }, devDependencies: { [BUILD_TIME_UI_SDK]: 'workspace:*' } }, { source: true }),
     [],
@@ -130,7 +143,23 @@ test('@heluo/forge-ui stays build-time-only with zero runtime coupling', () => {
     assert.match(auditTarball({ label: `bad-${field}`, manifest: mutated, packed }).join('\n'), /build-time-only SDK/u);
   }
   assert.match(
+    auditTarball({ label: 'bad-alias-npm', manifest: { ...basePlugin, dependencies: { fui: `npm:${BUILD_TIME_UI_SDK}@0.1.0` } }, packed }).join('\n'),
+    /build-time-only SDK/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-alias-file', { ...basePlugin, peerDependencies: { [base]: 'workspace:*' }, devDependencies: { fui: 'file:../forge-ui' } }, { source: true }).join('\n'),
+    /must use "workspace:\*"/u,
+  );
+  assert.match(
     auditTarball({ label: 'bad-bundled', manifest: { ...basePlugin, bundledDependencies: [BUILD_TIME_UI_SDK] }, packed }).join('\n'),
+    /must not be bundled or packed/u,
+  );
+  assert.match(
+    auditTarball({ label: 'bad-bundle-singular', manifest: { ...basePlugin, bundleDependencies: [BUILD_TIME_UI_SDK] }, packed }).join('\n'),
+    /must not be bundled or packed/u,
+  );
+  assert.match(
+    auditTarball({ label: 'bad-bundle-true', manifest: { ...basePlugin, dependencies: { [BUILD_TIME_UI_SDK]: exact }, bundledDependencies: true }, packed }).join('\n'),
     /must not be bundled or packed/u,
   );
   assert.match(
@@ -153,6 +182,49 @@ test('@heluo/forge-ui stays build-time-only with zero runtime coupling', () => {
     forgeDependencyErrors('bad-ui-peer', { name: BUILD_TIME_UI_SDK, peerDependencies: { react: '^19.0.0' } }, { source: true }).join('\n'),
     /must keep zero runtime peerDependencies/u,
   );
+  assert.match(
+    forgeDependencyErrors('bad-ui-optional', { name: BUILD_TIME_UI_SDK, optionalDependencies: { react: '^19.0.0' } }, { source: true }).join('\n'),
+    /must keep zero runtime optionalDependencies/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-ui-bundled', { name: BUILD_TIME_UI_SDK, bundledDependencies: true }, { source: true }).join('\n'),
+    /must not declare bundledDependencies/u,
+  );
+  assert.match(
+    forgeDependencyErrors('bad-ui-dev-downstream', { name: BUILD_TIME_UI_SDK, devDependencies: { '@heluo/forge-plugin-mail': 'workspace:*' } }, { source: true }).join('\n'),
+    /must not depend on downstream/u,
+  );
+  assert.deepEqual(
+    forgeDependencyErrors('ok-base-dev-ui', {
+      name: base,
+      forgeEnterprise: { contractVersion: 1 },
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies: Object.fromEntries(internal.map((name) => [`@heluo/${name}`, 'workspace:*'])),
+      devDependencies: { [BUILD_TIME_UI_SDK]: 'workspace:*' },
+    }, { source: true }),
+    [],
+  );
+
+  // Runtime import guard in Host src/ and compiled lib/client.js
+  const fixture = temp(t);
+  const pkgDir = join(fixture, 'packages', 'forge-plugin-leak');
+  mkdirSync(join(pkgDir, 'src'), { recursive: true });
+  mkdirSync(join(pkgDir, 'lib'), { recursive: true });
+  writeFileSync(join(pkgDir, 'README.md'), '# leak\n');
+  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({
+    name: '@heluo/forge-plugin-leak',
+    version: '0.1.0',
+    engines: { dsh: '>=0.3.0-rc.2' },
+    files: ['src', 'lib', 'README.md'],
+    peerDependencies: { [base]: 'workspace:*' },
+    dsh: { bundle: { patch: './cordis.patch.yml' } },
+  }));
+  writeFileSync(join(pkgDir, 'src', 'index.mjs'), "import { x } from '@heluo/forge-ui/runtime';\nexport { x };\n");
+  writeFileSync(join(pkgDir, 'lib', 'client.js'), "const y = require('@heluo/forge-ui/patterns');\n");
+  const leakErrors = [];
+  checkBundleClosure(fixture, leakErrors);
+  assert.ok(leakErrors.some((e) => e.includes('src/index.mjs') && e.includes(BUILD_TIME_UI_SDK)), leakErrors.join('\n'));
+  assert.ok(leakErrors.some((e) => e.includes('lib/client.js') && e.includes(BUILD_TIME_UI_SDK)), leakErrors.join('\n'));
 });
 
 test('the complete workspace satisfies the dependency contract', () => {

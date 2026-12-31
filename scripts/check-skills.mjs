@@ -11,7 +11,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { collectHeadingSlugs } from './lib/doc-rules.mjs';
+import { collectHeadingSlugs, extractMarkdownLinks } from './lib/doc-rules.mjs';
 import { PERSONAL_PATH, fileLink, isLocalOnlyLink, parseFrontmatter } from './lib/skill-format.mjs';
 
 export { PERSONAL_PATH, fileLink, parseFrontmatter };
@@ -201,6 +201,50 @@ function checkInstructionReferences(root, document, text, errors) {
  * @param {string} root repository root
  * @returns {{errors: string[], counts: {skills: number}}}
  */
+function skillRoutingSection(agentsText) {
+  const match = /^###[ \t]+3\.1\b[^\n]*\n([\s\S]*?)(?=^#{2,3}[ \t]+|$(?![\r\n]))/mu.exec(agentsText);
+  return match ? match[1] : agentsText;
+}
+
+function collectWrongCaseSkillFiles(root, directory, found) {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  const hasExact = entries.some((entry) => entry.isFile() && entry.name === 'SKILL.md');
+  for (const entry of entries) {
+    const full = join(directory, entry.name);
+    if (entry.isFile() && !hasExact && entry.name.toLowerCase() === 'skill.md' && entry.name !== 'SKILL.md') {
+      found.push(relative(root, full).split(sep).join('/'));
+    } else if (entry.isDirectory() && !ignored(root, full)) {
+      collectWrongCaseSkillFiles(root, full, found);
+    }
+  }
+}
+
+export function findUnroutedProjectSkills(root) {
+  const repositoryRoot = resolve(root);
+  const skillsDir = join(repositoryRoot, '.agents', 'skills');
+  const agentsPath = join(repositoryRoot, 'AGENTS.md');
+  if (!existsSync(skillsDir) || !existsSync(agentsPath)) return [];
+
+  const found = [];
+  walk(repositoryRoot, skillsDir, found);
+  const routed = new Set();
+  for (const rawTarget of extractMarkdownLinks(skillRoutingSection(readFileSync(agentsPath, 'utf8')))) {
+    const parsed = fileLink(rawTarget);
+    if (!parsed || !parsed.path) continue;
+    const normalized = parsed.path.replaceAll('\\', '/').replace(/^(?:\.\/)+/u, '');
+    routed.add(normalized);
+  }
+  return found
+    .map((file) => relative(repositoryRoot, file).split(sep).join('/'))
+    .filter((rel) => !routed.has(rel))
+    .sort();
+}
+
 export function checkSkills(root) {
   const repositoryRoot = resolve(root);
   const files = discoverSkills(repositoryRoot);
@@ -209,6 +253,15 @@ export function checkSkills(root) {
   const rootInstructions = join(repositoryRoot, 'AGENTS.md');
   if (existsSync(rootInstructions)) {
     checkInstructionReferences(repositoryRoot, rootInstructions, readFileSync(rootInstructions, 'utf8'), errors);
+    const wrongCase = [];
+    const agentSkills = join(repositoryRoot, '.agents', 'skills');
+    if (existsSync(agentSkills)) collectWrongCaseSkillFiles(repositoryRoot, agentSkills, wrongCase);
+    for (const rel of wrongCase.sort()) {
+      errors.push(`${rel}: skill entrypoint must be named SKILL.md (exact uppercase)`);
+    }
+    for (const rel of findUnroutedProjectSkills(repositoryRoot)) {
+      errors.push(`AGENTS.md: project skill "${rel}" is not routed in AGENTS.md`);
+    }
   }
   for (const file of files) {
     const label = relative(repositoryRoot, file).split(sep).join('/');

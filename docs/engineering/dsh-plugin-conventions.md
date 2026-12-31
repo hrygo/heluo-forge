@@ -198,7 +198,7 @@
 
 反例：将 `meta.detail` 指向包含「目录结构 / 构建与打包 / 自动化验证 / 本地人工调试」的 `README.md`；或在 `DETAIL.zh.md` 中大段描述内部令牌实现、验收日期记录与指向仓库设计文档的失效相对路径。
 
-判据：`tests/plugin-display-metadata.test.mjs` 校验每个含 `locale` 的插件包在 `zh`/`en` 下均随包提供 `meta.detail` 且首行严格匹配 `# ${meta.title}`；评审按本条复核 `meta.detail` 不指向 `README.md`、无越界相对链接且内容简洁面向用户。
+判据：`scripts/lib/bundle-rules.mjs` 与 `tests/plugin-display-metadata.test.mjs` 自动校验每个含 `locale` 的包（含嵌套子路径语言包）在 `zh`/`en` 下键集合对称、随包提供 `meta.detail`（禁止 `README*.md` 与 `..` 穿越）、首行严格匹配 `# ${meta.title}`、无包外相对链接与本机绝对路径且包内相对链接存在并随包打包。
 
 参照：`packages/forge-enterprise-bundle/docs/DETAIL.zh.md`、`packages/forge-enterprise-bundle/docs/DETAIL.md`、`packages/forge-enterprise-bundle/locale/zh.json`、`packages/forge-enterprise-bundle/locale/en.json`、`tests/plugin-display-metadata.test.mjs`。
 
@@ -280,7 +280,7 @@
 - 本规范 P1–P9 由单一参照实现（forge-iam）提炼；第二个插件接入时应逐条对照，并把不成立或需调整的条目回写本文。
 - P1 的锚点制度尚未在含大量内联样式的插件外验证。
 - P4 的注入模型依赖宿主提供可注入入口；未提供时需要写明替代判据。
-- P10 以企业底座（`@heluo/forge-enterprise-bundle`）详情页为参照；存量插件详情页完成收口后，可将禁止指向 `README.md` 与禁止包外越界链接补入 `tests/plugin-display-metadata.test.mjs` 自动守卫。
+- P10 以企业底座（`@heluo/forge-enterprise-bundle`）详情页为参照；禁止指向 `README*.md`、禁止包外越界链接与键对称已由 `scripts/lib/bundle-rules.mjs`（经 `check:repo` / `check:static` 执行）与 `tests/plugin-display-metadata.test.mjs` 强制守卫，无存量豁免。
 - P11 的宿主行为由 IAM、企业底座与小原在锁定 DSH `0.2.2-rc.5` 的隔离 Host 上实测；小原是第一个按它读取命名空间的插件，接入时逐条对照过。之后的插件接入时同样对照。
 
 ## 6. 关联文档

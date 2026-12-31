@@ -7,7 +7,7 @@ description: 在发版切 tag 前聚合 changelog.d/ 全部碎片到 CHANGELOG.m
 
 ## 前置条件
 
-- 仅在发版分支（`release/<版本号>` 或 `chore/release-*`）或带 `release` 标签的发版 PR 中修改 [CHANGELOG.md](../../../CHANGELOG.md)。
+- 仅在发版分支（`release/<版本号>`、`chore/release`、`chore/release/*` 或 `chore/release-*`）或带 `release` 标签的发版 PR 中修改 [CHANGELOG.md](../../../CHANGELOG.md)。
 - **正式 `vX.Y.Z` 红线**：拟切正式标签须先确认随包内置默认启用功能满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)开箱即用与 UI 零困扰红线。
 
 ## 聚合与终检

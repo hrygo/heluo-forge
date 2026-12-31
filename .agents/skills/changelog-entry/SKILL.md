@@ -21,4 +21,4 @@ node scripts/changelog.mjs add \
   --text "<面向用户的中文变更说明（#编号）。>"
 ```
 
-提交前跑 `node --run check:changelog` 与 `pnpm check:pr`（`no-changelog` 豁免时用 `CHANGELOG_PR_LABELS=no-changelog pnpm check`）；创建 PR 后跑 `pnpm pr:check`。
+迭代期单步预检可跑 `node --run check:changelog` 与 `pnpm check:pr`（仅检查本地工作树碎片）；提交前仍须按 [AGENTS.md §0](../../../AGENTS.md#0-工具链与门禁) 跑全量 `pnpm check`（`no-changelog` 豁免时用 `CHANGELOG_PR_LABELS=no-changelog pnpm check`）；创建 PR 后跑 `pnpm pr:check`（远端 PR 模板与状态就绪检查）。

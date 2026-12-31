@@ -7,10 +7,10 @@
 配置键唯一名称为发布配置文档路径（如 `plugin.iam.clientId`），由 `node scripts/env-contract.mjs report` / `template` / `validate <文件>` 维护。非显然部署约束：
 
 1. **IAM Discovery 与显式端点互斥**：配置 Discovery URL 时勿填 `plugin.iam.issuer`（构建拒绝并存）；仅不用 Discovery 时同时填 `issuer`、`authorizationEndpoint`、`tokenEndpoint` 与 `jwksUri`。构建不在 runner 预检 Discovery。
-2. **认证模式必填**：目标部署配 `plugin.iam.authMode=confidential`、`clientAuthMethod`（`client_secret_basic` / `client_secret_post`）与 `clientSecretRef`（`^[a-z][a-z0-9-]*$`）；仅兼容部署显式写 `public` / `none` 且省略引用。机密模式下 `allowInsecureHttp=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
-3. **回调端口与地址**：默认 `0`（系统分配）与 `127.0.0.1`（不接受 `localhost` 或 `[::1]`）。仅 IAM 要求精确匹配固定 URI 时才填 1024–65535；固定端口被占用直接报 `IAM_CALLBACK_PORT_UNAVAILABLE`，不回落随机端口。
-4. **IAM 撤销与刷新**：`plugin.iam.revocationEndpoint` 不带查询参数（默认 `access_token_query` GET 撤销，D1 回执仅证访问令牌撤销，刷新令牌撤销待核验）。授权码换票与刷新复用同一 `tokenEndpoint` 与认证方法。
-5. **IAM 6.0.3 兼容取值**：`plugin.iam.scopes` 显式设（通常 `openid profile`，`offline_access` 可选；缺省时插件含 `offline_access`，见 [IAM 6.0.3 反馈](https://github.com/hrygo/heluo-forge/blob/0c3d62a9150322032dcadf7c869222bfe34e5c93/docs/collaboration/iam-review-feedback.md)）。`plugin.iam.gatewayResource` 留空；`plugin.iam.profileFields` 仅在 IAM 书面确认 claim 后填 `键=claim`（键限 `workNo`/`name`）。
+2. **认证模式必填**：目标部署配 `plugin.iam.authMode=confidential`（机密客户端 V2）、`clientAuthMethod`（`client_secret_basic` / `client_secret_post`）与 `clientSecretRef`（`^[a-z][a-z0-9-]*$`）；仅兼容部署显式写 `public`（公共客户端 V1）/ `none` 且省略引用。机密模式下 `allowInsecureHttp=true` 同时写入 Host 策略 `allowInsecureClientAuthHttp: true`。
+3. **回调端口与地址**：默认 `0`（系统分配），地址允许 `'auto'`、`'127.0.0.1'` 与 `'::1'`（默认 `127.0.0.1`；拒绝 `localhost` 与带方括号的 `[::1]`）。仅 IAM 要求精确匹配固定 URI 时才填 1024–65535；固定端口被占用直接报 `IAM_CALLBACK_PORT_UNAVAILABLE`，不回落随机端口。
+4. **IAM 撤销与刷新**：`plugin.iam.revocationEndpoint` 不带查询参数（默认 `access_token_query` GET 撤销；D1 联调回执仅证访问令牌撤销，刷新令牌撤销待核验）。授权码换票与刷新复用同一 `tokenEndpoint` 与认证方法。
+5. **IAM 6.0.3 兼容取值**：`plugin.iam.scopes` 显式设（通常 `openid profile`，`offline_access` 可选；缺省时插件含 `offline_access`，见 [IAM 6.0.3 反馈](../../../../docs/collaboration/iam-review-feedback.md)）。`plugin.iam.gatewayResource` 留空；`plugin.iam.profileFields` 仅在 IAM 书面确认 claim 后填 `键=claim`（支持 `workNo`、`name`、`email`、`oaAccount`、`department`、`departmentPath` 6 个键；**留空时构建默认自动注入 `workNo=employeeNumber`**）。
 6. **Gitee host**：无发布配置键，写在目标 profile 的研发套件或独立 Gitee 行（仅主机名，可带端口）。
 7. **运行时续期默认值**：`refreshSkewSeconds=60`、`httpTimeoutMs=10000`。后台续期以较早已知到期点为准，提前 10 分钟（上限为排程剩余时间一半）。
 

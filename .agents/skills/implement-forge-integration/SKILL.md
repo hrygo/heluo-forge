@@ -20,6 +20,6 @@ description: 实现 Heluo Forge 的 DSH 插件或桌面宿主集成。用于变�
 - 涉底座/扩展依赖时用隔离 Host 观察同 profile 装载、就绪及底座/会话不可用时的拒绝路径（[隔离 Host 回归](../../../tests/forge-enterprise-host.test.mjs) · [包体闭包](../../../docs/engineering/development-conventions.md#51-包体闭包检查)）。
 - 按 [缺陷修复与防回归](../../../AGENTS.md#41-缺陷修复与防回归) 与 [验证流程](../../../AGENTS.md#71-阶梯式验证流程) 执行回归；涉及随包运行时、首启或系统交互时按 [verify-app-regressions](../verify-app-regressions/SKILL.md) 补成品实测。
 - 默认启用或用户可见 UI 变更提交前须自检满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)开箱即用与 UI 零困扰红线。
-- 工具/技能变更同步跑对应包 `test/resident-context.test.mjs`、`tests/resident-context-golden.test.mjs` 与全量 `pnpm run check:context`（改 `config/resident-context-*.json` 须经 `CODEOWNERS` 审批）。
-- 改动 `packages/forge-ui` 时同步重编下游插件 `lib/client.js`，并跑 `node --run check:mail`、`node --run check:meeting`、`node --run check:skills-manager`、`node --test packages/forge-ui/test/*.test.mjs tests/ui-registry.test.mjs` 及受影响插件 `test/design-tokens.test.mjs`。
+- 工具/技能变更同步跑对应包 `test/resident-context.test.mjs`、`tests/resident-context-golden.test.mjs` 与全量 `pnpm run check:context`（改 `config/resident-context-budget.json` 或 `config/resident-context.baseline.json` 须经 `CODEOWNERS` 审批）。
+- 改动 `packages/forge-ui` 时先重编静态内联下游 `lib/client.js`（`node packages/forge-plugin-mail/scripts/build.mjs`、`node packages/forge-plugin-meeting/scripts/build.mjs`），再跑 `node --run check:mail`、`node --run check:meeting`、TypeScript/生成物检查 `node --run check:skills-manager`（`forge-plugin-skills-manager` 仅测试引入 `@heluo/forge-ui/testing`，非内联下游）、`node --test packages/forge-ui/test/*.test.mjs tests/ui-registry.test.mjs` 及受影响插件的设计令牌单测（如 `packages/forge-plugin-mail/test/unit/design-tokens.test.mjs`）。
 - 用户或运维可见变更按 [changelog-entry](../changelog-entry/SKILL.md) 写 `changelog.d/` 碎片。
