@@ -250,6 +250,14 @@ export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIs
     where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')";
     params.push(pattern, pattern, pattern);
   }
+  const totalRow = db.prepare(
+    `SELECT COUNT(*) AS count
+     FROM mail_message m
+     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+     WHERE ${where}`,
+  ).get(...params);
+  const totalMatching = Number(totalRow?.count ?? 0);
+
   const rows = db.prepare(
     `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
             m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
@@ -292,6 +300,7 @@ export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIs
     },
     briefingHeadline,
     relayBanner,
+    totalMatching,
     // Strictly pure metadata items: NEVER include snippet, body_text, or body_html (ABS-05).
     items: rows.map((r) => {
       const latestOut = r.threadId ? latestOutboundByThread.get(r.threadId) : null;

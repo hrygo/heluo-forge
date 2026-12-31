@@ -1,12 +1,12 @@
 import * as React from 'react';
 import {
-  IconAlertTriangle,
   IconBriefing,
   IconCard,
   IconCheckCircle,
   IconMail,
   IconPaperclip,
   IconSearch,
+  IconShieldCheck,
   IconSunFocus,
 } from './icons.tsx';
 import { MailAuthOnboardingCard, type MailAuthOnboardingMeta } from './MailAuthOnboardingCard.tsx';
@@ -469,7 +469,7 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
         {meta.replied === true ? ' · 已回复' : ''}
         {Number(meta.attachmentCount ?? 0) > 0 ? ` · 附件 ${Number(meta.attachmentCount)}` : ''}
         {meta.recallStatus ? ` · ${RECALL_STATUS_LABEL[String(meta.recallStatus)] ?? '撤回处理中'}` : ''}
-        {meta.snippetOnly === true ? ' · 仅摘要（未水合全文）' : ''}
+        {meta.snippetOnly === true ? ' · 仅摘要（暂未加载全文）' : ''}
         {meta.truncated ? ' · 正文已按安全预算截断' : ''}
       </p>
       {briefingInsight?.summary || briefingInsight?.risk ? (
@@ -526,6 +526,53 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
   );
 }
 
+function MailDlpConfirmCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
+  const [dismissed, setDismissed] = React.useState(false);
+  if (dismissed) return null;
+  const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
+  const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
+  const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
+  return (
+    <div className="fmail-chat-card" data-tone="warn" data-testid="fmail-dlp-confirm-card">
+      <div className="fmail-chat-card-head">
+        <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
+          <IconShieldCheck size={14} />
+          <span>敏感内容交接确认</span>
+        </h4>
+        <span className="fmail-auth-pill" data-tone="warn">需人工二次确认</span>
+      </div>
+      {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
+      <p className="fmail-chat-card-note">
+        {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认；确认后仅将脱敏摘要填入草稿箱，绝不会自动发送邮件。')}
+      </p>
+      <div className="fmail-chat-card-actions">
+        <button
+          type="button"
+          className="fmail-chat-btn"
+          onClick={() => setDismissed(true)}
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          className="fmail-chat-btn"
+          data-variant="primary"
+          onClick={() => {
+            if (messageId) {
+              store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
+            } else {
+              store.requestNavigation?.({ view: 'mail' });
+            }
+            store.openMailPanel?.();
+          }}
+        >
+          打开工作台确认
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export interface MailToolViewCardProps {
   store: MailSharedStore;
   block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> };
@@ -556,41 +603,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   };
 
   if (meta.kind === 'mail-dlp-confirm') {
-    const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
-    const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
-    const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
-    return (
-      <div className="fmail-chat-card" data-testid="fmail-dlp-confirm-card">
-        <div className="fmail-chat-card-head">
-          <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
-            <IconAlertTriangle size={14} />
-            <span>敏感内容待确认</span>
-          </h4>
-          <span className="fmail-auth-pill" data-tone="warn">需人工确认</span>
-        </div>
-        {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
-        <p className="fmail-chat-card-note">
-          {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认后再继续交接。')}
-        </p>
-        <div className="fmail-chat-card-actions">
-          <button
-            type="button"
-            className="fmail-chat-btn"
-            data-variant="primary"
-            onClick={() => {
-              if (messageId) {
-                store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
-              } else {
-                store.requestNavigation?.({ view: 'mail' });
-              }
-              store.openMailPanel?.();
-            }}
-          >
-            打开工作台确认
-          </button>
-        </div>
-      </div>
-    );
+    return <MailDlpConfirmCard store={store} meta={meta} />;
   }
 
   if (meta.kind === 'mail-error') {
@@ -657,6 +670,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
             <button
               type="button"
               className="fmail-chat-pill-btn"
+              data-tone="warn"
               onClick={() => {
                 store.requestNavigation?.({ view: 'today', todaySubTab: 'waiting' });
                 store.openMailPanel?.();
@@ -671,6 +685,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   }
 
   if (meta.kind === 'mail-search') {
+    const canWrite = resolveMailAccess(store.getSnapshot()).isConnected;
     const mailItems = Array.isArray(meta.items) ? meta.items as Array<Record<string, unknown>> : [];
     const todoItems = Array.isArray(meta.todoItems) ? meta.todoItems as Array<Record<string, unknown>> : [];
     const knowledgeItems = Array.isArray(meta.knowledgeItems) ? meta.knowledgeItems as Array<Record<string, unknown>> : [];
@@ -733,13 +748,18 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   className="fmail-chat-row-btn"
                   onClick={() => navigateMail(item as { id?: string; folderId?: string })}
                 >
-                  <span className="fmail-chat-row-title">{String(item.subject ?? '（无主题）')}</span>
+                  <span className="fmail-chat-row-title">
+                    {String(item.subject ?? '（无主题）')}
+                    {item.sender ? ` · ${String(item.sender)}` : ''}
+                  </span>
                   <span>{formatPriorityLabel(typeof item.priority === 'string' ? item.priority : undefined)}</span>
                 </button>
                 {item.id ? (
                   <button
                     type="button"
                     className="fmail-chat-btn"
+                    disabled={!canWrite}
+                    title={!canWrite ? '重新验证邮箱后可用' : undefined}
                     onClick={() => openRightPaneOrFallback(store, 'reply', String(item.id), typeof item.folderId === 'string' ? item.folderId : undefined)}
                   >
                     起草回复
@@ -757,7 +777,10 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   type="button"
                   className="fmail-chat-row-btn"
                   onClick={() => {
-                    store.requestNavigation?.({ view: 'todos' });
+                    store.requestNavigation?.({
+                      view: 'todos',
+                      ...(item.id ? { todoId: String(item.id) } : {}),
+                    });
                     store.openMailPanel?.();
                   }}
                 >
@@ -776,7 +799,10 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   type="button"
                   className="fmail-chat-row-btn"
                   onClick={() => {
-                    store.requestNavigation?.({ view: 'knowledge' });
+                    store.requestNavigation?.({
+                      view: 'knowledge',
+                      ...(card.id ? { cardId: String(card.id) } : {}),
+                    });
                     store.openMailPanel?.();
                   }}
                 >
@@ -792,6 +818,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   }
 
   if (meta.kind === 'mail-today') {
+    const canWrite = resolveMailAccess(store.getSnapshot()).isConnected;
     const items = Array.isArray(meta.items) ? meta.items as Array<Record<string, unknown>> : [];
     const viewCounts = (meta.viewCounts && typeof meta.viewCounts === 'object')
       ? meta.viewCounts as Record<string, unknown>
@@ -845,6 +872,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
               <button
                 type="button"
                 className="fmail-chat-pill-btn"
+                data-tone="warn"
                 onClick={() => {
                   store.requestNavigation?.({ view: 'today', todaySubTab: 'waiting' });
                   store.openMailPanel?.();
@@ -877,6 +905,7 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                 >
                   <span className="fmail-chat-row-title">
                     {String(item.subject ?? '（无主题）')}
+                    {item.sender ? ` · ${String(item.sender)}` : ''}
                     {item.replied === true ? ' · 已回复' : ''}
                   </span>
                   <span>{formatPriorityLabel(typeof item.priority === 'string' ? item.priority : undefined)}</span>
@@ -885,6 +914,8 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   <button
                     type="button"
                     className="fmail-chat-btn"
+                    disabled={!canWrite}
+                    title={!canWrite ? '重新验证邮箱后可用' : undefined}
                     onClick={() => openRightPaneOrFallback(store, 'reply', String(item.id), typeof item.folderId === 'string' ? item.folderId : undefined)}
                   >
                     起草回复
@@ -951,14 +982,24 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
           <ul className="fmail-chat-list" role="list">
             {items.map((item, idx) => (
               <li key={String(item.id ?? idx)} className="fmail-chat-row-item">
-                <div className="fmail-chat-row-btn">
+                <button
+                  type="button"
+                  className="fmail-chat-row-btn"
+                  onClick={() => {
+                    store.requestNavigation?.({
+                      view: 'todos',
+                      ...(item.id ? { todoId: String(item.id) } : {}),
+                    });
+                    store.openMailPanel?.();
+                  }}
+                >
                   <span className="fmail-chat-row-title">
                     {String(item.title ?? '')}
                     {item.lifecycleBucket ? ` · ${BUCKET_LABEL[String(item.lifecycleBucket)] ?? String(item.lifecycleBucket)}` : ''}
                     {item.waitingOn ? `（等待 ${String(item.waitingOn)}）` : ''}
                   </span>
                   <span>{String(item.dueDate ?? TODO_PRIORITY_LABEL[String(item.priority ?? '')] ?? '')}</span>
-                </div>
+                </button>
                 {item.messageId ? (
                   <button
                     type="button"
@@ -1007,7 +1048,10 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
                   type="button"
                   className="fmail-chat-row-btn"
                   onClick={() => {
-                    store.requestNavigation?.({ view: 'knowledge' });
+                    store.requestNavigation?.({
+                      view: 'knowledge',
+                      ...(card.id ? { cardId: String(card.id) } : {}),
+                    });
                     store.openMailPanel?.();
                   }}
                 >

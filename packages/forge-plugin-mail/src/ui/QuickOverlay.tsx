@@ -329,28 +329,10 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     setActionNote('当前无法访问剪贴板，请选中下方文本手动复制');
   }, []);
 
-  const runQuickPrompt = React.useCallback(async (card: (typeof QUICK_PROMPTS)[number]) => {
+  const handoffItem = React.useCallback(async (target: QuickSummaryItem) => {
     setActionNote('');
     setActionTarget(null);
     setHandoffDraftText('');
-    if (card.kind === 'prompt') {
-      const outcome = await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable';
-      setActionNote(
-        outcome === 'draft'
-          ? '已填入主对话输入框，确认后发送'
-          : outcome === 'clipboard'
-            ? '已复制提问到剪贴板，可点击下方按钮前往主对话粘贴'
-            : '当前未能直接填入主对话输入框，请复制下方内容后前往主对话提问',
-      );
-      if (outcome !== 'draft') setHandoffDraftText(card.prompt);
-      if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
-      return;
-    }
-    const target = visibleItems[selectedIndex];
-    if (!target) {
-      setActionNote('请先选择一封邮件后再执行安全交接');
-      return;
-    }
     const res = await store.apiFetch<{ prompt: string }>(
       `/messages/${encodeURIComponent(target.id)}/handoff-draft`,
       {
@@ -392,7 +374,43 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     } else {
       setActionNote('安全交接失败或策略不可用，请前往工作台处理');
     }
-  }, [pinned, selectedIndex, store, visibleItems]);
+  }, [pinned, store]);
+
+  const runQuickPrompt = React.useCallback(async (card: (typeof QUICK_PROMPTS)[number]) => {
+    setActionNote('');
+    setActionTarget(null);
+    setHandoffDraftText('');
+    if (card.kind === 'prompt') {
+      const outcome = await store.handoffToChatDraft?.(card.prompt) ?? 'unavailable';
+      setActionNote(
+        outcome === 'draft'
+          ? '已填入主对话输入框，确认后发送'
+          : outcome === 'clipboard'
+            ? '已复制提问到剪贴板，可点击下方按钮前往主对话粘贴'
+            : '当前未能直接填入主对话输入框，请复制下方内容后前往主对话提问',
+      );
+      if (outcome !== 'draft') setHandoffDraftText(card.prompt);
+      if (outcome === 'draft' && !pinned) store.setQuickOverlayOpen?.(false);
+      return;
+    }
+    const target = visibleItems[selectedIndex];
+    if (!target) {
+      setActionNote('请先选择一封邮件后再执行安全交接');
+      return;
+    }
+    await handoffItem(target);
+  }, [handoffItem, pinned, selectedIndex, store, visibleItems]);
+
+  const togglePinned = React.useCallback(() => {
+    setPinned((prev) => {
+      const next = !prev;
+      if (next) {
+        setQuery('');
+        setDebouncedQuery('');
+      }
+      return next;
+    });
+  }, []);
 
   // Expanded-only scoped keydown handler (zero permanent global hotkey).
   React.useEffect(() => {
@@ -401,7 +419,16 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       if (event.isComposing || event.keyCode === 229) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') return;
       const insideCard = Boolean(cardRef.current && event.target && typeof cardRef.current.contains === 'function' && cardRef.current.contains(event.target as Node));
+      if (pinned && !insideCard) return;
       if (!insideCard && isEditableTarget(event.target)) return;
+
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        store.requestNavigation?.({ view: 'mail', openGlobalSearch: true });
+        store.openMailPanel?.();
+        if (!pinned) store.setQuickOverlayOpen?.(false);
+        return;
+      }
 
       if (event.key === 'Escape') {
         if (query.trim() !== '') {
@@ -409,7 +436,6 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
           setQuery('');
           return;
         }
-        if (pinned && !insideCard) return;
         event.preventDefault();
         store.setQuickOverlayOpen?.(false);
         return;
@@ -433,7 +459,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         }
         return;
       }
-      if ((event.key === '/' && !isEditableTarget(event.target)) || ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'f' && insideCard)) {
+      if (!pinned && ((event.key === '/' && !isEditableTarget(event.target)) || ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'f' && insideCard))) {
         event.preventDefault();
         searchRef.current?.focus();
         return;
@@ -448,9 +474,10 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
         setSelectedIndex((prev) => (prev - 1 + visibleItems.length) % visibleItems.length);
         return;
       }
-      if (event.key === 'Enter' && visibleItems[selectedIndex] && insideCard && event.target !== searchRef.current) {
+      if (event.key === 'Enter' && visibleItems[selectedIndex] && insideCard) {
+        const isSearchTarget = event.target === searchRef.current;
         const tag = (event.target as { tagName?: string } | null)?.tagName?.toUpperCase() ?? '';
-        if (tag === 'BUTTON' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || tag === 'A') return;
+        if (!isSearchTarget && (tag === 'BUTTON' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || tag === 'A')) return;
         event.preventDefault();
         openItem(visibleItems[selectedIndex]);
         return;
@@ -460,11 +487,11 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       const lower = event.key.toLowerCase();
       if (lower === 'p') {
         event.preventDefault();
-        setPinned((prev) => !prev);
+        togglePinned();
       } else if (lower === 'r') {
         event.preventDefault();
         void loadSummary(debouncedQuery);
-      } else if (isConnected && ['1', '2', '3', '4', '5'].includes(event.key)) {
+      } else if (!pinned && isConnected && ['1', '2', '3', '4', '5'].includes(event.key)) {
         const card = QUICK_PROMPTS[Number(event.key) - 1];
         if (card) {
           event.preventDefault();
@@ -489,18 +516,18 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [debouncedQuery, isConnected, loadSummary, openItem, pinned, query, runQuickPrompt, selectedIndex, store, triggerDockAction, visible, visibleItems]);
+  }, [debouncedQuery, isConnected, loadSummary, openItem, pinned, query, runQuickPrompt, selectedIndex, store, togglePinned, triggerDockAction, visible, visibleItems]);
 
   if (!presence.mounted) return null;
 
   const isMinimal = layout.tier === 'minimal';
-  const showMailZone = !isMinimal || minimalTab === 'mail';
+  const showMailZone = !isMinimal || pinned || minimalTab === 'mail';
   const showPromptZone = !isMinimal || minimalTab === 'prompts';
   const unreadClean = summary?.counts.inboxUnread ?? summary?.counts.unreadClean ?? 0;
   const activeDrafts = summary?.counts.activeDrafts ?? 0;
   const priorityUnread = summary?.counts.priorityUnread ?? 0;
   const outstandingCommitments = summary?.counts.outstandingCommitments ?? 0;
-  const totalAvailableItems = summary?.items?.length ?? 0;
+  const totalAvailableItems = summary?.totalMatching ?? summary?.items?.length ?? 0;
   const cardStyle: React.CSSProperties = pinned
     ? { maxHeight: `${layout.maxHeight}px` }
     : (anchorPos
@@ -570,7 +597,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
               aria-pressed={pinned}
               aria-label={pinned ? '取消固定速览' : '固定速览'}
               title={pinned ? '已固定右侧（P 取消）' : '固定右侧（P）'}
-              onClick={() => setPinned((prev) => !prev)}
+              onClick={togglePinned}
             >
               <IconPin size={13} />
               <span>{pinned ? '取消固定' : '固定'}</span>
@@ -637,7 +664,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
               </div>
             ) : null}
 
-            {isMinimal ? (
+            {isMinimal && !pinned ? (
               <div className="fmail-quick-minimal-tabs" role="tablist" aria-label="紧凑模式视图切换">
                 <button
                   type="button"
@@ -665,43 +692,42 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
             {/* Zone 2A: briefingHeadline + filter/search + metadata-only email list */}
             {showMailZone ? (
               <div className="fmail-quick-zone-mail">
-                {pinned ? (
-                  <div className="fmail-quick-filter-bar" role="tablist" aria-label="速览筛选">
-                    <div className="fmail-quick-filter-pills">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={filterMode === 'all'}
-                        className="fmail-quick-filter-pill"
-                        data-active={filterMode === 'all' ? 'true' : 'false'}
-                        onClick={() => setFilterMode('all')}
-                      >
-                        全部
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={filterMode === 'unread'}
-                        className="fmail-quick-filter-pill"
-                        data-active={filterMode === 'unread' ? 'true' : 'false'}
-                        onClick={() => setFilterMode('unread')}
-                      >
-                        未读{unreadClean > 0 ? ` ${unreadClean}` : ''}
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={filterMode === 'urgent'}
-                        className="fmail-quick-filter-pill"
-                        data-active={filterMode === 'urgent' ? 'true' : 'false'}
-                        onClick={() => setFilterMode('urgent')}
-                      >
-                        紧急
-                      </button>
-                    </div>
-                    <span className="fmail-quick-sync-note">与工作台同步</span>
+                <div className="fmail-quick-filter-bar" role="tablist" aria-label="速览筛选">
+                  <div className="fmail-quick-filter-pills">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'all'}
+                      className="fmail-quick-filter-pill"
+                      data-active={filterMode === 'all' ? 'true' : 'false'}
+                      onClick={() => setFilterMode('all')}
+                    >
+                      全部
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'unread'}
+                      className="fmail-quick-filter-pill"
+                      data-active={filterMode === 'unread' ? 'true' : 'false'}
+                      onClick={() => setFilterMode('unread')}
+                    >
+                      未读{unreadClean > 0 ? ` ${unreadClean}` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={filterMode === 'urgent'}
+                      className="fmail-quick-filter-pill"
+                      data-active={filterMode === 'urgent' ? 'true' : 'false'}
+                      onClick={() => setFilterMode('urgent')}
+                    >
+                      紧急
+                    </button>
                   </div>
-                ) : (
+                  {pinned ? <span className="fmail-quick-sync-note">与工作台同步</span> : null}
+                </div>
+                {!pinned ? (
                   <>
                     {summary?.briefingHeadline ? (
                       <div className="fmail-quick-headline" data-testid="fmail-quick-headline">
@@ -730,10 +756,12 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                         maxLength={64}
                         onChange={(event) => setQuery(event.target.value)}
                       />
-                      <kbd className="fmail-quick-kbd fmail-quick-search-kbd">⇧⌘F</kbd>
+                      {query.trim().length === 0 ? (
+                        <kbd className="fmail-quick-kbd fmail-quick-search-kbd">⇧⌘F</kbd>
+                      ) : null}
                     </div>
                   </>
-                )}
+                ) : null}
 
                 {errorText ? (
                   <div className="fmail-quick-empty" role="alert">{errorText}</div>
@@ -748,7 +776,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                         ? `致：${item.toSummary || '收件人'}`
                         : (item.from.name || item.from.email || '未知发件人');
                       return (
-                        <li key={item.id}>
+                        <li key={item.id} className="fmail-quick-item-row">
                           <button
                             type="button"
                             className="fmail-quick-item"
@@ -783,6 +811,20 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                               </span>
                             </span>
                           </button>
+                          {isConnected ? (
+                            <button
+                              type="button"
+                              className="fmail-quick-item-handoff"
+                              aria-label="交给小原"
+                              title="交给小原"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void handoffItem(item);
+                              }}
+                            >
+                              ✦
+                            </button>
+                          ) : null}
                         </li>
                       );
                     })}

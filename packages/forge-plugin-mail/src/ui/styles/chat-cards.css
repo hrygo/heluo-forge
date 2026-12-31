@@ -231,20 +231,38 @@
   min-width: 0;
 }
 
+.fmail-chat-card[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
+}
+
+.fmail-chat-card[data-tone="warn"] .fmail-chat-card-head {
+  margin: -12px -14px 2px;
+  padding: 10px 14px;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 24%, transparent);
+  border-radius: var(--dsw-radius-lg) var(--dsw-radius-lg) 0 0;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
+}
+
 .fmail-chat-pill-btn {
   display: inline-flex;
   align-items: center;
   height: 20px;
   padding: 0 8px;
-  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, transparent);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: 999px;
   corner-shape: round;
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
-  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-xxxs-strong-11);
   font-weight: 500;
   cursor: pointer;
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
+}
+
+.fmail-chat-pill-btn[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
 }
 
 .fmail-chat-pill-btn:active:not(:disabled) {

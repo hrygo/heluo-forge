@@ -112,6 +112,7 @@ export interface QuickSummarySnapshot {
   };
   briefingHeadline?: string;
   relayBanner: RelayBannerSnapshot | null;
+  totalMatching?: number;
   items: QuickSummaryItem[];
 }
 

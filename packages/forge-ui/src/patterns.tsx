@@ -38,8 +38,14 @@ export function UnifiedBannerSlot(props: {
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [queueOpen]);
-  if (!props.items.length) return null;
-  const sorted = [...props.items].sort((a, b) => BANNER_PRIORITY[a.level] - BANNER_PRIORITY[b.level]);
+  const sorted = props.items.length > 0
+    ? [...props.items].sort((a, b) => BANNER_PRIORITY[a.level] - BANNER_PRIORITY[b.level])
+    : [];
+  const topBannerId = sorted[0]?.id ?? null;
+  React.useEffect(() => {
+    setIndex(0);
+  }, [topBannerId]);
+  if (!sorted.length) return null;
   const safeIndex = index < sorted.length ? index : 0;
   const active = sorted[safeIndex];
   const remaining = sorted.length - 1;

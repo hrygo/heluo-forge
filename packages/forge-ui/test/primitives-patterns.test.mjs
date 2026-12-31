@@ -232,3 +232,17 @@ test('every .fui-* class emitted by primitives, runtime, and patterns is styled 
   const unstyled = [...emittedClasses].filter((cls) => !patternsCss.includes(`.${cls}`)).sort();
   assert.deepEqual(unstyled, [], `unstyled .fui-* classes missing from patterns.css: ${unstyled.join(', ')}`);
 });
+
+test('UnifiedBannerSlot resets manual queue selection back to index 0 when a higher-priority banner arrives', () => {
+  const src = readFileSync(join(PKG_ROOT, 'src/patterns.tsx'), 'utf8');
+  assert.match(src, /const topBannerId = sorted\[0\]\?\.id \?\? null;/);
+  assert.match(src, /React\.useEffect\(\(\) => \{\s*setIndex\(0\);\s*\}, \[topBannerId\]\);/);
+  const html = renderToHtml(React.createElement(Patterns.UnifiedBannerSlot, {
+    items: [
+      { id: 'b_p2', level: 'p2', message: '二级失败' },
+      { id: 'b_p1', level: 'p1', message: '一级阻断抢占' },
+    ],
+  }));
+  assert.ok(html.includes('一级阻断抢占'));
+  assert.ok(html.includes('data-level="p1"'));
+});

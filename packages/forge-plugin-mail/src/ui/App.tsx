@@ -2225,14 +2225,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         </span>
       ),
       action: (
-        <>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
-            重新检测
-          </button>
-          <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => setLegacyBannerDismissed(true)}>
-            关闭
-          </button>
-        </>
+        <button type="button" className="fmail-btn fmail-btn-compact" onClick={() => void store.refreshBootstrap()}>
+          重新检测
+        </button>
       ),
       dismissible: true,
     });

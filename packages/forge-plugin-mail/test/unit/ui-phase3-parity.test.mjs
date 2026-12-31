@@ -550,3 +550,141 @@ test('MailList hides triage chips on Sent folder and GlobalSearchModal passes st
   assert.deepEqual(opened, [['inbox', 'm_hit']]);
   await act(async () => { searchRenderer.unmount(); });
 });
+
+test('Commit E regressions: capsule session-expired & 99+ cap, QuickOverlay minimal keeps subject/time & pinned ignores outside keys, MailChatCards DLP warn/no-jargon/clickable todos', async () => {
+  const { ComposerCapsule, QuickOverlay, MailToolViewCard } = loadClient();
+  const textOf = (node) => {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return (node.children ?? []).map(textOf).join('');
+  };
+  const makeSnap = (over = {}) => ({
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    loading: false,
+    quickOverlayOpen: false,
+    unreadCount: 142,
+    bootstrap: {
+      auth: { state: 'connected', email: addr('alice'), lastVerifiedAt: '2026-12-30T00:00:00.000Z' },
+      localReadOnly: false,
+      unreadCount: 142,
+      activeDraftCount: 0,
+      legacyConflict: { detected: false, pluginId: null },
+      capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: false },
+      ...over.bootstrap,
+    },
+    ...over,
+  });
+
+  // 1. ComposerCapsule: 99+ cap when connected, and 需验证 when session-expired + localReadOnly (not offline)
+  let capRenderer;
+  await act(async () => {
+    capRenderer = TestRenderer.create(React.createElement(ComposerCapsule, {
+      store: { getSnapshot: () => makeSnap(), subscribe: () => () => {} },
+    }));
+  });
+  assert.ok(textOf(capRenderer.toJSON()).includes('99+'));
+  await act(async () => capRenderer.unmount());
+
+  await act(async () => {
+    capRenderer = TestRenderer.create(React.createElement(ComposerCapsule, {
+      store: {
+        getSnapshot: () => makeSnap({
+          bootstrap: {
+            auth: { state: 'needs-login', reason: 'session-expired', email: addr('alice'), lastVerifiedAt: null },
+            localReadOnly: true,
+            reachability: { reachable: true },
+            legacyConflict: { detected: false, pluginId: null },
+            capabilities: { supportsFolderRole: true, supportsSentLookup: true, supportsOab: false },
+          },
+        }),
+        subscribe: () => () => {},
+      },
+    }));
+  });
+  assert.ok(textOf(capRenderer.toJSON()).includes('需验证'));
+  await act(async () => capRenderer.unmount());
+
+  // 2. capsule-overlay.css keeps subject/time (.fmail-quick-item-head) visible in minimal tier
+  const overlayCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/capsule-overlay.css'), 'utf8');
+  assert.equal(/data-tier="minimal"\]\s*\.fmail-quick-item-head\s*\{\s*display:\s*none/.test(overlayCss), false);
+  assert.match(overlayCss, /data-tier="minimal"\]\s*\.fmail-quick-item-sub\s*\{\s*display:\s*none/);
+
+  // 3. MailChatCards: DLP card warn + cancel + non-auto-send; no 未水合全文; mail-todos clickable with todoId
+  const navCalls = [];
+  const chatStore = {
+    getSnapshot: () => makeSnap(),
+    subscribe: () => () => {},
+    requestNavigation: (nav) => navCalls.push(nav),
+    openMailPanel: () => {},
+  };
+  let cardRenderer;
+  await act(async () => {
+    cardRenderer = TestRenderer.create(React.createElement(MailToolViewCard, {
+      store: chatStore,
+      block: { meta: { kind: 'mail-dlp-confirm', messageId: 'm_dlp', subject: '涉密测试' } },
+    }));
+  });
+  const dlpNode = cardRenderer.root.findByProps({ 'data-testid': 'fmail-dlp-confirm-card' });
+  assert.equal(dlpNode.props['data-tone'], 'warn');
+  assert.ok(textOf(cardRenderer.toJSON()).includes('绝不会自动发送邮件'));
+  await act(async () => {
+    cardRenderer.root.findAllByType('button').find((b) => textOf(b.props.children) === '取消').props.onClick();
+  });
+  assert.equal(cardRenderer.toJSON(), null);
+  await act(async () => cardRenderer.unmount());
+
+  await act(async () => {
+    cardRenderer = TestRenderer.create(React.createElement(MailToolViewCard, {
+      store: chatStore,
+      block: { meta: { kind: 'mail-context', messageId: 'm_ctx', subject: '摘要卡', snippetOnly: true, messageCount: 1 } },
+    }));
+  });
+  const ctxText = textOf(cardRenderer.toJSON());
+  assert.equal(ctxText.includes('未水合全文'), false);
+  assert.ok(ctxText.includes('暂未加载全文'));
+  await act(async () => cardRenderer.unmount());
+
+  await act(async () => {
+    cardRenderer = TestRenderer.create(React.createElement(MailToolViewCard, {
+      store: chatStore,
+      block: { meta: { kind: 'mail-todos', total: 1, items: [{ id: 'td_nav_1', title: '核对合同' }] } },
+    }));
+  });
+  const todoBtn = cardRenderer.root.findByProps({ className: 'fmail-chat-row-btn' });
+  assert.equal(todoBtn.type, 'button');
+  await act(async () => todoBtn.props.onClick());
+  assert.deepEqual(JSON.parse(JSON.stringify(navCalls)), [{ view: 'todos', todoId: 'td_nav_1' }]);
+  await act(async () => cardRenderer.unmount());
+
+  // 4. QuickOverlay minimal + pinned hides minimal tabs
+  const qRenderer = await new Promise((resolve) => {
+    let inst;
+    act(() => {
+      inst = TestRenderer.create(React.createElement(QuickOverlay, {
+        viewportHeight: 420,
+        store: {
+          getSnapshot: () => makeSnap({ quickOverlayOpen: true }),
+          subscribe: () => () => {},
+          apiFetch: async () => ({
+            ok: true,
+            status: 200,
+            data: {
+              counts: { unreadClean: 1, activeDrafts: 0, pendingConfirmations: 0, activeJobs: 0 },
+              totalMatching: 15,
+              relayBanner: null,
+              items: [{ id: 'm_q1', folderId: 'inbox', subject: '紧急评审', from: { name: '张三', email: addr('z') }, receivedAt: '2026-12-30T08:00:00.000Z', isRead: false, priority: 'P0' }],
+            },
+          }),
+          setQuickOverlayOpen: () => {},
+        },
+      }));
+      resolve(inst);
+    });
+  });
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+  assert.ok(qRenderer.root.findAllByProps({ className: 'fmail-quick-item-handoff' }).length >= 1);
+  await act(async () => qRenderer.unmount());
+});

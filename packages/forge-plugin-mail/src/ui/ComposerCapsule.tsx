@@ -23,7 +23,7 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
   const auth = snap.bootstrap.auth;
   const isConnected = auth.state === 'connected';
   const isLocalReadOnly = !isConnected && snap.bootstrap.localReadOnly === true;
-  const isOfflineReadOnly = snap.offline || isLocalReadOnly;
+  const isOfflineReadOnly = snap.offline || (isLocalReadOnly && snap.bootstrap.reachability?.reachable === false);
   const isSyncing = isConnected && !isOfflineReadOnly && Boolean(snap.syncInFlight || snap.bootstrap.sync?.inFlight);
   const needsLogin = !isOfflineReadOnly && (auth.state === 'needs-login' || auth.state === 'unavailable');
   const dotTone = isOfflineReadOnly
@@ -93,7 +93,11 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
           <span className="fmail-capsule-state" data-tone={dotTone}>{stateSuffix}</span>
         ) : null}
         {!stateSuffix && unread !== null ? (
-          <CountText scope="total" value={unread} className="fmail-capsule-badge" ariaLabel={`${unread} 封未读`} />
+          unread > 99 ? (
+            <span className="fmail-capsule-badge" aria-label={`${unread} 封未读`}>99+</span>
+          ) : (
+            <CountText scope="total" value={unread} className="fmail-capsule-badge" ariaLabel={`${unread} 封未读`} />
+          )
         ) : null}
         {!stateSuffix && activeDrafts !== null && unread === null ? (
           <span className="fmail-capsule-badge" data-tone="draft" aria-label={`${activeDrafts} 份本地草稿`}>
