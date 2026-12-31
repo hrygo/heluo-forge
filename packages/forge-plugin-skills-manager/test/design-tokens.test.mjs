@@ -33,9 +33,12 @@ test('skills-manager modular CSS files use live DSH tokens, zero bare colors, an
   assertZeroBareColors(nacos.css);
 
   assertLiveDswTokens(query.css, {
-    allow: ['--dsh-chat-content-width', '--dsh-composer-side-clearance', '--dsw-specific-input-major'],
+    allow: ['--dsh-composer-side-clearance', '--dsw-specific-input-major'],
   });
   assertZeroBareColors(query.css);
+  assert.equal(query.src.includes('--dsh-chat-content-width'), false, 'query-tool-rows.ts must not reference retired --dsh-chat-content-width');
+  const builtClient = readFileSync(join(PKG_ROOT, 'lib/client.js'), 'utf8');
+  assert.equal(builtClient.includes('--dsh-chat-content-width'), false, 'built lib/client.js must not reference retired --dsh-chat-content-width');
 
   assertLiveDswTokens(sidebar.css);
   assertZeroBareColors(sidebar.css);

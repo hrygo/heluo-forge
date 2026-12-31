@@ -1,11 +1,26 @@
+import { isAbsolute } from "node:path";
 function registeredWorkspacePaths(ctx) {
   try {
     const registry = typeof ctx.get === "function" ? ctx.get("workspaceRegistry") : void 0;
-    if (!registry || typeof registry.list !== "function") return void 0;
-    return [...registry.list()].flatMap((item) => {
-      const path = item?.path ?? item?.cwd;
-      return typeof path === "string" && path.trim() ? [path.trim()] : [];
-    });
+    if (!registry || typeof registry.list !== "function" || !registry.environments || typeof registry.environments.get !== "function") {
+      return void 0;
+    }
+    const seen = /* @__PURE__ */ new Set();
+    const paths = [];
+    for (const workspace of registry.list()) {
+      const envId = typeof workspace?.defaultEnvironmentId === "string" ? workspace.defaultEnvironmentId.trim() : "";
+      if (!envId) return void 0;
+      const environment = registry.environments.get(envId);
+      if (!environment || !Array.isArray(environment.resources)) return void 0;
+      for (const resource of environment.resources) {
+        if (resource?.kind !== "dir" || typeof resource.path !== "string") continue;
+        const trimmed = resource.path.trim();
+        if (!trimmed || !isAbsolute(trimmed) || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        paths.push(trimmed);
+      }
+    }
+    return paths;
   } catch {
     return void 0;
   }

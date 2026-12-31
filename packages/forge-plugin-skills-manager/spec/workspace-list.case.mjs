@@ -37,20 +37,29 @@ await mkdir(join(subOnlyRoot, ".git"), { recursive: true });
 await mkdir(subOnlyDir, { recursive: true });
 await write(join(subOnlyRoot, ".dsh", "skills"), "sub-skill");
 
-let registered = [
-  { id: "a", title: "git-project", path: gitProject },
-  { id: "b", title: "web", path: nested },
-  { id: "c", title: "plain", path: plain },
-  { id: "d", title: "ghost", path: ghost },
-  { id: "e", title: "api", path: subOnlyDir },
+const defaultEntries = () => [
+  { id: "a", title: "git-project", defaultEnvironmentId: "env-a", dirs: [gitProject, nested] },
+  { id: "c", title: "plain", defaultEnvironmentId: "env-c", dirs: [plain] },
+  { id: "d", title: "ghost", defaultEnvironmentId: "env-d", dirs: [ghost] },
+  { id: "e", title: "api", defaultEnvironmentId: "env-e", dirs: [subOnlyDir] },
 ];
+let registered = defaultEntries();
+const makeRegistry = () => registered === null ? undefined : ({
+  list: () => registered.map(({ id, title, defaultEnvironmentId }) => ({ id, title, defaultEnvironmentId })),
+  environments: {
+    get: (envId) => {
+      const hit = registered.find((w) => w.defaultEnvironmentId === envId);
+      return hit ? { id: envId, resources: hit.dirs.map((p) => ({ kind: "dir", path: p })) } : undefined;
+    },
+  },
+});
 const { connection, handler } = createTestFetchBridge();
 apply({
   connection,
   effect(register) { return register(); },
   skills: { registerProvider() { return () => {}; } },
   tools: { register() { return () => {}; } },
-  get(name) { return name === "workspaceRegistry" ? { list: () => registered } : undefined; },
+  get(name) { return name === "workspaceRegistry" ? makeRegistry() : undefined; },
 });
 const server = createServer(handler);
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -89,7 +98,7 @@ try {
   registered = null;
   const none = await get("/workspaces");
   assert.deepEqual(none.items, []);
-  registered = [{ id: "a", title: "git-project", path: gitProject }, { id: "b", title: "web", path: nested }, { id: "c", title: "plain", path: plain }, { id: "d", title: "ghost", path: ghost }, { id: "e", title: "api", path: subOnlyDir }];
+  registered = defaultEntries();
 
   // 3. 展开：只扫描所选项目，返回该项目的来源与技能，并按该项目算覆盖关系。
   let response = await post("/workspace-skills", { workspace: plain });

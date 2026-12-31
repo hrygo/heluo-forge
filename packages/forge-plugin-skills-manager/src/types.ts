@@ -425,7 +425,7 @@ export interface ScopeOptions {
     projectCwds?: string[];
     cwd?: string;
     signal?: AbortSignal;
-    /** 宿主登记的工作区路径列表，供回收站恢复冲突检测解析项目目标。 */
+    /** 宿主登记的工作区环境目录列表（由 workspaceRegistry 及其 environments 解析），供回收站恢复冲突检测解析项目目标。 */
     registeredWorkspaces?: string[];
     /** 宿主各 Agent 预设模式（内置创造模式与自定义模式）专属的技能根目录。 */
     presetRoots?: SkillRoot[];
@@ -454,7 +454,7 @@ export interface TrashDisplayMeta {
     localModified?: boolean;
 }
 export interface MutationOptions extends ScopeOptions {
-    /** 宿主登记的工作区路径列表，由路由从 workspaceRegistry 读取；缺省表示不允许写项目。 */
+    /** 宿主登记的工作区环境目录列表，由路由从 workspaceRegistry.environments 读取；缺省表示不允许写项目。 */
     registeredWorkspaces?: string[];
     /** Internal installer policy, persisted before publishing files. */
     disabledOnImport?: boolean;

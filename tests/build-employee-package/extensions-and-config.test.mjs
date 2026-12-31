@@ -549,6 +549,7 @@ const EVERY_KEY = Object.freeze({
   'plugin.iam.gatewayCredentialGuideUrl': 'https://docs-3e9b.corp.example/gateway-guide',
   'plugin.iam.gatewayClaimUrl': 'https://claim-3e9b.corp.example:8080',
   'plugin.iam.defaultModel': 'model-3e9b',
+  'plugin.iam.auxiliaryModel': 'aux-model-3e9b',
   'plugin.iam.modelStreamIdleTimeoutMs': '610000',
   'plugin.iam.modelStreamMaxRetries': '2',
   'plugin.iam.maxContextWindow': '262144',
@@ -732,9 +733,10 @@ test('a bad value is refused by name, before anything is built', () => {
   // Nothing handed over: there is no key to judge, and the first required one is named.
   expectCode(() => resolveEmployeeConfig({}), 'CONFIG_INVALID', /plugin\.iam\.authMode is required/u);
   // A blank value means the key is not set: it is neither an error nor a configuration.
-  const blank = resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayResource': '   ', 'plugin.iam.defaultModel': '' }) });
+  const blank = resolveEmployeeConfig({ record: recordOf({ ...VALUES, 'plugin.iam.gatewayResource': '   ', 'plugin.iam.defaultModel': '', 'plugin.iam.auxiliaryModel': '   ' }) });
   assert.equal(blank.iam.gatewayResource, undefined);
   assert.equal(blank.iam.defaultModel, undefined);
+  assert.equal(blank.iam.auxiliaryModel, undefined);
 });
 
 test('the authentication mode is stated, never defaulted', () => {

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { ChannelError } from './errors.mjs';
 import { followDelegatedWork } from './delegated-work.mjs';
 import { OUTCOME, populated } from './protocol.mjs';
@@ -23,9 +24,32 @@ function outcomeOf(reason, text) {
 export function createNativeRuntime(ctx, report, createInteractions) {
   const { workspaceRegistry, sessionController, sessions } = ctx;
 
-  async function createSession(workspaceId, expectedId) {
+  function mainDirectoryOf(workspaceId) {
     const workspace = workspaceRegistry.get(workspaceId);
-    if (!workspace || await workspace.status() !== 'ok') throw new ChannelError('WORKSPACE_UNAVAILABLE');
+    const environmentId = workspace?.defaultEnvironmentId;
+    if (!populated(environmentId) || typeof workspaceRegistry?.environments?.mainDirectory !== 'function') {
+      return undefined;
+    }
+    try {
+      const directory = workspaceRegistry.environments.mainDirectory(environmentId);
+      return populated(directory) ? directory : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function isDirectoryAvailable(workspaceId) {
+    const directory = mainDirectoryOf(workspaceId);
+    if (!directory) return false;
+    try {
+      return (await stat(directory)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  async function createSession(workspaceId, expectedId) {
+    if (!await isDirectoryAvailable(workspaceId)) throw new ChannelError('WORKSPACE_UNAVAILABLE');
     const request = { workspaceId };
     if (expectedId !== undefined) request.sessionId = expectedId;
     const { sessionId } = await sessionController.create(request);
@@ -298,10 +322,10 @@ export function createNativeRuntime(ctx, report, createInteractions) {
 
   return {
     createSession, run, review, track, watchDesktop,
-    workspacePath: (workspaceId) => workspaceRegistry.get(workspaceId)?.path,
+    workspacePath: (workspaceId) => mainDirectoryOf(workspaceId),
     workspaces: () => workspaceRegistry.list().map(({ id, title }) => ({ id, title })),
-    isAvailable: async (workspaceId) => (await workspaceRegistry.get(workspaceId)?.status()) === 'ok',
-    ownsSession: (workspaceId, sessionId) => workspaceRegistry.get(workspaceId)?.sessionIds.includes(sessionId)
+    isAvailable: (workspaceId) => isDirectoryAvailable(workspaceId),
+    ownsSession: (workspaceId, sessionId) => Boolean(workspaceRegistry.get(workspaceId)?.sessionIds.includes(sessionId))
       && !workspaceRegistry.archivedSessionIds.includes(sessionId),
   };
 }

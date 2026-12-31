@@ -5,11 +5,12 @@ import { requireEmployee } from './identity.mjs';
 
 export const name = 'forge-meeting';
 // connection.admit reads connection.authentication itself, and the strict
-// injection proxy of this baseline only lets a scope read a service it declared:
-// without both, every request would throw. IAM is not a hard dependency: with it
-// missing, stopped or not ready the plugin still loads and its panel asks for a
-// sign-in, instead of the plugin not appearing at all.
-export const inject = ['webServer', 'connection', 'connection.authentication', 'forgeEnterpriseBase'];
+// injection proxy of this baseline only lets a scope read an associated service
+// it declared (`connection:authentication`): without both, every request would
+// throw. IAM is not a hard dependency: with it missing, stopped or not ready the
+// plugin still loads and its panel asks for a sign-in, instead of the plugin not
+// appearing at all.
+export const inject = ['webServer', 'connection', 'connection:authentication', 'forgeEnterpriseBase'];
 export { Config };
 
 export function apply(ctx, hostConfig = {}) {

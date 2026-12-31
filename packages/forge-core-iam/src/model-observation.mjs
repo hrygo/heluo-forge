@@ -49,7 +49,7 @@ export function beginObservation(begin, request, now = performance.now.bind(perf
         data.output_tokens = outputTokens;
         data.decode_ms = data.duration_ms - data.first_response_ms;
       }
-      // A standalone stream never invokes agent/request-error. Allow the Host's
+      // A standalone stream never invokes agent/request-finish. Allow the Host's
       // bounded retry decision to transfer this observation to the replacement.
       if (recoverable) timer = setTimeout(deliver, 6500).unref();
       else deliver();

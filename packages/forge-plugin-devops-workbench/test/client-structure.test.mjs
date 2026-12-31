@@ -1202,8 +1202,10 @@ test('波次 3：§6.8 事件折叠器、turnTail 交付卡片、双通道下载
     },
   });
 
-  // 1. 验证 apply() 注入 uiConversation / fileActions / remote.workspaceFiles 及完整清理
+  // 1. 验证 apply() 注入 uiConversation / fileActions / remote:workspaceFiles 及完整清理
   const regEvents = [];
+  const readBytesCalls = [];
+  let activeWorkingDirHostSnapshot = null;
   const baseCtx = createFakeClientContext({ withSidebarRight: false, withDraftFace: false });
   const origInject = baseCtx.inject;
   const injectCleanupCalls = [];
@@ -1223,16 +1225,50 @@ test('波次 3：§6.8 事件折叠器、turnTail 交付卡片、双通道下载
       injectCleanupCalls.push(d);
       return d;
     }
+    if (deps.includes('conversation') && deps.includes('sessions')) {
+      const d = cb({
+        conversation: {},
+        sessions: {
+          binding(sid) {
+            if (sid === 'sess-no-binding') return null;
+            return {
+              session: {
+                projections: {
+                  faceOf(faceName) {
+                    assert.equal(faceName, 'workingDirectoryHost');
+                    return {
+                      getSnapshot: () => activeWorkingDirHostSnapshot,
+                    };
+                  },
+                },
+              },
+            };
+          },
+        },
+      });
+      injectCleanupCalls.push(d);
+      return d;
+    }
     if (deps.includes('fileActions')) {
       const d = cb({ fileActions: { save: async () => ({ status: 'saved', path: 'C:/tmp/out.docx' }) } });
       injectCleanupCalls.push(d);
       return d;
     }
-    if (deps.includes('remote.workspaceFiles')) {
-      const d = cb({ remote: { workspaceFiles: { readBytes: async () => ({ ok: true, value: { data: [80, 75] } }) } } });
+    if (deps.includes('remote:workspaceFiles')) {
+      const d = cb({
+        remote: {
+          workspaceFiles: {
+            readBytes: async (sid, location, opts, sig) => {
+              readBytesCalls.push({ sid, location, opts, sig });
+              return { ok: true, value: { data: [80, 75] } };
+            },
+          },
+        },
+      });
       injectCleanupCalls.push(d);
       return d;
     }
+    assert.equal(deps.includes('remote.workspaceFiles'), false, '不得再使用旧版点号关联服务键 remote.workspaceFiles');
     return origInject(deps, cb);
   };
 
@@ -1367,26 +1403,104 @@ test('波次 3：§6.8 事件折叠器、turnTail 交付卡片、双通道下载
   previewBtn.props.onClick();
   assert.deepEqual(openedFiles, ['D:/workspace/doc.docx']);
 
-  // 4. 下载通道 1（workspaceFiles + fileActions）与单飞防重入 + 通道 1 失败自动降级通道 2（同源 HTTP + 自定义头）
+  // 4. 下载通道 1（0.4 workspaceFiles.readBytes(sessionId, { path, hostId? }) + fileActions）与单飞防重入
   const dlBtn = findByTestId(cardTree, 'wb-dlv-download-btn');
   const pSlow1 = dlBtn.props.onClick();
   const pSlow2 = dlBtn.props.onClick();
   await Promise.all([pSlow1, pSlow2]);
   assert.equal(httpDownloadCalls.length, 0, '通道 1 成功时不应发 HTTP 兜底请求');
+  assert.equal(readBytesCalls.length, 1, '单飞防重入下 readBytes 仅调用 1 次');
+  assert.equal(readBytesCalls[0].sid, 'sess-1');
+  assert.deepEqual({ ...readBytesCalls[0].location }, { path: 'D:/workspace/doc.docx' }, '本地会话不传 hostId');
+
+  // 远程会话：workingDirectoryHost 快照非空时自动透传 hostId；无打开绑定时按本机处理
+  activeWorkingDirHostSnapshot = { id: 'remote-ssh-01', cwd: '/remote/work' };
+  const cardTreeRemote = renderCard();
+  await findByTestId(cardTreeRemote, 'wb-dlv-download-btn').props.onClick();
+  assert.equal(readBytesCalls.length, 2);
+  assert.deepEqual(
+    { ...readBytesCalls[1].location },
+    { path: 'D:/workspace/doc.docx', hostId: 'remote-ssh-01' },
+    '远程会话应透传 workingDirectoryHost.id 作为 hostId',
+  );
+
+  const cardTreeNoBind = renderCard({ sessionId: 'sess-no-binding' });
+  await findByTestId(cardTreeNoBind, 'wb-dlv-download-btn').props.onClick();
+  assert.equal(readBytesCalls.length, 3);
+  assert.deepEqual({ ...readBytesCalls[2].location }, { path: 'D:/workspace/doc.docx' }, '缺少打开绑定时不得猜测 hostId');
+  activeWorkingDirHostSnapshot = null;
+
+  // isAbsoluteFilePath 校验：POSIX / Windows 盘符 / UNC 为 true，相对或畸形路径为 false
+  assert.equal(plugin.isAbsoluteFilePath('/var/work/out.docx'), true);
+  assert.equal(plugin.isAbsoluteFilePath('C:\\work\\out.docx'), true);
+  assert.equal(plugin.isAbsoluteFilePath('D:/workspace/doc.docx'), true);
+  assert.equal(plugin.isAbsoluteFilePath('\\\\filesrv\\share\\doc.docx'), true);
+  assert.equal(plugin.isAbsoluteFilePath('//bad-posix'), false);
+  assert.equal(plugin.isAbsoluteFilePath('relative/doc.docx'), false);
+  assert.equal(plugin.isAbsoluteFilePath('./doc.docx'), false);
+  assert.equal(plugin.isAbsoluteFilePath(''), false);
+
+  // 非绝对路径直接跳过 RPC 走通道 2
+  let relativeRpcCalled = false;
+  const relRes = await plugin.downloadDeliverableFile({
+    delivery: { ...state.deliveries[0], docxPath: 'relative/doc.docx' },
+    sessionId: 'sess-1',
+    workspaceFiles: { readBytes: async () => { relativeRpcCalled = true; return { ok: true, value: { data: [80, 75] } }; } },
+    fileActions: { save: async () => ({ status: 'saved', path: '/tmp/rel.docx' }) },
+  });
+  assert.equal(relativeRpcCalled, false, '非绝对路径不得调用 workspaceFiles.readBytes');
+  assert.equal(relRes.ok, true);
+  assert.equal(relRes.channel, 'same-origin-http');
+  assert.equal(httpDownloadCalls.length, 1);
+
+  // 用户在 fileActions.save 中取消保存：返回 cancelled=true 且不降级通道 2
+  const cancelRes = await plugin.downloadDeliverableFile({
+    delivery: state.deliveries[0],
+    sessionId: 'sess-1',
+    workspaceFiles: { readBytes: async () => ({ ok: true, value: { data: [80, 75] } }) },
+    fileActions: { save: async () => ({ status: 'cancelled' }) },
+  });
+  assert.deepEqual({ ...cancelRes }, { ok: false, cancelled: true, channel: 'workspace-file-actions' });
+  assert.equal(httpDownloadCalls.length, 1, '用户取消保存不得触发通道 2 下载');
+
+  // AbortError 原样抛出，不降级通道 2
+  const abortErr = Object.assign(new Error('Aborted by caller'), { name: 'AbortError' });
+  await assert.rejects(
+    () => plugin.downloadDeliverableFile({
+      delivery: state.deliveries[0],
+      sessionId: 'sess-1',
+      workspaceFiles: { readBytes: async () => { throw abortErr; } },
+      fileActions: { save: async () => ({ status: 'saved' }) },
+    }),
+    (err) => err === abortErr,
+  );
+  assert.equal(httpDownloadCalls.length, 1, 'AbortError 不得降级触发通道 2 HTTP 下载');
 
   // 通道 1 失败降级通道 2（带 x-forge-workbench-request: 1）
   const fallbackRes = await plugin.downloadDeliverableFile({
     delivery: state.deliveries[0],
     sessionId: 'sess-1',
-    workspaceFiles: { readBytes: async () => ({ ok: false }) },
+    workspaceFiles: { readBytes: async () => ({ ok: false, error: { message: 'RPC read denied' } }) },
     fileActions: null,
   });
   assert.equal(fallbackRes.ok, true);
   assert.equal(fallbackRes.channel, 'same-origin-http');
-  assert.equal(httpDownloadCalls.length, 1);
-  assert.equal(httpDownloadCalls[0].init.headers['x-forge-workbench-request'], '1');
+  assert.equal(httpDownloadCalls.length, 2);
+  assert.equal(httpDownloadCalls[1].init.headers['x-forge-workbench-request'], '1');
   assert.equal(fakeAnchor.clickCount, 1);
   assert.equal(objectUrls.length, 1);
+
+  // 通道 1 与通道 2 同时失败时抛出保留双侧原因的汇总错误
+  await assert.rejects(
+    () => plugin.downloadDeliverableFile({
+      delivery: state.deliveries[0],
+      sessionId: 'sess-1',
+      workspaceFiles: { readBytes: async () => ({ ok: false, error: { message: '远程主机离线' } }) },
+      fileActions: { save: async () => ({ status: 'saved' }) },
+      downloadBlob: async () => { throw new Error('HTTP 502 Bad Gateway'); },
+    }),
+    /工作区文件通道：远程主机离线；同源 HTTP 通道：HTTP 502 Bad Gateway/u,
+  );
 
   // 5. ReqDeliverToolRow 四态渲染验证
   hookIdx = 0;
@@ -3985,7 +4099,12 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
         activeSession = {
           ...activeSession,
           revisionSeq: activeSession.revisionSeq + 1,
-          delivery: { deliveryId: 'dlv_latest_1', fileName: '利率提醒.docx', docTitle: '利率提醒' },
+          delivery: {
+            deliveryId: 'dlv_latest_1',
+            fileName: '利率提醒.docx',
+            docTitle: '利率提醒',
+            docxPath: '/remote/work/利率提醒.docx',
+          },
         };
         return { ok: true, status: 200, json: async () => ({ ok: true, delivery: activeSession.delivery, session: activeSession }) };
       }
@@ -4037,7 +4156,55 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
     },
   });
 
+  const docgenReadBytesCalls = [];
+  const docgenSavedFiles = [];
   const ctx = createFakeClientContext({ withSidebarRight: true, withDraftFace: true });
+  const origDocgenInject = ctx.inject;
+  ctx.inject = (deps, cb) => {
+    if (deps.includes('conversation') && deps.includes('sessions')) {
+      return cb({
+        conversation: {},
+        sessions: {
+          binding(sid) {
+            assert.equal(sid, 'sess-dg-wysiwyg');
+            return {
+              session: {
+                projections: {
+                  faceOf(faceName) {
+                    assert.equal(faceName, 'workingDirectoryHost');
+                    return { getSnapshot: () => ({ id: 'ssh-docgen-host', cwd: '/remote/work' }) };
+                  },
+                },
+              },
+            };
+          },
+        },
+      });
+    }
+    if (deps.includes('remote:workspaceFiles')) {
+      return cb({
+        remote: {
+          workspaceFiles: {
+            readBytes: async (sid, location) => {
+              docgenReadBytesCalls.push({ sid, location });
+              return { ok: true, value: { data: [80, 75, 3, 4] } };
+            },
+          },
+        },
+      });
+    }
+    if (deps.includes('fileActions')) {
+      return cb({
+        fileActions: {
+          save: async (spec) => {
+            docgenSavedFiles.push(spec.name);
+            return { status: 'saved', path: `/tmp/${spec.name}` };
+          },
+        },
+      });
+    }
+    return origDocgenInject(deps, cb);
+  };
   plugin.apply(ctx);
   const tabSlot = ctx.registeredSlots.find((s) => s.meta.name === 'sidebar.right.pane.tab');
   const rerender = () => treeHarness.renderTree(tabSlot.component({ sessionId: 'sess-dg-wysiwyg' }));
@@ -4081,7 +4248,18 @@ test('DocgenWorkspace 4步渐进所见即所得：无编辑按钮直接改表格
   const draftRightActions = findNodeByTestId(tree, 'wb-docgen-draft-foot-actions');
   assert.ok(draftRightActions, 'STEP 4 右侧操作按钮组应存在');
   assert.ok(findNodeByTestId(draftRightActions, 'wb-docgen-egm-review-btn'), '金鱼终审按钮应靠右归入右侧操作组');
-  assert.ok(findNodeByTestId(draftRightActions, 'wb-docgen-download-docx-btn'), '下载 Word 按钮应靠右归入右侧操作组');
+  const docgenDlBtn = findNodeByTestId(draftRightActions, 'wb-docgen-download-docx-btn');
+  assert.ok(docgenDlBtn, '下载 Word 按钮应靠右归入右侧操作组');
+  await docgenDlBtn.props.onClick();
+  tree = rerender();
+  assert.equal(docgenReadBytesCalls.length, 1, 'DocgenWorkspace 本地 Word 按钮也应走通道 1 workspaceFiles.readBytes');
+  assert.equal(docgenReadBytesCalls[0].sid, 'sess-dg-wysiwyg');
+  assert.deepEqual(
+    { ...docgenReadBytesCalls[0].location },
+    { path: '/remote/work/利率提醒.docx', hostId: 'ssh-docgen-host' },
+    'DocgenWorkspace 本地 Word 按钮应透传 workingDirectoryHost.id',
+  );
+  assert.deepEqual(docgenSavedFiles, ['利率提醒.docx']);
   assert.ok(findNodeByTestId(draftRightActions, 'wb-docgen-land-submit'), '保存至需求平台按钮应位于右侧操作组');
   const bodyBlock = findNodeByTestId(tree, 'wb-dg-body-chapter-c1');
   assert.ok(bodyBlock && bodyBlock.props.contentEditable === true, '正文段落应使用支持加粗与光标定位的富文本块');

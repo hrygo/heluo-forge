@@ -185,8 +185,8 @@ async function bootInstalledWebComposition(tarball) {
       }, 100);
       closed.then(() => { clearInterval(poll); settle(); });
     });
-    // 宿主升级会换掉 Connection 的鉴权接口（旧版宿主的 requestRejection → 新版宿主的
-    // connection.authentication）。守卫若仍读旧接口，登录视图会永远 503，而启动
+    // 宿主 0.4 升级将关联服务键改为冒号（connection.authentication →
+    // connection:authentication）。守卫若仍读旧接口，登录视图会永远 503，而启动
     // 公告与行激活都看不出异常。用真实浏览器同一路径取证：带会话 Cookie 取视图
     // 必须 200 且返回结构化的 state，不带凭据必须 401。
     const url = output.match(/dsh web: (http:\/\/\S+)/u)?.[1];
@@ -290,7 +290,7 @@ async function probeCompactionDefaults(host, profileRows) {
         const after = entry?.fiber?.runtime?.fibers?.length ?? 0;
         record('installed-compaction-defaults-mount-once', before === 1 && after === 1, { profile, before, after });
       }
-      const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens] : null;
+      const read = engine => engine ? [engine.config.headroomTokens, engine.config.maxTokens, engine.config.minSummaryTokens] : null;
       const budgets = new Map();
       if (rootCompaction) budgets.set('root', read(ctx.get('compaction')));
       if (!registry) return budgets;
@@ -314,6 +314,9 @@ async function probeCompactionDefaults(host, profileRows) {
     }
   }
 
+  record('installed-compaction-defaults-only-sets-summary-max-tokens',
+    Object.keys(budgetRow.config ?? {}).length === 1 && budgetRow.config?.maxTokens === 12_000 && budgetRow.config?.minSummaryTokens === undefined,
+    { config: budgetRow.config });
   const enabledBudgets = await readBudgets();
   const disabledBudgets = await readBudgets({ disabled: true });
   const invalidBudgets = await readBudgets({ config: { ...budgetRow.config, maxTokens: -1 } });
@@ -321,11 +324,99 @@ async function probeCompactionDefaults(host, profileRows) {
     const disabled = disabledBudgets.get(id);
     const invalid = invalidBudgets.get(id);
     record(`installed-compaction-defaults-can-be-disabled/${id}`,
-      enabled?.[0] === 32_000 && enabled[1] === 12_000 && disabled?.[0] === 65_536 && disabled[1] === 65_536,
+      enabled?.[0] === 32_768 && enabled[1] === 12_000 && enabled[2] === 12_000
+        && disabled?.[0] === 32_768 && disabled[1] === 65_536 && disabled[2] === 16_384,
       { profile, enabled, disabled });
     record(`installed-invalid-compaction-defaults-leave-the-host-budget/${id}`,
-      invalid?.[0] === 65_536 && invalid[1] === 65_536, { profile, invalid });
+      invalid?.[0] === 32_768 && invalid[1] === 65_536 && invalid[2] === 16_384, { profile, invalid });
   }
+}
+
+async function probeCuaAndAuxiliaryComposition(host, baselineRows, patchedById) {
+  const defaultsRow = patchedById.get('heluo-compaction-defaults');
+  const uiCuaRow = patchedById.get('ui-cua');
+  const requireEnterprise = createRequire(join(enterpriseDir, 'package.json'));
+  const defaultsUrl = defaultsRow ? pathToFileURL(requireEnterprise.resolve(defaultsRow.name)).href : null;
+  const { waitForCompactionDefaults } = await import(pathToFileURL(join(enterpriseDir, 'src', 'index.mjs')).href);
+  const load = name => import(pathToFileURL(host.resolve(name)).href);
+  const [{ Context }, { default: Loader }] = await Promise.all([load('@deepseek-ai/cordis'), load('@deepseek-ai/cordis-plugin-loader')]);
+  const probeDir = join(dir, 'cua-probe-plugins');
+  mkdirSync(probeDir, { recursive: true });
+  const observedPath = join(probeDir, 'observed.mjs');
+  writeFileSync(observedPath, 'export const observed = {};\n');
+  const stubPlugin = (key, injectList) => {
+    const p = join(probeDir, `${key}.mjs`);
+    writeFileSync(p, `import { observed } from './observed.mjs';\nexport const name = ${JSON.stringify(key)};\nexport const inject = ${JSON.stringify(injectList)};\nexport function apply(_ctx, cfg) { observed[${JSON.stringify(key)}] = cfg; }\n`);
+    return pathToFileURL(p).href;
+  };
+  const uiStubUrl = stubPlugin('uiCua', ['forgeEnterpriseBase']);
+  const macStubUrl = stubPlugin('macProvider', ['forgeEnterpriseBase']);
+  const winStubUrl = stubPlugin('winProvider', ['forgeEnterpriseBase']);
+  const ctx = new Context();
+  let observed;
+  try {
+    await ctx.plugin(Loader, { baseUrl: pathToFileURL(join(enterpriseDir, 'package.json')).href }).await();
+    // Load CUA entries BEFORE heluo-compaction-defaults in array order to prove
+    // inject: ['forgeEnterpriseBase'] + waitForCompactionDefaults guarantees ordering.
+    await ctx.loader.root.update([
+      { id: 'ui-cua', name: '@deepseek-ai/dsh-cua' },
+      { id: 'cua-macos', name: '@deepseek-ai/dsh-cua-macos' },
+      { id: 'cua-windows', name: '@deepseek-ai/dsh-cua-windows' },
+      { ...defaultsRow, name: defaultsUrl },
+    ].map((row) => {
+      if (row.id === 'ui-cua') return { ...row, url: uiStubUrl };
+      if (row.id === 'cua-macos') return { ...row, url: macStubUrl };
+      if (row.id === 'cua-windows') return { ...row, url: winStubUrl };
+      return row;
+    }));
+    await waitForCompactionDefaults(ctx);
+    // Verify internal/config hook attached by heluo-compaction-defaults before base publishes
+    const readEffective = (pluginName, initial = {}) => {
+      const entry = { options: { name: pluginName } };
+      const fiber = { entry, parent: { fiber: null }, runtime: { callback: {} } };
+      return ctx.waterfall('internal/config', fiber, () => initial);
+    };
+    observed = {
+      uiCua: readEffective('@deepseek-ai/dsh-cua', {}),
+      uiCuaExplicitTrue: readEffective('@deepseek-ai/dsh-cua', { enabled: true }),
+      macProvider: readEffective('@deepseek-ai/dsh-cua-macos', {}),
+      winProvider: readEffective('@deepseek-ai/dsh-cua-windows', {}),
+      macExplicitFalse: readEffective('@deepseek-ai/dsh-cua-macos', { blockSystemInput: false }),
+    };
+  } finally {
+    await ctx.fiber.dispose();
+  }
+  const uiCuaPatchClean = !baselineRows.has('ui-cua') || (
+    uiCuaRow?.config === undefined
+      && (Array.isArray(uiCuaRow?.inject) ? uiCuaRow.inject.includes('forgeEnterpriseBase') : uiCuaRow?.inject?.forgeEnterpriseBase !== undefined)
+  );
+  record('installed-cua-defaults-enforce-disabled-and-block-input',
+    Boolean(defaultsRow) && uiCuaPatchClean
+      && observed?.uiCua?.enabled === false
+      && observed?.uiCuaExplicitTrue?.enabled === true
+      && observed?.macProvider?.blockSystemInput === true
+      && observed?.winProvider?.blockSystemInput === true
+      && observed?.macExplicitFalse?.blockSystemInput === false,
+    { uiCuaPatchClean, observed });
+
+  const auxSlots = [
+    'auxiliary-model-session-title',
+    'auxiliary-model-timeline-report',
+    'auxiliary-model-translation',
+    'auxiliary-model-auto-review',
+  ];
+  const presentSlots = auxSlots.filter(id => baselineRows.has(id));
+  const auxMain = patchedById.get('auxiliary-model');
+  const slotsDisabled = presentSlots.every(id => patchedById.get(id)?.disabled === true);
+  const candidatesCleared = !baselineRows.has('auxiliary-model') || (
+    auxMain?.disabled !== true
+      && Array.isArray(auxMain?.config?.candidates)
+      && auxMain.config.candidates.length === 0
+  );
+  const webRequiresAux = profile !== 'web' || (presentSlots.length === 4 && baselineRows.has('auxiliary-model'));
+  record('installed-patch-takes-over-auxiliary-model',
+    webRequiresAux && slotsDisabled && candidatesCleared,
+    { profile, presentSlots, candidates: auxMain?.config?.candidates });
 }
 
 async function activateInstalled(label, host) {
@@ -741,6 +832,7 @@ try {
     { sections: sections.length, policyRows: policyRows.map((rows) => rows.length), actions, managerRows: ownerCounts('heluo-skills-manager') },
   );
   await probeCompactionDefaults(host, patchedRows);
+  await probeCuaAndAuxiliaryComposition(host, baselineRows, patchedById);
   activateInFreshProcess('install');
   const upgraded = buildEnterpriseBundle({ destination: join(dir, 'pack-v2'), version: '0.1.1' });
   const engineeringUpgraded = buildBundle({ entry: '@heluo/forge-engineering-bundle', destination: join(dir, 'pack-v2-engineering'), version: '0.1.1' });

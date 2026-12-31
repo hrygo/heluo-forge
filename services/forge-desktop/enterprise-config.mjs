@@ -184,6 +184,10 @@ export const ENTERPRISE_CONFIG = Object.freeze({
         sensitivity: 'private', kind: 'text', required: false,
         description: '默认模型 ID，可选',
       },
+      auxiliaryModel: {
+        sensitivity: 'private', kind: 'text', required: false,
+        description: '企业统一指定的辅助模型 ID，可选（不向用户开放配置）；当前默认留空，留空时自动跟随用户选择的默认模型（未就绪时回退当前会话主模型）；后续企业统一设置后，须为当前企业模型网关目录提供且支持流式的模型 ID，供会话标题、时间线报告与翻译固定使用',
+      },
       modelStreamIdleTimeoutMs: {
         sensitivity: 'private', kind: 'integer', required: false,
         description: '企业受管流的空闲超时毫秒数，缺省 630000，为网关 600 秒读超时留出 30 秒回执余量',

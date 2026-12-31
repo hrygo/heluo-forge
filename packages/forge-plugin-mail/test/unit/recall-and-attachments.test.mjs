@@ -233,12 +233,12 @@ test('attachment download route enforces clean-only, safe Content-Disposition, i
       return { peer: { principal: { kind: 'owner' } } };
     },
   };
-  const scope = { iam, connection, 'connection.authentication': {} };
+  const scope = { iam, connection, 'connection:authentication': {} };
   const ctx = {
     get: (n) => (n === 'iam' ? iam : n === 'connection' ? connection : null),
     inject(deps, cb) {
       if (!deps.every((d) => Object.prototype.hasOwnProperty.call(scope, d))) return;
-      if (deps.includes('connection') && deps.includes('connection.authentication')) connectionInjected = true;
+      if (deps.includes('connection') && deps.includes('connection:authentication')) connectionInjected = true;
       cb(scope);
     },
     on() { return () => {}; },

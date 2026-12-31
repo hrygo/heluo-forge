@@ -229,3 +229,15 @@ test('maxContextWindow defaults to 256000 and accepts custom positive safe integ
     assert.deepEqual(res.issues.map(i => i.path[0]), ['maxContextWindow']);
   }
 });
+
+test('auxiliaryModel defaults to empty string, trims valid model IDs, and rejects whitespace or invalid values', () => {
+  assert.equal(validateConfig({}).value.auxiliaryModel, '');
+  assert.equal(validateConfig({ auxiliaryModel: '' }).value.auxiliaryModel, '');
+  assert.equal(validateConfig({ auxiliaryModel: 'deepseek-v3-fast' }).value.auxiliaryModel, 'deepseek-v3-fast');
+  assert.equal(validateConfig({ auxiliaryModel: '  aux-model@v1  ' }).value.auxiliaryModel, 'aux-model@v1');
+  for (const bad of ['   ', '\t\n', 'x'.repeat(201), 123, {}, []]) {
+    const res = validateConfig({ auxiliaryModel: bad });
+    assert.ok(res.issues, `expected validation issue for ${JSON.stringify(bad)}`);
+    assert.deepEqual(res.issues.map(i => i.path[0]), ['auxiliaryModel']);
+  }
+});

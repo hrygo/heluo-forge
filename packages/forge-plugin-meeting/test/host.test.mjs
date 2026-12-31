@@ -57,7 +57,7 @@ async function call(route, { method = 'GET', path = SESSION, headers = INTENT } 
 
 test('the plugin is a plain Host plugin that depends on the web server, the connection seam with its authentication, and the enterprise base', () => {
   assert.equal(name, 'forge-meeting');
-  assert.deepEqual(inject, ['webServer', 'connection', 'connection.authentication', 'forgeEnterpriseBase']);
+  assert.deepEqual(inject, ['webServer', 'connection', 'connection:authentication', 'forgeEnterpriseBase']);
   assert.equal(Config['~standard'].vendor, 'heluo');
   assert.equal(INTENT_HEADER, 'x-forge-meeting-request');
   assert.equal(API_PATH, '/api/forge-meeting');

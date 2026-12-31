@@ -7,7 +7,7 @@ import { inspectRuntime } from "../scripts/verify-runtime.mjs";
 const runtime = inspectRuntime(process.env.DSH_RUNTIME_DIR);
 const load = (name) => import(pathToFileURL(runtime.entries[name]).href);
 const { Context } = await load("@deepseek-ai/cordis");
-const { ToolsService, assertSupportedJsonSchema, validateJsonSchemaValue } = await load("@deepseek-ai/dsh-tools");
+const { ToolsService, assertSupportedJsonSchema, projectToolSchema, validateJsonSchemaValue } = await load("@deepseek-ai/dsh-tools");
 const { SystemPrompt } = await load("@deepseek-ai/dsh-system-prompt");
 const { QUERY_TOOL_NAMES, installQueryTools } = await import("../lib/query-tools.js");
 
@@ -39,13 +39,24 @@ const queryTools = { name: "skills-manager-query-fixture", inject: ["tools"], ap
 
 const ctx = new Context();
 try {
+  ctx.provide("sessionProjections", { register: () => () => {} });
   await ctx.plugin(SystemPrompt).await();
   await ctx.plugin(ToolsService).await();
-  const ours = () => ctx.tools.definitions().map(definition => definition.name).filter(name => QUERY_TOOL_NAMES.includes(name)).sort();
+  let included;
+  ctx.tools.setRoot({
+    include(source) {
+      included = source;
+      return () => { included = undefined; };
+    },
+    get: (name, scope) => included?.get(name, scope),
+    getAll: (scope) => included?.getAll(scope) ?? [],
+  });
+  const ours = () => ctx.tools.getAll().map(definition => definition.name).filter(name => QUERY_TOOL_NAMES.includes(name)).sort();
   const fiber = ctx.plugin(queryTools);
   await fiber.await();
   assert.deepEqual(ours(), ["skills_search"], "the single read-only query tool is visible in the global view of the real registry");
-  for (const schema of ctx.tools.schemas().filter(item => QUERY_TOOL_NAMES.includes(item.name))) {
+  for (const definition of ctx.tools.getAll().filter(item => QUERY_TOOL_NAMES.includes(item.name))) {
+    const schema = projectToolSchema(definition, false);
     assert.deepEqual(Object.keys(schema).sort(), ["description", "name", "parameters"], "the model sees only the allowlisted schema fields");
   }
   const search = ctx.tools.get("skills_search");

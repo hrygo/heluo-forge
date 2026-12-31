@@ -269,12 +269,12 @@ test('attachment-cache routes: open danger confirm, reveal, save-as, cache stats
       return { peer: { principal: { kind: 'owner' } } };
     },
   };
-  const scope = { iam, connection, 'connection.authentication': {} };
+  const scope = { iam, connection, 'connection:authentication': {} };
   const ctx = {
     get: (n) => (n === 'iam' ? iam : n === 'connection' ? connection : null),
     inject(deps, cb) {
       if (!deps.every((d) => Object.prototype.hasOwnProperty.call(scope, d))) return;
-      if (deps.includes('connection') && deps.includes('connection.authentication')) connectionInjected = true;
+      if (deps.includes('connection') && deps.includes('connection:authentication')) connectionInjected = true;
       cb(scope);
     },
     on() { return () => {}; },
@@ -405,7 +405,7 @@ test('attachment-store P1 #1: IAM admission fail-closed and abort on signed-out,
         rej(Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' }));
       }, { once: true });
     }));
-    const scope = { iam, connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) }, 'connection.authentication': {} };
+    const scope = { iam, connection: { admit: () => ({ peer: { principal: { kind: 'owner' } } }) }, 'connection:authentication': {} };
     const ctx = {
       get: (n) => (n === 'iam' ? iam : null),
       inject(deps, cb) {

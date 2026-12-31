@@ -621,7 +621,7 @@ test('M7-04: legacy zymail conflict skips tool/skill mount, cold reference docs 
   };
   harness.ctx.inject = (deps, cb) => {
     if (deps.includes('connection')) {
-      cb({ connection, 'connection.authentication': {} });
+      cb({ connection, 'connection:authentication': {} });
       return;
     }
     return origInject(deps, cb);

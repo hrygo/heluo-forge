@@ -140,8 +140,8 @@ test('Host /availability works without IAM, /bootstrap exposes visibility, and /
       getIdentityProfile: () => ({ email: ALICE_EMAIL }),
     },
     inject(deps, cb) {
-      if (deps.includes('connection') && deps.includes('connection.authentication')) {
-        cb({ connection, 'connection.authentication': {} });
+      if (deps.includes('connection') && deps.includes('connection:authentication')) {
+        cb({ connection, 'connection:authentication': {} });
       }
     },
     on() {},

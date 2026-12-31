@@ -131,7 +131,7 @@ test('Git repositories HTTP full lifecycle: Phase 1 (add/refresh/detail/install/
     },
     sessions: { list: () => [] },
     get(service) {
-      if (service === 'workspaceRegistry') return { list: () => [{ path: projectDir }] };
+      if (service === 'workspaceRegistry') return { list: () => [{ id: 'ws-git-1', defaultEnvironmentId: 'env-git-1' }], environments: { get: (id) => id === 'env-git-1' ? { id, resources: [{ kind: 'dir', path: projectDir }] } : undefined } };
     },
     effect(fn) {
       cleanups.push(fn());
@@ -636,7 +636,7 @@ test('second-pass review regressions: legacy repo IDs, subdir workspace ops, ref
         },
       },
       sessions: { list: () => [] },
-      get: (name) => (name === 'workspaceRegistry' ? { list: () => [{ path: subWorkspace }] } : undefined),
+      get: (name) => (name === 'workspaceRegistry' ? { list: () => [{ id: 'ws-git-2', defaultEnvironmentId: 'env-git-2' }], environments: { get: (id) => id === 'env-git-2' ? { id, resources: [{ kind: 'dir', path: subWorkspace }] } : undefined } } : undefined),
       effect: (fn) => cleanups.push(fn()),
       logger: { warn() {} },
     };

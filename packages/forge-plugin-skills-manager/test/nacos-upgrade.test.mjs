@@ -70,7 +70,7 @@ async function createHarness(context, localOverrides = {}) {
       },
     },
     sessions: { list: () => [] },
-    get: key => (key === 'workspaceRegistry' ? { list: () => registered.map(path => ({ path })) } : undefined),
+    get: key => (key === 'workspaceRegistry' ? { list: () => registered.map((_, idx) => ({ id: 'ws-' + idx, defaultEnvironmentId: 'env-' + idx })), environments: { get: id => { const idx = Number(String(id).replace('env-', '')); return Number.isInteger(idx) && registered[idx] ? { id, resources: [{ kind: 'dir', path: registered[idx] }] } : undefined; } } } : undefined),
     effect(fn) { cleanups.push(fn()); },
   };
   const manager = (overrides = {}) => createInstallationManager({

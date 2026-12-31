@@ -1295,10 +1295,12 @@ test('context window presets above a lowered maxContextWindow are disabled', asy
   assert.equal(byLabel('上下文预设 256K 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 256K preset');
   assert.equal(byLabel('上下文预设 1M 1').props.disabled, true, 'lowering maxContextWindow to 128K disables 1M preset');
   assert.equal(byLabel('上下文预设 128K 1').props.disabled, false, '128K preset remains selectable at 128K limit');
-  // Undeclared model (gatewayContextWindow: null) shows 128K placeholder and rejects maxTokens: 100K
+  // Undeclared model (gatewayContextWindow: null) shows 128K placeholder, accepts 100K maxTokens, and rejects < 32769 contextWindow
   assert.equal(byLabel('上下文窗口 1').props.placeholder, '128K');
   byLabel('最大输出 Token 1').props.onChange({ target: { value: '100K' } });
-  assert.match(panel.text(panel.render()), /不满足压缩预算要求/u);
+  assert.doesNotMatch(panel.text(panel.render()), /不满足压缩预算|不能小于/u);
+  byLabel('上下文窗口 1').props.onChange({ target: { value: '32K' } });
+  assert.match(panel.text(panel.render()), /不能小于 32769/u);
 });
 
 async function contextPanel(t, modelOptions, models, storage) {
@@ -1401,54 +1403,63 @@ test('context recovery discards a stale browser override but never a newly enter
   assert.equal(writes.length, 1);
 });
 
-test('maxTokens defaults to 32K, compares against gatewayMaxTokens, disables unsolvable presets, and shows early compaction hint', async t => {
+test('maxTokens defaults to 32K, compares against gatewayMaxTokens, and enables all output presets without early compaction warning', async t => {
   const { click, by, text, writes } = await contextPanel(t,
     { chat: { contextWindow: '128K', maxTokens: '16K' } },
     [{ id: 'chat', contextWindow: 128000, maxTokens: 16000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
   await click('配置 chat');
   assert.equal(by('最大输出 Token 1').props.placeholder, '32K');
-  assert.equal(by('输出上限预设 128K 1').props.disabled, true);
+  assert.equal(by('输出上限预设 128K 1').props.disabled, false);
   assert.equal(by('输出上限预设 64K 1').props.disabled, false);
-  await click('输出上限预设 64K 1');
-  assert.equal(writes[0].chat.maxTokens, '64K');
-  assert.match(text(), /提前触发压缩.*32K/u);
+  await click('输出上限预设 128K 1');
+  assert.equal(writes[0].chat.maxTokens, '128K');
+  assert.doesNotMatch(text(), /提前触发压缩/u);
 });
 
-test('unsolvable capacity combination blocks saving and renders warn notice', async t => {
+test('contextWindow below 32769 blocks saving and renders warn notice', async t => {
   const { click, change, blur, panel, writes } = await contextPanel(t,
     { chat: { contextWindow: '128K' } },
     [{ id: 'chat', contextWindow: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
   await click('配置 chat');
-  change('最大输出 Token 1', '128K');
-  await blur('最大输出 Token 1');
+  change('上下文窗口 1', '32768');
+  await blur('上下文窗口 1');
   assert.equal(writes.length, 0);
   const notice = nodes(panel.render()).find(node => node.props?.className?.includes('fiam-notice-warn'));
-  assert.ok(notice, 'expected warn notice for unsolvable compaction budget');
-  assert.match(panel.text(notice), /不满足压缩预算/u);
+  assert.ok(notice, 'expected warn notice for contextWindow < 32769');
+  assert.match(panel.text(notice), /不能小于 32769/u);
 });
 
-test('compaction recovery drops unsolvable maxTokens from browser cache while keeping valid contextWindow', async t => {
+test('browser cache recovery drops sub-32769 contextWindow override while keeping 128K maxTokens intact', async t => {
   const { click, by, writes } = await contextPanel(t, undefined,
     [{ id: 'chat', gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }], {
-      'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '128K', maxTokens: '128K' } }),
+      'forge-iam.model-options.v1': JSON.stringify({ chat: { contextWindow: '32K', maxTokens: '128K' } }),
     });
   await click('配置 chat');
-  assert.equal(by('上下文窗口 1').props.value, '128K');
-  assert.equal(by('最大输出 Token 1').props.value, '89904');
+  assert.equal(by('上下文窗口 1').props.value, '');
+  assert.equal(by('最大输出 Token 1').props.value, '128K');
   await click('输出上限预设 16K 1');
-  assert.deepEqual(writes, [{ chat: { contextWindow: '128K', maxTokens: '16K' } }]);
+  assert.deepEqual(writes, [{ chat: { maxTokens: '16K' } }]);
 });
 
-test('contextWindow presets are strictly disabled when incompatible with effective maxTokens', async t => {
-  const { click, by } = await contextPanel(t,
-    { chat: { contextWindow: '256K', maxTokens: '128K' } },
-    [{ id: 'chat', contextWindow: 256000, maxTokens: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 }]);
+test('catalog model with gatewayContextWindow < 32769 is dropped on restore and blocked from enabling without override', async t => {
+  const { click, by, panel, writes } = await contextPanel(t,
+    { chat: { contextWindow: '256K', maxTokens: '128K' }, tiny: {} },
+    [
+      { id: 'chat', contextWindow: 256000, maxTokens: 128000, gatewayContextWindow: 256000, gatewayMaxTokens: 32000 },
+      { id: 'tiny', contextWindow: 16384, maxTokens: 4096, gatewayContextWindow: 16384, gatewayMaxTokens: 4096, enabled: false },
+    ]);
   await click('配置 chat');
-  assert.equal(by('上下文预设 64K 1').props.disabled, true);
-  assert.equal(by('上下文预设 128K 1').props.disabled, true);
+  assert.equal(by('上下文预设 64K 1').props.disabled, false);
+  assert.equal(by('上下文预设 128K 1').props.disabled, false);
   assert.equal(by('上下文预设 200K 1').props.disabled, false);
   assert.equal(by('上下文预设 256K 1').props.disabled, false);
   assert.equal(by('上下文预设 1M 1').props.disabled, true);
+  assert.ok(by('一键启用 tiny'), 'dropped < 32769 model starts unenabled');
+  await click('一键启用 tiny');
+  assert.equal(writes.length, 0);
+  const notice = nodes(panel.render()).find(node => node.props?.className?.includes('fiam-notice-warn'));
+  assert.ok(notice, 'expected warn notice when trying to enable < 32769 model');
+  assert.match(panel.text(notice), /tiny.*32769/u);
 });
 
 test('client cold-start loading and absent-model views preserve single maxTokens override on a 1M model', async t => {

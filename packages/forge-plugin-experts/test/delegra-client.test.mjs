@@ -589,7 +589,7 @@ test('apply() wires iam.exchangeAudienceCredential through createDelegraClient i
     },
     inject(names, callback) {
       if (!names.includes('connection')) return () => {};
-      return callback({ connection: ctx.get('connection'), 'connection.authentication': {} }) ?? (() => {});
+      return callback({ connection: ctx.get('connection'), 'connection:authentication': {} }) ?? (() => {});
     },
     effect(fn) {
       cleanups.push(fn());

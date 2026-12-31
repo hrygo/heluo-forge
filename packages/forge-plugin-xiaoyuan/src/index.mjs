@@ -6,8 +6,8 @@ import { createKeepAwake } from './keep-awake.mjs';
 
 export const name = 'forge-xiaoyuan';
 // connection.admit 在内部读取 connection.authentication；当前基线的严格注入代理
-// 只允许同一作用域声明过的子服务，缺一项就会在每次设置请求上抛错。
-export const inject = ['workspaceRegistry', 'sessionController', 'sessions', 'webServer', 'connection', 'connection.authentication', 'credentials', 'forgeEnterpriseBase'];
+// 只允许同一作用域声明过的关联服务（connection:authentication），缺一项就会在每次设置请求上抛错。
+export const inject = ['workspaceRegistry', 'sessionController', 'sessions', 'webServer', 'connection', 'connection:authentication', 'credentials', 'forgeEnterpriseBase'];
 export { Config };
 
 /**

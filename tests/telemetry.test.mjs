@@ -814,7 +814,7 @@ test('desktop stats stay local until the trusted IPC start and dispose on discon
   fx.ctx.iam.exposePersonalStats = () => { visible = true; return () => { visible = false; }; };
   fx.ctx.webServer = { register(entry) { route = entry; return () => { route = undefined; }; } };
   fx.ctx.connection = { admit: () => ({ peer: { principal: { kind: 'owner' } } }) };
-  fx.ctx.inject = (keys, use) => { if (keys.every(k => k === 'connection.authentication' || fx.ctx[k])) return use(fx.ctx); };
+  fx.ctx.inject = (keys, use) => { if (keys.every(k => k === 'connection:authentication' || fx.ctx[k])) return use(fx.ctx); };
   mountTelemetry(fx.ctx, { profile: 'heluo-desktop', network: { zone: 'office' }, telemetry: config }, ipc);
   assert.ok(visible);
   assert.equal(route.path, '/api/forge-telemetry/me/summary');

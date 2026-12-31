@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import iamManifest from '../package.json' with { type: 'json' };
 import { IamError } from '../src/errors.mjs';
-import { applyModelOptions, buildThinkingLevelMap, createManagedModelRuntime, createNativeGatewayAdapter, DEFAULT_COMPACTION_BUDGET, maxSolvableMaxTokens, validateManagedModels } from '../src/managed-models.mjs';
+import { applyModelOptions, buildThinkingLevelMap, computeCompactionBudget, createManagedModelRuntime, createNativeGatewayAdapter, DEFAULT_COMPACTION_BUDGET, MIN_CONTEXT_WINDOW, validateManagedModels } from '../src/managed-models.mjs';
 import { createModelFailureLogger } from '../src/model-failure-log.mjs';
 import { beginObservation } from '../src/model-observation.mjs';
 
@@ -55,10 +55,14 @@ function fixture({ gatewayBaseURL = configuration.baseURL, connectionKey, ...ove
       }
     },
   };
-  const events = []; let adapter; let guard; let calls = 0; let credential;
+  const events = []; let adapter; let guard; let finishHook; let calls = 0; let credential;
   const host = {
     llm: { registerAdapter(routes, value) { adapter = value; return () => events.push('dispose'); } },
-    on(name, callback) { if (name === 'llm/stream') guard = callback; return () => { }; },
+    on(name, callback) {
+      if (name === 'llm/stream') guard = callback;
+      if (name === 'agent/request-finish') finishHook = callback;
+      return () => { };
+    },
     emit(name) { events.push(name); }
   };
   const backend = {
@@ -87,7 +91,7 @@ function fixture({ gatewayBaseURL = configuration.baseURL, connectionKey, ...ove
     }))
   });
   return {
-    iam, runtime, events, get adapter() { return adapter; }, get guard() { return guard; }, get calls() { return calls; }, get credential() { return credential; },
+    iam, runtime, events, get adapter() { return adapter; }, get guard() { return guard; }, get finishHook() { return finishHook; }, get calls() { return calls; }, get credential() { return credential; },
     get selection() { return selection; }, get selectionWrites() { return selectionGeneration; },
     cancelSignIn() { authGeneration++; },
     change(next, { newSession = false } = {}) {
@@ -786,7 +790,15 @@ test('declared capacities are preserved and missing ones fall back to 256K/32K (
   assert.equal(beta.maxTokens, 32000);
   assert.equal(alpha.gatewayMaxTokens, 64000);
   assert.equal(beta.gatewayMaxTokens, null);
-  assert.deepEqual(f.runtime.getView().compactionBudget, { headroomTokens: 32000, thresholdRatio: 0.8, retainRatio: 0.16 });
+  assert.deepEqual(f.runtime.getView().compactionBudget, {
+    headroomTokens: 32768,
+    thresholdRatio: 0.9,
+    retainTail: false,
+    quoteRatio: 0.16,
+    quoteTokens: 32768,
+    summaryMaxTokens: 12000,
+    minSummaryTokens: 12000,
+  });
   assert.deepEqual(beta.inputModalities, ['text']);
   assert.equal('streaming' in beta, false);
   assert.equal('compliance' in beta, false);
@@ -2589,7 +2601,7 @@ test('context recovery also applies to a default-only merge from a peer Host', a
   assert.equal(merged.models['enterprise-chat'].contextWindow, '1M');
 });
 
-test('refresh recovers saved overrides non-destructively when gateway shrinks context window', async t => {
+test('refresh preserves 128K maxTokens at 128K contextWindow and drops enabled selection if gateway shrinks below MIN_CONTEXT_WINDOW', async t => {
   let contextLength = 256000;
   const f = fixture({
     fetch: async () => new Response(JSON.stringify({
@@ -2601,12 +2613,17 @@ test('refresh recovers saved overrides non-destructively when gateway shrinks co
   await f.runtime.updateModelOptions({ 'enterprise-chat': { maxTokens: '128K' } });
   assert.equal(f.runtime.getView().models[0].maxTokens, 128000);
 
-  // Gateway now declares a smaller context window making 128K output unsolvable
+  // Under DSH 0.4, 128K output remains solvable when gateway shrinks context window to 128K
   contextLength = 128000;
   await f.runtime.refresh();
   const [model] = f.runtime.getView().models;
   assert.equal(model.contextWindow, 128000);
-  assert.equal(model.maxTokens, 89904);
+  assert.equal(model.maxTokens, 128000);
+
+  // Shrinking below MIN_CONTEXT_WINDOW (32769) drops the unsolvable model from enabled modelOptions
+  contextLength = 16384;
+  await f.runtime.refresh();
+  assert.deepEqual(f.runtime.getView().modelOptions, {});
 });
 
 test('cold-start preserves valid single maxTokens override on a 1M gateway model across initial refresh', async t => {
@@ -2713,16 +2730,18 @@ test('lowering SSOT config.maxContextWindow below 256K caps undeclared defaults 
   assert.equal(plain.contextWindow, 128000);
   assert.equal(f.runtime.getView().modelOptions.chat.contextWindow, '128K');
   assert.equal(chat.contextWindow, 128000);
-  const expectedMax = maxSolvableMaxTokens(128000, DEFAULT_COMPACTION_BUDGET);
-  assert.ok(chat.maxTokens <= expectedMax);
-  // Saving maxTokens: 100K on undeclared plain model (effective W = 128K) must be rejected
+  assert.equal(chat.maxTokens, 128000);
+  assert.equal(computeCompactionBudget(128000, 100000, DEFAULT_COMPACTION_BUDGET).solvable, true);
+  // Saving maxTokens: 100K on undeclared plain model (effective W = 128K) is valid in 0.4, while < 32769 contextWindow is rejected
+  await f.runtime.updateModelOptions({ plain: { maxTokens: '100K' } });
   await assert.rejects(
-    () => f.runtime.updateModelOptions({ plain: { maxTokens: '100K' } }),
+    () => f.runtime.updateModelOptions({ plain: { contextWindow: '32K' } }),
     err => err?.code === 'IAM_REQUEST_INVALID',
   );
 });
 
-test('very small SSOT config.maxContextWindow (<= 38096) does not fall back to 32K defaultMaxTokens', async t => {
+test('very small SSOT config.maxContextWindow (< MIN_CONTEXT_WINDOW) caps defaultMaxTokens and never auto-enables unsolvable models', async t => {
+  assert.equal(MIN_CONTEXT_WINDOW, 32769);
   const f = fixture({
     config: { maxContextWindow: 16000 },
     fetch: async () => new Response(JSON.stringify({
@@ -2734,4 +2753,95 @@ test('very small SSOT config.maxContextWindow (<= 38096) does not fall back to 3
   const tiny = f.runtime.getView().models.find(m => m.id === 'tiny');
   assert.equal(tiny.contextWindow, 16000);
   assert.equal(tiny.maxTokens, 15999);
+  assert.deepEqual(f.runtime.getView().modelOptions, {});
+});
+
+test('U1: agent/request-finish returns undefined for stop/length/tool-calls/aborted and non-matching errors without beforeResend', async t => {
+  const f = fixture();
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+  assert.equal(typeof f.finishHook, 'function');
+  const signal = new AbortController().signal;
+  for (const kind of ['stop', 'length', 'tool-calls', 'aborted']) {
+    const res = await f.finishHook({ config: { provider: 'enterprise' }, signal, reason: { kind } }, async () => 'passed-through');
+    assert.equal(res, 'passed-through', `kind=${kind} must pass through without retrying`);
+  }
+  const nonRetryableErr = await f.finishHook({
+    config: { provider: 'enterprise' },
+    signal,
+    reason: { kind: 'error', failure: { code: 'ENTERPRISE_GATEWAY_REQUEST_REJECTED', message: 'rejected' } },
+  }, async () => 'passed-through');
+  assert.equal(nonRetryableErr, 'passed-through');
+});
+
+test('U9: configured auxiliaryModel is installed for the 4 auxiliary purposes without entering modelOptions, defaultModelId, or listModels', async t => {
+  const f = fixture({
+    config: { defaultProvider: 'enterprise', managedModels: { baseURL: configuration.baseURL }, auxiliaryModel: 'corp-aux-flash' },
+    fetch: async () => new Response(JSON.stringify({
+      data: [
+        { id: 'enterprise-chat', capabilities: { context_length: 128000, supports_streaming: true } },
+        { id: 'corp-aux-flash', capabilities: { context_length: 64000, supports_streaming: true } },
+      ],
+    })),
+  });
+  t.after(() => f.runtime.dispose());
+  await f.runtime.ready;
+
+  // Not auto-enabled, not defaultModelId, not returned by listModels
+  const view = f.runtime.getView();
+  assert.deepEqual(view.modelOptions, { 'enterprise-chat': {} });
+  assert.equal(view.defaultModelId, 'enterprise-chat');
+  assert.deepEqual((await f.adapter.listModels('enterprise')).map(m => m.id), ['enterprise-chat']);
+
+  // prepareCall + resolveModel succeed for auxiliaryModel so DSH can build the call
+  const resolved = await f.adapter.resolveModel('enterprise', 'corp-aux-flash');
+  assert.equal(resolved.id, 'corp-aux-flash');
+  const prepared = await f.adapter.prepareCall('enterprise', 'corp-aux-flash');
+  assert.equal(prepared.model.id, 'corp-aux-flash');
+
+  // All 4 auxiliary purposes succeed through llm/stream guard + adapter
+  for (const purpose of ['session-title', 'timeline-report', 'translation', 'auto-review']) {
+    const req = { provider: 'enterprise', model: 'corp-aux-flash', purpose, messages: [] };
+    const out = await chunks(f.guard(req, next => prepared.stream(next)));
+    assert.equal(out.at(-1)?.reason?.kind, 'stop', `purpose=${purpose} must be allowed`);
+  }
+
+  // Non-auxiliary or missing purpose is refused with ENTERPRISE_MODEL_NOT_ALLOWED
+  for (const badPurpose of [undefined, 'compaction', 'user-turn']) {
+    const req = { provider: 'enterprise', model: 'corp-aux-flash', ...(badPurpose ? { purpose: badPurpose } : {}), messages: [] };
+    const out = await chunks(f.guard(req, next => prepared.stream(next)));
+    assert.equal(out.at(-1)?.reason?.failure?.code, 'ENTERPRISE_MODEL_NOT_ALLOWED');
+  }
+
+  // Signed-out state blocks auxiliary purpose requests with IAM_LOGIN_REQUIRED
+  f.change({ state: 'signed_out', principal: null });
+  const signedOut = await chunks(f.guard({ provider: 'enterprise', model: 'corp-aux-flash', purpose: 'session-title', messages: [] }, () => f.adapter.stream(options)));
+  assert.equal(signedOut.at(-1)?.reason?.failure?.code, 'IAM_LOGIN_REQUIRED');
+});
+
+test('U9: missing or non-streaming auxiliaryModel fails closed without falling back', async t => {
+  const fMissing = fixture({
+    config: { defaultProvider: 'enterprise', managedModels: { baseURL: configuration.baseURL }, auxiliaryModel: 'absent-aux' },
+    fetch: async () => new Response(JSON.stringify({ data: [{ id: 'enterprise-chat' }] })),
+  });
+  t.after(() => fMissing.runtime.dispose());
+  await fMissing.runtime.ready;
+  await assert.rejects(() => fMissing.adapter.prepareCall('enterprise', 'absent-aux'), { code: 'ENTERPRISE_MODEL_NOT_ALLOWED' });
+  const missingOut = await chunks(fMissing.guard({ provider: 'enterprise', model: 'absent-aux', purpose: 'translation', messages: [] }, () => fMissing.adapter.stream(options)));
+  assert.equal(missingOut.at(-1)?.reason?.failure?.code, 'ENTERPRISE_MODEL_NOT_ALLOWED');
+
+  const fNonStream = fixture({
+    config: { defaultProvider: 'enterprise', managedModels: { baseURL: configuration.baseURL }, auxiliaryModel: 'batch-only-aux' },
+    fetch: async () => new Response(JSON.stringify({
+      data: [
+        { id: 'enterprise-chat' },
+        { id: 'batch-only-aux', capabilities: { supports_streaming: false } },
+      ],
+    })),
+  });
+  t.after(() => fNonStream.runtime.dispose());
+  await fNonStream.runtime.ready;
+  await assert.rejects(() => fNonStream.adapter.prepareCall('enterprise', 'batch-only-aux'), { code: 'ENTERPRISE_MODEL_NOT_ALLOWED' });
+  const nonStreamOut = await chunks(fNonStream.guard({ provider: 'enterprise', model: 'batch-only-aux', purpose: 'session-title', messages: [] }, () => fNonStream.adapter.stream(options)));
+  assert.equal(nonStreamOut.at(-1)?.reason?.failure?.code, 'ENTERPRISE_MODEL_NOT_ALLOWED');
 });

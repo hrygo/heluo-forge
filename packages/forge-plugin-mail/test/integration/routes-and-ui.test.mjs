@@ -62,7 +62,7 @@ function createMockCtx({
     iam,
     policy,
     credentials: null,
-    ...(connectionAvailable ? { connection, 'connection.authentication': {} } : {}),
+    ...(connectionAvailable ? { connection, 'connection:authentication': {} } : {}),
     webServer: { register: (r) => { routes.push(r); return () => {}; } },
   };
   const ctx = {
@@ -75,7 +75,7 @@ function createMockCtx({
     },
     inject(deps, cb) {
       if (!deps.every((d) => Object.prototype.hasOwnProperty.call(scope, d))) return;
-      if (deps.includes('connection') && deps.includes('connection.authentication')) connectionInjected = true;
+      if (deps.includes('connection') && deps.includes('connection:authentication')) connectionInjected = true;
       cb(scope);
     },
     on(event, fn) {

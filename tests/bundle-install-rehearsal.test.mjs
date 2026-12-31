@@ -69,11 +69,14 @@ for (const profile of profiles) {
     assert.match(output, /installed-patch-disables-official-rows/);
     assert.match(output, /installed-final-tarball-closure/);
     assert.match(output, /installed-iam-client-secret-provision/);
+    assert.match(output, /^ok +installed-compaction-defaults-only-sets-summary-max-tokens$/mu);
+    assert.match(output, /^ok +installed-cua-defaults-enforce-disabled-and-block-input$/mu);
+    assert.match(output, /^ok +installed-patch-takes-over-auxiliary-model$/mu);
     for (const target of compactionTargets.get(profile) ?? ['\\S+']) {
       assert.match(output, new RegExp(`^ok +installed-compaction-defaults-can-be-disabled/${target}$`, 'mu'));
       assert.match(output, new RegExp(`^ok +installed-invalid-compaction-defaults-leave-the-host-budget/${target}$`, 'mu'));
     }
-    // 七个底座行 + 四个研发叶行 + 一个独立 Skill Manager 叶行；分组门不算业务行。
+    // 七个底座行 + 五个研发叶行 + 一个独立 Skill Manager 叶行；分组门不算业务行。
     assert.match(output, /install-patch-mounts-base-and-overlay/);
     for (const phase of ['install', 'upgrade', 'rollback']) {
       for (const proof of ['suite-members-pinned-to-archive', 'downstreams-pin-selected-base', 'downstreams-wait-without-mounted-base', 'base-is-ready-without-managed-receipt', 'suite-members-mount-from-own-tarball', 'loss-of-iam-unmounts-downstreams']) {

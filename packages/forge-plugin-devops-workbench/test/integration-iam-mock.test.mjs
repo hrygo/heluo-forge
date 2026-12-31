@@ -101,7 +101,7 @@ test('end-to-end Host plugin + webServer HTTP loop against external mock-dop-ser
       if (!names.includes('connection')) return () => {};
       return callback({
         connection: fakeCtx.connection,
-        'connection.authentication': { authenticate: () => undefined },
+        'connection:authentication': { authenticate: () => undefined },
       }) ?? (() => {});
     },
     effect(fn) {

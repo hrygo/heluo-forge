@@ -107,7 +107,7 @@ function freshServices() {
     tools: { register: (def) => { tools.push(def); return () => {}; } },
     webServer: { register: (options) => { routes.push(options); return () => {}; } },
     connection: fakeConnection(),
-    'connection.authentication': { authenticate: () => null },
+    'connection:authentication': { authenticate: () => null },
     _tools: tools,
     _routes: routes,
   };
@@ -222,7 +222,7 @@ test('数据端点：只允许本机所有者，其余按 connection.admit 回 4
     const svc = freshServices();
     if (withoutConnection) {
       delete svc.connection;
-      delete svc['connection.authentication'];
+      delete svc['connection:authentication'];
     }
     if (admit) svc.connection = { admit };
     const ctx = fakeCtx(svc);

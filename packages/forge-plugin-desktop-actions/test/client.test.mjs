@@ -53,8 +53,32 @@ async function waitFor(predicate, rounds = 50) {
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-function createHarness({ workspaces = [], sessionsById = {} } = {}) {
-  const list = { phase: 'ready', items: workspaces.map((workspace) => ({ ...workspace })) };
+function createHarness({
+  workspaces = [],
+  environments,
+  withEnvironments = true,
+  sessionsById = {},
+} = {}) {
+  const envRecords = [];
+  const normalizedWorkspaces = workspaces.map((workspace, index) => {
+    if (!withEnvironments) return { ...workspace };
+    const defaultEnvironmentId = workspace.defaultEnvironmentId ?? `env-${workspace.workspaceId ?? index + 1}`;
+    if (environments === undefined) {
+      const dirs = Array.isArray(workspace.directories)
+        ? workspace.directories
+        : (typeof workspace.path === 'string' ? [workspace.path] : []);
+      envRecords.push({
+        environmentId: defaultEnvironmentId,
+        resources: dirs.map((dir) => ({ kind: 'dir', path: dir })),
+      });
+    }
+    return {
+      ...workspace,
+      defaultEnvironmentId,
+    };
+  });
+  const list = { phase: 'ready', items: normalizedWorkspaces };
+  let envSnapshot = environments !== undefined ? environments : envRecords;
   const drafts = [];
   const openAttempts = [];
   const opened = [];
@@ -62,6 +86,31 @@ function createHarness({ workspaces = [], sessionsById = {} } = {}) {
   const focused = [];
   let openCount = 0;
   let initStatus = 'applied';
+
+  const workspacesService = {
+    async create({ path }) {
+      created.push(path);
+      const workspaceId = `new-${created.length}`;
+      if (withEnvironments) {
+        const defaultEnvironmentId = `env-${workspaceId}`;
+        const workspace = { workspaceId, defaultEnvironmentId, path, sessionIds: [] };
+        list.items.push(workspace);
+        if (Array.isArray(envSnapshot)) {
+          envSnapshot = [...envSnapshot, { environmentId: defaultEnvironmentId, resources: [{ kind: 'dir', path }] }];
+        }
+        return workspace;
+      }
+      const workspace = { workspaceId, path, sessionIds: [] };
+      list.items.push(workspace);
+      return workspace;
+    },
+    list: { getSnapshot: () => ({ phase: list.phase, items: list.items }) },
+  };
+  if (withEnvironments) {
+    workspacesService.environments = {
+      getSnapshot: () => envSnapshot,
+    };
+  }
 
   const services = {
     uiWorkspace: {
@@ -95,15 +144,7 @@ function createHarness({ workspaces = [], sessionsById = {} } = {}) {
         },
       },
     },
-    workspaces: {
-      async create({ path }) {
-        created.push(path);
-        const workspace = { workspaceId: `new-${created.length}`, path, sessionIds: [] };
-        list.items.push(workspace);
-        return workspace;
-      },
-      list: { getSnapshot: () => ({ phase: list.phase, items: list.items }) },
-    },
+    workspaces: workspacesService,
   };
 
   const store = plugin.createUiStore();
@@ -133,6 +174,23 @@ function createHarness({ workspaces = [], sessionsById = {} } = {}) {
     },
     setWorkspacePhase(phase) {
       list.phase = phase;
+    },
+    setEnvironmentsSnapshot(nextSnapshot) {
+      envSnapshot = nextSnapshot;
+    },
+    updateEnvironmentResources(environmentId, dirs) {
+      const resources = dirs.map((dir) => (typeof dir === 'string' ? { kind: 'dir', path: dir } : dir));
+      if (Array.isArray(envSnapshot)) {
+        envSnapshot = envSnapshot.map((item) => (
+          (item.environmentId ?? item.id) === environmentId
+            ? { ...item, resources }
+            : item
+        ));
+      }
+      const targetWs = list.items.find((w) => w.defaultEnvironmentId === environmentId);
+      if (targetWs && resources[0]?.path) {
+        targetWs.path = resources[0].path;
+      }
     },
     addWorkspace(workspace) {
       list.items.push(workspace);
@@ -311,19 +369,127 @@ test('右键文件夹：等于现有工作区直接打开不预填引用，位�
   assert.deepEqual(cancelled.drafts, []);
 });
 
-test('工作区列表尚未就绪时拒绝动作，就绪后恢复接受', async () => {
-  const harness = createHarness({
-    workspaces: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }],
+test('DSH 0.4 多目录工作区：次目录文件/文件夹归属、精确次目录复用、最深根匹配与主目录切换', async () => {
+  // 1. 次目录文件与次目录内子文件夹归属到同一工作区，mention 以命中的次目录为相对根
+  const multiDir = createHarness({
+    workspaces: [{
+      workspaceId: 'w-multi',
+      defaultEnvironmentId: 'env-multi',
+      path: '/work/primary',
+      directories: ['/work/primary', '/work/shared-lib'],
+      sessionIds: [],
+    }],
   });
-  harness.setWorkspacePhase('pending');
-  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/proj/src/a.ts'] }), false);
+  assert.equal(multiDir.controller.handle({
+    action: 'file',
+    paths: ['/work/shared-lib/pkg/index.ts', '/work/primary/app.ts'],
+  }), true);
+  await waitFor(() => multiDir.drafts.length === 1);
+  assert.deepEqual(multiDir.opened, [{ workspaceId: 'w-multi', sessionId: 'session-1' }]);
+  assert.deepEqual(draftPrompts(multiDir), ['@pkg/index.ts @app.ts']);
+  assert.deepEqual(multiDir.created, []);
+
+  // 精确命中次目录根：直接复用工作区打开会话，不创建重复工作区，也不弹窗
+  assert.equal(multiDir.controller.handle({ action: 'folder', paths: ['/work/shared-lib'] }), true);
+  await waitFor(() => multiDir.opened.length === 2);
+  assert.equal(multiDir.store.getSnapshot().dialog, null);
+  assert.equal(multiDir.opened[1].workspaceId, 'w-multi');
+  assert.deepEqual(multiDir.created, []);
+
+  // 次目录内部子文件夹：弹窗展示命中的次目录根，选择复用后生成相对于次目录的 @pkg/ui/
+  assert.equal(multiDir.controller.handle({ action: 'folder', paths: ['/work/shared-lib/pkg/ui'] }), true);
+  await waitFor(() => multiDir.store.getSnapshot().dialog !== null);
+  assert.equal(multiDir.store.getSnapshot().dialog.workspacePath, '/work/shared-lib');
+  multiDir.store.getSnapshot().dialog.choose('reuse');
+  await waitFor(() => multiDir.drafts.length === 2);
+  assert.equal(draftPrompts(multiDir)[1], '@pkg/ui/');
+
+  // 2. 主目录切换（环境资源重排后）原主目录与新主目录归属与相对引用均保持准确
+  multiDir.updateEnvironmentResources('env-multi', ['/work/shared-lib', '/work/primary']);
+  assert.equal(multiDir.controller.handle({ action: 'file', paths: ['/work/primary/src/main.ts'] }), true);
+  await waitFor(() => multiDir.drafts.length === 3);
+  assert.equal(draftPrompts(multiDir)[2], '@src/main.ts');
+
+  // 3. 多个重叠根（同工作区内嵌套目录 & 跨工作区次目录更深）一律选最深包含根
+  const overlapping = createHarness({
+    workspaces: [
+      {
+        workspaceId: 'w-parent',
+        defaultEnvironmentId: 'env-parent',
+        path: '/work/mono',
+        directories: ['/work/mono', '/work/mono/packages/ui'],
+        sessionIds: [],
+      },
+      {
+        workspaceId: 'w-nested',
+        defaultEnvironmentId: 'env-nested',
+        path: '/work/other',
+        directories: ['/work/other', '/work/mono/packages/ui/icons'],
+        sessionIds: [],
+      },
+    ],
+  });
+  assert.equal(overlapping.controller.handle({ action: 'file', paths: ['/work/mono/packages/ui/button.tsx'] }), true);
+  await waitFor(() => overlapping.drafts.length === 1);
+  assert.equal(overlapping.opened[0].workspaceId, 'w-parent');
+  assert.equal(draftPrompts(overlapping)[0], '@button.tsx');
+
+  assert.equal(overlapping.controller.handle({ action: 'file', paths: ['/work/mono/packages/ui/icons/check.svg'] }), true);
+  await waitFor(() => overlapping.drafts.length === 2);
+  assert.equal(overlapping.opened[1].workspaceId, 'w-nested');
+  assert.equal(draftPrompts(overlapping)[1], '@check.svg');
+});
+
+test('双来源就绪门禁与过渡期 path 回退：任一源未就绪均等待，环境源存在时不回退旧 path', async () => {
+  const harness = createHarness({
+    workspaces: [{
+      workspaceId: 'w1',
+      defaultEnvironmentId: 'env-w1',
+      path: '/work/legacy-stale-path',
+      sessionIds: [],
+    }],
+    environments: null,
+  });
+  // 环境快照为 null（尚未就绪）时拒绝接收，不误弹“未找到可用工作区”，也不回退读旧 path
+  assert.equal(harness.controller.ready(), false);
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/real-env/src/a.ts'] }), false);
   assert.equal(harness.notifications.length, 0);
-  assert.equal(harness.openAttempts.length, 0);
+
+  // 环境流返回空数组但列表已含 defaultEnvironmentId（基线尚未对齐）时同样继续等待
+  harness.setEnvironmentsSnapshot([]);
+  assert.equal(harness.controller.ready(), false);
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/real-env/src/a.ts'] }), false);
+
+  // 环境快照到达但列表本身处于 pending 时同样等待
+  harness.setWorkspacePhase('pending');
+  harness.setEnvironmentsSnapshot([
+    { environmentId: 'env-w1', resources: [{ kind: 'dir', path: '/work/real-env' }] },
+  ]);
+  assert.equal(harness.controller.ready(), false);
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/real-env/src/a.ts'] }), false);
+
+  // 双源均就绪后按环境资源计算归属，完全忽略旧字段 /work/legacy-stale-path
   harness.setWorkspacePhase('ready');
-  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/proj/src/a.ts'] }), true);
+  assert.equal(harness.controller.ready(), true);
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/real-env/src/a.ts'] }), true);
   await waitFor(() => harness.drafts.length === 1);
   assert.deepEqual(draftPrompts(harness), ['@src/a.ts']);
-  assert.deepEqual(harness.notifications, []);
+  assert.equal(harness.controller.handle({ action: 'file', paths: ['/work/legacy-stale-path/a.ts'] }), true);
+  await waitFor(() => harness.drafts.length === 2);
+  assert.equal(draftPrompts(harness)[1], '@/work/legacy-stale-path/a.ts');
+
+  // 过渡期回退：仅当宿主未提供 workspaces.environments 可观察源且 list 已就绪时，才回退使用 workspace.path
+  const transitional = createHarness({
+    withEnvironments: false,
+    workspaces: [{ workspaceId: 'w-legacy', path: '/work/transitional', sessionIds: [] }],
+  });
+  transitional.setWorkspacePhase('pending');
+  assert.equal(transitional.controller.ready(), false);
+  transitional.setWorkspacePhase('ready');
+  assert.equal(transitional.controller.ready(), true);
+  assert.equal(transitional.controller.handle({ action: 'file', paths: ['/work/transitional/index.js'] }), true);
+  await waitFor(() => transitional.drafts.length === 1);
+  assert.deepEqual(draftPrompts(transitional), ['@index.js']);
 });
 
 test('同动作去重且并发动作排队执行', async () => {
@@ -375,8 +541,8 @@ test('浮层渲染：冲突弹窗含三种选择，提示可关闭', () => {
   assert.equal(store.getSnapshot().dialog, null);
   assert.equal(store.getSnapshot().toast, null);
   const Overlay = plugin.createOverlayComponent({ store, t: (key) => key });
-  const plain = flatten(Overlay());
-  assert.equal(plain.some((node) => node?.props?.['data-testid'] === 'heluo-desktop-action-dialog'), false);
+  const plainTree = flatten(Overlay());
+  assert.equal(plainTree.some((node) => node?.props?.['data-testid'] === 'heluo-desktop-action-dialog'), false);
 
   const pending = store.ask({ folder: '/work/proj/src', workspacePath: '/work/proj' });
   const tree = flatten(Overlay());
@@ -424,8 +590,18 @@ test('客户端注册：注入宿主槽位、登记文案、安装并回收页�
       list: { getSnapshot: () => ({ byId: {} }) },
     },
     workspaces: {
-      create: async ({ path }) => ({ workspaceId: 'w-new', path }),
-      list: { getSnapshot: () => ({ items: [{ workspaceId: 'w1', path: '/work/proj', sessionIds: [] }] }) },
+      create: async ({ path }) => ({ workspaceId: 'w-new', defaultEnvironmentId: 'env-new', path }),
+      list: {
+        getSnapshot: () => ({
+          phase: 'ready',
+          items: [{ workspaceId: 'w1', defaultEnvironmentId: 'env-w1', path: '/work/proj', sessionIds: [] }],
+        }),
+      },
+      environments: {
+        getSnapshot: () => [
+          { environmentId: 'env-w1', resources: [{ kind: 'dir', path: '/work/proj' }, { kind: 'dir', path: '/work/extra' }] },
+        ],
+      },
     },
     conversation: {
       input: {
@@ -480,9 +656,9 @@ test('客户端注册：注入宿主槽位、登记文案、安装并回收页�
   assert.equal(typeof slot.component, 'function');
 
   // 宿主服务尚未注入时调度器拒绝接收，不丢失动作。
-  assert.equal(windowObject.__heluoDesktopAction({ action: 'file', paths: ['/work/proj/a.ts'] }), false);
+  assert.equal(windowObject.__heluoDesktopAction({ action: 'file', paths: ['/work/extra/a.ts'] }), false);
   injectCallback(scopeServices);
-  assert.equal(windowObject.__heluoDesktopAction({ action: 'file', paths: ['/work/proj/a.ts'] }), true);
+  assert.equal(windowObject.__heluoDesktopAction({ action: 'file', paths: ['/work/extra/a.ts'] }), true);
   await waitFor(() => registeredSlots.some((entry) => entry.prompt));
   assert.deepEqual(registeredSlots.find((entry) => entry.opened), { opened: 'w1' });
   assert.equal(registeredSlots.find((entry) => entry.prompt).prompt, '@a.ts');

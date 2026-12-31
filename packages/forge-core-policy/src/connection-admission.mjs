@@ -32,7 +32,7 @@ export function connectionRejection(req, getConnection) {
 
 /**
  * Bind the sole admission seam into the caller's inject scope. Declaring
- * `connection.authentication` beside `connection` is part of the contract: the
+ * `connection:authentication` beside `connection` is part of the contract: the
  * strict DSH proxy rejects a read of the nested service from a scope that did not
  * declare it. The disposer releases both the service reference and the injection.
  *
@@ -44,7 +44,7 @@ export function bindConnectionAdmission(ctx) {
   let off;
   try {
     if (ctx && typeof ctx.inject === 'function') {
-      off = ctx.inject(['connection', 'connection.authentication'], (host) => {
+      off = ctx.inject(['connection', 'connection:authentication'], (host) => {
         const bound = host.connection;
         connection = bound;
         return () => {

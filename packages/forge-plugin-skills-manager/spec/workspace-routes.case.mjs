@@ -19,9 +19,18 @@ const other = join(temporary, "work", "other");
 const unregistered = join(temporary, "work", "unregistered");
 for (const dir of [join(registered, ".git"), join(other, ".git"), unregistered]) await mkdir(dir, { recursive: true });
 let list = [
-  { id: "ws-1", title: "registered", path: registered },
-  { id: "ws-2", title: "other", path: other },
+  { id: "ws-1", title: "registered", defaultEnvironmentId: "env-1", dirs: [registered] },
+  { id: "ws-2", title: "other", defaultEnvironmentId: "env-2", dirs: [other] },
 ];
+const mockRegistry = () => ({
+  list: () => list.map(({ id, title, defaultEnvironmentId }) => ({ id, title, defaultEnvironmentId })),
+  environments: {
+    get: (envId) => {
+      const hit = list.find((w) => w.defaultEnvironmentId === envId);
+      return hit ? { id: envId, resources: hit.dirs.map((p) => ({ kind: "dir", path: p })) } : undefined;
+    },
+  },
+});
 let registryAvailable = true;
 const { connection, handler } = createTestFetchBridge();
 const emitted = [];
@@ -33,7 +42,7 @@ apply({
   tools: { register() { return () => {}; } },
   get(name) {
     if (name === "sessions") return { list: () => [{ id: "test-session", header: { agentPreset: "default" } }] };
-    return name === "workspaceRegistry" && registryAvailable ? { list: () => list } : undefined;
+    return name === "workspaceRegistry" && registryAvailable ? mockRegistry() : undefined;
   },
   emit(name, ...args) { emitted.push([name, ...args]); },
 });
@@ -168,7 +177,10 @@ try {
   list = [];
   headers["x-dsh-skills-session"] = "still-active";
   assert.equal((await post("trash-restore", { id: trashed.id })).status, 400);
-  list = [{ path: registered }, { path: other }];
+  list = [
+    { id: "ws-1", title: "registered", defaultEnvironmentId: "env-1", dirs: [registered] },
+    { id: "ws-2", title: "other", defaultEnvironmentId: "env-2", dirs: [other] },
+  ];
   assert.equal((await post("trash-restore", { id: trashed.id })).status, 200);
 
   response = await post("disable", { name: "user-still-ok", root: "dsh" });

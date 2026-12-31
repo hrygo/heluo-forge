@@ -103,7 +103,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
   const managed = ctx.plugin({ name: 'iam-stream-interruption-probe', inject: ['llm'], apply(owned) {
     runtime = createManagedModelRuntime({
       host: { llm: owned.llm, on(name, callback, options) {
-        if (name === 'agent/request-error') recover = callback;
+        if (name === 'agent/request-finish') recover = callback;
         return owned.on(name, callback, options);
       }, emit: owned.emit.bind(owned), loader: {
         import: specifier => specifier === '@deepseek-ai/dsh-llm-pi-ai' ? { PiAiAdapter: ProbePiAiAdapter } : load(specifier),
@@ -210,8 +210,8 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         const first = await readAttempt(signal);
         const failure = structuredClone(first.at(-1).reason.failure);
         assert.equal(failure.code, partial ? interrupted : startInterrupted);
-        assert.equal(typeof recover, 'function', 'the host must have a step recovery listener');
-        assert.deepEqual(await recover({ provider, signal, failure, turn: 1, step: 0 }, async () => undefined), { kind: 'retry' });
+        assert.equal(typeof recover, 'function', 'the host must have an agent/request-finish listener');
+        assert.deepEqual(await recover({ config: { provider }, signal, reason: { kind: 'error', failure }, turn: 1, step: 0 }, async () => undefined), { kind: 'retry' });
         const second = await readAttempt(signal);
         assert.equal(second.at(-1).reason.kind, 'stop');
         assert.equal(second.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), 'replacement');
@@ -344,12 +344,20 @@ test('managed stream interruption through the installed DSH adapter', async t =>
     });
   }
 
+  await t.test('passes through non-error request-finish kinds (stop, length, tool-calls, aborted) without retrying', async () => {
+    const signal = AbortSignal.timeout(5_000);
+    for (const kind of ['stop', 'length', 'tool-calls', 'aborted']) {
+      const decision = await recover({ config: { provider }, signal, reason: { kind }, turn: 1, step: 0 }, async () => undefined);
+      assert.equal(decision, undefined, `kind=${kind} must not trigger retry`);
+    }
+  });
+
   await t.test('stops on cancellation during backoff and does not redispatch', async () => {
     active = { posts: 0, diagnostics: [], idHeader: 'X-Request-Id', onResponse: res => res.end() };
     const controller = new AbortController();
     try {
       const first = await readAttempt(controller.signal);
-      const waiting = recover({ provider, signal: controller.signal, failure: first.at(-1).reason.failure }, async () => undefined);
+      const waiting = recover({ config: { provider }, signal: controller.signal, reason: { kind: 'error', failure: first.at(-1).reason.failure } }, async () => undefined);
       controller.abort();
       assert.equal(await waiting, undefined);
       assert.equal(active.posts, 1);
@@ -367,7 +375,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         const chunks = await readAttempt(signal);
         const { failure } = chunks.at(-1).reason;
         assert.equal(failure.code, startInterrupted);
-        const decision = await recover({ provider, signal, failure }, async () => undefined);
+        const decision = await recover({ config: { provider }, signal, reason: { kind: 'error', failure } }, async () => undefined);
         assert.deepEqual(decision, attempt < 6 ? { kind: 'retry' } : undefined);
       }
       assert.equal(active.posts, 6);
@@ -399,7 +407,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
         assert.equal(failure.code, interrupted);
         const expectedDetails = ending === 'eof' ? ['TRANSPORT', 'STREAM_CLOSED'] : ['TIMEOUT'];
         assert.ok(expectedDetails.includes(active.diagnostics[0].detailCode));
-        assert.deepEqual(await recover({ provider, signal, failure }, async () => undefined), { kind: 'retry' });
+        assert.deepEqual(await recover({ config: { provider }, signal, reason: { kind: 'error', failure } }, async () => undefined), { kind: 'retry' });
         const replacement = await readAttempt(signal);
         assert.equal(replacement.at(-1).reason.kind, 'stop');
         assert.equal(active.posts, 2);
@@ -421,7 +429,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       const first = await readAttempt(signal);
       const { failure } = first.at(-1).reason;
       assert.equal(failure.code, startInterrupted);
-      assert.deepEqual(await recover({ provider, signal, failure }, async () => undefined), { kind: 'retry' });
+      assert.deepEqual(await recover({ config: { provider }, signal, reason: { kind: 'error', failure } }, async () => undefined), { kind: 'retry' });
       const replacement = await readAttempt(signal);
       assert.ok(replacement.some(chunk => chunk.type === 'text-delta' && chunk.text === 'replacement fragment'));
       assert.equal(replacement.at(-1).reason.failure.code, interrupted);
@@ -430,7 +438,7 @@ test('managed stream interruption through the installed DSH adapter', async t =>
       assert.equal(event.transport.output, true);
       assert.equal(event.transport.stepAttempt, 2);
       assert.ok(Number.isSafeInteger(event.transport.elapsedMs) && event.transport.elapsedMs >= 0);
-      assert.equal(await recover({ provider, signal, failure: replacement.at(-1).reason.failure }, async () => undefined), undefined);
+      assert.equal(await recover({ config: { provider }, signal, reason: { kind: 'error', failure: replacement.at(-1).reason.failure } }, async () => undefined), undefined);
       assert.equal(active.posts, 2);
     } finally {
       active.response?.destroy();
@@ -445,10 +453,10 @@ test('managed stream interruption through the installed DSH adapter', async t =>
     try {
       const first = await readAttempt(signal);
       const { failure } = first.at(-1).reason;
-      assert.deepEqual(await recover({ provider, signal, failure }, async () => undefined), { kind: 'retry' });
+      assert.deepEqual(await recover({ config: { provider }, signal, reason: { kind: 'error', failure } }, async () => undefined), { kind: 'retry' });
       const replacement = await readAttempt(signal);
       assert.equal(replacement.at(-1).reason.failure.code, startInterrupted);
-      assert.equal(await recover({ provider, signal, failure }, async () => undefined), undefined);
+      assert.equal(await recover({ config: { provider }, signal, reason: { kind: 'error', failure } }, async () => undefined), undefined);
       assert.equal(active.posts, 2);
     } finally {
       active.response?.destroy();
