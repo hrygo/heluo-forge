@@ -860,8 +860,11 @@ test('D-01 & D-09 regression: Cmd/Ctrl+Enter only saves draft, floating compose 
     renderer.root.findByProps({ 'data-testid': 'fmail-compose-rich-editor' }).props.onInput({ currentTarget: { innerHTML: '<p>auto saved text</p>' } });
   });
   await act(async () => {
-    await new Promise((r) => setTimeout(r, 1150));
-    await settle();
+    const deadline = Date.now() + 5_000;
+    while (calls.length < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+      await settle();
+    }
   });
   assert.equal(calls.length, 2);
   assert.equal(calls[1].method, 'PATCH');

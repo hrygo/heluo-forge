@@ -418,7 +418,10 @@ test('send coordinator schedules automatic dispatch after cancelBefore and cance
     });
     coordinator.scheduleJob({ accountId: 'acc_sched', jobId: jSend.sendJobId, cancelBefore: jSend.cancelBefore });
 
-    await new Promise((r) => setTimeout(r, 140));
+    const deadline = Date.now() + 5_000;
+    while (getSendJob(db, { accountId: 'acc_sched', jobId: jSend.sendJobId }).state !== 'sent' && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
     assert.equal(getSendJob(db, { accountId: 'acc_sched', jobId: jCancel.sendJobId }).state, 'cancelled');
     const sentJob = getSendJob(db, { accountId: 'acc_sched', jobId: jSend.sendJobId });
     assert.equal(sentJob.state, 'sent');

@@ -400,10 +400,25 @@ test('fresh store creation retries transient errors before keyProvider.initializ
   const { createFileKeyProvider } = await import('../src/keyring.mjs');
   const { createKeyPaths } = await import('../src/key-paths.mjs');
 
+  const makeFakeClock = () => {
+    let current = 1_000;
+    const sleeps = [];
+    return {
+      now: () => current,
+      async sleep(ms) {
+        sleeps.push(ms);
+        current += ms;
+      },
+      sleeps,
+      elapsed: () => current - 1_000,
+    };
+  };
+
   await t.test('retries transient pre-initialize error and succeeds', async (t) => {
     const { directory, own } = await setup(t);
     const keyPaths = createKeyPaths(directory);
     const keyProvider = createFileKeyProvider({ path: join(`${directory}.keys`, 'keyring.json') });
+    const clock = makeFakeClock();
     let prepareCalls = 0;
     const wrappedPaths = {
       ...keyPaths,
@@ -413,15 +428,20 @@ test('fresh store creation retries transient errors before keyProvider.initializ
         return keyPaths.prepareNew();
       },
     };
-    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths: wrappedPaths });
+    const backend = createSqliteBackend({
+      directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths: wrappedPaths,
+      now: clock.now, sleep: clock.sleep, createTimeoutMs: 500,
+    });
     own(backend);
     await backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' }));
     assert.equal(prepareCalls, 2);
+    assert.deepEqual(clock.sleeps, [25]);
   });
 
   await t.test('retries when unlinkSync fails transiently without surfacing CRED_KEY_UNAVAILABLE', async (t) => {
     const { directory, own } = await setup(t);
     const realUnlink = fs.unlinkSync;
+    const clock = makeFakeClock();
     let unlinkFailures = 0;
     fs.unlinkSync = (target) => {
       if (String(target).endsWith('credentials.sqlite') && unlinkFailures < 2) {
@@ -446,11 +466,15 @@ test('fresh store creation retries transient errors before keyProvider.initializ
         return keyPaths.prepareNew();
       },
     };
-    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths: wrappedPaths });
+    const backend = createSqliteBackend({
+      directory, readOnly: false, keyProvider, lockTimeoutMs: 1000, keyPaths: wrappedPaths,
+      now: clock.now, sleep: clock.sleep, createTimeoutMs: 500,
+    });
     own(backend);
     await backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' }));
     assert.equal(unlinkFailures, 2);
     assert.equal(prepareCalls, 2);
+    assert.deepEqual(clock.sleeps, [25, 25, 25]);
   });
 
   await t.test('does not retry when keyProvider.initialize throws', async (t) => {
@@ -477,6 +501,7 @@ test('fresh store creation retries transient errors before keyProvider.initializ
   await t.test('times out at 500ms without masking persistent unlink failure as CRED_KEY_UNAVAILABLE', async (t) => {
     const { directory, own } = await setup(t);
     const realUnlink = fs.unlinkSync;
+    const clock = makeFakeClock();
     fs.unlinkSync = (target) => {
       if (String(target).endsWith('credentials.sqlite')) throw Object.assign(new Error('persistent AV handle'), { code: 'EBUSY' });
       return realUnlink(target);
@@ -494,13 +519,15 @@ test('fresh store creation retries transient errors before keyProvider.initializ
         throw Object.assign(new Error('persistent AV lock'), { code: 'EBUSY' });
       },
     };
-    const backend = createSqliteBackend({ directory, readOnly: false, keyProvider, lockTimeoutMs: 5000, keyPaths: wrappedPaths });
+    const backend = createSqliteBackend({
+      directory, readOnly: false, keyProvider, lockTimeoutMs: 5000, keyPaths: wrappedPaths,
+      now: clock.now, sleep: clock.sleep, createTimeoutMs: 500,
+    });
     own(backend);
-    const started = Date.now();
     await assert.rejects(
       backend.withLock(() => backend.set({ id: 'k1', kind: 'secret', owner: '', envelope: Buffer.from('v1'), kid: 'k1' })),
       { code: 'EBUSY' },
     );
-    assert.ok(Date.now() - started < 2000, 'should stop at ~500ms createDeadline rather than lockTimeoutMs');
+    assert.equal(clock.elapsed(), 500, 'should stop at 500ms createDeadline rather than lockTimeoutMs');
   });
 });

@@ -2150,7 +2150,11 @@ test('catalogue retries stop after three attempts in total (issue #304)', async 
   });
   t.after(() => f.runtime.dispose());
   await f.runtime.ready;   // first attempt already failed
-  await new Promise(resolve => setTimeout(resolve, 150));
+  const deadline = Date.now() + 5_000;
+  while (calls < 3 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  await new Promise(resolve => setTimeout(resolve, 50));
   // initial + at most two retries; a fourth request would mean the ceiling moved.
   assert.equal(calls, 3, `expected exactly 3 attempts, got ${calls}`);
 });
@@ -2201,14 +2205,26 @@ test('a valid but very long Retry-After is not mistaken for "no hint" (issue #30
 });
 
 test('the last scheduled retry still honours a newer longer Retry-After (issue #304)', async t => {
+  let calls = 0;
   let retryAfter = '0';
   const f = fixture({
-    fetch: async () => new Response('slow down', { status: 429, headers: { 'retry-after': retryAfter } }),
+    fetch: async () => {
+      calls += 1;
+      // Call 1 uses Retry-After: 0 to reach the second retry immediately;
+      // call 2 schedules the final retry with a 2s wait so it stays pending.
+      const header = calls === 2 ? '2' : retryAfter;
+      return new Response('slow down', { status: 429, headers: { 'retry-after': header } });
+    },
   });
   t.after(() => f.runtime.dispose());
   await f.runtime.ready;
-  // Burn the retry budget quickly with zero-second hints.
-  await new Promise(resolve => setTimeout(resolve, 120));
+  // Wait until call 2 has scheduled the final retry (`retryAttempt === retryDelays.length`).
+  const deadline = Date.now() + 5_000;
+  while (calls < 2 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(calls, 2, `expected 2 attempts to reach the final scheduled retry, got ${calls}`);
+  assert.ok(Number.isFinite(f.runtime.getView().retryAt), 'final retry must be pending before manual refresh');
   retryAfter = '3600';
   await f.runtime.refresh().catch(() => { });
   // The pending (last) retry must be cancelled, not fired against the gateway.

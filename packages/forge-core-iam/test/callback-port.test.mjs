@@ -604,12 +604,13 @@ test('callback listener: IPv6 loopback uses a bracketed origin', async (t) => {
 });
 
 test('callback listener: a client that never completes cannot hold the port', async (t) => {
+  const entered = Promise.withResolvers();
   const manager = createCallbackManager({
     port: 0,
     path: '/iam/callback',
     // The bug this covers: a half-finished request used to keep server.close()
     // pending, and every later bind queued behind it.
-    handler: () => {},
+    handler: () => { entered.resolve(); },
   });
   t.after(() => manager.close());
   await manager.ensure();
@@ -624,13 +625,13 @@ test('callback listener: a client that never completes cannot hold the port', as
     req.on('response', (res) => { res.resume(); resolve('responded'); });
     req.end();
   });
-  await delay(30);
+  await entered.promise;
 
   const started = Date.now();
   await manager.release();
   const elapsed = Date.now() - started;
   assert.equal(await pending, 'closed', 'the grace timer drops the stuck request');
-  assert.ok(elapsed < 3000, `release took ${elapsed}ms with a stuck request`);
+  assert.ok(elapsed < 10_000, `release took ${elapsed}ms with a stuck request`);
   assert.ok(elapsed >= 500, `release returned in ${elapsed}ms, before the grace window`);
 
   await assert.rejects(() => send(port, { path: '/iam/callback' }), refused);

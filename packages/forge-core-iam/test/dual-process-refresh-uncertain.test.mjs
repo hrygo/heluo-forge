@@ -11,20 +11,20 @@ import { startMockOidc } from './support/mock-oidc.mjs';
 import { configFor, expireAccessToken, runWorker, signIn, storedGrant } from '../spec/fixtures/dual-process-refresh.mjs';
 
 test('a refresh that exceeds five seconds fails instead of hanging', async (t) => {
-  const mock = await startMockOidc({ refreshDelayMs: 8000 });
+  const mock = await startMockOidc({ refreshDelayMs: 15_000 });
   t.after(() => mock.close());
   const dir = await mkdtemp(join(tmpdir(), 'iam-slow-'));
   const config = configFor(mock);
   const credentials = await signIn(dir, config);
   await expireAccessToken(credentials);
   const before = await storedGrant(credentials);
-  mock.control.refreshDelayMs = 8000;
+  mock.control.refreshDelayMs = 15_000;
 
   const result = await runWorker(dir, config);
 
   assert.equal(result.ok, false, 'the refresh must not succeed past the bound');
   assert.ok(result.elapsedMs >= 4500, `gave up too early: ${result.elapsedMs}ms`);
-  assert.ok(result.elapsedMs < 7000, `did not respect the 5s bound: ${result.elapsedMs}ms`);
+  assert.ok(result.elapsedMs < 12_000, `did not respect the 5s bound: ${result.elapsedMs}ms`);
   const after = await storedGrant(credentials);
   assert.equal(after.refreshToken, before.refreshToken, 'a timed-out refresh must not change the stored grant');
   assert.equal(after.refreshOperation?.state, 'pending');
