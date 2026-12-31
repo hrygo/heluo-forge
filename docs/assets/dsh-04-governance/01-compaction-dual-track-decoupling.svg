@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="340" viewBox="0 0 760 340" role="img" aria-labelledby="title desc">
+  <title id="title">DSH 0.3 单轨耦合挤压与 DSH 0.4 双轨解耦窗口空间切分对比</title>
+  <desc id="desc">上方展示 DSH 0.3.0-rc.2 旧模型中单轮回复输出 maxTokens 与压缩预留空间 headroomTokens 32000 在同一窗口预算内耦合争抢，反向钳制 64K 与 128K 大输出档位；下方展示 DSH 0.4.0-rc.2 新模型（retainTail 为 false）双轨解耦：轨道 A 为上下文窗口 W（以默认上限 256K 为例，0 至 223232 为常规对话与多模态图片累积区，右侧 32768 为压缩施工预留区，含 8192 系统缓冲、企业覆写 12000 摘要封顶及 12576 安全余量），轨道 B 为独立单轮输出 maxTokens（8K 至 128K 自由配置，零扣减上方压缩空间）。</desc>
+  <style>
+    text {
+      font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 400;
+      stroke: none;
+    }
+    .t-title { font-size: 15px; font-weight: 500; fill: #182230; }
+    .t-lbl { font-size: 14px; font-weight: 500; fill: #182230; }
+    .t-sub { font-size: 12.5px; fill: #556070; }
+    .t-code {
+      font-family: 'Google Sans Code', 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      fill: #182230;
+    }
+  </style>
+  <defs>
+    <linearGradient id="grad-hist" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#F2F0EC" />
+      <stop offset="1" stop-color="#E6E3DD" />
+    </linearGradient>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="759" height="339" rx="16" fill="#FAF9F7" stroke="#E2E0DC" stroke-width="1" />
+
+  <text class="t-title" x="36" y="34" dominant-baseline="central">DSH 0.3 旧模型（单轨耦合挤压）</text>
+  <text class="t-sub" x="724" y="34" text-anchor="end" dominant-baseline="central">maxSolvableMaxTokens 反向锁死 64K / 128K 大输出档位</text>
+
+  <rect x="36" y="56" width="286" height="44" rx="8" fill="url(#grad-hist)" stroke="#959CA6" stroke-width="1" />
+  <rect x="322" y="56" width="224" height="44" rx="4" fill="#F5E1C3" stroke="#B8781A" stroke-width="1" />
+  <rect x="546" y="56" width="178" height="44" rx="8" fill="#ECEAE5" stroke="#959CA6" stroke-width="1" />
+
+  <text class="t-sub" x="179" y="78" text-anchor="middle" dominant-baseline="central">常规历史对话累积区</text>
+  <text class="t-lbl" x="434" y="78" text-anchor="middle" dominant-baseline="central">单轮输出 O 与压缩空间耦合争抢</text>
+  <text class="t-sub" x="635" y="78" text-anchor="middle" dominant-baseline="central">预留 headroom 32,000</text>
+
+  <line x1="36" y1="126" x2="724" y2="126" fill="none" stroke="#9EA5B0" stroke-width="1.2" stroke-dasharray="2 6" stroke-linecap="round" />
+
+  <text class="t-title" x="36" y="154" dominant-baseline="central">DSH 0.4 新模型（retainTail: false 双轨解耦，以默认上限 256K 窗口为例）</text>
+  <text class="t-code" x="724" y="154" text-anchor="end" dominant-baseline="central">roomTokens = 32,768</text>
+
+  <rect x="36" y="178" width="424" height="52" rx="8" fill="url(#grad-hist)" stroke="#959CA6" stroke-width="1" />
+  <rect x="460" y="178" width="76" height="52" rx="4" fill="#E1EEFC" stroke="#6E8299" stroke-width="1" />
+  <rect x="536" y="178" width="106" height="52" rx="4" fill="#C6E1FF" stroke="#2575FC" stroke-width="1.4" />
+  <rect x="642" y="178" width="82" height="52" rx="8" fill="#E1EEFC" stroke="#6E8299" stroke-width="1" />
+  <line x1="460" y1="170" x2="460" y2="238" fill="none" stroke="#2575FC" stroke-width="1.8" />
+
+  <text class="t-lbl" x="248" y="195" text-anchor="middle" dominant-baseline="central">轨道 A：常规累积区（0 → 223,232）</text>
+  <text class="t-sub" x="248" y="215" text-anchor="middle" dominant-baseline="central">历史对话 + 工具输出 + 多模态图片（≤ 2000px · 768 KiB，满 50 张按 10 张卸载）</text>
+
+  <text class="t-sub" x="498" y="195" text-anchor="middle" dominant-baseline="central">1/4 缓冲</text>
+  <text class="t-code" x="498" y="215" text-anchor="middle" dominant-baseline="central">8,192</text>
+
+  <text class="t-lbl" x="589" y="195" text-anchor="middle" dominant-baseline="central">企业摘要封顶</text>
+  <text class="t-code" x="589" y="215" text-anchor="middle" dominant-baseline="central">12,000</text>
+
+  <text class="t-sub" x="683" y="195" text-anchor="middle" dominant-baseline="central">安全余量</text>
+  <text class="t-code" x="683" y="215" text-anchor="middle" dominant-baseline="central">12,576</text>
+
+  <path d="M 589 230 L 589 248 L 724 248" fill="none" stroke="#7A8390" stroke-width="1" />
+  <text class="t-sub" x="724" y="263" text-anchor="end" dominant-baseline="central">heluo-compaction-defaults 覆写（防上游 65,536 超内网网关单次输出限制）</text>
+
+  <rect x="36" y="274" width="424" height="42" rx="8" fill="#DCF3E4" stroke="#228A49" stroke-width="1.2" />
+  <text class="t-lbl" x="248" y="295" text-anchor="middle" dominant-baseline="central">轨道 B：独立单轮回复输出 maxTokens（8K / 32K / 64K / 128K 自由选）</text>
+  <text class="t-sub" x="476" y="295" dominant-baseline="central">独立预算轨道，零扣减上方压缩预留空间</text>
+</svg>

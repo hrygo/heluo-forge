@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="256" viewBox="0 0 760 256" role="img" aria-labelledby="title desc">
+  <title id="title">U0 --restore-dsh-state 三步无损离线回滚事务</title>
+  <desc id="desc">左侧为只读快照源 snap-*（先核验 manifest.json 的 SHA-256 与目标 DSH 版本），中间为生产目录 storages/，右侧为回滚前留底目录 restore-before-*。第一步先将快照 v2 字节预写至 storages/ 下的 .tmp-restore-*.json 并读回复核哈希；第二步将现存 v3 状态文件整体 rename 挪旁至 restore-before-* 并记录回执；第三步将已校验的 .tmp 文件同目录原子 rename 为正式 workspace.json 与 schedule.json，全程零半写损坏风险。</desc>
+  <style>
+    text {
+      font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 400;
+      stroke: none;
+    }
+    .t-title { font-size: 14.5px; font-weight: 500; fill: #182230; }
+    .t-sub { font-size: 12.5px; fill: #556070; }
+    .t-code {
+      font-family: 'Google Sans Code', 'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+      font-size: 12px;
+      fill: #182230;
+    }
+  </style>
+  <defs>
+    <marker id="rst-in" viewBox="0 0 10 10" refX="7.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 3 1.2 L 7.5 5 L 3 8.8" fill="none" stroke="#2575FC" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+    <marker id="rst-aside" viewBox="0 0 10 10" refX="7.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 3 1.2 L 7.5 5 L 3 8.8" fill="none" stroke="#556070" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="759" height="255" rx="16" fill="#FAF9F7" stroke="#E2E0DC" stroke-width="1" />
+
+  <rect x="24" y="26" width="208" height="176" rx="14" fill="#F2F1ED" stroke="#959CA6" stroke-width="1.1" />
+  <text class="t-title" x="128" y="52" text-anchor="middle" dominant-baseline="central">只读快照源 snap-*</text>
+
+  <rect x="40" y="74" width="176" height="50" rx="8" fill="#FFFFFF" stroke="#A0A7B2" stroke-width="0.9" />
+  <text class="t-sub" x="128" y="91" text-anchor="middle" dominant-baseline="central">校验 manifest.json</text>
+  <text class="t-code" x="128" y="110" text-anchor="middle" dominant-baseline="central">SHA-256 + DSH 版本核对</text>
+
+  <rect x="40" y="136" width="176" height="50" rx="8" fill="#FFFFFF" stroke="#A0A7B2" stroke-width="0.9" />
+  <text class="t-sub" x="128" y="153" text-anchor="middle" dominant-baseline="central">升级前原始纯 v2 备份</text>
+  <text class="t-code" x="128" y="172" text-anchor="middle" dominant-baseline="central">workspace / schedule</text>
+
+  <rect x="276" y="26" width="208" height="176" rx="14" fill="#EEF5FE" stroke="#2575FC" stroke-width="1.3" />
+  <text class="t-title" x="380" y="52" text-anchor="middle" dominant-baseline="central">生产目录 storages/</text>
+
+  <rect x="292" y="74" width="176" height="50" rx="8" fill="#D2E7FF" stroke="#2575FC" stroke-width="1" />
+  <text class="t-sub" x="380" y="91" text-anchor="middle" dominant-baseline="central">1. 预写临时文件并读回复核</text>
+  <text class="t-code" x="380" y="110" text-anchor="middle" dominant-baseline="central">.tmp-restore-*.json</text>
+
+  <rect x="292" y="136" width="176" height="50" rx="8" fill="#DCF3E4" stroke="#228A49" stroke-width="1.1" />
+  <text class="t-sub" x="380" y="153" text-anchor="middle" dominant-baseline="central">3. 同目录原子 rename 切换</text>
+  <text class="t-code" x="380" y="172" text-anchor="middle" dominant-baseline="central">还原为纯 v2 正式状态文件</text>
+
+  <rect x="528" y="26" width="208" height="176" rx="14" fill="#F2F1ED" stroke="#959CA6" stroke-width="1.1" />
+  <text class="t-title" x="632" y="52" text-anchor="middle" dominant-baseline="central">回滚前留底归档</text>
+
+  <rect x="544" y="74" width="176" height="50" rx="8" fill="#FFFFFF" stroke="#A0A7B2" stroke-width="0.9" />
+  <text class="t-sub" x="632" y="91" text-anchor="middle" dominant-baseline="central">2. 现存 v3 先挪旁留存</text>
+  <text class="t-code" x="632" y="110" text-anchor="middle" dominant-baseline="central">restore-before-*/storages</text>
+
+  <rect x="544" y="136" width="176" height="50" rx="8" fill="#FFFFFF" stroke="#A0A7B2" stroke-width="0.9" />
+  <text class="t-sub" x="632" y="153" text-anchor="middle" dominant-baseline="central">落盘事务状态回执</text>
+  <text class="t-code" x="632" y="172" text-anchor="middle" dominant-baseline="central">restore-receipt.json</text>
+
+  <line x1="236" y1="99" x2="272" y2="99" fill="none" stroke="#2575FC" stroke-width="1.7" stroke-linecap="round" marker-end="url(#rst-in)" />
+  <line x1="488" y1="99" x2="524" y2="99" fill="none" stroke="#556070" stroke-width="1.5" stroke-dasharray="2 5" stroke-linecap="round" marker-end="url(#rst-aside)" />
+  <line x1="380" y1="124" x2="380" y2="134" fill="none" stroke="#2575FC" stroke-width="1.6" stroke-linecap="round" marker-end="url(#rst-in)" />
+
+  <text class="t-sub" x="380" y="228" text-anchor="middle" dominant-baseline="central">先在同目录完成 .tmp 预写与 SHA-256 复核，再挪旁现存 v3 文件，最后同文件系统原子 rename 生效，零半写损坏风险</text>
+</svg>

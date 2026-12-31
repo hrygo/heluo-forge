@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="304" viewBox="0 0 760 304" role="img" aria-labelledby="title desc">
+  <title id="title">DSH 0.4 三段式上下文窗口水位曲线与 327680 比例拐点</title>
+  <desc id="desc">横轴为有效上下文窗口 W，纵轴为压缩预留空间 roomTokens 与企业摘要上限 summaryCapTokens。W 小于等于 32768 为红色禁入拦截区；32769 至 327680（含 64K、128K、默认上限 256K）为固定预留平台 roomTokens 等于 32768；W 大于 327680（如调大 maxContextWindow 至 512K、1M）切换为 10%W 线性比例预留；全程摘要输出上限恒定封顶于 12000。</desc>
+  <style>
+    text {
+      font-family: 'Google Sans Flex', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 400;
+      stroke: none;
+    }
+    .t-legend { font-size: 13px; font-weight: 500; fill: #182230; }
+    .t-note { font-size: 12.5px; fill: #182230; }
+    .t-tick { font-size: 12.5px; fill: #556070; }
+    .axis { fill: none; stroke: #6C737F; stroke-width: 1.3; }
+    .grid { fill: none; stroke: #E2E0DC; stroke-width: 1; stroke-dasharray: 2 4; }
+    .guide { fill: none; stroke: #8A919E; stroke-width: 1.1; stroke-dasharray: 4 4; }
+  </style>
+  <defs>
+    <clipPath id="plot-clip">
+      <rect x="86" y="48" width="634" height="196" />
+    </clipPath>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="759" height="303" rx="16" fill="#FAF9F7" stroke="#E2E0DC" stroke-width="1" />
+
+  <circle cx="92" cy="24" r="5" fill="#2575FC" />
+  <text class="t-legend" x="105" y="24" dominant-baseline="central">压缩预留空间 roomTokens = W - thresholdTokens</text>
+  <circle cx="432" cy="24" r="5" fill="#228A49" />
+  <text class="t-legend" x="445" y="24" dominant-baseline="central">企业摘要输出上限 summaryCapTokens (12,000)</text>
+
+  <rect x="86" y="48" width="68" height="196" fill="#FDE7E7" fill-opacity="0.8" />
+
+  <line class="grid" x1="86" y1="80" x2="720" y2="80" />
+  <line class="grid" x1="86" y1="142" x2="720" y2="142" />
+  <line class="grid" x1="86" y1="182" x2="720" y2="182" />
+  <line class="grid" x1="86" y1="214" x2="720" y2="214" />
+
+  <line class="guide" x1="154" y1="48" x2="154" y2="86" />
+  <line class="guide" x1="154" y1="108" x2="154" y2="244" />
+  <line class="guide" x1="376" y1="48" x2="376" y2="86" />
+  <line class="guide" x1="376" y1="108" x2="376" y2="244" />
+
+  <path class="axis" d="M 86 48 L 86 244 L 720 244" />
+
+  <g clip-path="url(#plot-clip)">
+    <path d="M 154 182 L 462 182 L 584 142 L 704 80" fill="none" stroke="#2575FC" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+    <line x1="154" y1="214" x2="704" y2="214" fill="none" stroke="#228A49" stroke-width="2" stroke-dasharray="6 4" stroke-linecap="round" />
+  </g>
+
+  <circle cx="154" cy="182" r="4.5" fill="#2575FC" stroke="#FAF9F7" stroke-width="1.6" />
+  <circle cx="376" cy="182" r="4.5" fill="#2575FC" stroke="#FAF9F7" stroke-width="1.6" />
+  <circle cx="462" cy="182" r="4.5" fill="#2575FC" stroke="#FAF9F7" stroke-width="1.6" />
+  <circle cx="584" cy="142" r="4.5" fill="#2575FC" stroke="#FAF9F7" stroke-width="1.6" />
+  <circle cx="704" cy="80" r="4.5" fill="#2575FC" stroke="#FAF9F7" stroke-width="1.6" />
+
+  <text class="t-tick" x="120" y="132" text-anchor="middle">不可解</text>
+  <text class="t-tick" x="120" y="150" text-anchor="middle">拦截区</text>
+  <text class="t-note" x="154" y="98" text-anchor="middle">准入下限 32,769</text>
+  <text class="t-note" x="376" y="98" text-anchor="middle">默认上限 256K</text>
+  <text class="t-note" x="474" y="168">327,680 拐点（右段切为 10%W 比例预留）</text>
+
+  <text class="t-tick" x="76" y="80" text-anchor="end" dominant-baseline="central">100,000</text>
+  <text class="t-tick" x="76" y="142" text-anchor="end" dominant-baseline="central">51,200</text>
+  <text class="t-tick" x="76" y="182" text-anchor="end" dominant-baseline="central">32,768</text>
+  <text class="t-tick" x="76" y="214" text-anchor="end" dominant-baseline="central">12,000</text>
+
+  <text class="t-tick" x="154" y="263" text-anchor="middle">32,769</text>
+  <text class="t-tick" x="266" y="263" text-anchor="middle">128K</text>
+  <text class="t-tick" x="376" y="263" text-anchor="middle">256K</text>
+  <text class="t-tick" x="462" y="263" text-anchor="middle">327.7K</text>
+  <text class="t-tick" x="584" y="263" text-anchor="middle">512K</text>
+  <text class="t-tick" x="704" y="263" text-anchor="middle">1M</text>
+  <text class="t-tick" x="403" y="285" text-anchor="middle">有效上下文窗口 W（分段示意横轴；辅助模型 purpose 免受主对话下限约束）</text>
+</svg>
