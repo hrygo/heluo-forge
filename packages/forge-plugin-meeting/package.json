@@ -6,7 +6,7 @@
   "description": "Start, join and watch screen-sharing meetings inside XiaoYuan Work, and share a chosen screen or window",
   "icon": "./icon.svg",
   "engines": {
-    "dsh": ">=0.3.0-rc.2"
+    "dsh": ">=0.4.0-rc.2"
   },
   "main": "./src/index.mjs",
   "exports": {

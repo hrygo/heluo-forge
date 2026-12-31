@@ -61,8 +61,9 @@
 | | `src/layout.mjs` | 壳与暂存/打包工具共享的打包资源相对路径契约 |
 | | `src/physical-paths.mjs` | 将 `app.asar` 内路径映射为 `app.asar.unpacked` 物理路径（供 `spawn`/外部进程访问） |
 | | `src/foundation-web.patch.yml` | 已核验 Forge profile 的启动期覆盖层，确保 `webserver`/`web-runtime` 等待 `forgeEnterpriseBase` |
-| 运行时与子进程 | `src/runtime.mjs` | `dsh` 子进程生命周期状态机（`idle → starting → ready → stopping → stopped`/`failed`），进程结束后收尾管道尾部输出（至多 1 秒） |
-| | `src/embedded-cli.mjs` | `dsh` 唯一入口：以 Node 运行，并将载荷 Node + `bin/pnpm.mjs` 通过 `runCli({ packageManager })` 交予 `dsh` |
+| 运行时与子进程 | `src/runtime.mjs` | `dsh` 子进程生命周期状态机（`idle → starting → ready → stopping → stopped`/`failed`），识别 `UPGRADE_STATE_FAILED` 门禁错误前缀并呈现为稳定错误码，进程结束后收尾管道尾部输出（至多 1 秒） |
+| | `src/embedded-cli.mjs` | `dsh` 唯一入口：在 `loadStart` 计时与导入 DSH 之前调用升级状态门禁，随后以 Node 运行并将载荷 Node + `bin/pnpm.mjs` 通过 `runCli({ packageManager })` 交予 `dsh` |
+| | `src/dsh-upgrade-state.mjs` | DSH 0.4 升级状态门禁、`<DSH_HOME>/storages/{workspace,schedule}.json` 自动快照、清单摘要核验与离线恢复纯模块（`0700`/`0600` 原子写入，最多保留最近 3 份完整快照且保护当前指针快照） |
 | | `src/primary-runtime.mjs` | 校验随包内置运行时并输出子进程环境变量 `DSH_PRIMARY_RUNTIME` |
 | | `src/pnpm-store.mjs` | 在 profile 目录探测载荷 pnpm 的 store 路径供首启预检，探测失败静默回落 |
 | | `src/process.mjs` | 一次性子命令执行与超时封装；向安装器提供 `dsh` 入口与插件脚本（`embeddedScriptExec`）执行器 |
@@ -143,6 +144,47 @@
 - **密钥入库与明文清理**：安装器经 `embeddedScriptExec` 直接运行 `@heluo/forge-core-iam/bin/heluo-forge.mjs` 写入凭据库并清除匹配摘要的明文密钥；无法核验凭据绑定或旧标记缺消费证据时保留文件并在首启日志提示管理员核对。
 - **内置运行时平台路径**：Windows 原地使用载荷不复制，macOS/Linux 首次调用复制到 `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`；载荷缺失或非本机构建报 `EMBEDDED_RUNTIME_MISSING`。
 - **事件与首启日志**：事件日志写应用数据目录 `logs/shell-YYYY-MM-DD.log`（0600、保留 7 天，受 `HELUO_DESKTOP_LOG_LEVEL` 控制：`debug`/`info`/`warn`/`error`），首启与服务退出失败明细写 `logs/first-run.log`（两路输出各截尾至多 60 行 / 8 KiB）；全部日志抹除 URL 查询串/片段、`token=` 值与敏感键实值。
+
+## DSH 0.4 升级状态门禁与离线回滚恢复
+
+DSH 0.4 将默认 JSON 单文件存储 `<DSH_HOME>/storages/workspace.json` 与 `<DSH_HOME>/storages/schedule.json` 不可逆迁移至 `unit.version = 3`，且在 DSH 0.4 工作区中运行过的会话日志会写入 `environment/change` 事件。桌面壳与随包 CLI 共享的托管入口 `src/embedded-cli.mjs` 在 `loadStart` 计时与导入任何 DSH 模块前，先调用 `src/dsh-upgrade-state.mjs` 执行状态快照门禁：
+
+- **自动快照与门禁失败封闭（Fail-Closed）**：仅覆盖 `heluo-desktop` 默认 JSON single-layout 存储文件（`workspace.json`、`schedule.json`）。若任一存在且 `unit.version < 3`，门禁先检查可用空间（不少于 `2 × 源字节 + 1 MiB`），在 `<DSH_HOME>/enterprise-archives/dsh-state/snap-<UTC时间戳>-<摘要前12位>/`（目录 `0700`、文件 `0600`）原子写入状态副本与 `manifest.json`（`heluo-dsh-state-backup/1`），逐文件复核字节数与 SHA-256 后更新 `current.json`（`heluo-dsh-state-current/1`），最多保留最近 3 份完整快照且永不删除当前指针引用项。相同源摘要二次启动直接幂等复用；若文件畸形、单元名不符、含符号链接或空间不足，立即向 stderr 输出 `UPGRADE_STATE_FAILED <code>: <message>` 并退出，绝不导入 DSH，桌面壳识别后转入本地 `status.html` 呈现错误说明。
+- **离线状态恢复与回滚顺序**：`--prepare-desktop-rollback` 保持受管插件归档职责，不承担状态快照或旧版应用备份。需回退至 DSH 0.3 旧版应用时，发行渠道须提供上一旧版正式安装包，并按固定顺序执行：
+  1. 完全退出当前 DSH 0.4 小原 Work 应用并确认后台 Host 已停止；
+  2. 使用当前仍安装的 DSH 0.4 应用随包维护安装器恢复升级前状态快照（自动将当前 v3 活动文件移入 `enterprise-archives/dsh-state/restore-before-<时间戳>/storages/` 并留下 `restore-receipt.json`）：
+     - **源码工作区**：
+       ```sh
+       node scripts/init-enterprise-plugin.mjs --restore-dsh-state <快照目录绝对路径> --profile heluo-desktop --maintenance --json
+       ```
+     - **已安装 macOS 应用**（将 `FORGE_APP` 设为应用绝对路径）：
+       ```sh
+       ELECTRON_RUN_AS_NODE=1 "$FORGE_APP/Contents/MacOS/heluo-forge-enterprise" \
+         "$FORGE_APP/Contents/Resources/enterprise-assets/installer/init-enterprise-plugin.mjs" \
+         --restore-dsh-state <快照目录绝对路径> --profile heluo-desktop --maintenance --json
+       ```
+     - **Windows**（在原 profile 所属用户的 PowerShell 中，将 `$ForgeAppDir` 设为当前应用安装目录）：
+       ```powershell
+       $PreviousElectronRunAsNode = $env:ELECTRON_RUN_AS_NODE
+       try {
+           $env:ELECTRON_RUN_AS_NODE = '1'
+           & (Join-Path $ForgeAppDir 'heluo-forge-enterprise.exe') `
+             (Join-Path $ForgeAppDir 'resources\enterprise-assets\installer\init-enterprise-plugin.mjs') `
+             --restore-dsh-state <快照目录绝对路径> --profile heluo-desktop --maintenance --json | Out-Host
+       } finally {
+           $env:ELECTRON_RUN_AS_NODE = $PreviousElectronRunAsNode
+       }
+       ```
+     - **Linux**（将 `FORGE_BIN` 设为已安装应用二进制绝对路径）：
+       ```sh
+       ELECTRON_RUN_AS_NODE=1 "$FORGE_BIN" \
+         "$(dirname "$FORGE_BIN")/resources/enterprise-assets/installer/init-enterprise-plugin.mjs" \
+         --restore-dsh-state <快照目录绝对路径> --profile heluo-desktop --maintenance --json
+       ```
+  3. 确认输出 `"status": "dsh-state-restored"` 后，从发行渠道重新安装上一 DSH 0.3 应用并启动。
+- **保护边界与残余限制**：
+  - **会话历史边界**：自动快照不包含 `<DSH_HOME>/sessions` 会话日志、凭据或缓存；回退后未在 DSH 0.4 工作区运行过的历史会话可被旧版正常打开，在 DSH 0.4 运行过的会话因含 `environment/change` 记录会被旧版拒绝。需要全量会话可回退的用户须在首次启动新版前自行备份 `<DSH_HOME>/sessions`。
+  - **产品入口与配置边界**：门禁仅保护通过随包 `embedded-cli.mjs` 启动的桌面壳与企业 CLI；直接使用外部第三方 `dsh`、其他 Host 进程、共享同一 `$DSH_HOME` 的其他 profile 或自定义非 JSON single-layout 存储后端不在自动门禁范围内。用户自定义 `cordis.patch.yml` 或第三方插件中的已移除配置键（如 `compactionRetries`、旧 `connection.authentication`/`remote.workspaceFiles`、非默认 `executionMode`、失效 `modelOverrides`）不自动静默改写，由宿主校验提示管理员显式修正；多用户共享 POSIX 主机上建议设置 `umask 077` 或在 `0700` 私有目录内运行工作区，以收敛新建文本文件默认 `0644` 请求权限的可见范围。
 
 ## 未验证项
 

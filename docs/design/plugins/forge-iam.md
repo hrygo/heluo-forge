@@ -303,7 +303,7 @@ flowchart TB
 #### 4.5.2 回调校验与响应
 
 - **回调只读与校验**：回调接口仅支持 `GET` 方法，严格校验 `state` 匹配当前活跃 Attempt；换票 POST 请求携带 `code_verifier` 由服务端直接验票，Verifier 绝不暴露于 URL；
-- **同源管理守卫**：所有 `/api/forge-iam/*` 管理端点受宿主 Connection 守卫保护，只接受显式注入的 `ctx.connection.admit`：同一注入作用域声明 `connection.authentication`，由 `admit` 同时应用 Host/Origin 来源策略与凭据校验，并要求结果 `peer` 的 `principal.kind` 为 `owner`（非 owner 返回 403）。`admit` 缺失、抛错、异步或回答畸形时 fail closed 返回 503，不再回退 `connection.authentication.authenticate`、`connection.requestRejection` 或嵌套的 `connection.admit`；写入端点严格校验 `x-forge-iam-request: 1` 标头，请求体限制最大 8 KiB；
+- **同源管理守卫**：所有 `/api/forge-iam/*` 管理端点受宿主 Connection 守卫保护，只接受显式注入的 `ctx.connection.admit`：同一注入作用域声明 `connection:authentication`（Cordis 4.3 关联服务键使用冒号，运行时属性访问保持不变），由 `admit` 同时应用 Host/Origin 来源策略与凭据校验，并要求结果 `peer` 的 `principal.kind` 为 `owner`（非 owner 返回 403）。`admit` 缺失、抛错、异步或回答畸形时 fail closed 返回 503，不再回退旧鉴权接口；写入端点严格校验 `x-forge-iam-request: 1` 标头，请求体限制最大 8 KiB；
 - **回调完成响应**：回调返回终态结果页，呈现状态、只读结果与下一步指引；页面不写入任何 Token、授权码、state 或 Verifier。`IAM_ID_TOKEN_EXPIRED` / `IAM_ID_TOKEN_ISSUED_AT` / `IAM_ID_TOKEN_NOT_BEFORE` 的失败页在下一步指引中给出固定的校时与重登提示，其余失败页只给出通用的重登指引；任何失败页都不显示错误码与异常详情。成功页在客户端专用登录窗口发起时才包含一段带 nonce 的最小脚本：先清除窗口名标记再尝试关闭该窗口，被浏览器拒绝时保留手动关闭指引，不提供无反馈的按钮。脚本不依赖 `window.opener`、不读取也不跳转任何 URL；同标签页退路到达的回调页从未设置该标记，因此承载工作界面的标签页不会被关闭。窗口名只是「可否自行关闭」的提示，不承担任何身份或授权语义。
 - **结果页 CSP**：失败页保持 `default-src 'none'; style-src 'unsafe-inline'` 且不含脚本；成功页仅额外放行该次响应的 `script-src 'nonce-…'`，nonce 每次响应重新生成，不引入外部脚本、不放开 `unsafe-inline` 脚本。失败、取消与未确认一律不自动关闭、不显示成功。
 
@@ -357,6 +357,7 @@ IAM 回函给出的轮换生效窗口最长为两分钟，既发访问令牌按�
 | `modelStreamIdleTimeoutMs` | integer | 630000 | 否 | 受管流的解析事件空闲上限，范围 1000–900000 毫秒。相对企业网关的 600 秒读超时留出 30 秒回执余量。 |
 | `modelStreamMaxRetries` | integer | 5 | 否 | 当前模型步骤内已受理流中断的重试上限，范围 0–5。0 关闭流中断重试。 |
 | `defaultModel` | string | 空 | 否 | 企业模型首次启用的优先项，向导以员工最终确认的首选项初始化新会话 |
+| `auxiliaryModel` | string | 空 | 否 | 企业统一指定的辅助模型 ID（来自发布配置 `plugin.iam.auxiliaryModel`，不向用户开放配置）：当前默认留空，`session-title`、`timeline-report`、`translation` 自动跟随用户选择的默认模型（未就绪时回退当前会话主模型 `'primary'`，`auto-review` 固定使用 `'primary'`）；后续企业统一指定后固定走该模型，且仅对携带上述四类 `purpose` 的请求放行网关目录中可流式的该模型，不自动加入用户启用集、`listModels` 或默认主模型 |
 | `refreshSkewSeconds` | number | 60 | 否 | 前台按需取票的预刷新窗口（秒）。后台剩余有效期短于 4 分钟时使用该提前量，最长为剩余时间的一半。完整规则见[后台续期时机与恢复余量](#731-后台续期时机与恢复余量) |
 | `attemptTimeoutSeconds` | number | 300 | 否 | 单次登录 Attempt 超时时间（秒） |
 | `httpTimeoutMs` | number | 10000 | 否 | HTTP 请求默认超时上限（毫秒）；刷新与撤销请求设 5000ms 硬上限 |
@@ -1108,7 +1109,7 @@ flowchart TD
 
 受控传输在向 SDK 交付已证实未发送的错误之前恢复本次尝试发起前的派发记录。同一调用没有更早派发时，访问令牌在错误交付、退避或最终取票时到期，可在共用的五秒预算内续期。退避后仅接续原调用的时钟到期，并复核会话、模型准入、网关位置及凭据代次。若同一调用已有派发，例如图片请求已收到 HTTP 拒绝，后续的未发送连接失败保留早先的派发记录。
 
-企业 Agent 收到 2xx 后，瞬时 `TIMEOUT`、`TRANSPORT` 或 `STREAM_CLOSED` 可在当前模型步骤内重试，首段前与已输出后均适用。宿主先将上一笔流结算为 `assistant/attempt`，Forge IAM 在 `agent/request-error` 决定是否重新尝试。新流有独立草稿，只有成功流能提交 `assistant/message` 和执行工具。先前步骤已完成的工具保留在上下文中。工具参数须通过宿主适配器校验。直接流式调用返回该次尝试的结果。
+企业 Agent 收到 2xx 后，瞬时 `TIMEOUT`、`TRANSPORT` 或 `STREAM_CLOSED` 可在当前模型步骤内重试，首段前与已输出后均适用。宿主先将上一笔流结算为 `assistant/attempt`，Forge IAM 在 DSH 0.4 统一事件 `agent/request-finish`（仅针对 `reason.kind === 'error'` 且匹配已记录断流码的请求返回 `{ kind: 'retry' }`，不携带已移除的 `beforeResend`；`stop`/`length`/`tool-calls`/`aborted` 均直接透传，重试流在 `protect`/`prepareCall` 入口重新准备并复核授权）决定是否重新尝试。新流有独立草稿，只有成功流能提交 `assistant/message` 和执行工具。先前步骤已完成的工具保留在上下文中。工具参数须通过宿主适配器校验。直接流式调用返回该次尝试的结果。
 
 重试默认最多 5 次，自首次可重试的断流起共用独立的 630 秒恢复窗口。首笔请求按流空闲阈值判定。窗口覆盖后续退避与尝试，重试中途再次断流不会刷新窗口。对已受理后持续静默的连接，默认空闲阈值和恢复窗口合计约 21 分钟，客户端支持随时取消。窗口在替换请求期间耗尽时，按该次请求是否已受理及是否已交付内容分类并记录诊断。退避从 250 毫秒指数增长并加 0–150 毫秒抖动，可采纳不超过 5 秒的 `Retry-After`。取消、授权或模型准入变化终止恢复。协议明确报告 `content_filter` 时，按内容安全拦截提示退出，步骤内不重试。普通 `429`、`503` 回执及派发状态不明的连接失败保留各自出口。宿主通用重试策略保持 `NO_RETRY_POLICY`，底层 SDK 也关闭重试。重试重新采样，原请求与重试都可能计入用量。目标自动续跑在重试耗尽后的行为、企业网关的超时与计费、终端呈现待 [issue #618](https://github.com/hrygo/heluo-forge/issues/618) 验收。
 
@@ -1305,10 +1306,10 @@ flowchart TD
 3. **启用集合即为可用集合**：当前生效的 `modelOptions` 中的 Key 即代表已启用模型；未启用的模型仅在设置列表中展示，不暴露在对话模型选择器中；`prepareCall`、`resolveModel` 与 `stream` 强校验启用状态，未启用统一以 `ENTERPRISE_MODEL_NOT_ALLOWED` 拒绝；显式保存空集合代表用户主动停用全部模型；
 4. **模型配置独立存储与归属绑定**：模型配置尝试保存于独立存储键 `heluo-iam/model-selection`（格式为 `{ version: 1, type: 'heluo-iam-model-selection', subject, models, defaultModelId, manual }`），内容不含任何敏感密钥。读写操作校验当前有效授权的 `subject`，换人登录不继承前人配置，按未保存处理；`manual` 仅记录本机声明来源与时间，畸形时仅局部降级该字段，不使既有启用集失效。持久化失败可返回 `persisted: false`，当前运行时仍采用本次变更，刷新目录或重启后可能恢复旧记录；提交的启用集与手动列表是整条记录的替换，因此任何写入都先成功读取已存记录：存储读取失败抛 `IAM_MODEL_SELECTION_UNREADABLE`（映射为 `ENTERPRISE_CREDENTIAL_STORAGE_UNAVAILABLE`）并拒绝写入，不以本会话的空或部分状态覆盖真实记录。只有记录属于他人或载荷无法解析时才按未保存处理；
 5. **单模型个性化参数覆盖**：
-   - 允许覆盖模型显示名称、上下文窗口、最大输出 Token、输入模态与推理强度区间；
-   - `modelAccess.models[].gatewayContextWindow` 与 `gatewayMaxTokens` 分别记录网关声明的上下文容量与最大输出 Token，无可用声明时为 `null`。上下文窗口强制上限由企业统一配置 SSOT `plugin.iam.maxContextWindow` 统一控制（未配置时默认 `MAX_USER_CONTEXT_WINDOW = 256000` / `256K`，通过 `modelAccess.maxContextWindow` 下发前后端共用，不在业务逻辑中硬编码），任何用户设置及历史配置恢复均不得超过此上限。`contextWindow` 与 `maxTokens` 为生效值，依次采用有效用户设置、网关声明与未声明时的默认容量（上下文 `256000` / `256K`，最大输出 `32000` / `32K`；选用 `32K` 兼顾默认开启的 `off ~ high` 深度推理空间，仅将 256K 上下文下的压缩阈值由 `204.8K` 降至 `192K`）。`modelAccess.compactionBudget` 向前端同步压缩预算基线（`headroomTokens: 32000`、`thresholdRatio: 0.8`、`retainRatio: 0.16`），供容量组合可解性校验与提前压缩提示共用。预设按钮与输入框占位文字使用未覆盖的基准容量；
-   - 任何手动设置的 `contextWindow` 不得超过系统强制上限 `plugin.iam.maxContextWindow`（默认 `256000` / `256K`），超过当前配置上限的预设一律不可选；前端同时对 `contextWindow` 与 `maxTokens` 预设执行双向压缩预算可解性检查并禁用不可解选项。新输入的非法、超限或不满足压缩预算的容量组合在客户端阻止提交，直接写入请求由宿主以 `IAM_REQUEST_INVALID` 拒绝；纯网关声明导致不可解（用户未覆盖容量）或目录暂缺模型的单字段历史覆盖不阻塞其他模型保存。提示按当前草稿展示问题模型、输入值及上限，修正或撤回后立即更新；
-   - 恢复本机选择、目录刷新缩容、浏览器缓存或合并其他 Host 的首选模型写入结果时，按最小损失顺序自动钳位至允许上限（非法单字段删除、`contextWindow` 超过系统强制上限时钳位至当前配置的 `maxContextWindow`、组合不可解时优先将 `maxTokens` 钳位至当前上下文下最大可解上限 `maxSolvableMaxTokens(W)`，无正整数解时再删除 `maxTokens` / 回退 `contextWindow`），目录暂缺时单字段覆盖延迟校验；保留启用状态和其他参数，覆盖目录暂不可见的条目。读取不触发持久化，后续完整保存沿用既有的目录裁剪与身份校验规则；
+   - 允许覆盖模型显示名称、上下文窗口、最大输出 Token、输入模态与推理强度区间；图片附件保持现有 768 KiB 字节预算并沿用 DSH 0.4 `pi-ai` 上游默认 `2000px` 长边上限（不额外固定 `requestImageMaxDimension`）；
+   - `modelAccess.models[].gatewayContextWindow` 与 `gatewayMaxTokens` 分别记录网关声明的上下文容量与最大输出 Token，无可用声明时为 `null`。上下文窗口强制上限由企业统一配置 SSOT `plugin.iam.maxContextWindow` 统一控制（未配置时默认 `MAX_USER_CONTEXT_WINDOW = 256000` / `256K`，通过 `modelAccess.maxContextWindow` 下发前后端共用，不在业务逻辑中硬编码），下限为 `MIN_CONTEXT_WINDOW = 32769`（大于 DSH 0.4 压缩预留 `headroomTokens: 32768`）。`contextWindow` 与 `maxTokens` 为生效值，依次采用有效用户设置、网关声明与未声明时的默认容量（上下文 `256000` / `256K`，最大输出 `32000` / `32K`）。`modelAccess.compactionBudget` 向前端同步 DSH 0.4 压缩预算镜像（`headroomTokens: 32768`、`thresholdRatio: 0.9`、`retainTail: false`、`quoteRatio: 0.16`、`quoteTokens: 32768`、`summaryMaxTokens: 12000`、`minSummaryTokens: 12000`）；DSH 0.4 压缩触发阈值与摘要房间不再扣除对话模型单次 `maxTokens`，所有正整数输出上限预设均可自由选择，不再钳位输出上限；
+   - 任何手动设置的 `contextWindow` 须介于 `MIN_CONTEXT_WINDOW`（`32769`）与 `plugin.iam.maxContextWindow`（默认 `256000` / `256K`）之间，且满足摘要输出空间 `summaryCapTokens >= minSummaryTokens`；超出范围的预设按钮禁用，网关声明 `< 32769` 且无合法覆盖的模型不可被启用或保存（客户端提示警告，直接写入由宿主以 `IAM_REQUEST_INVALID` 拒绝）；
+   - 恢复本机选择、目录刷新缩容、浏览器缓存或合并其他 Host 的首选模型写入结果时：非法单字段删除、`contextWindow < 32769` 的覆盖删除并回退目录基准、`contextWindow` 超过 `maxContextWindow` 时钳位至 `maxContextWindow`（`maxTokens` 原样保留不钳位），若回退后模型基础窗口仍不满足 0.4 压缩预算则从已启用 `modelOptions` 中剔除；目录暂缺时延迟目录级可解性判定，读取不触发持久化；
    - 推理强度限定为 `off`、`low`、`medium`、`high`、`xhigh`、`max` 六档连续区间，未声明档位及 `minimal` 显式置 `null`；
    - 界面支持一键采用模型默认参数并即时生效，容量采用网关声明或未声明时的默认容量，推理默认开启低、中、高档；
 6. **面板与运行时一致性收敛**：客户端面板以宿主当前运行态为准，账号变更或配置重载时刷新；持久化成功后可跨重启恢复，写入失败按回执提示。浏览器本地存储仅用作临时缓存，不反向覆盖宿主配置；

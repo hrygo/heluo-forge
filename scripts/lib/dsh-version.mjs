@@ -231,6 +231,18 @@ export const CODE_LITERAL_EXCEPTIONS = Object.freeze({
     versions: ['0.3.2', '0.3.3'],
     reason: 'Teamflow 宿主历史版本说明，不是 DSH 基线。',
   },
+  'packages/forge-plugin-wps/package.json': {
+    versions: ['0.4.7'],
+    reason: '小原云文档插件自身包版本号，不是 DSH 基线。',
+  },
+  'scripts/ci/docs-lane-manifest.json': {
+    versions: ['0.4.0-rc.2'],
+    reason: '文档门禁清单登记的实施计划文档文件名路径，不是运行时硬编码 DSH 版本。',
+  },
+  'scripts/probe/fixtures/dop-workbench/rdp_vrm_doc_listPage.json': {
+    versions: ['0.4.0', '0.4.1'],
+    reason: 'DOP 研发工作台静态探针响应夹具中的示例业务文档版本号，不是 DSH 基线。',
+  },
 });
 
 /**

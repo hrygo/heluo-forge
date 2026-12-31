@@ -69,7 +69,7 @@
 | 插件隔离（REQ-17） | 支撑 | 配置缺失、凭据服务缺失、IAM 缺失均降级为可操作错误，不阻断其他插件 |
 | IAM 登录与会话 | 依赖 | 上传工具和成品发布都要求有效的 IAM 员工身份及匹配的云文档授权。壳内登录复用可用时经 `openTrusted` 打开授权页 |
 | 壳内登录会话复用（#907 / PR #1025） | 依赖（可选增强） | 桌面壳开启 `common.desktop.iam.sessionReuse` 并经员工包登记后，授权窗口在壳保留的登录会话中打开，复用企业统一登录；未开启、未登记或旧宿主时回退浏览器路径，不阻断授权 |
-| 宿主访问准入 | 依赖 | `/api/forge-docs/*` 经 `connection.admit` 判定仅本机所有者可访问；`connection` 或 `connection.authentication` 缺失/异常一律 503（fail closed） |
+| 宿主访问准入 | 依赖 | `/api/forge-docs/*` 经 `connection.admit` 判定仅本机所有者可访问；`connection` 或 `connection:authentication` 缺失/异常一律 503（fail closed） |
 | 写动作策略门与内容闸（#728 发布前置） | 依赖（发布前硬前置） | 实际执行上传的第二次调用必须经 `forge-policy` 的 `docs.file.upload` 策略门；内容闸除工具参数外还扫描待传文本文件前 256 KiB（二进制跳过），详见 §7.3 与 §12 |
 
 | 依赖 | 类型 | 版本约束 | 缺失时的行为 |
@@ -78,7 +78,7 @@
 | DSH 宿主 `tools` | 宿主服务 | `engines.dsh` 跟随仓库根 `.dsh-version` 基线（见 `package.json`） | 不注册工具；日志记录注册失败，不抛装配异常 |
 | DSH 宿主 `credentials` | 宿主服务 | 同上 | 工具仍注册；调用时返回 `DOCS_CREDENTIALS_UNAVAILABLE` |
 | DSH 宿主 `webServer` | 宿主服务 | 同上 | 不注册 `/api/forge-docs/*`，设置页无法查询授权状态 |
-| DSH 宿主 `connection`（+ `connection.authentication`） | 宿主服务 | 同上 | 设置接口全部 503（`DOCS_HOST_UNAVAILABLE`），工具面不受影响 |
+| DSH 宿主 `connection`（+ `connection:authentication`） | 宿主服务 | 同上 | 设置接口全部 503（`DOCS_HOST_UNAVAILABLE`），工具面不受影响 |
 | DSH 宿主 `slots`、`locale` | 宿主服务 | 同上 | 不渲染设置页与卡片，工具面不受影响 |
 | DSH 宿主 `profileContext`（可选） | 宿主服务 | 同上 | 下载基线无法落盘：不持久化基线，冲突判定退化为 `unknown`（不阻断工具，记录一次告警） |
 | `forge-policy`（`docs.file.upload` 登记后） | 仓库内插件（后置接入） | 与目标底座/策略插件同版本 | 动作登记前上传不进入策略门（发布前硬前置，见 §12）；登记后由 `tools/pre-execute` 拦截实际写调用 |
@@ -94,10 +94,10 @@
 | 形态 | 下游单安装单元：Host 插件（`src/index.mjs`，导出 `name: 'forge-wps'`）+ Client 插件（`client.js`），由 `cordis.patch.yml` 以 `cordis:group` 版本化企业底座装配门包住插件子行（`id: heluo-wps`，包根名 `@heluo/forge-plugin-wps`）；角色为 consumer，由 `@heluo/forge-enterprise-bundle` peer 配对，可单独经 `dsh plugin add` 或插件页安装到已有匹配底座的 Profile |
 | 运行位置 | Host 在本机 DSH Host 进程；Client 在浏览器/桌面渲染端；OAuth 回环只监听 `127.0.0.1:17890` |
 | 目标 DSH 与 SDK | 目标版本见仓库根 `.dsh-version`（本插件 `engines.dsh` 跟随该基线）；Node `>= 18`（使用 `AbortSignal.timeout`）；纯 ESM |
-| 使用的 seam 或服务 | `tools`（注册工具）、`credentials`（授权 token 与 APPKEY 引用读取）、`profileContext`（可选：下载基线状态文件所在的数据目录）、`webServer`（设置页接口，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection.authentication`（访问准入）、`slots`（`tool.call.toolview`、`settings.section`）、`locale`（文案）、`iam`（可选身份比对与 `openTrusted` 受信打开）、`forgeEnterpriseBase`（`docs` 命名空间与 `network.zone`） |
+| 使用的 seam 或服务 | `tools`（注册工具）、`credentials`（授权 token 与 APPKEY 引用读取）、`profileContext`（可选：下载基线状态文件所在的数据目录）、`webServer`（设置页接口，`auth: 'anonymous'` + 自行经 `connection.admit` 校验）、`connection` + `connection:authentication`（访问准入）、`slots`（`tool.call.toolview`、`settings.section`）、`locale`（文案）、`iam`（可选身份比对与 `openTrusted` 受信打开）、`forgeEnterpriseBase`（`docs` 命名空间与 `network.zone`） |
 | 配置与密钥来源 | 非密钥配置：发布配置文档 `plugin.docs.{dev,office}.{ksoBaseUrl,appId}` → `enterprise-config.mjs` 声明 → `build-employee-package.mjs` 校验 → 员工包 `enterprise-config.json` → 底座 `forgeEnterpriseBase.docs`。APPKEY：`plugin.docs.{dev,office}.secrets.appKey` → 员工包加密密钥清单（引用 `docs_dev_app_key` / `docs_office_app_key`）→ 安装器 `--deliver-secret --if-unchanged` 写入凭据库。目标机零命令；`docs` 未在发布配置列出时插件不随员工包交付 |
 | 不修改的核心 | 不改 DSH 宿主、底座 bundle、其他插件；不提供后台常驻进程 |
-| 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@<baseVersion>': true }`，其 `config:` 下挂插件子行（`id: heluo-wps`）；子行显式写中性 `config: {}`（守卫测试禁止任何预置键），避免宿主校验收到 `undefined` 导致整条 entry 失活。代码侧 `inject = []`，全部依赖走 `ctx.inject` 动态获取（含 `bindConnectionAdmission` 声明的 `connection` 与 `connection.authentication`）；`apply()` 不返回业务对象（清理通过 `ctx.effect` 注册），避免 Cordis 将其当无效 effect 导致整条 entry 卸载 |
+| 装配方式 | `cordis.patch.yml` 只插入一个 `cordis:group` 门：`group: true`、`inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@<baseVersion>': true }`，其 `config:` 下挂插件子行（`id: heluo-wps`）；子行显式写中性 `config: {}`（守卫测试禁止任何预置键），避免宿主校验收到 `undefined` 导致整条 entry 失活。代码侧 `inject = []`，全部依赖走 `ctx.inject` 动态获取（含 `bindConnectionAdmission` 声明的 `connection` 与 `connection:authentication`）；`apply()` 不返回业务对象（清理通过 `ctx.effect` 注册），避免 Cordis 将其当无效 effect 导致整条 entry 卸载 |
 
 **对外导出面**（`package.json` `exports`）：`.`（Host 入口）、`./client`、`./config`、`./errors`、`./sign`、`./tools`、`./locale/*.json`、`./icon`。其中 `./sign` 只导出签名纯函数，不持有密钥；客户端注册的卡片组件不额外导出数据通路。
 
@@ -150,7 +150,7 @@
 
 Host 通过 `webServer.register({ kind: 'prefix', path: '/api/forge-docs', auth: 'anonymous' })` 注册（声明 `anonymous` 是因为处理器自行校验，避免宿主提前拦截），只服务 Client 半，不代理云文档数据：
 
-**访问准入**：每个请求先经 `connectionRejection(req, getConnection)`（`@heluo/forge-enterprise-bundle/connection-admission`，装饰 `bindConnectionAdmission(ctx)` 并声明 `connection` 与 `connection.authentication` 注入）。只有 `connection.admit(req)` 判定为 `principal.kind === 'owner'` 才放行；`admit` 返回 401/403 时相应拒绝，`connection` 缺失、未声明、同步接口异常或返回 Promise（异步）一律按 503 fail closed，不退化成"只看凭据"。拒绝响应不泄露配置、站点或账号信息：401 `DOCS_AUTH_REQUIRED`、403 `DOCS_FORBIDDEN`、503 `DOCS_HOST_UNAVAILABLE`。
+**访问准入**：每个请求先经 `connectionRejection(req, getConnection)`（`@heluo/forge-enterprise-bundle/connection-admission`，装饰 `bindConnectionAdmission(ctx)` 并声明 `connection` 与 `connection:authentication` 注入）。只有 `connection.admit(req)` 判定为 `principal.kind === 'owner'` 才放行；`admit` 返回 401/403 时相应拒绝，`connection` 缺失、未声明、同步接口异常或返回 Promise（异步）一律按 503 fail closed，不退化成"只看凭据"。拒绝响应不泄露配置、站点或账号信息：401 `DOCS_AUTH_REQUIRED`、403 `DOCS_FORBIDDEN`、503 `DOCS_HOST_UNAVAILABLE`。
 
 | 方法与路径 | 用途 | 返回要点 |
 |---|---|---|

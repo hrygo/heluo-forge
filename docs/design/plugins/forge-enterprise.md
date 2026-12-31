@@ -189,7 +189,7 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 #### 5.1.3 企业模型配置入口收敛（2026-11-04）
 
-默认禁用范围在四个登录/模型/账户行之外，加入通用模型配置 `llm-pi-ai` 与自由模型设置 `ui-settings-models`，共六个官方行，另加 `credentials` 一行。`packages/forge-enterprise-bundle/src/reflow.mjs` 的 `OFFICIAL_ROWS` 与 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 同步断言这七行；缺席与禁用保持区分，不以隐藏导航代替执行门禁。
+默认禁用范围在四个登录/模型/账户行之外，加入通用模型配置 `llm-pi-ai` 与自由模型设置 `ui-settings-models`，共六个官方行，另加 `credentials` 一行。`packages/forge-enterprise-bundle/src/reflow.mjs` 的 `OFFICIAL_ROWS` 与 `packages/forge-enterprise-bundle/test/bundle-patch.test.mjs` 同步断言这七行；缺席与禁用保持区分，不以隐藏导航代替执行门禁。DSH 0.4 新增的共享辅助模型设置与四类任务辅助模型设置入口均挂载在 `ui-settings-models` 下，随该行停用一并隐藏；同时补丁层将 `auxiliary-model`（`@deepseek-ai/dsh-auxiliary-model`）的 `candidates` 清空为 `[]`，并以 `name: '@deepseek-ai/dsh-auxiliary-model/slot'` 守卫停用 `auxiliary-model-session-title`、`auxiliary-model-timeline-report`、`auxiliary-model-translation`、`auxiliary-model-auto-review` 四条官方偏好行，改由 `@heluo/forge-core-iam` 统一接管任务偏好（不向用户开放配置；当前默认留空 `plugin.iam.auxiliaryModel` 时自动跟随用户选择的默认模型，后续支持企业通过 `plugin.iam.auxiliaryModel` 统一指定）。
 
 用户在「设置 → 企业账号」（`forge-iam`，`order: -10`）配置网关地址与个人 Key，在独立「设置 → 企业模型」（`forge-models`，`order: 10`，由 `@heluo/forge-core-iam` 托管）经 `${baseURL}/models` 动态获取模型并管理手动声明条目，不开放原生自由模型设置入口。2026-12-17 网关书面材料给出的路径是 `/api/v1/models`，`baseURL` 最终前缀约定待确认；目录查询只要求 `Authorization: Bearer <API Key>`，不发送 `X-IAM-Token`。模型调用由 IAM 内受控适配器与全局模型流事件检查，细节见 [IAM 设计 §13](<forge-iam.md#13-企业模型设置与执行闭环代拟>)与 [菜单统一设计](../enterprise-menu-and-token-unification.md)。
 
@@ -218,11 +218,11 @@ SDD 从未占插件行、不补空 `apply`，并已于 2026-11-03 全量退役�
 
 #### 5.1.6 企业会话压缩预算
 
-`heluo-compaction-defaults` 为 DSH 的 `@deepseek-ai/dsh-compaction-basic` 提供 `headroomTokens: 32000` 与 `maxTokens: 12000`。前者用于计算压缩触发阈值，后者限制摘要调用的输出。普通对话的模型容量按 IAM 接入详细设计 §13.1 解析。 [IAM 接入详细设计](forge-iam.md)
+在 DSH 0.4 中，`heluo-compaction-defaults` 仅向 `@deepseek-ai/dsh-compaction-basic` 注入顶层默认摘要上限 `maxTokens: 12000`，其余顶层字段采用 DSH 0.4 默认策略（`headroomTokens: 32768`、`thresholdRatio: 0.9`、`retainTail: false`、`quoteRatio: 0.16`、`quoteTokens: 32768`），不注入顶层 `minSummaryTokens`。当配置携带 `modelPolicies` 且顶层与某条 policy 均未显式设置 `minSummaryTokens` 时，钩子按有效余量与有效摘要上限为该条 policy 推导 `minSummaryTokens = min(min(16384, effectiveMaxTokens), floor(3 * effectiveHeadroom / 4))`，保证低余量按模型策略满足 0.4 `3/4` 摘要房间约束而不改写任何显式字段。普通对话的模型容量与压缩预算镜像按 [IAM 接入详细设计](forge-iam.md) §13.1 解析。
 
-Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器不声明启动屏障；独立 profile 的根压缩器依赖底座服务 `forgeEnterpriseBase` 启动。底座 `apply` 通过 `ctx.loader` 找到 `heluo-compaction-defaults` 行并等待其 `init` 与 `fiber` 完成后才提供该服务；若该行已停用或激活失败则直接发布，让引擎回落到宿主预算。`heluo-enterprise-base` 被停用或装配门未通过时 `forgeEnterpriseBase` 不公布，独立 profile 中等待该服务的根压缩器保持 pending、不启动，长会话不会自动压缩（企业装配不完整时保持 fail closed）；Web 与桌面预设内的压缩器不直接依赖该服务，仍由默认值钩子提供预算。这样不依赖 Loader 并发创建兄弟行的数组顺序，也不恢复 DSH 0.3.0 已移除的 `loader await` 注入屏障。默认值插件通过 Cordis 的 `internal/config` 填充已求值配置的空缺字段，保留显式预算、`modelPolicies` 与其余压缩配置。管理员可在 `heluo-compaction-defaults` 行配置单个默认值。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。生效配置在挂载时生成，profile 和预设定义由宿主管理。
+Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注册器不声明启动屏障；独立 profile 的根压缩器依赖底座服务 `forgeEnterpriseBase` 启动。底座 `apply` 通过 `ctx.loader` 找到 `heluo-compaction-defaults` 行并等待其 `init` 与 `fiber` 完成后才提供该服务；若该行已停用或激活失败则直接发布，让引擎回落到宿主预算。`heluo-enterprise-base` 被停用或装配门未通过时 `forgeEnterpriseBase` 不公布，独立 profile 中等待该服务的根压缩器保持 pending、不启动，长会话不会自动压缩（企业装配不完整时保持 fail closed）；Web 与桌面预设内的压缩器不直接依赖该服务，仍由默认值钩子提供预算。这样不依赖 Loader 并发创建兄弟行的数组顺序，也不恢复已移除的 `loader await` 注入屏障。同一钩子行还一并挂载 `src/cua-defaults.mjs` 为 CUA 提供企业安全默认值（§5.1.10）。该行设为 `disabled: true` 或 `config: {}` 时，压缩器和 Agent 预设按 DSH 自带预算启动。
 
-默认值插件在注册钩子前校验配置。`headroomTokens` 须为非负整数，`maxTokens` 须为正整数。字段不合法时，Loader 报告配置错误，压缩器仍按宿主预算启动。零余量默认值仅在压缩器有摘要上限时生效，其余压缩器保留宿主预算。
+默认值插件在注册钩子前校验配置：`maxTokens` 须为正整数；字段不合法时，Loader 报告配置错误，压缩器仍按宿主默认预算（`32768 / 32768`）启动。
 
 历史实测（DSH `0.2.2-rc.5`，2026-12-02，隔离的 `DSH_HOME`）：通过 `dsh plugin add` 安装企业包后，Web 模板引导的 `heluo-desktop` 内四种会话预设 `standard`、`ptc`、`minimal`、`cordis` 与 `sdk` 的根压缩器均使用企业预算。自定义预设的显式余量与按模型摘要上限保留。
 
@@ -248,9 +248,9 @@ Web 及由 Web 引导的桌面壳在 Agent 预设内挂载压缩器。预设注�
 
 文件的结构、读取次序与合并规则只见[企业配置声明与读取机制 §7.2](../../architecture/enterprise-config.md#72-底座对象与读取次序)。
 
-### 5.1.10 自动电脑操作的平台准入
+### 5.1.10 自动电脑操作的平台准入与安全默认值
 
-官方 Computer Use 只支持 macOS 14+ 与 Windows 11 x64，不支持 WSL。企业底座 `cordis.patch.yml` 对上游 `ui-cua` 行加 `name: '@deepseek-ai/dsh-cua'` 守卫，并把 `disabled` 设为平台准入：macOS 的 Darwin 主版本 < 23、Windows 非 x64 或 NT build < 22000、其他平台为真；macOS 14+（arm64、x64）与 Windows 11 x64 仍由用户自己的开关决定。这里只停用入口与工具加载，不覆盖用户的 `enabled` 等设置，也不补 provider。支持矩阵、求值判据与未实机验收项见[桌面壳详细设计 §3.1](../services/desktop-shell.md#31-自动电脑操作平台准入)。
+官方 Computer Use 只支持 macOS 14+ 与 Windows 11 x64，不支持 WSL。企业底座 `cordis.patch.yml` 对上游 `ui-cua` 行加 `name: '@deepseek-ai/dsh-cua'` 守卫、`inject: ['forgeEnterpriseBase']` 启动顺序依赖（不写行级 `config`），并把 `disabled` 设为平台准入：macOS 的 Darwin 主版本 < 23、Windows 非 x64 或 NT build < 22000、其他平台为真。为适配 DSH 0.4 上游默认开启 CUA 及系统输入请求变更，`src/cua-defaults.mjs` 在 `heluo-compaction-defaults` 同一 `internal/config` 钩子生命周期内：为未显式设置 `enabled` 的 `@deepseek-ai/dsh-cua` 补 `enabled: false`（默认关闭，用户仍可在支持平台手动开启），并为未显式设置 `blockSystemInput` 的 `@deepseek-ai/dsh-cua-macos` / `@deepseek-ai/dsh-cua-windows` 补 `blockSystemInput: true`（在原生 provider 层默认阻止系统键鼠输入，设置页呈只读，仅管理员显式配置 `false` 例外开启）。支持矩阵、求值判据与未实机验收项见[桌面壳详细设计 §3.1](../services/desktop-shell.md#31-自动电脑操作平台准入)。
 
 ### 5.1.11 应用投屏实时预览降级
 

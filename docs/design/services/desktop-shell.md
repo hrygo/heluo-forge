@@ -87,9 +87,11 @@
 | Windows 10、Windows ARM64 | 不支持 | `ui-cua` 行停用，入口隐藏 |
 | 银河麒麟等 Linux 终端、WSL | 不支持 | `ui-cua` 行停用，入口隐藏 |
 
-判据在 Loader 挂载该行时求值：`process.platform` 为 `darwin` 时 Darwin 主版本 ≥ 23（macOS 14 起）；为 `win32` 时 `process.arch === 'x64'` 且 NT build ≥ 22000（Windows 11 起）；其他平台停用。`ui-cua` 的 `name` 守卫限定为 `@deepseek-ai/dsh-cua`，不覆盖用户配置；`cua.patch.yml` 原有的按平台停用 provider 行保留。
+判据在 Loader 挂载该行时求值：`process.platform` 为 `darwin` 时 Darwin 主版本 ≥ 23（macOS 14 起）；为 `win32` 时 `process.arch === 'x64'` 且 NT build ≥ 22000（Windows 11 起）；其他平台停用。`ui-cua` 的 `name` 守卫限定为 `@deepseek-ai/dsh-cua` 并声明 `inject: ['forgeEnterpriseBase']`、不写行级 `config`；企业底座在 `heluo-compaction-defaults` 的 `internal/config` 钩子中为未显式配置的 `@deepseek-ai/dsh-cua` 补默认 `enabled: false`，并为 `@deepseek-ai/dsh-cua-macos` / `@deepseek-ai/dsh-cua-windows` 补默认 `blockSystemInput: true`（在原生 provider 层默认阻止系统键鼠输入，保留用户显式开启 CUA 的能力而不覆盖显式配置）。
 
-验收状态见 §10：macOS arm64 已完成核心 CUA 实机；Windows 11 x64、macOS 13、Windows 10、Windows ARM64 与银河麒麟的界面表现未实机验收，当前证据限于配置求值与单测。
+此外，桌面壳与随包 CLI 共享入口 `src/embedded-cli.mjs` 在 `loadStart` 计时与导入 DSH 0.4 模块前强制执行 `src/dsh-upgrade-state.mjs` 状态快照门禁：检测到 `<DSH_HOME>/storages/{workspace,schedule}.json` 存在 `unit.version < 3` 时先原子快照至 `<DSH_HOME>/enterprise-archives/dsh-state/` 并回读校验 SHA-256，失败则以 `UPGRADE_STATE_FAILED` fail closed 阻断启动并由 `src/runtime.mjs` 呈现本地可读指引；离线回退通过 `init-enterprise-plugin.mjs --restore-dsh-state` 配合重装上一版应用完成（详见 `05-packaging-and-updater.md`）。
+
+验收状态见 §10：macOS arm64 已完成核心 CUA 实机与 DSH 0.4 默认钩子核验；Windows 11 x64、macOS 13、Windows 10、Windows ARM64 与银河麒麟的界面表现未实机验收，当前证据限于配置求值与单测。
 
 ## 子文档索引与并行维护约定
 
