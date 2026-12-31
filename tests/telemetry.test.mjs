@@ -1376,6 +1376,13 @@ test('guardTelemetry isolates synchronous throws and async stop rejections at th
   assert.equal(await safe.stop(), undefined);
 });
 
+async function waitForWorkerErrors(errors, targetCount, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (errors.filter(code => code === 'WORKER').length < targetCount && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
 test('desktopTelemetry restarts worker with bounded backoff and preserves pending events across transient failures', async t => {
   const dir = temp(t);
   writeFileSync(join(dir, 'enterprise-config.json'), JSON.stringify({ schema: 'heluo-enterprise-config/1', config: { telemetry: config } }));
@@ -1391,8 +1398,9 @@ test('desktopTelemetry restarts worker with bounded backoff and preserves pendin
   shell.verified(dir);
   // Re-entrant verified during backoff must be ignored without throwing.
   shell.verified(dir);
-  await new Promise(resolve => setTimeout(resolve, 250));
   // Initial failure + 2 bounded restarts = 3 WORKER errors, then cleanly stops without looping.
+  await waitForWorkerErrors(errors, 3);
+  await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(errors.filter(code => code === 'WORKER').length, 3);
   assert.equal(await shell.stop(), undefined);
 });
@@ -1482,7 +1490,8 @@ test('desktopTelemetry cleans up and triggers bounded recovery on unexpected wor
   });
   t.after(async () => { await shell.stop(); });
   shell.verified(dir);
-  await new Promise(resolve => setTimeout(resolve, 300));
+  await waitForWorkerErrors(errors, 3);
+  await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(errors.filter(code => code === 'WORKER').length, 3);
   assert.equal(existsSync(join(dir, 'telemetry', 'running')), false);
   assert.equal(await shell.stop(), undefined);

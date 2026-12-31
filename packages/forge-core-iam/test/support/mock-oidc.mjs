@@ -71,6 +71,7 @@ export async function startMockOidc({
       && (method === 'none' ? !form.has('client_secret') : form.get('client_secret') === clientSecret);
   };
 
+  const refreshTimers = new Set();
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
@@ -171,7 +172,12 @@ export async function startMockOidc({
           const refresh = `refresh-${randomUUID()}`;
           refreshTokens.set(refresh, owner);
           counts.refresh += 1;
-          if (control.refreshDelayMs > 0) await new Promise((r) => setTimeout(r, control.refreshDelayMs));
+          if (control.refreshDelayMs > 0) {
+            await new Promise((r) => {
+              const timer = setTimeout(() => { refreshTimers.delete(timer); r(); }, control.refreshDelayMs);
+              refreshTimers.add(timer);
+            });
+          }
           if (control.dropRefreshResponse) {
             res.destroy();
             return undefined;
@@ -263,6 +269,9 @@ export async function startMockOidc({
     lastRevokeAccess,
     control,
     async close() {
+      for (const timer of refreshTimers) clearTimeout(timer);
+      refreshTimers.clear();
+      server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
     },
   };

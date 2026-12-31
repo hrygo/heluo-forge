@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setTimeout as defaultSleep } from 'node:timers/promises';
 import { initialKeyBinding, validateKeyBinding } from './key-auth.mjs';
 import { createKeyPaths } from './key-paths.mjs';
 
@@ -25,7 +25,16 @@ function alive(pid) {
 }
 
 /** SQLite stores only opaque envelopes; lock and read contention waits are async. */
-export function createSqliteBackend({ directory, readOnly, keyProvider, lockTimeoutMs, keyPaths }) {
+export function createSqliteBackend({
+  directory,
+  readOnly,
+  keyProvider,
+  lockTimeoutMs,
+  keyPaths,
+  now = Date.now,
+  sleep = defaultSleep,
+  createTimeoutMs = 500,
+}) {
   // Existing internal file-provider callers predate the existence port. Keep
   // their original path checks and initialization without applying them to a
   // provider that implements the port.
@@ -186,12 +195,12 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
   // Admit the entire synchronous write before invoking its callback. A reader
   // may delay BEGIN EXCLUSIVE, but cannot make COMMIT replay the callback.
   async function commit(token, action) {
-    const deadline = Date.now() + lockTimeoutMs;
+    const deadline = now() + lockTimeoutMs;
     while (true) {
       try { db.exec('BEGIN EXCLUSIVE'); break; }
       catch (cause) {
         if (!busy(cause)) throw cause;
-        if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
+        if (now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
         await sleep(10);
       }
     }
@@ -215,9 +224,9 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
   // only after its database schema and active key have both been verified.
   async function openForWrite() {
     if (pendingInitialization) {
-      const deadline = Date.now() + lockTimeoutMs;
+      const deadline = now() + lockTimeoutMs;
       while (pendingInitialization) {
-        if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential initialization is busy');
+        if (now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential initialization is busy');
         await sleep(10);
       }
     }
@@ -230,7 +239,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
     safePath(directory, 'directory', 0o700);
     const marker = join(directory, 'credentials.sqlite.init');
     const token = randomBytes(16).toString('hex');
-    const deadline = Date.now() + lockTimeoutMs;
+    const deadline = now() + lockTimeoutMs;
     let fd;
     while (fd === undefined) {
       try { fd = openSync(marker, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600); }
@@ -246,7 +255,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
             if (cause.code !== 'CRED_KEY_UNAVAILABLE' && cause.errcode !== 5 && cause.errcode !== 6) throw cause;
           }
         }
-        if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential initialization is busy');
+        if (now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential initialization is busy');
         await sleep(10);
       }
     }
@@ -261,22 +270,22 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
       // must remain untouched and fail closed.
       const existing = existsSync(path);
       const transientCreate = (e) => e?.errcode === 5 || e?.errcode === 6 || e?.code === 'EBUSY' || e?.code === 'EACCES' || e?.code === 'EPERM';
-      const createDeadline = Math.min(deadline, Date.now() + 500);
+      const createDeadline = Math.min(deadline, now() + createTimeoutMs);
       while (true) {
         try { open(true); break; }
         catch (e) {
           if (existing && (e.errcode === 5 || e.errcode === 6)) {
-            if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
+            if (now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
             await sleep(10);
             continue;
           }
           // Windows AV/EDR may briefly scan a newly created empty file before SQLite opens it.
-          if (!existing && !nonRetryableCreateErrors.has(e) && transientCreate(e) && !keyExists() && Date.now() < createDeadline) {
-            while (existsSync(path) && Date.now() < createDeadline) {
+          if (!existing && !nonRetryableCreateErrors.has(e) && transientCreate(e) && !keyExists() && now() < createDeadline) {
+            while (existsSync(path) && now() < createDeadline) {
               try { unlinkSync(path); } catch {}
               if (existsSync(path)) await sleep(25);
             }
-            if (!existsSync(path) && Date.now() < createDeadline) {
+            if (!existsSync(path) && now() < createDeadline) {
               await sleep(25);
               continue;
             }
@@ -313,7 +322,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
     await openForWrite();
     if (preflight) await retryRead(() => transaction(preflight));
     const token = randomBytes(16).toString('hex');
-    const deadline = Date.now() + lockTimeoutMs;
+    const deadline = now() + lockTimeoutMs;
     while (true) {
       let acquired = false;
       let reclaimed;
@@ -340,7 +349,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
         if (reclaimed) { try { unlinkSync(abandoned(reclaimed.pid, reclaimed.token)); } catch {} }
         break;
       }
-      if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
+      if (now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
       await sleep(10);
     }
     let result;
@@ -354,7 +363,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
     catch (cause) { failed = true; actionError = cause; }
     finally { activeTokens.delete(token); }
     if (!committed.delete(token)) {
-      const releaseDeadline = Date.now() + lockTimeoutMs;
+      const releaseDeadline = now() + lockTimeoutMs;
       try {
         while (true) {
           try {
@@ -362,7 +371,7 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
             break;
           } catch (cause) {
             if (!busy(cause)) throw cause;
-            if (Date.now() >= releaseDeadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
+            if (now() >= releaseDeadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
             await sleep(10);
           }
         }
@@ -385,12 +394,12 @@ export function createSqliteBackend({ directory, readOnly, keyProvider, lockTime
     finally { operations.delete(operation); }
   }
   async function retryRead(fn) {
-    const deadline = Date.now() + lockTimeoutMs;
+    const deadline = now() + lockTimeoutMs;
     while (true) {
       try { return fn(); }
       catch (cause) {
         if (!busy(cause)) throw cause;
-        if (Date.now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
+        if (now() >= deadline) throw error('CRED_LOCK_TIMEOUT', 'credential store is busy');
         await sleep(10);
       }
     }

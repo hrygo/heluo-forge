@@ -529,8 +529,11 @@ test('MailList hides triage chips on Sent folder and GlobalSearchModal passes st
     attChip.props.onClick();
     p0Chip.props.onClick();
   });
-  await new Promise((r) => setTimeout(r, 260));
-  await act(async () => { await Promise.resolve(); });
+  const deadline = Date.now() + 5_000;
+  while (!searchUrls.some((u) => u.includes('hasAttachment=1') && u.includes('priority=P0')) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 20));
+    await act(async () => { await Promise.resolve(); });
+  }
   assert.ok(searchUrls.some((u) => u.includes('hasAttachment=1') && u.includes('priority=P0')));
 
   // IME Enter must NOT open result.

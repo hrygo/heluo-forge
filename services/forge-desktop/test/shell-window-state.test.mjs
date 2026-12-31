@@ -5,8 +5,6 @@ import test from 'node:test';
 
 import { recordingLog, temp, tick, world } from './helpers/fake-electron.mjs';
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 function statePath(dir) {
   return join(dir, 'window-state.json');
 }
@@ -16,6 +14,7 @@ function readState(path) {
 }
 
 test('a dragged or resized window is written after the debounce, and immediately on hide', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dir = temp(t);
   const path = statePath(dir);
   const fx = world(t, { windowStatePath: path, electron: { platform: 'win32' } });
@@ -37,7 +36,7 @@ test('a dragged or resized window is written after the debounce, and immediately
   // the atomic replace swaps in a fresh inode, so the same inode after the
   // debounce window proves there was no second write.
   const inode = statSync(path).ino;
-  await sleep(350);
+  t.mock.timers.tick(350);
   assert.equal(statSync(path).ino, inode);
   assert.deepEqual(readState(path), { schema: 1, x: 200, y: 100, width: 1100, height: 700, maximized: false });
 });
@@ -128,6 +127,7 @@ test('a relocated window keeps at least the minimum size on the primary work are
 });
 
 test('a minimized window is not relocated and its placeholder bounds are not written', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dir = temp(t);
   const path = statePath(dir);
   const secondary = { x: -1920, y: 0, width: 1920, height: 1080 };
@@ -143,12 +143,13 @@ test('a minimized window is not relocated and its placeholder bounds are not wri
   window.size = [160, 28];
   window.own.resize();
   fx.setDisplays([{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }]);
-  await sleep(350);
+  t.mock.timers.tick(350);
   assert.equal(window.setBoundsCalls, undefined);
   assert.throws(() => readFileSync(path, 'utf8'), { code: 'ENOENT' });
 });
 
 test('a start-up fallback does not overwrite the remembered geometry when hidden or closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dir = temp(t);
   const path = statePath(dir);
   const record = `${JSON.stringify({ schema: 1, x: 2000, y: 100, width: 3000, height: 1000, maximized: false })}\n`;
@@ -164,7 +165,7 @@ test('a start-up fallback does not overwrite the remembered geometry when hidden
   window.hide();
   window.close();
   assert.equal(readFileSync(path, 'utf8'), record);
-  await sleep(350);
+  t.mock.timers.tick(350);
   assert.equal(readFileSync(path, 'utf8'), record);
 });
 
