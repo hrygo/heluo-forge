@@ -79,7 +79,7 @@ const state = {
     label: '待发送（可撤销）',
     cancelBefore: new Date(Date.now() + 30_000).toISOString(),
     recipientSummary: 'Bob',
-    undoWindowMs: 4500,
+    undoWindowMs: 30_000,
   },
   quickOverlayOpen: false,
   rightPaneOpenBySession: { 'preview-sid': true },

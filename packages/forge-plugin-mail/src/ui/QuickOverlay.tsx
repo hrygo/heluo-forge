@@ -120,7 +120,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
   const searchRef = React.useRef<HTMLInputElement | null>(null);
   const fetchAbortRef = React.useRef<AbortController | null>(null);
   const reqSeqRef = React.useRef(0);
-  const [anchorPos, setAnchorPos] = React.useState<{ left: number; bottom: number; maxHeight: number } | null>(null);
+  const [anchorPos, setAnchorPos] = React.useState<{ left: number; bottom?: number; top?: number; maxHeight: number } | null>(null);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
@@ -259,9 +259,15 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       }
       const cardWidth = Math.min(440, vw - 24);
       const left = Math.max(12, Math.min(rect.left, Math.max(12, vw - cardWidth - 12)));
-      const bottom = Math.max(12, vh - rect.top + 8);
-      const availAbove = Math.max(220, rect.top - 24);
-      setAnchorPos({ left, bottom, maxHeight: Math.min(layout.maxHeight, availAbove) });
+      const spaceAbove = rect.top - 24;
+      const spaceBelow = vh - rect.bottom - 24;
+      if (spaceAbove >= 260 || spaceAbove >= spaceBelow) {
+        const bottom = Math.max(12, vh - rect.top + 8);
+        setAnchorPos({ left, bottom, maxHeight: Math.min(layout.maxHeight, Math.max(220, spaceAbove)) });
+      } else {
+        const top = Math.max(12, rect.bottom + 8);
+        setAnchorPos({ left, top, maxHeight: Math.min(layout.maxHeight, Math.max(220, spaceBelow)) });
+      }
     };
     updateAnchor();
     const cleanups: Array<() => void> = [];
@@ -534,7 +540,9 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
       ? {
           position: 'fixed',
           left: `${anchorPos.left}px`,
-          bottom: `${anchorPos.bottom}px`,
+          ...(typeof anchorPos.top === 'number'
+            ? { top: `${anchorPos.top}px` }
+            : { bottom: `${anchorPos.bottom ?? 12}px` }),
           maxHeight: `${anchorPos.maxHeight}px`,
         }
       : { maxHeight: `${layout.maxHeight}px` });

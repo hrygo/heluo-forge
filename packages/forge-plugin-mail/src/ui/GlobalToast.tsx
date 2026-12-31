@@ -116,9 +116,10 @@ export function GlobalToast({ store }: GlobalToastProps) {
 
   if (isUndoCountdownActive && relayJob) {
     const remainMs = Math.max(0, cancelMs - now);
+    const effectiveTotalMs = Math.max(totalUndoMs, remainMs);
     const remainSec = (remainMs / 1000).toFixed(1);
-    const totalSec = (totalUndoMs / 1000).toFixed(1);
-    const pct = Math.max(0, Math.min(100, (remainMs / totalUndoMs) * 100));
+    const totalSec = (effectiveTotalMs / 1000).toFixed(1);
+    const pct = Math.max(0, Math.min(100, (remainMs / effectiveTotalMs) * 100));
     const recipient = relayJob.recipientSummary ? ` · 致 ${relayJob.recipientSummary}` : '';
     return (
       <div

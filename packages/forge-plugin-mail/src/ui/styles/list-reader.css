@@ -389,7 +389,9 @@
 .fmail-root .fmail-list-header.fmail-list-subnav {
   display: flex;
   align-items: center;
-  flex: 1 1 auto;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  width: 100%;
   min-width: 0;
   height: 40px;
   min-height: 40px;
@@ -416,14 +418,27 @@
 }
 
 .fmail-root .fmail-list-header.fmail-list-subnav .fmail-folder-picker {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 104px;
+  max-width: 112px;
 }
 
 .fmail-root .fmail-list-header.fmail-list-subnav .fmail-folder-trigger {
-  height: 28px;
-  min-height: 28px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 7px;
+  gap: 4px;
+  font: var(--fmail-font-meta-strong);
+  font-weight: 500;
+}
+
+.fmail-root .fmail-list-header.fmail-list-subnav .fmail-folder-option-label {
+  gap: 5px;
+}
+
+.fmail-root .fmail-list-header.fmail-list-subnav .fmail-filter-pill {
+  padding: 0 6px;
+  gap: 2px;
 }
 
 .fmail-root .fmail-list-header.fmail-list-subnav .fmail-search-box {

@@ -628,7 +628,17 @@ export function installPreviewFetchMock(): void {
     }
     if (method === 'GET' && path === '/folders') {
       const unread = messages.filter((m) => m.folderId === 'inbox' && !m.isRead).length;
-      return jsonRes({ folders: folders.map((f) => (f.id === 'inbox' ? { ...f, unreadCount: unread } : f)) });
+      return jsonRes({
+        folders: folders.map((f) => {
+          const count = messages.filter((m) => m.folderId === f.id).length;
+          return {
+            ...f,
+            unreadCount: f.id === 'inbox' ? unread : f.unreadCount,
+            totalCount: count,
+            cachedCount: count,
+          };
+        }),
+      });
     }
     if (method === 'POST' && path === '/sync') return jsonRes({ ok: true, synced: messages.length });
     if (method === 'POST' && path === '/auth/start') {
@@ -1300,7 +1310,15 @@ export function installPreviewFetchMock(): void {
       return jsonRes({
         engine: q.length >= 3 ? 'fts5_trigram' : 'like',
         domainCounts: { mail: hitMail.length, todos: hitTodos.length, knowledge: hitKb.length },
-        mail: hitMail,
+        mail: hitMail.map((m) => ({
+          ...m,
+          attachments: m.attachments.map((a) => ({
+            id: a.id,
+            name: a.fileName,
+            mime: a.mimeType,
+            sizeBytes: a.byteSize,
+          })),
+        })),
         todos: hitTodos,
         knowledge: hitKb,
       });

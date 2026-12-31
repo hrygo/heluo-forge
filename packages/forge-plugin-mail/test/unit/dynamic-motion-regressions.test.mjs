@@ -788,3 +788,90 @@ test('AttachmentLightbox: keeps blobUrl alive during closing animation and revok
     if (r) await act(async () => r.unmount());
   }
 });
+
+test('Commit H: QuickOverlay flips below top-edge anchors and GlobalToast clamps remainSec <= totalSec', async () => {
+  const docStub = {
+    hidden: false,
+    body: { tagName: 'BODY' },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector(sel) {
+      if (sel === '[data-fmail-capsule-anchor="true"]') {
+        return { getBoundingClientRect: () => ({ left: 260, top: 8, width: 120, height: 28, right: 380, bottom: 36 }) };
+      }
+      return null;
+    },
+    createElement() { return { dataset: {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub);
+  let snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    statusMessage: '',
+    statusNonce: 0,
+    quickOverlayOpen: true,
+    relayBanner: null,
+    bootstrap: { bound: true, auth: { state: 'connected', reason: null, lastVerifiedAt: null }, capabilities: {}, unreadCount: 2, activeDraftCount: 0 },
+  };
+  const listeners = new Set();
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    setQuickOverlayOpen() {},
+    setActiveDraftCount() {},
+    setSummaryCounts() {},
+    setGlobalToastMounted() {},
+    announce() {},
+    apiFetch: async (path) => {
+      if (path === '/quick-summary') {
+        return { ok: true, status: 200, data: { counts: { inboxUnread: 2, unreadClean: 2, priorityUnread: 1, activeDrafts: 0, pendingConfirmations: 0, activeJobs: 0, outstandingCommitments: 0 }, relayBanner: null, items: [] } };
+      }
+      return { ok: true, status: 200, data: { items: [] } };
+    },
+  };
+  let r = null;
+  try {
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.QuickOverlay, { store, viewportHeight: 900 }));
+      await settle();
+    });
+    const card = r.root.findByProps({ className: 'fmail-quick-overlay-card' });
+    assert.equal(card.props.style.left, '260px');
+    assert.equal(card.props.style.top, '44px');
+    assert.equal(card.props.style.bottom, undefined);
+    await act(async () => r.unmount());
+    r = null;
+
+    snap = {
+      ...snap,
+      relayBanner: {
+        kind: 'job',
+        id: 'sj_clamp_1',
+        draftId: 'dr_clamp_1',
+        state: 'pending_undo',
+        label: '待发送（可撤销）',
+        cancelBefore: new Date(Date.now() + 12_000).toISOString(),
+        recipientSummary: 'Bob',
+        undoWindowMs: 4500,
+      },
+    };
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.GlobalToast, { store }));
+    });
+    const toastNode = r.root.findByProps({ 'data-testid': 'fmail-global-toast' });
+    const toastText = textOf(toastNode);
+    const m = /(\d+\.\d+)\s*\/\s*(\d+\.\d+)/u.exec(toastText);
+    assert.ok(m, `expected countdown remain/total in GlobalToast, got: ${toastText}`);
+    const remainSec = Number(m[1]);
+    const totalSec = Number(m[2]);
+    assert.ok(remainSec <= totalSec, `expected remainSec (${remainSec}) <= totalSec (${totalSec})`);
+    const bar = r.root.findByProps({ className: 'fmail-global-toast-progress' });
+    const sx = /scaleX\(([^)]+)\)/u.exec(String(bar.props.style?.transform ?? ''));
+    assert.ok(sx && Number(sx[1]) <= 1, `expected progress scaleX <= 1, got: ${bar.props.style?.transform}`);
+  } finally {
+    if (r) await act(async () => r.unmount());
+  }
+});

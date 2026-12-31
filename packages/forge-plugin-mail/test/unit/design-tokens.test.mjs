@@ -248,4 +248,10 @@ test('bundled client CSS pairs -webkit-backdrop-filter and keeps L3 elevation + 
   assert.doesNotMatch(capsuleCss, /\.fmail-quick-overlay\s*\{/u, 'dead selector .fmail-quick-overlay must not reappear');
   assert.match(capsuleCss, /@media\s*\(max-height:\s*679px\)\s*\{[\s\S]*\.fmail-quick-overlay-card\s*\{[\s\S]*\.fmail-quick-list\s*\{/u);
   assert.match(capsuleCss, /@media\s*\(max-height:\s*519px\)\s*\{[\s\S]*\.fmail-quick-overlay-card\s*\{[\s\S]*\.fmail-quick-list\s*\{/u);
+
+  // Commit H layout regressions: stacked list toolbar, safe topbar spacer on narrow viewports, hidden native search clear icon.
+  assert.match(layoutCss, /\.fmail-root\s+\.fmail-list-toolbar\s*\{[^}]*flex-direction:\s*column/u);
+  assert.doesNotMatch(layoutCss, /\.fmail-topbar-spacer\s*\{[^}]*height:\s*100%/u);
+  assert.match(layoutCss, /@container\s+fmail-root\s*\(max-width:\s*720px\)\s*\{[\s\S]*\.fmail-topbar-spacer\s*\{[^}]*display:\s*none/u);
+  assert.match(layoutCss, /\.fmail-search-input::-webkit-search-cancel-button[\s\S]*appearance:\s*none/u);
 });
