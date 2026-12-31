@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { CountText, PluginPageShell, WorkspaceState, type BannerItem, type WorkspaceStateKind } from '@heluo/forge-ui/patterns';
 import { isImeEvent } from '@heluo/forge-ui/runtime';
+import type { MeetingPopout } from './popout.ts';
 import { parseRoomInput } from './protocol.ts';
 import type { MeetingEngine, Notice, Snapshot } from './room.ts';
 
@@ -56,6 +57,66 @@ function UserOutlineIcon({ size = 28 }: { size?: number }) {
   h('circle', { cx: 12, cy: 12, r: 9 }),
   h('circle', { cx: 12, cy: 9.5, r: 3 }),
   h('path', { d: 'M6.8 18.2a5.5 5.5 0 0 1 10.4 0' }));
+}
+
+function FullscreenIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false,
+  },
+  h('path', { d: 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10' }));
+}
+
+function ExitFullscreenIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false,
+  },
+  h('path', { d: 'M6 2.5V6H2.5M10 2.5V6h3.5M13.5 10H10v3.5M2.5 10H6v3.5' }));
+}
+
+function PopoutIcon({ size = 13 }: { size?: number }) {
+  return h('svg', {
+    viewBox: '0 0 16 16', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.4,
+    strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false,
+  },
+  h('path', { d: 'M7 3.5H3.5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9' }),
+  h('path', { d: 'M9.5 2.5h4v4M13.5 2.5L7.5 8.5' }));
+}
+
+/** Whether a DOM element is currently in native fullscreen in its owning document. */
+export function isElementFullscreen(el: Element | null): boolean {
+  if (el === null) return false;
+  return el.ownerDocument?.fullscreenElement === el;
+}
+
+/**
+ * Toggle native fullscreen on `target`; if the platform or host refuses it,
+ * run `fallback` (CSS stage-fill) so the button always works.
+ */
+export async function toggleElementFullscreen(target: Element | null, fallback: () => void): Promise<void> {
+  if (target === null) {
+    fallback();
+    return;
+  }
+  const doc = target.ownerDocument;
+  if (doc?.fullscreenElement === target && typeof doc.exitFullscreen === 'function') {
+    try {
+      await doc.exitFullscreen();
+    } catch {
+      fallback();
+    }
+    return;
+  }
+  if (typeof target.requestFullscreen === 'function') {
+    try {
+      await target.requestFullscreen();
+      return;
+    } catch {
+      // Fall back to in-window fill when native fullscreen is denied or unsupported.
+    }
+  }
+  fallback();
 }
 
 /** What the lobby says about itself: the employee when one is proved, otherwise why no meeting can start. */
@@ -238,20 +299,28 @@ export function LobbyView({ state, engine, t }: { state: Snapshot; engine: Meeti
   });
 }
 
-/** The picture: this side's own while it shares, else the one shared to it; when empty, the meeting code, invite copy, and share trigger sit together. */
-export function Stage({ state, engine, t, onShare, onCopyInvite }: {
+/** The picture: this side's own while it shares, else the one shared to it; supports native fullscreen with CSS fill fallback. */
+export function Stage({ state, engine, t, onShare, onCopyInvite, onPopout }: {
   state: Snapshot;
   engine: MeetingEngine;
   t: Translate;
   onShare: () => void;
   onCopyInvite: () => void;
+  onPopout?(): void;
 }) {
+  const stageRef = React.useRef<HTMLDivElement | null>(null);
   const video = React.useRef<HTMLVideoElement | null>(null);
   // The shape of the picture, as wide as a screen until the stream says its own.
   const [ratio, setRatio] = React.useState(16 / 9);
+  const [filled, setFilled] = React.useState(false);
+  const [nativeFull, setNativeFull] = React.useState(false);
+  const [idleTools, setIdleTools] = React.useState(false);
+  const idleTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const local = state.localSharing ? engine.localStream() : null;
   const remote = state.localSharing ? null : engine.remoteStream();
   const stream = local ?? remote;
+  const expanded = filled || nativeFull;
+
   React.useEffect(() => {
     const element = video.current;
     if (element === null) return;
@@ -260,9 +329,57 @@ export function Stage({ state, engine, t, onShare, onCopyInvite }: {
     if (stream !== null) element.play().catch(() => undefined);
   }, [stream, state.streams]);
 
+  React.useEffect(() => {
+    const doc = stageRef.current?.ownerDocument;
+    if (!doc) return undefined;
+    const onFsChange = () => setNativeFull(isElementFullscreen(stageRef.current));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && filled) setFilled(false);
+    };
+    doc.addEventListener('fullscreenchange', onFsChange);
+    doc.addEventListener('keydown', onKeyDown);
+    return () => {
+      doc.removeEventListener('fullscreenchange', onFsChange);
+      doc.removeEventListener('keydown', onKeyDown);
+    };
+  }, [filled]);
+
+  React.useEffect(() => {
+    if (!expanded) {
+      if (idleTimer.current !== null) clearTimeout(idleTimer.current);
+      idleTimer.current = null;
+      setIdleTools(false);
+      return undefined;
+    }
+    const scheduleHide = () => {
+      if (idleTimer.current !== null) clearTimeout(idleTimer.current);
+      idleTimer.current = setTimeout(() => setIdleTools(true), 2500);
+    };
+    scheduleHide();
+    return () => {
+      if (idleTimer.current !== null) clearTimeout(idleTimer.current);
+      idleTimer.current = null;
+    };
+  }, [expanded]);
+
+  const wakeTools = () => {
+    if (!expanded) return;
+    setIdleTools(false);
+    if (idleTimer.current !== null) clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => setIdleTools(true), 2500);
+  };
+
+  const toggleExpand = () => {
+    if (filled && !nativeFull) {
+      setFilled(false);
+      return;
+    }
+    void toggleElementFullscreen(stageRef.current, () => setFilled((on) => !on));
+  };
+
   const shareAction = shareButtonState(state, t);
   if (stream === null) {
-    return h('div', { className: 'fmeet-stage' },
+    return h('div', { ref: stageRef, className: 'fmeet-stage' },
       h('div', { className: 'fmeet-stage-empty', role: 'status' },
         h('p', { className: 'fmeet-stage-title' }, meetingTitleOf(state, t)),
         h('div', { className: 'fmeet-stage-code-row' },
@@ -290,8 +407,18 @@ export function Stage({ state, engine, t, onShare, onCopyInvite }: {
     caption = t('stage.unavailable');
   }
 
-  return h('div', { className: 'fmeet-stage' },
-    h('div', { className: 'fmeet-picture', style: { '--fmeet-ratio': String(ratio) } as React.CSSProperties },
+  const stageClass = filled && !nativeFull ? 'fmeet-stage fmeet-stage-filled' : 'fmeet-stage';
+  const toolsClass = idleTools ? 'fmeet-stage-tools fmeet-stage-tools-idle' : 'fmeet-stage-tools';
+  const expandLabel = expanded
+    ? (nativeFull ? t('stage.fullscreen.exit') : t('stage.fill.exit'))
+    : t('stage.fullscreen');
+
+  return h('div', { ref: stageRef, className: stageClass, onMouseMove: wakeTools },
+    h('div', {
+      className: 'fmeet-picture',
+      style: { '--fmeet-ratio': String(ratio) } as React.CSSProperties,
+      onDoubleClick: toggleExpand,
+    },
       h('video', {
         ref: video, className: 'fmeet-video', autoPlay: true, playsInline: true, muted: true,
         onLoadedMetadata: (event: React.SyntheticEvent<HTMLVideoElement>) => {
@@ -301,7 +428,19 @@ export function Stage({ state, engine, t, onShare, onCopyInvite }: {
       }),
       h('p', { className: 'fmeet-caption', role: 'status' },
         h(Dot, { tone: dotTone }),
-        h('span', null, caption))));
+        h('span', null, caption)),
+      h('div', { className: toolsClass },
+        onPopout
+          ? h('button', {
+            type: 'button', className: 'fmeet-stage-tool', 'aria-label': t('popout.open'), title: t('popout.open'),
+            onClick: (event: React.MouseEvent) => { event.stopPropagation(); onPopout(); },
+          }, h(PopoutIcon, { size: 13 }))
+          : null,
+        h('button', {
+          type: 'button', className: 'fmeet-stage-tool', 'aria-label': expandLabel, title: expandLabel,
+          'aria-pressed': expanded,
+          onClick: (event: React.MouseEvent) => { event.stopPropagation(); toggleExpand(); },
+        }, h(expanded ? ExitFullscreenIcon : FullscreenIcon, { size: 13 })))));
 }
 
 function People({ state, t, query, onQueryChange, onCollapse }: {
@@ -361,20 +500,43 @@ interface RoomActions {
   share(): void;
   stopShare(): void;
   leave(): void;
+  popout?(): void;
+  focusPopout?(): void;
+  closePopout?(): void;
 }
 
 /** The meeting, as a function of its state: the stage, an optional collapsible participant rail, and minimal controls. */
-export function Room({ state, engine, t, showPeople = false, peopleQuery = '', onPeopleQueryChange = () => {}, actions }: {
+export function Room({ state, engine, t, showPeople = false, peopleQuery = '', onPeopleQueryChange = () => {}, poppedOut = false, actions }: {
   state: Snapshot;
   engine: MeetingEngine;
   t: Translate;
   showPeople?: boolean;
   peopleQuery?: string;
   onPeopleQueryChange?(value: string): void;
+  poppedOut?: boolean;
   actions: RoomActions;
 }) {
   const hasStream = (state.localSharing ? engine.localStream() : engine.remoteStream()) !== null;
   const shareAction = shareButtonState(state, t);
+  if (poppedOut) {
+    return h('div', { className: 'fmeet-room' },
+      h('div', { className: 'fmeet-stage' },
+        h('div', { className: 'fmeet-stage-empty', role: 'status' },
+          h(PopoutIcon, { size: 24 }),
+          h('p', { className: 'fmeet-stage-title' }, t('popout.active')),
+          h('div', { className: 'fmeet-actions' },
+            actions.focusPopout
+              ? h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-primary', onClick: actions.focusPopout }, t('popout.focus'))
+              : null,
+            actions.closePopout
+              ? h('button', { type: 'button', className: 'fmeet-btn', onClick: actions.closePopout }, t('popout.close'))
+              : null))),
+      h('div', { className: 'fmeet-controls' },
+        state.localSharing
+          ? h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-danger-quiet', disabled: state.busy === 'share', onClick: actions.stopShare }, t('share.stop'))
+          : null,
+        h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-quiet', onClick: actions.leave }, t('leave'))));
+  }
   return h('div', { className: 'fmeet-room' },
     state.invite === 'manual'
       ? h('div', { className: 'fmeet-manual-pop', role: 'status' },
@@ -386,7 +548,7 @@ export function Room({ state, engine, t, showPeople = false, peopleQuery = '', o
         }))
       : null,
     h('div', { className: 'fmeet-room-body' },
-      h(Stage, { state, engine, t, onShare: actions.share, onCopyInvite: actions.copyInvite }),
+      h(Stage, { state, engine, t, onShare: actions.share, onCopyInvite: actions.copyInvite, onPopout: actions.popout }),
       showPeople
         ? h(People, { state, t, query: peopleQuery, onQueryChange: onPeopleQueryChange, onCollapse: actions.togglePeople })
         : null),
@@ -399,13 +561,16 @@ export function Room({ state, engine, t, showPeople = false, peopleQuery = '', o
       h('button', { type: 'button', className: 'fmeet-btn fmeet-btn-quiet', onClick: actions.leave }, t('leave'))));
 }
 
-/** What the top bar of the page shows on the right: plain account status, or unified invite pill and participant toggle. */
-export function MeetingTopbar({ state, engine, t, showPeople = false, onTogglePeople }: {
+/** What the top bar of the page shows on the right: plain account status, or unified invite pill, popout button, and participant toggle. */
+export function MeetingTopbar({ state, engine, t, showPeople = false, onTogglePeople, poppedOut = false, onPopout, onClosePopout }: {
   state: Snapshot;
   engine: MeetingEngine;
   t: Translate;
   showPeople?: boolean;
   onTogglePeople?(): void;
+  poppedOut?: boolean;
+  onPopout?(): void;
+  onClosePopout?(): void;
 }) {
   if (state.phase !== 'in-meeting') {
     if (lobbyBlocked(state) || state.lobby === 'checking') return null;
@@ -426,6 +591,14 @@ export function MeetingTopbar({ state, engine, t, showPeople = false, onTogglePe
       },
       h(CopyIcon, { size: 12 }),
       state.invite === 'copied' ? t('copy.copied') : t('copy.invite'))),
+    onPopout || onClosePopout
+      ? h('button', {
+        type: 'button', className: 'fmeet-btn fmeet-btn-sm fmeet-popout-toggle',
+        onClick: poppedOut ? onClosePopout : onPopout,
+      },
+      h(PopoutIcon, { size: 13 }),
+      h('span', null, poppedOut ? t('popout.close') : t('popout.open')))
+      : null,
     h('button', {
       type: 'button', className: 'fmeet-btn fmeet-btn-sm fmeet-people-toggle',
       'aria-pressed': showPeople, onClick: onTogglePeople,
@@ -436,51 +609,88 @@ export function MeetingTopbar({ state, engine, t, showPeople = false, onTogglePe
 }
 
 /** The meeting with what only the view keeps: whether the participant rail is expanded (default collapsed for maximum stage width). */
-export function InMeetingView({ state, engine, t, showPeople, onTogglePeople }: {
+export function InMeetingView({ state, engine, t, showPeople, onTogglePeople, poppedOut = false, onPopout, onFocusPopout, onClosePopout }: {
   state: Snapshot;
   engine: MeetingEngine;
   t: Translate;
   showPeople: boolean;
   onTogglePeople(): void;
+  poppedOut?: boolean;
+  onPopout?(): void;
+  onFocusPopout?(): void;
+  onClosePopout?(): void;
 }) {
   const [peopleQuery, setPeopleQuery] = React.useState('');
   return Room({
-    state, engine, t, showPeople, peopleQuery, onPeopleQueryChange: setPeopleQuery,
+    state, engine, t, showPeople, peopleQuery, onPeopleQueryChange: setPeopleQuery, poppedOut,
     actions: {
       togglePeople: onTogglePeople,
       copyInvite: () => { void engine.copyInvite(); },
       share: () => { void engine.share(); },
       stopShare: () => { void engine.stopShare(); },
       leave: () => { void engine.leave(); },
+      popout: onPopout,
+      focusPopout: onFocusPopout,
+      closePopout: onClosePopout,
     },
   });
 }
+
+const NOOP_SUBSCRIBE = () => () => undefined;
+const ALWAYS_CLOSED = () => false;
 
 /**
  * What the sidebar opens, on the page shell every full-width panel of the Host
  * shares: the lobby or the meeting, by the engine's state. The lobby asks the
  * Host who is signed in each time it is shown.
  */
-export function MeetingPanel({ engine, t }: { engine: MeetingEngine; t: Translate }) {
+export function MeetingPanel({ engine, popout, t }: { engine: MeetingEngine; popout?: MeetingPopout; t: Translate }) {
   // The third argument is what a server render reads; the Host renders in the page, where the first two are all it uses.
   const state = React.useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
+  const poppedOut = React.useSyncExternalStore(
+    popout ? popout.subscribe : NOOP_SUBSCRIBE,
+    popout ? popout.isOpen : ALWAYS_CLOSED,
+    ALWAYS_CLOSED,
+  );
   const inMeeting = state.phase === 'in-meeting';
   const [showPeople, setShowPeople] = React.useState(false);
+  const [popoutBlocked, setPopoutBlocked] = React.useState(false);
   React.useEffect(() => {
     if (!inMeeting) {
       setShowPeople(false);
+      setPopoutBlocked(false);
+      popout?.close();
       void engine.refreshAccount();
     }
-  }, [engine, inMeeting]);
-  const banner = noticeBanner(state.notice, t);
+  }, [engine, popout, inMeeting]);
+  const handlePopout = popout
+    ? () => {
+      const ok = popout.open();
+      setPopoutBlocked(!ok);
+    }
+    : undefined;
+  const banner = popoutBlocked && inMeeting && !poppedOut
+    ? { id: 'POPOUT_UNAVAILABLE', level: 'p4' as const, message: t('popout.unavailable') }
+    : noticeBanner(state.notice, t);
   const togglePeople = () => setShowPeople((shown) => !shown);
   return h(PluginPageShell, {
     className: 'fmeet-shell',
     errorTitle: t('error.boundary'),
     title: inMeeting ? meetingTitleOf(state, t) : t('title'),
-    topbarTrailing: h(MeetingTopbar, { state, engine, t, showPeople, onTogglePeople: togglePeople }),
+    topbarTrailing: h(MeetingTopbar, {
+      state, engine, t, showPeople, onTogglePeople: togglePeople,
+      poppedOut,
+      onPopout: handlePopout,
+      onClosePopout: popout ? () => { setPopoutBlocked(false); popout.close(); } : undefined,
+    }),
     banners: banner === null ? undefined : [banner],
   }, inMeeting
-    ? h(InMeetingView, { state, engine, t, showPeople, onTogglePeople: togglePeople })
+    ? h(InMeetingView, {
+      state, engine, t, showPeople, onTogglePeople: togglePeople,
+      poppedOut,
+      onPopout: handlePopout,
+      onFocusPopout: popout ? () => popout.focus() : undefined,
+      onClosePopout: popout ? () => { setPopoutBlocked(false); popout.close(); } : undefined,
+    })
     : h(LobbyView, { state, engine, t }));
 }

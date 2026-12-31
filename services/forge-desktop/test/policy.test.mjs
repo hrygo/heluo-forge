@@ -9,7 +9,7 @@ import { ShellError } from '../src/errors.mjs';
 import { addressInUse, findLaunchUrl } from '../src/launch-url.mjs';
 import { closeAction } from '../src/lifecycle.mjs';
 import { LOOPBACK_HOST, loopbackUrl } from '../src/loopback.mjs';
-import { classifyTarget, displayCaptureAllowed, isDisplayCaptureRequest, isTrustedNavigation, permissionAllowed } from '../src/navigation.mjs';
+import { classifyTarget, displayCaptureAllowed, fullscreenAllowed, isDisplayCaptureRequest, isTrustedNavigation, MEETING_POPOUT_FRAME_NAME, meetingPopoutAllowed, permissionAllowed } from '../src/navigation.mjs';
 import { childEnvironment, loginShellArgs, loginShellFallbackArgs, parseNulEnv, parseShellEnv, readLoginEnvironment } from '../src/shell-env.mjs';
 
 // A process token in an announcement. Its absence from every refusal is asserted.
@@ -130,6 +130,23 @@ test('the loaded workspace may ask for its screen; a camera, a microphone, anoth
   // Without a page to trust nothing is trusted.
   assert.equal(displayCaptureAllowed('media', screen), false);
   assert.equal(displayCaptureAllowed('media', screen, null), false);
+});
+
+test('only a trusted main-frame document may enter fullscreen, and only the fixed about:blank meeting popout is allowed', () => {
+  const isWorkspacePage = (url) => typeof url === 'string' && url.startsWith(`${WORKSPACE}/`);
+  const fsDetails = { isMainFrame: true, requestingUrl: `${WORKSPACE}/session/abc` };
+  assert.equal(fullscreenAllowed('fullscreen', fsDetails, isWorkspacePage), true);
+  assert.equal(fullscreenAllowed('fullscreen', { ...fsDetails, isMainFrame: false }, isWorkspacePage), false);
+  assert.equal(fullscreenAllowed('fullscreen', { ...fsDetails, requestingUrl: 'https://elsewhere.corp.example/' }, isWorkspacePage), false);
+  assert.equal(fullscreenAllowed('media', fsDetails, isWorkspacePage), false);
+
+  assert.equal(meetingPopoutAllowed({ frameName: MEETING_POPOUT_FRAME_NAME, url: 'about:blank', disposition: 'new-window' }, { ready: true }), true);
+  assert.equal(meetingPopoutAllowed({ frameName: MEETING_POPOUT_FRAME_NAME, url: '', disposition: 'new-window' }, { ready: true }), true);
+  assert.equal(meetingPopoutAllowed({ frameName: MEETING_POPOUT_FRAME_NAME, url: 'about:blank', disposition: 'new-window' }, { ready: false }), false);
+  assert.equal(meetingPopoutAllowed({ frameName: 'other', url: 'about:blank', disposition: 'new-window' }, { ready: true }), false);
+  assert.equal(meetingPopoutAllowed({ frameName: MEETING_POPOUT_FRAME_NAME, url: 'https://elsewhere.corp.example/', disposition: 'new-window' }, { ready: true }), false);
+  assert.equal(meetingPopoutAllowed({ frameName: MEETING_POPOUT_FRAME_NAME, url: 'about:blank', postBody: { data: [] } }, { ready: true }), false);
+  assert.equal(meetingPopoutAllowed({ frameName: MEETING_POPOUT_FRAME_NAME, url: 'about:blank', disposition: 'background-tab' }, { ready: true }), false);
 });
 
 test('a trusted open window loads only its registered origins and its own registered callback, by origin and path', () => {

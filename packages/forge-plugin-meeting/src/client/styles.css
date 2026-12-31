@@ -391,6 +391,12 @@
   color: var(--fui-ink-secondary);
 }
 
+.fmeet-popout-toggle {
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--fui-ink-secondary);
+}
+
 .fmeet-people-toggle[aria-pressed="true"] {
   border-color: var(--fui-border);
   background: var(--fui-surface-subtle);
@@ -456,6 +462,129 @@
   border: var(--fui-hairline, 0.5px) solid var(--fui-border-subtle);
   border-radius: var(--fui-radius-lg, 16px);
   background: var(--fui-surface-recessed);
+}
+
+.fmeet-stage-filled,
+.fmeet-stage:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fui-z-modal, 900);
+  border: 0;
+  border-radius: 0;
+  background: var(--fui-surface-recessed);
+}
+
+/* 右上角画面工具：全屏与独立窗口；全屏静止后自动淡出，悬停或聚焦立即显现 */
+.fmeet-stage-tools {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 1;
+  transition: opacity 150ms var(--fui-ease, ease-in-out);
+}
+
+.fmeet-stage-tools-idle {
+  opacity: 0;
+}
+
+.fmeet-stage-tools:focus-within {
+  opacity: 1;
+}
+
+.fmeet-stage-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--fui-surface-elevated);
+  box-shadow: var(--fui-elevation-soft);
+  color: var(--fui-ink-primary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .fmeet-stage-tool:hover {
+    background: var(--fui-surface-hover);
+  }
+  .fmeet-stage-tools-idle:hover {
+    opacity: 1;
+  }
+}
+
+/* 独立会议窗口：无侧栏全幅布局，复用同一套语义令牌 */
+.fmeet-popout {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: hidden;
+  background: var(--fui-surface-base);
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-ui, 13px/20px sans-serif);
+}
+
+.fmeet-popout-filled {
+  gap: 0;
+  padding: 0;
+}
+
+.fmeet-popout-filled .fmeet-popout-head,
+.fmeet-popout-filled .fmeet-popout-controls {
+  display: none;
+}
+
+.fmeet-popout-filled .fmeet-popout-stage {
+  border: 0;
+  border-radius: 0;
+}
+
+.fmeet-popout-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.fmeet-popout-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--fui-ink-primary);
+  font: var(--fui-font-title, 500 15px/22px sans-serif);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fmeet-popout-count {
+  flex: 0 0 auto;
+  color: var(--fui-ink-secondary);
+  font: var(--fui-font-meta, 12px/18px sans-serif);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fmeet-popout-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.fmeet-popout-controls {
+  flex: 0 0 auto;
 }
 
 /* As wide as the stage lets it be at the stream's shape, or as tall: whichever is the smaller. */
@@ -864,7 +993,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fmeet-capsule,
-  .fmeet-btn {
+  .fmeet-btn,
+  .fmeet-stage-tools {
     transition-duration: 0.01ms;
   }
 }

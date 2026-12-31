@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRoomId, defaultInviteText, inviteLink, parseRoomInput } from '../src/client/protocol.ts';
+import { createRoomId, defaultInviteText, parseRoomInput } from '../src/client/protocol.ts';
 import { API_PATH, INTENT_HEADER, apiUrl, readSession } from '../src/client/session.ts';
 import { isFailureCode } from '../src/client/failures.ts';
 
@@ -24,36 +24,34 @@ test('a meeting code is read from what was typed, in any case and spacing', () =
   }
 });
 
-test('a meeting code is read from an invite link, and from nothing else a link carries', () => {
-  assert.deepEqual(parseRoomInput('http://meeting.corp.example:3000/?roomId=ABC-123-DEF'), { ok: true, roomId: 'ABC-123-DEF' });
-  assert.deepEqual(parseRoomInput('https://meeting.corp.example/?roomId=abc-def-123&other=x'), { ok: true, roomId: 'ABC-DEF-123' });
-  assert.deepEqual(parseRoomInput('https://meeting.corp.example/?roomId=abc123def'), { ok: true, roomId: 'ABC-123-DEF' });
-  // The link's host is not kept: the meeting is on the configured service.
-  assert.deepEqual(parseRoomInput('http://127.0.0.1:9/?roomId=ABC-123-DEF'), { ok: true, roomId: 'ABC-123-DEF' });
+test('standalone web URLs are rejected so meetings stay closed-loop inside the app', () => {
   for (const link of [
-    'http://meeting.corp.example/', 'http://meeting.corp.example/?room=ABC-123-DEF', 'ftp://meeting.corp.example/?roomId=ABC-123-DEF',
-    'javascript:alert(1)', 'http://meeting.corp.example/?roomId=ABC-12-DEF', 'meeting.corp.example/?roomId=ABC-123-DEF',
+    'http://meeting.corp.example:3000/?roomId=ABC-123-DEF',
+    'https://meeting.corp.example/?roomId=abc-def-123&other=x',
+    'https://meeting.corp.example/?roomId=abc123def',
+    'http://127.0.0.1:9/?roomId=ABC-123-DEF',
+    'http://meeting.corp.example/',
+    'http://meeting.corp.example/?room=ABC-123-DEF',
+    'ftp://meeting.corp.example/?roomId=ABC-123-DEF',
+    'javascript:alert(1)',
+    'meeting.corp.example/?roomId=ABC-123-DEF',
   ]) {
     assert.deepEqual(parseRoomInput(link), { ok: false }, link);
   }
 });
 
-test('an invite link is the service page with the code, as the web client writes it', () => {
-  assert.equal(inviteLink('http://meeting.corp.example:3000', 'ABC-123-DEF'), 'http://meeting.corp.example:3000/?roomId=ABC-123-DEF');
-  assert.equal(inviteLink('http://meeting.corp.example:3000/', 'ABC-123-DEF'), 'http://meeting.corp.example:3000//?roomId=ABC-123-DEF');
-});
-
-test('a meeting code is read from multi-line invite text, and the formatted invite carries sender, title, code and link', () => {
+test('a meeting code is read from closed-loop multi-line invite text with no web URL', () => {
   const text = defaultInviteText({
     sender: '张三',
     title: '张三预定的会议',
     roomId: 'ABC-123-DEF',
-    link: 'https://meeting.corp.example/?roomId=ABC-123-DEF',
   });
-  assert.equal(text, '张三 邀请你加入小原会议\n会议主题：张三预定的会议\n会议号：ABC-123-DEF\n邀请链接：https://meeting.corp.example/?roomId=ABC-123-DEF');
+  assert.equal(text, '张三 邀请你加入小原会议\n会议主题：张三预定的会议\n会议号：ABC-123-DEF\n打开「小原 Work → 小原会议」，输入会议号加入');
+  assert.equal(text.includes('http'), false, 'invite text must never leak a web address');
   assert.deepEqual(parseRoomInput(text), { ok: true, roomId: 'ABC-123-DEF' });
-  assert.deepEqual(parseRoomInput('会议号：abc-123-def（点开小原会议输入）'), { ok: true, roomId: 'ABC-123-DEF' });
-  assert.deepEqual(parseRoomInput('请打开 https://meeting.corp.example/?roomId=xyz-789-qwe 加入'), { ok: true, roomId: 'XYZ-789-QWE' });
+  assert.deepEqual(parseRoomInput('会议号：abc-123-def（打开小原会议输入）'), { ok: true, roomId: 'ABC-123-DEF' });
+  // URL-only text without a grouped meeting code is rejected.
+  assert.deepEqual(parseRoomInput('请打开 https://meeting.corp.example/?roomId=xyz-789-qwe 加入'), { ok: false });
   // Longer dashed identifiers must not be misread as a meeting code.
   assert.deepEqual(parseRoomInput('单号 ABCD-1234-EFGH 已创建'), { ok: false });
   assert.deepEqual(parseRoomInput('张三 邀请你加入小原会议\n会议主题：周会'), { ok: false });

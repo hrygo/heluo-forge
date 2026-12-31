@@ -144,7 +144,7 @@ test('the client bundle registers its words, its style, the sidebar entry, the c
   assert.deepEqual(Object.keys(exported).sort(), [
     'CAPSULE_ORDER', 'Capsule', 'CloseIcon', 'ComposerEntry', 'Dot', 'InMeetingView', 'Lobby', 'LobbyView', 'MeetingIcon', 'MeetingPanel', 'MeetingTopbar', 'NAMESPACE', 'PANEL_ID', 'PLUGIN_ID',
     'Room', 'SHARE_BAR_ORDER', 'SIDEBAR_PANEL_ORDER', 'STYLE_PLUGIN_CSS', 'ShareBar', 'ShareBarLayer', 'Stage',
-    'accountSettingsOpener', 'apply', 'createBarState', 'inject', 'injectMeetingStyles', 'lobbyStatus', 'meetingEngine', 'meetingTitleOf', 'noticeBanner', 'pressCapsule', 'shareButtonState',
+    'accountSettingsOpener', 'apply', 'createBarState', 'inject', 'injectMeetingStyles', 'lobbyStatus', 'meetingEngine', 'meetingPopout', 'meetingTitleOf', 'noticeBanner', 'pressCapsule', 'shareButtonState',
   ]);
   assert.deepEqual(exported.inject, ['slots', 'locale']);
   assert.equal(exported.NAMESPACE, 'forge-meeting');
@@ -155,7 +155,7 @@ test('the client bundle registers its words, its style, the sidebar entry, the c
   const { ctx, state } = clientContext();
   assert.equal(exported.apply(ctx), undefined, 'apply returns no business face');
   assert.deepEqual(state.effects.map(([label]) => label), [
-    'forge-meeting: copy', 'forge-meeting: styles', 'forge-meeting: sidebar entry', 'forge-meeting: conversation entry', 'forge-meeting: share bar', 'forge-meeting: panel',
+    'forge-meeting: copy', 'forge-meeting: styles', 'forge-meeting: sidebar entry', 'forge-meeting: conversation entry', 'forge-meeting: share bar', 'forge-meeting: popout', 'forge-meeting: panel',
   ]);
   assert.equal(state.dictionaries.namespace, 'forge-meeting');
   assert.equal(state.dictionaries.zh.title, '小原会议');
@@ -238,12 +238,15 @@ test('the bundle keeps to its boundaries: no dialog boxes, no HTML of its own, n
   // The service address is configuration: no host the documentation shows is part of the bundle.
   for (const forbidden of [
     'alert(', 'confirm(', 'prompt(', 'innerHTML', 'insertAdjacentHTML', 'outerHTML', 'document.cookie', 'sessionStorage', 'eval(', 'new Function(',
-    'window.open(', 'openExternal', 'shell.openPath', 'postMessage(', 'importScripts', 'sourceMappingURL', 'C:\\\\',
+    'openExternal', 'shell.openPath', 'postMessage(', 'importScripts', 'sourceMappingURL', 'C:\\\\',
     'corp.example', 'xiaoyuan', 'heluo-forge-',
     ...new Set(read('README.md').match(/[a-z0-9-]+\.corp\.example/gu)),
   ]) {
     assert.equal(bundle.includes(forbidden), false, `bundle must not contain ${forbidden}`);
   }
+  // Exactly one controlled popout call is allowed: empty `about:blank` under the shell-whitelisted frame name.
+  const openCalls = bundle.match(/window\.open\([^)]*\)/gu) ?? [];
+  assert.deepEqual(openCalls, ['window.open("about:blank",MEETING_POPOUT_FRAME_NAME,POPOUT_FEATURES)']);
   // A home directory of a person's machine, under either of the two roots the supported systems use.
   assert.doesNotMatch(bundle, /\/(?:Users|home)\/[A-Za-z0-9._-]+\//u);
   // The only module taken from outside is React; the two libraries and the interface framework are inside.

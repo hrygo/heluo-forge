@@ -373,3 +373,63 @@ test('the picker is loaded when a screen is first chosen, never on the way to th
     assert.equal(/(?:^|\n)\s*(?:import|export)\s+(?:[^'";]*?\bfrom\s*)?['"][^'"]*display-picker\.mjs['"]/u.test(source), false);
   }
 });
+
+test('the loaded workspace may enter fullscreen and open one hardened about:blank meeting popout window, closed when the workspace goes', async (t) => {
+  const fx = await ready(t);
+  const { contents, session, window } = fx;
+  const ask = (target, permission, details) => {
+    const answers = [];
+    session.request(target, permission, (value) => answers.push(value), details);
+    return answers[0];
+  };
+  const fsDetails = { requestingUrl: contents.getURL(), isMainFrame: true };
+  assert.equal(ask(contents, 'fullscreen', fsDetails), true);
+  assert.equal(session.check(contents, 'fullscreen', ORIGIN, fsDetails), true);
+  assert.equal(ask(contents, 'fullscreen', { ...fsDetails, isMainFrame: false }), false);
+  assert.equal(ask(contents, 'fullscreen', { requestingUrl: 'https://elsewhere.corp.example/', isMainFrame: true }), false);
+
+  const open = contents.open;
+  assert.deepEqual(open({ frameName: 'other', url: 'about:blank', disposition: 'new-window' }), { action: 'deny' });
+  assert.deepEqual(open({ frameName: 'forge-meeting-popout', url: 'https://elsewhere.corp.example/', disposition: 'new-window' }), { action: 'deny' });
+  const allowed = open({ frameName: 'forge-meeting-popout', url: 'about:blank', disposition: 'new-window' });
+  assert.equal(allowed.action, 'allow');
+  assert.equal(allowed.overrideBrowserWindowOptions.fullscreenable, true);
+  assert.deepEqual(allowed.overrideBrowserWindowOptions.webPreferences, {
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    webSecurity: true,
+    devTools: false,
+    backgroundThrottling: false,
+  });
+
+  // Simulate Electron creating the child window and verify singleton + fullscreen + zero media + cleanup on close.
+  const childNavBlocked = [];
+  let childClosed = false;
+  let childFocused = 0;
+  let childOpenHandler = null;
+  const child = {
+    isDestroyed: () => childClosed,
+    show: () => {},
+    focus: () => { childFocused += 1; },
+    close: () => { childClosed = true; childHandlers.closed?.(); },
+    on: (name, fn) => { childHandlers[name] = fn; },
+    webContents: {
+      on: (name, fn) => { childNavBlocked.push([name, fn]); },
+      setWindowOpenHandler: (fn) => { childOpenHandler = fn; },
+    },
+  };
+  const childHandlers = {};
+  contents.emit('did-create-window', child, { frameName: 'forge-meeting-popout' });
+
+  // Second request focuses the existing singleton instead of creating a duplicate.
+  assert.deepEqual(open({ frameName: 'forge-meeting-popout', url: 'about:blank', disposition: 'new-window' }), { action: 'deny' });
+  assert.equal(childFocused, 1);
+  assert.deepEqual(childOpenHandler?.({ url: 'https://elsewhere.corp.example/' }), { action: 'deny' });
+  assert.equal(ask(child.webContents, 'fullscreen', { requestingUrl: 'about:blank', isMainFrame: true }), true);
+  assert.equal(ask(child.webContents, 'media', { requestingUrl: 'about:blank', isMainFrame: true, mediaTypes: [] }), false, 'popout never gets display capture');
+
+  // Closing/destroying the main window destroys the popout.
+  window.destroy();
+  assert.equal(childClosed, true);
+});

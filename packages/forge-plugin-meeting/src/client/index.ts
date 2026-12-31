@@ -7,6 +7,7 @@ import {
   CAPSULE_ORDER, Capsule, CloseIcon, ComposerEntry, SHARE_BAR_ORDER, ShareBar, ShareBarLayer, createBarState, pressCapsule,
 } from './composer.ts';
 import { en, zh } from './locales.ts';
+import { createMeetingPopout, type MeetingPopout } from './popout.ts';
 import { createMeetingEngine, type MeetingEngine } from './room.ts';
 import stylesCss from './styles.css';
 import {
@@ -40,11 +41,24 @@ export interface ClientContext {
 }
 
 let shared: MeetingEngine | null = null;
+let sharedPopout: MeetingPopout | null = null;
 
 /** The one meeting of this page. It outlives the panel: back in the conversation the connection and the share go on, and the panel shows them again on return. */
 export function meetingEngine(options: Parameters<typeof createMeetingEngine>[0]): MeetingEngine {
   if (shared === null) shared = createMeetingEngine(options);
   return shared;
+}
+
+/** The one independent meeting window controller for this page. */
+export function meetingPopout(engine: MeetingEngine, t: Translate): MeetingPopout {
+  if (sharedPopout === null) {
+    sharedPopout = createMeetingPopout({
+      engine,
+      t,
+      styles: [fuiTokensCss, fuiPatternsCss, stylesCss].join('\n'),
+    });
+  }
+  return sharedPopout;
 }
 
 /**
@@ -125,9 +139,11 @@ export function apply(ctx: ClientContext): void {
   optional('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: PANEL_ID, order: SHARE_BAR_ORDER,
   }, guarded(t('error.boundary'), () => h(ShareBarLayer, { engine, bar, t }))), 'forge-meeting: share bar');
+  const popout = meetingPopout(engine, t);
+  ctx.effect(() => () => popout.close(), 'forge-meeting: popout');
   ctx.effect(() => ctx.slots.register({
     name: 'main', key: PANEL_ID, locale: NAMESPACE, inject: () => ({ t }),
-  }, guarded(t('error.boundary'), () => h(MeetingPanel, { engine, t }))), 'forge-meeting: panel');
+  }, guarded(t('error.boundary'), () => h(MeetingPanel, { engine, popout, t }))), 'forge-meeting: panel');
 }
 
 export {
