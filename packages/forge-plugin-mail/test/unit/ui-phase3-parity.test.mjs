@@ -613,12 +613,14 @@ test('Commit E regressions: capsule session-expired & 99+ cap, QuickOverlay mini
   assert.match(overlayCss, /data-tier="minimal"\]\s*\.fmail-quick-item-sub\s*\{\s*display:\s*none/);
 
   // 3. MailChatCards: DLP card warn + cancel + non-auto-send; no 未水合全文; mail-todos clickable with todoId
+  const dlpAnnounced = [];
   const navCalls = [];
   const chatStore = {
     getSnapshot: () => makeSnap(),
     subscribe: () => () => {},
     requestNavigation: (nav) => navCalls.push(nav),
     openMailPanel: () => {},
+    announce: (msg) => dlpAnnounced.push(msg),
   };
   let cardRenderer;
   await act(async () => {
@@ -633,7 +635,7 @@ test('Commit E regressions: capsule session-expired & 99+ cap, QuickOverlay mini
   await act(async () => {
     cardRenderer.root.findAllByType('button').find((b) => textOf(b.props.children) === '取消').props.onClick();
   });
-  assert.equal(cardRenderer.toJSON(), null);
+  assert.deepEqual(dlpAnnounced, ['已取消本次敏感内容交接']);
   await act(async () => cardRenderer.unmount());
 
   await act(async () => {

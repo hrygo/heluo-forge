@@ -22,7 +22,6 @@ const LOCAL_READ_ONLY_GET_EXACT = new Set([
   '/folders',
   '/messages',
   '/search',
-  '/attachments/cache/stats',
 ]);
 
 const LOCAL_READ_ONLY_GET_PATTERNS = [
@@ -37,7 +36,6 @@ const LOCAL_READ_ONLY_GET_PATTERNS = [
 const LOCAL_READ_ONLY_POST_PATTERNS = [
   /^\/messages\/[^/]+\/attachments\/[^/]+\/(?:open|reveal|save-as)$/u,
   /^\/messages\/[^/]+\/attachments\/archive$/u,
-  /^\/attachments\/cache\/clear$/u,
 ];
 
 export function isLocalReadOnlyRoute(method, pathname) {

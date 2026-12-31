@@ -7269,7 +7269,7 @@ test('Commit D regressions: localReadOnly Settings controls, Reader back button 
     await settle();
   });
   assert.ok(buttonByText(r, '断开并清空'));
-  assert.ok(r.root.findByProps({ 'aria-label': '本地附件空间' }));
+  assert.equal(r.root.findAllByProps({ 'aria-label': '本地附件空间' }).length, 0);
   await act(async () => r.unmount());
 
   // 4. App disables non-mail workspace tabs when disconnected

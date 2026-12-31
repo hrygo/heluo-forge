@@ -137,13 +137,32 @@ export function MailList({
     expandedGroupId: string | null;
   } | null>(null);
 
+  const fallbackMenuRef = React.useRef<HTMLDivElement | null>(null);
+
   React.useEffect(() => {
     if (!fallbackMenu || typeof document === 'undefined') return undefined;
+    const focusTimer = typeof window !== 'undefined' && typeof window.setTimeout === 'function'
+      ? window.setTimeout(() => {
+          const firstItem = fallbackMenuRef.current?.querySelector?.('[role="menuitem"]') as HTMLElement | null;
+          firstItem?.focus?.();
+        }, 0)
+      : null;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeEvent(event)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         setFallbackMenu(null);
+        return;
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const itemsEls = Array.from(fallbackMenuRef.current?.querySelectorAll?.('[role="menuitem"]') ?? []) as HTMLElement[];
+        if (itemsEls.length === 0) return;
+        event.preventDefault();
+        const curIdx = itemsEls.findIndex((el) => el === document.activeElement);
+        const nextIdx = event.key === 'ArrowDown'
+          ? (curIdx < 0 ? 0 : (curIdx + 1) % itemsEls.length)
+          : (curIdx <= 0 ? itemsEls.length - 1 : curIdx - 1);
+        itemsEls[nextIdx]?.focus?.();
       }
     };
     const onPointerDown = (event: MouseEvent) => {
@@ -154,6 +173,9 @@ export function MailList({
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('mousedown', onPointerDown, true);
     return () => {
+      if (focusTimer !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+        window.clearTimeout(focusTimer);
+      }
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onPointerDown, true);
     };
@@ -172,7 +194,11 @@ export function MailList({
       dispatch: onMenuAction,
     });
     if (actions.length === 0) return;
-    setFallbackMenu({ item, x: point.x, y: point.y, expandedGroupId: null });
+    const vw = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) ? window.innerHeight : 760;
+    const clampedX = Math.max(8, Math.min(point.x, vw - 220));
+    const clampedY = Math.max(8, Math.min(point.y, vh - 280));
+    setFallbackMenu({ item, x: clampedX, y: clampedY, expandedGroupId: null });
   }, [onMenuAction, readOnly, store, supportsReadState]);
 
   React.useEffect(() => {
@@ -480,6 +506,7 @@ export function MailList({
     </div>
       {fallbackMenu && onMenuAction ? (
         <div
+          ref={fallbackMenuRef}
           className="fmail-context-menu"
           role="menu"
           aria-label="邮件操作菜单"

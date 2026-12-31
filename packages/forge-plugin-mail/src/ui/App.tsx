@@ -1484,6 +1484,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           }, resolvedSid);
         }
         const outcome = await store.handoffToChatDraft?.(res.data.prompt) ?? 'unavailable';
+        if (outcome === 'draft') {
+          store.openChatView?.();
+        }
         store.announce(
           outcome === 'draft'
             ? '已填入当前对话草稿，确认后发送'
@@ -2011,7 +2014,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       || filterMenuOpen
     ) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (
         (event.metaKey || event.ctrlKey)
         && event.shiftKey

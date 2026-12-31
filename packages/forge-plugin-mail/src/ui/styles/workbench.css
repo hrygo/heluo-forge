@@ -1426,6 +1426,7 @@
 .fmail-dock-sync-badge {
   display: inline-flex;
   align-items: center;
+  margin-left: auto;
   height: 16px;
   padding: 0 5px;
   border-radius: 999px;
@@ -1439,9 +1440,12 @@
 }
 
 .fmail-composer-dock {
+  box-sizing: border-box;
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
   padding: 4px 0;
 }

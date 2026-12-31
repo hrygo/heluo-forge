@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { IconBookmark, IconEdit } from './icons.tsx';
+import { IconBookmark, IconReply } from './icons.tsx';
 import {
   resolveMailAccess,
   selectLinkedContext,
@@ -116,7 +116,7 @@ export function MailAssistantActions({
         className="fmail-assistant-action-btn"
         onClick={handlePrefillReply}
       >
-        <IconEdit size={12} />
+        <IconReply size={12} />
         <span>写入回复草稿</span>
       </button>
       <button

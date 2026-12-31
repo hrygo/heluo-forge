@@ -91,10 +91,9 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
 
   if (!visible || (!relay && !guidance)) return null;
 
-  const isWarn = Boolean(
+  const needsVerify = Boolean(
     relay && (
       relay.state === 'sent_unknown'
-      || relay.state === 'pending_undo'
       || relay.kind === 'confirmation'
       || relay.state === 'pending_confirmation'
     ),
@@ -136,11 +135,11 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
       {relay ? (
         <div
           className="fmail-input-dock-row"
-          data-tone={isWarn ? 'warn' : isUndoable ? 'accent' : 'neutral'}
+          data-tone={needsVerify || isUndoable ? 'warn' : 'neutral'}
           data-testid="fmail-input-dock-relay"
         >
           <span className="fmail-input-dock-main">
-            {isWarn ? <IconAlertTriangle size={13} /> : isUndoable ? <IconClock size={13} /> : <IconMail size={13} />}
+            {needsVerify ? <IconAlertTriangle size={13} /> : isUndoable ? <IconClock size={13} /> : <IconMail size={13} />}
             <span className="fmail-input-dock-text">
               {isUndoable && relay.recipientSummary ? `${relay.label} · 致 ${relay.recipientSummary}` : relay.label}
             </span>
@@ -156,12 +155,12 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
               className="fmail-input-dock-btn"
               onClick={openRelayDetail}
             >
-              {isWarn ? '立即核对' : '查看详情'}
+              {needsVerify ? '立即核对' : '查看详情'}
             </button>
             {isUndoable ? (
               <button
                 type="button"
-                className="fmail-input-dock-btn fmail-input-dock-btn-danger"
+                className="fmail-input-dock-btn fmail-input-dock-btn-warn"
                 disabled={cancellingId === relay.id || (remainSec !== null && remainSec <= 0)}
                 onClick={() => void handleCancelUndo()}
               >

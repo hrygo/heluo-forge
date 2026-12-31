@@ -200,13 +200,6 @@ export function Settings({ store }: SettingsProps) {
       setBindings([]);
       setProtectedList({ status: 'ready', version: 1, recipientsText: '', savedRecipientsText: '', available: true });
       setCardNotice(null);
-      if (access.isLocalReadOnly && !snap.iamDenied) {
-        let cancelled = false;
-        void store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats').then((cRes) => {
-          if (!cancelled && cRes.ok) setCacheStats(cRes.data);
-        });
-        return () => { cancelled = true; };
-      }
       setCacheStats(null);
       return undefined;
     }
@@ -249,7 +242,7 @@ export function Settings({ store }: SettingsProps) {
     return () => {
       cancelled = true;
     };
-  }, [access.isLocalReadOnly, accountId, connected, snap.iamDenied, store]);
+  }, [accountId, connected, snap.iamDenied, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
   const pill = connectionPill(auth?.state, auth?.reason, snap.iamDenied);
@@ -1001,7 +994,7 @@ export function Settings({ store }: SettingsProps) {
         </>
       ) : null}
 
-      {(connected || access.isLocalReadOnly) && !snap.iamDenied ? (
+      {connected && !snap.iamDenied ? (
           <section className="fmail-settings-card" aria-label="本地附件空间">
             {(() => {
               const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;

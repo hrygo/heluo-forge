@@ -526,53 +526,6 @@ function MailContextCard({ store, meta }: { store: MailSharedStore; meta: Record
   );
 }
 
-function MailDlpConfirmCard({ store, meta }: { store: MailSharedStore; meta: Record<string, unknown> }) {
-  const [dismissed, setDismissed] = React.useState(false);
-  if (dismissed) return null;
-  const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
-  const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
-  const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
-  return (
-    <div className="fmail-chat-card" data-tone="warn" data-testid="fmail-dlp-confirm-card">
-      <div className="fmail-chat-card-head">
-        <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
-          <IconShieldCheck size={14} />
-          <span>敏感内容交接确认</span>
-        </h4>
-        <span className="fmail-auth-pill" data-tone="warn">需人工二次确认</span>
-      </div>
-      {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
-      <p className="fmail-chat-card-note">
-        {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认；确认后仅将脱敏摘要填入草稿箱，绝不会自动发送邮件。')}
-      </p>
-      <div className="fmail-chat-card-actions">
-        <button
-          type="button"
-          className="fmail-chat-btn"
-          onClick={() => setDismissed(true)}
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          className="fmail-chat-btn"
-          data-variant="primary"
-          onClick={() => {
-            if (messageId) {
-              store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
-            } else {
-              store.requestNavigation?.({ view: 'mail' });
-            }
-            store.openMailPanel?.();
-          }}
-        >
-          打开工作台确认
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export interface MailToolViewCardProps {
   store: MailSharedStore;
   block?: { meta?: unknown; content?: Array<{ type?: string; text?: string }> };
@@ -603,7 +556,48 @@ export function MailToolViewCard({ store, block, phase = 'result', showLoginButt
   };
 
   if (meta.kind === 'mail-dlp-confirm') {
-    return <MailDlpConfirmCard store={store} meta={meta} />;
+    const messageId = typeof meta.messageId === 'string' ? meta.messageId : '';
+    const folderId = typeof meta.folderId === 'string' ? meta.folderId : undefined;
+    const subject = typeof meta.subject === 'string' && meta.subject.trim() ? meta.subject.trim() : '';
+    return (
+      <div className="fmail-chat-card" data-tone="warn" data-testid="fmail-dlp-confirm-card">
+        <div className="fmail-chat-card-head">
+          <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
+            <IconShieldCheck size={14} />
+            <span>敏感内容交接确认</span>
+          </h4>
+          <span className="fmail-auth-pill" data-tone="warn">需人工二次确认</span>
+        </div>
+        {subject ? <p className="fmail-chat-card-meta">主题：{subject}</p> : null}
+        <p className="fmail-chat-card-note">
+          {String(meta.message ?? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台人工确认；确认后仅将脱敏摘要填入草稿箱，绝不会自动发送邮件。')}
+        </p>
+        <div className="fmail-chat-card-actions">
+          <button
+            type="button"
+            className="fmail-chat-btn"
+            onClick={() => store.announce('已取消本次敏感内容交接')}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="fmail-chat-btn"
+            data-variant="primary"
+            onClick={() => {
+              if (messageId) {
+                store.requestNavigation?.({ view: 'mail', messageId, ...(folderId ? { folderId } : {}) });
+              } else {
+                store.requestNavigation?.({ view: 'mail' });
+              }
+              store.openMailPanel?.();
+            }}
+          >
+            打开工作台确认
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (meta.kind === 'mail-error') {

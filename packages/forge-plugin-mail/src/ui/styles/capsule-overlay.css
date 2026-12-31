@@ -1012,6 +1012,12 @@
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), color var(--fmail-dur-fast) var(--fmail-ease-state);
 }
 
+.fmail-input-dock-btn-warn {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 38%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+}
+
 .fmail-input-dock-btn-danger {
   border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 38%, transparent);
   background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
@@ -1057,11 +1063,11 @@
   align-items: center;
   gap: 5px;
   max-width: 280px;
-  height: 22px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 9px;
   margin: 0 2px;
   vertical-align: middle;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: 999px;
   corner-shape: round;
   border: var(--fmail-hairline) solid var(--fmail-ref-chip-border);
   background: var(--fmail-ref-chip-bg);
@@ -1096,6 +1102,9 @@
   }
   .fmail-input-dock-btn:hover:not(:disabled) {
     background: var(--dsw-alias-button-floating-hover);
+  }
+  .fmail-input-dock-btn-warn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 22%, transparent);
   }
   .fmail-input-dock-btn-danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);

@@ -1,4 +1,4 @@
-import { IconMail } from './icons.tsx';
+import { IconBookRules, IconCheckCircle, IconMail } from './icons.tsx';
 import type { MailSharedStore } from './types.ts';
 
 export const MAIL_USER_TEXT_RULE_ID = 'forge-mail-ref';
@@ -90,11 +90,12 @@ export function MailUserTextReference({
   const label = data?.label || raw || '小原邮件引用';
   const kind = data?.kind ?? 'msg';
   const targetId = data?.targetId ?? '';
+  const RefIcon = kind === 'todo' ? IconCheckCircle : kind === 'knowledge' ? IconBookRules : IconMail;
 
   if (!interactive || !targetId) {
     return (
       <span className="fmail-user-ref-chip" title={label}>
-        <IconMail size={13} />
+        <RefIcon size={13} />
         <span className="fmail-user-ref-chip-label">{label}</span>
       </span>
     );
@@ -121,7 +122,7 @@ export function MailUserTextReference({
       title={`查看：${label}`}
       onClick={handleOpen}
     >
-      <IconMail size={13} />
+      <RefIcon size={13} />
       <span className="fmail-user-ref-chip-label">{label}</span>
     </button>
   );
