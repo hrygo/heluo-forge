@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { IndexFormatError, buildMarketIndex, installTarget, parseMarketIndex } from '../index-format.mjs';
+import { IndexFormatError, buildMarketIndex, compareSemver, inspectMarketIndex, installTarget, parseMarketIndex } from '../index-format.mjs';
 
 const URL_BASE = 'https://market.corp.example/index.json';
 
@@ -155,4 +155,54 @@ test('安装目标为精确 npm spec 并带 registry', () => {
   });
   const { format } = built;
   assert.equal(format, 1);
+});
+
+test('parseSemver 正确比较含多连字符的预发布版本', () => {
+  assert.ok(compareSemver('0.2.0-rc.1', '0.2.0-rc.1-hotfix') < 0);
+  assert.ok(compareSemver('0.2.0-alpha-1', '0.2.0-alpha-2') < 0);
+  assert.ok(compareSemver('0.2.0-rc.1-hotfix', '0.2.0') < 0);
+  const built = build({
+    plugins: [
+      plugin({
+        versions: [
+          version({ version: '0.2.0-rc.1' }),
+          version({ version: '0.2.0-rc.1-hotfix' }),
+          version({ version: '0.2.0-alpha-2' }),
+          version({ version: '0.2.0-alpha-1' }),
+        ],
+      }),
+    ],
+  });
+  assert.deepEqual(
+    built.plugins[0].versions.map((entry) => entry.version),
+    ['0.2.0-rc.1-hotfix', '0.2.0-rc.1', '0.2.0-alpha-2', '0.2.0-alpha-1'],
+  );
+});
+
+test('inspectMarketIndex strictEnterprise 全量收集错误与未知字段告警', () => {
+  const result = inspectMarketIndex({
+    format: 1,
+    title: { en: 'Market' },
+    unknownTop: true,
+    plugins: [
+      {
+        name: '@heluo/demo',
+        versions: [
+          { version: '1.0.0', publishTimestamp: 1, source: { type: 'npm', registry: 'https://npm.corp.example/' } },
+          { version: '1.2.0-beta.1', publishTimestamp: 2, source: { type: 'npm' } },
+        ],
+      },
+    ],
+  }, undefined, {
+    strictEnterprise: true,
+    allowedRegistries: ['https://npm.corp.example/'],
+  });
+  assert.equal(result.index, null);
+  const errCodes = result.findings.filter((f) => f.severity === 'error').map((f) => f.code);
+  const warnCodes = result.findings.filter((f) => f.severity === 'warning').map((f) => f.code);
+  assert.ok(errCodes.includes('INDEX_MISSING_PLUGIN_DESCRIPTION'));
+  assert.ok(errCodes.includes('INDEX_PRERELEASE_FORBIDDEN'));
+  assert.ok(errCodes.includes('INDEX_VERSIONS_NOT_DESCENDING'));
+  assert.ok(errCodes.includes('INDEX_REGISTRY_MISSING'));
+  assert.ok(warnCodes.includes('INDEX_UNKNOWN_FIELD'));
 });

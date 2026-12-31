@@ -12,7 +12,7 @@ const receiptFile = '.heluo-enterprise-install.json';
 const pin = new URL('../package.json', import.meta.url);
 const digest = /^[a-f0-9]{64}$/u;
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
-const ownedRows = new Map([
+export const ownedRows = new Map([
   ['heluo-enterprise-management', `${BASE_PACKAGE}/managed-plugins`],
   ['heluo-enterprise-base', BASE_PACKAGE],
   ['heluo-iam', '@heluo/forge-core-iam'],
@@ -24,7 +24,7 @@ const ownedRows = new Map([
 
 // These are the exact official modules disabled by the exclusive enterprise
 // patch, not a wildcard over the upstream distribution.
-const exclusiveRows = new Map([
+export const exclusiveRows = new Map([
   ['deepseek-account', '@deepseek-ai/dsh-deepseek-account'],
   ['ui-settings-account', '@deepseek-ai/dsh-client-ui-settings-account'],
   ['llm-deepseek-account', '@deepseek-ai/dsh-llm-deepseek-account'],

@@ -75,11 +75,11 @@ export function slugify(heading) {
     .replace(/\s+/g, '-');
 }
 
-/** Heading anchors for the ATX headings used by repository documentation. */
-export function collectHeadingSlugs(file) {
+/** Heading anchors for ATX headings in Markdown text (pure in-memory, zero FS). */
+export function collectHeadingSlugsFromText(text) {
   const slugs = new Set();
   const suffixes = new Map();
-  for (const line of unfenced(readFileSync(file, 'utf8'))) {
+  for (const line of unfenced(text)) {
     const heading = /^#{1,6}\s+(.+?)\s*$/.exec(line);
     if (!heading) continue;
     const base = slugify(heading[1]);
@@ -93,6 +93,11 @@ export function collectHeadingSlugs(file) {
     suffixes.set(base, suffix);
   }
   return slugs;
+}
+
+/** Heading anchors for the ATX headings used by repository documentation. */
+export function collectHeadingSlugs(file) {
+  return collectHeadingSlugsFromText(readFileSync(file, 'utf8'));
 }
 
 function metadataTable(lines, allowUnheaded) {

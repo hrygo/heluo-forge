@@ -1,0 +1,1 @@
+- 新增离线零依赖的 AIHUB 插件与 Skill 上架门禁 CLI（aihub-gate，覆盖 format-1 严格校验、插件 ADR-34 与补丁安全、Skill 归档与敏感扫描）、独立单文件与 npm 包构建器，并补齐 validate-index.mjs 严格企业模式（#799）。
