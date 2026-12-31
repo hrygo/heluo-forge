@@ -1710,7 +1710,7 @@ test('catalogue requests keep host attribution headers and add only the admissio
   const f = fixture({
     requestHeaders: async () => ({
       'user-agent': 'deepseek-harness/1.2.3', 'x-trace': 'one', 'x-heluo-client': 'stale',
-      'x-deepseek-harness-session-id': 'stale-session', 'x-deepseek-harness-compact': '1',
+      'x-deepseek-harness-session-id': 'stale-session', 'X-Session-Id': 'stale-session', 'x-deepseek-harness-compact': '1',
       'x-deepseek-harness-user-id': 'stale-user',
       'X-IAM-Token': 'host-token', 'x-consumer-type': 'personal',
       'x-dsh-auth-token': 'host-native-token', 'X-API-Key': 'host-native-key',
@@ -1737,11 +1737,14 @@ test('catalogue requests keep host attribution headers and add only the admissio
   assert.equal(wire.has('x-consumer-type'), false);
   assert.equal(wire.has('x-dsh-auth-token'), false);
   assert.equal(wire.has('x-api-key'), false);
+  assert.equal(wire.has('x-session-id'), false);
   assert.equal(wire.get('authorization'), 'Bearer synthetic-only');
   assert.equal(capturedInit.headers.Authorization, undefined);
   assert.equal(capturedInit.headers['X-IAM-Token'], undefined);
   assert.equal(capturedInit.headers['X-Consumer-Type'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-session-id'], undefined);
+  assert.equal(capturedInit.headers['x-session-id'], undefined);
+  assert.equal(capturedInit.headers['X-Session-Id'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-compact'], undefined);
   assert.equal(capturedInit.headers['x-deepseek-harness-user-id'], undefined);
   // The stored key and any IAM token never reach a view surface.
@@ -1819,6 +1822,7 @@ test('the runtime forwards the attachment service and header hook to the adapter
   const headers = new Headers(received.at(-1).prepareHeaders({ sessionId: 'session-1' }, {}));
   assert.equal(headers.get('x-heluo-client'), iamManifest.version);
   assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(headers.get('x-session-id'), 'session-1');
   assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
 });
 
@@ -1835,6 +1839,7 @@ test('inference requests merge the enterprise header set after the host hook (is
     prepareHeaders: (request, headers) => {
       headers.set('x-host-hook', 'one');
       headers.set('x-deepseek-harness-session-id', 'stale-session');
+      headers.set('x-session-id', 'stale-session');
       headers.set('x-deepseek-harness-compact', '1');
       headers.set('x-deepseek-harness-user-id', 'stale-user');
       headers.set('x-dsh-auth-token', 'host-native-token');
@@ -1853,18 +1858,25 @@ test('inference requests merge the enterprise header set after the host hook (is
   assert.equal(headers.get('x-host-hook'), 'one');
   assert.equal(headers.get('x-heluo-client'), iamManifest.version);
   assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(headers.get('x-session-id'), 'session-1');
   assert.equal(headers.get('x-deepseek-harness-compact'), '1');
   assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
   // Native triggers stay triggers: no session and no compaction means no header,
   // even when the host hook pre-filled stale values for another request.
   const ordinary = new Headers(prepare({}, new Headers()));
   assert.equal(ordinary.get('x-deepseek-harness-session-id'), null);
+  assert.equal(ordinary.get('x-session-id'), null);
   assert.equal(ordinary.get('x-deepseek-harness-compact'), null);
   assert.equal(ordinary.get('x-deepseek-harness-user-id'), 'person-a');
+  const invalidSession = new Headers(prepare({ sessionId: '   ' }, new Headers()));
+  assert.equal(invalidSession.get('x-deepseek-harness-session-id'), null);
+  assert.equal(invalidSession.get('x-session-id'), null);
   // Signed out: the audit identity disappears, the admission marker stays.
   f.change({ state: 'signed-out', principal: null });
   const signedOut = new Headers(prepare({ sessionId: 'session-1' }, new Headers()));
   assert.equal(signedOut.get('x-deepseek-harness-user-id'), null);
+  assert.equal(signedOut.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(signedOut.get('x-session-id'), 'session-1');
   assert.equal(signedOut.get('x-heluo-client'), iamManifest.version);
   // DeepSeek-native credentials never ride the enterprise channel.
   for (const headers of [ordinary, signedOut]) {
@@ -1874,6 +1886,47 @@ test('inference requests merge the enterprise header set after the host hook (is
     assert.equal(headers.get('x-iam-token'), null);
     assert.equal(headers.get('x-consumer-type'), null);
   }
+
+  // Unvalidated runtime configs shadowing reserved names cannot strip fixed enterprise headers,
+  // while valid custom identity header names prefilled by a host hook are still stripped.
+  const unvalidated = [];
+  const shadowed = fixture({
+    config: {
+      defaultProvider: 'enterprise',
+      iamTokenHeader: 'X-Session-Id',
+      consumerTypeHeader: 'X-Heluo-Client',
+      managedModels: { baseURL: configuration.baseURL },
+    },
+    createAdapter: async options => { unvalidated.push(options); return adapter(); },
+  });
+  t.after(() => shadowed.runtime.dispose());
+  await shadowed.runtime.ready;
+  const shadowedHeaders = new Headers(unvalidated.at(-1).prepareHeaders({ sessionId: 'session-1' }, new Headers()));
+  assert.equal(shadowedHeaders.get('x-session-id'), 'session-1');
+  assert.equal(shadowedHeaders.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(shadowedHeaders.get('x-heluo-client'), iamManifest.version);
+
+  const customIdentity = [];
+  const custom = fixture({
+    config: {
+      defaultProvider: 'enterprise',
+      iamTokenHeader: 'X-IAM-Ticket',
+      consumerTypeHeader: 'X-Consumer-Kind',
+      managedModels: { baseURL: configuration.baseURL },
+    },
+    prepareHeaders: (_req, hdrs) => {
+      hdrs.set('x-iam-ticket', 'host-ticket');
+      hdrs.set('x-consumer-kind', 'host-kind');
+      return hdrs;
+    },
+    createAdapter: async options => { customIdentity.push(options); return adapter(); },
+  });
+  t.after(() => custom.runtime.dispose());
+  await custom.runtime.ready;
+  const customHeaders = new Headers(customIdentity.at(-1).prepareHeaders({ sessionId: 'session-1' }, new Headers()));
+  assert.equal(customHeaders.get('x-iam-ticket'), null);
+  assert.equal(customHeaders.get('x-consumer-kind'), null);
+  assert.equal(customHeaders.get('x-session-id'), 'session-1');
 });
 
 test('a non-sendable audit identity is omitted with a diagnostic (issue #560 review)', async t => {

@@ -10,6 +10,7 @@
  */
 export const CLIENT_HEADER = 'x-heluo-client';
 export const SESSION_HEADER = 'x-deepseek-harness-session-id';
+export const SESSION_ID_HEADER = 'x-session-id';
 export const COMPACT_HEADER = 'x-deepseek-harness-compact';
 export const USER_HEADER = 'x-deepseek-harness-user-id';
 
@@ -19,7 +20,9 @@ export const LEGACY_AUTH_HEADERS = Object.freeze(['x-dsh-auth-token', 'x-api-key
 export const AUTHORIZATION_HEADER = 'authorization';
 
 /** Every fixed request header this package writes or removes by name. */
-export const ENTERPRISE_HEADERS = Object.freeze([CLIENT_HEADER, SESSION_HEADER, COMPACT_HEADER, USER_HEADER]);
+export const ENTERPRISE_HEADERS = Object.freeze([
+  CLIENT_HEADER, SESSION_HEADER, SESSION_ID_HEADER, COMPACT_HEADER, USER_HEADER,
+]);
 
 /** Names a configurable identity header must never shadow. */
 export const RESERVED_REQUEST_HEADERS = Object.freeze([

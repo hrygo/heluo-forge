@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-GW-002 |
 | 文档名称 | AI 网关请求头契约 |
-| 版本 | V0.2.0 |
+| 版本 | V0.3.0 |
 | 文档状态 | 草案 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | DSH 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-22 |
+| 最后更新 | 2026-12-31 |
 | 门禁 | G1 接入契约 |
 
 > 编制依据：企业模型通道的现行实现、2026-11-30 网关书面答复、2026-12-17 网关书面材料（模型列表接口说明，产品 2.3.0，文档 2026-12-16）与本机 DSH 回环探针。
@@ -39,6 +39,7 @@ HTTP 头名大小写等价。下表使用约定写法，实际接收端可能将
 | `X-Consumer-Type` | 发送 | 省略 | 默认 `personal`，供审计归类 |
 | `x-deepseek-harness-user-id` | 有有效 IAM 主体时发送 | 省略 | 当前登录主体标识，仅用于审计归因，`member_id` 映射待 IAM 确认 |
 | `x-deepseek-harness-session-id` | 有有效会话 ID 时发送 | 省略 | 宿主请求的 `sessionId`，供关联同一会话 |
+| `x-session-id` | 有有效会话 ID 时发送 | 省略 | 宿主请求的 `sessionId`，与 `x-deepseek-harness-session-id` 取值及出现条件一致 |
 | `x-deepseek-harness-compact` | 仅压缩时发送 | 省略 | `purpose === 'compaction'` 时发送 `1` |
 
 > 2026-12-17 网关书面材料：`GET /api/v1/models` 只要求 `Authorization: Bearer <API Key>`，无其他身份头要求、无请求参数，不走路线 B 的 `X-IAM-Token` 双因子。Heluo 目前仍向目录请求发送 `X-Heluo-Client`、默认 `User-Agent` 等头，网关是否忽略这些额外头待联调确认；目录查询不发送 `X-IAM-Token`、`X-Consumer-Type` 与会话/压缩/用户归因头。
@@ -53,9 +54,9 @@ HTTP 头名大小写等价。下表使用约定写法，实际接收端可能将
 
 ### 2.2 配置与字段覆盖
 
-- `forge-iam` 通过 `iamTokenHeader`、`consumerTypeHeader` 与 `consumerType` 设置推理 IAM 头名、消费者头名和消费者值。两个头名须互异，`Authorization`、固定版本与会话/压缩/用户头、`x-dsh-auth-token` 和 `x-api-key` 为保留名。
+- `forge-iam` 通过 `iamTokenHeader`、`consumerTypeHeader` 与 `consumerType` 设置推理 IAM 头名、消费者头名和消费者值。两个头名须互异，`Authorization`、固定版本头（`X-Heluo-Client`）、会话头（`x-deepseek-harness-session-id`、`x-session-id`）、压缩头（`x-deepseek-harness-compact`）、用户头（`x-deepseek-harness-user-id`）、`x-dsh-auth-token` 和 `x-api-key` 为保留名（大小写不敏感）。
 - 企业通道清理宿主钩子预填的凭据和归属值，再按当前请求构造版本、身份和审计头。目录查询只采用当前网关凭证和版本头，省略企业身份与审计头。见 [issue #198](https://github.com/hrygo/heluo-forge/issues/198)。
-- 用户标识接受字符串，会话标识接受字符串或安全整数。取值去除首尾空白，接受长度 1–4096 的可见 ASCII（含内部空格）。无效字段直接省略。
+- 用户标识接受字符串，会话标识接受字符串或安全整数。取值去除首尾空白，接受长度 1–4096 的可见 ASCII（含内部空格）。会话标识有效时同步写入 `x-deepseek-harness-session-id` 与 `x-session-id`；缺失或无效字段先清理宿主预填值再直接省略。
 - 默认链路省略原生 DeepSeek 凭据头 `x-dsh-auth-token`、`x-api-key` 和匿名安装 ID。`anthropic-version`、`anthropic-beta` 随 Anthropic Messages 协议启用，当前两条端点均省略。
 
 ## 3. HTTP 与 SDK 请求头
@@ -80,14 +81,14 @@ HTTP 头名大小写等价。下表使用约定写法，实际接收端可能将
 | `X-Stainless-Runtime` | 发送 | 省略 | OpenAI SDK 检测的运行时 |
 | `X-Stainless-Runtime-Version` | 发送 | 省略 | 运行时版本 |
 
-流式推理的响应为 SSE，请求的 `Accept` 仍为 `application/json`。默认链路实测目录 9 个头，普通推理无会话 21 个、有会话 22 个，带会话的压缩请求 23 个。
+流式推理的响应为 SSE，请求的 `Accept` 仍为 `application/json`。默认链路实测目录 9 个头，普通推理无会话 21 个、有会话 23 个，带会话的压缩请求 24 个。
 
 宿主钩子或 SDK 配置可引入扩展字段。当前 OpenAI SDK 能按 `OPENAI_ORG_ID`、`OPENAI_PROJECT_ID` 添加 `OpenAI-Organization`、`OpenAI-Project`，也能读取 `OPENAI_CUSTOM_HEADERS`。这些 SDK 扩展仅适用于推理，默认实测清单中均未出现。
 
 ## 4. 网关处理与验证
 
 - 2026-11-30 网关书面答复确认，未知头跳过校验，代理保留自定义请求头，UA 以网关收到的值为准。该答复未列请求头长度上限。自定义头的记录与转发以企业联调结果为准。
-- 网关应剥离或覆盖客户端上传的用户标识。会话标识的审计目标留存期为 90 天，待企业联调确认。
+- 网关应剥离或覆盖客户端上传的用户标识。会话标识（`x-deepseek-harness-session-id`、`x-session-id`）的网关受理透传、日志脱敏策略及 90 天审计目标留存期，均待企业联调确认。
 - 2026-12-17 模型目录书面结论：返回 OpenAI 兼容的 `{object:'list', data:[{id, object:'model', created, owned_by}]}`，**没有容量/上下文长度声明字段**；`created` 是列表生成时间，不是模型发布时间；只返回该 Key 有权限的模型。目录查询暂时失败时网关仍可能返回 **200 + 空列表**，客户端不能据此判定「无可用模型」，需按不确定态重试。错误形状为 `{"error":{"code","message"},"request_id"}`，码表见 [AI 网关契约 §4.3](gateway-contract.md#43-超额与错误映射)。
 - **不存在供 API Key 调用的 `/quota`**：额度/用量查询是 UAG 管理控制面接口，使用管理员登录 token，不由桌面客户端或打包产物调用；客户端 V1 不接入额度查询。详见 [AI 网关契约 §4.2](gateway-contract.md#42-额度与计量)。
 - **仍待确认**：推理链路的 `X-IAM-Token` 是否被消费/是否出境进日志、`invalid_iam_token`、限流/过载、`Retry-After` 与重试契约；真实企业网关的地址/路径拼接、SSE 冒号心跳与 User-Agent 实机核验也未完成。接口文档不替代端到端取证。

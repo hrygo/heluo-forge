@@ -9,10 +9,12 @@ import { DEFAULT_CONSUMER_TYPE_HEADER, DEFAULT_IAM_TOKEN_HEADER, DEFAULT_MODEL_S
 import {
   CLIENT_HEADER,
   SESSION_HEADER,
+  SESSION_ID_HEADER,
   COMPACT_HEADER,
   USER_HEADER,
   LEGACY_AUTH_HEADERS,
   AUTHORIZATION_HEADER,
+  RESERVED_REQUEST_HEADERS,
   headerValue,
   sessionHeaderValue,
   normalizeHeaders,
@@ -149,12 +151,16 @@ export function applyEnterpriseHeaders(headers, request, userId) {
   // DeepSeek-native credentials never ride the enterprise channel, even when a
   // host hook pre-filled them.
   outgoing.delete(SESSION_HEADER);
+  outgoing.delete(SESSION_ID_HEADER);
   outgoing.delete(COMPACT_HEADER);
   outgoing.delete(USER_HEADER);
   for (const name of LEGACY_AUTH_HEADERS) outgoing.delete(name);
   outgoing.set(CLIENT_HEADER, version);
   const sessionId = sessionHeaderValue(request?.sessionId);
-  if (sessionId !== undefined) outgoing.set(SESSION_HEADER, sessionId);
+  if (sessionId !== undefined) {
+    outgoing.set(SESSION_HEADER, sessionId);
+    outgoing.set(SESSION_ID_HEADER, sessionId);
+  }
   if (request?.purpose === 'compaction') outgoing.set(COMPACT_HEADER, '1');
   const user = headerValue(userId);
   if (user !== undefined) outgoing.set(USER_HEADER, user);
@@ -167,13 +173,18 @@ export function applyEnterpriseHeaders(headers, request, userId) {
  * configured IAM/consumer names. applyEnterpriseHeaders sets the release and
  * audit headers. Both paths intentionally compose them.
  */
+const RESERVED_HEADER_NAMES = new Set(RESERVED_REQUEST_HEADERS.map(name => name.toLowerCase()));
+
 function stripIdentityHeaders(headers, config) {
   for (const name of LEGACY_AUTH_HEADERS) headers.delete(name);
   headers.delete(AUTHORIZATION_HEADER);
   headers.delete(DEFAULT_IAM_TOKEN_HEADER);
   headers.delete(DEFAULT_CONSUMER_TYPE_HEADER);
-  if (config?.iamTokenHeader) headers.delete(config.iamTokenHeader);
-  if (config?.consumerTypeHeader) headers.delete(config.consumerTypeHeader);
+  for (const configured of [config?.iamTokenHeader, config?.consumerTypeHeader]) {
+    if (typeof configured === 'string' && configured.length > 0 && !RESERVED_HEADER_NAMES.has(configured.toLowerCase())) {
+      headers.delete(configured);
+    }
+  }
   return headers;
 }
 

@@ -48,6 +48,8 @@ function captureHeaders(req) {
     accept: headers.accept,
     acceptEncoding: headers['accept-encoding'],
     consumerType: headers['x-consumer-type'],
+    sessionId: headers['x-session-id'],
+    harnessSessionId: headers['x-deepseek-harness-session-id'],
     compact: headers['x-deepseek-harness-compact'],
   };
 }
@@ -192,24 +194,28 @@ try {
   assert.match(denial.at(-1).reason.failure.message, /重新登录/);
   assert.equal(chats, 8); assert.equal(lists, before);
   const inferenceOnly = ['x-iam-token', 'x-consumer-type', 'x-deepseek-harness-user-id'];
-  const session = 'x-deepseek-harness-session-id';
+  const sessionHeaders = ['x-deepseek-harness-session-id', 'x-session-id'];
   const compact = 'x-deepseek-harness-compact';
   const samples = [
     ['directory', directoryHeaders, []],
-    ['conversation', inferenceHeaders[0], [...inferenceOnly, session]],
+    ['conversation', inferenceHeaders[0], [...inferenceOnly, ...sessionHeaders]],
     ['conversationWithoutSession', inferenceHeaders[1], inferenceOnly],
-    ['compaction', inferenceHeaders[2], [...inferenceOnly, session, compact]],
+    ['compaction', inferenceHeaders[2], [...inferenceOnly, ...sessionHeaders, compact]],
   ];
   const requestHeaders = Object.fromEntries(samples.map(([scenario, sample, expected]) => {
     assert.ok(sample, scenario);
-    assert.equal(sample.heluoVersion, iamManifest.version, scenario);
-    assert.match(sample.userAgent, /^deepseek-harness\//u, scenario);
-    assert.equal(sample.accept, 'application/json', scenario);
-    assert.equal(sample.consumerType, expected.includes('x-consumer-type') ? 'personal' : undefined, scenario);
-    assert.equal(sample.compact, expected.includes(compact) ? '1' : undefined, scenario);
-    assert.deepEqual([...inferenceOnly, session, compact].filter(name => sample.names.includes(name)), expected, scenario);
-    assert.ok(['x-dsh-auth-token', 'x-api-key'].every(name => !sample.names.includes(name)), scenario);
-    return [scenario, sample];
+    const { sessionId, harnessSessionId, ...publicSample } = sample;
+    assert.equal(publicSample.heluoVersion, iamManifest.version, scenario);
+    assert.match(publicSample.userAgent, /^deepseek-harness\//u, scenario);
+    assert.equal(publicSample.accept, 'application/json', scenario);
+    assert.equal(publicSample.consumerType, expected.includes('x-consumer-type') ? 'personal' : undefined, scenario);
+    assert.equal(publicSample.compact, expected.includes(compact) ? '1' : undefined, scenario);
+    const expectedSession = expected.includes('x-session-id') ? 'synthetic-session' : undefined;
+    assert.equal(sessionId, expectedSession, scenario);
+    assert.equal(harnessSessionId, expectedSession, scenario);
+    assert.deepEqual([...inferenceOnly, ...sessionHeaders, compact].filter(name => publicSample.names.includes(name)), expected, scenario);
+    assert.ok(['x-dsh-auth-token', 'x-api-key'].every(name => !publicSample.names.includes(name)), scenario);
+    return [scenario, publicSample];
   }));
   console.log(JSON.stringify({ ok: true, host: 'installed Cordis + LLM + PiAiAdapter',
     scope: 'mock IAM and gateway; in-memory credentials and a temporary attachment store; no enterprise authorization claim',
