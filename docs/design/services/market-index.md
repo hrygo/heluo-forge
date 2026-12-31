@@ -6,14 +6,14 @@
 |---|---|
 | 文档编号 | CORP-DSH-DESIGN-012 |
 | 文档名称 | 插件索引契约（format-1 / AIHUB 交付） |
-| 版本 | V2.1.0 |
+| 版本 | V2.2.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | DSH 平台组（代拟） |
 | 负责 | 平台组（代拟） |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-11-16 |
+| 最后更新 | 2026-12-30 |
 | 门禁 | G1 索引契约；G2 三目标安装 |
 
 > 编制依据：2026-10-21 用户决定采用 DSH 原生索引源轻量模式，由 AI 开发者平台（AIHUB）维护并托管 format-1 JSON；不再生成 `policy/evidence/current`，不设写前授权与租约。AIHUB 交付项见 [issue #12](https://github.com/hrygo/heluo-forge/issues/12)。
@@ -89,8 +89,8 @@
 | `description` | string \| object | 否 | 同上 |
 | `icon` | string | 否 | 见 §7 |
 | `author` | string | 否 | 展示用；不得放凭据 |
-| `homepage` | string | 否 | HTTPS |
-| `repository` | object | 否 | `{ "url": "https://...", "directory": "可选相对路径" }` |
+| `homepage` | string | 否 | 原生接受 `https:` 与 `http:`（严格企业门禁可按 `--homepage-host-allowlist` 收敛） |
+| `repository` | object | 否 | `{ "url": "https://...或http://...", "directory": "可选相对路径" }`（严格企业门禁默认阻断，防「发现」页不可达 Git 请求报错） |
 | `metadata` | object | 否 | `category`、`keywords[]`、`labels[]`、`sortKeys{}`；引用必须先声明 |
 | `versions` | array | 是 | 非空；见 §5 |
 
@@ -122,10 +122,10 @@
 
 - `icon` 可为：
   - HTTPS 绝对地址；
-  - 与索引同源的相对路径（按索引 URL 解析；仅当索引为 HTTPS 时可用，HTTP 索引请用 data URL 或 HTTPS 绝对地址）；
+  - 与索引地址 `indexUrl` 严格同源（协议、主机与端口完全一致）的相对路径或 `http:` 绝对地址（2026-12-30 对上游 `dsh-v0.3.0-rc.2` / `dsh-v0.4.0-rc.1` 只读核对确认：`https:` 索引下的 `http:` 图标或跨源 `http:` 图标会被原生解析器直接拒绝）；
   - `data:image/(svg+xml|png|jpeg|webp);base64,...`，解码后 ≤32 KiB。
-- 不得使用公网 CDN、HTTP 图片或带凭据的 URL。
-- `title`/`description` 建议 en + zh；至少 en。
+- 不得使用公网 CDN、跨源 HTTP 图片或带凭据的 URL。
+- `title`/`description` 建议 en + zh；至少 en。企业严格门禁要求每个插件提供非空 `description`。
 
 ## 8. 托管与更新
 
@@ -156,21 +156,30 @@
 
 ## 10. 校验
 
-仓库提供只读校验器 [validate-index.mjs](<../../../services/market-index/validate-index.mjs>)：
+仓库提供只读校验器 [validate-index.mjs](<../../../services/market-index/validate-index.mjs>) 及独立门禁 CLI [aihub-gate.mjs](<../../../services/market-index/aihub-gate.mjs>)（外部契约见 [CORP-DSH-CONTRACT-022](<../../contracts/aihub-gate.md>)）：
 
 ```sh
+# 宽松模式（format-1 基础结构校验）
 node services/market-index/validate-index.mjs https://aihub.example/plugin-index.json
 node services/market-index/validate-index.mjs ./index.json --base https://aihub.example/plugin-index.json
+
+# 严格企业模式（拒绝 prerelease、校验原始降序、强制 source.registry 与白名单、默认禁 repository、必填插件 description）
+node services/market-index/validate-index.mjs ./index.json \
+  --strict-enterprise \
+  --base https://aihub.corp.example/plugin-index.json \
+  --registry-allowlist https://artifactory.corp.example/artifactory/api/npm/ \
+  --icon-host-allowlist aihub.corp.example \
+  --homepage-host-allowlist aihub.corp.example
 ```
 
 校验内容：
 
 1. JSON 可解析，`format === 1`，`title` 为非空字符串或包含 `en` 的语言对象。
-2. 包名、版本、时间戳、source、engines、icon、metadata 引用合法。
+2. 包名、版本、时间戳、source、engines、icon、metadata 引用合法；`parseSemver` 按首个 `-` 分割预发布标识，正确比较含多连字符的 prerelease。
 3. 版本去重；`source.type` 只允许 npm。
-4. 未知成员按原生行为忽略，但不得用未知字段承载授权/策略。
+4. 宽松模式忽略未知成员；`--strict-enterprise` / `aihub-gate index` 对未知字段给出 `INDEX_UNKNOWN_FIELD` 警告，并强制校验 `source.registry` 必填且命中白名单、仅稳定版、原始列表降序、非空插件 `description`、默认拒绝 `repository` 及 `icon`/`homepage` 协议与白名单。
 
-校验器接受合法 SemVer 预发布版本，并尝试对解析结果排序；它不拒绝预发布，也不检查输入原始顺序。当前比较器对预发布标识中含连字符的版本不能保证 SemVer 顺序，不能把输出顺序当作通用 SemVer 排序证据。因此通过脚本不证明满足 §5 的**仅稳定版、原始列表降序**策展目标；AIHUB 交付前须另行核验这两项，并在三目标各做一次真实安装（见 DESIGN-007 §9）。
+通过离线校验不替代三目标真实安装验收（见 DESIGN-007 §9）与 AIHUB 实际制品库联调。
 
 ## 11. 已知限制
 
@@ -317,17 +326,17 @@ GET  /api/admin/unindexed          已实现（返回空列表）；未收录条
 
 `node --test services/market-index/test/*.test.mjs packages/forge-plugin-market/test/contract.test.mjs packages/forge-plugin-market/test/error-codes.test.mjs` 检查现有 format-1 解析器及旧插件的文档契约；旧 HTTP 服务已移除，这些测试不证明旧服务仍可运行，也不证明企业 npm、双端安装或授权已验证。
 
-## 附录 B 原生解析行为（2026-10-21 只读核验）
+## 附录 B 原生解析行为（2026-10-21 / 2026-12-30 只读核验）
 
 - 顶层 `format` 必须为 `1`；`title` 必填且语言对象必须含 `en`。
 - 插件 `name` 走 npm 包名规则（允许 `~`，长度 ≤214）。
 - `versions` 非空；解析后按 SemVer 降序；安装目标为 `name@version`，并带 `source.registry`（若有）。
-- `icon` 接受 HTTPS、同源相对路径或 ≤32 KiB 的 png/jpeg/webp/svg base64；不接受公网 HTTP。
+- 2026-12-30 对上游 `dsh-v0.3.0-rc.2` / `dsh-v0.4.0-rc.1` 源码 `@deepseek-ai/dsh-plugin-market-index` 的只读核验：`source.registry` 与 `homepage` 接受 `https:` 与 `http:`；`icon` 接受 `https:`、与索引地址 `indexUrl` 严格同源的 `http:`（含相对路径）或 ≤32 KiB 的 png/jpeg/webp/svg base64，拒绝跨源 `http:` 图标（`must resolve to https or the index origin`）。
 - 未定义成员被**丢弃**而不是报错；企业策略字段写进索引会被静默忽略。
 - 原生只把索引当目录；安装由 `pluginManager` 与 pnpm 执行，索引不参与写前授权。
 
 ## 实现与验证记录
 
-**实现边界**：只读 format-1 索引校验器；无服务、无生成器。
+**实现边界**：只读 `format-1` 索引校验器（含 `parseSemver` 修复、`inspectMarketIndex` 与 `strictEnterprise` 模式）与离线门禁 CLI `aihub-gate.mjs`；无服务、无生成器。
 
-**验证结果与限制**：13 项离线测试通过；未验证 AIHUB 真实索引或企业安装。
+**验证结果与限制**：`services/market-index/test/*.test.mjs` 全部离线单测与脱仓隔离验收通过；未验证 AIHUB 真实生产索引、企业制品库推送或三目标安装。

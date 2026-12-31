@@ -3,7 +3,7 @@
  * stability checks for resident context (CORP-DSH-DESIGN-042).
  */
 import { createHash } from 'node:crypto';
-import { PERSONAL_PATH } from '../check-skills.mjs';
+import { PERSONAL_PATH } from './skill-format.mjs';
 
 export const ESTIMATOR_VERSION = 'weighted-v1';
 export const PARAM_ALLOWLIST = new Set(['id', 'query', 'limit', 'offset', 'format', 'cursor']);

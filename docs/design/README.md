@@ -135,7 +135,7 @@ Delegra 侧的专家执行面横跨运行时镜像与 Kubernetes 沙箱，同属
 |---|---|---|---|---|
 | DevOps MCP 服务 | `services/devops-mcp/` | [services/devops-mcp.md](services/devops-mcp.md) | 条件建设，当前不建设 | CLI 前提不成立时先评审形态变更、范围与成本，批准后才启动 |
 | 索引契约与校验 | `services/market-index/` | [services/market-index.md](services/market-index.md) | 评审稿；只读校验器可用 | AIHUB 索引 URL/JSON/更新 SLA、Artifactory 终端认证与三目标安装待验 |
-| AIHUB 上架门禁 CLI | `services/market-index/` | [services/aihub-gate.md](services/aihub-gate.md) | 草案；规划中（`CORP-DSH-DESIGN-044`，未实现） | 实施阶段补齐 `index-format.mjs` 强校验、双形态脱仓构建、同步 `DESIGN-012` 与受控外部契约 `docs/contracts/aihub-gate.md`，以及 AIHUB 企业制品库实测 |
+| AIHUB 上架门禁 CLI | `services/market-index/` | [services/aihub-gate.md](services/aihub-gate.md) · [外部契约](../contracts/aihub-gate.md) | 评审稿；仓内实现与脱仓离线验收已完成（`CORP-DSH-DESIGN-044` / `CORP-DSH-CONTRACT-022`） | AIHUB 企业制品库双仓推送拉取、真实生产索引与流水线联调待验 |
 | 河洛 Forge 企业版桌面壳 | `services/forge-desktop/` | [services/desktop-shell.md](services/desktop-shell.md)（含 6 份专题子文档：[模块与接口](services/desktop-shell/01-architecture-and-modules.md)、[壳内认证与数据](services/desktop-shell/02-iam-security-and-data.md)、[流程与失败模式](services/desktop-shell/03-lifecycle-and-failure-modes.md)、[可观测性](services/desktop-shell/04-observability.md)、[打包与升级](services/desktop-shell/05-packaging-and-updater.md)、[测试矩阵与未决事项](services/desktop-shell/06-testing-and-open-issues.md)） | 草案；模块、用例与清单已具备（状态：可用），Electron 运行与打包链未验证 | 锁定版 launch URL 形态、Electron 内嵌 Node 下的凭据存储、独占 profile `heluo-desktop` 与固定端口的真机冒烟、三平台打包链以计划 CORP-DSH-PLAN-026 的 P0 探针为准 |
 | IAM 命令行启动器 | `services/forge-cli-launcher/` | [分发与会话选择方案](../plans/2026-12-04-iam-cli-distribution.md) | 实现与验证状态见 [IAM 验证记录](verification/forge-iam.md) | 按目标终端验收安装、PATH、升级与卸载 |
 
