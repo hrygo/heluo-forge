@@ -262,6 +262,7 @@ export function Compose({
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'success' | 'error'>('idle');
   const [confirmation, setConfirmation] = React.useState<{ confirmationId: string; challenges: SendChallenge[]; digest: string } | null>(null);
   const [galleryOpen, setGalleryOpen] = React.useState(false);
+  const [galleryInitialId, setGalleryInitialId] = React.useState('');
   const [snippetsOpen, setSnippetsOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [draftSwitcherOpen, setDraftSwitcherOpen] = React.useState(false);
@@ -438,11 +439,12 @@ export function Compose({
     });
   }, [store]);
 
-  const openTemplateGallery = () => {
+  const openTemplateGallery = (initialId?: string) => {
     ensureTemplatesLoaded();
     setSnippetsOpen(false);
     setShortcutsOpen(false);
     setDraftSwitcherOpen(false);
+    setGalleryInitialId(typeof initialId === 'string' ? initialId : '');
     setGalleryOpen(true);
   };
 
@@ -1496,7 +1498,7 @@ export function Compose({
                 type="button"
                 className="fmail-compose-tpl-pill"
                 disabled={submitting || sessionExpired}
-                onClick={openTemplateGallery}
+                onClick={() => openTemplateGallery(tpl.id)}
               >
                 {tpl.name}
               </button>
@@ -1517,7 +1519,7 @@ export function Compose({
             setText(nextText);
             if (templateUndo) setTemplateUndo(null);
           }}
-          onOpenTemplates={openTemplateGallery}
+          onOpenTemplates={() => openTemplateGallery()}
           onOpenSnippets={() => {
             setShortcutsOpen(false);
             setDraftSwitcherOpen(false);
@@ -1532,7 +1534,10 @@ export function Compose({
           viewMode={viewMode === 'preview' ? 'preview' : 'write'}
           onViewModeChange={(mode) => setViewMode(mode === 'preview' ? 'preview' : 'write')}
           editorFormat={editorFormat}
-          onEditorFormatChange={setEditorFormat}
+          onEditorFormatChange={(fmt) => {
+            setEditorFormat(fmt);
+            if (fmt === 'plain') setHtml('');
+          }}
           sourceTodos={sourceTodos}
           snippetsTriggerRef={snippetsBtnRef}
           shortcutsTriggerRef={shortcutsBtnRef}
@@ -1676,6 +1681,7 @@ export function Compose({
 
       <ComposeTemplateGallery
         open={galleryOpen}
+        initialTemplateId={galleryInitialId}
         builtinTemplates={builtinTemplates.length > 0 ? builtinTemplates : FALLBACK_BUILTIN_TEMPLATES}
         customTemplates={customTemplates}
         currentText={text}

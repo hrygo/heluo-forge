@@ -1,9 +1,9 @@
 .fmail-root .fmail-compose-panel {
   position: absolute;
   right: 0;
-  top: 52px;
+  top: calc(66px + max(var(--dsh-frame-top-clearance, 0px), var(--dsh-windows-titlebar-height, 0px)));
   bottom: 0;
-  width: clamp(440px, 48cqi, 640px);
+  width: clamp(420px, 46cqi, 600px);
   height: auto;
   z-index: var(--fui-z-local-overlay, 30);
   display: flex;

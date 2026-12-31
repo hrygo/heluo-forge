@@ -651,3 +651,16 @@ test('F2: sourceAttachments exposed for reply, reply_all, and forward (clean onl
     closeMailDatabase(db);
   }
 });
+
+test('Commit B regression: ComposeRichEditor rehydrates on remount, clears html in plain mode, and never hijacks Cmd+K', () => {
+  const editorSrc = readFileSync(new URL('../../src/ui/ComposeRichEditor.tsx', import.meta.url), 'utf8');
+  assert.match(editorSrc, /editorFormat !== 'rich'[\s\S]*lastHtmlRef\.current = ''/);
+  assert.match(editorSrc, /\[editableRef, editorFormat, html, text, viewMode\]/);
+  assert.match(editorSrc, /onChange\(\{ text: nextText, html: '' \}\)/);
+  assert.match(editorSrc, /const richToolsDisabled = disabled \|\| viewMode !== 'write' \|\| editorFormat !== 'rich'/);
+  assert.match(editorSrc, /e\.shiftKey && \(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === 'k'/);
+  assert.match(editorSrc, /onBlur=\{\(\) => setSlashOpen\(false\)\}/);
+  const composeSrc = readFileSync(new URL('../../src/ui/Compose.tsx', import.meta.url), 'utf8');
+  assert.match(composeSrc, /if \(fmt === 'plain'\) setHtml\(''\)/);
+  assert.match(composeSrc, /initialTemplateId=\{galleryInitialId\}/);
+});
