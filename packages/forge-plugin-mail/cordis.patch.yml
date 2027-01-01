@@ -3,8 +3,9 @@
     - id: heluo-mail-gate
       name: cordis:group
       group: true
-      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true, profileContext: true }
+      inject: { forgeEnterpriseBase: true, 'forgeEnterpriseBase@0.1.0': true }
       config:
         - id: heluo-mail
           name: '@heluo/forge-plugin-mail'
+          inject: { profileContext: true }
           config: {}

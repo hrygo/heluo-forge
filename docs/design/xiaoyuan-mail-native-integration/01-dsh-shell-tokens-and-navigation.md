@@ -15,8 +15,8 @@
 | 批准 | 待定 |
 | 最后更新 | 2026-12-28 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 当前无 `@heluo/forge-plugin-mail` 实现包或实机结果；本文为 Stage 1 待建包设计，不构成验收通过证据。 |
-| 模块状态 | 规划 |
+| 门禁 | 已实现并交付 `@heluo/forge-plugin-mail`（在 `alpha` 分支 `deploy/build.json` 默认启用）；采用 `@heluo/forge-ui` 与 **`61` 项 `LIVE_DSW_TOKENS`**（`tokens.mjs` 边框极性 `l1..l4` 与实机 DSH `0.4.0-rc.2` `app.asar` 对齐）；正式 `vX.Y.Z` 验收门禁见[实现与验证记录](../verification/forge-plugin-mail.md)。 |
+| 模块状态 | `alpha` 默认启用（正式 `vX.Y.Z` 待企业实机验收） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[小原 Work UI 设计规范](../ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）及 `@heluo/forge-plugin-skills-manager` 前端构建范式。Stage 1 实施合同与验收唯一权威见[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）。
 
@@ -25,10 +25,10 @@
 - **单一原生面板与真实槽位**：Stage 1 只挂载一个原生邮件面板，严格使用锁定 `.dsh-version` 中已核验的公开槽位：`sidebar.panellist`（`id: forge-mail`，`order: 30`）、keyed `main`（`key: forge-mail`）、`settings.section`（`id: forge-mail`，固定 `order: 58`，位于 `xiaoyuan: 55` 与 `devops: 60` 之间），以及可选槽位 `sidebar.panellist.trailing`、`settings.section.icon`。`shell.overlay` 仅保留为可选短暂提示槽位，不承载持久工作区。
 - **前端工程形态（原生运行态 + 多文件开发态 + 单文件打包态）**：
   - **运行态**：标准原生 DSH 插件，零主面板 iframe（仅阅读区不可信邮件 HTML 使用 `srcdoc` 沙箱 iframe），直接共享宿主 React（`external: true`）、`--dsw-*` 语义 Token、IAM、焦点与快捷键体系。
-  - **开发态**：采用多文件 React + TSX + CSS 模块化源码（`src/client.ts`、`src/ui/*.tsx`、`src/ui/styles/*.css`），配套 `src/client-jsx-runtime.ts` 将 `react/jsx-runtime` 映射至宿主 `React.createElement` / `Fragment`，并提供独立开发预览台（`dev/preview.html` + `dev/mock-host.ts`，严格排除在发布包之外）。
+  - **开发态**：采用多文件 React + TSX + CSS 模块化源码（`src/client.ts`、`src/ui/*.tsx`、`src/ui/styles/*.css`），`tsconfig.json` 与 `esbuild` 直接复用 `@heluo/forge-ui/jsx-runtime`（不维护单独的 `src/client-jsx-runtime.ts`），并提供独立开发预览台（`dev/preview.html` + `dev/mock-host.ts`，严格排除在发布包之外）。
   - **构建态**：经 `scripts/build.mjs` 调用 `esbuild`（`loader: { '.css': 'text' }`，注入带 `data-plugin-css="@heluo/forge-plugin-mail/client.css"` 标记的单实例 `<style>`，插件 teardown 时移除）确定性打包为 `lib/client.js`，并由 `scripts/check-generated.mjs`（SHA-256）、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫闭环校验。
 - **零修改宿主源码**：插件不扫描或改写宿主 DOM，不调用 `history.replaceState`，不注册常驻宿主级全局快捷键。面板退出或卸载时，组件立即清理在途查询、模态、事件监听与定时器。
-- **CSS 与容器严格隔离**：所有样式选择器统一以 `.fmail-root` 为根，类名使用 `.fmail-*`，容器查询命名为 `fmail-root`、`fmail-mailbox-list`、`fmail-detail`。颜色全量映射宿主 `--dsw-*` 语义 Token，禁止裸写 Hex/`rgb()`/`rgba()`。图标统一使用 `16×16` 线性 SVG（`stroke="currentColor"`、`fill="none"`），禁用功能性 Emoji。`prefers-reduced-motion: reduce` 规则只作用于 `.fmail-root *`。
+- **样式与容器隔离**：全部样式选择器以 `.fmail-root` 或独立浮层根作用域隔离，类名使用 `.fmail-*`，全部 8 个 `src/ui/styles/*.css` 已纳入 `scripts/lib/ui-registry.mjs` 天花板审计。颜色全量映射宿主 `--dsw-*`（61 项 `LIVE_DSW_TOKENS`）与 `--fui-*` 语义 Token，禁止裸写 Hex/`rgb()`/`rgba()`。图标统一使用 `16×16` 线性 SVG，禁用功能性 Emoji。`prefers-reduced-motion: reduce` 规则作用于 `.fmail-root *`。
 - **语言与数据边界**：面向用户的文案统一使用中文，不暴露包名、协议细节或内部错误码。Client 只调用[模块 8 §5](08-v1-implementation-contract.md#5-stage-1-host-apictxwebserver-下相对前缀-mailv1) 定义的路由，不计算权威摘要或安全裁决。
 
 ## 2. 真实槽位与装配

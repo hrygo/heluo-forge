@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 已落地 `@heluo/forge-plugin-mail` 收发与富文本附件撰写闭环（SQLite v9）、本机受控附件缓存与原生文件动作、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与主进程 `stream-download` / `file-action` / `kind: 'trs-preflight'` / `kind: 'upload'` 代理（已退役 `kind: 'binary'`）及 `plugin.mail.*` 发布配置链；本地离线与模拟契约测试已通过，真实企业 IAM 与 Coremail 实机联调待验。 |
+| 门禁 | 已落地 `@heluo/forge-plugin-mail` 收发与富文本附件撰写闭环（SQLite `v14` / 33 张常规 `STRICT` 表 + 26 条索引）、2 个合并只读原生工具（`forge_mail_query` + `forge_mail_read_context`）、本机优先附件缓存（默认不限总配额 `quotaBytes = 0`，磁盘 `< 2 GB` 暂停后台缓存）与原生文件动作、M1-P `ctx.policy` 公开内容扫描端口、`services/forge-desktop` Coremail 融合登录桥与主进程 `stream-download` / `file-action` / `kind: 'trs-preflight'` / `kind: 'upload'`（`25 MiB`）代理（已退役 `kind: 'binary'`）及 `plugin.mail.*` 发布配置链；在 `alpha` 分支 `deploy/build.json` 默认启用，正式 `vX.Y.Z` 发版受企业实机 Go/No-Go 门禁约束。 |
 | 模块状态 | 本地实现与离线验收通过（企业实机待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、`@heluo/forge-core-policy` 当前内容规则引擎（`content-rules.mjs`、`org-policy.mjs`，作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端 TSX + `esbuild` 单文件打包工程范式。
@@ -26,7 +26,7 @@
 
 ### 1.1 Stage 1 交付主线
 
-Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**随员工包交付**（在满足正式默认启用红线前于 `deploy/build.json` 列入 `disabledExtensions` 默认禁用、按需启用；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
+Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环（当前已在 `alpha` 分支 `deploy/build.json` 默认启用，正式 `vX.Y.Z` 准出前须通过企业实机 Go/No-Go 门禁；固定服务器地址与域名后缀经 `HELUO_RELEASE_CONFIG` 下发，融合登录与保活详设见[模块 11](11-desktop-auth-and-session-bridge.md)）：
 
 1. 经当前员工 IAM 受信邮箱（`plugin.iam.profileFields` 的 `email` 映射，`getIdentityProfile()`/`resolveIdentityProfile()` 读取）与 `plugin.mail.emailDomain` 校验并绑定**单个**企业邮箱账号；不提供账号切换入口，邮箱身份与当前 IAM 主体强绑定；`principal.subject` 仅作主体标识，不用于拼邮箱（壳内 `auth-frame` 隔离登录窗预填锁 `#uid` + 官方页输密码与首登 2FA，零密码留存，Host 低频只读 `ping` 保活），打开原生邮件面板（运行态为原生 DSH 插件，开发态多文件 React + TSX + CSS，经 `esbuild` 打包为单文件 `lib/client.js`）。
 2. 收件箱/文件夹列表、显式同步（首次连接且本地文件夹为空时自动触发一次）、高密度两栏阅读；正文区分双模式沙箱：`clean` 邮件启用安全富媒体模式（`SANDBOX_CSP_RICH`、`sandbox="allow-popups allow-popups-to-escape-sandbox"`，严禁 `allow-scripts`/`allow-same-origin`，外部图片默认拦截并支持按需或按信任发件人经受控代理加载，支持安全 `http:`/`https:`/`mailto:` 链接），`spam`/`unknown` 邮件保持 `strict` 冻结隔离（`sandbox=""`、`img-src 'none'`、零可点链接、Host 侧读路径兜底重清洗）；经桌面壳主进程 `stream-download` 与 `mail_attachment_cache` 提供本机受控附件缓存（单文件保护上限 `2 GB`，单账号总缓存默认不限配额 `quotaBytes = 0` 并支持显式正数配额触发 LRU 自动淘汰，默认静默缓存 `<= 50 MB` 非 TRS 附件，支持 `<= 100 MB` 光栅图/PDF 与 `<= 2 MB` 文本端内预览）及受控系统原生文件动作（`open` / `reveal` / `save-as`）。
@@ -80,7 +80,7 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 遵循 `@heluo/forge-plugin-skills-manager` 的成熟工程范式，彻底消除“单文件手写大页面”与“多文件源码无法直接挂载 DSH”的矛盾：
 
 1. **运行态零主面板 iframe**：运行态为标准原生 DSH 插件（共享宿主 React `external: true`、`--dsw-*` Tokens、IAM、焦点与快捷键）；仅阅读区不可信邮件 HTML 使用 `srcdoc` 沙箱 iframe。
-2. **开发态多文件 React + TSX + CSS**：UI 按组件拆分为 `src/ui/*.tsx` 与 `src/ui/styles/*.css`，并配置 `src/client-jsx-runtime.ts` 将 `react/jsx-runtime` 映射至宿主 `React.createElement` / `Fragment`。
+2. **开发态多文件 React + TSX + CSS**：UI 按组件拆分为 `src/ui/*.tsx` 与 `src/ui/styles/*.css`，直接复用 `@heluo/forge-ui/jsx-runtime`（不维护独立的 `src/client-jsx-runtime.ts`）。
 3. **构建态确定性单文件打包**：`scripts/build.mjs` 使用 `esbuild`（`loader: { '.css': 'text' }`）将样式注入带 `data-plugin-css="@heluo/forge-plugin-mail/client.css"` 标记的单实例 `<style>`，卸载时移除，并打包输出至 `lib/client.js`；`package.json` `exports` 指向 `./lib/client.js`。同步提供 `scripts/check-generated.mjs`（SHA-256 校验产物与源码一致）并接入根 `check:static`、`tsc --noEmit` 与跨文件导入图/符号所有权静态守卫。
 4. **开发态独立预览台**：提供 `dev/preview.html` + `dev/mock-host.ts` 供本地浏览器快速走查视觉与交互，严格排除在 `package.json` `files` 发布白名单之外。
 
@@ -89,12 +89,12 @@ Stage 1（V1.0）交付面向个人工作邮箱的最小安全收发闭环，**�
 | 路径 | 动作 | 里程碑 | 内容 / 完成判据 |
 | --- | --- | --- | --- |
 | `packages/forge-plugin-mail/package.json` | Create | M1 | 私有包 `@heluo/forge-plugin-mail`，`private: true`；`files` 白名单含 `lib/`、`src/`、`locale/`、`icon.svg`、`cordis.patch.yml`、`docs/DETAIL.zh.md`、`docs/DETAIL.md`（排除 `dev/`）；声明 `build`/`check`/`test` 脚本、`engines.dsh`、`dsh.manifestVersion: 1`、`dsh.bundle.patch`、`dsh.client` 与 `peerDependencies["@heluo/forge-enterprise-bundle"]`（源码 `workspace:*`，发布包精确版本）；不得声明 `@heluo/forge-core-policy` 依赖 |
-| `packages/forge-plugin-mail/tsconfig.json` | Create | M1 | `jsx: "react-jsx"`、`jsxImportSource` 指向 `client-jsx-runtime`，供 `tsc --noEmit` 静态检查 |
+| `packages/forge-plugin-mail/tsconfig.json` | Create | M1 | `jsx: "react-jsx"`、`jsxImportSource` 指向 `@heluo/forge-ui`，供 `tsc --noEmit` 静态检查 |
 | `packages/forge-plugin-mail/cordis.patch.yml` | Create | M1 | 用 `cordis:group`（稳定组 ID `heluo-mail-gate`）包裹邮件插件 Host 行，`inject` 同时声明 `forgeEnterpriseBase: true` 与 `forgeEnterpriseBase@<精确底座版本>: true`；`dsh.client` 随该插件清单加载；Stage 1 无工具/Skill/LLM 子插件 |
 | `packages/forge-plugin-mail/scripts/build.mjs`、`scripts/check-generated.mjs` | Create | M1 | `esbuild` 确定性打包 `src/client.ts` → `lib/client.js` 与 SHA-256 漂移守卫 |
 | `packages/forge-plugin-mail/lib/client.js`、`lib/THIRD-PARTY-NOTICES.txt` | Create | M1 | 经构建脚本生成的 WebUI 单文件产物及第三方依赖声明（如 `pinyin-pro`、白名单 HTML 净化库） |
 | `packages/forge-plugin-mail/locale/{zh,en}.json`、`icon.svg` | Create | M1 | `locale/zh.json` 与 `locale/en.json` 的 `meta` 分别声明 `title`、`description`、`detail`；`meta.detail` 指向随包 `docs/DETAIL.zh.md` / `docs/DETAIL.md`，首行严格匹配同语言 `meta.title`；中文为主，稳定错误码映射；`16×16` 线性 SVG（`currentColor`） |
-| `packages/forge-plugin-mail/src/client.ts`、`src/client-jsx-runtime.ts` | Create | M1 | WebUI 槽位注册入口与宿主 React JSX 运行时桥；不持有权威权限 |
+| `packages/forge-plugin-mail/src/client.ts` | Create | M1 | WebUI 槽位注册入口（JSX 运行时复用 `@heluo/forge-ui/jsx-runtime`）；不持有权威权限 |
 | `packages/forge-plugin-mail/src/ui/{App,MailList,Reader,Compose,RecipientPicker,SendJobStatus,Settings}.tsx` | Create | M1 | 高密度列表/阅读、纯文本写信、智能收件人选择器、确认/发送状态、受保护名单与设置 UI |
 | `packages/forge-plugin-mail/src/ui/styles/{tokens,layout,list-reader,compose,overlays}.css` | Create | M1 | 模块化 CSS，统一 `.fmail-root` 根作用域、`--dsw-*` Token 映射与 `cqi` 容器查询 |
 | `packages/forge-plugin-mail/dev/{preview.html,mock-host.ts}` | Create | M1 | 仅本地开发走查用预览壳与 Mock Host（不进入发布包） |

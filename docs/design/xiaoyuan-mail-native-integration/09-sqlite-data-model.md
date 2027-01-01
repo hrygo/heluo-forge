@@ -15,8 +15,8 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：当前 `@heluo/forge-plugin-mail` 实装 `schema_version = 13`（33 张 `STRICT` 表 + 26 条索引 + 可选 FTS5 trigram），Stage 1 基表唯一以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准。 |
-| 模块状态 | 离线实现与单测通过（v1→v13 迁移已验证；企业实机待验） |
+| 门禁 | 贯通 Stage 1–4 的统一数据演进蓝图：当前 `@heluo/forge-plugin-mail` 实装 **`schema_version = 14`**（**33 张常规 `STRICT` 表** + `mail_message_fts` 及其 5 张影子表 + **26 条索引**）；Stage 1 基表基础以[模块 8 §6](08-v1-implementation-contract.md#6-sqlite-stage-1-核心-schemanodesqlite-全量-strict)为准。 |
+| 模块状态 | 离线实现与单测通过（v1→v14 迁移已验证；企业实机待验） |
 
 > **编制依据**：[SQLite 存储扩展与使用规范](../../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040 V3.0.0`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`），以及上游 Zy-Mail `v2.0.11`（`src/db/schema-v2.sql`，实测 48 张表）盘点。
 
@@ -35,12 +35,14 @@
 
 ## 2. 从 Zy-Mail 既有表的收敛与分阶段映射
 
-上游 Zy-Mail `v2.0.11` `src/db/schema-v2.sql` 实测包含 **48 张表**（叠加 `auxiliary-tables.js`、`index.js` 与 `migrations/` 运行时辅助/迁移表共 **54 张表**）（含多代迁移、双态投影、外部通道与本地启发式表）。本规划将其收敛为**分阶段纯增量演进的 30 张表**（Stage 1 16 张基表 + Stage 2 3 张 + Stage 3 9 张含 1 张 FTS5 + Stage 4 2 张）：
+上游 Zy-Mail `v2.0.11` `src/db/schema-v2.sql` 实测包含 **48 张表**（叠加 `auxiliary-tables.js`、`index.js` 与 `migrations/` 运行时辅助/迁移表共 **54 张表**）。本仓库当前实装 **`schema_version = 14`**，共 **33 张常规 `STRICT` 表** + `mail_message_fts`（含 5 张影子表）+ **26 条二级索引**：
+
+- 全量 33 张常规 `STRICT` 表名（与 `migrations.mjs` 及 `sqlite_master` 实测一致）：`mail_meta`、`account_binding`、`mail_settings`、`mail_folder`、`mail_message`、`mail_draft`、`mail_draft_revision`、`mail_protected_policy`、`mail_dlp_eval`、`mail_send_confirmation`、`mail_send_job`、`mail_send_attempt`、`mail_sent_evidence`、`mail_oab_contact`、`mail_contact_binding`、`mail_audit_event`、`mail_triage`、`mail_todo`、`mail_knowledge_card`、`mail_priority_rule`、`mail_priority_history_receipt`、`mail_daily_report`、`mail_daily_report_email`、`mail_commitment`、`mail_commitment_receipt`、`mail_template`、`mail_draft_attachment`、`mail_attachment_cache`、`mail_knowledge_revision`、`mail_daily_schedule`、`mail_workspace_binding`、`mail_message_session`、`mail_recall_request`。（注：不设 `mail_sync_failure`、`mail_attachment`、`mail_recall_confirmation` 表。）
 
 | 处置类别 | 上游 Zy-Mail 典型表 | 原生重构处置 |
 | --- | --- | --- |
-| **Stage 1 核心基表（16 张）** | `emails`、`mail_drafts`、`mail_draft_revisions`、`mail_delivery_attempts`、`contact_bindings`、`oab_contacts` | 统一重构为模块 8 §6 的 `mail_message`、`mail_draft`、`mail_draft_revision`、`mail_send_confirmation`、`mail_send_job`、`mail_send_attempt`、`mail_sent_evidence`、`mail_oab_contact`（最小化字段）、`mail_contact_binding`、`mail_protected_policy`、`mail_dlp_eval`、`mail_settings`、`mail_audit_event` 等 16 张 `STRICT` 表 |
-| **Stage 2–4 纯增量扩展（14 张）** | `action_items`、`knowledge_*`、`priority_rule*`、`attachments`、`mail_recall_approval_requests`、晨报表 | 在 Stage 1 基表之上按阶段通过前向迁移增量建表，直接引用 `(account_id, message_id)` 与 `(account_id, draft_id, revision)` |
+| **Stage 1 核心基表（16 张）** | `emails`、`mail_drafts`、`mail_draft_revisions`、`mail_delivery_attempts`、`contact_bindings`、`oab_contacts` | 统一重构为模块 8 §6 的 `mail_meta`、`account_binding`、`mail_settings`、`mail_folder`、`mail_message`、`mail_draft`、`mail_draft_revision`、`mail_protected_policy`、`mail_dlp_eval`、`mail_send_confirmation`、`mail_send_job`、`mail_send_attempt`、`mail_sent_evidence`、`mail_oab_contact`、`mail_contact_binding`、`mail_audit_event` 16 张 `STRICT` 表 |
+| **Stage 2–4 实装增量表（17 张）** | `action_items`、`knowledge_*`、`priority_rule*`、`attachments`、`mail_recall_approval_requests`、晨报表、工作区与会话映射 | 增量新增 `mail_triage`、`mail_todo`、`mail_knowledge_card`、`mail_knowledge_revision`、`mail_priority_rule`、`mail_priority_history_receipt`、`mail_daily_report`、`mail_daily_report_email`、`mail_daily_schedule`、`mail_commitment`、`mail_commitment_receipt`、`mail_template`、`mail_draft_attachment`、`mail_attachment_cache`、`mail_workspace_binding`、`mail_message_session`、`mail_recall_request`（另配可选 `FTS5` 虚表 `mail_message_fts`） |
 | **彻底摒弃** | `workspace_migration_*`、`workspace_shadow_*`、`workspace_projection_*`、`*_next`、`pipeline_*`、`spam_stats`/`spam_tokens`、Obsidian/飞书同步字段 | 不继承旧双态迁移、影子重放、本地 Bayes 垃圾统计与外部通道历史债务 |
 
 ## 3. Stage 1 核心基表（引用模块 8，不重复定义）
@@ -57,200 +59,49 @@ Stage 2（`schema_version = 3`）在 Stage 1.x 基表上纯增量追加 3 张 `S
 
 - `mail_daily_report`：按 `(account_id, report_date, batch_seq)` 唯一约束，记录 `cursor_start_seq`/`cursor_end_seq`（关联 `mail_message.ingest_seq`）。
 - `mail_daily_report_email`：复合外键关联 `mail_daily_report` 与 `mail_message(account_id, message_id)`，支撑读信页内嵌研判卡。
-- `mail_daily_schedule`：记录本账号在 DSH 原生调度器中的晨报定时配置与 `dsh_schedule_id`。
+- `mail_daily_schedule`：主键 `account_id`，列为 `schedule_id`、`title`、`prompt`、`created_at`、`updated_at`（仅记录本账号在 DSH 原生调度器中的晨报绑定 ID，不复制宿主调度字段）。
 
-## 5. Stage 3 增量表（工作台、附件、FTS5 与确定性规则）
+## 5. Stage 3–4 关键实装增量表（与 `migrations.mjs` v14 对齐）
 
-Stage 3（`schema_version = 4`）在 Stage 1.x 基表上纯增量追加 8 张 `STRICT` 业务表与 1 张 `FTS5` 虚拟表，全部复用 `account_id`、`(account_id, message_id)` 与 `spam_state = 'clean'` 隔离口径：
+以下表结构均以 `packages/forge-plugin-mail/src/store/migrations.mjs` 为单一真源（不设虚构表 `mail_sync_failure` / `mail_attachment` / `mail_recall_confirmation` 及虚构列 `manual_override`）：
 
-```sql
-CREATE TABLE mail_sync_failure (
-  failure_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  folder_id TEXT NOT NULL,
-  server_mid TEXT,
-  error_code TEXT NOT NULL,
-  retry_count INTEGER NOT NULL DEFAULT 0 CHECK(retry_count >= 0),
-  next_retry_at TEXT,
-  created_at TEXT NOT NULL
-) STRICT;
+- **`mail_triage`**：使用 `priority_source`（`'manual' | 'user_manual' | ...`）保护人工判级（无 `manual_override` 或 `version` 列）。
+- **`mail_todo`**：含 `substeps_json`（v11 追加）与 `version` 乐观锁。
+- **`mail_knowledge_card` / `mail_knowledge_revision`**：含 `version` 乐观锁与修订快照（v10）。
+- **`mail_priority_rule` / `mail_priority_history_receipt`**：确定性规则及历史重算回执（无虚构 `revision` 乐观锁列）。
+- **`mail_commitment` / `mail_commitment_receipt`**：外发承诺追踪与回执表。
+- **`mail_draft_attachment`**：`content_blob BLOB`、`byte_size <= 26214400`（`25 MiB`）、`sha256 GLOB 'sha256:*'`，索引 `idx_mail_draft_att_acct_draft`。
+- **`mail_attachment_cache`**：状态 `pending | downloading | ready | failed`，支持 `DEFAULT_ACCOUNT_QUOTA_BYTES = 0`（默认不限总配额、不执行 LRU 淘汰；显式正数配置时启用 LRU）与本机可用磁盘 `< 2 GB` 暂停后台 `low` 队列。
+- **`mail_message_fts`**：可选 `FTS5` `trigram` 虚表（仅索引 `spam_state = 'clean'`）。
 
-CREATE TABLE mail_attachment (
-  attachment_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  message_id TEXT NOT NULL,
-  file_name TEXT NOT NULL,
-  mime_type TEXT NOT NULL,
-  byte_size INTEGER NOT NULL CHECK(byte_size >= 0),
-  sha256 TEXT,
-  storage_rel_path TEXT,
-  is_inline INTEGER NOT NULL DEFAULT 0 CHECK(is_inline IN (0, 1)),
-  created_at TEXT NOT NULL,
-  UNIQUE(account_id, attachment_id),
-  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
-) STRICT;
+## 6. v5–v14 增量迁移一览（当前 `schema_version = 14`）
 
-CREATE TABLE mail_draft_attachment (
-  account_id TEXT NOT NULL,
-  draft_id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  attachment_id TEXT NOT NULL,
-  file_name TEXT NOT NULL,
-  byte_size INTEGER NOT NULL CHECK(byte_size >= 0),
-  sha256 TEXT NOT NULL,
-  source_kind TEXT NOT NULL CHECK(source_kind IN ('upload', 'mail_ref', 'dop_ref')),
-  PRIMARY KEY(account_id, draft_id, revision, attachment_id),
-  FOREIGN KEY(account_id, draft_id, revision)
-    REFERENCES mail_draft_revision(account_id, draft_id, revision) ON DELETE RESTRICT
-) STRICT;
+`schema_version = 14`（33 张常规 `STRICT` 表 + `FTS5` 虚表及 5 张影子表 + 26 条索引）通过前向幂等迁移 `v1 → v2 → … → v14` 演进：
 
-CREATE TABLE mail_triage (
-  account_id TEXT NOT NULL,
-  message_id TEXT NOT NULL,
-  priority TEXT NOT NULL DEFAULT 'P2' CHECK(priority IN ('P0', 'P1', 'P2')),
-  manual_override INTEGER NOT NULL DEFAULT 0 CHECK(manual_override IN (0, 1)),
-  handled INTEGER NOT NULL DEFAULT 0 CHECK(handled IN (0, 1)),
-  archived_at TEXT,
-  snoozed_until TEXT,
-  rule_id TEXT,
-  reason_code TEXT NOT NULL DEFAULT 'system_default',
-  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY(account_id, message_id),
-  FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
-) STRICT;
-
--- 仅索引 spam_state = 'clean' 的邮件元数据与摘要；由 Host 事务同步维护，FTS5 不可用时降级有界 instr 扫描
-CREATE VIRTUAL TABLE mail_message_fts USING fts5(
-  account_id UNINDEXED,
-  message_id UNINDEXED,
-  subject,
-  from_name,
-  from_addr,
-  snippet
-);
-
-CREATE TABLE mail_todo (
-  todo_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  source_message_id TEXT,
-  title TEXT NOT NULL,
-  notes TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'waiting', 'done')),
-  priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high', 'normal')),
-  planned_for TEXT,
-  due_at TEXT,
-  snoozed_until TEXT,
-  waiting_on TEXT,
-  waiting_since TEXT,
-  provenance TEXT NOT NULL DEFAULT 'human' CHECK(provenance IN ('human', 'ai_assisted')),
-  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  FOREIGN KEY(account_id, source_message_id)
-    REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
-) STRICT;
-
-CREATE TABLE mail_knowledge_card (
-  card_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  title TEXT NOT NULL,
-  markdown TEXT NOT NULL,
-  tags_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tags_json) = 1),
-  source_refs_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(source_refs_json) = 1),
-  status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft', 'confirmed', 'archived')),
-  provenance TEXT NOT NULL DEFAULT 'human' CHECK(provenance IN ('human', 'ai_assisted')),
-  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
-  confirmed_at TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-) STRICT;
-
-CREATE TABLE mail_priority_rule (
-  rule_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  ordinal INTEGER NOT NULL CHECK(ordinal >= 1),
-  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
-  type TEXT NOT NULL CHECK(type IN ('sender', 'keyword')),
-  pattern TEXT NOT NULL,
-  match_mode TEXT NOT NULL CHECK(match_mode IN ('exact', 'contains')),
-  target_level TEXT NOT NULL CHECK(target_level IN ('P0', 'P1', 'P2')),
-  rule_mode TEXT NOT NULL CHECK(rule_mode IN ('fixed', 'watch')),
-  source TEXT NOT NULL DEFAULT 'user' CHECK(source IN ('user', 'legacy')),
-  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
-  updated_at TEXT NOT NULL
-) STRICT;
-
-CREATE TABLE mail_priority_history_receipt (
-  preview_token TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  base_rules_revision INTEGER NOT NULL,
-  scope_json TEXT NOT NULL CHECK(json_valid(scope_json) = 1),
-  affected_count INTEGER NOT NULL CHECK(affected_count >= 0),
-  skipped_manual INTEGER NOT NULL DEFAULT 0 CHECK(skipped_manual >= 0),
-  skipped_non_clean INTEGER NOT NULL DEFAULT 0 CHECK(skipped_non_clean >= 0),
-  applied_at TEXT,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
-) STRICT;
-
-CREATE INDEX idx_mail_triage_priority ON mail_triage(account_id, priority, archived_at, snoozed_until);
-CREATE INDEX idx_mail_todo_status ON mail_todo(account_id, status, planned_for, due_at);
-CREATE INDEX idx_mail_knowledge_status ON mail_knowledge_card(account_id, status, updated_at DESC);
-CREATE INDEX idx_mail_rules_ordinal ON mail_priority_rule(account_id, enabled, ordinal ASC);
-```
-
-## 6. Stage 4 增量表（发后撤回确认与模板库）
-
-Stage 4 增量迁移与当前实装 `@heluo/forge-plugin-mail` 统一库（`schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引 + 可选 `FTS5` trigram）通过前向幂等迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9 → v10 → v11 → v12 → v13` 演进：
-
-- **`v5`**：新增发后撤回与模板库表（下文规划蓝图为 `mail_recall_confirmation` / `mail_template`，当前实装表名为 `mail_recall_request` / `mail_template`）。
-- **`v6`（增量 4 列）**：不新增表，仅按 `PRAGMA table_info(...)` 幂等追加：
-  - `mail_folder.total_count`：`INTEGER CHECK(total_count IS NULL OR total_count >= 0)`（服务端文件夹真实总封数，供头部展示与平滑分页）
-  - `mail_folder.depth`：`INTEGER NOT NULL DEFAULT 0 CHECK(depth >= 0 AND depth <= 8)`（嵌套文件夹缩进层级）
-  - `mail_folder.sort_order`：`INTEGER NOT NULL DEFAULT 0 CHECK(sort_order >= 0)`（服务端文件夹树顺序）
-  - `mail_settings.trusted_image_senders_json`：`TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(trusted_image_senders_json) = 1)`（每账号外部图片信任发件人邮箱列表）
-- **`v7`（富文本与草稿附件暂存）**：
-  - 按 `PRAGMA table_info('mail_draft')` 幂等追加 `mail_draft.html_body TEXT`（存储经 `sanitizeComposeHtml` 净化的安全 HTML 正文）；
-  - 新增 `mail_draft_attachment` `STRICT` 暂存表（`content_blob BLOB`、`byte_size <= 26214400`、`sha256 GLOB 'sha256:*'`，并建索引 `idx_mail_draft_att_acct_draft`）。投递 `sent` 成功、草稿 `softCancelDraft` 软取消或账号逆拓扑清理时均原子清除对应暂存行。
-- **`v8`（本机受控附件缓存与自动缓存阈值）**：
-  - 按 `PRAGMA table_info('mail_settings')` 幂等追加 `mail_settings.auto_download_max_bytes`：`INTEGER NOT NULL DEFAULT 52428800 CHECK(auto_download_max_bytes >= 0 AND auto_download_max_bytes <= 2147483648)`（默认 `50 MB`，`0` 表示仅点击按需下载）；
-  - 新增 `mail_attachment_cache` `STRICT` 元数据表（复合外键引用 `(account_id, message_id)`，状态枚举 `pending | downloading | ready | failed`，核心列含 `kind`、`file_name`、`declared_mime`、`declared_size`、`rel_path`、`sha256`、`sniffed_mime`、`byte_size`、`received_bytes`、`error_code`、`last_access_at`、`created_at`、`updated_at`），并建索引 `idx_mail_att_cache_acct_status` 与 `idx_mail_att_cache_acct_lru` 支持低优队列调度与 `2 GB` 单账号 LRU 淘汰。
-- **`v9`（云端已删除持久化与未缓存正文部分索引）**：
-  - 按 `PRAGMA table_info('mail_message')` 幂等追加 `mail_message.remote_deleted_at TEXT`（固定宽度 ISO-8601 UTC，标记云端已删除或移动且未恢复的邮件，重启后不丢失，并保护其本机孤儿附件免受 `2 GB` LRU 自动淘汰与常规缓存清理误删）；
-  - 新增部分索引 `idx_mail_message_unhydrated`（覆盖 `spam_state = 'clean' AND body_html_sanitized IS NULL AND body_text IS NULL AND remote_deleted_at IS NULL AND server_mid != ''`），支撑后台渐进式正文缓存按 `received_at DESC, message_id ASC` 高效推进。
-- **`v10`（知识卡片修订历史）**：新增 `STRICT` 表 `mail_knowledge_revision`（记录知识卡片各版本快照并幂等回填存量行）。
-- **`v11`（待办清单子步骤）**：按 `PRAGMA table_info('mail_todo')` 幂等追加 `mail_todo.substeps_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(substeps_json) = 1)`。
-- **`v12`（定时晨报任务绑定）**：新增 `STRICT` 表 `mail_daily_schedule`（主键 `account_id`，持久化宿主调度器 `schedule_id`、`title`、`prompt`）。
-- **`v13`（当前实装，默认工作区绑定、同邮件续聊与页内对话开关）**：
-  - 新增 `STRICT` 表 `mail_workspace_binding`（`account_id` 主键、`workspace_id`、`default_directory`、`state CHECK(state IN ('bound', 'deleted_by_user'))`、`created_at`、`updated_at`）；
-  - 新增 `STRICT` 表 `mail_message_session`（主键 `(account_id, message_id)`、`session_id`、`workspace_id`、`subject_snapshot`、`updated_at`，及索引 `idx_mail_message_session_acct_updated`、`idx_mail_message_session_acct_sid`）；
-  - 按 `PRAGMA table_info('mail_settings')` 幂等追加 `mail_settings.embedded_chat_enabled INTEGER NOT NULL DEFAULT 1 CHECK(embedded_chat_enabled IN (0, 1))`。
+- **`v5`**：新增 `mail_recall_request` 与 `mail_template`（表结构见下方 DDL）。
+- **`v6`**：按 `PRAGMA table_info` 幂等追加 `mail_folder.{total_count,depth,sort_order}` 与 `mail_settings.trusted_image_senders_json`。
+- **`v7`**：追加 `mail_draft.html_body`；新增 `mail_draft_attachment`（`byte_size <= 26214400`、`25 MiB`）。
+- **`v8`**：追加 `mail_settings.auto_download_max_bytes`；新增 `mail_attachment_cache` 与索引 `idx_mail_att_cache_acct_status`、`idx_mail_att_cache_acct_lru`（总配额默认 `0` 不限，显式正数才启用 LRU）。
+- **`v9`**：追加 `mail_message.remote_deleted_at` 与部分索引 `idx_mail_message_unhydrated`。
+- **`v10`**：新增 `mail_knowledge_revision` 并回填存量快照。
+- **`v11`**：追加 `mail_todo.substeps_json`。
+- **`v12`**：新增 `mail_daily_schedule`（`account_id`、`schedule_id`、`title`、`prompt`、`created_at`、`updated_at`）。
+- **`v13`**：新增 `mail_workspace_binding`、`mail_message_session`（及 2 条索引）并追加 `mail_settings.embedded_chat_enabled`。
+- **`v14`（当前实装）**：重建 `mail_recall_request` 扩宽 `state` `CHECK` 约束纳入 `'submitting'` 中间态，防止在网撤回期间并发取消或崩溃后重复尝试。
 
 ```sql
-CREATE TABLE mail_recall_confirmation (
+CREATE TABLE mail_recall_request (
   recall_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
   message_id TEXT NOT NULL,
-  expected_preview_hash TEXT NOT NULL CHECK(expected_preview_hash GLOB 'sha256:*'),
-  state TEXT NOT NULL CHECK(state IN ('valid', 'consumed', 'expired', 'cancelled', 'failed')),
-  expires_at TEXT NOT NULL,
-  safe_result_code TEXT,
+  server_mid TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending_approval', 'submitting', 'cancelled', 'recalled', 'failed_known', 'recall_unverified')),
+  recipients_result_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(recipients_result_json) = 1),
+  error_code TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  UNIQUE(account_id, recall_id),
   FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
-) STRICT;
-
-CREATE TABLE mail_template (
-  template_id TEXT PRIMARY KEY,
-  account_id TEXT NOT NULL REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  name TEXT NOT NULL,
-  subject_template TEXT NOT NULL,
-  body_template TEXT NOT NULL,
-  variables_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(variables_json) = 1),
-  version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
 ) STRICT;
 ```
 
@@ -264,7 +115,7 @@ CREATE TABLE mail_template (
 
 | 门禁 ID | 阶段 | 可判定断言 |
 | --- | --- | --- |
-| `M9-01` | Stage 1–4 | 全表 `STRICT` 与 `json_valid` 约束生效；前向迁移 `v1 → v2 → v3 → v4 → v5 → v6 → v7 → v8 → v9 → v10 → v11 → v12 → v13` 幂等且高版本库拒绝启动 |
+| `M9-01` | Stage 1–4 | 全表 `STRICT` 与 `json_valid` 约束生效；前向迁移 `v1 → v2 → … → v14` 幂等且高版本库拒绝启动 |
 | `M9-02` | Stage 1–4 | 跨 `account_id` 复合外键阻断与查询零串号；软解绑与逆拓扑清理无外键死锁 |
 | `M9-03` | Stage 3 | `spam_state IN ('spam', 'unknown')` 邮件写入后 `mail_message_fts` 命中为 `0`；状态变为非 `clean` 时同事务清理索引 |
 | `M9-04` | Stage 3–4 | 乐观锁旧 `version`/`revision` 返回 `409`；`mail_audit_event` 全链路零正文、零主题、零凭据 |
@@ -274,4 +125,4 @@ CREATE TABLE mail_template (
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040I-Q1` | 目标 `.dsh-version` 内嵌 Node/Electron 运行时对 `node:sqlite` `DatabaseSync` 与 `FTS5` 扩展的实机可用性核验 | DSH 平台组 | Stage 1 M1 建包前 / Stage 3 立项前 |
-| `040I-Q2` | 本地邮件正文与附件缓存的默认保留周期与磁盘配额上限清理策略 | 产品负责人 / 平台组 | Stage 3 评审前 |
+| `040I-Q2` | 本地邮件正文与附件缓存配额策略 | **已确认（本机优先）**：默认不限总缓存配额（`quotaBytes = 0`，默认不执行 LRU 淘汰；显式配置正数时启用 LRU），后台 `low` 自动缓存队列上限 `256` 并在可用磁盘 `< 2 GB` 时自动暂停（手动点击仍可按需下载） | 已闭合 |

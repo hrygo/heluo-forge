@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档编号 | CORP-DSH-DESIGN-040 |
 | 文档名称 | 小原邮件（Zy-Mail）DSH 原生集成与重构规划方案 |
-| 版本 | V3.7.0 |
+| 版本 | V3.8.0 |
 | 文档状态 | 评审稿 |
 | 密级 | — |
 | 编制 | Agent（代拟） |
@@ -15,8 +15,8 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`：`0.4.0-rc.2`） |
-| 门禁 | 仓库已建立 `@heluo/forge-plugin-mail` 并完成 Stage 1–4、Wave 1–8 与 `F1`–`F30` 离线实现（详录见[体验优化设计](xiaoyuan-mail-dsh-ux-optimization.md) `CORP-DSH-DESIGN-046` 与[实现与验证记录](verification/forge-plugin-mail.md)）：含 SQLite `v13`（33 张 `STRICT` 表 + 26 条索引 + 可选 FTS5 trigram）、Stage 1 安全收发闭环、Stage 1.5 胶囊/三区快捷浮窗与冲突治理、零前置登录引导卡与 7 枚 `tool.call.toolview`、7 个只读原生工具（常驻上下文 `779 / 1000` tokens）与随包 Skill、安全 HTML 富文本与草稿附件暂存、本机受控附件缓存（`040D-Q2` 默认总缓存不限配额 `quotaBytes = 0`，保留单文件 `2 GB` 上限）与流式落盘（`stream-download`、退役 `kind: 'binary'`）、零外部依赖办公文档只读预览与 ZIP 打包、人工二步撤回、云端已删识别与本地只读降级（`#1438`/`#1442`/`#1444`）、默认工作区「小原邮件WS」与页内原生嵌入式伴读对话栏（`#1484`）、Stitch 30 屏交互与视觉对齐（`#1485`），以及 `Q6` `dsh-resource://mail/*` 跨插件只读客户端资源协议与 `040G-Q2/Q7` 企业预设守卫。macOS `darwin/arm64` `dsh-office-kit@0.4.0-rc.2` 活探针（`5/5`）与 DSH `0.4.0-rc.2 --profile web` 隔离活宿主浏览器验证均已通过（详录见验证记录，不替代真实企业环境证据）。真实企业 IAM + Coremail XT5 M2 联调、Windows / 银河麒麟 `officeKit` 探针、桌面端安装包重建与真实桌面宿主双主题目视验收仍待完成。 |
-| 模块状态 | 离线实现、单测、macOS `officeKit` 与隔离 `0.4.0-rc.2` 活宿主验证通过（真实企业 IAM / Coremail XT5、Windows 与银河麒麟探针及桌面宿主目视验收待验） |
+| 门禁 | `@heluo/forge-plugin-mail` 采用 SQLite `v14`（33 张常规 `STRICT` 表 + `FTS5` 虚表及 5 张影子表 + 26 条索引）、**2 个只读原生工具**（`forge_mail_query` + `forge_mail_read_context`）、冷热分层 `xiaoyuan-mail` Skill、`dsh-resource://mail/*` 只读资源协议、本机优先附件存储（默认不限总配额 `quotaBytes = 0`，单文件上限 `2 GB`，本机可用磁盘 `< 2 GB` 暂停后台 `low` 自动缓存且队列上限 `256`）、普通草稿附件 `25 MiB`（超限须走企业 Coremail 超大附件 / 文件中转站）及默认工作区「小原邮件工作区」（`<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`）。在 `alpha` 分支 `deploy/build.json` 中默认启用；正式 `vX.Y.Z` 发版受企业实机 Go/No-Go 门禁约束，细项与最新验证结果见[实现与验证记录](verification/forge-plugin-mail.md)。 |
+| 模块状态 | `alpha` 默认启用（正式 `vX.Y.Z` 待企业实机 Go/No-Go 核验） |
 
 > **编制依据**：[DSH 插件高阶规范](../engineering/dsh-plugin-conventions.md)、[SQLite 存储扩展与使用规范](../engineering/sqlite-storage-conventions.md)（`CORP-DSH-ENG-004`）、[小原 Work 产品 UI 设计规范](ui-design-guidelines.md)（`CORP-DSH-DESIGN-036`）、`@heluo/forge-core-policy` 当前内容规则引擎（作为策略服务实现依据；邮件插件只经公开 `ctx.policy` 服务消费）、`@heluo/forge-plugin-skills-manager` 前端构建范式，以及上游 Zy-Mail `v2.0.11` 能力与架构盘点。
 >
@@ -75,9 +75,9 @@
 | **Stage 1.5（V1.0.x）** | 对话轻交互与冲突治理 | [整合吸收统筹规划](../plans/2026-12-27-dsh-mail-absorption-master-plan.md)（`CORP-DSH-PLAN-051`）、[模块 1 §2.1](xiaoyuan-mail-native-integration/01-dsh-shell-tokens-and-navigation.md#21-stage-15-对话轻交互槽位与快捷键契约引用-corp-dsh-plan-051)（`040A`）、[模块 8 §12](xiaoyuan-mail-native-integration/08-v1-implementation-contract.md#12-附录stage-15-增量接口契约引用-corp-dsh-plan-051)（`040H` 增量附录） | **评审稿** | 研发合入（A1–A4）与 Stage 2 设计并行无阻塞；`deploy/build.json` 默认启用切换（A5）严格晚于 M2 实机验收与 `ABS-01`–`ABS-05` 全绿 | 吸收 `dsh-mail` 对话胶囊（`conversation.input.left`）与轻浮窗（`shell.overlay`），共享单一 `MailSharedStore` 与 `POST /mail/v1/quick-summary`；落地安装期旧版冲突插件默认停用与运行期退让防重 |
 | **Stage 2（V1.x）** | 原生智能增强（每日晨报） | [模块 10](xiaoyuan-mail-native-integration/10-native-daily-briefing.md)（`040J`） | **评审稿**（确定性晨报、跨信关联渲染与 `0.4.0-rc.2` 隔离 `ctx.schedule` 活验已就绪） | 依赖 Stage 1 + 真实企业宿主端到端回归（`040J-Q2` 已拍板共用既有受管模型配额，不单独划额） | 无模型确定性预处理 + `daily-view-model` 统一视图 + 只读工具与 WebUI 晨报抽屉（彻底剥离 Obsidian/飞书） |
 | **Stage 3（V2.0）** | 个人工作台与生态联动 | [模块 4](xiaoyuan-mail-native-integration/04-knowledge-workbench-and-priority-rules.md)（`040D`）、[模块 5](xiaoyuan-mail-native-integration/05-native-ecosystem-linkages.md)（`040E`） | **评审稿** | 依赖 Stage 1；附件缓存、主对话交接、peer 只读服务与企业大邮箱 FTS5 逐项过安全与宿主核验门禁 | 承接今日工作台、待办、知识卡片、附件引用、本地检索、确定性规则与 DOP/Gitee 只读联动 |
-| **Stage 4（V2.x）** | 原生 Agent 工具与 Skill | [模块 7](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md)（`040G`） | **评审稿** | 依赖 Stage 1/3；收敛为 7 个只读原生工具 + UI 独占写回 + `CORP-DSH-ENG-006` 常驻上下文门禁（无需扩展 `forge-policy` 写动作目录） | 替代旧 `zy-mail` CLI 55 命令，收口为只读原生工具面与冷热分层随包 Skill |
+| **Stage 4（V2.x）** | 原生 Agent 工具与 Skill | [模块 7](xiaoyuan-mail-native-integration/07-native-tools-and-agent-skills.md)（`040G`） | **评审稿** | 依赖 Stage 1/3；收敛为 2 个只读原生工具（`forge_mail_query` + `forge_mail_read_context`）+ UI 独占写回 + `CORP-DSH-ENG-006` 常驻上下文门禁 | 替代旧 `zy-mail` CLI 55 命令，收口为只读原生工具面与冷热分层随包 Skill |
 | **贯通全阶段** | 统一 SQLite 数据架构 | [模块 9](xiaoyuan-mail-native-integration/09-sqlite-data-model.md)（`040I`） | **草案**（演进蓝图；Stage 1 以模块 8 DDL 为准） | `CORP-DSH-ENG-004` + 目标运行态 `node:sqlite`/FTS5 核验 | 统一全阶段表命名、`account_id` 隔离、`STRICT` 约束与纯增量迁移路径 |
-| **UX 深化** | 全栈体验优化与宿主表面收敛 | [体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`046`） | **评审稿**（`F1`–`F30` 与 `Q6` 资源协议离线实现完成） | 依赖 Stage 1–4 后端与核心视图基座；待企业实机与真实桌面宿主双主题目视验收 | 对照独立端 `Opt-01`–`Opt-19` 与实机观测差距，收敛 DSH 四表面、Wave 7–8 原生槽位、`小原邮件WS` 页内嵌入式伴读栏、新增 `--fmail-*` 公共语义 Token 与 Stitch `2902248921727723040`（35 节点 `01`–`03` / `F1`–`F30`）目标设计基线 |
+| **UX 深化** | 全栈体验优化与宿主表面收敛 | [体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`046`） | **评审稿** | 正式 `vX.Y.Z` 准出前须通过企业实机与桌面宿主双主题验收 | 对照独立端 `Opt-01`–`Opt-19` 收敛 DSH 四表面、Wave 7–8 原生槽位、`小原邮件工作区` 页内嵌入式伴读栏、新增 `--fmail-*` 公共语义 Token 与 Stitch `2902248921727723040` 目标设计基线 |
 | **体验全景** | 离线交互原型 | [coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) | **全阶段体验走查原型** | 全量脱敏 + 阶段徽标标注 | 直观展示 Stage 1–4 目标体验与信息密度，不作为单阶段实现承诺 |
 
 ## 3. 核心架构与安全闭环（Stage 1 基线与演进主干）
@@ -103,13 +103,13 @@ Stage 1.5 与 Stage 2–4 均在上述主干上纯增量挂载：Stage 1.5 在�
 ## 4. 离线交互原型与当前验证边界
 
 - **全阶段体验走查原型与目标 UX 基线**：[coremail-native-migration-demo.html](../assets/coremail-native-migration-demo.html) 已完成敏感信息脱敏、移除违背 M0 红线的插件内密码弹窗，并在界面顶栏与帮助区标注各能力所属阶段（Stage 1 / Stage 2 / Stage 3 / Stage 4）。全栈 UX 深化设计、新增 `--fmail-*` 公共语义 Token 映射及 Stitch `2902248921727723040`（`03` 实测基线与 `F1`–`F16` 目标屏）见[体验优化设计与差距分析](xiaoyuan-mail-dsh-ux-optimization.md)（`CORP-DSH-DESIGN-046`），上述原型与设计基线用于走查信息密度与指导后续代码迭代，不直接构成实机已交付承诺。
-- **验证边界**：`@heluo/forge-plugin-mail` 已完成离线单测/集成/契约测试（SQLite `v13` / 33 张 `STRICT` 表 + 26 条索引、云端已删邮件/附件识别与本地摘要降级 `#1438`、本地只读工作台降级 `#1442`/`#1444`、`040D-Q2` 默认不限总缓存配额与流式落盘、零外部依赖文档只读预览与 ZIP 打包、安全 HTML 富文本与草稿附件暂存、双模式沙箱与防 DNS rebinding 外部图片代理、晨报抽屉跨信关联渲染 `#1430`、默认工作区「小原邮件WS」与页内嵌入式伴读栏 `#1484`、Stitch 30 屏对齐 `#1485` 及 `Q6` `dsh-resource://mail/*` 资源协议）、全量静态与常驻上下文守卫（`office=6189 dev=6189`，增量 `0`）、macOS `dsh-office-kit@0.4.0-rc.2` 活探针（`5/5`）及 DSH `0.4.0-rc.2 --profile web` 隔离活宿主浏览器验证（详见[实现与验证记录](verification/forge-plugin-mail.md)）。桌面端主进程流式附件下载（`stream-download`、`<= 2 GB`）、`kind: 'trs-preflight'` 预检、原生文件动作（`open`/`reveal`/`save-as`）与 `kind: 'upload'`（`<= 26 MB`）上传代理均已实现并通过离线单测，`kind: 'binary'` 全量 `base64` 缓冲已退役。真实企业 IAM 与 Coremail XT5 M2 实机联调、Windows / 银河麒麟 `officeKit` 探针、桌面端安装包重建实机验收、真实桌面宿主双主题目视验收及 `CORP-DSH-PLAN-051` A5 默认启用切换仍待完成，不得以离线或隔离探针证据替代企业实机证据。
+- **验证边界**：动态测试计数、代码基线、常驻上下文指标与 Go/No-Go 检查表统一维护在[实现与验证记录](verification/forge-plugin-mail.md)。桌面端主进程流式附件下载（`stream-download`、`<= 2 GB`）、`kind: 'trs-preflight'` 预检、原生文件动作（`open`/`reveal`/`save-as`）与普通草稿附件上传（`kind: 'upload'`、`<= 25 MiB` / `26,214,400` 字节，超限须走企业 Coremail 超大附件 / 文件中转站）均已接入，`kind: 'binary'` 全量 `base64` 缓冲已退役；真实企业 IAM 与 Coremail XT5 M2 实机联调、Windows / 银河麒麟 `officeKit` 探针与真实桌面宿主双主题目视验收仍待完成。
 
 ## 5. 待确认表
 
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040-Q1` | 桌面壳融合登录与保活架构已由[模块 11](xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)（`040K`）定稿；待核验项收窄为目标企业 Coremail 能力清单（`folderRole`、Sent 关联查询、OAB 只读）、分网单/双地址（`040K-Q1`）、目标企业 IAM `email` 映射（`040K-Q3`）及 `ping`/30 天信任 Cookie 实测行为（`040K-Q2`） | 邮件运维团队 / 桌面壳组 | Stage 1 M0 / M2 准出前 |
-| `040-Q2` | `040J-Q2` 已拍板定时晨报共用员工既有受管模型配额（不单独划额）；隔离 `0.4.0-rc.2` `ctx.schedule` 活探针已通，待目标发版桌面宿主完成定时晨报端到端回归 | 小原 Work 宿主平台组 | 定时晨报默认启用与发版前 |
-| `040-Q3` | 目标运行态 `node:sqlite` 与 `FTS5` 企业真实大邮箱可用性，以及真实桌面宿主内 `dsh-resource://mail/*` 跨插件消费验收与 `040E` peer 授权排期 | DSH 平台组 / 策略组 | Stage 3 / Stage 4 企业联调与默认启用前 |
-| `040-Q4` | M1-P 策略服务公开内容扫描端口（`ctx.policy.contentScanInfo`/`scanContent`/`redactExcerpt`）已落地并通过离线验证；仅待企业默认 DLP 规则集确认（`040F-Q2`） | 策略与审计组 | Stage 1 M2 企业联调准出前 |
+| `040-Q2` | **已确认（2027-01-01）**：`040J-Q2` 定时晨报共用员工既有受管模型配额（不单独划额）；隔离 `0.4.0-rc.2` `ctx.schedule` 活探针已通，待目标发版桌面宿主端到端回归 | 小原 Work 宿主平台组 | 正式 `vX.Y.Z` 发版前 |
+| `040-Q3` | 目标运行态 `node:sqlite` 与 `FTS5` 企业真实大邮箱可用性，以及真实桌面宿主内 `dsh-resource://mail/*` 跨插件消费验收与 `040E` peer 授权排期 | DSH 平台组 / 策略组 | Stage 3 / Stage 4 企业联调与正式发版前 |
+| `040-Q4` | **端口已落地（仅待企业规则集确认）**：`ctx.policy.contentScanInfo`/`scanContent`/`redactExcerpt` 已接入并完成离线验证，待企业默认 DLP 规则集确认（`040F-Q2`） | 策略与审计组 | 正式 `vX.Y.Z` M2 企业联调准出前 |

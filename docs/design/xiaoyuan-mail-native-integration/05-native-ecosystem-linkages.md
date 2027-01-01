@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件WS」、页内原生嵌入式伴读对话栏（含同邮件续聊、定时晨报工作区绑定与 `openTabIn` 权威 `TabId \| undefined` 契约）、`ctx.actionCards` 本地待办行动卡（`forge-mail.create-todo`）、`ask_user_question` 冷层只读歧义澄清指引、Host `ctx.officeKit.convert()` 高保真与旧版 Office（`.doc`/`.xls`/`.ppt`）预览及客户端跨插件资源协议 `dsh-resource://mail/*`（`Q6`）均已完成离线实现与单测；`Q1`（`/api/forge-iam/events` 仓库内稳定契约）、`040G-Q2/Q7`（企业预设保留 `actionCards` 与 `tool-ask-user` 且严格零授权）及 `Q8`/`Q9`（本期不立项）均已确认；目标桌面宿主实机核验（`040E-Q1`）、三端 `officeKit` 实机探针（macOS/Windows/银河麒麟）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
+| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件工作区」（目录 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws` 且经 `realpath` 实施敏感目录拒绝表）、页内原生嵌入式伴读对话栏、`ctx.actionCards` 本地待办行动卡（`forge-mail.create-todo`）、`ask_user_question` 冷层只读歧义澄清指引、Host `ctx.officeKit.convert()` 高保真预览（单飞 + 并发上限 `2` + `45s` 超时 + `50 MB` PDF 上限）及客户端跨插件资源协议 `dsh-resource://mail/*`（经 DLP 校验的只读宿主资源端点）均已落地。 |
 | 模块状态 | 离线实现与单测通过（企业实机与桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[DOP 工作台详设](../plugins/forge-devops-workbench.md)（`CORP-DSH-DESIGN-028`）、[Gitee 插件详设](../plugins/forge-gitee.md)（`CORP-DSH-DESIGN-010`）、[专家智能体插件详设](../plugins/forge-experts.md)（`CORP-DSH-DESIGN-023`）与[IAM 插件详设](../plugins/forge-iam.md)（`CORP-DSH-DESIGN-002`）。
@@ -65,16 +65,16 @@ Host 经独立 `ctx.inject(['giteeAdapter'], ...)` 可选绑定公开服务，`P
 ### 3.3 原生 AI 协助与 DSH 主对话交接
 
 - **专家委派边界**：当前不内置云端专家选择器或 `@experts` 自动委派；专家路由由 DSH 主对话自身按宿主策略承担。
-- **默认工作区「小原邮件WS」与目录绑定（`src/domain/mail-workspace.mjs`、`src/routes/workspace-routes.mjs`）**：
-  - 默认工作区标题为 `小原邮件WS`，默认目录为 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`（不自动复制原始邮件附件到工作目录）。
+- **默认工作区「小原邮件工作区」与目录绑定（`src/domain/mail-workspace.mjs`、`src/routes/workspace-routes.mjs`）**：
+  - 默认工作区显示名为 `小原邮件工作区`（兼容既有历史标题与工作区 ID），默认目录为 `<Documents>/xiaoyuan-work/xiaoyuan-mail-ws`（经桌面壳 `HELUO_DOCUMENTS_DIR` 注入，不自动复制原始邮件附件到工作目录），`POST /workspace/directory` 基于 `realpath` 拒绝 `<profileDir>`、SQLite/附件目录、`$HOME` 根及敏感系统/凭据目录。
   - 遵循 P12：`apply()` 与 `GET /mail/v1/workspace` 严格零写入、零建目录；仅在用户显式唤起对话、设置操作或绑定定时晨报时经 `POST /mail/v1/workspace/ensure` 惰性创建，并按账号做单飞串行化。
   - 用户在宿主侧栏自由改名时实时读取并保留用户名称；用户在侧栏删除绑定工作区后状态持久化为 `deleted_by_user`，**绝不自动重建**，仅在嵌入式伴读栏或设置页展示恢复卡片，经 `POST /mail/v1/workspace/recreate` 显式重建绑定。
   - 目录更改经宿主 `workspaceRegistry.environments.setResources` 更新（`POST /mail/v1/workspace/directory`）；`POST /mail/v1/workspace/open-directory` 仅打开服务端绑定目录并忽略客户端传入路径，定时晨报 `PUT /mail/v1/briefing/schedule` 通过 `target: { kind: 'new_once', create: { workspaceId } }` 绑定到该工作区。
 - **页内原生嵌入式小原伴读栏（`MailEmbeddedChatPane.tsx`、`src/client.ts`）**：
   - `main` 槽位声明会话级子槽位 `forge.mail.embedded.conversation`（`{ kind: 'single', scope: 'session' }`），使用宿主 `renderFactorySlot('conversation.content', { variant: 'embedded', ... })` 在邮件工作台内直接渲染原生对话；`>920px` 为可拖拽侧栏（`340px–560px`），`<=920px` 为抽屉，支持会话切换、`+ 新建对话`、`↗ 全屏打开`（`uiWorkspace.openSession`）与 `✕ 收起`。
   - `embeddedChatBridge.retainSession()` **原样透传** `sessions.retain(sessionId, { source: 'forgeMail' })` 返回的原始 `SessionReference` 对象（严禁浅拷贝或包装丢弃 `.binding`），并通过 `WeakSet` 保证 `release()` 幂等单次执行；IAM 登出、切换账号或卸载组件时立即释放引用并清空状态。
-  - `conversation.hero.workspace.mark` 图标严格限定于 `小原邮件WS` 绑定会话；其余工作区返回 `null`。
-  - 在设置页关闭 `embeddedChatEnabled` 或宿主页内能力不可用时，`handoffToSession` 回退到在「小原邮件WS」中经 `uiWorkspace.openWorkspace` 打开会话。
+  - `conversation.hero.workspace.mark` 图标严格限定于 `小原邮件工作区`（含兼容既有绑定）会话；其余工作区返回 `null`。
+  - 在设置页关闭 `embeddedChatEnabled` 或宿主页内能力不可用时，`handoffToSession` 回退到在「小原邮件工作区」中经 `uiWorkspace.openWorkspace` 打开会话。
 - **同邮件续聊与主对话草稿交接（`src/client.ts` `handoffToSession` / `handoffToChatDraft`）**：
   - 仅 `spam_state === 'clean'` 的邮件允许通过 `mail_message_session`（`/mail/v1/workspace/sessions`）关联最近会话并自动续聊（`resumed: true`）；显式传入 `forceNewSession: true` 时调用 `sessions.create({ workspaceId })` 新建会话。
   - 草稿写入优先通过已挂载输入动作面或 `conversation.input` 公开接口（`setDraft` / `insertText` / `requestDraftInitialization({ prompt, whenDraftExists: 'append' })`）追加写入，**严禁调用 `.submit()`、`requestSubmit()` 或 `send()`**，提示语明确「仅生成草稿建议，发信须由你确认」。
