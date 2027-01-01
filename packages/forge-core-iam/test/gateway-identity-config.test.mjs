@@ -16,7 +16,7 @@ import { PROFILE_FIELD_KEYS as USERINFO_PROFILE_KEYS } from '../src/userinfo.mjs
 
 const ENDPOINT = 'https://gateway.corp.example/v1/chat/completions';
 
-async function sentHeaders(identity) {
+async function sentHeaders(identity, initialHeaders) {
   let captured;
   const fetch = async (input, init) => {
     captured = new Headers(init.headers);
@@ -24,7 +24,7 @@ async function sentHeaders(identity) {
   };
   const options = { fetch };
   await modelFetchOptions(options, 'https://gateway.corp.example/v1', () => 'access-token-value', identity)
-    .fetch(ENDPOINT, { method: 'POST' });
+    .fetch(ENDPOINT, { method: 'POST', ...(initialHeaders ? { headers: initialHeaders } : {}) });
   return captured;
 }
 
@@ -61,6 +61,22 @@ test('transport ignores identity header overrides that shadow reserved names', a
   assert.equal(headers.get('X-Consumer-Type'), 'personal');
   assert.equal(headers.get('authorization'), null);
   assert.equal(headers.get('x-heluo-client'), null);
+
+  const tokenShadow = await sentHeaders(
+    { tokenHeader: 'X-Session-Id', consumerHeader: 'X-Consumer-Kind' },
+    { 'x-session-id': 'session-1' },
+  );
+  assert.equal(tokenShadow.get('X-IAM-Token'), 'access-token-value');
+  assert.equal(tokenShadow.get('X-Consumer-Kind'), 'personal');
+  assert.equal(tokenShadow.get('x-session-id'), 'session-1');
+
+  const consumerShadow = await sentHeaders(
+    { tokenHeader: 'X-IAM-Ticket', consumerHeader: 'X-SESSION-ID' },
+    { 'x-session-id': 'session-1' },
+  );
+  assert.equal(consumerShadow.get('X-IAM-Ticket'), 'access-token-value');
+  assert.equal(consumerShadow.get('X-Consumer-Type'), 'personal');
+  assert.equal(consumerShadow.get('x-session-id'), 'session-1');
 });
 
 test('header names and consumer type must be HTTP tokens', () => {
@@ -73,7 +89,7 @@ test('header names and consumer type must be HTTP tokens', () => {
 });
 
 test('configured identity headers cannot shadow fixed enterprise headers', () => {
-  for (const name of ['x-heluo-client', 'x-deepseek-harness-session-id',
+  for (const name of ['x-heluo-client', 'x-deepseek-harness-session-id', 'x-session-id', 'X-Session-Id',
     'x-deepseek-harness-compact', 'x-deepseek-harness-user-id', 'x-dsh-auth-token', 'x-api-key', 'authorization']) {
     assert.equal('issues' in validateConfig({ iamTokenHeader: name }), true, `iamTokenHeader ${name}`);
     assert.equal('issues' in validateConfig({ consumerTypeHeader: name }), true, `consumerTypeHeader ${name}`);

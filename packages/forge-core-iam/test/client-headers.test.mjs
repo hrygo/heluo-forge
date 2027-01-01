@@ -38,7 +38,11 @@ test('bundled managed requests carry the exact private bundle version', async t 
   const prepareInference = bundled.createEnterprisePrepareHeaders(undefined, () => 'person-a');
   const inferenceHeaders = prepareInference({ sessionId: 'session-1' }, new Headers());
   assert.equal(directoryHeaders.get('x-heluo-client'), bundleVersion);
+  assert.equal(directoryHeaders.get('x-session-id'), null);
+  assert.equal(directoryHeaders.get('x-deepseek-harness-session-id'), null);
   assert.equal(inferenceHeaders.get('x-heluo-client'), bundleVersion);
+  assert.equal(inferenceHeaders.get('x-session-id'), 'session-1');
+  assert.equal(inferenceHeaders.get('x-deepseek-harness-session-id'), 'session-1');
 });
 
 test('nested IAM uses the containing enterprise version through scoped dependencies', async t => {
@@ -88,14 +92,24 @@ test('header preparation requires a complete SemVer and preserves the original m
   assert.equal(installed.applyEnterpriseHeaders().get('x-heluo-client'), version);
 });
 
-test('the session header follows the host session id and nothing else', () => {
+test('the session headers follow the host session id and stay identical', () => {
   const withString = new Headers(applyEnterpriseHeaders({}, { sessionId: 'session-1' }, undefined));
   assert.equal(withString.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(withString.get('x-session-id'), 'session-1');
+  const withPadded = new Headers(applyEnterpriseHeaders({}, { sessionId: '  session-1  ' }, undefined));
+  assert.equal(withPadded.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(withPadded.get('x-session-id'), 'session-1');
+  const maxLen = 's'.repeat(4096);
+  const withMaxLen = new Headers(applyEnterpriseHeaders({}, { sessionId: maxLen }, undefined));
+  assert.equal(withMaxLen.get('x-deepseek-harness-session-id'), maxLen);
+  assert.equal(withMaxLen.get('x-session-id'), maxLen);
   const withNumber = new Headers(applyEnterpriseHeaders({}, { sessionId: 42 }, undefined));
   assert.equal(withNumber.get('x-deepseek-harness-session-id'), '42');
-  for (const absent of [undefined, null, '']) {
+  assert.equal(withNumber.get('x-session-id'), '42');
+  for (const absent of [undefined, null, '', '   ']) {
     const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: absent }, undefined));
     assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+    assert.equal(headers.get('x-session-id'), null);
   }
 });
 
@@ -124,6 +138,7 @@ test('the enterprise wrapper applies after the host hook and keeps a Headers res
   assert.equal(headers.get('x-host-hook'), 'one');
   assert.equal(headers.get('x-heluo-client'), manifest.version);
   assert.equal(headers.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(headers.get('x-session-id'), 'session-1');
   assert.equal(headers.get('x-deepseek-harness-user-id'), 'person-a');
 });
 
@@ -138,40 +153,51 @@ test('a host hook that returns a plain record cannot drop the enterprise headers
 test('values the transport cannot send are omitted instead of failing the request', () => {
   const dirty = new Headers(applyEnterpriseHeaders({}, { sessionId: 'bad\nvalue' }, 'bad\nvalue'));
   assert.equal(dirty.get('x-deepseek-harness-session-id'), null);
+  assert.equal(dirty.get('x-session-id'), null);
   assert.equal(dirty.get('x-deepseek-harness-user-id'), null);
   const nonAscii = new Headers(applyEnterpriseHeaders({}, { sessionId: '会话' }, '张三'));
   assert.equal(nonAscii.get('x-deepseek-harness-session-id'), null);
+  assert.equal(nonAscii.get('x-session-id'), null);
   assert.equal(nonAscii.get('x-deepseek-harness-user-id'), null);
   const padded = new Headers(applyEnterpriseHeaders({}, {}, '  person-a  '));
   assert.equal(padded.get('x-deepseek-harness-user-id'), 'person-a');
 });
 
 test('only string or safe-integer session ids are accepted', () => {
-  for (const value of [{}, [], true, Symbol('x'), 1.5, Number.MAX_SAFE_INTEGER + 1, Number.POSITIVE_INFINITY]) {
+  for (const value of [{}, [], true, Symbol('x'), 1n, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, Number.POSITIVE_INFINITY]) {
     const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: value }, undefined));
     assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+    assert.equal(headers.get('x-session-id'), null);
   }
-  assert.equal(new Headers(applyEnterpriseHeaders({}, { sessionId: 0 }, undefined)).get('x-deepseek-harness-session-id'), '0');
-  assert.equal(new Headers(applyEnterpriseHeaders({}, { sessionId: 42 }, undefined)).get('x-deepseek-harness-session-id'), '42');
+  for (const [input, expected] of [[0, '0'], [42, '42'], [-1, '-1']]) {
+    const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: input }, undefined));
+    assert.equal(headers.get('x-deepseek-harness-session-id'), expected);
+    assert.equal(headers.get('x-session-id'), expected);
+  }
 });
 
-test('host-prefilled native fields are removed when this request has no value', () => {
-  const stale = new Headers({
+test('host-prefilled native fields are removed when this request has no or invalid value', () => {
+  const makeStale = () => new Headers({
     'x-deepseek-harness-session-id': 'stale-session',
+    'X-Session-Id': 'stale-x-session',
     'x-deepseek-harness-compact': '1',
     'x-deepseek-harness-user-id': 'stale-user',
     'x-heluo-client': 'stale-client',
   });
-  const headers = new Headers(applyEnterpriseHeaders(stale, {}, undefined));
-  assert.equal(headers.get('x-deepseek-harness-session-id'), null);
-  assert.equal(headers.get('x-deepseek-harness-compact'), null);
-  assert.equal(headers.get('x-deepseek-harness-user-id'), null);
-  assert.equal(headers.get('x-heluo-client'), manifest.version);
+  for (const request of [{}, { sessionId: '   ' }, { sessionId: 'bad\nvalue' }, { sessionId: '会话' }]) {
+    const headers = new Headers(applyEnterpriseHeaders(makeStale(), request, undefined));
+    assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+    assert.equal(headers.get('x-session-id'), null);
+    assert.equal(headers.get('x-deepseek-harness-compact'), null);
+    assert.equal(headers.get('x-deepseek-harness-user-id'), null);
+    assert.equal(headers.get('x-heluo-client'), manifest.version);
+  }
 });
 
 test('the wrapper removes host prefill and writes only the current request values', () => {
   const host = (request, headers) => {
     headers.set('x-deepseek-harness-session-id', 'stale-session');
+    headers.set('x-session-id', 'stale-x-session');
     headers.set('x-deepseek-harness-compact', '1');
     headers.set('x-deepseek-harness-user-id', 'stale-user');
     return headers;
@@ -179,10 +205,12 @@ test('the wrapper removes host prefill and writes only the current request value
   const prepare = createEnterprisePrepareHeaders(host, () => undefined);
   const ordinary = new Headers(prepare({}, new Headers()));
   assert.equal(ordinary.get('x-deepseek-harness-session-id'), null);
+  assert.equal(ordinary.get('x-session-id'), null);
   assert.equal(ordinary.get('x-deepseek-harness-compact'), null);
   assert.equal(ordinary.get('x-deepseek-harness-user-id'), null);
   const compaction = new Headers(prepare({ sessionId: 'session-1', purpose: 'compaction' }, new Headers()));
   assert.equal(compaction.get('x-deepseek-harness-session-id'), 'session-1');
+  assert.equal(compaction.get('x-session-id'), 'session-1');
   assert.equal(compaction.get('x-deepseek-harness-compact'), '1');
   assert.equal(compaction.get('x-deepseek-harness-user-id'), null);
 });
@@ -200,6 +228,7 @@ test('the wrapper returns the Headers shape the native adapter flattens', () => 
   const wire = Object.fromEntries(prepared);
   assert.equal(wire['x-heluo-client'], manifest.version);
   assert.equal(wire['x-deepseek-harness-session-id'], 'session-1');
+  assert.equal(wire['x-session-id'], 'session-1');
   assert.equal(wire['x-deepseek-harness-compact'], '1');
   assert.equal(wire['x-deepseek-harness-user-id'], 'person-a');
 });
@@ -222,6 +251,7 @@ test('overlong header values are omitted instead of sent', () => {
   const long = 'x'.repeat(4097);
   const headers = new Headers(applyEnterpriseHeaders({}, { sessionId: long }, long));
   assert.equal(headers.get('x-deepseek-harness-session-id'), null);
+  assert.equal(headers.get('x-session-id'), null);
   assert.equal(headers.get('x-deepseek-harness-user-id'), null);
 });
 
