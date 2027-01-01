@@ -236,12 +236,15 @@ test('端到端：真实子进程的成功、非零退出与超时三种终态',
   assert.equal(timedOut.exitCode, null);
 });
 
-test('本模块源码只用 execFile（无 shell 拼串、无同步 exec）', () => {
+test('本模块源码委托企业底座共享受控 execFile 内核（无 shell 拼串、无同步 exec、无第二出口）', () => {
   const text = readFileSync(path.join(PKG_ROOT, 'src', 'cli-runner.mjs'), 'utf8');
   assert.ok(!/shell\s*:\s*true/.test(text));
   assert.ok(!/execSync\s*\(/.test(text));
+  assert.ok(!/\bspawn\s*\(/.test(text));
   assert.ok(!/['"`]sh['"`]\s*,\s*['"`]-c['"`]/.test(text));
-  assert.ok(/execFile/.test(text));
+  assert.ok(text.includes("'@heluo/forge-enterprise-bundle/cli-runner'"));
+  assert.equal((text.match(/\bexecuteControlledCli\s*\(/g) ?? []).length, 1);
+  assert.equal((text.match(/\bexecFile\s*\(/g) ?? []).length, 0);
 });
 
 test('ENV_ALLOWLIST 剥离 DEEPSEEK_API_KEY 与 GITEE_TOKEN 等无关环境变量，并放行 HELUO_FORGE_IAM_URL、HELUO_FORGE_BIN 与 HELUO_IAM_DESKTOP', async () => {
