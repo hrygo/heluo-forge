@@ -83,7 +83,7 @@ test('compose-helpers excludes quote/signature from word count and round-trips f
   const esbuild = (await import('esbuild')).default;
   const built = await esbuild.build({
     entryPoints: [join(PKG_ROOT, 'src/ui/compose-helpers.ts')],
-    bundle: false,
+    bundle: true,
     format: 'esm',
     platform: 'node',
     write: false,

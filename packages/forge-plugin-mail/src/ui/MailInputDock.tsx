@@ -7,6 +7,7 @@ import {
   type MailSharedStore,
   type SendJobSnapshot,
 } from './types.ts';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 
 export interface MailInputDockProps {
   store: MailSharedStore;
@@ -21,7 +22,6 @@ export interface MailInputDockProps {
  */
 export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
-  const [now, setNow] = React.useState(() => Date.now());
   const [cancellingId, setCancellingId] = React.useState<string | null>(null);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
@@ -69,32 +69,22 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
     }
   }, [guidance, sessionId, store, visible]);
 
-  React.useEffect(() => {
-    if (!isUndoable || !relay?.cancelBefore) return undefined;
-    refreshedZeroIdRef.current = null;
-    const cancelMs = Date.parse(relay.cancelBefore);
-    const tickNow = Date.now();
-    setNow(tickNow);
-    if (!Number.isFinite(cancelMs) || tickNow >= cancelMs) return undefined;
-    const intervalMs = cancelMs - tickNow <= 10_000 ? 200 : 1000;
-    const timer = setInterval(() => {
-      const curr = Date.now();
-      setNow(curr);
-      if (curr >= cancelMs) clearInterval(timer);
-    }, intervalMs);
-    return () => clearInterval(timer);
-  }, [isUndoable, relay?.cancelBefore, relay?.id]);
-
-  const remainSec = relay?.cancelBefore
-    ? Math.max(0, Math.ceil((Date.parse(relay.cancelBefore) - now) / 1000))
-    : null;
-
-  React.useEffect(() => {
-    if (!isUndoable || !relay?.id || remainSec !== 0) return;
+  const handleUndoExpire = React.useCallback(() => {
+    if (!isUndoable || !relay?.id) return;
     if (refreshedZeroIdRef.current === relay.id) return;
     refreshedZeroIdRef.current = relay.id;
     void store.refreshBootstrap();
-  }, [isUndoable, relay?.id, remainSec, store]);
+  }, [isUndoable, relay?.id, store]);
+
+  const { remainingMs: undoRemainingMs } = useUndoCountdown(
+    isUndoable ? relay?.cancelBefore : null,
+    isUndoable,
+    { intervalMs: 200, onExpire: handleUndoExpire },
+  );
+
+  const remainSec = relay?.cancelBefore
+    ? Math.max(0, Math.ceil(undoRemainingMs / 1000))
+    : null;
 
   if (!visible || (!relay && !guidance)) return null;
 

@@ -110,7 +110,7 @@ function createHostHarness({ iamSession, email = addr('alice'), policyState = 'v
   };
 }
 
-test('registers exact 7 read-only tools with strict DSH JSON schema subset and bundled skill lifecycle', () => {
+test('registers exact 2 consolidated read-only tools with strict DSH JSON schema subset and bundled skill lifecycle', () => {
   const iamSession = {
     current: {
       status: 'ready',
@@ -126,7 +126,7 @@ test('registers exact 7 read-only tools with strict DSH JSON schema subset and b
     transport: createFakeTransport(),
   });
   try {
-    assert.equal(harness.registeredTools.size, 7);
+    assert.equal(harness.registeredTools.size, 2);
     assert.deepEqual([...harness.registeredTools.keys()].sort(), [...MAIL_TOOL_NAMES].sort());
     for (const forbidden of ['send', 'delete', 'recall', 'approve', 'write', 'draft']) {
       assert.ok(![...harness.registeredTools.keys()].some((n) => n.includes(forbidden)), `unexpected mutating tool containing ${forbidden}`);
@@ -148,7 +148,7 @@ test('registers exact 7 read-only tools with strict DSH JSON schema subset and b
     mounted.teardown();
   }
   assert.equal(harness.registeredTools.size, 0);
-  assert.ok(harness.stats().toolDisposed >= 7);
+  assert.ok(harness.stats().toolDisposed >= 2);
 });
 
 test('zero-prerequisite chat onboarding: unauthenticated tool calls emit mail-auth-required with IAM-matched email', async () => {
@@ -168,15 +168,15 @@ test('zero-prerequisite chat onboarding: unauthenticated tool calls emit mail-au
     transport,
   });
   try {
-    for (const toolName of ['forge_mail_status', 'forge_mail_today', 'forge_mail_search']) {
-      const def = harness.registeredTools.get(toolName);
-      const val = await def.execute({});
+    for (const view of ['status', 'today', 'search']) {
+      const def = harness.registeredTools.get('forge_mail_query');
+      const val = await def.execute({ view });
       assert.equal(val.ok, false);
       assert.equal(val.status, 'needs_user_action');
       assert.equal(val.code, 'MAIL_NOT_LOGGED_IN');
       assert.equal(val.email, addr('alice'));
       assert.equal(val.canStartAuth, true);
-      const meta = def.output.presentationMeta({}, val);
+      const meta = def.output.presentationMeta({ view }, val);
       assert.equal(meta.kind, 'mail-auth-required');
       assert.equal(meta.code, 'MAIL_NOT_LOGGED_IN');
       assert.equal(meta.email, addr('alice'));
@@ -186,18 +186,18 @@ test('zero-prerequisite chat onboarding: unauthenticated tool calls emit mail-au
 
     // Session expired maps precisely.
     mounted.authController.markSessionExpired();
-    const expiredVal = await harness.registeredTools.get('forge_mail_status').execute({});
+    const expiredVal = await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
     assert.equal(expiredVal.code, 'SESSION_EXPIRED');
-    assert.equal(harness.registeredTools.get('forge_mail_status').output.presentationMeta({}, expiredVal).code, 'SESSION_EXPIRED');
+    assert.equal(harness.registeredTools.get('forge_mail_query').output.presentationMeta({ view: 'status' }, expiredVal).code, 'SESSION_EXPIRED');
 
     // Account mismatch maps precisely.
     mounted.authController.markAccountMismatch();
-    const mismatchVal = await harness.registeredTools.get('forge_mail_status').execute({});
+    const mismatchVal = await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
     assert.equal(mismatchVal.code, 'MAIL_ACCOUNT_MISMATCH');
 
     // IAM signed out fails closed.
     iamSession.current = { status: 'signed-out', signedIn: false };
-    const deniedVal = await harness.registeredTools.get('forge_mail_status').execute({});
+    const deniedVal = await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
     assert.equal(deniedVal.ok, false);
     assert.equal(deniedVal.code, 'IAM_DENIED');
   } finally {
@@ -236,7 +236,7 @@ test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DL
       });
       await mounted.authController.startLogin(identity);
       await new Promise((r) => setTimeout(r, 20));
-      await harness.registeredTools.get('forge_mail_status').execute({});
+      await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
       const targetAcctId = identity.accountId;
       mounted.db.prepare(
         `INSERT OR IGNORE INTO mail_folder (account_id, folder_id, display_name, role, unread_count, updated_at)
@@ -262,8 +262,8 @@ test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DL
         assert.equal(readMeta.kind, 'mail-error');
       }
 
-      // EGM-B02: forge_mail_search fails closed on unavailable policy and never leaks body_text excerpts or DLP-blocked snippets.
-      const searchRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sub', scope: 'mail' });
+      // EGM-B02: forge_mail_query(view=search) fails closed on unavailable policy and never leaks body_text excerpts or DLP-blocked snippets.
+      const searchRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'search', q: 'Sub', scope: 'mail' });
       if (expectedCode === 'SAFETY_UNAVAILABLE') {
         assert.equal(searchRes.ok, false, label);
         assert.equal(searchRes.code, 'SAFETY_UNAVAILABLE', label);
@@ -275,7 +275,7 @@ test('forge_mail_read_context enforces ContextEgressGate fail-closed on spam, DL
           assert.equal(JSON.stringify(searchRes).includes('Sensitive text'), false, label);
         }
       }
-      const sensitiveQueryRes = await harness.registeredTools.get('forge_mail_search').execute({ q: 'Sensitive', scope: 'mail' });
+      const sensitiveQueryRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'search', q: 'Sensitive', scope: 'mail' });
       assert.equal(JSON.stringify(sensitiveQueryRes).includes('Sensitive text'), false, label);
     } finally {
       mounted.teardown();
@@ -425,7 +425,7 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
     });
     await mounted.authController.startLogin(identity);
     await new Promise((r) => setTimeout(r, 20));
-    const status0 = await harness.registeredTools.get('forge_mail_status').execute({});
+    const status0 = await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
     assert.equal(status0.ok, true);
     assert.equal(status0.peers.dop, true);
     assert.equal(status0.peers.gitee, false);
@@ -447,9 +447,9 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
          (?, 'm_out_unread', 2, 'sm_out_unread', 'sent', 'outbound', 'th_out', 'clean', 'folder_role', 'v1', ?, 'Alice', '[]', '[]', '已发回执', 'out', 'outbound body', '2026-12-29T00:05:00.000Z', 0, '{}', '2026-12-29T00:05:00.000Z')`,
     ).run(acct, addr('boss'), acct, addr('alice'));
 
-    const statusSynced = await harness.registeredTools.get('forge_mail_status').execute({});
+    const statusSynced = await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
     assert.equal(statusSynced.ok, true);
-    assert.equal(statusSynced.counts.inboxUnread, 3, 'forge_mail_status must follow authoritative inbox unread count');
+    assert.equal(statusSynced.counts.inboxUnread, 3, 'forge_mail_query(view=status) must follow authoritative inbox unread count');
     assert.equal(statusSynced.counts.unreadClean, 3, 'unread outbound mail must not inflate unreadClean');
     assert.equal(statusSynced.counts.unreadSource, 'folder');
 
@@ -498,32 +498,32 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
     assert.equal(hydratedCtx.snippetOnly, false);
     assert.ok(hydratedCtx.text.includes('已水合完整外部报价正文内容'));
 
-    const todayRes = await harness.registeredTools.get('forge_mail_today').execute({});
+    const todayRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'today' });
     assert.equal(todayRes.ok, true);
     assert.equal(typeof todayRes.viewCounts.today, 'number');
-    const todayMeta = harness.registeredTools.get('forge_mail_today').output.presentationMeta({}, todayRes);
+    const todayMeta = harness.registeredTools.get('forge_mail_query').output.presentationMeta({ view: 'today' }, todayRes);
     assert.deepEqual(todayMeta.viewCounts, todayRes.viewCounts);
     assert.ok(Array.isArray(todayMeta.outstandingCommitments));
 
-    const briefRes = await harness.registeredTools.get('forge_mail_briefing').execute({});
+    const briefRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'briefing' });
     assert.equal(briefRes.ok, true);
     assert.equal(briefRes.persistedRunId, null);
-    const briefMeta0 = harness.registeredTools.get('forge_mail_briefing').output.presentationMeta({}, briefRes);
+    const briefMeta0 = harness.registeredTools.get('forge_mail_query').output.presentationMeta({ view: 'briefing' }, briefRes);
     assert.ok(Array.isArray(briefMeta0.signals), 'briefing presentationMeta.signals must be normalized array');
 
-    const todosRes = await harness.registeredTools.get('forge_mail_todos').execute({ status: 'waiting' });
+    const todosRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'todos', status: 'waiting' });
     assert.equal(todosRes.ok, true);
     assert.deepEqual(todosRes.items, []);
-    const todosMeta = harness.registeredTools.get('forge_mail_todos').output.presentationMeta({}, {
+    const todosMeta = harness.registeredTools.get('forge_mail_query').output.presentationMeta({ view: 'todos' }, {
       ok: true,
       items: [{ id: 't_ov', title: '逾期项', status: 'open', dueDate: '2020-01-01' }],
     });
     assert.equal(todosMeta.overdueCount, 1);
 
-    const knowRes = await harness.registeredTools.get('forge_mail_knowledge').execute({ includeTemplates: true });
+    const knowRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'knowledge', includeTemplates: true });
     assert.equal(knowRes.ok, true);
     assert.equal(knowRes.templates.length, 4);
-    const knowMeta = harness.registeredTools.get('forge_mail_knowledge').output.presentationMeta({}, knowRes);
+    const knowMeta = harness.registeredTools.get('forge_mail_query').output.presentationMeta({ view: 'knowledge' }, knowRes);
     assert.equal(knowMeta.templates.length, 4);
 
     // Wave D: read_context presentationMeta exposes folderId, peers, attachments, briefingInsight.
@@ -536,12 +536,12 @@ test('enriched tools return commitments, replied flags, entities, senderDomain, 
 
     // Wave D: briefing with explicit sinceHours returns live window_preview even when archived batch exists.
     runAndPersistBriefing(mounted.db, { accountId: acct, sinceHours: 24 });
-    const persistedRes = await harness.registeredTools.get('forge_mail_briefing').execute({});
+    const persistedRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'briefing' });
     assert.equal(persistedRes.ok, true);
     assert.ok(persistedRes.persistedRunId);
-    const persistedMeta = harness.registeredTools.get('forge_mail_briefing').output.presentationMeta({}, persistedRes);
+    const persistedMeta = harness.registeredTools.get('forge_mail_query').output.presentationMeta({ view: 'briefing' }, persistedRes);
     assert.ok(persistedMeta.reportDate);
-    const livePreviewRes = await harness.registeredTools.get('forge_mail_briefing').execute({ sinceHours: 72 });
+    const livePreviewRes = await harness.registeredTools.get('forge_mail_query').execute({ view: 'briefing', sinceHours: 72 });
     assert.equal(livePreviewRes.ok, true);
     assert.equal(livePreviewRes.mode, 'window_preview');
     assert.equal(livePreviewRes.persistedRunId, null);

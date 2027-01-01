@@ -381,7 +381,7 @@ test('chat slots (turnTail, 7 toolviews, uiConversation) and draft-only handoffT
   }
   const active = () => runtime.registrations.filter((entry) => !entry.released);
   assert.equal(active().filter((e) => e.name === 'conversation.chat.turnTail').length, 1);
-  assert.equal(active().filter((e) => e.name === 'tool.call.toolview').length, 7);
+  assert.equal(active().filter((e) => e.name === 'tool.call.toolview').length, 2);
 
   const storeWithDraft = exported.createMailStore('/mail/v1', {
     handoffToChatDraft: async (text) => { draftCalls.push({ sid: 'sid-1', text }); return 'draft'; },

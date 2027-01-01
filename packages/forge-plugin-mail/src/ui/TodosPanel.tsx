@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { useEscapeLayer } from '@heluo/forge-ui/runtime';
+import { formatByteSize } from './format-utils.ts';
 import { IconCheckCircle, IconPlus, IconReply, IconSparkles, IconX } from './icons.tsx';
 import { decodeHtmlEntities } from './text-utils.ts';
 import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
@@ -79,13 +80,6 @@ function extractMailExcerpt(msg: MailDetail): string {
       )
       : '');
   return raw.replace(/\s+/gu, ' ').trim().slice(0, 420);
-}
-
-function formatByteSizeCompact(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function todoStatusBadge(todo: TodoItem): { label: string; tone?: 'ok' | 'warn' } {
@@ -1172,7 +1166,7 @@ export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenM
                           {[
                             peerLabel,
                             formatMessageTime(msg.receivedAt),
-                            atts.length > 0 ? `附件 ${atts.length} 个${totalAttBytes > 0 ? `（${formatByteSizeCompact(totalAttBytes)}）` : ''}` : '',
+                            atts.length > 0 ? `附件 ${atts.length} 个${totalAttBytes > 0 ? `（${formatByteSize(totalAttBytes)}）` : ''}` : '',
                           ].filter(Boolean).join(' · ')}
                         </span>
                       </div>

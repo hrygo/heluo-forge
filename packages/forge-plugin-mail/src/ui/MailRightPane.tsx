@@ -1,7 +1,9 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
+import { formatByteSize } from './format-utils.ts';
 import { EmptyReaderIllustration, IconAlertTriangle, IconChevronDown, IconChevronUp, IconMail, IconPaperclip, IconSend, IconSparkles, IconX } from './icons.tsx';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { decodeHtmlEntities } from './text-utils.ts';
 import {
@@ -53,13 +55,6 @@ function formatCcSummary(list: unknown[]): string {
   }).filter(Boolean);
   if (labels.length === 0) return '';
   return labels.length > 3 ? `${labels.slice(0, 3).join('、')} 等 ${labels.length} 人` : labels.join('、');
-}
-
-function formatByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function bodyTextOf(detail: MailDetail): string {
@@ -122,8 +117,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   const [undoJob, setUndoJob] = React.useState<{
     sendJobId: string;
     draftId: string;
-    cancelBeforeMs: number;
-    remainingMs: number;
+    cancelBeforeIso: string;
     recipientSummary: string;
     subject: string;
     busy: boolean;
@@ -235,20 +229,15 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
   }, [confirmation]);
 
   // Smooth 0.1s countdown timer for inline undo window after submitting send.
-  React.useEffect(() => {
-    if (!undoJob) return undefined;
-    const tick = () => {
-      const remaining = Math.max(0, undoJob.cancelBeforeMs - Date.now());
-      setUndoJob((prev) => (prev && prev.sendJobId === undoJob.sendJobId ? { ...prev, remainingMs: remaining } : prev));
-      if (remaining <= 0) {
-        window.clearInterval(timer);
-        setUndoJob((prev) => (prev && prev.sendJobId === undoJob.sendJobId ? null : prev));
-        void store.refreshBootstrap();
-      }
-    };
-    const timer = window.setInterval(tick, 100);
-    return () => window.clearInterval(timer);
-  }, [store, undoJob?.cancelBeforeMs, undoJob?.sendJobId]);
+  const handleUndoExpire = React.useCallback(() => {
+    setUndoJob(null);
+    void store.refreshBootstrap();
+  }, [store]);
+  const { remainingMs: undoRemainingMs } = useUndoCountdown(
+    undoJob?.cancelBeforeIso,
+    Boolean(undoJob),
+    { onExpire: handleUndoExpire },
+  );
 
   const registerPendingUndo = React.useCallback((info: {
     sendJobId: string;
@@ -271,8 +260,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
     setUndoJob({
       sendJobId: info.sendJobId,
       draftId: info.draftId,
-      cancelBeforeMs,
-      remainingMs: Math.max(0, cancelBeforeMs - Date.now()),
+      cancelBeforeIso,
       recipientSummary,
       subject: info.subject,
       busy: false,
@@ -920,7 +908,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
 
       {undoJob ? (
         <div className="fmail-right-pane-undo-bar" role="status" data-testid="fmail-right-pane-undo-bar">
-          <span>正在等待发送（{(undoJob.remainingMs / 1000).toFixed(1)} 秒内可撤销）</span>
+          <span>正在等待发送（{(undoRemainingMs / 1000).toFixed(1)} 秒内可撤销）</span>
           <button
             type="button"
             className="fmail-btn fmail-btn-compact"
@@ -1145,7 +1133,7 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                         >
                           <IconPaperclip size={11} />
                           <span>{att.fileName}</span>
-                          {att.byteSize > 0 ? <span className="fmail-wb-item-meta">{formatByteSize(att.byteSize)}</span> : null}
+                          {att.byteSize > 0 ? <span className="fmail-wb-item-meta">{formatByteSize(att.byteSize, { alwaysOneDecimalKb: true })}</span> : null}
                         </button>
                       ))}
                     </div>

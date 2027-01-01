@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { SEND_JOB_LABELS, type MailRecallRequest, type MailSharedStore, type SendJobResolution, type SendJobSnapshot } from './types.ts';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 
 export interface SendJobStatusProps {
   jobs: SendJobSnapshot[];
@@ -122,7 +123,6 @@ export function SendJobStatus({
   const [reconcileReasonById, setReconcileReasonById] = React.useState<Record<string, string>>({});
   const [pendingResolve, setPendingResolve] = React.useState<{ jobId: string; resolution: SendJobResolution } | null>(null);
   const [pendingRecallResolve, setPendingRecallResolve] = React.useState<{ recallId: string; resolution: 'mark_delivered' | 'mark_recalled' } | null>(null);
-  const [now, setNow] = React.useState(() => Date.now());
   const busyRef = React.useRef<string | null>(null);
   const cancelResolveBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const jobsRef = React.useRef(jobs);
@@ -167,12 +167,20 @@ export function SendJobStatus({
     .map((j) => j.id)
     .join(',');
 
-  React.useEffect(() => {
-    const hasPending = jobs.some((j) => j.state === 'pending_undo');
-    if (!hasPending) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 100);
-    return () => window.clearInterval(timer);
+  const latestPendingCancelIso = React.useMemo(() => {
+    let maxMs = -Infinity;
+    let best: string | null = null;
+    for (const job of jobs) {
+      if (job.state !== 'pending_undo' || !job.cancelBefore) continue;
+      const ms = Date.parse(job.cancelBefore);
+      if (Number.isFinite(ms) && ms > maxMs) {
+        maxMs = ms;
+        best = job.cancelBefore;
+      }
+    }
+    return best;
   }, [jobs]);
+  const { nowMs: now } = useUndoCountdown(latestPendingCancelIso, Boolean(latestPendingCancelIso));
 
   React.useEffect(() => {
     if (!nonTerminalIds || readOnly) return;

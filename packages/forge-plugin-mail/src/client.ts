@@ -154,13 +154,8 @@ export const MAIL_LOCALE_DICT = {
   },
 };
 export const MAIL_TOOL_NAMES = MAIL_TOOL_NAMES_RAW as unknown as readonly [
-  'forge_mail_status',
-  'forge_mail_today',
-  'forge_mail_search',
+  'forge_mail_query',
   'forge_mail_read_context',
-  'forge_mail_briefing',
-  'forge_mail_todos',
-  'forge_mail_knowledge',
 ];
 export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';

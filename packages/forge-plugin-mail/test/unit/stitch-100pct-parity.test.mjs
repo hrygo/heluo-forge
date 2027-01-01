@@ -265,7 +265,7 @@ test('P0/P1 Host domain: sentMessageId lookup, completedTodayCount, localReadOnl
     });
     assert.equal(upserted.task.lastDelivery?.deliveredAt, nowIso);
 
-    // tools.mjs declares timeoutMs on all 7 tools
+    // tools.mjs declares timeoutMs on both consolidated tools
     const tools = buildMailTools({
       db,
       resolveLiveIdentity: () => ({ accountId: 'acc_p', email: ['alice', 'corp.example'].join('@') }),
@@ -274,9 +274,7 @@ test('P0/P1 Host domain: sentMessageId lookup, completedTodayCount, localReadOnl
     });
     const byName = new Map(tools.map((t) => [t.name, t]));
     assert.equal(byName.get('forge_mail_read_context')?.timeoutMs, 30_000);
-    for (const name of ['forge_mail_status', 'forge_mail_today', 'forge_mail_search', 'forge_mail_briefing', 'forge_mail_todos', 'forge_mail_knowledge']) {
-      assert.equal(byName.get(name)?.timeoutMs, 15_000, `${name} must declare timeoutMs=15000`);
-    }
+    assert.equal(byName.get('forge_mail_query')?.timeoutMs, 15_000, 'forge_mail_query must declare timeoutMs=15000');
 
     // action-cards.mjs refuses act() when isConnected returns false
     const kind = createMailActionCardKind({

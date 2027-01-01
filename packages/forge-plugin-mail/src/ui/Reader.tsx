@@ -10,6 +10,7 @@ import {
   performAttachmentAction,
   prepareAttachmentDownload,
 } from './AttachmentLightbox.tsx';
+import { formatByteSize } from './format-utils.ts';
 import {
   EmptyReaderIllustration,
   IconAlertTriangle,
@@ -355,13 +356,6 @@ function buildSnoozePresets(nowMs = Date.now()): Array<{ key: string; label: str
     { key: 'nextmon9', label: '下周一 09:00', iso: nextMon9 },
   );
   return presets;
-}
-
-function formatByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatReceivedAt(iso: string): string {

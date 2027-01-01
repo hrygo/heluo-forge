@@ -460,7 +460,7 @@ test('EGM-B05 & EGM-M10: cold-start async IAM hydrates tools and config-missing 
     transport,
   });
   try {
-    const res = await harness.registeredTools.get('forge_mail_status').execute({});
+    const res = await harness.registeredTools.get('forge_mail_query').execute({ view: 'status' });
     assert.notEqual(res.code, 'IAM_DENIED');
     assert.ok(profileCalls >= 1, 'cold-start tool call must hydrate via resolveIdentityProfile()');
   } finally {

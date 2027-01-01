@@ -21,6 +21,7 @@ import {
   type SendChallenge,
   type SendJobSnapshot,
 } from './types.ts';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 
 export interface MailSendLifecycleCardProps {
   store: MailSharedStore;
@@ -87,7 +88,6 @@ export function MailSendLifecycleCard({
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState('');
   const [noteTone, setNoteTone] = React.useState<'idle' | 'ok' | 'warn' | 'error'>('idle');
-  const [now, setNow] = React.useState(() => Date.now());
   const [recallConfirmOpen, setRecallConfirmOpen] = React.useState(false);
   const [recallState, setRecallState] = React.useState<MailRecallRequest['state'] | null>(null);
 
@@ -140,24 +140,14 @@ export function MailSendLifecycleCard({
   }, [recallConfirmOpen]);
 
   // Smooth 0.1s undo countdown + bounded GET /send-jobs/:id settle when window expires.
-  const cancelBeforeMs = card?.phase === 'undo_countdown' && card.cancelBefore
-    ? Date.parse(card.cancelBefore)
-    : NaN;
+  const isUndoCountdownPhase = !isReadOnlyOverride && card?.phase === 'undo_countdown';
+  const { nowMs: now, cancelBeforeMs } = useUndoCountdown(
+    isUndoCountdownPhase ? card?.cancelBefore : null,
+    isUndoCountdownPhase,
+  );
 
   React.useEffect(() => {
-    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !Number.isFinite(cancelBeforeMs)) {
-      return undefined;
-    }
     settledJobIdRef.current = null;
-    setNow(Date.now());
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= cancelBeforeMs) {
-        window.clearInterval(timer);
-      }
-    }, 100);
-    return () => window.clearInterval(timer);
   }, [cancelBeforeMs, card?.phase, card?.sendJobId, isReadOnlyOverride]);
 
   React.useEffect(() => {

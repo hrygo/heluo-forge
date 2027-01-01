@@ -1742,7 +1742,7 @@ test('issue #1410 routes: resolve sent_unknown, unified inbox unread, quick-summ
   }
 });
 
-test('M10-03: /briefings routes match forge_mail_briefing tool signals/headline/action order and enforce bounds', async () => {
+test('M10-03: /briefings routes match forge_mail_query(view=briefing) tool signals/headline/action order and enforce bounds', async () => {
   const iamSession = {
     current: {
       status: 'ready',
@@ -1814,7 +1814,7 @@ test('M10-03: /briefings routes match forge_mail_briefing tool signals/headline/
     assert.equal(missing.status, 404);
     assert.equal(missing.body.error?.code, 'NOT_FOUND');
 
-    const latestViaTool = await registeredTools.get('forge_mail_briefing').execute({});
+    const latestViaTool = await registeredTools.get('forge_mail_query').execute({ view: 'briefing' });
     assert.equal(latestViaTool.ok, true);
     const latestViaHttp = await invoke(mounted.handler, 'GET', `/briefings/${encodeURIComponent(runWin.body.runId)}`);
     assert.equal(latestViaHttp.status, 200);

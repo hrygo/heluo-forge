@@ -115,7 +115,7 @@ __export(client_exports, {
   useInlineConfirm: () => useInlineConfirm
 });
 module.exports = __toCommonJS(client_exports);
-var React40 = __toESM(require("react"), 1);
+var React41 = __toESM(require("react"), 1);
 
 var React = __toESM(require("react"), 1);
 var FOCUSABLE_SELECTOR = [
@@ -782,17 +782,12 @@ var patterns_default = '/* @heluo/forge-ui pattern & primitive fallback styles (
 
 // src/shared/tool-names.json
 var tool_names_default = [
-  "forge_mail_status",
-  "forge_mail_today",
-  "forge_mail_search",
-  "forge_mail_read_context",
-  "forge_mail_briefing",
-  "forge_mail_todos",
-  "forge_mail_knowledge"
+  "forge_mail_query",
+  "forge_mail_read_context"
 ];
 
 // src/ui/App.tsx
-var React26 = __toESM(require("react"), 1);
+var React27 = __toESM(require("react"), 1);
 
 var React2 = __toESM(require("react"), 1);
 var BANNER_PRIORITY = { p1: 1, p2: 2, p3: 3, p4: 4 };
@@ -975,6 +970,16 @@ function CountText(props) {
       "aria-label": props.ariaLabel
     },
     label
+  );
+}
+function StatusPill(props) {
+  return React2.createElement(
+    "span",
+    {
+      className: ["fui-status-pill", props.className].filter(Boolean).join(" "),
+      "data-tone": props.tone ?? "neutral"
+    },
+    props.label
   );
 }
 function hashAvatarSeed(seed) {
@@ -1321,6 +1326,22 @@ function classifyAttachmentPreview({ fileName = "", mimeType = "", byteSize = 0 
     return { previewable: true, kind: "text", mime, reason: null };
   }
   return { previewable: false, kind: "none", mime, reason: "unsupported_type" };
+}
+
+// src/ui/format-utils.ts
+function formatByteSize(bytes, options = {}) {
+  const { zeroLabel = "", alwaysOneDecimalKb = false, includeGb = false } = options;
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return zeroLabel;
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) {
+    const decimals = alwaysOneDecimalKb || n < 10 * 1024 ? 1 : 0;
+    return `${(n / 1024).toFixed(decimals)} KB`;
+  }
+  if (includeGb && n >= 1024 * 1024 * 1024) {
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 var import_react = require("react");
@@ -2408,12 +2429,6 @@ function decodeTextWithFallback(buffer) {
     }
   }
 }
-function formatPreviewByteSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 function AttachmentLightbox({
   store,
   messageId,
@@ -2898,7 +2913,7 @@ function AttachmentLightbox({
     }
   }, []);
   if (!presence.mounted || !displayAttachment) return null;
-  const sizeLabel = formatPreviewByteSize(displayAttachment.byteSize);
+  const sizeLabel = formatByteSize(displayAttachment.byteSize);
   const nativeAvailable = supportsNativeFileActions || displayAttachment.cache?.nativeActionsAvailable === true;
   const handleActionFailure = (outcome) => {
     if (outcome.code === "NOT_FOUND" && outcome.reason !== "local-file-missing") {
@@ -2986,7 +3001,7 @@ function AttachmentLightbox({
   };
   const archiveEligible = Array.isArray(attachments) ? attachments.filter((att) => att.kind !== "inline" && classifyAttachmentPreview(att).reason !== "exceeds_download_limit" && !(att.cache?.status === "failed" && att.cache?.errorCode === "NOT_FOUND") && (att.cache?.status === "ready" || supportsAttachmentDownload)) : [];
   const archiveTotalBytes = archiveEligible.reduce((sum, att) => sum + (Number.isFinite(Number(att.byteSize)) ? Number(att.byteSize) : 0), 0);
-  const archiveTotalLabel = formatPreviewByteSize(archiveTotalBytes);
+  const archiveTotalLabel = formatByteSize(archiveTotalBytes);
   const archiveExceedsCap = archiveEligible.length > 50 || archiveTotalBytes > 100 * 1024 * 1024;
   const isOfficeDoc = docPreview?.kind === "docx" || docPreview?.kind === "xlsx" || docPreview?.kind === "pptx";
   return /* @__PURE__ */ jsx(
@@ -4915,10 +4930,7 @@ var FALLBACK_BUILTIN_TEMPLATES = [
   { id: "business-formal", name: "\u6B63\u5F0F\u5546\u52A1\u90AE\u4EF6", description: "\u8DE8\u90E8\u95E8\u6216\u5916\u90E8\u6B63\u5F0F\u5546\u52A1\u5F80\u6765", category: "business", source: "builtin" }
 ];
 function formatAttachmentSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatByteSize(bytes, { zeroLabel: "0 B" });
 }
 function attachmentFileKind(fileName) {
   const ext = String(fileName ?? "").split(".").pop()?.toLowerCase() ?? "";
@@ -9098,12 +9110,6 @@ function FolderPicker({ folders, activeFolderId, onSelect }) {
 
 // src/ui/GlobalSearchModal.tsx
 var React13 = __toESM(require("react"), 1);
-function formatSearchByteSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 function formatSearchTime(iso) {
   if (!iso) return "";
   const ts = Date.parse(iso);
@@ -9782,7 +9788,7 @@ function GlobalSearchModal({
                     /* @__PURE__ */ jsx("ul", { className: "fmail-search-att-list", role: "list", children: activeMail.attachments.map((att) => /* @__PURE__ */ jsxs("li", { className: "fmail-search-att-item", children: [
                       /* @__PURE__ */ jsx(IconPaperclip, { size: 12 }),
                       /* @__PURE__ */ jsx("span", { children: att.name }),
-                      att.sizeBytes > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: formatSearchByteSize(att.sizeBytes) }) : null
+                      att.sizeBytes > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: formatByteSize(att.sizeBytes) }) : null
                     ] }, att.id)) })
                   ] }) : null,
                   handoffError ? /* @__PURE__ */ jsx("div", { className: "fmail-danger-note", role: "alert", children: handoffError }) : null,
@@ -14351,12 +14357,6 @@ function buildSnoozePresets(nowMs = Date.now()) {
   );
   return presets;
 }
-function formatByteSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 function formatReceivedAt(iso) {
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return "";
@@ -16122,7 +16122,60 @@ function Reader({
 }
 
 // src/ui/SendJobStatus.tsx
+var React23 = __toESM(require("react"), 1);
+
+// src/ui/use-undo-countdown.ts
 var React22 = __toESM(require("react"), 1);
+function useUndoCountdown(cancelBeforeIso, active, options = {}) {
+  const intervalMs = options.intervalMs ?? 100;
+  const onExpireRef = React22.useRef(options.onExpire);
+  onExpireRef.current = options.onExpire;
+  const expiredKeyRef = React22.useRef(null);
+  const cancelBeforeMs = active && cancelBeforeIso ? Date.parse(cancelBeforeIso) : NaN;
+  const [nowMs, setNowMs] = React22.useState(() => Date.now());
+  React22.useEffect(() => {
+    if (!active || !Number.isFinite(cancelBeforeMs) || !cancelBeforeIso) {
+      expiredKeyRef.current = null;
+      return void 0;
+    }
+    const initNow = Date.now();
+    setNowMs(initNow);
+    if (initNow >= cancelBeforeMs) {
+      if (expiredKeyRef.current !== cancelBeforeIso) {
+        expiredKeyRef.current = cancelBeforeIso;
+        onExpireRef.current?.();
+      }
+      return void 0;
+    }
+    expiredKeyRef.current = null;
+    const timerHost = typeof window !== "undefined" && typeof window.setInterval === "function" && typeof window.clearInterval === "function" ? window : globalThis;
+    const timer = timerHost.setInterval(() => {
+      const curr = Date.now();
+      setNowMs(curr);
+      if (curr >= cancelBeforeMs) {
+        timerHost.clearInterval(timer);
+        if (expiredKeyRef.current !== cancelBeforeIso) {
+          expiredKeyRef.current = cancelBeforeIso;
+          onExpireRef.current?.();
+        }
+      }
+    }, intervalMs);
+    return () => {
+      timerHost.clearInterval(timer);
+    };
+  }, [active, cancelBeforeIso, cancelBeforeMs, intervalMs]);
+  const valid = active && Number.isFinite(cancelBeforeMs);
+  const remainingMs = valid ? Math.max(0, cancelBeforeMs - nowMs) : 0;
+  return {
+    nowMs,
+    cancelBeforeMs,
+    remainingMs,
+    isActive: valid && remainingMs > 0,
+    isExpired: valid && remainingMs === 0
+  };
+}
+
+// src/ui/SendJobStatus.tsx
 var NON_TERMINAL_STATES = /* @__PURE__ */ new Set(["pending_undo", "ready", "sending"]);
 var DISMISSIBLE_STATES = /* @__PURE__ */ new Set(["sent", "cancelled", "failed_known", "expired_unsent"]);
 function jobTone(state) {
@@ -16219,27 +16272,26 @@ function SendJobStatus({
   onOpenSentFolder,
   onJobSettledSent
 }) {
-  const [busyId, setBusyId] = React22.useState(null);
-  const [dismissedIds, setDismissedIds] = React22.useState([]);
-  const [reconcileReasonById, setReconcileReasonById] = React22.useState({});
-  const [pendingResolve, setPendingResolve] = React22.useState(null);
-  const [pendingRecallResolve, setPendingRecallResolve] = React22.useState(null);
-  const [now, setNow] = React22.useState(() => Date.now());
-  const busyRef = React22.useRef(null);
-  const cancelResolveBtnRef = React22.useRef(null);
-  const jobsRef = React22.useRef(jobs);
+  const [busyId, setBusyId] = React23.useState(null);
+  const [dismissedIds, setDismissedIds] = React23.useState([]);
+  const [reconcileReasonById, setReconcileReasonById] = React23.useState({});
+  const [pendingResolve, setPendingResolve] = React23.useState(null);
+  const [pendingRecallResolve, setPendingRecallResolve] = React23.useState(null);
+  const busyRef = React23.useRef(null);
+  const cancelResolveBtnRef = React23.useRef(null);
+  const jobsRef = React23.useRef(jobs);
   jobsRef.current = jobs;
-  const onJobUpdatedRef = React22.useRef(onJobUpdated);
+  const onJobUpdatedRef = React23.useRef(onJobUpdated);
   onJobUpdatedRef.current = onJobUpdated;
-  const onJobSettledSentRef = React22.useRef(onJobSettledSent);
+  const onJobSettledSentRef = React23.useRef(onJobSettledSent);
   onJobSettledSentRef.current = onJobSettledSent;
-  const prevStateByJobRef = React22.useRef(/* @__PURE__ */ new Map());
-  const undoDurationRef = React22.useRef(/* @__PURE__ */ new Map());
-  const dismissJob = React22.useCallback((jobId) => {
+  const prevStateByJobRef = React23.useRef(/* @__PURE__ */ new Map());
+  const undoDurationRef = React23.useRef(/* @__PURE__ */ new Map());
+  const dismissJob = React23.useCallback((jobId) => {
     if (!jobId) return;
     setDismissedIds((prev) => prev.includes(jobId) ? prev : [...prev, jobId]);
   }, []);
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     const prevMap = prevStateByJobRef.current;
     for (const job of jobs) {
       const prev = prevMap.get(job.id);
@@ -16262,13 +16314,21 @@ function SendJobStatus({
     });
   }, [jobs, readOnly]);
   const nonTerminalIds = jobs.filter((j) => NON_TERMINAL_STATES.has(j.state)).map((j) => j.id).join(",");
-  React22.useEffect(() => {
-    const hasPending = jobs.some((j) => j.state === "pending_undo");
-    if (!hasPending) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 100);
-    return () => window.clearInterval(timer);
+  const latestPendingCancelIso = React23.useMemo(() => {
+    let maxMs = -Infinity;
+    let best = null;
+    for (const job of jobs) {
+      if (job.state !== "pending_undo" || !job.cancelBefore) continue;
+      const ms = Date.parse(job.cancelBefore);
+      if (Number.isFinite(ms) && ms > maxMs) {
+        maxMs = ms;
+        best = job.cancelBefore;
+      }
+    }
+    return best;
   }, [jobs]);
-  React22.useEffect(() => {
+  const { nowMs: now } = useUndoCountdown(latestPendingCancelIso, Boolean(latestPendingCancelIso));
+  React23.useEffect(() => {
     if (!nonTerminalIds || readOnly) return;
     let disposed = false;
     let polling = false;
@@ -16294,7 +16354,7 @@ function SendJobStatus({
       window.clearInterval(timer);
     };
   }, [nonTerminalIds, readOnly, store]);
-  React22.useEffect(() => {
+  React23.useEffect(() => {
     if (pendingResolve || pendingRecallResolve) cancelResolveBtnRef.current?.focus?.();
   }, [pendingRecallResolve, pendingResolve]);
   const visibleJobs = jobs.filter((j) => !dismissedIds.includes(j.id));
@@ -16707,7 +16767,7 @@ function SendJobStatus({
 }
 
 // src/ui/TodayWorkbench.tsx
-var React23 = __toESM(require("react"), 1);
+var React24 = __toESM(require("react"), 1);
 var TIER_LABEL = {
   overdue: "\u5DF2\u903E\u671F",
   due_today: "\u4ECA\u5929\u5230\u671F",
@@ -16794,27 +16854,27 @@ function TodayWorkbench({
   onGoDrafts,
   onHandoffToChat
 }) {
-  const [subTab, setSubTab] = React23.useState(initialSubTab);
-  const [storeSnap, setStoreSnap] = React23.useState(() => typeof store?.getSnapshot === "function" ? store.getSnapshot() : null);
-  const [data, setData] = React23.useState(null);
-  const [loading, setLoading] = React23.useState(true);
-  const [busyId, setBusyId] = React23.useState(null);
-  const [handoffBusyId, setHandoffBusyId] = React23.useState(null);
-  const handoffSeqRef = React23.useRef(0);
-  const [errorText, setErrorText] = React23.useState("");
-  const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React23.useState(null);
-  const [detailMailSnoozeOpen, setDetailMailSnoozeOpen] = React23.useState(false);
-  const [todoSnoozeOpen, setTodoSnoozeOpen] = React23.useState(false);
-  const [customSnoozeDate, setCustomSnoozeDate] = React23.useState("");
-  const [newSubstepText, setNewSubstepText] = React23.useState("");
-  const [lastTodoUndo, setLastTodoUndo] = React23.useState(null);
-  const todoUndoTimerRef = React23.useRef(null);
-  const todoSnoozeBtnRef = React23.useRef(null);
-  const todoSnoozeMenuRef = React23.useRef(null);
-  const mailSnoozeBtnRef = React23.useRef(null);
-  const mailSnoozeMenuRef = React23.useRef(null);
-  const detailMailSnoozeBtnRef = React23.useRef(null);
-  const detailMailSnoozeMenuRef = React23.useRef(null);
+  const [subTab, setSubTab] = React24.useState(initialSubTab);
+  const [storeSnap, setStoreSnap] = React24.useState(() => typeof store?.getSnapshot === "function" ? store.getSnapshot() : null);
+  const [data, setData] = React24.useState(null);
+  const [loading, setLoading] = React24.useState(true);
+  const [busyId, setBusyId] = React24.useState(null);
+  const [handoffBusyId, setHandoffBusyId] = React24.useState(null);
+  const handoffSeqRef = React24.useRef(0);
+  const [errorText, setErrorText] = React24.useState("");
+  const [snoozeOpenMsgId, setSnoozeOpenMsgId] = React24.useState(null);
+  const [detailMailSnoozeOpen, setDetailMailSnoozeOpen] = React24.useState(false);
+  const [todoSnoozeOpen, setTodoSnoozeOpen] = React24.useState(false);
+  const [customSnoozeDate, setCustomSnoozeDate] = React24.useState("");
+  const [newSubstepText, setNewSubstepText] = React24.useState("");
+  const [lastTodoUndo, setLastTodoUndo] = React24.useState(null);
+  const todoUndoTimerRef = React24.useRef(null);
+  const todoSnoozeBtnRef = React24.useRef(null);
+  const todoSnoozeMenuRef = React24.useRef(null);
+  const mailSnoozeBtnRef = React24.useRef(null);
+  const mailSnoozeMenuRef = React24.useRef(null);
+  const detailMailSnoozeBtnRef = React24.useRef(null);
+  const detailMailSnoozeMenuRef = React24.useRef(null);
   const { style: todoSnoozeStyle, placement: todoSnoozePlacement } = useFixedPopoverStyle(
     todoSnoozeOpen,
     todoSnoozeBtnRef,
@@ -16830,30 +16890,30 @@ function TodayWorkbench({
     detailMailSnoozeBtnRef,
     { align: "right", minWidth: 172, maxWidth: 240, zIndex: 100, gap: 4, popoverRef: detailMailSnoozeMenuRef }
   );
-  const [triageUndo, setTriageUndo] = React23.useState(null);
-  const triageUndoTimerRef = React23.useRef(null);
-  const todayReqSeqRef = React23.useRef(0);
-  const cockpitDetailSeqRef = React23.useRef(0);
-  const todoEvidenceSeqRef = React23.useRef(0);
-  const [selectedCockpit, setSelectedCockpit] = React23.useState(null);
-  const [cockpitDetail, setCockpitDetail] = React23.useState(null);
-  const [todoEvidence, setTodoEvidence] = React23.useState(null);
-  const [newCmOpen, setNewCmOpen] = React23.useState(false);
-  const [cmTitle, setCmTitle] = React23.useState("");
-  const [cmRecipients, setCmRecipients] = React23.useState("");
-  const [cmDeadline, setCmDeadline] = React23.useState("");
-  const [cmNotes, setCmNotes] = React23.useState("");
-  const [editingCmId, setEditingCmId] = React23.useState(null);
-  const [editCmTitle, setEditCmTitle] = React23.useState("");
-  const [editCmRecipients, setEditCmRecipients] = React23.useState("");
-  const [editCmDeadline, setEditCmDeadline] = React23.useState("");
-  const [editCmNotes, setEditCmNotes] = React23.useState("");
+  const [triageUndo, setTriageUndo] = React24.useState(null);
+  const triageUndoTimerRef = React24.useRef(null);
+  const todayReqSeqRef = React24.useRef(0);
+  const cockpitDetailSeqRef = React24.useRef(0);
+  const todoEvidenceSeqRef = React24.useRef(0);
+  const [selectedCockpit, setSelectedCockpit] = React24.useState(null);
+  const [cockpitDetail, setCockpitDetail] = React24.useState(null);
+  const [todoEvidence, setTodoEvidence] = React24.useState(null);
+  const [newCmOpen, setNewCmOpen] = React24.useState(false);
+  const [cmTitle, setCmTitle] = React24.useState("");
+  const [cmRecipients, setCmRecipients] = React24.useState("");
+  const [cmDeadline, setCmDeadline] = React24.useState("");
+  const [cmNotes, setCmNotes] = React24.useState("");
+  const [editingCmId, setEditingCmId] = React24.useState(null);
+  const [editCmTitle, setEditCmTitle] = React24.useState("");
+  const [editCmRecipients, setEditCmRecipients] = React24.useState("");
+  const [editCmDeadline, setEditCmDeadline] = React24.useState("");
+  const [editCmNotes, setEditCmNotes] = React24.useState("");
   const pendingCmConfirm = useInlineConfirm(6e3);
-  React23.useEffect(() => typeof store?.subscribe === "function" && typeof store?.getSnapshot === "function" ? store.subscribe(() => setStoreSnap(store.getSnapshot())) : void 0, [store]);
-  React23.useEffect(() => {
+  React24.useEffect(() => typeof store?.subscribe === "function" && typeof store?.getSnapshot === "function" ? store.subscribe(() => setStoreSnap(store.getSnapshot())) : void 0, [store]);
+  React24.useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab, subTabNonce]);
-  React23.useEffect(() => () => {
+  React24.useEffect(() => () => {
     todayReqSeqRef.current += 1;
     handoffSeqRef.current += 1;
     cockpitDetailSeqRef.current += 1;
@@ -16861,7 +16921,7 @@ function TodayWorkbench({
     if (triageUndoTimerRef.current) clearTimeout(triageUndoTimerRef.current);
     if (todoUndoTimerRef.current) clearTimeout(todoUndoTimerRef.current);
   }, []);
-  const effectiveCockpit = React23.useMemo(() => {
+  const effectiveCockpit = React24.useMemo(() => {
     if (!data) return null;
     const focus = data.focusMessages ?? [];
     const todos = data.views?.today?.todos ?? [];
@@ -16880,7 +16940,7 @@ function TodayWorkbench({
     return null;
   }, [data, selectedCockpit]);
   const cockpitMailId = subTab === "today" && effectiveCockpit && (effectiveCockpit.kind === "focus" || effectiveCockpit.kind === "unread") ? effectiveCockpit.id : null;
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     if (!cockpitMailId) {
       setCockpitDetail(null);
       return void 0;
@@ -16905,12 +16965,12 @@ function TodayWorkbench({
       cockpitDetailSeqRef.current += 1;
     };
   }, [cockpitMailId, store]);
-  const cockpitTodoMessageId = React23.useMemo(() => {
+  const cockpitTodoMessageId = React24.useMemo(() => {
     if (subTab !== "today" || effectiveCockpit?.kind !== "todo" || !data) return null;
     const found = (data.views?.today?.todos ?? []).find((t) => t.id === effectiveCockpit.id);
     return found?.messageId ?? null;
   }, [data, effectiveCockpit, subTab]);
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     if (!cockpitTodoMessageId) {
       setTodoEvidence(null);
       return void 0;
@@ -16994,7 +17054,7 @@ function TodayWorkbench({
       });
     }
   };
-  const loadToday = React23.useCallback(async () => {
+  const loadToday = React24.useCallback(async () => {
     const seq = ++todayReqSeqRef.current;
     setLoading(true);
     setErrorText("");
@@ -17009,7 +17069,7 @@ function TodayWorkbench({
       if (seq === todayReqSeqRef.current) setLoading(false);
     }
   }, [store]);
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     void loadToday();
   }, [loadToday, syncVersion]);
   const handleMarkMailDone = async (messageId) => {
@@ -17093,14 +17153,14 @@ function TodayWorkbench({
     }
   };
   const cockpitKey = effectiveCockpit ? `${effectiveCockpit.kind}:${effectiveCockpit.id}` : "";
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     setTodoSnoozeOpen(false);
     setDetailMailSnoozeOpen(false);
     setSnoozeOpenMsgId(null);
     setCustomSnoozeDate("");
     setNewSubstepText("");
   }, [cockpitKey]);
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     if (!todoSnoozeOpen && !snoozeOpenMsgId && !detailMailSnoozeOpen || typeof document === "undefined") return void 0;
     const onKeyDown = (event) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -17157,7 +17217,7 @@ function TodayWorkbench({
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [data?.views?.today?.todos, detailMailSnoozeOpen, effectiveCockpit, snoozeOpenMsgId, todoSnoozeOpen]);
-  React23.useEffect(() => {
+  React24.useEffect(() => {
     if (!lastTodoUndo || typeof window === "undefined") return void 0;
     const onKeyDown = (event) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -18679,7 +18739,7 @@ function TodayWorkbench({
 }
 
 // src/ui/TodosPanel.tsx
-var React24 = __toESM(require("react"), 1);
+var React25 = __toESM(require("react"), 1);
 function getCstTodayDate(nowMs = Date.now()) {
   return new Date(nowMs + 8 * 36e5).toISOString().slice(0, 10);
 }
@@ -18700,12 +18760,6 @@ function extractMailExcerpt3(msg) {
   ) : "";
   return raw.replace(/\s+/gu, " ").trim().slice(0, 420);
 }
-function formatByteSizeCompact(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 function todoStatusBadge(todo) {
   if (todo.status === "done") return { label: "\u5DF2\u5B8C\u6210", tone: "ok" };
   if (todo.status === "dismissed") return { label: "\u5DF2\u5FFD\u7565" };
@@ -18713,17 +18767,17 @@ function todoStatusBadge(todo) {
   return { label: "\u5904\u7406\u4E2D" };
 }
 function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage, onPlanChanged, onHandoffToChat, onComposeFollowUp }) {
-  const [storeSnap, setStoreSnap] = React24.useState(() => typeof store?.getSnapshot === "function" ? store.getSnapshot() : null);
-  const [items, setItems] = React24.useState([]);
-  const [commitments, setCommitments] = React24.useState([]);
-  const [counts, setCounts] = React24.useState(null);
-  const [statusFilter, setStatusFilter] = React24.useState("open");
-  const [priorityFilter, setPriorityFilter] = React24.useState("all");
-  const [plannedFilter, setPlannedFilter] = React24.useState("all");
-  const [filterOpen, setFilterOpen] = React24.useState(false);
-  const filterWrapRef = React24.useRef(null);
-  const filterBtnRef = React24.useRef(null);
-  const filterMenuRef = React24.useRef(null);
+  const [storeSnap, setStoreSnap] = React25.useState(() => typeof store?.getSnapshot === "function" ? store.getSnapshot() : null);
+  const [items, setItems] = React25.useState([]);
+  const [commitments, setCommitments] = React25.useState([]);
+  const [counts, setCounts] = React25.useState(null);
+  const [statusFilter, setStatusFilter] = React25.useState("open");
+  const [priorityFilter, setPriorityFilter] = React25.useState("all");
+  const [plannedFilter, setPlannedFilter] = React25.useState("all");
+  const [filterOpen, setFilterOpen] = React25.useState(false);
+  const filterWrapRef = React25.useRef(null);
+  const filterBtnRef = React25.useRef(null);
+  const filterMenuRef = React25.useRef(null);
   const { style: filterStyle, placement: filterPlacement } = useFixedPopoverStyle(filterOpen, filterBtnRef, {
     align: "right",
     minWidth: 240,
@@ -18732,31 +18786,31 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
     gap: 6,
     popoverRef: filterMenuRef
   });
-  const consumedFocusIdRef = React24.useRef(null);
-  const [newSubstepText, setNewSubstepText] = React24.useState("");
-  const [createOpen, setCreateOpen] = React24.useState(false);
-  const [title, setTitle] = React24.useState("");
-  const [priority, setPriority] = React24.useState("normal");
-  const [dueDate, setDueDate] = React24.useState("");
-  const [waitingOn, setWaitingOn] = React24.useState("");
-  const [loading, setLoading] = React24.useState(true);
-  const [pendingDeleteId, setPendingDeleteId] = React24.useState(null);
-  const [editingTodo, setEditingTodo] = React24.useState(null);
-  const [editTitle, setEditTitle] = React24.useState("");
-  const [editPriority, setEditPriority] = React24.useState("normal");
-  const [editDueDate, setEditDueDate] = React24.useState("");
-  const [editPlannedFor, setEditPlannedFor] = React24.useState("");
-  const [editWaitingOn, setEditWaitingOn] = React24.useState("");
-  const [busy, setBusy] = React24.useState(false);
-  const [errorText, setErrorText] = React24.useState("");
-  const [undoDone, setUndoDone] = React24.useState(null);
-  const undoTimerRef = React24.useRef(null);
-  const [evidenceState, setEvidenceState] = React24.useState(null);
-  const evidenceReqSeqRef = React24.useRef(0);
-  const todosReqSeqRef = React24.useRef(0);
+  const consumedFocusIdRef = React25.useRef(null);
+  const [newSubstepText, setNewSubstepText] = React25.useState("");
+  const [createOpen, setCreateOpen] = React25.useState(false);
+  const [title, setTitle] = React25.useState("");
+  const [priority, setPriority] = React25.useState("normal");
+  const [dueDate, setDueDate] = React25.useState("");
+  const [waitingOn, setWaitingOn] = React25.useState("");
+  const [loading, setLoading] = React25.useState(true);
+  const [pendingDeleteId, setPendingDeleteId] = React25.useState(null);
+  const [editingTodo, setEditingTodo] = React25.useState(null);
+  const [editTitle, setEditTitle] = React25.useState("");
+  const [editPriority, setEditPriority] = React25.useState("normal");
+  const [editDueDate, setEditDueDate] = React25.useState("");
+  const [editPlannedFor, setEditPlannedFor] = React25.useState("");
+  const [editWaitingOn, setEditWaitingOn] = React25.useState("");
+  const [busy, setBusy] = React25.useState(false);
+  const [errorText, setErrorText] = React25.useState("");
+  const [undoDone, setUndoDone] = React25.useState(null);
+  const undoTimerRef = React25.useRef(null);
+  const [evidenceState, setEvidenceState] = React25.useState(null);
+  const evidenceReqSeqRef = React25.useRef(0);
+  const todosReqSeqRef = React25.useRef(0);
   const todayDate = getCstTodayDate();
-  React24.useEffect(() => typeof store?.subscribe === "function" && typeof store?.getSnapshot === "function" ? store.subscribe(() => setStoreSnap(store.getSnapshot())) : void 0, [store]);
-  React24.useEffect(() => () => {
+  React25.useEffect(() => typeof store?.subscribe === "function" && typeof store?.getSnapshot === "function" ? store.subscribe(() => setStoreSnap(store.getSnapshot())) : void 0, [store]);
+  React25.useEffect(() => () => {
     todosReqSeqRef.current += 1;
     evidenceReqSeqRef.current += 1;
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
@@ -18766,7 +18820,7 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
     filterBtnRef.current?.focus();
     return true;
   }, { priority: 30 });
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!filterOpen || typeof document === "undefined") return void 0;
     const onPointerDown = (event) => {
       if (filterWrapRef.current && event.target instanceof Node && !filterWrapRef.current.contains(event.target)) {
@@ -18778,7 +18832,7 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [filterOpen]);
-  const loadTodos = React24.useCallback(async () => {
+  const loadTodos = React25.useCallback(async () => {
     const seq = ++todosReqSeqRef.current;
     setLoading(true);
     setErrorText("");
@@ -18811,10 +18865,10 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
       if (seq === todosReqSeqRef.current) setLoading(false);
     }
   }, [statusFilter, store]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     void loadTodos();
   }, [loadTodos, syncVersion]);
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!focusTodoId) {
       consumedFocusIdRef.current = null;
       return;
@@ -18831,9 +18885,9 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
       consumedFocusIdRef.current = focusTodoId;
     }
   }, [focusTodoId, items, loading, statusFilter]);
-  const undoDoneHandlerRef = React24.useRef(async () => {
+  const undoDoneHandlerRef = React25.useRef(async () => {
   });
-  React24.useEffect(() => {
+  React25.useEffect(() => {
     if (!undoDone || typeof window === "undefined") return void 0;
     const onKeyDown = (event) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -19720,7 +19774,7 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
                 /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: [
                   peerLabel,
                   formatMessageTime2(msg.receivedAt),
-                  atts.length > 0 ? `\u9644\u4EF6 ${atts.length} \u4E2A${totalAttBytes > 0 ? `\uFF08${formatByteSizeCompact(totalAttBytes)}\uFF09` : ""}` : ""
+                  atts.length > 0 ? `\u9644\u4EF6 ${atts.length} \u4E2A${totalAttBytes > 0 ? `\uFF08${formatByteSize(totalAttBytes)}\uFF09` : ""}` : ""
                 ].filter(Boolean).join(" \xB7 ") })
               ] })
             ] }),
@@ -19793,9 +19847,9 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
 }
 
 // src/ui/use-authorizing-polling.ts
-var React25 = __toESM(require("react"), 1);
+var React26 = __toESM(require("react"), 1);
 function useAuthorizingPolling(authState, store) {
-  React25.useEffect(() => {
+  React26.useEffect(() => {
     if (authState !== "authorizing") return void 0;
     const deadline = Date.now() + 3e5;
     let timer = 0;
@@ -19892,12 +19946,12 @@ function InlineToast({
   actionLabel,
   onAction
 }) {
-  const toastRef = React26.useRef(null);
-  const lastMessageRef = React26.useRef("");
+  const toastRef = React27.useRef(null);
+  const lastMessageRef = React27.useRef("");
   if (message) lastMessageRef.current = message;
-  const [nowMs, setNowMs] = React26.useState(() => Date.now());
+  const [nowMs, setNowMs] = React27.useState(() => Date.now());
   const hasCountdown = Boolean(message && kind === "undo" && typeof expiresAt === "number" && Number.isFinite(expiresAt));
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!hasCountdown || !expiresAt) return void 0;
     setNowMs(Date.now());
     const timer = window.setInterval(() => {
@@ -19944,9 +19998,9 @@ function HandoffConfirmDialog({
   onCancel,
   onConfirm
 }) {
-  const backdropRef = React26.useRef(null);
-  const dialogRef = React26.useRef(null);
-  const cancelRef = React26.useRef(null);
+  const backdropRef = React27.useRef(null);
+  const dialogRef = React27.useRef(null);
+  const cancelRef = React27.useRef(null);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
   useModalFocus(open, dialogRef, cancelRef, () => {
     if (!busy) onCancel();
@@ -20009,9 +20063,9 @@ function HandoffConfirmDialog({
   );
 }
 function ShortcutsDialog({ open, onClose }) {
-  const backdropRef = React26.useRef(null);
-  const dialogRef = React26.useRef(null);
-  const closeRef = React26.useRef(null);
+  const backdropRef = React27.useRef(null);
+  const dialogRef = React27.useRef(null);
+  const closeRef = React27.useRef(null);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
   useModalFocus(open, dialogRef, closeRef, onClose);
   if (!presence.mounted) return null;
@@ -20052,104 +20106,104 @@ function App({
   renderSlot,
   embeddedChatBridge = null
 }) {
-  const [snap, setSnap] = React26.useState(() => store.getSnapshot());
-  const [folders, setFolders] = React26.useState([]);
-  const [activeFolderId, setActiveFolderId] = React26.useState("");
-  const [messages, setMessages] = React26.useState([]);
-  const [nextCursor, setNextCursor] = React26.useState(null);
-  const [loadingMore, setLoadingMore] = React26.useState(false);
-  const [selectedId, setSelectedId] = React26.useState(null);
-  const [detail, setDetail] = React26.useState(null);
-  const [loadingList, setLoadingList] = React26.useState(false);
-  const [loadingDetail, setLoadingDetail] = React26.useState(false);
-  const [syncing, setSyncing] = React26.useState(false);
-  const [togglingRead, setTogglingRead] = React26.useState(false);
-  const [searchInput, setSearchInput] = React26.useState("");
-  const [debouncedQuery, setDebouncedQuery] = React26.useState("");
-  const [unreadOnly, setUnreadOnly] = React26.useState(false);
-  const [hasAttachmentOnly, setHasAttachmentOnly] = React26.useState(false);
-  const [lastSyncedLabel, setLastSyncedLabel] = React26.useState("");
-  const [mobileView, setMobileView] = React26.useState("list");
-  const [composeDraft, setComposeDraft] = React26.useState(null);
-  const [jobs, setJobs] = React26.useState([]);
-  const [draftsOpen, setDraftsOpen] = React26.useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = React26.useState(false);
-  const [drafts, setDrafts] = React26.useState([]);
-  const [loadingDrafts, setLoadingDrafts] = React26.useState(false);
-  const [draftsError, setDraftsError] = React26.useState("");
-  const [discardingDraftId, setDiscardingDraftId] = React26.useState(null);
-  const [legacyBannerDismissed, setLegacyBannerDismissed] = React26.useState(false);
-  const [dismissedBannerIds, setDismissedBannerIds] = React26.useState(() => /* @__PURE__ */ new Set());
-  const [reconcileDrawerOpen, setReconcileDrawerOpen] = React26.useState(false);
-  const [linkedDialogRequest, setLinkedDialogRequest] = React26.useState(null);
-  const [activeTab, setActiveTabState] = React26.useState("mail");
-  const [todaySubTab, setTodaySubTab] = React26.useState("today");
-  const [todaySubTabNonce, setTodaySubTabNonce] = React26.useState(0);
-  const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React26.useState(void 0);
-  const [focusTodoId, setFocusTodoId] = React26.useState(null);
-  const [focusCardId, setFocusCardId] = React26.useState(null);
-  const restoredAccountRef = React26.useRef(null);
+  const [snap, setSnap] = React27.useState(() => store.getSnapshot());
+  const [folders, setFolders] = React27.useState([]);
+  const [activeFolderId, setActiveFolderId] = React27.useState("");
+  const [messages, setMessages] = React27.useState([]);
+  const [nextCursor, setNextCursor] = React27.useState(null);
+  const [loadingMore, setLoadingMore] = React27.useState(false);
+  const [selectedId, setSelectedId] = React27.useState(null);
+  const [detail, setDetail] = React27.useState(null);
+  const [loadingList, setLoadingList] = React27.useState(false);
+  const [loadingDetail, setLoadingDetail] = React27.useState(false);
+  const [syncing, setSyncing] = React27.useState(false);
+  const [togglingRead, setTogglingRead] = React27.useState(false);
+  const [searchInput, setSearchInput] = React27.useState("");
+  const [debouncedQuery, setDebouncedQuery] = React27.useState("");
+  const [unreadOnly, setUnreadOnly] = React27.useState(false);
+  const [hasAttachmentOnly, setHasAttachmentOnly] = React27.useState(false);
+  const [lastSyncedLabel, setLastSyncedLabel] = React27.useState("");
+  const [mobileView, setMobileView] = React27.useState("list");
+  const [composeDraft, setComposeDraft] = React27.useState(null);
+  const [jobs, setJobs] = React27.useState([]);
+  const [draftsOpen, setDraftsOpen] = React27.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React27.useState(false);
+  const [drafts, setDrafts] = React27.useState([]);
+  const [loadingDrafts, setLoadingDrafts] = React27.useState(false);
+  const [draftsError, setDraftsError] = React27.useState("");
+  const [discardingDraftId, setDiscardingDraftId] = React27.useState(null);
+  const [legacyBannerDismissed, setLegacyBannerDismissed] = React27.useState(false);
+  const [dismissedBannerIds, setDismissedBannerIds] = React27.useState(() => /* @__PURE__ */ new Set());
+  const [reconcileDrawerOpen, setReconcileDrawerOpen] = React27.useState(false);
+  const [linkedDialogRequest, setLinkedDialogRequest] = React27.useState(null);
+  const [activeTab, setActiveTabState] = React27.useState("mail");
+  const [todaySubTab, setTodaySubTab] = React27.useState("today");
+  const [todaySubTabNonce, setTodaySubTabNonce] = React27.useState(0);
+  const [knowledgeInitialSubTab, setKnowledgeInitialSubTab] = React27.useState(void 0);
+  const [focusTodoId, setFocusTodoId] = React27.useState(null);
+  const [focusCardId, setFocusCardId] = React27.useState(null);
+  const restoredAccountRef = React27.useRef(null);
   const accountIdForPrefs = snap.bootstrap?.account?.accountId ?? "";
-  const setActiveTab = React26.useCallback((next, persist = true) => {
+  const setActiveTab = React27.useCallback((next, persist = true) => {
     setActiveTabState(next);
     if (persist && accountIdForPrefs) saveActiveTab(accountIdForPrefs, next);
   }, [accountIdForPrefs]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!accountIdForPrefs || restoredAccountRef.current === accountIdForPrefs) return;
     restoredAccountRef.current = accountIdForPrefs;
     const saved = readSavedTab(accountIdForPrefs);
     if (saved) setActiveTabState(saved);
   }, [accountIdForPrefs]);
-  const [composeReturnContext, setComposeReturnContext] = React26.useState(null);
-  const [highlightedCommitmentId, setHighlightedCommitmentId] = React26.useState(null);
-  const [syncVersion, setSyncVersion] = React26.useState(0);
-  const [matchedTotal, setMatchedTotal] = React26.useState(null);
-  const [filterMenuOpen, setFilterMenuOpen] = React26.useState(false);
-  const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React26.useState("");
-  const [briefingOpen, setBriefingOpen] = React26.useState(false);
-  const [briefingInitialMode, setBriefingInitialMode] = React26.useState("briefing");
-  const openBriefingDrawer = React26.useCallback((mode = "briefing") => {
+  const [composeReturnContext, setComposeReturnContext] = React27.useState(null);
+  const [highlightedCommitmentId, setHighlightedCommitmentId] = React27.useState(null);
+  const [syncVersion, setSyncVersion] = React27.useState(0);
+  const [matchedTotal, setMatchedTotal] = React27.useState(null);
+  const [filterMenuOpen, setFilterMenuOpen] = React27.useState(false);
+  const [globalSearchInitialQuery, setGlobalSearchInitialQuery] = React27.useState("");
+  const [briefingOpen, setBriefingOpen] = React27.useState(false);
+  const [briefingInitialMode, setBriefingInitialMode] = React27.useState("briefing");
+  const openBriefingDrawer = React27.useCallback((mode = "briefing") => {
     if (typeof window !== "undefined" && window.innerWidth < 1440 && store.getSnapshot().embeddedChat?.open) {
       store.closeEmbeddedChat?.();
     }
     setBriefingInitialMode(mode);
     setBriefingOpen(true);
   }, [store]);
-  const [globalSearchOpen, setGlobalSearchOpen] = React26.useState(false);
-  const [lightboxState, setLightboxState] = React26.useState(null);
-  const [recallOpen, setRecallOpen] = React26.useState(false);
-  const [unverifiedRecalls, setUnverifiedRecalls] = React26.useState([]);
-  const [priorityFilter, setPriorityFilter] = React26.useState("");
-  const [triageFilter, setTriageFilter] = React26.useState("");
-  const [selectedBatchIds, setSelectedBatchIds] = React26.useState([]);
-  const selectedBatchIdsRef = React26.useRef([]);
+  const [globalSearchOpen, setGlobalSearchOpen] = React27.useState(false);
+  const [lightboxState, setLightboxState] = React27.useState(null);
+  const [recallOpen, setRecallOpen] = React27.useState(false);
+  const [unverifiedRecalls, setUnverifiedRecalls] = React27.useState([]);
+  const [priorityFilter, setPriorityFilter] = React27.useState("");
+  const [triageFilter, setTriageFilter] = React27.useState("");
+  const [selectedBatchIds, setSelectedBatchIds] = React27.useState([]);
+  const selectedBatchIdsRef = React27.useRef([]);
   selectedBatchIdsRef.current = selectedBatchIds;
-  const [batchBusy, setBatchBusy] = React26.useState(false);
-  const [triageBusy, setTriageBusy] = React26.useState(false);
-  const [undoState, setUndoState] = React26.useState(null);
-  const [resolvingDraftId, setResolvingDraftId] = React26.useState(null);
-  const resolvingDraftRef = React26.useRef(null);
-  const [threadItems, setThreadItems] = React26.useState([]);
-  const [handoffBusy, setHandoffBusy] = React26.useState(false);
-  const [handoffConfirmState, setHandoffConfirmState] = React26.useState(null);
-  const [hasLinkedSession, setHasLinkedSession] = React26.useState(false);
-  const [briefingInsight, setBriefingInsight] = React26.useState(null);
-  const [linkedOpenTodos, setLinkedOpenTodos] = React26.useState([]);
-  const [entityShelf, setEntityShelf] = React26.useState({
+  const [batchBusy, setBatchBusy] = React27.useState(false);
+  const [triageBusy, setTriageBusy] = React27.useState(false);
+  const [undoState, setUndoState] = React27.useState(null);
+  const [resolvingDraftId, setResolvingDraftId] = React27.useState(null);
+  const resolvingDraftRef = React27.useRef(null);
+  const [threadItems, setThreadItems] = React27.useState([]);
+  const [handoffBusy, setHandoffBusy] = React27.useState(false);
+  const [handoffConfirmState, setHandoffConfirmState] = React27.useState(null);
+  const [hasLinkedSession, setHasLinkedSession] = React27.useState(false);
+  const [briefingInsight, setBriefingInsight] = React27.useState(null);
+  const [linkedOpenTodos, setLinkedOpenTodos] = React27.useState([]);
+  const [entityShelf, setEntityShelf] = React27.useState({
     entities: [],
     truncated: false,
     senderDomain: null,
     peers: { dop: false, gitee: false }
   });
-  const undoTimerRef = React26.useRef(null);
-  const headingRef = React26.useRef(null);
-  const loginButtonRef = React26.useRef(null);
-  const lastHandoffConfirmRef = React26.useRef(null);
+  const undoTimerRef = React27.useRef(null);
+  const headingRef = React27.useRef(null);
+  const loginButtonRef = React27.useRef(null);
+  const lastHandoffConfirmRef = React27.useRef(null);
   if (handoffConfirmState) lastHandoffConfirmRef.current = handoffConfirmState;
-  const searchInputRef = React26.useRef(null);
-  const filterPopoverRef = React26.useRef(null);
-  const filterTriggerRef = React26.useRef(null);
-  const filterMenuRef = React26.useRef(null);
+  const searchInputRef = React27.useRef(null);
+  const filterPopoverRef = React27.useRef(null);
+  const filterTriggerRef = React27.useRef(null);
+  const filterMenuRef = React27.useRef(null);
   const { style: filterPopoverStyle, placement: filterPopoverPlacement } = useFixedPopoverStyle(
     filterMenuOpen,
     filterTriggerRef,
@@ -20163,27 +20217,27 @@ function App({
       popoverRef: filterMenuRef
     }
   );
-  const loadingMoreRef = React26.useRef(false);
-  const messagesRef = React26.useRef(messages);
+  const loadingMoreRef = React27.useRef(false);
+  const messagesRef = React27.useRef(messages);
   messagesRef.current = messages;
-  const prevAuthState = React26.useRef(null);
-  const composeDraftRef = React26.useRef(null);
-  const filterMountedRef = React26.useRef(false);
-  React26.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
-  React26.useEffect(() => {
+  const prevAuthState = React27.useRef(null);
+  const composeDraftRef = React27.useRef(null);
+  const filterMountedRef = React27.useRef(false);
+  React27.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React27.useEffect(() => {
     void store.refreshBootstrap();
   }, [store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (activeTab !== "today" && highlightedCommitmentId !== null) {
       setHighlightedCommitmentId(null);
     }
   }, [activeTab, highlightedCommitmentId]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!highlightedCommitmentId) return void 0;
     const timer = window.setTimeout(() => setHighlightedCommitmentId(null), 6e3);
     return () => window.clearTimeout(timer);
   }, [highlightedCommitmentId]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!snap.statusMessage) return void 0;
     if (snap.globalToastMounted && snap.toastItem) return void 0;
     const delayMs = snap.toastItem?.expiresAt ? Math.max(1e3, snap.toastItem.expiresAt - Date.now()) : 3500;
@@ -20197,7 +20251,7 @@ function App({
   const currentAccountId = access.accountId;
   const rawAccountId = snap.bootstrap?.account?.accountId ?? null;
   const rawAuthEmail = (snap.bootstrap?.auth?.email ?? snap.bootstrap?.account?.email ?? "").trim().toLowerCase() || null;
-  const composeOwnerRef = React26.useRef(null);
+  const composeOwnerRef = React27.useRef(null);
   if (!composeDraft) {
     composeOwnerRef.current = null;
   } else if (!composeOwnerRef.current) {
@@ -20207,11 +20261,11 @@ function App({
     composeOwnerRef.current && (composeOwnerRef.current.accountId && rawAccountId && composeOwnerRef.current.accountId !== rawAccountId || composeOwnerRef.current.email && rawAuthEmail && composeOwnerRef.current.email !== rawAuthEmail)
   );
   const draftMustWipe = snap.iamDenied || isHardUnavailable || draftOwnerSwitched || auth?.state === "needs-login" && auth.reason === "initial" && !isLocalReadOnly;
-  const canBrowseLocalRef = React26.useRef(canBrowseLocal);
+  const canBrowseLocalRef = React27.useRef(canBrowseLocal);
   canBrowseLocalRef.current = canBrowseLocal;
-  const selectedIdRef = React26.useRef(selectedId);
+  const selectedIdRef = React27.useRef(selectedId);
   selectedIdRef.current = selectedId;
-  const prevConnectedRef = React26.useRef(isConnected);
+  const prevConnectedRef = React27.useRef(isConnected);
   const isExpired = !snap.iamDenied && auth?.state === "needs-login" && auth.reason === "session-expired";
   const isReachabilityOffline = snap.offline || snap.bootstrap?.reachability?.reachable === false;
   const effectiveTab = isConnected ? activeTab : "mail";
@@ -20219,7 +20273,7 @@ function App({
   const supportsAttachmentDownload = snap.bootstrap?.capabilities?.supportsAttachmentDownload === true;
   const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
-  const trustedImageSenders = React26.useMemo(
+  const trustedImageSenders = React27.useMemo(
     () => Array.isArray(snap.bootstrap?.settings?.trustedImageSenders) ? snap.bootstrap.settings.trustedImageSenders : [],
     [snap.bootstrap?.settings?.trustedImageSenders]
   );
@@ -20236,13 +20290,13 @@ function App({
   const hasPrevMessage = selectedIndex > 0;
   const hasNextMessage = selectedIndex >= 0 && selectedIndex < messages.length - 1;
   useAuthorizingPolling(auth?.state, store);
-  const sessionJobIdsRef = React26.useRef(/* @__PURE__ */ new Set());
-  const pendingTrackReceiptsRef = React26.useRef(/* @__PURE__ */ new Map());
-  const jobsRef = React26.useRef(jobs);
+  const sessionJobIdsRef = React27.useRef(/* @__PURE__ */ new Set());
+  const pendingTrackReceiptsRef = React27.useRef(/* @__PURE__ */ new Map());
+  const jobsRef = React27.useRef(jobs);
   jobsRef.current = jobs;
-  const prevAccountIdRef = React26.useRef(null);
-  const loadedAccountIdRef = React26.useRef(null);
-  React26.useEffect(() => {
+  const prevAccountIdRef = React27.useRef(null);
+  const loadedAccountIdRef = React27.useRef(null);
+  React27.useEffect(() => {
     const prevAcct = prevAccountIdRef.current;
     const switchedAccount = prevAcct !== null && currentAccountId !== null && prevAcct !== currentAccountId;
     prevAccountIdRef.current = currentAccountId;
@@ -20286,7 +20340,7 @@ function App({
       clearRecentGlobalSearches();
     }
   }, [auth?.reason, canBrowseLocal, currentAccountId, draftMustWipe, isLocalReadOnly, snap.iamDenied]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     const nextState = auth?.state ?? null;
     if (prevAuthState.current === "authorizing" && nextState === "connected") {
       store.announce("\u4F01\u4E1A\u90AE\u7BB1\u5DF2\u8FDE\u63A5");
@@ -20297,19 +20351,19 @@ function App({
     }
     prevAuthState.current = nextState;
   }, [auth?.reason, auth?.state, store]);
-  const activeFolderIdRef = React26.useRef(activeFolderId);
+  const activeFolderIdRef = React27.useRef(activeFolderId);
   activeFolderIdRef.current = activeFolderId;
-  const foldersRef = React26.useRef(folders);
+  const foldersRef = React27.useRef(folders);
   foldersRef.current = folders;
-  const nextCursorRef = React26.useRef(null);
-  const listReqIdRef = React26.useRef(0);
-  const detailReqIdRef = React26.useRef(0);
-  const readStateSeqRef = React26.useRef(/* @__PURE__ */ new Map());
-  const creatingDraftRef = React26.useRef(false);
-  const syncingRef = React26.useRef(false);
-  const autoSyncRef = React26.useRef(false);
-  const draftsSeqRef = React26.useRef(0);
-  React26.useEffect(() => {
+  const nextCursorRef = React27.useRef(null);
+  const listReqIdRef = React27.useRef(0);
+  const detailReqIdRef = React27.useRef(0);
+  const readStateSeqRef = React27.useRef(/* @__PURE__ */ new Map());
+  const creatingDraftRef = React27.useRef(false);
+  const syncingRef = React27.useRef(false);
+  const autoSyncRef = React27.useRef(false);
+  const draftsSeqRef = React27.useRef(0);
+  React27.useEffect(() => {
     const trimmed = searchInput.trim();
     if (trimmed === "") {
       setDebouncedQuery("");
@@ -20318,17 +20372,17 @@ function App({
     const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 200);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
-  const queryRef = React26.useRef(debouncedQuery);
+  const queryRef = React27.useRef(debouncedQuery);
   queryRef.current = debouncedQuery;
-  const unreadOnlyRef = React26.useRef(unreadOnly);
+  const unreadOnlyRef = React27.useRef(unreadOnly);
   unreadOnlyRef.current = unreadOnly;
-  const hasAttachmentOnlyRef = React26.useRef(hasAttachmentOnly);
+  const hasAttachmentOnlyRef = React27.useRef(hasAttachmentOnly);
   hasAttachmentOnlyRef.current = hasAttachmentOnly;
-  const priorityFilterRef = React26.useRef(priorityFilter);
+  const priorityFilterRef = React27.useRef(priorityFilter);
   priorityFilterRef.current = priorityFilter;
-  const triageFilterRef = React26.useRef(triageFilter);
+  const triageFilterRef = React27.useRef(triageFilter);
   triageFilterRef.current = triageFilter;
-  const loadFolderMessages = React26.useCallback(async (folderId, cursor = null, append = false, limit = 50) => {
+  const loadFolderMessages = React27.useCallback(async (folderId, cursor = null, append = false, limit = 50) => {
     const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
     if (!append) setLoadingList(true);
     try {
@@ -20374,7 +20428,7 @@ function App({
       }
     }
   }, [store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!filterMountedRef.current) {
       filterMountedRef.current = true;
       return;
@@ -20385,7 +20439,7 @@ function App({
     setNextCursor(null);
     void loadFolderMessages(activeFolderIdRef.current);
   }, [debouncedQuery, hasAttachmentOnly, loadFolderMessages, priorityFilter, triageFilter, unreadOnly]);
-  const mergeActiveJobsFromServer = React26.useCallback((serverItems, { resolvedJobId } = {}) => {
+  const mergeActiveJobsFromServer = React27.useCallback((serverItems, { resolvedJobId } = {}) => {
     const filteredServer = serverItems.filter((j) => isServerActiveJob(j) && j.id !== resolvedJobId);
     for (const item of filteredServer) {
       if (NON_TERMINAL_JOB_STATES.has(item.state)) {
@@ -20408,7 +20462,7 @@ function App({
       });
     }
   }, [store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!isConnected || !supportsRecall) {
       setUnverifiedRecalls([]);
       return void 0;
@@ -20423,7 +20477,7 @@ function App({
       cancelled = true;
     };
   }, [isConnected, store, supportsRecall, syncVersion]);
-  const refreshActiveJobs = React26.useCallback(async ({ resolvedJobId } = {}) => {
+  const refreshActiveJobs = React27.useCallback(async ({ resolvedJobId } = {}) => {
     if (!isConnected) return false;
     const jRes = await store.apiFetch("/send-jobs?activeOnly=1&limit=5");
     if (jRes.ok) {
@@ -20432,7 +20486,7 @@ function App({
     }
     return false;
   }, [isConnected, mergeActiveJobsFromServer, store]);
-  const loadMailbox = React26.useCallback(async (preserveLoaded = false) => {
+  const loadMailbox = React27.useCallback(async (preserveLoaded = false) => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch("/folders"),
       isConnected ? store.apiFetch("/send-jobs?activeOnly=1&limit=5") : Promise.resolve(null)
@@ -20456,7 +20510,7 @@ function App({
     store.announce("\u6587\u4EF6\u5939\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     return null;
   }, [isConnected, loadFolderMessages, mergeActiveJobsFromServer, store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!canBrowseLocal) {
       autoSyncRef.current = false;
       loadedAccountIdRef.current = null;
@@ -20504,7 +20558,7 @@ function App({
       cancelled = true;
     };
   }, [canBrowseLocal, currentAccountId, isConnected, loadMailbox, store]);
-  const toggleReadState = React26.useCallback(async (id, nextIsRead, silent = false) => {
+  const toggleReadState = React27.useCallback(async (id, nextIsRead, silent = false) => {
     if (!supportsReadState || !isConnected) return;
     const seq = (readStateSeqRef.current.get(id) ?? 0) + 1;
     readStateSeqRef.current.set(id, seq);
@@ -20528,10 +20582,10 @@ function App({
       if (!silent && readStateSeqRef.current.get(id) === seq) setTogglingRead(false);
     }
   }, [isConnected, store, supportsReadState]);
-  const handleAttachmentsUpdated = React26.useCallback((msgId, nextAttachments) => {
+  const handleAttachmentsUpdated = React27.useCallback((msgId, nextAttachments) => {
     setDetail((prev) => prev && prev.id === msgId ? { ...prev, attachments: nextAttachments } : prev);
   }, []);
-  const openMessage = React26.useCallback(async (id) => {
+  const openMessage = React27.useCallback(async (id) => {
     const reqId = ++detailReqIdRef.current;
     setSelectedId(id);
     setMobileView("reader");
@@ -20567,14 +20621,14 @@ function App({
       if (reqId === detailReqIdRef.current) setLoadingDetail(false);
     }
   }, [isConnected, store, supportsReadState, toggleReadState]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     const wasConnected = prevConnectedRef.current;
     prevConnectedRef.current = isConnected;
     if (!wasConnected && isConnected && selectedIdRef.current && loadedAccountIdRef.current === currentAccountId) {
       void openMessage(selectedIdRef.current);
     }
   }, [currentAccountId, isConnected, openMessage]);
-  const clearFilters = React26.useCallback(() => {
+  const clearFilters = React27.useCallback(() => {
     setSearchInput("");
     setDebouncedQuery("");
     setUnreadOnly(false);
@@ -20582,19 +20636,19 @@ function App({
     setPriorityFilter("");
     setTriageFilter("");
   }, []);
-  const clearFacetFilters = React26.useCallback(() => {
+  const clearFacetFilters = React27.useCallback(() => {
     setUnreadOnly(false);
     setHasAttachmentOnly(false);
     setPriorityFilter("");
     setTriageFilter("");
   }, []);
-  React26.useEffect(() => () => {
+  React27.useEffect(() => () => {
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
-  const handleToggleBatchId = React26.useCallback((id) => {
+  const handleToggleBatchId = React27.useCallback((id) => {
     setSelectedBatchIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id].slice(0, 50));
   }, []);
-  const handleSelectAllPage = React26.useCallback(() => {
+  const handleSelectAllPage = React27.useCallback(() => {
     const pageIds = messagesRef.current.map((item) => item.id).slice(0, 50);
     if (pageIds.length === 0) return;
     const prevSet = new Set(selectedBatchIdsRef.current);
@@ -20604,7 +20658,7 @@ function App({
     setSelectedBatchIds(next);
     store.announce(allSelected ? "\u5DF2\u53D6\u6D88\u672C\u9875\u5168\u9009" : `\u5DF2\u5168\u9009\u672C\u9875 ${pageIds.length} \u5C01\u90AE\u4EF6`);
   }, [store]);
-  const handleBatchAction = React26.useCallback(async (action) => {
+  const handleBatchAction = React27.useCallback(async (action) => {
     if (batchBusy || selectedBatchIds.length === 0) return;
     setBatchBusy(true);
     try {
@@ -20643,7 +20697,7 @@ function App({
       setBatchBusy(false);
     }
   }, [batchBusy, loadFolderMessages, selectedBatchIds, store]);
-  const handleUpdateTriage = React26.useCallback(async (message, nextState) => {
+  const handleUpdateTriage = React27.useCallback(async (message, nextState) => {
     setTriageBusy(true);
     try {
       const body = nextState === "snoozed" ? { state: nextState, snoozeUntil: new Date(Date.now() + 36e5 * 4).toISOString() } : { state: nextState };
@@ -20699,7 +20753,7 @@ function App({
       setTriageBusy(false);
     }
   }, [store]);
-  const handleUndoTriage = React26.useCallback(async (message) => {
+  const handleUndoTriage = React27.useCallback(async (message) => {
     setTriageBusy(true);
     try {
       const res = await store.apiFetch(`/messages/${encodeURIComponent(message.id)}/triage/undo`, {
@@ -20723,7 +20777,7 @@ function App({
       setTriageBusy(false);
     }
   }, [store]);
-  const handleHandoffToChat = React26.useCallback(async (message, confirmDlp = false, forceNewSession = false) => {
+  const handleHandoffToChat = React27.useCallback(async (message, confirmDlp = false, forceNewSession = false) => {
     setHandoffBusy(true);
     try {
       const res = await store.apiFetch(`/messages/${encodeURIComponent(message.id)}/handoff-draft`, {
@@ -20763,7 +20817,7 @@ function App({
       setHandoffBusy(false);
     }
   }, [store]);
-  const openMessageFromOtherView = React26.useCallback((folderId, messageId) => {
+  const openMessageFromOtherView = React27.useCallback((folderId, messageId) => {
     setActiveTab("mail");
     setBriefingOpen(false);
     if (folderId && folderId !== activeFolderIdRef.current) {
@@ -20773,7 +20827,7 @@ function App({
     }
     void openMessage(messageId);
   }, [loadFolderMessages, openMessage]);
-  const handleSync = React26.useCallback(async (silent = false) => {
+  const handleSync = React27.useCallback(async (silent = false) => {
     if (syncingRef.current || !isConnected) return;
     syncingRef.current = true;
     store.setSyncInFlight?.(true);
@@ -20822,7 +20876,7 @@ function App({
     }
   }, [isConnected, loadMailbox, store]);
   const syncIntervalSec = snap.bootstrap?.settings?.syncIntervalSec ?? 60;
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!isConnected || !panelActive) return void 0;
     const clampedSec = Math.min(3600, Math.max(15, Number.isFinite(syncIntervalSec) ? syncIntervalSec : 60));
     const timer = window.setInterval(() => {
@@ -20832,7 +20886,7 @@ function App({
     }, clampedSec * 1e3);
     return () => window.clearInterval(timer);
   }, [handleSync, isConnected, panelActive, syncIntervalSec]);
-  const openDraftById = React26.useCallback(async (draftId) => {
+  const openDraftById = React27.useCallback(async (draftId) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return false;
@@ -20853,7 +20907,7 @@ function App({
     setComposeDraft(res.data);
     return true;
   }, [store]);
-  const openDraftFor = React26.useCallback(async (kind, sourceMessageId) => {
+  const openDraftFor = React27.useCallback(async (kind, sourceMessageId) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return;
@@ -20907,7 +20961,7 @@ function App({
       creatingDraftRef.current = false;
     }
   }, [store]);
-  const refreshDrafts = React26.useCallback(async () => {
+  const refreshDrafts = React27.useCallback(async () => {
     if (!isConnected) {
       setDrafts([]);
       setDraftsError("");
@@ -20929,7 +20983,7 @@ function App({
     }
     setLoadingDrafts(false);
   }, [isConnected, store]);
-  const discardDraftFromPanel = React26.useCallback(async (draft) => {
+  const discardDraftFromPanel = React27.useCallback(async (draft) => {
     if (discardingDraftId) return;
     setDiscardingDraftId(draft.draftId);
     try {
@@ -20947,7 +21001,7 @@ function App({
       setDiscardingDraftId(null);
     }
   }, [discardingDraftId, refreshDrafts, store]);
-  const syncSentFolderSilently = React26.useCallback(async (switchToSent = false) => {
+  const syncSentFolderSilently = React27.useCallback(async (switchToSent = false) => {
     const sentFolder = folders.find((f) => f.role === "sent");
     if (switchToSent && sentFolder) {
       detailReqIdRef.current += 1;
@@ -20974,11 +21028,11 @@ function App({
       syncingRef.current = false;
     }
   }, [folders, isConnected, loadFolderMessages, store]);
-  const showDrafts = React26.useCallback(() => {
+  const showDrafts = React27.useCallback(() => {
     setDraftsOpen(true);
     void refreshDrafts();
   }, [refreshDrafts]);
-  const changeFolder = React26.useCallback((nextId) => {
+  const changeFolder = React27.useCallback((nextId) => {
     if (nextId === activeFolderIdRef.current) return;
     detailReqIdRef.current += 1;
     activeFolderIdRef.current = nextId;
@@ -20999,7 +21053,7 @@ function App({
     setNextCursor(null);
     void loadFolderMessages(nextId);
   }, [loadFolderMessages]);
-  const loadMoreMessages = React26.useCallback(async () => {
+  const loadMoreMessages = React27.useCallback(async () => {
     if (loadingMoreRef.current || !canBrowseLocal) return;
     const folderId = activeFolderIdRef.current;
     if (!folderId) return;
@@ -21045,7 +21099,7 @@ function App({
       setLoadingMore(false);
     }
   }, [canBrowseLocal, isConnected, loadFolderMessages, store]);
-  const handleTrustImageSender = React26.useCallback(async (senderEmail) => {
+  const handleTrustImageSender = React27.useCallback(async (senderEmail) => {
     const clean = senderEmail.trim().toLowerCase();
     if (!clean) return;
     const current = Array.isArray(snap.bootstrap?.settings?.trustedImageSenders) ? snap.bootstrap.settings.trustedImageSenders : [];
@@ -21061,7 +21115,7 @@ function App({
       store.announce("\u4FDD\u5B58\u4FE1\u4EFB\u53D1\u4EF6\u4EBA\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     }
   }, [snap.bootstrap?.settings?.trustedImageSenders, store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!filterMenuOpen) return void 0;
     const onPointerDown = (event) => {
       if (!filterPopoverRef.current?.contains(event.target)) {
@@ -21082,7 +21136,7 @@ function App({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [filterMenuOpen]);
-  const handleCreateTodoFromMessage = React26.useCallback(async (msg) => {
+  const handleCreateTodoFromMessage = React27.useCallback(async (msg) => {
     const res = await store.apiFetch("/todos", {
       method: "POST",
       body: JSON.stringify({
@@ -21095,15 +21149,15 @@ function App({
     if (res.ok) setSyncVersion((v) => v + 1);
     store.announce(res.ok ? "\u5DF2\u8F6C\u4E3A\u90AE\u4EF6\u5F85\u529E" : "\u8F6C\u4E3A\u5F85\u529E\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
   }, [store]);
-  const handleCreateKnowledgeFromMessage = React26.useCallback(async (msg) => {
+  const handleCreateKnowledgeFromMessage = React27.useCallback(async (msg) => {
     const res = await store.apiFetch("/knowledge/from-message", {
       method: "POST",
       body: JSON.stringify({ messageId: msg.id, kind: "summary" })
     });
     store.announce(res.ok ? "\u5DF2\u751F\u6210\u77E5\u8BC6\u5361\u7247\u8349\u7A3F\uFF08\u786E\u8BA4\u540E\u8FDB\u5165\u68C0\u7D22\uFF09" : "\u6C89\u6DC0\u77E5\u8BC6\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
   }, [store]);
-  const handleSnoozeWithPresetRef = React26.useRef(null);
-  const handleHandoffCurrentToChat = React26.useCallback(async (msg, confirmDlp = false, intent, targetSessionId) => {
+  const handleSnoozeWithPresetRef = React27.useRef(null);
+  const handleHandoffCurrentToChat = React27.useCallback(async (msg, confirmDlp = false, intent, targetSessionId) => {
     setHandoffBusy(true);
     try {
       const res = await store.apiFetch(`/messages/${encodeURIComponent(msg.id)}/handoff-draft`, {
@@ -21185,7 +21239,7 @@ function App({
       setHandoffBusy(false);
     }
   }, [store]);
-  const handleContextMenuAction = React26.useCallback(async (actionId, item) => {
+  const handleContextMenuAction = React27.useCallback(async (actionId, item) => {
     if (!isConnected) {
       store.announce("\u5F53\u524D\u4E3A\u672C\u673A\u53EA\u8BFB\u6A21\u5F0F\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u90AE\u7BB1\u540E\u53EF\u64CD\u4F5C");
       return;
@@ -21267,13 +21321,13 @@ function App({
       await handleHandoffCurrentToChat(msg, false, intent, store.getActiveSessionId?.() ?? null);
     }
   }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffCurrentToChat, handleHandoffToChat, handleUpdateTriage, isConnected, openMessage, store, toggleReadState]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     const dispatch = (actionId, item) => {
       void handleContextMenuAction(actionId, item);
     };
     return store.registerContextMenuDispatcher?.(dispatch);
   }, [handleContextMenuAction, store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!canBrowseLocal || !detail?.id || detail.spamState !== "clean") {
       setBriefingInsight(null);
       setEntityShelf({ entities: [], truncated: false, senderDomain: null, peers: { dop: false, gitee: false } });
@@ -21294,7 +21348,7 @@ function App({
       cancelled = true;
     };
   }, [canBrowseLocal, detail?.id, detail?.spamState, store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!isConnected || !detail?.id || detail.spamState !== "clean") {
       setLinkedOpenTodos([]);
       return void 0;
@@ -21317,7 +21371,7 @@ function App({
       cancelled = true;
     };
   }, [isConnected, detail?.id, detail?.spamState, store, syncVersion]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!isConnected || !detail?.id || detail.spamState !== "clean" || typeof store.getMessageSessionLink !== "function") {
       setHasLinkedSession(false);
       return void 0;
@@ -21333,7 +21387,7 @@ function App({
       cancelled = true;
     };
   }, [isConnected, detail?.id, detail?.spamState, snap.embeddedChat?.sessionId, store]);
-  const handleConfirmLinkedTodos = React26.useCallback(async (msg, selectedTodos, markMailDone) => {
+  const handleConfirmLinkedTodos = React27.useCallback(async (msg, selectedTodos, markMailDone) => {
     let doneCount = 0;
     let failCount = 0;
     const completedIds = /* @__PURE__ */ new Set();
@@ -21367,7 +21421,7 @@ function App({
     store.announce(markMailDone ? `\u5DF2\u5B8C\u6210 ${doneCount} \u9879\u5173\u8054\u5F85\u529E\u5E76\u6807\u4E3A\u5DF2\u5904\u7406` : `\u5DF2\u5B8C\u6210 ${doneCount} \u9879\u5173\u8054\u5F85\u529E`);
     return true;
   }, [handleUpdateTriage, store]);
-  const createAutoTrackedCommitment = React26.useCallback(async (jobId) => {
+  const createAutoTrackedCommitment = React27.useCallback(async (jobId) => {
     const entry = pendingTrackReceiptsRef.current.get(jobId);
     if (!entry) return;
     pendingTrackReceiptsRef.current.delete(jobId);
@@ -21398,14 +21452,14 @@ function App({
     }
   }, [store]);
   const nonTerminalJobIds = jobs.filter((j) => NON_TERMINAL_JOB_STATES.has(j.state)).map((j) => j.id).join(",");
-  const prevJobStateByIdRef = React26.useRef(/* @__PURE__ */ new Map());
-  React26.useEffect(() => {
+  const prevJobStateByIdRef = React27.useRef(/* @__PURE__ */ new Map());
+  React27.useEffect(() => {
     const prevMap = prevJobStateByIdRef.current;
     for (const job of jobs) {
       prevMap.set(job.id, job.state);
     }
   }, [jobs]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!nonTerminalJobIds || isLocalReadOnly || !snap.globalToastMounted || reconcileDrawerOpen) return void 0;
     let disposed = false;
     let polling = false;
@@ -21448,7 +21502,7 @@ function App({
       window.clearInterval(timer);
     };
   }, [createAutoTrackedCommitment, isLocalReadOnly, nonTerminalJobIds, reconcileDrawerOpen, snap.globalToastMounted, store, syncSentFolderSilently]);
-  const handleLookupEntity = React26.useCallback(async (entity) => {
+  const handleLookupEntity = React27.useCallback(async (entity) => {
     if (!detail?.id) return null;
     if (entity.kind === "dop_req") {
       const res2 = await store.apiFetch("/entities/dop/lookup", {
@@ -21463,7 +21517,7 @@ function App({
     });
     return res.ok ? res.data : null;
   }, [detail?.id, store]);
-  const handleInsertEntityFactDraft = React26.useCallback(async (msg, factText) => {
+  const handleInsertEntityFactDraft = React27.useCallback(async (msg, factText) => {
     if (composeDraftRef.current) {
       store.announce("\u8BF7\u5148\u4FDD\u5B58\u6216\u6536\u8D77\u5F53\u524D\u8349\u7A3F");
       return false;
@@ -21501,7 +21555,7 @@ function App({
       creatingDraftRef.current = false;
     }
   }, [openDraftById, store]);
-  const handleCreateCommitmentFromMessage = React26.useCallback(async (msg) => {
+  const handleCreateCommitmentFromMessage = React27.useCallback(async (msg) => {
     const res = await store.apiFetch("/commitments", {
       method: "POST",
       body: JSON.stringify({
@@ -21515,7 +21569,7 @@ function App({
       store.announce("\u521B\u5EFA\u56DE\u6267\u8FFD\u8E2A\u5931\u8D25\uFF0C\u8BF7\u786E\u8BA4\u90AE\u4EF6\u4E3A\u6B63\u5E38\u5DF2\u53D1\u90AE\u4EF6");
     }
   }, [store]);
-  const loadMoreUnreadMessages = React26.useCallback(async () => {
+  const loadMoreUnreadMessages = React27.useCallback(async () => {
     if (loadingMoreRef.current || !isConnected) return;
     const folderId = activeFolderIdRef.current;
     const currentFolder = foldersRef.current.find((f) => f.id === folderId);
@@ -21551,7 +21605,7 @@ function App({
       setLoadingMore(false);
     }
   }, [isConnected, loadFolderMessages, loadMoreMessages, store]);
-  const handleSnoozeWithPreset = React26.useCallback(async (msg, snoozeUntilIso) => {
+  const handleSnoozeWithPreset = React27.useCallback(async (msg, snoozeUntilIso) => {
     setTriageBusy(true);
     try {
       const res = await store.apiFetch(`/messages/${encodeURIComponent(msg.id)}/triage`, {
@@ -21602,7 +21656,7 @@ function App({
     }
   }, [store]);
   handleSnoozeWithPresetRef.current = handleSnoozeWithPreset;
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!canBrowseLocal || !snap.pendingNavigation) return;
     const nav = store.consumeNavigation?.() ?? null;
     if (!nav) return;
@@ -21657,11 +21711,11 @@ function App({
       openMessageFromOtherView(nav.folderId ?? "", nav.messageId);
     }
   }, [canBrowseLocal, isConnected, openDraftById, openDraftFor, openMessageFromOtherView, showDrafts, snap.pendingNavigation, store]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     setLightboxState(null);
     setRecallOpen(false);
   }, [detail?.id]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!panelActive || !canBrowseLocal) return void 0;
     const onSearchKey = (event) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -21675,7 +21729,7 @@ function App({
     window.addEventListener("keydown", onSearchKey);
     return () => window.removeEventListener("keydown", onSearchKey);
   }, [canBrowseLocal, panelActive]);
-  React26.useEffect(() => {
+  React27.useEffect(() => {
     if (!panelActive || !canBrowseLocal || composeDraft || draftsOpen || briefingOpen || globalSearchOpen || Boolean(handoffConfirmState) || Boolean(lightboxState) || recallOpen || filterMenuOpen) return;
     const onKeyDown = (event) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
@@ -22937,10 +22991,10 @@ function App({
 }
 
 // src/ui/ComposerCapsule.tsx
-var React27 = __toESM(require("react"), 1);
+var React28 = __toESM(require("react"), 1);
 function ComposerCapsule({ store }) {
-  const [snap, setSnap] = React27.useState(() => store.getSnapshot());
-  React27.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const [snap, setSnap] = React28.useState(() => store.getSnapshot());
+  React28.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   if (!snap.initialized || snap.iamDenied || snap.bootstrap === null || snap.bootstrap.legacyConflict?.detected === true) {
     return null;
   }
@@ -23033,46 +23087,34 @@ function ComposerCapsule({ store }) {
 }
 
 // src/ui/GlobalToast.tsx
-var React28 = __toESM(require("react"), 1);
+var React29 = __toESM(require("react"), 1);
 function GlobalToast({ store }) {
-  const [snap, setSnap] = React28.useState(() => store.getSnapshot());
-  const [now, setNow] = React28.useState(() => Date.now());
-  const [cancellingJobId, setCancellingJobId] = React28.useState(null);
-  const refreshedJobRef = React28.useRef(null);
-  const toastRef = React28.useRef(null);
-  const lastMessageRef = React28.useRef("");
-  React28.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
-  React28.useEffect(() => {
+  const [snap, setSnap] = React29.useState(() => store.getSnapshot());
+  const [now, setNow] = React29.useState(() => Date.now());
+  const [cancellingJobId, setCancellingJobId] = React29.useState(null);
+  const refreshedJobRef = React29.useRef(null);
+  const toastRef = React29.useRef(null);
+  const lastMessageRef = React29.useRef("");
+  React29.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React29.useEffect(() => {
     store.setGlobalToastMounted?.(true);
     return () => {
       store.setGlobalToastMounted?.(false);
     };
   }, [store]);
   const relayJob = !snap.iamDenied && !snap.offline && snap.relayBanner?.kind === "job" && snap.relayBanner.state === "pending_undo" ? snap.relayBanner : null;
-  const cancelMs = relayJob?.cancelBefore ? Date.parse(relayJob.cancelBefore) : NaN;
   const totalUndoMs = Math.max(1e3, Number(relayJob?.undoWindowMs ?? 4500) || 4500);
-  const isUndoCountdownActive = Boolean(relayJob && Number.isFinite(cancelMs) && now < cancelMs);
+  const handleRelayExpire = React29.useCallback(() => {
+    if (!relayJob || refreshedJobRef.current === relayJob.id) return;
+    refreshedJobRef.current = relayJob.id;
+    void store.refreshBootstrap();
+  }, [relayJob, store]);
+  const {
+    isActive: isUndoCountdownActive,
+    remainingMs: relayRemainMs
+  } = useUndoCountdown(relayJob?.cancelBefore, Boolean(relayJob), { onExpire: handleRelayExpire });
   const toastItem = snap.toastItem ?? null;
-  React28.useEffect(() => {
-    if (!relayJob || !Number.isFinite(cancelMs)) return void 0;
-    const initNow = Date.now();
-    setNow(initNow);
-    if (initNow >= cancelMs) return void 0;
-    const timer = window.setInterval(() => {
-      const curr = Date.now();
-      setNow(curr);
-      if (curr >= cancelMs) window.clearInterval(timer);
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [relayJob?.id, cancelMs]);
-  React28.useEffect(() => {
-    if (!relayJob || !Number.isFinite(cancelMs)) return;
-    if (now >= cancelMs && refreshedJobRef.current !== relayJob.id) {
-      refreshedJobRef.current = relayJob.id;
-      void store.refreshBootstrap();
-    }
-  }, [now, cancelMs, relayJob, store]);
-  React28.useEffect(() => {
+  React29.useEffect(() => {
     if (toastItem?.kind === "undo" && typeof toastItem.expiresAt === "number") {
       const tick = () => setNow(Date.now());
       tick();
@@ -23081,7 +23123,7 @@ function GlobalToast({ store }) {
     }
     return void 0;
   }, [toastItem?.id, toastItem?.kind, toastItem?.expiresAt]);
-  React28.useEffect(() => {
+  React29.useEffect(() => {
     if (!snap.statusMessage && !toastItem) return void 0;
     const expiresAt = toastItem?.expiresAt;
     const delay = typeof expiresAt === "number" ? Math.max(100, expiresAt - Date.now()) : toastItem?.kind === "undo" ? 15e3 : 3500;
@@ -23129,7 +23171,7 @@ function GlobalToast({ store }) {
   });
   if (!presence.mounted) return null;
   if (isUndoCountdownActive && relayJob) {
-    const remainMs = Math.max(0, cancelMs - now);
+    const remainMs = relayRemainMs;
     const effectiveTotalMs = Math.max(totalUndoMs, remainMs);
     const remainSec = (remainMs / 1e3).toFixed(1);
     const totalSec = (effectiveTotalMs / 1e3).toFixed(1);
@@ -23223,7 +23265,7 @@ function GlobalToast({ store }) {
 }
 
 // src/ui/MailAuthOnboardingCard.tsx
-var React29 = __toESM(require("react"), 1);
+var React30 = __toESM(require("react"), 1);
 function MailAuthOnboardingCard({
   store,
   meta = null,
@@ -23232,17 +23274,17 @@ function MailAuthOnboardingCard({
   originalQuery,
   onConnectedContinue
 }) {
-  const [snap, setSnap] = React29.useState(() => store.getSnapshot());
-  const [submitting, setSubmitting] = React29.useState(false);
-  const [handoffNotice, setHandoffNotice] = React29.useState("");
-  const mountedRef = React29.useRef(true);
-  React29.useEffect(() => {
+  const [snap, setSnap] = React30.useState(() => store.getSnapshot());
+  const [submitting, setSubmitting] = React30.useState(false);
+  const [handoffNotice, setHandoffNotice] = React30.useState("");
+  const mountedRef = React30.useRef(true);
+  React30.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
-  React29.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React30.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const liveAuth = snap.bootstrap?.auth ?? null;
   const authState = liveAuth?.state ?? (meta?.code === "MAIL_AUTHORIZING" ? "authorizing" : meta?.code === "MAIL_UNAVAILABLE" || meta?.canStartAuth === false ? "unavailable" : "needs-login");
   const authReason = liveAuth?.reason ?? meta?.reason ?? "initial";
@@ -23398,7 +23440,7 @@ function MailAuthOnboardingCard({
 }
 
 // src/ui/MailActionCardBody.tsx
-var React30 = __toESM(require("react"), 1);
+var React31 = __toESM(require("react"), 1);
 var MAIL_CREATE_TODO_ACTION = "forge-mail.create-todo";
 var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
 var PRIORITIES = /* @__PURE__ */ new Set(["high", "normal", "low"]);
@@ -23507,11 +23549,11 @@ function MailActionCardBody({
   act,
   store
 }) {
-  const details = React30.useMemo(() => parseClientDetails(proposal?.details), [proposal?.details]);
-  const [pendingVerb, setPendingVerb] = React30.useState(null);
-  const [errorText, setErrorText] = React30.useState("");
-  const [snap, setSnap] = React30.useState(() => typeof store?.getSnapshot === "function" ? store.getSnapshot() : null);
-  React30.useEffect(() => {
+  const details = React31.useMemo(() => parseClientDetails(proposal?.details), [proposal?.details]);
+  const [pendingVerb, setPendingVerb] = React31.useState(null);
+  const [errorText, setErrorText] = React31.useState("");
+  const [snap, setSnap] = React31.useState(() => typeof store?.getSnapshot === "function" ? store.getSnapshot() : null);
+  React31.useEffect(() => {
     if (typeof store?.getSnapshot !== "function" || typeof store?.subscribe !== "function") {
       setSnap(null);
       return void 0;
@@ -23667,7 +23709,7 @@ function MailActionCardBody({
 }
 
 // src/ui/MailChatCards.tsx
-var React31 = __toESM(require("react"), 1);
+var React32 = __toESM(require("react"), 1);
 var MAIL_TOOL_NAME_SET = new Set(Array.isArray(tool_names_default) ? tool_names_default : []);
 var MAIL_AUTH_TURN_KEY = "forge-mail-auth";
 var CARD_KIND_LABEL = {
@@ -23804,16 +23846,9 @@ function normalizeSignalsForDisplay(raw) {
     { key: "gap_count", label: "\u5F85\u8865\u4FE1\u606F", count: Number(obj.gap_count ?? 0) }
   ].filter((item) => item.count > 0);
 }
-function formatCardByteSize(bytes) {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  if (n < 1024) return `${Math.round(n)} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
 function MailBriefingCard({ store, meta, sessionId }) {
-  const [snap, setSnap] = React31.useState(() => store.getSnapshot());
-  React31.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const [snap, setSnap] = React32.useState(() => store.getSnapshot());
+  React32.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const { isConnected } = resolveMailAccess(snap);
   const topActions = Array.isArray(meta.topActions) ? meta.topActions : [];
   const signals = normalizeSignalsForDisplay(meta.signals);
@@ -23822,10 +23857,10 @@ function MailBriefingCard({ store, meta, sessionId }) {
   const promotedRisks = Array.isArray(meta.promotedRisks) ? meta.promotedRisks.filter((v) => typeof v === "string" && v.trim() !== "").slice(0, 2) : [];
   const reportDate = typeof meta.reportDate === "string" && meta.reportDate ? meta.reportDate : "";
   const batchSeq = Number(meta.batchSeq ?? 0);
-  const [confirmingId, setConfirmingId] = React31.useState(null);
-  const [busyId, setBusyId] = React31.useState(null);
-  const [convertedIds, setConvertedIds] = React31.useState(() => /* @__PURE__ */ new Set());
-  const [note, setNote] = React31.useState("");
+  const [confirmingId, setConfirmingId] = React32.useState(null);
+  const [busyId, setBusyId] = React32.useState(null);
+  const [convertedIds, setConvertedIds] = React32.useState(() => /* @__PURE__ */ new Set());
+  const [note, setNote] = React32.useState("");
   const handleConfirmTodo = async (act) => {
     const messageId = String(act.messageId ?? "");
     if (!messageId || busyId) return;
@@ -23975,8 +24010,8 @@ function formatEntityLookupFact(data) {
   return parts.length > 0 ? parts.join(" \xB7 ") : "\u5DF2\u67E5\u5230\u5173\u8054\u8BB0\u5F55\uFF08\u53EA\u8BFB\uFF09\u3002";
 }
 function MailContextCard({ store, meta, sessionId }) {
-  const [snap, setSnap] = React31.useState(() => store.getSnapshot());
-  React31.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const [snap, setSnap] = React32.useState(() => store.getSnapshot());
+  React32.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const { isConnected } = resolveMailAccess(snap);
   const messageId = typeof meta.messageId === "string" ? meta.messageId : "";
   const folderId = typeof meta.folderId === "string" ? meta.folderId : void 0;
@@ -23985,11 +24020,11 @@ function MailContextCard({ store, meta, sessionId }) {
   const entities = Array.isArray(meta.entities) ? meta.entities : [];
   const peers = meta.peers && typeof meta.peers === "object" ? meta.peers : {};
   const visibleEntities = entities.filter((ent) => ent.kind === "dop_req" ? peers.dop === true : ent.kind === "gitee_ref" ? peers.gitee === true : false);
-  const [savingDraft, setSavingDraft] = React31.useState(false);
-  const [savedDraft, setSavedDraft] = React31.useState(false);
-  const [lookupBusyKey, setLookupBusyKey] = React31.useState(null);
-  const [lookupFacts, setLookupFacts] = React31.useState({});
-  const [note, setNote] = React31.useState("");
+  const [savingDraft, setSavingDraft] = React32.useState(false);
+  const [savedDraft, setSavedDraft] = React32.useState(false);
+  const [lookupBusyKey, setLookupBusyKey] = React32.useState(null);
+  const [lookupFacts, setLookupFacts] = React32.useState({});
+  const [note, setNote] = React32.useState("");
   const handleSaveKnowledgeDraft = async () => {
     if (!messageId || savingDraft || savedDraft) return;
     setSavingDraft(true);
@@ -24081,7 +24116,7 @@ function MailContextCard({ store, meta, sessionId }) {
     ] }),
     briefingInsight?.summary || briefingInsight?.risk ? /* @__PURE__ */ jsx("p", { className: "fmail-chat-card-meta", children: briefingInsight.summary || briefingInsight.risk }) : null,
     attachments.length > 0 ? /* @__PURE__ */ jsx("div", { className: "fmail-chat-card-actions", "aria-label": "\u90AE\u4EF6\u9644\u4EF6\u5217\u8868", children: attachments.slice(0, 4).map((att, idx) => {
-      const sizeLabel = formatCardByteSize(att.sizeBytes);
+      const sizeLabel = formatByteSize(att.sizeBytes);
       return /* @__PURE__ */ jsxs("span", { className: "fmail-auth-pill fmail-wb-card-title-row", children: [
         /* @__PURE__ */ jsx(IconPaperclip, { size: 11 }),
         /* @__PURE__ */ jsxs("span", { children: [
@@ -24120,7 +24155,7 @@ function MailContextCard({ store, meta, sessionId }) {
   ] });
 }
 function MailDlpConfirmBody({ store, meta }) {
-  const [dismissed, setDismissed] = React31.useState(false);
+  const [dismissed, setDismissed] = React32.useState(false);
   const messageId = typeof meta.messageId === "string" ? meta.messageId : "";
   const folderId = typeof meta.folderId === "string" ? meta.folderId : void 0;
   const subject = typeof meta.subject === "string" && meta.subject.trim() ? meta.subject.trim() : "";
@@ -24714,7 +24749,7 @@ function MailToolViewCard({ store, block, phase = "result", showLoginButton = tr
 }
 
 // src/ui/MailAssistantActions.tsx
-var React32 = __toESM(require("react"), 1);
+var React33 = __toESM(require("react"), 1);
 function deriveKnowledgeTitle(text, fallbackSubject) {
   if (fallbackSubject && fallbackSubject.trim()) {
     return fallbackSubject.trim().slice(0, 60);
@@ -24729,9 +24764,9 @@ function MailAssistantActions({
   turnText,
   isMailTurn
 }) {
-  const [snap, setSnap] = React32.useState(() => store.getSnapshot());
-  const [savingKnowledge, setSavingKnowledge] = React32.useState(false);
-  React32.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const [snap, setSnap] = React33.useState(() => store.getSnapshot());
+  const [savingKnowledge, setSavingKnowledge] = React33.useState(false);
+  React33.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const access = resolveMailAccess(snap);
   const conflict = snap.bootstrap?.legacyConflict?.detected === true;
   if (snap.iamDenied || conflict || !access.isConnected) return null;
@@ -24858,10 +24893,10 @@ function MailAssistantActions({
 }
 
 // src/ui/MailCompanionHeaderButton.tsx
-var React33 = __toESM(require("react"), 1);
+var React34 = __toESM(require("react"), 1);
 function MailCompanionHeaderButton({ store, sessionId = null }) {
-  const [snap, setSnap] = React33.useState(() => store.getSnapshot());
-  React33.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const [snap, setSnap] = React34.useState(() => store.getSnapshot());
+  React34.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const access = resolveMailAccess(snap);
   const conflict = snap.bootstrap?.legacyConflict?.detected === true;
   if (snap.iamDenied || conflict || !access.canBrowseLocal) return null;
@@ -24903,15 +24938,15 @@ function MailCompanionHeaderButton({ store, sessionId = null }) {
 }
 
 // src/ui/MailComposerDock.tsx
-var React34 = __toESM(require("react"), 1);
+var React35 = __toESM(require("react"), 1);
 function MailComposerDock({ store, sessionId = null }) {
-  const [snap, setSnap] = React34.useState(() => store.getSnapshot());
-  React34.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  const [snap, setSnap] = React35.useState(() => store.getSnapshot());
+  React35.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const isConnected = !snap.iamDenied && snap.bootstrap?.auth?.state === "connected";
   const relay = snap.inputDockMounted ? null : snap.relayBanner ?? null;
   const linked = selectLinkedContext(snap, sessionId);
   const paneSynced = Boolean(linked && selectRightPaneOpen(snap, sessionId));
-  React34.useEffect(() => {
+  React35.useEffect(() => {
     if (!isConnected || linked || !sessionId) return;
     const handoff = store.claimSessionHandoff ? store.claimSessionHandoff(sessionId) : store.consumeSessionHandoff?.(sessionId);
     if (!handoff || store.claimSessionHandoff) return;
@@ -25012,13 +25047,12 @@ function MailComposerDock({ store, sessionId = null }) {
 }
 
 // src/ui/MailInputDock.tsx
-var React35 = __toESM(require("react"), 1);
+var React36 = __toESM(require("react"), 1);
 function MailInputDock({ store, sessionId = null }) {
-  const [snap, setSnap] = React35.useState(() => store.getSnapshot());
-  const [now, setNow] = React35.useState(() => Date.now());
-  const [cancellingId, setCancellingId] = React35.useState(null);
-  React35.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
-  React35.useEffect(() => {
+  const [snap, setSnap] = React36.useState(() => store.getSnapshot());
+  const [cancellingId, setCancellingId] = React36.useState(null);
+  React36.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React36.useEffect(() => {
     store.setInputDockMounted?.(true);
     return () => {
       store.setInputDockMounted?.(false);
@@ -25030,8 +25064,8 @@ function MailInputDock({ store, sessionId = null }) {
   const relay = visible ? snap.relayBanner ?? null : null;
   const guidance = visible ? selectHandoffGuidance(snap, sessionId) : null;
   const isUndoable = Boolean(relay && relay.kind === "job" && relay.state === "pending_undo");
-  const refreshedZeroIdRef = React35.useRef(null);
-  React35.useEffect(() => {
+  const refreshedZeroIdRef = React36.useRef(null);
+  React36.useEffect(() => {
     if (!visible || guidance || !sessionId) return;
     const handoff = store.claimSessionHandoff ? store.claimSessionHandoff(sessionId) : store.consumeSessionHandoff?.(sessionId);
     if (!handoff || store.claimSessionHandoff) return;
@@ -25056,28 +25090,18 @@ function MailInputDock({ store, sessionId = null }) {
       }, sessionId);
     }
   }, [guidance, sessionId, store, visible]);
-  React35.useEffect(() => {
-    if (!isUndoable || !relay?.cancelBefore) return void 0;
-    refreshedZeroIdRef.current = null;
-    const cancelMs = Date.parse(relay.cancelBefore);
-    const tickNow = Date.now();
-    setNow(tickNow);
-    if (!Number.isFinite(cancelMs) || tickNow >= cancelMs) return void 0;
-    const intervalMs = cancelMs - tickNow <= 1e4 ? 200 : 1e3;
-    const timer = setInterval(() => {
-      const curr = Date.now();
-      setNow(curr);
-      if (curr >= cancelMs) clearInterval(timer);
-    }, intervalMs);
-    return () => clearInterval(timer);
-  }, [isUndoable, relay?.cancelBefore, relay?.id]);
-  const remainSec = relay?.cancelBefore ? Math.max(0, Math.ceil((Date.parse(relay.cancelBefore) - now) / 1e3)) : null;
-  React35.useEffect(() => {
-    if (!isUndoable || !relay?.id || remainSec !== 0) return;
+  const handleUndoExpire = React36.useCallback(() => {
+    if (!isUndoable || !relay?.id) return;
     if (refreshedZeroIdRef.current === relay.id) return;
     refreshedZeroIdRef.current = relay.id;
     void store.refreshBootstrap();
-  }, [isUndoable, relay?.id, remainSec, store]);
+  }, [isUndoable, relay?.id, store]);
+  const { remainingMs: undoRemainingMs } = useUndoCountdown(
+    isUndoable ? relay?.cancelBefore : null,
+    isUndoable,
+    { intervalMs: 200, onExpire: handleUndoExpire }
+  );
+  const remainSec = relay?.cancelBefore ? Math.max(0, Math.ceil(undoRemainingMs / 1e3)) : null;
   if (!visible || !relay && !guidance) return null;
   const needsVerify = Boolean(
     relay && (relay.state === "sent_unknown" || relay.kind === "confirmation" || relay.state === "pending_confirmation")
@@ -25207,7 +25231,7 @@ function MailInputDock({ store, sessionId = null }) {
 }
 
 // src/ui/MailRightPane.tsx
-var React36 = __toESM(require("react"), 1);
+var React37 = __toESM(require("react"), 1);
 function formatSender(detail) {
   const name = detail.from?.name?.trim();
   const email = detail.from?.email?.trim();
@@ -25239,12 +25263,6 @@ function formatCcSummary(list) {
   if (labels.length === 0) return "";
   return labels.length > 3 ? `${labels.slice(0, 3).join("\u3001")} \u7B49 ${labels.length} \u4EBA` : labels.join("\u3001");
 }
-function formatByteSize2(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 function bodyTextOf(detail) {
   if (detail.bodyView.kind === "text") return detail.bodyView.text || "\uFF08\u65E0\u6B63\u6587\u5185\u5BB9\uFF09";
   const stripped = detail.bodyView.sanitizedHtml.replace(/<style[\s\S]*?<\/style>/giu, " ").replace(/<script[\s\S]*?<\/script>/giu, " ").replace(/<br\s*\/?>/giu, "\n").replace(/<\/(?:p|div|li|tr|h[1-6])>/giu, "\n").replace(/<[^>]+>/gu, "");
@@ -25257,34 +25275,34 @@ function parseRecipientList(raw) {
   return raw.split(/[;,；，\n]+/u).map((s) => s.trim()).filter(Boolean);
 }
 function MailRightPane({ store, sessionId = null }) {
-  const [snap, setSnap] = React36.useState(() => store.getSnapshot());
-  const [detail, setDetail] = React36.useState(null);
-  const [loading, setLoading] = React36.useState(false);
-  const [errorText, setErrorText] = React36.useState("");
-  const [replyOpen, setReplyOpen] = React36.useState(false);
-  const [replyAll, setReplyAll] = React36.useState(false);
-  const [replyDraft, setReplyDraft] = React36.useState(null);
-  const [replyText, setReplyText] = React36.useState("");
-  const [attachmentsExpanded, setAttachmentsExpanded] = React36.useState(false);
-  const [prefillBadge, setPrefillBadge] = React36.useState(false);
-  const [saving, setSaving] = React36.useState(false);
-  const [submitting, setSubmitting] = React36.useState(false);
-  const [notice, setNotice] = React36.useState("");
-  const [noticeTone, setNoticeTone] = React36.useState("idle");
-  const [confirmation, setConfirmation] = React36.useState(null);
-  const [composeDraft, setComposeDraft] = React36.useState(null);
-  const [composeToText, setComposeToText] = React36.useState("");
-  const [composeSubject, setComposeSubject] = React36.useState("");
-  const [composeBody, setComposeBody] = React36.useState("");
-  const [undoJob, setUndoJob] = React36.useState(null);
-  const reqSeqRef = React36.useRef(0);
-  const replyBaseQuoteRef = React36.useRef("");
-  const replyTextareaRef = React36.useRef(null);
-  const confirmCancelRef = React36.useRef(null);
-  const appliedPrefillNonceRef = React36.useRef(null);
-  const loadedDraftKeyRef = React36.useRef(null);
-  const mountedRef = React36.useRef(true);
-  React36.useEffect(() => {
+  const [snap, setSnap] = React37.useState(() => store.getSnapshot());
+  const [detail, setDetail] = React37.useState(null);
+  const [loading, setLoading] = React37.useState(false);
+  const [errorText, setErrorText] = React37.useState("");
+  const [replyOpen, setReplyOpen] = React37.useState(false);
+  const [replyAll, setReplyAll] = React37.useState(false);
+  const [replyDraft, setReplyDraft] = React37.useState(null);
+  const [replyText, setReplyText] = React37.useState("");
+  const [attachmentsExpanded, setAttachmentsExpanded] = React37.useState(false);
+  const [prefillBadge, setPrefillBadge] = React37.useState(false);
+  const [saving, setSaving] = React37.useState(false);
+  const [submitting, setSubmitting] = React37.useState(false);
+  const [notice, setNotice] = React37.useState("");
+  const [noticeTone, setNoticeTone] = React37.useState("idle");
+  const [confirmation, setConfirmation] = React37.useState(null);
+  const [composeDraft, setComposeDraft] = React37.useState(null);
+  const [composeToText, setComposeToText] = React37.useState("");
+  const [composeSubject, setComposeSubject] = React37.useState("");
+  const [composeBody, setComposeBody] = React37.useState("");
+  const [undoJob, setUndoJob] = React37.useState(null);
+  const reqSeqRef = React37.useRef(0);
+  const replyBaseQuoteRef = React37.useRef("");
+  const replyTextareaRef = React37.useRef(null);
+  const confirmCancelRef = React37.useRef(null);
+  const appliedPrefillNonceRef = React37.useRef(null);
+  const loadedDraftKeyRef = React37.useRef(null);
+  const mountedRef = React37.useRef(true);
+  React37.useEffect(() => {
     mountedRef.current = true;
     store.setRightPaneOpen?.(true, sessionId);
     return () => {
@@ -25292,10 +25310,10 @@ function MailRightPane({ store, sessionId = null }) {
       store.setRightPaneOpen?.(false, sessionId);
     };
   }, [sessionId, store]);
-  React36.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React37.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const target = selectRightPaneTarget(snap, sessionId);
   const { isConnected, isLocalReadOnly, canBrowseLocal } = resolveMailAccess(snap);
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (!canBrowseLocal) return;
     const handoff = store.claimSessionHandoff ? store.claimSessionHandoff(sessionId) : store.consumeSessionHandoff?.(sessionId);
     if (!handoff || store.claimSessionHandoff) return;
@@ -25322,7 +25340,7 @@ function MailRightPane({ store, sessionId = null }) {
       }, sessionId);
     }
   }, [canBrowseLocal, sessionId, store]);
-  const loadMessage = React36.useCallback(async (messageId, openReply) => {
+  const loadMessage = React37.useCallback(async (messageId, openReply) => {
     const seq = ++reqSeqRef.current;
     setLoading(true);
     setErrorText("");
@@ -25350,9 +25368,9 @@ function MailRightPane({ store, sessionId = null }) {
       if (mountedRef.current && seq === reqSeqRef.current) setLoading(false);
     }
   }, [store]);
-  const loadedMsgIdRef = React36.useRef(null);
-  const prevSessionIdRef = React36.useRef(sessionId);
-  React36.useEffect(() => {
+  const loadedMsgIdRef = React37.useRef(null);
+  const prevSessionIdRef = React37.useRef(sessionId);
+  React37.useEffect(() => {
     setAttachmentsExpanded(false);
     const senderEmail = detail?.from?.email?.trim();
     if (!detail?.id || !senderEmail) return;
@@ -25361,24 +25379,19 @@ function MailRightPane({ store, sessionId = null }) {
       store.setChatSendCard?.({ ...curCard, to: [senderEmail], updatedAt: Date.now() }, sessionId);
     }
   }, [detail?.id, detail?.from?.email, sessionId, store]);
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (confirmation) confirmCancelRef.current?.focus?.();
   }, [confirmation]);
-  React36.useEffect(() => {
-    if (!undoJob) return void 0;
-    const tick = () => {
-      const remaining = Math.max(0, undoJob.cancelBeforeMs - Date.now());
-      setUndoJob((prev) => prev && prev.sendJobId === undoJob.sendJobId ? { ...prev, remainingMs: remaining } : prev);
-      if (remaining <= 0) {
-        window.clearInterval(timer);
-        setUndoJob((prev) => prev && prev.sendJobId === undoJob.sendJobId ? null : prev);
-        void store.refreshBootstrap();
-      }
-    };
-    const timer = window.setInterval(tick, 100);
-    return () => window.clearInterval(timer);
-  }, [store, undoJob?.cancelBeforeMs, undoJob?.sendJobId]);
-  const registerPendingUndo = React36.useCallback((info) => {
+  const handleUndoExpire = React37.useCallback(() => {
+    setUndoJob(null);
+    void store.refreshBootstrap();
+  }, [store]);
+  const { remainingMs: undoRemainingMs } = useUndoCountdown(
+    undoJob?.cancelBeforeIso,
+    Boolean(undoJob),
+    { onExpire: handleUndoExpire }
+  );
+  const registerPendingUndo = React37.useCallback((info) => {
     const undoWindowMs = Math.max(1e3, Math.min(1e4, Number(snap.bootstrap?.settings?.undoDelayMs ?? 4500) || 4500));
     const parsedCancel = info.cancelBefore ? Date.parse(info.cancelBefore) : NaN;
     const cancelBeforeMs = Number.isFinite(parsedCancel) ? parsedCancel : Date.now() + undoWindowMs;
@@ -25388,8 +25401,7 @@ function MailRightPane({ store, sessionId = null }) {
     setUndoJob({
       sendJobId: info.sendJobId,
       draftId: info.draftId,
-      cancelBeforeMs,
-      remainingMs: Math.max(0, cancelBeforeMs - Date.now()),
+      cancelBeforeIso,
       recipientSummary,
       subject: info.subject,
       busy: false
@@ -25451,7 +25463,7 @@ function MailRightPane({ store, sessionId = null }) {
       setNoticeTone("error");
     }
   };
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (prevSessionIdRef.current !== sessionId) {
       prevSessionIdRef.current = sessionId;
       appliedPrefillNonceRef.current = null;
@@ -25459,7 +25471,7 @@ function MailRightPane({ store, sessionId = null }) {
       loadedDraftKeyRef.current = null;
     }
   }, [sessionId]);
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (!canBrowseLocal || target?.mode !== "compose") {
       loadedDraftKeyRef.current = null;
       return;
@@ -25496,7 +25508,7 @@ function MailRightPane({ store, sessionId = null }) {
       }
     })();
   }, [canBrowseLocal, sessionId, store, target?.draftId, target?.mode, target?.subject]);
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (!canBrowseLocal || target?.mode === "compose" || !target?.messageId) {
       if (target?.mode === "compose") return;
       reqSeqRef.current += 1;
@@ -25519,7 +25531,7 @@ function MailRightPane({ store, sessionId = null }) {
     loadedMsgIdRef.current = loadKey;
     void loadMessage(target.messageId, isConnected && target.mode === "reply");
   }, [canBrowseLocal, isConnected, loadMessage, sessionId, target?.messageId, target?.mode]);
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (!isConnected || !target?.prefillReplyText) return;
     const nonce = target.prefillNonce ?? 0;
     if (appliedPrefillNonceRef.current === nonce) return;
@@ -25529,7 +25541,7 @@ function MailRightPane({ store, sessionId = null }) {
     setPrefillBadge(target.prefillSource === "assistant");
     setConfirmation(null);
   }, [isConnected, target?.prefillNonce, target?.prefillReplyText, target?.prefillSource]);
-  React36.useEffect(() => {
+  React37.useEffect(() => {
     if (replyOpen && detail && detail.spamState !== "spam") {
       replyTextareaRef.current?.focus();
     }
@@ -26004,7 +26016,7 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
     undoJob ? /* @__PURE__ */ jsxs("div", { className: "fmail-right-pane-undo-bar", role: "status", "data-testid": "fmail-right-pane-undo-bar", children: [
       /* @__PURE__ */ jsxs("span", { children: [
         "\u6B63\u5728\u7B49\u5F85\u53D1\u9001\uFF08",
-        (undoJob.remainingMs / 1e3).toFixed(1),
+        (undoRemainingMs / 1e3).toFixed(1),
         " \u79D2\u5185\u53EF\u64A4\u9500\uFF09"
       ] }),
       /* @__PURE__ */ jsx(
@@ -26184,7 +26196,7 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
                 children: [
                   /* @__PURE__ */ jsx(IconPaperclip, { size: 11 }),
                   /* @__PURE__ */ jsx("span", { children: att.fileName }),
-                  att.byteSize > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: formatByteSize2(att.byteSize) }) : null
+                  att.byteSize > 0 ? /* @__PURE__ */ jsx("span", { className: "fmail-wb-item-meta", children: formatByteSize(att.byteSize, { alwaysOneDecimalKb: true }) }) : null
                 ]
               },
               att.id
@@ -26330,7 +26342,7 @@ ${baseQuote}`.trimEnd() : replyText.trimEnd() : baseQuote;
 }
 
 // src/ui/MailSendLifecycleCard.tsx
-var React37 = __toESM(require("react"), 1);
+var React38 = __toESM(require("react"), 1);
 function makeIdempotencyKey(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -26367,38 +26379,37 @@ function MailSendLifecycleCard({
   sessionId = null,
   cardOverride
 }) {
-  const [snap, setSnap] = React37.useState(() => store.getSnapshot());
-  const [editing, setEditing] = React37.useState(false);
-  const [editTo, setEditTo] = React37.useState("");
-  const [editSubject, setEditSubject] = React37.useState("");
-  const [editText, setEditText] = React37.useState("");
-  const [busy, setBusy] = React37.useState(false);
-  const [note, setNote] = React37.useState("");
-  const [noteTone, setNoteTone] = React37.useState("idle");
-  const [now, setNow] = React37.useState(() => Date.now());
-  const [recallConfirmOpen, setRecallConfirmOpen] = React37.useState(false);
-  const [recallState, setRecallState] = React37.useState(null);
-  const mountedRef = React37.useRef(true);
-  const settledJobIdRef = React37.useRef(null);
-  const cancelConfirmBtnRef = React37.useRef(null);
-  const cancelRecallBtnRef = React37.useRef(null);
-  React37.useEffect(() => {
+  const [snap, setSnap] = React38.useState(() => store.getSnapshot());
+  const [editing, setEditing] = React38.useState(false);
+  const [editTo, setEditTo] = React38.useState("");
+  const [editSubject, setEditSubject] = React38.useState("");
+  const [editText, setEditText] = React38.useState("");
+  const [busy, setBusy] = React38.useState(false);
+  const [note, setNote] = React38.useState("");
+  const [noteTone, setNoteTone] = React38.useState("idle");
+  const [recallConfirmOpen, setRecallConfirmOpen] = React38.useState(false);
+  const [recallState, setRecallState] = React38.useState(null);
+  const mountedRef = React38.useRef(true);
+  const settledJobIdRef = React38.useRef(null);
+  const cancelConfirmBtnRef = React38.useRef(null);
+  const cancelRecallBtnRef = React38.useRef(null);
+  React38.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
-  React37.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React38.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const conflictDetected = snap.bootstrap?.legacyConflict?.detected === true;
   const access = resolveMailAccess(snap);
   const card = cardOverride !== void 0 ? cardOverride : selectChatSendCard(snap, sessionId);
   const isReadOnlyOverride = cardOverride !== void 0;
-  const updateCard = React37.useCallback((next) => {
+  const updateCard = React38.useCallback((next) => {
     if (isReadOnlyOverride) return;
     if (next) store.setChatSendCard?.(next, sessionId);
     else store.clearChatSendCard?.(sessionId);
   }, [isReadOnlyOverride, sessionId, store]);
-  React37.useEffect(() => {
+  React38.useEffect(() => {
     if (!card) {
       setEditing(false);
       setRecallConfirmOpen(false);
@@ -26409,33 +26420,25 @@ function MailSendLifecycleCard({
     setEditText(card.text ?? "");
     if (card.phase !== "sent") setRecallConfirmOpen(false);
   }, [card?.draftId, card?.phase, card?.updatedAt]);
-  React37.useEffect(() => {
+  React38.useEffect(() => {
     if (card?.phase === "blocked" && card.confirmationId) {
       cancelConfirmBtnRef.current?.focus?.();
     }
   }, [card?.confirmationId, card?.phase]);
-  React37.useEffect(() => {
+  React38.useEffect(() => {
     if (recallConfirmOpen) {
       cancelRecallBtnRef.current?.focus?.();
     }
   }, [recallConfirmOpen]);
-  const cancelBeforeMs = card?.phase === "undo_countdown" && card.cancelBefore ? Date.parse(card.cancelBefore) : NaN;
-  React37.useEffect(() => {
-    if (isReadOnlyOverride || !card || card.phase !== "undo_countdown" || !Number.isFinite(cancelBeforeMs)) {
-      return void 0;
-    }
+  const isUndoCountdownPhase = !isReadOnlyOverride && card?.phase === "undo_countdown";
+  const { nowMs: now, cancelBeforeMs } = useUndoCountdown(
+    isUndoCountdownPhase ? card?.cancelBefore : null,
+    isUndoCountdownPhase
+  );
+  React38.useEffect(() => {
     settledJobIdRef.current = null;
-    setNow(Date.now());
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= cancelBeforeMs) {
-        window.clearInterval(timer);
-      }
-    }, 100);
-    return () => window.clearInterval(timer);
   }, [cancelBeforeMs, card?.phase, card?.sendJobId, isReadOnlyOverride]);
-  React37.useEffect(() => {
+  React38.useEffect(() => {
     if (isReadOnlyOverride || !card || card.phase !== "undo_countdown" && card.phase !== "sending" || !card.sendJobId) return void 0;
     if (card.phase === "undo_countdown" && (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs)) return void 0;
     if (settledJobIdRef.current === card.sendJobId) return void 0;
@@ -28267,7 +28270,7 @@ function MailUserTextReference({
 }
 
 // src/ui/QuickOverlay.tsx
-var React38 = __toESM(require("react"), 1);
+var React39 = __toESM(require("react"), 1);
 var QUICK_FOCUSABLE_SELECTOR = [
   "button:not([disabled])",
   "[href]",
@@ -28276,7 +28279,7 @@ var QUICK_FOCUSABLE_SELECTOR = [
   "textarea:not([disabled])",
   '[tabindex]:not([tabindex="-1"])'
 ].join(",");
-var useQuickIsoLayoutEffect = typeof window !== "undefined" && typeof React38.useLayoutEffect === "function" ? React38.useLayoutEffect : React38.useEffect;
+var useQuickIsoLayoutEffect = typeof window !== "undefined" && typeof React39.useLayoutEffect === "function" ? React39.useLayoutEffect : React39.useEffect;
 function isQuickFixedContainingBlock(el) {
   if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return false;
   const cs = window.getComputedStyle(el);
@@ -28397,42 +28400,42 @@ function isEditableTarget(target) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
 }
 function QuickOverlay({ store, viewportHeight }) {
-  const [snap, setSnap] = React38.useState(() => store.getSnapshot());
-  const [pinned, setPinned] = React38.useState(false);
-  const [filterMode, setFilterMode] = React38.useState("all");
-  const [windowHeight, setWindowHeight] = React38.useState(() => typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
-  const [query, setQuery] = React38.useState("");
-  const [debouncedQuery, setDebouncedQuery] = React38.useState("");
-  const [summary, setSummary] = React38.useState(null);
-  const [loading, setLoading] = React38.useState(false);
-  const [errorText, setErrorText] = React38.useState("");
-  const [actionNote, setActionNote] = React38.useState("");
-  const [actionTarget, setActionTarget] = React38.useState(null);
-  const [handoffDraftText, setHandoffDraftText] = React38.useState("");
-  const [selectedIndex, setSelectedIndex] = React38.useState(0);
-  const [minimalTab, setMinimalTab] = React38.useState("mail");
-  const [rangeMode, setRangeMode] = React38.useState("all");
-  const [hasAttachmentOnly, setHasAttachmentOnly] = React38.useState(false);
-  const [p0ToOnly, setP0ToOnly] = React38.useState(false);
-  const layerRef = React38.useRef(null);
-  const cardRef = React38.useRef(null);
-  const searchRef = React38.useRef(null);
-  const fetchAbortRef = React38.useRef(null);
-  const reqSeqRef = React38.useRef(0);
-  const prevPlacementRef = React38.useRef("above");
-  const [anchorState, setAnchorState] = React38.useState({
+  const [snap, setSnap] = React39.useState(() => store.getSnapshot());
+  const [pinned, setPinned] = React39.useState(false);
+  const [filterMode, setFilterMode] = React39.useState("all");
+  const [windowHeight, setWindowHeight] = React39.useState(() => typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 760);
+  const [query, setQuery] = React39.useState("");
+  const [debouncedQuery, setDebouncedQuery] = React39.useState("");
+  const [summary, setSummary] = React39.useState(null);
+  const [loading, setLoading] = React39.useState(false);
+  const [errorText, setErrorText] = React39.useState("");
+  const [actionNote, setActionNote] = React39.useState("");
+  const [actionTarget, setActionTarget] = React39.useState(null);
+  const [handoffDraftText, setHandoffDraftText] = React39.useState("");
+  const [selectedIndex, setSelectedIndex] = React39.useState(0);
+  const [minimalTab, setMinimalTab] = React39.useState("mail");
+  const [rangeMode, setRangeMode] = React39.useState("all");
+  const [hasAttachmentOnly, setHasAttachmentOnly] = React39.useState(false);
+  const [p0ToOnly, setP0ToOnly] = React39.useState(false);
+  const layerRef = React39.useRef(null);
+  const cardRef = React39.useRef(null);
+  const searchRef = React39.useRef(null);
+  const fetchAbortRef = React39.useRef(null);
+  const reqSeqRef = React39.useRef(0);
+  const prevPlacementRef = React39.useRef("above");
+  const [anchorState, setAnchorState] = React39.useState({
     rect: null,
     resolved: false
   });
-  React38.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React39.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
   const conflictDetected = snap.bootstrap?.legacyConflict?.detected === true;
   const open = Boolean(snap.quickOverlayOpen);
   const visible = open && snap.initialized && snap.bootstrap !== null && !conflictDetected && !snap.iamDenied;
   const access = resolveMailAccess(snap);
   const isConnected = access.isConnected;
   const accountId = access.accountId;
-  const prevAccountIdRef = React38.useRef(null);
-  React38.useEffect(() => {
+  const prevAccountIdRef = React39.useRef(null);
+  React39.useEffect(() => {
     const accountSwitched = prevAccountIdRef.current !== null && prevAccountIdRef.current !== accountId;
     prevAccountIdRef.current = accountId;
     if (!isConnected || accountSwitched) {
@@ -28458,7 +28461,7 @@ function QuickOverlay({ store, viewportHeight }) {
       }
     }
   }, [accountId, conflictDetected, isConnected, open, snap.iamDenied, store, visible]);
-  React38.useEffect(() => {
+  React39.useEffect(() => {
     if (!visible) return void 0;
     const trimmed = query.trim();
     if (trimmed === "") {
@@ -28468,7 +28471,7 @@ function QuickOverlay({ store, viewportHeight }) {
     const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 250);
     return () => window.clearTimeout(timer);
   }, [query, visible]);
-  const loadSummary = React38.useCallback(async (q, filter = filterMode, range = rangeMode, hasAttach = hasAttachmentOnly, p0Only = p0ToOnly) => {
+  const loadSummary = React39.useCallback(async (q, filter = filterMode, range = rangeMode, hasAttach = hasAttachmentOnly, p0Only = p0ToOnly) => {
     if (!isConnected || snap.offline) return;
     fetchAbortRef.current?.abort();
     const controller = new AbortController();
@@ -28505,7 +28508,7 @@ function QuickOverlay({ store, viewportHeight }) {
       if (seq === reqSeqRef.current) setLoading(false);
     }
   }, [filterMode, hasAttachmentOnly, isConnected, p0ToOnly, rangeMode, snap.offline, store]);
-  React38.useEffect(() => {
+  React39.useEffect(() => {
     if (!visible || !isConnected || snap.offline) return void 0;
     void loadSummary(debouncedQuery, filterMode, rangeMode, hasAttachmentOnly, p0ToOnly);
     const intervalMs = (summary?.counts.activeJobs ?? 0) > 0 ? 5e3 : 6e4;
@@ -28518,7 +28521,7 @@ function QuickOverlay({ store, viewportHeight }) {
       fetchAbortRef.current?.abort();
     };
   }, [debouncedQuery, filterMode, hasAttachmentOnly, isConnected, loadSummary, p0ToOnly, rangeMode, snap.offline, summary?.counts.activeJobs, visible]);
-  React38.useEffect(() => {
+  React39.useEffect(() => {
     if (viewportHeight !== void 0 || typeof window === "undefined" || typeof window.addEventListener !== "function") {
       return void 0;
     }
@@ -28629,7 +28632,7 @@ function QuickOverlay({ store, viewportHeight }) {
       for (const fn of cleanups) fn();
     };
   }, [layout.maxHeight, viewportHeight, visible]);
-  React38.useEffect(() => {
+  React39.useEffect(() => {
     if (!visible || pinned || typeof document === "undefined") return void 0;
     const previous = typeof HTMLElement === "function" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const initial = searchRef.current ?? cardRef.current;
@@ -28638,7 +28641,7 @@ function QuickOverlay({ store, viewportHeight }) {
       if (previous?.isConnected) previous.focus();
     };
   }, [pinned, visible]);
-  const openItem = React38.useCallback((item) => {
+  const openItem = React39.useCallback((item) => {
     if (typeof store.openRightPane === "function") {
       store.openRightPane({ mode: "read", messageId: item.id, folderId: item.folderId });
     } else {
@@ -28647,7 +28650,7 @@ function QuickOverlay({ store, viewportHeight }) {
     }
     if (!pinned) store.setQuickOverlayOpen?.(false);
   }, [pinned, store]);
-  const openReplyInline = React38.useCallback((item) => {
+  const openReplyInline = React39.useCallback((item) => {
     store.setLinkedContext?.({
       messageId: item.id,
       folderId: item.folderId,
@@ -28663,7 +28666,7 @@ function QuickOverlay({ store, viewportHeight }) {
     }
     if (!pinned) store.setQuickOverlayOpen?.(false);
   }, [pinned, store]);
-  const continueLatestDraft = React38.useCallback((draftId, subject) => {
+  const continueLatestDraft = React39.useCallback((draftId, subject) => {
     if (typeof store.openRightPane === "function") {
       store.openRightPane({ mode: "compose", draftId, subject });
     } else {
@@ -28672,7 +28675,7 @@ function QuickOverlay({ store, viewportHeight }) {
     }
     if (!pinned) store.setQuickOverlayOpen?.(false);
   }, [pinned, store]);
-  const triggerDockAction = React38.useCallback((key) => {
+  const triggerDockAction = React39.useCallback((key) => {
     if (key === "O") {
       store.requestNavigation?.({ view: "mail" });
     } else if (key === "C") {
@@ -28687,7 +28690,7 @@ function QuickOverlay({ store, viewportHeight }) {
     store.openMailPanel?.();
     if (!pinned) store.setQuickOverlayOpen?.(false);
   }, [pinned, store]);
-  const copyHandoffText = React38.useCallback(async (text) => {
+  const copyHandoffText = React39.useCallback(async (text) => {
     if (!text) return;
     if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       try {
@@ -28699,7 +28702,7 @@ function QuickOverlay({ store, viewportHeight }) {
     }
     setActionNote("\u5F53\u524D\u65E0\u6CD5\u8BBF\u95EE\u526A\u8D34\u677F\uFF0C\u8BF7\u9009\u4E2D\u4E0B\u65B9\u6587\u672C\u624B\u52A8\u590D\u5236");
   }, []);
-  const handoffItem = React38.useCallback(async (target) => {
+  const handoffItem = React39.useCallback(async (target) => {
     setActionNote("");
     setActionTarget(null);
     setHandoffDraftText("");
@@ -28742,7 +28745,7 @@ function QuickOverlay({ store, viewportHeight }) {
       setActionNote("\u5B89\u5168\u4EA4\u63A5\u5931\u8D25\u6216\u7B56\u7565\u4E0D\u53EF\u7528\uFF0C\u8BF7\u524D\u5F80\u5DE5\u4F5C\u53F0\u5904\u7406");
     }
   }, [pinned, store]);
-  const runQuickPrompt = React38.useCallback(async (card) => {
+  const runQuickPrompt = React39.useCallback(async (card) => {
     setActionNote("");
     setActionTarget(null);
     setHandoffDraftText("");
@@ -28763,7 +28766,7 @@ function QuickOverlay({ store, viewportHeight }) {
     }
     await handoffItem(target);
   }, [handoffItem, pinned, selectedIndex, store, visibleItems]);
-  const togglePinned = React38.useCallback(() => {
+  const togglePinned = React39.useCallback(() => {
     setPinned((prev) => {
       const next = !prev;
       if (next) {
@@ -28773,7 +28776,7 @@ function QuickOverlay({ store, viewportHeight }) {
       return next;
     });
   }, []);
-  React38.useEffect(() => {
+  React39.useEffect(() => {
     if (!visible || typeof document === "undefined") return void 0;
     const onKeyDown = (event) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -29550,7 +29553,7 @@ function QuickOverlay({ store, viewportHeight }) {
 }
 
 // src/ui/Settings.tsx
-var React39 = __toESM(require("react"), 1);
+var React40 = __toESM(require("react"), 1);
 var SYNC_PRESETS = [
   { label: "1 \u5206\u949F", sec: 60 },
   { label: "3 \u5206\u949F", sec: 180 },
@@ -29578,11 +29581,13 @@ var AUTO_DOWNLOAD_PRESETS = [
   { label: "200 MB", bytes: 200 * 1024 * 1024 }
 ];
 function formatStorageBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return formatByteSize(bytes, { zeroLabel: "0 B", alwaysOneDecimalKb: true, includeGb: true });
+}
+function mapStatusPillTone(tone) {
+  if (tone === "ok") return "success";
+  if (tone === "warn") return "warn";
+  if (tone === "error") return "danger";
+  return "neutral";
 }
 function settingsDirty(current, saved) {
   if (!saved) return false;
@@ -29628,8 +29633,8 @@ function formatShortcutKeysForPlatform(keys) {
   return keys.replaceAll("\u2318", "Ctrl+").replaceAll("\u21E7", "Shift+").replaceAll("\u2325", "Alt+");
 }
 function Settings({ store }) {
-  const [snap, setSnap] = React39.useState(() => store.getSnapshot());
-  const [settings, setSettings] = React39.useState({
+  const [snap, setSnap] = React40.useState(() => store.getSnapshot());
+  const [settings, setSettings] = React40.useState({
     syncIntervalSec: 60,
     oabSyncIntervalSec: 21600,
     undoDelayMs: 4500,
@@ -29639,55 +29644,55 @@ function Settings({ store }) {
     embeddedChatEnabled: true,
     updatedAt: null
   });
-  const [workspaceBusy, setWorkspaceBusy] = React39.useState(false);
-  const [workspaceNotice, setWorkspaceNotice] = React39.useState(null);
-  const [cacheStats, setCacheStats] = React39.useState(null);
-  const [cacheStatsError, setCacheStatsError] = React39.useState(false);
-  const [syncDraft, setSyncDraft] = React39.useState("60");
-  const [oabDraft, setOabDraft] = React39.useState("21600");
-  const [undoDraft, setUndoDraft] = React39.useState("4500");
-  const [domainsText, setDomainsText] = React39.useState("");
-  const [savedSettings, setSavedSettings] = React39.useState(null);
-  const settingsDirtyRef = React39.useRef(false);
-  const [bindings, setBindings] = React39.useState([]);
-  const [protectedList, setProtectedList] = React39.useState({
+  const [workspaceBusy, setWorkspaceBusy] = React40.useState(false);
+  const [workspaceNotice, setWorkspaceNotice] = React40.useState(null);
+  const [cacheStats, setCacheStats] = React40.useState(null);
+  const [cacheStatsError, setCacheStatsError] = React40.useState(false);
+  const [syncDraft, setSyncDraft] = React40.useState("60");
+  const [oabDraft, setOabDraft] = React40.useState("21600");
+  const [undoDraft, setUndoDraft] = React40.useState("4500");
+  const [domainsText, setDomainsText] = React40.useState("");
+  const [savedSettings, setSavedSettings] = React40.useState(null);
+  const settingsDirtyRef = React40.useRef(false);
+  const [bindings, setBindings] = React40.useState([]);
+  const [protectedList, setProtectedList] = React40.useState({
     status: "ready",
     version: 1,
     recipientsText: "",
     savedRecipientsText: "",
     available: true
   });
-  const [newName, setNewName] = React39.useState("");
-  const [newEmail, setNewEmail] = React39.useState("");
+  const [newName, setNewName] = React40.useState("");
+  const [newEmail, setNewEmail] = React40.useState("");
   const inlineConfirm = useInlineConfirm(6e3);
-  const [protectedInput, setProtectedInput] = React39.useState("");
-  const [protectedInputError, setProtectedInputError] = React39.useState("");
-  const protectedDirtyRef = React39.useRef(false);
-  const [pendingDeleteBinding, setPendingDeleteBinding] = React39.useState(null);
-  const [showCustomUndoMs, setShowCustomUndoMs] = React39.useState(false);
-  const [showCustomSyncSec, setShowCustomSyncSec] = React39.useState(false);
-  const [showCustomOabSec, setShowCustomOabSec] = React39.useState(false);
-  const [legacyGuideOpen, setLegacyGuideOpen] = React39.useState(false);
-  const [cardNotice, setCardNotice] = React39.useState(null);
-  const [busy, setBusy] = React39.useState(false);
-  const [notice, setNotice] = React39.useState("");
-  const [noticeTone, setNoticeTone] = React39.useState("idle");
-  const mountedRef = React39.useRef(true);
-  const showNotice = React39.useCallback((message, tone = "idle", section) => {
+  const [protectedInput, setProtectedInput] = React40.useState("");
+  const [protectedInputError, setProtectedInputError] = React40.useState("");
+  const protectedDirtyRef = React40.useRef(false);
+  const [pendingDeleteBinding, setPendingDeleteBinding] = React40.useState(null);
+  const [showCustomUndoMs, setShowCustomUndoMs] = React40.useState(false);
+  const [showCustomSyncSec, setShowCustomSyncSec] = React40.useState(false);
+  const [showCustomOabSec, setShowCustomOabSec] = React40.useState(false);
+  const [legacyGuideOpen, setLegacyGuideOpen] = React40.useState(false);
+  const [cardNotice, setCardNotice] = React40.useState(null);
+  const [busy, setBusy] = React40.useState(false);
+  const [notice, setNotice] = React40.useState("");
+  const [noticeTone, setNoticeTone] = React40.useState("idle");
+  const mountedRef = React40.useRef(true);
+  const showNotice = React40.useCallback((message, tone = "idle", section) => {
     setNotice(message);
     setNoticeTone(tone);
     if (section && (tone === "ok" || tone === "error")) {
       setCardNotice({ section, text: message, tone });
     }
   }, []);
-  React39.useEffect(() => {
+  React40.useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
     };
   }, []);
-  React39.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
-  React39.useEffect(() => {
+  React40.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+  React40.useEffect(() => {
     if (!snap.initialized) void store.refreshBootstrap();
   }, [snap.initialized, store]);
   const auth = snap.bootstrap?.auth ?? null;
@@ -29701,13 +29706,13 @@ function Settings({ store }) {
   const supportsNativeFileActions = snap.bootstrap?.capabilities?.supportsNativeFileActions === true;
   const supportsRecall = snap.bootstrap?.capabilities?.supportsRecall === true;
   const supportsScheduledBriefing = snap.bootstrap?.capabilities?.supportsScheduledBriefing === true;
-  const shortcutCatalog = React39.useMemo(
+  const shortcutCatalog = React40.useMemo(
     () => typeof store.getShortcutCatalog === "function" ? store.getShortcutCatalog() : readMailShortcutCatalog(),
     [store]
   );
-  const panelReadonlyShortcuts = React39.useMemo(() => readMailPanelReadonlyShortcuts(), []);
+  const panelReadonlyShortcuts = React40.useMemo(() => readMailPanelReadonlyShortcuts(), []);
   useAuthorizingPolling(auth?.state, store);
-  const loadCacheStats = React39.useCallback(async () => {
+  const loadCacheStats = React40.useCallback(async () => {
     setCacheStatsError(false);
     try {
       const cRes = await store.apiFetch("/attachments/cache/stats");
@@ -29722,7 +29727,7 @@ function Settings({ store }) {
       if (mountedRef.current) setCacheStatsError(true);
     }
   }, [store]);
-  React39.useEffect(() => {
+  React40.useEffect(() => {
     if (!connected && !access.isLocalReadOnly || snap.iamDenied) {
       setCacheStats(null);
       setCacheStatsError(false);
@@ -29744,7 +29749,7 @@ function Settings({ store }) {
       cancelled = true;
     };
   }, [access.isLocalReadOnly, accountId, connected, snap.iamDenied, store]);
-  React39.useEffect(() => {
+  React40.useEffect(() => {
     if (!connected) {
       const defaults = {
         syncIntervalSec: 60,
@@ -29824,11 +29829,11 @@ function Settings({ store }) {
   const dirty = savedSettings !== null && (settingsDirty(effectiveSettings, savedSettings) || syncDraft.trim() !== String(savedSettings.syncIntervalSec) || oabDraft.trim() !== String(savedSettings.oabSyncIntervalSec) || undoDraft.trim() !== String(savedSettings.undoDelayMs));
   settingsDirtyRef.current = dirty;
   const hasSettingsValidationError = syncInvalid || oabInvalid || undoInvalid;
-  const parsedProtectedLines = React39.useMemo(
+  const parsedProtectedLines = React40.useMemo(
     () => protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean),
     [protectedList.recipientsText]
   );
-  const invalidProtectedEmails = React39.useMemo(
+  const invalidProtectedEmails = React40.useMemo(
     () => parsedProtectedLines.filter((email) => !EMAIL_RE.test(email)),
     [parsedProtectedLines]
   );
@@ -30035,7 +30040,7 @@ function Settings({ store }) {
       }
     });
   }
-  React39.useEffect(() => {
+  React40.useEffect(() => {
     if (!connected && !access.isLocalReadOnly) return;
     void store.refreshMailWorkspace?.();
   }, [accountId, access.isLocalReadOnly, connected, store]);
@@ -30146,10 +30151,16 @@ function Settings({ store }) {
           /* @__PURE__ */ jsx(IconMail, { size: 15 }),
           /* @__PURE__ */ jsx("span", { children: "\u90AE\u7BB1\u8FDE\u63A5" })
         ] }),
-        /* @__PURE__ */ jsxs("span", { className: "fmail-status-pill", "data-tone": pill.tone, children: [
-          /* @__PURE__ */ jsx("span", { className: "fmail-status-dot", "aria-hidden": "true" }),
-          pill.label
-        ] })
+        /* @__PURE__ */ jsx(
+          StatusPill,
+          {
+            tone: mapStatusPillTone(pill.tone),
+            label: /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+              /* @__PURE__ */ jsx("span", { className: "fmail-status-dot", "aria-hidden": "true" }),
+              pill.label
+            ] })
+          }
+        )
       ] }),
       /* @__PURE__ */ jsxs("div", { className: "fmail-settings-row", children: [
         /* @__PURE__ */ jsxs("div", { className: "fmail-settings-meta", children: [
@@ -30268,7 +30279,7 @@ function Settings({ store }) {
             /* @__PURE__ */ jsx("span", { className: "fmail-settings-label", children: "\u4F01\u4E1A\u901A\u8BAF\u5F55" }),
             /* @__PURE__ */ jsx("span", { className: "fmail-settings-hint", children: "\u5F53\u524D\u73AF\u5883\u6682\u672A\u63A5\u5165\u4F01\u4E1A\u901A\u8BAF\u5F55\uFF0C\u4EC5\u57FA\u4E8E\u6700\u8FD1\u534F\u4F5C\u90AE\u4EF6\u8054\u60F3\u3002" })
           ] }),
-          /* @__PURE__ */ jsx("span", { className: "fmail-status-pill", "data-tone": "idle", children: "\u672A\u542F\u7528" })
+          /* @__PURE__ */ jsx(StatusPill, { tone: "neutral", label: "\u672A\u542F\u7528" })
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "fmail-settings-control-row", children: [
           /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [
@@ -38115,7 +38126,7 @@ ${payload}` : payload;
       const dispose = actionCardsRef.register({
         action: MAIL_CREATE_TODO_ACTION,
         locale: MAIL_LOCALE_NS,
-        Body: (props) => React40.createElement(MailActionCardBody, { ...props, store })
+        Body: (props) => React41.createElement(MailActionCardBody, { ...props, store })
       });
       actionCardDisposer = typeof dispose === "function" ? dispose : () => {
       };
@@ -38479,7 +38490,7 @@ ${payload}` : payload;
     }
   }
   function MailIcon({ size = 16 }) {
-    return React40.createElement(
+    return React41.createElement(
       "svg",
       {
         xmlns: "http://www.w3.org/2000/svg",
@@ -38493,18 +38504,18 @@ ${payload}` : payload;
         strokeLinejoin: "round",
         "aria-hidden": true
       },
-      React40.createElement("rect", { key: "body", x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
-      React40.createElement("path", { key: "flap", d: "M2.5 4.25 8 8.5l5.5-4.25" })
+      React41.createElement("rect", { key: "body", x: 2, y: 3.25, width: 12, height: 9.5, rx: 1.5 }),
+      React41.createElement("path", { key: "flap", d: "M2.5 4.25 8 8.5l5.5-4.25" })
     );
   }
   function SidebarTrailingBadge() {
-    const [snap, setSnap] = React40.useState(() => store.getSnapshot());
-    React40.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const [snap, setSnap] = React41.useState(() => store.getSnapshot());
+    React41.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
     const access = resolveMailAccess(snap);
     if (snap.iamDenied || snap.offline || access.isHardUnavailable) return null;
     const auth = snap.bootstrap?.auth;
     if (auth?.state === "needs-login" && (auth.reason === "session-expired" || access.isLocalReadOnly)) {
-      return React40.createElement(
+      return React41.createElement(
         "span",
         { className: "fmail-sidebar-badge", "data-tone": "warn" },
         "\u9700\u9A8C\u8BC1"
@@ -38512,7 +38523,7 @@ ${payload}` : payload;
     }
     const unread = snap.bootstrap?.unreadCount;
     if (access.isConnected && typeof unread === "number" && unread > 0) {
-      return React40.createElement(
+      return React41.createElement(
         "span",
         {
           className: "fmail-sidebar-badge",
@@ -38528,17 +38539,17 @@ ${payload}` : payload;
     const activePanelId = typeof props?.usePanelInfo === "function" ? props.usePanelInfo((info) => info.activePanelId) : null;
     const active = typeof props?.usePanelInfo === "function" ? activePanelId === MAIN_PANEL_KEY : true;
     const hasEmbeddedProviders = Boolean(props?.SessionProvider && props?.renderSlot);
-    React40.useEffect(() => {
+    React41.useEffect(() => {
       embeddedHostProvidersReady = hasEmbeddedProviders;
       return () => {
         embeddedHostProvidersReady = false;
       };
     }, [hasEmbeddedProviders]);
-    const [settingsOpener, setSettingsOpener] = React40.useState(() => {
+    const [settingsOpener, setSettingsOpener] = React41.useState(() => {
       const opener = getSettingsOpener();
       return opener ? () => opener(MAIN_PANEL_KEY) : void 0;
     });
-    React40.useEffect(() => {
+    React41.useEffect(() => {
       const update = () => {
         const opener = getSettingsOpener();
         setSettingsOpener(() => opener ? () => opener(MAIN_PANEL_KEY) : void 0);
@@ -38549,16 +38560,16 @@ ${payload}` : payload;
         settingsNavListeners.delete(update);
       };
     }, []);
-    React40.useEffect(() => {
+    React41.useEffect(() => {
       currentActivePanelId = active ? MAIN_PANEL_KEY : activePanelId;
       return () => {
         if (currentActivePanelId === MAIN_PANEL_KEY) currentActivePanelId = null;
       };
     }, [active, activePanelId]);
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u754C\u9762\u52A0\u8F7D\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5" },
-      React40.createElement(App, {
+      React41.createElement(App, {
         store,
         panelActive: active,
         onOpenSettings: settingsOpener,
@@ -38581,7 +38592,7 @@ ${payload}` : payload;
     const hero = !active && !session?.promptAttempted && (session?.openState === "open" || blankSummary === true);
     const phase = settling ? "settling" : hero ? "hero" : "active";
     if (typeof props?.renderFactorySlot !== "function") return null;
-    return React40.createElement(
+    return React41.createElement(
       "div",
       {
         className: "fmail-embedded-conversation-slot",
@@ -38602,8 +38613,8 @@ ${payload}` : payload;
     );
   }
   function WorkspaceMarkEntry(props) {
-    const [snap, setSnap] = React40.useState(() => store.getSnapshot());
-    React40.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
+    const [snap, setSnap] = React41.useState(() => store.getSnapshot());
+    React41.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), []);
     if (snap.iamDenied || !props?.sessionId) return null;
     const boundWsId = snap.mailWorkspace?.status === "ready" ? snap.mailWorkspace.workspaceId : null;
     if (!boundWsId) return null;
@@ -38612,23 +38623,23 @@ ${payload}` : payload;
     if (!matched || !Array.isArray(matched.sessionIds) || !matched.sessionIds.includes(props.sessionId)) {
       return null;
     }
-    return React40.createElement(
+    return React41.createElement(
       "span",
       { className: "fmail-ws-mark", "aria-hidden": true },
-      React40.createElement(MailIcon, { size: 12 })
+      React41.createElement(MailIcon, { size: 12 })
     );
   }
   function SettingsSection() {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u8BBE\u7F6E\u52A0\u8F7D\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5" },
-      React40.createElement(Settings, { store })
+      React41.createElement(Settings, { store })
     );
   }
   function CapsuleEntry(props) {
     const inputActions = props?.inputActions ?? null;
     const sessionId = typeof props?.sessionId === "string" && props.sessionId ? props.sessionId : null;
-    React40.useEffect(() => {
+    React41.useEffect(() => {
       if (inputActions) activeInputActions = inputActions;
       if (sessionId) {
         activeSessionIdFromCapsule = sessionId;
@@ -38639,49 +38650,49 @@ ${payload}` : payload;
         if (sessionId && activeSessionIdFromCapsule === sessionId) activeSessionIdFromCapsule = null;
       };
     }, [inputActions, sessionId]);
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6" },
-      React40.createElement(ComposerCapsule, { store })
+      React41.createElement(ComposerCapsule, { store })
     );
   }
   function QuickOverlayEntry() {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u901F\u89C8\u52A0\u8F7D\u5F02\u5E38" },
-      React40.createElement(QuickOverlay, { store }),
-      React40.createElement(GlobalToast, { store })
+      React41.createElement(QuickOverlay, { store }),
+      React41.createElement(GlobalToast, { store })
     );
   }
   function ComposerDockEntry(props) {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u4E0A\u4E0B\u6587\u63D0\u793A\u5F02\u5E38" },
-      React40.createElement(MailComposerDock, { store, sessionId: props?.sessionId ?? null })
+      React41.createElement(MailComposerDock, { store, sessionId: props?.sessionId ?? null })
     );
   }
   function InputDockEntry(props) {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u63D0\u793A\u6761\u5F02\u5E38" },
-      React40.createElement(MailInputDock, { store, sessionId: props?.sessionId ?? null })
+      React41.createElement(MailInputDock, { store, sessionId: props?.sessionId ?? null })
     );
   }
   function MailRefIconEntry(props) {
     const rawRef = String(props?.reference?.ref ?? props?.ref ?? "");
     const iconSize = props?.size ?? 14;
-    const iconNode = rawRef.includes(":todo:") ? React40.createElement(IconCheckCircle, { size: iconSize }) : rawRef.includes(":knowledge:") ? React40.createElement(IconBookRules, { size: iconSize }) : React40.createElement(MailIcon, { size: iconSize });
-    return React40.createElement(
+    const iconNode = rawRef.includes(":todo:") ? React41.createElement(IconCheckCircle, { size: iconSize }) : rawRef.includes(":knowledge:") ? React41.createElement(IconBookRules, { size: iconSize }) : React41.createElement(MailIcon, { size: iconSize });
+    return React41.createElement(
       "span",
       { className: props?.className ? `fmail-ref-icon ${props.className}` : "fmail-ref-icon" },
       iconNode
     );
   }
   function UserTextRefEntry(props) {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u5F15\u7528" },
-      React40.createElement(MailUserTextReference, {
+      React41.createElement(MailUserTextReference, {
         store,
         sessionId: props?.sessionId ?? null,
         node: props?.node,
@@ -38691,17 +38702,17 @@ ${payload}` : payload;
     );
   }
   function CompanionHeaderUtilityEntry(props) {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u4F34\u8BFB\u5F00\u5173\u5F02\u5E38" },
-      React40.createElement(MailCompanionHeaderButton, { store, sessionId: props?.sessionId ?? null })
+      React41.createElement(MailCompanionHeaderButton, { store, sessionId: props?.sessionId ?? null })
     );
   }
   function AssistantActionsEntry(props) {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u56DE\u590D\u52A8\u4F5C\u5F02\u5E38" },
-      React40.createElement(MailAssistantActions, {
+      React41.createElement(MailAssistantActions, {
         store,
         sessionId: props?.sessionId ?? null,
         messageId: props?.messageId ?? null
@@ -38709,22 +38720,22 @@ ${payload}` : payload;
     );
   }
   function RightPaneEntry(props) {
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u4FA7\u680F\u52A0\u8F7D\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5" },
-      React40.createElement(MailRightPane, { store, sessionId: props?.sessionId ?? null })
+      React41.createElement(MailRightPane, { store, sessionId: props?.sessionId ?? null })
     );
   }
   function RightPaneTitle() {
-    return React40.createElement("span", null, "\u5C0F\u539F\u90AE\u4EF6");
+    return React41.createElement("span", null, "\u5C0F\u539F\u90AE\u4EF6");
   }
   const latestTurnSeqBySession = /* @__PURE__ */ new Map();
   const turnSeqListeners = /* @__PURE__ */ new Set();
   function AuthTurnTailEntry(props) {
     const sid = typeof props?.sessionId === "string" && props.sessionId.trim() ? props.sessionId.trim() : null;
     const seq = typeof props?.seq === "number" && Number.isFinite(props.seq) ? props.seq : null;
-    const [maxSeq, setMaxSeq] = React40.useState(() => sid ? latestTurnSeqBySession.get(sid) ?? seq : seq);
-    React40.useEffect(() => {
+    const [maxSeq, setMaxSeq] = React41.useState(() => sid ? latestTurnSeqBySession.get(sid) ?? seq : seq);
+    React41.useEffect(() => {
       if (!sid || seq === null) return void 0;
       const prev = latestTurnSeqBySession.get(sid);
       if (prev === void 0 || seq > prev) {
@@ -38745,16 +38756,16 @@ ${payload}` : payload;
     }, [seq, sid]);
     const isLatestBySeq = sid === null || seq === null || maxSeq === null || seq >= maxSeq;
     const showSendCard = props?.isLast !== false && isLatestBySeq;
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u767B\u5F55\u5F15\u5BFC\u52A0\u8F7D\u5F02\u5E38" },
-      React40.createElement(MailAuthTurnCard, { store, turn: props?.turn }),
-      showSendCard ? React40.createElement(MailSendLifecycleCard, { store, sessionId: sid }) : null
+      React41.createElement(MailAuthTurnCard, { store, turn: props?.turn }),
+      showSendCard ? React41.createElement(MailSendLifecycleCard, { store, sessionId: sid }) : null
     );
   }
   function ToolViewEntry(props) {
-    const [tailReady, setTailReady] = React40.useState(currentChatTurnTailReady);
-    React40.useEffect(() => {
+    const [tailReady, setTailReady] = React41.useState(currentChatTurnTailReady);
+    React41.useEffect(() => {
       const listener = () => setTailReady(currentChatTurnTailReady);
       chatReadyListeners.add(listener);
       listener();
@@ -38762,10 +38773,10 @@ ${payload}` : payload;
         chatReadyListeners.delete(listener);
       };
     }, []);
-    return React40.createElement(
+    return React41.createElement(
       PluginErrorBoundary,
       { title: "\u5C0F\u539F\u90AE\u4EF6\u5361\u7247\u52A0\u8F7D\u5F02\u5E38" },
-      React40.createElement(MailToolViewCard, {
+      React41.createElement(MailToolViewCard, {
         store,
         block: props?.block,
         phase: props?.phase,

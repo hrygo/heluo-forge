@@ -270,7 +270,7 @@ test('F1 Client: EventSource /api/forge-iam/events wipes state, aborts in-flight
   assert.equal(openedSources[openedSources.length - 1].closed, true);
 });
 
-test('F3: all 7 tools reject invalid args before gate, propagate exec.signal, declare safe concurrency, and match output schemas', async () => {
+test('F3: consolidated mail tools reject invalid args before gate, propagate exec.signal, declare safe concurrency, and match output schemas', async () => {
   const db = openMailDatabase(':memory:');
   try {
     ensureAccountBinding(db, {
@@ -327,7 +327,7 @@ test('F3: all 7 tools reject invalid args before gate, propagate exec.signal, de
       if (t.name === 'forge_mail_read_context') {
         assert.equal(t.isConcurrencySafe({ messageId: 'm_abort' }), false);
       } else {
-        assert.equal(t.isConcurrencySafe({}), true);
+        assert.equal(t.isConcurrencySafe({ view: 'status' }), true);
       }
     }
     assert.equal(gateCalls, 0, 'invalid args must fail before resolveIdentity/gateAccess runs');
@@ -341,21 +341,22 @@ test('F3: all 7 tools reject invalid args before gate, propagate exec.signal, de
     assert.equal(transportAborted, true, 'exec.signal must propagate down to transport.readMessage');
 
     // Every tool's real success output passes its declared concrete output.schema.
-    const validArgsByName = {
-      forge_mail_status: {},
-      forge_mail_today: {},
-      forge_mail_search: { q: '慢正文' },
-      forge_mail_briefing: {},
-      forge_mail_todos: {},
-      forge_mail_knowledge: {},
-    };
-    for (const t of tools) {
-      if (!(t.name in validArgsByName)) continue;
-      const out = await t.execute(validArgsByName[t.name]);
-      assert.deepEqual(validateJsonSchemaValue(t.output.schema, out, ''), [], `${t.name} output must satisfy schema`);
+    const validArgsByTool = [
+      { name: 'forge_mail_query', args: { view: 'status' } },
+      { name: 'forge_mail_query', args: { view: 'today' } },
+      { name: 'forge_mail_query', args: { view: 'search', q: '慢正文' } },
+      { name: 'forge_mail_query', args: { view: 'briefing' } },
+      { name: 'forge_mail_query', args: { view: 'todos' } },
+      { name: 'forge_mail_query', args: { view: 'knowledge' } },
+    ];
+    for (const entry of validArgsByTool) {
+      const t = tools.find((item) => item.name === entry.name);
+      assert.ok(t, `missing tool ${entry.name}`);
+      const out = await t.execute(entry.args);
+      assert.deepEqual(validateJsonSchemaValue(t.output.schema, out, ''), [], `${entry.name}(${entry.args.view}) output must satisfy schema`);
       // Lossless JSON invariant matching DSH 0.4.0-rc.2 dsh-tools: no undefined values anywhere in output.
       const assertNoUndefined = (val, p = 'root') => {
-        assert.notEqual(val, undefined, `${t.name} output ${p} must not be undefined`);
+        assert.notEqual(val, undefined, `${entry.name}(${entry.args.view}) output ${p} must not be undefined`);
         if (val && typeof val === 'object') {
           if (Array.isArray(val)) val.forEach((v, i) => assertNoUndefined(v, `${p}[${i}]`));
           else Object.keys(val).forEach((k) => assertNoUndefined(val[k], `${p}.${k}`));
@@ -399,7 +400,7 @@ test('F5: tools and skill unregister dynamically when zymail appears and re-regi
   };
   const mounted = apply(ctx, { dbPath: ':memory:', mail: MAIL_CFG, transport: createFakeTransport() });
   try {
-    assert.equal(activeTools.size, 7);
+    assert.equal(activeTools.size, 2);
     assert.equal(skillActive, true);
     const zymailCb = injects.get('zymail');
     assert.equal(typeof zymailCb, 'function');
@@ -412,7 +413,7 @@ test('F5: tools and skill unregister dynamically when zymail appears and re-regi
 
     // Legacy zymail leaves at runtime (HMR disable).
     for (const fn of zymailDisposers.splice(0)) fn();
-    assert.equal(activeTools.size, 7);
+    assert.equal(activeTools.size, 2);
     assert.equal(skillActive, true);
     assert.equal(skillRegistrations, 2);
   } finally {

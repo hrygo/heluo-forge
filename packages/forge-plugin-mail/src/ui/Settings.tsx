@@ -1,5 +1,7 @@
 import * as React from 'react';
+import { StatusPill } from '@heluo/forge-ui/patterns';
 import { BriefingScheduleCard } from './BriefingScheduleCard.tsx';
+import { formatByteSize } from './format-utils.ts';
 import { IconActivity, IconAlertTriangle, IconFolder, IconKeyboard, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
 import { readMailPanelReadonlyShortcuts, readMailShortcutCatalog } from './native-shortcuts.ts';
 import {
@@ -48,11 +50,14 @@ const AUTO_DOWNLOAD_PRESETS: Array<{ label: string; bytes: number }> = [
 ];
 
 function formatStorageBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return formatByteSize(bytes, { zeroLabel: '0 B', alwaysOneDecimalKb: true, includeGb: true });
+}
+
+function mapStatusPillTone(tone: string): 'neutral' | 'success' | 'warn' | 'danger' {
+  if (tone === 'ok') return 'success';
+  if (tone === 'warn') return 'warn';
+  if (tone === 'error') return 'danger';
+  return 'neutral';
 }
 
 function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
@@ -682,10 +687,15 @@ export function Settings({ store }: SettingsProps) {
       <section className="fmail-settings-card" aria-label="邮箱连接">
         <div className="fmail-settings-card-head">
           <h3 className="fmail-settings-card-title"><IconMail size={15} /><span>邮箱连接</span></h3>
-          <span className="fmail-status-pill" data-tone={pill.tone}>
-            <span className="fmail-status-dot" aria-hidden="true" />
-            {pill.label}
-          </span>
+          <StatusPill
+            tone={mapStatusPillTone(pill.tone)}
+            label={(
+              <>
+                <span className="fmail-status-dot" aria-hidden="true" />
+                {pill.label}
+              </>
+            )}
+          />
         </div>
         <div className="fmail-settings-row">
           <div className="fmail-settings-meta">
@@ -830,7 +840,7 @@ export function Settings({ store }: SettingsProps) {
                   <span className="fmail-settings-label">企业通讯录</span>
                   <span className="fmail-settings-hint">当前环境暂未接入企业通讯录，仅基于最近协作邮件联想。</span>
                 </div>
-                <span className="fmail-status-pill" data-tone="idle">未启用</span>
+                <StatusPill tone="neutral" label="未启用" />
               </div>
             )}
 

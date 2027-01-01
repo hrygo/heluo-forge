@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatByteSize } from './format-utils.ts';
 import {
   IconBriefing,
   IconCard,
@@ -192,14 +193,6 @@ function normalizeSignalsForDisplay(raw: unknown): Array<Record<string, unknown>
     { key: 'action_suggest_count', label: '待评估', count: Number(obj.action_suggest_count ?? 0) },
     { key: 'gap_count', label: '待补信息', count: Number(obj.gap_count ?? 0) },
   ].filter((item) => item.count > 0);
-}
-
-function formatCardByteSize(bytes: unknown): string {
-  const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  if (n < 1024) return `${Math.round(n)} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function MailBriefingCard({ store, meta, sessionId }: { store: MailSharedStore; meta: Record<string, unknown>; sessionId?: string | null }) {
@@ -491,7 +484,7 @@ function MailContextCard({ store, meta, sessionId }: { store: MailSharedStore; m
       {attachments.length > 0 ? (
         <div className="fmail-chat-card-actions" aria-label="邮件附件列表">
           {attachments.slice(0, 4).map((att, idx) => {
-            const sizeLabel = formatCardByteSize(att.sizeBytes);
+            const sizeLabel = formatByteSize(att.sizeBytes);
             return (
               <span key={`att:${idx}`} className="fmail-auth-pill fmail-wb-card-title-row">
                 <IconPaperclip size={11} />

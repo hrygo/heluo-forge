@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatByteSize } from './format-utils.ts';
 import { IconPaperclip, IconReply, IconSearch, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
@@ -48,13 +49,6 @@ interface GlobalSearchResult {
   }>;
   todos: Array<{ id: string; title: string; status: string; priority?: string; dueDate: string | null }>;
   knowledge: Array<{ id: string; title: string; kind: string; status: string; summary?: string; tags?: string[] }>;
-}
-
-function formatSearchByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatSearchTime(iso: string | undefined): string {
@@ -866,7 +860,7 @@ export function GlobalSearchModal({
                               <IconPaperclip size={12} />
                               <span>{att.name}</span>
                               {att.sizeBytes > 0 ? (
-                                <span className="fmail-wb-item-meta">{formatSearchByteSize(att.sizeBytes)}</span>
+                                <span className="fmail-wb-item-meta">{formatByteSize(att.sizeBytes)}</span>
                               ) : null}
                             </li>
                           ))}

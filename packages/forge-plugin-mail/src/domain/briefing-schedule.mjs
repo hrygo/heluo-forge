@@ -14,7 +14,8 @@ import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
 export const MAIL_BRIEFING_SCHEDULE_TITLE = '小原邮件每日晨报';
-export const MAIL_BRIEFING_SCHEDULE_PROMPT = '请调用只读工具 forge_mail_briefing 读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。';
+export const MAIL_BRIEFING_SCHEDULE_PROMPT = '请调用只读工具 forge_mail_query（view="briefing"）读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。';
+export const LEGACY_MAIL_BRIEFING_SCHEDULE_PROMPT = '请调用只读工具 forge_mail_briefing 读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。';
 const DEFAULT_TIME = '08:50:00';
 const DEFAULT_WEEKDAYS = Object.freeze([1, 2, 3, 4, 5]);
 const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
@@ -198,7 +199,8 @@ async function listAllTasksPaginated(schedule) {
 
 function isOwnedLegacyTask(item, accountId) {
   if (!item || typeof item !== 'object') return false;
-  return item.title === scheduleTagForAccount(accountId) && item.prompt === MAIL_BRIEFING_SCHEDULE_PROMPT;
+  return item.title === scheduleTagForAccount(accountId)
+    && (item.prompt === MAIL_BRIEFING_SCHEDULE_PROMPT || item.prompt === LEGACY_MAIL_BRIEFING_SCHEDULE_PROMPT);
 }
 
 async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc(), persistMatch = true }) {
