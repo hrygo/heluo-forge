@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>换票方案 · 四张泳道图合集（A3 / A4 / A1 / A2）</title>
+<title>换票方案 · 从存量到目标（A1 / A2 / A3）</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
@@ -29,7 +29,7 @@ section{margin-top:46px}
 .backtoc:hover{border-color:var(--primary);color:var(--primary)}
 .flowsec .subsec{margin-top:34px}
 .eyebrow{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--primary);font-weight:600;margin-bottom:9px}
-.lede{font-size:16px;max-width:76ch}
+.lede{font-size:16px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
 .grid{display:grid;gap:14px}
 .g3{grid-template-columns:repeat(3,1fr)}
@@ -103,33 +103,51 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
 
   <header class="hero">
     <div class="eyebrow">Token Exchange · Flows</div>
-    <h1>换票方案 · 四张泳道图合集</h1>
-    <p class="lede">本页按「存量 → 目标」排列四个机制的端到端泳道图：<b>A1</b>（访问令牌换票 · 换票时查统一认证）与 <b>A2</b>（直传访问令牌 · 首次查统一认证，之后缓存）是目前大家在用的存量方案，<b>安全性不足</b>；<b>A3</b>（断言换票 · 本地验签）与 <b>A4</b>（断言换票 · 远程验签变体）是目标方案，<b>需统一认证、业务系统一起改造</b>。每张图可独立阅读，A3 与 A4 附带完整的防线、攻击分析、契约与实施顺序。</p>
+    <h1>换票方案 · 从存量到目标</h1>
+    <div class="card" style="margin-top:14px;border-left:3px solid var(--primary)">
+      <h3 style="margin-bottom:6px">什么场景需要换票，换票是什么</h3>
+      <p style="margin:0" class="note" style="line-height:1.9"><b>场景</b>：<b>代用户调用</b>（以下简称「代调」）——用户登录了一个系统后，这个系统要替他去调别的系统的接口。比如：员工在 OA 系统里提交报销申请，OA（调用方）调用财务系统（被调用方）的「创建报销单」接口。<br>
+      <b>痛点</b>：被调用方处理请求前必须知道「当前操作的是哪个用户」，可调用方带来的是统一认证颁发的访问令牌——被调用方解析不了这张令牌对应的用户身份。<br>
+      <b>换票</b>：被调用方先通过某种方式确认统一认证令牌代表的用户身份，然后签发一张本系统的令牌——被调用方只认自己签发的令牌，之后的业务接口带上这张令牌就好。<br>
+      <b>文档主线</b>：下面三个机制的差异，全在「被调用方怎么确认用户身份、能不能确认调用方身份、要不要签发业务令牌」这一步。</p>
+    </div>
+    <p class="lede" style="margin-top:14px">本页按「存量 → 目标」排列三个机制的端到端泳道图：<b>A1</b>、<b>A2</b> 是目前大家在用的存量方案，<b>安全性不足</b>；<b>A3</b> 是目标方案，<b>需统一认证、业务系统一起改造</b>。每张图可独立阅读，A3 附带完整的防线、攻击分析、契约与实施顺序。</p>
     <div class="card" style="margin-top:14px;border-left:3px solid var(--primary)">
       <h3 style="margin-bottom:6px">术语约定</h3>
-      <p style="margin:0" class="note">下文严格区分两种令牌：<b>访问令牌</b>——由<b>统一认证</b>颁发，代表用户身份，调用方持有它访问各业务系统；<b>业务令牌</b>——由各<b>业务系统（被调用方）</b>自己签发、用于标记本系统的会话，只在本系统内有效。「换票」均指：用统一认证颁发的访问令牌，换取某个业务系统自己签发的业务令牌。</p>
+      <p class="note" style="margin:0 0 6px">下文统一使用以下五个术语：</p>
+      <p class="note" style="margin:0 0 6px"><b>① 访问令牌</b>——由<b>统一认证</b>颁发，代表用户身份，调用方持有它访问各业务系统。</p>
+      <p class="note" style="margin:0 0 6px"><b>② 业务令牌</b>——由各<b>业务系统（被调用方）</b>自己签发、用于标记本系统的会话，只在本系统内有效。</p>
+      <p class="note" style="margin:0 0 6px"><b>③ 断言</b>——统一认证签发的一种 JWT，仅用于换票、不能直接调用接口，可简单理解为「换票专用的一次性令牌」。「断言」是 OAuth 标准术语，出自 RFC 7521《断言框架》：由签发方签名担保的一张"证明文件"，写明主体是谁、谁在代表使用、限定哪个接收方、何时有效——接收方验证签名通过即可信任这些内容（断言不是证书：证书长期绑定公钥与身份，是验签的依据；断言是一次性的访问证明，是验签的对象）。</p>
+      <p class="note" style="margin:0"><b>④ 换票</b>——用统一认证颁发的访问令牌，换取某个业务系统自己签发的业务令牌。</p>
+      <p class="note" style="margin:0"><b>⑤ 代调</b>——「代用户调用」的简称：用户登录了调用方后，调用方要替他去调其他系统的接口（即本页开头的场景）。</p>
+    </div>
+
+    <div class="card" style="margin-top:14px;border-left:3px solid var(--primary)" id="why-exchange">
+      <h3 style="margin-bottom:6px">为什么必须换票：转发被调用方 Cookie 为什么不行</h3>
+      <p class="note" style="margin:0 0 6px"><b>先说结论</b>：换票不是咱们凭空想出来的做法——业界对此有明确标准：本方案严格遵循 OAuth 2.0 Token Exchange（RFC 8693）。单点登录和换票解决的是两个不同的问题——前者管「用户怎么进来」：登录一次、处处免密，凭据是各系统的长期会话；后者管「服务怎么带着用户身份互调」：代调前先换一张短时效凭据，调用期间复用、过期再换。两者互补、互不替代。另一条看似省事的路——双方都接 OAuth 授权码模式，调用方登录后触发被调用方<b>免密登录</b>，拿到用户在被调用方的会话 Cookie 原样转发调用——本质就是想让单点登录的会话去干换票的活：Cookie 是用户的会话本体，转发等于把用户的完整登录态复制给调用方集中保管：</p>
+      <ul class="tight" style="margin-top:0">
+        <li><b>1. 权限无边界</b>——凭 Cookie 看到的就是用户本人，改密码等敏感操作全能做，被调用方没有任何控制点。<b>换票怎么解</b>：凭据绑定「用户 + 调用方 + 被调用方」三方，只对一个被调用方有效；代调走「断言 → 业务令牌」独立通道，被调用方可以专门给这类令牌定规则（标注来源、缩权限、禁敏感操作）——转发 Cookie 想挂规则都没地方。</li>
+        <li><b>2. 审计失效</b>——Cookie 里「用户是谁」和「谁在调」黏在一起，出了问题无法追责。<b>换票怎么解</b>：载荷 <span class="mono">sub</span> 写用户、<span class="mono">act</span> 写调用方，签名防篡改；换票时校验调用方白名单，留痕记「A 服务代用户 X 调用」——两种请求从凭据层面就分开。</li>
+        <li><b>3. 集中保管放大泄露面</b>——调用方要保管用户对每个被调用方的 Cookie，被攻破一次全部登录态泄露（OWASP 告诫：凭据集中保管的点越多，泄露面越大），且登录态长期有效。<b>换票怎么解</b>：断言现场签发——几分钟有效、一次性、用完即弃、不在调用方沉淀；偷到的断言是过期废纸，Cookie 模式偷到的是活着的完整登录态。</li>
+      </ul>
+      <p class="note" style="margin:8px 0 0"><b>换票不能消除风险，但能把损失锁死</b>：冒签有系统凭据校验挡着、换票留痕可查可阻断、影响限单个被调用方的短窗口。一句话：转发是「一次被攻破 = 全部登录态沦陷且无痕」，换票是「单点、短窗口、有痕迹、可阻断」。</p>
     </div>
 
     <div class="toc" id="toc">
       <a href="#flow-a1">
         <div class="tno">A1 · 存量过渡</div>
         <h3>A1 访问令牌换票 · 换票时查统一认证</h3>
-        <p>调用方持统一认证颁发的访问令牌到被调用方换票，被调用方持访问令牌调用统一认证获取用户信息接口后确认工号，然后为该工号生成业务令牌。<b>安全性不足</b>：无法确认调用方身份、令牌透传。</p>
+        <p>调用方持统一认证颁发的访问令牌到被调用方换票，被调用方持访问令牌调用统一认证获取用户信息接口后确认工号，然后签发代表该用户的业务令牌。<b>安全性不足</b>：无法确认调用方身份、访问令牌交给了被调用方。</p>
       </a>
       <a href="#flow-a2">
         <div class="tno">A2 · 存量过渡</div>
         <h3>A2 直传访问令牌 · 首次查统一认证，之后缓存</h3>
-        <p>不换票：调用方每次直传访问令牌调业务接口，被调用方首次持访问令牌调用统一认证获取用户信息接口确认工号，把「访问令牌 → 工号」映射存入缓存，之后凭缓存识别用户；全程没有业务令牌，业务接口每次都凭访问令牌鉴权。<b>安全性不足</b>：无法确认调用方身份、令牌透传。</p>
+        <p>不换票：调用方每次直传访问令牌调业务接口，被调用方首次持访问令牌调用统一认证获取用户信息接口确认工号，把「访问令牌 → 工号」映射存入缓存，之后凭缓存识别用户；全程没有业务令牌，业务接口每次都凭访问令牌鉴权。<b>安全性不足</b>：无法确认调用方身份、访问令牌交给了被调用方。</p>
       </a>
       <a href="#flow-a3">
-        <div class="tno">A3 · 目标主线</div>
-        <h3>A3 断言换票 · 本地验签</h3>
-        <p>调用方先持访问令牌到统一认证换一张带工号的签名断言，再用断言到被调用方换业务令牌：被调用方用统一认证此前分配、预置在本地的固定公钥验签，确认断言可信后为工号签发业务令牌。适用：被调用方为非跳转登录系统。<b>需统一认证、业务系统一起改造</b>。</p>
-      </a>
-      <a href="#flow-a4">
-        <div class="tno">A4 · 目标变体</div>
-        <h3>A4 断言换票 · 远程验签</h3>
-        <p>换票链路与 A3 相同；差异是被调用方不持公钥、不本地验签——换票时把断言转交统一认证校验，拿回可信的工号后签发业务令牌。适用：被调用方为跳转登录系统。<b>需统一认证、业务系统一起改造</b>。</p>
+        <div class="tno">A3 · 目标方案</div>
+        <h3>A3 断言换票</h3>
+        <p>调用方先持访问令牌到统一认证换一张带工号的签名断言，再用断言到被调用方换业务令牌：被调用方持断言调统一认证的「校验断言」接口集中校验，凭可信的工号签发业务令牌。<b>需统一认证、业务系统一起改造</b>。</p>
       </a>
     </div>
   </header>
@@ -138,11 +156,10 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
   <section class="flowsec" id="flow-a1">
     <div class="eyebrow">Token Exchange · A1 Flow</div>
     <h2>机制 A1 · 访问令牌换票 · 换票时查统一认证</h2>
-    <p class="lede" style="margin-top:10px">调用方持统一认证颁发的<b>访问令牌</b>到被调用方<b>换票</b>，被调用方持访问令牌调用统一认证获取用户信息接口后确认工号，然后为该工号生成<b>业务令牌</b>，此后业务接口只认业务令牌。改造集中在被调用方。</p>
+    <p class="lede" style="margin-top:10px">调用方持统一认证颁发的<b>访问令牌</b>到被调用方<b>换票</b>，被调用方持访问令牌调用统一认证获取用户信息接口后确认工号，然后签发代表该用户的<b>业务令牌</b>。改造集中在被调用方。</p>
 
     <div class="subsec">
       <h3>端到端主流程（泳道图）</h3>
-      <p class="lede" style="margin-top:8px">被调用方收到换票请求后，持访问令牌调用统一认证的用户信息接口查用户身份，再签发业务令牌。</p>
       <div class="lanewrap" style="margin-top:16px">
         <div id="swim-a1"></div>
         <div class="lg">
@@ -152,11 +169,11 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
         </div>
       </div>
       <p class="note" style="margin-top:10px;padding:0 4px 6px">每条跨泳道连线都标注了起点 → 终点，图上只保留流程主干。</p>
-      <div class="card" style="margin-top:12px;border-left:3px solid var(--danger)">
-        <h3 style="margin-bottom:6px">安全性不足 · 具体问题</h3>
+      <div class="card" id="a1-issues" style="margin-top:12px;border-left:3px solid var(--danger)">
+        <h3 style="margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">安全性不足 · 具体问题<a href="#a2-issues" class="backtoc" style="margin-top:0;font-size:12px;padding:5px 14px" title="跳回 A2 的「安全性不足 · 具体问题」小节">从 A2 跳转来的？返回 A2 问题卡 ↩</a></h3>
         <ul class="tight" style="margin-top:0">
-          <li><b>无法确认调用方身份</b>：请求里只有访问令牌，连「当前调用方是谁」都没有声明——无法确认令牌申请者就是当前调用方，更无法校验该调用方是否被允许调用本系统。</li>
-          <li><b>调用方令牌透传</b>：访问令牌是调用方访问统一认证的凭据，直送被调用方后被持有、被使用，一份令牌多处落地，泄露面扩大。</li>
+          <li><b>无法确认调用方身份</b>：被调用方对调用方是有实际管控需求的——<b>谁能调用我、给多大的权限范围、出了问题向谁追责</b>，这些都建立在「知道调用方是谁」之上。而请求里只有访问令牌，连「当前调用方是谁」都没有声明——既无法确认令牌申请者就是当前调用方，也无法校验该调用方是否被允许调用本系统，上面这些管控全部无从谈起。</li>
+          <li><b>调用方把访问令牌交到了被调用方手里</b>：调用方换票时把访问令牌直送被调用方，会落进对方的请求日志、缓存、排障记录。它不是普通业务凭据，而是访问统一认证的「主钥匙」——根源是签发时未绑定目标系统，一张令牌对统一认证和所有接入系统通用。任何一处泄露，攻击者都能在有效期内冒充该用户直调统一认证、再到其他系统换票；接入系统越多持有者越多，泄露难发现、难清理。业界通行做法是签发即绑定目标系统，一张令牌只开一扇门，损失有边界；统一认证没有这层限定，故为万能主钥匙。</li>
         </ul>
       </div>    </div>
     <a class="backtoc" href="#toc">返回目录 ↑</a>
@@ -170,7 +187,6 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
 
     <div class="subsec">
       <h3>端到端主流程（泳道图）</h3>
-      <p class="lede" style="margin-top:8px">不换票：访问令牌<b>直接透传</b>到业务接口，被调用方首次查统一认证后，把「访问令牌 → 工号」的映射存入<b>缓存</b>，之后直接用缓存识别用户，不用每次都查统一认证。</p>
       <div class="lanewrap" style="margin-top:16px">
         <div id="swim-a2"></div>
         <div class="lg">
@@ -184,12 +200,9 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
         <h3 style="margin-bottom:6px">缓存策略</h3>
         <p style="margin:0" class="note">缓存 TTL 由<b>被调用方自行设置</b>（如 5min），不依赖访问令牌的有效期信息。</p>
       </div>
-      <div class="card" style="margin-top:12px;border-left:3px solid var(--danger)">
+      <div class="card" id="a2-issues" style="margin-top:12px;border-left:3px solid var(--danger)">
         <h3 style="margin-bottom:6px">安全性不足 · 具体问题</h3>
-        <ul class="tight" style="margin-top:0">
-          <li><b>无法确认调用方身份</b>：请求里只有访问令牌，连「当前调用方是谁」都没有声明——无法确认令牌申请者就是当前调用方，更无法校验该调用方是否被允许调用本系统。</li>
-          <li><b>调用方令牌透传</b>：访问令牌是调用方访问统一认证的凭据，直送被调用方后被持有、被使用，一份令牌多处落地，泄露面扩大。</li>
-        </ul>
+        <p style="margin:0" class="note">与 A1 相同：<b>无法确认调用方身份</b>、<b>调用方把访问令牌交到了被调用方手里</b>（具体分析见 <a href="#a1-issues">A1 节</a>）。A2 的缓存不改变这两点——它只是把「每次查统一认证」变成「首次查、之后用缓存」，调用方身份依旧无从确认，访问令牌依旧处处落地。</p>
       </div>
     </div>
     <a class="backtoc" href="#toc">返回目录 ↑</a>
@@ -198,22 +211,20 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
   <!-- ============ A3 ============ -->
   <section class="flowsec" id="flow-a3">
     <div class="eyebrow">Token Exchange · A3 Flow</div>
-    <h2>机制 A3 · 断言换票 · 本地验签</h2>
-    <p class="lede" style="margin-top:10px">统一认证新增<b>断言签发接口</b>：调用方调用该接口用统一认证颁发的<b>访问令牌</b>换一张<b>带工号的签名断言</b>；被调用方<b>改造既有的换票接口</b>：确认用户的方式从查统一认证改为对载荷验签，验签无误后取工号、签发自己的业务令牌。<b>适用优先级：</b>优先选择被调用方为<b>非跳转登录的系统</b>——这些系统此前从统一认证获取过公钥用于加密密码，直接复用即可。上线需<b>统一认证、业务系统一起改造</b>：统一认证新增断言签发接口、被调用方改造换票接口。</p>
+    <h2>机制 A3 · 断言换票</h2>
+    <p class="lede" style="margin-top:10px">流程分两步：<b>第一步</b>，调用方拿统一认证颁发的<b>访问令牌</b>，换一张<b>带工号的签名断言</b>；<b>第二步</b>，调用方把断言原样转发给被调用方，被调用方持断言调统一认证的「校验断言」接口集中校验，凭返回的可信字段签发<b>代表该用户的业务令牌</b>。改造集中在统一认证与被调用方。</p>
     <div class="hero-meta" style="margin-top:14px">
       <span class="tag amber">三道防线，拦在两个地方</span>
-      <span class="tag ghost">优先对接：非跳转登录系统（被调用方已持有公钥）</span>
       <span class="tag">需统一认证、业务系统一起改造</span>
+    </div>
+
+    <div class="card" style="margin-top:14px;border-left:3px solid var(--primary)">
+      <p class="note" style="margin:0"><b>断言长什么样：</b>即术语约定③定义的断言在本方案中的具体形态——三段式结构（header.payload.signature），载荷写明五项信息：工号、调用方标识、被调用方标识、过期时间、断言编号；签名由统一认证调加密平台完成（私钥不出加密机），保证载荷不可篡改。</p>
+      <p class="note" style="margin:8px 0 0;margin-bottom:0"><b>为什么引入断言：</b>访问令牌签发时不绑定目标系统，一张令牌可以在任何业务系统使用，丢了就是「万能主钥匙」。断言把「谁在调用、访问哪个系统、是哪个用户」写死在签名载荷里，一张断言只对一个被调用方有效；断言一次性使用、用过即拒，有效期还可以比访问令牌短得多——即使泄露，损失也被限制在一次换票的短窗口内。</p>
     </div>
 
     <div class="subsec">
       <h3>端到端主流程（泳道图）</h3>
-      <p class="lede" style="margin-top:8px">圆圈 ①–③ 是<b>越权防线</b>所在位置，全部为必须实现。三道防线分别是：</p>
-      <p class="note" style="margin-top:4px;margin-bottom:0;line-height:1.8">
-        <b style="color:var(--danger)">①</b> 调用方凭据认证通过，且调用方标识＝令牌申请者&nbsp;&nbsp;·&nbsp;&nbsp;
-        <b style="color:var(--danger)">②</b> 被调用方标识必须是本系统&nbsp;&nbsp;·&nbsp;&nbsp;
-        <b style="color:var(--danger)">③</b> 调用方标识在本系统白名单内
-      </p>
       <div class="lanewrap" style="margin-top:16px">
         <div id="swim-a3"></div>
         <div class="lg">
@@ -223,34 +234,31 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
           <span><i class="sw" style="border-top:2.5px solid #b06367"></i>越权防线所在节点</span>
         </div>
       </div>
-      <p class="note" style="margin-top:10px;padding:0 4px 6px">每条跨泳道连线都标注了起点 → 终点，图上只保留判断流程所需的最小信息；各步骤上传了哪些字段、断言载荷里包含哪些字段，明细见下方<b>「两个接口的契约」</b>。此后业务接口阶段只剩业务令牌。</p>
-      <div class="card" style="margin-top:10px;border-left:3px solid var(--accent)">
-        <h3 style="margin-bottom:6px">⚠️ 被调用方标识 = 断言发给谁，不是本箭头接收方</h3>
-        <p style="margin:0" class="note">申请断言时上送的「被调用方标识」，指的是<b>最终接收断言的业务系统</b>，<b>不是这条箭头的接收方「统一认证」</b>。<br>
-        换句话说：调用方在申请断言时，就已声明「这张断言是给哪个系统用的」。统一认证把这个值原样写进断言载荷，被调用方换票时拿它与<b>自己</b>比对（防线 ②）。</p>
-      </div>
+      <p class="note" style="margin-top:10px;padding:0 4px 6px">各步骤上送了哪些字段、断言载荷里有什么，明细见下方<b>「接口契约」</b>；换票完成后，业务接口阶段就只使用业务令牌了。</p>
       <div class="card" style="margin-top:10px;border-left:3px solid var(--accent)">
         <h3 style="margin-bottom:6px">为什么比 A1/A2 多出这些步骤</h3>
-        <p style="margin:0" class="note">A1/A2 的链路只有两步：带访问令牌来 → 被调用方确认用户 → 发业务令牌。它能回答的只有一个问题：<b>用户是谁</b>；回答不了另一个同样致命的问题——<b>是谁拿着这个用户的令牌来调用我</b>。A1/A2 的协议里根本没有「调用方」这个角色，被调用方想校验也无从下手。A3 多出来的每个步骤，都是在把这个角色补进来：</p>
+        <p style="margin:0" class="note">A1/A2 只能回答「用户是谁」，回答不了「是谁拿着这个用户的令牌来调用我」。A3 比它们多出三步，作用如下：</p>
         <p class="note" style="margin:8px 0 0;line-height:1.9">
-          <b>申请断言</b>（调用方 → 统一认证，唯一新增的一跳）——统一认证把「调用方是谁、断言发给哪个系统」写进载荷并签名，被调用方第一次拿到<b>可校验</b>的调用方信息；同时凭据认证确认调用方就是它声明的系统，堵住 A1/A2 里「偷到令牌就能直接换票」的口子。<br>
-          <b>校验签名、断言有效期</b>（被调用方新增）——本地确认这段信息<b>确实出自统一认证、没被篡改、还没过期</b>；A1/A2 里被调用方只能照单全收统一认证接口的返回，没有任何核验材料的手段。<br>
-          <b>②③ 标识校验</b>（被调用方新增）——防断言被挪用到别的系统、防非授权调用方访问本系统；A1/A2 里连「调用方」的概念都没有，这两道校验无从谈起。
+          <b>申请断言</b>（调用方 → 统一认证，唯一新增的一次调用，防线 ①）——统一认证校验系统凭据，并比对调用方标识与访问令牌的申请者，把工号、调用方标识、被调用方标识写进载荷并签名，返回给调用方。<br>
+          <b>校验断言</b>（被调用方换票时，调统一认证的「校验断言」接口）——统一认证确认载荷确实出自自己、没被篡改，再看有效期和断言编号（集中登记、用过即拒），校验通过返回可信的载荷字段。<br>
+          <b>校验标识</b>（被调用方换票时，防线 ②③）——被调用方标识必须是本系统，调用方标识须在白名单内（均取自「校验断言」接口返回的可信字段）；防断言被挪用到别的系统、防非授权调用方访问本系统。
         </p>
-        <p class="note" style="margin:8px 0 0">代价是调用方多一次签发调用、被调用方多一套校验逻辑；换来的是结构性的安全提升——被调用方从「只认识用户」变成「同时认识用户和调用方」。</p>
+        <p class="note" style="margin:8px 0 0">代价是调用方多一次签发断言的调用、被调用方多一套校验逻辑；换来的是被调用方从「只认识用户」变成「同时认识用户和调用方」，访问令牌也不再交到被调用方手里。</p>
+        <p class="note" style="margin:10px 0 0"><b>为什么不把两跳并成一跳？</b>A1 的换票在报文形态上其实就是一次 token-exchange（被调用方扮演授权服务器），但它连合规都谈不上：8693 要求令牌端点请求带客户端认证，A1 没有，谁捡到令牌都能换。补上 clientSecret 也不行——委托语义要成立，前提是授权服务器<b>认证过办事的人</b>：一跳里被调用方只见到用户的访问令牌，调用方身份没有任何凭据支撑，F 偷到令牌照样换票。</p>
+        <p class="note" style="margin:8px 0 0">硬要一跳加凭据也是灾难：clientSecret 得同步给所有业务系统（高价值凭据 N 处落地），被调用方本地验不了凭据、还得回调统一认证核凭据再查工号——所谓一跳，里面暗藏同样两次调用，跳数没省，校验逻辑反而复制了 N 份。两跳的本质是<b>防线 ① 在统一认证做一次</b>、结果封存进签名断言；被调用方验签通过即等于「认证已有人替我做过」，自己只补 ②③ 两个轻量比对——一次认证、处处复用，而不是处处重新认证。</p>
       </div>
     </div>
 
-    <div class="subsec">
-      <h3>三道越权防线</h3>
-      <p class="lede" style="margin-top:8px">越权的定义是「访问了不该访问的系统」——<b>判断越权的天然位置在被调用方侧</b>，不在签发方。</p>
+    <div class="subsec" id="a3-lines">
+      <h3 style="display:flex;justify-content:space-between;align-items:center">三道越权防线</h3>
+      <p class="lede" style="margin-top:8px">越权的定义是「访问了不该访问的系统」——<b>判断越权的天然位置在被调用方侧</b>，不在签发方。②③虽在同一步执行，但拦的是两条不同的攻击路径：②拦的是断言被挪用到别的系统，③拦的是白名单外的调用方，少任何一道，对应的路径就无人拦。泳道图中的圆圈 ①–③ 即这三道防线的位置，全部为必须实现：</p>
       <div class="grid" style="margin-top:16px">
         <div class="defcard">
           <div class="defnum req">①</div>
           <div>
-            <h3>调用方凭据认证通过，且标识等于令牌申请者</h3>
-            <div class="where">落在<b>统一认证</b>（签发时）· 必须</div>
-            <p style="margin:0">申请断言必须上送 <span class="mono">clientSecret</span>，统一认证凭此确认调用方就是它所声明的那个系统，再比对调用方标识与访问令牌的申请者。防止调用方 F 冒用合法调用方 A 的标识——<b>哪怕 F 偷到了 A 的访问令牌，没有 A 的凭据也签不出断言</b>。这条必须在 IAM 侧——被调用方看不到访问令牌，无从发现冒名。</p>
+            <h3>系统凭据校验通过，且调用方标识等于令牌申请者</h3>
+            <div class="where">落在<b>统一认证</b>（签发断言时）· 必须</div>
+            <p style="margin:0">申请断言必须以客户端认证上送系统凭据（<span class="mono">clientSecret</span>），统一认证凭此确认调用方就是它所声明的那个系统，再比对调用方标识与访问令牌的申请者。防止调用方 F 冒用合法调用方 A 的标识——<b>哪怕 F 偷到了 A 的访问令牌，没有 A 的系统凭据也签不出断言</b>。这条必须在统一认证侧——被调用方看不到访问令牌，无从发现冒名。</p>
           </div>
         </div>
         <div class="defcard">
@@ -266,7 +274,7 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
           <div>
             <h3>调用方标识必须在本系统白名单内</h3>
             <div class="where">落在<b>被调用方</b>（换票时）· 必须</div>
-            <p style="margin:0">防非授权调用方访问我。<b>由被调用方自己维护</b>，直接复用现有「接口调用方白名单」配置即可。</p>
+            <p style="margin:0">防非授权调用方访问我。白名单<b>由被调用方自己维护</b>。</p>
           </div>
         </div>
       </div>
@@ -277,168 +285,152 @@ ul.tight li{margin-bottom:5px;font-size:13.5px}
       <p class="lede" style="margin-top:8px">下面三条越权攻击全部被拦死。</p>
       <div class="grid" style="margin-top:16px">
         <div class="atk">
-          <div class="act"><b>攻击 F</b>：只被财务系统授权，却申请目标系统为订单系统的断言</div>
+          <div class="act"><b>攻击场景 1</b>：调用方 F 只在财务系统的白名单内，却申请目标系统为订单系统的断言</div>
           <div class="arw">→</div>
           <div class="blk"><span class="blk-badge">③</span>订单系统拦截<small>F 不在订单系统的调用方白名单内 → 拒绝</small></div>
         </div>
         <div class="atk">
-          <div class="act"><b>攻击 F</b>：偷到 A 的访问令牌，冒用 A 的调用方标识申请断言</div>
+          <div class="act"><b>攻击场景 2</b>：F 偷到 A 的访问令牌，冒用 A 的调用方标识申请断言</div>
           <div class="arw">→</div>
-          <div class="blk"><span class="blk-badge">①</span>统一认证拦截<small>没有 A 的 clientSecret → 凭据认证失败 → 拒绝</small></div>
+          <div class="blk"><span class="blk-badge">①</span>统一认证拦截<small>没有 A 的系统凭据 → 校验失败 → 拒绝</small></div>
         </div>
         <div class="atk">
-          <div class="act"><b>攻击 F</b>：拿自己合法的断言（目标是财务系统）去订单系统</div>
+          <div class="act"><b>攻击场景 3</b>：F 拿自己合法的断言（目标是财务系统）去订单系统</div>
           <div class="arw">→</div>
           <div class="blk"><span class="blk-badge">②</span>订单系统拦截<small>被调用方标识不是本系统 → 拒绝</small></div>
         </div>
       </div>
-      <div class="card" style="margin-top:14px;background:var(--primary-soft);border-color:rgba(47,111,94,.3)">
-        <p style="margin:0"><b>结论：</b>上线前提是<b>被调用方侧把 ② + ③ 做扎实</b>（换票时本地验签 + 被调用方标识比对 + 调用方白名单），IAM 侧无需任何前置改造。</p>
-      </div>
     </div>
 
-    <div class="subsec">
-      <h3>两个接口的契约</h3>
+    <div class="subsec" id="a3-contracts">
+      <h3 style="display:flex;justify-content:space-between;align-items:center">接口契约</h3>
+      <p class="note" style="margin:0 0 12px">三个接口：<b>签发断言</b>（统一认证令牌端点，令牌交换第一跳）、<b>换票</b>（被调用方令牌端点，令牌交换第二跳）、<b>校验断言</b>（统一认证内省端点，换票内部调用）。「内省」即 RFC 7662 的 Introspection：把令牌送回签发方查询真伪与内容，是 OAuth 的标准机制。前两跳按 RFC 8693 实现，内省端点按 RFC 7662 实现。</p>
+      <div class="card" style="margin-top:0;border-left:3px solid var(--primary)">
+        <h3 style="margin-bottom:6px">方案如何使用 RFC 8693</h3>
+        <p class="note" style="margin:0 0 6px">RFC 8693 要解决的问题一句话就能说明白：<b>拿一张旧票，换一张正好合适的新票</b>。为什么要换？因为手里这张票常常「不对口」——权限太大，其实只想干件小事；票是开给别的系统的，现在要拿去调这家，对方不认；票的样式不对路，对方只认另一种格式的票；或者说不清「我是替谁办事的」。以前各家认证中心各写各的换票接口，互相对不上；RFC 8693 把这个动作定成了统一的标准流程，所有实现方按同一套参数传、按同一套格式回，对接一次就通。其中「替谁办事」的委托语义有一条前提：授权服务器必须<b>先认证过这个办事的人</b>，认证过，写进 act 的执行者身份才有可信来源——不然任何捡到令牌的人都能冒充办事方。</p>
+        <p class="note" style="margin:0 0 6px">本方案的换票链路就是<b>两次 8693 交换背靠背</b>：第一跳用访问令牌换断言，第二跳用断言换业务令牌。打个比方：访问令牌是「对哪家系统都通用的<b>万能钥匙</b>」，两次换票把它变成「<b>业务系统自己的门卡</b>」——第一跳<b>收边界</b>：换出的断言写死给哪个系统、谁替用户来、只能用一次、几分钟过期，不再是哪里都能用的万能钥匙（但签发方仍是统一认证，相当于一张写死用途的委托书）；第二跳<b>移交控制权</b>：被调用方验完委托书，签发自己家的业务令牌，会话、过期、撤销从此归业务系统自己管。</p>
+        <p class="note" style="margin:0 0 8px">协议中「授权服务器」是一个<b>角色</b>而非一台机器——每跳的签发方都扮演当次交换的授权服务器，所以「业务令牌由各系统自己签发、只在本系统内有效」也能套进标准协议。两跳的标准参数逐条对应如下：</p>
+        <p class="note" style="margin:0;line-height:1.9">
+          <b>grant_type=token-exchange</b>——两跳均走此授权类型（§2.1 固定 URN），即「凭一张已有令牌（subject_token）换新令牌」的标准动作；<br>
+          <b>subject_token</b>——第一跳上送<b>用户访问令牌</b>，第二跳上送<b>断言 JWT</b>（原样转发）；<br>
+          <b>audience</b>——被调用方标识：签发断言时写入载荷 <span class="mono">aud</span>，换票时即防线②的比对对象；<br>
+          <b>act claim（§4 委托语义）</b>——调用方标识写入载荷 <span class="mono">act.sub</span>，换票时即防线③白名单的比对对象。注意委托语义成立的前提：授权服务器必须<b>先认证过这个「办事的人」</b>——本方案中即第一跳的防线①（校验系统凭据 + 比对调用方标识与访问令牌申请者），认证通过后 act.sub 才有可信来源，这是「代调」区别于「捡到令牌就能换」的根本；<br>
+          <b>token_type=N_A</b>——断言的定位：不作 Bearer 直接调用用，是<b>换票专用的一次性中间凭据</b>；<br>
+          <b>issued_token_type</b>——第一跳签发断言（jwt 类型），第二跳签发业务令牌（access_token 类型）。
+        </p>
+        <p class="note" style="margin:8px 0 0">协议之外的部分——验签方式（托管加密平台）、jti 集中防重放、调用方白名单、业务令牌的签发细节——RFC 不做规定，属部署层自由，按安全中心要求落实。</p>
+      </div>
       <div class="grid g2" style="margin-top:16px">
         <div>
-          <h3 style="margin-bottom:9px">统一认证 · 断言签发</h3>
-<pre><span class="cm">POST /open/assertion/v1/sign</span>
-<span class="cm">Authorization: Bearer &lt;access_token&gt;</span>
+          <h3 style="margin-bottom:9px">统一认证 · 签发断言（令牌交换第一跳）</h3>
+<pre>POST /oauth/token          <span class="cm">（统一认证的令牌端点，路径以实际部署为准）</span>
+Content-Type: application/x-www-form-urlencoded
+Authorization: Basic base64(&lt;clientId&gt;:&lt;clientSecret&gt;)   <span class="cm">// 系统凭据，防线①</span>
+<span class="cm">// 即把「clientId:clientSecret」用冒号拼接后整体做一次 Base64 编码</span>
+<span class="cm">// 示例：clientId=sys-A，clientSecret=s3cret-9x</span>
+<span class="cm">// 拼接 → sys-A:s3cret-9x → Base64 编码 → c3lzLUE6czNjcmV0LTl4</span>
+<span class="cm">// 实际发出 → Authorization: Basic c3lzLUE6czNjcmV0LTl4</span>
 
-{
-  <span class="k">"clientId"</span>: <span class="c2">"sys-A"</span>,        <span class="cm">// 调用方标识，必须与访问令牌的申请者一致</span>
-  <span class="k">"clientSecret"</span>: <span class="c2">"******"</span>,   <span class="cm">// 调用方凭据，必填，凭据认证不通过直接拒绝</span>
-  <span class="k">"aud"</span>:      <span class="c2">"biz-order-sys"</span>,  <span class="cm">// 被调用方标识（断言发给哪个系统）</span>
-  <span class="k">"scope"</span>:    [<span class="c2">"order:read"</span>],    <span class="cm">// 可选</span>
-  <span class="k">"expiresIn"</span>: <span class="c1">600</span>             <span class="cm">// 可选，统一认证封顶</span>
+<span class="cm">// grant_type：授权类型——告诉令牌端点本次按哪种流程签发</span>
+<span class="cm">// token-exchange 即「凭一张已有令牌（subject_token）换新令牌」</span>
+<span class="cm">// grant_type 与 subject_token_type 的取值均为 RFC 8693 规定的固定值</span>
+<span class="cm">// subject_token_type：声明上送的 subject_token 是一张访问令牌</span>
+<span class="cm">// audience：被调用方标识（断言发给哪个系统）——非固定值，示例 biz-order-sys</span>
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&amp;subject_token=&lt;调用方的访问令牌&gt;
+&amp;subject_token_type=urn:ietf:params:oauth:token-type:access_token
+&amp;audience=&lt;被调用方标识&gt;</pre>
+          <p class="note" style="margin-top:9px"><b style="color:var(--danger)">系统凭据必填（客户端认证）</b>——RFC 8693 明确要求：省略客户端认证，泄露的令牌可被任意持有者兑换成断言。校验不通过直接拒绝，哪怕访问令牌本身真实有效（防令牌泄露后被冒签断言）。<b>请求体不含任何身份字段。</b>工号由统一认证从 subject_token 反查填入。</p>
+          <p class="note" style="margin-top:9px"><b>响应（RFC 8693 §2.2.1 标准字段）：</b></p>
+<pre>{
+  <span class="cm">// access_token：断言 JWT（每次签发，动态值非固定；示例见下方「断言长什么样」）</span>
+  <span class="k">"access_token"</span>: <span class="c2">"eyJhbGciOiJSUzI1NiIs.eyJzdWIiOiIwMDE5MDIi.9fQx7w…"</span>,
+  <span class="k">"issued_token_type"</span>: <span class="c2">"urn:ietf:params:oauth:token-type:jwt"</span>,
+  <span class="k">"token_type"</span>: <span class="c2">"N_A"</span>,          <span class="cm">// 断言仅用于换票，不作 Bearer 直接调接口</span>
+  <span class="k">"expires_in"</span>: <span class="c1">300</span>
 }</pre>
-          <p class="note" style="margin-top:9px"><b style="color:var(--danger)">clientSecret 必填</b>——凭据认证不通过直接拒绝，哪怕访问令牌本身真实有效（防令牌泄露后被冒签断言）。<b>请求体不含任何身份字段。</b>工号由统一认证从访问令牌反查填入。</p>
+          <p class="note" style="margin-top:9px"><b>字段出处：</b>issued_token_type 是 RFC 8693 新增字段；token_type=N_A 由 RFC 8693 规定并注册（断言不作 Bearer 用）；access_token 字段名与 expires_in 沿用 RFC 6749 §5.1，expires_in 属推荐字段。access_token 的值就是下方「断言长什么样」卡的三段式字符串本体，示例值里的两个「.」即三段分隔符（header.payload.signature），各段均已截断。</p>
         </div>
         <div>
-          <h3 style="margin-bottom:9px">被调用方 · 换票</h3>
-<pre><span class="cm">POST /open/auth/v1/exchange</span>
+          <h3 style="margin-bottom:9px">被调用方 · 换票（令牌交换第二跳）</h3>
+<pre>POST /oauth/token          <span class="cm">（被调用方的令牌端点，路径以实际部署为准）</span>
+Content-Type: application/x-www-form-urlencoded
 
-{
-  <span class="k">"grantType"</span>: <span class="c2">"assertion"</span>,
-  <span class="k">"clientId"</span>:  <span class="c2">"sys-A"</span>,
-  <span class="k">"assertion"</span>: <span class="c2">"eyJhbGciOiJSUzI1NiIs..."</span>,
-  <span class="k">"scope"</span>:    [<span class="c2">"order:read"</span>]
+<span class="cm">// grant_type：授权类型，同为 token-exchange——被调用方凭断言换业务令牌</span>
+<span class="cm">// grant_type 与 subject_token_type 的取值均为 RFC 8693 规定的固定值</span>
+<span class="cm">// subject_token_type：声明上送的是一张断言 JWT（固定取值）</span>
+<span class="cm">// subject_token：断言 JWT 原样转发（非固定值）</span>
+<span class="cm">// 示例 eyJhbGciOiJSUzI1NiIs.eyJzdWIiOiIwMDE5MDIi.9fQx7w…</span>
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&amp;subject_token=&lt;断言 JWT，原样转发&gt;
+&amp;subject_token_type=urn:ietf:params:oauth:token-type:jwt</pre>
+          <p class="note" style="margin-top:9px">被调用方校验断言通过后签发业务令牌，按 RFC 8693 §2.2.1 标准响应返回：</p>
+<pre>{
+  <span class="k">"access_token"</span>: <span class="c2">"&lt;业务令牌&gt;"</span>,
+  <span class="k">"issued_token_type"</span>: <span class="c2">"urn:ietf:params:oauth:token-type:access_token"</span>,
+  <span class="k">"token_type"</span>: <span class="c2">"Bearer"</span>,
+  <span class="k">"expires_in"</span>: <span class="c1">3600</span>
 }</pre>
-          <p class="note" style="margin-top:9px">响应返回业务令牌（绑定工号 + 调用方标识 + scope），后续请求只带业务令牌。</p>
+          <p class="note" style="margin-top:9px"><b>字段出处：</b>issued_token_type 是 RFC 8693 新增字段（签发的是业务令牌，故取 access_token 类型）；token_type=Bearer 的用法语义来自 RFC 6749；expires_in 属 RFC 6749 推荐字段。</p>
+          <p class="note" style="margin-top:9px;margin-bottom:0">业务令牌绑定工号 + 调用方标识，后续请求只带业务令牌。</p>
         </div>
       </div>
 
       <div class="card" style="margin-top:14px">
         <h3>断言长什么样（实测输出）</h3>
-        <pre style="margin-top:9px">header  = <span class="c2">{"alg":"RS256","typ":"UAI","kid":"ua-2024-01"}</span>
-payload = <span class="c2">{"iss":"urn:ua:issuer",</span>
-           <span class="c2">"sub":"U100086",</span>
-           <span class="c2">"employee_no":"001902",</span>   <span class="cm">// ← 工号明文直传</span>
-           <span class="c2">"name":"张三",</span>
-           <span class="c2">"client_id":"sys-A",</span>      <span class="cm">// 调用方标识</span>
-           <span class="c2">"aud":"biz-order-sys",</span>   <span class="cm">// 被调用方标识</span>
-           <span class="c2">"scope":["order:read","order:write"],</span>
-           <span class="c2">"iat":1797324119,"exp":1797324719,</span>
-           <span class="c2">"nonce":"a601fc3b-...","jti":"704c21ce-..."}</span>
-assertion = base64url(header) <span class="k">.</span> base64url(payload) <span class="k">.</span> base64url(RSA签名)</pre>
-        <p class="note" style="margin-top:9px;margin-bottom:0">签名对象是 <span class="mono">header.payload</span> 整个字节串。调用方必须<b>原样透传三段式</b>，动一个字节即验签失败。被调用方验签使用<b>此前从 IAM 手动获取并预置的固定公钥</b>（本地配置），不按 <span class="mono">kid</span> 在线取钥、无缓存刷新问题。</p>
+        <pre style="margin-top:9px">header  = <span class="c2">{"alg":"RS256","typ":"JWT","kid":"ua-2024-01"}</span>
+payload = <span class="c2">{"sub":"001902",</span>            <span class="cm">// ← 工号明文直传（subject：断言代表的用户）</span>
+           <span class="c2">"act":{"sub":"sys-A"},</span>   <span class="cm">// 调用方标识（RFC 8693 委托语义 act claim）</span>
+           <span class="c2">"aud":"biz-order-sys",</span>   <span class="cm">// 被调用方标识（audience）</span>
+           <span class="c2">"iat":1797324119,"exp":1797324719,</span>  <span class="cm">// 签发与过期时间（短有效期）</span>
+           <span class="c2">"jti":"704c21ce-..."}</span>          <span class="cm">// 断言唯一编号，防重放</span>
+assertion = base64url(header) <span class="k">.</span> base64url(payload) <span class="k">.</span> base64url(签名值)</pre>
+        <p class="note" style="margin-top:9px;margin-bottom:0">签名对象是 <span class="mono">header.payload</span> 整个字节串。调用方必须<b>原样转发三段式</b>，动一个字节即校验失败。被调用方<b>不持公钥</b>——断言校验（签名 / 有效期 / 防重放）由统一认证通过「校验断言」内省端点集中完成，返回的字段即上述载荷内容。</p>
+      </div>
+
+      <div style="margin-top:16px">
+        <h3 style="margin-bottom:9px">统一认证 · 校验断言（RFC 7662 内省端点，换票内部调用）</h3>
+<pre>POST /oauth/introspect
+Authorization: Basic base64(&lt;clientId&gt;:&lt;clientSecret&gt;)
+<span class="cm">// 被调用方系统凭据（在统一认证注册）</span>
+<span class="cm">// 即把「clientId:clientSecret」用冒号拼接后整体做一次 Base64 编码</span>
+<span class="cm">// 示例：clientId=biz-order-sys，clientSecret=s3cret-9x</span>
+<span class="cm">// 拼接 → biz-order-sys:s3cret-9x → Base64 编码：</span>
+<span class="cm">//        Yml6LW9yZGVyLXN5czpzM2NyZXQtOXg=</span>
+<span class="cm">// 实际发出 → Authorization: Basic</span>
+<span class="cm">//        Yml6LW9yZGVyLXN5czpzM2NyZXQtOXg=</span>
+
+token=&lt;断言 JWT，原样转发&gt;   <span class="cm">// 示例见上方「断言长什么样」</span>
+<span class="cm">// 未传 token_type_hint：RFC 7662 的可选参数，注册值仅</span>
+<span class="cm">// access_token/refresh_token，断言 JWT 自描述，无需提示</span>
+
+<span class="cm">// 校验通过 · 未过期 · jti 未重复时返回：</span>
+{
+  <span class="k">"active"</span>: <span class="c1">true</span>,
+  <span class="k">"sub"</span>:  <span class="c2">"001902"</span>,            <span class="cm">// 工号（取自签名载荷）</span>
+  <span class="k">"act"</span>:  <span class="c2">{"sub":"sys-A"}</span>,     <span class="cm">// 调用方标识（取自签名载荷）</span>
+  <span class="k">"aud"</span>:  <span class="c2">"biz-order-sys"</span>,     <span class="cm">// 被调用方标识（取自签名载荷）</span>
+  <span class="k">"exp"</span>:  <span class="c1">1797324719</span>,
+  <span class="k">"jti"</span>:  <span class="c2">"704c21ce-..."</span>
+}</pre>
+        <p class="note" style="margin-top:9px;margin-bottom:0">RFC 7662 要求内省端点受保护，被调用方需在统一认证注册客户端凭据用于此调用。验签不通过、断言已过期或 <span class="mono">jti</span> 已兑换过 → <span class="mono">active:false</span>（拒绝）。返回字段即签名载荷内容，被调用方以此作为防线 ②③ 的比对依据。</p>
       </div>
     </div>
 
-    <div class="subsec">
-      <h3>实施顺序</h3>
+    <div class="subsec" id="a3-rollout">
+      <h3 style="display:flex;justify-content:space-between;align-items:center">实施顺序</h3>
       <ol class="timeline" style="margin-top:16px">
-        <li><span class="ph">STEP 1</span><h3>统一认证新增断言签发接口</h3><p class="note">新增 <span class="mono">/open/assertion/v1/sign</span>：反查访问令牌身份 → 认证调用方凭据（clientSecret）→ 校验调用方标识 → 构造载荷 → RSA 私钥签名。<b>存量 /token 响应零改动。</b></p></li>
-        <li><span class="ph">STEP 2</span><h3>被调用方侧防线（上线前提）</h3><p class="note">从 IAM 手动获取固定验签公钥并<b>预置到本地配置</b>；实现 ② 被调用方标识比对 + ③ 调用方白名单校验，<b>复用现有「接口调用方白名单」配置</b>；统一接入换票接口与鉴权拦截器。</p></li>
-        <li><span class="ph">STEP 3</span><h3>调用方接入</h3><p class="note">在取到访问令牌后多一次签发调用，把断言原样透传给被调用方换票，之后只带业务令牌。</p></li>
+        <li><span class="ph">STEP 1</span><h3>统一认证新增两个接口</h3><p class="note">签发断言：令牌端点新增令牌交换授权类型（<span class="mono">grant_type=urn:ietf:params:oauth:grant-type:token-exchange</span>）：认证系统凭据 → 反查访问令牌身份并比对调用方标识 → 构造载荷（sub / act / aud / exp / jti）→ 调加密平台签名接口完成签名（私钥不出加密机）。<br>校验断言：新增内省端点 <span class="mono">POST /oauth/introspect</span>（RFC 7662）：校验载荷 → 断言有效期 → 断言编号集中防重放 → 返回载荷字段。</p></li>
+        <li><span class="ph">STEP 2</span><h3>被调用方改造换票接口</h3><p class="note">换票接口按 RFC 8693 实现为令牌端点（<span class="mono">grant_type=token-exchange</span>）：调统一认证的「校验断言」内省端点 → ② 被调用方标识比对 + ③ 调用方白名单校验 → 签发业务令牌。<b>无需</b>集成密码库、无需管理验签公钥。代价是换票时多一次内网调用（低频，仅换票一次），拿到业务令牌后业务接口不再依赖统一认证。</p></li>
+        <li><span class="ph">STEP 3</span><h3>调用方接入</h3><p class="note">拿访问令牌到统一认证换取断言（多出的那次调用），再把断言原样转发给被调用方换票，之后只带业务令牌。</p></li>
       </ol>
     </div>
     <a class="backtoc" href="#toc">返回目录 ↑</a>
   </section>
 
-  <!-- ============ A4 ============ -->
-  <section class="flowsec" id="flow-a4">
-    <div class="eyebrow">Token Exchange · A4 Flow</div>
-    <h2>机制 A4 · 断言换票 · 远程验签</h2>
-    <p class="lede" style="margin-top:10px">面向<b>跳转登录</b>被调用方的 A3 变体：断言协议与调用方链路完全不变，但被调用方<b>不持公钥、不本地验签</b>——换票时把断言交给统一认证校验，拿回可信的载荷字段后做防线校验、签发业务令牌。<b>三道防线全部保留</b>，jti 防重放收敛到统一认证一处。上线同样需<b>统一认证、业务系统一起改造</b>：统一认证新增断言校验接口、被调用方改造换票接口。</p>
-    <div class="hero-meta" style="margin-top:14px">
-      <span class="tag">跳转登录适用</span>
-      <span class="tag amber">三道防线全保留 · 被调用方免公钥免验签</span>
-      <span class="tag">需统一认证、业务系统一起改造</span>
-    </div>
-
-    <div class="subsec">
-      <h3>端到端主流程（泳道图）</h3>
-      <p class="lede" style="margin-top:8px">圆圈 ①–③ 是<b>越权防线</b>所在位置，全部为必须实现；防线定义与 A3 相同（① 调用方凭据认证通过且标识＝令牌申请者 · ② 被调用方标识＝本系统 · ③ 调用方在白名单内）。</p>
-      <div class="lanewrap" style="margin-top:16px">
-        <div id="swim-a4"></div>
-        <div class="lg">
-          <span><i class="sw" style="border-top:2.5px solid #c97b3f"></i>请求：发起方 → 接收方</span>
-          <span><i class="sw" style="border-top:2.5px dashed #2f6f5e"></i>响应：接收方 → 发起方</span>
-          <span><i class="sw" style="border-top:2.5px solid #7c7a72"></i>系统内处理步骤（自上而下）</span>
-          <span><i class="sw" style="border-top:2.5px solid #b06367"></i>越权防线所在节点</span>
-        </div>
-      </div>
-      <p class="note" style="margin-top:10px;padding:0 4px 6px">每条跨泳道连线都标注了起点 → 终点，图上只保留判断流程所需的最小信息；各步骤上传了哪些字段、断言载荷里包含哪些字段，明细见下方<b>「接口契约」</b>。换票阶段需统一认证在线（低频操作），业务令牌阶段零网络开销。</p>
-      
-    </div>
-
-    <div class="subsec">
-      <h3>三道越权防线</h3>
-      <p class="lede" style="margin-top:8px">三道防线的定义、落点与强制要求<b>与 A3 完全相同</b>（① 落在统一认证 · ②③ 落在被调用方换票时），全部保留、等强度生效。</p>
-      <div class="card" style="margin-top:14px;background:var(--primary-soft);border-color:rgba(47,111,94,.3)">
-        <p style="margin:0"><b>与 A3 原版的唯一差异：</b>验签不落在被调用方本地，而是由<b>统一认证代验</b>并返回载荷字段——密码学强度等同（验的是同一套 RSA 签名），被调用方免公钥管理与验签代码；<span class="mono">jti</span> 防重放由统一认证集中去重，一处拦全局。</p>
-      </div>
-    </div>
-
-    <div class="subsec">
-      <h3>接口契约</h3>
-      <p class="note" style="margin:0 0 12px">断言签发接口（<span class="mono">POST /open/assertion/v1/sign</span>）的契约与 A3 完全相同，不再重复；以下为 A4 相关的两个接口。</p>
-      <div class="grid g2" style="margin-top:16px">
-        <div>
-          <h3 style="margin-bottom:9px">被调用方 · 换票</h3>
-<pre><span class="cm">POST /open/auth/v1/exchange</span>
-
-{
-  <span class="k">"grantType"</span>: <span class="c2">"assertion"</span>,
-  <span class="k">"clientId"</span>:  <span class="c2">"sys-A"</span>,
-  <span class="k">"assertion"</span>: <span class="c2">"eyJhbGciOiJSUzI1NiIs..."</span>,
-  <span class="k">"scope"</span>:    [<span class="c2">"order:read"</span>]
-}</pre>
-          <p class="note" style="margin-top:9px">换票接口内部先调统一认证的「断言校验」接口，拿到可信字段后做防线 ②③ 校验再签发业务令牌。响应返回业务令牌（绑定工号），后续请求只带业务令牌。</p>
-        </div>
-        <div>
-          <h3 style="margin-bottom:9px">统一认证 · 断言校验（本变体新增）</h3>
-<pre><span class="cm">POST /open/assertion/v1/verify</span>
-<span class="cm">Authorization: Bearer &lt;被调用方服务凭证&gt;</span>
-
-{
-  <span class="k">"assertion"</span>: <span class="c2">"eyJhbGciOiJSUzI1NiIs..."</span>   <span class="cm">// 原样透传的三段式断言</span>
-}
-
-<span class="cm">// 验签通过 · 未过期 · jti 未重复时返回：</span>
-{
-  <span class="k">"active"</span>:     <span class="c1">true</span>,
-  <span class="k">"employee_no"</span>: <span class="c2">"001902"</span>,      <span class="cm">// 工号（取自签名载荷）</span>
-  <span class="k">"clientId"</span>:   <span class="c2">"sys-A"</span>,        <span class="cm">// 调用方标识（取自签名载荷）</span>
-  <span class="k">"aud"</span>:        <span class="c2">"biz-order-sys"</span>, <span class="cm">// 被调用方标识（取自签名载荷）</span>
-  <span class="k">"scope"</span>:      [<span class="c2">"order:read"</span>]
-}</pre>
-          <p class="note" style="margin-top:9px">验签不通过、已过期或 <span class="mono">jti</span> 已兑换过 → 拒绝。返回字段即签名载荷内容，被调用方以此作为防线 ②③ 的比对依据。</p>
-        </div>
-      </div>
-    </div>
-
-    <div class="subsec">
-      <h3>实施顺序</h3>
-      <ol class="timeline" style="margin-top:16px">
-        <li><span class="ph">STEP 1</span><h3>统一认证新增两个接口</h3><p class="note">断言签发 <span class="mono">/open/assertion/v1/sign</span>：反查访问令牌身份 → 认证调用方凭据（clientSecret）→ 校验调用方标识 → 构造载荷 → RSA 私钥签名。断言校验 <span class="mono">/open/assertion/v1/verify</span>：验签 → 有效期 → <span class="mono">jti</span> 集中防重放 → 返回载荷字段。<b>存量 /token 响应零改动。</b></p></li>
-        <li><span class="ph">STEP 2</span><h3>被调用方侧防线（上线前提）</h3><p class="note"><b>无需公钥</b>；实现换票接口：调统一认证断言校验 → ② 被调用方标识比对 + ③ 调用方白名单校验（<b>复用现有「接口调用方白名单」配置</b>）→ 签发业务令牌；统一接入换票 SDK（remote-verify 模式）与鉴权拦截器。</p></li>
-        <li><span class="ph">STEP 3</span><h3>调用方接入</h3><p class="note">与 A3 原版完全一致：在取到访问令牌后多一次签发调用，把断言原样透传给被调用方换票，之后只带业务令牌。</p></li>
-      </ol>
-    </div>
-    <a class="backtoc" href="#toc">返回目录 ↑</a>
-  </section>
+  
 
 </div>
 
@@ -460,9 +452,13 @@ function renderSwimlane(hostId, cfg){
   const host = document.getElementById(hostId);
   const lanes = cfg.lanes;
   const W = 1180, margin = 28, gap = 20, top = 112, headerH = 56, laneTop = top - 70;
-  const laneW = (W - margin*2 - gap*(lanes.length-1)) / lanes.length;
-  const laneX = i => margin + i*(laneW+gap);
-  const nodeW = laneW - 16, nodeH = 72, vGap = 56;
+  // 泳道宽度按权重分配：lane 配置可带 w（默认 1）——标题长的泳道加宽，
+  // 有富余的泳道收窄，避免长标题文字顶出节点边框
+  const innerW = W - margin*2 - gap*(lanes.length-1);
+  const wSum = lanes.reduce((a,l)=>a+(l.w||1),0);
+  const laneWs = lanes.map(l => innerW*(l.w||1)/wSum);
+  const laneX = i => margin + laneWs.slice(0,i).reduce((a,b)=>a+b,0) + i*gap;
+  const nodeWOf = i => laneWs[i]-16, nodeH = 72, vGap = 80;
 
   const nodes = cfg.nodes;
   // 副标题自动折行：按中英文混排宽度估算，超出节点宽度即换行
@@ -478,14 +474,18 @@ function renderSwimlane(hostId, cfg){
     return lines;
   };
   const SUB_FS = 14.5, SUB_LH = 19, SUB_X = 14;
-  const subLines = nodes.map(n => n.sub ? wrapSub(n.sub, nodeW - SUB_X*2, SUB_FS) : null);
+  const subLines = nodes.map(n => n.sub ? wrapSub(n.sub, nodeWOf(n.lane) - SUB_X*2, SUB_FS) : null);
   const nodeHs = nodes.map((n,i) => {
     if (n.h) return n.h;
     const L = subLines[i] ? subLines[i].length : 1;
     return Math.max(nodeH, 47 + (L-1)*SUB_LH + 16);
   });
 
-  const H = top + nodeHs.reduce((a,b)=>a+b,0) + nodes.length*vGap + 46;
+  // 分组大框：同一接口的内部处理节点圈进一个大框；组末额外加间距，避免相邻两个大框贴在一起
+  const groups = cfg.groups || [];
+  const endsOf = new Set(groups.map(g => g.to));
+  const extraGap = nodes.slice(0, -1).reduce((a, _, i) => a + (endsOf.has(i) ? 16 : 0), 0);
+  const H = top + nodeHs.reduce((a,b)=>a+b,0) + (nodes.length-1)*vGap + extraGap + 30;
 
   const svg = svgEl('svg', {class:'lane', viewBox:`0 0 ${W} ${H}`, role:'img', 'aria-label': cfg.label || '泳道图'}, host);
 
@@ -502,12 +502,12 @@ function renderSwimlane(hostId, cfg){
     const name = (typeof lane === 'string') ? lane : lane.name;
     const sub  = (typeof lane === 'string') ? '' : lane.sub;
     const x = laneX(i);
-    svgEl('rect', {x:x, y:laneTop, width:laneW, height:H-laneTop+26, rx:14, fill:'#fbf9f4', stroke:C.line, 'stroke-width':1}, svg);
-    svgEl('rect', {x:x, y:laneTop, width:laneW, height:headerH, rx:14, fill:C.primary, opacity:.1}, svg);
-    const t = svgEl('text', {x:x+laneW/2, y:laneTop+(sub?26:35), 'text-anchor':'middle', 'font-size':17, 'font-weight':700, fill:C.primary, 'font-family':'Outfit, sans-serif'}, svg);
+    svgEl('rect', {x:x, y:laneTop, width:laneWs[i], height:H-laneTop+26, rx:14, fill:'#fbf9f4', stroke:C.line, 'stroke-width':1}, svg);
+    svgEl('rect', {x:x, y:laneTop, width:laneWs[i], height:headerH, rx:14, fill:C.primary, opacity:.1}, svg);
+    const t = svgEl('text', {x:x+laneWs[i]/2, y:laneTop+(sub?26:35), 'text-anchor':'middle', 'font-size':17, 'font-weight':700, fill:C.primary, 'font-family':'Outfit, sans-serif'}, svg);
     t.textContent = name;
     if (sub){
-      const s = svgEl('text', {x:x+laneW/2, y:laneTop+47, 'text-anchor':'middle', 'font-size':12, fill:C.muted, 'font-family':'Outfit, sans-serif'}, svg);
+      const s = svgEl('text', {x:x+laneWs[i]/2, y:laneTop+47, 'text-anchor':'middle', 'font-size':12, fill:C.muted, 'font-family':'Outfit, sans-serif'}, svg);
       s.textContent = sub;
     }
   });
@@ -517,8 +517,30 @@ function renderSwimlane(hostId, cfg){
   let y = top;
   nodes.forEach((n, i) => {
     const h = nodeHs[i];
-    pos.push({lane:n.lane, x: laneX(n.lane)+8, w:nodeW, y:y, h:h, cx: laneX(n.lane)+8+nodeW/2});
-    y += h + vGap;
+    pos.push({lane:n.lane, x: laneX(n.lane)+8, w:nodeWOf(n.lane), y:y, h:h, cx: laneX(n.lane)+8+nodeWOf(n.lane)/2});
+    y += h + vGap + (endsOf.has(i) ? 16 : 0);
+  });
+
+  // 分组大框：框住同一接口的全部内部处理节点，框顶标注接口名；嵌套在别的分组框内的框左右外收改用 4px，
+  // 与外层框（12px）留出可见间隙，避免两条虚线重合成一条、看不出包含关系
+  groups.forEach(g => {
+    const nested = groups.some(o => o !== g && o.from <= g.from && o.to >= g.to);
+    const pad = nested ? 4 : 12;
+    const seg = pos.slice(g.from, g.to + 1);
+    const x1 = Math.min(...seg.map(p => p.x)) - pad;
+    const x2 = Math.max(...seg.map(p => p.x + p.w)) + pad;
+    const y1 = seg[0].y - 30;
+    const y2 = seg[seg.length - 1].y + seg[seg.length - 1].h + 14;
+    svgEl('rect', {x:x1, y:y1, width:x2-x1, height:y2-y1, rx:12, fill:'none', stroke:C.primary, 'stroke-width':1.2, 'stroke-dasharray':'6 4', opacity:.7}, svg);
+    // 组标题统一放框内顶部居中：框顶上方是跨泳道连线标签牌与框顶虚线的通道，
+    // 标题放外面要么贴虚线、要么与标签牌挤在一排；框内首节点上方留有 30px 空带，
+    // 标题放此处与穿越框顶的竖直下落段 x 错开（下落点在各泳道节点中心，标题居中于框中心）
+    const gty = y1 + 19;
+    const gt = svgEl('text', {x:(x1+x2)/2, y:gty, 'text-anchor':'middle', 'font-size':12.5, 'font-weight':600, fill:C.primary, 'font-family':'JetBrains Mono, monospace'}, svg);
+    gt.textContent = g.label;
+    const gbb = gt.getBBox();
+    const gbg = svgEl('rect', {x:gbb.x-6, y:gbb.y-3, width:gbb.width+12, height:gbb.height+6, rx:5, fill:C.card}, svg);
+    svg.insertBefore(gbg, gt);
   });
 
   // 连线（先画，压在节点下方）
@@ -535,9 +557,17 @@ function renderSwimlane(hostId, cfg){
       d = `M${a.cx} ${a.y+a.h} L${b.cx} ${b.y}`;
       lx = a.cx + 12; ly = (a.y+a.h+b.y)/2 + 5;
     } else {
-      const midY = a.y + a.h + vGap/2;
+      // 水平段贴近发起节点走：14px（vGap 80 内）；发起节点是分组框末节点时框底边在下方 14px 处，
+      // 多让 18px 拉开距离，避免连线与虚线框边贴成平行线
+      const midY = a.y + a.h + (endsOf.has(i) ? 32 : 14);
       d = `M${a.cx} ${a.y+a.h} L${a.cx} ${midY} L${b.cx} ${midY} L${b.cx} ${b.y}`;
-      lx = (a.cx + b.cx)/2; ly = midY - 10;
+      // 标签放水平段下方：水平段贴近发起节点后，上方可能撞进相邻节点框被盖住
+      lx = (a.cx + b.cx)/2; ly = midY + 16;
+    }
+    if (a.lane !== b.lane){
+      // 背景垫底描边：跨泳道连线穿过分组虚线框边框处，先用泳道底色抹出一个整齐缺口，
+      // 实线与虚线互不接触——目标节点在框内、穿越不可避免，改为让框边在穿越处“让路”
+      svgEl('path', {d:d, fill:'none', stroke:'#fbf9f4', 'stroke-width':7, 'stroke-linejoin':'round', 'stroke-linecap':'round'}, svg);
     }
     svgEl('path', {d:d, fill:'none', stroke:color, 'stroke-width':2.1, 'marker-end':`url(#${marker})`, 'stroke-dasharray':dash, 'stroke-linejoin':'round'}, svg);
     // 起点圆点：标明连线从谁发出
@@ -580,10 +610,10 @@ function renderSwimlane(hostId, cfg){
   // 节点框
   nodes.forEach((n, i) => {
     const p = pos[i];
-    const isReq = n.check && n.checkRequired;
-    const stroke = n.check ? (isReq ? C.danger : C.muted) : C.line;
-    const fill = n.check ? (isReq ? '#fdf6f6' : '#fbfaf7') : C.card;
-    svgEl('rect', {x:p.x, y:p.y, width:p.w, height:p.h, rx:11, fill:fill, stroke:stroke, 'stroke-width': n.check ? 1.8 : 1.2}, svg);
+    const isReq = n.hot;
+    const stroke = isReq ? C.danger : C.line;
+    const fill = isReq ? '#fdf6f6' : C.card;
+    svgEl('rect', {x:p.x, y:p.y, width:p.w, height:p.h, rx:11, fill:fill, stroke:stroke, 'stroke-width': isReq ? 1.8 : 1.2}, svg);
 
     const t1 = svgEl('text', {x:p.x+14, y:p.y+(n.sub?26:42), 'font-size':16.5, 'font-weight':600, fill:C.ink, 'font-family':'Outfit, sans-serif'}, svg);
     t1.textContent = n.title;
@@ -609,62 +639,51 @@ function renderSwimlane(hostId, cfg){
 // ==================== 四张图的配置 ====================
 
 const CFG_A3 = {
-  label:'A3 换票方案端到端流程泳道图',
+  label:'A3 断言换票 端到端流程泳道图',
+  groups: [
+    {from:1, to:5, label:'签发断言接口内部处理'},
+    {from:7, to:12, label:'换票接口内部处理'},
+    {from:8, to:10, label:'校验断言接口内部处理'}
+  ],
   lanes: [
-    {name:'调用方系统',  sub:'接入系统（本身也是业务系统）'},
-    {name:'统一认证', sub:'签发访问令牌 / 断言'},
-    {name:'被调用方系统', sub:'业务系统，对外提供业务接口'}
+    {name:'调用方系统',  sub:'接入系统（本身也是业务系统）', w:0.88},
+    {name:'统一认证', sub:'签发访问令牌 / 断言 · 统一校验断言', w:1.24},
+    {name:'加密平台', sub:'签名 / 验签托管', w:0.72},
+    {name:'被调用方系统', sub:'业务系统，对外提供业务接口', w:1.16}
   ],
   nodes: [
-    {lane:0, title:'申请断言', sub:'上送访问令牌、调用方标识及凭据、被调用方标识',
+    {lane:0, title:'申请断言', sub:'上送访问令牌、调用方标识及系统凭据、被调用方标识',
      edgeKind:'req'},
-    {lane:1, title:'验证调用方身份及访问令牌归属', sub:'根据上送的系统凭据，确认调用者是它所声明的系统；访问令牌必须是调用方系统申请的', check:'①', checkRequired:true},
+    {lane:1, title:'验证调用方身份及访问令牌归属', sub:'根据上送的系统凭据，确认调用者是它所声明的系统；访问令牌必须是调用方系统申请的', hot:true},
     {lane:1, title:'生成载荷', sub:'载荷包含工号（由访问令牌反查取得，不采信请求参数）、调用方标识、被调用方标识'},
-    {lane:1, title:'生成签名', sub:'对载荷用 RSA 私钥生成签名'},
-    {lane:1, title:'返回断言', sub:'断言（载荷 + 签名），调用方原样透传',
-     edgeKind:'resp'},
-    {lane:0, title:'换票：提交断言', sub:'上传断言（原样透传，不能重拼）',
+    {lane:1, title:'生成签名', sub:'统一认证调加密平台签名接口，对载荷生成签名（私钥不出加密机）',
      edgeKind:'req'},
-    {lane:2, title:'校验签名', sub:'对收到的载荷现算摘要，用本地预置的公钥从签名还原统一认证当初的摘要，两者一致才通过'},
-    {lane:2, title:'断言有效期校验', sub:'断言须在有效期内'},
-    {lane:2, title:'校验被调用方标识与调用方标识', sub:'被调用方标识必须是本系统；调用方标识须在白名单内（均取自断言载荷）', check:'②③', checkRequired:true},
-    {lane:2, title:'签发业务令牌', sub:'从载荷中取出工号，然后生成一个绑定该工号的业务令牌',
+    {lane:2, title:'返回签名值', sub:'加密平台用它内部保管的私钥完成签名，把签名值回给统一认证',
      edgeKind:'resp'},
-    {lane:0, title:'拿到业务令牌', sub:'后续业务请求只带业务令牌'}
-  ]
-};
-
-const CFG_A4 = {
-  label:'A4 远程验签变体端到端流程泳道图',
-  lanes: [
-    {name:'调用方系统',  sub:'接入系统（本身也是业务系统）'},
-    {name:'统一认证', sub:'签发访问令牌 / 断言 · 代验断言'},
-    {name:'被调用方系统', sub:'业务系统，对外提供业务接口'}
-  ],
-  nodes: [
-    {lane:0, title:'申请断言', sub:'上送访问令牌、调用方标识及凭据、被调用方标识',
+    {lane:1, title:'返回断言', sub:'断言（载荷 + 签名），调用方原样转发',
+     edgeKind:'resp'},
+    {lane:0, title:'换票：提交断言', sub:'上传断言（原样转发，不能重拼）',
      edgeKind:'req'},
-    {lane:1, title:'验证调用方身份及访问令牌归属', sub:'根据上送的系统凭据，确认调用者是它所声明的系统；访问令牌必须是调用方系统申请的', check:'①', checkRequired:true},
-    {lane:1, title:'生成载荷', sub:'载荷包含工号（由访问令牌反查取得，不采信请求参数）、调用方标识、被调用方标识'},
-    {lane:1, title:'生成签名', sub:'对载荷用 RSA 私钥生成签名'},
-    {lane:1, title:'返回断言', sub:'断言（载荷 + 签名），调用方原样透传',
-     edgeKind:'resp'},
-    {lane:0, title:'换票：提交断言', sub:'上传断言（原样透传，不能重拼）',
+    {lane:3, title:'转发断言，由统一认证校验', sub:'被调用方调统一认证集中校验断言',
      edgeKind:'req'},
-    {lane:2, title:'转发断言校验', sub:'被调用方不持公钥、不本地验签，交由统一认证校验',
+    {lane:1, title:'校验载荷', sub:'统一认证调加密平台验签接口：确认载荷确实出自统一认证、没有被篡改',
      edgeKind:'req'},
-    {lane:1, title:'校验签名（统一认证代验）', sub:'统一认证用 RSA 公钥验签，返回载荷字段',
+    {lane:2, title:'返回验签结果', sub:'加密平台确认签名真实有效，结果回给统一认证',
      edgeKind:'resp'},
-    {lane:2, title:'断言有效期与重放校验', sub:'断言须在有效期内；jti 集中防重放'},
-    {lane:2, title:'校验被调用方标识与调用方标识', sub:'被调用方标识必须是本系统；调用方标识须在白名单内（均取自统一认证校验返回）', check:'②③', checkRequired:true},
-    {lane:2, title:'签发业务令牌', sub:'从统一认证校验返回的载荷字段中取出工号，生成一个绑定该工号的业务令牌',
+    {lane:1, title:'断言有效期与重放校验', sub:'两个判据都取自载荷：过期时间决定断言是否还在有效期内；断言编号由统一认证集中登记、用过即拒。全部通过后向被调用方返回载荷字段',
      edgeKind:'resp'},
-    {lane:0, title:'拿到业务令牌', sub:'后续业务请求只带业务令牌'}
+    {lane:3, title:'校验被调用方标识与调用方标识', sub:'被调用方标识必须是本系统；调用方标识须在白名单内（均取自统一认证校验返回）', hot:true},
+    {lane:3, title:'签发业务令牌', sub:'从统一认证校验返回的载荷字段中取出工号，生成一个绑定该工号的业务令牌',
+     edgeKind:'resp'},
+    {lane:0, title:'用业务令牌调业务接口', sub:'此后业务请求只带业务令牌'}
   ]
 };
 
 const CFG_A1 = {
   label:'A1 访问令牌换票 · 换票时查统一认证流程泳道图',
+  groups: [
+    {from:1, to:3, label:'换票接口内部处理'}
+  ],
   lanes: [
     {name:'调用方系统',  sub:'接入系统（本身也是业务系统）'},
     {name:'统一认证', sub:'颁发访问令牌 · 返回用户身份'},
@@ -677,7 +696,7 @@ const CFG_A1 = {
      edgeKind:'req'},
     {lane:1, title:'返回用户身份', sub:'工号等用户信息',
      edgeKind:'resp'},
-    {lane:2, title:'签发业务令牌', sub:'业务令牌绑定 工号',
+    {lane:2, title:'签发业务令牌', sub:'令牌代表该用户，绑定工号',
      edgeKind:'resp'},
     {lane:0, title:'用业务令牌调业务接口', sub:'此后业务请求只带业务令牌'}
   ]
@@ -698,7 +717,8 @@ const CFG_A2 = {
      edgeKind:'req'},
     {lane:1, title:'返回用户身份', sub:'工号等用户信息',
      edgeKind:'resp'},
-    {lane:2, title:'回填缓存', sub:'TTL 由被调用方自行设置（如 5min）'}
+    {lane:2, title:'回填缓存', sub:'TTL 由被调用方自行设置（如 5min）'},
+    {lane:2, title:'放行业务请求', sub:'已确认用户身份，业务接口正常处理请求'}
   ]
 };
 
@@ -706,7 +726,6 @@ function bootAll(){
   renderSwimlane('swim-a1',  CFG_A1);
   renderSwimlane('swim-a2',  CFG_A2);
   renderSwimlane('swim-a3',  CFG_A3);
-  renderSwimlane('swim-a4', CFG_A4);
 }
 
 // 必须等 Web Font 加载完成再画：背景框尺寸由 getBBox() 实测文字宽度决定，
