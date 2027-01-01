@@ -20,9 +20,9 @@
 | 变更日志与 UI 注册表门禁单测 | `node --test tests/changelog.test.mjs tests/pr-ready.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过（`0` 失败，`0` 跳过，`1.56s`） | 覆盖 `resolveDefaultPrBase` 对 `origin/alpha` 派生分支的正反例、`check-pr --worktree` 预检及 `UI_REGISTRY` 全包守卫 |
 | 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | 历史基线结果（PR #1478，验证 `@heluo/forge-ui` 调整零破坏） |
 | 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 历史基线结果（PR #1478，消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败） |
-| 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6189 dev=6189`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
+| 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6968 dev=6968`，`Baseline vs PR Delta: office=+779 dev=+779`） | `alpha` 分支默认启用 `@heluo/forge-plugin-mail` 后计入 `office`/`dev` 双分区；精简 `xiaoyuan-mail` `SKILL.md` frontmatter（`112 -> 79` tokens，`repoStaticSkillsTokens=347 <= 350`），单包 `779 / 1000` tokens（零预算放宽） |
 | 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓门禁与全量单测 | `DSH_BIN=/usr/local/bin/dsh pnpm check` | `9884/9897` 通过（`0` 失败，`13` 跳过，`2m50s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 2 份 `changelog.d/` 碎片）与含实装演练的全量 `test:unit`（`153.28s`） |
+| 全仓门禁与全量单测 | `DSH_BIN=/usr/local/bin/dsh pnpm check` | `9885/9898` 通过（`0` 失败，`13` 跳过，`142.6s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context` `office=6968 dev=6968`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 `changelog.d/` 碎片）与含实装演练的全量 `test:unit`（`142.6s`） |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
@@ -147,4 +147,4 @@
 | 企业环境 `devopsWorkbench` / `giteeAdapter` 授权范围与限流 | `040E-Q2` | 未联调 | 联调确认最小授权与限流配额后，再评估开放 DOP 附件受控带入草稿 |
 | 三端 `ctx.officeKit.convert()` 实机探针 | `Q5`（F25） | macOS `darwin/arm64` `dsh-office-kit@0.4.0-rc.2` 活探针 `5/5` 已通过；Windows / 银河麒麟未测 | 在 Windows / 银河麒麟真实桌面端补齐 `.doc`/`.xls`/`.ppt` 与 OOXML 高保真转 PDF 渲染、`missingFonts` 与取消中止实机取证 |
 | M0-B 定时晨报宿主全回归 | `040J-Q1`（联动 `#1385`） | F4 真实 `0.4.0-rc.2` `ctx.schedule` 适配与隔离活验已完成（`040J-Q2` 已确认共用既有配额） | 在 `alpha` / 最终发版桌面宿主完成定时晨报端到端回归 |
-| 默认启用切换门禁（移出 `deploy/build.json` `disabledExtensions`） | `CORP-DSH-PLAN-051` A5 | 未启动 | 全部内置默认启用红线（`CORP-DSH-ARCH-011 §3` 开箱即用 + UI 零困扰）及上述实机验收闭环后，另开独立 PR 切换 |
+| 默认启用切换门禁（移出 `deploy/build.json` `disabledExtensions`） | `CORP-DSH-PLAN-051` A5 | `alpha`（`0.4.0-rc.2`）分支已按项目负责人 2027-01-01 决定切换默认启用 | 正式 `vX.Y.Z` 发版准出仍须完成上述实机验收闭环与 `CORP-DSH-ARCH-011 §3` 开箱即用 / UI 零困扰红线核验 |

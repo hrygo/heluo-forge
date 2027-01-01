@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "estimatorVersion": "weighted-v1",
-  "generatedAt": "2026-12-31T01:17:27.334Z",
+  "generatedAt": "2027-01-01T13:03:40.705Z",
   "pendingMigrationPackages": [],
   "toolPackages": {
     "forge-core-policy": {
@@ -471,13 +471,13 @@
     },
     "forge-plugin-mail": {
       "sourceType": "repoStatic",
-      "totalTokens": 112,
-      "manifestHash": "3562253529bbba5eb0eeee0a5f0a1ba7530908c90ce008250979f89e6c6fcf92",
+      "totalTokens": 79,
+      "manifestHash": "bebb20fc4005b224bb5aa97d9f7df45bddced6c3d60f268f926a7a68ae67d72d",
       "items": [
         {
           "id": "xiaoyuan-mail",
-          "tokens": 112,
-          "schemaHash": "8a38eefc5c356b5cf8063aacc93e6aaed51168fdce41c84e2a5f8fd9a0ceee40",
+          "tokens": 79,
+          "schemaHash": "a9e2432e85247b53573696ea8e41e55ce1823b20593c1c4fdc90f10ac876bd40",
           "sourceFile": "packages/forge-plugin-mail/skills/xiaoyuan-mail/SKILL.md"
         }
       ]
@@ -485,14 +485,14 @@
   },
   "profiles": {
     "office": {
-      "toolsTokens": 5921,
-      "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 6189
+      "toolsTokens": 6621,
+      "repoStaticSkillsTokens": 347,
+      "staticTotalTokens": 6968
     },
     "dev": {
-      "toolsTokens": 5921,
-      "repoStaticSkillsTokens": 268,
-      "staticTotalTokens": 6189
+      "toolsTokens": 6621,
+      "repoStaticSkillsTokens": 347,
+      "staticTotalTokens": 6968
     }
   }
 }

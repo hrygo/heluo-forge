@@ -48,6 +48,7 @@ const KNOWN_TOOL_PACKAGES = [
   'forge-plugin-xiaoyuan',
   'forge-core-policy',
   'forge-plugin-wps',
+  'forge-plugin-mail',
 ];
 
 function failWith(code, message) {
@@ -108,10 +109,8 @@ function walkFiles(dir, out = []) {
   return out;
 }
 
-function readBuildTopology(root) {
-  const buildJsonPath = join(root, 'deploy', 'build.json');
-  const raw = existsSync(buildJsonPath) ? JSON.parse(readFileSync(buildJsonPath, 'utf8')) : { build: {} };
-  const build = raw.build ?? {};
+function readBuildTopologyFromObject(raw) {
+  const build = raw?.build ?? {};
   const list = (s) => (typeof s === 'string' ? s.split(',').map((x) => x.trim()).filter(Boolean) : []);
   const desktopExtensions = list(build.desktopExtensions);
   const disabledExtensions = new Set(list(build.disabledExtensions));
@@ -138,6 +137,12 @@ function readBuildTopology(root) {
     dev: enabledForProfile('dev'),
     disabledExtensions,
   };
+}
+
+function readBuildTopology(root) {
+  const buildJsonPath = join(root, 'deploy', 'build.json');
+  const raw = existsSync(buildJsonPath) ? JSON.parse(readFileSync(buildJsonPath, 'utf8')) : { build: {} };
+  return readBuildTopologyFromObject(raw);
 }
 
 function readSkillBundle(bundle, skillPaths, root, sourceType, { coldSkillBodySoftWarnTokens } = {}) {
@@ -355,17 +360,29 @@ function verifyGitRef(root, ref) {
 
 function loadBaselineFromRef(root, baseRef) {
   if (!verifyGitRef(root, baseRef)) {
-    return { refValid: false, baseline: undefined };
+    return { refValid: false, baseline: undefined, baselineTopology: undefined };
   }
+  let baseline;
   try {
     const raw = execFileSync('git', ['-C', root, 'show', `${baseRef}:config/resident-context.baseline.json`], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    return { refValid: true, baseline: JSON.parse(raw) };
+    baseline = JSON.parse(raw);
   } catch {
-    return { refValid: true, baseline: undefined };
+    return { refValid: true, baseline: undefined, baselineTopology: undefined };
   }
+  let baselineTopology;
+  try {
+    const rawBuild = execFileSync('git', ['-C', root, 'show', `${baseRef}:deploy/build.json`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    baselineTopology = readBuildTopologyFromObject(JSON.parse(rawBuild));
+  } catch {
+    baselineTopology = undefined;
+  }
+  return { refValid: true, baseline, baselineTopology };
 }
 
 function formatTopAttribution(current) {
@@ -503,6 +520,7 @@ async function main() {
   const isCiPr = process.env.CI === 'true'
     && (process.env.GITHUB_EVENT_NAME === 'pull_request' || process.env.GITHUB_EVENT_NAME === 'pull_request_target');
   let baseline;
+  let baselineTopology;
   if (!opts.allowInitialBaseline) {
     if (opts.postFetch && existsSync(baselinePath)) {
       baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
@@ -516,9 +534,11 @@ async function main() {
         }
       } else {
         baseline = loaded.baseline;
+        baselineTopology = loaded.baselineTopology;
         if (!baseline) {
           if (existsSync(baselinePath) && opts.baseRef === 'origin/main') {
             baseline = JSON.parse(readFileSync(baselinePath, 'utf8'));
+            baselineTopology = undefined;
           } else {
             failWith(2, `unable to resolve baseline at ${opts.baseRef}:config/resident-context.baseline.json (pass --allow-initial-baseline only in bootstrap PR-1a)`);
           }
@@ -534,6 +554,7 @@ async function main() {
     nowMs,
     scope,
     enabledPackagesByProfile: current.topology,
+    baselineEnabledPackagesByProfile: baselineTopology,
     allowInitialBaseline: opts.allowInitialBaseline,
   });
 
