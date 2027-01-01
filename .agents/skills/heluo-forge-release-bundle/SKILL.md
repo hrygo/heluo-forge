@@ -16,7 +16,7 @@ description: 通过 GitHub Actions 的 release-bundle 工作流制作或核对 H
 
 ### 推送 tag 前核对
 
-1. 刷新 `origin/main` 并固定发版提交 SHA；核对该提交在 `main` 上的 `check.yml`（`push`）成功运行链接。
+1. 刷新 `origin/main`（及发布 alpha 测试版时的 `origin/alpha`）并固定发版提交 SHA；核对该提交在对应受保护分支上的 `check.yml`（`push`）成功运行链接。正式/非 alpha 标签须可达自 `main`；`vX.Y.Z-alpha*` 测试标签也可从受保护的 `alpha` 分支发布，且 `main` 必须是 `alpha` 的祖先（门禁脚本：[check-release-tag-ancestry.mjs](../../../scripts/check-release-tag-ancestry.mjs)；分支同步与操作见 [alpha-release-branch](../alpha-release-branch/SKILL.md)）。
 2. 核对 GitHub `release-bundle` 环境仅允许 `v*` tag 及部署审批规则；核对 Secret 名 `HELUO_RELEASE_CONFIG` 存在（不读值），由管理员在仓库外副本执行 `node scripts/env-contract.mjs validate <文件>` 确认 `none refused`。
 3. **正式标签红线（正式 `vX.Y.Z` 必检）**：逐项核对全部内置默认启用功能满足[纲领 §3 第 3 条](../../../docs/architecture/platform-extensibility-charter.md#3-核心边界原则存量平稳增量严控与插件市场优先)的开箱即用与 UI 零困扰标准；不达标即停。
 4. 核对远端 tag 是否已存在；新 tag 获准后打附注 tag 并推送完整 refspec（附注 tag 取 `^{}` 行 SHA）。

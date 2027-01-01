@@ -190,8 +190,8 @@ test('Windows ARM64 is unsupported: no workflow is dedicated to it or runs on it
   }
 });
 
-test('v* tags, main, merge groups, manual runs and base revalidation select full coverage', () => {
-  assert.match(workflow, /^  push:\n    branches: \[main\]\n    tags: \['v\*'\]/mu);
+test('v* tags, main, alpha, merge groups, manual runs and base revalidation select full coverage', () => {
+  assert.match(workflow, /^  push:\n    branches: \[main, alpha\]\n    tags: \['v\*'\]/mu);
   assert.match(workflow, /^  pull_request:\n(?:    #[^\n]*\n)*    types: \[opened, synchronize, reopened\]/mu);
   assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/mu);
   assert.match(workflow, /^  workflow_dispatch:/mu);
