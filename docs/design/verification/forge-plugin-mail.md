@@ -6,21 +6,21 @@
 
 ## 固定代码基线
 
-离线验证日期：2027-01-01；代码基线：`origin/alpha`（`bc629c0b9`，`v0.4.0-alpha-1`）叠加 `feat/1311-mail-ws-embedded-chat`（F28–F30 默认工作区「小原邮件WS」、页内原生嵌入式小原伴读对话栏、纯 `openTabIn` 权威返回值契约、`scripts/changelog.mjs` `alpha` 基线预检修复及回复抽屉/引用链接交接/速览浮层反馈整改；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2027-01-01；代码基线：`origin/alpha`（`bc629c0b9`，`v0.4.0-alpha-1`）叠加 `feat/1311-mail-ws-embedded-chat`（F28–F30 默认工作区「小原邮件WS」与页内原生嵌入式小原伴读对话栏、纯 `openTabIn` 权威返回值契约、`scripts/changelog.mjs` `alpha` 基线预检修复、回复抽屉/引用链接交接/速览浮层反馈整改，以及 F24 对话待办行动卡/冷层只读澄清指引与 F25 `officeKit` 高保真及旧版 Office 预览；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.16s`） | 覆盖 `EscapeStack`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent`、`aria-labelledby` 稳定 ID 与视口单位/双边框/对比度守卫 |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `295/295` 通过（`0` 失败，`0` 跳过，`5.55s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复、F28–F30 及本轮反馈回归（`feedback-round-regressions.test.mjs`、`capsule-overlay.test.mjs`、`ui-phase4-parity.test.mjs`、`mail-workspace.test.mjs`、`embedded-chat.test.mjs`、`migrations.test.mjs`、`client-shape.test.mjs`、`design-tokens.test.mjs`、`architecture-guards.test.mjs`） |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `305/305` 通过（`0` 失败，`0` 跳过，`5.67s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复、F24–F25（`f24-f25-action-cards-officekit.test.mjs`）、F28–F30 及本轮反馈回归（`feedback-round-regressions.test.mjs`、`capsule-overlay.test.mjs`、`ui-phase4-parity.test.mjs`、`mail-workspace.test.mjs`、`embedded-chat.test.mjs`、`migrations.test.mjs`、`client-shape.test.mjs`、`design-tokens.test.mjs`、`architecture-guards.test.mjs`） |
 | 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 历史基线结果（PR #1478，覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、高危扩展名守卫与 M0-B 探针脚本） |
 | 变更日志与 UI 注册表门禁单测 | `node --test tests/changelog.test.mjs tests/pr-ready.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过（`0` 失败，`0` 跳过，`1.56s`） | 覆盖 `resolveDefaultPrBase` 对 `origin/alpha` 派生分支的正反例、`check-pr --worktree` 预检及 `UI_REGISTRY` 全包守卫 |
 | 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | 历史基线结果（PR #1478，验证 `@heluo/forge-ui` 调整零破坏） |
 | 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 历史基线结果（PR #1478，消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败） |
 | 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6189 dev=6189`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
 | 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9856/9872` 通过（`0` 失败，`16` 跳过，`128.89s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 `changelog.d/` 碎片）与全量 `test:unit`；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
+| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9866/9882` 通过（`0` 失败，`16` 跳过，`133.45s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 `changelog.d/` 碎片）与全量 `test:unit`；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
@@ -82,6 +82,14 @@
 - **AI 星芒 + `小原` 与方案 C Tips 统一**：全站 DSH 原生小原对话入口统一为线性 `IconSparkles` + `小原`（消除 `交给小原`/`研判` 按钮与宽窄双套文案），悬停提示统一为 macOS 极短动词式：顶栏 `展开小原对话` / `收起小原对话`、邮件/阅读器/速览/检索/今日聚焦/溯源原信 `问小原 · 总结或拟稿`、晨报 `问小原 · 解读晨报`、待办 `问小原 · 协助推进`、知识卡片 `问小原 · 延伸问答`；原生右键菜单父项 `小原`、默认子项 `在新对话中问小原`。Stitch `DSH融合小原 Mail 优化方案`（`DESIGN.md`、2 份规划文档、16 屏 HTML 及 9 个画布节点标题）已同步更新并复扫确认 `0` 残留。
 - **本地预览双主题复核证据**（`http://127.0.0.1:4179/`，`1280×860`，亮暗双主题）：首轮复核发现 `QuickOverlay` 头栏指标裁切、徽章竖折与 `dev/mock-host.ts` 缺少回复水合，已就地修复并重启复验。二轮复核全项通过：`0` 控制台错误、`0` 页面错误；`m_101`/`m_105` 回复收件人、单一 `Re: ` 主题、`blockquote.ReferenceQuote` 与输入 `test` 后 `1 字 · 约 1 分钟`（排除引用）均符合预期；`QuickOverlay` 头栏 `520×42.5px` 零裁切、指标栏 `520×26.5px` 完整显示 5 项徽章、全部徽章 `18px` 单行、行高 `36–36.5px`、时间戳右缘恒为 `832.7px`、AI/拟稿按钮左缘恒为 `842.7px`/`891.7px`、`1 + 2×2` 网格与 5 列 `94.4px` Dock 对齐无误；复核后已终止预览进程并确认 `4179` 端口无残留监听。
 - **证据边界**：本节仍属离线单测与本地模拟预览证据，真实桌面宿主与企业 IAM/Coremail 实机验收待执行。
+
+## F24 对话待办行动卡与 F25 `officeKit` 高保真附件预览（2027-01-01，离线与预览验证）
+
+- **F24（`forge-mail.create-todo` 行动卡与冷层 `ask_user_question` 指引）**：新增 `src/domain/action-cards.mjs`（零依赖严格字段校验、实时 IAM fail-closed、垃圾/缺失邮件记录 `failed`、幂等创建、跨账号/缺 `accountHash` 安全拦截的 `reconcile`、`statusFields: ['todoId', 'todoStatus']` 白名单）、`src/ui/MailActionCardBody.tsx`（未执行/失败/已记入/已对账/已忽略态、`查看待办` 跳转及非法详情回退 `fallback`），并在 `src/index.mjs`（随 `zymail` 冲突动态注销/恢复）与 `src/client.ts`（`mountSlots()` 后补调 `syncActionCardRegistration()` 防竞态）完成独立可选注入。新增冷层文档 `skills/xiaoyuan-mail/references/clarification-and-action-cards.md` 并在 `SKILL.md` 第 4 节追加单条索引（frontmatter 字节不变，`check:context` 增量 `office=0 dev=0`）。
+- **F25（Host `ctx.officeKit.convert()` 高保真与旧版 `.doc`/`.xls`/`.ppt` 预览）**：扩展 `src/domain/attachment-preview.mjs` 与 `.d.mts`（`25 MB` 上限、SVG/HTML 持续拦截），新增 `src/domain/office-kit-preview.mjs`（启动零探测零转换、内存 `source.read` 不落工作区、`%PDF` 魔数校验、`missingFonts` 清洗及错误码映射）；`src/routes/attachment-cache-routes.mjs` 支持 `?mode=high-fidelity` 与旧版格式直走引擎、监听 `res.once('close')` 在 `!res.writableEnded` 时中止转换并抑制响应写入、回写 `X-Fmail-Preview-Engine: office-kit` 与 `X-Fmail-Missing-Fonts`，并在快速 OOXML 预览响应中附带 `highFidelityAvailable`；`src/routes.mjs` 维持 `292` 行（`< 300`）。`AttachmentLightbox.tsx` 支持「极速结构预览 / 高保真版式」分段切换、「高保真只读预览 · 宏已禁用」徽标、琥珀色缺字提醒条、OOXML 引擎不可用自动回退与旧版格式诚实引导，并在 `list-reader.css` 为 `[data-kind="pdf"]` 补齐 `flex-direction: column; align-items: stretch` 确保状态栏纵向堆叠于 PDF `<iframe>` 上方。
+- **本地预览双主题复核证据**（`http://127.0.0.1:4179/`，`1280×860`，亮暗双主题，`0` 控制台错误、`0` 页面错误）：`对话宿主` 视图中 F24 两张行动卡（未执行与 `#todo_demo5678` 已对账回执）及 F22 四态卡片无裁切无双边框无横向溢出；`小原邮件` 视图核验 `m_101` 阅读器 AI 星芒 + `小原` 按钮 `title="问小原 · 总结或拟稿"`，展开附件打开 `预算测算说明.doc` 灯箱确认 `Word 文档（旧版） · 82 KB`、绿条 `高保真只读预览 · 宏已禁用`、琥珀条 `本机缺少字体（方正仿宋），已自动代渲染 · 原文件未修改` 与 PDF `<iframe>` 严格纵向堆叠，切换 `架构评审要点.docx` 确认模式切换与高保真视图正常；复核后已停服并确认 `4179` 端口无残留监听。
+- **已知预览观察项与证据边界**：本地模拟预览使用的合成最小 PDF 未含 `xref` 表，测试 webview 内 `<iframe>` 区域显示为深色实心矩形（真实渲染依赖 DSH 桌面 Electron Chromium 与 LibreOfficeKit 产出的完整 PDF）；另观察到预览台 `1280px` 下 `小原邮件` `<h1>` 右缘与 `收发箱` 胶囊略重叠（既有预览壳布局现象，未在本轮变更）。`040G-Q2` 问答卡零授权书面裁决及 macOS / Windows / 银河麒麟真实 `officeKit` 三端探针仍待完成。
+- **Stitch 状态同步**：项目 `2902248921727723040` 的 `docs/dsh-mail-full-optimization-plan.md` 与 `F22`–`F27` 6 枚画布节点标题已同步更新，离线代码状态标为 `[已实现]` 并保留真实桌面、企业 M2、`040G-Q2` 与三端探针待验声明。
 
 ## 未验项（真实企业环境与桌面宿主实机）
 

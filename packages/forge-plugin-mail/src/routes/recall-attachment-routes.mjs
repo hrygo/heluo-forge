@@ -348,6 +348,7 @@ export async function handleRecallAttachmentRoutes({
   accountId,
   transport,
   attachmentStore = null,
+  getOfficeKit = () => null,
   remoteImageFetch = null,
   remoteImageLookup = dnsLookup,
   localOnly = false,
@@ -363,6 +364,7 @@ export async function handleRecallAttachmentRoutes({
     accountId,
     transport,
     attachmentStore,
+    getOfficeKit,
     localOnly,
     clock,
   })) {

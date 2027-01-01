@@ -6,7 +6,12 @@ export declare const MAX_MEDIA_PREVIEW_BYTES: number;
 export declare const DOCX_MIME: string;
 export declare const XLSX_MIME: string;
 export declare const PPTX_MIME: string;
+export declare const DOC_MIME: string;
+export declare const XLS_MIME: string;
+export declare const PPT_MIME: string;
 export declare const OFFICE_PREVIEW_MIMES: Set<string>;
+export declare const LEGACY_OFFICE_PREVIEW_MIMES: Set<string>;
+export declare const ALL_OFFICE_PREVIEW_MIMES: Set<string>;
 export declare const RASTER_IMAGE_MIMES: Set<string>;
 export declare const TEXT_PREVIEW_MIMES: Set<string>;
 export declare const INLINE_PREVIEW_MIMES: Set<string>;
@@ -14,6 +19,9 @@ export declare const INLINE_PREVIEW_MIMES: Set<string>;
 export type AttachmentPreviewKind =
   | 'image'
   | 'pdf'
+  | 'doc'
+  | 'xls'
+  | 'ppt'
   | 'docx'
   | 'xlsx'
   | 'pptx'
@@ -32,6 +40,8 @@ export interface AttachmentPreviewClassification {
   kind: AttachmentPreviewKind;
   mime: string;
   reason: AttachmentPreviewBlockReason;
+  supportsHighFidelity?: boolean;
+  requiresOfficeKit?: boolean;
 }
 
 export declare function sniffBinaryMime(input: Uint8Array | ArrayBuffer | null | undefined): string | null;

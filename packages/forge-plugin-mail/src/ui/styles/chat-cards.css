@@ -525,3 +525,128 @@
     background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);
   }
 }
+
+/* F24 action-card body (`forge-mail.create-todo`) */
+.fmail-action-card {
+  gap: 10px;
+}
+
+.fmail-action-card-title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fmail-action-card-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-md);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+.fmail-action-card[data-phase="created"] .fmail-action-card-icon,
+.fmail-action-card[data-phase="reconciled"] .fmail-action-card-icon {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 64%, var(--dsw-alias-label-primary));
+}
+
+.fmail-action-card-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fmail-action-card-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fmail-action-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-11);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.fmail-action-chip[data-priority="high"] {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 66%, var(--dsw-alias-label-primary));
+}
+
+.fmail-action-card-guard {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxxs-11);
+}
+
+.fmail-action-card-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.fmail-action-card-receipt-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.fmail-action-card-receipt-title {
+  font: var(--dsw-font-xxs-strong-12);
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.fmail-action-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fmail-action-card-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 66%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxs-12);
+}
+
+.fmail-action-card-dismissed {
+  padding-top: 2px;
+}
+
+.fmail-auth-pill[data-tone="muted"] {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-tertiary);
+}

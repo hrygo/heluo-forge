@@ -11,6 +11,7 @@ import { bindConnectionAdmission } from '@heluo/forge-enterprise-bundle/connecti
 
 import { createAuthStateController } from './auth-controller.mjs';
 import { validateEnterpriseConfig } from './config.mjs';
+import { createMailActionCardKind } from './domain/action-cards.mjs';
 import { createAttachmentStore } from './domain/attachment-store.mjs';
 import { createBodyPrefetcher } from './domain/body-prefetch.mjs';
 import { clearAllContactsCaches } from './domain/contacts-ranking.mjs';
@@ -76,6 +77,8 @@ export function apply(ctx, rawConfig = {}) {
   let giteeAdapterRef = rawConfig?.giteeAdapter ?? pickService(ctx, 'giteeAdapter');
   let scheduleRef = rawConfig?.schedule ?? pickService(ctx, 'schedule');
   let workspaceRegistryRef = rawConfig?.workspaceRegistry ?? pickService(ctx, 'workspaceRegistry');
+  let actionCardsRef = rawConfig?.actionCards ?? pickService(ctx, 'actionCards');
+  let officeKitRef = rawConfig?.officeKit ?? pickService(ctx, 'officeKit');
   let ipcClient = null;
   let activeTransport = rawConfig?.transport ?? null;
   let keepaliveRunner = null;
@@ -320,6 +323,7 @@ export function apply(ctx, rawConfig = {}) {
   let zymailSvcRef = pickService(ctx, 'zymail');
   let activeToolsDisposer = null;
   let activeSkillDisposer = null;
+  let activeActionCardDisposer = null;
 
   const stopIamWatch = () => {
     const fn = iamWatchDisposer;
@@ -443,6 +447,15 @@ export function apply(ctx, rawConfig = {}) {
         }
       };
     });
+    ctx.inject(['officeKit'], (scope) => {
+      const svc = scope?.officeKit ?? pickService(scope, 'officeKit');
+      if (svc) officeKitRef = svc;
+      return () => {
+        if (officeKitRef === svc && !rawConfig?.officeKit) {
+          officeKitRef = null;
+        }
+      };
+    });
   } else if (iamRef) {
     iamWatchDisposer = startIamWatch(iamRef);
   }
@@ -483,6 +496,7 @@ export function apply(ctx, rawConfig = {}) {
     getGiteeAdapter: () => giteeAdapterRef,
     getSchedule: () => scheduleRef,
     getWorkspaceRegistry: () => workspaceRegistryRef,
+    getOfficeKit: () => officeKitRef,
     mailWorkspace,
     getMailConfig: () => mailConfig,
     getTransport: () => activeTransport,
@@ -548,6 +562,30 @@ export function apply(ctx, rawConfig = {}) {
     }
   };
 
+  const disposeActiveActionCard = () => {
+    const fn = activeActionCardDisposer;
+    activeActionCardDisposer = null;
+    if (typeof fn === 'function') {
+      try { fn(); } catch { /* ignore */ }
+    }
+  };
+
+  const mailActionCardKind = createMailActionCardKind({
+    db,
+    resolveIdentity: resolveLiveIamAccount,
+    ensureBinding: (identity) => {
+      ensureAccountBinding(db, {
+        accountId: identity.accountId,
+        employeeScope: identity.employeeScope,
+        mailboxEmail: identity.canonicalEmail,
+        nowIso: toIsoUtc(clock()),
+      });
+      return identity.accountId;
+    },
+    getActionCards: () => actionCardsRef,
+    clock,
+  });
+
   const syncToolsAndSkillRegistrations = () => {
     const canMount = !isTornDown && Boolean(mailConfig) && !resolveLegacyConflict().detected;
     if (!canMount || !toolsSvcRef || typeof toolsSvcRef.register !== 'function') {
@@ -579,7 +617,20 @@ export function apply(ctx, rawConfig = {}) {
         activeSkillDisposer = null;
       }
     }
+
+    if (!canMount || !actionCardsRef || typeof actionCardsRef.register !== 'function') {
+      disposeActiveActionCard();
+    } else if (!activeActionCardDisposer) {
+      try {
+        const d = actionCardsRef.register(mailActionCardKind);
+        activeActionCardDisposer = typeof d === 'function' ? d : () => {};
+      } catch {
+        activeActionCardDisposer = null;
+      }
+    }
   };
+
+  syncToolsAndSkillRegistrations();
 
   if (typeof ctx?.inject === 'function') {
     ctx.inject(['tools'], (scope) => {
@@ -619,6 +670,21 @@ export function apply(ctx, rawConfig = {}) {
       return () => {
         if (zymailSvcRef === svc) {
           zymailSvcRef = null;
+          syncToolsAndSkillRegistrations();
+        }
+      };
+    });
+    ctx.inject(['actionCards'], (scope) => {
+      const svc = scope?.actionCards ?? pickService(scope, 'actionCards');
+      if (!svc) return undefined;
+      if (actionCardsRef !== svc) {
+        disposeActiveActionCard();
+        actionCardsRef = svc;
+      }
+      syncToolsAndSkillRegistrations();
+      return () => {
+        if (actionCardsRef === svc && !rawConfig?.actionCards) {
+          actionCardsRef = null;
           syncToolsAndSkillRegistrations();
         }
       };

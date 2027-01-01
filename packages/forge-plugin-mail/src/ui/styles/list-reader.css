@@ -894,6 +894,8 @@
   overflow: hidden;
   min-height: 0;
   flex: 1;
+  flex-direction: column;
+  align-items: stretch;
 }
 
 .fmail-root .fmail-lightbox-pdf {

@@ -13,8 +13,13 @@ export const MAX_MEDIA_PREVIEW_BYTES = 100 * 1024 * 1024;
 export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 export const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+export const DOC_MIME = 'application/msword';
+export const XLS_MIME = 'application/vnd.ms-excel';
+export const PPT_MIME = 'application/vnd.ms-powerpoint';
 
 export const OFFICE_PREVIEW_MIMES = new Set([DOCX_MIME, XLSX_MIME, PPTX_MIME]);
+export const LEGACY_OFFICE_PREVIEW_MIMES = new Set([DOC_MIME, XLS_MIME, PPT_MIME]);
+export const ALL_OFFICE_PREVIEW_MIMES = new Set([...OFFICE_PREVIEW_MIMES, ...LEGACY_OFFICE_PREVIEW_MIMES]);
 
 export const RASTER_IMAGE_MIMES = new Set([
   'image/png',
@@ -74,6 +79,9 @@ const MIME_BY_EXTENSION = new Map([
   ['.bmp', 'image/bmp'],
   ['.avif', 'image/avif'],
   ['.pdf', 'application/pdf'],
+  ['.doc', DOC_MIME],
+  ['.xls', XLS_MIME],
+  ['.ppt', PPT_MIME],
   ['.docx', DOCX_MIME],
   ['.xlsx', XLSX_MIME],
   ['.pptx', PPTX_MIME],
@@ -229,7 +237,7 @@ export function inferAttachmentMime(fileName, declaredMime = '') {
  * Classify whether an attachment can be safely previewed inline and why not.
  *
  * @param {{ fileName?: string, mimeType?: string, byteSize?: number }} attachment
- * @returns {{ previewable: boolean, kind: 'image' | 'pdf' | 'docx' | 'xlsx' | 'pptx' | 'csv' | 'markdown' | 'text' | 'none', mime: string, reason: null | 'exceeds_download_limit' | 'too_large_for_preview' | 'unsupported_type' }}
+ * @returns {{ previewable: boolean, kind: 'image' | 'pdf' | 'doc' | 'xls' | 'ppt' | 'docx' | 'xlsx' | 'pptx' | 'csv' | 'markdown' | 'text' | 'none', mime: string, reason: null | 'exceeds_download_limit' | 'too_large_for_preview' | 'unsupported_type', supportsHighFidelity?: boolean, requiresOfficeKit?: boolean }}
  */
 export function classifyAttachmentPreview({ fileName = '', mimeType = '', byteSize = 0 } = {}) {
   const mime = inferAttachmentMime(fileName, mimeType);
@@ -245,19 +253,37 @@ export function classifyAttachmentPreview({ fileName = '', mimeType = '', byteSi
     if (size > MAX_OFFICE_PREVIEW_BYTES) {
       return { previewable: false, kind: 'none', mime: DOCX_MIME, reason: 'too_large_for_preview' };
     }
-    return { previewable: true, kind: 'docx', mime: DOCX_MIME, reason: null };
+    return { previewable: true, kind: 'docx', mime: DOCX_MIME, reason: null, supportsHighFidelity: true, requiresOfficeKit: false };
   }
   if (mime === XLSX_MIME || (ext === '.xlsx' && mime === 'application/zip')) {
     if (size > MAX_OFFICE_PREVIEW_BYTES) {
       return { previewable: false, kind: 'none', mime: XLSX_MIME, reason: 'too_large_for_preview' };
     }
-    return { previewable: true, kind: 'xlsx', mime: XLSX_MIME, reason: null };
+    return { previewable: true, kind: 'xlsx', mime: XLSX_MIME, reason: null, supportsHighFidelity: true, requiresOfficeKit: false };
   }
   if (mime === PPTX_MIME || (ext === '.pptx' && mime === 'application/zip')) {
     if (size > MAX_OFFICE_PREVIEW_BYTES) {
       return { previewable: false, kind: 'none', mime: PPTX_MIME, reason: 'too_large_for_preview' };
     }
-    return { previewable: true, kind: 'pptx', mime: PPTX_MIME, reason: null };
+    return { previewable: true, kind: 'pptx', mime: PPTX_MIME, reason: null, supportsHighFidelity: true, requiresOfficeKit: false };
+  }
+  if (mime === DOC_MIME || (ext === '.doc' && (mime === 'application/x-cfb' || mime === 'application/octet-stream'))) {
+    if (size > MAX_OFFICE_PREVIEW_BYTES) {
+      return { previewable: false, kind: 'none', mime: DOC_MIME, reason: 'too_large_for_preview' };
+    }
+    return { previewable: true, kind: 'doc', mime: DOC_MIME, reason: null, supportsHighFidelity: true, requiresOfficeKit: true };
+  }
+  if (mime === XLS_MIME || (ext === '.xls' && (mime === 'application/x-cfb' || mime === 'application/octet-stream'))) {
+    if (size > MAX_OFFICE_PREVIEW_BYTES) {
+      return { previewable: false, kind: 'none', mime: XLS_MIME, reason: 'too_large_for_preview' };
+    }
+    return { previewable: true, kind: 'xls', mime: XLS_MIME, reason: null, supportsHighFidelity: true, requiresOfficeKit: true };
+  }
+  if (mime === PPT_MIME || (ext === '.ppt' && (mime === 'application/x-cfb' || mime === 'application/octet-stream'))) {
+    if (size > MAX_OFFICE_PREVIEW_BYTES) {
+      return { previewable: false, kind: 'none', mime: PPT_MIME, reason: 'too_large_for_preview' };
+    }
+    return { previewable: true, kind: 'ppt', mime: PPT_MIME, reason: null, supportsHighFidelity: true, requiresOfficeKit: true };
   }
   if (RASTER_IMAGE_MIMES.has(mime)) {
     if (size > MAX_MEDIA_PREVIEW_BYTES) {

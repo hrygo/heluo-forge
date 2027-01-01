@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件WS」与页内原生嵌入式伴读对话栏（含同邮件续聊、定时晨报工作区绑定与 `openTabIn` 权威 `TabId \| undefined` 契约）已完成离线实现与单测；目标桌面宿主实机核验（`040E-Q1`）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
+| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件WS」、页内原生嵌入式伴读对话栏（含同邮件续聊、定时晨报工作区绑定与 `openTabIn` 权威 `TabId \| undefined` 契约）、`ctx.actionCards` 本地待办行动卡（`forge-mail.create-todo`）、`ask_user_question` 冷层只读歧义澄清指引及 Host `ctx.officeKit.convert()` 高保真与旧版 Office（`.doc`/`.xls`/`.ppt`）预览均已完成离线实现与单测；目标桌面宿主实机核验（`040E-Q1`）、问答卡零授权边界书面裁决（`040G-Q2`）、三端 `officeKit` 实机探针（macOS/Windows/银河麒麟）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
 | 模块状态 | 离线实现与单测通过（企业实机与桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[DOP 工作台详设](../plugins/forge-devops-workbench.md)（`CORP-DSH-DESIGN-028`）、[Gitee 插件详设](../plugins/forge-gitee.md)（`CORP-DSH-DESIGN-010`）、[专家智能体插件详设](../plugins/forge-experts.md)（`CORP-DSH-DESIGN-023`）与[IAM 插件详设](../plugins/forge-iam.md)（`CORP-DSH-DESIGN-002`）。
@@ -26,7 +26,7 @@
 
 本模块为小原邮件阅读与对话协同提供可选的企业生态只读联动（DOP/Gitee）、本地域名范围提示及受控的 DSH 主对话草稿交接：
 
-1. **已离线实现并单测覆盖**：`src/domain/entities.mjs`、`src/domain/context-egress.mjs`、`src/domain/mail-workspace.mjs`、`src/routes/workspace-routes.mjs`、`src/routes/workbench-routes.mjs`（实体货架、只读联动、默认工作区与邮件—会话续聊路由）、`src/index.mjs`（独立 `ctx.inject(['devopsWorkbench'])`、`ctx.inject(['giteeAdapter'])` 与 `ctx.inject(['workspaceRegistry'])` 可选注入，符合 P12 启动零阻塞）、`src/client.ts`（页内嵌入式对话槽位 `forge.mail.embedded.conversation`、`conversation.hero.workspace.mark`、`handoffToSession`、`handoffToChatDraft`、`sidebar.right.pane.tab`、`conversation.composer.dock`、`openPeerPanel` 及权威 `TabId | undefined` 的 `openTabIn` 契约）以及 `MailEmbeddedChatPane.tsx` 等 UI 组件均已完成离线实现与单测。
+1. **已离线实现并单测覆盖**：`src/domain/entities.mjs`、`src/domain/context-egress.mjs`、`src/domain/mail-workspace.mjs`、`src/domain/action-cards.mjs`、`src/domain/office-kit-preview.mjs`、`src/routes/workspace-routes.mjs`、`src/routes/workbench-routes.mjs`、`src/routes/attachment-cache-routes.mjs`（实体货架、只读联动、默认工作区、邮件—会话续聊与高保真附件预览路由）、`src/index.mjs`（独立 `ctx.inject(['devopsWorkbench'])`、`ctx.inject(['giteeAdapter'])`、`ctx.inject(['workspaceRegistry'])`、`ctx.inject(['actionCards'])` 与 `ctx.inject(['officeKit'])` 可选注入，符合 P12 启动零阻塞）、`src/client.ts`（页内嵌入式对话槽位 `forge.mail.embedded.conversation`、`conversation.hero.workspace.mark`、`actionCards` 注册 `forge-mail.create-todo`、`handoffToSession`、`handoffToChatDraft`、`sidebar.right.pane.tab`、`conversation.composer.dock`、`openPeerPanel` 及权威 `TabId | undefined` 的 `openTabIn` 契约）、`skills/xiaoyuan-mail/references/clarification-and-action-cards.md` 以及 `MailEmbeddedChatPane.tsx`、`MailActionCardBody.tsx`、`AttachmentLightbox.tsx` 等 UI 组件均已完成离线实现与单测。
 2. **待目标桌面宿主核验（`040E-Q1`）**：锁定 `.dsh-version` 的真实桌面宿主下 `conversation.input` 公开草稿写入接口形状、`conversation.content`（`variant: 'embedded'`）内嵌伴读栏视觉与交互、活动会话探测与剪贴板兜底行为尚待实机验证。
 3. **待企业环境核验（`040E-Q2`）**：目标企业部署中 `devopsWorkbench` 与 `giteeAdapter` 的最小授权范围、只读限流配额及可选 DOP 附件受控带入草稿的权限边界尚待联合确认；DOP 附件受控复制在完成 `040E-Q2` 核验前保持未开放。
 
@@ -80,6 +80,12 @@ Host 经独立 `ctx.inject(['giteeAdapter'], ...)` 可选绑定公开服务，`P
   - 草稿写入优先通过已挂载输入动作面或 `conversation.input` 公开接口（`setDraft` / `insertText` / `requestDraftInitialization({ prompt, whenDraftExists: 'append' })`）追加写入，**严禁调用 `.submit()`、`requestSubmit()` 或 `send()`**，提示语明确「仅生成草稿建议，发信须由你确认」。
   - 目标接缝不可用或无活动会话时，回退至 `navigator.clipboard.writeText(...)` 并提示用户；均不可用时返回 `'unavailable'`。
 - **宿主停靠面与右栏契约**：配合 `sidebar.right.pane.tab`（右侧停靠栏，仅在面板挂载且服务就绪时注册）与 `conversation.composer.dock`（输入框上方停靠条）实现主对话与邮件面板间的往返；`openTabIn` 严格按宿主权威返回值 `TabId | undefined` 判定成功与否。
+- **对话行动卡（`forge-mail.create-todo`）与只读歧义澄清（F24）**：
+  - Host 通过独立 `ctx.inject(['actionCards'])` 注册 `forge-mail.create-todo`（`src/domain/action-cards.mjs`），Client 通过可选 `ctx.inject(['actionCards'])` 注册 `MailActionCardBody`（`src/ui/MailActionCardBody.tsx`）。行动卡仅在实时 IAM 通过且来源邮件为 `clean`（或无绑定邮件）时创建本地 `ai_assisted` 邮件待办；`statusFields` 严格白名单为 `['todoId', 'todoStatus']`，邮件正文、发件人、主题与 `accountHash` 不回流模型；`reconcile` 严格校验 `accountHash === live.accountHash` 并对账 `done`/`dismissed`/`deleted` 状态；遇到旧版 `zymail` 冲突或插件卸载时即时注销。
+  - `ask_user_question` 仅通过冷层参考 `skills/xiaoyuan-mail/references/clarification-and-action-cards.md` 引导用于只读消歧（不改动 `SKILL.md` frontmatter，常驻上下文增量为 `0`），严禁作为发信、撤回、DLP 放行或账号归属确认入口（`040G-Q2`）。
+- **宿主 `officeKit` 高保真与旧版 Office 预览（F25）**：
+  - Host 通过独立 `ctx.inject(['officeKit'])` 惰性接入 `dsh-office-kit`（`src/domain/office-kit-preview.mjs`），遵循 P12 启动零探测/零转换，仅在打开 `.doc`/`.xls`/`.ppt` 或用户在 `.docx`/`.xlsx`/`.pptx` 灯箱切换「高保真版式」时按需将内存字节经 `source.read` 转换并校验 `%PDF` 魔数（上限 `25 MB`，响应关闭未写完时经 `AbortController` 取消转换，严禁拷贝附件进工作区）。
+  - 响应头 `X-Fmail-Preview-Engine: office-kit` 与 `X-Fmail-Missing-Fonts` 驱动灯箱展示「高保真只读预览 · 宏已禁用」与缺字代渲染提示；引擎不可用时 OOXML 自动回退「极速结构预览」，旧版格式诚实提示使用「打开」或「另存为」。SVG/HTML 仍严格拦截。
 - **出口安全门禁（`src/domain/context-egress.mjs`）**：离开邮件插件前往模型上下文或主对话草稿的文本统一经 `evaluateContextEgress` 处理：强制 `spam_state === 'clean'`、剥离 Unicode Bidi 控制字符、限定 `CONTEXT_EGRESS_MAX_UTF16 = 16384` UTF-16 代码单元（保护代理对边界并显式返回 `truncated`），并调用 `evaluateDraftDlp`（`ctx.policy.scanContent` fail-closed）；规则不可用返 `SAFETY_UNAVAILABLE`，命中阻断返 `DLP_BLOCKED`，命中确认返 `DLP_CONFIRM_REQUIRED`。
 
 ### 3.4 IAM 准入与发件人域名范围提示

@@ -22,6 +22,11 @@ import { GlobalToast } from './ui/GlobalToast.tsx';
 import { KnowledgeWorkbench } from './ui/KnowledgeWorkbench.tsx';
 import { MailAuthOnboardingCard } from './ui/MailAuthOnboardingCard.tsx';
 import {
+  MAIL_CREATE_TODO_ACTION,
+  MailActionCardBody,
+  type MailActionCardBodyProps,
+} from './ui/MailActionCardBody.tsx';
+import {
   createMailAuthTurnDefinition,
   MAIL_AUTH_TURN_KEY,
   MailAuthTurnCard,
@@ -1348,10 +1353,18 @@ export function apply(ctx: SlotContext): void {
   let commandUiRef: { register?: (contribution: unknown) => (() => void) | void } | null = null;
   let contextMenusRef: HostContextMenusService | null = null;
   let shortcutsRef: HostShortcutsService | null = null;
+  let actionCardsRef: {
+    register?: (entry: {
+      action: string;
+      locale?: string;
+      Body: React.ComponentType<MailActionCardBodyProps>;
+    }) => (() => void) | void;
+  } | null = null;
   let inputTriggerDisposer: (() => void) | null = null;
   let commandUiDisposer: (() => void) | null = null;
   let contextMenuDisposer: (() => void) | null = null;
   let shortcutsDisposer: (() => void) | null = null;
+  let actionCardDisposer: (() => void) | null = null;
   let contextMenuDispatcher: MailContextMenuDispatch | null = null;
   let currentActivePanelId: string | null = null;
   const rightPaneDisposers: Array<() => void> = [];
@@ -2557,6 +2570,36 @@ export function apply(ctx: SlotContext): void {
     }
   }
 
+  function disposeActionCard(): void {
+    const fn = actionCardDisposer;
+    actionCardDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore action card disposal errors.
+      }
+    }
+  }
+
+  function syncActionCardRegistration(): void {
+    if (!mounted || disposed || !actionCardsRef || typeof actionCardsRef.register !== 'function') {
+      disposeActionCard();
+      return;
+    }
+    if (actionCardDisposer) return;
+    try {
+      const dispose = actionCardsRef.register({
+        action: MAIL_CREATE_TODO_ACTION,
+        locale: MAIL_LOCALE_NS,
+        Body: (props: MailActionCardBodyProps) => React.createElement(MailActionCardBody, { ...props, store }),
+      });
+      actionCardDisposer = typeof dispose === 'function' ? dispose : () => {};
+    } catch {
+      actionCardDisposer = null;
+    }
+  }
+
   function syncShortcutsRegistration(): void {
     if (!mounted || disposed || !shortcutsRef || typeof shortcutsRef.register !== 'function') {
       disposeShortcuts();
@@ -2920,6 +2963,22 @@ export function apply(ctx: SlotContext): void {
       if (typeof disposeShortcutSvc === 'function') cleanupListeners.push(disposeShortcutSvc as () => void);
     } catch {
       // Optional shortcuts service unavailable.
+    }
+    try {
+      const disposeActionCardsSvc = ctx.inject(['actionCards'], (scope) => {
+        const owned = (scope as unknown as { actionCards?: typeof actionCardsRef })?.actionCards ?? null;
+        actionCardsRef = owned;
+        syncActionCardRegistration();
+        return () => {
+          if (actionCardsRef === owned) {
+            actionCardsRef = null;
+            disposeActionCard();
+          }
+        };
+      });
+      if (typeof disposeActionCardsSvc === 'function') cleanupListeners.push(disposeActionCardsSvc as () => void);
+    } catch {
+      // Optional actionCards service unavailable.
     }
   }
 
@@ -3406,6 +3465,7 @@ export function apply(ctx: SlotContext): void {
     syncCommandUiRegistration();
     syncContextMenuRegistration();
     syncShortcutsRegistration();
+    syncActionCardRegistration();
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
     void store.refreshBootstrap();
@@ -3422,6 +3482,7 @@ export function apply(ctx: SlotContext): void {
     disposeCommandUi();
     disposeContextMenus();
     disposeShortcuts();
+    disposeActionCard();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -3543,6 +3604,7 @@ export function apply(ctx: SlotContext): void {
     disposeCommandUi();
     disposeContextMenus();
     disposeShortcuts();
+    disposeActionCard();
     contextMenuDispatcher = null;
     currentActivePanelId = null;
     unmountRightPaneTab();
@@ -3591,6 +3653,7 @@ export {
   GlobalToast,
   KnowledgeWorkbench,
   MailAuthOnboardingCard,
+  MailActionCardBody,
   MailAssistantActions,
   MailAuthTurnCard,
   MailCompanionHeaderButton,
@@ -3602,6 +3665,7 @@ export {
   MailToolViewCard,
   MailUserTextReference,
   MAIL_COMMAND_NAME,
+  MAIL_CREATE_TODO_ACTION,
   MAIL_MESSAGE_MENU_TARGET,
   MAIL_TRIGGER_SOURCE_NAME,
   MAIL_USER_TEXT_RULE_ID,

@@ -34,3 +34,4 @@ description: 在对话中查询、汇总、研判小原邮件（今日聚焦、�
 - 查询、结构化筛选、三视图与协同实体说明：`references/query-and-triage.md`
 - 确定性晨报、今日驾驶舱与外发回执追踪：`references/briefing-and-commitments.md`
 - 安全边界、发后撤回、附件下载与办公模板：`references/security-and-drafting.md`
+- 只读歧义澄清（`ask_user_question`）与本地待办行动卡（`forge-mail.create-todo`）：`references/clarification-and-action-cards.md`

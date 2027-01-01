@@ -23,6 +23,8 @@ import type {
 } from './types.ts';
 
 const STRUCTURED_PREVIEW_KINDS = new Set(['docx', 'xlsx', 'pptx', 'csv', 'markdown']);
+const LEGACY_OFFICE_KINDS = new Set(['doc', 'xls', 'ppt']);
+const OOXML_OFFICE_KINDS = new Set(['docx', 'xlsx', 'pptx']);
 
 const MARKDOWN_IFRAME_CSP = "default-src 'none'; img-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'";
 
@@ -30,7 +32,32 @@ function isStructuredPreviewKind(kind: string | undefined): boolean {
   return typeof kind === 'string' && STRUCTURED_PREVIEW_KINDS.has(kind);
 }
 
+function parseMissingFontsHeader(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(decodeURIComponent(raw));
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'string') continue;
+      // eslint-disable-next-line no-control-regex
+      const clean = item.replace(/[\u0000-\u001f\u007f]/gu, '').trim().slice(0, 80);
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      out.push(clean);
+      if (out.length >= 16) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function formatPreviewKindLabel(kind: string | undefined, mime: string): string {
+  if (kind === 'doc') return 'Word 文档（旧版）';
+  if (kind === 'xls') return 'Excel 表格（旧版）';
+  if (kind === 'ppt') return 'PPT 演示文稿（旧版）';
   if (kind === 'docx') return 'Word 文档';
   if (kind === 'xlsx') return 'Excel 表格';
   if (kind === 'pptx') return 'PPT 演示文稿';
@@ -57,6 +84,9 @@ function formatDocumentPreviewError(status: number, code?: string, reason?: stri
   }
   if (reason === 'parse-timeout') {
     return '文档结构过于复杂，预览超时，请使用系统默认应用打开。';
+  }
+  if (reason === 'office-kit-unavailable') {
+    return '当前环境暂不支持旧版 Office 高保真预览，请使用下方「打开」或「另存为」查看原文件。';
   }
   if (reason === 'spam-blocked') {
     return '出于安全策略，已禁止预览该邮件的附件。';
@@ -722,6 +752,11 @@ export function AttachmentLightbox({
   const [textTruncated, setTextTruncated] = React.useState(false);
   const [docPreview, setDocPreview] = React.useState<AttachmentDocumentPreview | null>(null);
   const [activeSheetIdx, setActiveSheetIdx] = React.useState(0);
+  const [previewMode, setPreviewMode] = React.useState<'fast' | 'high-fidelity'>('fast');
+  const [highFidelityAvailable, setHighFidelityAvailable] = React.useState(false);
+  const [missingFonts, setMissingFonts] = React.useState<string[]>([]);
+  const [pdfEngine, setPdfEngine] = React.useState<'native' | 'office-kit'>('native');
+  const [fallbackNotice, setFallbackNotice] = React.useState('');
 
   const backdropRef = React.useRef<HTMLDivElement | null>(null);
   const dialogRef = React.useRef<HTMLDivElement | null>(null);
@@ -744,24 +779,36 @@ export function AttachmentLightbox({
   const isImage = classification?.kind === 'image';
   const isPdf = classification?.kind === 'pdf';
   const isMarkdown = classification?.kind === 'markdown';
+  const isOoxml = Boolean(classification?.kind && OOXML_OFFICE_KINDS.has(classification.kind));
+  const isLegacyOffice = Boolean(classification?.kind && LEGACY_OFFICE_KINDS.has(classification.kind));
   const isStructured = isStructuredPreviewKind(classification?.kind);
+  const showingOfficeKitPdf = Boolean(blobUrl && pdfEngine === 'office-kit');
   const exceedsDownloadLimit = classification?.reason === 'exceeds_download_limit';
+
+  React.useEffect(() => {
+    if (!attachment) return;
+    setZoom(100);
+    setActiveSheetIdx(0);
+    setInlineStatus(null);
+    setDownloading(false);
+    setConfirmDangerOpen(false);
+    setPreviewMode('fast');
+    setHighFidelityAvailable(false);
+    setFallbackNotice('');
+    setRemoteDeleted(attachment.cache?.status === 'failed' && attachment.cache?.errorCode === 'NOT_FOUND');
+  }, [attachment, messageId]);
 
   React.useEffect(() => {
     if (!attachment) {
       return undefined;
     }
-    setZoom(100);
     setErrorText('');
-    setInlineStatus(null);
     setTextContent(null);
     setTextTruncated(false);
     setDocPreview(null);
-    setActiveSheetIdx(0);
+    setMissingFonts([]);
+    setPdfEngine('native');
     setLoadingLabel(attachment.cache?.status === 'ready' ? '正在安全加载预览…' : '正在准备本机附件并解析预览…');
-    setDownloading(false);
-    setConfirmDangerOpen(false);
-    setRemoteDeleted(attachment.cache?.status === 'failed' && attachment.cache?.errorCode === 'NOT_FOUND');
     if (activeObjectUrlRef.current) {
       URL.revokeObjectURL(activeObjectUrlRef.current);
       activeObjectUrlRef.current = null;
@@ -802,6 +849,83 @@ export function AttachmentLightbox({
           : '暂不支持该文件格式的端内预览，请下载原件或使用系统默认应用打开查看。',
       );
       return undefined;
+    }
+
+    // High-fidelity OfficeKit PDF conversion (required for legacy .doc/.xls/.ppt or user-selected OOXML toggle).
+    const useOfficeKitPdf = Boolean(
+      previewInfo.requiresOfficeKit || (previewMode === 'high-fidelity' && previewInfo.supportsHighFidelity),
+    );
+    if (useOfficeKitPdf) {
+      const controller = new AbortController();
+      let cancelled = false;
+      const previewUrl = `/mail/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachment.id)}/preview?mode=high-fidelity`;
+      setLoading(true);
+      setBlobUrl(null);
+      setLoadingLabel(previewInfo.requiresOfficeKit ? '正在通过高保真引擎渲染只读预览…' : '正在切换为高保真版式预览…');
+
+      void (async () => {
+        try {
+          const res = await fetch(previewUrl, { credentials: 'same-origin', signal: controller.signal });
+          if (cancelled) return;
+          if (!res.ok) {
+            let code = '';
+            let reason = '';
+            try {
+              const errJson = await res.json() as { error?: { code?: unknown; details?: { reason?: unknown } } };
+              if (typeof errJson?.error?.code === 'string') code = errJson.error.code;
+              if (typeof errJson?.error?.details?.reason === 'string') reason = errJson.error.details.reason;
+            } catch {
+              code = '';
+            }
+            if (reason === 'office-kit-unavailable' && !previewInfo.requiresOfficeKit) {
+              setHighFidelityAvailable(false);
+              setFallbackNotice('高保真版式引擎暂不可用，已切换为极速结构预览');
+              setPreviewMode('fast');
+              return;
+            }
+            if ((code === 'NOT_FOUND' || res.status === 404) && reason !== 'local-file-missing') {
+              setRemoteDeleted(true);
+            }
+            onCacheStale?.(messageId);
+            setErrorText(formatDocumentPreviewError(res.status, code, reason));
+            return;
+          }
+          const respMime = String(res.headers?.get?.('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+          if (respMime !== 'application/pdf') {
+            setErrorText('高保真预览返回格式异常，已出于安全策略拦截渲染。');
+            return;
+          }
+          const fonts = parseMissingFontsHeader(res.headers?.get?.('x-fmail-missing-fonts'));
+          const rawBlob = await res.blob();
+          if (cancelled) return;
+          const typedBlob = !rawBlob.type || rawBlob.type !== 'application/pdf'
+            ? new Blob([rawBlob], { type: 'application/pdf' })
+            : rawBlob;
+          const createdObjectUrl = URL.createObjectURL(typedBlob);
+          activeObjectUrlRef.current = createdObjectUrl;
+          setBlobUrl(createdObjectUrl);
+          setPdfEngine('office-kit');
+          setMissingFonts(fonts);
+          setHighFidelityAvailable(true);
+          if (attachment.cache?.status !== 'ready') onCacheRefreshed?.(messageId);
+        } catch (err) {
+          if (cancelled || (err instanceof Error && err.name === 'AbortError')) return;
+          if (!previewInfo.requiresOfficeKit) {
+            setHighFidelityAvailable(false);
+            setFallbackNotice('高保真版式引擎暂不可用，已切换为极速结构预览');
+            setPreviewMode('fast');
+          } else {
+            setErrorText('高保真预览加载失败，请使用下方「打开」或「另存为」查看原文件。');
+          }
+        } finally {
+          if (!cancelled) setLoading(false);
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
     }
 
     // Bounded >2 MB plain-text prefix preview via /preview.
@@ -926,9 +1050,9 @@ export function AttachmentLightbox({
 
       void (async () => {
         try {
-          let payload: { ok: true; data: { preview?: AttachmentDocumentPreview } } | { ok: false; status: number; code: string; reason: string };
+          let payload: { ok: true; data: { preview?: AttachmentDocumentPreview; highFidelityAvailable?: boolean } } | { ok: false; status: number; code: string; reason: string };
           if (store?.apiFetch) {
-            const res = await store.apiFetch<{ preview?: AttachmentDocumentPreview }>(previewPath, { signal: controller.signal });
+            const res = await store.apiFetch<{ preview?: AttachmentDocumentPreview; highFidelityAvailable?: boolean }>(previewPath, { signal: controller.signal });
             if (res.ok) {
               payload = { ok: true, data: res.data };
             } else {
@@ -942,7 +1066,7 @@ export function AttachmentLightbox({
           } else {
             const raw = await fetch(`/mail/v1${previewPath}`, { credentials: 'same-origin', signal: controller.signal });
             if (raw.ok) {
-              const data = await raw.json() as { preview?: AttachmentDocumentPreview };
+              const data = await raw.json() as { preview?: AttachmentDocumentPreview; highFidelityAvailable?: boolean };
               payload = { ok: true, data };
             } else {
               let code = '';
@@ -969,6 +1093,9 @@ export function AttachmentLightbox({
           if (!payload.data?.preview) {
             setErrorText('暂无法解析该文档内容，请尝试使用系统应用打开。');
             return;
+          }
+          if (payload.data.highFidelityAvailable === true) {
+            setHighFidelityAvailable(true);
           }
           setDocPreview(payload.data.preview);
           if (attachment.cache?.status !== 'ready') onCacheRefreshed?.(messageId);
@@ -1081,7 +1208,7 @@ export function AttachmentLightbox({
       cancelled = true;
       controller.abort();
     };
-  }, [attachment, messageId]);
+  }, [attachment, messageId, previewMode]);
 
   React.useEffect(() => {
     if (presence.mounted) return;
@@ -1097,6 +1224,11 @@ export function AttachmentLightbox({
     setTextContent(null);
     setDocPreview(null);
     setActiveSheetIdx(0);
+    setPreviewMode('fast');
+    setHighFidelityAvailable(false);
+    setMissingFonts([]);
+    setPdfEngine('native');
+    setFallbackNotice('');
     setErrorText('');
     setInlineStatus(null);
     setConfirmDangerOpen(false);
@@ -1252,6 +1384,34 @@ export function AttachmentLightbox({
               </span>
             </div>
             <div className="fmail-topbar-right">
+            {isOoxml && (highFidelityAvailable || previewMode === 'high-fidelity') ? (
+              <div className="fmail-lightbox-mode-toggle" role="group" aria-label="预览模式" data-testid="fmail-lightbox-mode-toggle">
+                <button
+                  type="button"
+                  className="fmail-lightbox-mode-btn"
+                  aria-pressed={previewMode === 'fast'}
+                  data-testid="fmail-lightbox-mode-fast"
+                  onClick={() => {
+                    setFallbackNotice('');
+                    setPreviewMode('fast');
+                  }}
+                >
+                  极速结构预览
+                </button>
+                <button
+                  type="button"
+                  className="fmail-lightbox-mode-btn"
+                  aria-pressed={previewMode === 'high-fidelity'}
+                  data-testid="fmail-lightbox-mode-hifi"
+                  onClick={() => {
+                    setFallbackNotice('');
+                    setPreviewMode('high-fidelity');
+                  }}
+                >
+                  高保真版式
+                </button>
+              </div>
+            ) : null}
             {isImage ? (
               <div className="fmail-lightbox-zoom" role="group" aria-label="缩放控制">
                 <button
@@ -1302,7 +1462,7 @@ export function AttachmentLightbox({
                   ? '（拦截）'
                   : (downloadOnly
                     ? '（仅下载）'
-                    : (info.kind === 'docx' || info.kind === 'xlsx' || info.kind === 'pptx' ? '（只读）' : ''));
+                    : (OOXML_OFFICE_KINDS.has(info.kind) || LEGACY_OFFICE_KINDS.has(info.kind) ? '（只读）' : ''));
                 return (
                   <button
                     key={att.id}
@@ -1347,12 +1507,29 @@ export function AttachmentLightbox({
         <div className="fmail-modal-body fmail-lightbox-body-wrap">
           <div
             className="fmail-lightbox-body"
-            data-kind={isPdf ? 'pdf' : (isImage ? 'image' : (isMarkdown ? 'markdown' : (isStructured ? 'document' : 'text')))}
+            data-kind={isPdf || showingOfficeKitPdf ? 'pdf' : (isImage ? 'image' : (isMarkdown ? 'markdown' : (isStructured ? 'document' : 'text')))}
           >
-            {isOfficeDoc ? (
+            {fallbackNotice ? (
+              <div className="fmail-missing-fonts-bar" role="status" data-testid="fmail-hifi-fallback-bar">
+                {fallbackNotice}
+              </div>
+            ) : null}
+            {showingOfficeKitPdf ? (
+              <div className="fmail-office-readonly-bar" data-testid="fmail-office-readonly-bar">
+                <span className="fmail-badge" data-tone="ok">高保真只读预览 · 宏已禁用</span>
+                <span className="fmail-wb-item-meta">
+                  {isLegacyOffice ? '已通过宿主文档引擎只读渲染' : '已按高保真版式渲染'}{sizeLabel ? ` · ${sizeLabel}` : ''}
+                </span>
+              </div>
+            ) : isOfficeDoc ? (
               <div className="fmail-office-readonly-bar" data-testid="fmail-office-readonly-bar">
                 <span className="fmail-badge" data-tone="ok">本机只读预览{sizeLabel ? ` · ${sizeLabel}` : ''}</span>
                 <span className="fmail-wb-item-meta">免装办公软件 · 仅读取文档文本与表格结构，绝不执行宏与脚本</span>
+              </div>
+            ) : null}
+            {showingOfficeKitPdf && missingFonts.length > 0 ? (
+              <div className="fmail-missing-fonts-bar" role="status" data-testid="fmail-missing-fonts-bar">
+                本机缺少字体（{missingFonts.join('、')}），已自动代渲染 · 原文件未修改
               </div>
             ) : null}
             {loading ? (
@@ -1388,7 +1565,7 @@ export function AttachmentLightbox({
                 alt={displayAttachment.fileName}
                 style={zoom === 100 ? undefined : { width: `${zoom}%` }}
               />
-            ) : isPdf && blobUrl ? (
+            ) : (isPdf || showingOfficeKitPdf) && blobUrl ? (
               // Intentionally omit `sandbox` on the PDF viewer iframe: Chromium/Electron's built-in
               // MimeHandlerView blocks blob: PDFs inside opaque-origin sandboxed frames, while
               // `allow-scripts allow-same-origin` would neutralize sandboxing. Defense-in-depth relies
