@@ -101,14 +101,14 @@ flowchart TB
 
 ### 4.2 安装期轻量停用规则（干脆收敛，零冗余机制）
 
-因旧版 `dsh-mail` 存量用户极少，安装期冲突处理追求**轻量与干脆**：在 `scripts/init-enterprise-plugin.mjs` 封装极简公共函数，于 **`installFoundation` 完整路径的 L4541 选择不变量校验之后（紧邻 L4564–4575 `disabledExtensions` 块）** 与 **已装底座 `!anyWrite` 快速增量路径（L6496 附近）** 统一调用，**不引入持久化备份文件、额外 CLI 逃生/恢复参数或桌面迁移弹窗**：
+因旧版 `dsh-mail` 存量用户极少，安装期冲突处理追求**轻量与干脆**：在 `scripts/init-enterprise-plugin.mjs` 封装极简公共函数，于 **`installFoundation` 完整路径的选择不变量校验之后（紧邻 `disabledExtensions` 块）** 与 **已装底座 `!anyWrite` 快速增量路径** 统一调用，**不引入持久化备份文件、额外 CLI 逃生/恢复参数或桌面迁移弹窗**：
 
-1. **精确触发门禁**：仅当 `incomingExtensions.has(MAIL_PACKAGE) && !disabledExtensions.has(MAIL_PACKAGE)` 且目标 Profile 的 `dsh.profile.bundles` 实际包含 `@heluo/forge-plugin-mail` 时执行冲突扫描；若邮件扩展位于 `disabledExtensions`、因 `webmailUrl` 不可达被 L6175 提前裁除、或当前交付包未包含邮件扩展，则一律跳过，绝不误停用旧插件。
+1. **精确触发门禁**：仅当 `incomingExtensions.has(MAIL_PACKAGE) && !disabledExtensions.has(MAIL_PACKAGE)` 且目标 Profile 的 `dsh.profile.bundles` 实际包含 `@heluo/forge-plugin-mail` 时执行冲突扫描；若邮件扩展位于 `disabledExtensions`、因 `webmailUrl` 不可达被提前裁除、或当前交付包未包含邮件扩展，则一律跳过，绝不误停用旧插件。
 2. **干脆停用、按需改写、内存快照回滚**：检测到 §4.1 冲突旧插件时直接停用——
    - **Profile Bundle 层**：复用既有 `deselectExtensionBundles(profile, conflictingBundles)` 从目标 Profile `package.json` 的 `dsh.profile.bundles` 移出 `dsh-coremail`（不执行 `pnpm remove`、不删磁盘文件）。
    - **Cordis 配置层（有行才写）**：仅当目标 Profile `cordis.yml` 中**实际存在匹配 §4.1 的活动行**时，才将其置为 `disabled: true`（复用既有 `literallyDisabled` 校验）；若仅通过 bundle patch 注入、用户 `cordis.yml` 中无手写行，则不触碰 `cordis.yml`。
-   - **双路径内存快照回滚与零数据侵扰**：严禁触碰独立 App 的 `~/.zymail` 目录；不落盘持久化备份文件。`installFoundation` 路径将移出的冲突 bundle 并入 `deselectedDisabledBundles`（由 L4689 `restoreDeselectedExtensionBundles` 自动还原），并在改写 `cordis.yml` 前于内存暂存原字节、失败时 `restoreBytes` 还原，确保满足 L4718 `restoredSelectionMatches` 与 `readDump() === oldDump` 断言而不锁死 Profile；`!anyWrite` 快速增量路径同样在停用至 `verify` 之间通过轻量 `try/catch` 内存快照原样还原。
-3. **一行日志即可（覆盖 `--dry-run` 双出口）**：正常执行输出一行简洁中文摘要（如 `冲突治理：已停用旧版冲突插件 dsh-coremail（dsh-mail）`）；`--dry-run` 在 `!anyWrite`（L6455）与 `anyWrite`（L6601）两个返回分支共用同一只读检测函数输出对应预演摘要（如 `dry-run：将停用旧版冲突插件 dsh-coremail（dsh-mail）`），零文件写入。
+   - **双路径内存快照回滚与零数据侵扰**：严禁触碰独立 App 的 `~/.zymail` 目录；不落盘持久化备份文件。`installFoundation` 路径将移出的冲突 bundle 并入 `deselectedDisabledBundles`（由 `restoreDeselectedExtensionBundles` 自动还原），并在改写 `cordis.yml` 前于内存暂存原字节、失败时 `restoreBytes` 还原，确保满足 `restoredSelectionMatches` 与 `readDump() === oldDump` 断言而不锁死 Profile；`!anyWrite` 快速增量路径同样在停用至 `verify` 之间通过轻量 `try/catch` 内存快照原样还原。
+3. **一行日志即可（覆盖 `--dry-run` 双出口）**：正常执行输出一行简洁中文摘要（如 `冲突治理：已停用旧版冲突插件 dsh-coremail（dsh-mail）`）；`--dry-run` 在 `!anyWrite` 与 `anyWrite` 两个返回分支共用同一只读检测函数输出对应预演摘要（如 `dry-run：将停用旧版冲突插件 dsh-coremail（dsh-mail）`），零文件写入。
 
 ### 4.3 运行期第二道防线（手动重开与自装用户兜底）
 
@@ -127,7 +127,7 @@ flowchart TB
 | **Stage 1.5（对话胶囊与冲突治理）** | 研发合入（A1–A4）无前置阻塞；默认启用切换（A5）须满足 **Stage 1 M2 真实企业 IAM + Coremail 实机验收通过且 `ABS-01`–`ABS-05` 全绿** | 落地安装器双路径冲突检测与旧版默认停用（`init-enterprise-plugin.mjs`）；新增 Host `POST /mail/v1/quick-summary` 与 `/bootstrap` `legacyConflict` 动态探测；上线 `ComposerCapsule` 与 Stage 1.5 轻版 `QuickOverlay`（未读/草稿徽标、元数据检索、确定性焦点列表、只读审批中继与跳主面板）；通过独立 PR（A5）移出 `deploy/build.json` 的 `disabledExtensions` 默认启用 | `Zy-Mail/packages/dsh-mail` 进入冻结维护期；新装/升级自动默认停用旧版（不修改上游 `Zy-Mail` 仓库文档，真源同步收敛于 HeLuoForge） |
 | **Stage 2（V1.x 原生每日晨报）** | M0-B 宿主能力探针通过 + `040J` 升评审稿 | 在 `QuickOverlay` Zone 2 点亮 **卡片 1「今日聚焦简报」**（含时间×范围分段筛选），消费 `040J` 原生晨报与研判数据 | 停止向 DSH 用户推荐 `dsh-coremail` |
 | **Stage 3（V2.0 工作台与生态联动）** | FTS5 / 附件 / `conversation.input` / peer 只读联审 + `040D`/`040E` 升评审稿 | 点亮完整 Zone 1–3：P0/P1 与待办/附件角标、FTS5 全库检索、5 大快捷指令卡（经 Host 专用 DLP 端点校验后写入主对话）、底部 5 视图 Dock（`今日/写信/草稿/待办/知识` 切换主面板子视图） | `dsh-coremail` 仅保留独立 App 历史兼容 |
-| **Stage 4（V2.x 原生工具与 Skill）** | `040G` 5 项立项门禁通过 | 快捷指令卡 Prompt 全面切换至原生 `forge_mail_*`（10 工具）+ 6 文件随包 Skill；激活旧 `zy-mail` Skill/CLI 残留强拒预检 | `dsh-coremail` 正式标记 deprecated 并从企业市场清单下架（独立 Tauri App 不受影响） |
+| **Stage 4（V2.x 原生工具与 Skill）** | `040G` 5 项立项门禁通过 | 快捷指令卡 Prompt 全面切换至原生合并只读工具（`forge_mail_query` + `forge_mail_read_context`，2 工具）+ 冷热分层随包 Skill（`SKILL.md` + 4 份参考文档）；激活旧 `zy-mail` Skill/CLI 残留强拒预检 | `dsh-coremail` 正式标记 deprecated 并从企业市场清单下架（独立 Tauri App 不受影响） |
 
 ### 5.1 Stage 1.5 接口、排序与状态契约
 

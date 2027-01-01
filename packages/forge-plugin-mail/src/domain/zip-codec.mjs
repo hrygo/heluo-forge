@@ -5,7 +5,10 @@
  * Uses only Node.js built-ins (`node:buffer`, `node:zlib`).
  */
 import { Buffer } from 'node:buffer';
-import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { crc32, deflateRaw, deflateRawSync, inflateRawSync } from 'node:zlib';
+
+const deflateRawAsync = promisify(deflateRaw);
 
 const LOCAL_FILE_HEADER_SIG = 0x04034b50;
 const CENTRAL_FILE_HEADER_SIG = 0x02014b50;
@@ -371,6 +374,100 @@ export function buildZipArchive(entries, {
     const centralHeader = Buffer.alloc(CENTRAL_HEADER_FIXED_BYTES);
     centralHeader.writeUInt32LE(CENTRAL_FILE_HEADER_SIG, 0);
     centralHeader.writeUInt16LE(0x0314, 4); // version made by: Unix + 2.0
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(FLAG_UTF8, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(checksum, 16);
+    centralHeader.writeUInt32LE(payload.length, 20);
+    centralHeader.writeUInt32LE(raw.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(((REGULAR_FILE | 0o644) << 16) >>> 0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    localParts.push(localHeader, nameBuf, payload);
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + payload.length;
+  }
+
+  const centralBuf = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(EOCD_FIXED_BYTES);
+  eocd.writeUInt32LE(END_OF_CENTRAL_DIR_SIG, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
+/**
+ * Asynchronous variant of `buildZipArchive` using libuv thread-pool zlib
+ * compression so large multi-attachment exports do not stall the shared Node
+ * event loop (`EGM-M06`).
+ */
+export async function buildZipArchiveAsync(entries, {
+  maxFiles = MAX_ZIP_ARCHIVE_FILES,
+  maxTotalBytes = MAX_ZIP_ARCHIVE_TOTAL_BYTES,
+  now = new Date(),
+} = {}) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    throw new ZipCodecError('ZIP_CORRUPT', 'archive requires at least one entry');
+  }
+  if (entries.length > maxFiles) {
+    throw new ZipCodecError('ZIP_TOO_LARGE', `file count exceeds limit ${maxFiles}`);
+  }
+  const { dosTime, dosDate } = toDosDateTime(now);
+  const usedLowerNames = new Set();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  let totalRawBytes = 0;
+
+  for (const item of entries) {
+    const raw = toUint8Buffer(item?.data ?? Buffer.alloc(0));
+    totalRawBytes += raw.length;
+    if (totalRawBytes > maxTotalBytes) {
+      throw new ZipCodecError('ZIP_TOO_LARGE', `total archive input exceeds ${maxTotalBytes} bytes`);
+    }
+    const safeName = sanitizeZipEntryName(item?.name, usedLowerNames);
+    const nameBuf = Buffer.from(safeName, 'utf8');
+    const checksum = crc32(raw) >>> 0;
+
+    let method = METHOD_STORED;
+    let payload = raw;
+    if (raw.length > 0 && !ALREADY_COMPRESSED_EXT_RE.test(safeName)) {
+      const deflated = await deflateRawAsync(raw, { level: 6 });
+      if (deflated.length < raw.length) {
+        method = METHOD_DEFLATED;
+        payload = deflated;
+      }
+    }
+
+    const localHeader = Buffer.alloc(LOCAL_HEADER_FIXED_BYTES);
+    localHeader.writeUInt32LE(LOCAL_FILE_HEADER_SIG, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(FLAG_UTF8, 6);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(checksum, 14);
+    localHeader.writeUInt32LE(payload.length, 18);
+    localHeader.writeUInt32LE(raw.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    const centralHeader = Buffer.alloc(CENTRAL_HEADER_FIXED_BYTES);
+    centralHeader.writeUInt32LE(CENTRAL_FILE_HEADER_SIG, 0);
+    centralHeader.writeUInt16LE(0x0314, 4);
     centralHeader.writeUInt16LE(20, 6);
     centralHeader.writeUInt16LE(FLAG_UTF8, 8);
     centralHeader.writeUInt16LE(method, 10);

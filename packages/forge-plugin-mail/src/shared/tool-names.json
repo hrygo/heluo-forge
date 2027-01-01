@@ -1,9 +1,4 @@
 [
-  "forge_mail_status",
-  "forge_mail_today",
-  "forge_mail_search",
-  "forge_mail_read_context",
-  "forge_mail_briefing",
-  "forge_mail_todos",
-  "forge_mail_knowledge"
+  "forge_mail_query",
+  "forge_mail_read_context"
 ]

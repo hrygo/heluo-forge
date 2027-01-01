@@ -68,6 +68,7 @@ export function MailEmbeddedChatPane({
   const [sessions, setSessions] = React.useState<MailWorkspaceSessionSummary[]>([]);
   const [heldRef, setHeldRef] = React.useState<MailSessionReference | null>(null);
   const [busyAction, setBusyAction] = React.useState(false);
+  const [copyFallbackPrompt, setCopyFallbackPrompt] = React.useState<string | null>(null);
   const filledNonceRef = React.useRef<number>(0);
   const draggingRef = React.useRef<{ startX: number; startWidth: number } | null>(null);
   const paneRef = React.useRef<HTMLElement | null>(null);
@@ -102,7 +103,7 @@ export function MailEmbeddedChatPane({
     () => (workspaceId && bridge ? bridge.getWorkspaceMeta(workspaceId) : null),
     [bridge, workspaceId, sessions],
   );
-  const workspaceTitle = liveWorkspaceMeta?.title || embedded?.workspaceTitle || snap.mailWorkspace?.title || '小原邮件WS';
+  const workspaceTitle = liveWorkspaceMeta?.title || embedded?.workspaceTitle || snap.mailWorkspace?.title || '小原邮件工作区';
   const currentSessionSummary = React.useMemo(
     () => sessions.find((s) => s.sessionId === sessionId) ?? null,
     [sessions, sessionId],
@@ -142,6 +143,7 @@ export function MailEmbeddedChatPane({
     if (heldRefMutable.current) {
       releaseHeld(heldRefMutable.current);
       heldRefMutable.current = null;
+      setHeldRef(null);
     }
     try {
       const nextRef = bridge.retainSession(sessionId);
@@ -160,6 +162,7 @@ export function MailEmbeddedChatPane({
     if (heldRefMutable.current) {
       releaseHeld(heldRefMutable.current);
       heldRefMutable.current = null;
+      setHeldRef(null);
     }
   }, [releaseHeld]);
 
@@ -167,23 +170,46 @@ export function MailEmbeddedChatPane({
   React.useEffect(() => {
     const prompt = embedded?.pendingPrompt;
     const nonce = embedded?.pendingPromptNonce ?? 0;
-    if (!open || !bridge || !heldRef || (!prompt && !embedded?.pendingReference) || !nonce) return;
-    if (filledNonceRef.current === nonce) return;
-    if (heldRef.sessionId !== sessionId) return;
-    filledNonceRef.current = nonce;
-    void bridge.fillSessionDraft(heldRef, {
-      prompt: prompt ?? '',
-      ...(embedded?.pendingShortPrompt ? { shortPrompt: embedded.pendingShortPrompt } : {}),
-      ...(embedded?.pendingReference ? { reference: embedded.pendingReference } : {}),
-    }).then((outcome) => {
+    if (!open || !bridge || !heldRef || (!prompt && !embedded?.pendingReference) || !nonce) return undefined;
+    if (filledNonceRef.current === nonce) return undefined;
+    if (heldRef.sessionId !== sessionId) return undefined;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const retryDelays = [80, 200, 500];
+    setCopyFallbackPrompt(null);
+
+    const attemptFill = async (attemptIdx: number) => {
+      if (cancelled) return;
+      const outcome = await bridge.fillSessionDraft(heldRef, {
+        prompt: prompt ?? '',
+        ...(embedded?.pendingShortPrompt ? { shortPrompt: embedded.pendingShortPrompt } : {}),
+        ...(embedded?.pendingReference ? { reference: embedded.pendingReference } : {}),
+      });
+      if (cancelled) return;
       if (outcome === 'draft') {
+        filledNonceRef.current = nonce;
+        setCopyFallbackPrompt(null);
         store.setEmbeddedChatState?.({
           pendingPrompt: null,
           pendingShortPrompt: null,
           pendingReference: null,
         });
+        return;
       }
-    });
+      if (outcome === 'unavailable' && attemptIdx < retryDelays.length) {
+        timer = setTimeout(() => {
+          timer = null;
+          void attemptFill(attemptIdx + 1);
+        }, retryDelays[attemptIdx]);
+        return;
+      }
+      setCopyFallbackPrompt(prompt ?? embedded?.pendingShortPrompt ?? '');
+    };
+    void attemptFill(0);
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
   }, [bridge, embedded?.pendingPrompt, embedded?.pendingPromptNonce, embedded?.pendingReference, embedded?.pendingShortPrompt, heldRef, open, sessionId, store]);
 
   // Close session menu on outside click.
@@ -597,9 +623,32 @@ export function MailEmbeddedChatPane({
                 className="fmail-inline-link"
                 onClick={() => store.clearEmbeddedLinkedContext?.()}
               >
-                取消
+                取消关联
               </button>
             </div>
+          </div>
+        ) : null}
+
+        {copyFallbackPrompt ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-embedded-copy-fallback">
+            <span>输入框暂未就绪，未能自动填入草稿。</span>
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-compact"
+              onClick={() => {
+                void navigator?.clipboard?.writeText?.(copyFallbackPrompt);
+                store.announce?.('已复制草稿内容，可手动粘贴到输入框');
+              }}
+            >
+              复制草稿
+            </button>
+            <button
+              type="button"
+              className="fmail-inline-link"
+              onClick={() => setCopyFallbackPrompt(null)}
+            >
+              关闭提示
+            </button>
           </div>
         ) : null}
 
@@ -621,7 +670,7 @@ export function MailEmbeddedChatPane({
                 data-testid="fmail-embedded-recreate-btn"
                 onClick={() => void handleRecreateWorkspace()}
               >
-                {busyAction ? '正在恢复…' : '重新创建并绑定小原邮件WS'}
+                {busyAction ? '正在恢复…' : '重新创建并绑定小原邮件工作区'}
               </button>
             </div>
           ) : status === 'error' ? (

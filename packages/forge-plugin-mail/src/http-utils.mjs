@@ -17,6 +17,7 @@ const FORBIDDEN_OVERRIDE_KEYS = new Set([
 ]);
 
 export function writeJson(res, status, payload, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return;
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
@@ -126,7 +127,7 @@ export function assertOnlyKeys(obj, allowedKeys) {
   }
 }
 
-export async function readBinaryBody(req, { maxBytes = 26 * 1024 * 1024 } = {}) {
+export async function readBinaryBody(req, { maxBytes = 25 * 1024 * 1024 } = {}) {
   const clRaw = readHeader(req, 'content-length').trim();
   if (/^\d+$/u.test(clRaw)) {
     const declared = Number.parseInt(clRaw, 10);

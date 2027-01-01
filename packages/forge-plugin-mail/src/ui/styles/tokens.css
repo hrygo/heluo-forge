@@ -24,6 +24,7 @@
   --fmail-capacity-ok: var(--dsw-alias-state-business-primary);
   --fmail-capacity-warn: var(--dsw-alias-state-warn-primary);
   --fmail-embedded-chat-width: 420px;
+  --fmail-compose-width: clamp(420px, 46cqi, 600px);
   --fmail-diff-add-bg: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
   --fmail-diff-del-bg: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
   --fmail-token-chip-bg: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, var(--dsw-alias-bg-layer-1));
@@ -366,6 +367,7 @@
   .fmail-header-utility,
   .fmail-assistant-actions,
   .fmail-context-menu {
+    --fmail-dur-instant: 0.01ms;
     --fmail-dur-fast: 0.01ms;
     --fmail-dur-base: 0.01ms;
     --fmail-dur-sheet: 0.01ms;

@@ -67,6 +67,7 @@ import {
   MAIL_RESOURCE_PROTOCOL,
   MAIL_SUMMARY_RESOURCE_URI,
   parseMailResourceUri,
+  type MailResourceInvalidation,
   type MailResourceProvider,
 } from './ui/mail-resources.ts';
 import {
@@ -153,13 +154,8 @@ export const MAIL_LOCALE_DICT = {
   },
 };
 export const MAIL_TOOL_NAMES = MAIL_TOOL_NAMES_RAW as unknown as readonly [
-  'forge_mail_status',
-  'forge_mail_today',
-  'forge_mail_search',
+  'forge_mail_query',
   'forge_mail_read_context',
-  'forge_mail_briefing',
-  'forge_mail_todos',
-  'forge_mail_knowledge',
 ];
 export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';
@@ -200,7 +196,7 @@ export function createMailStore(
     onEmbeddedChatTeardown?: () => void;
     onResourcesTeardown?: () => void;
     onResourcesSync?: () => void;
-    onResourcesChanged?: () => void;
+    onResourcesChanged?: (scope?: MailResourceInvalidation | null) => void;
     resolveAssistantTurnText?: (sessionId: string | null | undefined, messageId: string) => { text: string; isMailRelated: boolean } | null;
     openMessageContextMenu?: (item: MailListItem, point: { x: number; y: number }) => boolean;
     registerContextMenuDispatcher?: (dispatch: MailContextMenuDispatch | null) => () => void;
@@ -212,7 +208,7 @@ export function createMailStore(
     open: false,
     sessionId: null,
     workspaceId: null,
-    workspaceTitle: '小原邮件WS',
+    workspaceTitle: '小原邮件工作区',
     linkedMessageId: null,
     linkedFolderId: null,
     linkedSubject: null,
@@ -571,7 +567,7 @@ export function createMailStore(
       emit(nextPatch);
       if (nextAccess.canBrowseLocal) {
         hooks.onResourcesSync?.();
-        hooks.onResourcesChanged?.();
+        hooks.onResourcesChanged?.({ kind: 'summary' });
       }
       return res.data;
     })();
@@ -702,7 +698,7 @@ export function createMailStore(
           unreadCount: count,
         },
       });
-      hooks.onResourcesChanged?.();
+      hooks.onResourcesChanged?.({ kind: 'summary' });
     },
     setActiveDraftCount(count) {
       if (!snapshot.bootstrap) return;
@@ -714,7 +710,7 @@ export function createMailStore(
           activeDraftCount: safeCount,
         },
       });
-      hooks.onResourcesChanged?.();
+      hooks.onResourcesChanged?.({ kind: 'summary' });
     },
     setSummaryCounts(counts) {
       const patch: Partial<MailStoreSnapshot> = {};
@@ -733,7 +729,7 @@ export function createMailStore(
       }
       if (Object.keys(patch).length > 0) {
         emit(patch);
-        hooks.onResourcesChanged?.();
+        hooks.onResourcesChanged?.({ kind: 'summary' });
       }
     },
     setQuickOverlayOpen(open) {
@@ -940,7 +936,7 @@ export function createMailStore(
         embeddedChat: {
           ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
           workspaceId: res.data.workspaceId,
-          workspaceTitle: res.data.title || '小原邮件WS',
+          workspaceTitle: res.data.title || '小原邮件工作区',
           ...(res.data.status === 'deleted_by_user' ? { status: 'recovery' as const, sessionId: null } : {}),
         },
       });
@@ -957,7 +953,7 @@ export function createMailStore(
         embeddedChat: {
           ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
           workspaceId: res.data.workspaceId,
-          workspaceTitle: res.data.title || '小原邮件WS',
+          workspaceTitle: res.data.title || '小原邮件工作区',
           ...(res.data.status === 'deleted_by_user' ? { status: 'recovery' as const, sessionId: null } : {}),
         },
       });
@@ -974,7 +970,7 @@ export function createMailStore(
         embeddedChat: {
           ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
           workspaceId: res.data.workspaceId,
-          workspaceTitle: res.data.title || '小原邮件WS',
+          workspaceTitle: res.data.title || '小原邮件工作区',
           status: res.data.status === 'ready' ? 'idle' : 'unavailable',
           error: null,
         },
@@ -1015,6 +1011,9 @@ export function createMailStore(
     notifySafeListsChanged() {
       emit({ safeListsVersion: (snapshot.safeListsVersion ?? 0) + 1 });
       hooks.onResourcesChanged?.();
+    },
+    notifyResourceInvalidated(scope) {
+      hooks.onResourcesChanged?.(scope);
     },
     setEmbeddedChatState(patch) {
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
@@ -1417,7 +1416,7 @@ export function apply(ctx: SlotContext): void {
     }) => (() => void) | void;
   } | null = null;
   let resourcesRef: SlotContext['resources'] | null = null;
-  const resourceInvalidationListeners = new Set<() => void>();
+  const resourceInvalidationListeners = new Set<(scope?: MailResourceInvalidation | null) => void>();
   let inputTriggerDisposer: (() => void) | null = null;
   let commandUiDisposer: (() => void) | null = null;
   let contextMenuDisposer: (() => void) | null = null;
@@ -1998,7 +1997,7 @@ export function apply(ctx: SlotContext): void {
         if (typeof firstPath === 'string' && firstPath) directory = firstPath;
       }
       return {
-        title: typeof ws.title === 'string' && ws.title.trim() ? ws.title.trim() : '小原邮件WS',
+        title: typeof ws.title === 'string' && ws.title.trim() ? ws.title.trim() : '小原邮件工作区',
         directory,
       };
     },
@@ -2094,7 +2093,7 @@ export function apply(ctx: SlotContext): void {
           status: 'recovery',
           sessionId: null,
           workspaceId: null,
-          workspaceTitle: wsStatus.title || '小原邮件WS',
+          workspaceTitle: wsStatus.title || '小原邮件工作区',
           linkedMessageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
           linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
           linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
@@ -2110,7 +2109,7 @@ export function apply(ctx: SlotContext): void {
       if (wsStatus?.status === 'ready' && wsStatus.workspaceId) {
         const workspaceId = wsStatus.workspaceId;
         const liveMeta = embeddedChatBridge.getWorkspaceMeta(workspaceId);
-        const workspaceTitle = liveMeta?.title || wsStatus.title || '小原邮件WS';
+        const workspaceTitle = liveMeta?.title || wsStatus.title || '小原邮件工作区';
         const cur = store.getSnapshot().embeddedChat;
         const nextNonce = (cur?.pendingPromptNonce ?? 0) + 1;
         store.setEmbeddedChatState?.({
@@ -2427,7 +2426,7 @@ export function apply(ctx: SlotContext): void {
       disposeResources();
     },
     onResourcesSync: () => syncResourcesRegistration(),
-    onResourcesChanged: () => notifyResourcesChanged(),
+    onResourcesChanged: (scope) => notifyResourcesChanged(scope),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
     openMessageContextMenu: (item, point) => {
       if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== 'function') {
@@ -2476,7 +2475,7 @@ export function apply(ctx: SlotContext): void {
       }
     }),
   ];
-  const IAM_SSE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
+  const IAM_SSE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const;
   let iamEventSource: EventSource | null = null;
   let iamSseTimer: ReturnType<typeof setTimeout> | null = null;
   let iamSseFailures = 0;
@@ -2514,6 +2513,18 @@ export function apply(ctx: SlotContext): void {
       iamEventSource = null;
       try { closing.close(); } catch { /* already closed */ }
     }
+  };
+
+  const ensureIamEventStream = (opts?: { resetBackoff?: boolean }) => {
+    if (disposed) return;
+    if (opts?.resetBackoff) {
+      iamSseFailures = 0;
+      if (iamSseTimer !== null) {
+        clearTimeout(iamSseTimer);
+        iamSseTimer = null;
+      }
+    }
+    if (!iamEventSource) openIamEventStream();
   };
 
   const openIamEventStream = () => {
@@ -2578,13 +2589,17 @@ export function apply(ctx: SlotContext): void {
       try { source.close(); } catch { /* ignore */ }
       iamEventSource = null;
       if (disposed) return;
-      if (iamSseFailures >= IAM_SSE_RETRY_DELAYS_MS.length) return;
-      const delay = IAM_SSE_RETRY_DELAYS_MS[iamSseFailures];
+      const delayIdx = Math.min(iamSseFailures, IAM_SSE_RETRY_DELAYS_MS.length - 1);
+      const baseDelay = IAM_SSE_RETRY_DELAYS_MS[delayIdx];
       iamSseFailures += 1;
+      const jitter = Math.floor(Math.random() * Math.min(1_000, Math.round(baseDelay * 0.1)));
+      if (iamSseTimer !== null) clearTimeout(iamSseTimer);
       iamSseTimer = setTimeout(() => {
         iamSseTimer = null;
+        if (disposed) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
         openIamEventStream();
-      }, delay);
+      }, baseDelay + jitter);
     };
   };
   try {
@@ -2597,10 +2612,13 @@ export function apply(ctx: SlotContext): void {
   let mounted = false;
   let disposed = false;
   let checking = false;
+  let configMissing = false;
+  let chatCardsMounted = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryAttempt = 0;
   let styleDisposer: (() => void) | null = null;
   const slotDisposers: Array<() => void> = [];
+  const chatCardSlotDisposers: Array<() => void> = [];
 
   function clearBgSync(): void {
     if (bgSyncTimer !== null) clearTimeout(bgSyncTimer);
@@ -2742,10 +2760,10 @@ export function apply(ctx: SlotContext): void {
     }
   }
 
-  function notifyResourcesChanged(): void {
+  function notifyResourcesChanged(scope?: MailResourceInvalidation | null): void {
     for (const listener of [...resourceInvalidationListeners]) {
       try {
-        listener();
+        listener(scope);
       } catch {
         // Ignore subscriber errors.
       }
@@ -3534,7 +3552,12 @@ export function apply(ctx: SlotContext): void {
       if (!sid || seq === null) return undefined;
       const prev = latestTurnSeqBySession.get(sid);
       if (prev === undefined || seq > prev) {
+        latestTurnSeqBySession.delete(sid);
         latestTurnSeqBySession.set(sid, seq);
+        if (latestTurnSeqBySession.size > 128) {
+          const oldestKey = latestTurnSeqBySession.keys().next().value;
+          if (oldestKey !== undefined) latestTurnSeqBySession.delete(oldestKey);
+        }
         for (const fn of turnSeqListeners) fn();
       }
       const listener = () => setMaxSeq(latestTurnSeqBySession.get(sid) ?? seq);
@@ -3585,6 +3608,61 @@ export function apply(ctx: SlotContext): void {
       if (typeof dispose === 'function') slotDisposers.push(dispose);
     } catch (error) {
       if (!optional) throw error;
+    }
+  }
+
+  function injectChatCardSlot(name: string, setup: () => void | (() => void), optional = false): void {
+    try {
+      const dispose = ctx.slots!.inject(name, () => {
+        if (!styleDisposer) styleDisposer = injectMailStyles();
+        return setup();
+      });
+      if (typeof dispose === 'function') chatCardSlotDisposers.push(dispose);
+    } catch (error) {
+      if (!optional) throw error;
+    }
+  }
+
+  function mountChatCardSlots(): void {
+    if (chatCardsMounted || disposed) return;
+    chatCardsMounted = true;
+    injectChatCardSlot('conversation.chat.turnTail', () => {
+      const dispose = ctx.slots!.register({
+        name: 'conversation.chat.turnTail',
+        id: MAIL_AUTH_TURN_KEY,
+        order: MAIL_AUTH_TURN_TAIL_ORDER,
+        inject: (sessionId: string) => ({ sessionId }),
+      }, AuthTurnTailEntry);
+      turnTailReady = true;
+      syncChatTurnTailReady();
+      return () => {
+        turnTailReady = false;
+        syncChatTurnTailReady();
+        if (typeof dispose === 'function') dispose();
+      };
+    }, true);
+
+    for (const toolName of MAIL_TOOL_NAMES) {
+      injectChatCardSlot('tool.call.toolview', () => ctx.slots!.register({
+        name: 'tool.call.toolview',
+        key: toolName,
+        inject: (sessionId: string) => ({ sessionId }),
+      }, ToolViewEntry), true);
+    }
+  }
+
+  function disposeChatCardSlots(): void {
+    if (!chatCardsMounted && chatCardSlotDisposers.length === 0) return;
+    chatCardsMounted = false;
+    turnTailReady = false;
+    syncChatTurnTailReady();
+    const toDispose = chatCardSlotDisposers.splice(0).reverse();
+    for (const dispose of toDispose) {
+      try {
+        dispose();
+      } catch {
+        // Ignore host slot disposal errors.
+      }
     }
   }
 
@@ -3699,30 +3777,7 @@ export function apply(ctx: SlotContext): void {
       order: QUICK_OVERLAY_ORDER,
     }, QuickOverlayEntry), true);
 
-    injectSlot('conversation.chat.turnTail', () => {
-      const dispose = ctx.slots!.register({
-        name: 'conversation.chat.turnTail',
-        id: MAIL_AUTH_TURN_KEY,
-        order: MAIL_AUTH_TURN_TAIL_ORDER,
-        inject: (sessionId: string) => ({ sessionId }),
-      }, AuthTurnTailEntry);
-      turnTailReady = true;
-      syncChatTurnTailReady();
-      return () => {
-        turnTailReady = false;
-        syncChatTurnTailReady();
-        if (typeof dispose === 'function') dispose();
-      };
-    }, true);
-
-    for (const toolName of MAIL_TOOL_NAMES) {
-      injectSlot('tool.call.toolview', () => ctx.slots!.register({
-        name: 'tool.call.toolview',
-        key: toolName,
-        inject: (sessionId: string) => ({ sessionId }),
-      }, ToolViewEntry), true);
-    }
-
+    mountChatCardSlots();
     mountRightPaneTab();
     syncInputTriggerRegistration();
     syncCommandUiRegistration();
@@ -3792,12 +3847,21 @@ export function apply(ctx: SlotContext): void {
         force ? '/availability?refresh=1' : '/availability',
       );
       if (disposed) return;
+      configMissing = res.ok && res.data.reason === 'config-missing';
       const visible = res.ok && res.data.visible === true;
       reachable = visible && res.data.reachable === true;
       store.setOffline(!reachable);
+      if (res.ok && !configMissing) {
+        mountChatCardSlots();
+      }
+      if (configMissing) {
+        disposeChatCardSlots();
+        clearRetry();
+      }
       if (reachable) {
         retryAttempt = 0;
         clearRetry();
+        ensureIamEventStream({ resetBackoff: true });
       }
       if (visible) {
         if (!mounted) {
@@ -3808,7 +3872,7 @@ export function apply(ctx: SlotContext): void {
       }
     } finally {
       checking = false;
-      if (!disposed && !reachable) scheduleRetry();
+      if (!disposed && !reachable && !configMissing) scheduleRetry();
     }
   }
 
@@ -3818,6 +3882,8 @@ export function apply(ctx: SlotContext): void {
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     const onOnline = () => {
+      ensureIamEventStream({ resetBackoff: true });
+      if (configMissing) return;
       clearRetry();
       void refreshAvailability(true);
     };
@@ -3828,6 +3894,7 @@ export function apply(ctx: SlotContext): void {
       scheduleRetry();
     };
     const onFocus = () => {
+      ensureIamEventStream({ resetBackoff: true });
       syncRightPaneMirror();
       if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
     };
@@ -3843,7 +3910,8 @@ export function apply(ctx: SlotContext): void {
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     const onVisibility = () => {
       if (!document.hidden) {
-        void refreshAvailability(!mounted || store.getSnapshot().offline);
+        ensureIamEventStream({ resetBackoff: true });
+        if (!configMissing) void refreshAvailability(!mounted || store.getSnapshot().offline);
         if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
       }
     };
@@ -3867,6 +3935,7 @@ export function apply(ctx: SlotContext): void {
     activeSessionIdFromCapsule = null;
     lastCapsuleSessionId = null;
     disposeInputTrigger();
+    mailTriggerSource.dispose?.();
     disposeCommandUi();
     disposeContextMenus();
     disposeShortcuts();
@@ -3894,6 +3963,7 @@ export function apply(ctx: SlotContext): void {
       }
     }
     unmountSlots();
+    disposeChatCardSlots();
     if (styleDisposer) {
       try {
         styleDisposer();

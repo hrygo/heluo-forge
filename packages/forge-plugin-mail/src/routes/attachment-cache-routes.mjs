@@ -22,11 +22,13 @@ import {
 import { appendAuditEvent } from '../domain/audit.mjs';
 import { renderOfficeAttachmentToPdf } from '../domain/office-kit-preview.mjs';
 import {
-  buildZipArchive,
+  buildZipArchiveAsync,
   MAX_ZIP_ARCHIVE_FILES,
   MAX_ZIP_ARCHIVE_TOTAL_BYTES,
   ZipCodecError,
 } from '../domain/zip-codec.mjs';
+
+const activeZipExportsByAccount = new Set();
 import { toIsoUtc } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import {
@@ -266,14 +268,20 @@ export async function handleAttachmentCacheRoutes({
       entries.push({ name: att.fileName, data: loaded.buffer });
     }
 
+    if (activeZipExportsByAccount.has(accountId)) {
+      throw new MailError('RATE_LIMITED', { details: { reason: 'zip-export-in-flight' } });
+    }
     let zipBuffer;
+    activeZipExportsByAccount.add(accountId);
     try {
-      zipBuffer = buildZipArchive(entries, { now: new Date(clock()) });
+      zipBuffer = await buildZipArchiveAsync(entries, { now: new Date(clock()) });
     } catch (err) {
       if (err instanceof ZipCodecError && err.code === 'ZIP_TOO_LARGE') {
         throw new MailError('INVALID_INPUT', { details: { reason: 'zip-size-limit' } });
       }
       throw new MailError('INVALID_INPUT', { details: { reason: 'zip-build-failed' } });
+    } finally {
+      activeZipExportsByAccount.delete(accountId);
     }
 
     appendAuditEvent(db, {
@@ -383,11 +391,17 @@ export async function handleAttachmentCacheRoutes({
           'content-disposition': buildSafeContentDisposition('inline', pdfName),
           'x-content-type-options': 'nosniff',
           'cache-control': 'no-store',
+          'content-security-policy': "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'",
           'x-fmail-preview-engine': 'office-kit',
           'x-fmail-missing-fonts': encodeURIComponent(JSON.stringify(rendered.missingFonts)),
         });
         res.end(rendered.pdf);
         return true;
+      } catch (err) {
+        if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR' || abortController.signal.aborted || res.writableEnded || res.destroyed) {
+          return true;
+        }
+        throw err;
       } finally {
         res.off?.('close', onClose);
         res.removeListener?.('close', onClose);

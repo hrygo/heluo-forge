@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { SEND_JOB_LABELS, type MailRecallRequest, type MailSharedStore, type SendJobResolution, type SendJobSnapshot } from './types.ts';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 
 export interface SendJobStatusProps {
   jobs: SendJobSnapshot[];
@@ -73,24 +74,24 @@ function resolutionConfirmCopy(jobState: SendJobSnapshot['state'], resolution: S
   }
   if (resolution === 'mark_sent') {
     return {
-      detail: '仅在您已于「已发送」或收件人处确认邮件送达后执行；确认后本条作业将关闭并保留审计记录。',
+      detail: '仅在您已于「已发送」或收件人处确认邮件送达后执行；确认后本条发送任务将关闭并保留操作记录。',
       confirmLabel: '确认标记已发送',
     };
   }
   if (resolution === 'mark_failed') {
     return {
-      detail: '仅在您确认该邮件未发出后执行；本条作业将标记为发送失败，不会自动重发。',
+      detail: '仅在您确认该邮件未发出后执行；本条发送任务将标记为发送失败，不会自动重发。',
       confirmLabel: '确认标记失败',
     };
   }
   if (resolution === 'discard_draft') {
     return {
-      detail: '将关闭本条发送作业并舍弃对应本地草稿，不会自动撤回或重发邮件。',
+      detail: '将关闭本条发送任务并舍弃对应本地草稿，不会自动撤回或重发邮件。',
       confirmLabel: '确认关闭并舍弃',
     };
   }
   return {
-    detail: '将关闭当前发送作业并解除草稿锁定，不会自动重发。',
+    detail: '将关闭当前发送任务并解除草稿锁定，不会自动重发。',
     confirmLabel: '确认解锁',
   };
 }
@@ -99,7 +100,7 @@ function sendJobDisplayLabel(job: SendJobSnapshot): string {
   if (job.state === 'pending_undo') return '待发送 · 可撤销';
   if (job.state === 'cancelled') {
     if (job.errorCode === 'MANUAL_DISCARD') return '已关闭并舍弃草稿';
-    if (job.errorCode === 'MANUAL_UNLOCK' || job.errorCode === 'MANUAL_RETRY_UNLOCK') return '已关闭作业并解锁草稿';
+    if (job.errorCode === 'MANUAL_UNLOCK' || job.errorCode === 'MANUAL_RETRY_UNLOCK') return '已关闭发送任务并解锁草稿';
   }
   return SEND_JOB_LABELS[job.state] ?? job.state;
 }
@@ -122,7 +123,6 @@ export function SendJobStatus({
   const [reconcileReasonById, setReconcileReasonById] = React.useState<Record<string, string>>({});
   const [pendingResolve, setPendingResolve] = React.useState<{ jobId: string; resolution: SendJobResolution } | null>(null);
   const [pendingRecallResolve, setPendingRecallResolve] = React.useState<{ recallId: string; resolution: 'mark_delivered' | 'mark_recalled' } | null>(null);
-  const [now, setNow] = React.useState(() => Date.now());
   const busyRef = React.useRef<string | null>(null);
   const cancelResolveBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const jobsRef = React.useRef(jobs);
@@ -167,12 +167,20 @@ export function SendJobStatus({
     .map((j) => j.id)
     .join(',');
 
-  React.useEffect(() => {
-    const hasPending = jobs.some((j) => j.state === 'pending_undo');
-    if (!hasPending) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 100);
-    return () => window.clearInterval(timer);
+  const latestPendingCancelIso = React.useMemo(() => {
+    let maxMs = -Infinity;
+    let best: string | null = null;
+    for (const job of jobs) {
+      if (job.state !== 'pending_undo' || !job.cancelBefore) continue;
+      const ms = Date.parse(job.cancelBefore);
+      if (Number.isFinite(ms) && ms > maxMs) {
+        maxMs = ms;
+        best = job.cancelBefore;
+      }
+    }
+    return best;
   }, [jobs]);
+  const { nowMs: now } = useUndoCountdown(latestPendingCancelIso, Boolean(latestPendingCancelIso));
 
   React.useEffect(() => {
     if (!nonTerminalIds || readOnly) return;
@@ -328,8 +336,8 @@ export function SendJobStatus({
           : resolution === 'mark_failed'
             ? '已人工标记为发送失败（不会自动重发）'
             : resolution === 'discard_draft'
-              ? '已关闭作业并舍弃本地草稿'
-              : '已关闭作业并解锁草稿（不会自动重发）';
+              ? '已关闭发送任务并舍弃本地草稿'
+              : '已关闭发送任务并解锁草稿（不会自动重发）';
         store.announce(msg);
       } else {
         await refreshSingleJob(job);

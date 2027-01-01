@@ -4,6 +4,9 @@
   "estimatorVersion": "weighted-v1",
   "deadline": "2027-01-10T23:59:59+08:00",
   "pendingMigrationPackages": [],
+  "approvedEnablements": [
+    "forge-plugin-mail"
+  ],
   "bucketRatios": {
     "tools": 0.85,
     "skills": 0.15

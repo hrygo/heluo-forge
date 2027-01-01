@@ -336,7 +336,7 @@ export function buildScheduleProbePluginSource() {
     '      };',
     '      const created = await sched.create({',
     "        title: '小原邮件每日晨报（M0-B 探针）',",
-    "        prompt: '请调用只读工具 forge_mail_briefing 读取今日最新邮件晨报并呈现摘要卡片。',",
+    "        prompt: '请调用只读工具 forge_mail_query（view=\"briefing\"）读取今日最新邮件晨报并呈现摘要卡片。',",
     "        timing: { kind: 'weekly', weekly: { time: '08:30:00', time_zone: 'Asia/Shanghai', weekdays: [1, 2, 3, 4, 5] } },",
     "        target: { kind: 'new_once' },",
     '      });',

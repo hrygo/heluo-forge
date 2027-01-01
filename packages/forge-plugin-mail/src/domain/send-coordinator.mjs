@@ -391,6 +391,8 @@ export function createSendCoordinator({
   getPolicy,
   isIamActive = () => true,
   isMailConnected = () => true,
+  onSessionExpired = null,
+  onAccountMismatch = null,
   clock = () => Date.now(),
 }) {
   async function dispatchJob({ accountId, jobId }) {
@@ -584,6 +586,16 @@ export function createSendCoordinator({
       errorCode = typeof deliveryResult.errorCode === 'string' ? deliveryResult.errorCode : 'TRANSPORT_UNAVAILABLE';
     }
 
+  let hasFiredAuthCallback = false;
+  if (deliveryResult?.errorCode === 'AUTH_ACCOUNT_MISMATCH' && typeof onAccountMismatch === 'function') {
+    hasFiredAuthCallback = true;
+    try { onAccountMismatch(); } catch { /* ignore */ }
+  } else if (deliveryResult?.errorCode === 'SESSION_EXPIRED' && typeof onSessionExpired === 'function') {
+    hasFiredAuthCallback = true;
+    try { onSessionExpired(); } catch { /* ignore */ }
+  }
+  void hasFiredAuthCallback;
+
     // Stage C: claim_token-protected atomic write-back.
     try {
       return withImmediateTransaction(db, () => {
@@ -684,6 +696,25 @@ export function createSendCoordinator({
     scheduledTimers.set(jobId, timer);
   }
 
+  function schedulePendingJobs({ accountId = null } = {}) {
+    if (disposed) return 0;
+    const params = [];
+    let sql = "SELECT account_id, job_id, cancel_before FROM mail_send_job WHERE state IN ('pending_undo', 'ready')";
+    if (accountId !== null) {
+      sql += ' AND account_id = ?';
+      params.push(accountId);
+    }
+    const rows = db.prepare(sql).all(...params);
+    for (const row of rows) {
+      scheduleJob({
+        accountId: row.account_id,
+        jobId: row.job_id,
+        cancelBefore: row.cancel_before ?? null,
+      });
+    }
+    return rows.length;
+  }
+
   function pauseAll() {
     for (const timer of scheduledTimers.values()) {
       clearTimeout(timer);
@@ -696,5 +727,5 @@ export function createSendCoordinator({
     pauseAll();
   }
 
-  return { dispatchJob, processDueJobs, scheduleJob, cancelScheduledJob, pauseAll, dispose };
+  return { dispatchJob, processDueJobs, scheduleJob, schedulePendingJobs, cancelScheduledJob, pauseAll, dispose };
 }

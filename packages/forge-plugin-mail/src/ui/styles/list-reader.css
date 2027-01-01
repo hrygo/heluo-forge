@@ -26,7 +26,7 @@
 
 .fmail-root .fmail-message-list > .fmail-list-item:nth-child(n + 16) {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 74px;
+  contain-intrinsic-size: auto 74px;
 }
 
 .fmail-root .fmail-list-check-slot {
@@ -581,6 +581,8 @@
 
 .fmail-root .fmail-reader-subject {
   margin: 0;
+  min-width: 0;
+  max-width: 100%;
   font: var(--fmail-font-heading);
   font-weight: 500;
   font-size: 17px;
@@ -588,6 +590,7 @@
   letter-spacing: -0.015em;
   color: var(--fmail-text);
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .fmail-root .fmail-contact-card {
@@ -962,7 +965,7 @@
 .fmail-root .fmail-reader-attachments-below {
   flex: 0 0 auto;
   padding: 8px 20px 10px;
-  border-top: var(--fmail-hairline) solid var(--fmail-border-subtle);
+  border-bottom: var(--fmail-hairline) solid var(--fmail-border-subtle);
   background: var(--fmail-surface);
 }
 

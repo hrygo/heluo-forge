@@ -319,7 +319,7 @@ test('P13 strict session isolation + SnapshotStore workspaces.list + office star
                     location: { turn: 5 },
                     data: {
                       turn: 5,
-                      toolName: 'forge_mail_today',
+                      toolName: 'forge_mail_query',
                     },
                   },
                   {
@@ -401,7 +401,7 @@ test('P13 strict session isolation + SnapshotStore workspaces.list + office star
   const metaTracker = registeredEventDefs.find((d) => d.kind === 'forge-mail-turn-meta');
   assert.ok(metaTracker, 'must register forge-mail-turn-meta event definition');
   let st = metaTracker.start();
-  st = metaTracker.update({ state: st }, { event: { type: 'tool/call', data: { turn: 9, toolName: 'forge_mail_search' } } });
+  st = metaTracker.update({ state: st }, { event: { type: 'tool/call', data: { turn: 9, toolName: 'forge_mail_query' } } });
   metaTracker.update({ state: st }, {
     event: {
       type: 'assistant/message',
@@ -624,7 +624,7 @@ test('Round 2: tool.call.toolview injects sessionId, resolveAssistantTurnText ex
                     turn: 11,
                     data: {
                       root: {
-                        subCalls: [{ name: 'forge_mail_search' }],
+                        subCalls: [{ name: 'forge_mail_query' }],
                       },
                     },
                   },
@@ -658,7 +658,7 @@ test('Round 2: tool.call.toolview injects sessionId, resolveAssistantTurnText ex
   });
   await flush();
 
-  assert.ok(toolRegs.length >= 7);
+  assert.ok(toolRegs.length >= 2);
   for (const reg of toolRegs) {
     assert.equal(typeof reg.opts.inject, 'function', `toolview ${reg.opts.key} must inject sessionId`);
     assert.deepEqual(JSON.parse(JSON.stringify(reg.opts.inject('sid-tv-9'))), { sessionId: 'sid-tv-9' });

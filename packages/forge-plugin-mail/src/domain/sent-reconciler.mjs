@@ -10,8 +10,18 @@ import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
 const COOLDOWN_MS = 5 * 60 * 1000;
+const ERROR_COOLDOWN_MS = 30_000;
 const RECONCILE_TIMEOUT_MS = 30_000;
-const inFlightByAccount = new Set();
+const inFlightByDb = new WeakMap();
+
+function getInFlightSet(db) {
+  let set = inFlightByDb.get(db);
+  if (!set) {
+    set = new Set();
+    inFlightByDb.set(db, set);
+  }
+  return set;
+}
 
 function withTimeout(promise, ms) {
   let timer;
@@ -49,10 +59,15 @@ export async function reconcileSendJob({
   if (job.state !== 'sent_unknown') {
     throw new MailError('STALE_REVISION');
   }
-  if (job.reconcile_checked_at && nowMs - Date.parse(job.reconcile_checked_at) < COOLDOWN_MS) {
-    throw new MailError('RATE_LIMITED');
+  if (job.reconcile_checked_at) {
+    const elapsed = nowMs - Date.parse(job.reconcile_checked_at);
+    const minWait = job.error_code === 'RECONCILE_LOOKUP_ERROR' ? ERROR_COOLDOWN_MS : COOLDOWN_MS;
+    if (elapsed < minWait) {
+      throw new MailError('RATE_LIMITED');
+    }
   }
-  if (inFlightByAccount.has(accountId)) {
+  const inFlightForDb = getInFlightSet(db);
+  if (inFlightForDb.has(accountId)) {
     throw new MailError('RATE_LIMITED');
   }
 
@@ -60,7 +75,7 @@ export async function reconcileSendJob({
     'SELECT attempt_correlation_id FROM mail_send_attempt WHERE account_id = ? AND job_id = ?',
   ).get(accountId, jobId);
 
-  inFlightByAccount.add(accountId);
+  inFlightForDb.add(accountId);
   try {
     let matchedServerMessageId = null;
     let unknownReason = 'not_found';
@@ -89,8 +104,11 @@ export async function reconcileSendJob({
         } else {
           unknownReason = 'not_found';
         }
-      } catch {
-        // Timeout or error keeps `sent_unknown`; never derives "unsent".
+      } catch (err) {
+        if (err?.code === 'SESSION_EXPIRED' || err?.code === 'AUTH_ACCOUNT_MISMATCH') {
+          throw err;
+        }
+        // Timeout or transient error keeps `sent_unknown`; never derives "unsent".
         matchedServerMessageId = null;
         unknownReason = 'lookup_error';
       }
@@ -124,11 +142,12 @@ export async function reconcileSendJob({
         return { state: latest?.state ?? job.state, evidence: null, checkedAt };
       }
 
+      const nextErrCode = unknownReason === 'lookup_error' ? 'RECONCILE_LOOKUP_ERROR' : 'SENT_UNKNOWN';
       const upd = db.prepare(
         `UPDATE mail_send_job
-         SET reconcile_checked_at = ?, updated_at = ?
+         SET reconcile_checked_at = ?, error_code = ?, updated_at = ?
          WHERE account_id = ? AND job_id = ? AND state = 'sent_unknown'`,
-      ).run(checkedAt, checkedAt, accountId, jobId);
+      ).run(checkedAt, nextErrCode, checkedAt, accountId, jobId);
       if (Number(upd.changes ?? 0) !== 1) {
         const latest = db.prepare(
           'SELECT state, reconcile_checked_at, updated_at FROM mail_send_job WHERE account_id = ? AND job_id = ?',
@@ -156,6 +175,6 @@ export async function reconcileSendJob({
       return { state: 'sent_unknown', reason: unknownReason, checkedAt };
     });
   } finally {
-    inFlightByAccount.delete(accountId);
+    inFlightForDb.delete(accountId);
   }
 }

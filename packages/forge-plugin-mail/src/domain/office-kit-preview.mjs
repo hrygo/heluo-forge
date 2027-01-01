@@ -15,6 +15,42 @@ export const OFFICE_KIT_EXTENSIONS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt
 
 const MAX_MISSING_FONTS = 16;
 const MAX_FONT_NAME_CHARS = 80;
+const MAX_CONCURRENT_CONVERSIONS = 2;
+const CONVERSION_TIMEOUT_MS = 45_000;
+const MAX_OUTPUT_PDF_BYTES = 50 * 1024 * 1024;
+
+let activeConversions = 0;
+const waitQueue = [];
+const inFlightConversions = new Map();
+
+function acquireConversionSlot(signal) {
+  if (signal?.aborted) return Promise.reject(createAbortError(signal.reason));
+  if (activeConversions < MAX_CONCURRENT_CONVERSIONS) {
+    activeConversions += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const entry = { resolve, reject, onAbort: null };
+    entry.onAbort = () => {
+      const idx = waitQueue.indexOf(entry);
+      if (idx >= 0) waitQueue.splice(idx, 1);
+      reject(createAbortError(signal?.reason));
+    };
+    signal?.addEventListener?.('abort', entry.onAbort, { once: true });
+    waitQueue.push(entry);
+  });
+}
+
+function releaseConversionSlot() {
+  activeConversions = Math.max(0, activeConversions - 1);
+  while (activeConversions < MAX_CONCURRENT_CONVERSIONS && waitQueue.length > 0) {
+    const next = waitQueue.shift();
+    if (!next) break;
+    next.cleanup?.();
+    activeConversions += 1;
+    next.resolve();
+  }
+}
 
 function sanitizeMissingFonts(raw) {
   if (!Array.isArray(raw)) return [];
@@ -86,44 +122,86 @@ export async function renderOfficeAttachmentToPdf({
   }
   const sourceBytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer ?? []);
   const sourceVersion = String(version ?? '1');
+  const singleflightKey = `${accountId}:${messageId}:${attachmentId}:${normExt}:${sourceVersion}`;
 
-  let result;
-  try {
-    result = await officeKit.convert({
-      extension: normExt,
-      priority: 'foreground',
-      source: {
-        key: `forge-mail:${accountId}:${messageId}:${attachmentId}`,
-        version: sourceVersion,
-        bytes: sourceBytes.byteLength,
-        read: async (upstream, maxBytes) => {
-          upstream?.throwIfAborted?.();
-          if (typeof maxBytes === 'number' && sourceBytes.byteLength > maxBytes) {
-            throw new MailError('INVALID_INPUT', { details: { reason: 'too-large-for-preview' } });
-          }
-          return {
-            bytes: Uint8Array.from(sourceBytes),
+  const runConversion = async () => {
+    const ownedController = typeof AbortController === 'function' ? new AbortController() : null;
+    let timedOut = false;
+    const onParentAbort = () => ownedController?.abort(signal?.reason);
+    if (signal && ownedController) {
+      if (signal.aborted) ownedController.abort(signal.reason);
+      else signal.addEventListener?.('abort', onParentAbort, { once: true });
+    }
+    const effectiveSignal = ownedController ? ownedController.signal : signal;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      ownedController?.abort(Object.assign(new Error('officeKit timeout'), { code: 'timeout' }));
+    }, CONVERSION_TIMEOUT_MS);
+
+    await acquireConversionSlot(effectiveSignal);
+    try {
+      let result;
+      try {
+        result = await officeKit.convert({
+          extension: normExt,
+          priority: 'foreground',
+          source: {
+            key: `forge-mail:${accountId}:${messageId}:${attachmentId}`,
             version: sourceVersion,
-          };
-        },
-      },
-    }, signal);
-  } catch (err) {
-    throw mapOfficeKitError(err, signal);
-  }
+            bytes: sourceBytes.byteLength,
+            read: async (upstream, maxBytes) => {
+              upstream?.throwIfAborted?.();
+              if (typeof maxBytes === 'number' && sourceBytes.byteLength > maxBytes) {
+                throw new MailError('INVALID_INPUT', { details: { reason: 'too-large-for-preview' } });
+              }
+              return {
+                bytes: sourceBytes,
+                version: sourceVersion,
+              };
+            },
+          },
+        }, effectiveSignal);
+      } catch (err) {
+        if (timedOut) {
+          throw new MailError('INVALID_INPUT', { details: { reason: 'parse-timeout' } });
+        }
+        throw mapOfficeKitError(err, effectiveSignal);
+      }
 
-  const rawPdf = result?.pdf;
-  const pdfBytes = rawPdf instanceof Uint8Array
-    ? rawPdf
-    : (rawPdf instanceof ArrayBuffer ? new Uint8Array(rawPdf) : null);
-  if (!pdfBytes || pdfBytes.byteLength < 4 || sniffBinaryMime(pdfBytes) !== 'application/pdf') {
-    throw new MailError('INVALID_INPUT', { details: { reason: 'corrupt-document' } });
-  }
+      const rawPdf = result?.pdf;
+      const pdfBytes = rawPdf instanceof Uint8Array
+        ? rawPdf
+        : (rawPdf instanceof ArrayBuffer ? new Uint8Array(rawPdf) : null);
+      if (!pdfBytes || pdfBytes.byteLength < 4 || sniffBinaryMime(pdfBytes) !== 'application/pdf') {
+        throw new MailError('INVALID_INPUT', { details: { reason: 'corrupt-document' } });
+      }
+      if (pdfBytes.byteLength > MAX_OUTPUT_PDF_BYTES) {
+        throw new MailError('INVALID_INPUT', { details: { reason: 'too-large-for-preview' } });
+      }
 
-  return {
-    pdf: Buffer.from(pdfBytes.buffer, pdfBytes.byteOffset, pdfBytes.byteLength),
-    missingFonts: sanitizeMissingFonts(result?.missingFonts),
-    ...(result?.generation !== undefined ? { generation: result.generation } : {}),
-    ...(typeof result?.cacheKey === 'string' ? { cacheKey: result.cacheKey } : {}),
+      return {
+        pdf: Buffer.from(pdfBytes.buffer, pdfBytes.byteOffset, pdfBytes.byteLength),
+        missingFonts: sanitizeMissingFonts(result?.missingFonts),
+        ...(result?.generation !== undefined ? { generation: result.generation } : {}),
+        ...(typeof result?.cacheKey === 'string' ? { cacheKey: result.cacheKey } : {}),
+      };
+    } finally {
+      clearTimeout(timer);
+      if (signal && ownedController) signal.removeEventListener?.('abort', onParentAbort);
+      releaseConversionSlot();
+    }
   };
+
+  if (inFlightConversions.has(singleflightKey)) {
+    return inFlightConversions.get(singleflightKey);
+  }
+  const promise = runConversion();
+  inFlightConversions.set(singleflightKey, promise);
+  try {
+    return await promise;
+  } finally {
+    if (inFlightConversions.get(singleflightKey) === promise) {
+      inFlightConversions.delete(singleflightKey);
+    }
+  }
 }

@@ -146,7 +146,7 @@ export function createMailApiHandler({
       // 0. GET /availability — lightweight reachability gate (no IAM required, zero URL/PII leak).
       if (method === 'GET' && pathname === '/availability') {
         const availability = await checkAvailability({ force: rawUrl.searchParams.get('refresh') === '1' });
-        const visible = availability.visible === true || (availability.reason !== 'config-missing' && hasOfflineLocalBinding({ db, getIam, getMailConfig, clock }));
+        const visible = availability.visible === true || (availability.reason !== 'config-missing' && await hasOfflineLocalBinding({ db, getIam, getMailConfig, clock }));
         return writeJson(res, 200, { visible, reachable: availability.reachable === true, reason: availability.reason });
       }
 

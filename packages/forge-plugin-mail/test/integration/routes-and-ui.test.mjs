@@ -1742,7 +1742,7 @@ test('issue #1410 routes: resolve sent_unknown, unified inbox unread, quick-summ
   }
 });
 
-test('M10-03: /briefings routes match forge_mail_briefing tool signals/headline/action order and enforce bounds', async () => {
+test('M10-03: /briefings routes match forge_mail_query(view=briefing) tool signals/headline/action order and enforce bounds', async () => {
   const iamSession = {
     current: {
       status: 'ready',
@@ -1814,7 +1814,7 @@ test('M10-03: /briefings routes match forge_mail_briefing tool signals/headline/
     assert.equal(missing.status, 404);
     assert.equal(missing.body.error?.code, 'NOT_FOUND');
 
-    const latestViaTool = await registeredTools.get('forge_mail_briefing').execute({});
+    const latestViaTool = await registeredTools.get('forge_mail_query').execute({ view: 'briefing' });
     assert.equal(latestViaTool.ok, true);
     const latestViaHttp = await invoke(mounted.handler, 'GET', `/briefings/${encodeURIComponent(runWin.body.runId)}`);
     assert.equal(latestViaHttp.status, 200);
@@ -2508,6 +2508,10 @@ test('issue #1442: localReadOnly workbench allows strict local read-only whiteli
     assert.equal(remoteSyncCalls, 0);
     assert.equal(remoteDlCalls, 0);
 
+    // EGM-M08: cache stats is allowed in localReadOnly so Settings renders accurately without 409 noise.
+    const cacheStatsRo = await invoke(mounted.handler, 'GET', '/attachments/cache/stats');
+    assert.equal(cacheStatsRo.status, 200, 'GET /attachments/cache/stats must return 200 in localReadOnly mode');
+
     // 7. Mutating, remote, and non-minimal routes strictly fail closed with 409 MAIL_NOT_BOUND + details.authState.
     const blockedCases = [
       ['POST', '/sync', {}],
@@ -2518,7 +2522,6 @@ test('issue #1442: localReadOnly workbench allows strict local read-only whiteli
       ['GET', `/messages/${encodeURIComponent(cachedMsg.id)}/remote-image?url=https%3A%2F%2Fimg.corp.example%2Fa.png`, undefined],
       ['POST', `/messages/${encodeURIComponent(cachedMsg.id)}/attachments/u1/prepare`, { wait: false }],
       ['POST', '/attachments/cache/clear', { confirm: true }],
-      ['GET', '/attachments/cache/stats', undefined],
       ['POST', '/quick-summary', {}],
       ['GET', '/send-jobs', undefined],
       ['GET', '/send-jobs/sj_ro_1', undefined],

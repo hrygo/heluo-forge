@@ -717,7 +717,7 @@ export function Compose({
     }
     const extraBytes = validFiles.reduce((s, f) => s + (f.size || 0), 0);
     if (totalAttachmentBytes + extraBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
-      setStatus('附件总大小超过 26 MB 上限，请精简后再添加', 'error');
+      setStatus('普通附件总大小超过 25 MB 上限；更大文件请前往企业邮箱使用「超大附件」功能', 'error');
       return;
     }
     const persisted = await ensurePersistedDraft();
@@ -1327,7 +1327,7 @@ export function Compose({
           <div className="fmail-compose-dropzone" aria-hidden="true">
             <IconPaperclip size={22} />
             <strong>松开即可添加附件</strong>
-            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个附件，总计不超过 26 MB</span>
+            <span>单封邮件最多 {MAX_COMPOSE_ATTACHMENTS} 个普通附件，总计不超过 25 MB</span>
           </div>
         ) : null}
 
@@ -1781,9 +1781,9 @@ export function Compose({
             </div>
             <div className="fmail-compose-att-meta">
               {attachments.length > 0 ? (
-                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 26 MB</span>
+                <span>{attachments.length} 个附件 · 共 {formatAttachmentSize(totalAttachmentBytes)} / 25 MB</span>
               ) : (
-                <span>支持点击「添加附件」或拖拽文件到此处（总计上限 26 MB）</span>
+                <span>支持点击「添加附件」或拖拽文件到此处（普通附件总计上限 25 MB）</span>
               )}
             </div>
           </div>
@@ -1942,7 +1942,7 @@ export function Compose({
               {confirmError ? (
                 <div className="fmail-danger-note" role="alert" data-testid="fmail-confirm-send-error">{confirmError}</div>
               ) : null}
-              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。默认焦点为「取消发送」，防止回车误发。</p>
+              <p className="fmail-settings-copy">确认后将进入待发队列，并在延迟窗口内保留撤销入口。当前焦点为「取消发送」，防止回车误发。</p>
             </div>
             <div className="fmail-modal-foot">
               <button
@@ -1954,7 +1954,7 @@ export function Compose({
                 disabled={submitting}
                 onClick={() => void handleCancelConfirmation()}
               >
-                取消发送（默认）
+                取消发送
               </button>
               <button
                 type="button"

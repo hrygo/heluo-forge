@@ -64,6 +64,12 @@ export function MailAssistantActions({
   const targetFolderId = paneTarget?.folderId ?? linked?.folderId;
   const targetSubject = linked?.subject;
 
+  const inEmbeddedMailChat = Boolean(
+    sessionId
+    && snap.embeddedChat?.open
+    && snap.embeddedChat.sessionId === sessionId,
+  );
+
   const handlePrefillReply = () => {
     if (!targetMessageId) {
       store.setChatSendCard?.({
@@ -78,6 +84,25 @@ export function MailAssistantActions({
     }
     const immediateTo = linked?.fromEmail ? [linked.fromEmail] : [];
     const fallbackSubject = targetSubject ? formatReplyForwardSubject(targetSubject, 'reply') : '回复草稿';
+    if (inEmbeddedMailChat) {
+      store.requestNavigation?.({
+        view: 'mail',
+        messageId: targetMessageId,
+        ...(targetFolderId ? { folderId: targetFolderId } : {}),
+        composeReplyMessageId: targetMessageId,
+      });
+      store.setChatSendCard?.({
+        phase: 'draft',
+        sourceMessageId: targetMessageId,
+        sourceFolderId: targetFolderId ?? null,
+        to: immediateTo,
+        subject: fallbackSubject,
+        text: cleanText,
+        updatedAt: Date.now(),
+      }, sessionId);
+      store.announce('已在小原邮件中定位回复草稿 · 发信仍需人工确认');
+      return;
+    }
     store.openRightPane?.({
       mode: 'reply',
       messageId: targetMessageId,

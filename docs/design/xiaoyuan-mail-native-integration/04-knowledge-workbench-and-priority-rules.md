@@ -85,7 +85,7 @@
 - **草稿附件原子暂存（`mail_draft_attachment`，表结构见[模块 9](09-sqlite-data-model.md)）**：写信工作台支持本地附件上传暂存与 SHA-256 `draftDigest` 绑定；修改附件或正文即令旧发送确认单失效；`SendGate` 发送前复核附件状态、大小上限及共享 DLP 附件名/文本扫描结果，任一失效即阻断投递。
 - **安全预览白名单（`src/domain/attachment-preview.mjs`；具体体积上限见[模块 8](08-v1-implementation-contract.md) 与[实测记录](../verification/forge-plugin-mail.md)）**：
   - 允许内联预览：安全位图（`png`/`jpeg`/`webp`/`gif`/`bmp`/`avif`）、`application/pdf` 及纯文本类格式；通过魔数嗅探（`sniffBinaryMime`）校验二进制类型，**严禁 `image/svg+xml`、`text/html`、`application/xhtml+xml` 内联预览或执行**。
-  - 本机静默流式落盘存储库、单账号配额 LRU 与系统文件动作（`#1408`）以及 Office（DOCX/XLSX/PPTX）/CSV/Markdown 只读预览与多附件 ZIP 打包下载（`#1407`）均已合入 `main`（实施契约见[模块 8](08-v1-implementation-contract.md)）。
+  - **本机优先受控附件存储**：默认不限总缓存配额（`DEFAULT_ACCOUNT_QUOTA_BYTES = 0`，默认不执行 LRU 淘汰；显式配置正数时启用 LRU），单文件保护上限 `2 GB`；后台 `low` 优先级自动缓存施加队列上限（`MAX_LOW_QUEUE_SIZE = 256`）并在本机可用磁盘 `< 2 GB`（`fs.statfs`）时自动暂停后台缓存并向设置页反馈真实 `diskLow` 警告（手动点击仍可按需下载）。同时支持 Office（DOCX/XLSX/PPTX）/CSV/Markdown 只读预览与多附件异步 ZIP 打包下载。
 
 ## 5. 统一本地检索（`mail_message_fts`）
 
@@ -118,8 +118,8 @@
 
 `POST /mail/v1/priority-rules/recalculate` 支持：
 
-1. **预览（`{ dryRun: true }`）**：对当前账号全部 `mail_message` 行调用 `evaluateAccountRows` 求值（不按 `spam_state` 或 `direction` 过滤；其中 `spam`/`unknown` 由 §6.2 第 1 步固定判为 `P2 / spam` 或 `P2 / unclassified`），返回受影响统计与样本，零写盘。
-2. **单事务应用（`{ dryRun: false }`）**：在 `withImmediateTransaction` 单写事务内将全部变更 upsert 入库（当前源码无独立 `manual_override` 字段，不跳过人工覆盖）并写入 `mail_priority_history_receipt` 回执与零正文审计事件。
+1. **预览（`{ dryRun: true }`）**：仅对当前账号 `spam_state = 'clean'` 的 `mail_message` 行调用 `evaluateAccountRows` 求值（`spam`/`unknown` 不纳入重算范围），统计并跳过人工判级（`priority_source IN ('manual', 'user_manual')`），返回受影响统计与样本，零写盘。
+2. **单事务应用（`{ dryRun: false }`）**：在 `withImmediateTransaction` 单写事务内将变更 upsert 入库，**严格跳过所有人工判级（`manual`/`user_manual`）与非 `clean` 邮件**，并写入 `mail_priority_history_receipt` 回执与零正文审计事件。
 
 ## 7. 验收矩阵与待确认表
 
@@ -137,4 +137,4 @@
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040D-Q1` | 锁定 `.dsh-version` 及目标升级运行态下 `node:sqlite` `ENABLE_FTS5` + `trigram` 核验（可复跑探针脚本 `scripts/probe/run-mail-m0b-probe.mjs` 已随 `#1429` 入库）与企业真实大邮箱检索耗时核验 | DSH 平台组 | 企业默认启用切换前 |
-| `040D-Q2` | 本机附件缓存配额上限、附件内容 DLP 覆盖范围与病毒扫描接入要求（联动 `#1408`） | 项目负责人（2027-01-01 已确认） | **已确认**：本机附件总缓存默认不限配额（`quotaBytes = 0`，保留用户手动清理与显式配额覆盖能力），单文件下载/缓存保护上限维持 `2 GB`；本机已缓存附件不在插件内另接独立病毒扫描或二次内容 DLP，沿用终端杀毒与既有发信/进对话 DLP 门禁 |
+| `040D-Q2` | 本机附件缓存配额上限、附件内容 DLP 覆盖范围与病毒扫描接入要求 | 项目负责人（2027-01-01 已确认） | **已确认（本机优先）**：默认不限总缓存配额（`quotaBytes = 0`，默认不执行 LRU 淘汰；保留用户手动清理与显式正数配额覆盖能力），单文件保护上限 `2 GB`；后台 `low` 自动缓存队列上限 `256`，本机可用磁盘 `< 2 GB` 时暂停后台自动缓存并展示 `diskLow` 警告（手动点击仍可按需下载）；插件内不另接独立杀毒或二次内容 DLP |

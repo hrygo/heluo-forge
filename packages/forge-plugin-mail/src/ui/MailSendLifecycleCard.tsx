@@ -21,6 +21,7 @@ import {
   type SendChallenge,
   type SendJobSnapshot,
 } from './types.ts';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 
 export interface MailSendLifecycleCardProps {
   store: MailSharedStore;
@@ -87,7 +88,6 @@ export function MailSendLifecycleCard({
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState('');
   const [noteTone, setNoteTone] = React.useState<'idle' | 'ok' | 'warn' | 'error'>('idle');
-  const [now, setNow] = React.useState(() => Date.now());
   const [recallConfirmOpen, setRecallConfirmOpen] = React.useState(false);
   const [recallState, setRecallState] = React.useState<MailRecallRequest['state'] | null>(null);
 
@@ -140,35 +140,25 @@ export function MailSendLifecycleCard({
   }, [recallConfirmOpen]);
 
   // Smooth 0.1s undo countdown + bounded GET /send-jobs/:id settle when window expires.
-  const cancelBeforeMs = card?.phase === 'undo_countdown' && card.cancelBefore
-    ? Date.parse(card.cancelBefore)
-    : NaN;
+  const isUndoCountdownPhase = !isReadOnlyOverride && card?.phase === 'undo_countdown';
+  const { nowMs: now, cancelBeforeMs } = useUndoCountdown(
+    isUndoCountdownPhase ? card?.cancelBefore : null,
+    isUndoCountdownPhase,
+  );
 
   React.useEffect(() => {
-    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !Number.isFinite(cancelBeforeMs)) {
-      return undefined;
-    }
     settledJobIdRef.current = null;
-    setNow(Date.now());
-    const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= cancelBeforeMs) {
-        window.clearInterval(timer);
-      }
-    }, 100);
-    return () => window.clearInterval(timer);
   }, [cancelBeforeMs, card?.phase, card?.sendJobId, isReadOnlyOverride]);
 
   React.useEffect(() => {
-    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !card.sendJobId) return undefined;
-    if (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs) return undefined;
+    if (isReadOnlyOverride || !card || (card.phase !== 'undo_countdown' && card.phase !== 'sending') || !card.sendJobId) return undefined;
+    if (card.phase === 'undo_countdown' && (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs)) return undefined;
     if (settledJobIdRef.current === card.sendJobId) return undefined;
     settledJobIdRef.current = card.sendJobId;
     const jobId = card.sendJobId;
     let cancelled = false;
     let timer: number | null = null;
-    const MAX_ATTEMPTS = 15;
+    const MAX_ATTEMPTS = 20;
 
     const poll = async (attempt: number) => {
       if (cancelled || !mountedRef.current) return;
@@ -413,9 +403,12 @@ export function MailSendLifecycleCard({
         });
         return;
       }
+      const nextPhase = sendRes.data.state === 'sent'
+        ? 'sent'
+        : (sendRes.data.state === 'sent_unknown' ? 'sent_unknown' : 'sending');
       updateCard({
         ...card,
-        phase: sendRes.data.state === 'sent_unknown' ? 'sent_unknown' : 'sent',
+        phase: nextPhase,
         draftId: saved.draftId,
         sendJobId: sendRes.data.sendJobId,
         updatedAt: Date.now(),
@@ -481,9 +474,12 @@ export function MailSendLifecycleCard({
           updatedAt: Date.now(),
         });
       } else {
+        const nextPhase = res.data.state === 'sent'
+          ? 'sent'
+          : (res.data.state === 'sent_unknown' ? 'sent_unknown' : 'sending');
         updateCard({
           ...card,
-          phase: res.data.state === 'sent_unknown' ? 'sent_unknown' : 'sent',
+          phase: nextPhase,
           sendJobId: res.data.sendJobId,
           confirmationId: null,
           challenges: undefined,
@@ -646,7 +642,7 @@ export function MailSendLifecycleCard({
     : totalUndoMs;
   const pct = Math.max(0, Math.min(100, (remainingMs / totalUndoMs) * 100));
 
-  const cardTone = card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown'
+  const cardTone = card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown' || card.phase === 'sending'
     ? 'warn'
     : card.phase === 'sent'
       ? 'ok'
@@ -662,13 +658,14 @@ export function MailSendLifecycleCard({
       <div className="fmail-chat-card-head">
         <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
           {card.phase === 'draft' ? <IconCompose size={14} /> : null}
-          {card.phase === 'undo_countdown' ? <IconClock size={14} /> : null}
+          {card.phase === 'undo_countdown' || card.phase === 'sending' ? <IconClock size={14} /> : null}
           {card.phase === 'sent' ? <IconCheckCircle size={14} /> : null}
           {card.phase === 'sent_unknown' ? <IconAlertTriangle size={14} /> : null}
           {card.phase === 'blocked' ? <IconShieldCheck size={14} /> : null}
           <span>
             {card.phase === 'draft' ? '待发送草稿（未发送）' : null}
             {card.phase === 'undo_countdown' ? '正在提交发送' : null}
+            {card.phase === 'sending' ? '正在投递中…' : null}
             {card.phase === 'sent' ? '已交邮件服务器' : null}
             {card.phase === 'sent_unknown' ? '发送结果待核验' : null}
             {card.phase === 'blocked' ? '发送需人工确认或已阻断' : null}
@@ -676,10 +673,11 @@ export function MailSendLifecycleCard({
         </h4>
         <span
           className="fmail-auth-pill"
-          data-tone={card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown' ? 'warn' : undefined}
+          data-tone={card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown' || card.phase === 'sending' ? 'warn' : undefined}
         >
           {card.phase === 'draft' ? '人工确认后发信' : null}
           {card.phase === 'undo_countdown' ? `剩余 ${(remainingMs / 1000).toFixed(1)} 秒` : null}
+          {card.phase === 'sending' ? '等待服务器回执' : null}
           {card.phase === 'sent' ? (recallState === 'recalled' ? '已撤回' : (recallState ? '撤回未确认' : '已发送回执')) : null}
           {card.phase === 'sent_unknown' ? '待对账' : null}
           {card.phase === 'blocked' ? (card.confirmationId ? '需二次确认' : '已阻断') : null}
@@ -806,10 +804,12 @@ export function MailSendLifecycleCard({
         <>
           <p className="fmail-chat-card-meta">
             {card.phase === 'sent'
-              ? `已提交至邮件服务器（${card.to.join('、') || '收件人'}${card.cc && card.cc.length > 0 ? ` · 抄送：${card.cc.join('、')}` : ''} · ${card.subject || '（无主题）'}${card.sentAt ? ` · ${card.sentAt}` : ''}）。`
+              ? `已提交至邮件服务器（${card.to.join('、') || '收件人'}${card.cc && card.cc.length > 0 ? ` · 抄送：${card.cc.join('、')}` : ''} · ${card.subject || '（无主题）'}${card.sentAt ? ` · ${(() => { const ms = Date.parse(card.sentAt); return Number.isFinite(ms) ? new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ms)) : card.sentAt; })()}` : ''}）。`
               : '服务器回执超时，暂无法确认是否已投递成功，请勿盲目重发。'}
           </p>
-          <p className="fmail-chat-card-note">撤回结果取决于对方邮件服务器与是否已读；未同步时请先在发件箱同步。</p>
+          {card.phase === 'sent' && snap.bootstrap?.capabilities?.supportsRecall ? (
+            <p className="fmail-chat-card-note">撤回结果取决于对方邮件服务器与是否已读；未同步时请先在发件箱同步。</p>
+          ) : null}
           {recallConfirmOpen ? (
             <div className="fmail-send-inline-confirm" role="alert" data-testid="fmail-send-recall-confirm">
               <span>确认发起撤回？撤回结果取决于对方邮件服务器与是否已读。</span>
@@ -900,7 +900,7 @@ export function MailSendLifecycleCard({
                   updateCard({ ...card, phase: 'draft', confirmationId: null, challenges: undefined, updatedAt: Date.now() });
                 }}
               >
-                原地核对收件人
+                {card.errorCode === 'DLP_BLOCKED' || card.errorCode === 'DLP_CONFIRM_REQUIRED' ? '修改草稿' : '核对收件人'}
               </button>
             )}
             {card.confirmationId ? (

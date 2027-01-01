@@ -37,6 +37,8 @@ export interface HostShortcutsService {
   }) => (() => void) | void;
 }
 
+// Intentionally omits `web:linux`: the locked DSH host restricts `web:linux` shortcuts
+// to a narrow host allowlist (`primary+Slash`, `primary+shift+Comma/Period`).
 const ALL_PLATFORMS: readonly ShortcutPlatformKey[] = [
   'desktop:macos',
   'desktop:windows',

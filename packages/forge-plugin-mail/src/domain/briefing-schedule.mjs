@@ -14,7 +14,8 @@ import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
 export const MAIL_BRIEFING_SCHEDULE_TITLE = '小原邮件每日晨报';
-export const MAIL_BRIEFING_SCHEDULE_PROMPT = '请调用只读工具 forge_mail_briefing 读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。';
+export const MAIL_BRIEFING_SCHEDULE_PROMPT = '请调用只读工具 forge_mail_query（view="briefing"）读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。';
+export const LEGACY_MAIL_BRIEFING_SCHEDULE_PROMPT = '请调用只读工具 forge_mail_briefing 读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。';
 const DEFAULT_TIME = '08:50:00';
 const DEFAULT_WEEKDAYS = Object.freeze([1, 2, 3, 4, 5]);
 const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
@@ -198,15 +199,16 @@ async function listAllTasksPaginated(schedule) {
 
 function isOwnedLegacyTask(item, accountId) {
   if (!item || typeof item !== 'object') return false;
-  return item.title === scheduleTagForAccount(accountId) && item.prompt === MAIL_BRIEFING_SCHEDULE_PROMPT;
+  return item.title === scheduleTagForAccount(accountId)
+    && (item.prompt === MAIL_BRIEFING_SCHEDULE_PROMPT || item.prompt === LEGACY_MAIL_BRIEFING_SCHEDULE_PROMPT);
 }
 
-async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc() }) {
+async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc(), persistMatch = true }) {
   const stored = readStoredScheduleRow(db, accountId);
   if (stored?.schedule_id) {
     const viewed = await schedule.view({ id: stored.schedule_id });
     if (viewed?.code === 'schedule_not_found') {
-      deleteStoredScheduleRow(db, accountId);
+      if (persistMatch) deleteStoredScheduleRow(db, accountId);
       return null;
     }
     if (viewed && typeof viewed === 'object' && !viewed.code) {
@@ -227,13 +229,15 @@ async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc() }
   } catch {
     // Keep list snapshot if view transiently fails.
   }
-  saveStoredScheduleRow(db, {
-    accountId,
-    scheduleId: detail.id,
-    title: detail.title ?? scheduleTagForAccount(accountId),
-    prompt: detail.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
-    nowIso,
-  });
+  if (persistMatch) {
+    saveStoredScheduleRow(db, {
+      accountId,
+      scheduleId: detail.id,
+      title: detail.title ?? scheduleTagForAccount(accountId),
+      prompt: detail.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
+      nowIso,
+    });
+  }
   return detail;
 }
 
@@ -395,7 +399,7 @@ export async function runBriefingScheduleNow({ schedule, db, accountId, clock = 
 export async function deleteBriefingSchedule({ schedule, db, accountId, clock = () => Date.now() }) {
   assertAvailable(schedule);
   const nowIso = toIsoUtc(clock());
-  const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso });
+  const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso, persistMatch: false });
   if (!existing) throw new MailError('NOT_FOUND');
   try {
     const res = await schedule.edit({

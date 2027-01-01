@@ -1030,10 +1030,10 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                             }).then((outcome) => store.announce(
                               outcome === 'embedded'
                                 ? '已在右侧小原对话填入知识卡片草稿'
-                                : '已将知识卡片交给小原草稿',
+                                : '已将知识卡片发送给小原草稿',
                             ));
                           } else {
-                            void Promise.resolve(store.handoffToChatDraft?.(text)).then(() => store.announce('已将知识卡片交给小原草稿'));
+                            void Promise.resolve(store.handoffToChatDraft?.(text)).then(() => store.announce('已将知识卡片发送给小原草稿'));
                           }
                         }}
                       >

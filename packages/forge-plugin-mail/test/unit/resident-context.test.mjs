@@ -22,7 +22,7 @@ describe('forge-plugin-mail resident-context', () => {
     const manifest = describeResidentContext();
     const manifestByName = new Map(manifest.tools.map((t) => [t.name, computeToolMetrics(t)]));
     const runtimeDefs = buildMailTools({});
-    assert.equal(runtimeDefs.length, 7);
+    assert.equal(runtimeDefs.length, 2);
     assert.equal(runtimeDefs.length, manifest.tools.length);
 
     let toolTokens = 0;

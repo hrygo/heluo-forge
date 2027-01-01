@@ -915,7 +915,7 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                 <span className="fmail-capsule-badge fmail-capsule-badge-danger">待确认 {pendingConfirmations}</span>
               ) : null}
             </div>
-            <span className="fmail-quick-esc-hint">Esc 逐级退栈</span>
+            <span className="fmail-quick-esc-hint">Esc 返回上一级</span>
           </div>
         ) : null}
 

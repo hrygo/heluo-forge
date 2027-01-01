@@ -21,7 +21,7 @@
 >
 > 关联文档：[主设计方案](../design/xiaoyuan-mail-native-integration.md)、[模块 8 Stage 1 实施合同](../design/xiaoyuan-mail-native-integration/08-v1-implementation-contract.md)、[模块 11 桌面壳融合登录与会话保活](../design/xiaoyuan-mail-native-integration/11-desktop-auth-and-session-bridge.md)、[模块 9 统一 SQLite 数据架构](../design/xiaoyuan-mail-native-integration/09-sqlite-data-model.md)、[模块 10 原生每日晨报](../design/xiaoyuan-mail-native-integration/10-native-daily-briefing.md)、[`dsh-mail` 插件整合吸收与全局统筹规划方案（`CORP-DSH-PLAN-051`）](2026-12-27-dsh-mail-absorption-master-plan.md)、[Epic #1311](https://github.com/hrygo/heluo-forge/issues/1311)。
 >
-> 统筹跟踪：[Epic #1311](https://github.com/hrygo/heluo-forge/issues/1311)。若本方案条文与 Stage 1 实施合同存在差异，Stage 1 范围内一律以[模块 8](../design/xiaoyuan-mail-native-integration/08-v1-implementation-contract.md) 为唯一权威。
+> 注：本计划文件为 Stage 1 历史立项计划（保留编制基线与阶段演进记录）。当前终态已演进至 **`.dsh-version = 0.4.0-rc.2`、SQLite `v14`（33 张常规 `STRICT` 表 + 26 条索引）、2 个合并只读原生工具（`forge_mail_query` + `forge_mail_read_context`）与冷热分层随包 `xiaoyuan-mail` Skill（`SKILL.md` + 4 份冷层参考文档）**，在 `alpha` 分支 `deploy/build.json` 默认启用（正式 `vX.Y.Z` 受 Go/No-Go 门禁约束）；最新权威规格见[主设计方案](../design/xiaoyuan-mail-native-integration.md)与[验证记录](../design/verification/forge-plugin-mail.md)。
 
 ## 1. 编制基线、交付边界与宪法准入
 
@@ -75,7 +75,7 @@ flowchart LR
 
   subgraph S4["Stage 4 (V2.x): 原生工具与 Skill"]
     G4["Stage 4 五项立项门禁"]
-    ST4["Stage 4: 10 工具 + 6 文件 Skill (+2 表 v4)"]
+    ST4["Stage 4: 2 个只读原生工具 + 冷热分层 Skill (已演进至 v14)"]
   end
 
   M1P --> M1
@@ -97,7 +97,7 @@ flowchart LR
 | **Stage 1.5（V1.0.x）** | **A1–A4 → A5** | **[`PLAN-051`](2026-12-27-dsh-mail-absorption-master-plan.md)** / `040A §2.1` / `040H §12` | `v1`（零变更） | A1–A4 与 Stage 2 并行无阻塞；A5 须满足 M2 实机验收通过且 `ABS-01`–`ABS-05` 全绿 | 落地 `init-enterprise-plugin.mjs` 双路径轻量冲突停用、Host `POST /mail/v1/quick-summary` 与 `/bootstrap` `legacyConflict`、`ComposerCapsule`/`QuickOverlay`，以及独立 PR（A5）将 `forge-plugin-mail` 移出 `deploy/build.json` `disabledExtensions` 默认启用 |
 | **Stage 2（V1.x）** | **M0-B → Stage 2** | `040J` / `040I` | `v2`（+3 表） | Stage 1 稳定 + **M0-B 探针** + 文档升评审稿 | `briefing-prep`、`daily-view-model`、主对话与 WebUI 晨报抽屉/研判卡双消费面（`M10-01`–`06`） |
 | **Stage 3（V2.0）** | **门禁 → Stage 3** | `040D` / `040E` / `040I` | `v3`（+9 表含 FTS5） | Stage 1 稳定 + FTS5/附件/`conversation.input`/peer 联审 + 升评审稿 | 今日工作台、待办、知识卡片、受控附件、FTS5/降级检索、确定性规则与历史重算、DOP/Gitee 只读联动（`M4-01`–`06`、`M5-01`–`05`） |
-| **Stage 4（V2.x）** | **5 门禁 → Stage 4** | `040G` / `040I` | `v4`（+2 表 + `provenance`） | Stage 1/3 稳定 + 5 项安全/策略立项门禁 + 升评审稿 | 旧 `zy-mail` CLI 55 命令收口为 10 个 `forge_mail_*` 工具 + 6 文件随包 Skill，旧 CLI 残留强拒预检（`M7-01`–`04`） |
+| **Stage 4（V2.x）** | **5 门禁 → Stage 4** | `040G` / `040I` | `v14`（现行） | Stage 1/3 稳定 + 安全/常驻上下文门禁 | 收口为 2 个只读原生工具（`forge_mail_query` + `forge_mail_read_context`）+ UI 独占写回 + 冷热分层 `xiaoyuan-mail` Skill（`SKILL.md` + 4 份参考文档） |
 
 ## 3. Stage 1（V1.0）并行泳道、关键路径与 WBS 工作包
 

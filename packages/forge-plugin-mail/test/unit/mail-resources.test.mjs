@@ -412,7 +412,7 @@ test('Q6 provider projects message/thread/attachments/summary safely without HTM
   const h = loadClientBundle({ withResourcesService: false });
   try {
     const store = makeFakeStore(makeConnectedSnapshot(), async (endpoint) => {
-      if (endpoint === '/messages/m_clean') {
+      if (endpoint === '/resources/messages/m_clean') {
         return {
           ok: true,
           status: 200,
@@ -427,12 +427,13 @@ test('Q6 provider projects message/thread/attachments/summary safely without HTM
             to: [{ name: '李四', email: addr('lisi') }],
             cc: [],
             subject: '季度评审',
+            snippet: '你好 评审会',
             receivedAt: '2027-01-01T08:00:00.000Z',
-            bodyView: { kind: 'html', sanitizedHtml: '<p>你好 <b>评审会</b></p>' },
+            bodyText: '你好 评审会',
             bodyHydrated: true,
             bodyUnavailableReason: null,
             hasAttachment: true,
-            attachments: [{ id: 'a1', fileName: 'report.pdf' }],
+            attachmentCount: 1,
             priority: 'P0',
             prioritySource: 'system_direct',
             triageState: 'open',
@@ -442,7 +443,7 @@ test('Q6 provider projects message/thread/attachments/summary safely without HTM
           },
         };
       }
-      if (endpoint === '/messages/m_spam') {
+      if (endpoint === '/resources/messages/m_spam') {
         return {
           ok: true,
           status: 200,
@@ -452,13 +453,13 @@ test('Q6 provider projects message/thread/attachments/summary safely without HTM
             spamState: 'spam',
             subject: '可疑邮件',
             snippet: '恶意摘要必须清空',
-            bodyView: { kind: 'text', text: '恶意正文必须清空' },
+            bodyText: '恶意正文必须清空',
             hasAttachment: false,
-            attachments: [],
+            attachmentCount: 0,
           },
         };
       }
-      if (endpoint === '/messages/m_thread/thread') {
+      if (endpoint === '/resources/messages/m_thread/thread') {
         return {
           ok: true,
           status: 200,
@@ -471,7 +472,7 @@ test('Q6 provider projects message/thread/attachments/summary safely without HTM
           },
         };
       }
-      if (endpoint === '/messages/m_att/attachments') {
+      if (endpoint === '/resources/messages/m_att/attachments') {
         return {
           ok: true,
           status: 200,
@@ -517,16 +518,14 @@ test('Q6 provider projects message/thread/attachments/summary safely without HTM
     assert.equal('sanitizedHtml' in msgClean.value, false);
 
     const msgSpam = await readOne('dsh-resource://mail/message/m_spam');
-    assert.equal(msgSpam.ok, true);
-    assert.equal(msgSpam.value.spamState, 'spam');
-    assert.equal(msgSpam.value.snippet, '');
-    assert.equal(msgSpam.value.bodyText, '');
+    assert.equal(msgSpam.ok, false);
+    assert.equal(msgSpam.error.code, 'INVALID_RESOURCE_PAYLOAD');
 
     const thread = await readOne('dsh-resource://mail/thread/m_thread');
     assert.equal(thread.ok, true);
-    assert.equal(thread.value.count, 2);
+    assert.equal(thread.value.count, 1);
+    assert.equal(thread.value.messages[0].id, 't1');
     assert.equal(thread.value.messages[0].snippet, '正常摘要');
-    assert.equal(thread.value.messages[1].snippet, '');
 
     const plain = (v) => JSON.parse(JSON.stringify(v));
     const atts = await readOne('dsh-resource://mail/attachments/m_att');
@@ -571,7 +570,7 @@ test('Q6 provider invalidation pushes changed frames, deduplicates unchanged fra
 
     const store = makeFakeStore(makeConnectedSnapshot(), (endpoint, init = {}) => {
       callSeq += 1;
-      if (endpoint === '/messages/m_live') {
+      if (endpoint === '/resources/messages/m_live') {
         return Promise.resolve({
           ok: true,
           status: 200,
@@ -581,18 +580,18 @@ test('Q6 provider invalidation pushes changed frames, deduplicates unchanged fra
             spamState: 'clean',
             isRead,
             subject: '实时更新',
-            bodyView: { kind: 'text', text: '正文' },
+            bodyText: '正文',
           },
         });
       }
-      if (endpoint === '/messages/m_slow') {
+      if (endpoint === '/resources/messages/m_slow') {
         return new Promise((resolve) => {
           const onAbort = () => {
             abortedCount += 1;
             resolve({ ok: false, status: 0, code: 'ABORTED' });
           };
           init.signal?.addEventListener?.('abort', onAbort, { once: true });
-          releaseSlow = () => resolve({ ok: true, status: 200, data: { id: 'm_slow', spamState: 'clean', bodyView: { kind: 'text', text: 'late' } } });
+          releaseSlow = () => resolve({ ok: true, status: 200, data: { id: 'm_slow', spamState: 'clean', bodyText: 'late' } });
         });
       }
       return Promise.resolve({ ok: false, status: 404, code: 'NOT_FOUND' });
@@ -619,15 +618,21 @@ test('Q6 provider invalidation pushes changed frames, deduplicates unchanged fra
     assert.equal(frames.length, 1);
     assert.equal(frames[0].value.isRead, false);
 
+    // Unrelated targeted invalidation must not trigger a refetch.
+    const seqBeforeUnrelated = callSeq;
+    invListener?.({ kind: 'summary' });
+    await flush();
+    assert.equal(callSeq, seqBeforeUnrelated);
+
     // Same payload invalidation must not emit duplicate frame.
-    invListener?.();
+    invListener?.({ kind: 'message', messageId: 'm_live' });
     await flush();
     assert.equal(frames.length, 1);
-    assert.ok(callSeq >= 2);
+    assert.ok(callSeq >= seqBeforeUnrelated + 1);
 
     // Changed payload emits new frame.
     isRead = true;
-    invListener?.();
+    invListener?.({ kind: 'message', messageId: 'm_live' });
     await flush();
     assert.equal(frames.length, 2);
     assert.equal(frames[1].value.isRead, true);

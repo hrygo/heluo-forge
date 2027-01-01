@@ -18,7 +18,7 @@ import {
   listBriefings,
 } from './domain/briefing-prep.mjs';
 import { listCommitments } from './domain/commitments.mjs';
-import { evaluateContextEgress } from './domain/context-egress.mjs';
+import { evaluateContextEgress, DLP_CONFIRM_REDACTED_PLACEHOLDER, scanToolItemsEgress, stripBidiControls } from './domain/context-egress.mjs';
 import { classifySenderDomain, extractSafeEntities, resolveInternalDomains } from './domain/entities.mjs';
 import { extractPlainTextFromHtml } from './domain/html-sanitizer.mjs';
 import { listKnowledgeCards } from './domain/knowledge.mjs';
@@ -206,7 +206,7 @@ function queryQuickCounts(db, accountId, nowIso, nowMs) {
 }
 
 /**
- * Construct the 7 read-only DSH native mail tool definitions.
+ * Construct the 2 consolidated read-only DSH native mail tool definitions.
  */
 export function buildMailTools({
   db,
@@ -220,8 +220,21 @@ export function buildMailTools({
   ensureBinding,
   clock = () => Date.now(),
 }) {
-  function gateAccess() {
-    const identity = resolveIdentity();
+  async function gateAccess() {
+    let raw = null;
+    try {
+      raw = await resolveIdentity?.();
+    } catch (err) {
+      if (err && typeof err === 'object' && err.code === 'IAM_DENIED') {
+        raw = { ok: false };
+      } else {
+        throw err;
+      }
+    }
+    // Support legacy unit-test stubs that return a bare identity object without `ok`.
+    const identity = raw && typeof raw === 'object' && !('ok' in raw)
+      ? { ok: true, ...raw }
+      : raw;
     if (!identity?.ok) {
       return {
         ok: false,
@@ -245,203 +258,485 @@ export function buildMailTools({
     return { ok: true, identity, auth, accountId, webmailHost };
   }
 
-  const rawDefs = [
-    {
-      name: 'forge_mail_status',
-      timeoutMs: 15_000,
-      description: 'Read XiaoYuan Mail connection state, unread/draft/pending-send/commitment counts, and peer status. Call directly; renders login card if signed out.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      output: {
-        schema: buildToolOutputSchema({
-          connected: { type: 'boolean' },
-          email: { type: 'string' },
-          webmailHost: { type: 'string' },
-          counts: { type: 'object' },
-          hasSignature: { type: 'boolean' },
-          peers: { type: 'object', properties: { dop: { type: 'boolean' }, gitee: { type: 'boolean' } }, required: ['dop', 'gitee'] },
-        }, ['connected', 'email', 'webmailHost', 'counts', 'hasSignature', 'peers']),
-        render: renderOutput,
-        presentationMeta: (_args, value) => authMetaOf(value) ?? {
-          kind: 'mail-status',
-          connected: true,
-          email: String(value.email ?? ''),
-          webmailHost: String(value.webmailHost ?? ''),
-          unreadClean: Number(value.counts?.unreadClean ?? 0),
-          activeDrafts: Number(value.counts?.activeDrafts ?? 0),
-          pendingSends: Number(value.counts?.pendingSends ?? 0),
-          outstandingCommitments: Number(value.counts?.outstandingCommitments ?? 0),
-          hasSignature: value.hasSignature === true,
-        },
-      },
-      async execute() {
-        const access = gateAccess();
-        if (!access.ok) return access.envelope;
-        const nowMs = clock();
-        const counts = queryQuickCounts(db, access.accountId, new Date(nowMs).toISOString(), nowMs);
-        const settings = getSettings(db, access.accountId);
-        return {
-          ok: true,
-          connected: true,
-          email: access.identity.canonicalEmail,
-          webmailHost: access.webmailHost,
-          counts,
-          hasSignature: Boolean(settings.signatureText),
-          peers: {
-            dop: Boolean(getDevopsWorkbench?.()),
-            gitee: Boolean(getGiteeAdapter?.()),
-          },
-        };
-      },
-    },
-    {
-      name: 'forge_mail_today',
-      timeoutMs: 15_000,
-      description: 'Read Today Focus 3-view counts (today/waiting/following), top P0/P1 messages with replied flags, and top outbound commitments. Read-only.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      output: {
-        schema: buildToolOutputSchema({
-          counts: { type: 'object' },
-          viewCounts: { type: 'object', properties: { today: { type: 'integer' }, waiting: { type: 'integer' }, following: { type: 'integer' } }, required: ['today', 'waiting', 'following'] },
-          focusMessages: { type: 'array' },
-          outstandingCommitments: { type: 'array' },
-        }, ['counts', 'viewCounts', 'focusMessages', 'outstandingCommitments']),
-        render: renderOutput,
-        presentationMeta: (_args, value) => authMetaOf(value) ?? {
-          kind: 'mail-today',
-          counts: value.counts,
-          viewCounts: value.viewCounts && typeof value.viewCounts === 'object'
-            ? {
-                today: Number(value.viewCounts.today ?? 0),
-                waiting: Number(value.viewCounts.waiting ?? 0),
-                following: Number(value.viewCounts.following ?? 0),
-              }
-            : null,
-          headline: String(value.briefingSummary?.headline ?? ''),
-          items: (value.focusMessages ?? []).slice(0, PREVIEW_LIMIT).map((m) => ({
-            id: m.id,
-            folderId: m.folderId,
-            subject: m.subject,
-            sender: m.from?.name || m.from?.email || '',
-            priority: m.priority,
-            receivedAt: m.receivedAt,
-            replied: m.replied === true,
-          })),
-          outstandingCommitments: Array.isArray(value.outstandingCommitments)
-            ? value.outstandingCommitments.slice(0, PREVIEW_LIMIT).map((c) => ({
-                id: c.id,
-                title: c.title,
-                deadlineDate: c.deadlineDate ?? null,
-                reminderTier: c.reminderTier ?? null,
-              }))
-            : [],
-        },
-      },
-      async execute() {
-        const access = gateAccess();
-        if (!access.ok) return access.envelope;
-        const snap = buildTodaySnapshot(db, { accountId: access.accountId, nowMs: clock() });
-        const topCommitments = snap.outstandingCommitments.slice(0, PREVIEW_LIMIT).map((c) => ({
+  function policyOf() {
+    return typeof getPolicy === 'function' ? getPolicy() : null;
+  }
+
+  function safetyUnavailableEnvelope() {
+    return {
+      ok: false,
+      status: 'blocked',
+      code: 'SAFETY_UNAVAILABLE',
+      message: '内容安全策略暂不可用，已拒绝返回邮件摘要。',
+    };
+  }
+
+  function cleanMsgSummaryItem(m) {
+    return {
+      ...m,
+      subject: stripBidiControls(m?.subject ?? ''),
+      snippet: stripBidiControls(m?.snippet ?? ''),
+      from: m?.from ? { name: stripBidiControls(m.from.name ?? ''), email: stripBidiControls(m.from.email ?? '') } : { name: '', email: '' },
+    };
+  }
+
+  function redactMsgSummaryItem(m) {
+    return {
+      ...m,
+      subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+      snippet: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+      ...(Array.isArray(m?.attachments) ? { attachments: [] } : {}),
+    };
+  }
+
+  function buildQueryViewMeta(view, value) {
+    if (view === 'status') {
+      return {
+        kind: 'mail-status',
+        connected: true,
+        email: String(value.email ?? ''),
+        webmailHost: String(value.webmailHost ?? ''),
+        unreadClean: Number(value.counts?.unreadClean ?? 0),
+        activeDrafts: Number(value.counts?.activeDrafts ?? 0),
+        pendingSends: Number(value.counts?.pendingSends ?? 0),
+        outstandingCommitments: Number(value.counts?.outstandingCommitments ?? 0),
+        hasSignature: value.hasSignature === true,
+      };
+    }
+    if (view === 'today') {
+      return {
+        kind: 'mail-today',
+        counts: value.counts,
+        viewCounts: value.viewCounts && typeof value.viewCounts === 'object'
+          ? {
+              today: Number(value.viewCounts.today ?? 0),
+              waiting: Number(value.viewCounts.waiting ?? 0),
+              following: Number(value.viewCounts.following ?? 0),
+            }
+          : null,
+        headline: String(value.briefingSummary?.headline ?? ''),
+        items: (value.focusMessages ?? []).slice(0, PREVIEW_LIMIT).map((m) => ({
+          id: m.id,
+          folderId: m.folderId,
+          subject: m.subject,
+          sender: m.from?.name || m.from?.email || '',
+          priority: m.priority,
+          receivedAt: m.receivedAt,
+          replied: m.replied === true,
+        })),
+        outstandingCommitments: Array.isArray(value.outstandingCommitments)
+          ? value.outstandingCommitments.slice(0, PREVIEW_LIMIT).map((c) => ({
+              id: c.id,
+              title: c.title,
+              deadlineDate: c.deadlineDate ?? null,
+              reminderTier: c.reminderTier ?? null,
+            }))
+          : [],
+      };
+    }
+    if (view === 'search') {
+      return {
+        kind: 'mail-search',
+        q: String(value.q ?? ''),
+        engine: String(value.engine ?? 'like'),
+        mailCount: (value.mail ?? []).length,
+        todoCount: (value.todos ?? []).length,
+        knowledgeCount: (value.knowledge ?? []).length,
+        items: (value.mail ?? []).slice(0, PREVIEW_LIMIT).map((m) => ({
+          id: m.id,
+          folderId: m.folderId,
+          subject: m.subject,
+          sender: m.from?.name || m.from?.email || '',
+          priority: m.priority,
+          receivedAt: m.receivedAt,
+        })),
+        todoItems: (value.todos ?? []).slice(0, PREVIEW_LIMIT).map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          priority: t.priority,
+          dueDate: t.dueDate,
+          lifecycleBucket: t.lifecycleBucket,
+          waitingOn: t.waitingOn,
+          messageId: t.messageId,
+          messageFolderId: t.messageFolderId,
+        })),
+        knowledgeItems: (value.knowledge ?? []).slice(0, PREVIEW_LIMIT).map((c) => ({
           id: c.id,
           title: c.title,
+          kind: c.kind,
+          tags: c.tags,
+        })),
+      };
+    }
+    if (view === 'briefing') {
+      return {
+        kind: 'mail-briefing',
+        headline: String(value.headline ?? ''),
+        emptyWindow: value.emptyWindow === true,
+        persistedRunId: value.persistedRunId ? String(value.persistedRunId) : null,
+        reportDate: value.reportDate ? String(value.reportDate) : null,
+        batchSeq: value.batchSeq ? Number(value.batchSeq) : null,
+        counts: value.counts,
+        signals: normalizeBriefingSignals(value.signals),
+        promotedRiskCount: (value.promotedP2Risks ?? []).length,
+        promotedRisks: (value.promotedP2Risks ?? []).slice(0, 2).map((r) => String(r?.title ?? r?.subject ?? '')).filter(Boolean),
+        topActions: (value.actions ?? []).slice(0, PREVIEW_LIMIT).map((a) => ({
+          messageId: a.messageId,
+          folderId: a.folderId,
+          title: a.title,
+          level: a.level,
+          deadline: a.deadlineDisplay?.deadline ?? null,
+          hasConflict: a.deadlineDisplay?.hasConflict === true,
+        })),
+      };
+    }
+    if (view === 'todos') {
+      return {
+        kind: 'mail-todos',
+        total: (value.items ?? []).length,
+        overdueCount: countOverdueTodos(value.items, clock()),
+        items: (value.items ?? []).slice(0, PREVIEW_LIMIT).map((t) => ({
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          priority: t.priority,
+          dueDate: t.dueDate,
+          lifecycleBucket: t.lifecycleBucket,
+          waitingOn: t.waitingOn,
+          messageId: t.messageId,
+          messageFolderId: t.messageFolderId,
+        })),
+      };
+    }
+    return {
+      kind: 'mail-knowledge',
+      cardCount: (value.cards ?? []).length,
+      ruleCount: (value.rules ?? []).length,
+      cards: (value.cards ?? []).slice(0, PREVIEW_LIMIT).map((c) => ({
+        id: c.id,
+        title: c.title,
+        kind: c.kind,
+        tags: c.tags,
+      })),
+      ...(Array.isArray(value.templates)
+        ? {
+            templates: value.templates.slice(0, 6).map((tpl) => ({
+              id: String(tpl.id ?? ''),
+              name: String(tpl.name ?? ''),
+            })),
+          }
+        : {}),
+    };
+  }
+
+  async function executeQueryView(args, access) {
+    const view = args.view;
+    if (view === 'status') {
+      const nowMs = clock();
+      const counts = queryQuickCounts(db, access.accountId, new Date(nowMs).toISOString(), nowMs);
+      const settings = getSettings(db, access.accountId);
+      return {
+        ok: true,
+        view,
+        connected: true,
+        email: access.identity.canonicalEmail,
+        webmailHost: access.webmailHost,
+        counts,
+        hasSignature: Boolean(settings.signatureText),
+        peers: {
+          dop: Boolean(getDevopsWorkbench?.()),
+          gitee: Boolean(getGiteeAdapter?.()),
+        },
+      };
+    }
+    if (view === 'today') {
+      const snap = buildTodaySnapshot(db, { accountId: access.accountId, nowMs: clock() });
+      const policy = policyOf();
+      const focusScan = scanToolItemsEgress({
+        policy,
+        items: snap.focusMessages,
+        extractText: (m) => [m?.subject, m?.from?.name, m?.from?.email, m?.snippet].filter(Boolean).join('\n'),
+        sanitizeItem: cleanMsgSummaryItem,
+        redactItem: redactMsgSummaryItem,
+      });
+      if (!focusScan.allowed) return safetyUnavailableEnvelope();
+      const unreadScan = scanToolItemsEgress({
+        policy,
+        items: snap.todayUnreadMessages ?? [],
+        extractText: (m) => [m?.subject, m?.from?.name, m?.from?.email, m?.snippet].filter(Boolean).join('\n'),
+        sanitizeItem: cleanMsgSummaryItem,
+        redactItem: redactMsgSummaryItem,
+      });
+      if (!unreadScan.allowed) return safetyUnavailableEnvelope();
+      const commitScan = scanToolItemsEgress({
+        policy,
+        items: snap.outstandingCommitments.slice(0, PREVIEW_LIMIT),
+        extractText: (c) => String(c?.title ?? ''),
+        sanitizeItem: (c) => ({
+          id: c.id,
+          title: stripBidiControls(c.title ?? ''),
           deadlineDate: c.deadlineDate,
           reminderTier: c.reminderTier,
           counts: c.counts,
           canComplete: c.canComplete,
-        }));
-        return {
-          ok: true,
-          ...snap,
-          viewCounts: {
-            today:
-              snap.views.today.todos.length
-              + snap.focusMessages.length
-              + snap.views.today.urgentCommitments.length
-              + snap.pendingConfirmations.length,
-            waiting: snap.views.waiting.todos.length + snap.outstandingCommitments.length,
-            following: snap.views.following.todos.length,
-          },
-          outstandingCommitments: topCommitments,
-        };
-      },
-    },
+        }),
+        redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+      });
+      if (!commitScan.allowed) return safetyUnavailableEnvelope();
+      return {
+        ok: true,
+        view,
+        ...snap,
+        focusMessages: focusScan.items,
+        todayUnreadMessages: unreadScan.items,
+        viewCounts: {
+          today:
+            snap.views.today.todos.length
+            + focusScan.items.length
+            + snap.views.today.urgentCommitments.length
+            + snap.pendingConfirmations.length,
+          waiting: snap.views.waiting.todos.length + snap.outstandingCommitments.length,
+          following: snap.views.following.todos.length,
+        },
+        outstandingCommitments: commitScan.items,
+      };
+    }
+    if (view === 'search') {
+      const result = unifiedSearch(db, {
+        accountId: access.accountId,
+        q: typeof args?.q === 'string' ? args.q : '',
+        scope: args?.scope ?? 'all',
+        priority: args?.priority ?? null,
+        direction: args?.direction ?? null,
+        hasAttachment: args?.hasAttachment === true ? true : undefined,
+        unreadOnly: typeof args?.unreadOnly === 'boolean' ? args.unreadOnly : undefined,
+        sender: typeof args?.sender === 'string' ? args.sender : null,
+        confirmedKnowledgeOnly: true,
+        includeBodyExcerpt: false,
+        limit: Math.min(20, Math.max(1, Number(args?.limit) || 10)),
+      });
+      const policy = policyOf();
+      const mailScan = scanToolItemsEgress({
+        policy,
+        items: result.mail ?? [],
+        extractText: (m) => [
+          m?.subject,
+          m?.from?.name,
+          m?.from?.email,
+          m?.snippet,
+          ...(Array.isArray(m?.attachments) ? m.attachments.map((a) => a?.name ?? a?.fileName ?? '') : []),
+        ].filter(Boolean).join('\n'),
+        sanitizeItem: cleanMsgSummaryItem,
+        redactItem: redactMsgSummaryItem,
+      });
+      if (!mailScan.allowed) return safetyUnavailableEnvelope();
+      const todoScan = scanToolItemsEgress({
+        policy,
+        items: result.todos ?? [],
+        extractText: (t) => [t?.title, t?.waitingOn].filter(Boolean).join('\n'),
+        sanitizeItem: (t) => ({ ...t, title: stripBidiControls(t?.title ?? ''), waitingOn: stripBidiControls(t?.waitingOn ?? '') }),
+        redactItem: (t) => ({ ...t, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, waitingOn: '' }),
+      });
+      if (!todoScan.allowed) return safetyUnavailableEnvelope();
+      const knowScan = scanToolItemsEgress({
+        policy,
+        items: result.knowledge ?? [],
+        extractText: (c) => [c?.title, c?.content, c?.summary].filter(Boolean).join('\n'),
+        sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
+        redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, ...(c?.content !== undefined ? { content: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}), ...(c?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}) }),
+      });
+      if (!knowScan.allowed) return safetyUnavailableEnvelope();
+      return {
+        ok: true,
+        view,
+        ...result,
+        mail: mailScan.items,
+        todos: todoScan.items,
+        knowledge: knowScan.items,
+      };
+    }
+    if (view === 'briefing') {
+      let payload;
+      if (args?.sinceHours !== undefined) {
+        const briefing = buildDeterministicBriefing(db, {
+          accountId: access.accountId,
+          sinceHours: args.sinceHours,
+          nowMs: clock(),
+        });
+        payload = { ...briefing, mode: 'window_preview', persistedRunId: null, batchSeq: null };
+      } else {
+        const latest = listBriefings(db, { accountId: access.accountId, limit: 1 })[0] ?? null;
+        if (latest) {
+          const persisted = getBriefingByRunId(db, { accountId: access.accountId, runId: latest.runId });
+          payload = {
+            persistedRunId: latest.runId,
+            reportDate: latest.reportDate,
+            batchSeq: latest.batchSeq,
+            ...persisted,
+          };
+        } else {
+          const briefing = buildDeterministicBriefing(db, {
+            accountId: access.accountId,
+            sinceHours: 24,
+            nowMs: clock(),
+          });
+          payload = { persistedRunId: null, batchSeq: null, ...briefing };
+        }
+      }
+      const policy = policyOf();
+      const actScan = scanToolItemsEgress({
+        policy,
+        items: payload.actions ?? [],
+        extractText: (a) => [a?.title, a?.subject, a?.summary, a?.risk].filter(Boolean).join('\n'),
+        sanitizeItem: (a) => ({
+          ...a,
+          title: stripBidiControls(a?.title ?? ''),
+          ...(a?.summary !== undefined ? { summary: stripBidiControls(a.summary ?? '') } : {}),
+          ...(a?.risk !== undefined ? { risk: stripBidiControls(a.risk ?? '') } : {}),
+        }),
+        redactItem: (a) => ({
+          ...a,
+          title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+          ...(a?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+          ...(a?.risk !== undefined ? { risk: '' } : {}),
+        }),
+      });
+      if (!actScan.allowed) return safetyUnavailableEnvelope();
+      const riskScan = scanToolItemsEgress({
+        policy,
+        items: payload.promotedP2Risks ?? [],
+        extractText: (r) => [r?.title, r?.subject, r?.summary, r?.risk].filter(Boolean).join('\n'),
+        sanitizeItem: (r) => ({ ...r, ...(r?.title !== undefined ? { title: stripBidiControls(r.title ?? '') } : {}), ...(r?.subject !== undefined ? { subject: stripBidiControls(r.subject ?? '') } : {}) }),
+        redactItem: (r) => ({ ...r, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, subject: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+      });
+      if (!riskScan.allowed) return safetyUnavailableEnvelope();
+      const sanitizeGroup = (arr) => scanToolItemsEgress({
+        policy,
+        items: arr ?? [],
+        extractText: (m) => [m?.subject, m?.summary, m?.risk].filter(Boolean).join('\n'),
+        sanitizeItem: (m) => ({
+          ...m,
+          subject: stripBidiControls(m?.subject ?? ''),
+          summary: stripBidiControls(m?.summary ?? ''),
+          risk: stripBidiControls(m?.risk ?? ''),
+        }),
+        redactItem: (m) => ({
+          ...m,
+          subject: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+          summary: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+          risk: '',
+        }),
+      });
+      const g0 = sanitizeGroup(payload.groups?.P0);
+      const g1 = sanitizeGroup(payload.groups?.P1);
+      const g2 = sanitizeGroup(payload.groups?.P2);
+      if (!g0.allowed || !g1.allowed || !g2.allowed) return safetyUnavailableEnvelope();
+      const commitScan = scanToolItemsEgress({
+        policy,
+        items: payload.outstandingCommitments ?? [],
+        extractText: (c) => String(c?.title ?? ''),
+        sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
+        redactItem: (c) => ({ ...c, title: DLP_CONFIRM_REDACTED_PLACEHOLDER }),
+      });
+      if (!commitScan.allowed) return safetyUnavailableEnvelope();
+      return {
+        ok: true,
+        view,
+        ...payload,
+        headline: stripBidiControls(payload.headline ?? ''),
+        actions: actScan.items,
+        promotedP2Risks: riskScan.items,
+        groups: { P0: g0.items, P1: g1.items, P2: g2.items },
+        outstandingCommitments: commitScan.items,
+      };
+    }
+    if (view === 'todos') {
+      const items = listTodos(db, {
+        accountId: access.accountId,
+        status: args?.status ?? 'open',
+        limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
+      });
+      const scan = scanToolItemsEgress({
+        policy: policyOf(),
+        items,
+        extractText: (t) => [t?.title, t?.waitingOn].filter(Boolean).join('\n'),
+        sanitizeItem: (t) => ({ ...t, title: stripBidiControls(t?.title ?? ''), waitingOn: stripBidiControls(t?.waitingOn ?? '') }),
+        redactItem: (t) => ({ ...t, title: DLP_CONFIRM_REDACTED_PLACEHOLDER, waitingOn: '' }),
+      });
+      if (!scan.allowed) return safetyUnavailableEnvelope();
+      return { ok: true, view, items: scan.items };
+    }
+    const cards = listKnowledgeCards(db, {
+      accountId: access.accountId,
+      status: 'confirmed',
+      limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
+    });
+    const cardScan = scanToolItemsEgress({
+      policy: policyOf(),
+      items: cards,
+      extractText: (c) => [c?.title, c?.content, c?.summary].filter(Boolean).join('\n'),
+      sanitizeItem: (c) => ({ ...c, title: stripBidiControls(c?.title ?? '') }),
+      redactItem: (c) => ({
+        ...c,
+        title: DLP_CONFIRM_REDACTED_PLACEHOLDER,
+        ...(c?.content !== undefined ? { content: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+        ...(c?.summary !== undefined ? { summary: DLP_CONFIRM_REDACTED_PLACEHOLDER } : {}),
+      }),
+    });
+    if (!cardScan.allowed) return safetyUnavailableEnvelope();
+    const rules = listPriorityRules(db, access.accountId).map((r) => ({
+      id: r.id,
+      label: r.label,
+      mode: r.mode,
+      targetPriority: r.targetPriority,
+      enabled: r.enabled,
+    }));
+    const result = { ok: true, view, cards: cardScan.items, rules };
+    if (args?.includeTemplates === true) {
+      const allTpl = listAllTemplates(db, access.accountId);
+      result.templates = [...allTpl.builtin, ...allTpl.custom];
+    }
+    return result;
+  }
+
+  const QUERY_VIEWS = ['status', 'today', 'search', 'briefing', 'todos', 'knowledge'];
+
+  const rawDefs = [
     {
-      name: 'forge_mail_search',
+      name: 'forge_mail_query',
       timeoutMs: 15_000,
-      description: 'Search clean mail, todos, and confirmed knowledge (spam excluded). Read-only.',
+      description: 'Read-only XiaoYuan Mail query across views: status, today, search, briefing, todos, or knowledge (spam excluded; zero writes/sends).',
       parameters: {
         type: 'object',
         properties: {
-          q: { type: 'string' },
-          scope: { type: 'string', enum: ['all', 'mail', 'todo', 'knowledge'] },
-          priority: { type: 'string', enum: ['P0', 'P1', 'P2'] },
-          direction: { type: 'string', enum: ['inbound', 'outbound'] },
-          hasAttachment: { type: 'boolean' },
-          unreadOnly: { type: 'boolean' },
-          sender: { type: 'string' },
-          limit: { type: 'integer' },
+          view: { type: 'string', enum: QUERY_VIEWS, description: 'Target view.' },
+          q: { type: 'string', description: 'Query (search).' },
+          scope: { type: 'string', enum: ['all', 'mail', 'todo', 'knowledge'], description: 'Scope (search).' },
+          priority: { type: 'string', enum: ['P0', 'P1', 'P2'], description: 'Priority (search).' },
+          direction: { type: 'string', enum: ['inbound', 'outbound'], description: 'Direction (search).' },
+          hasAttachment: { type: 'boolean', description: 'Has attachment (search).' },
+          unreadOnly: { type: 'boolean', description: 'Unread only (search).' },
+          sender: { type: 'string', description: 'Sender (search).' },
+          sinceHours: { type: 'integer', description: 'Hours 1-168 (briefing).' },
+          status: { type: 'string', enum: ['all', 'open', 'waiting', 'done', 'dismissed'], description: 'Todo status (todos).' },
+          includeTemplates: { type: 'boolean', description: 'Include templates (knowledge).' },
+          limit: { type: 'integer', description: 'Max items 1-50 (search/todos/knowledge).' },
         },
+        required: ['view'],
         additionalProperties: false,
       },
       output: {
         schema: buildToolOutputSchema({
-          q: { type: 'string' },
-          engine: { type: 'string' },
-          mail: { type: 'array' },
-          todos: { type: 'array' },
-          knowledge: { type: 'array' },
-        }, ['q', 'engine', 'mail', 'todos', 'knowledge']),
+          view: { type: 'string', enum: QUERY_VIEWS },
+        }, ['view']),
         render: renderOutput,
-        presentationMeta: (_args, value) => authMetaOf(value) ?? {
-          kind: 'mail-search',
-          q: String(value.q ?? ''),
-          engine: String(value.engine ?? 'like'),
-          mailCount: (value.mail ?? []).length,
-          todoCount: (value.todos ?? []).length,
-          knowledgeCount: (value.knowledge ?? []).length,
-          items: (value.mail ?? []).slice(0, PREVIEW_LIMIT).map((m) => ({
-            id: m.id,
-            folderId: m.folderId,
-            subject: m.subject,
-            sender: m.from?.name || m.from?.email || '',
-            priority: m.priority,
-            receivedAt: m.receivedAt,
-          })),
-          todoItems: (value.todos ?? []).slice(0, PREVIEW_LIMIT).map((t) => ({
-            id: t.id,
-            title: t.title,
-            status: t.status,
-            priority: t.priority,
-            dueDate: t.dueDate,
-            lifecycleBucket: t.lifecycleBucket,
-            waitingOn: t.waitingOn,
-            messageId: t.messageId,
-            messageFolderId: t.messageFolderId,
-          })),
-          knowledgeItems: (value.knowledge ?? []).slice(0, PREVIEW_LIMIT).map((c) => ({
-            id: c.id,
-            title: c.title,
-            kind: c.kind,
-            tags: c.tags,
-          })),
-        },
+        presentationMeta: (args, value) => authMetaOf(value) ?? buildQueryViewMeta(value?.view ?? args?.view ?? 'status', value ?? {}),
       },
       async execute(args) {
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
-        const result = unifiedSearch(db, {
-          accountId: access.accountId,
-          q: typeof args?.q === 'string' ? args.q : '',
-          scope: args?.scope ?? 'all',
-          priority: args?.priority ?? null,
-          direction: args?.direction ?? null,
-          hasAttachment: args?.hasAttachment === true ? true : undefined,
-          unreadOnly: typeof args?.unreadOnly === 'boolean' ? args.unreadOnly : undefined,
-          sender: typeof args?.sender === 'string' ? args.sender : null,
-          confirmedKnowledgeOnly: true,
-          includeBodyExcerpt: false,
-          limit: Math.min(20, Math.max(1, Number(args?.limit) || 10)),
-        });
-        return { ok: true, ...result };
+        return executeQueryView(args, access);
       },
     },
     {
@@ -510,7 +805,7 @@ export function buildMailTools({
       async execute(args, exec) {
         const signal = exec?.signal ?? null;
         throwIfAborted(signal);
-        const access = gateAccess();
+        const access = await gateAccess();
         if (!access.ok) return access.envelope;
         const messageId = typeof args?.messageId === 'string' ? args.messageId.trim() : '';
         if (!messageId) {
@@ -616,7 +911,6 @@ export function buildMailTools({
             ...(egress.code === 'DLP_CONFIRM_REQUIRED' ? {
               messageId,
               folderId: anchorRow.folder_id ?? '',
-              subject: entries[0]?.subject ?? '',
             } : {}),
             message: egress.code === 'DLP_CONFIRM_REQUIRED'
               ? '邮件正文命中敏感内容确认规则，请前往小原邮件工作台确认后再交接分析。'
@@ -668,184 +962,6 @@ export function buildMailTools({
           briefingInsight,
           text: egress.text,
         };
-      },
-    },
-    {
-      name: 'forge_mail_briefing',
-      timeoutMs: 15_000,
-      description: 'Read deterministic daily mail briefing (latest persisted batch if available or live preview, zero LLM calls) plus outstanding commitments.',
-      parameters: {
-        type: 'object',
-        properties: {
-          sinceHours: { type: 'integer', description: 'Hours (1-168, default 24).' },
-        },
-        additionalProperties: false,
-      },
-      output: {
-        schema: buildToolOutputSchema({
-          headline: { type: 'string' },
-          counts: { type: 'object' },
-          actions: { type: 'array' },
-          persistedRunId: NULLABLE_STRING,
-          batchSeq: NULLABLE_INTEGER,
-        }, ['headline', 'counts', 'actions']),
-        render: renderOutput,
-        presentationMeta: (_args, value) => authMetaOf(value) ?? {
-          kind: 'mail-briefing',
-          headline: String(value.headline ?? ''),
-          emptyWindow: value.emptyWindow === true,
-          persistedRunId: value.persistedRunId ? String(value.persistedRunId) : null,
-          reportDate: value.reportDate ? String(value.reportDate) : null,
-          batchSeq: value.batchSeq ? Number(value.batchSeq) : null,
-          counts: value.counts,
-          signals: normalizeBriefingSignals(value.signals),
-          promotedRiskCount: (value.promotedP2Risks ?? []).length,
-          promotedRisks: (value.promotedP2Risks ?? []).slice(0, 2).map((r) => String(r?.title ?? r?.subject ?? '')).filter(Boolean),
-          topActions: (value.actions ?? []).slice(0, PREVIEW_LIMIT).map((a) => ({
-            messageId: a.messageId,
-            folderId: a.folderId,
-            title: a.title,
-            level: a.level,
-            deadline: a.deadlineDisplay?.deadline ?? null,
-            hasConflict: a.deadlineDisplay?.hasConflict === true,
-          })),
-        },
-      },
-      async execute(args) {
-        const access = gateAccess();
-        if (!access.ok) return access.envelope;
-        if (args?.sinceHours !== undefined) {
-          const briefing = buildDeterministicBriefing(db, {
-            accountId: access.accountId,
-            sinceHours: args.sinceHours,
-            nowMs: clock(),
-          });
-          return { ok: true, ...briefing, mode: 'window_preview', persistedRunId: null, batchSeq: null };
-        }
-        const latest = listBriefings(db, { accountId: access.accountId, limit: 1 })[0] ?? null;
-        if (latest) {
-          const persisted = getBriefingByRunId(db, { accountId: access.accountId, runId: latest.runId });
-          return {
-            ok: true,
-            persistedRunId: latest.runId,
-            reportDate: latest.reportDate,
-            batchSeq: latest.batchSeq,
-            ...persisted,
-          };
-        }
-        const briefing = buildDeterministicBriefing(db, {
-          accountId: access.accountId,
-          sinceHours: 24,
-          nowMs: clock(),
-        });
-        return { ok: true, persistedRunId: null, batchSeq: null, ...briefing };
-      },
-    },
-    {
-      name: 'forge_mail_todos',
-      timeoutMs: 15_000,
-      description: 'List mail-linked todos including waiting-bucket fields (read-only; mutate in workbench).',
-      parameters: {
-        type: 'object',
-        properties: {
-          status: { type: 'string', enum: ['all', 'open', 'waiting', 'done', 'dismissed'] },
-          limit: { type: 'integer', description: 'Max items (1-50, default 20).' },
-        },
-        additionalProperties: false,
-      },
-      output: {
-        schema: buildToolOutputSchema({
-          items: { type: 'array' },
-        }, ['items']),
-        render: renderOutput,
-        presentationMeta: (_args, value) => authMetaOf(value) ?? {
-          kind: 'mail-todos',
-          total: (value.items ?? []).length,
-          overdueCount: countOverdueTodos(value.items, clock()),
-          items: (value.items ?? []).slice(0, PREVIEW_LIMIT).map((t) => ({
-            id: t.id,
-            title: t.title,
-            status: t.status,
-            priority: t.priority,
-            dueDate: t.dueDate,
-            lifecycleBucket: t.lifecycleBucket,
-            waitingOn: t.waitingOn,
-            messageId: t.messageId,
-            messageFolderId: t.messageFolderId,
-          })),
-        },
-      },
-      async execute(args) {
-        const access = gateAccess();
-        if (!access.ok) return access.envelope;
-        const items = listTodos(db, {
-          accountId: access.accountId,
-          status: args?.status ?? 'open',
-          limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
-        });
-        return { ok: true, items };
-      },
-    },
-    {
-      name: 'forge_mail_knowledge',
-      timeoutMs: 15_000,
-      description: 'List confirmed knowledge cards, priority rules, and optional office templates (read-only).',
-      parameters: {
-        type: 'object',
-        properties: {
-          limit: { type: 'integer', description: 'Max cards (1-50, default 20).' },
-          includeTemplates: { type: 'boolean', description: 'Include built-in templates.' },
-        },
-        additionalProperties: false,
-      },
-      output: {
-        schema: buildToolOutputSchema({
-          cards: { type: 'array' },
-          rules: { type: 'array' },
-          templates: { type: 'array' },
-        }, ['cards', 'rules']),
-        render: renderOutput,
-        presentationMeta: (_args, value) => authMetaOf(value) ?? {
-          kind: 'mail-knowledge',
-          cardCount: (value.cards ?? []).length,
-          ruleCount: (value.rules ?? []).length,
-          cards: (value.cards ?? []).slice(0, PREVIEW_LIMIT).map((c) => ({
-            id: c.id,
-            title: c.title,
-            kind: c.kind,
-            tags: c.tags,
-          })),
-          ...(Array.isArray(value.templates)
-            ? {
-                templates: value.templates.slice(0, 6).map((tpl) => ({
-                  id: String(tpl.id ?? ''),
-                  name: String(tpl.name ?? ''),
-                })),
-              }
-            : {}),
-        },
-      },
-      async execute(args) {
-        const access = gateAccess();
-        if (!access.ok) return access.envelope;
-        const cards = listKnowledgeCards(db, {
-          accountId: access.accountId,
-          status: 'confirmed',
-          limit: Math.min(50, Math.max(1, Number(args?.limit) || 20)),
-        });
-        const rules = listPriorityRules(db, access.accountId).map((r) => ({
-          id: r.id,
-          label: r.label,
-          mode: r.mode,
-          targetPriority: r.targetPriority,
-          enabled: r.enabled,
-        }));
-        const result = { ok: true, cards, rules };
-        if (args?.includeTemplates === true) {
-          const allTpl = listAllTemplates(db, access.accountId);
-          result.templates = [...allTpl.builtin, ...allTpl.custom];
-        }
-        return result;
       },
     },
   ];

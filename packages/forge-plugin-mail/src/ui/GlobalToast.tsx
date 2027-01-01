@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { IconCheck } from './icons.tsx';
 import { useAnimatedPresence } from './use-animated-presence.ts';
+import { useUndoCountdown } from './use-undo-countdown.ts';
 import type { MailSharedStore } from './types.ts';
 
 export interface GlobalToastProps {
@@ -33,31 +34,17 @@ export function GlobalToast({ store }: GlobalToastProps) {
     && snap.relayBanner.state === 'pending_undo'
     ? snap.relayBanner
     : null;
-  const cancelMs = relayJob?.cancelBefore ? Date.parse(relayJob.cancelBefore) : NaN;
   const totalUndoMs = Math.max(1000, Number(relayJob?.undoWindowMs ?? 4500) || 4500);
-  const isUndoCountdownActive = Boolean(relayJob && Number.isFinite(cancelMs) && now < cancelMs);
+  const handleRelayExpire = React.useCallback(() => {
+    if (!relayJob || refreshedJobRef.current === relayJob.id) return;
+    refreshedJobRef.current = relayJob.id;
+    void store.refreshBootstrap();
+  }, [relayJob, store]);
+  const {
+    isActive: isUndoCountdownActive,
+    remainingMs: relayRemainMs,
+  } = useUndoCountdown(relayJob?.cancelBefore, Boolean(relayJob), { onExpire: handleRelayExpire });
   const toastItem = snap.toastItem ?? null;
-
-  React.useEffect(() => {
-    if (!relayJob || !Number.isFinite(cancelMs)) return undefined;
-    const initNow = Date.now();
-    setNow(initNow);
-    if (initNow >= cancelMs) return undefined;
-    const timer = window.setInterval(() => {
-      const curr = Date.now();
-      setNow(curr);
-      if (curr >= cancelMs) window.clearInterval(timer);
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [relayJob?.id, cancelMs]);
-
-  React.useEffect(() => {
-    if (!relayJob || !Number.isFinite(cancelMs)) return;
-    if (now >= cancelMs && refreshedJobRef.current !== relayJob.id) {
-      refreshedJobRef.current = relayJob.id;
-      void store.refreshBootstrap();
-    }
-  }, [now, cancelMs, relayJob, store]);
 
   React.useEffect(() => {
     if (toastItem?.kind === 'undo' && typeof toastItem.expiresAt === 'number') {
@@ -124,7 +111,7 @@ export function GlobalToast({ store }: GlobalToastProps) {
   if (!presence.mounted) return null;
 
   if (isUndoCountdownActive && relayJob) {
-    const remainMs = Math.max(0, cancelMs - now);
+    const remainMs = relayRemainMs;
     const effectiveTotalMs = Math.max(totalUndoMs, remainMs);
     const remainSec = (remainMs / 1000).toFixed(1);
     const totalSec = (effectiveTotalMs / 1000).toFixed(1);

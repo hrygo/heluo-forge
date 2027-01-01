@@ -6,6 +6,7 @@ import {
   MAX_TEXT_PREVIEW_BYTES,
   RASTER_IMAGE_MIMES,
 } from '../domain/attachment-preview.mjs';
+import { formatByteSize } from './format-utils.ts';
 import { IconDownload, IconExternalLink, IconFolder, IconPaperclip } from './icons.tsx';
 import { useAnimatedPresence } from './use-animated-presence.ts';
 import { useHostTheme } from './use-host-theme.ts';
@@ -688,13 +689,6 @@ function decodeTextWithFallback(buffer: ArrayBuffer): string {
   }
 }
 
-function formatPreviewByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export interface AttachmentLightboxProps {
   store?: MailSharedStore;
   messageId: string;
@@ -1254,7 +1248,7 @@ export function AttachmentLightbox({
 
   if (!presence.mounted || !displayAttachment) return null;
 
-  const sizeLabel = formatPreviewByteSize(displayAttachment.byteSize);
+  const sizeLabel = formatByteSize(displayAttachment.byteSize);
 
   const nativeAvailable = supportsNativeFileActions || displayAttachment.cache?.nativeActionsAvailable === true;
 
@@ -1355,7 +1349,7 @@ export function AttachmentLightbox({
     ))
     : [];
   const archiveTotalBytes = archiveEligible.reduce((sum, att) => sum + (Number.isFinite(Number(att.byteSize)) ? Number(att.byteSize) : 0), 0);
-  const archiveTotalLabel = formatPreviewByteSize(archiveTotalBytes);
+  const archiveTotalLabel = formatByteSize(archiveTotalBytes);
   const archiveExceedsCap = archiveEligible.length > 50 || archiveTotalBytes > 100 * 1024 * 1024;
   const isOfficeDoc = docPreview?.kind === 'docx' || docPreview?.kind === 'xlsx' || docPreview?.kind === 'pptx';
 
@@ -1526,7 +1520,7 @@ export function AttachmentLightbox({
               <div className="fmail-office-readonly-bar" data-testid="fmail-office-readonly-bar">
                 <span className="fmail-badge" data-tone="ok">高保真只读预览 · 宏已禁用</span>
                 <span className="fmail-wb-item-meta">
-                  {isLegacyOffice ? '已通过宿主文档引擎只读渲染' : '已按高保真版式渲染'}{sizeLabel ? ` · ${sizeLabel}` : ''}
+                  {isLegacyOffice ? '已通过本机文档引擎只读渲染' : '已按高保真版式渲染'}{sizeLabel ? ` · ${sizeLabel}` : ''}
                 </span>
               </div>
             ) : isOfficeDoc ? (

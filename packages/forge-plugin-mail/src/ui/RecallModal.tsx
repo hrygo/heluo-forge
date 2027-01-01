@@ -359,7 +359,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
             disabled={submitting}
             onClick={onClose}
           >
-            {isTerminal ? '关闭' : hasPendingApproval ? '暂不处理（关闭）' : '取消撤回（默认）'}
+            {isTerminal ? '关闭' : hasPendingApproval ? '暂不处理（关闭）' : '取消撤回'}
           </button>
           {hasPendingApproval ? (
             <button

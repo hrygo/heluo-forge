@@ -174,8 +174,20 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.fmail-topbar-left .fmail-workspace-tabs {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fmail-topbar-left .fmail-title-brand {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .fmail-topbar-right {
@@ -222,7 +234,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 
 .fmail-list-col {
   position: relative;
-  width: clamp(336px, 31cqi, 368px);
+  width: clamp(276px, 26cqi, 328px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -320,7 +332,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
 }
 
-.fmail-root .fmail-filter-trigger:active:not(:disabled) {
+.fmail-root .fmail-filter-pill:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -637,8 +649,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
 }
 
 @container fmail-root (max-width: 720px) {
-  .fmail-root {
-    padding: 10px 12px;
+  .fmail-main-grid {
     gap: 8px;
   }
   .fmail-topbar {
@@ -1809,7 +1820,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   transition: background-color 100ms var(--fmail-ease), border-color 100ms var(--fmail-ease), color 100ms var(--fmail-ease), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
 }
 
-.fmail-root .fmail-filter-trigger:active:not(:disabled) {
+.fmail-root .fmail-filter-pill:active:not(:disabled) {
   transform: scale(0.98);
 }
 
@@ -2424,7 +2435,7 @@ html[data-windows-titlebar]:not([data-fullscreen]) .fmail-topbar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--fmail-accent-fg);
+  color: var(--dsw-alias-state-business-primary);
   margin-right: 4px;
 }
 

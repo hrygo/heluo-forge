@@ -545,6 +545,7 @@ test('CODEOWNERS explicitly protects both resident-context budget and baseline f
 
 test('evaluatePolicy supports promoting already-baselined disabled packages across deploy/build.json with strict ratchets and ceilings', () => {
   const cfg = baseEnforcedConfig({
+    approvedEnablements: ['pkg-b'],
     profiles: {
       office: { maxTokens: 1000, repoStaticSkillsMaxTokens: 100, fetchedUpstreamSkillsMaxTokens: 50 },
       dev: { maxTokens: 1000, repoStaticSkillsMaxTokens: 100, fetchedUpstreamSkillsMaxTokens: 50 },
@@ -711,4 +712,98 @@ test('evaluatePolicy supports promoting already-baselined disabled packages acro
   });
   assert.equal(unbaselinedRes.exitCode, 1);
   assert.ok(unbaselinedRes.policyViolations.some((v) => v.includes('profiles.office.staticTotalTokens: delta +50 exceeds allowedDelta +0')));
+
+  // EGM-B08 Negative 5: promoting pkg-b WITHOUT approvedEnablements is rejected in enforced mode.
+  const unapprovedRes = evaluatePolicy({
+    config: baseEnforcedConfig({
+      profiles: cfg.profiles,
+      packageBudgets: cfg.packageBudgets,
+    }),
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 60, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+        dev: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-b']),
+      dev: new Set(['pkg-a', 'pkg-b']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(unapprovedRes.exitCode, 1);
+
+  // EGM-B08 Negative 6: frozen window (nowMs > deadline) rejects even approvedEnablements growth.
+  const frozenRes = evaluatePolicy({
+    config: baseEnforcedConfig({
+      approvedEnablements: ['pkg-b'],
+      profiles: cfg.profiles,
+      packageBudgets: cfg.packageBudgets,
+    }),
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 100, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 30, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 60, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+        dev: { toolsTokens: 300, repoStaticSkillsTokens: 90, staticTotalTokens: 390 },
+      },
+    },
+    nowMs: DEADLINE_MS + 1000,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-b']),
+      dev: new Set(['pkg-a', 'pkg-b']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(frozenRes.exitCode, 1);
+  assert.equal(frozenRes.frozen, true);
+
+  // EGM-B08 Negative 7: token laundering (shrinking pkg-a to add unapproved pkg-new / repoStatic skill) is blocked.
+  const launderRes = evaluatePolicy({
+    config: baseEnforcedConfig({
+      profiles: cfg.profiles,
+      packageBudgets: { 'pkg-a': 400, 'pkg-b': 400, 'pkg-new': 400 },
+    }),
+    baseline,
+    current: {
+      toolPackages: {
+        'pkg-a': { totalTokens: 20, items: [] },
+        'pkg-b': { totalTokens: 200, items: [] },
+        'pkg-new': { totalTokens: 50, items: [] },
+      },
+      skillBundles: {
+        'pkg-a': { sourceType: 'repoStatic', totalTokens: 10, items: [] },
+        'pkg-b': { sourceType: 'repoStatic', totalTokens: 80, items: [] },
+        'pkg-new': { sourceType: 'repoStatic', totalTokens: 15, items: [] },
+      },
+      profiles: {
+        office: { toolsTokens: 70, repoStaticSkillsTokens: 25, staticTotalTokens: 95 },
+        dev: { toolsTokens: 70, repoStaticSkillsTokens: 25, staticTotalTokens: 95 },
+      },
+    },
+    nowMs: DEADLINE_MS,
+    enabledPackagesByProfile: {
+      office: new Set(['pkg-a', 'pkg-new']),
+      dev: new Set(['pkg-a', 'pkg-new']),
+    },
+    baselineEnabledPackagesByProfile,
+  });
+  assert.equal(launderRes.exitCode, 1);
 });

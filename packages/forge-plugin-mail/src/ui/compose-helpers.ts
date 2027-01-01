@@ -1,6 +1,7 @@
 /**
  * Pure browser-safe helpers & Zy-Mail-aligned content presets for V3-08 Compose.
  */
+import { formatByteSize } from './format-utils.ts';
 import type { MailTemplateItem } from './types.ts';
 
 export const SUBJECT_QUICK_TAGS: readonly string[] = [
@@ -55,7 +56,7 @@ export const COMPOSE_SHORTCUTS: ReadonlyArray<{ keys: string; desc: string }> = 
 ];
 
 export const MAX_COMPOSE_ATTACHMENTS = 20;
-export const MAX_COMPOSE_ATTACHMENT_BYTES = 26 * 1024 * 1024;
+export const MAX_COMPOSE_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export const TEMPLATE_CATEGORY_LABELS: Record<string, string> = {
   all: '全部',
@@ -74,10 +75,7 @@ export const FALLBACK_BUILTIN_TEMPLATES: MailTemplateItem[] = [
 ];
 
 export function formatAttachmentSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatByteSize(bytes, { zeroLabel: '0 B' });
 }
 
 export function attachmentFileKind(fileName: string): 'image' | 'archive' | 'doc' {

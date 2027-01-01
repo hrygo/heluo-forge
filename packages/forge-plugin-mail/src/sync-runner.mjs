@@ -66,13 +66,36 @@ export function createSyncRunner({
           : fetchedFolders;
       }
 
+      // Sync inbox first so cold-start users see primary mail immediately even if secondary folders fail.
+      const orderedFolders = [...targetFolders].sort((a, b) => {
+        const aInbox = a.role === 'inbox' ? 0 : 1;
+        const bInbox = b.role === 'inbox' ? 0 : 1;
+        return aInbox - bInbox;
+      });
       const syncedMessages = [];
-      for (const folder of targetFolders) {
-        const msgRes = await transport.syncMessages({
-          accountId,
-          folderId: folder.id,
-          cursor: isPagingSingleFolder ? normalizedCursor : null,
-        });
+      const folderErrors = [];
+      for (const folder of orderedFolders) {
+        let msgRes;
+        try {
+          msgRes = await transport.syncMessages({
+            accountId,
+            folderId: folder.id,
+            cursor: isPagingSingleFolder ? normalizedCursor : null,
+          });
+        } catch (err) {
+          if (
+            isPagingSingleFolder
+            || Boolean(folderId)
+            || err?.code === 'SESSION_EXPIRED'
+            || err?.code === 'AUTH_ACCOUNT_MISMATCH'
+            || err?.code === 'MAIL_NOT_BOUND'
+            || err?.code === 'IAM_DENIED'
+          ) {
+            throw err;
+          }
+          folderErrors.push({ folderId: String(folder.id), code: typeof err?.code === 'string' ? err.code : 'TRANSPORT_UNAVAILABLE' });
+          continue;
+        }
         const items = Array.isArray(msgRes?.items) ? msgRes.items : [];
         for (const msg of items) {
           syncedMessages.push({ folder, msg });
@@ -82,6 +105,33 @@ export function createSyncRunner({
           folderTotalById.set(String(folder.id), Math.trunc(msgRes.total));
         }
       }
+
+      // Pre-classify and run synchronous parse5 HTML sanitization OUTSIDE the SQLite write transaction.
+      let webmailOrigin = '';
+      try {
+        const rawUrl = getMailConfig?.()?.webmailUrl;
+        if (rawUrl) webmailOrigin = new URL(rawUrl).origin;
+      } catch {
+        webmailOrigin = '';
+      }
+      const preparedMessages = syncedMessages.map(({ folder, msg }) => {
+        const spam = classifySpamState({
+          folderRole: folder.role ?? 'unknown',
+          serverSpamState: msg.serverSpamState ?? null,
+          supportsFolderRole: transport.capabilities.supportsFolderRole === true,
+        });
+        const attachmentsArr = Array.isArray(msg.attachments) ? msg.attachments : [];
+        const incomingBodyText = typeof msg.bodyText === 'string' && msg.bodyText !== '' ? msg.bodyText : null;
+        const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
+          ? sanitizeEmailHtml(msg.bodyHtml, {
+            mode: spam.spamState === 'clean' ? 'rich' : 'strict',
+            spamLocked: spam.spamState === 'spam',
+            attachments: attachmentsArr,
+            webmailOrigin,
+          })
+          : null;
+        return { folder, msg, spam, attachmentsArr, incomingBodyText, sanitizedHtml };
+      });
 
       const syncedCleanAttachments = [];
       const syncedCleanMessageIds = [];
@@ -221,7 +271,7 @@ export function createSyncRunner({
 
         let addedCount = 0;
         let updatedCount = 0;
-        for (const { folder, msg } of syncedMessages) {
+        for (const { folder, msg, spam, attachmentsArr, incomingBodyText, sanitizedHtml } of preparedMessages) {
           const existing = db.prepare(
             'SELECT message_id, ingest_seq, body_text, body_html_sanitized, remote_deleted_at FROM mail_message WHERE account_id = ? AND server_mid = ?',
           ).get(accountId, String(msg.serverMid));
@@ -229,28 +279,6 @@ export function createSyncRunner({
           else addedCount += 1;
           const messageId = existing?.message_id ?? `msg_${randomUUID()}`;
           const ingestSeq = existing ? Number(existing.ingest_seq) : (nextSeq += 1);
-          const spam = classifySpamState({
-            folderRole: folder.role ?? 'unknown',
-            serverSpamState: msg.serverSpamState ?? null,
-            supportsFolderRole: transport.capabilities.supportsFolderRole === true,
-          });
-          const attachmentsArr = Array.isArray(msg.attachments) ? msg.attachments : [];
-          let webmailOrigin = '';
-          try {
-            const rawUrl = getMailConfig?.()?.webmailUrl;
-            if (rawUrl) webmailOrigin = new URL(rawUrl).origin;
-          } catch {
-            webmailOrigin = '';
-          }
-          const incomingBodyText = typeof msg.bodyText === 'string' && msg.bodyText !== '' ? msg.bodyText : null;
-          const sanitizedHtml = typeof msg.bodyHtml === 'string' && msg.bodyHtml !== ''
-            ? sanitizeEmailHtml(msg.bodyHtml, {
-              mode: spam.spamState === 'clean' ? 'rich' : 'strict',
-              spamLocked: spam.spamState === 'spam',
-              attachments: attachmentsArr,
-              webmailOrigin,
-            })
-            : null;
           const hasAttachment = msg.hasAttachment || attachmentsArr.length > 0 ? 1 : 0;
           upsertMsg.run(
             accountId,
@@ -364,6 +392,7 @@ export function createSyncRunner({
           updatedCount,
           nextCursor: folderId ? (folderCursorById.get(String(folderId)) ?? null) : null,
           updatedAt: nowIso,
+          ...(folderErrors.length > 0 ? { partialErrors: folderErrors } : {}),
         };
       });
       if (attachmentStore && syncedCleanAttachments.length > 0) {

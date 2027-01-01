@@ -165,7 +165,6 @@ function formatFailedCode(errorCode: unknown): string {
 export function MailActionCardBody({
   proposal,
   decision,
-  summary,
   fallback,
   Folded,
   act,
@@ -268,8 +267,10 @@ export function MailActionCardBody({
             {isSettledCreated ? <IconCheckCircle size={15} /> : <IconListPlus size={15} />}
           </span>
           <div className="fmail-action-card-summary">
-            {summary ?? <strong className="fmail-chat-card-title">{proposal.title}</strong>}
-            {!summary && proposal.brief ? (
+            <strong className="fmail-chat-card-title" data-testid="fmail-action-card-persisted-title">
+              {details.title}
+            </strong>
+            {proposal.brief ? (
               Folded ? <Folded text={proposal.brief} /> : <p className="fmail-chat-card-meta">{proposal.brief}</p>
             ) : null}
           </div>
@@ -340,7 +341,7 @@ export function MailActionCardBody({
           <div className="fmail-action-card-footer">
             <p className="fmail-action-card-guard">
               <IconShieldCheck size={12} />
-              <span>已通过企业身份与正常邮件校验 · 仅写本地待办，不触发发信</span>
+              <span>点击确认后将校验企业身份与关联邮件 · 仅写本地待办，不触发发信</span>
             </p>
             <div className="fmail-action-card-actions">
               <button

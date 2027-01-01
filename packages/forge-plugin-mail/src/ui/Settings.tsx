@@ -1,5 +1,7 @@
 import * as React from 'react';
+import { StatusPill } from '@heluo/forge-ui/patterns';
 import { BriefingScheduleCard } from './BriefingScheduleCard.tsx';
+import { formatByteSize } from './format-utils.ts';
 import { IconActivity, IconAlertTriangle, IconFolder, IconKeyboard, IconMail, IconShieldCheck, IconSliders, IconUsers } from './icons.tsx';
 import { readMailPanelReadonlyShortcuts, readMailShortcutCatalog } from './native-shortcuts.ts';
 import {
@@ -48,11 +50,14 @@ const AUTO_DOWNLOAD_PRESETS: Array<{ label: string; bytes: number }> = [
 ];
 
 function formatStorageBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  return formatByteSize(bytes, { zeroLabel: '0 B', alwaysOneDecimalKb: true, includeGb: true });
+}
+
+function mapStatusPillTone(tone: string): 'neutral' | 'success' | 'warn' | 'danger' {
+  if (tone === 'ok') return 'success';
+  if (tone === 'warn') return 'warn';
+  if (tone === 'error') return 'danger';
+  return 'neutral';
 }
 
 function settingsDirty(current: MailSettings, saved: MailSettings | null): boolean {
@@ -659,7 +664,7 @@ export function Settings({ store }: SettingsProps) {
             <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
             {legacyGuideOpen ? (
               <span className="fmail-settings-hint">
-                步骤：打开宿主「设置 → 扩展与插件」，找到旧版外部邮件扩展并切换为停用，然后点击右侧「重新检测」。
+                步骤：打开小原 Work「设置 → 扩展与插件」，找到旧版外部邮件扩展并切换为停用，然后点击右侧「重新检测」。
               </span>
             ) : null}
           </div>
@@ -682,10 +687,15 @@ export function Settings({ store }: SettingsProps) {
       <section className="fmail-settings-card" aria-label="邮箱连接">
         <div className="fmail-settings-card-head">
           <h3 className="fmail-settings-card-title"><IconMail size={15} /><span>邮箱连接</span></h3>
-          <span className="fmail-status-pill" data-tone={pill.tone}>
-            <span className="fmail-status-dot" aria-hidden="true" />
-            {pill.label}
-          </span>
+          <StatusPill
+            tone={mapStatusPillTone(pill.tone)}
+            label={(
+              <>
+                <span className="fmail-status-dot" aria-hidden="true" />
+                {pill.label}
+              </>
+            )}
+          />
         </div>
         <div className="fmail-settings-row">
           <div className="fmail-settings-meta">
@@ -830,7 +840,7 @@ export function Settings({ store }: SettingsProps) {
                   <span className="fmail-settings-label">企业通讯录</span>
                   <span className="fmail-settings-hint">当前环境暂未接入企业通讯录，仅基于最近协作邮件联想。</span>
                 </div>
-                <span className="fmail-status-pill" data-tone="idle">未启用</span>
+                <StatusPill tone="neutral" label="未启用" />
               </div>
             )}
 
@@ -1230,12 +1240,13 @@ export function Settings({ store }: SettingsProps) {
                       ) : hasQuota ? (
                         <span className="fmail-settings-hint">
                           已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}
-                          {protectedSuffix}。超出配额会自动清理最久未访问的文件，活跃草稿引用与孤立备份目录会保留不受影响。
+                          {protectedSuffix}。超出配额会自动清理最久未访问的文件，草稿引用及云端已删邮件的本地保留附件不受影响。
                         </span>
                       ) : (
                         <span className="fmail-settings-hint">
-                          已缓存 {cacheStats?.readyCount ?? 0} 个附件，共占用 {formatStorageBytes(usedBytes)}（不限配额）
-                          {protectedSuffix}。可在需要释放空间时手动清理，活跃草稿引用与孤立备份目录会保留不受影响。
+                          {cacheStats?.diskLow
+                            ? `本机剩余磁盘空间不足 2 GB，已自动暂停后台静默缓存；手动点击附件仍可按需下载。已缓存 ${cacheStats?.readyCount ?? 0} 个附件，共占用 ${formatStorageBytes(usedBytes)}${protectedSuffix}。`
+                            : `已缓存 ${cacheStats?.readyCount ?? 0} 个附件，共占用 ${formatStorageBytes(usedBytes)}（不限配额）${protectedSuffix}。可在需要释放空间时手动清理，草稿引用及云端已删邮件的本地保留附件不受影响。`}
                         </span>
                       )}
                     </div>
@@ -1313,13 +1324,15 @@ export function Settings({ store }: SettingsProps) {
                   ) : (
                     <div
                       className="fmail-cache-meter"
-                      data-tone="ok"
+                      data-tone={cacheStats?.diskLow ? 'danger' : 'ok'}
                       data-unlimited="true"
                       data-testid="fmail-settings-cache-meter"
-                      aria-label={`本地附件占用 ${formatStorageBytes(usedBytes)}（不限配额）`}
+                      aria-label={cacheStats?.diskLow ? `磁盘空间不足，已暂停后台静默缓存（已占用 ${formatStorageBytes(usedBytes)}）` : `本地附件占用 ${formatStorageBytes(usedBytes)}（不限配额）`}
                     >
                       <span className="fmail-cache-label">
-                        {formatStorageBytes(usedBytes)} · 不限配额
+                        {cacheStats?.diskLow
+                          ? `${formatStorageBytes(usedBytes)} · 磁盘空间不足，已暂停后台缓存`
+                          : `${formatStorageBytes(usedBytes)} · 不限配额`}
                       </span>
                     </div>
                   )}
@@ -1339,7 +1352,7 @@ export function Settings({ store }: SettingsProps) {
           <div className="fmail-settings-card-head">
             <div className="fmail-settings-label-col">
               <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>规则与模板管理</span></h3>
-              <span className="fmail-settings-hint">优先级分诊规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
+              <span className="fmail-settings-hint">优先级分类规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
             </div>
             <button
               type="button"
@@ -1374,7 +1387,7 @@ export function Settings({ store }: SettingsProps) {
                 <span className="fmail-settings-label">工作区名称</span>
                 <span className="fmail-settings-hint">可在左侧栏自由改名，系统不会强行覆盖你的名称</span>
               </div>
-              <div className="fmail-ws-settings-value">{mailWorkspace?.title || '小原邮件WS'}</div>
+              <div className="fmail-ws-settings-value">{mailWorkspace?.title || '小原邮件工作区'}</div>
             </div>
             <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
@@ -1398,7 +1411,7 @@ export function Settings({ store }: SettingsProps) {
                   <button
                     type="button"
                     className="fmail-btn fmail-btn-compact"
-                    disabled={workspaceBusy || (mailWorkspace?.status !== 'ready' && !(connected && (!mailWorkspace || mailWorkspace.status === 'uninitialized')))}
+                    disabled={workspaceBusy || !connected || (mailWorkspace?.status !== 'ready' && (!mailWorkspace || mailWorkspace.status !== 'uninitialized'))}
                     data-testid="fmail-ws-change-dir-btn"
                     onClick={() => void handleChangeWorkspaceDir()}
                   >
@@ -1430,7 +1443,7 @@ export function Settings({ store }: SettingsProps) {
             <div className="fmail-ws-recovery-card" role="status" data-testid="fmail-ws-recovery-card">
               <div className="fmail-ws-recovery-text">
                 <IconAlertTriangle size={14} />
-                <span>未检测到绑定的默认工作区「{mailWorkspace.title || '小原邮件WS'}」（可能已被你从侧栏移除），历史邮件不受影响。</span>
+                <span>未检测到绑定的默认工作区「{mailWorkspace.title || '小原邮件工作区'}」（可能已被你从侧栏移除），历史邮件不受影响。</span>
               </div>
               <button
                 type="button"
@@ -1440,7 +1453,7 @@ export function Settings({ store }: SettingsProps) {
                 data-testid="fmail-ws-recreate-btn"
                 onClick={() => void handleRecreateWorkspace()}
               >
-                {workspaceBusy ? '正在恢复…' : '重新创建并绑定小原邮件WS'}
+                {workspaceBusy ? '正在恢复…' : '重新创建并绑定小原邮件工作区'}
               </button>
             </div>
           ) : null}
@@ -1480,7 +1493,7 @@ export function Settings({ store }: SettingsProps) {
           ))}
         </div>
         <span className="fmail-settings-hint">
-          上方快捷键已纳入宿主统一管理并可按设备改键，保留全局 {formatShortcutKeysForPlatform('⌘K')} 与 {formatShortcutKeysForPlatform('⌘B')} 不被覆盖。
+          上方快捷键已纳入小原 Work 统一管理并可按设备改键，保留全局 {formatShortcutKeysForPlatform('⌘K')} 与 {formatShortcutKeysForPlatform('⌘B')} 不被覆盖。
         </span>
         <div className="fmail-shortcut-subhead">邮件面板内快捷键（只读，不参与全局改键）</div>
         <div className="fmail-shortcut-catalog" data-testid="fmail-settings-panel-shortcuts">

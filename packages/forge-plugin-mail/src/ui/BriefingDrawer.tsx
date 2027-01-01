@@ -660,8 +660,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             <>
               <p className="fmail-wb-item-meta">
                 {selectedRunId === 'live'
-                  ? '实时窗口仅按时间范围即时预览，不推进归档游标；点击「生成新一期晨报」才会按增量游标落档。'
-                  : '归档批次按增量游标记录新增邮件快照，避免重复统计。'}
+                  ? '实时窗口仅按时间范围即时预览，不推进归档进度；点击「生成新一期晨报」才会按同步进度落档。'
+                  : '归档批次按同步进度记录新增邮件快照，避免重复统计。'}
               </p>
 
               {selectedRunId === 'live' ? (

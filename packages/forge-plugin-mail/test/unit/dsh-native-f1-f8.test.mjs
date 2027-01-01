@@ -243,22 +243,34 @@ test('F1 Client: EventSource /api/forge-iam/events wipes state, aborts in-flight
   assert.equal(mailStore.getSnapshot().iamDenied, true);
   assert.equal(mailStore.getSnapshot().quickOverlayOpen, false);
 
-  // Bounded reconnect stops after 4 consecutive failures.
-  for (let i = 0; i < 5; i += 1) {
+  // EGM-B06: IAM SSE continues reconnecting with capped 60s backoff instead of permanently dying after 4 errors.
+  const retryDelays = [];
+  for (let i = 0; i < 6; i += 1) {
     const src = openedSources[openedSources.length - 1];
     src.onerror?.();
     const pending = timers.find((t) => !t.cleared);
-    if (pending) {
-      pending.cleared = true;
-      pending.fn();
-    }
+    assert.ok(pending, `retry timer must be scheduled on failure ${i + 1}`);
+    retryDelays.push(pending.ms);
+    pending.cleared = true;
+    pending.fn();
   }
-  assert.equal(openedSources.length, 5, '1 initial stream + 4 bounded retries');
+  assert.equal(openedSources.length, 7, '1 initial stream + continuous capped retries');
+  assert.ok(retryDelays[4] >= 60_000 && retryDelays[4] <= 61_000, `5th retry delay should cap around 60s, got ${retryDelays[4]}`);
+  assert.ok(retryDelays[5] >= 60_000 && retryDelays[5] <= 61_000, `6th retry delay should remain capped around 60s, got ${retryDelays[5]}`);
+
+  // After outage recovery, IAM sign-out still clears the screen immediately.
+  const recoveredSrc = openedSources[openedSources.length - 1];
+  recoveredSrc.onmessage({ data: JSON.stringify({ state: 'ready', signedIn: true, principal: 'iss:emp-1' }) });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(mailStore.getSnapshot().iamDenied, false);
+  recoveredSrc.onmessage({ data: JSON.stringify({ state: 'signed-out', signedIn: false }) });
+  assert.equal(mailStore.getSnapshot().iamDenied, true);
+
   teardownFn?.();
   assert.equal(openedSources[openedSources.length - 1].closed, true);
 });
 
-test('F3: all 7 tools reject invalid args before gate, propagate exec.signal, declare safe concurrency, and match output schemas', async () => {
+test('F3: consolidated mail tools reject invalid args before gate, propagate exec.signal, declare safe concurrency, and match output schemas', async () => {
   const db = openMailDatabase(':memory:');
   try {
     ensureAccountBinding(db, {
@@ -315,7 +327,7 @@ test('F3: all 7 tools reject invalid args before gate, propagate exec.signal, de
       if (t.name === 'forge_mail_read_context') {
         assert.equal(t.isConcurrencySafe({ messageId: 'm_abort' }), false);
       } else {
-        assert.equal(t.isConcurrencySafe({}), true);
+        assert.equal(t.isConcurrencySafe({ view: 'status' }), true);
       }
     }
     assert.equal(gateCalls, 0, 'invalid args must fail before resolveIdentity/gateAccess runs');
@@ -329,21 +341,22 @@ test('F3: all 7 tools reject invalid args before gate, propagate exec.signal, de
     assert.equal(transportAborted, true, 'exec.signal must propagate down to transport.readMessage');
 
     // Every tool's real success output passes its declared concrete output.schema.
-    const validArgsByName = {
-      forge_mail_status: {},
-      forge_mail_today: {},
-      forge_mail_search: { q: '慢正文' },
-      forge_mail_briefing: {},
-      forge_mail_todos: {},
-      forge_mail_knowledge: {},
-    };
-    for (const t of tools) {
-      if (!(t.name in validArgsByName)) continue;
-      const out = await t.execute(validArgsByName[t.name]);
-      assert.deepEqual(validateJsonSchemaValue(t.output.schema, out, ''), [], `${t.name} output must satisfy schema`);
+    const validArgsByTool = [
+      { name: 'forge_mail_query', args: { view: 'status' } },
+      { name: 'forge_mail_query', args: { view: 'today' } },
+      { name: 'forge_mail_query', args: { view: 'search', q: '慢正文' } },
+      { name: 'forge_mail_query', args: { view: 'briefing' } },
+      { name: 'forge_mail_query', args: { view: 'todos' } },
+      { name: 'forge_mail_query', args: { view: 'knowledge' } },
+    ];
+    for (const entry of validArgsByTool) {
+      const t = tools.find((item) => item.name === entry.name);
+      assert.ok(t, `missing tool ${entry.name}`);
+      const out = await t.execute(entry.args);
+      assert.deepEqual(validateJsonSchemaValue(t.output.schema, out, ''), [], `${entry.name}(${entry.args.view}) output must satisfy schema`);
       // Lossless JSON invariant matching DSH 0.4.0-rc.2 dsh-tools: no undefined values anywhere in output.
       const assertNoUndefined = (val, p = 'root') => {
-        assert.notEqual(val, undefined, `${t.name} output ${p} must not be undefined`);
+        assert.notEqual(val, undefined, `${entry.name}(${entry.args.view}) output ${p} must not be undefined`);
         if (val && typeof val === 'object') {
           if (Array.isArray(val)) val.forEach((v, i) => assertNoUndefined(v, `${p}[${i}]`));
           else Object.keys(val).forEach((k) => assertNoUndefined(val[k], `${p}.${k}`));
@@ -387,7 +400,7 @@ test('F5: tools and skill unregister dynamically when zymail appears and re-regi
   };
   const mounted = apply(ctx, { dbPath: ':memory:', mail: MAIL_CFG, transport: createFakeTransport() });
   try {
-    assert.equal(activeTools.size, 7);
+    assert.equal(activeTools.size, 2);
     assert.equal(skillActive, true);
     const zymailCb = injects.get('zymail');
     assert.equal(typeof zymailCb, 'function');
@@ -400,7 +413,7 @@ test('F5: tools and skill unregister dynamically when zymail appears and re-regi
 
     // Legacy zymail leaves at runtime (HMR disable).
     for (const fn of zymailDisposers.splice(0)) fn();
-    assert.equal(activeTools.size, 7);
+    assert.equal(activeTools.size, 2);
     assert.equal(skillActive, true);
     assert.equal(skillRegistrations, 2);
   } finally {

@@ -15,7 +15,7 @@
  *   and native file actions so no remote Coremail method is exposed; `attachmentStore`,
  *   `bodyPrefetcher`, and `sendCoordinator` enforce their own `isConnected` gates directly.
  */
-import { resolveLiveIamAccount } from '../identity.mjs';
+import { resolveIamIdentity } from '../identity.mjs';
 import { hasActiveLocalBinding } from '../store/sqlite.mjs';
 
 const LOCAL_READ_ONLY_GET_EXACT = new Set([
@@ -23,6 +23,7 @@ const LOCAL_READ_ONLY_GET_EXACT = new Set([
   '/messages',
   '/search',
   '/workspace',
+  '/attachments/cache/stats',
 ]);
 
 const LOCAL_READ_ONLY_GET_PATTERNS = [
@@ -32,11 +33,15 @@ const LOCAL_READ_ONLY_GET_PATTERNS = [
   /^\/messages\/[^/]+\/attachments\/[^/]+\/(?:preview|download)$/u,
   /^\/messages\/[^/]+\/briefing-insight$/u,
   /^\/messages\/[^/]+\/entities$/u,
+  /^\/resources\/messages\/[^/]+$/u,
+  /^\/resources\/messages\/[^/]+\/thread$/u,
+  /^\/resources\/messages\/[^/]+\/attachments$/u,
 ];
 
 const LOCAL_READ_ONLY_POST_PATTERNS = [
   /^\/messages\/[^/]+\/attachments\/[^/]+\/(?:open|reveal|save-as)$/u,
   /^\/messages\/[^/]+\/attachments\/archive$/u,
+  /^\/workspace\/open-directory$/u,
 ];
 
 export function isLocalReadOnlyRoute(method, pathname) {
@@ -61,10 +66,10 @@ export function isLocalReadOnlyEligible(db, identity, auth, { mismatchBlocked = 
   });
 }
 
-export function hasOfflineLocalBinding({ db, getIam, getMailConfig, clock }) {
+export async function hasOfflineLocalBinding({ db, getIam, getMailConfig, clock }) {
   try {
-    const live = resolveLiveIamAccount({ iam: getIam?.(), mailConfig: getMailConfig?.(), clock });
-    if (!live) return false;
+    const live = await resolveIamIdentity({ getIam, getMailConfig, clock });
+    if (!live?.ok) return false;
     return hasActiveLocalBinding(db, {
       accountId: live.accountId,
       employeeScope: live.employeeScope,

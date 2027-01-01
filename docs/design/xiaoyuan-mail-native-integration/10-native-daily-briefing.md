@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`，已修复跨邮件关联与 `{P0,P1,P2}` 分组渲染 `#1430`）、读信页研判卡（`Reader.tsx`）、只读工具 `forge_mail_briefing` 与原生定时调度（`mail_daily_schedule`，SQLite v12）均已完成离线实现与隔离验证；`040J-Q2` 已由项目负责人确认（2027-01-01，共用员工既有受管模型配额，不单独划定额度）；仓库已切换至 `0.4.0-rc.2` 基线（`alpha` 分支），真实桌面宿主与企业环境实机验收待完成。 |
+| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`）、读信页研判卡（`Reader.tsx`）、只读工具 `forge_mail_query(view="briefing")`（兼容识别历史 `forge_mail_briefing` 定时任务）与原生定时调度（`mail_daily_schedule`，`disconnect` 时先删任务再清库）均已完成离线实现；`040J-Q2` 已确认（共用员工既有受管模型配额，不单独划定额度）；正式 `vX.Y.Z` 发版前仍须完成真实桌面宿主与企业环境实机回归。 |
 | 模块状态 | 确定性晨报、多批持久化、跨信关联渲染、读信研判卡与定时调度离线验收通过（企业实机与真实桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`），以及 `@heluo/forge-plugin-mail` 的 `src/domain/briefing-prep.mjs` / `src/domain/daily-view-model.mjs` / `src/ui/BriefingDrawer.tsx` 源码。
@@ -50,7 +50,7 @@
         ├─ 3. Canonical View-Model（daily-view-model.mjs 纯函数排序/风险提级/冲突检测）
         ├─ 4. SQLite 幂等落库（mail_daily_report + mail_daily_report_email）
         └─ 5. 双原生消费面投影：
-              ├─ 消费面 A：只读工具 forge_mail_briefing [定时经 ctx.schedule + sessionController 投递专属会话调用该工具；无公开 OS 桌面通知，优雅省略]
+              ├─ 消费面 A：只读工具 forge_mail_query（view="briefing"）[定时经 ctx.schedule + sessionController 投递专属会话调用；兼容识别既有 forge_mail_briefing 历史任务]
               └─ 消费面 B：WebUI 晨报抽屉（BriefingDrawer.tsx）+ 读信页研判卡（Reader.tsx）
 ```
 
@@ -95,8 +95,8 @@
 
 ### 4.1 消费面 A：对话只读工具与计划中的定时专属会话调用
 
-- **当前已实现**：通过只读工具 `forge_mail_briefing`（[模块 7](07-native-tools-and-agent-skills.md)）向对话返回结构化摘要与 `presentationMeta.kind = 'mail-briefing'`（包含 `headline`、`emptyWindow`、`persistedRunId`、`batchSeq`、`counts`、`signals`、`promotedRiskCount` 与前 `5` 项 `topActions`）；不传 `sinceHours` 时优先读取最新持久化批次；空窗口文案为「本窗口无新增正常邮件」（`src/domain/daily-view-model.mjs:132`）。
-- **计划增量（排在 `#1385` 切换锁定 `0.4.0-rc.2` 基线回归与 `040J-Q2` 配额确认后）**：经 `ctx.schedule` + `sessionController`（`target: { kind: 'new_once' }`）定时向专属会话投递触发指令，调用只读 `forge_mail_briefing` 生成结构化晨报卡片；同日后续续跑批次（`batch_seq > 1`）标注 `（第 N 批）`。OS 桌面通知在当前锁定及参考版宿主中均无公开插件服务，**统一优雅省略**。
+- **当前已实现**：通过只读工具 `forge_mail_query`（`view="briefing"`，[模块 7](07-native-tools-and-agent-skills.md)）向对话返回结构化摘要与 `presentationMeta.kind = 'mail-briefing'`（包含 `headline`、`emptyWindow`、`persistedRunId`、`batchSeq`、`counts`、`signals`、`promotedRiskCount` 与前 `5` 项 `topActions`）；不传 `sinceHours` 时优先读取最新持久化批次；空窗口文案为「本窗口无新增正常邮件」。新建定时晨报写入 `forge_mail_query（view="briefing"）` 提示词，`resolveOwnedTask` 兼容识别历史 `forge_mail_briefing` 任务。
+- **断开连接清理序**：`POST /auth/disconnect` 必须**先**执行 `deleteBriefingSchedule`（并禁止删除路径反向 `INSERT` `mail_daily_schedule`），**再**执行 `authController.disconnect` 清理账号绑定，防止外键违例遗留孤儿宿主定时任务。
 
 ### 4.2 消费面 B：WebUI 晨报抽屉与读信页研判卡（TSX 组件）
 
@@ -158,16 +158,13 @@ CREATE TABLE mail_daily_report_email (
   FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
 ) STRICT;
 
--- 已于 SQLite v12 建表启用（仅持久化已核实归属的宿主 schedule_id，不复制宿主任务内容作为真源）
-CREATE TABLE mail_daily_schedule (
+-- 与 packages/forge-plugin-mail/src/store/migrations.mjs v12 SCHEMA_V12_DDL 逐列一致
+CREATE TABLE IF NOT EXISTS mail_daily_schedule (
   account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
-  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),
-  cadence TEXT NOT NULL DEFAULT 'weekdays' CHECK(cadence IN ('daily', 'weekdays')),
-  time_of_day TEXT NOT NULL DEFAULT '08:30',
-  timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-  notify_chat INTEGER NOT NULL DEFAULT 1 CHECK(notify_chat IN (0, 1)),
-  dsh_schedule_id TEXT,
-  last_run_at TEXT,
+  schedule_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 ) STRICT;
 
@@ -186,7 +183,7 @@ CREATE INDEX idx_mail_daily_report_email_msg
 | --- | --- | --- | --- |
 | `M10-01` | 垃圾隔离与空窗口短路 | `spam_state IN ('spam', 'unknown')` 邮件绝不进入晨报；空窗口写入 `status = 'empty'` 且零模型调用 | 离线单测通过（含 `spam` 与 `unknown` 夹具及空窗口短路） |
 | `M10-02` | 视图模型纯函数与排序确定性 | 覆盖 P2 隐性风险提级（不重计 `counts.p2`）、6 级行动排序（含 `normal/medium` 与非法日期 nulls-last）、多口径期限冲突归一化与 `attentionRank` | 离线单测通过（含 `attentionRank` 与分组序断言） |
-| `M10-03` | 双消费面同口径与承诺独立留存 | `forge_mail_briefing` 与 `GET /briefings/:runId` 共享同一 `signals` 与排序；历史快照显式提示；`outstandingCommitments` 不受游标截断 | 离线单测与路由集成通过（含 `/briefings*` 与工具同口径及历史横幅断言） |
+| `M10-03` | 双消费面同口径与承诺独立留存 | `forge_mail_query(view="briefing")` 与 `GET /briefings/:runId` 共享同一 `signals` 与排序；历史快照显式提示；`outstandingCommitments` 不受游标截断 | 离线单测与路由集成通过（含 `/briefings*` 与工具同口径及历史横幅断言） |
 | `M10-04` | 多批续跑与幂等落库 | 同日连续触发递增 `batch_seq` 不覆盖旧批；跨账号访问零命中；事务异常不推进游标 | 离线单测通过（含 SQLite 触发器故障注入回滚断言） |
 | `M10-05` | 读信页研判卡与定时集成 | `GET /messages/:id/briefing-insight` 纯本地只读；定时调度同步 DSH 句柄并在 IAM 失效时静默跳过 | 研判卡与跨信关联渲染（`#1430`）离线通过；定时集成待 `040J-Q1` 锁定 `0.4.0-rc.2` 基线回归与 `040J-Q2` 确认后落地 |
 | `M10-06` | 外部通道零残留与零正文审计 | 源码与产物零 Obsidian/飞书/旧 CLI 依赖；`mail_audit_event` 零正文、零主题、零邮箱地址 | 离线单测通过 |
@@ -196,4 +193,4 @@ CREATE INDEX idx_mail_daily_report_email_msg
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040J-Q1` | 在 `CORP-DSH-PLAN-052` V1.2.0 / `#1385` 批准目标 `0.4.0-rc.2` 切换为锁定 `.dsh-version` 时完成 `ctx.inject(['schedule', 'sessionController'])` 全宿主回归；可复跑探针脚本 `scripts/probe/run-mail-m0b-probe.mjs` 已随 `#1429` 入库（锁定 `0.3.0-rc.2` 与参考版 `0.4.0-rc.2` 已完成本机参考验证，两版均无公开 OS 桌面通知服务） | 小原 Work 宿主平台组 | 定时晨报实现合并前 |
-| `040J-Q2` | 定时专属会话调用 `forge_mail_briefing` 与未来后台直调 `ctx.llm` 时的企业受管模型配额归属与单次 token 预算上限 | 项目负责人（2027-01-01 已确认） | **已确认**：定时晨报经专属会话调用 `forge_mail_briefing` 直接复用员工既有企业受管模型配额，不单独划定独立额度 |
+| `040J-Q2` | 定时专属会话调用 `forge_mail_query(view="briefing")` 与未来后台直调 `ctx.llm` 时的企业受管模型配额归属与单次 token 预算上限 | 项目负责人（2027-01-01 已确认） | **已确认**：定时晨报经专属会话调用 `forge_mail_query(view="briefing")` 直接复用员工既有企业受管模型配额，不单独划定独立额度 |

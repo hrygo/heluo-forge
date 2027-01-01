@@ -119,14 +119,21 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
       <button
         type="button"
         className="fmail-capsule-open"
-        aria-label="打开小原邮件工作台"
-        title="展开侧栏伴读（双击或 ⌘/Ctrl+点击打开工作台）"
-        onClick={() => {
+        aria-label="展开侧栏伴读"
+        title="展开侧栏伴读"
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey) {
+            store.openMailPanel?.();
+            return;
+          }
           if (typeof store.toggleRightPane === 'function') {
             store.toggleRightPane();
           } else {
             store.openMailPanel?.();
           }
+        }}
+        onDoubleClick={() => {
+          store.openMailPanel?.();
         }}
       >
         <IconExternalLink size={12} />

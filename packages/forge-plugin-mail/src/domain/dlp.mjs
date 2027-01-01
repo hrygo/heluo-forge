@@ -83,11 +83,14 @@ export function evaluateDraftDlp({ policy, subject, text, html = '', attachments
     { field: 'subject', text: subjectStr },
     { field: 'text', text: textStr },
   ];
-  let totalBytes = Buffer.byteLength(subjectStr, 'utf8') + Buffer.byteLength(textStr, 'utf8');
+  const subjectBytes = Buffer.byteLength(subjectStr, 'utf8');
+  const textBytes = Buffer.byteLength(textStr, 'utf8');
+  let bodyMaxBytes = textBytes;
   if (typeof html === 'string' && html.trim() !== '') {
     entries.push({ field: 'html', text: html });
-    totalBytes += Buffer.byteLength(html, 'utf8');
+    bodyMaxBytes = Math.max(textBytes, Buffer.byteLength(html, 'utf8'));
   }
+  let totalBytes = subjectBytes + bodyMaxBytes;
   const attList = Array.isArray(attachments) ? attachments : [];
   for (const att of attList) {
     const fname = String(att?.fileName ?? '');

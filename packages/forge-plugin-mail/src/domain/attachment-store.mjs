@@ -18,7 +18,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, statfs as nodeStatfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
@@ -30,6 +30,9 @@ import { getSettings } from './settings.mjs';
 export const DEFAULT_ACCOUNT_QUOTA_BYTES = 0;
 export const DEFAULT_AUTO_DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024;
 export const MAX_SINGLE_ATTACHMENT_CACHE_BYTES = 2 * 1024 * 1024 * 1024;
+export const MIN_FREE_DISK_BYTES = 2 * 1024 * 1024 * 1024;
+export const MAX_LOW_QUEUE_SIZE = 256;
+const FREE_DISK_CACHE_TTL_MS = 15_000;
 const DEFAULT_MAX_CONCURRENCY = 2;
 const PROGRESS_PERSIST_INTERVAL_MS = 150;
 const MOTW_PAYLOAD = '[ZoneTransfer]\r\nZoneId=3\r\n';
@@ -204,6 +207,9 @@ export function createAttachmentStore({
   profileDir = null,
   quotaBytes = DEFAULT_ACCOUNT_QUOTA_BYTES,
   maxConcurrency = DEFAULT_MAX_CONCURRENCY,
+  minFreeDiskBytes = MIN_FREE_DISK_BYTES,
+  maxLowQueueSize = MAX_LOW_QUEUE_SIZE,
+  statfsFn = nodeStatfs,
   clock = () => Date.now(),
   removeFile = (absPath) => rmSync(absPath, { force: true }),
   fileExists = (absPath) => existsSync(absPath),
@@ -292,6 +298,49 @@ export function createAttachmentStore({
     }
     return { usedBytes, reservedBytes };
   }
+
+  let cachedFreeDiskBytes = null;
+  let freeDiskCheckedAt = -Infinity;
+  let freeDiskRefreshInFlight = null;
+
+  async function probeFreeDiskBytes() {
+    if (typeof statfsFn !== 'function') return null;
+    try {
+      const target = existsSync(resolvedRoot) ? resolvedRoot : dirname(resolvedRoot);
+      const stats = await statfsFn(target);
+      const bavail = Number(stats?.bavail);
+      const bsize = Number(stats?.bsize);
+      if (Number.isFinite(bavail) && Number.isFinite(bsize) && bavail >= 0 && bsize > 0) {
+        return Math.floor(bavail * bsize);
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  function refreshFreeDiskBytesAsync() {
+    if (disposed || freeDiskRefreshInFlight) return;
+    const nowMs = clock();
+    if (nowMs - freeDiskCheckedAt < FREE_DISK_CACHE_TTL_MS) return;
+    freeDiskCheckedAt = nowMs;
+    freeDiskRefreshInFlight = probeFreeDiskBytes()
+      .then((bytes) => {
+        cachedFreeDiskBytes = bytes;
+        if (bytes !== null && minFreeDiskBytes > 0 && bytes < minFreeDiskBytes) {
+          emitEvent({ type: 'attachment.store.disk_low', freeDiskBytes: bytes, minFreeDiskBytes });
+        }
+      })
+      .finally(() => {
+        freeDiskRefreshInFlight = null;
+      });
+  }
+
+  function isDiskLowNow() {
+    return cachedFreeDiskBytes !== null && minFreeDiskBytes > 0 && cachedFreeDiskBytes < minFreeDiskBytes;
+  }
+
+  refreshFreeDiskBytesAsync();
 
   function accountDirFor(accountId) {
     if (typeof accountId !== 'string' || !SAFE_ACCOUNT_ID_RE.test(accountId)) {
@@ -697,12 +746,27 @@ export function createAttachmentStore({
         const doneIso = toIsoUtc(clock());
 
         withImmediateTransaction(db, () => {
-          db.prepare(
+          if (disposed || controller.signal.aborted) {
+            throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+          }
+          if (!isIamAdmitted(task.accountId)) {
+            throw Object.assign(new Error('iam inactive'), { code: 'IAM_INACTIVE' });
+          }
+          if (!isDownloadConnected(task.accountId)) {
+            throw Object.assign(new Error('mail not connected'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+          }
+          const commitSpamCheck = db.prepare(
+            'SELECT spam_state FROM mail_message WHERE account_id = ? AND message_id = ?',
+          ).get(task.accountId, task.messageId);
+          if (!commitSpamCheck || commitSpamCheck.spam_state !== 'clean') {
+            throw new MailError('INVALID_INPUT', { details: { reason: 'spam-blocked' } });
+          }
+          const upd = db.prepare(
             `UPDATE mail_attachment_cache
              SET status = 'ready', rel_path = ?, sha256 = ?, sniffed_mime = ?,
                  byte_size = ?, received_bytes = ?, error_code = NULL,
                  last_access_at = ?, updated_at = ?
-             WHERE account_id = ? AND message_id = ? AND attachment_id = ?`,
+             WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
           ).run(
             finalRelPath,
             sha256,
@@ -715,8 +779,13 @@ export function createAttachmentStore({
             task.messageId,
             task.attachmentId,
           );
+          if (Number(upd.changes ?? 0) !== 1) {
+            throw Object.assign(new Error('aborted'), { code: 'HTTP_ABORTED', name: 'AbortError' });
+          }
         });
         renamedFinalAbsPath = null;
+        freeDiskCheckedAt = -Infinity;
+        refreshFreeDiskBytesAsync();
         enforceAccountQuota(task.accountId, key);
 
         const updatedRow = readCacheRow(task.accountId, task.messageId, task.attachmentId);
@@ -885,6 +954,11 @@ export function createAttachmentStore({
         continue;
       }
       if (task.priority === 'low') {
+        refreshFreeDiskBytesAsync();
+        if (isDiskLowNow()) {
+          emitEvent({ type: 'attachment.store.disk_low', freeDiskBytes: cachedFreeDiskBytes, minFreeDiskBytes });
+          continue;
+        }
         const { usedBytes, reservedBytes } = getAccountReadyAndReservedBytes(task.accountId, { includeQueuedLow: false });
         if (!hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes, incomingBytes: task.byteSize, quotaBytes })) {
           continue;
@@ -915,6 +989,10 @@ export function createAttachmentStore({
       if (waiter) existing.waiters.push(waiter);
       pump();
       return { state: 'queued', key };
+    }
+    if (priority === 'low' && lowQueue.length >= maxLowQueueSize) {
+      emitEvent({ type: 'attachment.store.low_queue_full', maxLowQueueSize });
+      return { state: 'skipped', key };
     }
     const task = {
       key,
@@ -1027,15 +1105,18 @@ export function createAttachmentStore({
         && transport?.capabilities?.supportsAttachmentDownload
         && isDownloadConnected(accountId)
       ) {
-        const { usedBytes, reservedBytes } = getAccountReadyAndReservedBytes(accountId, { includeQueuedLow: true });
-        if (hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes, incomingBytes: meta.byteSize, quotaBytes })) {
-          enqueueTask({
-            accountId,
-            messageId,
-            meta,
-            priority: 'low',
-            maxBytes: autoMax,
-          });
+        refreshFreeDiskBytesAsync();
+        if (!isDiskLowNow() && lowQueue.length < maxLowQueueSize) {
+          const { usedBytes, reservedBytes } = getAccountReadyAndReservedBytes(accountId, { includeQueuedLow: true });
+          if (hasLowPriorityQuotaHeadroom({ usedBytes, reservedBytes, incomingBytes: meta.byteSize, quotaBytes })) {
+            enqueueTask({
+              accountId,
+              messageId,
+              meta,
+              priority: 'low',
+              maxBytes: autoMax,
+            });
+          }
         }
       }
     }
@@ -1432,6 +1513,8 @@ export function createAttachmentStore({
       failedCount: Math.max(0, Number(agg?.failedCount ?? 0) || 0),
       protectedCount,
       autoDownloadMaxBytes: getAutoDownloadMaxBytes(accountId),
+      freeDiskBytes: cachedFreeDiskBytes,
+      diskLow: isDiskLowNow(),
     };
   }
 

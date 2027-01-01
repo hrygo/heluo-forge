@@ -7,4 +7,5 @@
       config:
         - id: heluo-mail
           name: '@heluo/forge-plugin-mail'
+          inject: { profileContext: true }
           config: {}

@@ -164,8 +164,16 @@ let notifyChannel;
 function spawnProfile(env) {
   return (foundation = false, onHostLoaded) => {
     const guard = foundation ? ['--patch', FOUNDATION_WEB_PATCH] : [];
+    let documentsDir = '';
+    try { documentsDir = electron.app.getPath('documents') || ''; } catch { documentsDir = ''; }
     const child = spawn(process.execPath, [EMBEDDED_ENTRY, '--profile', PROFILE, ...guard, '--host', BIND_HOST, '--port', PORT, '--no-open'], {
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1', HELUO_IAM_DESKTOP: '1', HELUO_FORGE_IAM_URL: `http://${BIND_HOST}:${PORT}` },
+      env: {
+        ...env,
+        ELECTRON_RUN_AS_NODE: '1',
+        HELUO_IAM_DESKTOP: '1',
+        HELUO_FORGE_IAM_URL: `http://${BIND_HOST}:${PORT}`,
+        ...(documentsDir ? { HELUO_DOCUMENTS_DIR: documentsDir } : {}),
+      },
       // The IPC handle carries the channels the shell and the Host's base speak on: telemetry's,
       // the sign-in session's, and confirmation notifications. Each decides for itself whether it is in use.
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { formatByteSize } from './format-utils.ts';
 import { IconPaperclip, IconReply, IconSearch, IconSparkles } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
 import { useAnimatedPresence } from './use-animated-presence.ts';
@@ -48,13 +49,6 @@ interface GlobalSearchResult {
   }>;
   todos: Array<{ id: string; title: string; status: string; priority?: string; dueDate: string | null }>;
   knowledge: Array<{ id: string; title: string; kind: string; status: string; summary?: string; tags?: string[] }>;
-}
-
-function formatSearchByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatSearchTime(iso: string | undefined): string {
@@ -360,7 +354,7 @@ export function GlobalSearchModal({
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
         if (res.data.spamState !== 'clean') {
-          setHandoffError('垃圾或未判级邮件不可交给小原');
+          setHandoffError('垃圾或未完成安全检查的邮件不可发送给小原');
           return;
         }
         onHandoffToChat(res.data);
@@ -866,7 +860,7 @@ export function GlobalSearchModal({
                               <IconPaperclip size={12} />
                               <span>{att.name}</span>
                               {att.sizeBytes > 0 ? (
-                                <span className="fmail-wb-item-meta">{formatSearchByteSize(att.sizeBytes)}</span>
+                                <span className="fmail-wb-item-meta">{formatByteSize(att.sizeBytes)}</span>
                               ) : null}
                             </li>
                           ))}
@@ -981,7 +975,7 @@ export function GlobalSearchModal({
         </div>
         <footer className="fmail-search-footer">
           <span className="fmail-wb-item-meta">↑ / ↓ 切换结果 · Enter 定位原信 · Esc 关闭</span>
-          <span className="fmail-wb-item-meta">受企业账号门控 · 仅检索正常邮件</span>
+          <span className="fmail-wb-item-meta">受企业账号安全校验保护 · 仅检索正常邮件</span>
         </footer>
       </div>
     </div>

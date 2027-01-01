@@ -51,7 +51,7 @@ test('M10-01: creates exact 33 STRICT tables, 26 indexes, optional FTS5 table, a
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 13);
+    assert.equal(SCHEMA_VERSION, 14);
 
     const msgCols = new Set(db.prepare('PRAGMA table_info(mail_message)').all().map((c) => String(c.name)));
     assert.ok(msgCols.has('remote_deleted_at'), 'mail_message must include remote_deleted_at');
@@ -85,7 +85,7 @@ test('M10-01: creates exact 33 STRICT tables, 26 indexes, optional FTS5 table, a
 test('M10-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '14' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '15' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -388,8 +388,8 @@ test('migration v12 -> v13 adds STRICT workspace/session tables, embedded_chat_e
     db.prepare("UPDATE mail_meta SET value = '12' WHERE key = 'schema_version'").run();
     db.exec('DROP TABLE IF EXISTS mail_message_session');
     db.exec('DROP TABLE IF EXISTS mail_workspace_binding');
-    assert.equal(migrateDatabase(db), 13);
-    assert.equal(migrateDatabase(db), 13);
+    assert.equal(migrateDatabase(db), 14);
+    assert.equal(migrateDatabase(db), 14);
 
     db.prepare(
       `INSERT INTO mail_workspace_binding (account_id, workspace_id, default_directory, state, created_at, updated_at)

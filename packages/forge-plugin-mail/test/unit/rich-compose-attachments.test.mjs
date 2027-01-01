@@ -612,10 +612,10 @@ test('V3-07 popover fix: container-type inline-size does NOT offset fixed coordi
   }
 });
 
-test('F2: sourceAttachments exposed for reply, reply_all, and forward (clean only) with 26 MB attachment limit', async () => {
+test('F2: sourceAttachments exposed for reply, reply_all, and forward (clean only) with 25 MB attachment limit', async () => {
   const { MAX_SINGLE_ATTACHMENT_BYTES, MAX_TOTAL_DRAFT_ATTACHMENT_BYTES } = await import('../../src/domain/draft-attachments.mjs');
-  assert.equal(MAX_SINGLE_ATTACHMENT_BYTES, 26 * 1024 * 1024);
-  assert.equal(MAX_TOTAL_DRAFT_ATTACHMENT_BYTES, 26 * 1024 * 1024);
+  assert.equal(MAX_SINGLE_ATTACHMENT_BYTES, 25 * 1024 * 1024);
+  assert.equal(MAX_TOTAL_DRAFT_ATTACHMENT_BYTES, 25 * 1024 * 1024);
 
   const db = openMailDatabase(':memory:');
   try {

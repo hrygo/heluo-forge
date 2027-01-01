@@ -53,7 +53,7 @@
 ### 2.3 安全富文本正文、草稿附件暂存与发前体验提示
 
 - **安全富文本编辑（`ComposeRichEditor`）**：提供紧凑富文本工具栏（撤销/重做、B/I/U/S、H2/H3、列表、引用、「更多」格式溢出菜单：内联代码/代码块/高光提示块/分割线/清除格式）、安全链接插框、`/` 斜杠命令菜单、安全粘贴与 HTML 个人签名切换；同时保留纯文本与预览模式。所有入库与外发 HTML 均在 Host 端经 `sanitizeComposeHtml`（`parse5` AST 白名单，禁用正则清洗）剥离 `<script>`、`on*` 事件、`javascript:` URL 与不安全样式，仅保留受控格式、`data-mail-block="signature|callout|quote"` 与 `class="ReferenceQuote"`。
-- **本地与转发附件暂存**：支持文件选择器与全窗口拖拽遮罩上传本地附件，以及在转发/回复 `clean` 邮件时一键携带非内联原附件（`POST /drafts/:id/attachments/from-message`）。单草稿上限 `20` 个附件、单文件与总体积上限 `25 MB`；附件二进制以 `mail_draft_attachment.content_blob` 原子暂存并计算 `sha256`，每次增删附件均递增 `revision`、重算 `draftDigest`、自动失效已存在的 `valid` 发送确认单，并写入零文件名审计事件。
+- **本地与转发附件暂存**：支持文件选择器与全窗口拖拽遮罩上传本地附件，以及在转发/回复 `clean` 邮件时一键携带非内联原附件（`POST /drafts/:id/attachments/from-message`）。单草稿上限 `20` 个附件、普通附件单文件与总体积上限统一为 **`25 MiB`（`26,214,400` 字节）**（与 SQLite `CHECK` 和 Zy-Mail 对齐；`> 25 MB` 文件须走企业 Coremail 超大附件 / 文件中转站，属独立能力）；附件二进制以 `mail_draft_attachment.content_blob` 原子暂存并计算 `sha256`，每次增删附件均递增 `revision`、重算 `draftDigest`、自动失效已存在的 `valid` 发送确认单，并写入零文件名审计事件。
 - **字节预算与发前提示**：纯文本经 Unicode NFC 与 LF 行尾规范化；`Buffer.byteLength(subject, 'utf8') + Buffer.byteLength(text, 'utf8') > 262144`（HTML 净化上限 `512 KB`）时 Host 直接拒绝保存与发送。主题或正文包含常见附件提示词且当前未暂存附件时，Client 弹出非阻塞提示引导上传，不作为安全放行依据。
 
 ## 3. 受保护收件人（单一本地策略）
@@ -73,7 +73,7 @@
 状态机与 UI 中文文案唯一映射遵循[模块 8 §8.3](08-v1-implementation-contract.md#83-sendjobstate规范名与-ui-中文文案唯一映射)：
 
 - `pending_undo`（待发送，可撤销）：`mail.send.undoDelayMs > 0`（默认 `4500ms`，范围 `0–10000`）时进入，Client 仅做只读倒计时展示；点击取消调用 `POST /send-jobs/:id/cancel`，与到期领取在单事务内竞争。
-- `ready`（准备投递）：领取前 Host 校验 `dispatch_before`（防休眠唤醒静默补发，超时转 `expired_unsent`）并实时复核 IAM、绑定与策略版本，不通过直接转 `failed_known`。
+- `ready`（准备投递）：`undoDelayMs === 0` 时前端同样轮询终态，绝不未收敛即宣称「已发送」；领取前 Host 校验 `dispatch_before`（防休眠唤醒静默补发，超时转 `expired_unsent`）并实时复核 IAM、绑定与策略版本，不通过直接转 `failed_known`。`onConnected` 恢复暂停的未到期调度任务；发后撤回 `mail_recall_request` 使用 SQLite `v14` `'submitting'` 中间态防止并发取消与崩溃双撤回。
 - `sending`（投递中）：写入唯一 `mail_send_attempt`（含 `claim_token` 与预生成 `attempt_correlation_id`）后仅调用投递端口一次；崩溃遗留 `sending` 在重启恢复时投影为 `sent_unknown`。
 - `sent_unknown`（发送结果待确认）：绝不自动重投，绝不静默改为 `failed_known`；仅当传输层声明支持已发送箱关联查询时，提供「核对发送结果」按钮调用有界只读 `POST /send-jobs/:id/reconcile`，仅强证据命中才转为 `sent`。核对未收敛或不支持自动关联核对时，明确说明原因并开放经二次确认的人工处置入口（`POST /send-jobs/:id/resolve`）：`mark_sent`（人工确认已送达并关闭作业，不伪造 `mail_sent_evidence`）、`unlock_draft` / `retry_edit`（关闭作业、解锁草稿并警示重复投递风险，不自动重发）、`discard_draft`（关闭作业并取消对应本地草稿），均写入零正文审计。
 - `failed_known`（发送失败，未发出）：投递前实时复核未通过或服务器明确拒收未提交；同样支持经二次确认的人工处置（`POST /send-jobs/:id/resolve`，禁止 `mark_sent`）解锁继续编辑或舍弃草稿，不会自动重发。
