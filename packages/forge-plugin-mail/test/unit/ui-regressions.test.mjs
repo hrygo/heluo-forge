@@ -6006,6 +6006,46 @@ test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Kno
       await act(async () => { renderer.unmount(); renderer = null; });
     }
 
+    // 4b. Default unlimited cache quota (quotaBytes: 0) shows 不限配额 without / 2 GB bar and keeps manual clear enabled
+    {
+      const unlimitedStore = {
+        getSnapshot: () => ({
+          initialized: true, iamDenied: false, loading: false, syncBusy: false,
+          bootstrap: {
+            pluginVersion: '0.3.2', auth: { state: 'connected', accountEmail: addr('user'), capabilities: {} },
+            settings: { syncIntervalSec: 300, oabSyncIntervalSec: 86400, undoDelayMs: 4500, autoDownloadMaxBytes: 50 * 1024 * 1024, internalDomains: [], trustedImageSenders: [] },
+            legacyConflict: { detected: false },
+          },
+        }),
+        subscribe: () => () => {},
+        refreshBootstrap: async () => {},
+        announce() {},
+        apiFetch: async (path) => {
+          if (path === '/settings') return { ok: true, status: 200, data: { syncIntervalSec: 300, oabSyncIntervalSec: 86400, undoDelayMs: 4500, autoDownloadMaxBytes: 50 * 1024 * 1024, internalDomains: [], trustedImageSenders: [] } };
+          if (path === '/protected-recipients') return { ok: true, status: 200, data: { status: 'ready', version: 1, recipients: [], available: true } };
+          if (path === '/contact-bindings') return { ok: true, status: 200, data: { bindings: [] } };
+          if (path === '/attachments/cache/stats') return { ok: true, status: 200, data: { readyCount: 3, usedBytes: 245760, quotaBytes: 0, protectedCount: 1 } };
+          return { ok: true, status: 200, data: {} };
+        },
+      };
+      await act(async () => {
+        renderer = TestRenderer.create(React.createElement(ui.Settings, { store: unlimitedStore }));
+        await settle();
+      });
+      const meter = renderer.root.findByProps({ 'data-testid': 'fmail-settings-cache-meter' });
+      assert.equal(meter.props['data-unlimited'], 'true');
+      assert.equal(meter.props['data-tone'], 'ok');
+      const meterText = treeText(meter);
+      assert.ok(meterText.includes('不限配额'), `expected 不限配额 in ${meterText}`);
+      assert.ok(!meterText.includes('/ 2 GB') && !meterText.includes('%'), `unexpected quota bar text: ${meterText}`);
+      const allText = treeText(renderer.root);
+      assert.ok(allText.includes('不限配额'));
+      assert.ok(!allText.includes('/ 2 GB'));
+      const clearBtn = buttonByText(renderer, '清理本地附件');
+      assert.equal(clearBtn.props.disabled, false);
+      await act(async () => { renderer.unmount(); renderer = null; });
+    }
+
     // 5. KnowledgeWorkbench P6 single-flight: repeated confirm click while in flight sends only 1 POST
     let confirmCalls = 0;
     let resolveConfirm = null;

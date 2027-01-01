@@ -667,7 +667,7 @@ export function installPreviewFetchMock(): void {
     if (method === 'GET' && path === '/attachments/cache/stats') {
       return jsonRes({
         usedBytes: 245760,
-        quotaBytes: 2 * 1024 ** 3,
+        quotaBytes: 0,
         readyCount: 3,
         downloadingCount: 0,
         failedCount: 0,
@@ -681,7 +681,7 @@ export function installPreviewFetchMock(): void {
         removedFiles: 0,
         reclaimedBytes: 0,
         usedBytes: 0,
-        quotaBytes: 2 * 1024 ** 3,
+        quotaBytes: 0,
         readyCount: 0,
         downloadingCount: 0,
         failedCount: 0,

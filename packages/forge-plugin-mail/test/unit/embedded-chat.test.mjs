@@ -4,6 +4,10 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import React from 'react';
+import TestRenderer, { act } from 'react-test-renderer';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const PKG_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const CLIENT_FILE = join(PKG_ROOT, 'lib/client.js');
@@ -684,4 +688,187 @@ test('Settings.tsx includes default workspace card, live rename hint, directory 
   assert.match(settingsSrc, /更改目录/u);
   assert.match(settingsSrc, /点击「小原」时在当前页面展开对话栏/u);
   assert.match(settingsSrc, /重新创建并绑定小原邮件WS/u);
+});
+
+test('MailEmbeddedChatPane narrow drawer (<=920px) with bridge exposes dialog role, 全屏 and 收起 actions', async () => {
+  const source = readFileSync(CLIENT_FILE, 'utf8');
+  const doc = makeDocument();
+  const winListeners = new Map();
+  let captured = null;
+  const roCallbacks = [];
+
+  class MockResizeObserver {
+    constructor(cb) { this.cb = cb; roCallbacks.push(cb); }
+    observe() { this.cb(); }
+    disconnect() {}
+  }
+
+  const sandbox = {
+    window: {
+      innerWidth: 1280,
+      __ModuleLoader__: { load(definition) { captured = definition; } },
+      addEventListener(type, callback) {
+        if (!winListeners.has(type)) winListeners.set(type, new Set());
+        winListeners.get(type).add(callback);
+      },
+      removeEventListener(type, callback) {
+        winListeners.get(type)?.delete(callback);
+      },
+    },
+    document: doc.document,
+    ResizeObserver: MockResizeObserver,
+    console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    setTimeout,
+    clearTimeout,
+    fetch: async () => ({ ok: true, status: 200, text: async () => '{}', json: async () => ({}) }),
+    URL,
+    AbortController,
+  };
+  sandbox.window.window = sandbox.window;
+  vm.runInNewContext(source, sandbox, { filename: CLIENT_FILE });
+  const exported = captured.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`unexpected module: ${name}`);
+  });
+
+  const openedInMain = [];
+  const rightPaneCalls = [];
+  let closeCalls = 0;
+  let releasedCount = 0;
+  let rootWidth = 820;
+
+  const snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: null,
+    statusMessage: '',
+    statusNonce: 0,
+    toastItem: null,
+    syncInFlight: false,
+    quickOverlayOpen: false,
+    pendingNavigation: null,
+    embeddedChat: {
+      open: true,
+      sessionId: 'sid_narrow_1',
+      workspaceId: 'ws_mail',
+      workspaceTitle: '小原邮件WS',
+      linkedMessageId: 'm_99',
+      linkedFolderId: 'inbox',
+      linkedSubject: '窄屏抽屉测试',
+      pendingPrompt: null,
+      pendingShortPrompt: null,
+      pendingReference: null,
+      pendingPromptNonce: 0,
+      resumed: false,
+      status: 'ready',
+      error: null,
+    },
+    mailWorkspace: {
+      supported: true,
+      status: 'ready',
+      workspaceId: 'ws_mail',
+      title: '小原邮件WS',
+      directory: TEST_WS_DIR,
+      displayDirectory: '~/Documents/xiaoyuan-work/xiaoyuan-mail-ws',
+      defaultDirectory: TEST_WS_DIR,
+      directoryAvailable: true,
+    },
+  };
+
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: () => () => {},
+    announce() {},
+    closeEmbeddedChat() { closeCalls += 1; },
+    openRightPane(target, sid, opts) { rightPaneCalls.push({ target, sid, opts }); return true; },
+    setEmbeddedChatState() {},
+    updateEmbeddedLinkedContext() {},
+    clearEmbeddedLinkedContext() {},
+  };
+
+  const bridge = {
+    getWorkspaceMeta: () => ({ id: 'ws_mail', title: '小原邮件WS' }),
+    listWorkspaceSessions: () => [{ sessionId: 'sid_narrow_1', title: '窄屏会话', running: false }],
+    subscribeWorkspaceSessions: () => () => {},
+    retainSession: (sid) => ({ sessionId: sid, binding: {}, release() { releasedCount += 1; } }),
+    releaseActiveSession(ref) { ref.release(); },
+    createSession: async () => 'sid_new',
+    fillSessionDraft: async () => 'draft',
+    openInMain(sid) { openedInMain.push(sid); return true; },
+    connectWorkspace: async () => 'sid_narrow_1',
+    editWorkspace: () => true,
+  };
+
+  const SessionProvider = ({ children }) => React.createElement('div', { 'data-testid': 'mock-session-provider' }, children);
+  const renderSlot = () => React.createElement('div', { 'data-testid': 'mock-embedded-slot' });
+
+  let renderer;
+  await act(async () => {
+    renderer = TestRenderer.create(
+      React.createElement(exported.MailEmbeddedChatPane, {
+        store,
+        bridge,
+        SessionProvider,
+        renderSlot,
+      }),
+      {
+        createNodeMock(element) {
+          if (element.type === 'aside') {
+            return {
+              closest(sel) {
+                if (sel === '.fmail-root') {
+                  return { getBoundingClientRect: () => ({ width: rootWidth }) };
+                }
+                return null;
+              },
+            };
+          }
+          return { focus() {}, contains: () => false, setPointerCapture() {} };
+        },
+      },
+    );
+  });
+
+  try {
+    const pane = renderer.root.findByProps({ 'data-testid': 'fmail-embedded-chat-pane' });
+    assert.equal(pane.props['data-narrow'], 'true');
+    assert.equal(pane.props.role, 'dialog');
+    assert.equal(pane.props['aria-modal'], 'true');
+
+    const treeText = (node) => {
+      if (node === null || node === undefined || typeof node === 'boolean') return '';
+      if (typeof node === 'string' || typeof node === 'number') return String(node);
+      if (Array.isArray(node)) return node.map(treeText).join('');
+      return Array.isArray(node.children) ? node.children.map(treeText).join('') : '';
+    };
+    const openMainBtn = renderer.root.findByProps({ 'data-testid': 'fmail-embedded-open-main' });
+    const closeBtn = renderer.root.findByProps({ 'data-testid': 'fmail-embedded-close' });
+    assert.ok(treeText(openMainBtn).includes('全屏'));
+    assert.ok(treeText(closeBtn).includes('收起'));
+
+    await act(async () => { openMainBtn.props.onClick(); });
+    assert.deepEqual(openedInMain, ['sid_narrow_1']);
+    assert.deepEqual(JSON.parse(JSON.stringify(rightPaneCalls)), [{
+      target: { mode: 'read', messageId: 'm_99', folderId: 'inbox' },
+      sid: 'sid_narrow_1',
+      opts: { fallbackToMailPanel: false },
+    }]);
+
+    await act(async () => { closeBtn.props.onClick(); });
+    assert.equal(closeCalls, 1);
+
+    // Resize back to wide (>920px) removes narrow dialog role.
+    rootWidth = 1100;
+    await act(async () => {
+      for (const cb of roCallbacks) cb();
+    });
+    const widePane = renderer.root.findByProps({ 'data-testid': 'fmail-embedded-chat-pane' });
+    assert.equal(widePane.props['data-narrow'], undefined);
+    assert.equal(widePane.props.role, undefined);
+    assert.equal(widePane.props['aria-modal'], undefined);
+  } finally {
+    await act(async () => { renderer?.unmount(); });
+  }
+  assert.ok(releasedCount >= 1);
 });

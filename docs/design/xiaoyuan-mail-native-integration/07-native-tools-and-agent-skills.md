@@ -13,9 +13,9 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
+| 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 现行契约已收敛为 **7 个严格只读原生工具**（`CORP-DSH-ENG-006` 常驻上下文 `812 / 1000` tokens）+ 人类点击 UI 独占写回 + 冷热分层随包 `xiaoyuan-mail` Skill + 旧 `dsh-mail`（`zymail`）冲突阻断；全部实现已在 `origin/main` 通过离线单测与 `check:context`，真实桌面宿主卡片渲染核验（`040G-Q1`）及 `DLP_CONFIRM_REQUIRED` 对话确认回流协议（`040G-Q2`）仍待核验。 |
+| 门禁 | 现行契约已收敛为 **7 个严格只读原生工具**（`CORP-DSH-ENG-006` 常驻上下文 `812 / 1000` tokens）+ 人类点击 UI 独占写回 + 冷热分层随包 `xiaoyuan-mail` Skill + 旧 `dsh-mail`（`zymail`）冲突阻断；全部实现已在 `origin/alpha` 通过离线单测与 `check:context`；`040G-Q2`/`Q7` 与 `Q3` 已由项目负责人确认（2027-01-01），真实桌面宿主卡片渲染核验（`040G-Q1`）仍待核验。 |
 | 模块状态 | 离线实现、单测与常驻上下文门禁通过（企业实机与桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[DSH 插件高阶规范](../../engineering/dsh-plugin-conventions.md)、[常驻上下文 FinOps 规范](../../engineering/resident-context-finops-conventions.md)（`CORP-DSH-ENG-006`）、`@heluo/forge-plugin-mail` 的 `src/tools.mjs` / `src/resident-context.mjs` / `src/skill.mjs` / `skills/xiaoyuan-mail/` 源码，以及上游 Zy-Mail `command-catalog.js`（55 个顶层命令）处置盘点。
@@ -113,4 +113,5 @@
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040G-Q1` | 锁定 `.dsh-version` 的真实桌面宿主下 `tool.call.toolview` 7 类卡片与 `conversation.chat.turnTail` 一键登录引导卡亮暗双主题渲染与点击流实机核验 | 小原 Work 宿主平台组 | 企业默认启用切换前 |
-| `040G-Q2` | `forge_mail_read_context` 命中 `DLP_CONFIRM_REQUIRED` 时，工作台人工确认后回流原对话轮次的宿主交互协议（当前引导至工作台确认，不绕过门禁） | 小原 Work 宿主平台组 / 安全合规组 | 后续对话确认增强立项前 |
+| `040G-Q2` / `Q7` | 企业预设是否包含 `actionCards` 与 `tool-ask-user`，以及 `ask_user_question`/问答卡在 DLP 与写操作中的边界 | 项目负责人（2027-01-01 已确认） | **已确认**：企业预设须保留 `actionCards`、`client-ui-action-cards`、`user-questions`、`ui-user-questions`、`tool-ask-user` 与 `resources`（已加 `forge-enterprise-bundle` 守卫单测）；问答卡严格零授权边界，仅用于只读歧义澄清，严禁替代 IAM、DLP 或人工发信确认 |
+| `Q3` | 第三方插件是否以共享 `peerDependencies` 方式接入 `@deepseek-ai/dsh-tools` `defineTool`，以及是否依赖宿主 `timeoutMs` 超时包装 | 项目负责人（2027-01-01 已确认） | **已确认**：维持插件内与宿主等价的参数校验器（`src/tool-schema-validator.mjs`）及内部请求超时/取消传播，不引入宿主 `defineTool` 运行时 `peerDependencies`，不依赖宿主 `timeoutMs` 超时策略包装 |

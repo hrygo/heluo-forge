@@ -15,7 +15,7 @@
 | 批准 | 待定 |
 | 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件WS」、页内原生嵌入式伴读对话栏（含同邮件续聊、定时晨报工作区绑定与 `openTabIn` 权威 `TabId \| undefined` 契约）、`ctx.actionCards` 本地待办行动卡（`forge-mail.create-todo`）、`ask_user_question` 冷层只读歧义澄清指引及 Host `ctx.officeKit.convert()` 高保真与旧版 Office（`.doc`/`.xls`/`.ppt`）预览均已完成离线实现与单测；目标桌面宿主实机核验（`040E-Q1`）、问答卡零授权边界书面裁决（`040G-Q2`）、三端 `officeKit` 实机探针（macOS/Windows/银河麒麟）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
+| 门禁 | 安全实体货架、可选 `devopsWorkbench`/`giteeAdapter` 只读联动、发件人域名提示、默认工作区「小原邮件WS」、页内原生嵌入式伴读对话栏（含同邮件续聊、定时晨报工作区绑定与 `openTabIn` 权威 `TabId \| undefined` 契约）、`ctx.actionCards` 本地待办行动卡（`forge-mail.create-todo`）、`ask_user_question` 冷层只读歧义澄清指引、Host `ctx.officeKit.convert()` 高保真与旧版 Office（`.doc`/`.xls`/`.ppt`）预览及客户端跨插件资源协议 `dsh-resource://mail/*`（`Q6`）均已完成离线实现与单测；`Q1`（`/api/forge-iam/events` 仓库内稳定契约）、`040G-Q2/Q7`（企业预设保留 `actionCards` 与 `tool-ask-user` 且严格零授权）及 `Q8`/`Q9`（本期不立项）均已确认；目标桌面宿主实机核验（`040E-Q1`）、三端 `officeKit` 实机探针（macOS/Windows/银河麒麟）及企业真实环境 DOP/Gitee 授权范围与限流确认（`040E-Q2`）仍待完成。 |
 | 模块状态 | 离线实现与单测通过（企业实机与桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、[DOP 工作台详设](../plugins/forge-devops-workbench.md)（`CORP-DSH-DESIGN-028`）、[Gitee 插件详设](../plugins/forge-gitee.md)（`CORP-DSH-DESIGN-010`）、[专家智能体插件详设](../plugins/forge-experts.md)（`CORP-DSH-DESIGN-023`）与[IAM 插件详设](../plugins/forge-iam.md)（`CORP-DSH-DESIGN-002`）。
@@ -88,9 +88,18 @@ Host 经独立 `ctx.inject(['giteeAdapter'], ...)` 可选绑定公开服务，`P
   - 响应头 `X-Fmail-Preview-Engine: office-kit` 与 `X-Fmail-Missing-Fonts` 驱动灯箱展示「高保真只读预览 · 宏已禁用」与缺字代渲染提示；引擎不可用时 OOXML 自动回退「极速结构预览」，旧版格式诚实提示使用「打开」或「另存为」。SVG/HTML 仍严格拦截。
 - **出口安全门禁（`src/domain/context-egress.mjs`）**：离开邮件插件前往模型上下文或主对话草稿的文本统一经 `evaluateContextEgress` 处理：强制 `spam_state === 'clean'`、剥离 Unicode Bidi 控制字符、限定 `CONTEXT_EGRESS_MAX_UTF16 = 16384` UTF-16 代码单元（保护代理对边界并显式返回 `truncated`），并调用 `evaluateDraftDlp`（`ctx.policy.scanContent` fail-closed）；规则不可用返 `SAFETY_UNAVAILABLE`，命中阻断返 `DLP_BLOCKED`，命中确认返 `DLP_CONFIRM_REQUIRED`。
 
-### 3.4 IAM 准入与发件人域名范围提示
+### 3.4 `dsh-resource://mail/*` 客户端跨插件资源协议（`Q6`）
 
-- **逐动作 IAM 校验与实时清理**：所有实体提取、联动查询与交接入口均实时校验当前员工 IAM，不依赖客户端状态作权限放行。Host 侧通过 `ctx.inject(['iam'])` 订阅 `iam.watch(controller.signal)` 异步视图流（卸载或插件释放时 `abort()`），在登出、未就绪或主体/账号变化时调用 `authController.reset('initial')` 停止 keepalive、中止后台任务并重置 transport；Client 侧当前通过同源只读 `EventSource('/api/forge-iam/events')` 消费与 IAM 客户端一致的视图帧（断流执行有界重连，连续失败或端点 `404` 时优雅回退至既有轮询与 `401`/`403` `IAM_DENIED` 清理），在登出或切换主体时立即清空内存快照、浏览器暂存、快捷浮窗与输入面并中止在途请求。`/api/forge-iam/events` 的跨插件稳定契约与后续客户端共享订阅服务仍待 IAM 团队确认（`Q1`）。
+Client 通过可选 `ctx.inject(['resources'], ...)` 注册只读资源协议 `protocol: 'mail'`（`src/ui/mail-resources.ts`，不写入 `package.json` `dsh.client.inject`，无该服务的最小宿主自动忽略），供其他插件 Slot 组件经 `useResource<'mail'>(uri)` 订阅实时只读快照：
+
+- **4 类受控 URI（零 PII）**：仅接受 `dsh-resource://mail/message/<messageId>`、`dsh-resource://mail/thread/<messageId>`、`dsh-resource://mail/attachments/<messageId>` 与 `dsh-resource://mail/summary`；严格拒绝 `?`、`#`、`..`、编码斜杠（`%2f`/`%5c`）、控制字符、空白、空段与超长段（`> 128` 字符），非法 URI 以 `{ ok: false, error: { code: 'INVALID_RESOURCE_URI', ... } }` 帧返回且不抛异常。
+- **数据边界与垃圾隔离**：`message` 投影仅产出纯文本正文与安全元信息，不透传原始或富文本 HTML；`spam_state !== 'clean'` 的 `message`/`thread` 强制置空 `snippet` 与 `bodyText`；`attachments` 仅含不透明元数据（`id`/`filename`/`mimeType`/`sizeBytes`/`isInline`/`cacheStatus`/`remoteDeleted`），严禁暴露磁盘路径与附件字节；`summary` 仅含计数指标与连接态，零邮箱地址与账号标识。
+- **实时权威与登出即时清空**：首次与刷新读取统一经 `store.apiFetch(..., { signal })` 走 Host 实时 IAM、账号绑定与本地只读白名单门禁；支持状态变更合并刷新与快照去重，并在 `AbortSignal` 中止时释放全部监听与在途请求。鉴于 `dsh-client-resources` 收到失败帧会保留上一帧 `value`，IAM 登出、账号切换、`MAIL_NOT_BOUND` 硬不可用及组件卸载时必须主动注销 provider 以触发宿主 `detach()`，使所有订阅记录复位为 `{ status: 'none', value: undefined }`（零跨主体数据残留）。
+- **已排除路线（`Q8` / `Q9`）**：经项目负责人确认（2027-01-01），不引入重型 `Typert/Remote` 流式状态通道（`Q8`，嵌入式对话复用 DSH 原生会话通道，跨插件只读状态由 `dsh-resource://mail/*` 承接）；因宿主无公开插件 OS 通知服务，系统弹窗通知（`Q9`）本期不立项。
+
+### 3.5 IAM 准入与发件人域名范围提示
+
+- **逐动作 IAM 校验与实时清理**：所有实体提取、联动查询与交接入口均实时校验当前员工 IAM，不依赖客户端状态作权限放行。Host 侧通过 `ctx.inject(['iam'])` 订阅 `iam.watch(controller.signal)` 异步视图流（卸载或插件释放时 `abort()`），在登出、未就绪或主体/账号变化时调用 `authController.reset('initial')` 停止 keepalive、中止后台任务并重置 transport；Client 侧通过同源只读 `EventSource('/api/forge-iam/events')` 消费与 IAM 客户端一致的视图帧（断流执行有界重连，连续失败或端点 `404` 时优雅回退至既有轮询与 `401`/`403` `IAM_DENIED` 清理），在登出或切换主体时立即清空内存快照、浏览器暂存、快捷浮窗、输入面并注销 `mail` 资源协议 provider，同时中止在途请求。经项目负责人确认（2027-01-01），`/api/forge-iam/events` 作为仓库内跨插件稳定契约维持（`Q1`）。
 - **本地域名范围提示（`resolveInternalDomains` + `classifySenderDomain`）**：作为全插件单一真源，合并随员工包下发的 `plugin.mail.emailDomain`、当前绑定账号邮箱域及用户本地 `internalDomains`，与规范化 `From` 域名做精确域或 `.suffix` 子域比对：
   - `scope: 'internal'` → `label: '企业内部'`（阅读区联系人头静默展示，不打扰用户）
   - `scope: 'external'` → `label: '外部邮件'`（展示外部邮件提示徽标）

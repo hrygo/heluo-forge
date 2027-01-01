@@ -13,10 +13,10 @@
 | 负责 | DSH 平台组 |
 | 审核 | 待定 |
 | 批准 | 待定 |
-| 最后更新 | 2026-12-30 |
+| 最后更新 | 2027-01-01 |
 | 目标运行时 | 小原 Work（DSH 版本锚定仓库根目录 `.dsh-version`） |
-| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`，已修复跨邮件关联与 `{P0,P1,P2}` 分组渲染 `#1430`）、读信页研判卡（`Reader.tsx`）与只读工具 `forge_mail_briefing` 已在 `origin/main` 完成离线实现与 `M10-01`–`M10-05` 离线回归覆盖（见 §6）；`#1408`（SQLite v8）与可复跑探针脚本（`#1429`，`scripts/probe/run-mail-m0b-probe.mjs`）已合入 `main`。`040J-Q1` 已在锁定 `0.3.0-rc.2` 及参考版 `0.4.0-rc.2`（已对齐 `CORP-DSH-PLAN-052` V1.2.0 / `#1385` 批准目标）完成本机隔离参考验证，在仓库 `.dsh-version` 切换至 `0.4.0-rc.2` 并完成全宿主回归前不标已闭合；定时实现与模型配额归属（`040J-Q2`）待确认。 |
-| 模块状态 | 确定性晨报、多批持久化、跨信关联渲染与读信研判卡离线验收通过（`040J-Q1` 锁定 `0.4.0-rc.2` 基线回归与 `040J-Q2` 模型配额待闭环） |
+| 门禁 | 零模型确定性预处理、统一中间视图模型、SQLite 多批持久化（`mail_daily_report` + `mail_daily_report_email`）、外发承诺跨游标独立保留、WebUI 晨报抽屉（`BriefingDrawer.tsx`，已修复跨邮件关联与 `{P0,P1,P2}` 分组渲染 `#1430`）、读信页研判卡（`Reader.tsx`）、只读工具 `forge_mail_briefing` 与原生定时调度（`mail_daily_schedule`，SQLite v12）均已完成离线实现与隔离验证；`040J-Q2` 已由项目负责人确认（2027-01-01，共用员工既有受管模型配额，不单独划定额度）；仓库已切换至 `0.4.0-rc.2` 基线（`alpha` 分支），真实桌面宿主与企业环境实机验收待完成。 |
+| 模块状态 | 确定性晨报、多批持久化、跨信关联渲染、读信研判卡与定时调度离线验收通过（企业实机与真实桌面宿主待验） |
 
 > **编制依据**：主设计[小原邮件（Zy-Mail）DSH 原生集成与重构规划方案](../xiaoyuan-mail-native-integration.md)（`CORP-DSH-DESIGN-040`）、Stage 1 实施合同[模块 8](08-v1-implementation-contract.md)（`CORP-DSH-DESIGN-040H`）、统一数据架构[模块 9](09-sqlite-data-model.md)（`CORP-DSH-DESIGN-040I`），以及 `@heluo/forge-plugin-mail` 的 `src/domain/briefing-prep.mjs` / `src/domain/daily-view-model.mjs` / `src/ui/BriefingDrawer.tsx` 源码。
 
@@ -196,4 +196,4 @@ CREATE INDEX idx_mail_daily_report_email_msg
 | 编号 | 具体问题 | 回答责任方 | 截止门禁 |
 | --- | --- | --- | --- |
 | `040J-Q1` | 在 `CORP-DSH-PLAN-052` V1.2.0 / `#1385` 批准目标 `0.4.0-rc.2` 切换为锁定 `.dsh-version` 时完成 `ctx.inject(['schedule', 'sessionController'])` 全宿主回归；可复跑探针脚本 `scripts/probe/run-mail-m0b-probe.mjs` 已随 `#1429` 入库（锁定 `0.3.0-rc.2` 与参考版 `0.4.0-rc.2` 已完成本机参考验证，两版均无公开 OS 桌面通知服务） | 小原 Work 宿主平台组 | 定时晨报实现合并前 |
-| `040J-Q2` | 定时专属会话调用 `forge_mail_briefing` 与未来后台直调 `ctx.llm` 时的企业受管模型配额归属与单次 token 预算上限 | 网关与模型治理组 | 启用定时会话模型调用或后台直调 LLM 研判前 |
+| `040J-Q2` | 定时专属会话调用 `forge_mail_briefing` 与未来后台直调 `ctx.llm` 时的企业受管模型配额归属与单次 token 预算上限 | 项目负责人（2027-01-01 已确认） | **已确认**：定时晨报经专属会话调用 `forge_mail_briefing` 直接复用员工既有企业受管模型配额，不单独划定独立额度 |

@@ -6,14 +6,15 @@
 
 ## 固定代码基线
 
-离线验证日期：2027-01-01；代码基线：`origin/alpha`（`a52dc02cd`，叠加 PR `#1484`）及当前分支 `fix/1311-stitch-100pct-parity`（F1–F30 Stitch 30 屏全量对齐整改，SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
+离线验证日期：2027-01-01；代码基线：`origin/alpha`（`5c67f1ec8`，含已合入 PR `#1484`、`#1485`）及当前分支 `feat/1311-mail-resources-and-decisions`（`040D-Q2` 默认不限附件总缓存配额、`Q6` `dsh-resource://mail/*` 跨插件只读客户端资源协议、`040G-Q2/Q7` 企业预设守卫与已拍板裁决入档；SQLite `schema_version = 13`，共 33 张 `STRICT` 表 + 26 条索引）；仓库锁定 DSH 基线：`.dsh-version` `0.4.0-rc.2`；验证 Node：`v24.22.3`。
 
 ## 已执行离线证据
 
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.16s`） | 覆盖 `EscapeStack`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent`、`aria-labelledby` 稳定 ID 与视口单位/双边框/对比度守卫 |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `305/305` 通过（`0` 失败，`0` 跳过，`5.67s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复、F24–F25（`f24-f25-action-cards-officekit.test.mjs`）、F28–F30 及本轮反馈回归（`feedback-round-regressions.test.mjs`、`capsule-overlay.test.mjs`、`ui-phase4-parity.test.mjs`、`mail-workspace.test.mjs`、`embedded-chat.test.mjs`、`migrations.test.mjs`、`client-shape.test.mjs`、`design-tokens.test.mjs`、`architecture-guards.test.mjs`） |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `316/316` 通过（`0` 失败，`0` 跳过，`5.87s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复、`040D-Q2` 不限总缓存配额、`Q6` `dsh-resource://mail/*` 资源协议（`mail-resources.test.mjs`）、`MailEmbeddedChatPane` 窄屏抽屉+`bridge` 单测、F24–F25、F28–F30 及 Stitch 30 屏对齐回归 |
+| 企业底座预设守卫单测 | `pnpm --filter @heluo/forge-enterprise-bundle test` | `105/105` 通过（`0` 失败，`0` 跳过，`0.35s`） | 含 `040G-Q2/Q7` 守卫（禁止在企业基础补丁停用 `action-cards`、`client-ui-action-cards`、`user-questions`、`ui-user-questions`、`tool-ask-user` 与 `resources`） |
 | 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 历史基线结果（PR #1478，覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、高危扩展名守卫与 M0-B 探针脚本） |
 | 变更日志与 UI 注册表门禁单测 | `node --test tests/changelog.test.mjs tests/pr-ready.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过（`0` 失败，`0` 跳过，`1.56s`） | 覆盖 `resolveDefaultPrBase` 对 `origin/alpha` 派生分支的正反例、`check-pr --worktree` 预检及 `UI_REGISTRY` 全包守卫 |
 | 会议插件生成物与单测（`@heluo/forge-ui` 下游） | `pnpm run check:meeting && pnpm --filter @heluo/forge-plugin-meeting test` | `96/96` 通过（`0` 失败，`0` 跳过，`0.43s`） | 历史基线结果（PR #1478，验证 `@heluo/forge-ui` 调整零破坏） |
@@ -102,6 +103,15 @@
 - **本地模拟预览双轮复核**（`http://127.0.0.1:4179/`，`0` 控制台错误、`0` 页面错误）：Round 1 通过 `小原邮件`/`收发箱` `15.0px` 间距、筛选弹层 5 项零溢出、`Compose` 顶边贴齐与 `/` 菜单无裁切、`.fmail-quick-list` `180.99px`、`Esc 逐级退栈`，并暴露 4 项缺陷（紧凑快捷芯片拉宽至 `496px`、`820×860` 顶栏重叠 `25.7px`、预览缺 mock handler 导致抽屉未挂载、`MailRightPane` `× 收起` 贴边）。修复重启并补齐 `dev/serve-preview.mjs` 抽屉 mock 状态后，Round 2 全部复核通过：`1280×600` 5 枚快捷芯片单行 `146.4–152.0px`、`.fmail-quick-list` `180.99px`；`820×860` 顶栏两行间距 `11.0px` 零重叠；`820×860` 抽屉挂载 `role="dialog"`、`aria-modal="true"`、`收起` 按钮及 `z-index: 500 < 1000`（注：独立预览态 `bridge` 为 `null`，不渲染依赖宿主的 `全屏` 按钮，仅展示降级文案）；`1280×860` `MailRightPane` `× 收起` 右内边距 `12.0px` 无裁切。复核后已停止预览进程并确认 `4179` 端口无残留监听。
 - **证据边界**：本节仍属离线单测与本地模拟预览证据，不替代真实桌面宿主、真实企业 IAM、真实 Coremail XT5 或三端 `officeKit` 实机联调。
 
+## 已拍板裁决与 `Q6` 资源协议 / 不限配额增量（2027-01-01，离线验证）
+
+基于 `origin/alpha`（`5c67f1ec8`）及项目负责人 2027-01-01 确认结论完成代码、守卫与设计文档终态回写（未新增 npm 依赖，`src/routes.mjs` 维持 `292` 行，`< 300`）：
+
+- **已拍板裁决**：`040D-Q2`（本机附件总缓存默认不限配额 `quotaBytes = 0`，保留单文件 `2 GB` 上限，不另接插件内独立杀毒或二次内容 DLP）、`040G-Q2/Q7`（企业预设保留 `actionCards` 与 `tool-ask-user` 且问答卡严格零授权边界）、`040J-Q2`（定时晨报共用员工既有受管模型配额，不单独划定额度）、`Q1`（`/api/forge-iam/events` 作为仓库内跨插件稳定契约维持）、`Q3`（维持插件内等价参数校验器及内部请求超时/取消，不引入宿主 `defineTool` 运行时 `peerDependencies`，不依赖宿主 `timeoutMs` 超时包装）、`Q8`（不引入 `Typert/Remote` 流式通道）与 `Q9`（OS 桌面通知本期不立项）。
+- **本机附件总缓存默认不限配额**：`src/domain/attachment-store.mjs` 将 `DEFAULT_ACCOUNT_QUOTA_BYTES` 调整为 `0`（显式传入正数仍启用 LRU 淘汰），保留 `MAX_SINGLE_ATTACHMENT_CACHE_BYTES = 2 GB`；`Settings.tsx`「本地附件空间」卡片在 `quotaBytes <= 0` 时展示 `不限配额`（`data-unlimited="true"`）并保留手动清理按钮；`dev/mock-host.ts` 同步默认 `quotaBytes: 0`。
+- **`Q6` `dsh-resource://mail/*` 跨插件只读客户端资源协议**：新增 `src/ui/mail-resources.ts` 并经可选 `ctx.inject(['resources'], ...)` 注册（不写入 `package.json` `dsh.client.inject`），支持 `message`/`thread`/`attachments`/`summary` 四类零 PII URI、纯文本正文与非 `clean` 邮件摘要/正文清空、零 HTML/磁盘路径/附件字节、`AbortSignal` 取消释放及快照去重；IAM 登出、账号切换、`MAIL_NOT_BOUND` 硬不可用与卸载时主动注销 provider 触发宿主 `detach()`，清空消费方快照至 `{ status: 'none', value: undefined }`。
+- **测试补强与验证**：新增 `test/unit/mail-resources.test.mjs`、`040D-Q2` 单测、`Settings` 不限配额渲染断言、`forge-enterprise-bundle` `040G-Q2/Q7` 预设守卫及 `MailEmbeddedChatPane` 窄屏抽屉（`820px <= 920px`）带 mock `bridge` 单测（断言 `data-narrow="true"`、`role="dialog"`、`aria-modal="true"`、`全屏` 与 `收起`）；`pnpm --filter @heluo/forge-plugin-mail build && check` 通过（`4 generated files match source`、`tsc` 零错误），`forge-plugin-mail` `316/316` 通过，`forge-enterprise-bundle` `105/105` 通过。
+
 ## 未验项（真实企业环境与桌面宿主实机）
 
 | 验收项 | 关联编号 | 当前状态 | 解除判据 |
@@ -112,8 +122,8 @@
 | 真实 Coremail `upload.jsp?func=directData` 上传限制与转发复核 | `#1409` | 未联调 | 重建含 `kind: 'upload'` 的企业 `.app` 实测单文件/总体积与并发上传上限，核验改附件使旧确认单失效 |
 | 本机流式下载、TRS 预检与原生文件动作实机验收 | `#1408` / `#1407` | 未测 | 重建含 `#1408` 与 `#1407` 的桌面安装包（`.app`/`.exe`），实测 `> 50 MB` 流式下载、TRS 跟跳、`open`/`reveal`/`save-as` 对话框及亮暗双模式附件 UI |
 | 目标桌面端 `FTS5` `trigram` 运行态与企业真实大邮箱检索耗时 | `040D-Q1` | 本机参考探针完成（脚本已入库）；企业实测待验 | 在真实企业大邮箱数据量级实测查询耗时 |
-| 本机附件缓存配额、内容 DLP 覆盖与病毒扫描接入要求 | `040D-Q2` | 待确认 | 安全合规组与平台组确认配额与扫描边界 |
-| 真实桌面宿主亮暗双主题、`tool.call.toolview` 7 类卡片、`turnTail` 引导卡与交接接缝目视核验 | `040E-Q1`、`040G-Q1` | 未测 | 在真实桌面宿主内完整重启后目视验收 9 类宿主槽位、页内 `conversation.content`（`variant: 'embedded'`）伴读对话栏（含拖拽宽度、`<=920px` 抽屉、续聊、删除恢复卡片与 `小原邮件WS` 目录操作）、浮层定位、S2 右侧停靠栏、`composer.dock` 与红绿灯避让 |
+| 真实桌面宿主亮暗双主题、`tool.call.toolview` 7 类卡片、`turnTail` 引导卡、交接接缝与 `dsh-resource://mail/*` 跨插件实机消费核验 | `040E-Q1`、`040G-Q1`、`Q6` | 未测 | 在真实桌面宿主内完整重启后目视验收 9 类宿主槽位、页内 `conversation.content`（`variant: 'embedded'`）伴读对话栏（含拖拽宽度、`<=920px` 抽屉、续聊、删除恢复卡片与 `小原邮件WS` 目录操作）、浮层定位、S2 右侧停靠栏、`composer.dock`、红绿灯避让与跨插件 `useResource<'mail'>` 实时订阅及登出清空 |
 | 企业环境 `devopsWorkbench` / `giteeAdapter` 授权范围与限流 | `040E-Q2` | 未联调 | 联调确认最小授权与限流配额后，再评估开放 DOP 附件受控带入草稿 |
-| M0-B 宿主能力探针（定时调度、会话投递、桌面通知、后台 `ctx.llm`） | `040J-Q1/Q2`（联动 `#1385`） | F4 真实 `0.4.0-rc.2` `ctx.schedule` 适配与隔离活验已完成；锁定基线切换回归与 `040J-Q2` 待跟进 | 待 `CORP-DSH-PLAN-052` / `#1385` 切换 `.dsh-version` 至 `0.4.0-rc.2` 完成全宿主回归，并确认 `040J-Q2` 模型配额 |
+| 三端 `ctx.officeKit.convert()` 实机探针 | `Q5`（F25） | 未测 | 在 macOS / Windows / 银河麒麟真实桌面端验证 `.doc`/`.xls`/`.ppt` 与 OOXML 高保真转 PDF 渲染、`missingFonts` 与取消中止 |
+| M0-B 定时晨报宿主全回归 | `040J-Q1`（联动 `#1385`） | F4 真实 `0.4.0-rc.2` `ctx.schedule` 适配与隔离活验已完成（`040J-Q2` 已确认共用既有配额） | 在 `alpha` / 最终发版桌面宿主完成定时晨报端到端回归 |
 | 默认启用切换门禁（移出 `deploy/build.json` `disabledExtensions`） | `CORP-DSH-PLAN-051` A5 | 未启动 | 全部内置默认启用红线（`CORP-DSH-ARCH-011 §3` 开箱即用 + UI 零困扰）及上述实机验收闭环后，另开独立 PR 切换 |

@@ -60,6 +60,8 @@ __export(client_exports, {
   MAIL_LOCALE_NS: () => MAIL_LOCALE_NS,
   MAIL_MESSAGE_MENU_TARGET: () => MAIL_MESSAGE_MENU_TARGET,
   MAIL_REF_ICON_SLOT: () => MAIL_REF_ICON_SLOT,
+  MAIL_RESOURCE_PROTOCOL: () => MAIL_RESOURCE_PROTOCOL,
+  MAIL_SUMMARY_RESOURCE_URI: () => MAIL_SUMMARY_RESOURCE_URI,
   MAIL_TOOL_NAMES: () => MAIL_TOOL_NAMES,
   MAIL_TRIGGER_SOURCE_NAME: () => MAIL_TRIGGER_SOURCE_NAME,
   MAIL_USER_TEXT_RULE_ID: () => MAIL_USER_TEXT_RULE_ID,
@@ -71,6 +73,7 @@ __export(client_exports, {
   MailAuthTurnCard: () => MailAuthTurnCard,
   MailCompanionHeaderButton: () => MailCompanionHeaderButton,
   MailComposerDock: () => MailComposerDock,
+  MailEmbeddedChatPane: () => MailEmbeddedChatPane,
   MailInputDock: () => MailInputDock,
   MailList: () => MailList,
   MailRightPane: () => MailRightPane,
@@ -92,13 +95,18 @@ __export(client_exports, {
   TodayWorkbench: () => TodayWorkbench,
   TodosPanel: () => TodosPanel,
   apply: () => apply,
+  buildMailAttachmentsResourceUri: () => buildMailAttachmentsResourceUri,
+  buildMailMessageResourceUri: () => buildMailMessageResourceUri,
+  buildMailThreadResourceUri: () => buildMailThreadResourceUri,
   createMailCommandContribution: () => createMailCommandContribution,
   createMailReferenceTriggerSource: () => createMailReferenceTriggerSource,
+  createMailResourceProvider: () => createMailResourceProvider,
   createMailStore: () => createMailStore,
   inject: () => inject,
   injectMailStyles: () => injectMailStyles,
   mailAuthTurnDefinition: () => mailAuthTurnDefinition,
   mailReferenceUserTextRule: () => mailReferenceUserTextRule,
+  parseMailResourceUri: () => parseMailResourceUri,
   readMailPanelReadonlyShortcuts: () => readMailPanelReadonlyShortcuts,
   readMailShortcutCatalog: () => readMailShortcutCatalog,
   resolveQuickOverlayAnchorRect: () => resolveQuickOverlayAnchorRect,
@@ -27561,6 +27569,433 @@ function createMailReferenceTriggerSource({
   };
 }
 
+// src/ui/mail-resources.ts
+var MAIL_RESOURCE_PROTOCOL = "mail";
+var MAIL_SUMMARY_RESOURCE_URI = "dsh-resource://mail/summary";
+var MAIL_RESOURCE_PREFIX = `dsh-resource://${MAIL_RESOURCE_PROTOCOL}/`;
+var MAX_RESOURCE_SEGMENT_LENGTH = 128;
+var CONTROL_OR_SPACE_RE = /[\u0000-\u001f\u007f\s]/u;
+var ENCODED_SLASH_RE = /%(?:2f|5c)/iu;
+var ALLOWED_PATH_KINDS = /* @__PURE__ */ new Set(["message", "thread", "attachments"]);
+function normalizeMessageIdForBuild(messageId) {
+  const trimmed = String(messageId ?? "").trim();
+  if (!trimmed || trimmed.length > MAX_RESOURCE_SEGMENT_LENGTH) {
+    throw new Error("Invalid mail resource messageId");
+  }
+  if (trimmed === "." || trimmed === ".." || trimmed.includes("..") || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("?") || trimmed.includes("#") || CONTROL_OR_SPACE_RE.test(trimmed)) {
+    throw new Error("Invalid mail resource messageId");
+  }
+  return encodeURIComponent(trimmed);
+}
+function buildMailMessageResourceUri(messageId) {
+  return `${MAIL_RESOURCE_PREFIX}message/${normalizeMessageIdForBuild(messageId)}`;
+}
+function buildMailThreadResourceUri(messageId) {
+  return `${MAIL_RESOURCE_PREFIX}thread/${normalizeMessageIdForBuild(messageId)}`;
+}
+function buildMailAttachmentsResourceUri(messageId) {
+  return `${MAIL_RESOURCE_PREFIX}attachments/${normalizeMessageIdForBuild(messageId)}`;
+}
+function parseMailResourceUri(address) {
+  if (typeof address !== "string" || !address.startsWith(MAIL_RESOURCE_PREFIX)) return null;
+  if (address.includes("?") || address.includes("#") || address.includes("\\")) return null;
+  if (ENCODED_SLASH_RE.test(address) || CONTROL_OR_SPACE_RE.test(address)) return null;
+  const rest = address.slice(MAIL_RESOURCE_PREFIX.length);
+  if (!rest || rest.includes("//") || rest.startsWith("/") || rest.endsWith("/")) return null;
+  const segments = rest.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === ".." || seg.includes("..") || seg.length > MAX_RESOURCE_SEGMENT_LENGTH)) {
+    return null;
+  }
+  if (segments.length === 1 && segments[0] === "summary") {
+    return { kind: "summary" };
+  }
+  if (segments.length !== 2 || !ALLOWED_PATH_KINDS.has(segments[0])) {
+    return null;
+  }
+  let decodedId;
+  try {
+    decodedId = decodeURIComponent(segments[1]);
+  } catch {
+    return null;
+  }
+  if (!decodedId || decodedId.length > MAX_RESOURCE_SEGMENT_LENGTH || decodedId === "." || decodedId === ".." || decodedId.includes("..") || decodedId.includes("/") || decodedId.includes("\\") || decodedId.includes("?") || decodedId.includes("#") || CONTROL_OR_SPACE_RE.test(decodedId)) {
+    return null;
+  }
+  return {
+    kind: segments[0],
+    messageId: decodedId
+  };
+}
+function normSpamState(raw) {
+  if (raw === "clean" || raw === "spam") return raw;
+  return "unknown";
+}
+function normPriority(raw) {
+  if (raw === "P0" || raw === "P1") return raw;
+  return "P2";
+}
+function normDirection(raw) {
+  return raw === "outbound" ? "outbound" : "inbound";
+}
+function normAddress(raw) {
+  if (!raw || typeof raw !== "object") return { name: "", email: "" };
+  const record = raw;
+  return {
+    name: typeof record.name === "string" ? record.name : "",
+    email: typeof record.email === "string" ? record.email : ""
+  };
+}
+function normAddressList(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normAddress);
+}
+function sanitizePlainBody(raw, spamState) {
+  if (spamState !== "clean") return "";
+  const bodyView = raw.bodyView;
+  if (bodyView && typeof bodyView === "object") {
+    const view = bodyView;
+    if (view.kind === "text" && typeof view.text === "string") return view.text;
+    if (view.kind === "html" && typeof view.sanitizedHtml === "string") {
+      return composeHtmlToPlainText(view.sanitizedHtml);
+    }
+  }
+  if (typeof raw.bodyText === "string") return raw.bodyText;
+  return "";
+}
+function projectMessageResource(uri, raw, localReadOnly) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  if (typeof r.id !== "string" || !r.id) return null;
+  const spamState = normSpamState(r.spamState);
+  const bodyText = sanitizePlainBody(r, spamState);
+  const snippet = spamState !== "clean" ? "" : typeof r.snippet === "string" ? r.snippet : bodyText.replace(/\s+/gu, " ").trim().slice(0, 200);
+  const attachments = Array.isArray(r.attachments) ? r.attachments : [];
+  const hasAttachment = Boolean(r.hasAttachment) || attachments.length > 0;
+  return {
+    kind: "message",
+    uri,
+    id: r.id,
+    folderId: typeof r.folderId === "string" ? r.folderId : "",
+    folderName: typeof r.folderName === "string" ? r.folderName : null,
+    spamState,
+    direction: normDirection(r.direction),
+    isRead: r.isRead === true,
+    from: normAddress(r.from),
+    to: normAddressList(r.to),
+    cc: normAddressList(r.cc),
+    subject: typeof r.subject === "string" ? r.subject : "",
+    receivedAt: typeof r.receivedAt === "string" ? r.receivedAt : "",
+    snippet,
+    bodyText,
+    bodyHydrated: r.bodyHydrated === true,
+    bodyUnavailableReason: typeof r.bodyUnavailableReason === "string" ? r.bodyUnavailableReason : null,
+    hasAttachment,
+    attachmentCount: attachments.length,
+    priority: normPriority(r.priority),
+    prioritySource: typeof r.prioritySource === "string" ? r.prioritySource : "system_default",
+    triageState: typeof r.triageState === "string" ? r.triageState : "open",
+    snoozeUntil: typeof r.snoozeUntil === "string" ? r.snoozeUntil : null,
+    threadId: typeof r.threadId === "string" ? r.threadId : null,
+    replied: r.replied === true,
+    localReadOnly
+  };
+}
+function projectThreadResource(uri, messageId, raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  const list = Array.isArray(r.items) ? r.items : Array.isArray(r.messages) ? r.messages : [];
+  const messages = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry;
+    if (typeof item.id !== "string" || !item.id) continue;
+    const spamState = normSpamState(item.spamState);
+    messages.push({
+      id: item.id,
+      folderId: typeof item.folderId === "string" ? item.folderId : "",
+      from: normAddress(item.from),
+      subject: typeof item.subject === "string" ? item.subject : "",
+      snippet: spamState !== "clean" ? "" : typeof item.snippet === "string" ? item.snippet : "",
+      receivedAt: typeof item.receivedAt === "string" ? item.receivedAt : "",
+      isRead: item.isRead === true,
+      spamState,
+      direction: normDirection(item.direction),
+      priority: normPriority(item.priority),
+      triageState: typeof item.triageState === "string" ? item.triageState : "open"
+    });
+  }
+  return {
+    kind: "thread",
+    uri,
+    messageId,
+    threadId: typeof r.threadId === "string" ? r.threadId : null,
+    count: messages.length,
+    messages
+  };
+}
+function projectAttachmentsResource(uri, messageId, raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw;
+  if (r.spamBlocked === true) {
+    return { kind: "attachments", uri, messageId, items: [] };
+  }
+  const list = Array.isArray(r.attachments) ? r.attachments : Array.isArray(r.items) ? r.items : [];
+  const items = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry;
+    if (typeof item.id !== "string" || !item.id) continue;
+    const cache = item.cache && typeof item.cache === "object" ? item.cache : null;
+    const sizeRaw = Number(item.byteSize ?? item.sizeBytes ?? cache?.totalBytes ?? 0);
+    items.push({
+      id: item.id,
+      filename: typeof item.fileName === "string" ? item.fileName : typeof item.filename === "string" ? item.filename : "\u672A\u547D\u540D\u9644\u4EF6",
+      mimeType: typeof item.mimeType === "string" && item.mimeType ? item.mimeType : "application/octet-stream",
+      sizeBytes: Number.isFinite(sizeRaw) && sizeRaw >= 0 ? Math.trunc(sizeRaw) : 0,
+      isInline: item.isInline === true || item.kind === "inline",
+      cacheStatus: typeof cache?.status === "string" ? cache.status : typeof item.cacheStatus === "string" ? item.cacheStatus : "pending",
+      remoteDeleted: item.remoteDeleted === true || cache?.status === "remote_deleted"
+    });
+  }
+  return {
+    kind: "attachments",
+    uri,
+    messageId,
+    items
+  };
+}
+function projectSummaryResource(uri, snapshot) {
+  const access = resolveMailAccess(snapshot);
+  const unreadRaw = snapshot.bootstrap?.unreadCount;
+  const draftRaw = snapshot.bootstrap?.activeDraftCount;
+  return {
+    kind: "summary",
+    uri,
+    connected: access.isConnected,
+    localReadOnly: access.isLocalReadOnly,
+    unreadCount: typeof unreadRaw === "number" && Number.isFinite(unreadRaw) ? Math.max(0, Math.trunc(unreadRaw)) : null,
+    priorityUnreadCount: Math.max(0, Math.trunc(Number(snapshot.priorityUnreadCount ?? 0) || 0)),
+    outstandingCommitmentsCount: Math.max(0, Math.trunc(Number(snapshot.outstandingCommitmentsCount ?? 0) || 0)),
+    activeDraftCount: Math.max(0, Math.trunc(Number(draftRaw ?? 0) || 0))
+  };
+}
+function errorCodeMessage(code) {
+  switch (code) {
+    case "IAM_DENIED":
+      return "\u5F53\u524D\u8EAB\u4EFD\u672A\u5C31\u7EEA\u6216\u65E0\u6743\u8BBF\u95EE\u90AE\u4EF6\u8D44\u6E90\u3002";
+    case "NOT_FOUND":
+      return "\u90AE\u4EF6\u8D44\u6E90\u4E0D\u5B58\u5728\u6216\u4E0D\u53EF\u8BBF\u95EE\u3002";
+    case "MAIL_NOT_BOUND":
+      return "\u5F53\u524D\u8D26\u53F7\u5C1A\u672A\u7ED1\u5B9A\u90AE\u7BB1\u3002";
+    case "INVALID_RESOURCE_URI":
+      return "\u65E0\u6548\u7684\u90AE\u4EF6\u8D44\u6E90\u5730\u5740\u3002";
+    case "TRANSPORT_UNAVAILABLE":
+      return "\u90AE\u4EF6\u670D\u52A1\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002";
+    default:
+      return "\u8BFB\u53D6\u90AE\u4EF6\u8D44\u6E90\u5931\u8D25\u3002";
+  }
+}
+function makeFailure(code, message) {
+  return {
+    ok: false,
+    error: {
+      code,
+      message: message || errorCodeMessage(code)
+    }
+  };
+}
+function isIamBlocked(snapshot) {
+  return Boolean(snapshot.iamDenied) || !resolveMailAccess(snapshot).canBrowseLocal;
+}
+function createMailResourceProvider(options) {
+  const { store, subscribeInvalidations } = options;
+  async function loadFrame(uri, parsed, signal) {
+    const snap = store.getSnapshot();
+    if (isIamBlocked(snap)) {
+      return { frame: makeFailure("IAM_DENIED"), terminal: true };
+    }
+    if (parsed.kind === "summary") {
+      return { frame: { ok: true, value: projectSummaryResource(uri, snap) }, terminal: false };
+    }
+    const encodedId = encodeURIComponent(parsed.messageId);
+    const endpoint = parsed.kind === "message" ? `/messages/${encodedId}` : parsed.kind === "thread" ? `/messages/${encodedId}/thread` : `/messages/${encodedId}/attachments`;
+    const access = resolveMailAccess(snap);
+    let res;
+    try {
+      res = await store.apiFetch(endpoint, { signal });
+    } catch {
+      if (signal.aborted) {
+        return { frame: makeFailure("ABORTED", "\u5DF2\u53D6\u6D88\u3002"), terminal: true };
+      }
+      return { frame: makeFailure("TRANSPORT_UNAVAILABLE"), terminal: false };
+    }
+    if (signal.aborted) {
+      return { frame: makeFailure("ABORTED", "\u5DF2\u53D6\u6D88\u3002"), terminal: true };
+    }
+    const postSnap = store.getSnapshot();
+    if (!res.ok) {
+      const code = res.code || "TRANSPORT_UNAVAILABLE";
+      if (code === "ABORTED") {
+        return { frame: makeFailure("ABORTED", "\u5DF2\u53D6\u6D88\u3002"), terminal: true };
+      }
+      if (code === "IAM_DENIED" || isIamBlocked(postSnap)) {
+        return { frame: makeFailure("IAM_DENIED"), terminal: true };
+      }
+      return { frame: makeFailure(code), terminal: false };
+    }
+    if (isIamBlocked(postSnap)) {
+      return { frame: makeFailure("IAM_DENIED"), terminal: true };
+    }
+    const projected = parsed.kind === "message" ? projectMessageResource(uri, res.data, access.isLocalReadOnly) : parsed.kind === "thread" ? projectThreadResource(uri, parsed.messageId, res.data) : projectAttachmentsResource(uri, parsed.messageId, res.data);
+    if (!projected) {
+      return { frame: makeFailure("INVALID_RESOURCE_PAYLOAD", "\u90AE\u4EF6\u8D44\u6E90\u6570\u636E\u683C\u5F0F\u5F02\u5E38\u3002"), terminal: false };
+    }
+    return { frame: { ok: true, value: projected }, terminal: false };
+  }
+  return {
+    protocol: MAIL_RESOURCE_PROTOCOL,
+    async *open(address, ctx) {
+      const signal = ctx?.signal;
+      if (signal?.aborted) return;
+      const parsed = parseMailResourceUri(address);
+      if (!parsed) {
+        yield makeFailure("INVALID_RESOURCE_URI");
+        return;
+      }
+      if (isIamBlocked(store.getSnapshot())) {
+        yield makeFailure("IAM_DENIED");
+        return;
+      }
+      let dirty = false;
+      let closed = false;
+      let wake = null;
+      let flushTimer = null;
+      let inFlightController = null;
+      const scheduleWake = (immediate = false) => {
+        if (closed || signal?.aborted) return;
+        dirty = true;
+        if (immediate) {
+          if (flushTimer !== null) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          const notify = wake;
+          wake = null;
+          if (notify) notify();
+          return;
+        }
+        if (flushTimer !== null) return;
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          const notify = wake;
+          wake = null;
+          if (notify) notify();
+        }, 0);
+      };
+      const onAbort = () => {
+        closed = true;
+        if (flushTimer !== null) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        try {
+          inFlightController?.abort();
+        } catch {
+        }
+        const notify = wake;
+        wake = null;
+        if (notify) notify();
+      };
+      const unsubStore = store.subscribe(() => {
+        const nextSnap = store.getSnapshot();
+        if (isIamBlocked(nextSnap)) {
+          try {
+            inFlightController?.abort();
+          } catch {
+          }
+          scheduleWake(true);
+          return;
+        }
+        if (parsed.kind === "summary") {
+          scheduleWake(false);
+        }
+      });
+      const unsubInvalidations = typeof subscribeInvalidations === "function" ? subscribeInvalidations(() => scheduleWake(false)) : () => {
+      };
+      signal?.addEventListener?.("abort", onAbort, { once: true });
+      const waitNext = () => new Promise((resolve) => {
+        if (closed || signal?.aborted || dirty) {
+          resolve();
+          return;
+        }
+        wake = resolve;
+      });
+      let lastSerialized = "";
+      try {
+        while (!closed && !signal?.aborted) {
+          dirty = false;
+          const controller = typeof AbortController === "function" ? new AbortController() : null;
+          inFlightController = controller;
+          const onParentAbort = () => {
+            try {
+              controller?.abort();
+            } catch {
+            }
+          };
+          if (controller && signal) {
+            if (signal.aborted) controller.abort();
+            else signal.addEventListener?.("abort", onParentAbort, { once: true });
+          }
+          let result;
+          try {
+            result = await loadFrame(address, parsed, controller ? controller.signal : signal);
+          } catch {
+            if (closed || signal?.aborted) return;
+            result = { frame: makeFailure("TRANSPORT_UNAVAILABLE"), terminal: false };
+          } finally {
+            if (controller && signal) {
+              signal.removeEventListener?.("abort", onParentAbort);
+            }
+            if (inFlightController === controller) inFlightController = null;
+          }
+          if (closed || signal?.aborted) return;
+          if (result.terminal && !result.frame.ok && result.frame.error.code === "ABORTED") {
+            if (isIamBlocked(store.getSnapshot())) {
+              yield makeFailure("IAM_DENIED");
+            }
+            return;
+          }
+          let serialized = "";
+          try {
+            serialized = JSON.stringify(result.frame);
+          } catch {
+            serialized = "";
+          }
+          if (!serialized || serialized !== lastSerialized) {
+            lastSerialized = serialized;
+            yield result.frame;
+          }
+          if (result.terminal) return;
+          await waitNext();
+        }
+      } finally {
+        closed = true;
+        if (flushTimer !== null) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        try {
+          inFlightController?.abort();
+        } catch {
+        }
+        signal?.removeEventListener?.("abort", onAbort);
+        unsubStore();
+        unsubInvalidations();
+      }
+    }
+  };
+}
+
 // src/ui/MailUserTextReference.tsx
 var MAIL_USER_TEXT_RULE_ID = "forge-mail-ref";
 var MAIL_USER_TEXT_MENTION_RE = /@\[([^\]\n]{1,160})\]\((forge-mail:(msg|todo|knowledge):([A-Za-z0-9._:@/-]{1,200}))\)/gu;
@@ -29996,11 +30431,13 @@ function Settings({ store }) {
     ] }) : null,
     (connected || access.isLocalReadOnly) && !snap.iamDenied ? /* @__PURE__ */ jsxs("section", { className: "fmail-settings-card", "aria-label": "\u672C\u5730\u9644\u4EF6\u7A7A\u95F4", children: [
       (() => {
-        const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
+        const quotaBytes = typeof cacheStats?.quotaBytes === "number" ? cacheStats.quotaBytes : 0;
+        const hasQuota = Number.isFinite(quotaBytes) && quotaBytes > 0;
         const usedBytes = cacheStats?.usedBytes ?? 0;
         const cleanableCount = cacheStats ? Math.max(0, (cacheStats.readyCount ?? 0) - (cacheStats.protectedCount ?? 0)) : 0;
-        const pct = quotaBytes > 0 ? Math.min(100, Math.round(usedBytes / quotaBytes * 100)) : 0;
-        const tone = pct >= 80 ? "warn" : "ok";
+        const protectedSuffix = (cacheStats?.protectedCount ?? 0) > 0 ? `\uFF08\u542B ${cacheStats?.protectedCount} \u4E2A\u4F7F\u7528\u4E2D\u6216\u8349\u7A3F\u5F15\u7528\u53D7\u4FDD\u62A4\uFF09` : "";
+        const pct = hasQuota ? Math.min(100, Math.round(usedBytes / quotaBytes * 100)) : 0;
+        const tone = hasQuota && pct >= 80 ? "warn" : "ok";
         return /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
           /* @__PURE__ */ jsxs("div", { className: "fmail-settings-card-head", children: [
             /* @__PURE__ */ jsxs("div", { className: "fmail-settings-label-col", children: [
@@ -30011,15 +30448,23 @@ function Settings({ store }) {
               cacheStatsError ? /* @__PURE__ */ jsxs("span", { className: "fmail-danger-note", role: "alert", children: [
                 "\u8BFB\u53D6\u672C\u5730\u9644\u4EF6\u7A7A\u95F4\u5931\u8D25\u3002",
                 /* @__PURE__ */ jsx("button", { type: "button", className: "fmail-inline-link", onClick: () => void loadCacheStats(), children: "\u91CD\u8BD5" })
-              ] }) : /* @__PURE__ */ jsxs("span", { className: "fmail-settings-hint", children: [
+              ] }) : hasQuota ? /* @__PURE__ */ jsxs("span", { className: "fmail-settings-hint", children: [
                 "\u5DF2\u7F13\u5B58 ",
                 cacheStats?.readyCount ?? 0,
                 " \u4E2A\u9644\u4EF6\uFF0C\u5360\u7528 ",
                 formatStorageBytes(usedBytes),
                 " / ",
                 formatStorageBytes(quotaBytes),
-                (cacheStats?.protectedCount ?? 0) > 0 ? `\uFF08\u542B ${cacheStats?.protectedCount} \u4E2A\u4F7F\u7528\u4E2D\u6216\u8349\u7A3F\u5F15\u7528\u53D7\u4FDD\u62A4\uFF09` : "",
+                protectedSuffix,
                 "\u3002\u8D85\u51FA\u914D\u989D\u4F1A\u81EA\u52A8\u6E05\u7406\u6700\u4E45\u672A\u8BBF\u95EE\u7684\u6587\u4EF6\uFF0C\u6D3B\u8DC3\u8349\u7A3F\u5F15\u7528\u4E0E\u5B64\u7ACB\u5907\u4EFD\u76EE\u5F55\u4F1A\u4FDD\u7559\u4E0D\u53D7\u5F71\u54CD\u3002"
+              ] }) : /* @__PURE__ */ jsxs("span", { className: "fmail-settings-hint", children: [
+                "\u5DF2\u7F13\u5B58 ",
+                cacheStats?.readyCount ?? 0,
+                " \u4E2A\u9644\u4EF6\uFF0C\u5171\u5360\u7528 ",
+                formatStorageBytes(usedBytes),
+                "\uFF08\u4E0D\u9650\u914D\u989D\uFF09",
+                protectedSuffix,
+                "\u3002\u53EF\u5728\u9700\u8981\u91CA\u653E\u7A7A\u95F4\u65F6\u624B\u52A8\u6E05\u7406\uFF0C\u6D3B\u8DC3\u8349\u7A3F\u5F15\u7528\u4E0E\u5B64\u7ACB\u5907\u4EFD\u76EE\u5F55\u4F1A\u4FDD\u7559\u4E0D\u53D7\u5F71\u54CD\u3002"
               ] })
             ] }),
             inlineConfirm.isArmed("clear_cache") ? /* @__PURE__ */ jsxs("div", { className: "fmail-settings-actions", children: [
@@ -30075,7 +30520,7 @@ function Settings({ store }) {
               }
             )
           ] }),
-          /* @__PURE__ */ jsxs(
+          hasQuota ? /* @__PURE__ */ jsxs(
             "div",
             {
               className: "fmail-cache-meter",
@@ -30093,6 +30538,19 @@ function Settings({ store }) {
                   "%\uFF09"
                 ] })
               ]
+            }
+          ) : /* @__PURE__ */ jsx(
+            "div",
+            {
+              className: "fmail-cache-meter",
+              "data-tone": "ok",
+              "data-unlimited": "true",
+              "data-testid": "fmail-settings-cache-meter",
+              "aria-label": `\u672C\u5730\u9644\u4EF6\u5360\u7528 ${formatStorageBytes(usedBytes)}\uFF08\u4E0D\u9650\u914D\u989D\uFF09`,
+              children: /* @__PURE__ */ jsxs("span", { className: "fmail-cache-label", children: [
+                formatStorageBytes(usedBytes),
+                " \xB7 \u4E0D\u9650\u914D\u989D"
+              ] })
             }
           )
         ] });
@@ -35287,6 +35745,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     if (code === "IAM_DENIED") {
       abortInFlightRequests();
       hooks.onEmbeddedChatTeardown?.();
+      hooks.onResourcesTeardown?.();
       fallbackHandoffStore.clear();
       purgeMailBrowserStorage(null);
       emit({
@@ -35340,6 +35799,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     if (code === "MAIL_NOT_BOUND") {
       const reason = typeof details?.reason === "string" ? details.reason : null;
       if (reason === "account-mismatch" || reason === "email-unmapped" || reason === "config-missing") {
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -35370,6 +35830,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
           }
         });
       } else if (reason === "initial") {
+        hooks.onResourcesTeardown?.();
         emit({
           ...emptySessionState,
           pendingNavigation: null,
@@ -35502,6 +35963,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
       if (!nextAccess.canBrowseLocal || accountChanged) {
         hooks.onEmbeddedChatTeardown?.();
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         if (accountChanged) purgeMailBrowserStorage(prevAccountId);
         if (!nextAccess.canBrowseLocal) purgeMailBrowserStorage(null);
@@ -35526,6 +35988,10 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
         nextPatch.relayBanner = res.data.relayBanner ?? null;
       }
       emit(nextPatch);
+      if (nextAccess.canBrowseLocal) {
+        hooks.onResourcesSync?.();
+        hooks.onResourcesChanged?.();
+      }
       return res.data;
     })();
     bootstrapInFlight = run;
@@ -35557,6 +36023,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       }
       if (isHardUnavailable) {
         hooks.onEmbeddedChatTeardown?.();
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -35630,7 +36097,10 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     },
     setSyncInFlight(inFlight) {
       const next = Boolean(inFlight);
-      if (Boolean(snapshot.syncInFlight) !== next) emit({ syncInFlight: next });
+      if (Boolean(snapshot.syncInFlight) !== next) {
+        emit({ syncInFlight: next });
+        if (!next) hooks.onResourcesChanged?.();
+      }
     },
     setOffline(offline) {
       if (snapshot.offline !== offline) emit({ offline });
@@ -35644,6 +36114,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
           unreadCount: count
         }
       });
+      hooks.onResourcesChanged?.();
     },
     setActiveDraftCount(count) {
       if (!snapshot.bootstrap) return;
@@ -35655,6 +36126,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
           activeDraftCount: safeCount
         }
       });
+      hooks.onResourcesChanged?.();
     },
     setSummaryCounts(counts) {
       const patch = {};
@@ -35671,7 +36143,10 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
         const nextKey = counts.relayBanner ? `${counts.relayBanner.kind}:${counts.relayBanner.id}:${counts.relayBanner.state}` : "";
         if (prevKey !== nextKey) patch.relayBanner = counts.relayBanner ?? null;
       }
-      if (Object.keys(patch).length > 0) emit(patch);
+      if (Object.keys(patch).length > 0) {
+        emit(patch);
+        hooks.onResourcesChanged?.();
+      }
     },
     setQuickOverlayOpen(open) {
       const next = Boolean(open);
@@ -35940,6 +36415,7 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     },
     notifySafeListsChanged() {
       emit({ safeListsVersion: (snapshot.safeListsVersion ?? 0) + 1 });
+      hooks.onResourcesChanged?.();
     },
     setEmbeddedChatState(patch) {
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
@@ -36198,11 +36674,14 @@ function apply(ctx) {
   let contextMenusRef = null;
   let shortcutsRef = null;
   let actionCardsRef = null;
+  let resourcesRef = null;
+  const resourceInvalidationListeners = /* @__PURE__ */ new Set();
   let inputTriggerDisposer = null;
   let commandUiDisposer = null;
   let contextMenuDisposer = null;
   let shortcutsDisposer = null;
   let actionCardDisposer = null;
+  let resourcesDisposer = null;
   let contextMenuDispatcher = null;
   let currentActivePanelId = null;
   const rightPaneDisposers = [];
@@ -36954,6 +37433,9 @@ ${payload}` : payload;
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
     editMailWorkspaceProject: (workspaceId) => embeddedChatBridge.editWorkspace(workspaceId),
     onEmbeddedChatTeardown: releaseActiveEmbeddedRef,
+    onResourcesTeardown: () => disposeResources(),
+    onResourcesSync: () => syncResourcesRegistration(),
+    onResourcesChanged: () => notifyResourcesChanged(),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
     openMessageContextMenu: (item, point) => {
       if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== "function") {
@@ -37258,6 +37740,48 @@ ${payload}` : payload;
         fn();
       } catch {
       }
+    }
+  }
+  function notifyResourcesChanged() {
+    for (const listener of [...resourceInvalidationListeners]) {
+      try {
+        listener();
+      } catch {
+      }
+    }
+  }
+  function disposeResources() {
+    const fn = resourcesDisposer;
+    resourcesDisposer = null;
+    if (typeof fn === "function") {
+      try {
+        fn();
+      } catch {
+      }
+    }
+  }
+  function syncResourcesRegistration() {
+    const snap = store.getSnapshot();
+    const canExpose = mounted && !disposed && !snap.iamDenied && resolveMailAccess(snap).canBrowseLocal;
+    if (!canExpose || !resourcesRef || typeof resourcesRef.register !== "function") {
+      disposeResources();
+      return;
+    }
+    if (resourcesDisposer) return;
+    try {
+      const dispose = resourcesRef.register(createMailResourceProvider({
+        store,
+        subscribeInvalidations: (listener) => {
+          resourceInvalidationListeners.add(listener);
+          return () => {
+            resourceInvalidationListeners.delete(listener);
+          };
+        }
+      }));
+      resourcesDisposer = typeof dispose === "function" ? dispose : () => {
+      };
+    } catch {
+      resourcesDisposer = null;
     }
   }
   function disposeActionCard() {
@@ -37625,6 +38149,21 @@ ${payload}` : payload;
         };
       });
       if (typeof disposeActionCardsSvc === "function") cleanupListeners.push(disposeActionCardsSvc);
+    } catch {
+    }
+    try {
+      const disposeResourcesSvc = ctx.inject(["resources"], (scope) => {
+        const owned = scope?.resources ?? null;
+        resourcesRef = owned;
+        syncResourcesRegistration();
+        return () => {
+          if (resourcesRef === owned) {
+            resourcesRef = null;
+            disposeResources();
+          }
+        };
+      });
+      if (typeof disposeResourcesSvc === "function") cleanupListeners.push(disposeResourcesSvc);
     } catch {
     }
   }
@@ -38048,6 +38587,7 @@ ${payload}` : payload;
     syncContextMenuRegistration();
     syncShortcutsRegistration();
     syncActionCardRegistration();
+    syncResourcesRegistration();
     void store.refreshBootstrap();
     scheduleBgSync();
   }
@@ -38062,6 +38602,7 @@ ${payload}` : payload;
     disposeContextMenus();
     disposeShortcuts();
     disposeActionCard();
+    disposeResources();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -38174,6 +38715,8 @@ ${payload}` : payload;
     disposeContextMenus();
     disposeShortcuts();
     disposeActionCard();
+    disposeResources();
+    resourceInvalidationListeners.clear();
     contextMenuDispatcher = null;
     currentActivePanelId = null;
     unmountRightPaneTab();

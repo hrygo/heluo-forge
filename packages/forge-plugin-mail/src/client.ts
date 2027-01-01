@@ -37,6 +37,7 @@ import {
 import { MailAssistantActions } from './ui/MailAssistantActions.tsx';
 import { MailCompanionHeaderButton } from './ui/MailCompanionHeaderButton.tsx';
 import { MailComposerDock } from './ui/MailComposerDock.tsx';
+import { MailEmbeddedChatPane } from './ui/MailEmbeddedChatPane.tsx';
 import { MailInputDock } from './ui/MailInputDock.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { MailRightPane } from './ui/MailRightPane.tsx';
@@ -58,6 +59,16 @@ import {
 } from './ui/native-shortcuts.ts';
 import { purgeMailBrowserStorage } from './ui/storage-hygiene.ts';
 import { createMailReferenceTriggerSource, MAIL_TRIGGER_SOURCE_NAME } from './ui/native-triggers.ts';
+import {
+  buildMailAttachmentsResourceUri,
+  buildMailMessageResourceUri,
+  buildMailThreadResourceUri,
+  createMailResourceProvider,
+  MAIL_RESOURCE_PROTOCOL,
+  MAIL_SUMMARY_RESOURCE_URI,
+  parseMailResourceUri,
+  type MailResourceProvider,
+} from './ui/mail-resources.ts';
 import {
   MAIL_USER_TEXT_RULE_ID,
   MailUserTextReference,
@@ -186,6 +197,9 @@ export function createMailStore(
     consumeSessionHandoff?: (sessionId: string | null | undefined) => MailHandoffPayload | null;
     editMailWorkspaceProject?: (workspaceId: string) => boolean;
     onEmbeddedChatTeardown?: () => void;
+    onResourcesTeardown?: () => void;
+    onResourcesSync?: () => void;
+    onResourcesChanged?: () => void;
     resolveAssistantTurnText?: (sessionId: string | null | undefined, messageId: string) => { text: string; isMailRelated: boolean } | null;
     openMessageContextMenu?: (item: MailListItem, point: { x: number; y: number }) => boolean;
     registerContextMenuDispatcher?: (dispatch: MailContextMenuDispatch | null) => () => void;
@@ -292,6 +306,7 @@ export function createMailStore(
     if (code === 'IAM_DENIED') {
       abortInFlightRequests();
       hooks.onEmbeddedChatTeardown?.();
+      hooks.onResourcesTeardown?.();
       fallbackHandoffStore.clear();
       purgeMailBrowserStorage(null);
       emit({
@@ -347,6 +362,7 @@ export function createMailStore(
     if (code === 'MAIL_NOT_BOUND') {
       const reason = typeof details?.reason === 'string' ? details.reason : null;
       if (reason === 'account-mismatch' || reason === 'email-unmapped' || reason === 'config-missing') {
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -381,6 +397,7 @@ export function createMailStore(
           },
         });
       } else if (reason === 'initial') {
+        hooks.onResourcesTeardown?.();
         emit({
           ...emptySessionState,
           pendingNavigation: null,
@@ -520,6 +537,7 @@ export function createMailStore(
       const accountChanged = prevAccountId !== null && prevAccountId !== nextAccess.accountId;
       if (!nextAccess.canBrowseLocal || accountChanged) {
         hooks.onEmbeddedChatTeardown?.();
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         if (accountChanged) purgeMailBrowserStorage(prevAccountId);
         if (!nextAccess.canBrowseLocal) purgeMailBrowserStorage(null);
@@ -546,6 +564,10 @@ export function createMailStore(
         nextPatch.relayBanner = res.data.relayBanner ?? null;
       }
       emit(nextPatch);
+      if (nextAccess.canBrowseLocal) {
+        hooks.onResourcesSync?.();
+        hooks.onResourcesChanged?.();
+      }
       return res.data;
     })();
     bootstrapInFlight = run;
@@ -578,6 +600,7 @@ export function createMailStore(
       }
       if (isHardUnavailable) {
         hooks.onEmbeddedChatTeardown?.();
+        hooks.onResourcesTeardown?.();
         fallbackHandoffStore.clear();
         purgeMailBrowserStorage(null);
       }
@@ -657,7 +680,10 @@ export function createMailStore(
     },
     setSyncInFlight(inFlight) {
       const next = Boolean(inFlight);
-      if (Boolean(snapshot.syncInFlight) !== next) emit({ syncInFlight: next });
+      if (Boolean(snapshot.syncInFlight) !== next) {
+        emit({ syncInFlight: next });
+        if (!next) hooks.onResourcesChanged?.();
+      }
     },
     setOffline(offline) {
       if (snapshot.offline !== offline) emit({ offline });
@@ -671,6 +697,7 @@ export function createMailStore(
           unreadCount: count,
         },
       });
+      hooks.onResourcesChanged?.();
     },
     setActiveDraftCount(count) {
       if (!snapshot.bootstrap) return;
@@ -682,6 +709,7 @@ export function createMailStore(
           activeDraftCount: safeCount,
         },
       });
+      hooks.onResourcesChanged?.();
     },
     setSummaryCounts(counts) {
       const patch: Partial<MailStoreSnapshot> = {};
@@ -698,7 +726,10 @@ export function createMailStore(
         const nextKey = counts.relayBanner ? `${counts.relayBanner.kind}:${counts.relayBanner.id}:${counts.relayBanner.state}` : '';
         if (prevKey !== nextKey) patch.relayBanner = counts.relayBanner ?? null;
       }
-      if (Object.keys(patch).length > 0) emit(patch);
+      if (Object.keys(patch).length > 0) {
+        emit(patch);
+        hooks.onResourcesChanged?.();
+      }
     },
     setQuickOverlayOpen(open) {
       const next = Boolean(open);
@@ -975,6 +1006,7 @@ export function createMailStore(
     },
     notifySafeListsChanged() {
       emit({ safeListsVersion: (snapshot.safeListsVersion ?? 0) + 1 });
+      hooks.onResourcesChanged?.();
     },
     setEmbeddedChatState(patch) {
       const cur = snapshot.embeddedChat ?? emptyEmbeddedChatState;
@@ -1182,6 +1214,11 @@ interface SlotContext {
   locale?: {
     register?: (namespace: string, dict: Record<string, unknown>) => (() => void) | void;
   };
+  resources?: {
+    register: (provider: MailResourceProvider) => () => void;
+    pin?: (address: string, signal: AbortSignal) => void;
+    source?: (address: string) => unknown;
+  };
   inject?: (services: string[], callback: (scope: SlotContext) => void | (() => void)) => unknown;
   get?: (name: string) => unknown;
   effect?: (callback: () => void | (() => void)) => unknown;
@@ -1364,11 +1401,14 @@ export function apply(ctx: SlotContext): void {
       Body: React.ComponentType<MailActionCardBodyProps>;
     }) => (() => void) | void;
   } | null = null;
+  let resourcesRef: SlotContext['resources'] | null = null;
+  const resourceInvalidationListeners = new Set<() => void>();
   let inputTriggerDisposer: (() => void) | null = null;
   let commandUiDisposer: (() => void) | null = null;
   let contextMenuDisposer: (() => void) | null = null;
   let shortcutsDisposer: (() => void) | null = null;
   let actionCardDisposer: (() => void) | null = null;
+  let resourcesDisposer: (() => void) | null = null;
   let contextMenuDispatcher: MailContextMenuDispatch | null = null;
   let currentActivePanelId: string | null = null;
   const rightPaneDisposers: Array<() => void> = [];
@@ -2270,6 +2310,9 @@ export function apply(ctx: SlotContext): void {
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
     editMailWorkspaceProject: (workspaceId) => embeddedChatBridge.editWorkspace(workspaceId),
     onEmbeddedChatTeardown: releaseActiveEmbeddedRef,
+    onResourcesTeardown: () => disposeResources(),
+    onResourcesSync: () => syncResourcesRegistration(),
+    onResourcesChanged: () => notifyResourcesChanged(),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
     openMessageContextMenu: (item, point) => {
       if (!contextMenusRef || !contextMenuDisposer || typeof contextMenusRef.open !== 'function') {
@@ -2581,6 +2624,52 @@ export function apply(ctx: SlotContext): void {
       } catch {
         // Ignore shortcut disposal errors.
       }
+    }
+  }
+
+  function notifyResourcesChanged(): void {
+    for (const listener of [...resourceInvalidationListeners]) {
+      try {
+        listener();
+      } catch {
+        // Ignore subscriber errors.
+      }
+    }
+  }
+
+  function disposeResources(): void {
+    const fn = resourcesDisposer;
+    resourcesDisposer = null;
+    if (typeof fn === 'function') {
+      try {
+        fn();
+      } catch {
+        // Ignore resource provider disposal errors.
+      }
+    }
+  }
+
+  function syncResourcesRegistration(): void {
+    const snap = store.getSnapshot();
+    const canExpose = mounted && !disposed && !snap.iamDenied && resolveMailAccess(snap).canBrowseLocal;
+    if (!canExpose || !resourcesRef || typeof resourcesRef.register !== 'function') {
+      disposeResources();
+      return;
+    }
+    if (resourcesDisposer) return;
+    try {
+      const dispose = resourcesRef.register(createMailResourceProvider({
+        store,
+        subscribeInvalidations: (listener) => {
+          resourceInvalidationListeners.add(listener);
+          return () => {
+            resourceInvalidationListeners.delete(listener);
+          };
+        },
+      }));
+      resourcesDisposer = typeof dispose === 'function' ? dispose : () => {};
+    } catch {
+      resourcesDisposer = null;
     }
   }
 
@@ -2993,6 +3082,22 @@ export function apply(ctx: SlotContext): void {
       if (typeof disposeActionCardsSvc === 'function') cleanupListeners.push(disposeActionCardsSvc as () => void);
     } catch {
       // Optional actionCards service unavailable.
+    }
+    try {
+      const disposeResourcesSvc = ctx.inject(['resources'], (scope) => {
+        const owned = (scope as unknown as { resources?: SlotContext['resources'] })?.resources ?? null;
+        resourcesRef = owned;
+        syncResourcesRegistration();
+        return () => {
+          if (resourcesRef === owned) {
+            resourcesRef = null;
+            disposeResources();
+          }
+        };
+      });
+      if (typeof disposeResourcesSvc === 'function') cleanupListeners.push(disposeResourcesSvc as () => void);
+    } catch {
+      // Optional resources service unavailable.
     }
   }
 
@@ -3509,6 +3614,7 @@ export function apply(ctx: SlotContext): void {
     syncContextMenuRegistration();
     syncShortcutsRegistration();
     syncActionCardRegistration();
+    syncResourcesRegistration();
     // Fetch live /bootstrap immediately after mounting so capsule/overlay confirm
     // absence of legacy dsh-mail conflict before rendering (CORP-DSH-PLAN-051 §4.3).
     void store.refreshBootstrap();
@@ -3526,6 +3632,7 @@ export function apply(ctx: SlotContext): void {
     disposeContextMenus();
     disposeShortcuts();
     disposeActionCard();
+    disposeResources();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -3648,6 +3755,8 @@ export function apply(ctx: SlotContext): void {
     disposeContextMenus();
     disposeShortcuts();
     disposeActionCard();
+    disposeResources();
+    resourceInvalidationListeners.clear();
     contextMenuDispatcher = null;
     currentActivePanelId = null;
     unmountRightPaneTab();
@@ -3703,6 +3812,7 @@ export {
   MailAuthTurnCard,
   MailCompanionHeaderButton,
   MailComposerDock,
+  MailEmbeddedChatPane,
   MailInputDock,
   MailList,
   MailRightPane,
@@ -3712,8 +3822,15 @@ export {
   MAIL_COMMAND_NAME,
   MAIL_CREATE_TODO_ACTION,
   MAIL_MESSAGE_MENU_TARGET,
+  MAIL_RESOURCE_PROTOCOL,
+  MAIL_SUMMARY_RESOURCE_URI,
   MAIL_TRIGGER_SOURCE_NAME,
   MAIL_USER_TEXT_RULE_ID,
+  buildMailAttachmentsResourceUri,
+  buildMailMessageResourceUri,
+  buildMailThreadResourceUri,
+  createMailResourceProvider,
+  parseMailResourceUri,
   QuickOverlay,
   resolveQuickOverlayAnchorRect,
   Reader,
