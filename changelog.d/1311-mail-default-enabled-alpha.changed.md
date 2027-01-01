@@ -1,1 +1,0 @@
-- 在 alpha（DSH 0.4.0-rc.2）分支默认启用小原邮件插件（移出 deploy/build.json 的 disabledExtensions），并精简随包 xiaoyuan-mail 技能触发描述以守住常驻上下文预算（#1311）。
