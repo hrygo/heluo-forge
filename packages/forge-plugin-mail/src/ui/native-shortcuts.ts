@@ -114,6 +114,24 @@ export const MAIL_PANEL_READONLY_SHORTCUTS: readonly MailShortcutCatalogEntry[] 
     keys: 'U',
     scope: '邮件工作台',
   },
+  {
+    id: 'forge-mail.panel.next',
+    label: '下一封邮件（仅在邮件工作台内生效）',
+    keys: 'J',
+    scope: '邮件工作台',
+  },
+  {
+    id: 'forge-mail.panel.prev',
+    label: '上一封邮件（仅在邮件工作台内生效）',
+    keys: 'K',
+    scope: '邮件工作台',
+  },
+  {
+    id: 'forge-mail.panel.search',
+    label: '聚焦列表搜索框（仅在邮件工作台内生效）',
+    keys: '/',
+    scope: '邮件工作台',
+  },
 ]);
 
 /**

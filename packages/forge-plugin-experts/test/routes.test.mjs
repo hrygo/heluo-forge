@@ -55,7 +55,7 @@ function makeHost({
   getConnection,
 } = {}) {
   const data = new Map();
-  const scope = { instanceId: 'inst-1', orgId: 'org-a', issuer: 'https://iam.example', subject: 'emp-1', validUntil: '2027-01-01T00:00:00Z' };
+  const scope = { instanceId: 'inst-1', orgId: 'org-a', issuer: 'https://iam.example', subject: 'emp-1', validUntil: new Date(Date.now() + 86_400_000).toISOString() };
   const scopesMap = sessionScopes ?? new Map([['sess-1', 'proj-a']]);
 
   return createExpertsHost({
@@ -120,7 +120,7 @@ function makeHost({
     },
     checkDelegraSessionScope: checkDelegraSessionScope ?? (async ({ delegationScope, expertIds }) => ({
       scopeVerified: true,
-      validUntil: '2027-01-01T00:00:00Z',
+      validUntil: new Date(Date.now() + 86_400_000).toISOString(),
       results: expertIds.map((id) => ({
         expertId: id,
         callableInScope: delegationScope === 'proj-a',
@@ -600,7 +600,7 @@ test('concurrent mentions queries isolate per-session scope transitions while st
       }
       return {
         scopeVerified: true,
-        validUntil: '2027-01-01T00:00:00Z',
+        validUntil: new Date(Date.now() + 86_400_000).toISOString(),
         results: expertIds.map((id) => ({
           expertId: id,
           callableInScope: delegationScope === 'proj-a',

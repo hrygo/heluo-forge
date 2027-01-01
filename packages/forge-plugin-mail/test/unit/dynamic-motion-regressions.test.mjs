@@ -875,3 +875,49 @@ test('Commit H: QuickOverlay flips below top-edge anchors and GlobalToast clamps
     if (r) await act(async () => r.unmount());
   }
 });
+
+test('GlobalSearchModal transitions from open=false to open=true without violating Rules of Hooks', async () => {
+  const docStub = {
+    hidden: false,
+    body: { tagName: 'BODY' },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, remove() {} }; },
+    head: { appendChild() {} },
+  };
+  const ui = loadUiClient(docStub);
+  const store = {
+    getSnapshot: () => ({
+      initialized: true,
+      iamDenied: false,
+      offline: false,
+      bootstrap: { bound: true, auth: { state: 'connected', reason: null, lastVerifiedAt: null }, capabilities: {}, unreadCount: 0, activeDraftCount: 0 },
+    }),
+    subscribe: () => () => {},
+    apiFetch: async () => ({ ok: true, status: 200, data: { mail: [], todos: [], knowledge: [], totalMail: 0, hasMore: false } }),
+  };
+  const baseProps = {
+    store,
+    onClose: () => {},
+    onOpenMessage: () => {},
+    onOpenTodos: () => {},
+    onOpenKnowledge: () => {},
+  };
+  let r = null;
+  try {
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.GlobalSearchModal, { ...baseProps, open: false }));
+    });
+    assert.equal(r.toJSON(), null, 'closed GlobalSearchModal should render null');
+    await act(async () => {
+      r.update(React.createElement(ui.GlobalSearchModal, { ...baseProps, open: true }));
+      await settle();
+    });
+    const modal = r.root.findByProps({ 'data-testid': 'fmail-global-search-modal' });
+    assert.ok(modal, 'opened GlobalSearchModal must mount cleanly after transitioning from closed');
+  } finally {
+    if (r) await act(async () => r.unmount());
+  }
+});

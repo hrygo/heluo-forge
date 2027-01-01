@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { IconPlus, IconSliders } from './icons.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailPriority, MailPriorityRule, MailSharedStore } from './types.ts';
 
 export interface PriorityRulesPanelProps {
@@ -51,7 +52,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
   const [toOnly, setToOnly] = React.useState(false);
 
   const [preview, setPreview] = React.useState<RecalcPreview | null>(null);
-  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const confirmDelete = useInlineConfirm<string>(6000);
   const [editingRule, setEditingRule] = React.useState<MailPriorityRule | null>(null);
   const [editLabel, setEditLabel] = React.useState('');
   const [editDomains, setEditDomains] = React.useState('');
@@ -115,15 +116,17 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
 
   const settingsSigRef = React.useRef('');
   React.useEffect(() => {
+    const initSettings = store.getSnapshot?.().bootstrap?.settings;
+    settingsSigRef.current = JSON.stringify([initSettings?.internalDomains ?? [], initSettings?.trustedImageSenders ?? []]);
     void loadSafeLists();
     if (typeof store.subscribe !== 'function') return undefined;
     return store.subscribe(() => {
       const settings = store.getSnapshot?.().bootstrap?.settings;
       const sig = JSON.stringify([settings?.internalDomains ?? [], settings?.trustedImageSenders ?? []]);
-      if (settingsSigRef.current && settingsSigRef.current !== sig) {
+      if (settingsSigRef.current !== sig) {
+        settingsSigRef.current = sig;
         void loadSafeLists();
       }
-      settingsSigRef.current = sig;
     });
   }, [loadSafeLists, store]);
 
@@ -204,7 +207,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
     try {
       const res = await store.apiFetch(`/priority-rules/${encodeURIComponent(rule.id)}`, { method: 'DELETE' });
       if (res.ok) {
-        setPendingDeleteId(null);
+        confirmDelete.disarm();
         setPreview(null);
         await loadRules();
         store.announce('已删除优先级规则');
@@ -285,13 +288,13 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
     setEditEmails(rule.match.fromEmails.join(', '));
     setEditKeywords(rule.match.subjectKeywords.join(', '));
     setEditToOnly(rule.mode === 'fixed' && rule.targetPriority === 'P0' ? true : rule.match.toOnly);
-    setPendingDeleteId(null);
+    confirmDelete.disarm();
     setErrorText('');
   };
 
   const handleSaveRuleEdit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!editingRule) return;
+    if (busy || !editingRule) return;
     const match = {
       fromDomains: splitKeywords(editDomains),
       fromEmails: splitKeywords(editEmails),
@@ -321,14 +324,18 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
       } else {
         setErrorText('更新规则失败，请检查输入格式');
       }
+    } catch {
+      setErrorText('更新规则失败，请稍后重试');
     } finally {
       setBusy(false);
     }
   };
 
   const handleRecalc = async (dryRun: boolean) => {
+    if (busy) return;
     setBusy(true);
     setErrorText('');
+    setSamplesExpanded(false);
     try {
       const res = await store.apiFetch<RecalcPreview>('/priority-rules/recalculate', {
         method: 'POST',
@@ -343,6 +350,8 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
       } else {
         setErrorText(dryRun ? '预览影响失败' : '应用重算失败');
       }
+    } catch {
+      setErrorText(dryRun ? '预览影响失败，请稍后重试' : '应用重算失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -371,7 +380,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
             type="button"
             className="fmail-btn fmail-btn-compact"
             data-variant="accent"
-            disabled={busy || !preview || !preview.dryRun}
+            disabled={busy || !preview || !preview.dryRun || preview.changedCount === 0}
             onClick={() => void handleRecalc(false)}
           >
             确认应用重算
@@ -399,9 +408,9 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
           <div className="fmail-wb-item-main">
             <strong>
               {preview.dryRun ? '重算预览：' : '已应用重算：'}
-              评估 {preview.evaluatedCount} 封，变更 {preview.changedCount} 封（紧急 {preview.breakdown.P0} / 重要 {preview.breakdown.P1} / 普通 {preview.breakdown.P2}）
+              扫描前 {preview.evaluatedCount} 封，变更 {preview.changedCount} 封（紧急 {preview.breakdown.P0} / 重要 {preview.breakdown.P1} / 普通 {preview.breakdown.P2}）
             </strong>
-            {typeof preview.skippedManualCount === 'number' && preview.skippedManualCount > 0 ? (
+            {typeof preview.skippedManualCount === 'number' ? (
               <div className="fmail-wb-item-meta" data-testid="fmail-rules-skipped-manual">
                 已自动跳过 {preview.skippedManualCount} 封手动标记过的邮件（绝不覆盖你的手动判级）
               </div>
@@ -440,6 +449,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
             className="fmail-wb-input fmail-wb-grow"
             placeholder="规则名称"
             aria-label="规则名称"
+            maxLength={80}
             value={label}
             onKeyDown={guardImeEnter}
             onChange={(e) => setLabel(e.target.value)}
@@ -465,7 +475,6 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
               onChange={(e) => {
                 const next = e.target.value as MailPriority;
                 setTargetPriority(next);
-                if (next === 'P0') setToOnly(true);
               }}
             >
               <option value="P0">紧急（需主送本人）</option>
@@ -528,7 +537,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
           if (group.length === 0) return null;
           return (
             <div key={groupMode} className="fmail-wb-section">
-              <h4 className="fmail-rule-group-title">{groupMode === 'fixed' ? '固定规则' : '观察规则'}（{group.length}）</h4>
+              <h4 className="fmail-rule-group-title">{groupMode === 'fixed' ? '固定规则' : '关注规则'}（{group.length}）</h4>
               <ul className="fmail-wb-list" role="list">
                 {group.map((rule, pos) => {
                   const isFirst = pos <= 0;
@@ -551,7 +560,9 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
                         e.preventDefault();
                         if (dragOverRuleId !== rule.id) setDragOverRuleId(rule.id);
                       }}
-                      onDragLeave={() => {
+                      onDragLeave={(e) => {
+                        const target = e.currentTarget as HTMLElement;
+                        if (e.relatedTarget instanceof Node && target.contains(e.relatedTarget)) return;
                         if (dragOverRuleId === rule.id) setDragOverRuleId(null);
                       }}
                       onDrop={(e) => {
@@ -570,6 +581,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
                             <input
                               className="fmail-wb-input fmail-wb-grow"
                               aria-label="编辑规则名称"
+                              maxLength={80}
                               value={editLabel}
                               onKeyDown={guardImeEnter}
                               onChange={(e) => setEditLabel(e.target.value)}
@@ -649,7 +661,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
                             >
                               {rule.enabled ? '已启用' : '已停用'}
                             </button>
-                            {pendingDeleteId === rule.id ? (
+                            {confirmDelete.isArmed(rule.id) ? (
                               <>
                                 <button
                                   type="button"
@@ -663,13 +675,13 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
                                 <button
                                   type="button"
                                   className="fmail-btn fmail-btn-compact"
-                                  onClick={() => setPendingDeleteId(null)}
+                                  onClick={() => confirmDelete.disarm()}
                                 >
                                   取消
                                 </button>
                               </>
                             ) : (
-                              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => setPendingDeleteId(rule.id)}>删除</button>
+                              <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => confirmDelete.arm(rule.id)}>删除</button>
                             )}
                           </div>
                         </>
@@ -701,8 +713,12 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
                   ? safeLists.protectedRecipients.slice(0, 6).map((r, idx) => {
                       const label = typeof r === 'string' ? r : (r.displayName || r.email || '受保护联系人');
                       const email = typeof r === 'string' ? r : (r.email || '');
-                      const domain = email.includes('@') ? email.split('@').pop()!.toLowerCase() : '';
-                      const isInternal = Boolean(domain && safeLists.internalDomains.some((d) => d.toLowerCase() === domain));
+                      const host = email.includes('@') ? email.split('@').pop()!.toLowerCase().replace(/^\./u, '') : '';
+                      const effectiveDomains = [
+                        ...(Array.isArray(store.getSnapshot?.()?.bootstrap?.effectiveInternalDomains) ? store.getSnapshot?.()!.bootstrap!.effectiveInternalDomains! : []),
+                        ...safeLists.internalDomains,
+                      ].map((d) => String(d ?? '').trim().toLowerCase().replace(/^\./u, '')).filter(Boolean);
+                      const isInternal = Boolean(host && effectiveDomains.some((d) => host === d || host.endsWith(`.${d}`)));
                       return (
                         <span key={`${email || label}-${idx}`} className="fmail-safe-list-chip">
                           <span>{label}</span>
@@ -718,7 +734,7 @@ export function PriorityRulesPanel({ store, onOpenSettings }: PriorityRulesPanel
               </span>
             </div>
             <div className="fmail-safe-list-box">
-              <span className="fmail-wb-item-title">受信外链图片域名（{safeLists.trustedImageSenders.length}）</span>
+              <span className="fmail-wb-item-title">外部图片信任发件人（{safeLists.trustedImageSenders.length}）</span>
               <span className="fmail-wb-item-meta">
                 {safeLists.trustedImageSenders.length > 0
                   ? safeLists.trustedImageSenders.slice(0, 6).join(' · ')

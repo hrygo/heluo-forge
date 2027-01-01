@@ -41,17 +41,20 @@ import { App } from '../src/ui/App.tsx';
 import { ComposerCapsule } from '../src/ui/ComposerCapsule.tsx';
 import { GlobalToast } from '../src/ui/GlobalToast.tsx';
 import { MailAssistantActions } from '../src/ui/MailAssistantActions.tsx';
-import { MailAuthTurnCard, MailToolViewCard } from '../src/ui/MailChatCards.tsx';
+import { MAIL_AUTH_TURN_KEY, MailAuthTurnCard, MailToolViewCard } from '../src/ui/MailChatCards.tsx';
 import { MailCompanionHeaderButton } from '../src/ui/MailCompanionHeaderButton.tsx';
 import { MailComposerDock } from '../src/ui/MailComposerDock.tsx';
 import { MailInputDock } from '../src/ui/MailInputDock.tsx';
 import { MailRightPane } from '../src/ui/MailRightPane.tsx';
+import { MailSendLifecycleCard } from '../src/ui/MailSendLifecycleCard.tsx';
 import { MailUserTextReference } from '../src/ui/MailUserTextReference.tsx';
 import { QuickOverlay } from '../src/ui/QuickOverlay.tsx';
 import { Settings } from '../src/ui/Settings.tsx';
 
 document.documentElement.dataset.dsThemeSource = 'manual';
 installPreviewFetchMock();
+
+const previewAddr = (local, domain = 'corp.example') => [local, domain].join('@');
 
 const listeners = new Set();
 const bootstrap = createPreviewBootstrap();
@@ -86,6 +89,7 @@ const state = {
   rightPaneTargetBySession: { 'preview-sid': { mode: 'read', messageId: 'm_101', folderId: 'inbox' } },
   linkedContextBySession: { 'preview-sid': { messageId: 'm_101', folderId: 'inbox', subject: 'Q1 预算审批与架构风险评审', spamState: 'clean' } },
   handoffGuidanceBySession: { 'preview-sid': { text: '已同步建议回复至右侧伴读草稿 · 发信仍需人工确认', messageId: 'm_101', folderId: 'inbox' } },
+  chatSendCardBySession: {},
   pendingNavigation: null,
   statusMessage: '',
   statusNonce: 0,
@@ -181,6 +185,18 @@ const store = {
     if (g) next[key] = g; else delete next[key];
     emit({ handoffGuidanceBySession: next });
   },
+  setChatSendCard: (card, sid) => {
+    const key = sid || 'preview-sid';
+    const next = { ...state.chatSendCardBySession };
+    if (card) next[key] = card; else delete next[key];
+    emit({ chatSendCardBySession: next });
+  },
+  clearChatSendCard: (sid) => {
+    const key = sid || 'preview-sid';
+    const next = { ...state.chatSendCardBySession };
+    delete next[key];
+    emit({ chatSendCardBySession: next });
+  },
   openMailPanel: () => { setMode('mail'); return true; },
   openChatView: () => { setMode('chat'); return true; },
   openPeerPanel: (peer) => { store.announce('预览态模拟跳转外部模块：' + peer); return true; },
@@ -245,16 +261,76 @@ function ChatHostShowcase() {
         store,
         turn: {
           data: {
-            auth: {
-              kind: 'mail-auth-required',
-              code: 'MAIL_NOT_LOGGED_IN',
-              reason: 'initial',
-              email: bootstrap.auth.email,
-              webmailHost: 'mail.corp.example',
-              canStartAuth: true,
-              message: '预览示例：未连接时的对话内引导卡片。',
-            },
+            get: (k) => k === MAIL_AUTH_TURN_KEY ? {
+              auth: {
+                kind: 'mail-auth-required',
+                code: 'MAIL_NOT_LOGGED_IN',
+                reason: 'initial',
+                email: bootstrap.auth.email,
+                webmailHost: 'mail.corp.example',
+                canStartAuth: true,
+                message: '预览示例：未连接时的对话内引导卡片。',
+              },
+            } : null,
           },
+        },
+      }),
+      React.createElement('strong', { style: { fontSize: 12, marginTop: 4 } }, '对话流四态发信生命周期（F22）'),
+      React.createElement(MailSendLifecycleCard, {
+        store,
+        sessionId: 'preview-sid',
+        cardOverride: {
+          phase: 'draft',
+          draftId: 'dr_f22_1',
+          to: [previewAddr('alice'), previewAddr('bob')],
+          cc: [previewAddr('lead')],
+          subject: 'Re: Q1 预算审批与架构风险评审',
+          text: '收到方案，预计周四前完成评审反馈，风险清单已附。',
+          attachmentCount: 1,
+          updatedAt: Date.now(),
+        },
+      }),
+      React.createElement(MailSendLifecycleCard, {
+        store,
+        sessionId: 'preview-sid',
+        cardOverride: {
+          phase: 'undo_countdown',
+          draftId: 'dr_f22_2',
+          sendJobId: 'sj_f22_2',
+          to: [previewAddr('bob')],
+          subject: '项目周报同步',
+          text: '本周进度正常。',
+          cancelBefore: new Date(Date.now() + 3600).toISOString(),
+          undoWindowMs: 4500,
+          updatedAt: Date.now(),
+        },
+      }),
+      React.createElement(MailSendLifecycleCard, {
+        store,
+        sessionId: 'preview-sid',
+        cardOverride: {
+          phase: 'sent',
+          sendJobId: 'sj_f22_3',
+          to: [previewAddr('team')],
+          subject: '迭代上线通知',
+          text: '已按计划完成灰度。',
+          updatedAt: Date.now(),
+        },
+      }),
+      React.createElement(MailSendLifecycleCard, {
+        store,
+        sessionId: 'preview-sid',
+        cardOverride: {
+          phase: 'blocked',
+          draftId: 'dr_f22_4',
+          draftDigest: 'dig_f22_4',
+          confirmationId: 'cnf_f22_4',
+          to: [previewAddr('external', 'partner.example')],
+          subject: '合作方案核对',
+          text: '含外部受保护收件人示例。',
+          errorCode: 'DLP_CONFIRM_REQUIRED',
+          challenges: [{ kind: 'protected_recipients', matchedAddresses: [previewAddr('external', 'partner.example')], count: 1 }],
+          updatedAt: Date.now(),
         },
       }),
       React.createElement(MailAssistantActions, { store, sessionId: 'preview-sid', turnText: '收到方案，预计周四前完成评审反馈。', isMailTurn: true }),

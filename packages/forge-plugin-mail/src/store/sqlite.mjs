@@ -18,6 +18,7 @@ import {
   migrateV8ToV9,
   migrateV9ToV10,
   migrateV10ToV11,
+  migrateV11ToV12,
   SCHEMA_V1_DDL,
   SCHEMA_VERSION,
 } from './migrations.mjs';
@@ -169,13 +170,14 @@ export function migrateDatabase(db) {
       migrateV8ToV9(db);
       migrateV9ToV10(db);
       migrateV10ToV11(db);
+      migrateV11ToV12(db);
       ensureFtsTable(db);
       backfillFtsIfEmpty(db);
       db.prepare(
         "INSERT INTO mail_meta (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ).run(String(SCHEMA_VERSION));
     } else {
-      // Ensure idempotency even if called on an already migrated v11 DB.
+      // Ensure idempotency even if called on an already migrated v12 DB.
       db.exec(SCHEMA_V1_DDL);
       migrateV1ToV2(db);
       migrateV2ToV3(db);
@@ -187,6 +189,7 @@ export function migrateDatabase(db) {
       migrateV8ToV9(db);
       migrateV9ToV10(db);
       migrateV10ToV11(db);
+      migrateV11ToV12(db);
       ensureFtsTable(db);
       backfillFtsIfEmpty(db);
     }

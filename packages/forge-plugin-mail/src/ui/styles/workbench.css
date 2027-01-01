@@ -133,14 +133,13 @@
 }
 
 .fmail-root .fmail-floating-island {
-  position: sticky;
-  bottom: 10px;
+  position: relative;
+  flex: 0 0 auto;
   z-index: var(--fui-z-local-overlay, 30);
-  margin: 6px 8px;
-  padding: 5px 10px;
+  margin: 4px 8px 6px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 999px;
-  corner-shape: round;
+  border-radius: var(--dsw-radius-md);
   background: var(--fmail-floating-island-bg);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -150,21 +149,21 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .fmail-root .fmail-floating-island .fmail-batch-actions {
   display: inline-flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .fmail-root .fmail-floating-island .fmail-btn {
+  height: 22px;
   padding: 0 6px;
+  font: var(--dsw-font-xxxs-strong-11);
   white-space: nowrap;
 }
 
@@ -396,6 +395,25 @@
   .fmail-root .fmail-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .fmail-root .fmail-wb-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .fmail-root .fmail-wb-item-main {
+    flex: 1 1 calc(100% - 28px);
+    min-width: 0;
+  }
+  .fmail-root .fmail-wb-item-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .fmail-root .fmail-wb-item > .fmail-batch-actions {
+    flex: 1 0 100%;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
 }
 
 .fmail-root .fmail-wb-grid {
@@ -506,7 +524,7 @@
 
 .fmail-root .fmail-wb-list > li:nth-child(n + 12) {
   content-visibility: auto;
-  contain-intrinsic-size: auto none auto 56px;
+  contain-intrinsic-size: none auto 56px;
 }
 
 .fmail-root .fmail-wb-item {
@@ -904,6 +922,7 @@
 
 .fmail-root .fmail-context-strip {
   margin-top: 8px;
+  flex-shrink: 0;
   border: var(--fmail-hairline) solid var(--fmail-border);
   border-radius: var(--dsw-radius-sm);
   background: var(--fmail-surface-subtle);
@@ -950,8 +969,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 8px;
   border: var(--fmail-hairline) solid var(--fmail-border-strong);
   border-radius: 999px;
   corner-shape: round;
@@ -1197,8 +1216,71 @@
   transition: background-color var(--fmail-dur-fast) var(--fmail-ease-state), transform var(--fmail-dur-instant) var(--fmail-ease-enter);
 }
 
+.fmail-root .fmail-more-submenu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 10px;
+  margin: 2px 0;
+  border-left: var(--fmail-hairline) solid var(--fmail-border-subtle);
+}
+
+.fmail-root .fmail-more-subchevron {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  transition: transform var(--fmail-dur-fast) var(--fmail-ease-state);
+}
+
+.fmail-root .fmail-more-subchevron[data-open="false"] {
+  transform: rotate(-90deg);
+}
+
+.fmail-root .fmail-more-option:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .fmail-root .fmail-more-option:active:not(:disabled) {
   transform: scale(0.98);
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-more-option:hover:not(:disabled) {
+    background: var(--fmail-hover);
+  }
+}
+
+.fmail-root .fmail-more-narrow-only {
+  display: none;
+}
+
+@container fmail-root (max-width: 920px) {
+  .fmail-root .fmail-more-narrow-only {
+    display: inline-flex;
+  }
+}
+
+.fmail-root .fmail-global-toast-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .fmail-root .fmail-global-toast-btn:hover:not(:disabled),
+  .fmail-global-toast-btn:hover:not(:disabled) {
+    background: var(--dsw-alias-button-floating-hover);
+  }
+}
+
+.fmail-root .fmail-workspace-tab:disabled,
+.fmail-root .fmail-entity-pill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fmail-root .fmail-pill-count {
+  font-variant-numeric: tabular-nums;
 }
 
 .fmail-root .fmail-rule-group-title {
@@ -1209,7 +1291,7 @@
 
 .fmail-global-toast {
   position: fixed;
-  top: calc(var(--dsh-frame-top-clearance, 0px) + 12px);
+  top: calc(max(var(--dsh-frame-top-clearance, 0px), var(--dsh-windows-titlebar-height, 0px)) + 56px);
   left: 0;
   right: 0;
   margin-inline: auto;
@@ -1321,6 +1403,46 @@
   gap: 8px;
 }
 
+.fmail-right-pane-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.fmail-right-pane-isolation {
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.fmail-right-pane-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-height: 0;
+}
+
+.fmail-right-pane-compose .fmail-wb-textarea {
+  flex: 1;
+  min-height: 160px;
+}
+
+.fmail-right-pane-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--dsw-radius-sm);
+  border: var(--fmail-hairline) solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+  font: var(--dsw-font-xxs-strong-12);
+  font-variant-numeric: tabular-nums;
+}
+
 .fmail-right-pane-title {
   margin: 0;
   font: var(--dsw-font-s-strong-14);
@@ -1376,6 +1498,32 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.fmail-right-pane-attach-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxxs-strong-11);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .fmail-right-pane-attach-toggle:hover {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.fmail-right-pane-attach-toggle:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
 }
 
 .fmail-right-pane-attach-row {
@@ -1663,15 +1811,17 @@
   cursor: pointer;
 }
 
-.fmail-root .fmail-schedule-guide {
+.fmail-root .fmail-schedule-guide,
+.fmail-settings .fmail-schedule-guide {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin: 0;
   padding: 8px 10px;
   border-radius: var(--dsw-radius-sm);
   background: var(--fmail-surface-recessed);
-  color: var(--fmail-text-secondary);
-  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
 }
 
 @media (hover: hover) {
@@ -1869,9 +2019,20 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
+  padding: 0;
   border-radius: var(--dsw-radius-sm);
-  background: var(--fmail-surface-recessed);
+  background: transparent;
+}
+
+.fmail-root .fmail-kb-history .fmail-wb-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fmail-root .fmail-kb-history .fmail-wb-card-head {
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .fmail-root .fmail-diff-meta-row {
@@ -1999,10 +2160,24 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 720px) {
+.fmail-root .fmail-tpl-preview-body {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: var(--dsw-font-xs-13);
+  line-height: 1.65;
+  color: var(--fmail-text);
+}
+
+@container fmail-root (max-width: 720px) {
   .fmail-root .fmail-search-split,
   .fmail-root .fmail-tpl-split {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fmail-root .fmail-search-split {
+    max-height: 460px;
+    overflow-y: auto;
   }
 }
 
@@ -2077,10 +2252,21 @@
   border-radius: var(--dsw-radius-xs);
 }
 
+@media (hover: hover) {
+  .fmail-root .fmail-wb-item-select:hover {
+    background: var(--fmail-hover);
+  }
+
+  .fmail-root .fmail-todo-row-clickable:hover {
+    background: var(--fmail-hover);
+  }
+}
+
 .fmail-root .fmail-linked-todos-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  padding: 8px 20px;
 }
 
 .fmail-root .fmail-linked-actions-list {
@@ -2230,13 +2416,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.fmail-root .fmail-schedule-guide,
-.fmail-settings .fmail-schedule-guide {
-  margin: 0;
-  font: var(--dsw-font-xxs-12);
-  color: var(--dsw-alias-label-secondary);
-}
-
 .fmail-root .fmail-shortcut-subhead,
 .fmail-settings .fmail-shortcut-subhead {
   margin-top: 6px;
@@ -2271,21 +2450,6 @@
   gap: 2px;
   font: var(--dsw-font-xxs-12);
   color: var(--dsw-alias-label-primary);
-}
-
-.fmail-root .fmail-kbd,
-.fmail-settings .fmail-kbd {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: var(--dsw-radius-xs);
-  border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-secondary);
-  font-family: var(--ds-font-family-code);
-  font-size: 11px;
-  white-space: nowrap;
 }
 
 @media (hover: hover) {
@@ -2481,16 +2645,40 @@
   width: 16px;
   height: 16px;
   margin: 2px 2px 0 0;
-  border: 1.5px solid var(--fmail-border-strong);
+  border: 1.5px solid color-mix(in srgb, var(--fmail-text-muted) 58%, transparent);
   border-radius: 50%;
   corner-shape: round;
   background: transparent;
   cursor: pointer;
 }
 
+@media (hover: hover) {
+  .fmail-root .fmail-todo-round-check:hover:not(:disabled):not(:checked) {
+    border-color: var(--fmail-accent);
+  }
+}
+
 .fmail-root .fmail-todo-round-check:checked {
   border-color: var(--fmail-accent);
   background: var(--fmail-accent);
+  position: relative;
+}
+
+.fmail-root .fmail-todo-round-check:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 5px;
+  height: 9px;
+  border-right: 2px solid var(--fmail-accent-text);
+  border-bottom: 2px solid var(--fmail-accent-text);
+  transform: rotate(45deg);
+}
+
+.fmail-root .fmail-todo-round-check:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .fmail-root .fmail-todo-row-clickable {
@@ -2600,11 +2788,35 @@
   grid-template-columns: 150px minmax(200px, 240px) minmax(0, 1fr) minmax(240px, 320px);
 }
 
+@container fmail-root (min-width: 961px) and (max-width: 1120px) {
+  .fmail-root .fmail-kb-shell[data-has-drawer="true"] {
+    grid-template-columns: 128px minmax(176px, 200px) minmax(0, 1fr) minmax(220px, 256px);
+    gap: 10px;
+  }
+}
+
 .fmail-root .fmail-kb-md-heading {
   margin: 10px 0 4px;
   font: var(--dsw-font-s-strong-14);
   font-weight: 500;
   color: var(--fmail-text);
+}
+
+.fmail-root .fmail-kb-md-heading[data-level="1"] {
+  font: var(--dsw-font-base-strong-16);
+  font-weight: 500;
+}
+
+.fmail-root .fmail-kb-md-heading[data-level="2"] {
+  font: var(--dsw-font-s-strong-14);
+  font-weight: 500;
+}
+
+.fmail-root .fmail-kb-md-heading[data-level="4"],
+.fmail-root .fmail-kb-md-heading[data-level="5"],
+.fmail-root .fmail-kb-md-heading[data-level="6"] {
+  font: var(--dsw-font-xs-strong-13);
+  font-weight: 500;
 }
 
 .fmail-root .fmail-kb-md-olist {

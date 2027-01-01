@@ -17,6 +17,7 @@
 import { extractPlainTextFromHtml, needsSanitizedHtmlUpgrade, sanitizeEmailHtml } from './html-sanitizer.mjs';
 import { syncMessageFtsRow } from './search.mjs';
 import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
+import { createAbortError, isAbortError, throwIfAborted } from '../tool-schema-validator.mjs';
 
 const VALID_ATTACHMENT_KINDS = new Set(['attachment', 'inline', 'trs']);
 const inFlightReadsByDb = new WeakMap();
@@ -100,26 +101,66 @@ export function isMessageRemoteDeleted(db, { accountId, messageId }) {
   return Boolean(row && typeof row.remote_deleted_at === 'string' && row.remote_deleted_at !== '');
 }
 
-function readMessageSingleFlight({ db, accountId, messageId, serverMid, transport }) {
+function waitWithCallerSignal(entry, signal) {
+  if (!signal) return entry.promise;
+  if (signal.aborted) return Promise.reject(createAbortError(signal.reason));
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (entry.waiters === 0) {
+        entry.cleanup();
+        entry.controller.abort(signal.reason);
+      }
+      reject(createAbortError(signal.reason));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    entry.promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        entry.waiters = Math.max(0, entry.waiters - 1);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        entry.waiters = Math.max(0, entry.waiters - 1);
+        reject(err);
+      },
+    );
+  });
+}
+
+function readMessageSingleFlight({ db, accountId, messageId, serverMid, transport, signal = null }) {
+  throwIfAborted(signal);
   let map = inFlightReadsByDb.get(db);
   if (!map) {
     map = new Map();
     inFlightReadsByDb.set(db, map);
   }
   const key = `${accountId}\0${messageId}`;
-  const existing = map.get(key);
-  if (existing && existing.transport === transport && existing.serverMid === serverMid) {
-    return existing.promise;
-  }
-  const promise = Promise.resolve()
-    .then(() => transport.readMessage({ accountId, serverMid }))
-    .finally(() => {
-      if (map.get(key)?.promise === promise) {
+  let entry = map.get(key);
+  if (!entry || entry.transport !== transport || entry.serverMid !== serverMid) {
+    const controller = new AbortController();
+    const cleanup = () => {
+      if (map.get(key) === nextEntry) {
         map.delete(key);
       }
-    });
-  map.set(key, { transport, serverMid, promise });
-  return promise;
+    };
+    const promise = Promise.resolve()
+      .then(() => transport.readMessage({ accountId, serverMid, signal: controller.signal }))
+      .finally(cleanup);
+    const nextEntry = { transport, serverMid, controller, promise, waiters: 0, cleanup };
+    map.set(key, nextEntry);
+    entry = nextEntry;
+  }
+  entry.waiters += 1;
+  return waitWithCallerSignal(entry, signal);
 }
 
 export async function hydrateMessageBodyIfNeeded({
@@ -133,6 +174,7 @@ export async function hydrateMessageBodyIfNeeded({
   onRemoteDeleted = null,
   errorPolicy = 'swallow',
   shouldCommit = null,
+  signal = null,
   clock = () => Date.now(),
 }) {
   if (!row || typeof row !== 'object') {
@@ -177,14 +219,20 @@ export async function hydrateMessageBodyIfNeeded({
 
   let detail = null;
   try {
+    throwIfAborted(signal);
     detail = await readMessageSingleFlight({
       db,
       accountId,
       messageId: row.message_id,
       serverMid: row.server_mid,
       transport,
+      signal,
     });
+    throwIfAborted(signal);
   } catch (err) {
+    if (isAbortError(err) || signal?.aborted) {
+      throw createAbortError(signal?.reason ?? err);
+    }
     if (isProgrammingError(err) || err?.code === 'AUTH_ACCOUNT_MISMATCH' || err?.code === 'SESSION_EXPIRED') {
       throw err;
     }

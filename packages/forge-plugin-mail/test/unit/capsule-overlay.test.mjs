@@ -367,3 +367,144 @@ test('issue #1410 A3/A4/A5: QuickOverlay never mutates global unread badge, labe
   }
   assert.ok(findTestId(afterTree, 'fmail-quick-handoff-fallback'));
 });
+
+test('QuickOverlay anti-drift: pinned stays anchored in place without flying to top-right, and tracks scroll/transition/containing-block', () => {
+  const css = readFileSync(join(PKG_ROOT, 'src/ui/styles/capsule-overlay.css'), 'utf8');
+  const pinnedLayerMatch = css.match(/\.fmail-quick-overlay-layer\[data-pinned="true"\]\s*\{([^}]*)\}/);
+  assert.ok(pinnedLayerMatch, 'must define [data-pinned="true"] layer rule');
+  const pinnedLayerBody = pinnedLayerMatch[1];
+  assert.ok(!/align-items\s*:\s*flex-start/.test(pinnedLayerBody), 'pinned overlay must NOT jump to top-start');
+  assert.ok(!/justify-content\s*:\s*flex-end/.test(pinnedLayerBody), 'pinned overlay must NOT fly to top-right corner');
+  assert.ok(/pointer-events\s*:\s*none/.test(pinnedLayerBody), 'pinned overlay backdrop must remain click-through');
+
+  const pinnedCardMatch = css.match(/\.fmail-quick-overlay-layer\[data-pinned="true"\]\s+\.fmail-quick-overlay-card\s*\{([^}]*)\}/);
+  if (pinnedCardMatch) {
+    assert.ok(!/transform-origin\s*:\s*top right/.test(pinnedCardMatch[1]), 'pinned card must keep bottom-left anchor origin');
+  }
+
+  const src = readFileSync(join(PKG_ROOT, 'src/ui/QuickOverlay.tsx'), 'utf8');
+  assert.ok(src.includes("addEventListener('scroll'"), 'QuickOverlay must track capturing scroll events');
+  assert.ok(src.includes("addEventListener('transitionend'"), 'QuickOverlay must track sidebar/layout transitionend events');
+  assert.ok(src.includes('resolveQuickOverlayAnchorRect'), 'QuickOverlay must use pure anchor geometry helper with containing-block offset & hysteresis');
+
+  const env = loadComponents({
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    bootstrap: {
+      bound: true,
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      account: null,
+      policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+      sync: { inFlight: false },
+      unreadCount: 0,
+      activeDraftCount: 0,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+    statusMessage: '',
+    quickOverlayOpen: true,
+  });
+  const resolveRect = env.exported.resolveQuickOverlayAnchorRect;
+  assert.equal(typeof resolveRect, 'function');
+
+  // 1. Default desktop anchors cleanly above the composer capsule.
+  const above = resolveRect({
+    anchorRect: { left: 260, top: 700, bottom: 728, width: 108, height: 28 },
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    layoutMaxHeight: 560,
+  });
+  assert.deepEqual({ ...above }, { left: 260, bottom: 108, maxHeight: 560, placement: 'above' });
+
+  // 2. Fixed containing block offset is subtracted from viewport coordinates.
+  const offset = resolveRect({
+    anchorRect: { left: 460, top: 750, bottom: 778, width: 108, height: 28 },
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    containingBlockRect: { left: 200, top: 50, width: 1000, height: 740 },
+    layoutMaxHeight: 560,
+  });
+  assert.equal(offset.left, 260);
+  assert.equal(offset.bottom, 48);
+  assert.equal(offset.placement, 'above');
+
+  // 3. Hysteresis prevents jitter near the flip threshold.
+  const stayAbove = resolveRect({
+    anchorRect: { left: 260, top: 230, bottom: 258, width: 108, height: 28 },
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    layoutMaxHeight: 560,
+    previousPlacement: 'above',
+  });
+  assert.equal(stayAbove.placement, 'above', 'spaceAbove=214 must stay above when previously above');
+  const stayBelow = resolveRect({
+    anchorRect: { left: 260, top: 230, bottom: 258, width: 108, height: 28 },
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    layoutMaxHeight: 560,
+    previousPlacement: 'below',
+  });
+  assert.equal(stayBelow.placement, 'below', 'spaceAbove=214 must stay below when previously below');
+
+  // 4. Flips cleanly to below when spaceAbove is genuinely cramped.
+  const flippedBelow = resolveRect({
+    anchorRect: { left: 260, top: 120, bottom: 148, width: 108, height: 28 },
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    layoutMaxHeight: 560,
+    previousPlacement: 'above',
+  });
+  assert.equal(flippedBelow.placement, 'below');
+  assert.equal(flippedBelow.top, 156);
+
+  // 5. Horizontal right-edge clamp & narrow/zero-size guards.
+  const clamped = resolveRect({
+    anchorRect: { left: 1180, top: 700, bottom: 728, width: 80, height: 28 },
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    layoutMaxHeight: 560,
+  });
+  assert.equal(clamped.left, 828);
+  assert.equal(resolveRect({ anchorRect: { left: 10, top: 10, bottom: 38, width: 80, height: 28 }, viewportWidth: 720, viewportHeight: 800, layoutMaxHeight: 560 }), null);
+  assert.equal(resolveRect({ anchorRect: { left: 0, top: 0, bottom: 0, width: 0, height: 0 }, viewportWidth: 1280, viewportHeight: 800, layoutMaxHeight: 560 }), null);
+});
+
+test('M1 F21/F23: capsule data-open/sep/icon, overlay copy & elevated 1x border guard, filter chips, latestDraft strip, and right-pane compose', async () => {
+  const css = readFileSync(join(PKG_ROOT, 'src/ui/styles/capsule-overlay.css'), 'utf8');
+  assert.ok(!/@media\s*\(max-resolution:\s*1\.5dppx\)\s*\{[^}]*\.fmail-quick-overlay-card[^}]*border-width:\s*1px/s.test(css),
+    'elevated border:0 quick overlay card must not gain border-width:1px in 1x DPI media query');
+  assert.ok(css.includes('.fmail-capsule[data-open="true"]'));
+  assert.ok(css.includes('.fmail-capsule-sep'));
+
+  const env = loadComponents({
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    quickOverlayOpen: true,
+    bootstrap: {
+      bound: true,
+      auth: { state: 'connected', reason: null, lastVerifiedAt: null, message: '' },
+      account: null,
+      policy: { state: 'absent', ruleSetVersion: null, maxPayloadBytes: 0 },
+      sync: { inFlight: false },
+      unreadCount: 3,
+      activeDraftCount: 1,
+      legacyConflict: { detected: false, pluginId: null },
+    },
+    statusMessage: '',
+  });
+  const capTree = env.exported.ComposerCapsule({ store: env.store });
+  assert.equal(capTree.props['data-open'], 'true');
+  assert.ok(capTree.children.some((ch) => ch?.props?.className === 'fmail-capsule-sep'));
+
+  const qTree = env.exported.QuickOverlay({ store: env.store, viewportHeight: 800 });
+  const qText = collectText(qTree);
+  assert.ok(!qText.includes('已固定右侧'), 'must replace outdated right-pin wording');
+  assert.ok(qText.includes('固定展开'));
+  assert.ok(qText.includes('搜索与焦点'));
+  assert.ok(qText.includes('快捷指令'));
+  assert.ok(qText.includes('紧急与重要'));
+  assert.ok(qText.includes('紧急主送'));
+  assert.ok(qText.includes('含附件'));
+  assert.ok(qText.includes('原地展开右侧工作台'));
+});

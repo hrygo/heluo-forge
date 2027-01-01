@@ -2582,3 +2582,243 @@ test('host-coremail: remote-deleted readMessage.jsp (S_PARTIAL_OK/404) and attac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('host-coremail regression: OOXML/SVG/XML/JSON attachments download cleanly while Coremail XML/JSON errors still fail and transient errors retry/fallback', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fmail-ooxml-'));
+  const pkZip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x08, 0x00, 0x64, 0x6f, 0x63, 0x78]);
+  try {
+    const creds = makeMemoryCredentials();
+    const sessionStore = createMailSessionStore({ getCredentials: () => creds });
+    let mboxCalls = 0;
+    let fallbackCalls = 0;
+    let ipcStreamHandler = null;
+    const ipcClient = {
+      async authenticate() {
+        return {
+          ok: true,
+          sid: 'sid_ooxml',
+          cookieString: 'Coremail.sid=sid_ooxml',
+          auth: 'sid_ooxml',
+          finalUrl: `${BASE}/coremail/XT5/index.jsp?sid=sid_ooxml`,
+        };
+      },
+      async abort() { return { ok: true }; },
+      async clearPartition() {},
+      async streamDownload(req) {
+        return ipcStreamHandler(req);
+      },
+    };
+
+    // 1. IPC streamDownload path: OOXML (.docx/.xlsx/.pptx), SVG, XML with RFC 5987 filename*, user JSON.
+    const ipcTransport = createHostCoremailTransport({
+      config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+      sessionStore,
+      ipcClient,
+      downloadRetryDelaysMs: [5, 5],
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') {
+          return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (func === 'mbox:listMessages') {
+          return new Response(JSON.stringify({ code: 'S_OK', var: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await ipcTransport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+
+    const validSamples = [
+      { id: 'docx', ct: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', cd: "attachment; filename*=UTF-8''%E5%91%A8%E6%8A%A5.docx", data: pkZip },
+      { id: 'xlsx', ct: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', cd: 'attachment; filename="sheet.xlsx"', data: pkZip },
+      { id: 'pptx', ct: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', cd: 'attachment; filename="deck.pptx"', data: pkZip },
+      { id: 'svg', ct: 'image/svg+xml', cd: 'inline; filename="chart.svg"', data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>') },
+      { id: 'xml', ct: 'application/xml; charset=utf-8', cd: "attachment; filename*=UTF-8''%E9%85%8D%E7%BD%AE.xml", data: Buffer.from('<config><item>ok</item></config>') },
+      { id: 'json', ct: 'application/json', cd: '', data: Buffer.from('{"code":"001","status":"active"}') },
+    ];
+    for (const sample of validSamples) {
+      ipcStreamHandler = () => ({
+        ok: true,
+        status: 200,
+        streamed: true,
+        headers: { 'content-type': sample.ct, ...(sample.cd ? { 'content-disposition': sample.cd } : {}) },
+        byteSize: sample.data.length,
+        sha256: `sha256:${'a'.repeat(64)}`,
+        headBase64: sample.data.toString('base64'),
+      });
+      const out = await ipcTransport.downloadAttachmentToFile({
+        accountId: `acc_${HASH}`,
+        serverMid: 'm_ooxml',
+        attachmentId: sample.id,
+        destAccountDir: dir,
+        relTempPath: `.tmp/${sample.id}.part`,
+      });
+      assert.equal(out.byteSize, sample.data.length, `${sample.id} must download intact via IPC`);
+      assert.deepEqual(out.headBuffer, sample.data, `${sample.id} magic bytes preserved`);
+    }
+
+    // Coremail 200 text/xml error envelope without attachment disposition MUST still be rejected.
+    ipcStreamHandler = () => ({
+      ok: true,
+      status: 200,
+      streamed: true,
+      headers: { 'content-type': 'text/xml;charset=UTF-8' },
+      byteSize: 48,
+      sha256: `sha256:${'b'.repeat(64)}`,
+      headBase64: Buffer.from('<result><code>FA_MAIL_NOT_FOUND</code></result>').toString('base64'),
+    });
+    await assert.rejects(
+      () => ipcTransport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_xml_err', attachmentId: '9', destAccountDir: dir, relTempPath: '.tmp/xerr.part' }),
+      (err) => err?.code === 'NOT_FOUND',
+    );
+
+    // Coremail text/x-json error MUST fail immediately without pointless retries.
+    let jsonErrCalls = 0;
+    ipcStreamHandler = () => {
+      jsonErrCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        streamed: true,
+        headers: { 'content-type': 'text/x-json;charset=UTF-8' },
+        byteSize: 21,
+        sha256: `sha256:${'c'.repeat(64)}`,
+        headBase64: Buffer.from('{"code":"FA_UNKNOWN"}').toString('base64'),
+      };
+    };
+    await assert.rejects(
+      () => ipcTransport.downloadAttachmentToFile({ accountId: `acc_${HASH}`, serverMid: 'm_jerr', attachmentId: '10', destAccountDir: dir, relTempPath: '.tmp/jerr.part' }),
+      (err) => err?.code === 'TRANSPORT_UNAVAILABLE',
+    );
+    assert.equal(jsonErrCalls, 1, 'non-retryable JSON error must not retry');
+
+    // Transient 502 on mbox-data falls back to getMessageData on same session and succeeds.
+    mboxCalls = 0;
+    fallbackCalls = 0;
+    ipcStreamHandler = (req) => {
+      if (req.url.includes('/coremail/mbox-data')) {
+        mboxCalls += 1;
+        return { ok: true, status: 502, streamed: false, headers: { 'content-type': 'text/html' }, bodyText: 'bad gateway' };
+      }
+      fallbackCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        streamed: true,
+        headers: { 'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+        byteSize: pkZip.length,
+        sha256: `sha256:${'d'.repeat(64)}`,
+        headBase64: pkZip.toString('base64'),
+      };
+    };
+    const recovered = await ipcTransport.downloadAttachmentToFile({
+      accountId: `acc_${HASH}`,
+      serverMid: 'm_502',
+      attachmentId: '11',
+      destAccountDir: dir,
+      relTempPath: '.tmp/r502.part',
+    });
+    assert.equal(recovered.byteSize, pkZip.length);
+    assert.equal(mboxCalls, 1);
+    assert.equal(fallbackCalls, 1);
+
+    // Repeated transient HTTP_NETWORK_ERROR retries up to retryDelays length and recovers on 3rd attempt.
+    let netAttempt = 0;
+    ipcStreamHandler = () => {
+      netAttempt += 1;
+      if (netAttempt <= 4) return { ok: false, code: 'HTTP_NETWORK_ERROR' };
+      return {
+        ok: true,
+        status: 200,
+        streamed: true,
+        headers: { 'content-type': 'application/pdf' },
+        byteSize: 4,
+        sha256: `sha256:${'e'.repeat(64)}`,
+        headBase64: Buffer.from('%PDF').toString('base64'),
+      };
+    };
+    const retried = await ipcTransport.downloadAttachmentToFile({
+      accountId: `acc_${HASH}`,
+      serverMid: 'm_net',
+      attachmentId: '12',
+      destAccountDir: dir,
+      relTempPath: '.tmp/net.part',
+    });
+    assert.equal(retried.byteSize, 4);
+    assert.ok(netAttempt === 5, `expected 2 failed rounds (mbox+fallback each) + 1 success, got ${netAttempt}`);
+
+    // AbortSignal cancels backoff wait immediately.
+    let abortAttempt = 0;
+    const slowAbortTransport = createHostCoremailTransport({
+      config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+      sessionStore,
+      ipcClient: {
+        ...ipcClient,
+        async streamDownload() {
+          abortAttempt += 1;
+          return { ok: false, code: 'HTTP_NETWORK_ERROR' };
+        },
+      },
+      downloadRetryDelaysMs: [5000],
+      fetchImpl: async (url) => {
+        const func = new URL(String(url)).searchParams.get('func');
+        if (func === 'user:getAttrs') {
+          return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await slowAbortTransport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 20);
+    const t0 = Date.now();
+    await assert.rejects(
+      () => slowAbortTransport.downloadAttachmentToFile({
+        accountId: `acc_${HASH}`,
+        serverMid: 'm_abort',
+        attachmentId: '13',
+        destAccountDir: dir,
+        relTempPath: '.tmp/abort.part',
+        signal: ac.signal,
+      }),
+      (err) => err?.code === 'HTTP_ABORTED' || err?.name === 'AbortError',
+    );
+    assert.ok(Date.now() - t0 < 1000, 'abort must cancel retry sleep immediately');
+    assert.equal(abortAttempt, 2, 'only initial mbox+fallback before abort');
+
+    // 2. Node fetchImpl path: OOXML .docx downloads cleanly via streaming fallback too.
+    const nodeTransport = createHostCoremailTransport({
+      config: { webmailUrl: BASE, emailDomain: 'corp.example' },
+      sessionStore,
+      ipcClient: {
+        authenticate: ipcClient.authenticate,
+        abort: ipcClient.abort,
+        clearPartition: ipcClient.clearPartition,
+      },
+      downloadRetryDelaysMs: [5],
+      fetchImpl: async (url) => {
+        const parsed = new URL(String(url));
+        const func = parsed.searchParams.get('func');
+        if (func === 'user:getAttrs') {
+          return new Response(JSON.stringify({ code: 'S_OK', var: { email: addr('owner') } }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (parsed.pathname === '/coremail/mbox-data') {
+          return new Response(pkZip, {
+            status: 200,
+            headers: {
+              'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              'content-disposition': "attachment; filename*=UTF-8''%E5%91%A8%E6%8A%A5.docx",
+            },
+          });
+        }
+        return new Response('{}', { status: 404 });
+      },
+    });
+    await nodeTransport.startInteractiveAuth({ accountHash: HASH, canonicalEmail: addr('owner') });
+    const nodeDocx = await downloadToBuffer(nodeTransport, { accountId: `acc_${HASH}`, serverMid: 'm_nd', attachmentId: 'docx' });
+    assert.deepEqual(nodeDocx.buffer, pkZip);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

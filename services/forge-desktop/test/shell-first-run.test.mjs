@@ -806,7 +806,7 @@ test('a retry appends to the same log; a log that cannot be written is not a fai
   const entries = readFileSync(log, 'utf8').split('\n=== ').filter(Boolean);
   assert.equal(entries.length, 3, 'one entry per attempt, the failed ones and the completed one');
   assert.match(entries[0], /企业配置初始化：失败/);
-  assert.match(entries[1], /^2026[^\n]*\n错误码：FIRST_RUN_FAILED（安装器 PNPM_REQUIRED）\n原因：init: 找不到 pnpm\n处理：先安装 Node\.js LTS。$/mu);
+  assert.match(entries[1], /^\d{4}-\d{2}-\d{2}T[^\n]*\n错误码：FIRST_RUN_FAILED（安装器 PNPM_REQUIRED）\n原因：init: 找不到 pnpm\n处理：先安装 Node\.js LTS。$/mu);
   assert.match(entries[2], /企业配置初始化：完成/);
 
   // A path that cannot be created (a file sits where the directory would be): the shell carries on regardless.

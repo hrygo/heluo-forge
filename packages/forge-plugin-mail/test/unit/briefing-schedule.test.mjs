@@ -22,12 +22,17 @@ const MAIL_CONFIG = {
 };
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
-function createFakeSchedule() {
+function createFakeSchedule({ seedTasks = [] } = {}) {
   const rows = new Map();
+  const deliveries = new Map();
   let seq = 0;
   let tick = 1;
+  for (const t of seedTasks) {
+    rows.set(t.id, { ...t });
+  }
   return {
     rows,
+    deliveries,
     async create({ title, prompt, timing, target }) {
       seq += 1;
       const id = `sched_${seq}`;
@@ -46,22 +51,26 @@ function createFakeSchedule() {
       rows.set(id, row);
       return { ...row };
     },
-    async list() {
-      return [...rows.values()].map((r) => ({ ...r }));
+    async list({ limit = 100, offset = 0 } = {}) {
+      const all = [...rows.values()];
+      const clampedLimit = Math.min(500, Math.max(1, limit));
+      const slice = all.slice(offset, offset + clampedLimit).map((r) => ({ ...r }));
+      return { items: slice, shown: slice.length, total: all.length, limit: clampedLimit, offset };
     },
     async view({ id }) {
       const found = rows.get(id);
-      if (!found) return { code: 'schedule_not_found' };
+      if (!found) return { id, code: 'schedule_not_found' };
       return { ...found };
     },
     async edit({ id, action, expectedUpdatedAt, patch }) {
       const found = rows.get(id);
-      if (!found) return { code: 'schedule_not_found' };
+      if (!found) return { id, code: 'schedule_not_found' };
       if (expectedUpdatedAt && expectedUpdatedAt !== found.updatedAt) {
         return { code: 'schedule_conflict' };
       }
       if (action === 'delete') {
         rows.delete(id);
+        deliveries.delete(id);
         return { deleted: true };
       }
       const next = {
@@ -78,15 +87,28 @@ function createFakeSchedule() {
     },
     async run({ id }) {
       const found = rows.get(id);
-      if (!found) return { code: 'schedule_not_found' };
-      found.lastRunAt = '2026-12-31T00:50:00.000Z';
-      found.lastRunStatus = 'delivered';
+      if (!found) return { id, code: 'schedule_not_found' };
+      const receipt = {
+        scheduledAt: '2026-12-31T00:50:00.000Z',
+        deliveredAt: '2026-12-31T00:50:02.000Z',
+        messageId: `msg_${id}_1`,
+        targetSessionId: found.target?.sessionId ?? `sess_${id}`,
+      };
+      found.lastDelivery = receipt;
+      found.executionActive = true;
+      deliveries.set(id, [{ ...receipt, prompt: found.prompt }]);
       return { ok: true };
     },
-    async history({ id }) {
-      const found = rows.get(id);
-      if (!found || !found.lastRunAt) return [];
-      return [{ at: found.lastRunAt, status: found.lastRunStatus }];
+    async history({ id, limit = 10 }) {
+      if (!rows.has(id)) return { id, code: 'schedule_not_found' };
+      const records = (deliveries.get(id) ?? []).slice(0, limit);
+      return {
+        id,
+        records,
+        earlierRecordsUnavailable: false,
+        earlierRecordsPruned: false,
+        retention: { maxRecords: 50, maxAgeMs: 86_400_000 },
+      };
     },
   };
 }
@@ -233,7 +255,13 @@ test('briefing-schedule HTTP routes cover capability gating, CRUD, run, optimist
     assert.equal(runRes.body.ok, true);
 
     const getOn = await callHandler(handler, makeReq('GET', '/mail/v1/briefing/schedule'));
-    assert.equal(getOn.body.task.lastRunStatus, 'delivered');
+    assert.equal(getOn.body.task.lastDelivery.deliveredAt, '2026-12-31T00:50:02.000Z');
+    assert.equal(getOn.body.task.lastDeliveredAt, '2026-12-31T00:50:02.000Z');
+    assert.equal(getOn.body.task.executionActive, true);
+    assert.equal('lastRunAt' in getOn.body.task, false);
+    assert.equal('lastRunStatus' in getOn.body.task, false);
+    const storedRow = db.prepare('SELECT schedule_id FROM mail_daily_schedule WHERE account_id = ?').get(live.accountId);
+    assert.equal(storedRow.schedule_id, created.body.task.id);
 
     const paused = await callHandler(handler, makeReq('PUT', '/mail/v1/briefing/schedule', {
       body: { kind: 'daily', time: '09:00', active: false },
@@ -256,6 +284,84 @@ test('briefing-schedule HTTP routes cover capability gating, CRUD, run, optimist
     iamOk = false;
     const denied = await callHandler(handler, makeReq('GET', '/mail/v1/briefing/schedule'));
     assert.equal(denied.status, 401);
+  } finally {
+    db.close();
+  }
+});
+
+test('F4: briefing-schedule paginates >100 tasks, persists id, reads history.records, and never touches user same-title task', async () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_f4_pag',
+      employeeScope: 'iss:f4',
+      mailboxEmail: addr('f4'),
+      nowIso: '2027-01-01T00:00:00.000Z',
+    });
+    const filler = Array.from({ length: 105 }, (_, i) => ({
+      id: `user_task_${i}`,
+      title: i === 3 ? '小原邮件每日晨报' : `用户任务 ${i}`,
+      prompt: 'user prompt — never touch',
+      kind: 'daily',
+      time: '09:00:00',
+      timeZone: 'Asia/Shanghai',
+      weekdays: [],
+      status: 'active',
+      target: { kind: 'new_once', sessionId: `sess_u_${i}` },
+      updatedAt: 'v1',
+    }));
+    const legacyOwned = {
+      id: 'sched_legacy_106',
+      title: '小原邮件每日晨报 [acc_f4_pag]',
+      prompt: '请调用只读工具 forge_mail_briefing 读取近 24 小时正常来信晨报，并呈现重点摘要卡片。严禁自动发信、撤回或修改邮件状态。',
+      kind: 'daily',
+      time: '08:50:00',
+      timeZone: 'Asia/Shanghai',
+      weekdays: [],
+      status: 'active',
+      target: { kind: 'new_once', sessionId: 'sess_legacy' },
+      updatedAt: 'v1',
+    };
+    const fakeSchedule = createFakeSchedule({ seedTasks: [...filler, legacyOwned] });
+    // Populate history.records without lastDelivery on view() to exercise history fallback.
+    fakeSchedule.deliveries.set('sched_legacy_106', [{
+      scheduledAt: '2027-01-01T00:50:00.000Z',
+      deliveredAt: '2027-01-01T00:50:05.000Z',
+      messageId: 'msg_hist_1',
+      targetSessionId: 'sess_legacy',
+    }]);
+
+    // First read finds legacy task on page 2 (offset=100), persists id, and resolves history.records[0].
+    const state = await getBriefingScheduleState({ schedule: fakeSchedule, db, accountId: 'acc_f4_pag' });
+    assert.equal(state.supported, true);
+    assert.equal(state.task.id, 'sched_legacy_106');
+    assert.equal(state.task.lastDelivery.messageId, 'msg_hist_1');
+    assert.equal(db.prepare('SELECT schedule_id FROM mail_daily_schedule WHERE account_id = ?').get('acc_f4_pag').schedule_id, 'sched_legacy_106');
+
+    // User's same-title task must remain completely untouched even after delete.
+    await deleteBriefingSchedule({ schedule: fakeSchedule, db, accountId: 'acc_f4_pag' });
+    assert.equal(fakeSchedule.rows.has('user_task_3'), true);
+    assert.equal(fakeSchedule.rows.has('sched_legacy_106'), false);
+    assert.equal(db.prepare('SELECT schedule_id FROM mail_daily_schedule WHERE account_id = ?').get('acc_f4_pag'), undefined);
+
+    // Different account with NO owned task ignores the user's bare-title '小原邮件每日晨报' task.
+    const otherState = await getBriefingScheduleState({ schedule: fakeSchedule, db, accountId: 'acc_other' });
+    assert.deepEqual(otherState, { supported: true, task: null });
+
+    // Stale persisted id returning schedule_not_found clears DB row cleanly without throwing.
+    ensureAccountBinding(db, {
+      accountId: 'acc_stale',
+      employeeScope: 'iss:stale',
+      mailboxEmail: addr('stale'),
+      nowIso: '2027-01-01T00:00:00.000Z',
+    });
+    db.prepare(
+      `INSERT INTO mail_daily_schedule (account_id, schedule_id, title, prompt, created_at, updated_at)
+       VALUES ('acc_stale', 'missing_id', 't', 'p', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z')`,
+    ).run();
+    const staleRes = await getBriefingScheduleState({ schedule: fakeSchedule, db, accountId: 'acc_stale' });
+    assert.deepEqual(staleRes, { supported: true, task: null });
+    assert.equal(db.prepare('SELECT schedule_id FROM mail_daily_schedule WHERE account_id = ?').get('acc_stale'), undefined);
   } finally {
     db.close();
   }

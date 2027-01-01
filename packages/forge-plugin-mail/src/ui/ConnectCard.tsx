@@ -33,7 +33,7 @@ function resolveStatusTone(auth: AuthSnapshot | null, iamDenied: boolean): Statu
     return 'neutral';
   }
   if (auth.reason === 'account-mismatch') return 'danger';
-  if (auth.reason === 'config-missing' || auth.reason === 'email-unmapped') return 'warn';
+  if (auth.state === 'unavailable' || auth.reason === 'config-missing' || auth.reason === 'email-unmapped') return 'warn';
   return 'neutral';
 }
 
@@ -137,9 +137,19 @@ export function ConnectCard({
   const showTrustFooter = !iamDenied && (auth?.state === 'needs-login' || auth?.state === 'authorizing');
 
   const handleStart = () => {
-    if (submitting) return;
+    if (submitting || offline) return;
     setSubmitting(true);
     void Promise.resolve(onStartAuth())
+      .catch(() => {})
+      .finally(() => {
+        if (mountedRef.current) setSubmitting(false);
+      });
+  };
+
+  const handleSecondaryAction = (fn: () => void | Promise<void>) => {
+    if (submitting) return;
+    setSubmitting(true);
+    void Promise.resolve(fn())
       .catch(() => {})
       .finally(() => {
         if (mountedRef.current) setSubmitting(false);
@@ -219,7 +229,7 @@ export function ConnectCard({
 
         <div className="fmail-auth-actions">
           {isAuthorizing ? (
-            <button type="button" className="fmail-btn fmail-auth-cta" onClick={onCancelAuth}>
+            <button type="button" className="fmail-btn fmail-auth-cta" disabled={submitting} onClick={() => handleSecondaryAction(onCancelAuth)}>
               取消
             </button>
           ) : copy.mode === 'start' && copy.actionLabel ? (
@@ -228,7 +238,7 @@ export function ConnectCard({
               type="button"
               className="fmail-btn fmail-auth-cta"
               data-variant="primary"
-              disabled={submitting}
+              disabled={submitting || offline}
               onClick={handleStart}
             >
               {submitting ? (
@@ -251,11 +261,11 @@ export function ConnectCard({
               {copy.actionLabel}
             </button>
           ) : copy.mode === 'refresh' && copy.actionLabel ? (
-            <button type="button" className="fmail-btn fmail-auth-cta" onClick={onRefresh}>
+            <button type="button" className="fmail-btn fmail-auth-cta" disabled={submitting} onClick={() => handleSecondaryAction(onRefresh)}>
               {copy.actionLabel}
             </button>
           ) : !auth && !iamDenied ? (
-            <button type="button" className="fmail-btn fmail-auth-cta" onClick={onRefresh}>
+            <button type="button" className="fmail-btn fmail-auth-cta" disabled={submitting} onClick={() => handleSecondaryAction(onRefresh)}>
               重试
             </button>
           ) : null}

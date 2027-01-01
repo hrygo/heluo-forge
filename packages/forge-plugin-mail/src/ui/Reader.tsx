@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
+import { useEscapeLayer } from '@heluo/forge-ui/runtime';
 import { classifyAttachmentPreview, RASTER_IMAGE_MIMES } from '../domain/attachment-preview.mjs';
 import {
   AttachmentLightbox,
@@ -90,6 +91,7 @@ export interface ReaderProps {
   onCreateKnowledge?: (message: MailDetail) => void;
   onCreateCommitment?: (message: MailDetail) => void;
   linkedTodos?: LinkedTodoItem[];
+  linkedDialogRequest?: { messageId: string; nonce: number } | null;
   onConfirmLinkedTodos?: (message: MailDetail, selectedTodos: LinkedTodoItem[], markMailDone: boolean) => Promise<boolean> | boolean | void;
   briefingInsight?: MailBriefingInsight | null;
   onOpenBriefing?: () => void;
@@ -243,6 +245,7 @@ function LinkedActionsDialog({
     }
   };
 
+  const dialogTitle = mode === 'manual' ? '关联待办' : '标记邮件「已处理」时关联待办怎么安排？';
   return (
     <div
       ref={backdropRef}
@@ -250,7 +253,7 @@ function LinkedActionsDialog({
       data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
-      aria-label="标记邮件「已处理」时关联待办怎么安排？"
+      aria-label={dialogTitle}
       data-testid="fmail-linked-actions-dialog"
       onClick={(event) => {
         if (!busyRef.current && event.target === event.currentTarget) onCancel();
@@ -258,7 +261,7 @@ function LinkedActionsDialog({
     >
       <div className="fmail-modal" data-motion={presence.phase} ref={dialogRef} tabIndex={-1}>
         <div className="fmail-modal-head">
-          <h3 className="fmail-title">标记邮件「已处理」时关联待办怎么安排？</h3>
+          <h3 className="fmail-title">{dialogTitle}</h3>
         </div>
         <div className="fmail-modal-body">
           <p className="fmail-auth-copy">此邮件还有 {todos.length} 项未完成关联待办，请选择仅处理邮件或一并完成所选待办。</p>
@@ -475,6 +478,7 @@ export function Reader({
   onCreateKnowledge,
   onCreateCommitment,
   linkedTodos = [],
+  linkedDialogRequest = null,
   onConfirmLinkedTodos,
   briefingInsight = null,
   onOpenBriefing,
@@ -510,6 +514,7 @@ export function Reader({
   const hostTheme = useHostTheme();
   const [threadExpanded, setThreadExpanded] = React.useState(false);
   const [insightExpanded, setInsightExpanded] = React.useState(false);
+  const [attachmentsExpanded, setAttachmentsExpanded] = React.useState(false);
   const [snoozeOpen, setSnoozeOpen] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
   const moreWrapRef = React.useRef<HTMLDivElement | null>(null);
@@ -545,6 +550,9 @@ export function Reader({
   const [failedRemoteImgUrls, setFailedRemoteImgUrls] = React.useState<Set<string>>(() => new Set());
 
   const messageId = message?.id ?? null;
+  const threadId = message?.threadId ?? null;
+  const prevThreadIdRef = React.useRef<string | null>(threadId);
+  const appliedLinkedNonceRef = React.useRef<number | null>(null);
   const activeMessageIdRef = React.useRef<string | null>(messageId);
   const cacheRefreshSeqRef = React.useRef(0);
   const latestAttachmentsRef = React.useRef<MailAttachmentMeta[]>(Array.isArray(message?.attachments) ? message.attachments : []);
@@ -565,11 +573,35 @@ export function Reader({
     [htmlBody, isSpam, isUnknown],
   );
 
+  useEscapeLayer(moreOpen, () => {
+    setMoreOpen(false);
+    setSnoozeOpen(false);
+    moreTriggerRef.current?.focus?.();
+    return true;
+  }, { priority: 30 });
+
+  useEscapeLayer(Boolean(activeEntity), () => {
+    setActiveEntity(null);
+    return true;
+  }, { priority: 25 });
+
+  React.useEffect(() => {
+    if (!linkedDialogRequest || linkedDialogRequest.messageId !== messageId || linkedTodos.length === 0) return;
+    if (appliedLinkedNonceRef.current === linkedDialogRequest.nonce) return;
+    appliedLinkedNonceRef.current = linkedDialogRequest.nonce;
+    setLinkedDialogMode('triage_done');
+    setLinkedDialogOpen(true);
+  }, [linkedDialogRequest, linkedTodos.length, messageId]);
+
   React.useEffect(() => {
     entityReqSeqRef.current += 1;
     cacheRefreshSeqRef.current += 1;
-    setThreadExpanded(false);
+    if (!threadId || threadId !== prevThreadIdRef.current) {
+      setThreadExpanded(false);
+    }
+    prevThreadIdRef.current = threadId;
     setInsightExpanded(false);
+    setAttachmentsExpanded(false);
     setSnoozeOpen(false);
     setMoreOpen(false);
     setActiveEntity(null);
@@ -871,6 +903,7 @@ export function Reader({
   const paperToggleLabel = paperOverride
     ? (paperOverride === 'light' ? '纸面：白纸 · 切换随主题' : '纸面：暗纸 · 切换随主题')
     : (hostTheme === 'dark' ? '切换白纸' : '纸面：随主题');
+  const paperCompactLabel = effectivePaper === 'dark' ? '白纸' : '暗纸';
   const hydratedHtml = !isSpam && htmlBody
     ? replaceImagePlaceholders(
       replaceImagePlaceholders(htmlBody, 'data-fmail-inline-att', inlineImageUris, failedInlineAttIds),
@@ -900,15 +933,27 @@ export function Reader({
       }) ?? null
     : null;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === 'ready').length;
+  const downloadingAttachmentCount = attachments.filter((att) => att.cache?.status === 'downloading').length;
+  const remoteDeletedAttachmentCount = attachments.filter(
+    (att) => att.cache?.status === 'failed' && att.cache?.errorCode === 'NOT_FOUND',
+  ).length;
+  const failedAttachmentCount = attachments.filter(
+    (att) => att.cache?.status === 'failed' && att.cache?.errorCode !== 'NOT_FOUND',
+  ).length;
+  const totalAttachmentBytes = attachments.reduce(
+    (sum, att) => sum + (Number.isFinite(Number(att.byteSize)) && Number(att.byteSize) > 0 ? Number(att.byteSize) : 0),
+    0,
+  );
+  const totalAttachmentSizeLabel = formatByteSize(totalAttachmentBytes);
   const allAttachmentsLocalReady = attachments.length > 0 && readyAttachmentCount === attachments.length;
   const disableWriteActions = isSpam || readOnly;
+  const hasNarrowOverflowItems = !disableWriteActions || !isSpam;
   const showMoreMenu = Boolean(
     (supportsReadState && onToggleRead)
     || onUpdateTriage
     || (!isSpam && !isUnknown && message.direction === 'outbound' && supportsRecall && store)
-    || !isSpam
     || (!isSpam && !isUnknown && (onCreateTodo || onCreateKnowledge || (message.direction === 'outbound' && onCreateCommitment)))
-    || !disableWriteActions,
+    || hasNarrowOverflowItems,
   );
 
   return (
@@ -992,7 +1037,7 @@ export function Reader({
                 onClick={() => setPaperOverride((prev) => (prev ? null : oppositePaper))}
               >
                 {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
-                <span>{paperToggleLabel}</span>
+                <span>{paperCompactLabel}</span>
               </button>
             ) : null}
             {showMoreMenu ? (
@@ -1022,6 +1067,48 @@ export function Reader({
                     aria-label="更多邮件操作"
                     onKeyDown={(e) => handleMenuKeyDown(e, moreMenuRef, () => setMoreOpen(false), moreTriggerRef)}
                   >
+                    {!disableWriteActions ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="fmail-more-option fmail-more-narrow-only"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            onReply('reply_all', message);
+                          }}
+                        >
+                          <IconReplyAll size={13} />
+                          <span>全部回复</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="fmail-more-option fmail-more-narrow-only"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            onReply('forward', message);
+                          }}
+                        >
+                          <IconForward size={13} />
+                          <span>转发</span>
+                        </button>
+                      </>
+                    ) : null}
+                    {!isSpam ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="fmail-more-option fmail-more-narrow-only"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setPaperOverride((prev) => (prev ? null : oppositePaper));
+                        }}
+                      >
+                        {effectivePaper === 'dark' ? <IconSun size={13} /> : <IconMoon size={13} />}
+                        <span>{paperToggleLabel}</span>
+                      </button>
+                    ) : null}
                     {supportsReadState && onToggleRead ? (
                       <button
                         type="button"
@@ -1069,6 +1156,7 @@ export function Reader({
                           role="menuitem"
                           className="fmail-more-option"
                           disabled={triageBusy || disableWriteActions}
+                          aria-haspopup={onSnoozePreset ? 'menu' : undefined}
                           aria-expanded={onSnoozePreset ? snoozeOpen : undefined}
                           onClick={() => {
                             if (onSnoozePreset) {
@@ -1081,6 +1169,15 @@ export function Reader({
                         >
                           <IconClock size={13} />
                           <span>{message.triageState === 'snoozed' ? '已延后' : '延后'}</span>
+                          {onSnoozePreset ? (
+                            <span
+                              className="fmail-more-subchevron"
+                              data-open={snoozeOpen ? 'true' : 'false'}
+                              aria-hidden="true"
+                            >
+                              <IconChevronDown size={11} />
+                            </span>
+                          ) : null}
                         </button>
                         {snoozeOpen && onSnoozePreset ? (
                           <div className="fmail-more-submenu" role="group" aria-label="选择延后时间">
@@ -1449,7 +1546,7 @@ export function Reader({
               onClick={() => setThreadExpanded((prev) => !prev)}
             >
               <IconThread size={13} />
-              <span>{threadExpanded ? '收起往来线索' : `早期往来 ${threadItems.length - 1} 封，点击展开`}</span>
+              <span>{threadExpanded ? '收起往来线索' : `往来线索 共 ${threadItems.length} 封（早期往来 ${threadItems.length - 1} 封），点击展开`}</span>
             </button>
             {threadExpanded ? (
               <ul className="fmail-thread-list" role="list">
@@ -1593,33 +1690,47 @@ export function Reader({
 
       {showAllAttachmentsBar ? (
         <div className="fmail-reader-attachments-below">
-          <div className="fmail-attachments-bar" data-spam-locked={isSpam ? 'true' : 'false'} aria-label="附件列表">
+          <div
+            className="fmail-attachments-bar"
+            data-spam-locked={isSpam ? 'true' : 'false'}
+            data-expanded={attachmentsExpanded ? 'true' : 'false'}
+            aria-label="附件列表"
+          >
             <div className="fmail-attachments-head">
-              <span className="fmail-attachments-title">
-                {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
-              </span>
+              <button
+                type="button"
+                className="fmail-attachments-toggle"
+                data-testid="fmail-attachments-toggle-btn"
+                aria-expanded={attachmentsExpanded}
+                onClick={() => setAttachmentsExpanded((prev) => !prev)}
+              >
+                {attachmentsExpanded ? <IconChevronUp size={13} /> : <IconChevronDown size={13} />}
+                <IconPaperclip size={13} />
+                <span className="fmail-attachments-title">
+                  {attachments.length > 0 ? `附件（${attachments.length}）` : '附件'}
+                </span>
+                {totalAttachmentSizeLabel ? (
+                  <span className="fmail-attachment-meta">{totalAttachmentSizeLabel}</span>
+                ) : null}
+                {isSpam ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="danger">已锁定</span>
+                ) : downloadingAttachmentCount > 0 ? (
+                  <span className="fmail-attachment-progress" role="status">下载中 {downloadingAttachmentCount}</span>
+                ) : failedAttachmentCount > 0 ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="danger">{failedAttachmentCount} 个失败</span>
+                ) : remoteDeletedAttachmentCount > 0 ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="warn">{remoteDeletedAttachmentCount} 个云端已删除</span>
+                ) : allAttachmentsLocalReady ? (
+                  <span className="fmail-badge fmail-attachment-status" data-tone="ok">已就绪</span>
+                ) : null}
+                <span className="fmail-attachments-toggle-cue">{attachmentsExpanded ? '收起' : '展开'}</span>
+              </button>
               <div className="fmail-attachments-head-actions">
                 {isSpam ? (
                   <span className="fmail-attachment-hint fmail-attachment-hint-danger">垃圾邮件已禁止预览与下载所有附件</span>
                 ) : isUnknown ? (
                   <span className="fmail-attachment-hint">此邮件尚未完成安全判级，暂禁止预览与下载附件</span>
-                ) : !supportsAttachmentDownload ? (
-                  <span className="fmail-attachment-hint">
-                    {readOnly
-                      ? (allAttachmentsLocalReady
-                        ? '本机只读模式：以下附件已缓存在本机，可直接预览与打开'
-                        : readyAttachmentCount > 0
-                          ? '本机只读模式：已缓存本机的附件可直接预览与打开；未缓存附件需重新验证邮箱后下载'
-                          : '本机只读模式：以下附件尚未缓存到本机，请重新验证邮箱后下载')
-                      : (allAttachmentsLocalReady
-                        ? '以下附件已缓存在本机，可直接预览与打开'
-                        : readyAttachmentCount > 0
-                          ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
-                          : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试')}
-                  </span>
-                ) : (
-                  <span className="fmail-attachment-hint">正常附件会自动缓存到本机，预览与打开仅读取本机副本</span>
-                )}
+                ) : null}
                 {firstPreviewableAtt ? (
                   <button
                     type="button"
@@ -1674,7 +1785,26 @@ export function Reader({
                 ) : null}
               </div>
             </div>
-            <div className="fmail-attachments-list">
+            {attachmentsExpanded ? (
+              <>
+                {!isSpam && !isUnknown ? (
+                  <span className="fmail-attachment-hint fmail-attachments-subhint">
+                    {!supportsAttachmentDownload
+                      ? (readOnly
+                        ? (allAttachmentsLocalReady
+                          ? '本机只读模式：以下附件已缓存在本机，可直接预览与打开'
+                          : readyAttachmentCount > 0
+                            ? '本机只读模式：已缓存本机的附件可直接预览与打开；未缓存附件需重新验证邮箱后下载'
+                            : '本机只读模式：以下附件尚未缓存到本机，请重新验证邮箱后下载')
+                        : (allAttachmentsLocalReady
+                          ? '以下附件已缓存在本机，可直接预览与打开'
+                          : readyAttachmentCount > 0
+                            ? '已缓存本机的附件可直接预览与打开；未缓存附件需邮箱下载通道恢复后获取'
+                            : '当前网络或邮箱通道暂不可用，请点击顶部刷新重试'))
+                      : '正常附件会自动缓存到本机，预览与打开仅读取本机副本'}
+                  </span>
+                ) : null}
+                <div className="fmail-attachments-list">
               {attachments.length > 0 ? (
                 attachments.map((att) => {
                   const sizeLabel = formatByteSize(att.byteSize);
@@ -1737,7 +1867,13 @@ export function Reader({
                           云端已删除
                         </span>
                       ) : isFailed ? (
-                        <span className="fmail-badge fmail-attachment-status" data-tone="danger">下载失败</span>
+                        <span
+                          className="fmail-badge fmail-attachment-status"
+                          data-tone="danger"
+                          title={cache?.errorCode === 'INVALID_INPUT' ? '文件超出单文件大小上限或受安全策略限制' : '下载暂未成功，请点击重试'}
+                        >
+                          下载失败
+                        </span>
                       ) : null}
                       {exceedsLimit ? (
                         <span className="fmail-attachment-meta" title="当前单文件上限为 2 GB">超 2 GB 暂不支持下载</span>
@@ -1795,6 +1931,7 @@ export function Reader({
                             className="fmail-inline-link fmail-wb-card-title-row"
                             disabled={isBusy}
                             onClick={async () => {
+                              if (downloadingAttId) return;
                               if (cache?.dangerousOpen) {
                                 setPendingDangerOpenAtt(att);
                                 return;
@@ -1828,6 +1965,7 @@ export function Reader({
                             className="fmail-inline-link fmail-wb-card-title-row"
                             disabled={isBusy}
                             onClick={async () => {
+                              if (downloadingAttId) return;
                               setDownloadingAttId(att.id);
                               try {
                                 const outcome = await performAttachmentAction({
@@ -1940,6 +2078,8 @@ export function Reader({
                 </div>
               </div>
             ) : null}
+              </>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1969,7 +2109,7 @@ export function Reader({
             type="text"
             className="fmail-quick-reply-input"
             aria-label="快速回复草稿输入"
-            placeholder={`快速回复给 ${message.from.name || message.from.email || '发件人'}（仅存草稿，不自动发送）…`}
+            placeholder={`快速回复 ${message.from.name || message.from.email || '发件人'}（仅存草稿）…`}
             value={quickReplyText}
             disabled={quickReplyBusy}
             onKeyDown={(e) => {
@@ -1997,10 +2137,12 @@ export function Reader({
           attachment={lightboxAttachment}
           attachments={attachments}
           onSelectAttachment={(nextAtt) => setLightboxAttachment(nextAtt)}
+          supportsAttachmentDownload={supportsAttachmentDownload}
           supportsNativeFileActions={supportsNativeFileActions}
           hostTheme={hostTheme}
           onNotify={onNotify}
           onCacheStale={() => { void refreshAttachmentsCache(); }}
+          onCacheRefreshed={() => { void refreshAttachmentsCache(); }}
           onClose={() => setLightboxAttachment(null)}
         />
       ) : null}

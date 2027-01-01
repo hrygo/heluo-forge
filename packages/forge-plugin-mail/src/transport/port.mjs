@@ -5,7 +5,7 @@
  * - `capabilities`: `{ available, supportsFolderRole, supportsSentLookup, supportsOab, reason? }`
  * - `syncFolders({ accountId })`
  * - `syncMessages({ accountId, folderId, cursor })`
- * - `readMessage({ accountId, serverMid })`
+ * - `readMessage({ accountId, serverMid, signal })`
  * - `listDirectoryContacts({ accountId, cursor })` (optional)
  * - `deliver({ accountId, draftSnapshot, attemptCorrelationId })`
  * - `lookupSentByCorrelation({ accountId, attemptCorrelationId })` (optional)

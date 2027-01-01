@@ -79,6 +79,7 @@ export function apply(ctx, rawConfig = {}) {
   let keepaliveRunner = null;
   let lastIdentityKey = null;
   let lastLiveAccountId = null;
+  let hasSeenActiveAuth = false;
 
   const emitMailLog = (event) => {
     try {
@@ -224,6 +225,7 @@ export function apply(ctx, rawConfig = {}) {
     onEvent: emitMailLog,
     onConnected() {
       const live = resolveLiveIamAccount();
+      hasSeenActiveAuth = true;
       if (live) {
         lastIdentityKey = live.identityKey;
         lastLiveAccountId = live.accountId;
@@ -231,6 +233,7 @@ export function apply(ctx, rawConfig = {}) {
       startKeepalive();
     },
     onAuthorizing() {
+      hasSeenActiveAuth = true;
       stopKeepalive();
       abortBackgroundTasks();
     },
@@ -249,6 +252,7 @@ export function apply(ctx, rawConfig = {}) {
     },
     onReset() {
       abortBackgroundTasks();
+      hasSeenActiveAuth = false;
       lastIdentityKey = null;
       lastLiveAccountId = null;
       stopKeepalive();
@@ -307,20 +311,80 @@ export function apply(ctx, rawConfig = {}) {
     clock,
   });
 
+  let iamWatchDisposer = () => {};
+  let isTornDown = false;
+  let toolsSvcRef = null;
+  let skillsSvcRef = null;
+  let zymailSvcRef = pickService(ctx, 'zymail');
+  let activeToolsDisposer = null;
+  let activeSkillDisposer = null;
+
+  const stopIamWatch = () => {
+    const fn = iamWatchDisposer;
+    iamWatchDisposer = () => {};
+    try {
+      fn();
+    } catch {
+      // Ignore abort errors during watch disposal.
+    }
+  };
+
+  const startIamWatch = (iamSvc) => {
+    if (!iamSvc || typeof iamSvc.watch !== 'function') return () => {};
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        for await (const view of iamSvc.watch(controller.signal)) {
+          if (controller.signal.aborted || isTornDown || iamRef !== iamSvc) break;
+          const viewReady = view?.signedIn === true && (view?.state === undefined || view.state === 'ready');
+          const live = viewReady ? resolveLiveIamAccount() : null;
+          if (!viewReady || !live) {
+            if (hasSeenActiveAuth || lastIdentityKey !== null || lastLiveAccountId !== null) {
+              authController.reset('initial');
+            }
+            continue;
+          }
+          const changed = (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)
+            || (lastLiveAccountId !== null && live.accountId !== lastLiveAccountId);
+          if (changed) {
+            authController.reset('initial');
+          } else {
+            attachmentStore.abortOtherAccountTasks(live.accountId);
+          }
+          hasSeenActiveAuth = true;
+          lastIdentityKey = live.identityKey;
+          lastLiveAccountId = live.accountId;
+        }
+      } catch {
+        // Watch stream closed or aborted during IAM unload/teardown.
+      }
+    })();
+    return () => {
+      controller.abort();
+    };
+  };
+
   // Independent service injections (never grouped together to avoid deadlocks).
   if (typeof ctx?.inject === 'function') {
     ctx.inject(['iam'], (scope) => {
-      iamRef = scope?.iam ?? pickService(scope, 'iam');
+      const svc = scope?.iam ?? pickService(scope, 'iam');
+      stopIamWatch();
+      iamRef = svc;
       const live = resolveLiveIamAccount();
       if (live) {
+        hasSeenActiveAuth = true;
         lastIdentityKey = live.identityKey;
         lastLiveAccountId = live.accountId;
       }
+      const disposeWatch = startIamWatch(svc);
+      iamWatchDisposer = disposeWatch;
       return () => {
-        if (iamRef === scope?.iam) {
+        if (iamRef === svc) {
+          stopIamWatch();
           iamRef = null;
-          abortBackgroundTasks();
           authController.reset('initial');
+        } else {
+          disposeWatch();
         }
       };
     });
@@ -368,39 +432,8 @@ export function apply(ctx, rawConfig = {}) {
         }
       };
     });
-  }
-
-  // Listen to IAM sign-out / principal change events when emitted by the Host.
-  const eventUnsubscribers = [];
-  if (typeof ctx?.on === 'function') {
-    const u1 = ctx.on('iam/signed-out', () => {
-      lastIdentityKey = null;
-      lastLiveAccountId = null;
-      abortBackgroundTasks();
-      authController.reset('initial');
-    });
-    const u2 = ctx.on('iam/session-changed', () => {
-      const live = resolveLiveIamAccount();
-      if (!live) {
-        lastIdentityKey = null;
-        lastLiveAccountId = null;
-        abortBackgroundTasks();
-        authController.reset('initial');
-        return;
-      }
-      const changed = (lastIdentityKey !== null && live.identityKey !== lastIdentityKey)
-        || (lastLiveAccountId !== null && live.accountId !== lastLiveAccountId);
-      if (changed) {
-        abortBackgroundTasks();
-        authController.reset('initial');
-      } else {
-        attachmentStore.abortOtherAccountTasks(live.accountId);
-      }
-      lastIdentityKey = live.identityKey;
-      lastLiveAccountId = live.accountId;
-    });
-    if (typeof u1 === 'function') eventUnsubscribers.push(u1);
-    if (typeof u2 === 'function') eventUnsubscribers.push(u2);
+  } else if (iamRef) {
+    iamWatchDisposer = startIamWatch(iamRef);
   }
 
   // connection.admit is the single admission seam. Declaring connection.authentication
@@ -412,7 +445,7 @@ export function apply(ctx, rawConfig = {}) {
     if (typeof rawConfig?.detectLegacyConflict === 'function') {
       return rawConfig.detectLegacyConflict();
     }
-    const svc = pickService(ctx, 'zymail');
+    const svc = zymailSvcRef ?? pickService(ctx, 'zymail');
     if (!svc) return { detected: false, pluginId: null };
     const pluginId = typeof svc.pluginId === 'string' && svc.pluginId.trim() !== ''
       ? svc.pluginId.trim()
@@ -439,11 +472,16 @@ export function apply(ctx, rawConfig = {}) {
     onIdentitySeen(identity) {
       const key = identity.ok ? `${identity.issuer}:${identity.subject}:${identity.canonicalEmail}` : null;
       if (lastIdentityKey !== null && key !== lastIdentityKey) {
-        abortBackgroundTasks();
         authController.reset('initial');
       }
-      lastIdentityKey = key;
-      lastLiveAccountId = identity.ok ? identity.accountId : null;
+      if (identity.ok) {
+        hasSeenActiveAuth = true;
+        lastIdentityKey = key;
+        lastLiveAccountId = identity.accountId;
+      } else {
+        lastIdentityKey = null;
+        lastLiveAccountId = null;
+      }
     },
     clock,
   });
@@ -470,42 +508,97 @@ export function apply(ctx, rawConfig = {}) {
     clock,
   });
 
-  const disposeToolHandles = [];
-  const mountTools = (toolsSvc) => {
-    if (!toolsSvc || typeof toolsSvc.register !== 'function') return () => {};
-    if (!mailConfig || resolveLegacyConflict().detected) return () => {};
-    const disposers = [];
-    for (const def of mailTools) {
-      try {
-        const d = toolsSvc.register(def);
-        if (typeof d === 'function') disposers.push(d);
-      } catch {
-        // One tool failing registration must not break the mailbox plugin.
-      }
+  const disposeActiveTools = () => {
+    const fn = activeToolsDisposer;
+    activeToolsDisposer = null;
+    if (typeof fn === 'function') {
+      try { fn(); } catch { /* ignore */ }
     }
-    const disposeAll = () => {
-      for (const d of disposers.splice(0).reverse()) {
-        try { d(); } catch { /* ignore */ }
-      }
-    };
-    disposeToolHandles.push(disposeAll);
-    return disposeAll;
   };
 
-  const mountSkill = (skillsSvc) => {
-    if (!mailConfig || resolveLegacyConflict().detected) return () => {};
-    try {
-      const handle = registerMailSkill(skillsSvc);
-      disposeToolHandles.push(handle.dispose);
-      return handle.dispose;
-    } catch {
-      return () => {};
+  const disposeActiveSkill = () => {
+    const fn = activeSkillDisposer;
+    activeSkillDisposer = null;
+    if (typeof fn === 'function') {
+      try { fn(); } catch { /* ignore */ }
+    }
+  };
+
+  const syncToolsAndSkillRegistrations = () => {
+    const canMount = !isTornDown && Boolean(mailConfig) && !resolveLegacyConflict().detected;
+    if (!canMount || !toolsSvcRef || typeof toolsSvcRef.register !== 'function') {
+      disposeActiveTools();
+    } else if (!activeToolsDisposer) {
+      const disposers = [];
+      for (const def of mailTools) {
+        try {
+          const d = toolsSvcRef.register(def);
+          if (typeof d === 'function') disposers.push(d);
+        } catch {
+          // One tool failing registration must not break the mailbox plugin.
+        }
+      }
+      activeToolsDisposer = () => {
+        for (const d of disposers.splice(0).reverse()) {
+          try { d(); } catch { /* ignore */ }
+        }
+      };
+    }
+
+    if (!canMount || !skillsSvcRef || typeof skillsSvcRef.registerProvider !== 'function') {
+      disposeActiveSkill();
+    } else if (!activeSkillDisposer) {
+      try {
+        const handle = registerMailSkill(skillsSvcRef);
+        activeSkillDisposer = typeof handle?.dispose === 'function' ? handle.dispose : () => {};
+      } catch {
+        activeSkillDisposer = null;
+      }
     }
   };
 
   if (typeof ctx?.inject === 'function') {
-    ctx.inject(['tools'], (scope) => mountTools(scope?.tools ?? pickService(scope, 'tools')));
-    ctx.inject(['skills'], (scope) => mountSkill(scope?.skills ?? pickService(scope, 'skills')));
+    ctx.inject(['tools'], (scope) => {
+      const svc = scope?.tools ?? pickService(scope, 'tools');
+      if (toolsSvcRef !== svc) {
+        disposeActiveTools();
+        toolsSvcRef = svc;
+      }
+      syncToolsAndSkillRegistrations();
+      return () => {
+        if (toolsSvcRef === svc) {
+          toolsSvcRef = null;
+          syncToolsAndSkillRegistrations();
+        }
+      };
+    });
+    ctx.inject(['skills'], (scope) => {
+      const svc = scope?.skills ?? pickService(scope, 'skills');
+      if (skillsSvcRef !== svc) {
+        disposeActiveSkill();
+        skillsSvcRef = svc;
+      }
+      syncToolsAndSkillRegistrations();
+      return () => {
+        if (skillsSvcRef === svc) {
+          skillsSvcRef = null;
+          syncToolsAndSkillRegistrations();
+        }
+      };
+    });
+    ctx.inject(['zymail'], (scope) => {
+      const svc = scope?.zymail ?? pickService(scope, 'zymail');
+      if (svc) {
+        zymailSvcRef = svc;
+        syncToolsAndSkillRegistrations();
+      }
+      return () => {
+        if (zymailSvcRef === svc) {
+          zymailSvcRef = null;
+          syncToolsAndSkillRegistrations();
+        }
+      };
+    });
   }
 
   let unregisterRoute = null;
@@ -524,6 +617,8 @@ export function apply(ctx, rawConfig = {}) {
   }
 
   const teardown = () => {
+    isTornDown = true;
+    stopIamWatch();
     stopKeepalive();
     keepaliveRunner = null;
     reachabilityMonitor.reset();
@@ -534,20 +629,7 @@ export function apply(ctx, rawConfig = {}) {
         // Ignore.
       }
     }
-    for (const unsub of eventUnsubscribers.splice(0)) {
-      try {
-        unsub();
-      } catch {
-        // Ignore.
-      }
-    }
-    for (const disposeFn of disposeToolHandles.splice(0).reverse()) {
-      try {
-        disposeFn();
-      } catch {
-        // Ignore.
-      }
-    }
+    syncToolsAndSkillRegistrations();
     if (ipcClient && typeof ipcClient.dispose === 'function') {
       try {
         ipcClient.dispose();

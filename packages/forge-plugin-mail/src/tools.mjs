@@ -32,19 +32,56 @@ import { listAllTemplates } from './domain/templates.mjs';
 import { buildTodaySnapshot, computeRepliedMessageIds } from './domain/today.mjs';
 import { listTodos } from './domain/todos.mjs';
 import { getMessageThread } from './domain/triage.mjs';
+import MAIL_TOOL_NAMES_RAW from './shared/tool-names.json' with { type: 'json' };
+import {
+  createAbortError,
+  isAbortError,
+  throwIfAborted,
+  ToolArgsError,
+  validateJsonSchemaValue,
+} from './tool-schema-validator.mjs';
 import { queryActiveDraftCount, safeJsonArray, sanitizeAttachmentList } from './routes/helpers.mjs';
 
-export const MAIL_TOOL_NAMES = Object.freeze([
-  'forge_mail_status',
-  'forge_mail_today',
-  'forge_mail_search',
-  'forge_mail_read_context',
-  'forge_mail_briefing',
-  'forge_mail_todos',
-  'forge_mail_knowledge',
-]);
+export const MAIL_TOOL_NAMES = Object.freeze([...MAIL_TOOL_NAMES_RAW]);
 
-const OUTPUT_SCHEMA = Object.freeze({ type: 'object' });
+const NULLABLE_STRING = Object.freeze({ oneOf: [{ type: 'string' }, { type: 'null' }] });
+const NULLABLE_INTEGER = Object.freeze({ oneOf: [{ type: 'integer' }, { type: 'null' }] });
+
+const ERROR_OUTPUT_SCHEMA = Object.freeze({
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean', const: false },
+    status: { type: 'string', enum: ['needs_user_action', 'blocked'] },
+    code: { type: 'string' },
+    reason: { type: 'string' },
+    email: NULLABLE_STRING,
+    webmailHost: { type: 'string' },
+    canStartAuth: { type: 'boolean' },
+    messageId: { type: 'string' },
+    folderId: { type: 'string' },
+    subject: { type: 'string' },
+    message: { type: 'string' },
+  },
+  required: ['ok', 'status', 'code', 'message'],
+  additionalProperties: false,
+});
+
+function buildToolOutputSchema(successProperties, successRequired) {
+  return Object.freeze({
+    oneOf: [
+      ERROR_OUTPUT_SCHEMA,
+      {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean', const: true },
+          ...successProperties,
+        },
+        required: ['ok', ...successRequired],
+      },
+    ],
+  });
+}
+
 const PREVIEW_LIMIT = 5;
 
 function renderOutput(_args, value) {
@@ -208,13 +245,20 @@ export function buildMailTools({
     return { ok: true, identity, auth, accountId, webmailHost };
   }
 
-  return [
+  const rawDefs = [
     {
       name: 'forge_mail_status',
       description: 'Read XiaoYuan Mail connection state, unread/draft/pending-send/commitment counts, and peer status. Call directly; renders login card if signed out.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          connected: { type: 'boolean' },
+          email: { type: 'string' },
+          webmailHost: { type: 'string' },
+          counts: { type: 'object' },
+          hasSignature: { type: 'boolean' },
+          peers: { type: 'object', properties: { dop: { type: 'boolean' }, gitee: { type: 'boolean' } }, required: ['dop', 'gitee'] },
+        }, ['connected', 'email', 'webmailHost', 'counts', 'hasSignature', 'peers']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-status',
@@ -253,7 +297,12 @@ export function buildMailTools({
       description: 'Read Today Focus 3-view counts (today/waiting/following), top P0/P1 messages with replied flags, and top outbound commitments. Read-only.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          counts: { type: 'object' },
+          viewCounts: { type: 'object', properties: { today: { type: 'integer' }, waiting: { type: 'integer' }, following: { type: 'integer' } }, required: ['today', 'waiting', 'following'] },
+          focusMessages: { type: 'array' },
+          outstandingCommitments: { type: 'array' },
+        }, ['counts', 'viewCounts', 'focusMessages', 'outstandingCommitments']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-today',
@@ -327,7 +376,13 @@ export function buildMailTools({
         additionalProperties: false,
       },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          q: { type: 'string' },
+          engine: { type: 'string' },
+          mail: { type: 'array' },
+          todos: { type: 'array' },
+          knowledge: { type: 'array' },
+        }, ['q', 'engine', 'mail', 'todos', 'knowledge']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-search',
@@ -395,7 +450,21 @@ export function buildMailTools({
         additionalProperties: false,
       },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          messageId: { type: 'string' },
+          folderId: { type: 'string' },
+          subject: { type: 'string' },
+          messageCount: { type: 'integer' },
+          truncated: { type: 'boolean' },
+          replied: { type: 'boolean' },
+          bodyHydrated: { type: 'boolean' },
+          snippetOnly: { type: 'boolean' },
+          attachments: { type: 'array' },
+          recallStatus: NULLABLE_STRING,
+          entities: { type: 'array' },
+          peers: { type: 'object', properties: { dop: { type: 'boolean' }, gitee: { type: 'boolean' } }, required: ['dop', 'gitee'] },
+          text: { type: 'string' },
+        }, ['messageId', 'folderId', 'subject', 'messageCount', 'truncated', 'replied', 'bodyHydrated', 'snippetOnly', 'attachments', 'entities', 'peers', 'text']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-context',
@@ -430,7 +499,9 @@ export function buildMailTools({
             : { dop: false, gitee: false },
         },
       },
-      async execute(args) {
+      async execute(args, exec) {
+        const signal = exec?.signal ?? null;
+        throwIfAborted(signal);
         const access = gateAccess();
         if (!access.ok) return access.envelope;
         const messageId = typeof args?.messageId === 'string' ? args.messageId.trim() : '';
@@ -460,8 +531,10 @@ export function buildMailTools({
             row: anchorRow,
             transport,
             webmailOrigin,
+            signal,
             clock,
           });
+          throwIfAborted(signal);
           anchorRow = anchorHydration.row ?? anchorRow;
           bodyHydrated = anchorHydration.bodyHydrated;
           snippetOnly = anchorHydration.snippetOnly;
@@ -470,6 +543,7 @@ export function buildMailTools({
             let peerHydrationsUsed = 0;
             entries = [];
             for (const item of thread.items) {
+              throwIfAborted(signal);
               if (item.spamState !== 'clean') continue;
               let row = db.prepare(
                 'SELECT * FROM mail_message WHERE account_id = ? AND message_id = ?',
@@ -482,8 +556,10 @@ export function buildMailTools({
                   row,
                   transport,
                   webmailOrigin,
+                  signal,
                   clock,
                 });
+                throwIfAborted(signal);
                 row = peerHydration.row ?? row;
                 if (peerHydration.snippetOnly) snippetOnly = true;
               } else if (row && row.body_html_sanitized === null && row.body_text === null) {
@@ -509,6 +585,7 @@ export function buildMailTools({
             }];
           }
         } catch (err) {
+          if (isAbortError(err) || signal?.aborted) throw createAbortError(signal?.reason ?? err);
           if (err instanceof TypeError || err instanceof ReferenceError) throw err;
           if (err?.code === 'AUTH_ACCOUNT_MISMATCH') {
             authController?.markAccountMismatch?.();
@@ -596,7 +673,13 @@ export function buildMailTools({
         additionalProperties: false,
       },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          headline: { type: 'string' },
+          counts: { type: 'object' },
+          actions: { type: 'array' },
+          persistedRunId: NULLABLE_STRING,
+          batchSeq: NULLABLE_INTEGER,
+        }, ['headline', 'counts', 'actions']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-briefing',
@@ -660,7 +743,9 @@ export function buildMailTools({
         additionalProperties: false,
       },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          items: { type: 'array' },
+        }, ['items']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-todos',
@@ -702,7 +787,11 @@ export function buildMailTools({
         additionalProperties: false,
       },
       output: {
-        schema: OUTPUT_SCHEMA,
+        schema: buildToolOutputSchema({
+          cards: { type: 'array' },
+          rules: { type: 'array' },
+          templates: { type: 'array' },
+        }, ['cards', 'rules']),
         render: renderOutput,
         presentationMeta: (_args, value) => authMetaOf(value) ?? {
           kind: 'mail-knowledge',
@@ -748,4 +837,24 @@ export function buildMailTools({
       },
     },
   ];
+
+  const EXCLUSIVE_TOOLS = new Set(['forge_mail_read_context']);
+  return rawDefs.map((def) => {
+    const validate = (args) => validateJsonSchemaValue(def.parameters, args, '');
+    const originalExecute = def.execute;
+    return {
+      ...def,
+      isConcurrencySafe: (args) => (
+        !EXCLUSIVE_TOOLS.has(def.name) && validate(args).length === 0
+      ),
+      async execute(args, exec) {
+        throwIfAborted(exec?.signal);
+        const violations = validate(args);
+        if (violations.length > 0) {
+          throw new ToolArgsError(violations);
+        }
+        return originalExecute(args, exec);
+      },
+    };
+  });
 }

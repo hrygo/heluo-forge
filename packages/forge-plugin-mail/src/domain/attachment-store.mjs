@@ -65,17 +65,35 @@ export function isDangerousAttachmentFileName(rawFileName) {
   return DANGEROUS_EXT_SET.has(base.slice(dot));
 }
 
+function truncateUtf8Bytes(input, maxBytes) {
+  if (maxBytes <= 0) return '';
+  let out = '';
+  let used = 0;
+  for (const ch of input) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (used + chBytes > maxBytes) break;
+    out += ch;
+    used += chBytes;
+  }
+  return out;
+}
+
 export function sanitizeCacheFileName(rawName) {
   const cleaned = String(rawName ?? 'attachment').replace(UNSAFE_NAME_RE, '_').trim();
-  const base = basename(cleaned).replace(/^\.+/u, '').trim();
+  const base = basename(cleaned).replace(/^\.+/u, '').replace(/[. ]+$/u, '').trim();
   if (!base || base === '.' || base === '..') return 'attachment';
-  if (base.length <= 120) return base;
+  const maxBytes = 180;
+  if (Buffer.byteLength(base, 'utf8') <= maxBytes) return base;
   const dot = base.lastIndexOf('.');
-  if (dot > 0 && base.length - dot <= 16) {
+  if (dot > 0) {
     const ext = base.slice(dot);
-    return `${base.slice(0, 120 - ext.length)}${ext}`;
+    const extBytes = Buffer.byteLength(ext, 'utf8');
+    if (extBytes > 0 && extBytes <= 24) {
+      const stem = truncateUtf8Bytes(base.slice(0, dot), maxBytes - extBytes).replace(/[. ]+$/u, '');
+      return `${stem || 'file'}${ext}`;
+    }
   }
-  return base.slice(0, 120);
+  return truncateUtf8Bytes(base, maxBytes).replace(/[. ]+$/u, '') || 'attachment';
 }
 
 function makeTaskKey(accountId, messageId, attachmentId) {
@@ -838,11 +856,29 @@ export function createAttachmentStore({
       if (!task) continue;
       if (inFlight.has(nextKey)) continue;
       if (!isIamAdmitted(task.accountId)) {
+        try {
+          db.prepare(
+            `UPDATE mail_attachment_cache
+             SET status = 'pending', received_bytes = 0, error_code = NULL, updated_at = ?
+             WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
+          ).run(toIsoUtc(clock()), task.accountId, task.messageId, task.attachmentId);
+        } catch {
+          // Ignore DB errors during shutdown.
+        }
         emitEvent({ type: 'attachment.store.aborted', reason: 'iam-inactive' });
         settleWaiters(task.waiters, new MailError('IAM_DENIED', { status: 401 }));
         continue;
       }
       if (!isDownloadConnected(task.accountId)) {
+        try {
+          db.prepare(
+            `UPDATE mail_attachment_cache
+             SET status = 'pending', received_bytes = 0, error_code = NULL, updated_at = ?
+             WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status = 'downloading'`,
+          ).run(toIsoUtc(clock()), task.accountId, task.messageId, task.attachmentId);
+        } catch {
+          // Ignore DB errors during shutdown.
+        }
         emitEvent({ type: 'attachment.store.aborted', reason: 'mail-not-connected' });
         settleWaiters(task.waiters, new MailError('MAIL_NOT_BOUND', { details: { reason: 'session-expired' } }));
         continue;
@@ -904,8 +940,9 @@ export function createAttachmentStore({
       const nowIso = toIsoUtc(clock());
       db.prepare(
         `UPDATE mail_attachment_cache
-         SET status = 'pending', received_bytes = 0, updated_at = ?
-         WHERE status = 'downloading'`,
+         SET status = 'pending', received_bytes = 0, error_code = NULL, updated_at = ?
+         WHERE status = 'downloading'
+            OR (status = 'failed' AND (error_code IS NULL OR error_code = 'TRANSPORT_UNAVAILABLE'))`,
       ).run(nowIso);
     } catch {
       // Ignore if schema not yet ready.
@@ -1125,6 +1162,14 @@ export function createAttachmentStore({
     }
 
     if (!wait) {
+      const taskKey = makeTaskKey(accountId, messageId, meta.id);
+      if (!inFlight.has(taskKey) && isDownloadConnected(accountId)) {
+        db.prepare(
+          `UPDATE mail_attachment_cache
+           SET status = 'downloading', received_bytes = 0, error_code = NULL, updated_at = ?
+           WHERE account_id = ? AND message_id = ? AND attachment_id = ? AND status IN ('pending', 'failed')`,
+        ).run(nowIso, accountId, messageId, attachmentId);
+      }
       enqueueTask({ accountId, messageId, meta, priority, maxBytes });
       const latest = readCacheRow(accountId, messageId, attachmentId);
       return {

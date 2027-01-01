@@ -194,6 +194,7 @@ export function listDrafts(db, { accountId, state = null, limit = 50, cursor = n
         lockedByJobState: lock?.state ?? null,
         subject: row.subject,
         toSummary: formatDraftToSummary(row.to_json),
+        toList: safeParseJson(row.to_json, []),
         snippet: formatDraftSnippet(row.text_body),
         attachmentCount: Number(row.attachment_count ?? 0),
         updatedAt: row.updated_at,

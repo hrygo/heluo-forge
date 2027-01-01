@@ -337,6 +337,10 @@ test('Reader shows interactive attachments, outbound recall button, snooze badge
     }));
   });
 
+  const attToggle = renderer.root.findByProps({ 'data-testid': 'fmail-attachments-toggle-btn' });
+  assert.equal(attToggle.props['aria-expanded'], false);
+  await act(async () => { attToggle.props.onClick(); });
+
   const text = collectText(renderer.toJSON());
   assert.ok(text.includes('预览'));
   assert.ok(text.includes('下载'));
@@ -526,7 +530,7 @@ test('MailList hides triage chips on Sent folder and GlobalSearchModal passes st
       onOpenKnowledge() {},
     }));
   });
-  const attChip = searchRenderer.root.findAllByType('button').find((b) => collectText(b) === '有附件');
+  const attChip = searchRenderer.root.findAllByType('button').find((b) => collectText(b) === '含附件');
   const p0Chip = searchRenderer.root.findAllByType('button').find((b) => collectText(b) === '紧急');
   await act(async () => {
     attChip.props.onClick();

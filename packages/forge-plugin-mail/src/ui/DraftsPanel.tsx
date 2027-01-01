@@ -57,6 +57,13 @@ export function DraftsPanel({
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
   useModalFocus(open, dialogRef, closeRef, onClose);
 
+  React.useEffect(() => {
+    if (!open) {
+      setExpandedRecipients({});
+      setPendingResolve(null);
+    }
+  }, [open]);
+
   if (!presence.mounted) return null;
 
   return (
@@ -121,6 +128,10 @@ export function DraftsPanel({
                 || resolvingId === item.draftId
                 || localResolvingId === item.draftId;
               const multiRecipients = Boolean(item.toSummary && /\s等\s\d+\s人/u.test(item.toSummary));
+              const expandedToText = Array.isArray((item as DraftListItem & { toList?: string[] }).toList)
+                && (item as DraftListItem & { toList?: string[] }).toList!.length > 0
+                ? (item as DraftListItem & { toList?: string[] }).toList!.join('、')
+                : item.toSummary;
               const recipientsOpen = Boolean(expandedRecipients[item.draftId]);
               const activeConfirm = pendingResolve?.draftId === item.draftId ? pendingResolve.resolution : null;
               return (
@@ -138,8 +149,9 @@ export function DraftsPanel({
                     {item.snippet ? <span className="fmail-draft-snippet">{item.snippet}</span> : null}
                     <span className="fmail-draft-meta">
                       <span className="fmail-badge">{KIND_LABEL[item.kind] ?? item.kind}</span>{' '}
+                      {(item.attachmentCount ?? 0) > 0 ? <span className="fmail-badge">附件 {item.attachmentCount}</span> : null}{' '}
                       {locked ? <span className="fmail-badge" data-tone={isFailedLock ? 'danger' : 'warn'}>{lockLabel}</span> : null}
-                      {item.toSummary ? ` 致：${recipientsOpen ? item.toSummary : item.toSummary}` : ''}
+                      {item.toSummary ? ` 致：${recipientsOpen ? expandedToText : item.toSummary}` : ''}
                       {locked ? (canResolveLock ? ' · 可人工解锁或清理' : ' · 暂不可编辑') : ' · 点击继续编辑'}
                     </span>
                   </button>
@@ -157,14 +169,24 @@ export function DraftsPanel({
                     {canResolveLock ? (
                       <>
                         {isUnknownLock ? (
-                          <button
-                            type="button"
-                            className="fmail-btn fmail-btn-compact"
-                            disabled={busyDiscard}
-                            onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'mark_sent' })}
-                          >
-                            标记已发送
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="fmail-btn fmail-btn-compact"
+                              disabled={busyDiscard}
+                              onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'mark_sent' })}
+                            >
+                              标记已发送
+                            </button>
+                            <button
+                              type="button"
+                              className="fmail-btn fmail-btn-compact"
+                              disabled={busyDiscard}
+                              onClick={() => setPendingResolve({ draftId: item.draftId, resolution: 'mark_failed' })}
+                            >
+                              标记失败
+                            </button>
+                          </>
                         ) : null}
                         <button
                           type="button"

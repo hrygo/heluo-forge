@@ -4,7 +4,9 @@
 import { INLINE_PREVIEW_MIMES } from '../domain/attachment-preview.mjs';
 import { listCommitments } from '../domain/commitments.mjs';
 import { buildDeterministicBriefing } from '../domain/briefing-prep.mjs';
+import { countTodosByStatus } from '../domain/todos.mjs';
 import { queryAuthoritativeInboxUnreadCount, queryInboxUnreadStats } from '../domain/unread.mjs';
+import { toIsoUtc } from '../store/sqlite.mjs';
 import {
   assertOnlyKeys,
   parseNonNegativeIntParam,
@@ -215,12 +217,22 @@ export function queryCapsuleSummary(db, { accountId, nowIso, nowMs = Date.now() 
   return { priorityUnread, outstandingCommitments, relayBanner };
 }
 
-export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIso, nowMs = Date.now() }) {
+export function queryQuickSummary(db, {
+  accountId,
+  q = '',
+  filter = 'all',
+  range = 'all',
+  hasAttachment = false,
+  p0ToOnly = false,
+  nowIso,
+  nowMs = Date.now(),
+}) {
   const unreadStats = queryInboxUnreadStats(db, accountId);
   const inboxUnread = unreadStats.inboxUnread;
   const unreadClean = inboxUnread;
   const { priorityUnread, outstandingCommitments, relayBanner } = queryCapsuleSummary(db, { accountId, nowIso, nowMs });
   const activeDrafts = queryActiveDraftCount(db, accountId);
+  const openTodos = countTodosByStatus(db, accountId).open;
 
   const confRow = db.prepare(
     `SELECT COUNT(*) AS count
@@ -237,6 +249,29 @@ export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIs
   const activeJobs = Number(jobCountRow?.count ?? 0);
   const briefingHeadline = buildDeterministicBriefing(db, { accountId, sinceHours: 24, nowMs }).headline;
 
+  // Latest active unlocked draft metadata only (never return text/html_body).
+  const latestDraftRow = db.prepare(
+    `SELECT d.draft_id AS draftId, d.subject, d.to_json AS toJson
+     FROM mail_draft d
+     WHERE d.account_id = ?
+       AND d.state = 'active'
+       AND NOT EXISTS (
+         SELECT 1 FROM mail_send_job j
+         WHERE j.account_id = d.account_id
+           AND j.draft_id = d.draft_id
+           AND j.state IN ('pending_undo', 'ready', 'sending', 'sent', 'failed_known', 'sent_unknown')
+       )
+     ORDER BY d.updated_at DESC
+     LIMIT 1`,
+  ).get(accountId) ?? null;
+  const latestDraft = latestDraftRow
+    ? {
+      draftId: String(latestDraftRow.draftId),
+      subject: String(latestDraftRow.subject ?? ''),
+      toSummary: formatToSummary(latestDraftRow.toJson),
+    }
+    : null;
+
   const trimmed = q.trim();
   const params = [accountId];
   let where = "m.account_id = ? AND m.spam_state = 'clean' AND m.direction = 'inbound'";
@@ -245,31 +280,73 @@ export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIs
   } else if (filter === 'urgent') {
     where += " AND COALESCE(t.priority, 'P2') IN ('P0', 'P1')";
   }
+  if (range === 'today') {
+    const startOfDay = new Date(nowMs);
+    startOfDay.setHours(0, 0, 0, 0);
+    where += ' AND m.received_at >= ?';
+    params.push(toIsoUtc(startOfDay.getTime()));
+  } else if (range === '3d') {
+    where += ' AND m.received_at >= ?';
+    params.push(toIsoUtc(nowMs - 3 * 86_400_000));
+  } else if (range === '7d') {
+    where += ' AND m.received_at >= ?';
+    params.push(toIsoUtc(nowMs - 7 * 86_400_000));
+  }
+  if (hasAttachment === true) {
+    where += ' AND m.has_attachment = 1';
+  }
+  if (p0ToOnly === true) {
+    where += " AND COALESCE(t.priority, 'P2') = 'P0'";
+  }
   if (trimmed !== '') {
     const pattern = `%${escapeSqlLike(trimmed)}%`;
     where += " AND (m.subject LIKE ? ESCAPE '\\' OR COALESCE(m.from_name, '') LIKE ? ESCAPE '\\' OR COALESCE(m.from_addr, '') LIKE ? ESCAPE '\\')";
     params.push(pattern, pattern, pattern);
   }
-  const totalRow = db.prepare(
-    `SELECT COUNT(*) AS count
-     FROM mail_message m
-     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
-     WHERE ${where}`,
-  ).get(...params);
-  const totalMatching = Number(totalRow?.count ?? 0);
 
-  const rows = db.prepare(
-    `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
-            m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
-            m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
-            m.subject, m.received_at AS receivedAt,
-            COALESCE(t.priority, 'P2') AS priority
-     FROM mail_message m
-     LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
-     WHERE ${where}
-     ORDER BY m.is_read ASC, m.received_at DESC, m.message_id DESC
-     LIMIT 8`,
-  ).all(...params);
+  let totalMatching = 0;
+  let rows = [];
+  if (p0ToOnly === true) {
+    const acctRow = db.prepare('SELECT mailbox_email AS email FROM account_binding WHERE account_id = ?').get(accountId);
+    const selfEmail = String(acctRow?.email ?? '').trim().toLowerCase();
+    const candidates = db.prepare(
+      `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
+              m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
+              m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
+              m.subject, m.received_at AS receivedAt,
+              COALESCE(t.priority, 'P2') AS priority
+       FROM mail_message m
+       LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+       WHERE ${where}
+       ORDER BY m.is_read ASC, m.received_at DESC, m.message_id DESC`,
+    ).all(...params);
+    const filtered = selfEmail
+      ? candidates.filter((r) => safeJsonArray(r.toJson).some((entry) => extractAddrToken(entry).toLowerCase() === selfEmail))
+      : [];
+    totalMatching = filtered.length;
+    rows = filtered.slice(0, 8);
+  } else {
+    const totalRow = db.prepare(
+      `SELECT COUNT(*) AS count
+       FROM mail_message m
+       LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+       WHERE ${where}`,
+    ).get(...params);
+    totalMatching = Number(totalRow?.count ?? 0);
+
+    rows = db.prepare(
+      `SELECT m.message_id AS id, m.folder_id AS folderId, m.thread_id AS threadId,
+              m.direction, m.is_read AS isRead, m.has_attachment AS hasAttachment,
+              m.from_name AS fromName, m.from_addr AS fromAddr, m.to_json AS toJson,
+              m.subject, m.received_at AS receivedAt,
+              COALESCE(t.priority, 'P2') AS priority
+       FROM mail_message m
+       LEFT JOIN mail_triage t ON t.account_id = m.account_id AND t.message_id = m.message_id
+       WHERE ${where}
+       ORDER BY m.is_read ASC, m.received_at DESC, m.message_id DESC
+       LIMIT 8`,
+    ).all(...params);
+  }
 
   // Check replied status without ever fetching/returning snippet or body.
   const inboundThreads = [...new Set(rows.filter((r) => r.direction !== 'outbound' && r.threadId).map((r) => r.threadId))];
@@ -294,12 +371,14 @@ export function queryQuickSummary(db, { accountId, q = '', filter = 'all', nowIs
       inboxHasMore: unreadStats.inboxHasMore,
       priorityUnread,
       activeDrafts,
+      openTodos,
       pendingConfirmations,
       activeJobs,
       outstandingCommitments,
     },
     briefingHeadline,
     relayBanner,
+    latestDraft,
     totalMatching,
     // Strictly pure metadata items: NEVER include snippet, body_text, or body_html (ABS-05).
     items: rows.map((r) => {

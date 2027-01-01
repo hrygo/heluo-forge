@@ -155,7 +155,14 @@ function InlineToast({
   const display = message || lastMessageRef.current;
   if (!presence.mounted || !display) return null;
   return (
-    <div ref={toastRef} className="fmail-toast" data-motion={presence.phase} role="status" aria-live="polite">
+    <div
+      ref={toastRef}
+      className="fmail-toast"
+      data-interactive={actionLabel && onAction ? 'true' : undefined}
+      data-motion={presence.phase}
+      role="status"
+      aria-live="polite"
+    >
       <span>{display}</span>
       {actionLabel && onAction ? (
         <button
@@ -319,6 +326,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const [legacyBannerDismissed, setLegacyBannerDismissed] = React.useState(false);
   const [dismissedBannerIds, setDismissedBannerIds] = React.useState<Set<string>>(() => new Set());
   const [reconcileDrawerOpen, setReconcileDrawerOpen] = React.useState(false);
+  const [linkedDialogRequest, setLinkedDialogRequest] = React.useState<{ messageId: string; nonce: number } | null>(null);
   const [activeTab, setActiveTabState] = React.useState<MailWorkspaceTab>('mail');
   const [todaySubTab, setTodaySubTab] = React.useState<'today' | 'waiting' | 'following'>('today');
   const [todaySubTabNonce, setTodaySubTabNonce] = React.useState(0);
@@ -596,6 +604,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   const nextCursorRef = React.useRef<string | null>(null);
   const listReqIdRef = React.useRef(0);
   const detailReqIdRef = React.useRef(0);
+  const readStateSeqRef = React.useRef<Map<string, number>>(new Map());
   const creatingDraftRef = React.useRef(false);
   const syncingRef = React.useRef(false);
   const autoSyncRef = React.useRef(false);
@@ -682,6 +691,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       return;
     }
     if (!canBrowseLocalRef.current) return;
+    setSelectedBatchIds([]);
     nextCursorRef.current = null;
     setNextCursor(null);
     void loadFolderMessages(activeFolderIdRef.current);
@@ -753,7 +763,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     return false;
   }, [mergeActiveJobsFromServer, store]);
 
-  const loadMailbox = React.useCallback(async (): Promise<number | null> => {
+  const loadMailbox = React.useCallback(async (preserveLoaded = false): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders'),
       store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5'),
@@ -772,7 +782,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       const nextId = preferred?.id ?? '';
       activeFolderIdRef.current = nextId;
       setActiveFolderId(nextId);
-      await loadFolderMessages(nextId);
+      const reloadLimit = preserveLoaded ? Math.min(100, Math.max(50, messagesRef.current.length)) : 50;
+      await loadFolderMessages(nextId, null, false, reloadLimit);
+      setLastSyncedLabel(formatUpdatedClock(Date.now()));
       if (jRes.ok) mergeActiveJobsFromServer(jRes.data.items);
       return fRes.data.folders.length;
     }
@@ -831,6 +843,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
 
   const toggleReadState = React.useCallback(async (id: string, nextIsRead: boolean, silent = false) => {
     if (!supportsReadState || !isConnected) return;
+    const seq = (readStateSeqRef.current.get(id) ?? 0) + 1;
+    readStateSeqRef.current.set(id, seq);
     if (!silent) setTogglingRead(true);
     try {
       const res = await store.apiFetch<{
@@ -843,6 +857,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         method: 'POST',
         body: JSON.stringify({ isRead: nextIsRead }),
       });
+      if (readStateSeqRef.current.get(id) !== seq) return;
       if (res.ok) {
         setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, isRead: res.data.isRead } : m)));
         setDetail((prev) => (prev && prev.id === id ? { ...prev, isRead: res.data.isRead } : prev));
@@ -857,7 +872,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         store.announce('更新已读状态失败，请稍后重试');
       }
     } finally {
-      if (!silent) setTogglingRead(false);
+      if (!silent && readStateSeqRef.current.get(id) === seq) setTogglingRead(false);
     }
   }, [isConnected, store, supportsReadState]);
 
@@ -874,8 +889,11 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       const res = await store.apiFetch<MailDetail>(`/messages/${encodeURIComponent(id)}`);
       if (reqId !== detailReqIdRef.current) return;
       if (res.ok) {
+        const prevThreadId = detail?.threadId ?? null;
         setDetail(res.data);
-        setThreadItems([]);
+        if (!res.data.threadId || res.data.threadId !== prevThreadId) {
+          setThreadItems([]);
+        }
         if (isConnected && supportsReadState && !res.data.isRead && res.data.spamState !== 'spam') {
           void toggleReadState(id, true, true);
         }
@@ -958,9 +976,10 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       });
       if (res.ok) {
         const isReadMutation = action === 'mark_read' || action === 'mark_unread';
+        const okIds = new Set(res.data.succeeded);
+        const failCount = Array.isArray(res.data.failed) ? res.data.failed.length : 0;
         if (isReadMutation) {
           const nextIsRead = action === 'mark_read';
-          const okIds = new Set(res.data.succeeded);
           setDetail((prev) => (prev && okIds.has(prev.id) ? { ...prev, isRead: nextIsRead } : prev));
           const fRes = await store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders');
           if (fRes.ok) {
@@ -971,10 +990,18 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
               : computeInboxUnreadCount(fRes.data.folders);
             store.setUnreadCount?.(nextUnread);
           }
+        } else {
+          const nextTriageState: MailTriageState = action === 'triage_archive' ? 'archived' : 'done';
+          setDetail((prev) => (prev && okIds.has(prev.id) ? { ...prev, triageState: nextTriageState } : prev));
         }
         setSelectedBatchIds([]);
-        await loadFolderMessages(activeFolderIdRef.current);
-        store.announce(`批量处理完成：成功 ${res.data.succeeded.length} 封`);
+        const reloadLimit = Math.min(100, Math.max(50, messagesRef.current.length));
+        await loadFolderMessages(activeFolderIdRef.current, null, false, reloadLimit);
+        store.announce(
+          failCount > 0
+            ? `批量处理完成：成功 ${res.data.succeeded.length} 封，失败 ${failCount} 封`
+            : `批量处理完成：成功 ${res.data.succeeded.length} 封`,
+        );
       } else {
         store.announce('批量操作失败，请稍后重试');
       }
@@ -1000,6 +1027,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         const shouldRemoveFromCurrentList = activeTriageFilter
           ? effectiveState !== activeTriageFilter
           : (effectiveState === 'archived' && currentFolder?.role !== 'archive' && currentFolder?.role !== 'spam');
+        if (shouldRemoveFromCurrentList) {
+          setSelectedBatchIds((prev) => prev.filter((id) => id !== message.id));
+        }
         setDetail((prev) => (prev && prev.id === message.id ? { ...prev, triageState: effectiveState } : prev));
         setMessages((prev) => {
           if (!shouldRemoveFromCurrentList) {
@@ -1128,22 +1158,26 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     try {
       const res = await store.apiFetch<{ addedCount?: number; updatedCount?: number }>('/sync', { method: 'POST', body: JSON.stringify({}) });
       if (res.ok) {
-        await loadMailbox();
+        await loadMailbox(true);
         setLastSyncedLabel(formatUpdatedClock(Date.now()));
         setSyncVersion((v) => v + 1);
         if (!silent) {
           const added = Number(res.data?.addedCount ?? 0);
           const updated = Number(res.data?.updatedCount ?? 0);
+          const inboxFolder = foldersRef.current.find((f) => f.role === 'inbox');
+          const needsResetToInbox = Boolean(inboxFolder && activeFolderIdRef.current !== inboxFolder.id);
           if (store.showToast) {
             store.showToast({
               kind: 'sync',
               message: `增量同步完成 · 新增 ${added} 封，更新 ${updated} 封`,
-              actionLabel: '查看详情',
+              ...(needsResetToInbox ? {
+                actionLabel: '查看收件箱',
+                onAction: () => {
+                  setActiveTab('mail');
+                  if (inboxFolder) changeFolder(inboxFolder.id);
+                },
+              } : {}),
               expiresAt: Date.now() + 4500,
-              onAction: () => {
-                setActiveTab('mail');
-                setSyncVersion((v) => v + 1);
-              },
             });
           } else {
             store.announce('同步完成');
@@ -1331,6 +1365,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       setTriageFilter('');
     }
     setActiveFolderId(nextId);
+    setSelectedBatchIds([]);
     setMobileView('list');
     setSelectedId(null);
     setDetail(null);
@@ -1549,6 +1584,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           if (openLinked.length > 0) {
             await openMessage(msg.id);
             setLinkedOpenTodos(openLinked);
+            setLinkedDialogRequest({ messageId: msg.id, nonce: Date.now() });
             store.announce('该邮件有关联待办，请在阅读器中确认是否一并完成');
             return;
           }
@@ -1582,7 +1618,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       return;
     }
     if (actionId === 'archive') {
-      await handleUpdateTriage(msg, 'archived');
+      await handleUpdateTriage(msg, item.triageState === 'archived' ? 'open' : 'archived');
       return;
     }
     if (msg.spamState === 'spam' || msg.spamState === 'unknown') {
@@ -1607,7 +1643,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         : undefined;
       await handleHandoffCurrentToChat(msg, false, intent, store.getActiveSessionId?.() ?? null);
     }
-  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffCurrentToChat, handleHandoffToChat, handleUpdateTriage, isConnected, store, toggleReadState]);
+  }, [detail, handleCreateKnowledgeFromMessage, handleCreateTodoFromMessage, handleHandoffCurrentToChat, handleHandoffToChat, handleUpdateTriage, isConnected, openMessage, store, toggleReadState]);
 
   React.useEffect(() => {
     const dispatch: MailContextMenuDispatch = (actionId, item) => {
@@ -1932,8 +1968,21 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         });
         if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
         setUndoState({ messageId: msg.id, label: '已延后提醒', targetState: 'snoozed', removedFromList: shouldRemoveSnoozed });
+        if (shouldRemoveSnoozed) {
+          setSelectedBatchIds((prev) => prev.filter((id) => id !== msg.id));
+        }
         undoTimerRef.current = setTimeout(() => setUndoState(null), 15_000);
-        store.announce('已延后提醒（15 秒内可撤销，也可在阅读区取消延后）');
+        if (store.showToast) {
+          store.showToast({
+            kind: 'undo',
+            message: '已延后提醒',
+            actionLabel: '撤销（15s）',
+            expiresAt: Date.now() + 15_000,
+            onAction: () => void handleUndoTriage({ id: msg.id } as MailDetail),
+          });
+        } else {
+          store.announce('已延后提醒（15 秒内可撤销，也可在阅读区取消延后）');
+        }
       } else {
         store.announce('延后提醒失败，请稍后重试');
       }
@@ -1980,6 +2029,11 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       showDrafts();
       return;
     }
+    if (nav.openReconcile) {
+      setActiveTab('mail');
+      setReconcileDrawerOpen(true);
+      return;
+    }
     if (nav.composeReplyMessageId) {
       setActiveTab('mail');
       void openDraftFor('reply', nav.composeReplyMessageId);
@@ -2000,6 +2054,22 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     setRecallOpen(false);
   }, [detail?.id]);
 
+  // Independent global-search shortcut (⇧⌘F / Opt+⇧⌘F) so it works in readOnly and toggles closed cleanly.
+  React.useEffect(() => {
+    if (!panelActive || !canBrowseLocal) return undefined;
+    const onSearchKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        const isWebAvoid = typeof navigator !== 'undefined' && !/electron/iu.test(String(navigator.userAgent ?? ''));
+        if (isWebAvoid && !event.altKey) return;
+        event.preventDefault();
+        setGlobalSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onSearchKey);
+    return () => window.removeEventListener('keydown', onSearchKey);
+  }, [canBrowseLocal, panelActive]);
+
   React.useEffect(() => {
     if (
       !panelActive
@@ -2015,18 +2085,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
     ) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (
-        (event.metaKey || event.ctrlKey)
-        && event.shiftKey
-        && event.key.toLowerCase() === 'f'
-      ) {
-        const isWebAvoid = typeof navigator !== 'undefined' && !/electron/iu.test(String(navigator.userAgent ?? ''));
-        if (isWebAvoid && !event.altKey) {
-          // On Web, Shift+Cmd+F belongs to host session fork; require Opt+Shift+Cmd+F.
-          return;
-        }
-        event.preventDefault();
-        setGlobalSearchOpen((prev) => !prev);
+      if (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -2077,12 +2136,15 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       }
       // List/reader single-key navigation and mutations only apply inside the mail tab.
       if (effectiveTab !== 'mail') return;
-      if ((key === 'j' || key === 'arrowdown') && messages.length > 0) {
+      const inListOrBody = !target
+        || (typeof document !== 'undefined' && target === document.body)
+        || (typeof target.closest === 'function' && Boolean(target.closest('.fmail-list-col')));
+      if ((key === 'j' || (key === 'arrowdown' && inListOrBody)) && messages.length > 0) {
         event.preventDefault();
         const idx = messages.findIndex((m) => m.id === selectedId);
         const next = messages[Math.min(messages.length - 1, idx + 1)];
         if (next) void openMessage(next.id);
-      } else if ((key === 'k' || key === 'arrowup') && messages.length > 0) {
+      } else if ((key === 'k' || (key === 'arrowup' && inListOrBody)) && messages.length > 0) {
         event.preventDefault();
         const idx = messages.findIndex((m) => m.id === selectedId);
         const next = messages[Math.max(0, (idx < 0 ? 1 : idx) - 1)];
@@ -2166,9 +2228,9 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
 
   const authCopy = authCopyFor(auth, snap.iamDenied);
   const showLegacyConflict = snap.bootstrap?.legacyConflict?.detected === true && !legacyBannerDismissed;
+  const offlineReadOnlyMode = !isConnected && isLocalReadOnly && isReachabilityOffline;
   const banners: BannerItem[] = [];
   if (!isConnected) {
-    const offlineReadOnlyMode = isLocalReadOnly && isReachabilityOffline;
     const bannerMessage = isLocalReadOnly
       ? (
         <span data-testid="fmail-local-readonly-banner">
@@ -2205,17 +2267,22 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
       ) : undefined,
     });
   }
-  if (snap.offline) {
-    banners.push({
-      id: 'offline',
-      level: 'p2',
-      message: '当前网络不可用，正在保留当前编辑内容并自动重连。',
-    });
-  }
   const unverifiedJobs = jobs.filter((j) => j.state === 'sent_unknown' || j.state === 'failed_known');
   const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === 'recall_unverified');
   const totalReconcileCount = unverifiedJobs.length + activeUnverifiedRecalls.length;
-  if (totalReconcileCount > 0 && !dismissedBannerIds.has('send-reconcile')) {
+  const reconcileSig = [
+    ...unverifiedJobs.map((j) => `j:${j.id}:${j.state}`),
+    ...activeUnverifiedRecalls.map((r) => `r:${r.id}`),
+  ].sort().join('|');
+  const reconcileBannerId = `send-reconcile:${reconcileSig}`;
+  if (snap.offline && !banners.some((b) => b.id === 'auth-status' && offlineReadOnlyMode)) {
+    banners.push({
+      id: 'offline',
+      level: 'p3',
+      message: '当前网络不可用，正在保留当前编辑内容并自动重连。',
+    });
+  }
+  if (totalReconcileCount > 0 && !dismissedBannerIds.has(reconcileBannerId)) {
     const hasUnknown = unverifiedJobs.some((j) => j.state === 'sent_unknown');
     const bannerMessage = activeUnverifiedRecalls.length > 0 && unverifiedJobs.length === 0
       ? `最近撤回结果待核验（${activeUnverifiedRecalls.length} 封），已暂停自动重试。`
@@ -2223,7 +2290,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         ? `投递或撤回结果待核验（${totalReconcileCount} 项），已暂停自动重试。`
         : `最近投递存在失败记录（${unverifiedJobs.length} 封），请人工核对处置。`;
     banners.push({
-      id: 'send-reconcile',
+      id: reconcileBannerId,
       level: 'p2',
       message: bannerMessage,
       action: (
@@ -2241,7 +2308,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
   if (showLegacyConflict && !dismissedBannerIds.has('legacy-conflict')) {
     banners.push({
       id: 'legacy-conflict',
-      level: 'p3',
+      level: 'p4',
       message: (
         <span data-testid="fmail-legacy-conflict-banner">
           检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。
@@ -2302,6 +2369,8 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                   type="button"
                   className="fmail-workspace-tab"
                   disabled={!isConnected && key !== 'mail'}
+                  title={!isConnected && key !== 'mail' ? '重新验证邮箱后可用' : undefined}
+                  aria-current={effectiveTab === key ? 'page' : undefined}
                   data-active={effectiveTab === key ? 'true' : 'false'}
                   onClick={() => setActiveTab(key)}
                 >
@@ -2322,6 +2391,18 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           {lastSyncedLabel ? (
             <span className="fmail-sync-clock" aria-live="polite">更新于 {lastSyncedLabel}</span>
           ) : null}
+          {totalReconcileCount > 0 ? (
+            <button
+              type="button"
+              className="fmail-btn fmail-btn-toolbar"
+              data-variant="danger"
+              aria-label={`待核验 ${totalReconcileCount} 项`}
+              title="查看并核对投递或撤回状态"
+              onClick={() => setReconcileDrawerOpen((prev) => !prev)}
+            >
+              <span>待核验 {totalReconcileCount} 项</span>
+            </button>
+          ) : null}
           {isConnected ? (
             <button
               type="button"
@@ -2331,7 +2412,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
               onClick={() => openBriefingDrawer('briefing')}
             >
               <IconBriefing size={14} />
-              <span>晨报 · 规划</span>
+              <span className="fmail-topbar-secondary-label">晨报 · 规划</span>
             </button>
           ) : null}
           {canBrowseLocal ? (
@@ -2356,7 +2437,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             onClick={showDrafts}
           >
             <IconDrafts size={14} />
-            <span>草稿</span>
+            <span className="fmail-topbar-secondary-label">草稿</span>
             {activeDraftCount > 0 ? (
               <CountText scope="total" value={activeDraftCount} className="fmail-btn-count" ariaLabel={`${activeDraftCount} 份待编辑`} />
             ) : null}
@@ -2411,6 +2492,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         items={visibleBanners}
         onDismiss={(id) => {
           if (id === 'legacy-conflict') setLegacyBannerDismissed(true);
+          if (id.startsWith('send-reconcile:')) setReconcileDrawerOpen(false);
           setDismissedBannerIds((prev) => new Set([...prev, id]));
         }}
       />
@@ -2494,6 +2576,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
         <TodosPanel
           store={store}
           focusTodoId={focusTodoId}
+          syncVersion={syncVersion}
           onOpenMessage={openMessageFromOtherView}
           onPlanChanged={() => setSyncVersion((v) => v + 1)}
           onHandoffToChat={isConnected ? ((msg) => void handleHandoffToChat(msg, false)) : undefined}
@@ -2531,7 +2614,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
           }) : undefined}
         />
       ) : (
-        <main className="fmail-main-grid" data-mobile-view={mobileView}>
+        <main className="fmail-main-grid" data-mobile-view={mobileView} data-compose-open={composeDraft ? 'true' : 'false'}>
         <section className="fmail-list-col" aria-label="邮件列表栏">
           {((effectiveTab === 'mail' && folders.length > 0) || canBrowseLocal) ? (
             <div className="fmail-list-toolbar" role="search" aria-label="邮件筛选">
@@ -2651,6 +2734,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
                         <div className="fmail-filter-seg-grid" role="group" aria-label="重要程度">
                           {([
                             ['', '全部', ''],
+                            ['P0,P1', '重要及以上', 'warn'],
                             ['P0', '紧急', 'danger'],
                             ['P1', '重要', 'warn'],
                             ['P2', '普通', 'muted'],
@@ -2804,7 +2888,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
               ) : null}
             </div>
           ) : null}
-          {undoState && (!detail || detail.id !== undoState.messageId) ? (
+          {!snap.globalToastMounted && undoState && (!detail || detail.id !== undoState.messageId) ? (
             <div className="fmail-undo-bar" role="status" data-testid="fmail-list-triage-undo-bar">
               <span>{undoState.label}{undoState.removedFromList || !messages.some((m) => m.id === undoState.messageId) ? '（已移出当前列表）' : ''}</span>
               <div className="fmail-batch-actions">
@@ -2923,6 +3007,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             onCreateKnowledge={isConnected ? ((msg) => void handleCreateKnowledgeFromMessage(msg)) : undefined}
             onCreateCommitment={isConnected ? ((msg) => void handleCreateCommitmentFromMessage(msg)) : undefined}
             linkedTodos={isConnected ? linkedOpenTodos : []}
+            linkedDialogRequest={linkedDialogRequest}
             onConfirmLinkedTodos={isConnected ? handleConfirmLinkedTodos : undefined}
             briefingInsight={briefingInsight}
             onOpenBriefing={isConnected ? (() => openBriefingDrawer('briefing')) : undefined}
@@ -2936,7 +3021,7 @@ export function App({ store, panelActive = true, onOpenSettings, useContextMenu 
             onOpenPeerPanel={(panelId) => {
               store.openPeerPanel?.(panelId);
             }}
-            undoVisible={Boolean(undoState && detail && undoState.messageId === detail.id)}
+            undoVisible={!snap.globalToastMounted && Boolean(undoState && detail && undoState.messageId === detail.id)}
             undoLabel={undoState?.label}
             onUndoTriage={isConnected ? ((msg) => void handleUndoTriage(msg)) : undefined}
             threadItems={threadItems}

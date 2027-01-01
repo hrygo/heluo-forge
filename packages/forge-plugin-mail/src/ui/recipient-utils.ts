@@ -20,16 +20,29 @@ export function normalizeRecipientAddress(raw: string): string | null {
 }
 
 export function parseRecipientInput(raw: string): { valid: string[]; invalid: string[] } {
-  const tokens = String(raw ?? '')
-    .split(/[\s,;，；]+/u)
-    .map((token) => token.trim())
+  const segments = String(raw ?? '')
+    .split(/[,;，；\n]+/u)
+    .map((segment) => segment.trim())
     .filter(Boolean);
   const valid: string[] = [];
   const invalid: string[] = [];
-  for (const token of tokens) {
-    const normalized = normalizeRecipientAddress(token);
-    if (normalized) valid.push(normalized);
-    else invalid.push(token);
+  for (const segment of segments) {
+    const angleMatch = /<([^<>]+)>/u.exec(segment);
+    if (angleMatch) {
+      const normalized = normalizeRecipientAddress(angleMatch[1]);
+      if (normalized) valid.push(normalized);
+      else invalid.push(segment);
+      continue;
+    }
+    const tokens = segment
+      .split(/\s+/u)
+      .map((token) => token.trim())
+      .filter(Boolean);
+    for (const token of tokens) {
+      const normalized = normalizeRecipientAddress(token);
+      if (normalized) valid.push(normalized);
+      else invalid.push(token);
+    }
   }
   return { valid, invalid };
 }

@@ -40,7 +40,8 @@ function recipientStatusText(status: number, label?: string): string {
   if (status === 0) return '已撤回';
   if (status === 1) return '对方已读';
   if (status === 2) return '不支持撤回';
-  return `状态 ${status}`;
+  if (typeof status === 'number' && Number.isFinite(status)) return '撤回未生效';
+  return '待核验';
 }
 
 /**
@@ -75,6 +76,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
   const cancelRef = React.useRef<HTMLButtonElement | null>(null);
   const onRecallUpdatedRef = React.useRef(onRecallUpdated);
   onRecallUpdatedRef.current = onRecallUpdated;
+  const confirmInFlightRef = React.useRef(false);
   const presence = useAnimatedPresence(open, { exitMs: 110, elementRef: backdropRef });
 
   React.useEffect(() => {
@@ -101,12 +103,20 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
     };
   }, [message.id, message.recall, open, store]);
 
+  const baseTs = Date.parse(message.receivedAt || result?.createdAt || '');
   React.useEffect(() => {
     if (!open || isRecallTerminalState(result?.state)) return undefined;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const initNow = Date.now();
+    setNowMs(initNow);
+    const deadlineTs = Number.isNaN(baseTs) ? NaN : baseTs + RECALL_WINDOW_MS;
+    if (Number.isFinite(deadlineTs) && initNow >= deadlineTs) return undefined;
+    const timer = window.setInterval(() => {
+      const curr = Date.now();
+      setNowMs(curr);
+      if (Number.isFinite(deadlineTs) && curr >= deadlineTs) window.clearInterval(timer);
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [open, result?.state]);
+  }, [baseTs, open, result?.state]);
 
   useModalFocus(open, dialogRef, cancelRef, () => {
     if (!submitting) onClose();
@@ -121,11 +131,11 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
     ? message.to.map((entry) => parseContactEntry(entry)?.raw ?? '').filter(Boolean)
     : [];
   const stateMeta = result ? RECALL_STATE_META[result.state] : null;
-  const baseTs = Date.parse(message.receivedAt || result?.createdAt || '');
   const remainingWindowMs = Number.isNaN(baseTs) ? null : Math.max(0, baseTs + RECALL_WINDOW_MS - nowMs);
 
   const handleConfirmRecall = async () => {
-    if (submitting || isTerminal) return;
+    if (submitting || isTerminal || confirmInFlightRef.current) return;
+    confirmInFlightRef.current = true;
     setSubmitting(true);
     setErrorText('');
     try {
@@ -162,9 +172,23 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
               : '邮件撤回失败',
         );
       } else {
-        setErrorText('撤回请求未能确认结果，请稍后刷新已发送列表核对，切勿盲目重复撤回。');
+        // On ambiguous /confirm failure, reconcile read-only via GET before leaving locked state.
+        const lookup = await store.apiFetch<{ items?: MailRecallRequest[] }>(
+          `/recall-requests?messageId=${encodeURIComponent(message.id)}&limit=5`,
+        );
+        if (lookup.ok && Array.isArray(lookup.data?.items) && lookup.data.items[0]?.id) {
+          const latest = lookup.data.items[0];
+          setResult(latest);
+          onRecallUpdated(latest);
+        } else {
+          const fallbackUnverified: MailRecallRequest = { ...activeRecord, state: 'recall_unverified' };
+          setResult(fallbackUnverified);
+          onRecallUpdated(fallbackUnverified);
+        }
+        setErrorText('撤回请求未能确认结果，已锁定重复发起，请先在已发送或企业邮箱核对。');
       }
     } finally {
+      confirmInFlightRef.current = false;
       setSubmitting(false);
     }
   };
@@ -335,7 +359,7 @@ export function RecallModal({ open, message, store, onClose, onRecallUpdated }: 
             disabled={submitting}
             onClick={onClose}
           >
-            {isTerminal ? '关闭' : '取消撤回（默认）'}
+            {isTerminal ? '关闭' : hasPendingApproval ? '暂不处理（关闭）' : '取消撤回（默认）'}
           </button>
           {hasPendingApproval ? (
             <button

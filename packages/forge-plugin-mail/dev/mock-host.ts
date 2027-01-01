@@ -124,8 +124,14 @@ export function installPreviewFetchMock(): void {
     weekdays: number[];
     targetSessionId: string | null;
     updatedAt: string;
-    lastRunAt: string | null;
-    lastRunStatus: string | null;
+    executionActive: boolean;
+    lastDelivery: {
+      scheduledAt: string;
+      deliveredAt: string;
+      messageId: string;
+      targetSessionId: string;
+    } | null;
+    lastDeliveredAt: string | null;
   } | null = {
     id: 'mock_sched_1',
     active: true,
@@ -136,8 +142,9 @@ export function installPreviewFetchMock(): void {
     weekdays: [1, 2, 3, 4, 5],
     targetSessionId: null,
     updatedAt: '2026-12-30T08:00:00.000Z',
-    lastRunAt: null,
-    lastRunStatus: null,
+    executionActive: false,
+    lastDelivery: null,
+    lastDeliveredAt: null,
   };
 
   const folders = [
@@ -654,10 +661,29 @@ export function installPreviewFetchMock(): void {
       return jsonRes({ ok: true, cleared: true, auth: bootstrap.auth });
     }
     if (method === 'GET' && path === '/attachments/cache/stats') {
-      return jsonRes({ fileCount: 3, totalBytes: 245760, limitBytes: 2 * 1024 ** 3 });
+      return jsonRes({
+        usedBytes: 245760,
+        quotaBytes: 2 * 1024 ** 3,
+        readyCount: 3,
+        downloadingCount: 0,
+        failedCount: 0,
+        protectedCount: 1,
+        autoDownloadMaxBytes: 10 * 1024 * 1024,
+      });
     }
     if (method === 'POST' && path === '/attachments/cache/clear') {
-      return jsonRes({ ok: true, removedFiles: 0, reclaimedBytes: 0, fileCount: 0, totalBytes: 0, limitBytes: 2 * 1024 ** 3 });
+      return jsonRes({
+        ok: true,
+        removedFiles: 0,
+        reclaimedBytes: 0,
+        usedBytes: 0,
+        quotaBytes: 2 * 1024 ** 3,
+        readyCount: 0,
+        downloadingCount: 0,
+        failedCount: 0,
+        protectedCount: 1,
+        autoDownloadMaxBytes: 10 * 1024 * 1024,
+      });
     }
     const attPreviewMatch = /^\/messages\/([^/]+)\/attachments\/([^/]+)\/preview$/u.exec(path);
     if (method === 'GET' && attPreviewMatch) {
@@ -675,16 +701,20 @@ export function installPreviewFetchMock(): void {
     }
     if (method === 'POST' && path === '/messages/batch') {
       const body = parseBody();
-      const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+      const ids = Array.isArray(body.messageIds)
+        ? body.messageIds.map(String)
+        : (Array.isArray(body.ids) ? body.ids.map(String) : []);
       const action = String(body.action ?? '');
+      const results = [];
       for (const m of messages) {
         if (!ids.includes(m.id)) continue;
         if (action === 'mark_read') m.isRead = true;
         else if (action === 'mark_unread') m.isRead = false;
-        else if (action === 'triage_done') m.triageState = 'done';
-        else if (action === 'triage_archive') m.triageState = 'archived';
+        else if (action === 'triage_done' || action === 'done') m.triageState = 'done';
+        else if (action === 'triage_archive' || action === 'archive') m.triageState = 'archived';
+        results.push({ id: m.id, ok: true });
       }
-      return jsonRes({ ok: true, updated: ids.length });
+      return jsonRes({ ok: true, updated: results.length, succeeded: results.length, failed: 0, results });
     }
 
     // Attachment binary download / inline preview
@@ -1147,20 +1177,34 @@ export function installPreviewFetchMock(): void {
         id: scheduledBriefingTask?.id ?? 'mock_sched_1',
         active: body.active !== false,
         status: body.active === false ? 'paused' : 'active',
+        executionActive: scheduledBriefingTask?.executionActive === true,
         kind: body.kind === 'daily' ? 'daily' : 'weekly',
         time: String(body.time ?? '08:50').slice(0, 5),
         timeZone: String(body.timeZone ?? 'Asia/Shanghai'),
         weekdays: Array.isArray(body.weekdays) ? body.weekdays.map(Number) : [1, 2, 3, 4, 5],
         targetSessionId: null,
         updatedAt: new Date().toISOString(),
-        lastRunAt: scheduledBriefingTask?.lastRunAt ?? null,
-        lastRunStatus: scheduledBriefingTask?.lastRunStatus ?? null,
+        lastDelivery: scheduledBriefingTask?.lastDelivery ?? null,
+        lastDeliveredAt: scheduledBriefingTask?.lastDeliveredAt ?? null,
       };
       return jsonRes({ supported: true, task: scheduledBriefingTask });
     }
     if (method === 'POST' && path === '/briefing/schedule/run') {
       if (!scheduledBriefingTask) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
-      scheduledBriefingTask = { ...scheduledBriefingTask, lastRunAt: new Date().toISOString(), lastRunStatus: 'ok' };
+      const now = new Date().toISOString();
+      const lastDelivery = {
+        scheduledAt: now,
+        deliveredAt: now,
+        messageId: 'msg_mock_sched_1',
+        targetSessionId: 'sess_mock_briefing',
+      };
+      scheduledBriefingTask = {
+        ...scheduledBriefingTask,
+        executionActive: true,
+        targetSessionId: 'sess_mock_briefing',
+        lastDelivery,
+        lastDeliveredAt: now,
+      };
       return jsonRes({ ok: true, status: 'triggered', task: scheduledBriefingTask });
     }
     if (method === 'DELETE' && path === '/briefing/schedule') {

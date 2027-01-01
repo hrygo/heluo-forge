@@ -71,10 +71,16 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
   React.useEffect(() => {
     if (!isUndoable || !relay?.cancelBefore) return undefined;
     refreshedZeroIdRef.current = null;
-    setNow(Date.now());
+    const cancelMs = Date.parse(relay.cancelBefore);
+    const tickNow = Date.now();
+    setNow(tickNow);
+    if (!Number.isFinite(cancelMs) || tickNow >= cancelMs) return undefined;
+    const intervalMs = cancelMs - tickNow <= 10_000 ? 200 : 1000;
     const timer = setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
+      const curr = Date.now();
+      setNow(curr);
+      if (curr >= cancelMs) clearInterval(timer);
+    }, intervalMs);
     return () => clearInterval(timer);
   }, [isUndoable, relay?.cancelBefore, relay?.id]);
 
@@ -101,6 +107,11 @@ export function MailInputDock({ store, sessionId = null }: MailInputDockProps) {
 
   const openRelayDetail = () => {
     if (!relay) return;
+    if (relay.kind === 'job' && relay.state === 'sent_unknown') {
+      store.requestNavigation?.({ view: 'mail', openReconcile: true });
+      store.openMailPanel?.();
+      return;
+    }
     store.requestNavigation?.(
       relay.draftId
         ? { view: 'mail', draftId: relay.draftId }

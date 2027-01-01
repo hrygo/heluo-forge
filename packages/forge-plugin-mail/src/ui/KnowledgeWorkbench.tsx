@@ -3,6 +3,7 @@ import { IconBookRules, IconCard, IconPlus, IconSparkles } from './icons.tsx';
 import { diffTextLines, KNOWLEDGE_ACTION_LABEL, type KnowledgeChangeAction } from './knowledge-diff.ts';
 import { PriorityRulesPanel } from './PriorityRulesPanel.tsx';
 import { TemplatesPanel } from './TemplatesPanel.tsx';
+import { decodeHtmlEntities } from './text-utils.ts';
 import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailDetail, MailSharedStore } from './types.ts';
 
@@ -244,10 +245,12 @@ function extractMailExcerpt(msg: MailDetail): string {
   const raw = msg.bodyView?.kind === 'text'
     ? msg.bodyView.text
     : (msg.bodyView?.kind === 'html'
-      ? msg.bodyView.sanitizedHtml
+      ? decodeHtmlEntities(
+        msg.bodyView.sanitizedHtml
           .replace(/<style[\s\S]*?<\/style>/giu, ' ')
           .replace(/<script[\s\S]*?<\/script>/giu, ' ')
-          .replace(/<[^>]+>/gu, ' ')
+          .replace(/<[^>]+>/gu, ' '),
+      )
       : '');
   return raw.replace(/\s+/gu, ' ').trim().slice(0, 420);
 }
@@ -286,6 +289,8 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
   const [editSummary, setEditSummary] = React.useState('');
   const [editTagsRaw, setEditTagsRaw] = React.useState('');
   const confirmDelete = useInlineConfirm<string>(6000);
+  const confirmRestore = useInlineConfirm<number>(6000);
+  const detailRef = React.useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
   const [errorText, setErrorText] = React.useState('');
@@ -320,6 +325,9 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
   React.useEffect(() => {
     if (focusCardId) {
       setSubTab('cards');
+      setStatusFilter('all');
+      setKindFilter('all');
+      setKeywordFilter('');
       setSelectedCardId(focusCardId);
     }
   }, [focusCardId]);
@@ -350,11 +358,23 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
     if (subTab === 'cards') void loadCards();
   }, [loadCards, subTab]);
 
+  const parseAndValidateTags = (raw: string): { ok: true; tags: string[] } | { ok: false; error: string } => {
+    const tags = [...new Set(raw.split(/[,，]/u).map((t) => t.trim()).filter(Boolean))];
+    if (tags.length > 16) return { ok: false, error: '标签最多填写 16 个' };
+    if (tags.some((t) => t.length > 32)) return { ok: false, error: '单个标签长度不能超过 32 个字符' };
+    return { ok: true, tags };
+  };
+
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busyRef.current || busy) return;
     if (!title.trim() || !summary.trim()) {
       setErrorText('请填写标题与摘要内容');
+      return;
+    }
+    const parsedTags = parseAndValidateTags(tagsRaw);
+    if (!parsedTags.ok) {
+      setErrorText(parsedTags.error);
       return;
     }
     busyRef.current = true;
@@ -367,7 +387,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
           kind,
           title: title.trim(),
           summary: summary.trim(),
-          tags: tagsRaw.split(/[,，]/u).map((t) => t.trim()).filter(Boolean),
+          tags: parsedTags.tags,
         }),
       });
       if (res.ok) {
@@ -375,6 +395,9 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
         setSummary('');
         setTagsRaw('');
         setCreateOpen(false);
+        setStatusFilter((prev) => (prev === 'confirmed' || prev === 'archived' ? 'active' : prev));
+        setKindFilter((prev) => (prev !== 'all' && prev !== kind ? 'all' : prev));
+        setKeywordFilter('');
         if (res.data?.id) setSelectedCardId(res.data.id);
         await loadCards();
         store.announce('已新建知识卡片草稿');
@@ -396,6 +419,11 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
       setErrorText('请填写标题与摘要内容');
       return;
     }
+    const parsedTags = parseAndValidateTags(editTagsRaw);
+    if (!parsedTags.ok) {
+      setErrorText(parsedTags.error);
+      return;
+    }
     busyRef.current = true;
     setBusy(true);
     setErrorText('');
@@ -408,7 +436,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
           kind: editKind,
           title: editTitle.trim(),
           summary: editSummary.trim(),
-          tags: editTagsRaw.split(/[,，]/u).map((t) => t.trim()).filter(Boolean),
+          tags: parsedTags.tags,
         }),
       });
       if (res.ok) {
@@ -503,6 +531,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
         body: JSON.stringify({ expectedVersion: card.version }),
       });
       if (res.ok) {
+        confirmRestore.disarm();
         provenanceReqSeqRef.current += 1;
         historyReqSeqRef.current += 1;
         setDetailDrawer('none');
@@ -682,6 +711,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
     setCompareBaseVersion(null);
   }, [selectedCard?.id]);
 
+  const tabCardCount = statusKeywordCards.length;
   return (
     <div className="fmail-wb-scroll" data-testid="fmail-knowledge-workbench">
       <div className="fmail-wb-inner">
@@ -703,7 +733,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                 data-active={subTab === 'cards' ? 'true' : 'false'}
                 onClick={() => setSubTab('cards')}
               >
-                {cards.length > 0 ? `知识卡片（${cards.length}）` : '知识卡片'}
+                {tabCardCount > 0 ? `知识卡片（${tabCardCount}）` : '知识卡片'}
               </button>
               <button
                 type="button"
@@ -851,6 +881,10 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                             setSelectedCardId(card.id);
                             setEditingCard(null);
                             confirmDelete.disarm();
+                            confirmRestore.disarm();
+                            if (typeof window !== 'undefined' && window.innerWidth <= 960) {
+                              detailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                            }
                           }}
                         >
                           <span className="fmail-kb-list-title">{card.title}</span>
@@ -874,7 +908,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                 )}
               </div>
 
-              <div className="fmail-kb-detail" data-testid="fmail-knowledge-detail">
+              <div ref={detailRef} className="fmail-kb-detail" data-testid="fmail-knowledge-detail">
                 {!selectedCard ? (
                   <div className="fmail-wb-empty">
                     <IconCard size={26} className="fmail-empty-icon" />
@@ -969,9 +1003,9 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                               spamState: 'clean',
                               guidanceText: '已将知识卡片关联上下文填入对话草稿 · 请确认后发送',
                               mode: 'read',
-                            });
+                            }).then(() => store.announce('已将知识卡片交给小原草稿'));
                           } else {
-                            void store.handoffToChatDraft?.(text);
+                            void Promise.resolve(store.handoffToChatDraft?.(text)).then(() => store.announce('已将知识卡片交给小原草稿'));
                           }
                         }}
                       >
@@ -1091,9 +1125,8 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                   </div>
                   {detailDrawer === 'history' ? (
                     <div className="fmail-kb-history" data-testid="fmail-knowledge-history">
-                      <div className="fmail-wb-card-head">
-                        <strong>版本对比</strong>
-                        {historyState && !historyState.loading && historyState.revisions.length >= 2 ? (
+                      {historyState && !historyState.loading && historyState.revisions.length >= 2 ? (
+                        <div className="fmail-wb-card-head">
                           <select
                             className="fmail-wb-select"
                             aria-label="对比基线版本"
@@ -1106,8 +1139,8 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                               </option>
                             ))}
                           </select>
-                        ) : null}
-                      </div>
+                        </div>
+                      ) : null}
                       {historyState?.loading ? (
                         <span className="fmail-wb-item-meta">正在读取修订历史…</span>
                       ) : historyState?.error ? (
@@ -1124,14 +1157,16 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                         const latestRev = historyState.revisions[0];
                         const baseRev = historyState.revisions.find((r) => r.version === compareBaseVersion) ?? historyState.revisions[1];
                         const metaChanges: string[] = [];
-                        if (baseRev.title !== latestRev.title) metaChanges.push('标题已更新');
+                        if (baseRev.title !== latestRev.title) metaChanges.push(`标题已更新：${baseRev.title} → ${latestRev.title}`);
                         if (baseRev.kind !== latestRev.kind) {
                           metaChanges.push(`分类：${KNOWLEDGE_KIND_LABEL[baseRev.kind]} → ${KNOWLEDGE_KIND_LABEL[latestRev.kind]}`);
                         }
                         if (baseRev.status !== latestRev.status) {
                           metaChanges.push(`状态：${KNOWLEDGE_STATUS_LABEL[baseRev.status]} → ${KNOWLEDGE_STATUS_LABEL[latestRev.status]}`);
                         }
-                        if (JSON.stringify(baseRev.tags) !== JSON.stringify(latestRev.tags)) metaChanges.push('标签已更新');
+                        if (JSON.stringify(baseRev.tags) !== JSON.stringify(latestRev.tags)) {
+                          metaChanges.push(`标签已更新：${baseRev.tags.join('、') || '无'} → ${latestRev.tags.join('、') || '无'}`);
+                        }
                         const diffLines = diffTextLines(baseRev.summary, latestRev.summary);
                         const hasBodyChange = diffLines.some((line) => line.kind !== 'same');
                         return (
@@ -1161,18 +1196,43 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                               <span className="fmail-wb-item-meta">正文内容未变化</span>
                             )}
                             <div className="fmail-batch-actions">
-                              <button
-                                type="button"
-                                className="fmail-btn fmail-btn-compact"
-                                data-variant="accent"
-                                disabled={busy}
-                                onClick={() => void handleRestoreRevision(selectedCard, baseRev.version)}
-                              >
-                                恢复 v{baseRev.version} 为新版
-                              </button>
+                              {selectedCard.status === 'confirmed' && confirmRestore.isArmed(baseRev.version) ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="fmail-btn fmail-btn-compact"
+                                    data-variant="danger"
+                                    disabled={busy}
+                                    onClick={() => void handleRestoreRevision(selectedCard, baseRev.version)}
+                                  >
+                                    确认生成草稿并退回
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="fmail-btn fmail-btn-compact"
+                                    disabled={busy}
+                                    onClick={() => confirmRestore.disarm()}
+                                  >
+                                    取消
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="fmail-btn fmail-btn-compact"
+                                  data-variant="accent"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    if (selectedCard.status === 'confirmed') confirmRestore.arm(baseRev.version);
+                                    else void handleRestoreRevision(selectedCard, baseRev.version);
+                                  }}
+                                >
+                                  恢复 v{baseRev.version} 为新版
+                                </button>
+                              )}
                             </div>
                             <span className="fmail-wb-item-meta">
-                              恢复历史版本将生成新版本，不会直接覆写当前已确认内容。
+                              将基于 v{baseRev.version} 生成新版草稿（历史版本仍保留，已确认卡片需重新确认后重新入检索）
                             </span>
                           </>
                         );
@@ -1180,7 +1240,6 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                     </div>
                   ) : selectedCard.sourceMessageId ? (
                     <div className="fmail-kb-provenance" data-testid="fmail-knowledge-provenance">
-                      <strong>原信溯源</strong>
                       {provenanceState?.loading ? (
                         <span className="fmail-wb-item-meta">正在读取原信内容…</span>
                       ) : provenanceState?.error ? (

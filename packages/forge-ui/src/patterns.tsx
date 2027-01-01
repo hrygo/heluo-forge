@@ -90,7 +90,6 @@ export function UnifiedBannerSlot(props: {
               type: 'button',
               className: 'fui-btn',
               'aria-expanded': queueOpen,
-              'aria-haspopup': 'menu',
               'aria-label': `展开其余 ${remaining} 条通知队列`,
               onClick: () => setQueueOpen((prev) => !prev),
             },
@@ -116,7 +115,7 @@ export function UnifiedBannerSlot(props: {
           'div',
           {
             className: 'fui-banner-queue',
-            role: 'menu',
+            role: 'region',
             'aria-label': '待查看通知队列',
           },
           sorted.map((item, idx) => {
@@ -128,7 +127,8 @@ export function UnifiedBannerSlot(props: {
                 className: 'fui-banner-queue-item',
                 'data-active': idx === safeIndex ? 'true' : undefined,
                 'data-level': item.level,
-                role: 'menuitem',
+                role: 'group',
+                'aria-label': levelLabels[item.level],
               },
               React.createElement(
                 'button',

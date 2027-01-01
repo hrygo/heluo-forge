@@ -8,7 +8,7 @@
  * - `json_valid(...) = 1` checks on every JSON column
  */
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const SCHEMA_V2_COLUMNS = Object.freeze(['has_attachment', 'attachments_json']);
 
@@ -63,6 +63,10 @@ export const STAGE10_TABLES = Object.freeze([
   'mail_knowledge_revision',
 ]);
 
+export const STAGE12_TABLES = Object.freeze([
+  'mail_daily_schedule',
+]);
+
 /** Reverse-topological purge order for deleting one account's local data (audit kept separately). */
 export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_recall_request',
@@ -71,6 +75,7 @@ export const ACCOUNT_PURGE_ORDER = Object.freeze([
   'mail_commitment',
   'mail_daily_report_email',
   'mail_daily_report',
+  'mail_daily_schedule',
   'mail_triage',
   'mail_todo',
   'mail_knowledge_revision',
@@ -763,6 +768,28 @@ export function migrateV10ToV11(db) {
   if (!cols.has('substeps_json')) {
     db.exec("ALTER TABLE mail_todo ADD COLUMN substeps_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(substeps_json) = 1)");
   }
+}
+
+export const SCHEMA_V12_DDL = `
+CREATE TABLE IF NOT EXISTS mail_daily_schedule (
+  account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
+  schedule_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+`;
+
+/**
+ * Forward idempotent migration v11 -> v12: persists the verified host
+ * `ctx.schedule` task identity owned by each account so lookup, updates, and
+ * deletion never rely on matching a user-created same-title schedule.
+ *
+ * @param {import('node:sqlite').DatabaseSync} db
+ */
+export function migrateV11ToV12(db) {
+  db.exec(SCHEMA_V12_DDL);
 }
 
 /**

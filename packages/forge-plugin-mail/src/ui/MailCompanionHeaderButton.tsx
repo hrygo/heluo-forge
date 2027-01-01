@@ -47,12 +47,12 @@ export function MailCompanionHeaderButton({ store, sessionId = null }: MailCompa
         className="fmail-header-utility-btn"
         data-active={paneOpen || hasLinked ? 'true' : undefined}
         aria-pressed={paneOpen}
-        aria-label="打开或切换小原邮件伴读栏"
-        title={hasLinked ? `伴读栏：${linked?.subject || '关联邮件'}` : '打开小原邮件伴读栏'}
+        aria-label={paneOpen ? '收起小原邮件伴读栏' : '打开小原邮件伴读栏'}
+        title={paneOpen ? '收起小原邮件伴读栏' : (hasLinked ? `伴读栏：${linked?.subject || '关联邮件'}` : '打开小原邮件伴读栏')}
         onClick={handleClick}
       >
         <IconMail size={14} />
-        <span className="fmail-header-utility-label">{paneOpen ? '小原邮件伴读 · 已展开' : '伴读'}</span>
+        <span className="fmail-header-utility-label">{paneOpen ? '收起伴读' : '伴读'}</span>
         {hasLinked && !paneOpen ? <span className="fmail-header-utility-dot" aria-hidden="true" /> : null}
       </button>
     </span>

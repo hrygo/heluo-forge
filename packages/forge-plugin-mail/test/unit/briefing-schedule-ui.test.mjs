@@ -160,14 +160,20 @@ test('BriefingScheduleCard renders summary, jump-to-schedules action, and editor
     id: 'sched-1',
     active: true,
     status: 'active',
+    executionActive: true,
     kind: 'weekly',
     time: '08:50',
     timeZone: 'Asia/Shanghai',
     weekdays: [1, 2, 3, 4, 5],
     targetSessionId: 'sess-briefing',
     updatedAt: '2026-12-31T00:00:00.000Z',
-    lastRunAt: '2026-12-31T00:50:00.000Z',
-    lastRunStatus: 'delivered',
+    lastDelivery: {
+      scheduledAt: '2026-12-31T00:50:00.000Z',
+      deliveredAt: '2026-12-31T00:50:00.000Z',
+      messageId: 'msg-sched-1',
+      targetSessionId: 'sess-briefing',
+    },
+    lastDeliveredAt: '2026-12-31T00:50:00.000Z',
   };
   const stateList = [];
   const store = {
@@ -215,7 +221,8 @@ test('BriefingScheduleCard renders summary, jump-to-schedules action, and editor
   assert.match(text, /晨报定时设置（联动系统定时任务）/);
   assert.match(text, /每个工作日 08:50/);
   assert.match(text, /每日晨报固定对话/);
-  assert.match(text, /已送达/);
+  assert.match(text, /最近投递/);
+  assert.match(text, /已投递至会话/);
   assert.match(text, /只读汇总 · 零自动发信/);
 
   const buttons = findButtons(tree);

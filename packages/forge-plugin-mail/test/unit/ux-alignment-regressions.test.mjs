@@ -8,7 +8,8 @@ import vm from 'node:vm';
 
 import {
   getBriefingScheduleState,
-  MAIL_BRIEFING_SCHEDULE_TITLE,
+  MAIL_BRIEFING_SCHEDULE_PROMPT,
+  scheduleTagForAccount,
 } from '../../src/domain/briefing-schedule.mjs';
 import { createDraft, getDraft } from '../../src/domain/drafts.mjs';
 import {
@@ -380,15 +381,22 @@ test('Round 2 disconnect audit event, briefing paused projection, priority user_
         async edit() { return null; },
         async run() { return null; },
         async list() {
-          return [{
-            id: 'sch_paused',
-            title: MAIL_BRIEFING_SCHEDULE_TITLE,
-            status: 'paused',
-            active: true,
-            kind: 'daily',
-            time: '08:30',
-            timeZone: 'Asia/Shanghai',
-          }];
+          return {
+            items: [{
+              id: 'sch_paused',
+              title: scheduleTagForAccount('acc_paused'),
+              prompt: MAIL_BRIEFING_SCHEDULE_PROMPT,
+              status: 'paused',
+              active: true,
+              kind: 'daily',
+              time: '08:30',
+              timeZone: 'Asia/Shanghai',
+            }],
+            shown: 1,
+            total: 1,
+            limit: 100,
+            offset: 0,
+          };
         },
       },
       accountId: 'acc_paused',

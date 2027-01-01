@@ -15,8 +15,21 @@ interface SearchAttachmentSummary {
   sizeBytes: number;
 }
 
+interface GlobalSearchAppliedFilters {
+  priority?: string | null;
+  priorities?: string[];
+  direction?: string | null;
+  unreadOnly?: boolean;
+  hasAttachment?: boolean;
+  triageState?: string | null;
+  sender?: string | null;
+  since?: string | null;
+  until?: string | null;
+}
+
 interface GlobalSearchResult {
   engine: string;
+  appliedFilters?: GlobalSearchAppliedFilters;
   domainCounts?: { mail: number; todos: number; knowledge: number };
   mail: Array<{
     id: string;
@@ -62,8 +75,20 @@ function formatSearchTime(iso: string | undefined): string {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
 }
 
+const SEARCH_OP_TOKEN_RE = /(?:^|(?<=\s))(from|has|is|p|priority|dir|after|before|发件人|重要度|方向|日期后|日期前)[:：][^\s]+/giu;
+const SEARCH_STANDALONE_OP_RE = /(?:^|(?<=\s))(含附件|未读)(?=\s|$)/gu;
+
+function stripSearchOperators(raw: string): string {
+  return String(raw ?? '')
+    .normalize('NFKC')
+    .replace(SEARCH_STANDALONE_OP_RE, ' ')
+    .replace(SEARCH_OP_TOKEN_RE, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 function highlightSearchText(text: string, query: string): React.ReactNode {
-  const needle = query.trim();
+  const needle = stripSearchOperators(query);
   if (!needle || !text) return text;
   const lower = text.toLowerCase();
   const lowerNeedle = needle.toLowerCase();
@@ -142,6 +167,7 @@ export function GlobalSearchModal({
   const [result, setResult] = React.useState<GlobalSearchResult | null>(null);
   const [errorText, setErrorText] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  const [debouncing, setDebouncing] = React.useState(false);
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [handoffBusy, setHandoffBusy] = React.useState(false);
   const [handoffError, setHandoffError] = React.useState('');
@@ -161,6 +187,8 @@ export function GlobalSearchModal({
       handoffSeqRef.current += 1;
       setHandoffBusy(false);
       setHandoffError('');
+      setLoading(false);
+      setDebouncing(false);
       return;
     }
     setRecentList(recentSearchesMemory);
@@ -202,16 +230,32 @@ export function GlobalSearchModal({
   const hasFilters = activeTokens.length > 0;
 
   React.useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      setLoading(false);
+      setDebouncing(false);
+      return undefined;
+    }
     const trimmed = query.trim();
     if (!trimmed && !hasFilters) {
       setResult(null);
       setErrorText('');
       setActiveIndex(0);
+      setLoading(false);
+      setDebouncing(false);
+      return undefined;
+    }
+    if (since && until && since > until) {
+      setResult(null);
+      setErrorText('开始日期不能晚于结束日期');
+      setActiveIndex(0);
+      setLoading(false);
+      setDebouncing(false);
       return undefined;
     }
     let cancelled = false;
+    setDebouncing(true);
     const timer = window.setTimeout(async () => {
+      setDebouncing(false);
       setLoading(true);
       setErrorText('');
       try {
@@ -248,6 +292,7 @@ export function GlobalSearchModal({
     }, 200);
     return () => {
       cancelled = true;
+      setDebouncing(false);
       window.clearTimeout(timer);
     };
   }, [direction, effectiveScope, hasAttachment, hasFilters, open, priorities, query, sender, showMailFilters, since, sort, store, triageState, unreadOnly, until]);
@@ -280,15 +325,20 @@ export function GlobalSearchModal({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if ((event.nativeEvent as KeyboardEvent | undefined)?.isComposing || event.keyCode === 229) return;
+    const target = event.target as (HTMLElement & { type?: string; closest?: (sel: string) => Element | null }) | null;
+    const tag = target?.tagName?.toLowerCase() ?? '';
+    const inAdvancedFilter = Boolean(target?.closest?.('[data-testid="fmail-search-advanced"]'));
+    const inDateOrFilterInput = inAdvancedFilter || target?.type === 'date';
     if (event.key === 'ArrowDown' && flatEntries.length > 0) {
+      if (inDateOrFilterInput) return;
       event.preventDefault();
       setActiveIndex((prev) => (prev + 1) % flatEntries.length);
     } else if (event.key === 'ArrowUp' && flatEntries.length > 0) {
+      if (inDateOrFilterInput) return;
       event.preventDefault();
       setActiveIndex((prev) => (prev - 1 + flatEntries.length) % flatEntries.length);
     } else if (event.key === 'Enter' && flatEntries[safeActiveIndex]) {
-      const target = event.target as HTMLElement | null;
-      if (target?.tagName?.toLowerCase() === 'button') return;
+      if (tag === 'button' || inDateOrFilterInput || loading || debouncing) return;
       event.preventDefault();
       openEntry(flatEntries[safeActiveIndex]);
     }
@@ -319,9 +369,7 @@ export function GlobalSearchModal({
     }
   };
 
-  if (!presence.mounted) return null;
-
-  let mailOffset = 0;
+  const mailOffset = 0;
   const todoOffset = result ? result.mail.length : 0;
   const knowledgeOffset = result ? result.mail.length + result.todos.length : 0;
   const activeEntry = flatEntries[safeActiveIndex] ?? null;
@@ -334,6 +382,33 @@ export function GlobalSearchModal({
   const activeKnowledge = result && activeEntry?.kind === 'knowledge'
     ? result.knowledge[safeActiveIndex - knowledgeOffset] ?? null
     : null;
+  const activeMailId = activeMail?.id ?? null;
+
+  React.useEffect(() => {
+    setHandoffError('');
+  }, [activeMailId]);
+
+  const appliedChips = React.useMemo<string[]>(() => {
+    const af = result?.appliedFilters;
+    if (!af) return [];
+    const chips: string[] = [];
+    if (Array.isArray(af.priorities) && af.priorities.length > 0) {
+      chips.push(`重要度:${af.priorities.map((p) => formatPriorityLabel(p as MailPriority)).join('/')}`);
+    } else if (af.priority) {
+      chips.push(`重要度:${formatPriorityLabel(af.priority as MailPriority)}`);
+    }
+    if (af.unreadOnly === true) chips.push('未读');
+    else if (af.unreadOnly === false) chips.push('已读');
+    if (af.hasAttachment === true) chips.push('含附件');
+    if (af.direction === 'inbound') chips.push('方向:来信');
+    else if (af.direction === 'outbound') chips.push('方向:已发送');
+    if (af.sender) chips.push(`发件人:${af.sender}`);
+    if (af.since) chips.push(`起始:${af.since}`);
+    if (af.until) chips.push(`截止:${af.until}`);
+    return chips;
+  }, [result?.appliedFilters]);
+
+  if (!presence.mounted) return null;
 
   return (
     <div
@@ -420,7 +495,7 @@ export function GlobalSearchModal({
             {showMailFilters ? (
               <div className="fmail-list-filter-pills" role="group" aria-label="快捷检索筛选">
                 <button type="button" className="fmail-prio-chip" data-active={unreadOnly ? 'true' : 'false'} onClick={() => setUnreadOnly((v) => !v)}>未读</button>
-                <button type="button" className="fmail-prio-chip" data-active={hasAttachment ? 'true' : 'false'} onClick={() => setHasAttachment((v) => !v)}>有附件</button>
+                <button type="button" className="fmail-prio-chip" data-active={hasAttachment ? 'true' : 'false'} onClick={() => setHasAttachment((v) => !v)}>含附件</button>
                 <button type="button" className="fmail-prio-chip" data-active={priorities.includes('P0') ? 'true' : 'false'} onClick={() => togglePriority('P0')}>紧急</button>
                 <button type="button" className="fmail-prio-chip" data-active={priorities.includes('P1') ? 'true' : 'false'} onClick={() => togglePriority('P1')}>重要</button>
                 <button type="button" className="fmail-inline-link" aria-expanded={showAdvanced} onClick={() => setShowAdvanced((v) => !v)}>
@@ -527,13 +602,20 @@ export function GlobalSearchModal({
         {loading ? <p className="fmail-wb-item-meta">检索中…</p> : null}
         {result ? (
           <div className={flatEntries.length > 0 ? 'fmail-search-split' : ''}>
-            <div className="fmail-wb-scroll fmail-search-results" role="listbox" aria-label="检索结果">
+            <div className="fmail-wb-scroll fmail-search-results">
               <div className="fmail-search-result-head">
-                <span className="fmail-wb-item-meta">
-                  {result.mail.length > 0
-                    ? `共命中 ${result.domainCounts?.mail ?? result.mail.length} 封正常邮件`
-                    : '仅检索正常邮件、待办与知识'}
-                </span>
+                <div className="fmail-batch-actions">
+                  <span className="fmail-wb-item-meta">
+                    {result.mail.length > 0
+                      ? `共命中 ${result.domainCounts?.mail ?? result.mail.length} 封正常邮件`
+                      : '仅检索正常邮件、待办与知识'}
+                  </span>
+                  {appliedChips.length > 0 ? (
+                    <span className="fmail-wb-item-meta" data-testid="fmail-search-applied-filters">
+                      · 已识别：{appliedChips.join('、')}
+                    </span>
+                  ) : null}
+                </div>
                 {showMailFilters ? (
                   <div className="fmail-batch-actions" role="group" aria-label="结果排序">
                     <button
@@ -555,6 +637,19 @@ export function GlobalSearchModal({
                   </div>
                 ) : null}
               </div>
+              {!readOnly && result.todos.length > 0 ? (
+                <div className="fmail-wb-card-head">
+                  <strong className="fmail-wb-item-meta">匹配待办（{result.todos.length}）</strong>
+                  <button type="button" className="fmail-inline-link" onClick={() => { onOpenTodos(); onClose(); }}>查看全部待办</button>
+                </div>
+              ) : null}
+              {!readOnly && result.knowledge.length > 0 ? (
+                <div className="fmail-wb-card-head">
+                  <strong className="fmail-wb-item-meta">匹配知识（{result.knowledge.length}）</strong>
+                  <button type="button" className="fmail-inline-link" onClick={() => { onOpenKnowledge(); onClose(); }}>查看全部知识</button>
+                </div>
+              ) : null}
+              <div role="listbox" aria-label="检索结果">
               {result.mail.length > 0 ? (
                 <ul className="fmail-wb-list" role="presentation">
                   {result.mail.map((m, idx) => {
@@ -603,11 +698,7 @@ export function GlobalSearchModal({
                 </ul>
               ) : null}
               {!readOnly && result.todos.length > 0 ? (
-                <div className="fmail-wb-card">
-                  <div className="fmail-wb-card-head">
-                    <strong className="fmail-wb-item-meta">匹配待办（{result.todos.length}）</strong>
-                    <button type="button" className="fmail-inline-link" onClick={() => { onOpenTodos(); onClose(); }}>查看全部</button>
-                  </div>
+                <div className="fmail-wb-card" role="presentation">
                   <ul className="fmail-wb-list" role="presentation">
                     {result.todos.map((t, idx) => {
                       const entryIdx = todoOffset + idx;
@@ -624,8 +715,10 @@ export function GlobalSearchModal({
                           onMouseEnter={() => setActiveIndex(entryIdx)}
                           onClick={() => openEntry({ kind: 'todo', id: t.id })}
                         >
-                          <span className="fmail-wb-item-title">{t.title}</span>
-                          {t.dueDate ? <span className="fmail-wb-item-meta">截止 {t.dueDate}</span> : null}
+                          <div className="fmail-wb-item-main">
+                            <span className="fmail-wb-item-title">{highlightSearchText(t.title, query)}</span>
+                            {t.dueDate ? <span className="fmail-wb-item-meta">截止 {t.dueDate}</span> : null}
+                          </div>
                         </button>
                       </li>
                       );
@@ -634,11 +727,7 @@ export function GlobalSearchModal({
                 </div>
               ) : null}
               {!readOnly && result.knowledge.length > 0 ? (
-                <div className="fmail-wb-card">
-                  <div className="fmail-wb-card-head">
-                    <strong className="fmail-wb-item-meta">匹配知识（{result.knowledge.length}）</strong>
-                    <button type="button" className="fmail-inline-link" onClick={() => { onOpenKnowledge(); onClose(); }}>查看全部</button>
-                  </div>
+                <div className="fmail-wb-card" role="presentation">
                   <ul className="fmail-wb-list" role="presentation">
                     {result.knowledge.map((k, idx) => {
                       const entryIdx = knowledgeOffset + idx;
@@ -655,7 +744,9 @@ export function GlobalSearchModal({
                           onMouseEnter={() => setActiveIndex(entryIdx)}
                           onClick={() => openEntry({ kind: 'knowledge', id: k.id })}
                         >
-                          <span className="fmail-wb-item-title">{k.title}</span>
+                          <div className="fmail-wb-item-main">
+                            <span className="fmail-wb-item-title">{highlightSearchText(k.title, query)}</span>
+                          </div>
                         </button>
                       </li>
                       );
@@ -663,6 +754,7 @@ export function GlobalSearchModal({
                   </ul>
                 </div>
               ) : null}
+              </div>
               {result.mail.length >= 12 || result.todos.length >= 12 || result.knowledge.length >= 12 ? (
                 <p className="fmail-wb-item-meta">结果已截断，每类最多展示前 12 条，可增加关键词或日期范围缩小检索。</p>
               ) : null}
@@ -787,7 +879,7 @@ export function GlobalSearchModal({
                     </div>
                     <h4 className="fmail-search-preview-title">{highlightSearchText(activeKnowledge.title, query)}</h4>
                     {activeKnowledge.summary ? (
-                      <p className="fmail-search-preview-excerpt">{highlightSearchText(activeKnowledge.summary, query)}</p>
+                      <p className="fmail-search-preview-body">{highlightSearchText(activeKnowledge.summary, query)}</p>
                     ) : (
                       <span className="fmail-wb-item-meta">在知识与规则工作台中查看完整内容与原信溯源。</span>
                     )}

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { IconFileTemplate, IconPlus } from './icons.tsx';
+import { useInlineConfirm } from './use-inline-confirm.ts';
 import type { MailSharedStore, MailTemplateItem } from './types.ts';
 
 export interface TemplatesPanelProps {
@@ -29,9 +30,10 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
   const [bodyTemplate, setBodyTemplate] = React.useState('');
   const [editing, setEditing] = React.useState<MailTemplateItem | null>(null);
   const [expandedBuiltinId, setExpandedBuiltinId] = React.useState<string | null>(null);
-  const [pendingDeleteId, setPendingDeleteId] = React.useState<string | null>(null);
+  const confirmDelete = useInlineConfirm<string>(6000);
   const [busy, setBusy] = React.useState(false);
   const [errorText, setErrorText] = React.useState('');
+  const formRef = React.useRef<HTMLFormElement | null>(null);
 
   const guardImeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229)) {
@@ -76,8 +78,13 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (busy) return;
     if (!name.trim() || !bodyTemplate.trim()) {
       setErrorText('请填写模板名称与正文内容');
+      return;
+    }
+    if (bodyTemplate.length > 16384) {
+      setErrorText('模板正文超出 16384 字符上限');
       return;
     }
     setBusy(true);
@@ -106,24 +113,29 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
       } else {
         setErrorText(res.code === 'STALE_REVISION' ? '模板已在别处修改，请刷新重试' : '保存模板失败，请检查输入');
       }
+    } catch {
+      setErrorText('保存模板失败，请稍后重试');
     } finally {
       setBusy(false);
     }
   };
 
   const handleDelete = async (id: string) => {
+    if (busy) return;
     setBusy(true);
     setErrorText('');
     try {
       const res = await store.apiFetch(`/templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
       if (res.ok) {
-        setPendingDeleteId(null);
+        confirmDelete.disarm();
         if (editing?.id === id) resetForm();
         await loadTemplates();
         store.announce('已删除自定义模板');
       } else {
         setErrorText('删除模板失败');
       }
+    } catch {
+      setErrorText('删除模板失败，请稍后重试');
     } finally {
       setBusy(false);
     }
@@ -134,7 +146,14 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
     if (el && typeof el.selectionStart === 'number' && typeof el.selectionEnd === 'number') {
       const start = el.selectionStart;
       const end = el.selectionEnd;
+      const nextPos = start + token.length;
       setBodyTemplate((prev) => `${prev.slice(0, start)}${token}${prev.slice(end)}`);
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          el.focus?.();
+          el.setSelectionRange?.(nextPos, nextPos);
+        });
+      }
       return;
     }
     setBodyTemplate((prev) => `${prev}${token}`);
@@ -171,7 +190,7 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
         ))}
       </div>
 
-      <form className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSubmit(e)}>
+      <form ref={formRef} className="fmail-wb-form fmail-wb-edit-form" onSubmit={(e) => void handleSubmit(e)}>
         <div className="fmail-wb-form">
           <input
             className="fmail-wb-input fmail-tpl-input"
@@ -209,10 +228,11 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
               className="fmail-wb-textarea"
               aria-label="模板正文"
               placeholder="例如：各位好，以下是 {{日期}} 关于「{{主题}}」的进展同步（{{发件人}}）："
+              maxLength={16384}
               value={bodyTemplate}
               onChange={(e) => setBodyTemplate(e.target.value)}
             />
-            <span className="fmail-wb-item-meta">在写信抽屉输入 / 即可快捷插入此模板</span>
+            <span className="fmail-wb-item-meta">在写信抽屉输入 / 后选择「办公模板画廊」即可套用</span>
           </div>
           <div className="fmail-tpl-preview" data-testid="fmail-tpl-live-preview" aria-label="占位符实时预览">
             <span className="fmail-wb-item-meta">实时预览（当前邮件）</span>
@@ -220,7 +240,7 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
               <div className="fmail-tpl-preview-subject">主题前缀：{subjectPrefix.trim()}</div>
             ) : null}
             {bodyTemplate.trim() ? (
-              <pre className="fmail-lightbox-text">{previewPlaceholders(bodyTemplate, senderLabel, currentMailSubject, true)}</pre>
+              <pre className="fmail-tpl-preview-body">{previewPlaceholders(bodyTemplate, senderLabel, currentMailSubject, true)}</pre>
             ) : (
               <span className="fmail-wb-item-meta">输入正文或点击上方变量标签，实时预览替换效果</span>
             )}
@@ -296,12 +316,13 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
                           setDescription(tpl.description ?? '');
                           setSubjectPrefix(tpl.subjectPrefix ?? '');
                           setBodyTemplate(tpl.bodyTemplate ?? '');
-                          setPendingDeleteId(null);
+                          confirmDelete.disarm();
+                          formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
                         }}
                       >
                         编辑
                       </button>
-                      {pendingDeleteId === tpl.id ? (
+                      {confirmDelete.isArmed(tpl.id) ? (
                         <>
                           <button
                             type="button"
@@ -315,7 +336,7 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
                           <button
                             type="button"
                             className="fmail-btn fmail-btn-compact"
-                            onClick={() => setPendingDeleteId(null)}
+                            onClick={() => confirmDelete.disarm()}
                           >
                             取消
                           </button>
@@ -325,7 +346,7 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
                           type="button"
                           className="fmail-btn fmail-btn-compact"
                           disabled={busy}
-                          onClick={() => setPendingDeleteId(tpl.id)}
+                          onClick={() => confirmDelete.arm(tpl.id)}
                         >
                           删除
                         </button>
@@ -351,7 +372,7 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
                     </span>
                     <span className="fmail-wb-item-meta">{tpl.description}</span>
                     {isExpanded && tpl.bodyTemplate ? (
-                      <pre className="fmail-lightbox-text">{previewPlaceholders(tpl.bodyTemplate, senderLabel, currentMailSubject, true)}</pre>
+                      <pre className="fmail-tpl-preview-body">{previewPlaceholders(tpl.bodyTemplate, senderLabel, currentMailSubject, true)}</pre>
                     ) : null}
                   </div>
                   <div className="fmail-batch-actions">
@@ -386,6 +407,7 @@ export function TemplatesPanel({ store, onOpenSettings, onTryTemplateInCompose, 
                             setDescription(tpl.description ?? '');
                             setSubjectPrefix(tpl.subjectPrefix ?? '');
                             setBodyTemplate(tpl.bodyTemplate ?? '');
+                            formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
                             store.announce('已填入新建表单，可修改后保存为自定义模板');
                           }}
                         >

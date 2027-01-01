@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { SCHEMA_V1_DDL, SCHEMA_VERSION, STAGE1_TABLES, STAGE10_TABLES, STAGE2_4_TABLES, STAGE3_TABLES, STAGE5_TABLES, STAGE7_TABLES, STAGE8_TABLES } from '../../src/store/migrations.mjs';
+import { SCHEMA_V1_DDL, SCHEMA_VERSION, STAGE1_TABLES, STAGE10_TABLES, STAGE12_TABLES, STAGE2_4_TABLES, STAGE3_TABLES, STAGE5_TABLES, STAGE7_TABLES, STAGE8_TABLES } from '../../src/store/migrations.mjs';
 import {
   closeMailDatabase,
   ensureAccountBinding,
@@ -13,14 +13,14 @@ import {
 
 const addr = (local, domain = 'corp.example') => `${local}@${domain}`;
 
-test('M10-01: creates exact 30 STRICT tables, 24 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
+test('M10-01: creates exact 31 STRICT tables, 24 indexes, optional FTS5 table, and enforces json_valid + idempotent migration', () => {
   const db = openMailDatabase(':memory:');
   try {
     const tables = db.prepare(
       "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'mail_message_fts%' ORDER BY name ASC",
     ).all();
-    const expectedTables = [...STAGE1_TABLES, ...STAGE3_TABLES, ...STAGE2_4_TABLES, ...STAGE5_TABLES, ...STAGE7_TABLES, ...STAGE8_TABLES, ...STAGE10_TABLES].sort();
-    assert.equal(tables.length, 30);
+    const expectedTables = [...STAGE1_TABLES, ...STAGE3_TABLES, ...STAGE2_4_TABLES, ...STAGE5_TABLES, ...STAGE7_TABLES, ...STAGE8_TABLES, ...STAGE10_TABLES, ...STAGE12_TABLES].sort();
+    assert.equal(tables.length, 31);
     assert.deepEqual(tables.map((t) => t.name).sort(), expectedTables);
     for (const table of tables) {
       assert.match(table.sql, /\bSTRICT\b/u, `${table.name} must be STRICT`);
@@ -49,7 +49,7 @@ test('M10-01: creates exact 30 STRICT tables, 24 indexes, optional FTS5 table, a
 
     // Re-running migration is idempotent.
     assert.equal(migrateDatabase(db), SCHEMA_VERSION);
-    assert.equal(SCHEMA_VERSION, 11);
+    assert.equal(SCHEMA_VERSION, 12);
 
     const msgCols = new Set(db.prepare('PRAGMA table_info(mail_message)').all().map((c) => String(c.name)));
     assert.ok(msgCols.has('remote_deleted_at'), 'mail_message must include remote_deleted_at');
@@ -82,7 +82,7 @@ test('M10-01: creates exact 30 STRICT tables, 24 indexes, optional FTS5 table, a
 test('M10-01: refuses to open database created with a newer schema_version', () => {
   const db = openMailDatabase(':memory:');
   try {
-    db.prepare("UPDATE mail_meta SET value = '12' WHERE key = 'schema_version'").run();
+    db.prepare("UPDATE mail_meta SET value = '13' WHERE key = 'schema_version'").run();
     assert.throws(() => migrateDatabase(db), (err) => err?.code === 'MAIL_SCHEMA_VERSION_UNSUPPORTED');
   } finally {
     closeMailDatabase(db);
@@ -335,13 +335,39 @@ test('migration v10 -> v11 adds substeps_json column idempotently with json_vali
          'td_v10', 'acc_v11', NULL, '存量待办', 'open', 'normal', 'manual', 1, '2026-12-30T00:00:00.000Z', '2026-12-30T00:00:00.000Z'
        )`,
     ).run();
-    assert.equal(migrateDatabase(db), 11);
-    assert.equal(migrateDatabase(db), 11);
+    assert.equal(migrateDatabase(db), 12);
+    assert.equal(migrateDatabase(db), 12);
     const row = db.prepare("SELECT substeps_json FROM mail_todo WHERE todo_id = 'td_v10'").get();
     assert.equal(row.substeps_json, '[]');
     assert.throws(() => {
       db.prepare("UPDATE mail_todo SET substeps_json = 'not-json' WHERE todo_id = 'td_v10'").run();
     });
+  } finally {
+    closeMailDatabase(db);
+  }
+});
+
+test('migration v11 -> v12 adds STRICT mail_daily_schedule table and purges with account data', () => {
+  const db = openMailDatabase(':memory:');
+  try {
+    ensureAccountBinding(db, {
+      accountId: 'acc_v12',
+      employeeScope: 'iss:v12',
+      mailboxEmail: addr('v12'),
+      nowIso: '2027-01-01T00:00:00.000Z',
+    });
+    db.prepare("UPDATE mail_meta SET value = '11' WHERE key = 'schema_version'").run();
+    db.exec('DROP TABLE IF EXISTS mail_daily_schedule');
+    assert.equal(migrateDatabase(db), 12);
+    assert.equal(migrateDatabase(db), 12);
+    db.prepare(
+      `INSERT INTO mail_daily_schedule (account_id, schedule_id, title, prompt, created_at, updated_at)
+       VALUES ('acc_v12', 'sched_v12', '小原邮件每日晨报 [acc_v12]', 'read-only', '2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z')`,
+    ).run();
+    const row = db.prepare("SELECT schedule_id FROM mail_daily_schedule WHERE account_id = 'acc_v12'").get();
+    assert.equal(row.schedule_id, 'sched_v12');
+    db.prepare("DELETE FROM mail_daily_schedule WHERE account_id = 'acc_v12'").run();
+    assert.equal(db.prepare("SELECT COUNT(*) AS c FROM mail_daily_schedule WHERE account_id = 'acc_v12'").get().c, 0);
   } finally {
     closeMailDatabase(db);
   }

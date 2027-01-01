@@ -14,6 +14,7 @@ export interface ComposeTemplateGalleryProps {
   builtinTemplates: MailTemplateItem[];
   customTemplates: MailTemplateItem[];
   currentText: string;
+  currentSubject?: string;
   includeSignature?: boolean;
   fromAddress?: string;
   store: MailSharedStore;
@@ -37,6 +38,7 @@ export function ComposeTemplateGallery({
   builtinTemplates,
   customTemplates,
   currentText,
+  currentSubject = '',
   includeSignature = false,
   fromAddress = '',
   store,
@@ -86,7 +88,7 @@ export function ComposeTemplateGallery({
       setSelectedId(initialTemplateId);
       return;
     }
-    if (!selectedId || !allTemplates.some((t) => t.id === selectedId)) {
+    if (!selectedId || !filtered.some((t) => t.id === selectedId)) {
       setSelectedId(filtered[0]?.id ?? allTemplates[0]?.id ?? '');
     }
   }, [allTemplates, filtered, initialTemplateId, open, selectedId]);
@@ -111,7 +113,7 @@ export function ComposeTemplateGallery({
         text: currentText,
         includeSignature,
         mode: 'preview',
-        context: { sender: fromAddress },
+        context: { sender: fromAddress, ...(currentSubject ? { subject: currentSubject } : {}) },
       }),
     }).then((res) => {
       if (seq !== reqSeqRef.current) return;
@@ -137,7 +139,7 @@ export function ComposeTemplateGallery({
       if (seq === reqSeqRef.current) setPreviewLoading(false);
     });
     return undefined;
-  }, [allTemplates, currentText, fromAddress, includeSignature, open, selectedId, store]);
+  }, [allTemplates, currentSubject, currentText, fromAddress, includeSignature, open, selectedId, store]);
 
   if (!presence.mounted) return null;
 
