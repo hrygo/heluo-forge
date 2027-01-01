@@ -768,6 +768,17 @@ var tokens_default = "/* @heluo/forge-ui dual-theme semantic token layer (CORP-D
 
 var patterns_default = '/* @heluo/forge-ui pattern & primitive fallback styles (CORP-DSH-DESIGN-043).\n * Strict rules: scoped under .fui-scope / [data-fui-scope], zero bare colors,\n * zero 100vw/100vh/100dvh, corner-shape: round on circular/pill shapes,\n * elevated surfaces use border: 0 + elevation shadow, :hover inside @media (hover: hover). */\n/* The page shell carries the scope itself (PluginPageShell sets data-fui-scope on its root),\n * so its rule has to reach that element, not only what is under it. */\n.fui-scope.fui-shell,\n[data-fui-scope].fui-shell,\n.fui-scope .fui-shell,\n[data-fui-scope] .fui-shell {\n  container-type: inline-size;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  height: 100%;\n  min-height: 0;\n  width: 100%;\n  background: var(--fui-surface-base);\n  color: var(--fui-ink-primary);\n  font: var(--fui-font);\n  overflow: hidden;\n}\n\n.fui-scope .fui-topbar,\n[data-fui-scope] .fui-topbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px 12px;\n  min-height: 44px;\n  padding-top: var(--dsh-frame-top-clearance, 0px);\n  padding-left: var(--dsh-frame-leading-clearance, 16px);\n  padding-right: 16px;\n  border-bottom: var(--fui-hairline) solid var(--fui-border-subtle);\n  -webkit-app-region: drag;\n}\n\n.fui-scope .fui-topbar button,\n.fui-scope .fui-topbar a,\n.fui-scope .fui-topbar input,\n[data-fui-scope] .fui-topbar button,\n[data-fui-scope] .fui-topbar a,\n[data-fui-scope] .fui-topbar input {\n  -webkit-app-region: no-drag;\n}\n\n.fui-scope .fui-split,\n[data-fui-scope] .fui-split {\n  display: flex;\n  flex: 1;\n  min-height: 0;\n  min-width: 0;\n  overflow: hidden;\n}\n\n.fui-scope .fui-split-list,\n[data-fui-scope] .fui-split-list {\n  width: clamp(276px, 26cqi, 328px);\n  flex-shrink: 0;\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  border-right: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-recessed);\n  overscroll-behavior: contain;\n  scrollbar-gutter: stable;\n}\n\n.fui-scope .fui-split-detail,\n[data-fui-scope] .fui-split-detail {\n  flex: 1;\n  min-width: 0;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n  background: var(--fui-surface-base);\n  overscroll-behavior: contain;\n}\n\n.fui-scope .fui-split-back,\n[data-fui-scope] .fui-split-back {\n  display: none;\n  align-items: center;\n  min-height: 36px;\n  padding: 4px 12px;\n  border-bottom: var(--fui-hairline) solid var(--fui-border-subtle);\n  background: var(--fui-surface-recessed);\n}\n\n@container (max-width: 920px) {\n  .fui-scope .fui-split-list,\n  [data-fui-scope] .fui-split-list {\n    width: 100%;\n    border-right: 0;\n  }\n  .fui-scope .fui-split[data-view="detail"] .fui-split-list,\n  [data-fui-scope] .fui-split[data-view="detail"] .fui-split-list,\n  .fui-scope .fui-split[data-view="list"] .fui-split-detail,\n  [data-fui-scope] .fui-split[data-view="list"] .fui-split-detail {\n    display: none;\n  }\n  .fui-scope .fui-split[data-view="detail"] .fui-split-back,\n  [data-fui-scope] .fui-split[data-view="detail"] .fui-split-back {\n    display: flex;\n  }\n}\n\n.fui-scope .fui-canvas-wrap,\n[data-fui-scope] .fui-canvas-wrap {\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  display: flex;\n  justify-content: center;\n  align-items: flex-start;\n  gap: 20px;\n  padding: 20px 16px 32px;\n  overscroll-behavior: contain;\n  scrollbar-gutter: stable;\n}\n\n.fui-scope .fui-canvas,\n[data-fui-scope] .fui-canvas {\n  width: 100%;\n  min-width: 0;\n}\n\n.fui-scope .fui-canvas[data-size="sm"],\n[data-fui-scope] .fui-canvas[data-size="sm"] {\n  max-width: 760px;\n}\n\n.fui-scope .fui-canvas[data-size="md"],\n[data-fui-scope] .fui-canvas[data-size="md"] {\n  max-width: 920px;\n}\n\n.fui-scope .fui-canvas[data-size="lg"],\n[data-fui-scope] .fui-canvas[data-size="lg"] {\n  max-width: 960px;\n}\n\n.fui-scope .fui-canvas-triage,\n[data-fui-scope] .fui-canvas-triage {\n  width: clamp(260px, 28cqi, 320px);\n  flex-shrink: 0;\n  min-width: 0;\n  padding: 14px 16px;\n  border-radius: var(--fui-radius-lg);\n  border: var(--fui-hairline) solid var(--fui-card-border);\n  background: var(--fui-surface-card);\n}\n\n@container (max-width: 819px) {\n  .fui-scope .fui-canvas-triage,\n  [data-fui-scope] .fui-canvas-triage {\n    display: none;\n  }\n}\n\n.fui-scope .fui-subtoolbar,\n[data-fui-scope] .fui-subtoolbar {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  height: 40px;\n  min-height: 40px;\n  padding: 0 12px;\n  border-bottom: var(--fui-hairline) solid var(--fui-border-subtle);\n  background: var(--fui-surface-recessed);\n}\n\n.fui-scope .fui-subtoolbar-group,\n[data-fui-scope] .fui-subtoolbar-group {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n\n.fui-scope .fui-filter-wrap,\n[data-fui-scope] .fui-filter-wrap {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n}\n\n.fui-scope .fui-filter-popover,\n[data-fui-scope] .fui-filter-popover {\n  position: absolute;\n  top: calc(100% + 6px);\n  right: 0;\n  z-index: var(--fui-z-popover);\n  min-width: 220px;\n  padding: 12px;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  border: 0;\n  border-radius: var(--fui-radius-md);\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);\n  animation: fui-fade-in var(--fui-dur-fast) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-drawer-backdrop,\n[data-fui-scope] .fui-drawer-backdrop {\n  position: fixed;\n  inset: 0;\n  z-index: var(--fui-z-drawer);\n  display: flex;\n  justify-content: flex-end;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  background: var(--fui-backdrop);\n  -webkit-backdrop-filter: blur(4px);\n  backdrop-filter: blur(4px);\n  animation: fui-fade-in var(--fui-dur-sheet) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-drawer-backdrop[data-motion="closing"],\n[data-fui-scope] .fui-drawer-backdrop[data-motion="closing"] {\n  pointer-events: none;\n  animation: fui-fade-out 130ms var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-drawer,\n[data-fui-scope] .fui-drawer {\n  height: 100%;\n  width: clamp(340px, 34%, 440px);\n  max-width: 100%;\n  display: flex;\n  flex-direction: column;\n  overscroll-behavior: contain;\n  border: 0;\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-prominent), var(--fui-elevated-rim);\n  animation: fui-drawer-in var(--fui-dur-sheet) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-drawer[data-motion="closing"],\n[data-fui-scope] .fui-drawer[data-motion="closing"] {\n  animation: fui-drawer-out 130ms var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-drawer[data-width="wide"],\n[data-fui-scope] .fui-drawer[data-width="wide"] {\n  width: clamp(360px, 46%, 620px);\n}\n\n.fui-scope .fui-banner-slot,\n[data-fui-scope] .fui-banner-slot {\n  position: relative;\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 10px;\n  padding: 8px 14px;\n  font: var(--fui-font-meta);\n  border-bottom: var(--fui-hairline) solid var(--fui-border-subtle);\n  background: var(--fui-surface-subtle);\n  color: var(--fui-ink-primary);\n}\n\n.fui-scope .fui-banner-queue,\n[data-fui-scope] .fui-banner-queue {\n  position: absolute;\n  top: calc(100% + 4px);\n  right: 12px;\n  z-index: var(--fui-z-popover, 100);\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  width: min(460px, calc(100% - 24px));\n  padding: 6px;\n  border: 0;\n  border-radius: var(--fui-radius-md);\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-panel);\n  color: var(--fui-ink-primary);\n}\n\n.fui-scope .fui-banner-queue-item,\n[data-fui-scope] .fui-banner-queue-item {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 8px;\n  border-radius: var(--fui-radius-sm);\n  background: transparent;\n}\n\n.fui-scope .fui-banner-queue-item[data-active="true"],\n[data-fui-scope] .fui-banner-queue-item[data-active="true"] {\n  background: var(--fui-surface-active);\n}\n\n.fui-scope .fui-banner-queue-select,\n[data-fui-scope] .fui-banner-queue-select {\n  display: flex;\n  flex: 1;\n  min-width: 0;\n  align-items: center;\n  gap: 8px;\n  padding: 0;\n  border: 0;\n  background: transparent;\n  color: inherit;\n  font: var(--fui-font-meta);\n  text-align: left;\n  cursor: pointer;\n}\n\n.fui-scope .fui-banner-queue-select:focus-visible,\n[data-fui-scope] .fui-banner-queue-select:focus-visible {\n  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);\n  outline-offset: 2px;\n  border-radius: var(--fui-radius-xs);\n}\n\n@media (hover: hover) {\n  .fui-scope .fui-banner-queue-item:hover,\n  [data-fui-scope] .fui-banner-queue-item:hover {\n    background: var(--fui-surface-hover);\n  }\n}\n\n.fui-scope .fui-banner-queue-level,\n[data-fui-scope] .fui-banner-queue-level {\n  flex: 0 0 auto;\n  font-weight: 500;\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-banner-queue-msg,\n[data-fui-scope] .fui-banner-queue-msg {\n  min-width: 0;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n\n.fui-scope .fui-banner-msg,\n[data-fui-scope] .fui-banner-msg {\n  min-width: 0;\n  flex: 1;\n  overflow-wrap: anywhere;\n}\n\n.fui-scope .fui-banner-slot[data-level="p1"],\n[data-fui-scope] .fui-banner-slot[data-level="p1"],\n.fui-scope .fui-banner-slot[data-level="p2"],\n[data-fui-scope] .fui-banner-slot[data-level="p2"] {\n  background: var(--fui-tint-danger);\n  color: var(--fui-ink-danger);\n  border-bottom-color: var(--fui-border-danger);\n}\n\n.fui-scope .fui-banner-slot[data-level="p3"],\n[data-fui-scope] .fui-banner-slot[data-level="p3"] {\n  background: var(--fui-tint-warn);\n  color: var(--fui-ink-warn);\n  border-bottom-color: var(--fui-border-warn);\n}\n\n.fui-scope .fui-workspace-state,\n[data-fui-scope] .fui-workspace-state {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  gap: 8px;\n  padding: 28px 20px;\n  text-align: center;\n  color: var(--fui-ink-secondary);\n  font: var(--fui-font-ui);\n}\n\n.fui-scope .fui-workspace-state[data-state="empty"],\n[data-fui-scope] .fui-workspace-state[data-state="empty"] {\n  border-radius: var(--fui-radius-lg);\n  border: var(--fui-hairline) dashed var(--fui-border);\n  background: var(--fui-surface-recessed);\n}\n\n.fui-scope .fui-workspace-state[data-state="error"],\n[data-fui-scope] .fui-workspace-state[data-state="error"] {\n  border-radius: var(--fui-radius-lg);\n  border: var(--fui-hairline) solid var(--fui-border-danger);\n  background: var(--fui-tint-danger);\n  color: var(--fui-ink-danger);\n}\n\n.fui-scope .fui-workspace-desc,\n[data-fui-scope] .fui-workspace-desc {\n  margin: 0;\n  max-width: 480px;\n  color: var(--fui-ink-tertiary);\n  font: var(--fui-font-meta);\n}\n\n.fui-scope .fui-skeleton-list,\n[data-fui-scope] .fui-skeleton-list {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  width: min(420px, 100%);\n}\n\n.fui-scope .fui-skeleton-row,\n[data-fui-scope] .fui-skeleton-row {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n}\n\n.fui-scope .fui-skeleton-avatar,\n[data-fui-scope] .fui-skeleton-avatar {\n  width: 28px;\n  height: 28px;\n  flex-shrink: 0;\n  border-radius: 50%;\n  corner-shape: round;\n  background: var(--fui-surface-skeleton);\n  animation: fui-skeleton-pulse var(--fui-dur-skeleton) var(--fui-ease-state) infinite;\n}\n\n.fui-scope .fui-skeleton-lines,\n[data-fui-scope] .fui-skeleton-lines {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n\n.fui-scope .fui-skeleton-line,\n[data-fui-scope] .fui-skeleton-line {\n  display: block;\n  height: 10px;\n  border-radius: var(--fui-radius-xs);\n  background: var(--fui-surface-skeleton);\n  animation: fui-skeleton-pulse var(--fui-dur-skeleton) var(--fui-ease-state) infinite;\n}\n\n.fui-scope .fui-skeleton-line[data-width="primary"],\n[data-fui-scope] .fui-skeleton-line[data-width="primary"] {\n  width: 72%;\n}\n\n.fui-scope .fui-skeleton-line[data-width="secondary"],\n[data-fui-scope] .fui-skeleton-line[data-width="secondary"] {\n  width: 48%;\n}\n\n.fui-scope .fui-count,\n[data-fui-scope] .fui-count {\n  font-variant-numeric: tabular-nums;\n  color: var(--fui-ink-tertiary);\n  font: var(--fui-font-meta);\n}\n\n.fui-scope .fui-status-pill,\n[data-fui-scope] .fui-status-pill,\n.fui-scope .fui-tag,\n[data-fui-scope] .fui-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  padding: 2px 8px;\n  border-radius: 999px;\n  corner-shape: round;\n  font: var(--fui-font-caption-strong);\n  font-weight: 500;\n  white-space: nowrap;\n  background: var(--fui-surface-subtle);\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-status-pill[data-tone="accent"],\n[data-fui-scope] .fui-status-pill[data-tone="accent"],\n.fui-scope .fui-tag[data-tone="accent"],\n[data-fui-scope] .fui-tag[data-tone="accent"] {\n  background: var(--fui-tint-accent);\n  color: var(--fui-ink-accent);\n}\n\n.fui-scope .fui-status-pill[data-tone="success"],\n[data-fui-scope] .fui-status-pill[data-tone="success"],\n.fui-scope .fui-tag[data-tone="success"],\n[data-fui-scope] .fui-tag[data-tone="success"] {\n  background: var(--fui-tint-success);\n  color: var(--fui-ink-success);\n}\n\n.fui-scope .fui-status-pill[data-tone="warn"],\n[data-fui-scope] .fui-status-pill[data-tone="warn"],\n.fui-scope .fui-tag[data-tone="warn"],\n[data-fui-scope] .fui-tag[data-tone="warn"] {\n  background: var(--fui-tint-warn);\n  color: var(--fui-ink-warn);\n}\n\n.fui-scope .fui-status-pill[data-tone="danger"],\n[data-fui-scope] .fui-status-pill[data-tone="danger"],\n.fui-scope .fui-tag[data-tone="danger"],\n[data-fui-scope] .fui-tag[data-tone="danger"] {\n  background: var(--fui-tint-danger);\n  color: var(--fui-ink-danger);\n}\n\n.fui-scope .fui-pill,\n[data-fui-scope] .fui-pill {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 5px;\n  min-height: 24px;\n  padding: 0 10px;\n  border-radius: 999px;\n  corner-shape: round;\n  border: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-base);\n  color: var(--fui-ink-secondary);\n  font: var(--fui-font-meta);\n  cursor: pointer;\n  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), border-color var(--fui-dur-fast) var(--fui-ease-state);\n}\n\n.fui-scope .fui-pill[data-selected="true"],\n[data-fui-scope] .fui-pill[data-selected="true"] {\n  background: var(--fui-tint-accent);\n  border-color: var(--fui-border-accent);\n  color: var(--fui-ink-accent);\n  font-weight: 500;\n}\n\n.fui-scope .fui-segmented,\n[data-fui-scope] .fui-segmented {\n  display: inline-flex;\n  align-items: center;\n  gap: 2px;\n  padding: 4px;\n  border-radius: var(--fui-radius-md);\n  background: var(--fui-surface-recessed);\n  border: var(--fui-hairline) solid var(--fui-border-subtle);\n}\n\n.fui-scope .fui-segmented-item,\n[data-fui-scope] .fui-segmented-item {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-height: 26px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: var(--fui-radius-sm);\n  background: transparent;\n  color: var(--fui-ink-secondary);\n  font: var(--fui-font-meta-strong);\n  cursor: pointer;\n  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), color var(--fui-dur-fast) var(--fui-ease-state);\n}\n\n.fui-scope .fui-segmented-item[aria-checked="true"],\n[data-fui-scope] .fui-segmented-item[aria-checked="true"] {\n  background: var(--fui-surface-elevated);\n  color: var(--fui-ink-primary);\n  box-shadow: var(--fui-shadow-sm);\n}\n\n.fui-scope .fui-tabs,\n[data-fui-scope] .fui-tabs {\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  border-bottom: var(--fui-hairline) solid var(--fui-border-subtle);\n}\n\n.fui-scope .fui-tab-item,\n[data-fui-scope] .fui-tab-item {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-height: 34px;\n  padding: 0 12px;\n  border: 0;\n  border-bottom: 2px solid transparent;\n  background: transparent;\n  color: var(--fui-ink-secondary);\n  font: var(--fui-font-ui-strong);\n  cursor: pointer;\n  transition: color var(--fui-dur-fast) var(--fui-ease-state), border-color var(--fui-dur-fast) var(--fui-ease-state);\n}\n\n.fui-scope .fui-tab-item[aria-selected="true"],\n[data-fui-scope] .fui-tab-item[aria-selected="true"] {\n  color: var(--fui-ink-primary);\n  border-bottom-color: var(--dsw-alias-state-business-primary);\n}\n\n.fui-scope .fui-state-dot,\n[data-fui-scope] .fui-state-dot {\n  display: inline-block;\n  width: 7px;\n  height: 7px;\n  flex-shrink: 0;\n  border-radius: 50%;\n  corner-shape: round;\n  background: var(--dsw-alias-state-idle-primary);\n}\n\n.fui-scope .fui-state-dot[data-tone="accent"],\n[data-fui-scope] .fui-state-dot[data-tone="accent"] {\n  background: var(--dsw-alias-state-business-primary);\n}\n\n.fui-scope .fui-state-dot[data-tone="success"],\n[data-fui-scope] .fui-state-dot[data-tone="success"] {\n  background: var(--dsw-alias-state-success-primary);\n}\n\n.fui-scope .fui-state-dot[data-tone="warn"],\n[data-fui-scope] .fui-state-dot[data-tone="warn"] {\n  background: var(--dsw-alias-state-warn-primary);\n}\n\n.fui-scope .fui-state-dot[data-tone="danger"],\n[data-fui-scope] .fui-state-dot[data-tone="danger"] {\n  background: var(--dsw-alias-state-error-primary);\n}\n\n.fui-scope .fui-connection,\n[data-fui-scope] .fui-connection {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font: var(--fui-font-meta);\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-avatar,\n[data-fui-scope] .fui-avatar {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n  width: 32px;\n  height: 32px;\n  border-radius: 50%;\n  corner-shape: round;\n  font: var(--fui-font-meta-strong);\n  font-weight: 500;\n  user-select: none;\n}\n\n.fui-scope .fui-avatar[data-hue="0"],\n[data-fui-scope] .fui-avatar[data-hue="0"] {\n  background: var(--fui-avatar-0-bg);\n  color: var(--fui-avatar-0-fg);\n}\n\n.fui-scope .fui-avatar[data-hue="1"],\n[data-fui-scope] .fui-avatar[data-hue="1"] {\n  background: var(--fui-avatar-1-bg);\n  color: var(--fui-avatar-1-fg);\n}\n\n.fui-scope .fui-avatar[data-hue="2"],\n[data-fui-scope] .fui-avatar[data-hue="2"] {\n  background: var(--fui-avatar-2-bg);\n  color: var(--fui-avatar-2-fg);\n}\n\n.fui-scope .fui-avatar[data-hue="3"],\n[data-fui-scope] .fui-avatar[data-hue="3"] {\n  background: var(--fui-avatar-3-bg);\n  color: var(--fui-avatar-3-fg);\n}\n\n.fui-scope .fui-avatar[data-hue="4"],\n[data-fui-scope] .fui-avatar[data-hue="4"] {\n  background: var(--fui-avatar-4-bg);\n  color: var(--fui-avatar-4-fg);\n}\n\n.fui-scope .fui-avatar[data-hue="5"],\n[data-fui-scope] .fui-avatar[data-hue="5"] {\n  background: var(--fui-avatar-5-bg);\n  color: var(--fui-avatar-5-fg);\n}\n\n.fui-scope .fui-settings-card,\n[data-fui-scope] .fui-settings-card {\n  padding: 14px 16px;\n  border-radius: var(--fui-radius-xl);\n  border: var(--fui-hairline) solid var(--fui-card-border);\n  background: var(--fui-surface-card);\n}\n\n.fui-scope .fui-settings-card-head,\n[data-fui-scope] .fui-settings-card-head {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 8px;\n  margin-bottom: 10px;\n}\n\n.fui-scope .fui-settings-card-title,\n[data-fui-scope] .fui-settings-card-title {\n  margin: 0;\n  font: var(--fui-font-strong);\n  font-weight: 500;\n  color: var(--fui-ink-primary);\n}\n\n.fui-scope .fui-diagnostic,\n[data-fui-scope] .fui-diagnostic,\n.fui-scope .fui-disclosure,\n[data-fui-scope] .fui-disclosure {\n  margin-top: 8px;\n  font: var(--fui-font-meta);\n  color: var(--fui-ink-tertiary);\n}\n\n.fui-scope .fui-disclosure-summary,\n[data-fui-scope] .fui-disclosure-summary {\n  cursor: pointer;\n  color: var(--fui-ink-secondary);\n  font: var(--fui-font-meta-strong);\n}\n\n.fui-scope .fui-capsule,\n[data-fui-scope] .fui-capsule {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  height: 28px;\n  padding: 0 10px;\n  border-radius: 999px;\n  corner-shape: round;\n  border: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-card);\n  color: var(--fui-ink-primary);\n  font: var(--fui-font-meta-strong);\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n  cursor: pointer;\n  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), transform var(--fui-dur-instant) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-capsule:active:not(:disabled),\n[data-fui-scope] .fui-capsule:active:not(:disabled) {\n  transform: scale(0.98);\n}\n\n.fui-scope .fui-quick-overlay-layer,\n[data-fui-scope] .fui-quick-overlay-layer {\n  position: fixed;\n  inset: 0;\n  z-index: var(--fui-z-drawer);\n  pointer-events: none;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  display: flex;\n  align-items: flex-end;\n  justify-content: flex-end;\n  padding: 16px;\n}\n\n.fui-scope .fui-quick-overlay-layer[data-motion="closing"],\n[data-fui-scope] .fui-quick-overlay-layer[data-motion="closing"] {\n  animation: fui-fade-out var(--fui-dur-fast) var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-quick-overlay-card,\n[data-fui-scope] .fui-quick-overlay-card {\n  pointer-events: auto;\n  width: min(380px, 100%);\n  border: 0;\n  border-radius: var(--fui-radius-lg);\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n  animation: fui-modal-in var(--fui-dur-base) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-quick-overlay-card[data-motion="closing"],\n[data-fui-scope] .fui-quick-overlay-card[data-motion="closing"] {\n  animation: fui-modal-out var(--fui-dur-fast) var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-modal-backdrop,\n[data-fui-scope] .fui-modal-backdrop {\n  position: fixed;\n  inset: 0;\n  z-index: var(--fui-z-modal);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 16px;\n  overflow: hidden;\n  overscroll-behavior: contain;\n  background: var(--fui-backdrop);\n  -webkit-backdrop-filter: blur(4px);\n  backdrop-filter: blur(4px);\n  animation: fui-fade-in var(--fui-dur-base) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-modal-backdrop[data-motion="closing"],\n[data-fui-scope] .fui-modal-backdrop[data-motion="closing"] {\n  pointer-events: none;\n  animation: fui-fade-out var(--fui-dur-fast) var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-modal,\n[data-fui-scope] .fui-modal {\n  width: min(460px, 100%);\n  padding: 20px;\n  overscroll-behavior: contain;\n  border: 0;\n  border-radius: var(--fui-radius-xl);\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-prominent), var(--fui-elevated-rim);\n  color: var(--fui-ink-primary);\n  animation: fui-modal-in var(--fui-dur-base) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-modal[data-motion="closing"],\n[data-fui-scope] .fui-modal[data-motion="closing"] {\n  animation: fui-modal-out var(--fui-dur-fast) var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-collapse,\n[data-fui-scope] .fui-collapse {\n  display: grid;\n  grid-template-rows: 0fr;\n  transition: grid-template-rows var(--fui-dur-base) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-collapse[data-open="true"],\n[data-fui-scope] .fui-collapse[data-open="true"] {\n  grid-template-rows: 1fr;\n}\n\n.fui-scope .fui-collapse-inner,\n[data-fui-scope] .fui-collapse-inner {\n  overflow: hidden;\n  min-height: 0;\n}\n\n.fui-scope .fui-modal-title,\n[data-fui-scope] .fui-modal-title {\n  margin: 0 0 8px;\n  font: var(--fui-font-heading);\n  font-weight: 500;\n}\n\n.fui-scope .fui-modal-desc,\n[data-fui-scope] .fui-modal-desc {\n  margin: 0 0 8px;\n  font: var(--fui-font-ui);\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-modal-meta,\n[data-fui-scope] .fui-modal-meta {\n  margin: 8px 0 0;\n  font: var(--fui-font-meta-strong);\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-modal-actions,\n[data-fui-scope] .fui-modal-actions {\n  display: flex;\n  justify-content: flex-end;\n  gap: 8px;\n  margin-top: 16px;\n}\n\n.fui-scope .fui-error-boundary,\n[data-fui-scope] .fui-error-boundary {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 16px;\n  border-radius: var(--fui-radius-lg);\n  background: var(--fui-tint-danger);\n  color: var(--fui-ink-danger);\n  font: var(--fui-font-ui);\n}\n\n.fui-scope .fui-error-boundary-title,\n[data-fui-scope] .fui-error-boundary-title {\n  margin: 0;\n  font-weight: 500;\n}\n\n.fui-scope .fui-error-boundary-actions,\n[data-fui-scope] .fui-error-boundary-actions {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.fui-scope .fui-btn,\n[data-fui-scope] .fui-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 5px;\n  min-height: 28px;\n  padding: 0 10px;\n  border-radius: var(--fui-radius-sm);\n  border: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-base);\n  color: var(--fui-ink-primary);\n  font: var(--fui-font-meta-strong);\n  white-space: nowrap;\n  cursor: pointer;\n  transition: background-color var(--fui-dur-fast) var(--fui-ease-state), border-color var(--fui-dur-fast) var(--fui-ease-state), transform var(--fui-dur-instant) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-btn[data-size="md"],\n[data-fui-scope] .fui-btn[data-size="md"] {\n  min-height: 36px;\n  padding: 0 14px;\n  border-radius: var(--fui-radius-md);\n  font: var(--fui-font-ui-strong);\n}\n\n.fui-scope .fui-btn:active:not(:disabled),\n[data-fui-scope] .fui-btn:active:not(:disabled) {\n  transform: scale(0.98);\n}\n\n.fui-scope .fui-btn[data-variant="primary"],\n[data-fui-scope] .fui-btn[data-variant="primary"] {\n  background: var(--dsw-alias-button-primary-fill);\n  border-color: var(--dsw-alias-button-primary-fill);\n  color: var(--fui-ink-on-primary);\n}\n\n.fui-scope .fui-btn[data-variant="ghost"],\n[data-fui-scope] .fui-btn[data-variant="ghost"],\n.fui-scope .fui-btn[data-variant="toolbar"],\n[data-fui-scope] .fui-btn[data-variant="toolbar"] {\n  border-color: transparent;\n  background: transparent;\n}\n\n.fui-scope .fui-btn[data-variant="danger"],\n[data-fui-scope] .fui-btn[data-variant="danger"] {\n  background: var(--fui-tint-danger);\n  border-color: var(--fui-border-danger);\n  color: var(--fui-ink-danger);\n}\n\n.fui-scope .fui-btn[data-active="true"],\n[data-fui-scope] .fui-btn[data-active="true"] {\n  background: var(--fui-tint-accent);\n  border-color: var(--fui-border-accent);\n  color: var(--fui-ink-accent);\n}\n\n.fui-scope .fui-btn:disabled,\n[data-fui-scope] .fui-btn:disabled {\n  opacity: 0.48;\n  cursor: not-allowed;\n}\n\n.fui-scope .fui-input,\n[data-fui-scope] .fui-input {\n  box-sizing: border-box;\n  min-height: 32px;\n  width: 100%;\n  padding: 0 10px;\n  border-radius: var(--fui-radius-md);\n  border: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-base);\n  color: var(--fui-ink-primary);\n  font: var(--fui-font-ui);\n}\n\n.fui-scope .fui-input[readonly],\n[data-fui-scope] .fui-input[readonly] {\n  background: var(--fui-surface-recessed);\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-checkbox,\n[data-fui-scope] .fui-checkbox {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  font: var(--fui-font-ui);\n  color: var(--fui-ink-primary);\n  cursor: pointer;\n}\n\n.fui-scope .fui-switch,\n[data-fui-scope] .fui-switch {\n  position: relative;\n  display: inline-flex;\n  align-items: center;\n  width: 36px;\n  height: 20px;\n  padding: 2px;\n  border-radius: 999px;\n  corner-shape: round;\n  border: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-subtle);\n  cursor: pointer;\n  transition: background-color var(--fui-dur-fast) var(--fui-ease-state);\n}\n\n.fui-scope .fui-switch[aria-checked="true"],\n[data-fui-scope] .fui-switch[aria-checked="true"] {\n  background: var(--dsw-alias-state-business-primary);\n  border-color: var(--dsw-alias-state-business-primary);\n}\n\n.fui-scope .fui-sandbox-wrap,\n[data-fui-scope] .fui-sandbox-wrap {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  min-height: 0;\n  flex: 1;\n}\n\n.fui-scope .fui-sandbox-toolbar,\n[data-fui-scope] .fui-sandbox-toolbar {\n  display: flex;\n  align-items: center;\n  justify-content: flex-end;\n  gap: 6px;\n}\n\n.fui-scope .fui-sandbox-frame,\n[data-fui-scope] .fui-sandbox-frame {\n  width: 100%;\n  min-height: 200px;\n  flex: 1;\n  border: var(--fui-hairline) solid var(--fui-border-subtle);\n  border-radius: var(--fui-radius-md);\n  background: var(--fui-surface-base);\n}\n\n.fui-scope .fui-batch-bar,\n[data-fui-scope] .fui-batch-bar {\n  display: inline-flex;\n  align-items: center;\n  gap: 12px;\n  padding: 8px 14px;\n  border: 0;\n  border-radius: 999px;\n  corner-shape: round;\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-prominent), var(--fui-elevated-rim);\n  animation: fui-modal-in var(--fui-dur-base) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-batch-bar[data-motion="closing"],\n[data-fui-scope] .fui-batch-bar[data-motion="closing"] {\n  animation: fui-modal-out var(--fui-dur-fast) var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-toast-card,\n[data-fui-scope] .fui-toast-card,\n.fui-scope .fui-toast,\n[data-fui-scope] .fui-toast {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n  min-width: 240px;\n  max-width: min(440px, 100%);\n  padding: 10px 14px;\n  border: 0;\n  border-radius: var(--fui-radius-lg);\n  background: var(--fui-surface-elevated);\n  color: var(--fui-ink-primary);\n  font: var(--fui-font-ui);\n  box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);\n  animation: fui-modal-in var(--fui-dur-base) var(--fui-ease-enter);\n}\n\n.fui-scope .fui-toast-card[data-motion="closing"],\n[data-fui-scope] .fui-toast-card[data-motion="closing"] {\n  animation: fui-modal-out var(--fui-dur-fast) var(--fui-ease-exit) forwards;\n}\n\n.fui-scope .fui-toast-card[data-tone="danger"],\n[data-fui-scope] .fui-toast-card[data-tone="danger"] {\n  color: var(--fui-ink-danger);\n}\n\n.fui-scope .fui-metric-strip,\n[data-fui-scope] .fui-metric-strip {\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 6px 14px;\n  font: var(--fui-font-meta);\n  color: var(--fui-ink-secondary);\n}\n\n.fui-scope .fui-metric-item,\n[data-fui-scope] .fui-metric-item {\n  display: inline-flex;\n  align-items: baseline;\n  gap: 5px;\n}\n\n.fui-scope .fui-metric-item[data-tone="accent"] .fui-metric-value,\n[data-fui-scope] .fui-metric-item[data-tone="accent"] .fui-metric-value {\n  color: var(--fui-ink-accent);\n}\n\n.fui-scope .fui-metric-item[data-tone="warn"] .fui-metric-value,\n[data-fui-scope] .fui-metric-item[data-tone="warn"] .fui-metric-value {\n  color: var(--fui-ink-warn);\n}\n\n.fui-scope .fui-metric-item[data-tone="danger"] .fui-metric-value,\n[data-fui-scope] .fui-metric-item[data-tone="danger"] .fui-metric-value {\n  color: var(--fui-ink-danger);\n}\n\n.fui-scope .fui-metric-item[data-tone="success"] .fui-metric-value,\n[data-fui-scope] .fui-metric-item[data-tone="success"] .fui-metric-value {\n  color: var(--fui-ink-success);\n}\n\n.fui-scope .fui-metric-value,\n[data-fui-scope] .fui-metric-value {\n  font-weight: 500;\n  color: var(--fui-ink-primary);\n}\n\n.fui-scope .fui-code,\n[data-fui-scope] .fui-code,\n.fui-scope .fui-diff,\n[data-fui-scope] .fui-diff,\n.fui-scope .fui-json,\n[data-fui-scope] .fui-json {\n  margin: 6px 0 0;\n  padding: 10px 12px;\n  overflow-x: auto;\n  border-radius: var(--fui-radius-sm);\n  border: var(--fui-hairline) solid var(--fui-border-subtle);\n  background: var(--fui-surface-recessed);\n  color: var(--fui-ink-primary);\n  font-family: var(--fui-font-mono);\n}\n\n.fui-scope .fui-path,\n[data-fui-scope] .fui-path {\n  font-family: var(--fui-font-mono);\n  overflow-wrap: anywhere;\n}\n\n.fui-scope .fui-kbd-group,\n[data-fui-scope] .fui-kbd-group {\n  display: inline-flex;\n  align-items: center;\n  gap: 3px;\n}\n\n.fui-scope .fui-kbd,\n[data-fui-scope] .fui-kbd {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  min-width: 18px;\n  padding: 1px 5px;\n  border-radius: var(--fui-radius-xs);\n  border: var(--fui-hairline) solid var(--fui-border);\n  background: var(--fui-surface-subtle);\n  color: var(--fui-ink-secondary);\n  font-family: var(--fui-font-mono);\n  font-variant-numeric: tabular-nums;\n}\n\n.fui-scope .fui-menu,\n[data-fui-scope] .fui-menu,\n.fui-scope .fui-menu-group,\n[data-fui-scope] .fui-menu-group,\n.fui-scope .fui-hover-card-group,\n[data-fui-scope] .fui-hover-card-group {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n\n.fui-scope .fui-menu-surface,\n[data-fui-scope] .fui-menu-surface,\n.fui-scope .fui-hover-card,\n[data-fui-scope] .fui-hover-card,\n.fui-scope .fui-tooltip,\n[data-fui-scope] .fui-tooltip {\n  padding: 6px;\n  border: 0;\n  border-radius: var(--fui-radius-md);\n  background: var(--fui-surface-elevated);\n  color: var(--fui-ink-primary);\n  box-shadow: var(--fui-elevation-panel), var(--fui-elevated-rim);\n}\n\n.fui-scope .fui-lightbox,\n[data-fui-scope] .fui-lightbox {\n  position: fixed;\n  inset: 0;\n  z-index: var(--fui-z-lightbox);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: var(--fui-backdrop);\n}\n\n.fui-scope .fui-zoom-controls,\n[data-fui-scope] .fui-zoom-controls {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  padding: 4px 8px;\n  border: 0;\n  border-radius: 999px;\n  corner-shape: round;\n  background: var(--fui-surface-elevated);\n  box-shadow: var(--fui-elevation-soft);\n}\n\n.fui-scope .fui-markdown,\n[data-fui-scope] .fui-markdown,\n.fui-scope .fui-detail-doc,\n[data-fui-scope] .fui-detail-doc {\n  font: var(--fui-font);\n  color: var(--fui-ink-primary);\n  overflow-wrap: anywhere;\n}\n\n.fui-scope .fui-file-icon,\n[data-fui-scope] .fui-file-icon,\n.fui-scope .fui-link-icon,\n[data-fui-scope] .fui-link-icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n}\n\n.fui-scope .fui-btn:focus-visible,\n[data-fui-scope] .fui-btn:focus-visible,\n.fui-scope .fui-input:focus-visible,\n[data-fui-scope] .fui-input:focus-visible,\n.fui-scope .fui-pill:focus-visible,\n[data-fui-scope] .fui-pill:focus-visible,\n.fui-scope .fui-segmented-item:focus-visible,\n[data-fui-scope] .fui-segmented-item:focus-visible,\n.fui-scope .fui-tab-item:focus-visible,\n[data-fui-scope] .fui-tab-item:focus-visible,\n.fui-scope .fui-switch:focus-visible,\n[data-fui-scope] .fui-switch:focus-visible,\n.fui-scope .fui-capsule:focus-visible,\n[data-fui-scope] .fui-capsule:focus-visible {\n  outline: var(--fui-focus-ring-width) solid var(--fui-focus-ring-color);\n  outline-offset: 2px;\n}\n\n@media (hover: hover) {\n  .fui-scope .fui-btn:hover:not(:disabled),\n  [data-fui-scope] .fui-btn:hover:not(:disabled),\n  .fui-scope .fui-pill:hover:not(:disabled),\n  [data-fui-scope] .fui-pill:hover:not(:disabled) {\n    background: var(--fui-surface-hover);\n    border-color: var(--fui-border-strong);\n  }\n  .fui-scope .fui-btn[data-variant="primary"]:hover:not(:disabled),\n  [data-fui-scope] .fui-btn[data-variant="primary"]:hover:not(:disabled) {\n    background: var(--dsw-alias-button-primary-hover);\n    border-color: var(--dsw-alias-button-primary-hover);\n  }\n  .fui-scope .fui-segmented-item:hover:not(:disabled):not([aria-checked="true"]),\n  [data-fui-scope] .fui-segmented-item:hover:not(:disabled):not([aria-checked="true"]),\n  .fui-scope .fui-tab-item:hover:not(:disabled),\n  [data-fui-scope] .fui-tab-item:hover:not(:disabled) {\n    color: var(--fui-ink-primary);\n  }\n  .fui-scope .fui-capsule:hover,\n  [data-fui-scope] .fui-capsule:hover {\n    background: var(--fui-surface-hover);\n  }\n}\n\n@media (pointer: coarse) {\n  .fui-scope .fui-btn,\n  [data-fui-scope] .fui-btn,\n  .fui-scope .fui-pill,\n  [data-fui-scope] .fui-pill,\n  .fui-scope .fui-capsule,\n  [data-fui-scope] .fui-capsule {\n    min-height: 44px;\n  }\n  .fui-scope .fui-input,\n  [data-fui-scope] .fui-input {\n    min-height: 44px;\n    font: var(--fui-font);\n  }\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .fui-scope .fui-btn:active:not(:disabled),\n  [data-fui-scope] .fui-btn:active:not(:disabled),\n  .fui-scope .fui-capsule:active:not(:disabled),\n  [data-fui-scope] .fui-capsule:active:not(:disabled) {\n    transform: none !important;\n  }\n  .fui-scope .fui-skeleton-avatar,\n  [data-fui-scope] .fui-skeleton-avatar,\n  .fui-scope .fui-skeleton-line,\n  [data-fui-scope] .fui-skeleton-line {\n    animation: none;\n  }\n}\n';
 
+// src/shared/tool-names.json
+var tool_names_default = [
+  "forge_mail_status",
+  "forge_mail_today",
+  "forge_mail_search",
+  "forge_mail_read_context",
+  "forge_mail_briefing",
+  "forge_mail_todos",
+  "forge_mail_knowledge"
+];
+
 // src/ui/App.tsx
 var React25 = __toESM(require("react"), 1);
 
@@ -3217,18 +3228,20 @@ function formatSchedulePlan(task) {
   const labels = days.map((d) => WEEKDAY_LABELS.find((w) => w.day === d)?.label ?? "").filter(Boolean);
   return labels.length > 0 ? `\u6BCF\u5468${labels.join("\u3001")} ${timeLabel}` : `\u6309\u5468 ${timeLabel}`;
 }
-function formatLastRun(task) {
-  if (!task.lastRunAt) return "\u5C1A\u672A\u8FD0\u884C";
-  const ts = Date.parse(task.lastRunAt);
-  const clock = Number.isNaN(ts) ? task.lastRunAt : new Date(ts).toLocaleString("zh-CN", {
+function formatLastDelivery(task) {
+  const deliveredAt = task.lastDelivery?.deliveredAt ?? task.lastDeliveredAt ?? null;
+  if (!deliveredAt) {
+    return task.executionActive ? "\u6295\u9012\u5904\u7406\u4E2D\uFF08\u5C1A\u672A\u786E\u8BA4\u5B8C\u6210\u6267\u884C\uFF09" : "\u5C1A\u672A\u6295\u9012";
+  }
+  const ts = Date.parse(deliveredAt);
+  const clock = Number.isNaN(ts) ? deliveredAt : new Date(ts).toLocaleString("zh-CN", {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false
   });
-  const statusText = task.lastRunStatus === "ok" || task.lastRunStatus === "succeeded" || task.lastRunStatus === "delivered" ? "\u5DF2\u9001\u8FBE" : task.lastRunStatus === "failed" || task.lastRunStatus === "error" ? "\u4E0A\u6B21\u672A\u5B8C\u6210" : "";
-  return statusText ? `${clock} \xB7 ${statusText}` : clock;
+  return task.executionActive ? `${clock} \xB7 \u5DF2\u6295\u9012\u81F3\u4F1A\u8BDD\uFF08\u6392\u961F/\u8FD0\u884C\u4E2D\uFF09` : `${clock} \xB7 \u5DF2\u6295\u9012\u81F3\u4F1A\u8BDD`;
 }
 function BriefingScheduleCard({ store, compact = false }) {
   const [snap, setSnap] = React4.useState(() => store.getSnapshot());
@@ -3516,8 +3529,8 @@ function BriefingScheduleCard({ store, compact = false }) {
               /* @__PURE__ */ jsx("span", { children: task.targetSessionId ? "\u6BCF\u65E5\u6668\u62A5\u56FA\u5B9A\u5BF9\u8BDD" : "\u65B0\u5EFA\u6668\u62A5\u5BF9\u8BDD" })
             ] }),
             /* @__PURE__ */ jsxs("div", { className: "fmail-schedule-summary-row", children: [
-              /* @__PURE__ */ jsx("span", { className: "fmail-settings-hint", children: "\u4E0A\u6B21\u8FD0\u884C" }),
-              /* @__PURE__ */ jsx("span", { children: formatLastRun(task) })
+              /* @__PURE__ */ jsx("span", { className: "fmail-settings-hint", children: "\u6700\u8FD1\u6295\u9012" }),
+              /* @__PURE__ */ jsx("span", { children: formatLastDelivery(task) })
             ] })
           ] }) : null,
           task ? /* @__PURE__ */ jsxs("div", { className: "fmail-schedule-actions", children: [
@@ -32846,15 +32859,7 @@ var MAIL_LOCALE_DICT = {
     "dock.removeLinked": "Remove linked message"
   }
 };
-var MAIL_TOOL_NAMES = [
-  "forge_mail_status",
-  "forge_mail_today",
-  "forge_mail_search",
-  "forge_mail_read_context",
-  "forge_mail_briefing",
-  "forge_mail_todos",
-  "forge_mail_knowledge"
-];
+var MAIL_TOOL_NAMES = tool_names_default;
 var STYLE_PLUGIN_CSS = "@heluo/forge-plugin-mail/client.css";
 var API_PREFIX = "/mail/v1";
 var REACHABILITY_RETRY_DELAYS_MS = [5e3, 15e3, 3e4, 6e4];
@@ -32923,8 +32928,21 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
   let bootstrapInFlight = null;
   let bootstrapSeq = 0;
   let inputDockMountCount = 0;
+  const activeFetchControllers = /* @__PURE__ */ new Set();
+  function abortInFlightRequests() {
+    bootstrapSeq += 1;
+    bootstrapInFlight = null;
+    for (const controller of [...activeFetchControllers]) {
+      try {
+        controller.abort();
+      } catch {
+      }
+    }
+    activeFetchControllers.clear();
+  }
   function applyApiErrorState(code, details) {
     if (code === "IAM_DENIED") {
+      abortInFlightRequests();
       fallbackHandoffStore.clear();
       purgeMailBrowserStorage(null);
       emit({
@@ -33078,16 +33096,35 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     }
     let response;
     let text;
+    const reqController = typeof AbortController === "function" ? new AbortController() : null;
+    const callerSignal = init.signal ?? null;
+    const onCallerAbort = () => {
+      try {
+        reqController?.abort(callerSignal?.reason);
+      } catch {
+      }
+    };
+    if (reqController) {
+      activeFetchControllers.add(reqController);
+      if (callerSignal?.aborted) onCallerAbort();
+      else callerSignal?.addEventListener?.("abort", onCallerAbort, { once: true });
+    }
     try {
       response = await fetch(`${apiBase}${path}`, {
         ...init,
         method,
         headers,
-        credentials: "same-origin"
+        credentials: "same-origin",
+        ...reqController ? { signal: reqController.signal } : {}
       });
       text = await response.text();
     } catch {
-      return { ok: false, status: 0, code: "TRANSPORT_UNAVAILABLE" };
+      return { ok: false, status: 0, code: reqController?.signal.aborted ? "ABORTED" : "TRANSPORT_UNAVAILABLE" };
+    } finally {
+      if (reqController) {
+        activeFetchControllers.delete(reqController);
+        callerSignal?.removeEventListener?.("abort", onCallerAbort);
+      }
     }
     let parsed = {};
     if (text) {
@@ -33294,6 +33331,12 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
       const next = Boolean(open);
       if (Boolean(snapshot.quickOverlayOpen) === next) return;
       emit({ quickOverlayOpen: next });
+    },
+    abortInFlightRequests,
+    handleIamStateChange(next) {
+      if (!next?.signedIn) {
+        applyApiErrorState("IAM_DENIED");
+      }
     },
     requestNavigation(nav) {
       emit({ pendingNavigation: nav ?? null });
@@ -33559,16 +33602,24 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
         body = file.data;
       }
       let response;
+      const reqController = typeof AbortController === "function" ? new AbortController() : null;
+      if (reqController) activeFetchControllers.add(reqController);
       try {
         response = await fetch(`${API_PREFIX}${path}`, {
           method: "POST",
           headers,
           body,
-          credentials: "same-origin"
+          credentials: "same-origin",
+          ...reqController ? { signal: reqController.signal } : {}
         });
       } catch {
+        if (reqController?.signal.aborted) {
+          return { ok: false, status: 0, code: "ABORTED" };
+        }
         emit({ offline: true });
         return { ok: false, status: 0, code: "TRANSPORT_UNAVAILABLE" };
+      } finally {
+        if (reqController) activeFetchControllers.delete(reqController);
       }
       let parsed = null;
       try {
@@ -33587,22 +33638,38 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
     }
   };
 }
-function settingsOpenerFor(ctx) {
-  let service = null;
-  try {
-    service = typeof ctx.get === "function" ? ctx.get("settings") : null;
-  } catch {
-  }
+function settingsOpenerForService(service) {
   if (!service || typeof service !== "object") return null;
   const candidate = service;
-  const fn = typeof candidate.openSection === "function" ? candidate.openSection : typeof candidate.selectSection === "function" ? candidate.selectSection : null;
-  if (!fn) return null;
+  if (typeof candidate.open !== "function") return null;
+  const openFn = candidate.open;
   return (sectionId) => {
     try {
-      fn.call(service, sectionId);
+      openFn.call(service, { section: sectionId });
     } catch {
     }
   };
+}
+function readOptionalService(ctx, name) {
+  try {
+    return typeof ctx.get === "function" ? ctx.get(name) : null;
+  } catch {
+    return null;
+  }
+}
+function extractIamPrincipalKey(view) {
+  if (typeof view.principal === "string" && view.principal.trim()) return view.principal.trim();
+  if (view.principal && typeof view.principal === "object") {
+    const p = view.principal;
+    if (typeof p.issuer === "string" && typeof p.subject === "string" && p.issuer && p.subject) {
+      return `${p.issuer}:${p.subject}`;
+    }
+  }
+  if (typeof view.sessionBinding === "string" && view.sessionBinding.trim()) return view.sessionBinding.trim();
+  const ident = view.identity;
+  if (typeof ident?.email === "string" && ident.email.trim()) return ident.email.trim().toLowerCase();
+  if (typeof ident?.workNo === "string" && ident.workNo.trim()) return ident.workNo.trim();
+  return null;
 }
 function apply(ctx) {
   if (typeof ctx?.slots?.register !== "function" || typeof ctx?.slots?.inject !== "function") return;
@@ -33610,6 +33677,13 @@ function apply(ctx) {
   let conversationRef = null;
   let sessionsRef = null;
   let sidebarRightRef = null;
+  const openedTabIdBySession = /* @__PURE__ */ new Map();
+  let settingsNavigationRef = readOptionalService(ctx, "settingsNavigation");
+  const settingsNavListeners = /* @__PURE__ */ new Set();
+  const notifySettingsNav = () => {
+    for (const listener of settingsNavListeners) listener();
+  };
+  const getSettingsOpener = () => settingsOpenerForService(settingsNavigationRef);
   let workspacesRef = null;
   let uiWorkspaceRef = null;
   const turnMetaById = /* @__PURE__ */ new Map();
@@ -33751,13 +33825,47 @@ ${payload}` : payload;
     }
     return "unavailable";
   };
+  const normHostSid = (sid) => typeof sid === "string" && sid.trim() ? sid.trim() : null;
+  const syncRightPaneMirror = (fallbackSid) => {
+    if (!sidebarRightRef) return null;
+    if (typeof sidebarRightRef.isExpanded !== "function" || typeof sidebarRightRef.active !== "function") {
+      return null;
+    }
+    try {
+      const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+      const targetSid = onScreenSid ?? normHostSid(fallbackSid);
+      const activeRec = sidebarRightRef.active();
+      const actualOpen = sidebarRightRef.isExpanded() === true && activeRec?.kind === MAIN_PANEL_KEY;
+      if (targetSid && activeRec?.kind === MAIN_PANEL_KEY && typeof activeRec.id === "string" && activeRec.id) {
+        openedTabIdBySession.set(targetSid, activeRec.id);
+      }
+      store.setRightPaneOpen?.(actualOpen, targetSid);
+      return actualOpen;
+    } catch {
+      return null;
+    }
+  };
   const openRightPaneHook = (_target, sessionId) => {
-    if (!sidebarRightTabRegistered || !sidebarRightRef || typeof sidebarRightRef.openTab !== "function") {
+    if (!sidebarRightTabRegistered || !sidebarRightRef) {
       return false;
     }
     try {
+      const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+      const reqSid = normHostSid(sessionId);
+      if (reqSid && reqSid !== onScreenSid) {
+        if (typeof sidebarRightRef.openTabIn !== "function") return false;
+        const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
+        if (typeof tabId !== "string" || !tabId) return false;
+        openedTabIdBySession.set(reqSid, tabId);
+        store.setRightPaneOpen?.(true, reqSid);
+        return true;
+      }
+      if (typeof sidebarRightRef.openTab !== "function") return false;
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
-      store.setRightPaneOpen?.(true, sessionId);
+      const synced = syncRightPaneMirror(reqSid ?? onScreenSid);
+      if (synced === null) {
+        store.setRightPaneOpen?.(true, reqSid ?? onScreenSid);
+      }
       return true;
     } catch {
       return false;
@@ -33766,18 +33874,35 @@ ${payload}` : payload;
   const toggleRightPaneHook = (sessionId) => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) return false;
     try {
-      const currentlyOpen = selectRightPaneOpen(store.getSnapshot(), sessionId);
-      if (typeof sidebarRightRef.toggleTab === "function") {
-        sidebarRightRef.toggleTab(MAIN_PANEL_KEY);
-        store.setRightPaneOpen?.(!currentlyOpen, sessionId);
-        return true;
+      const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+      const reqSid = normHostSid(sessionId);
+      if (reqSid && reqSid !== onScreenSid) {
+        const knownTabId = openedTabIdBySession.get(reqSid);
+        if (selectRightPaneOpen(store.getSnapshot(), reqSid) && knownTabId && typeof sidebarRightRef.hide === "function") {
+          sidebarRightRef.hide(knownTabId);
+          store.setRightPaneOpen?.(false, reqSid);
+          return true;
+        }
+        return openRightPaneHook(void 0, reqSid);
       }
-      if (currentlyOpen && typeof sidebarRightRef.closeTab === "function") {
-        sidebarRightRef.closeTab(MAIN_PANEL_KEY);
-        store.setRightPaneOpen?.(false, sessionId);
-        return true;
+      const expanded = typeof sidebarRightRef.isExpanded === "function" ? sidebarRightRef.isExpanded() === true : null;
+      const activeRec = typeof sidebarRightRef.active === "function" ? sidebarRightRef.active() : void 0;
+      if (expanded === true && activeRec?.kind === MAIN_PANEL_KEY) {
+        if (typeof sidebarRightRef.toggleExpanded === "function") {
+          sidebarRightRef.toggleExpanded();
+          const synced = syncRightPaneMirror(onScreenSid);
+          if (synced === null) store.setRightPaneOpen?.(false, onScreenSid);
+          return true;
+        }
+        if (typeof activeRec.id === "string" && activeRec.id && typeof sidebarRightRef.hide === "function") {
+          sidebarRightRef.hide(activeRec.id);
+          const synced = syncRightPaneMirror(onScreenSid);
+          if (synced === null) store.setRightPaneOpen?.(false, onScreenSid);
+          return true;
+        }
+        return false;
       }
-      return openRightPaneHook(void 0, sessionId);
+      return openRightPaneHook(void 0, reqSid);
     } catch {
       return false;
     }
@@ -34030,18 +34155,138 @@ ${payload}` : payload;
     currentChatTurnTailReady = ready;
     for (const fn of chatReadyListeners) fn();
   };
-  const openSettings = settingsOpenerFor(ctx);
   const cleanupListeners = [
     store.subscribe(() => {
       if (store.getSnapshot().iamDenied) {
         activeInputActions = null;
         activeSessionIdFromCapsule = null;
         lastCapsuleSessionId = null;
+        openedTabIdBySession.clear();
         sessionHandoffStore.clear();
         turnMetaById.clear();
       }
     })
   ];
+  const IAM_SSE_RETRY_DELAYS_MS = [2e3, 5e3, 15e3, 3e4];
+  let iamEventSource = null;
+  let iamSseTimer = null;
+  let iamSseFailures = 0;
+  let lastIamSignedIn = null;
+  let lastIamPrincipalKey = null;
+  let sidebarMirrorUnsubscribes = [];
+  const clearSidebarMirrorSubs = () => {
+    for (const unsub of sidebarMirrorUnsubscribes.splice(0)) {
+      try {
+        unsub();
+      } catch {
+      }
+    }
+  };
+  const bindSidebarMirrorSubs = (rightSvc) => {
+    clearSidebarMirrorSubs();
+    if (!rightSvc) return;
+    if (typeof rightSvc.mounted?.subscribe === "function") {
+      const unsub = rightSvc.mounted.subscribe(() => {
+        syncRightPaneMirror();
+      });
+      if (typeof unsub === "function") sidebarMirrorUnsubscribes.push(unsub);
+    }
+    if (typeof rightSvc.openTabs?.subscribe === "function") {
+      const unsub = rightSvc.openTabs.subscribe(() => {
+        syncRightPaneMirror();
+      });
+      if (typeof unsub === "function") sidebarMirrorUnsubscribes.push(unsub);
+    }
+    syncRightPaneMirror();
+  };
+  const closeIamEventStream = () => {
+    if (iamSseTimer !== null) {
+      clearTimeout(iamSseTimer);
+      iamSseTimer = null;
+    }
+    if (iamEventSource) {
+      const closing = iamEventSource;
+      iamEventSource = null;
+      try {
+        closing.close();
+      } catch {
+      }
+    }
+  };
+  const openIamEventStream = () => {
+    if (disposed || typeof window === "undefined" || typeof window.EventSource !== "function") return;
+    if (iamEventSource) return;
+    let source;
+    try {
+      source = new window.EventSource("/api/forge-iam/events");
+    } catch {
+      return;
+    }
+    iamEventSource = source;
+    source.onmessage = (event) => {
+      if (disposed || iamEventSource !== source) return;
+      let view = null;
+      try {
+        const parsed = JSON.parse(String(event.data ?? ""));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          view = parsed;
+        }
+      } catch {
+        return;
+      }
+      if (!view) return;
+      iamSseFailures = 0;
+      const isReady = view.signedIn === true && view.state === "ready";
+      const principalKey = isReady ? extractIamPrincipalKey(view) : null;
+      if (!isReady) {
+        const shouldClean = lastIamSignedIn === true || lastIamPrincipalKey !== null || !store.getSnapshot().iamDenied;
+        lastIamSignedIn = false;
+        lastIamPrincipalKey = null;
+        if (shouldClean) {
+          clearBgSync();
+          clearToolRefresh();
+          store.handleIamStateChange?.({ signedIn: false, principalKey: null });
+        }
+        return;
+      }
+      const switchedPrincipal = lastIamPrincipalKey !== null && principalKey !== null && principalKey !== lastIamPrincipalKey;
+      const recoveredFromSignedOut = lastIamSignedIn === false;
+      lastIamSignedIn = true;
+      lastIamPrincipalKey = principalKey;
+      if (switchedPrincipal) {
+        clearBgSync();
+        clearToolRefresh();
+        store.handleIamStateChange?.({ signedIn: false, principalKey: null });
+        if (mounted && !store.getSnapshot().offline) {
+          void store.refreshBootstrap({ force: true });
+          scheduleBgSync();
+        }
+      } else if (recoveredFromSignedOut) {
+        if (mounted && !store.getSnapshot().offline) {
+          void store.refreshBootstrap({ force: true });
+          scheduleBgSync();
+        } else if (!mounted) {
+          void refreshAvailability(true);
+        }
+      }
+    };
+    source.onerror = () => {
+      if (iamEventSource !== source) return;
+      try {
+        source.close();
+      } catch {
+      }
+      iamEventSource = null;
+      if (disposed) return;
+      if (iamSseFailures >= IAM_SSE_RETRY_DELAYS_MS.length) return;
+      const delay = IAM_SSE_RETRY_DELAYS_MS[iamSseFailures];
+      iamSseFailures += 1;
+      iamSseTimer = setTimeout(() => {
+        iamSseTimer = null;
+        openIamEventStream();
+      }, delay);
+    };
+  };
   try {
     const disposeLocale = ctx.locale?.register?.(MAIL_LOCALE_NS, MAIL_LOCALE_DICT);
     if (typeof disposeLocale === "function") cleanupListeners.push(disposeLocale);
@@ -34271,12 +34516,30 @@ ${payload}` : payload;
     } catch {
     }
     try {
+      const disposeSettingsNav = ctx.inject(["settingsNavigation"], (scope) => {
+        const svc = scope?.settingsNavigation ?? null;
+        settingsNavigationRef = svc;
+        notifySettingsNav();
+        return () => {
+          if (settingsNavigationRef === svc) {
+            settingsNavigationRef = null;
+            notifySettingsNav();
+          }
+        };
+      });
+      if (typeof disposeSettingsNav === "function") cleanupListeners.push(disposeSettingsNav);
+    } catch {
+    }
+    try {
       const disposeSidebarRightTabs = ctx.inject(["sidebarRight", "sidebarRightTabs"], (scope) => {
         const s = scope;
         const rightSvc = s?.sidebarRight ?? null;
         const tabsSvc = s?.sidebarRightTabs ?? null;
         const scopeSlots = s?.slots ?? null;
-        if (rightSvc) sidebarRightRef = rightSvc;
+        if (rightSvc) {
+          sidebarRightRef = rightSvc;
+          bindSidebarMirrorSubs(rightSvc);
+        }
         sidebarRightTabsRef = tabsSvc;
         sidebarRightScopeSlots = scopeSlots;
         if (mounted) mountRightPaneTab();
@@ -34284,7 +34547,10 @@ ${payload}` : payload;
           unmountRightPaneTab();
           if (sidebarRightTabsRef === tabsSvc) sidebarRightTabsRef = null;
           if (sidebarRightScopeSlots === scopeSlots) sidebarRightScopeSlots = null;
-          if (sidebarRightRef === rightSvc) sidebarRightRef = null;
+          if (sidebarRightRef === rightSvc) {
+            clearSidebarMirrorSubs();
+            sidebarRightRef = null;
+          }
         };
       });
       if (typeof disposeSidebarRightTabs === "function") cleanupListeners.push(disposeSidebarRightTabs);
@@ -34293,10 +34559,16 @@ ${payload}` : payload;
     try {
       const disposeSidebarRight = ctx.inject(["sidebarRight"], (scope) => {
         const s = scope;
-        if (!sidebarRightRef) sidebarRightRef = s?.sidebarRight ?? null;
         const owned = s?.sidebarRight ?? null;
+        if (!sidebarRightRef && owned) {
+          sidebarRightRef = owned;
+          bindSidebarMirrorSubs(owned);
+        }
         return () => {
-          if (sidebarRightRef === owned) sidebarRightRef = null;
+          if (sidebarRightRef === owned) {
+            clearSidebarMirrorSubs();
+            sidebarRightRef = null;
+          }
         };
       });
       if (typeof disposeSidebarRight === "function") cleanupListeners.push(disposeSidebarRight);
@@ -34527,6 +34799,21 @@ ${payload}` : payload;
   function MailMain(props) {
     const activePanelId = typeof props?.usePanelInfo === "function" ? props.usePanelInfo((info) => info.activePanelId) : null;
     const active = typeof props?.usePanelInfo === "function" ? activePanelId === MAIN_PANEL_KEY : true;
+    const [settingsOpener, setSettingsOpener] = React38.useState(() => {
+      const opener = getSettingsOpener();
+      return opener ? () => opener(MAIN_PANEL_KEY) : void 0;
+    });
+    React38.useEffect(() => {
+      const update = () => {
+        const opener = getSettingsOpener();
+        setSettingsOpener(() => opener ? () => opener(MAIN_PANEL_KEY) : void 0);
+      };
+      settingsNavListeners.add(update);
+      update();
+      return () => {
+        settingsNavListeners.delete(update);
+      };
+    }, []);
     React38.useEffect(() => {
       currentActivePanelId = active ? MAIN_PANEL_KEY : activePanelId;
       return () => {
@@ -34539,7 +34826,7 @@ ${payload}` : payload;
       React38.createElement(App, {
         store,
         panelActive: active,
-        onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : void 0,
+        onOpenSettings: settingsOpener,
         useContextMenu: props?.useContextMenu
       })
     );
@@ -34847,6 +35134,7 @@ ${payload}` : payload;
       if (!disposed && !reachable) scheduleRetry();
     }
   }
+  openIamEventStream();
   void refreshAvailability(false);
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
     const onOnline = () => {
@@ -34858,6 +35146,7 @@ ${payload}` : payload;
       scheduleRetry();
     };
     const onFocus = () => {
+      syncRightPaneMirror();
       if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
     };
     window.addEventListener("online", onOnline);
@@ -34883,6 +35172,11 @@ ${payload}` : payload;
   }
   const teardown = () => {
     disposed = true;
+    closeIamEventStream();
+    clearSidebarMirrorSubs();
+    settingsNavListeners.clear();
+    openedTabIdBySession.clear();
+    store.abortInFlightRequests?.();
     activeInputActions = null;
     activeSessionIdFromCapsule = null;
     lastCapsuleSessionId = null;

@@ -381,7 +381,7 @@ test('attachment-store P1 #1: IAM admission fail-closed and abort on signed-out,
     let currentEmail = addr('alice');
     let signedIn = true;
     let disposeIam = null;
-    const listeners = new Map();
+    let pushView = null;
     const iam = {
       getSession: () => (signedIn
         ? {
@@ -393,6 +393,21 @@ test('attachment-store P1 #1: IAM admission fail-closed and abort on signed-out,
         : { status: 'signed-out', signedIn: false }),
       getIdentityProfile: () => ({ email: currentEmail }),
       resolveIdentityProfile: async () => ({ email: currentEmail }),
+      async *watch(signal) {
+        yield { state: signedIn ? 'ready' : 'signed-out', signedIn };
+        while (!signal.aborted) {
+          const next = await new Promise((resolve) => {
+            const onAbort = () => resolve(null);
+            signal.addEventListener('abort', onAbort, { once: true });
+            pushView = (view) => {
+              signal.removeEventListener('abort', onAbort);
+              resolve(view);
+            };
+          });
+          if (signal.aborted || next === null) return;
+          yield next;
+        }
+      },
     };
     const transport = createFakeTransport({ supportsNativeFileActions: true });
     transport.startInteractiveAuth = async () => ({ ok: true, verifiedAt: '2026-12-30T00:00:00.000Z' });
@@ -412,10 +427,6 @@ test('attachment-store P1 #1: IAM admission fail-closed and abort on signed-out,
         if (!deps.every((d) => Object.prototype.hasOwnProperty.call(scope, d))) return;
         const cleanup = cb(scope);
         if (deps.length === 1 && deps[0] === 'iam' && typeof cleanup === 'function') disposeIam = cleanup;
-      },
-      on(ev, cb) {
-        listeners.set(ev, cb);
-        return () => listeners.delete(ev);
       },
       effect() {},
     };
@@ -442,11 +453,11 @@ test('attachment-store P1 #1: IAM admission fail-closed and abort on signed-out,
 
       if (trigger === 'signed-out') {
         signedIn = false;
-        listeners.get('iam/signed-out')?.();
+        pushView?.({ state: 'signed-out', signedIn: false });
       } else if (trigger === 'session-changed') {
         currentSubject = 'emp-2';
         currentEmail = addr('bob');
-        listeners.get('iam/session-changed')?.();
+        pushView?.({ state: 'ready', signedIn: true, principal: 'https://iam.corp.example:emp-2' });
       } else {
         disposeIam?.();
       }

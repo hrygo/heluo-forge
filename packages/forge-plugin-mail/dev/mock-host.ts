@@ -124,8 +124,14 @@ export function installPreviewFetchMock(): void {
     weekdays: number[];
     targetSessionId: string | null;
     updatedAt: string;
-    lastRunAt: string | null;
-    lastRunStatus: string | null;
+    executionActive: boolean;
+    lastDelivery: {
+      scheduledAt: string;
+      deliveredAt: string;
+      messageId: string;
+      targetSessionId: string;
+    } | null;
+    lastDeliveredAt: string | null;
   } | null = {
     id: 'mock_sched_1',
     active: true,
@@ -136,8 +142,9 @@ export function installPreviewFetchMock(): void {
     weekdays: [1, 2, 3, 4, 5],
     targetSessionId: null,
     updatedAt: '2026-12-30T08:00:00.000Z',
-    lastRunAt: null,
-    lastRunStatus: null,
+    executionActive: false,
+    lastDelivery: null,
+    lastDeliveredAt: null,
   };
 
   const folders = [
@@ -1170,20 +1177,34 @@ export function installPreviewFetchMock(): void {
         id: scheduledBriefingTask?.id ?? 'mock_sched_1',
         active: body.active !== false,
         status: body.active === false ? 'paused' : 'active',
+        executionActive: scheduledBriefingTask?.executionActive === true,
         kind: body.kind === 'daily' ? 'daily' : 'weekly',
         time: String(body.time ?? '08:50').slice(0, 5),
         timeZone: String(body.timeZone ?? 'Asia/Shanghai'),
         weekdays: Array.isArray(body.weekdays) ? body.weekdays.map(Number) : [1, 2, 3, 4, 5],
         targetSessionId: null,
         updatedAt: new Date().toISOString(),
-        lastRunAt: scheduledBriefingTask?.lastRunAt ?? null,
-        lastRunStatus: scheduledBriefingTask?.lastRunStatus ?? null,
+        lastDelivery: scheduledBriefingTask?.lastDelivery ?? null,
+        lastDeliveredAt: scheduledBriefingTask?.lastDeliveredAt ?? null,
       };
       return jsonRes({ supported: true, task: scheduledBriefingTask });
     }
     if (method === 'POST' && path === '/briefing/schedule/run') {
       if (!scheduledBriefingTask) return jsonRes({ error: { code: 'NOT_FOUND' } }, 404);
-      scheduledBriefingTask = { ...scheduledBriefingTask, lastRunAt: new Date().toISOString(), lastRunStatus: 'ok' };
+      const now = new Date().toISOString();
+      const lastDelivery = {
+        scheduledAt: now,
+        deliveredAt: now,
+        messageId: 'msg_mock_sched_1',
+        targetSessionId: 'sess_mock_briefing',
+      };
+      scheduledBriefingTask = {
+        ...scheduledBriefingTask,
+        executionActive: true,
+        targetSessionId: 'sess_mock_briefing',
+        lastDelivery,
+        lastDeliveredAt: now,
+      };
       return jsonRes({ ok: true, status: 'triggered', task: scheduledBriefingTask });
     }
     if (method === 'DELETE' && path === '/briefing/schedule') {

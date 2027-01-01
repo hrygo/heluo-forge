@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDangerousAttachmentFileName } from '../domain/attachment-store.mjs';
+import { throwIfAborted } from '../tool-schema-validator.mjs';
 
 export function createFakeTransport(options = {}) {
   const capabilities = {
@@ -142,10 +143,12 @@ export function createFakeTransport(options = {}) {
       return { items, nextCursor, total: all.length };
     },
 
-    async readMessage({ accountId, serverMid }) {
+    async readMessage({ accountId, serverMid, signal }) {
+      throwIfAborted(signal);
       if (!capabilities.available) throw Object.assign(new Error('unavailable'), { code: 'TRANSPORT_UNAVAILABLE' });
       const msg = ensureList(messages, accountId).find((m) => m.serverMid === serverMid);
       if (!msg) return null;
+      throwIfAborted(signal);
       const attachments = Array.isArray(msg.attachments) ? msg.attachments.map((a) => ({ ...a })) : [];
       return {
         ...msg,

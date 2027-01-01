@@ -239,7 +239,7 @@ export async function handleWorkbenchRoutes({
 
   // Briefings & optional host schedule control (F10 / F19)
   if (method === 'GET' && pathname === '/briefing/schedule') {
-    writeJson(res, 200, await getBriefingScheduleState({ schedule: getSchedule?.(), accountId }));
+    writeJson(res, 200, await getBriefingScheduleState({ schedule: getSchedule?.(), db, accountId, clock }));
     return true;
   }
   if (method === 'PUT' && pathname === '/briefing/schedule') {

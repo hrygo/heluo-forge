@@ -609,8 +609,8 @@ export function unifiedSearch(db, {
     priority: effectivePriorities.length === 1 ? effectivePriorities[0] : (operators.priority ?? null),
     priorities: effectivePriorities,
     direction: (direction && VALID_DIRECTIONS.has(direction)) ? direction : (operators.direction ?? null),
-    unreadOnly: typeof unreadOnly === 'boolean' ? unreadOnly : operators.unreadOnly,
-    hasAttachment: hasAttachment === true ? true : (operators.hasAttachment === true ? true : undefined),
+    unreadOnly: typeof unreadOnly === 'boolean' ? unreadOnly : (operators.unreadOnly ?? null),
+    hasAttachment: hasAttachment === true ? true : (operators.hasAttachment === true ? true : null),
     triageState: (triageState && VALID_TRIAGE.has(triageState)) ? triageState : null,
     sender: (typeof sender === 'string' && sender.trim() !== '')
       ? normalizeSearchText(sender).toLowerCase()

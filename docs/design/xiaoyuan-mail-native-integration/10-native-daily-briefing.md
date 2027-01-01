@@ -104,7 +104,7 @@
 
 1. **晨报工作台抽屉（`src/ui/BriefingDrawer.tsx`）**：支持手动生成增量晨报、按日期与 `batch_seq` 切换历史快照（查阅历史时显式提示归档快照，不伪装「今日最新」）、展示倒金字塔信号头、P2 风险提级、行动清单、按 `P0`/`P1`/`P2` 优先级分组与跨邮件线索关联（经 `normalizeBriefingGroups` / `normalizeBriefingConnections` 归一化，纯文本节点安全渲染并支持原邮件跳转，`#1430`）以及未结外发承诺，并支持一键转入待办或查看原信。
 2. **读信页内嵌「晨报研判」卡（`src/ui/Reader.tsx`）**：打开已纳入晨报分析的 `clean` 邮件时展示只读研判卡（`level`、核心要点、风险提示、证据缺口、截止日与「查看完整晨报」跳转），仅读取本地持久化结果，不触发模型调用。
-3. **定时设置面板（待落地实现）**：`ctx.schedule` 本机参考验证与可复跑脚本（`#1429`）已入库，`#1408` SQLite v8 已合入 `main`；定时实现待 `040J-Q1` 锁定 `0.4.0-rc.2` 基线回归与 `040J-Q2` 配额确认后增量落地，未实现前不在 UI 暴露不可用的定时开关。
+3. **定时设置面板（已离线实现，实机配额待确认）**：`BriefingScheduleCard.tsx` 与 `src/domain/briefing-schedule.mjs` 已基于 `ctx.schedule` 真实语义实现（持久化 `mail_daily_schedule.schedule_id` 至 SQLite v12、分页枚举与标题+只读提示词双匹配迁移、读取 `lastDelivery`/`history.records` 与 `executionActive`，并将“已投递至会话”与“模型执行完成”严格区分）；当宿主未注入 `ctx.schedule` 时诚实降级并隐藏假保存按钮。`040J-Q1` 真实桌面宿主联调与 `040J-Q2` 配额确认仍保持未决。
 
 ## 5. Host API 与 SQLite 增量表
 
@@ -117,8 +117,10 @@
 | `POST /briefings/run` | 已实现 | `{ mode?: "incremental\|window", sinceHours? }` → 持久化晨报完整视图 | 单写事务幂等分配同日 `batch_seq`；写 `briefing.run` 零正文审计 |
 | `GET /briefings/:runId` | 已实现 | → 完整持久化晨报视图 | 仅限当前 `account_id`，不存在返 `404` |
 | `GET /messages/:id/briefing-insight` | 已实现 | → `{ available, runId?, reportDate?, batchSeq?, level?, hasRisk?, hasGap?, summary?, risk?, evidenceGaps?, deadlines? }` | 仅限 `clean` 邮件；纯本地只读 |
-| `GET /briefings/schedule` | 待实现 | → `{ enabled, cadence, timeOfDay, timezone, notifyChat, lastRunAt?, nextRunAt? }` | 待 `040J-Q1` 锁定 `0.4.0-rc.2` 基线回归与 `040J-Q2` 配额确认后开放 |
-| `PUT /briefings/schedule` | 待实现 | `{ enabled, cadence, timeOfDay, timezone, notifyChat }` → 更新后计划快照 | 同上 |
+| `GET /briefing/schedule` | 已实现（离线与隔离宿主已验） | → `{ supported, task: { id, active, status, executionActive, kind, time, timeZone, weekdays, targetSessionId, updatedAt, lastDelivery, lastDeliveredAt } \| null }` | `ctx.schedule` 缺失返回 `{ supported: false, task: null }`；按 SQLite `mail_daily_schedule.schedule_id` 精确读取 |
+| `PUT /briefing/schedule` | 已实现（离线与隔离宿主已验） | `{ kind, time, weekdays?, active, timeZone? }` → 更新后计划快照 | 只读提示词、`target: { kind: 'new_once' }`、创建后持久化 `schedule_id`；`schedule_conflict` 映射 `STALE_REVISION` |
+| `POST /briefing/schedule/run` | 已实现（离线与隔离宿主已验） | `{}` → `{ ok, id, runAt }` | 仅触发已核实归属的 `schedule_id`；写 `briefing.schedule.run` 零正文审计 |
+| `DELETE /briefing/schedule` | 已实现（离线与隔离宿主已验） | `{}` → `{ supported, deleted }` | 仅删除已核实归属的 `schedule_id` 并清理本地映射行；写 `briefing.schedule.delete` 零正文审计 |
 
 ### 5.2 SQLite Stage 2 增量表（`STRICT`，追加至统一业务库）
 
@@ -156,7 +158,7 @@ CREATE TABLE mail_daily_report_email (
   FOREIGN KEY(account_id, message_id) REFERENCES mail_message(account_id, message_id) ON DELETE RESTRICT
 ) STRICT;
 
--- 预留（待 040J-Q1 锁定 0.4.0-rc.2 基线回归与 040J-Q2 配额确认后建表启用）
+-- 已于 SQLite v12 建表启用（仅持久化已核实归属的宿主 schedule_id，不复制宿主任务内容作为真源）
 CREATE TABLE mail_daily_schedule (
   account_id TEXT PRIMARY KEY REFERENCES account_binding(account_id) ON DELETE RESTRICT,
   enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0, 1)),

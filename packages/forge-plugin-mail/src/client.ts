@@ -8,6 +8,7 @@ import {
 } from '@heluo/forge-ui/runtime';
 import fuiTokensCss from '@heluo/forge-ui/tokens.css';
 import fuiPatternsCss from '@heluo/forge-ui/patterns.css';
+import MAIL_TOOL_NAMES_RAW from './shared/tool-names.json' with { type: 'json' };
 import { App } from './ui/App.tsx';
 import { AttachmentLightbox } from './ui/AttachmentLightbox.tsx';
 import { BriefingDrawer } from './ui/BriefingDrawer.tsx';
@@ -125,7 +126,7 @@ export const MAIL_LOCALE_DICT = {
     'dock.removeLinked': 'Remove linked message',
   },
 };
-export const MAIL_TOOL_NAMES = [
+export const MAIL_TOOL_NAMES = MAIL_TOOL_NAMES_RAW as unknown as readonly [
   'forge_mail_status',
   'forge_mail_today',
   'forge_mail_search',
@@ -133,7 +134,7 @@ export const MAIL_TOOL_NAMES = [
   'forge_mail_briefing',
   'forge_mail_todos',
   'forge_mail_knowledge',
-] as const;
+];
 export const STYLE_PLUGIN_CSS = '@heluo/forge-plugin-mail/client.css';
 const API_PREFIX = '/mail/v1';
 const REACHABILITY_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
@@ -233,9 +234,24 @@ export function createMailStore(
   let bootstrapInFlight: Promise<BootstrapSnapshot | null> | null = null;
   let bootstrapSeq = 0;
   let inputDockMountCount = 0;
+  const activeFetchControllers = new Set<AbortController>();
+
+  function abortInFlightRequests() {
+    bootstrapSeq += 1;
+    bootstrapInFlight = null;
+    for (const controller of [...activeFetchControllers]) {
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort errors.
+      }
+    }
+    activeFetchControllers.clear();
+  }
 
   function applyApiErrorState(code: string, details?: Record<string, unknown>) {
     if (code === 'IAM_DENIED') {
+      abortInFlightRequests();
       fallbackHandoffStore.clear();
       purgeMailBrowserStorage(null);
       emit({
@@ -404,16 +420,32 @@ export function createMailStore(
     }
     let response: Response;
     let text: string;
+    const reqController = typeof AbortController === 'function' ? new AbortController() : null;
+    const callerSignal = init.signal ?? null;
+    const onCallerAbort = () => {
+      try { reqController?.abort(callerSignal?.reason); } catch { /* ignore */ }
+    };
+    if (reqController) {
+      activeFetchControllers.add(reqController);
+      if (callerSignal?.aborted) onCallerAbort();
+      else callerSignal?.addEventListener?.('abort', onCallerAbort, { once: true });
+    }
     try {
       response = await fetch(`${apiBase}${path}`, {
         ...init,
         method,
         headers,
         credentials: 'same-origin',
+        ...(reqController ? { signal: reqController.signal } : {}),
       });
       text = await response.text();
     } catch {
-      return { ok: false, status: 0, code: 'TRANSPORT_UNAVAILABLE' };
+      return { ok: false, status: 0, code: reqController?.signal.aborted ? 'ABORTED' : 'TRANSPORT_UNAVAILABLE' };
+    } finally {
+      if (reqController) {
+        activeFetchControllers.delete(reqController);
+        callerSignal?.removeEventListener?.('abort', onCallerAbort);
+      }
     }
     let parsed: Record<string, unknown> = {};
     if (text) {
@@ -630,6 +662,12 @@ export function createMailStore(
       const next = Boolean(open);
       if (Boolean(snapshot.quickOverlayOpen) === next) return;
       emit({ quickOverlayOpen: next });
+    },
+    abortInFlightRequests,
+    handleIamStateChange(next) {
+      if (!next?.signedIn) {
+        applyApiErrorState('IAM_DENIED');
+      }
     },
     requestNavigation(nav: MailPendingNavigation) {
       emit({ pendingNavigation: nav ?? null });
@@ -905,16 +943,24 @@ export function createMailStore(
         body = file.data;
       }
       let response: Response;
+      const reqController = typeof AbortController === 'function' ? new AbortController() : null;
+      if (reqController) activeFetchControllers.add(reqController);
       try {
         response = await fetch(`${API_PREFIX}${path}`, {
           method: 'POST',
           headers,
           body,
           credentials: 'same-origin',
+          ...(reqController ? { signal: reqController.signal } : {}),
         });
       } catch {
+        if (reqController?.signal.aborted) {
+          return { ok: false, status: 0, code: 'ABORTED' };
+        }
         emit({ offline: true });
         return { ok: false, status: 0, code: 'TRANSPORT_UNAVAILABLE' };
+      } finally {
+        if (reqController) activeFetchControllers.delete(reqController);
       }
       let parsed: unknown = null;
       try {
@@ -951,8 +997,7 @@ interface SlotService {
 }
 
 interface SettingsNavigationService {
-  openSection?: (sectionId: string) => void;
-  selectSection?: (sectionId: string) => void;
+  open?: (target: { readonly section: string }) => void;
 }
 
 interface SlotContext {
@@ -975,28 +1020,41 @@ interface AvailabilitySnapshot {
   reason?: string;
 }
 
-function settingsOpenerFor(ctx: SlotContext): ((sectionId: string) => void) | null {
-  let service: unknown = null;
-  try {
-    service = typeof ctx.get === 'function' ? ctx.get('settings') : null;
-  } catch {
-    // Optional host service is not available through the strict context proxy.
-  }
+function settingsOpenerForService(service: unknown): ((sectionId: string) => void) | null {
   if (!service || typeof service !== 'object') return null;
   const candidate = service as SettingsNavigationService;
-  const fn = typeof candidate.openSection === 'function'
-    ? candidate.openSection
-    : typeof candidate.selectSection === 'function'
-      ? candidate.selectSection
-      : null;
-  if (!fn) return null;
+  if (typeof candidate.open !== 'function') return null;
+  const openFn = candidate.open;
   return (sectionId: string) => {
     try {
-      fn.call(service, sectionId);
+      openFn.call(service, { section: sectionId });
     } catch {
       // The topbar fallback stays hidden when the host refuses navigation.
     }
   };
+}
+
+function readOptionalService(ctx: SlotContext, name: string): unknown {
+  try {
+    return typeof ctx.get === 'function' ? ctx.get(name) : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractIamPrincipalKey(view: Record<string, unknown>): string | null {
+  if (typeof view.principal === 'string' && view.principal.trim()) return view.principal.trim();
+  if (view.principal && typeof view.principal === 'object') {
+    const p = view.principal as { issuer?: unknown; subject?: unknown };
+    if (typeof p.issuer === 'string' && typeof p.subject === 'string' && p.issuer && p.subject) {
+      return `${p.issuer}:${p.subject}`;
+    }
+  }
+  if (typeof view.sessionBinding === 'string' && view.sessionBinding.trim()) return view.sessionBinding.trim();
+  const ident = view.identity as { email?: unknown; workNo?: unknown } | null | undefined;
+  if (typeof ident?.email === 'string' && ident.email.trim()) return ident.email.trim().toLowerCase();
+  if (typeof ident?.workNo === 'string' && ident.workNo.trim()) return ident.workNo.trim();
+  return null;
 }
 
 export function apply(ctx: SlotContext): void {
@@ -1026,11 +1084,24 @@ export function apply(ctx: SlotContext): void {
     binding?: (sid: string) => { ctx?: unknown } | null | undefined;
   } | null = null;
   let sidebarRightRef: {
-    mounted?: { getSnapshot?: () => string | null };
-    openTab?: (kind: string, options?: unknown) => unknown;
-    closeTab?: (kind: string) => unknown;
-    toggleTab?: (kind: string, options?: unknown) => unknown;
+    mounted?: { getSnapshot?: () => string | undefined | null; subscribe?: (cb: () => void) => (() => void) | void };
+    openTabs?: { getSnapshot?: () => unknown; subscribe?: (cb: () => void) => (() => void) | void };
+    openTab?: (kind: string, options?: Record<string, unknown>) => void;
+    openTabIn?: (sessionId: string, kind: string, options?: Record<string, unknown>) => string | undefined;
+    isExpanded?: () => boolean;
+    toggleExpanded?: () => void;
+    active?: () => { id?: string; kind?: string } | undefined;
+    hide?: (tabId: string) => void;
   } | null = null;
+  const openedTabIdBySession = new Map<string, string>();
+  let settingsNavigationRef: unknown = readOptionalService(ctx, 'settingsNavigation');
+  const settingsNavListeners = new Set<() => void>();
+  const notifySettingsNav = () => {
+    for (const listener of settingsNavListeners) listener();
+  };
+  const getSettingsOpener = (): ((sectionId: string) => void) | null => (
+    settingsOpenerForService(settingsNavigationRef)
+  );
   let workspacesRef: {
     activeWorkspaceId?: string | null;
     getActiveWorkspaceId?: () => string | null;
@@ -1205,13 +1276,51 @@ export function apply(ctx: SlotContext): void {
     return 'unavailable';
   };
 
+  const normHostSid = (sid: string | null | undefined): string | null => (
+    typeof sid === 'string' && sid.trim() ? sid.trim() : null
+  );
+
+  const syncRightPaneMirror = (fallbackSid?: string | null): boolean | null => {
+    if (!sidebarRightRef) return null;
+    if (typeof sidebarRightRef.isExpanded !== 'function' || typeof sidebarRightRef.active !== 'function') {
+      return null;
+    }
+    try {
+      const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+      const targetSid = onScreenSid ?? normHostSid(fallbackSid);
+      const activeRec = sidebarRightRef.active();
+      const actualOpen = sidebarRightRef.isExpanded() === true && activeRec?.kind === MAIN_PANEL_KEY;
+      if (targetSid && activeRec?.kind === MAIN_PANEL_KEY && typeof activeRec.id === 'string' && activeRec.id) {
+        openedTabIdBySession.set(targetSid, activeRec.id);
+      }
+      store.setRightPaneOpen?.(actualOpen, targetSid);
+      return actualOpen;
+    } catch {
+      return null;
+    }
+  };
+
   const openRightPaneHook = (_target?: unknown, sessionId?: string | null): boolean => {
-    if (!sidebarRightTabRegistered || !sidebarRightRef || typeof sidebarRightRef.openTab !== 'function') {
+    if (!sidebarRightTabRegistered || !sidebarRightRef) {
       return false;
     }
     try {
+      const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+      const reqSid = normHostSid(sessionId);
+      if (reqSid && reqSid !== onScreenSid) {
+        if (typeof sidebarRightRef.openTabIn !== 'function') return false;
+        const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
+        if (typeof tabId !== 'string' || !tabId) return false;
+        openedTabIdBySession.set(reqSid, tabId);
+        store.setRightPaneOpen?.(true, reqSid);
+        return true;
+      }
+      if (typeof sidebarRightRef.openTab !== 'function') return false;
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
-      store.setRightPaneOpen?.(true, sessionId);
+      const synced = syncRightPaneMirror(reqSid ?? onScreenSid);
+      if (synced === null) {
+        store.setRightPaneOpen?.(true, reqSid ?? onScreenSid);
+      }
       return true;
     } catch {
       return false;
@@ -1221,18 +1330,35 @@ export function apply(ctx: SlotContext): void {
   const toggleRightPaneHook = (sessionId?: string | null): boolean => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) return false;
     try {
-      const currentlyOpen = selectRightPaneOpen(store.getSnapshot(), sessionId);
-      if (typeof sidebarRightRef.toggleTab === 'function') {
-        sidebarRightRef.toggleTab(MAIN_PANEL_KEY);
-        store.setRightPaneOpen?.(!currentlyOpen, sessionId);
-        return true;
+      const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+      const reqSid = normHostSid(sessionId);
+      if (reqSid && reqSid !== onScreenSid) {
+        const knownTabId = openedTabIdBySession.get(reqSid);
+        if (selectRightPaneOpen(store.getSnapshot(), reqSid) && knownTabId && typeof sidebarRightRef.hide === 'function') {
+          sidebarRightRef.hide(knownTabId);
+          store.setRightPaneOpen?.(false, reqSid);
+          return true;
+        }
+        return openRightPaneHook(undefined, reqSid);
       }
-      if (currentlyOpen && typeof sidebarRightRef.closeTab === 'function') {
-        sidebarRightRef.closeTab(MAIN_PANEL_KEY);
-        store.setRightPaneOpen?.(false, sessionId);
-        return true;
+      const expanded = typeof sidebarRightRef.isExpanded === 'function' ? sidebarRightRef.isExpanded() === true : null;
+      const activeRec = typeof sidebarRightRef.active === 'function' ? sidebarRightRef.active() : undefined;
+      if (expanded === true && activeRec?.kind === MAIN_PANEL_KEY) {
+        if (typeof sidebarRightRef.toggleExpanded === 'function') {
+          sidebarRightRef.toggleExpanded();
+          const synced = syncRightPaneMirror(onScreenSid);
+          if (synced === null) store.setRightPaneOpen?.(false, onScreenSid);
+          return true;
+        }
+        if (typeof activeRec.id === 'string' && activeRec.id && typeof sidebarRightRef.hide === 'function') {
+          sidebarRightRef.hide(activeRec.id);
+          const synced = syncRightPaneMirror(onScreenSid);
+          if (synced === null) store.setRightPaneOpen?.(false, onScreenSid);
+          return true;
+        }
+        return false;
       }
-      return openRightPaneHook(undefined, sessionId);
+      return openRightPaneHook(undefined, reqSid);
     } catch {
       return false;
     }
@@ -1577,18 +1703,129 @@ export function apply(ctx: SlotContext): void {
     currentChatTurnTailReady = ready;
     for (const fn of chatReadyListeners) fn();
   };
-  const openSettings = settingsOpenerFor(ctx);
   const cleanupListeners: Array<() => void> = [
     store.subscribe(() => {
       if (store.getSnapshot().iamDenied) {
         activeInputActions = null;
         activeSessionIdFromCapsule = null;
         lastCapsuleSessionId = null;
+        openedTabIdBySession.clear();
         sessionHandoffStore.clear();
         turnMetaById.clear();
       }
     }),
   ];
+  const IAM_SSE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
+  let iamEventSource: EventSource | null = null;
+  let iamSseTimer: ReturnType<typeof setTimeout> | null = null;
+  let iamSseFailures = 0;
+  let lastIamSignedIn: boolean | null = null;
+  let lastIamPrincipalKey: string | null = null;
+  let sidebarMirrorUnsubscribes: Array<() => void> = [];
+
+  const clearSidebarMirrorSubs = () => {
+    for (const unsub of sidebarMirrorUnsubscribes.splice(0)) {
+      try { unsub(); } catch { /* ignore */ }
+    }
+  };
+
+  const bindSidebarMirrorSubs = (rightSvc: typeof sidebarRightRef) => {
+    clearSidebarMirrorSubs();
+    if (!rightSvc) return;
+    if (typeof rightSvc.mounted?.subscribe === 'function') {
+      const unsub = rightSvc.mounted.subscribe(() => { syncRightPaneMirror(); });
+      if (typeof unsub === 'function') sidebarMirrorUnsubscribes.push(unsub);
+    }
+    if (typeof rightSvc.openTabs?.subscribe === 'function') {
+      const unsub = rightSvc.openTabs.subscribe(() => { syncRightPaneMirror(); });
+      if (typeof unsub === 'function') sidebarMirrorUnsubscribes.push(unsub);
+    }
+    syncRightPaneMirror();
+  };
+
+  const closeIamEventStream = () => {
+    if (iamSseTimer !== null) {
+      clearTimeout(iamSseTimer);
+      iamSseTimer = null;
+    }
+    if (iamEventSource) {
+      const closing = iamEventSource;
+      iamEventSource = null;
+      try { closing.close(); } catch { /* already closed */ }
+    }
+  };
+
+  const openIamEventStream = () => {
+    if (disposed || typeof window === 'undefined' || typeof window.EventSource !== 'function') return;
+    if (iamEventSource) return;
+    let source: EventSource;
+    try {
+      source = new window.EventSource('/api/forge-iam/events');
+    } catch {
+      return;
+    }
+    iamEventSource = source;
+    source.onmessage = (event) => {
+      if (disposed || iamEventSource !== source) return;
+      let view: Record<string, unknown> | null = null;
+      try {
+        const parsed = JSON.parse(String(event.data ?? ''));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          view = parsed as Record<string, unknown>;
+        }
+      } catch {
+        return;
+      }
+      if (!view) return;
+      iamSseFailures = 0;
+      const isReady = view.signedIn === true && view.state === 'ready';
+      const principalKey = isReady ? extractIamPrincipalKey(view) : null;
+      if (!isReady) {
+        const shouldClean = lastIamSignedIn === true || lastIamPrincipalKey !== null || !store.getSnapshot().iamDenied;
+        lastIamSignedIn = false;
+        lastIamPrincipalKey = null;
+        if (shouldClean) {
+          clearBgSync();
+          clearToolRefresh();
+          store.handleIamStateChange?.({ signedIn: false, principalKey: null });
+        }
+        return;
+      }
+      const switchedPrincipal = lastIamPrincipalKey !== null && principalKey !== null && principalKey !== lastIamPrincipalKey;
+      const recoveredFromSignedOut = lastIamSignedIn === false;
+      lastIamSignedIn = true;
+      lastIamPrincipalKey = principalKey;
+      if (switchedPrincipal) {
+        clearBgSync();
+        clearToolRefresh();
+        store.handleIamStateChange?.({ signedIn: false, principalKey: null });
+        if (mounted && !store.getSnapshot().offline) {
+          void store.refreshBootstrap({ force: true });
+          scheduleBgSync();
+        }
+      } else if (recoveredFromSignedOut) {
+        if (mounted && !store.getSnapshot().offline) {
+          void store.refreshBootstrap({ force: true });
+          scheduleBgSync();
+        } else if (!mounted) {
+          void refreshAvailability(true);
+        }
+      }
+    };
+    source.onerror = () => {
+      if (iamEventSource !== source) return;
+      try { source.close(); } catch { /* ignore */ }
+      iamEventSource = null;
+      if (disposed) return;
+      if (iamSseFailures >= IAM_SSE_RETRY_DELAYS_MS.length) return;
+      const delay = IAM_SSE_RETRY_DELAYS_MS[iamSseFailures];
+      iamSseFailures += 1;
+      iamSseTimer = setTimeout(() => {
+        iamSseTimer = null;
+        openIamEventStream();
+      }, delay);
+    };
+  };
   try {
     const disposeLocale = ctx.locale?.register?.(MAIL_LOCALE_NS, MAIL_LOCALE_DICT);
     if (typeof disposeLocale === 'function') cleanupListeners.push(disposeLocale);
@@ -1843,6 +2080,22 @@ export function apply(ctx: SlotContext): void {
       // Optional layout service missing: keep graceful fallback.
     }
     try {
+      const disposeSettingsNav = ctx.inject(['settingsNavigation'], (scope) => {
+        const svc = (scope as unknown as { settingsNavigation?: unknown })?.settingsNavigation ?? null;
+        settingsNavigationRef = svc;
+        notifySettingsNav();
+        return () => {
+          if (settingsNavigationRef === svc) {
+            settingsNavigationRef = null;
+            notifySettingsNav();
+          }
+        };
+      });
+      if (typeof disposeSettingsNav === 'function') cleanupListeners.push(disposeSettingsNav as () => void);
+    } catch {
+      // Optional settingsNavigation service unavailable.
+    }
+    try {
       const disposeSidebarRightTabs = ctx.inject(['sidebarRight', 'sidebarRightTabs'], (scope) => {
         const s = scope as unknown as {
           sidebarRight?: typeof sidebarRightRef;
@@ -1852,7 +2105,10 @@ export function apply(ctx: SlotContext): void {
         const rightSvc = s?.sidebarRight ?? null;
         const tabsSvc = s?.sidebarRightTabs ?? null;
         const scopeSlots = s?.slots ?? null;
-        if (rightSvc) sidebarRightRef = rightSvc;
+        if (rightSvc) {
+          sidebarRightRef = rightSvc;
+          bindSidebarMirrorSubs(rightSvc);
+        }
         sidebarRightTabsRef = tabsSvc;
         sidebarRightScopeSlots = scopeSlots;
         if (mounted) mountRightPaneTab();
@@ -1860,7 +2116,10 @@ export function apply(ctx: SlotContext): void {
           unmountRightPaneTab();
           if (sidebarRightTabsRef === tabsSvc) sidebarRightTabsRef = null;
           if (sidebarRightScopeSlots === scopeSlots) sidebarRightScopeSlots = null;
-          if (sidebarRightRef === rightSvc) sidebarRightRef = null;
+          if (sidebarRightRef === rightSvc) {
+            clearSidebarMirrorSubs();
+            sidebarRightRef = null;
+          }
         };
       });
       if (typeof disposeSidebarRightTabs === 'function') cleanupListeners.push(disposeSidebarRightTabs as () => void);
@@ -1870,10 +2129,16 @@ export function apply(ctx: SlotContext): void {
     try {
       const disposeSidebarRight = ctx.inject(['sidebarRight'], (scope) => {
         const s = scope as unknown as { sidebarRight?: typeof sidebarRightRef };
-        if (!sidebarRightRef) sidebarRightRef = s?.sidebarRight ?? null;
         const owned = s?.sidebarRight ?? null;
+        if (!sidebarRightRef && owned) {
+          sidebarRightRef = owned;
+          bindSidebarMirrorSubs(owned);
+        }
         return () => {
-          if (sidebarRightRef === owned) sidebarRightRef = null;
+          if (sidebarRightRef === owned) {
+            clearSidebarMirrorSubs();
+            sidebarRightRef = null;
+          }
         };
       });
       if (typeof disposeSidebarRight === 'function') cleanupListeners.push(disposeSidebarRight as () => void);
@@ -2142,6 +2407,21 @@ export function apply(ctx: SlotContext): void {
     const active = typeof props?.usePanelInfo === 'function'
       ? activePanelId === MAIN_PANEL_KEY
       : true;
+    const [settingsOpener, setSettingsOpener] = React.useState<(() => void) | undefined>(() => {
+      const opener = getSettingsOpener();
+      return opener ? () => opener(MAIN_PANEL_KEY) : undefined;
+    });
+    React.useEffect(() => {
+      const update = () => {
+        const opener = getSettingsOpener();
+        setSettingsOpener(() => (opener ? () => opener(MAIN_PANEL_KEY) : undefined));
+      };
+      settingsNavListeners.add(update);
+      update();
+      return () => {
+        settingsNavListeners.delete(update);
+      };
+    }, []);
     React.useEffect(() => {
       currentActivePanelId = active ? MAIN_PANEL_KEY : activePanelId;
       return () => {
@@ -2154,7 +2434,7 @@ export function apply(ctx: SlotContext): void {
       React.createElement(App, {
         store,
         panelActive: active,
-        onOpenSettings: openSettings ? () => openSettings(MAIN_PANEL_KEY) : undefined,
+        onOpenSettings: settingsOpener,
         useContextMenu: props?.useContextMenu,
       }),
     );
@@ -2511,6 +2791,7 @@ export function apply(ctx: SlotContext): void {
   }
 
   // Fail-closed: zero UI slots or styles until webmail reachability is confirmed.
+  openIamEventStream();
   void refreshAvailability(false);
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -2525,6 +2806,7 @@ export function apply(ctx: SlotContext): void {
       scheduleRetry();
     };
     const onFocus = () => {
+      syncRightPaneMirror();
       if (mounted && !store.getSnapshot().offline) void store.refreshBootstrap();
     };
     window.addEventListener('online', onOnline);
@@ -2551,6 +2833,11 @@ export function apply(ctx: SlotContext): void {
 
   const teardown = () => {
     disposed = true;
+    closeIamEventStream();
+    clearSidebarMirrorSubs();
+    settingsNavListeners.clear();
+    openedTabIdBySession.clear();
+    store.abortInFlightRequests?.();
     activeInputActions = null;
     activeSessionIdFromCapsule = null;
     lastCapsuleSessionId = null;

@@ -62,7 +62,6 @@ export async function buildPlugin(output = join(packageRoot, 'lib'), root = pack
     entry: join(source, 'client.ts'),
     outfile: clientOut,
     jsxRuntimePath: true,
-    externals: ['@deepseek-ai/dsh-client-ui-primitives'],
     esbuild: { build },
     ts,
   });

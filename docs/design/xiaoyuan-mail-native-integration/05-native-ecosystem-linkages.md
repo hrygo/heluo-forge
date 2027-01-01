@@ -73,7 +73,7 @@ Host 经独立 `ctx.inject(['giteeAdapter'], ...)` 可选绑定公开服务，`P
 
 ### 3.4 IAM 准入与发件人域名范围提示
 
-- **逐动作 IAM 校验**：所有实体提取、联动查询与交接入口均实时校验当前员工 IAM；状态 SSE 仅作展示引导，不作为权限放行依据。IAM 失效时立即清空客户端缓存的输入面与会话引用。
+- **逐动作 IAM 校验与实时清理**：所有实体提取、联动查询与交接入口均实时校验当前员工 IAM，不依赖客户端状态作权限放行。Host 侧通过 `ctx.inject(['iam'])` 订阅 `iam.watch(controller.signal)` 异步视图流（卸载或插件释放时 `abort()`），在登出、未就绪或主体/账号变化时调用 `authController.reset('initial')` 停止 keepalive、中止后台任务并重置 transport；Client 侧当前通过同源只读 `EventSource('/api/forge-iam/events')` 消费与 IAM 客户端一致的视图帧（断流执行有界重连，连续失败或端点 `404` 时优雅回退至既有轮询与 `401`/`403` `IAM_DENIED` 清理），在登出或切换主体时立即清空内存快照、浏览器暂存、快捷浮窗与输入面并中止在途请求。`/api/forge-iam/events` 的跨插件稳定契约与后续客户端共享订阅服务仍待 IAM 团队确认（`Q1`）。
 - **本地域名范围提示（`resolveInternalDomains` + `classifySenderDomain`）**：作为全插件单一真源，合并随员工包下发的 `plugin.mail.emailDomain`、当前绑定账号邮箱域及用户本地 `internalDomains`，与规范化 `From` 域名做精确域或 `.suffix` 子域比对：
   - `scope: 'internal'` → `label: '企业内部'`（阅读区联系人头静默展示，不打扰用户）
   - `scope: 'external'` → `label: '外部邮件'`（展示外部邮件提示徽标）

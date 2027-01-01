@@ -87,7 +87,7 @@ function hasIdentityEmailSource(profile) {
 }
 
 /**
- * Synchronous live IAM account resolver for keepalive and `iam/session-changed`.
+ * Synchronous live IAM account resolver for keepalive and `iam.watch`.
  * Returns `null` whenever IAM session is absent/expired, mail config is missing,
  * or neither a valid `email` nor a valid `workNo` is available.
  */

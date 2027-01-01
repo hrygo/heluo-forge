@@ -125,18 +125,26 @@ export interface QuickSummarySnapshot {
   items: QuickSummaryItem[];
 }
 
+export interface ScheduleDeliveryReceipt {
+  scheduledAt: string;
+  deliveredAt: string;
+  messageId: string;
+  targetSessionId: string;
+}
+
 export interface BriefingScheduleTask {
   id: string;
   active: boolean;
-  status: string;
+  status: 'active' | 'paused' | 'ended' | string;
+  executionActive: boolean;
   kind: 'weekly' | 'daily';
   time: string;
   timeZone: string;
   weekdays: number[];
   targetSessionId: string | null;
   updatedAt: string | null;
-  lastRunAt: string | null;
-  lastRunStatus: string | null;
+  lastDelivery: ScheduleDeliveryReceipt | null;
+  lastDeliveredAt: string | null;
 }
 
 export interface BriefingScheduleSnapshot {
@@ -819,6 +827,8 @@ export interface MailSharedStore {
     relayBanner?: RelayBannerSnapshot | null;
   }): void;
   setQuickOverlayOpen?(open: boolean): void;
+  abortInFlightRequests?(): void;
+  handleIamStateChange?(next: { signedIn: boolean; principalKey: string | null }): void;
   requestNavigation?(nav: MailPendingNavigation): void;
   consumeNavigation?(): MailPendingNavigation | null;
   openMailPanel?(): boolean;

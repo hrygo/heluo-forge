@@ -20,6 +20,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { extractPlainTextFromHtml } from '../domain/html-sanitizer.mjs';
+import { createAbortError, isAbortError, throwIfAborted } from '../tool-schema-validator.mjs';
 import { PING_PAYLOAD } from './keepalive.mjs';
 
 export const COREMAIL_CHANNEL = 'heluo-coremail-auth';
@@ -886,7 +887,9 @@ export function createHostCoremailTransport({
     contentType = 'application/json',
     body = '{}',
     session,
+    signal = null,
   }) {
+    throwIfAborted(signal);
     if (!session?.sid || !session?.cookieString) {
       return { status: 'api-rejected', code: 'SESSION_EXPIRED' };
     }
@@ -902,6 +905,17 @@ export function createHostCoremailTransport({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     timer.unref?.();
+    const onCallerAbort = () => {
+      try { controller.abort(signal?.reason); } catch { /* ignore */ }
+    };
+    if (signal) {
+      if (signal.aborted) {
+        clearTimeout(timer);
+        releaseSlot();
+        throw createAbortError(signal.reason);
+      }
+      signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
     try {
       const response = await fetchImpl(targetUrl, {
         method: 'POST',
@@ -959,11 +973,15 @@ export function createHostCoremailTransport({
       }
       return classifyJsonBody(data);
     } catch (error) {
-      // P5: Keep programming defects visible; map only network/timeout/IPC transport failures.
+      // P5: Keep programming defects visible; propagate caller aborts; map only transport failures.
+      if (signal?.aborted || isAbortError(error)) {
+        throw createAbortError(signal?.reason ?? error);
+      }
       if (error instanceof TypeError || error instanceof ReferenceError) throw error;
       if (error?.code === 'AUTH_ORIGIN_MISMATCH') throw error;
       return { status: 'request-error' };
     } finally {
+      signal?.removeEventListener?.('abort', onCallerAbort);
       clearTimeout(timer);
       releaseSlot();
     }
@@ -1167,7 +1185,9 @@ export function createHostCoremailTransport({
     runAttempt,
     needsCanonicalPing = false,
     onAliveAfterSuspect = null,
+    signal = null,
   }) {
+    throwIfAborted(signal);
     const epoch = sessionEpoch;
     let activeSession = resolveBoundSession(scope);
     if (!activeSession) {
@@ -1261,6 +1281,7 @@ export function createHostCoremailTransport({
     }
 
     const renewed = await renewSilentSingleFlight(activeSession.accountHash, activeSession.canonicalEmail);
+    throwIfAborted(signal);
     assertSameEpoch();
     if (!renewed.ok) {
       // A racing interactive login may have replaced the expired sid while silent renewal aborted/failed.
@@ -1296,13 +1317,15 @@ export function createHostCoremailTransport({
     return confirmOrHandleSuspect(replaySession, replay, { clearOnRejected: true });
   }
 
-  async function readIdempotentRequest(requestSpec, scope = {}) {
+  async function readIdempotentRequest(requestSpec, scope = {}, { signal = null } = {}) {
+    throwIfAborted(signal);
     const isNonJsonEndpoint = requestSpec.path !== '/coremail/s/json';
     return runWithSessionRecovery({
       scope,
+      signal,
       needsCanonicalPing: isNonJsonEndpoint,
       runAttempt: async (session) => {
-        const res = await rawCoremailRequest({ ...requestSpec, session });
+        const res = await rawCoremailRequest({ ...requestSpec, session, signal });
         if (res.status === 'alive') return { status: 'ok', value: res.data };
         if (res.status === 'not-found') return { status: 'not-found' };
         if (res.status === 'api-rejected') return { status: 'suspect-auth' };
@@ -1505,7 +1528,8 @@ export function createHostCoremailTransport({
       return { items, nextCursor, total };
     },
 
-    async readMessage({ accountId, serverMid } = {}) {
+    async readMessage({ accountId, serverMid, signal = null } = {}) {
+      throwIfAborted(signal);
       const normalizedMid = serverMid === null || serverMid === undefined ? '' : String(serverMid).trim();
       if (!normalizedMid) {
         throw Object.assign(new Error('invalid serverMid'), { code: 'INVALID_INPUT' });
@@ -1519,7 +1543,7 @@ export function createHostCoremailTransport({
           mode: 'html',
           showImages: 'true',
         }).toString(),
-      }, { accountId });
+      }, { accountId }, { signal });
       const payload = data?.var;
       if (!payload || typeof payload !== 'object') return null;
       if (payload.mail && typeof payload.mail === 'object') {

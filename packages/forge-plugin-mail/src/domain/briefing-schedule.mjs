@@ -20,6 +20,8 @@ const DEFAULT_WEEKDAYS = Object.freeze([1, 2, 3, 4, 5]);
 const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/u;
 const REQUIRED_METHODS = ['create', 'list', 'view', 'edit', 'run'];
+const LIST_PAGE_LIMIT = 100;
+const LIST_MAX_PAGES = 20;
 
 export function isScheduleServiceAvailable(scheduleRef) {
   if (!scheduleRef || typeof scheduleRef !== 'object') return false;
@@ -89,9 +91,52 @@ function buildTiming(input) {
   };
 }
 
-function scheduleTagForAccount(accountId) {
+export function scheduleTagForAccount(accountId) {
   const short = String(accountId ?? '').replace(/[^A-Za-z0-9_-]/gu, '').slice(-10) || 'default';
   return `${MAIL_BRIEFING_SCHEDULE_TITLE} [${short}]`;
+}
+
+function readStoredScheduleRow(db, accountId) {
+  if (!db || typeof accountId !== 'string' || !accountId) return null;
+  try {
+    return db.prepare(
+      'SELECT account_id, schedule_id, title, prompt, created_at, updated_at FROM mail_daily_schedule WHERE account_id = ?',
+    ).get(accountId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredScheduleRow(db, { accountId, scheduleId, title, prompt, nowIso }) {
+  if (!db || !accountId || !scheduleId) return;
+  db.prepare(
+    `INSERT INTO mail_daily_schedule (account_id, schedule_id, title, prompt, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(account_id) DO UPDATE SET
+       schedule_id = excluded.schedule_id,
+       title = excluded.title,
+       prompt = excluded.prompt,
+       updated_at = excluded.updated_at`,
+  ).run(accountId, String(scheduleId), String(title), String(prompt), nowIso, nowIso);
+}
+
+function deleteStoredScheduleRow(db, accountId) {
+  if (!db || !accountId) return;
+  try {
+    db.prepare('DELETE FROM mail_daily_schedule WHERE account_id = ?').run(accountId);
+  } catch {
+    // Ignore if table not present in minimal test harnesses.
+  }
+}
+
+function normalizeDeliveryReceipt(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const scheduledAt = typeof raw.scheduledAt === 'string' && raw.scheduledAt ? raw.scheduledAt : null;
+  const deliveredAt = typeof raw.deliveredAt === 'string' && raw.deliveredAt ? raw.deliveredAt : null;
+  const messageId = typeof raw.messageId === 'string' && raw.messageId ? raw.messageId : null;
+  const targetSessionId = typeof raw.targetSessionId === 'string' && raw.targetSessionId ? raw.targetSessionId : null;
+  if (!deliveredAt || !scheduledAt || !messageId || !targetSessionId) return null;
+  return { scheduledAt, deliveredAt, messageId, targetSessionId };
 }
 
 function projectTask(raw) {
@@ -111,34 +156,82 @@ function projectTask(raw) {
     : (Array.isArray(raw.timing?.weekly?.weekdays)
       ? raw.timing.weekly.weekdays.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 7).sort((a, b) => a - b)
       : [...DEFAULT_WEEKDAYS]);
+  const lastDelivery = normalizeDeliveryReceipt(raw.lastDelivery);
 
   return {
     id: String(raw.id),
     active,
     status,
+    executionActive: raw.executionActive === true,
     kind,
     time,
     timeZone,
     weekdays: kind === 'weekly' ? weekdays : [],
-    targetSessionId: typeof raw.target?.sessionId === 'string' ? raw.target.sessionId : null,
+    targetSessionId: typeof raw.target?.sessionId === 'string'
+      ? raw.target.sessionId
+      : (lastDelivery?.targetSessionId ?? null),
     updatedAt: raw.updatedAt ?? null,
-    lastRunAt: typeof raw.lastRunAt === 'string' ? raw.lastRunAt : null,
-    lastRunStatus: typeof raw.lastRunStatus === 'string' ? raw.lastRunStatus : null,
+    lastDelivery,
+    lastDeliveredAt: lastDelivery?.deliveredAt ?? null,
   };
 }
 
-async function listManagedTasks(schedule) {
-  const res = await schedule.list({});
-  if (Array.isArray(res)) return res;
-  if (Array.isArray(res?.items)) return res.items;
-  if (Array.isArray(res?.schedules)) return res.schedules;
-  return [];
+async function listAllTasksPaginated(schedule) {
+  const collected = [];
+  let offset = 0;
+  for (let page = 0; page < LIST_MAX_PAGES; page += 1) {
+    const res = await schedule.list({ limit: LIST_PAGE_LIMIT, offset });
+    if (!res || typeof res !== 'object' || !Array.isArray(res.items)) break;
+    const items = res.items;
+    if (items.length === 0) break;
+    collected.push(...items);
+    offset += items.length;
+    const total = Number.isFinite(res.total) ? Number(res.total) : null;
+    if (total !== null && offset >= total) break;
+    if (total === null && items.length < LIST_PAGE_LIMIT) break;
+  }
+  return collected;
 }
 
-async function findManagedTask(schedule, accountId) {
-  const expectedTitle = scheduleTagForAccount(accountId);
-  const items = await listManagedTasks(schedule);
-  return items.find((item) => item && (item.title === expectedTitle || item.title === MAIL_BRIEFING_SCHEDULE_TITLE)) ?? null;
+function isOwnedLegacyTask(item, accountId) {
+  if (!item || typeof item !== 'object') return false;
+  return item.title === scheduleTagForAccount(accountId) && item.prompt === MAIL_BRIEFING_SCHEDULE_PROMPT;
+}
+
+async function resolveOwnedTask({ schedule, db, accountId, nowIso = toIsoUtc() }) {
+  const stored = readStoredScheduleRow(db, accountId);
+  if (stored?.schedule_id) {
+    const viewed = await schedule.view({ id: stored.schedule_id });
+    if (viewed?.code === 'schedule_not_found') {
+      deleteStoredScheduleRow(db, accountId);
+      return null;
+    }
+    if (viewed && typeof viewed === 'object' && !viewed.code) {
+      return viewed;
+    }
+    throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-view-failed' } });
+  }
+
+  // Legacy migration path: strictly match both per-account tagged title AND exact read-only prompt.
+  const allItems = await listAllTasksPaginated(schedule);
+  const matched = allItems.find((item) => isOwnedLegacyTask(item, accountId)) ?? null;
+  if (!matched) return null;
+  let detail = matched;
+  try {
+    const viewed = await schedule.view({ id: matched.id });
+    if (viewed?.code === 'schedule_not_found') return null;
+    if (viewed && typeof viewed === 'object' && !viewed.code) detail = viewed;
+  } catch {
+    // Keep list snapshot if view transiently fails.
+  }
+  saveStoredScheduleRow(db, {
+    accountId,
+    scheduleId: detail.id,
+    title: detail.title ?? scheduleTagForAccount(accountId),
+    prompt: detail.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
+    nowIso,
+  });
+  return detail;
 }
 
 function assertAvailable(schedule) {
@@ -147,29 +240,19 @@ function assertAvailable(schedule) {
   }
 }
 
-export async function getBriefingScheduleState({ schedule, accountId }) {
+export async function getBriefingScheduleState({ schedule, db = null, accountId, clock = () => Date.now() }) {
   if (!isScheduleServiceAvailable(schedule)) {
     return { supported: false, task: null };
   }
   try {
-    const found = await findManagedTask(schedule, accountId);
-    if (!found) return { supported: true, task: null };
-    let detail = found;
-    try {
-      const viewed = await schedule.view({ id: found.id });
-      if (viewed && typeof viewed === 'object' && !viewed.code) detail = viewed;
-    } catch {
-      // Fall back to list snapshot when view is transiently unavailable.
-    }
-    let lastRunAt = typeof detail.lastRunAt === 'string' ? detail.lastRunAt : null;
-    let lastRunStatus = typeof detail.lastRunStatus === 'string' ? detail.lastRunStatus : null;
-    if (!lastRunAt && typeof schedule.history === 'function') {
+    const detail = await resolveOwnedTask({ schedule, db, accountId, nowIso: toIsoUtc(clock()) });
+    if (!detail) return { supported: true, task: null };
+    let lastDelivery = normalizeDeliveryReceipt(detail.lastDelivery);
+    if (!lastDelivery && typeof schedule.history === 'function') {
       try {
-        const hist = await schedule.history({ id: found.id, limit: 1 });
-        const entry = Array.isArray(hist) ? hist[0] : (Array.isArray(hist?.items) ? hist.items[0] : null);
-        if (entry) {
-          lastRunAt = typeof entry.at === 'string' ? entry.at : (typeof entry.startedAt === 'string' ? entry.startedAt : null);
-          lastRunStatus = typeof entry.status === 'string' ? entry.status : (typeof entry.outcome === 'string' ? entry.outcome : null);
+        const hist = await schedule.history({ id: detail.id, limit: 1 });
+        if (hist && typeof hist === 'object' && !hist.code && Array.isArray(hist.records)) {
+          lastDelivery = normalizeDeliveryReceipt(hist.records[0]);
         }
       } catch {
         // Optional history lookup.
@@ -177,7 +260,7 @@ export async function getBriefingScheduleState({ schedule, accountId }) {
     }
     return {
       supported: true,
-      task: projectTask({ ...detail, lastRunAt, lastRunStatus }),
+      task: projectTask({ ...detail, lastDelivery }),
     };
   } catch (err) {
     if (err instanceof MailError) throw err;
@@ -190,12 +273,13 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, c
   const normalized = normalizeScheduleInput(input);
   const timing = buildTiming(normalized);
   const nowIso = toIsoUtc(clock());
+  const expectedTitle = scheduleTagForAccount(accountId);
   try {
-    const existing = await findManagedTask(schedule, accountId);
+    const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso });
     let saved;
     if (!existing) {
       saved = await schedule.create({
-        title: scheduleTagForAccount(accountId),
+        title: expectedTitle,
         prompt: MAIL_BRIEFING_SCHEDULE_PROMPT,
         timing,
         target: { kind: 'new_once' },
@@ -203,6 +287,13 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, c
       if (saved?.code) {
         throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-create-failed' } });
       }
+      saveStoredScheduleRow(db, {
+        accountId,
+        scheduleId: saved.id,
+        title: saved.title ?? expectedTitle,
+        prompt: saved.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
+        nowIso,
+      });
       if (!normalized.active) {
         const paused = await schedule.edit({
           id: saved.id,
@@ -225,10 +316,21 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, c
       if (updated?.code === 'schedule_conflict' || updated?.code === 'stale_revision') {
         throw new MailError('STALE_REVISION');
       }
+      if (updated?.code === 'schedule_not_found') {
+        deleteStoredScheduleRow(db, accountId);
+        throw new MailError('NOT_FOUND');
+      }
       if (updated?.code) {
         throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-update-failed' } });
       }
       saved = updated;
+      saveStoredScheduleRow(db, {
+        accountId,
+        scheduleId: saved.id,
+        title: saved.title ?? expectedTitle,
+        prompt: saved.prompt ?? MAIL_BRIEFING_SCHEDULE_PROMPT,
+        nowIso,
+      });
     }
 
     appendAuditEvent(db, {
@@ -247,21 +349,26 @@ export async function upsertBriefingSchedule({ schedule, db, accountId, input, c
 
 export async function runBriefingScheduleNow({ schedule, db, accountId, clock = () => Date.now() }) {
   assertAvailable(schedule);
-  const existing = await findManagedTask(schedule, accountId);
+  const nowIso = toIsoUtc(clock());
+  const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso });
   if (!existing) throw new MailError('NOT_FOUND');
   try {
     const res = await schedule.run({ id: existing.id });
+    if (res?.code === 'schedule_not_found') {
+      deleteStoredScheduleRow(db, accountId);
+      throw new MailError('NOT_FOUND');
+    }
     if (res?.code) {
       throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-run-failed' } });
     }
     appendAuditEvent(db, {
-      at: toIsoUtc(clock()),
+      at: nowIso,
       accountId,
       actorEvent: 'user',
       action: 'briefing.schedule.run',
       outcome: 'ok',
     });
-    return { ok: true, id: String(existing.id), runAt: toIsoUtc(clock()) };
+    return { ok: true, id: String(existing.id), runAt: nowIso };
   } catch (err) {
     if (err instanceof MailError) throw err;
     throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-error' } });
@@ -270,7 +377,8 @@ export async function runBriefingScheduleNow({ schedule, db, accountId, clock = 
 
 export async function deleteBriefingSchedule({ schedule, db, accountId, clock = () => Date.now() }) {
   assertAvailable(schedule);
-  const existing = await findManagedTask(schedule, accountId);
+  const nowIso = toIsoUtc(clock());
+  const existing = await resolveOwnedTask({ schedule, db, accountId, nowIso });
   if (!existing) throw new MailError('NOT_FOUND');
   try {
     const res = await schedule.edit({
@@ -281,11 +389,16 @@ export async function deleteBriefingSchedule({ schedule, db, accountId, clock = 
     if (res?.code === 'schedule_conflict' || res?.code === 'stale_revision') {
       throw new MailError('STALE_REVISION');
     }
+    if (res?.code === 'schedule_not_found') {
+      deleteStoredScheduleRow(db, accountId);
+      return { supported: true, deleted: true };
+    }
     if (res?.code) {
       throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'schedule-delete-failed' } });
     }
+    deleteStoredScheduleRow(db, accountId);
     appendAuditEvent(db, {
-      at: toIsoUtc(clock()),
+      at: nowIso,
       accountId,
       actorEvent: 'user',
       action: 'briefing.schedule.delete',

@@ -39,11 +39,14 @@ function formatSchedulePlan(task: BriefingScheduleTask): string {
   return labels.length > 0 ? `每周${labels.join('、')} ${timeLabel}` : `按周 ${timeLabel}`;
 }
 
-function formatLastRun(task: BriefingScheduleTask): string {
-  if (!task.lastRunAt) return '尚未运行';
-  const ts = Date.parse(task.lastRunAt);
+function formatLastDelivery(task: BriefingScheduleTask): string {
+  const deliveredAt = task.lastDelivery?.deliveredAt ?? task.lastDeliveredAt ?? null;
+  if (!deliveredAt) {
+    return task.executionActive ? '投递处理中（尚未确认完成执行）' : '尚未投递';
+  }
+  const ts = Date.parse(deliveredAt);
   const clock = Number.isNaN(ts)
-    ? task.lastRunAt
+    ? deliveredAt
     : new Date(ts).toLocaleString('zh-CN', {
       month: '2-digit',
       day: '2-digit',
@@ -51,10 +54,7 @@ function formatLastRun(task: BriefingScheduleTask): string {
       minute: '2-digit',
       hour12: false,
     });
-  const statusText = task.lastRunStatus === 'ok' || task.lastRunStatus === 'succeeded' || task.lastRunStatus === 'delivered'
-    ? '已送达'
-    : (task.lastRunStatus === 'failed' || task.lastRunStatus === 'error' ? '上次未完成' : '');
-  return statusText ? `${clock} · ${statusText}` : clock;
+  return task.executionActive ? `${clock} · 已投递至会话（排队/运行中）` : `${clock} · 已投递至会话`;
 }
 
 /**
@@ -371,8 +371,8 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
                 <span>{task.targetSessionId ? '每日晨报固定对话' : '新建晨报对话'}</span>
               </div>
               <div className="fmail-schedule-summary-row">
-                <span className="fmail-settings-hint">上次运行</span>
-                <span>{formatLastRun(task)}</span>
+                <span className="fmail-settings-hint">最近投递</span>
+                <span>{formatLastDelivery(task)}</span>
               </div>
             </div>
           ) : null}
