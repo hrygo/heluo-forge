@@ -659,7 +659,7 @@ export function Settings({ store }: SettingsProps) {
             <span>检测到旧版外部邮件扩展仍在运行，建议在插件管理中停用旧版以启用原生对话快捷入口。</span>
             {legacyGuideOpen ? (
               <span className="fmail-settings-hint">
-                步骤：打开宿主「设置 → 扩展与插件」，找到旧版外部邮件扩展并切换为停用，然后点击右侧「重新检测」。
+                步骤：打开小原 Work「设置 → 扩展与插件」，找到旧版外部邮件扩展并切换为停用，然后点击右侧「重新检测」。
               </span>
             ) : null}
           </div>
@@ -1342,7 +1342,7 @@ export function Settings({ store }: SettingsProps) {
           <div className="fmail-settings-card-head">
             <div className="fmail-settings-label-col">
               <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>规则与模板管理</span></h3>
-              <span className="fmail-settings-hint">优先级分诊规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
+              <span className="fmail-settings-hint">优先级分类规则、邮件知识卡片与可复用办公模板集中在主工作区管理。</span>
             </div>
             <button
               type="button"
@@ -1377,7 +1377,7 @@ export function Settings({ store }: SettingsProps) {
                 <span className="fmail-settings-label">工作区名称</span>
                 <span className="fmail-settings-hint">可在左侧栏自由改名，系统不会强行覆盖你的名称</span>
               </div>
-              <div className="fmail-ws-settings-value">{mailWorkspace?.title || '小原邮件WS'}</div>
+              <div className="fmail-ws-settings-value">{mailWorkspace?.title || '小原邮件工作区'}</div>
             </div>
             <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
@@ -1433,7 +1433,7 @@ export function Settings({ store }: SettingsProps) {
             <div className="fmail-ws-recovery-card" role="status" data-testid="fmail-ws-recovery-card">
               <div className="fmail-ws-recovery-text">
                 <IconAlertTriangle size={14} />
-                <span>未检测到绑定的默认工作区「{mailWorkspace.title || '小原邮件WS'}」（可能已被你从侧栏移除），历史邮件不受影响。</span>
+                <span>未检测到绑定的默认工作区「{mailWorkspace.title || '小原邮件工作区'}」（可能已被你从侧栏移除），历史邮件不受影响。</span>
               </div>
               <button
                 type="button"
@@ -1443,7 +1443,7 @@ export function Settings({ store }: SettingsProps) {
                 data-testid="fmail-ws-recreate-btn"
                 onClick={() => void handleRecreateWorkspace()}
               >
-                {workspaceBusy ? '正在恢复…' : '重新创建并绑定小原邮件WS'}
+                {workspaceBusy ? '正在恢复…' : '重新创建并绑定小原邮件工作区'}
               </button>
             </div>
           ) : null}
@@ -1483,7 +1483,7 @@ export function Settings({ store }: SettingsProps) {
           ))}
         </div>
         <span className="fmail-settings-hint">
-          上方快捷键已纳入宿主统一管理并可按设备改键，保留全局 {formatShortcutKeysForPlatform('⌘K')} 与 {formatShortcutKeysForPlatform('⌘B')} 不被覆盖。
+          上方快捷键已纳入小原 Work 统一管理并可按设备改键，保留全局 {formatShortcutKeysForPlatform('⌘K')} 与 {formatShortcutKeysForPlatform('⌘B')} 不被覆盖。
         </span>
         <div className="fmail-shortcut-subhead">邮件面板内快捷键（只读，不参与全局改键）</div>
         <div className="fmail-shortcut-catalog" data-testid="fmail-settings-panel-shortcuts">

@@ -290,6 +290,9 @@
   .fmail-chat-pill-btn {
     border-width: 1px;
   }
+  .fmail-chat-card[data-tone="warn"] .fmail-chat-card-head {
+    border-bottom-width: 1px;
+  }
 }
 
 @media (hover: hover) {

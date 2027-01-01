@@ -676,7 +676,7 @@ test('MailEmbeddedChatPane UI enforces zero engineering jargon in employee-facin
     assert.equal(copySurface.includes(forbidden), false, `MailEmbeddedChatPane must not expose ${forbidden}`);
   }
   assert.match(paneSrc, /仅生成草稿建议，发信须由你确认/u);
-  assert.match(paneSrc, /重新创建并绑定小原邮件WS/u);
+  assert.match(paneSrc, /重新创建并绑定小原邮件工作区/u);
 });
 
 test('Settings.tsx includes default workspace card, live rename hint, directory actions, toggle, and deletion recovery CTA', () => {
@@ -687,7 +687,7 @@ test('Settings.tsx includes default workspace card, live rename hint, directory 
   assert.match(settingsSrc, /打开目录/u);
   assert.match(settingsSrc, /更改目录/u);
   assert.match(settingsSrc, /点击「小原」时在当前页面展开对话栏/u);
-  assert.match(settingsSrc, /重新创建并绑定小原邮件WS/u);
+  assert.match(settingsSrc, /重新创建并绑定小原邮件工作区/u);
 });
 
 test('MailEmbeddedChatPane narrow drawer (<=920px) with bridge exposes dialog role, 全屏 and 收起 actions', async () => {

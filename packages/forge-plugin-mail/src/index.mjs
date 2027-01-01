@@ -502,7 +502,9 @@ export function apply(ctx, rawConfig = {}) {
     db,
     getWorkspaceRegistry: () => workspaceRegistryRef,
     protectedDirs: protectedWorkspaceDirs,
-    ...(typeof rawConfig?.resolveDocumentsDir === 'function' ? { resolveDocumentsDir: rawConfig.resolveDocumentsDir } : {}),
+    ...(typeof rawConfig?.resolveDocumentsDir === 'function'
+      ? { resolveDocumentsDir: rawConfig.resolveDocumentsDir }
+      : (process.env.HELUO_DOCUMENTS_DIR ? { resolveDocumentsDir: () => process.env.HELUO_DOCUMENTS_DIR } : {})),
     ...(typeof rawConfig?.homeDir === 'string' ? { homeDir: rawConfig.homeDir } : {}),
     ...(typeof rawConfig?.platform === 'string' ? { platform: rawConfig.platform } : {}),
     ...(rawConfig?.mailWorkspaceFsOps ? { fsOps: rawConfig.mailWorkspaceFsOps } : {}),

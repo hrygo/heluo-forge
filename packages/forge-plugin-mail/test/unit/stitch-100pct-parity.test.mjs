@@ -171,7 +171,7 @@ test('P0 QuickOverlay compact height renders single-row chips, Esc stack hint, c
       await new Promise((res) => setTimeout(res, 10));
     });
     const text = textOf(r.toJSON());
-    assert.ok(text.includes('Esc 逐级退栈'));
+    assert.ok(text.includes('Esc 返回上一级'));
     assert.ok(text.includes('Bob'));
     assert.equal(r.root.findAllByProps({ className: 'fmail-quick-bento-compact-row' }).length, 1);
 

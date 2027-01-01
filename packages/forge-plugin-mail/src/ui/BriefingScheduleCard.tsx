@@ -384,7 +384,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
                 <span className="fmail-settings-hint">最近投递</span>
                 <span>{formatLastDelivery(task)}</span>
               </div>
-              <span className="fmail-settings-hint">仅展示本地调度投递状态；若宿主未开机或邮箱会话过期，将跳过本次汇总且不自动发信。</span>
+              <span className="fmail-settings-hint">仅展示本地调度状态；若小原 Work 未运行或邮箱会话过期，将跳过本次汇总且不自动发信。</span>
             </div>
           ) : null}
 

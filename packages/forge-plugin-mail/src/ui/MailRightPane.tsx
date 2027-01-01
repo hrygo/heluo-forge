@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
 import { formatDlpRuleLabel } from './dlp-labels.ts';
-import { EmptyReaderIllustration, IconChevronDown, IconChevronUp, IconMail, IconPaperclip, IconSend, IconSparkles, IconX } from './icons.tsx';
+import { EmptyReaderIllustration, IconAlertTriangle, IconChevronDown, IconChevronUp, IconMail, IconPaperclip, IconSend, IconSparkles, IconX } from './icons.tsx';
 import { formatPriorityLabel, isImportantPriority } from './priority-labels.ts';
 import { decodeHtmlEntities } from './text-utils.ts';
 import {
@@ -1090,34 +1090,51 @@ export function MailRightPane({ store, sessionId = null }: MailRightPaneProps) {
                 </span>
               </div>
             </div>
+            {detail.spamState !== 'clean' ? (
+              <div className="fmail-spam-alert" role="alert" data-testid="fmail-right-pane-spam-banner">
+                <IconAlertTriangle size={14} className="fmail-spam-alert-icon" />
+                <span>
+                  {detail.spamState === 'spam'
+                    ? '高风险垃圾邮件：已禁用附件访问与回复操作，请勿轻信内容或透露密码/验证码。'
+                    : '此邮件尚未完成安全检查，暂禁止访问附件，请谨慎确认发件人。'}
+                </span>
+              </div>
+            ) : null}
             {(() => {
               const nonInlineAttachments = Array.isArray(detail.attachments)
                 ? detail.attachments.filter((att) => !att.isInline)
                 : [];
               if (nonInlineAttachments.length === 0) return null;
+              const attachLocked = detail.spamState !== 'clean';
               return (
                 <>
                   <button
                     type="button"
                     className="fmail-right-pane-attach-toggle"
                     data-testid="fmail-right-pane-attachments-toggle"
+                    data-spam-locked={attachLocked ? 'true' : 'false'}
                     aria-expanded={attachmentsExpanded}
                     onClick={() => setAttachmentsExpanded((prev) => !prev)}
                   >
                     {attachmentsExpanded ? <IconChevronUp size={11} /> : <IconChevronDown size={11} />}
                     <IconPaperclip size={11} />
                     <span>附件（{nonInlineAttachments.length}）</span>
+                    {attachLocked ? (
+                      <span className="fmail-badge fmail-attachment-status" data-tone="danger">已锁定</span>
+                    ) : null}
                     <span className="fmail-wb-item-meta">{attachmentsExpanded ? '收起' : '展开'}</span>
                   </button>
                   {attachmentsExpanded ? (
-                    <div className="fmail-right-pane-attach-row" aria-label="附件列表">
+                    <div className="fmail-right-pane-attach-row" aria-label="附件列表" data-spam-locked={attachLocked ? 'true' : 'false'}>
                       {nonInlineAttachments.slice(0, 6).map((att) => (
                         <button
                           key={att.id}
                           type="button"
                           className="fmail-right-pane-attach-chip"
-                          title={`在工作台查看附件：${att.fileName}`}
+                          disabled={attachLocked}
+                          title={attachLocked ? '非正常邮件已锁定附件访问' : `在工作台查看附件：${att.fileName}`}
                           onClick={() => {
+                            if (attachLocked) return;
                             store.requestNavigation?.({
                               view: 'mail',
                               messageId: detail.id,

@@ -22,7 +22,8 @@ import { toIsoUtc, withImmediateTransaction } from '../store/sqlite.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { appendAuditEvent } from './audit.mjs';
 
-export const DEFAULT_MAIL_WORKSPACE_TITLE = '小原邮件WS';
+export const DEFAULT_MAIL_WORKSPACE_TITLE = '小原邮件工作区';
+export const LEGACY_MAIL_WORKSPACE_TITLE = '小原邮件WS';
 export const DEFAULT_MAIL_WORKSPACE_PARENT = 'xiaoyuan-work';
 export const DEFAULT_MAIL_WORKSPACE_DIRNAME = 'xiaoyuan-mail-ws';
 
@@ -89,11 +90,17 @@ function defaultOpenDirectory(targetPath, platform = process.platform) {
       ? 'open'
       : (platform === 'win32' ? 'explorer.exe' : 'xdg-open');
     const cleanEnv = {};
-    for (const key of ['PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP', 'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'SystemRoot', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'LANG', 'LC_ALL']) {
+    for (const key of [
+      'PATH', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP',
+      'DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
+      'XAUTHORITY', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP', 'DESKTOP_SESSION',
+      'SystemRoot', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'LANG', 'LC_ALL',
+    ]) {
       if (process.env[key] !== undefined) cleanEnv[key] = process.env[key];
     }
     execFile(cmd, [targetPath], { env: cleanEnv, windowsHide: true }, (error) => {
-      if (error) reject(error);
+      // Windows explorer.exe exits with code 1 when delegating to an existing Explorer process.
+      if (error && !(platform === 'win32' && error.code === 1)) reject(error);
       else resolve();
     });
   });

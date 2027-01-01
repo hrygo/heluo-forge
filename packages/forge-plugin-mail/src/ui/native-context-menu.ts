@@ -6,6 +6,7 @@ export const MAIL_CONTEXT_MENU_PROVIDER_ID = 'forge-mail-message-menu';
 export interface MailMenuAction {
   id: string;
   label: string;
+  icon?: string;
   badge?: string;
   shortcutHint?: string;
   separatorBefore?: boolean;
@@ -80,6 +81,7 @@ export function buildMailMessageMenuActions({
     actions.push({
       id: 'handoff_group',
       label: '小原',
+      icon: 'sparkles',
       separatorBefore: true,
       children: [
         {

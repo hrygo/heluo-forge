@@ -11,17 +11,10 @@ import {
 } from './icons.tsx';
 import { MailAuthOnboardingCard, type MailAuthOnboardingMeta } from './MailAuthOnboardingCard.tsx';
 import { formatPriorityLabel } from './priority-labels.ts';
+import MAIL_TOOL_NAMES_RAW from '../shared/tool-names.json' with { type: 'json' };
 import { resolveMailAccess, type MailSharedStore } from './types.ts';
 
-const MAIL_TOOL_NAME_SET = new Set([
-  'forge_mail_status',
-  'forge_mail_today',
-  'forge_mail_search',
-  'forge_mail_read_context',
-  'forge_mail_briefing',
-  'forge_mail_todos',
-  'forge_mail_knowledge',
-]);
+const MAIL_TOOL_NAME_SET = new Set<string>(Array.isArray(MAIL_TOOL_NAMES_RAW) ? MAIL_TOOL_NAMES_RAW : []);
 
 export const MAIL_AUTH_TURN_KEY = 'forge-mail-auth';
 

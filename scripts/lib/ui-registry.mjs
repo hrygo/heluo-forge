@@ -119,7 +119,17 @@ export const UI_REGISTRY = Object.freeze([
     packageName: '@heluo/forge-plugin-mail',
     dir: 'packages/forge-plugin-mail',
     clientEntry: 'lib/client.js',
-    sourceFiles: Object.freeze(['src/client.ts']),
+    sourceFiles: Object.freeze([
+      'src/client.ts',
+      'src/ui/styles/tokens.css',
+      'src/ui/styles/layout.css',
+      'src/ui/styles/list-reader.css',
+      'src/ui/styles/compose.css',
+      'src/ui/styles/overlays.css',
+      'src/ui/styles/capsule-overlay.css',
+      'src/ui/styles/workbench.css',
+      'src/ui/styles/chat-cards.css',
+    ]),
     cssPrefixes: Object.freeze(['fmail-']),
     settingsSections: Object.freeze([
       Object.freeze({ id: 'forge-mail', order: 58, requiresIcon: true }),

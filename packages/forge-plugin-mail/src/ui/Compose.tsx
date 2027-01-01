@@ -1942,7 +1942,7 @@ export function Compose({
               {confirmError ? (
                 <div className="fmail-danger-note" role="alert" data-testid="fmail-confirm-send-error">{confirmError}</div>
               ) : null}
-              <p className="fmail-settings-copy">确认后将提交投递队列，并在延迟窗口内保留撤销入口。默认焦点为「取消发送」，防止回车误发。</p>
+              <p className="fmail-settings-copy">确认后将进入待发队列，并在延迟窗口内保留撤销入口。当前焦点为「取消发送」，防止回车误发。</p>
             </div>
             <div className="fmail-modal-foot">
               <button
@@ -1954,7 +1954,7 @@ export function Compose({
                 disabled={submitting}
                 onClick={() => void handleCancelConfirmation()}
               >
-                取消发送（默认）
+                取消发送
               </button>
               <button
                 type="button"

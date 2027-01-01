@@ -1526,7 +1526,7 @@ export function AttachmentLightbox({
               <div className="fmail-office-readonly-bar" data-testid="fmail-office-readonly-bar">
                 <span className="fmail-badge" data-tone="ok">高保真只读预览 · 宏已禁用</span>
                 <span className="fmail-wb-item-meta">
-                  {isLegacyOffice ? '已通过宿主文档引擎只读渲染' : '已按高保真版式渲染'}{sizeLabel ? ` · ${sizeLabel}` : ''}
+                  {isLegacyOffice ? '已通过本机文档引擎只读渲染' : '已按高保真版式渲染'}{sizeLabel ? ` · ${sizeLabel}` : ''}
                 </span>
               </div>
             ) : isOfficeDoc ? (

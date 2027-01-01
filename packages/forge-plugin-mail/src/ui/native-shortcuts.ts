@@ -37,6 +37,8 @@ export interface HostShortcutsService {
   }) => (() => void) | void;
 }
 
+// Intentionally omits `web:linux`: DSH 0.4.0-rc.2 restricts `web:linux` shortcuts
+// to a narrow host allowlist (`primary+Slash`, `primary+shift+Comma/Period`).
 const ALL_PLATFORMS: readonly ShortcutPlatformKey[] = [
   'desktop:macos',
   'desktop:windows',

@@ -585,7 +585,7 @@ export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { te
     return { text: '正在检查邮箱连接…', actionLabel: null, mode: 'none' };
   }
   if (auth.state === 'authorizing') {
-    return { text: '已打开登录窗口，请在官方页面输入密码并完成首登验证。', actionLabel: '取消', mode: 'none' };
+    return { text: '已打开登录窗口，请在官方页面输入密码并完成身份验证。', actionLabel: '取消', mode: 'none' };
   }
   if (auth.state === 'connected') {
     return { text: '企业邮箱已连接。', actionLabel: null, mode: 'none' };
@@ -618,7 +618,7 @@ export function authCopyFor(auth: AuthSnapshot | null, iamDenied: boolean): { te
         mode: 'start',
       };
     default:
-      return { text: '邮箱连接服务暂不可用，请稍后重试。', actionLabel: '重试状态', mode: 'refresh' };
+      return { text: '邮箱连接服务暂不可用，请稍后重试。', actionLabel: '重新检查连接', mode: 'refresh' };
   }
 }
 

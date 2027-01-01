@@ -6357,7 +6357,7 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     await act(async () => { await new Promise((r) => setTimeout(r, 260)); });
     await act(async () => { buttonByText(renderer, '小原').props.onClick(); await settle(); });
     assert.equal(spamHandoff, null);
-    assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('不可交给小原'));
+    assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('不可发送给小原'));
     await act(async () => { renderer.unmount(); renderer = null; });
 
     // 3. TodayWorkbench: focus message 小原 + collapsible 今日待阅来信

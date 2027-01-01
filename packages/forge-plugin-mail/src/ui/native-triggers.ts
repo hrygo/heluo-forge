@@ -162,7 +162,7 @@ export function createMailReferenceTriggerSource({
     }
   };
   clearStaleRefCache();
-  store.subscribe?.(clearStaleRefCache);
+  const unsubStore = store.subscribe?.(clearStaleRefCache);
 
   function canQuery(): boolean {
     if (!isAvailable()) return false;
@@ -352,6 +352,9 @@ export function createMailReferenceTriggerSource({
         }
         return text;
       },
+    },
+    dispose() {
+      if (typeof unsubStore === 'function') unsubStore();
     },
   };
 }

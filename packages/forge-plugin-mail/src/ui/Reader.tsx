@@ -407,24 +407,86 @@ function replaceImagePlaceholders(
   failedKeys?: Set<string>,
 ): string {
   if (dataUriByKey.size === 0 && (!failedKeys || failedKeys.size === 0)) return html;
-  const re = new RegExp(`<span\\b([^>]*?)${attrName}="([^"]+)"([^>]*)>[\\s\\S]*?<\\/span>`, 'giu');
-  return html.replace(re, (match, before: string, rawKey: string, after: string) => {
-    const key = unescapeHtmlAttr(rawKey).trim();
-    const combinedAttrs = `${before} ${after}`;
-    const altMatch = /data-fmail-alt="([^"]*)"/iu.exec(combinedAttrs);
-    const alt = altMatch ? unescapeHtmlAttr(altMatch[1]) : '邮件图片';
+  if (typeof DOMParser === 'function') {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, 'text/html');
+      const spans = doc.querySelectorAll(`span[${attrName}]`);
+      for (const span of spans) {
+        const key = String(span.getAttribute(attrName) ?? '').trim();
+        if (!key) continue;
+        const altAttr = span.getAttribute('data-fmail-alt');
+        const alt = altAttr !== null ? altAttr : '邮件图片';
+        const dataUri = dataUriByKey.get(key);
+        if (dataUri) {
+          const img = doc.createElement('img');
+          img.setAttribute('src', dataUri);
+          img.setAttribute('alt', alt);
+          span.replaceWith(img);
+        } else if (failedKeys?.has(key)) {
+          const label = attrName === 'data-fmail-remote-img'
+            ? (altAttr !== null ? `[外部图片加载失败：${alt.slice(0, 40)}]` : '[外部图片加载失败]')
+            : (altAttr !== null ? `[图片加载失败：${alt.slice(0, 40)}]` : '[图片加载失败]');
+          span.setAttribute('data-fmail-failed-img', '1');
+          span.setAttribute('title', '加载失败');
+          span.textContent = label;
+        }
+      }
+      const isFullDoc = /^\s*<!doctype|^\s*<html/iu.test(html);
+      return isFullDoc ? `<!DOCTYPE html>${doc.documentElement.outerHTML}` : doc.body.innerHTML;
+    } catch {
+      // Fall through to deterministic indexOf fallback below.
+    }
+  }
+  // Minimal regex-free scanner fallback for non-DOM environments (e.g. Node unit tests).
+  const readAttr = (tagSlice: string, name: string): string | null => {
+    const needle = `${name}="`;
+    const pos = tagSlice.indexOf(needle);
+    if (pos < 0) return null;
+    const start = pos + needle.length;
+    const end = tagSlice.indexOf('"', start);
+    if (end < 0) return null;
+    return unescapeHtmlAttr(tagSlice.slice(start, end));
+  };
+  let out = '';
+  let cursor = 0;
+  while (cursor < html.length) {
+    const openIdx = html.indexOf('<span', cursor);
+    if (openIdx < 0) {
+      out += html.slice(cursor);
+      break;
+    }
+    const openEnd = html.indexOf('>', openIdx);
+    const closeIdx = openEnd >= 0 ? html.indexOf('</span>', openEnd + 1) : -1;
+    if (openEnd < 0 || closeIdx < 0) {
+      out += html.slice(cursor);
+      break;
+    }
+    const openTag = html.slice(openIdx, openEnd + 1);
+    const rawKey = readAttr(openTag, attrName);
+    if (rawKey === null) {
+      out += html.slice(cursor, openEnd + 1);
+      cursor = openEnd + 1;
+      continue;
+    }
+    const key = rawKey.trim();
+    const altAttr = readAttr(openTag, 'data-fmail-alt');
+    const alt = altAttr !== null ? altAttr : '邮件图片';
     const dataUri = dataUriByKey.get(key);
+    out += html.slice(cursor, openIdx);
     if (dataUri) {
-      return `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
-    }
-    if (failedKeys?.has(key)) {
+      out += `<img src="${escapeHtmlAttr(dataUri)}" alt="${escapeHtmlAttr(alt)}" />`;
+    } else if (failedKeys?.has(key)) {
       const label = attrName === 'data-fmail-remote-img'
-        ? (altMatch ? `[外部图片加载失败：${alt.slice(0, 40)}]` : '[外部图片加载失败]')
-        : (altMatch ? `[图片加载失败：${alt.slice(0, 40)}]` : '[图片加载失败]');
-      return `<span ${attrName}="${escapeHtmlAttr(key)}" data-fmail-failed-img="1" title="加载失败">${escapeHtmlAttr(label)}</span>`;
+        ? (altAttr !== null ? `[外部图片加载失败：${alt.slice(0, 40)}]` : '[外部图片加载失败]')
+        : (altAttr !== null ? `[图片加载失败：${alt.slice(0, 40)}]` : '[图片加载失败]');
+      out += `<span ${attrName}="${escapeHtmlAttr(key)}" data-fmail-failed-img="1" title="加载失败">${escapeHtmlAttr(label)}</span>`;
+    } else {
+      out += html.slice(openIdx, closeIdx + 7);
     }
-    return match;
-  });
+    cursor = closeIdx + 7;
+  }
+  return out;
 }
 
 async function fetchRasterDataUri(url: string, signal: AbortSignal): Promise<string | null> {
@@ -1402,7 +1464,7 @@ export function Reader({
                   <div className="fmail-wb-item-head">
                     <div className="fmail-batch-actions">
                       <span className="fmail-prio-badge" data-prio={briefingInsight.level ?? 'P2'}>{formatPriorityLabel(briefingInsight.level ?? 'P2')}</span>
-                      <strong>晨报研判（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
+                      <strong>晨报摘要（{briefingInsight.reportDate}{(briefingInsight.batchSeq ?? 1) > 1 ? ` 第 ${briefingInsight.batchSeq} 批` : ''}）</strong>
                       {briefingInsight.hasRisk ? <span className="fmail-badge" data-tone="danger">风险</span> : null}
                       {briefingInsight.hasGap ? <span className="fmail-badge" data-tone="warn">待跟进</span> : null}
                       {!insightExpanded && briefingInsight.summary ? (
@@ -1589,95 +1651,6 @@ export function Reader({
         {isUnknown ? (
           <div className="fmail-banner">此邮件尚未完成垃圾邮件判级，请谨慎确认发件人后再回复或转发。</div>
         ) : null}
-      </div>
-
-      <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
-        {message.bodyUnavailableReason === 'remote_deleted' ? (
-          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
-            <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
-          </div>
-        ) : message.bodyUnavailableReason === 'offline_uncached' ? (
-          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-offline-uncached-bar">
-            <span>当前处于本机只读模式，该邮件尚未缓存完整正文，当前仅展示已缓存摘要；重新验证邮箱后可加载全文。</span>
-          </div>
-        ) : null}
-        {message.bodyView.kind === 'html' ? (
-          <>
-            {!isSpam && !isUnknown && readOnly && remoteImgUrls.length > 0 ? (
-              <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-image-bar">
-                <div className="fmail-security-bar-main">
-                  <IconImage size={13} className="fmail-security-shield" />
-                  <span className="fmail-security-summary">本机只读模式下已暂停加载外部图片，重新验证邮箱后可查看。</span>
-                </div>
-              </div>
-            ) : !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
-              <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
-                <div className="fmail-security-bar-main">
-                  <IconImage size={13} className="fmail-security-shield" />
-                  <span className="fmail-security-summary">
-                    {loadingRemoteImages
-                      ? '正在加载外部图片…'
-                      : hasFailedRemoteImages
-                        ? `${failedRemoteImgUrls.size} 张外部图片加载失败`
-                        : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
-                  </span>
-                </div>
-                <div className="fmail-reader-utility-actions">
-                  {hasPendingRemoteImages ? (
-                    <>
-                      <button
-                        type="button"
-                        className="fmail-btn fmail-btn-compact"
-                        data-variant="accent"
-                        onClick={() => setShowRemoteImages(true)}
-                      >
-                        显示外部图片
-                      </button>
-                      {senderEmail && onTrustImageSender ? (
-                        <button
-                          type="button"
-                          className="fmail-inline-link"
-                          onClick={() => {
-                            onTrustImageSender(senderEmail);
-                            setShowRemoteImages(true);
-                          }}
-                        >
-                          始终信任此发件人
-                        </button>
-                      ) : null}
-                    </>
-                  ) : hasFailedRemoteImages ? (
-                    <button
-                      type="button"
-                      className="fmail-btn fmail-btn-compact"
-                      onClick={() => setRemoteRetryToken((n) => n + 1)}
-                    >
-                      重试
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-            {!isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? (
-              <div className="fmail-reader-utility-bar" role="status">
-                <span>该邮件图片较多，出于性能保护仅自动加载前 24 张内联图与前 24 张外部图。</span>
-              </div>
-            ) : null}
-            <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
-              <iframe
-                className="fmail-reader-iframe"
-                title={message.subject || '邮件正文'}
-                sandbox={isSpam ? '' : 'allow-popups allow-popups-to-escape-sandbox'}
-                srcDoc={applyPaperMode(hydratedHtml, effectivePaper)}
-                referrerPolicy="no-referrer"
-              />
-            </div>
-          </>
-        ) : (
-          <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
-            <pre className="fmail-reader-text">{message.bodyView.text}</pre>
-          </div>
-        )}
       </div>
 
       {showAllAttachmentsBar ? (
@@ -2082,6 +2055,95 @@ export function Reader({
           </div>
         </div>
       ) : null}
+
+      <div className="fmail-reader-body" data-spam-locked={isSpam ? 'true' : 'false'}>
+        {message.bodyUnavailableReason === 'remote_deleted' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-deleted-bar">
+            <span>该邮件在云端已删除或移动，本机未缓存完整正文，当前仅展示已缓存的邮件摘要。</span>
+          </div>
+        ) : message.bodyUnavailableReason === 'offline_uncached' ? (
+          <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-offline-uncached-bar">
+            <span>当前处于本机只读模式，该邮件尚未缓存完整正文，当前仅展示已缓存摘要；重新验证邮箱后可加载全文。</span>
+          </div>
+        ) : null}
+        {message.bodyView.kind === 'html' ? (
+          <>
+            {!isSpam && !isUnknown && readOnly && remoteImgUrls.length > 0 ? (
+              <div className="fmail-reader-utility-bar" role="status" data-testid="fmail-remote-image-bar">
+                <div className="fmail-security-bar-main">
+                  <IconImage size={13} className="fmail-security-shield" />
+                  <span className="fmail-security-summary">本机只读模式下已暂停加载外部图片，重新验证邮箱后可查看。</span>
+                </div>
+              </div>
+            ) : !isSpam && (hasPendingRemoteImages || loadingRemoteImages || hasFailedRemoteImages) ? (
+              <div className="fmail-reader-utility-bar" data-testid="fmail-remote-image-bar">
+                <div className="fmail-security-bar-main">
+                  <IconImage size={13} className="fmail-security-shield" />
+                  <span className="fmail-security-summary">
+                    {loadingRemoteImages
+                      ? '正在加载外部图片…'
+                      : hasFailedRemoteImages
+                        ? `${failedRemoteImgUrls.size} 张外部图片加载失败`
+                        : `已暂缓加载 ${remoteImgUrls.length} 张外部图片以保护隐私`}
+                  </span>
+                </div>
+                <div className="fmail-reader-utility-actions">
+                  {hasPendingRemoteImages ? (
+                    <>
+                      <button
+                        type="button"
+                        className="fmail-btn fmail-btn-compact"
+                        data-variant="accent"
+                        onClick={() => setShowRemoteImages(true)}
+                      >
+                        显示外部图片
+                      </button>
+                      {senderEmail && onTrustImageSender ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => {
+                            onTrustImageSender(senderEmail);
+                            setShowRemoteImages(true);
+                          }}
+                        >
+                          始终信任此发件人
+                        </button>
+                      ) : null}
+                    </>
+                  ) : hasFailedRemoteImages ? (
+                    <button
+                      type="button"
+                      className="fmail-btn fmail-btn-compact"
+                      onClick={() => setRemoteRetryToken((n) => n + 1)}
+                    >
+                      重试
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+            {!isSpam && (inlineAttIds.length > 24 || remoteImgUrls.length > 24) ? (
+              <div className="fmail-reader-utility-bar" role="status">
+                <span>该邮件图片较多，出于性能保护仅自动加载前 24 张内联图与前 24 张外部图。</span>
+              </div>
+            ) : null}
+            <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
+              <iframe
+                className="fmail-reader-iframe"
+                title={message.subject || '邮件正文'}
+                sandbox={isSpam ? '' : 'allow-popups allow-popups-to-escape-sandbox'}
+                srcDoc={applyPaperMode(hydratedHtml, effectivePaper)}
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          </>
+        ) : (
+          <div className="fmail-reader-stage" data-host-theme={hostTheme} data-paper={effectivePaper} data-spam-locked={isSpam ? 'true' : 'false'}>
+            <pre className="fmail-reader-text">{message.bodyView.text}</pre>
+          </div>
+        )}
+      </div>
 
       {!isSpam && !isUnknown && !disableWriteActions && onQuickReplyDraft ? (
         <form

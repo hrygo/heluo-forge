@@ -2041,6 +2041,9 @@ export function createHostCoremailTransport({
                 if (fb.status === 'request-error' && fb.retryable === true) {
                   throw transportUnavailableError(true);
                 }
+                if (Number(fb.statusCode ?? 0) >= 500) {
+                  throw transportUnavailableError(true);
+                }
                 return undefined;
               },
             });

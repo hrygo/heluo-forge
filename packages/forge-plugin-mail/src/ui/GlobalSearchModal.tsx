@@ -360,7 +360,7 @@ export function GlobalSearchModal({
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
         if (res.data.spamState !== 'clean') {
-          setHandoffError('垃圾或未判级邮件不可交给小原');
+          setHandoffError('垃圾或未完成安全检查的邮件不可发送给小原');
           return;
         }
         onHandoffToChat(res.data);
@@ -981,7 +981,7 @@ export function GlobalSearchModal({
         </div>
         <footer className="fmail-search-footer">
           <span className="fmail-wb-item-meta">↑ / ↓ 切换结果 · Enter 定位原信 · Esc 关闭</span>
-          <span className="fmail-wb-item-meta">受企业账号门控 · 仅检索正常邮件</span>
+          <span className="fmail-wb-item-meta">受企业账号安全校验保护 · 仅检索正常邮件</span>
         </footer>
       </div>
     </div>

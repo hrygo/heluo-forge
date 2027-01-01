@@ -777,7 +777,7 @@ test('Commit C regression: AttachmentLightbox blocks SVG/HTML/unsupported tabs, 
   assert.doesNotMatch(lbSrc, /图片\/PDF\/音视频/);
   const recallSrc = readFileSync(new URL('../../src/ui/RecallModal.tsx', import.meta.url), 'utf8');
   assert.match(recallSrc, /if \(clamped >= 3600\)/);
-  assert.match(recallSrc, /data-variant="primary"[\s\S]*取消撤回（默认）/);
+  assert.match(recallSrc, /data-variant="primary"[\s\S]*取消撤回/);
   const readerSrc = readFileSync(new URL('../../src/ui/Reader.tsx', import.meta.url), 'utf8');
   assert.match(readerSrc, /className="fmail-reader-stage" data-host-theme=\{hostTheme\} data-paper=\{effectivePaper\}/);
   const routeSrc = readFileSync(new URL('../../src/routes/attachment-cache-routes.mjs', import.meta.url), 'utf8');

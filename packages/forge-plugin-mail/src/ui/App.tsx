@@ -393,9 +393,12 @@ export function App({
   const [briefingOpen, setBriefingOpen] = React.useState(false);
   const [briefingInitialMode, setBriefingInitialMode] = React.useState<'briefing' | 'plan'>('briefing');
   const openBriefingDrawer = React.useCallback((mode: 'briefing' | 'plan' = 'briefing') => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1440 && store.getSnapshot().embeddedChat?.open) {
+      store.closeEmbeddedChat?.();
+    }
     setBriefingInitialMode(mode);
     setBriefingOpen(true);
-  }, []);
+  }, [store]);
   const [globalSearchOpen, setGlobalSearchOpen] = React.useState(false);
   const [lightboxState, setLightboxState] = React.useState<{ messageId: string; attachment: MailAttachmentMeta } | null>(null);
   const [recallOpen, setRecallOpen] = React.useState(false);
@@ -1186,7 +1189,7 @@ export function App({
           : [];
         setHandoffConfirmState({ message, hitCodes, findings, mode: 'new', forceNewSession });
       } else if (res.code === 'DLP_BLOCKED') {
-        store.announce('邮件命中敏感安全阻断规则，无法交给主对话分析');
+        store.announce('邮件命中敏感安全阻断规则，无法发送给小原分析');
       } else {
         store.announce('安全检查不可用或交接失败，请稍后重试');
       }
@@ -1660,7 +1663,7 @@ export function App({
           sessionId: targetSessionId ?? store.getActiveSessionId?.() ?? null,
         });
       } else if (res.code === 'DLP_BLOCKED') {
-        store.announce('邮件命中敏感安全阻断规则，无法交给小原分析');
+        store.announce('邮件命中敏感安全阻断规则，无法发送给小原分析');
       } else {
         store.announce('安全检查不可用或交接失败，请稍后重试');
       }
@@ -2610,9 +2613,11 @@ export function App({
                   return;
                 }
                 if (cur?.sessionId && cur?.workspaceId && cur?.status !== 'recovery') {
+                  if (typeof window !== 'undefined' && window.innerWidth < 1440 && briefingOpen) setBriefingOpen(false);
                   store.setEmbeddedChatOpen?.(true);
                   return;
                 }
+                if (typeof window !== 'undefined' && window.innerWidth < 1440 && briefingOpen) setBriefingOpen(false);
                 void (async () => {
                   const ws = await store.ensureMailWorkspace?.();
                   if (!ws || ws.status === 'deleted_by_user') {
@@ -2621,7 +2626,7 @@ export function App({
                       status: ws?.status === 'deleted_by_user' ? 'recovery' : 'unavailable',
                       sessionId: null,
                       workspaceId: null,
-                      workspaceTitle: ws?.title || '小原邮件WS',
+                      workspaceTitle: ws?.title || '小原邮件工作区',
                       error: null,
                     });
                     return;
@@ -2658,7 +2663,7 @@ export function App({
                     open: true,
                     status: 'unavailable',
                     workspaceId: ws.workspaceId,
-                    workspaceTitle: ws.title || '小原邮件WS',
+                    workspaceTitle: ws.title || '小原邮件工作区',
                   });
                 })();
               }}

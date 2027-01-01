@@ -400,7 +400,7 @@ export function TodayWorkbench({
       if (seq !== handoffSeqRef.current) return;
       if (res.ok && res.data) {
         if (res.data.spamState !== 'clean') {
-          store.announce('垃圾或未判级邮件不可交给小原');
+          store.announce('垃圾或未完成安全检查的邮件不可发送给小原');
           return;
         }
         onHandoffToChat(res.data);

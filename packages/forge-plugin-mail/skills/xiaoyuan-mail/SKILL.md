@@ -16,7 +16,7 @@ description: 查询、汇总、研判小原邮件（今日聚焦、晨报、检�
 ## 2. 工具选择顺序
 
 - 了解连接状态 / 未读 / 待回执概况 → `forge_mail_status`
-- 查看今日聚焦三视图（今天 / 等待中 / 持续跟踪）、P0/P1 来信与临期派单 → `forge_mail_today`
+- 查看今日聚焦三视图（今天 / 等待中 / 持续跟进）、P0/P1 来信与临期派单 → `forge_mail_today`
 - 读取最新已归档晨报或实时确定性晨报摘要 → `forge_mail_briefing`
 - 按关键词、优先级、方向（`inbound`/`outbound`）、附件或未读查找邮件 / 待办 / 已确认知识 → `forge_mail_search`
 - 阅读单封邮件或同线索正文上下文（含 `replied`、附件元数据、`recallStatus`、安全实体、`senderDomain` 与研判） → 先拿 `messageId`，再调 `forge_mail_read_context`

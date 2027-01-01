@@ -213,7 +213,7 @@ export function createMailStore(
     open: false,
     sessionId: null,
     workspaceId: null,
-    workspaceTitle: '小原邮件WS',
+    workspaceTitle: '小原邮件工作区',
     linkedMessageId: null,
     linkedFolderId: null,
     linkedSubject: null,
@@ -941,7 +941,7 @@ export function createMailStore(
         embeddedChat: {
           ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
           workspaceId: res.data.workspaceId,
-          workspaceTitle: res.data.title || '小原邮件WS',
+          workspaceTitle: res.data.title || '小原邮件工作区',
           ...(res.data.status === 'deleted_by_user' ? { status: 'recovery' as const, sessionId: null } : {}),
         },
       });
@@ -958,7 +958,7 @@ export function createMailStore(
         embeddedChat: {
           ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
           workspaceId: res.data.workspaceId,
-          workspaceTitle: res.data.title || '小原邮件WS',
+          workspaceTitle: res.data.title || '小原邮件工作区',
           ...(res.data.status === 'deleted_by_user' ? { status: 'recovery' as const, sessionId: null } : {}),
         },
       });
@@ -975,7 +975,7 @@ export function createMailStore(
         embeddedChat: {
           ...(snapshot.embeddedChat ?? emptyEmbeddedChatState),
           workspaceId: res.data.workspaceId,
-          workspaceTitle: res.data.title || '小原邮件WS',
+          workspaceTitle: res.data.title || '小原邮件工作区',
           status: res.data.status === 'ready' ? 'idle' : 'unavailable',
           error: null,
         },
@@ -2002,7 +2002,7 @@ export function apply(ctx: SlotContext): void {
         if (typeof firstPath === 'string' && firstPath) directory = firstPath;
       }
       return {
-        title: typeof ws.title === 'string' && ws.title.trim() ? ws.title.trim() : '小原邮件WS',
+        title: typeof ws.title === 'string' && ws.title.trim() ? ws.title.trim() : '小原邮件工作区',
         directory,
       };
     },
@@ -2098,7 +2098,7 @@ export function apply(ctx: SlotContext): void {
           status: 'recovery',
           sessionId: null,
           workspaceId: null,
-          workspaceTitle: wsStatus.title || '小原邮件WS',
+          workspaceTitle: wsStatus.title || '小原邮件工作区',
           linkedMessageId: isCleanMessage ? (clonedPayload.messageId ?? null) : null,
           linkedFolderId: isCleanMessage ? (clonedPayload.folderId ?? null) : null,
           linkedSubject: isCleanMessage ? (clonedPayload.subject ?? '关联邮件') : null,
@@ -2114,7 +2114,7 @@ export function apply(ctx: SlotContext): void {
       if (wsStatus?.status === 'ready' && wsStatus.workspaceId) {
         const workspaceId = wsStatus.workspaceId;
         const liveMeta = embeddedChatBridge.getWorkspaceMeta(workspaceId);
-        const workspaceTitle = liveMeta?.title || wsStatus.title || '小原邮件WS';
+        const workspaceTitle = liveMeta?.title || wsStatus.title || '小原邮件工作区';
         const cur = store.getSnapshot().embeddedChat;
         const nextNonce = (cur?.pendingPromptNonce ?? 0) + 1;
         store.setEmbeddedChatState?.({
@@ -3557,7 +3557,12 @@ export function apply(ctx: SlotContext): void {
       if (!sid || seq === null) return undefined;
       const prev = latestTurnSeqBySession.get(sid);
       if (prev === undefined || seq > prev) {
+        latestTurnSeqBySession.delete(sid);
         latestTurnSeqBySession.set(sid, seq);
+        if (latestTurnSeqBySession.size > 128) {
+          const oldestKey = latestTurnSeqBySession.keys().next().value;
+          if (oldestKey !== undefined) latestTurnSeqBySession.delete(oldestKey);
+        }
         for (const fn of turnSeqListeners) fn();
       }
       const listener = () => setMaxSeq(latestTurnSeqBySession.get(sid) ?? seq);
@@ -3935,6 +3940,7 @@ export function apply(ctx: SlotContext): void {
     activeSessionIdFromCapsule = null;
     lastCapsuleSessionId = null;
     disposeInputTrigger();
+    mailTriggerSource.dispose?.();
     disposeCommandUi();
     disposeContextMenus();
     disposeShortcuts();
