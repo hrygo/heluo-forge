@@ -48,7 +48,8 @@ export const QUICK_SNIPPETS: readonly QuickSnippetCategory[] = [
 export const COMPOSE_SHORTCUTS: ReadonlyArray<{ keys: string; desc: string }> = [
   { keys: '⌘/Ctrl + Enter', desc: '保存草稿' },
   { keys: '⌘/Ctrl + B / I / U', desc: '加粗 / 斜体 / 下划线' },
-  { keys: '⌘/Ctrl + K', desc: '插入超链接' },
+  { keys: '⇧⌘/Ctrl + K', desc: '插入超链接' },
+  { keys: '⌘/Ctrl + S', desc: '保存草稿' },
   { keys: '/', desc: '打开快捷命令菜单' },
   { keys: 'Esc', desc: '关闭浮层或收起写信窗口' },
 ];
@@ -109,18 +110,22 @@ export function plainTextToComposeHtml(text: string): string {
   const normalized = String(text ?? '').replace(/\r\n?/gu, '\n');
   if (!normalized.trim()) return '';
   const blocks = normalized.split(/\n{2,}/u);
-  return blocks
-    .map((block) => {
-      if (block.startsWith('---------- ')) {
-        return `<blockquote class="ReferenceQuote">${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</blockquote>`;
-      }
-      if (/^--[ \t]*\n/u.test(block)) {
-        const sigBody = block.replace(/^--[ \t]*\n/u, '');
-        return `<div data-mail-block="signature"><hr /><p>${escapeHtmlBasic(sigBody).replaceAll('\n', '<br />')}</p></div>`;
-      }
-      return `<p>${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</p>`;
-    })
-    .join('');
+  const leadingEmpty = /^\n{2,}/u.test(normalized) || normalized.startsWith('\n');
+  const htmlBlocks = blocks.map((block) => {
+    if (!block) return '<p><br /></p>';
+    if (block.startsWith('---------- ')) {
+      return `<blockquote class="ReferenceQuote">${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</blockquote>`;
+    }
+    if (/^--[ \t]*\n/u.test(block)) {
+      const sigBody = block.replace(/^--[ \t]*\n/u, '');
+      return `<div data-mail-block="signature"><hr /><p>${escapeHtmlBasic(sigBody).replaceAll('\n', '<br />')}</p></div>`;
+    }
+    return `<p>${escapeHtmlBasic(block).replaceAll('\n', '<br />')}</p>`;
+  });
+  if (leadingEmpty && htmlBlocks[0] && !htmlBlocks[0].startsWith('<p><br />')) {
+    htmlBlocks.unshift('<p><br /></p>');
+  }
+  return htmlBlocks.join('');
 }
 
 export function composeHtmlToPlainText(html: string): string {
@@ -148,7 +153,13 @@ export function composeHtmlToPlainText(html: string): string {
         if (tag === 'br') return '\n';
         if (tag === 'hr') return '\n---\n';
         const inner = Array.from(el.childNodes).map(walk).join('');
-        if (['p', 'div', 'h2', 'h3', 'li', 'blockquote', 'pre', 'tr'].includes(tag)) {
+        if (tag === 'blockquote' || (tag === 'p' && el.classList?.contains('ReferenceQuote'))) {
+          return `\n\n${inner.trimEnd()}\n\n`;
+        }
+        if (tag === 'p') {
+          return `${inner}\n\n`;
+        }
+        if (['div', 'h2', 'h3', 'li', 'pre', 'tr'].includes(tag)) {
           return `${inner}\n`;
         }
         return inner;
@@ -165,7 +176,9 @@ export function composeHtmlToPlainText(html: string): string {
   }
   return raw
     .replace(/<br\s*\/?>/giu, '\n')
-    .replace(/<\/(?:p|div|h2|h3|li|blockquote|pre|tr)>/giu, '\n')
+    .replace(/<blockquote[^>]*>/giu, '\n\n')
+    .replace(/<\/(?:blockquote|p)>/giu, '\n\n')
+    .replace(/<\/(?:div|h2|h3|li|pre|tr)>/giu, '\n')
     .replace(/<[^>]+>/gu, '')
     .replaceAll('&nbsp;', ' ')
     .replaceAll('&lt;', '<')

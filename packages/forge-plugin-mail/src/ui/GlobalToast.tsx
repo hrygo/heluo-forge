@@ -39,9 +39,14 @@ export function GlobalToast({ store }: GlobalToastProps) {
 
   React.useEffect(() => {
     if (!relayJob || !Number.isFinite(cancelMs)) return undefined;
-    const tick = () => setNow(Date.now());
-    tick();
-    const timer = window.setInterval(tick, 100);
+    const initNow = Date.now();
+    setNow(initNow);
+    if (initNow >= cancelMs) return undefined;
+    const timer = window.setInterval(() => {
+      const curr = Date.now();
+      setNow(curr);
+      if (curr >= cancelMs) window.clearInterval(timer);
+    }, 100);
     return () => window.clearInterval(timer);
   }, [relayJob?.id, cancelMs]);
 
@@ -89,8 +94,10 @@ export function GlobalToast({ store }: GlobalToastProps) {
         store.announce('已撤销发送，草稿已恢复到编辑框');
         void store.refreshBootstrap();
         store.requestNavigation?.({ view: 'mail', draftId: relayJob.draftId });
+        store.openMailPanel?.();
       } else {
         store.announce('撤销窗口已过，请打开邮件工作台核对发送结果');
+        void store.refreshBootstrap();
       }
     } finally {
       setCancellingJobId(null);
@@ -99,13 +106,14 @@ export function GlobalToast({ store }: GlobalToastProps) {
 
   const handleViewDetails = () => {
     if (!relayJob) return;
-    store.requestNavigation?.({ view: 'mail', draftId: relayJob.draftId });
+    store.requestNavigation?.({ view: 'mail', openReconcile: true });
     store.openMailPanel?.();
   };
 
   const hasVisibleToast = Boolean(isUndoCountdownActive || snap.statusMessage || toastItem);
-  if (!isUndoCountdownActive && (toastItem?.message || snap.statusMessage)) {
-    lastMessageRef.current = toastItem?.message || snap.statusMessage;
+  const currentMessage = toastItem?.message || snap.statusMessage;
+  if (hasVisibleToast && !isUndoCountdownActive && currentMessage) {
+    lastMessageRef.current = currentMessage;
   }
   const presence = useAnimatedPresence(hasVisibleToast, {
     exitMs: 100,

@@ -60,6 +60,7 @@ export interface MailPendingNavigation {
   composeReplyMessageId?: string;
   openComposeNew?: boolean;
   openDrafts?: boolean;
+  openReconcile?: boolean;
   openGlobalSearch?: boolean;
 }
 
@@ -97,6 +98,12 @@ export interface MailToastItem {
   onAction?: () => void;
 }
 
+export interface QuickSummaryDraftHint {
+  draftId: string;
+  subject: string;
+  toSummary: string;
+}
+
 export interface QuickSummarySnapshot {
   counts: {
     inboxUnread?: number;
@@ -106,12 +113,14 @@ export interface QuickSummarySnapshot {
     inboxHasMore?: boolean;
     priorityUnread?: number;
     activeDrafts: number;
+    openTodos?: number;
     pendingConfirmations: number;
     activeJobs: number;
     outstandingCommitments?: number;
   };
   briefingHeadline?: string;
   relayBanner: RelayBannerSnapshot | null;
+  latestDraft?: QuickSummaryDraftHint | null;
   totalMatching?: number;
   items: QuickSummaryItem[];
 }
@@ -637,12 +646,39 @@ export interface HandoffGuidance {
 }
 
 export interface RightPaneTarget {
-  mode: 'read' | 'reply';
-  messageId: string;
+  mode: 'read' | 'reply' | 'compose';
+  messageId?: string;
+  draftId?: string;
+  subject?: string;
   folderId?: string;
   prefillReplyText?: string;
   prefillSource?: 'assistant' | 'manual';
   prefillNonce?: number;
+}
+
+export type ChatSendCardPhase = 'draft' | 'undo_countdown' | 'sent' | 'sent_unknown' | 'blocked';
+
+export interface ChatSendCardState {
+  phase: ChatSendCardPhase;
+  draftId?: string;
+  revision?: number;
+  draftDigest?: string;
+  sourceMessageId?: string | null;
+  sourceFolderId?: string | null;
+  to: string[];
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  text: string;
+  attachmentCount?: number;
+  sendJobId?: string;
+  cancelBefore?: string | null;
+  undoWindowMs?: number | null;
+  errorCode?: string | null;
+  reasonText?: string | null;
+  challenges?: SendChallenge[];
+  confirmationId?: string | null;
+  updatedAt: number;
 }
 
 export interface MailHandoffPayload {
@@ -712,6 +748,8 @@ export interface MailStoreSnapshot {
   rightPaneTargetBySession?: Record<string, RightPaneTarget>;
   handoffGuidanceBySession?: Record<string, HandoffGuidance>;
   rightPaneOpenBySession?: Record<string, boolean>;
+  chatSendCard?: ChatSendCardState | null;
+  chatSendCardBySession?: Record<string, ChatSendCardState>;
 }
 
 /**
@@ -754,6 +792,15 @@ export function selectRightPaneOpen(
   return Boolean(snap.rightPaneOpen);
 }
 
+export function selectChatSendCard(
+  snap: Pick<MailStoreSnapshot, 'chatSendCard' | 'chatSendCardBySession'>,
+  sessionId?: string | null,
+): ChatSendCardState | null {
+  const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+  if (sid) return snap.chatSendCardBySession?.[sid] ?? null;
+  return snap.chatSendCard ?? null;
+}
+
 export interface MailSharedStore {
   getSnapshot(): MailStoreSnapshot;
   subscribe(listener: () => void): () => void;
@@ -783,6 +830,8 @@ export interface MailSharedStore {
   getActiveSessionId?(): string | null;
   setLinkedContext?(ctx: MailLinkedContext | null, sessionId?: string | null): void;
   clearLinkedContext?(sessionId?: string | null): void;
+  setChatSendCard?(card: ChatSendCardState | null, sessionId?: string | null): void;
+  clearChatSendCard?(sessionId?: string | null): void;
   setGlobalToastMounted?(mounted: boolean): void;
   setInputDockMounted?(mounted: boolean): void;
   setHandoffGuidance?(guidance: HandoffGuidance | null, sessionId?: string | null): void;

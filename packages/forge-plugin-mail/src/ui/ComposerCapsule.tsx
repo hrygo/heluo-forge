@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { CountText } from '@heluo/forge-ui/patterns';
-import { IconExternalLink } from './icons.tsx';
+import { IconExternalLink, IconMail } from './icons.tsx';
 import type { MailSharedStore } from './types.ts';
 
 export interface ComposerCapsuleProps {
@@ -76,6 +76,7 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
     <div
       className="fmail-capsule"
       data-fmail-capsule-anchor="true"
+      data-open={snap.quickOverlayOpen ? 'true' : 'false'}
       data-state={isOfflineReadOnly ? 'offline' : needsLogin ? 'warn' : isSyncing ? 'syncing' : (unread !== null ? 'unread' : 'idle')}
       data-testid="fmail-composer-capsule"
     >
@@ -87,6 +88,7 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
         title={tooltipParts.join('；')}
         onClick={handleToggle}
       >
+        <IconMail size={14} className="fmail-capsule-icon" />
         <span className="fmail-capsule-dot" data-tone={dotTone} aria-hidden="true" />
         <span>小原邮件</span>
         {stateSuffix ? (
@@ -105,6 +107,7 @@ export function ComposerCapsule({ store }: ComposerCapsuleProps) {
           </span>
         ) : null}
       </button>
+      <span className="fmail-capsule-sep" aria-hidden="true" />
       <button
         type="button"
         className="fmail-capsule-open"

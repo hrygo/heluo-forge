@@ -295,7 +295,7 @@ export function IconUndoRecall(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M5.5 4.2 2.4 7.3l3.1 3.1" />
-      <path d="M2.8 7.3h6.4a4.1 4.1 0 1 1 0 8.2" transform="translate(0 -1.9)" />
+      <path d="M2.8 7.3h6.2a3.5 3.5 0 0 1 0 7H6.6" />
     </Svg>
   );
 }

@@ -180,7 +180,6 @@ function openRightPaneOrFallback(
     ...(folderId ? { folderId } : {}),
   }, targetSessionId);
   if (openedRight) return;
-  if (typeof store.openRightPane === 'function') return;
   store.requestNavigation?.(
     mode === 'reply'
       ? { view: 'mail', composeReplyMessageId: messageId }

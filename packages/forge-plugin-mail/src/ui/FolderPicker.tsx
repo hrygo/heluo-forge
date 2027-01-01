@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useEscapeLayer } from '@heluo/forge-ui/runtime';
 import {
   IconCheck,
   IconChevronDown,
@@ -76,10 +77,15 @@ export function FolderPicker({ folders, activeFolderId, onSelect }: FolderPicker
     };
   }, [open]);
 
-  function closeAndReturnFocus(): void {
+  const closeAndReturnFocus = React.useCallback((): void => {
     setOpen(false);
     triggerRef.current?.focus();
-  }
+  }, []);
+
+  useEscapeLayer(open, () => {
+    closeAndReturnFocus();
+    return true;
+  }, { priority: 30 });
 
   function onMenuKeyDown(event: React.KeyboardEvent<HTMLDivElement>): void {
     if (event.key === 'Escape') {

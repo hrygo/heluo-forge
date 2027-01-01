@@ -33,6 +33,7 @@ import { MailComposerDock } from './ui/MailComposerDock.tsx';
 import { MailInputDock } from './ui/MailInputDock.tsx';
 import { MailList } from './ui/MailList.tsx';
 import { MailRightPane } from './ui/MailRightPane.tsx';
+import { MailSendLifecycleCard } from './ui/MailSendLifecycleCard.tsx';
 import {
   createMailCommandContribution,
   MAIL_COMMAND_NAME,
@@ -55,7 +56,7 @@ import {
   MailUserTextReference,
   mailReferenceUserTextRule,
 } from './ui/MailUserTextReference.tsx';
-import { QuickOverlay } from './ui/QuickOverlay.tsx';
+import { QuickOverlay, resolveQuickOverlayAnchorRect } from './ui/QuickOverlay.tsx';
 import { Reader } from './ui/Reader.tsx';
 import { RecallModal } from './ui/RecallModal.tsx';
 import { RecipientPicker } from './ui/RecipientPicker.tsx';
@@ -72,6 +73,7 @@ import {
   selectLinkedContext,
   selectRightPaneOpen,
   type BootstrapSnapshot,
+  type ChatSendCardState,
   type HandoffGuidance,
   type MailContextMenuDispatch,
   type MailHandoffPayload,
@@ -192,6 +194,8 @@ export function createMailStore(
     rightPaneTargetBySession: {},
     handoffGuidanceBySession: {},
     rightPaneOpenBySession: {},
+    chatSendCard: null,
+    chatSendCardBySession: {},
   };
   const listeners = new Set<() => void>();
   const emptySessionState = {
@@ -203,6 +207,8 @@ export function createMailStore(
     rightPaneTargetBySession: {} as Record<string, RightPaneTarget>,
     handoffGuidanceBySession: {} as Record<string, HandoffGuidance>,
     rightPaneOpenBySession: {} as Record<string, boolean>,
+    chatSendCard: null as ChatSendCardState | null,
+    chatSendCardBySession: {} as Record<string, ChatSendCardState>,
   };
   const normSid = (sid: string | null | undefined): string | null => (
     typeof sid === 'string' && sid.trim() ? sid.trim() : null
@@ -661,9 +667,13 @@ export function createMailStore(
         return true;
       }
       emit({
-        pendingNavigation: target.mode === 'reply'
-          ? { view: 'mail', composeReplyMessageId: target.messageId }
-          : { view: 'mail', messageId: target.messageId, ...(target.folderId ? { folderId: target.folderId } : {}) },
+        pendingNavigation: target.mode === 'compose'
+          ? (target.draftId ? { view: 'mail', draftId: target.draftId } : { view: 'mail', openComposeNew: true })
+          : target.mode === 'reply' && target.messageId
+            ? { view: 'mail', composeReplyMessageId: target.messageId }
+            : (target.messageId
+              ? { view: 'mail', messageId: target.messageId, ...(target.folderId ? { folderId: target.folderId } : {}) }
+              : { view: 'mail' }),
       });
       if (typeof hooks.openMailPanel === 'function' && hooks.openMailPanel()) return false;
       emit({ statusMessage: '请点击左侧栏“小原邮件”入口查看' });
@@ -728,6 +738,28 @@ export function createMailStore(
         return;
       }
       if (snapshot.linkedContext !== null) emit({ linkedContext: null });
+    },
+    setChatSendCard(card, sessionId) {
+      const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
+      if (sid) {
+        const nextMap = { ...(snapshot.chatSendCardBySession ?? {}) };
+        if (card) nextMap[sid] = card;
+        else delete nextMap[sid];
+        emit({ chatSendCardBySession: nextMap });
+        return;
+      }
+      emit({ chatSendCard: card ?? null });
+    },
+    clearChatSendCard(sessionId) {
+      const sid = normSid(sessionId) ?? normSid(hooks.getActiveSessionId?.());
+      if (sid) {
+        if (!snapshot.chatSendCardBySession?.[sid]) return;
+        const nextMap = { ...snapshot.chatSendCardBySession };
+        delete nextMap[sid];
+        emit({ chatSendCardBySession: nextMap });
+        return;
+      }
+      if (snapshot.chatSendCard !== null) emit({ chatSendCard: null });
     },
     setGlobalToastMounted(mounted) {
       const next = Boolean(mounted);
@@ -2241,11 +2273,15 @@ export function apply(ctx: SlotContext): void {
     return React.createElement('span', null, '小原邮件');
   }
 
-  function AuthTurnTailEntry(props: { turn?: { data?: { get?: (key: string) => unknown } } }) {
+  function AuthTurnTailEntry(props: { turn?: { data?: { get?: (key: string) => unknown } }; sessionId?: string | null; isLast?: boolean }) {
+    const showSendCard = props?.isLast !== false;
     return React.createElement(
       PluginErrorBoundary,
       { title: '小原邮件登录引导加载异常' },
       React.createElement(MailAuthTurnCard, { store, turn: props?.turn }),
+      showSendCard
+        ? React.createElement(MailSendLifecycleCard, { store, sessionId: props?.sessionId ?? null })
+        : null,
     );
   }
 
@@ -2577,6 +2613,7 @@ export {
   MailInputDock,
   MailList,
   MailRightPane,
+  MailSendLifecycleCard,
   MailToolViewCard,
   MailUserTextReference,
   MAIL_COMMAND_NAME,
@@ -2584,6 +2621,7 @@ export {
   MAIL_TRIGGER_SOURCE_NAME,
   MAIL_USER_TEXT_RULE_ID,
   QuickOverlay,
+  resolveQuickOverlayAnchorRect,
   Reader,
   RecallModal,
   RecipientPicker,

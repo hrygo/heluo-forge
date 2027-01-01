@@ -95,6 +95,9 @@ export function ComposeRichEditor({
   const [linkError, setLinkError] = React.useState('');
   const [slashOpen, setSlashOpen] = React.useState(false);
   const [slashIndex, setSlashIndex] = React.useState(0);
+  const [slashQuery, setSlashQuery] = React.useState('');
+  const [slashPos, setSlashPos] = React.useState<{ top: number; left: number } | null>(null);
+  const stageRef = React.useRef<HTMLDivElement | null>(null);
   const savedRangeRef = React.useRef<Range | null>(null);
   const lastHtmlRef = React.useRef<string>('');
 
@@ -114,6 +117,13 @@ export function ComposeRichEditor({
     gap: 4,
     popoverRef: linkMenuRef,
   });
+
+  React.useEffect(() => {
+    if (!slashOpen) {
+      setSlashQuery('');
+      setSlashPos(null);
+    }
+  }, [slashOpen]);
 
   // Hydrate contentEditable on mount/remount and when external state diverges from latest DOM write.
   React.useEffect(() => {
@@ -198,7 +208,13 @@ export function ComposeRichEditor({
     if (disabled || viewMode !== 'write') return;
     const el = editableRef.current;
     if (el && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
-      restoreSelection();
+      const saved = savedRangeRef.current;
+      if (saved && typeof el.contains === 'function' && el.contains(saved.commonAncestorContainer)) {
+        restoreSelection();
+      } else {
+        el.focus?.();
+      }
+      savedRangeRef.current = null;
       document.execCommand('insertHTML', false, snippetHtml);
       emitFromEditable();
       return;
@@ -231,11 +247,37 @@ export function ComposeRichEditor({
       desc: '插入原邮件未完成待办',
       insertText: `跟进事项：${todo.title}`,
     }));
-    return [
+    const all = [
       ...todoItems,
       ...SLASH_ITEMS.map((item) => ({ ...item, insertText: '' })),
     ];
-  }, [sourceTodos]);
+    const q = slashQuery.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((item) => item.title.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q));
+  }, [slashQuery, sourceTodos]);
+
+  function computeSlashPos(): { top: number; left: number } | null {
+    try {
+      const stageEl = stageRef.current;
+      if (!stageEl || typeof stageEl.getBoundingClientRect !== 'function' || typeof window === 'undefined' || typeof window.getSelection !== 'function') {
+        return null;
+      }
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0) return null;
+      const range = sel.getRangeAt(0);
+      if (typeof range.getBoundingClientRect !== 'function') return null;
+      const rect = range.getBoundingClientRect();
+      const stageRect = stageEl.getBoundingClientRect();
+      if ((rect.top === 0 && rect.left === 0) || stageRect.width <= 0) return null;
+      const maxLeft = Math.max(8, stageRect.width - 260);
+      const left = Math.min(maxLeft, Math.max(8, Math.round(rect.left - stageRect.left)));
+      const rawTop = Math.round(rect.bottom - stageRect.top + 6);
+      const maxTop = Math.max(8, stageRect.height - 180);
+      return { top: Math.min(maxTop, Math.max(8, rawTop)), left };
+    } catch {
+      return null;
+    }
+  }
 
   function deleteSlashTrigger() {
     const el = editableRef.current;
@@ -243,6 +285,19 @@ export function ComposeRichEditor({
       const sel = window.getSelection();
       const node = sel?.anchorNode;
       const offset = sel?.anchorOffset ?? 0;
+      const tokenLen = 1 + slashQuery.length;
+      if (node && node.nodeType === 3 && offset >= tokenLen) {
+        const slice = (node.textContent ?? '').slice(offset - tokenLen, offset);
+        if (slice === `/${slashQuery}`) {
+          const range = document.createRange();
+          range.setStart(node, offset - tokenLen);
+          range.setEnd(node, offset);
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          document.execCommand('delete', false);
+          return true;
+        }
+      }
       if (node && node.nodeType === 3 && offset > 0 && node.textContent?.[offset - 1] === '/') {
         const range = document.createRange();
         range.setStart(node, offset - 1);
@@ -256,17 +311,25 @@ export function ComposeRichEditor({
     return false;
   }
 
-  function runSlashAction(id: string) {
+  function closeSlashMenu() {
     setSlashOpen(false);
-    const removedDomSlash = deleteSlashTrigger();
+    setSlashQuery('');
+    setSlashPos(null);
+  }
+
+  function runSlashAction(id: string) {
     const matchedTodo = id.startsWith('todo:') ? slashItems.find((item) => item.id === id) : null;
+    const removedDomSlash = deleteSlashTrigger();
+    const prevQuery = slashQuery;
+    closeSlashMenu();
     if (matchedTodo && matchedTodo.insertText) {
       const safe = escapeHtmlBasic(matchedTodo.insertText);
       if (removedDomSlash) {
         insertSnippetHtml(`<p>${safe}</p>`, matchedTodo.insertText);
       } else {
-        const cleanText = text.endsWith('/') ? text.slice(0, -1) : text;
-        const cleanHtml = (html || plainTextToComposeHtml(cleanText)).replace(/\/(<\/p>)?$/u, '$1');
+        const token = `/${prevQuery}`;
+        const cleanText = text.endsWith(token) ? text.slice(0, -token.length) : (text.endsWith('/') ? text.slice(0, -1) : text);
+        const cleanHtml = (html || plainTextToComposeHtml(cleanText)).replace(/\/[^\s<]*(<\/p>)?$/u, '$1');
         onChange({
           html: `${cleanHtml}<p>${safe}</p>`,
           text: cleanText ? `${cleanText}\n${matchedTodo.insertText}` : matchedTodo.insertText,
@@ -274,9 +337,11 @@ export function ComposeRichEditor({
       }
       return;
     }
-    if (!removedDomSlash && text.endsWith('/')) {
-      const strippedText = text.slice(0, -1);
-      const strippedHtml = (html || plainTextToComposeHtml(strippedText)).replace(/\/(<\/p>)?$/u, '$1');
+    const token = `/${prevQuery}`;
+    if (!removedDomSlash && (text.endsWith(token) || text.endsWith('/'))) {
+      const stripLen = text.endsWith(token) ? token.length : 1;
+      const strippedText = text.slice(0, -stripLen);
+      const strippedHtml = (html || plainTextToComposeHtml(strippedText)).replace(/\/[^\s<]*(<\/p>)?$/u, '$1');
       onChange({ html: strippedHtml, text: strippedText });
     }
     if (id === 'template') {
@@ -302,24 +367,55 @@ export function ComposeRichEditor({
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        setSlashOpen(false);
+        closeSlashMenu();
         return;
       }
       if (e.key === 'ArrowDown') {
+        if (slashItems.length === 0) {
+          closeSlashMenu();
+          return;
+        }
         e.preventDefault();
         setSlashIndex((prev) => (prev + 1) % slashItems.length);
         return;
       }
       if (e.key === 'ArrowUp') {
+        if (slashItems.length === 0) {
+          closeSlashMenu();
+          return;
+        }
         e.preventDefault();
         setSlashIndex((prev) => (prev - 1 + slashItems.length) % slashItems.length);
         return;
       }
       if (e.key === 'Enter') {
-        e.preventDefault();
         const item = slashItems[slashIndex];
-        if (item) runSlashAction(item.id);
+        if (item) {
+          e.preventDefault();
+          runSlashAction(item.id);
+        } else {
+          closeSlashMenu();
+        }
         return;
+      }
+      if (e.key === '/' || e.key === ' ' || e.key === 'Tab') {
+        closeSlashMenu();
+      } else if (e.key === 'Backspace') {
+        if (!slashQuery) closeSlashMenu();
+        else setSlashQuery((prev) => prev.slice(0, -1));
+      } else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const nextQuery = `${slashQuery}${e.key}`;
+        const q = nextQuery.toLowerCase();
+        const all = [
+          ...sourceTodos.slice(0, 6).map((todo) => ({ title: `跟进：${todo.title}`, desc: '插入原邮件未完成待办' })),
+          ...SLASH_ITEMS,
+        ];
+        if (!all.some((item) => item.title.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q))) {
+          closeSlashMenu();
+        } else {
+          setSlashQuery(nextQuery);
+          setSlashIndex(0);
+        }
       }
     }
     if (e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -329,7 +425,7 @@ export function ComposeRichEditor({
       setLinkOpen(true);
       return;
     }
-    if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!slashOpen && e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
       // Trigger slash menu only at line start or after whitespace (avoid dates like 2026/12/31 or URLs).
       let allowSlash = true;
       try {
@@ -344,11 +440,11 @@ export function ComposeRichEditor({
         allowSlash = true;
       }
       if (allowSlash) {
+        setSlashQuery('');
         setSlashIndex(0);
+        setSlashPos(computeSlashPos());
         setSlashOpen(true);
       }
-    } else if (slashOpen && (e.key === 'Backspace' || e.key === ' ' || e.key === 'Tab')) {
-      setSlashOpen(false);
     }
   }
 
@@ -374,13 +470,13 @@ export function ComposeRichEditor({
   const richToolsDisabled = disabled || viewMode !== 'write' || editorFormat !== 'rich';
 
   return (
-    <div className="fmail-rich-wrap">
+    <div className="fmail-rich-wrap" data-view={viewMode}>
       <div className="fmail-rich-toolbar" role="toolbar" aria-label="正文格式工具栏">
         <div className="fmail-rich-toolbar-group">
-          <button type="button" className="fmail-rich-btn" aria-label="撤销" title="撤销" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('undo')}>
+          <button type="button" className="fmail-rich-btn" aria-label="撤销" title="撤销" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('undo')}>
             <IconUndo size={13} />
           </button>
-          <button type="button" className="fmail-rich-btn" aria-label="重做" title="重做" disabled={disabled || viewMode !== 'write'} onMouseDown={preventBlur} onClick={() => runCommand('redo')}>
+          <button type="button" className="fmail-rich-btn" aria-label="重做" title="重做" disabled={richToolsDisabled} onMouseDown={preventBlur} onClick={() => runCommand('redo')}>
             <IconRedo size={13} />
           </button>
           <span className="fmail-rich-sep" aria-hidden="true" />
@@ -549,6 +645,15 @@ export function ComposeRichEditor({
           data-placement={morePlacement}
           role="menu"
           aria-label="更多格式选项"
+          onKeyDown={(e) => {
+            if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setMoreOpen(false);
+              moreBtnRef.current?.focus?.();
+            }
+          }}
         >
           <button type="button" role="menuitem" className="fmail-more-option" onClick={() => { setMoreOpen(false); insertSnippetHtml('<code>代码片段</code>', '代码片段'); }}>
             <IconCode size={13} />
@@ -579,6 +684,18 @@ export function ComposeRichEditor({
           data-placement={linkPlacement}
           role="dialog"
           aria-label="插入链接"
+          onKeyDown={(e) => {
+            if ((e.nativeEvent as KeyboardEvent).isComposing || e.keyCode === 229) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setLinkOpen(false);
+              linkBtnRef.current?.focus?.();
+            } else if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName === 'INPUT') {
+              e.preventDefault();
+              handleApplyLink();
+            }
+          }}
         >
           <label className="fmail-rich-popover-label">
             <span>显示文字</span>
@@ -597,7 +714,7 @@ export function ComposeRichEditor({
       ) : null}
 
       {viewMode === 'write' ? (
-        <div className="fmail-rich-stage">
+        <div ref={stageRef} className="fmail-rich-stage">
           {editorFormat === 'plain' ? (
             <textarea
               className="fmail-compose-plain-textarea"
@@ -629,8 +746,14 @@ export function ComposeRichEditor({
               onBlur={() => setSlashOpen(false)}
             />
           )}
-          {slashOpen && editorFormat === 'rich' ? (
-            <div className="fmail-slash-menu" role="menu" aria-label="命令菜单" data-testid="fmail-slash-menu">
+          {slashOpen && editorFormat === 'rich' && slashItems.length > 0 ? (
+            <div
+              className="fmail-slash-menu"
+              style={slashPos ? { top: `${slashPos.top}px`, left: `${slashPos.left}px`, bottom: 'auto' } : undefined}
+              role="menu"
+              aria-label="命令菜单"
+              data-testid="fmail-slash-menu"
+            >
               {slashItems.map((item, idx) => (
                 <button
                   key={item.id}

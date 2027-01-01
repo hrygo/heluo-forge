@@ -115,7 +115,7 @@ export function buildMailMessageMenuActions({
 
   actions.push({
     id: 'archive',
-    label: '归档',
+    label: item.triageState === 'archived' ? '取消归档' : '归档',
     separatorBefore: !isClean,
     run: () => dispatch('archive', item),
   });

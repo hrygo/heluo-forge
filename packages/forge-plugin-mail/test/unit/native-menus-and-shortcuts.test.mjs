@@ -190,8 +190,8 @@ test('native shortcuts pass simulated DSH ShortcutRegistry matrix with zero conf
   assert.equal(catalog.length, 3);
   assert.ok(catalog.every((c) => c.label && c.keys && c.scope));
   const readonlyPanel = mod.readMailPanelReadonlyShortcuts();
-  assert.equal(readonlyPanel.length, 2);
-  assert.deepEqual(JSON.parse(JSON.stringify(readonlyPanel.map((c) => c.keys))), ['C', 'U']);
+  assert.equal(readonlyPanel.length, 5);
+  assert.deepEqual(JSON.parse(JSON.stringify(readonlyPanel.map((c) => c.keys))), ['C', 'U', 'J', 'K', '/']);
 
   assert.ok(menuProvider);
   assert.equal(menuProvider.target, 'forge-mail-message');

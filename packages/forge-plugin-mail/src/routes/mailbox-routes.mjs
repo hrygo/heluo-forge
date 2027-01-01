@@ -53,7 +53,7 @@ export async function handleMailboxRoutes({
   // POST /quick-summary (pure metadata summary for conversation overlay)
   if (method === 'POST' && pathname === '/quick-summary') {
     const body = await readJsonBody(req);
-    assertOnlyKeys(body, new Set(['q', 'filter']));
+    assertOnlyKeys(body, new Set(['q', 'filter', 'range', 'hasAttachment', 'p0ToOnly']));
     let q = '';
     if (body.q !== undefined && body.q !== null) {
       if (typeof body.q !== 'string') {
@@ -71,11 +71,35 @@ export async function handleMailboxRoutes({
       }
       filter = body.filter;
     }
+    let range = 'all';
+    if (body.range !== undefined && body.range !== null) {
+      if (body.range !== 'all' && body.range !== 'today' && body.range !== '3d' && body.range !== '7d') {
+        throw new MailError('INVALID_INPUT', { details: { field: 'range' } });
+      }
+      range = body.range;
+    }
+    let hasAttachment = false;
+    if (body.hasAttachment !== undefined && body.hasAttachment !== null) {
+      if (typeof body.hasAttachment !== 'boolean') {
+        throw new MailError('INVALID_INPUT', { details: { field: 'hasAttachment' } });
+      }
+      hasAttachment = body.hasAttachment;
+    }
+    let p0ToOnly = false;
+    if (body.p0ToOnly !== undefined && body.p0ToOnly !== null) {
+      if (typeof body.p0ToOnly !== 'boolean') {
+        throw new MailError('INVALID_INPUT', { details: { field: 'p0ToOnly' } });
+      }
+      p0ToOnly = body.p0ToOnly;
+    }
     const nowMs = clock();
     writeJson(res, 200, queryQuickSummary(db, {
       accountId,
       q,
       filter,
+      range,
+      hasAttachment,
+      p0ToOnly,
       nowIso: toIsoUtc(nowMs),
       nowMs,
     }));

@@ -87,15 +87,31 @@ function connectionPill(
   authState: string | undefined,
   authReason: string | undefined,
   iamDenied: boolean,
+  isLocalReadOnly = false,
 ): { label: string; tone: 'ok' | 'warn' | 'error' | 'idle' } {
   if (iamDenied) return { label: '需登录账号', tone: 'error' };
   if (authState === 'connected') return { label: '已连接', tone: 'ok' };
+  if (isLocalReadOnly) return { label: '本机只读', tone: 'warn' };
   if (authState === 'authorizing') return { label: '验证中', tone: 'warn' };
   if (authReason === 'session-expired') return { label: '已过期', tone: 'warn' };
   if (authReason === 'account-mismatch') return { label: '归属不一致', tone: 'error' };
   if (authState === 'needs-login') return { label: '待连接', tone: 'warn' };
   if (authState === 'unavailable') return { label: '暂不可用', tone: 'error' };
   return { label: '检查中', tone: 'idle' };
+}
+
+function parseStrictInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/u.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isSafeInteger(num) ? num : null;
+}
+
+function formatShortcutKeysForPlatform(keys: string): string {
+  if (typeof navigator === 'undefined') return keys;
+  const isNonMac = /win|linux/iu.test(navigator.platform || navigator.userAgent || '');
+  if (!isNonMac) return keys;
+  return keys.replaceAll('⌘', 'Ctrl+').replaceAll('⇧', 'Shift+').replaceAll('⌥', 'Alt+');
 }
 
 export function Settings({ store }: SettingsProps) {
@@ -110,8 +126,13 @@ export function Settings({ store }: SettingsProps) {
     updatedAt: null,
   });
   const [cacheStats, setCacheStats] = React.useState<MailAttachmentCacheStats | null>(null);
+  const [cacheStatsError, setCacheStatsError] = React.useState(false);
+  const [syncDraft, setSyncDraft] = React.useState('60');
+  const [oabDraft, setOabDraft] = React.useState('21600');
+  const [undoDraft, setUndoDraft] = React.useState('4500');
   const [domainsText, setDomainsText] = React.useState('');
   const [savedSettings, setSavedSettings] = React.useState<MailSettings | null>(null);
+  const settingsDirtyRef = React.useRef(false);
   const [bindings, setBindings] = React.useState<ContactBinding[]>([]);
   const [protectedList, setProtectedList] = React.useState<{
     status: string;
@@ -183,6 +204,22 @@ export function Settings({ store }: SettingsProps) {
 
   useAuthorizingPolling(auth?.state, store);
 
+  const loadCacheStats = React.useCallback(async () => {
+    setCacheStatsError(false);
+    try {
+      const cRes = await store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats');
+      if (!mountedRef.current) return;
+      if (cRes.ok) {
+        setCacheStats(cRes.data);
+        setCacheStatsError(false);
+      } else {
+        setCacheStatsError(true);
+      }
+    } catch {
+      if (mountedRef.current) setCacheStatsError(true);
+    }
+  }, [store]);
+
   React.useEffect(() => {
     if (!connected) {
       const defaults: MailSettings = {
@@ -196,11 +233,15 @@ export function Settings({ store }: SettingsProps) {
       };
       setSettings(defaults);
       setSavedSettings(null);
+      setSyncDraft('60');
+      setOabDraft('21600');
+      setUndoDraft('4500');
       setDomainsText('');
       setBindings([]);
       setProtectedList({ status: 'ready', version: 1, recipientsText: '', savedRecipientsText: '', available: true });
       setCardNotice(null);
       setCacheStats(null);
+      setCacheStatsError(false);
       return undefined;
     }
     let cancelled = false;
@@ -209,13 +250,21 @@ export function Settings({ store }: SettingsProps) {
         store.apiFetch<MailSettings>('/settings'),
         store.apiFetch<{ bindings: ContactBinding[] }>('/contact-bindings'),
         store.apiFetch<{ status: string; version: number | null; recipients: string[]; available: boolean }>('/protected-recipients'),
-        store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats'),
+        store.apiFetch<MailAttachmentCacheStats>('/attachments/cache/stats').catch(() => null),
       ]);
       if (cancelled) return;
-      if (cRes.ok) setCacheStats(cRes.data);
-      if (sRes.ok) {
+      if (cRes && cRes.ok) {
+        setCacheStats(cRes.data);
+        setCacheStatsError(false);
+      } else {
+        setCacheStatsError(true);
+      }
+      if (sRes.ok && !settingsDirtyRef.current) {
         setSettings(sRes.data);
         setSavedSettings(sRes.data);
+        setSyncDraft(String(sRes.data.syncIntervalSec));
+        setOabDraft(String(sRes.data.oabSyncIntervalSec));
+        setUndoDraft(String(sRes.data.undoDelayMs));
         setDomainsText((sRes.data.internalDomains ?? []).join('\n'));
         if (!UNDO_PRESETS.some((p) => p.ms === Number(sRes.data.undoDelayMs))) {
           setShowCustomUndoMs(true);
@@ -245,14 +294,26 @@ export function Settings({ store }: SettingsProps) {
   }, [accountId, connected, snap.iamDenied, store]);
 
   const copy = authCopyFor(auth, snap.iamDenied);
-  const pill = connectionPill(auth?.state, auth?.reason, snap.iamDenied);
-  const dirty = settingsDirty(settings, savedSettings);
-  const syncNum = Number(settings.syncIntervalSec);
-  const oabNum = Number(settings.oabSyncIntervalSec);
-  const undoNum = Number(settings.undoDelayMs);
-  const syncInvalid = !Number.isFinite(syncNum) || syncNum < 15 || syncNum > 3600;
-  const oabInvalid = supportsOab && (!Number.isFinite(oabNum) || oabNum < 3600 || oabNum > 86400);
-  const undoInvalid = !Number.isFinite(undoNum) || undoNum < 0 || undoNum > 10000;
+  const pill = connectionPill(auth?.state, auth?.reason, snap.iamDenied, access.isLocalReadOnly);
+  const syncParsed = parseStrictInt(syncDraft);
+  const oabParsed = parseStrictInt(oabDraft);
+  const undoParsed = parseStrictInt(undoDraft);
+  const syncInvalid = syncParsed === null || syncParsed < 15 || syncParsed > 3600;
+  const oabInvalid = supportsOab && (oabParsed === null || oabParsed < 3600 || oabParsed > 86400);
+  const undoInvalid = undoParsed === null || undoParsed < 0 || undoParsed > 10000;
+  const effectiveSettings: MailSettings = {
+    ...settings,
+    syncIntervalSec: syncParsed ?? NaN,
+    oabSyncIntervalSec: oabParsed ?? NaN,
+    undoDelayMs: undoParsed ?? NaN,
+  };
+  const dirty = savedSettings !== null && (
+    settingsDirty(effectiveSettings, savedSettings)
+    || syncDraft.trim() !== String(savedSettings.syncIntervalSec)
+    || oabDraft.trim() !== String(savedSettings.oabSyncIntervalSec)
+    || undoDraft.trim() !== String(savedSettings.undoDelayMs)
+  );
+  settingsDirtyRef.current = dirty;
   const hasSettingsValidationError = syncInvalid || oabInvalid || undoInvalid;
   const parsedProtectedLines = React.useMemo(
     () => protectedList.recipientsText.split(/[\n,;]+/u).map((item) => item.trim()).filter(Boolean),
@@ -320,9 +381,9 @@ export function Settings({ store }: SettingsProps) {
       const res = await store.apiFetch<MailSettings>('/settings', {
         method: 'PATCH',
         body: JSON.stringify({
-          syncIntervalSec: Number(settings.syncIntervalSec),
-          oabSyncIntervalSec: Number(settings.oabSyncIntervalSec),
-          undoDelayMs: Number(settings.undoDelayMs),
+          syncIntervalSec: syncParsed,
+          oabSyncIntervalSec: oabParsed ?? settings.oabSyncIntervalSec,
+          undoDelayMs: undoParsed,
           autoDownloadMaxBytes: Number(settings.autoDownloadMaxBytes ?? 50 * 1024 * 1024),
           signatureText: String(settings.signatureText ?? ''),
           internalDomains: settings.internalDomains ?? [],
@@ -332,6 +393,9 @@ export function Settings({ store }: SettingsProps) {
       if (res.ok) {
         setSettings(res.data);
         setSavedSettings(res.data);
+        setSyncDraft(String(res.data.syncIntervalSec));
+        setOabDraft(String(res.data.oabSyncIntervalSec));
+        setUndoDraft(String(res.data.undoDelayMs));
         setDomainsText((res.data.internalDomains ?? []).join('\n'));
         showNotice('已保存邮件设置', 'ok', 'settings');
         void store.refreshBootstrap();
@@ -344,11 +408,18 @@ export function Settings({ store }: SettingsProps) {
   function revertSettings() {
     if (!savedSettings) return;
     setSettings(savedSettings);
+    setSyncDraft(String(savedSettings.syncIntervalSec));
+    setOabDraft(String(savedSettings.oabSyncIntervalSec));
+    setUndoDraft(String(savedSettings.undoDelayMs));
     setDomainsText((savedSettings.internalDomains ?? []).join('\n'));
     setCardNotice(null);
   }
 
   function addBinding() {
+    if (!newName.trim() || !EMAIL_RE.test(newEmail.trim())) {
+      showNotice('请填写有效的姓名与邮箱', 'error', 'bindings');
+      return undefined;
+    }
     return runMutation(async () => {
       const res = await store.apiFetch('/contact-bindings', {
         method: 'PUT',
@@ -431,6 +502,7 @@ export function Settings({ store }: SettingsProps) {
           available: true,
         }));
         showNotice('已保存受保护收件人名单', 'ok', 'protected');
+        void store.refreshBootstrap?.();
       } else if (res.code === 'INVALID_INPUT') {
         showNotice('保存失败，请确认邮箱格式或刷新后重试', 'error', 'protected');
       } else if (res.code === 'STALE_REVISION') {
@@ -458,6 +530,7 @@ export function Settings({ store }: SettingsProps) {
           available: true,
         });
         showNotice('已重置受保护收件人名单', 'ok', 'protected');
+        void store.refreshBootstrap?.();
       } else {
         showNotice('重置受保护收件人名单失败，请稍后重试', 'error', 'protected');
       }
@@ -516,6 +589,10 @@ export function Settings({ store }: SettingsProps) {
             <button type="button" className="fmail-btn" onClick={() => void store.cancelAuth()}>
               取消
             </button>
+          ) : snap.offline ? (
+            <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.refreshBootstrap()}>
+              重新检查连接
+            </button>
           ) : copy.mode === 'start' && copy.actionLabel ? (
             <button type="button" className="fmail-btn" data-variant="primary" onClick={() => void store.startAuth()}>
               {copy.actionLabel}
@@ -539,7 +616,11 @@ export function Settings({ store }: SettingsProps) {
 
             <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
-                <label htmlFor="fmail-sync-interval" className="fmail-settings-label">后台同步间隔</label>
+                {showCustomSyncSec ? (
+                  <label htmlFor="fmail-sync-interval" className="fmail-settings-label">后台同步间隔</label>
+                ) : (
+                  <span className="fmail-settings-label">后台同步间隔</span>
+                )}
                 <span className="fmail-settings-hint">面板打开且无编辑草稿时静默刷新（15–3600 秒）</span>
               </div>
               <div className="fmail-settings-control-col">
@@ -549,8 +630,11 @@ export function Settings({ store }: SettingsProps) {
                       key={preset.sec}
                       type="button"
                       className="fmail-preset-btn"
-                      data-active={Number(settings.syncIntervalSec) === preset.sec ? 'true' : 'false'}
-                      onClick={() => setSettings((s) => ({ ...s, syncIntervalSec: preset.sec }))}
+                      data-active={syncParsed === preset.sec ? 'true' : 'false'}
+                      onClick={() => {
+                        setSyncDraft(String(preset.sec));
+                        setSettings((s) => ({ ...s, syncIntervalSec: preset.sec }));
+                      }}
                     >
                       {preset.label}
                     </button>
@@ -572,18 +656,22 @@ export function Settings({ store }: SettingsProps) {
                     aria-invalid={syncInvalid || undefined}
                     min={15}
                     max={3600}
-                    value={settings.syncIntervalSec}
-                    onChange={(e) => setSettings((s) => ({ ...s, syncIntervalSec: Number(e.target.value) }))}
+                    value={syncDraft}
+                    onChange={(e) => setSyncDraft(e.target.value)}
                   />
                 ) : null}
-                {syncInvalid ? <span className="fmail-danger-note" role="alert">请输入 15–3600 之间的秒数</span> : null}
+                {syncInvalid ? <span className="fmail-danger-note" role="alert">请输入 15–3600 之间的整数秒数</span> : null}
               </div>
             </div>
 
             {supportsOab ? (
               <div className="fmail-settings-control-row">
                 <div className="fmail-settings-label-col">
-                  <label htmlFor="fmail-oab-interval" className="fmail-settings-label">通讯录刷新间隔</label>
+                  {showCustomOabSec ? (
+                    <label htmlFor="fmail-oab-interval" className="fmail-settings-label">通讯录刷新间隔</label>
+                  ) : (
+                    <span className="fmail-settings-label">通讯录刷新间隔</span>
+                  )}
                   <span className="fmail-settings-hint">企业通讯录低频刷新周期（3600–86400 秒）</span>
                 </div>
                 <div className="fmail-settings-control-col">
@@ -593,8 +681,11 @@ export function Settings({ store }: SettingsProps) {
                         key={preset.sec}
                         type="button"
                         className="fmail-preset-btn"
-                        data-active={Number(settings.oabSyncIntervalSec) === preset.sec ? 'true' : 'false'}
-                        onClick={() => setSettings((s) => ({ ...s, oabSyncIntervalSec: preset.sec }))}
+                        data-active={oabParsed === preset.sec ? 'true' : 'false'}
+                        onClick={() => {
+                          setOabDraft(String(preset.sec));
+                          setSettings((s) => ({ ...s, oabSyncIntervalSec: preset.sec }));
+                        }}
                       >
                         {preset.label}
                       </button>
@@ -616,11 +707,11 @@ export function Settings({ store }: SettingsProps) {
                       aria-invalid={oabInvalid || undefined}
                       min={3600}
                       max={86400}
-                      value={settings.oabSyncIntervalSec}
-                      onChange={(e) => setSettings((s) => ({ ...s, oabSyncIntervalSec: Number(e.target.value) }))}
+                      value={oabDraft}
+                      onChange={(e) => setOabDraft(e.target.value)}
                     />
                   ) : null}
-                  {oabInvalid ? <span className="fmail-danger-note" role="alert">请输入 3600–86400 之间的秒数</span> : null}
+                  {oabInvalid ? <span className="fmail-danger-note" role="alert">请输入 3600–86400 之间的整数秒数</span> : null}
                 </div>
               </div>
             ) : (
@@ -635,7 +726,11 @@ export function Settings({ store }: SettingsProps) {
 
             <div className="fmail-settings-control-row">
               <div className="fmail-settings-label-col">
-                <label htmlFor="fmail-undo-delay" className="fmail-settings-label">发送撤销窗口</label>
+                {showCustomUndoMs ? (
+                  <label htmlFor="fmail-undo-delay" className="fmail-settings-label">发送撤销窗口</label>
+                ) : (
+                  <span className="fmail-settings-label">发送撤销窗口</span>
+                )}
                 <span className="fmail-settings-hint">点击发送后允许本地撤销的等待时间（0–10000 毫秒）</span>
               </div>
               <div className="fmail-settings-control-col">
@@ -645,8 +740,11 @@ export function Settings({ store }: SettingsProps) {
                       key={preset.ms}
                       type="button"
                       className="fmail-preset-btn"
-                      data-active={Number(settings.undoDelayMs) === preset.ms ? 'true' : 'false'}
-                      onClick={() => setSettings((s) => ({ ...s, undoDelayMs: preset.ms }))}
+                      data-active={undoParsed === preset.ms ? 'true' : 'false'}
+                      onClick={() => {
+                        setUndoDraft(String(preset.ms));
+                        setSettings((s) => ({ ...s, undoDelayMs: preset.ms }));
+                      }}
                     >
                       {preset.label}
                     </button>
@@ -668,11 +766,11 @@ export function Settings({ store }: SettingsProps) {
                     aria-invalid={undoInvalid || undefined}
                     min={0}
                     max={10000}
-                    value={settings.undoDelayMs}
-                    onChange={(e) => setSettings((s) => ({ ...s, undoDelayMs: Number(e.target.value) }))}
+                    value={undoDraft}
+                    onChange={(e) => setUndoDraft(e.target.value)}
                   />
                 ) : null}
-                {undoInvalid ? <span className="fmail-danger-note" role="alert">请输入 0–10000 之间的毫秒数</span> : null}
+                {undoInvalid ? <span className="fmail-danger-note" role="alert">请输入 0–10000 之间的整数毫秒数</span> : null}
               </div>
             </div>
 
@@ -827,7 +925,7 @@ export function Settings({ store }: SettingsProps) {
                   if (protectedInputError) setProtectedInputError('');
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !(e.nativeEvent.isComposing || e.keyCode === 229)) {
                     e.preventDefault();
                     addProtectedRecipient();
                   }
@@ -925,6 +1023,11 @@ export function Settings({ store }: SettingsProps) {
                 </button>
               </div>
             ))}
+            {cardNotice?.section === 'trusted' ? (
+              <div role="status" className={cardNotice.tone === 'error' ? 'fmail-danger-note' : 'fmail-settings-hint'}>
+                {cardNotice.text}
+              </div>
+            ) : null}
           </section>
 
           <section className="fmail-settings-card" aria-label="联系人绑定">
@@ -949,7 +1052,7 @@ export function Settings({ store }: SettingsProps) {
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
               />
-              <button type="button" className="fmail-btn" disabled={busy} onClick={() => void addBinding()}>
+              <button type="button" className="fmail-btn" disabled={busy || !newName.trim() || !EMAIL_RE.test(newEmail.trim())} onClick={() => void addBinding()}>
                 添加
               </button>
             </div>
@@ -999,6 +1102,7 @@ export function Settings({ store }: SettingsProps) {
             {(() => {
               const quotaBytes = cacheStats?.quotaBytes ?? 2 * 1024 * 1024 * 1024;
               const usedBytes = cacheStats?.usedBytes ?? 0;
+              const cleanableCount = cacheStats ? Math.max(0, (cacheStats.readyCount ?? 0) - (cacheStats.protectedCount ?? 0)) : 0;
               const pct = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0;
               const tone = pct >= 80 ? 'warn' : 'ok';
               return (
@@ -1006,10 +1110,17 @@ export function Settings({ store }: SettingsProps) {
                   <div className="fmail-settings-card-head">
                     <div className="fmail-settings-label-col">
                       <h3 className="fmail-settings-card-title"><IconSliders size={15} /><span>本地附件空间</span></h3>
-                      <span className="fmail-settings-hint">
-                        已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}
-                        {(cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : ''}。超出配额会自动清理最久未访问的文件，活跃草稿引用不会清理。
-                      </span>
+                      {cacheStatsError ? (
+                        <span className="fmail-danger-note" role="alert">
+                          读取本地附件空间失败。
+                          <button type="button" className="fmail-inline-link" onClick={() => void loadCacheStats()}>重试</button>
+                        </span>
+                      ) : (
+                        <span className="fmail-settings-hint">
+                          已缓存 {cacheStats?.readyCount ?? 0} 个附件，占用 {formatStorageBytes(usedBytes)} / {formatStorageBytes(quotaBytes)}
+                          {(cacheStats?.protectedCount ?? 0) > 0 ? `（含 ${cacheStats?.protectedCount} 个使用中或草稿引用受保护）` : ''}。超出配额会自动清理最久未访问的文件，活跃草稿引用与孤立备份目录会保留不受影响。
+                        </span>
+                      )}
                     </div>
                     {inlineConfirm.isArmed('clear_cache') ? (
                       <div className="fmail-settings-actions">
@@ -1061,7 +1172,7 @@ export function Settings({ store }: SettingsProps) {
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
-                        disabled={busy || (cacheStats?.readyCount ?? 0) === 0}
+                        disabled={busy || cacheStatsError || !cacheStats || cleanableCount === 0}
                         onClick={() => inlineConfirm.arm('clear_cache')}
                       >
                         清理本地附件
@@ -1137,10 +1248,13 @@ export function Settings({ store }: SettingsProps) {
                 <span>{item.label}</span>
                 <span className="fmail-settings-hint">{item.scope}{item.note ? ` · ${item.note}` : ''}</span>
               </div>
-              <kbd className="fmail-kbd">{item.keys}</kbd>
+              <kbd className="fmail-kbd">{formatShortcutKeysForPlatform(item.keys)}</kbd>
             </div>
           ))}
         </div>
+        <span className="fmail-settings-hint">
+          上方快捷键已纳入宿主统一管理并可按设备改键，保留全局 {formatShortcutKeysForPlatform('⌘K')} 与 {formatShortcutKeysForPlatform('⌘B')} 不被覆盖。
+        </span>
         <div className="fmail-shortcut-subhead">邮件面板内快捷键（只读，不参与全局改键）</div>
         <div className="fmail-shortcut-catalog" data-testid="fmail-settings-panel-shortcuts">
           {panelReadonlyShortcuts.map((item) => (
@@ -1148,13 +1262,10 @@ export function Settings({ store }: SettingsProps) {
               <div className="fmail-shortcut-catalog-meta">
                 <span>{item.label}</span>
               </div>
-              <kbd className="fmail-kbd">{item.keys}</kbd>
+              <kbd className="fmail-kbd">{formatShortcutKeysForPlatform(item.keys)}</kbd>
             </div>
           ))}
         </div>
-        <span className="fmail-settings-hint">
-          上方快捷键已纳入宿主统一管理并可按设备改键，保留全局 ⌘K 与 ⌘B 不被覆盖。
-        </span>
       </section>
 
       <section className="fmail-settings-card" aria-label="停用指引" data-testid="fmail-settings-disable-guide">
@@ -1265,7 +1376,7 @@ export function Settings({ store }: SettingsProps) {
         </div>
       </details>
 
-      {notice ? <div role="status" aria-live="polite" className="fmail-settings-notice" data-tone={noticeTone}>{notice}</div> : null}
+      {notice && !cardNotice ? <div role="status" aria-live="polite" className="fmail-settings-notice" data-tone={noticeTone}>{notice}</div> : null}
     </div>
   );
 }

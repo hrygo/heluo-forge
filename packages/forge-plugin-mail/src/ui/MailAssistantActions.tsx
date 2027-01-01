@@ -65,7 +65,14 @@ export function MailAssistantActions({
 
   const handlePrefillReply = () => {
     if (!targetMessageId) {
-      store.announce('请先在右侧伴读栏选择要回复的邮件');
+      store.setChatSendCard?.({
+        phase: 'draft',
+        to: [],
+        subject: '',
+        text: cleanText,
+        updatedAt: Date.now(),
+      }, sessionId);
+      store.announce('已生成待发送草稿卡片 · 请补充收件人并人工确认');
       return;
     }
     store.openRightPane?.({
@@ -75,6 +82,15 @@ export function MailAssistantActions({
       prefillReplyText: cleanText,
       prefillSource: 'assistant',
       prefillNonce: Date.now(),
+    }, sessionId);
+    store.setChatSendCard?.({
+      phase: 'draft',
+      sourceMessageId: targetMessageId,
+      sourceFolderId: targetFolderId ?? null,
+      to: [],
+      subject: targetSubject ? (targetSubject.startsWith('Re:') ? targetSubject : `Re: ${targetSubject}`) : '回复草稿',
+      text: cleanText,
+      updatedAt: Date.now(),
     }, sessionId);
     store.setHandoffGuidance?.({
       text: '已同步建议回复至右侧伴读草稿 · 发信仍需人工确认',

@@ -1,5 +1,5 @@
 /**
- * Aggregated Today Focus 3-view snapshot (`今天` / `等待中` / `持续跟踪`) combining
+ * Aggregated Today Focus 3-view snapshot (`今天` / `等待中` / `持续跟进`) combining
  * P0/P1 clean mail with replied signals, mutually-exclusive todo buckets,
  * pending send confirmations, outbound commitment receipts, latest priority receipt,
  * and deterministic briefing signals (`CORP-DSH-DESIGN-040D §2`).
@@ -150,12 +150,15 @@ export function buildTodaySnapshot(db, { accountId, nowMs = Date.now() }) {
   const waitingTodos = [];
   const followingTodos = [];
   for (const todo of openTodos) {
+    const isSnoozedFuture = Boolean(todo.snoozedUntil && todo.snoozedUntil > nowIso);
     if (todo.lifecycleBucket === 'waiting') {
       waitingTodos.push(todo);
     } else if (
-      (todo.dueDate && todo.dueDate <= todayDate)
-      || todo.plannedFor === todayDate
-      || (todo.snoozedUntil && todo.snoozedUntil <= nowIso)
+      !isSnoozedFuture && (
+        (todo.dueDate && todo.dueDate <= todayDate)
+        || todo.plannedFor === todayDate
+        || (todo.snoozedUntil && todo.snoozedUntil <= nowIso)
+      )
     ) {
       todayTodos.push(todo);
     } else {

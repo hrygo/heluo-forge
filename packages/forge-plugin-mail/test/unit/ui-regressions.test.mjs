@@ -5504,7 +5504,8 @@ test('Wave 1 UX (CORP-DSH-DESIGN-046): MailList island/prio/⌘A, Today zero-car
     assert.equal(quickText.includes('未读 0'), false);
     assert.equal(renderer.root.findAllByProps({ className: 'fmail-quick-metrics' }).length, 0);
     assert.ok(renderer.root.findByProps({ className: 'fmail-quick-attach-icon', role: 'img', 'aria-label': '含附件' }));
-    assert.equal(quickText.includes('附件'), false);
+    const quickListText = treeText(renderer.root.findByProps({ className: 'fmail-quick-list' }));
+    assert.equal(quickListText.includes('附件'), false);
     await act(async () => { renderer.unmount(); renderer = null; });
 
     // 6. GlobalSearchModal: zero raw syntax leak, shows clean Chinese filter chips and removable token chips

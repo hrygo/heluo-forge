@@ -124,6 +124,7 @@ export function SendJobStatus({
   const [pendingRecallResolve, setPendingRecallResolve] = React.useState<{ recallId: string; resolution: 'mark_delivered' | 'mark_recalled' } | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   const busyRef = React.useRef<string | null>(null);
+  const cancelResolveBtnRef = React.useRef<HTMLButtonElement | null>(null);
   const jobsRef = React.useRef(jobs);
   jobsRef.current = jobs;
   const onJobUpdatedRef = React.useRef(onJobUpdated);
@@ -209,13 +210,17 @@ export function SendJobStatus({
     };
   }, [nonTerminalIds, readOnly, store]);
 
+  React.useEffect(() => {
+    if (pendingResolve || pendingRecallResolve) cancelResolveBtnRef.current?.focus?.();
+  }, [pendingRecallResolve, pendingResolve]);
+
   const visibleJobs = jobs.filter((j) => !dismissedIds.includes(j.id));
-  const prioritized = [
-    ...visibleJobs.filter((j) => NON_TERMINAL_STATES.has(j.state)),
-    ...visibleJobs.filter((j) => j.state === 'sent_unknown'),
-    ...visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state) && j.state !== 'sent_unknown'),
-  ];
-  const activeJobs = prioritized.slice(0, 3);
+  const nonTerminalJobs = visibleJobs.filter((j) => NON_TERMINAL_STATES.has(j.state));
+  const unknownJobsAll = visibleJobs.filter((j) => j.state === 'sent_unknown');
+  const otherJobs = visibleJobs.filter((j) => !NON_TERMINAL_STATES.has(j.state) && j.state !== 'sent_unknown');
+  const otherLimit = Math.max(0, 3 - unknownJobsAll.length);
+  // Never truncate sent_unknown reconciliation items!
+  const activeJobs = [...nonTerminalJobs.slice(0, 3), ...unknownJobsAll, ...otherJobs.slice(0, otherLimit)];
   const activeUnverifiedRecalls = unverifiedRecalls.filter((r) => r.state === 'recall_unverified');
   if (activeJobs.length === 0 && activeUnverifiedRecalls.length === 0) return null;
 
@@ -238,6 +243,7 @@ export function SendJobStatus({
         { method: 'POST', body: JSON.stringify({}) },
       );
       if (res.ok) {
+        store.setSummaryCounts?.({ relayBanner: null });
         onJobUpdated({ ...job, state: res.data.state });
         let restored = false;
         if (typeof onDraftReopen === 'function') {
@@ -336,7 +342,7 @@ export function SendJobStatus({
   }
 
   const handleReconcileRecall = async (recall: MailRecallRequest) => {
-    if (busyRef.current === recall.id) return;
+    if (busyRef.current) return;
     busyRef.current = recall.id;
     setBusyId(recall.id);
     try {
@@ -357,7 +363,7 @@ export function SendJobStatus({
   };
 
   const handleResolveRecall = async (recall: MailRecallRequest, resolution: 'mark_delivered' | 'mark_recalled') => {
-    if (busyRef.current === recall.id) return;
+    if (busyRef.current) return;
     busyRef.current = recall.id;
     setBusyId(recall.id);
     try {
@@ -378,7 +384,7 @@ export function SendJobStatus({
     }
   };
 
-  const unknownJobsCount = activeJobs.filter((j) => j.state === 'sent_unknown').length;
+  const unknownJobsCount = unknownJobsAll.length;
   const pendingVerifyTotal = unknownJobsCount + activeUnverifiedRecalls.length;
 
   return (
@@ -611,6 +617,7 @@ export function SendJobStatus({
                     {confirmCopy.confirmLabel}
                   </button>
                   <button
+                    ref={cancelResolveBtnRef}
                     type="button"
                     className="fmail-btn fmail-btn-compact"
                     disabled={busyId === job.id}

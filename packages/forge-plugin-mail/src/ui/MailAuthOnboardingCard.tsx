@@ -40,11 +40,23 @@ export function MailAuthOnboardingCard({
   const [snap, setSnap] = React.useState(() => store.getSnapshot());
   const [submitting, setSubmitting] = React.useState(false);
   const [handoffNotice, setHandoffNotice] = React.useState('');
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   const liveAuth = snap.bootstrap?.auth ?? null;
-  const authState = liveAuth?.state ?? (meta?.code === 'MAIL_AUTHORIZING' ? 'authorizing' : 'needs-login');
+  const authState = liveAuth?.state ?? (
+    meta?.code === 'MAIL_AUTHORIZING'
+      ? 'authorizing'
+      : (meta?.code === 'MAIL_UNAVAILABLE' || meta?.canStartAuth === false ? 'unavailable' : 'needs-login')
+  );
   const authReason = liveAuth?.reason ?? meta?.reason ?? 'initial';
   const email = liveAuth?.email ?? meta?.email ?? snap.bootstrap?.account?.email ?? null;
   const isConnected = !snap.iamDenied && liveAuth?.state === 'connected';
@@ -53,12 +65,15 @@ export function MailAuthOnboardingCard({
   useAuthorizingPolling(isAuthorizing ? 'authorizing' : authState, store);
 
   const handleStart = async () => {
+    if (submitting) return;
     setSubmitting(true);
     setHandoffNotice('');
     try {
       await store.startAuth(false);
+    } catch {
+      if (mountedRef.current) setHandoffNotice('打开企业邮箱登录窗口失败，请稍后重试。');
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 
@@ -150,21 +165,35 @@ export function MailAuthOnboardingCard({
 
   const isExpired = authReason === 'session-expired' || meta?.code === 'SESSION_EXPIRED';
   const isMismatch = authReason === 'account-mismatch' || meta?.code === 'MAIL_ACCOUNT_MISMATCH';
-  const isHardUnavailable = authState === 'unavailable' && !isMismatch;
+  const isConfigMissing = authReason === 'config-missing' || authReason === 'email-unmapped';
+  const isHardUnavailable = authState === 'unavailable' && !isMismatch && authReason !== 'transport-unavailable';
   const canEnterLocalReadOnly = !snap.iamDenied
     && snap.bootstrap?.localReadOnly === true
     && !isHardUnavailable
     && !isConnected;
   const actionLabel = isExpired || isMismatch ? '重新登录企业邮箱' : '一键登录企业邮箱';
+  const pillLabel = isAuthorizing
+    ? '等待验证'
+    : isMismatch
+      ? '归属不一致'
+      : isExpired
+        ? '需重新验证'
+        : isConfigMissing
+          ? '待配置'
+          : isHardUnavailable || authReason === 'transport-unavailable'
+            ? '暂不可用'
+            : '未连接';
   const description = isAuthorizing
     ? '已打开企业邮箱登录窗口，请在官方页面完成密码与验证；完成后这里会自动更新。'
     : isMismatch
       ? '当前企业账号与已登录邮箱归属不一致，请重新登录核对。'
       : isExpired
         ? '邮箱登录态已过期，无需手工配置服务器，点击重新验证即可。'
-        : isHardUnavailable
-          ? '邮箱连接服务暂不可用，请稍后重试或联系管理员核对企业配置。'
-          : '无需提前配置服务器地址，点击后将使用你的企业身份安全接入个人工作邮箱。';
+        : isConfigMissing
+          ? '企业邮箱尚未完成配置或身份映射，请联系管理员核对后重试。'
+          : isHardUnavailable
+            ? '邮箱连接服务暂不可用，请稍后重试或联系管理员核对企业配置。'
+            : '无需提前配置服务器地址，点击后将使用你的企业身份安全接入个人工作邮箱。';
 
   return (
     <div
@@ -184,7 +213,7 @@ export function MailAuthOnboardingCard({
           </div>
         </div>
         <span className="fmail-auth-pill" data-tone={isMismatch ? 'danger' : 'warn'}>
-          {isAuthorizing ? '等待验证' : isMismatch ? '归属不一致' : isExpired ? '需重新验证' : '未连接'}
+          {pillLabel}
         </span>
       </div>
 
@@ -213,7 +242,16 @@ export function MailAuthOnboardingCard({
             >
               {submitting ? '正在打开登录窗口…' : actionLabel}
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              disabled={submitting}
+              onClick={() => void store.refreshBootstrap?.()}
+            >
+              重新检查
+            </button>
+          )}
           {canEnterLocalReadOnly ? (
             <button
               type="button"
@@ -233,6 +271,7 @@ export function MailAuthOnboardingCard({
           ) : null}
         </div>
       ) : null}
+      {handoffNotice ? <p className="fmail-auth-card-desc" role="status">{handoffNotice}</p> : null}
     </div>
   );
 }

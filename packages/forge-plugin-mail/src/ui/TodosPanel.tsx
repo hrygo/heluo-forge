@@ -1,6 +1,9 @@
 import * as React from 'react';
 import { AvatarBadge } from '@heluo/forge-ui/patterns';
+import { useEscapeLayer } from '@heluo/forge-ui/runtime';
 import { IconCheckCircle, IconPlus, IconReply, IconSparkles, IconX } from './icons.tsx';
+import { decodeHtmlEntities } from './text-utils.ts';
+import { useFixedPopoverStyle } from './use-fixed-popover-style.ts';
 import type { MailDetail, MailSharedStore } from './types.ts';
 
 interface TodoItem {
@@ -41,6 +44,7 @@ interface TodoStatusCounts {
 export interface TodosPanelProps {
   store: MailSharedStore;
   focusTodoId?: string | null;
+  syncVersion?: number;
   onOpenMessage?: (folderId: string, messageId: string) => void;
   onPlanChanged?: () => void;
   onHandoffToChat?: (message: MailDetail) => void;
@@ -67,10 +71,12 @@ function extractMailExcerpt(msg: MailDetail): string {
   const raw = msg.bodyView?.kind === 'text'
     ? msg.bodyView.text
     : (msg.bodyView?.kind === 'html'
-      ? msg.bodyView.sanitizedHtml
+      ? decodeHtmlEntities(
+        msg.bodyView.sanitizedHtml
           .replace(/<style[\s\S]*?<\/style>/giu, ' ')
           .replace(/<script[\s\S]*?<\/script>/giu, ' ')
-          .replace(/<[^>]+>/gu, ' ')
+          .replace(/<[^>]+>/gu, ' '),
+      )
       : '');
   return raw.replace(/\s+/gu, ' ').trim().slice(0, 420);
 }
@@ -89,7 +95,7 @@ function todoStatusBadge(todo: TodoItem): { label: string; tone?: 'ok' | 'warn' 
   return { label: '处理中' };
 }
 
-export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanChanged, onHandoffToChat, onComposeFollowUp }: TodosPanelProps) {
+export function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage, onPlanChanged, onHandoffToChat, onComposeFollowUp }: TodosPanelProps) {
   const [items, setItems] = React.useState<TodoItem[]>([]);
   const [commitments, setCommitments] = React.useState<OutstandingCommitment[]>([]);
   const [counts, setCounts] = React.useState<TodoStatusCounts | null>(null);
@@ -99,6 +105,16 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
   const [filterOpen, setFilterOpen] = React.useState(false);
   const filterWrapRef = React.useRef<HTMLDivElement | null>(null);
   const filterBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const filterMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const { style: filterStyle, placement: filterPlacement } = useFixedPopoverStyle(filterOpen, filterBtnRef, {
+    align: 'right',
+    minWidth: 240,
+    maxWidth: 280,
+    zIndex: 100,
+    gap: 6,
+    popoverRef: filterMenuRef,
+  });
+  const consumedFocusIdRef = React.useRef<string | null>(null);
   const [newSubstepText, setNewSubstepText] = React.useState('');
   const [createOpen, setCreateOpen] = React.useState(false);
   const [title, setTitle] = React.useState('');
@@ -134,25 +150,21 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
     if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
   }, []);
 
+  useEscapeLayer(filterOpen, () => {
+    setFilterOpen(false);
+    filterBtnRef.current?.focus();
+    return true;
+  }, { priority: 30 });
+
   React.useEffect(() => {
     if (!filterOpen || typeof document === 'undefined') return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setFilterOpen(false);
-        filterBtnRef.current?.focus();
-      }
-    };
     const onPointerDown = (event: MouseEvent) => {
       if (filterWrapRef.current && event.target instanceof Node && !filterWrapRef.current.contains(event.target)) {
         setFilterOpen(false);
       }
     };
-    document.addEventListener('keydown', onKeyDown);
     document.addEventListener('mousedown', onPointerDown);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
   }, [filterOpen]);
@@ -193,15 +205,42 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
 
   React.useEffect(() => {
     void loadTodos();
-  }, [loadTodos]);
+  }, [loadTodos, syncVersion]);
 
   React.useEffect(() => {
-    if (!focusTodoId || items.length === 0) return;
-    const target = items.find((item) => item.id === focusTodoId);
-    if (target?.messageId) {
-      void openEvidence(target);
+    if (!focusTodoId) {
+      consumedFocusIdRef.current = null;
+      return;
     }
-  }, [focusTodoId, items]);
+    if (consumedFocusIdRef.current === focusTodoId) return;
+    if (loading) return;
+    const target = items.find((item) => item.id === focusTodoId);
+    if (target) {
+      consumedFocusIdRef.current = focusTodoId;
+      if (target.messageId) void openEvidence(target);
+    } else if (statusFilter === 'open') {
+      setStatusFilter('all');
+    } else {
+      consumedFocusIdRef.current = focusTodoId;
+    }
+  }, [focusTodoId, items, loading, statusFilter]);
+
+  const undoDoneHandlerRef = React.useRef<() => Promise<void>>(async () => {});
+  React.useEffect(() => {
+    if (!undoDone || typeof window === 'undefined') return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+        const target = event.target as (HTMLElement & { tagName?: string; isContentEditable?: boolean }) | null;
+        const tag = target?.tagName?.toUpperCase() ?? '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+        event.preventDefault();
+        void undoDoneHandlerRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [Boolean(undoDone)]);
 
   const submitCreate = async () => {
     if (busy) return;
@@ -270,7 +309,27 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
           const nextVersion = typeof res.data?.version === 'number' ? res.data.version : todo.version + 1;
           setUndoDone({ id: todo.id, title: todo.title, version: nextVersion });
           undoTimerRef.current = setTimeout(() => setUndoDone(null), 15_000);
-          store.announce('已完成待办，15 秒内可撤销');
+          if (typeof store.showToast === 'function') {
+            store.showToast({
+              kind: 'undo',
+              message: `已完成「${todo.title}」`,
+              actionLabel: '撤销（15s）',
+              expiresAt: Date.now() + 15_000,
+              onAction: () => {
+                void store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ expectedVersion: nextVersion, status: 'open' }),
+                }).then(() => {
+                  if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+                  setUndoDone(null);
+                  void loadTodos();
+                  onPlanChanged?.();
+                });
+              },
+            });
+          } else {
+            store.announce('已完成待办，15 秒内可撤销');
+          }
         } else {
           setUndoDone(null);
           store.announce('已恢复待办');
@@ -318,6 +377,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
       setBusy(false);
     }
   };
+  undoDoneHandlerRef.current = handleUndoDone;
 
   const handlePlanToggle = async (todo: TodoItem) => {
     if (busy) return;
@@ -372,8 +432,8 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
     }
   };
 
-  const handlePatchSubsteps = async (todo: TodoItem, nextSubsteps: Array<{ id: string; text: string; done: boolean }>) => {
-    if (busy) return;
+  const handlePatchSubsteps = async (todo: TodoItem, nextSubsteps: Array<{ id: string; text: string; done: boolean }>): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     setErrorText('');
     try {
@@ -384,11 +444,13 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
       if (res.ok) {
         await loadTodos();
         onPlanChanged?.();
-      } else {
-        setErrorText('更新子步骤失败，请刷新重试');
+        return true;
       }
+      setErrorText('更新子步骤失败，请刷新重试');
+      return false;
     } catch {
       setErrorText('更新子步骤失败，请刷新重试');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -396,6 +458,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
 
   const openEvidence = async (todo: TodoItem) => {
     if (!todo.messageId) return;
+    if (evidenceState?.todo.id !== todo.id) setNewSubstepText('');
     const seq = ++evidenceReqSeqRef.current;
     setEvidenceState({ todo, loading: true, message: null, error: '' });
     try {
@@ -501,6 +564,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
   };
 
   const renderTodoRow = (todo: TodoItem, prio?: 'P0' | 'P1') => {
+    const isDueTodayOrOverdue = Boolean(todo.dueDate && todo.dueDate <= todayDate);
     const isPlannedToday = todo.plannedFor === todayDate;
     const isEvidenceActive = evidenceState?.todo.id === todo.id;
     return (
@@ -572,11 +636,20 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
         />
         <div
           className={todo.messageId ? 'fmail-wb-item-main fmail-todo-row-clickable' : 'fmail-wb-item-main'}
+          role={todo.messageId ? 'button' : undefined}
+          tabIndex={todo.messageId ? 0 : undefined}
           onClick={todo.messageId ? () => void openEvidence(todo) : undefined}
+          onKeyDown={todo.messageId ? (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              void openEvidence(todo);
+            }
+          } : undefined}
         >
           <span className="fmail-wb-item-title">
             {todo.title}{' '}
             {todo.lifecycleBucket === 'waiting' ? <span className="fmail-badge" data-tone="warn">等待中</span> : null}
+            {isDueTodayOrOverdue && !isPlannedToday ? <span className="fmail-badge" data-tone="accent">已到期</span> : null}
           </span>
           <span className="fmail-wb-item-meta">
             {[
@@ -655,8 +728,9 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
 
   const filteredItems = items.filter((todo) => {
     if (priorityFilter !== 'all' && todo.priority !== priorityFilter) return false;
-    if (plannedFilter === 'today' && todo.plannedFor !== todayDate) return false;
-    if (plannedFilter === 'unplanned' && todo.plannedFor === todayDate) return false;
+    const isInToday = todo.plannedFor === todayDate || Boolean(todo.dueDate && todo.dueDate <= todayDate);
+    if (plannedFilter === 'today' && !isInToday) return false;
+    if (plannedFilter === 'unplanned' && isInToday) return false;
     return true;
   });
   const overdueItems = filteredItems.filter((todo) => Boolean(todo.dueDate && todo.dueDate < todayDate));
@@ -685,7 +759,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                 ['all', '全部'],
               ] as const).map(([st, label]) => {
                 const baseCount = counts ? counts[st] : (statusFilter === st ? items.length : null);
-                const count = st === 'waiting' && baseCount !== null
+                const count = (st === 'waiting' || st === 'open') && baseCount !== null
                   ? baseCount + commitments.length
                   : baseCount;
                 return (
@@ -717,7 +791,14 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                 {activeFilterCount > 0 ? `筛选（${activeFilterCount}）▾` : '筛选 ▾'}
               </button>
               {filterOpen ? (
-                <div className="fmail-more-menu fmail-todos-filter-menu" role="group" aria-label="待办筛选条件">
+                <div
+                  ref={filterMenuRef}
+                  className="fmail-more-menu fmail-todos-filter-menu"
+                  style={filterStyle}
+                  data-placement={filterPlacement}
+                  role="group"
+                  aria-label="待办筛选条件"
+                >
                   <div className="fmail-wb-item-meta">优先级</div>
                   <div className="fmail-list-filter-pills">
                     {([['all', '全部'], ['high', '高优'], ['normal', '普通'], ['low', '低优']] as const).map(([k, lbl]) => (
@@ -836,7 +917,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                   <div className="fmail-skeleton-line fmail-skeleton-md" />
                   <div className="fmail-skeleton-line fmail-skeleton-sm" />
                 </div>
-              ) : filteredItems.length === 0 ? (
+              ) : filteredItems.length === 0 && !((statusFilter === 'open' || statusFilter === 'waiting') && commitments.length > 0) ? (
                 <div className="fmail-wb-empty">
                   <IconCheckCircle size={26} className="fmail-empty-icon" />
                   <span>暂无符合条件的待办事项</span>
@@ -972,6 +1053,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                           type="button"
                           className="fmail-inline-link"
                           disabled={busy}
+                          aria-label={`移除子步骤 ${step.text}`}
                           onClick={() => void handlePatchSubsteps(
                             evidenceState.todo,
                             (evidenceState.todo.substeps ?? []).filter((s) => s.id !== step.id),
@@ -994,8 +1076,9 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                     void handlePatchSubsteps(evidenceState.todo, [
                       ...(evidenceState.todo.substeps ?? []),
                       { id: `step_${Date.now()}`, text: clean, done: false },
-                    ]);
-                    setNewSubstepText('');
+                    ]).then((ok) => {
+                      if (ok) setNewSubstepText('');
+                    });
                   }}
                 >
                   <input
@@ -1016,7 +1099,7 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                 <p className="fmail-wb-item-meta">正在读取原邮件依据…</p>
               ) : evidenceState.error ? (
                 <div className="fmail-danger-note" role="alert">{evidenceState.error}</div>
-              ) : evidenceState.message ? (() => {
+              ) : evidenceState.message && evidenceState.message.spamState === 'clean' ? (() => {
                 const msg = evidenceState.message;
                 const isOutbound = msg.direction === 'outbound';
                 const firstTo = msg.to?.[0];
@@ -1058,6 +1141,15 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                         ].filter(Boolean).join(' · ')}
                       </span>
                       <span className="fmail-wb-item-meta">收到对方回复后，可在原会话一键闭环对应待办。</span>
+                      {onOpenMessage ? (
+                        <button
+                          type="button"
+                          className="fmail-inline-link"
+                          onClick={() => onOpenMessage(msg.folderId || evidenceState.todo.messageFolderId || '', msg.id)}
+                        >
+                          前往原邮件处理关联待办 →
+                        </button>
+                      ) : null}
                     </div>
                     <div className="fmail-batch-actions">
                       {onOpenMessage ? (
@@ -1094,7 +1186,9 @@ export function TodosPanel({ store, focusTodoId = null, onOpenMessage, onPlanCha
                     </div>
                   </>
                 );
-              })() : null}
+              })() : evidenceState.message ? (
+                <p className="fmail-wb-item-meta">垃圾或未判级邮件不展示正文依据。</p>
+              ) : null}
             </aside>
           ) : null}
         </div>

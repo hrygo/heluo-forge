@@ -1,0 +1,852 @@
+import * as React from 'react';
+import { formatDlpRuleLabel } from './dlp-labels.ts';
+import {
+  IconAlertTriangle,
+  IconCheckCircle,
+  IconClock,
+  IconCompose,
+  IconEdit,
+  IconPaperclip,
+  IconSend,
+  IconShieldCheck,
+  IconUndoRecall,
+} from './icons.tsx';
+import {
+  resolveMailAccess,
+  selectChatSendCard,
+  type ChatSendCardState,
+  type DraftSnapshot,
+  type MailRecallRequest,
+  type MailSharedStore,
+  type SendChallenge,
+  type SendJobSnapshot,
+} from './types.ts';
+
+export interface MailSendLifecycleCardProps {
+  store: MailSharedStore;
+  sessionId?: string | null;
+  /** Optional override for static showcases (e.g. dev preview). */
+  cardOverride?: ChatSendCardState | null;
+}
+
+function makeIdempotencyKey(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function parseRecipientField(raw: string): string[] {
+  return raw
+    .split(/[;,；，\n]+/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function formatChallengeReason(ch: SendChallenge): string {
+  if (ch.kind === 'protected_recipients') {
+    const addrs = (ch.matchedAddresses ?? []).join('、');
+    return `受保护收件人：${addrs || `${ch.count ?? 0} 位`}`;
+  }
+  const rules = (ch.ruleIds ?? []).map(formatDlpRuleLabel).join('、');
+  return `命中安全规则：${rules || '需人工确认内容'}`;
+}
+
+function formatBlockedCode(code?: string | null, fallback?: string | null): string {
+  if (fallback && fallback.trim()) return fallback.trim();
+  switch (code) {
+    case 'DLP_BLOCKED':
+      return '邮件内容命中安全阻断规则，已拒绝发送。';
+    case 'DLP_CONFIRM_REQUIRED':
+      return '邮件内容命中敏感确认规则，需人工核对确认后才可发送。';
+    case 'SESSION_EXPIRED':
+      return '邮箱连接已过期，重新验证后可继续发送。';
+    case 'SAFETY_UNAVAILABLE':
+      return '安全检查服务暂不可用，已阻断发送以保障数据安全。';
+    case 'PROTECTED_RECIPIENT':
+      return '包含受保护收件人，需人工核对确认后才可发送。';
+    default:
+      return '发送前检查未通过，请核对收件人、主题与正文后再试。';
+  }
+}
+
+/**
+ * F22 4-state chat-stream native send lifecycle card:
+ * 1. `draft`: recipients/cc/subject/body excerpt/attachments + inline edit + right-pane + manual send
+ * 2. `undo_countdown`: 0.1s tabular countdown + progress bar + immediate undo + bounded job settle
+ * 3. `sent` / `sent_unknown`: receipt + reconcile + 2-step recall (default focus Cancel)
+ * 4. `blocked`: amber card with plain-language reason + edit/reconnect + C3 confirm (default focus Cancel)
+ */
+export function MailSendLifecycleCard({
+  store,
+  sessionId = null,
+  cardOverride,
+}: MailSendLifecycleCardProps) {
+  const [snap, setSnap] = React.useState(() => store.getSnapshot());
+  const [editing, setEditing] = React.useState(false);
+  const [editTo, setEditTo] = React.useState('');
+  const [editSubject, setEditSubject] = React.useState('');
+  const [editText, setEditText] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [note, setNote] = React.useState('');
+  const [noteTone, setNoteTone] = React.useState<'idle' | 'ok' | 'warn' | 'error'>('idle');
+  const [now, setNow] = React.useState(() => Date.now());
+  const [recallConfirmOpen, setRecallConfirmOpen] = React.useState(false);
+  const [recallState, setRecallState] = React.useState<MailRecallRequest['state'] | null>(null);
+
+  const mountedRef = React.useRef(true);
+  const settledJobIdRef = React.useRef<string | null>(null);
+  const cancelConfirmBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const cancelRecallBtnRef = React.useRef<HTMLButtonElement | null>(null);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
+
+  const conflictDetected = snap.bootstrap?.legacyConflict?.detected === true;
+  const access = resolveMailAccess(snap);
+  const card = cardOverride !== undefined ? cardOverride : selectChatSendCard(snap, sessionId);
+  const isReadOnlyOverride = cardOverride !== undefined;
+
+  const updateCard = React.useCallback((next: ChatSendCardState | null) => {
+    if (isReadOnlyOverride) return;
+    if (next) store.setChatSendCard?.(next, sessionId);
+    else store.clearChatSendCard?.(sessionId);
+  }, [isReadOnlyOverride, sessionId, store]);
+
+  React.useEffect(() => {
+    if (!card) {
+      setEditing(false);
+      setRecallConfirmOpen(false);
+      return;
+    }
+    setEditTo((card.to ?? []).join('、'));
+    setEditSubject(card.subject ?? '');
+    setEditText(card.text ?? '');
+    if (card.phase !== 'sent') setRecallConfirmOpen(false);
+  }, [card?.draftId, card?.phase, card?.updatedAt]);
+
+  // C3 safe default focus: Cancel on blocked confirmable challenges and 2-step recall.
+  React.useEffect(() => {
+    if (card?.phase === 'blocked' && card.confirmationId) {
+      cancelConfirmBtnRef.current?.focus?.();
+    }
+  }, [card?.confirmationId, card?.phase]);
+
+  React.useEffect(() => {
+    if (recallConfirmOpen) {
+      cancelRecallBtnRef.current?.focus?.();
+    }
+  }, [recallConfirmOpen]);
+
+  // Smooth 0.1s undo countdown + bounded GET /send-jobs/:id settle when window expires.
+  const cancelBeforeMs = card?.phase === 'undo_countdown' && card.cancelBefore
+    ? Date.parse(card.cancelBefore)
+    : NaN;
+
+  React.useEffect(() => {
+    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !Number.isFinite(cancelBeforeMs)) {
+      return undefined;
+    }
+    settledJobIdRef.current = null;
+    setNow(Date.now());
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= cancelBeforeMs) {
+        window.clearInterval(timer);
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [cancelBeforeMs, card?.phase, card?.sendJobId, isReadOnlyOverride]);
+
+  React.useEffect(() => {
+    if (isReadOnlyOverride || !card || card.phase !== 'undo_countdown' || !card.sendJobId) return;
+    if (!Number.isFinite(cancelBeforeMs) || now < cancelBeforeMs) return;
+    if (settledJobIdRef.current === card.sendJobId) return;
+    settledJobIdRef.current = card.sendJobId;
+    const jobId = card.sendJobId;
+    void (async () => {
+      const res = await store.apiFetch<SendJobSnapshot>(`/send-jobs/${encodeURIComponent(jobId)}`);
+      if (!mountedRef.current || !res.ok) return;
+      const state = res.data.state;
+      if (state === 'sent') {
+        store.setSummaryCounts?.({ relayBanner: null });
+        updateCard({ ...card, phase: 'sent', updatedAt: Date.now() });
+      } else if (state === 'cancelled' || state === 'expired_unsent') {
+        store.setSummaryCounts?.({ relayBanner: null });
+        updateCard({ ...card, phase: 'draft', sendJobId: undefined, cancelBefore: null, updatedAt: Date.now() });
+      } else if (state === 'sent_unknown') {
+        updateCard({ ...card, phase: 'sent_unknown', updatedAt: Date.now() });
+      } else if (state === 'failed_known') {
+        store.setSummaryCounts?.({ relayBanner: null });
+        updateCard({
+          ...card,
+          phase: 'blocked',
+          errorCode: res.data.errorCode ?? 'SEND_FAILED',
+          reasonText: '发送未能完成，内容已保留在草稿箱，可修改后重试。',
+          confirmationId: null,
+          challenges: undefined,
+          updatedAt: Date.now(),
+        });
+      }
+    })();
+  }, [cancelBeforeMs, card, isReadOnlyOverride, now, store, updateCard]);
+
+  if (snap.iamDenied || conflictDetected || !card) return null;
+
+  const ensurePersistedAndPatch = async (toList: string[], subjectVal: string, textVal: string): Promise<DraftSnapshot | null> => {
+    if (!card.draftId) {
+      const created = await store.apiFetch<{ draftId: string; revision: number; draftDigest: string }>('/drafts', {
+        method: 'POST',
+        body: JSON.stringify({
+          kind: card.sourceMessageId ? 'reply' : 'new',
+          ...(card.sourceMessageId ? { sourceMessageId: card.sourceMessageId } : {}),
+          to: toList,
+          cc: card.cc ?? [],
+          bcc: card.bcc ?? [],
+          subject: subjectVal,
+          text: textVal,
+        }),
+      });
+      if (!created.ok) return null;
+      const got = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(created.data.draftId)}`);
+      return got.ok ? got.data : null;
+    }
+    const patched = await store.apiFetch<DraftSnapshot>(`/drafts/${encodeURIComponent(card.draftId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        expectedRevision: card.revision ?? 1,
+        patch: {
+          to: toList,
+          cc: card.cc ?? [],
+          bcc: card.bcc ?? [],
+          subject: subjectVal,
+          text: textVal,
+        },
+      }),
+    });
+    return patched.ok ? patched.data : null;
+  };
+
+  const handleSaveInlineEdit = async () => {
+    if (busy || !access.isConnected) return;
+    setBusy(true);
+    setNote('');
+    try {
+      const toList = parseRecipientField(editTo);
+      const saved = await ensurePersistedAndPatch(toList, editSubject.trim(), editText);
+      if (!mountedRef.current) return;
+      if (!saved) {
+        setNote('保存草稿修改失败，请重试或在右侧工作台编辑。');
+        setNoteTone('error');
+        return;
+      }
+      setEditing(false);
+      setNote('已保存修改（未发送）。');
+      setNoteTone('ok');
+      updateCard({
+        ...card,
+        phase: 'draft',
+        draftId: saved.draftId,
+        revision: saved.revision,
+        draftDigest: saved.draftDigest,
+        to: saved.to,
+        cc: saved.cc,
+        bcc: saved.bcc,
+        subject: saved.subject,
+        text: editText,
+        errorCode: null,
+        reasonText: null,
+        confirmationId: null,
+        challenges: undefined,
+        updatedAt: Date.now(),
+      });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleInitiateSend = async () => {
+    if (busy || !access.isConnected) return;
+    const toList = editing ? parseRecipientField(editTo) : card.to;
+    const subjectVal = editing ? editSubject.trim() : card.subject;
+    const textVal = editing ? editText : card.text;
+    if (toList.length === 0) {
+      setNote('请先补充至少一位收件人。');
+      setNoteTone('warn');
+      setEditing(true);
+      return;
+    }
+    if (!textVal.trim()) {
+      setNote('请先填写邮件正文。');
+      setNoteTone('warn');
+      setEditing(true);
+      return;
+    }
+    setBusy(true);
+    setNote('');
+    try {
+      const saved = await ensurePersistedAndPatch(toList, subjectVal, textVal);
+      if (!mountedRef.current) return;
+      if (!saved) {
+        setNote('保存草稿失败，发送未启动。');
+        setNoteTone('error');
+        return;
+      }
+      setEditing(false);
+      const sendRes = await store.apiFetch<
+        | { kind: 'job'; sendJobId: string; state: SendJobSnapshot['state']; cancelBefore: string | null }
+        | { kind: 'confirmation'; confirmationId: string; challenges: SendChallenge[] }
+      >(`/drafts/${encodeURIComponent(saved.draftId)}/send`, {
+        method: 'POST',
+        body: JSON.stringify({
+          expectedRevision: saved.revision,
+          expectedDigest: saved.draftDigest,
+          idempotencyKey: makeIdempotencyKey('chat_send'),
+        }),
+      });
+      if (!mountedRef.current) return;
+      if (!sendRes.ok) {
+        updateCard({
+          ...card,
+          phase: 'blocked',
+          draftId: saved.draftId,
+          revision: saved.revision,
+          draftDigest: saved.draftDigest,
+          to: saved.to,
+          subject: saved.subject,
+          text: textVal,
+          errorCode: sendRes.code,
+          reasonText: formatBlockedCode(sendRes.code),
+          confirmationId: null,
+          challenges: undefined,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+      if (sendRes.data.kind === 'confirmation') {
+        updateCard({
+          ...card,
+          phase: 'blocked',
+          draftId: saved.draftId,
+          revision: saved.revision,
+          draftDigest: saved.draftDigest,
+          to: saved.to,
+          subject: saved.subject,
+          text: textVal,
+          errorCode: 'DLP_CONFIRM_REQUIRED',
+          reasonText: '发送前需人工确认以下风险提示：',
+          confirmationId: sendRes.data.confirmationId,
+          challenges: sendRes.data.challenges,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+      if (sendRes.data.state === 'pending_undo') {
+        const undoWindowMs = Math.max(1000, Math.min(10_000, Number(snap.bootstrap?.settings?.undoDelayMs ?? 4500) || 4500));
+        const cancelBeforeIso = sendRes.data.cancelBefore || new Date(Date.now() + undoWindowMs).toISOString();
+        const recipientSummary = saved.to.length > 1 ? `${saved.to[0]} 等 ${saved.to.length} 人` : (saved.to[0] || '');
+        store.setSummaryCounts?.({
+          relayBanner: {
+            kind: 'job',
+            id: sendRes.data.sendJobId,
+            draftId: saved.draftId,
+            state: 'pending_undo',
+            label: '待发送（可撤销）',
+            cancelBefore: cancelBeforeIso,
+            recipientSummary: recipientSummary || null,
+            undoWindowMs,
+          },
+        });
+        updateCard({
+          ...card,
+          phase: 'undo_countdown',
+          draftId: saved.draftId,
+          revision: saved.revision,
+          draftDigest: saved.draftDigest,
+          to: saved.to,
+          subject: saved.subject,
+          text: textVal,
+          sendJobId: sendRes.data.sendJobId,
+          cancelBefore: cancelBeforeIso,
+          undoWindowMs,
+          confirmationId: null,
+          challenges: undefined,
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+      updateCard({
+        ...card,
+        phase: sendRes.data.state === 'sent_unknown' ? 'sent_unknown' : 'sent',
+        draftId: saved.draftId,
+        sendJobId: sendRes.data.sendJobId,
+        updatedAt: Date.now(),
+      });
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleConfirmBlockedSend = async () => {
+    if (busy || !card.confirmationId || !card.draftDigest) return;
+    setBusy(true);
+    setNote('');
+    try {
+      const res = await store.apiFetch<{ sendJobId: string; state: SendJobSnapshot['state']; cancelBefore?: string | null }>(
+        `/confirmations/${encodeURIComponent(card.confirmationId)}/confirm`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            expectedDigest: card.draftDigest,
+            idempotencyKey: makeIdempotencyKey('chat_cnf'),
+          }),
+        },
+      );
+      if (!mountedRef.current) return;
+      if (!res.ok) {
+        updateCard({
+          ...card,
+          confirmationId: null,
+          challenges: undefined,
+          errorCode: res.code,
+          reasonText: '发送确认已失效，请重新发起确认。',
+          updatedAt: Date.now(),
+        });
+        return;
+      }
+      if (res.data.state === 'pending_undo') {
+        const undoWindowMs = Math.max(1000, Math.min(10_000, Number(snap.bootstrap?.settings?.undoDelayMs ?? 4500) || 4500));
+        const cancelBeforeIso = res.data.cancelBefore || new Date(Date.now() + undoWindowMs).toISOString();
+        const recipientSummary = card.to.length > 1 ? `${card.to[0]} 等 ${card.to.length} 人` : (card.to[0] || '');
+        store.setSummaryCounts?.({
+          relayBanner: {
+            kind: 'job',
+            id: res.data.sendJobId,
+            draftId: card.draftId ?? '',
+            state: 'pending_undo',
+            label: '待发送（可撤销）',
+            cancelBefore: cancelBeforeIso,
+            recipientSummary: recipientSummary || null,
+            undoWindowMs,
+          },
+        });
+        updateCard({
+          ...card,
+          phase: 'undo_countdown',
+          sendJobId: res.data.sendJobId,
+          cancelBefore: cancelBeforeIso,
+          undoWindowMs,
+          confirmationId: null,
+          challenges: undefined,
+          errorCode: null,
+          reasonText: null,
+          updatedAt: Date.now(),
+        });
+      } else {
+        updateCard({
+          ...card,
+          phase: res.data.state === 'sent_unknown' ? 'sent_unknown' : 'sent',
+          sendJobId: res.data.sendJobId,
+          confirmationId: null,
+          challenges: undefined,
+          updatedAt: Date.now(),
+        });
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleCancelConfirmation = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (card.confirmationId) {
+        await store.apiFetch(`/confirmations/${encodeURIComponent(card.confirmationId)}/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({}),
+        });
+      }
+      if (!mountedRef.current) return;
+      updateCard({
+        ...card,
+        phase: 'draft',
+        confirmationId: null,
+        challenges: undefined,
+        errorCode: null,
+        reasonText: null,
+        updatedAt: Date.now(),
+      });
+      setNote('已取消发送，内容仍保存在草稿中。');
+      setNoteTone('idle');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleUndoSend = async () => {
+    if (busy || !card.sendJobId) return;
+    setBusy(true);
+    setNote('');
+    try {
+      const res = await store.apiFetch(`/send-jobs/${encodeURIComponent(card.sendJobId)}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (!mountedRef.current) return;
+      if (res.ok) {
+        store.setSummaryCounts?.({ relayBanner: null });
+        updateCard({
+          ...card,
+          phase: 'draft',
+          sendJobId: undefined,
+          cancelBefore: null,
+          updatedAt: Date.now(),
+        });
+        setNote('已撤销发送，内容已保留在草稿箱。');
+        setNoteTone('ok');
+        store.announce('已撤销本次发送');
+        void store.refreshBootstrap();
+      } else {
+        setNote('撤销窗口可能已结束，请核对发送结果。');
+        setNoteTone('warn');
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const handleReconcile = () => {
+    store.requestNavigation?.({ view: 'mail', openReconcile: true });
+    store.openMailPanel?.();
+  };
+
+  const handleConfirmRecall = async () => {
+    if (busy || !card.sendJobId) return;
+    setBusy(true);
+    setNote('');
+    try {
+      const res = await store.apiFetch<MailRecallRequest>('/recall-requests', {
+        method: 'POST',
+        body: JSON.stringify({ messageId: card.sourceMessageId ?? card.sendJobId }),
+      });
+      if (!mountedRef.current) return;
+      setRecallConfirmOpen(false);
+      if (res.ok) {
+        setRecallState(res.data.state);
+        if (res.data.state === 'recalled') {
+          setNote('邮件已撤回。');
+          setNoteTone('ok');
+        } else {
+          setNote('撤回未确认，请前往工作台核对回执状态。');
+          setNoteTone('warn');
+        }
+      } else {
+        setRecallState('recall_unverified');
+        setNote('撤回未确认，请前往工作台核对。');
+        setNoteTone('warn');
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const openInRightPane = () => {
+    if (card.sourceMessageId) {
+      store.openRightPane?.({
+        mode: 'reply',
+        messageId: card.sourceMessageId,
+        ...(card.sourceFolderId ? { folderId: card.sourceFolderId } : {}),
+        prefillReplyText: card.text,
+        prefillSource: 'manual',
+        prefillNonce: Date.now(),
+      }, sessionId);
+    } else {
+      store.openRightPane?.({
+        mode: 'compose',
+        ...(card.draftId ? { draftId: card.draftId } : {}),
+        subject: card.subject,
+      }, sessionId);
+    }
+  };
+
+  const totalUndoMs = Math.max(1000, Number(card.undoWindowMs ?? 4500) || 4500);
+  const remainingMs = Number.isFinite(cancelBeforeMs)
+    ? Math.max(0, cancelBeforeMs - now)
+    : totalUndoMs;
+  const pct = Math.max(0, Math.min(100, (remainingMs / totalUndoMs) * 100));
+
+  const cardTone = card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown'
+    ? 'warn'
+    : card.phase === 'sent'
+      ? 'ok'
+      : 'neutral';
+
+  return (
+    <div
+      className="fmail-chat-card fmail-send-card"
+      data-phase={card.phase}
+      data-tone={cardTone}
+      data-testid="fmail-send-lifecycle-card"
+    >
+      <div className="fmail-chat-card-head">
+        <h4 className="fmail-chat-card-title fmail-wb-card-title-row">
+          {card.phase === 'draft' ? <IconCompose size={14} /> : null}
+          {card.phase === 'undo_countdown' ? <IconClock size={14} /> : null}
+          {card.phase === 'sent' ? <IconCheckCircle size={14} /> : null}
+          {card.phase === 'sent_unknown' ? <IconAlertTriangle size={14} /> : null}
+          {card.phase === 'blocked' ? <IconShieldCheck size={14} /> : null}
+          <span>
+            {card.phase === 'draft' ? '待发送草稿（未发送）' : null}
+            {card.phase === 'undo_countdown' ? '正在提交发送' : null}
+            {card.phase === 'sent' ? '已交邮件服务器' : null}
+            {card.phase === 'sent_unknown' ? '发送结果待核验' : null}
+            {card.phase === 'blocked' ? '发送需人工确认或已阻断' : null}
+          </span>
+        </h4>
+        <span
+          className="fmail-auth-pill"
+          data-tone={card.phase === 'blocked' || card.phase === 'sent_unknown' || card.phase === 'undo_countdown' ? 'warn' : undefined}
+        >
+          {card.phase === 'draft' ? '人工确认后发信' : null}
+          {card.phase === 'undo_countdown' ? `剩余 ${(remainingMs / 1000).toFixed(1)} 秒` : null}
+          {card.phase === 'sent' ? (recallState === 'recalled' ? '已撤回' : (recallState ? '撤回未确认' : '已发送回执')) : null}
+          {card.phase === 'sent_unknown' ? '待对账' : null}
+          {card.phase === 'blocked' ? (card.confirmationId ? '需二次确认' : '已阻断') : null}
+        </span>
+      </div>
+
+      {/* State 1: Draft */}
+      {card.phase === 'draft' ? (
+        <>
+          {editing ? (
+            <div className="fmail-send-card-edit">
+              <input
+                type="text"
+                className="fmail-send-card-input"
+                aria-label="草稿收件人"
+                placeholder="收件人（多个用逗号或分号分隔）"
+                value={editTo}
+                onChange={(e) => setEditTo(e.target.value)}
+              />
+              <input
+                type="text"
+                className="fmail-send-card-input"
+                aria-label="草稿主题"
+                placeholder="主题"
+                value={editSubject}
+                onChange={(e) => setEditSubject(e.target.value)}
+              />
+              <textarea
+                className="fmail-send-card-textarea"
+                aria-label="草稿正文"
+                placeholder="正文内容…"
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+              />
+              <div className="fmail-chat-card-actions">
+                <button type="button" className="fmail-chat-btn" disabled={busy} onClick={() => setEditing(false)}>取消编辑</button>
+                <button type="button" className="fmail-chat-btn" data-variant="primary" disabled={busy} onClick={() => void handleSaveInlineEdit()}>
+                  {busy ? '保存中…' : '保存修改'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="fmail-send-card-meta-box">
+              <div className="fmail-send-card-line">
+                <span className="fmail-send-card-label">收件人</span>
+                <span>{card.to.length > 0 ? card.to.join('、') : '待填写'}</span>
+              </div>
+              {card.cc && card.cc.length > 0 ? (
+                <div className="fmail-send-card-line">
+                  <span className="fmail-send-card-label">抄送</span>
+                  <span>{card.cc.join('、')}</span>
+                </div>
+              ) : null}
+              <div className="fmail-send-card-line">
+                <span className="fmail-send-card-label">主题</span>
+                <span>{card.subject || '（无主题）'}</span>
+              </div>
+              <p className="fmail-send-card-excerpt">{card.text || '（暂无正文摘要）'}</p>
+              {card.attachmentCount && card.attachmentCount > 0 ? (
+                <span className="fmail-auth-pill fmail-wb-card-title-row">
+                  <IconPaperclip size={11} />
+                  <span>{card.attachmentCount} 个附件</span>
+                </span>
+              ) : null}
+            </div>
+          )}
+          <div className="fmail-chat-card-actions">
+            {!editing ? (
+              <button type="button" className="fmail-chat-btn" disabled={!access.isConnected || busy} onClick={() => setEditing(true)}>
+                <IconEdit size={12} />
+                <span>原地微调</span>
+              </button>
+            ) : null}
+            <button type="button" className="fmail-chat-btn" disabled={busy} onClick={openInRightPane}>
+              右侧伴写
+            </button>
+            <button type="button" className="fmail-chat-btn" data-variant="primary" disabled={!access.isConnected || busy} onClick={() => void handleInitiateSend()}>
+              <IconSend size={12} />
+              <span>{busy ? '提交中…' : '确认发送'}</span>
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {/* State 2: Undo Countdown */}
+      {card.phase === 'undo_countdown' ? (
+        <>
+          <p className="fmail-chat-card-meta">
+            收件人：{card.to.join('、') || '—'} · 主题：{card.subject || '（无主题）'}
+          </p>
+          <div
+            className="fmail-send-progress-track"
+            role="progressbar"
+            aria-label="撤销发送倒计时"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(pct)}
+          >
+            <div className="fmail-send-progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <div className="fmail-chat-card-actions">
+            <button
+              type="button"
+              className="fmail-chat-btn"
+              disabled={busy || remainingMs <= 0}
+              onClick={() => void handleUndoSend()}
+            >
+              {busy ? '撤销中…' : '立即撤销发送'}
+            </button>
+            <button type="button" className="fmail-chat-btn" onClick={handleReconcile}>
+              查看发件状态
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {/* State 3: Sent / Sent Unknown */}
+      {(card.phase === 'sent' || card.phase === 'sent_unknown') ? (
+        <>
+          <p className="fmail-chat-card-meta">
+            {card.phase === 'sent'
+              ? `已提交至邮件服务器（${card.to.join('、') || '收件人'} · ${card.subject || '（无主题）'}）。`
+              : '服务器回执超时，暂无法确认是否已投递成功，请勿盲目重发。'}
+          </p>
+          {recallConfirmOpen ? (
+            <div className="fmail-send-inline-confirm" role="alert" data-testid="fmail-send-recall-confirm">
+              <span>确认发起撤回？撤回结果取决于对方邮件服务器与是否已读。</span>
+              <div className="fmail-chat-card-actions">
+                <button
+                  ref={cancelRecallBtnRef}
+                  type="button"
+                  className="fmail-chat-btn"
+                  disabled={busy}
+                  onClick={() => setRecallConfirmOpen(false)}
+                >
+                  取消撤回
+                </button>
+                <button
+                  type="button"
+                  className="fmail-chat-btn"
+                  data-variant="danger"
+                  disabled={busy}
+                  onClick={() => void handleConfirmRecall()}
+                >
+                  确认撤回
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="fmail-chat-card-actions">
+              <button type="button" className="fmail-chat-btn" onClick={handleReconcile}>
+                核对发件箱
+              </button>
+              {card.phase === 'sent' && snap.bootstrap?.capabilities?.supportsRecall && recallState !== 'recalled' ? (
+                <button
+                  type="button"
+                  className="fmail-chat-btn"
+                  disabled={busy}
+                  onClick={() => setRecallConfirmOpen(true)}
+                >
+                  <IconUndoRecall size={12} />
+                  <span>撤回邮件</span>
+                </button>
+              ) : null}
+            </div>
+          )}
+        </>
+      ) : null}
+
+      {/* State 4: Blocked / Confirmable Challenge */}
+      {card.phase === 'blocked' ? (
+        <>
+          <p className="fmail-chat-card-note">{formatBlockedCode(card.errorCode, card.reasonText)}</p>
+          {card.challenges && card.challenges.length > 0 ? (
+            <ul className="fmail-send-challenge-list" role="list">
+              {card.challenges.map((ch, idx) => (
+                <li key={idx}>{formatChallengeReason(ch)}</li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="fmail-chat-card-actions">
+            {card.errorCode === 'SESSION_EXPIRED' ? (
+              <button
+                type="button"
+                className="fmail-chat-btn"
+                data-variant="primary"
+                disabled={busy}
+                onClick={() => void store.startAuth(false)}
+              >
+                重新连接邮箱
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="fmail-chat-btn"
+                disabled={busy}
+                onClick={() => {
+                  setEditing(true);
+                  updateCard({ ...card, phase: 'draft', confirmationId: null, challenges: undefined, updatedAt: Date.now() });
+                }}
+              >
+                原地核对收件人
+              </button>
+            )}
+            {card.confirmationId ? (
+              <>
+                <button
+                  ref={cancelConfirmBtnRef}
+                  type="button"
+                  className="fmail-chat-btn"
+                  disabled={busy}
+                  onClick={() => void handleCancelConfirmation()}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="fmail-chat-btn"
+                  data-variant="danger"
+                  disabled={busy}
+                  onClick={() => void handleConfirmBlockedSend()}
+                >
+                  确认发送
+                </button>
+              </>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
+      {note ? (
+        <p className={noteTone === 'warn' || noteTone === 'error' ? 'fmail-chat-card-note' : 'fmail-chat-card-meta'} role="status">
+          {note}
+        </p>
+      ) : null}
+    </div>
+  );
+}

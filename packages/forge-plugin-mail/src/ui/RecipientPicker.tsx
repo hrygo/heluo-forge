@@ -234,7 +234,7 @@ export const RecipientPicker = React.forwardRef<RecipientPickerHandle, Recipient
   const menuVisible = Boolean(activeCandidate) || showEmptyHint;
 
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (composing || (event.nativeEvent as KeyboardEvent).isComposing) return;
+    if (composing || (event.nativeEvent as KeyboardEvent).isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown' && visibleCandidates.length > 0) {
       event.preventDefault();
       setOpen(true);

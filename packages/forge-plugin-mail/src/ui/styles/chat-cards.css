@@ -8,6 +8,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
+  margin: 0;
   padding: 12px 14px;
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
   border-radius: var(--dsw-radius-lg);
@@ -123,6 +125,7 @@
 .fmail-auth-actions,
 .fmail-chat-card-actions {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
@@ -394,7 +397,131 @@
 }
 
 @media (max-resolution: 1.5dppx) {
-  .fmail-assistant-action-btn {
+  .fmail-assistant-action-btn,
+  .fmail-send-card-input,
+  .fmail-send-card-textarea,
+  .fmail-send-card-meta-box,
+  .fmail-send-inline-confirm {
     border-width: 1px;
+  }
+}
+
+/* F22 4-state chat-stream native send lifecycle card */
+.fmail-send-card {
+  gap: 8px;
+}
+
+.fmail-send-card[data-tone="ok"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 34%, transparent);
+}
+
+.fmail-send-card-meta-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.fmail-send-card-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
+.fmail-send-card-label {
+  flex: 0 0 42px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fmail-send-card-excerpt {
+  margin: 4px 0 0;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.fmail-send-card-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fmail-send-card-input,
+.fmail-send-card-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 8px;
+  border: var(--fmail-hairline) solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.fmail-send-card-textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.fmail-send-card-input:focus-visible,
+.fmail-send-card-textarea:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.fmail-send-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  corner-shape: round;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent);
+}
+
+.fmail-send-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-state-warn-primary);
+  transition: width 100ms linear;
+}
+
+.fmail-send-challenge-list {
+  margin: 0;
+  padding-left: 16px;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-primary);
+}
+
+.fmail-send-inline-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: var(--fmail-hairline) solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 34%, transparent);
+  border-radius: var(--dsw-radius-sm);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent);
+  font: var(--dsw-font-xxs-12);
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 54%, var(--dsw-alias-label-primary));
+}
+
+.fmail-chat-btn[data-variant="danger"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 38%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 72%, var(--dsw-alias-label-primary));
+}
+
+@media (hover: hover) {
+  .fmail-chat-btn[data-variant="danger"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 20%, transparent);
   }
 }

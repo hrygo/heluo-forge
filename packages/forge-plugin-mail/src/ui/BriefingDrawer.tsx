@@ -182,6 +182,7 @@ interface TodayPlanSnapshot {
   todayDate: string;
   views?: {
     today?: { todos?: TodayPlanTodo[] };
+    waiting?: { todos?: TodayPlanTodo[] };
     following?: { todos?: TodayPlanTodo[] };
   };
 }
@@ -210,7 +211,8 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const [running, setRunning] = React.useState(false);
   const [convertingId, setConvertingId] = React.useState<string | null>(null);
   const [convertedIds, setConvertedIds] = React.useState<Set<string>>(() => new Set());
-  const [errorText, setErrorText] = React.useState('');
+  const [briefingError, setBriefingError] = React.useState('');
+  const [planError, setPlanError] = React.useState('');
   const [handoffFeedback, setHandoffFeedback] = React.useState<{
     outcome: 'draft' | 'clipboard' | 'unavailable';
     text: string;
@@ -222,6 +224,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const historyReqSeqRef = React.useRef(0);
   const contentReqSeqRef = React.useRef(0);
   const planReqSeqRef = React.useRef(0);
+  const skipRunFetchRef = React.useRef<string | null>(null);
   const presence = useAnimatedPresence(open, { exitMs: 130, elementRef: backdropRef });
 
   useModalFocus(open, drawerRef, closeRef, onClose);
@@ -246,14 +249,14 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const loadPreview = React.useCallback(async (hours: number) => {
     const seq = ++contentReqSeqRef.current;
     setLoading(true);
-    setErrorText('');
+    setBriefingError('');
     try {
       const res = await store.apiFetch<BriefingPreview>(`/briefing-preview?sinceHours=${hours}`);
       if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
-      else setErrorText('生成晨报摘要失败');
+      else setBriefingError('生成晨报摘要失败');
     } catch {
-      if (seq === contentReqSeqRef.current) setErrorText('生成晨报摘要失败');
+      if (seq === contentReqSeqRef.current) setBriefingError('生成晨报摘要失败');
     } finally {
       if (seq === contentReqSeqRef.current) setLoading(false);
     }
@@ -262,14 +265,14 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const loadRun = React.useCallback(async (runId: string) => {
     const seq = ++contentReqSeqRef.current;
     setLoading(true);
-    setErrorText('');
+    setBriefingError('');
     try {
       const res = await store.apiFetch<BriefingPreview>(`/briefings/${encodeURIComponent(runId)}`);
       if (seq !== contentReqSeqRef.current) return;
       if (res.ok) setData(res.data);
-      else setErrorText('加载历史晨报失败');
+      else setBriefingError('加载历史晨报失败');
     } catch {
-      if (seq === contentReqSeqRef.current) setErrorText('加载历史晨报失败');
+      if (seq === contentReqSeqRef.current) setBriefingError('加载历史晨报失败');
     } finally {
       if (seq === contentReqSeqRef.current) setLoading(false);
     }
@@ -278,16 +281,17 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const loadTodayPlan = React.useCallback(async () => {
     const seq = ++planReqSeqRef.current;
     setLoadingPlan(true);
+    setPlanError('');
     try {
       const res = await store.apiFetch<TodayPlanSnapshot>('/today');
       if (seq !== planReqSeqRef.current) return;
       if (res.ok && res.data && typeof res.data.todayDate === 'string') {
         setTodayPlan(res.data);
       } else if (!res.ok) {
-        setErrorText('加载今日待规划事项失败');
+        setPlanError('加载今日待规划事项失败');
       }
     } catch {
-      if (seq === planReqSeqRef.current) setErrorText('加载今日待规划事项失败');
+      if (seq === planReqSeqRef.current) setPlanError('加载今日待规划事项失败');
     } finally {
       if (seq === planReqSeqRef.current) setLoadingPlan(false);
     }
@@ -296,6 +300,9 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   React.useEffect(() => {
     if (open && !prevOpenRef.current) {
       setDrawerMode(initialMode);
+      setSelectedRunId('live');
+      setConvertedIds(new Set());
+      skipRunFetchRef.current = null;
     }
     prevOpenRef.current = open;
   }, [initialMode, open]);
@@ -313,8 +320,13 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
     setHandoffFeedback(null);
     void loadHistory();
     void loadTodayPlan();
-    if (selectedRunId === 'live') void loadPreview(sinceHours);
-    else void loadRun(selectedRunId);
+    if (selectedRunId === 'live') {
+      void loadPreview(sinceHours);
+    } else if (skipRunFetchRef.current === selectedRunId) {
+      skipRunFetchRef.current = null;
+    } else {
+      void loadRun(selectedRunId);
+    }
   }, [loadHistory, loadPreview, loadRun, loadTodayPlan, open, selectedRunId, sinceHours]);
 
   if (!presence.mounted) return null;
@@ -325,7 +337,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const handleRunPersist = async () => {
     if (running) return;
     setRunning(true);
-    setErrorText('');
+    setBriefingError('');
     try {
       const res = await store.apiFetch<BriefingPreview>('/briefings/run', {
         method: 'POST',
@@ -333,16 +345,17 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       });
       if (res.ok && res.data.runId) {
         contentReqSeqRef.current += 1;
+        skipRunFetchRef.current = res.data.runId;
         setLoading(false);
         setData(res.data);
         setSelectedRunId(res.data.runId);
         await loadHistory();
         store.announce(res.data.emptyWindow ? '本增量窗口无新增正常邮件，已记录空窗口快照' : '已生成并归档新一期晨报');
       } else {
-        setErrorText('归档新一期晨报失败');
+        setBriefingError('归档新一期晨报失败');
       }
     } catch {
-      setErrorText('归档新一期晨报失败');
+      setBriefingError('归档新一期晨报失败');
     } finally {
       setRunning(false);
     }
@@ -373,10 +386,12 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
         onPlanChanged?.();
         store.announce(planForToday ? '已转待办并加入今天' : '已转为待办事项');
       } else {
-        setErrorText('转为待办失败');
+        if (planForToday) setPlanError('转为待办失败');
+        else setBriefingError('转为待办失败');
       }
     } catch {
-      setErrorText('转为待办失败');
+      if (planForToday) setPlanError('转为待办失败');
+      else setBriefingError('转为待办失败');
     } finally {
       setConvertingId(null);
     }
@@ -385,7 +400,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const handlePlanTodo = async (todo: TodayPlanTodo, plannedFor: string | null) => {
     if (planningId) return;
     setPlanningId(todo.id);
-    setErrorText('');
+    setPlanError('');
     try {
       const res = await store.apiFetch(`/todos/${encodeURIComponent(todo.id)}`, {
         method: 'PATCH',
@@ -396,10 +411,10 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
         onPlanChanged?.();
         store.announce(plannedFor ? '已加入今天' : '已移出今天');
       } else {
-        setErrorText('更新今日排期失败，请稍后重试');
+        setPlanError('更新今日排期失败，请稍后重试');
       }
     } catch {
-      setErrorText('更新今日排期失败，请稍后重试');
+      setPlanError('更新今日排期失败，请稍后重试');
     } finally {
       setPlanningId(null);
     }
@@ -456,7 +471,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
         prompt: text,
         messageId: firstAction.messageId,
         ...(firstAction.folderId ? { folderId: firstAction.folderId } : {}),
-        subject: data.headline || firstAction.title || '晨报摘要',
+        subject: firstAction.title || data.headline || '晨报摘要',
         spamState: 'clean',
         guidanceText: '已将晨报摘要填入对话草稿 · 请确认后发送',
         mode: 'read',
@@ -477,6 +492,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
 
   const commitments = data?.outstandingCommitments ?? [];
   const plannedTodayTodos = todayPlan?.views?.today?.todos ?? [];
+  const waitingTodos = todayPlan?.views?.waiting?.todos ?? [];
   const followingTodos = todayPlan?.views?.following?.todos ?? [];
   const planDateStr = todayPlan?.todayDate ?? '';
   const overdueLoadCount = planDateStr
@@ -492,6 +508,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
   const alreadyTodoMessageIds = new Set<string>([
     ...convertedIds,
     ...plannedTodayTodos.map((t) => t.messageId).filter((id): id is string => Boolean(id)),
+    ...waitingTodos.map((t) => t.messageId).filter((id): id is string => Boolean(id)),
     ...followingTodos.map((t) => t.messageId).filter((id): id is string => Boolean(id)),
   ]);
   const candidateActions = (data?.actions ?? []).filter((a) => !alreadyTodoMessageIds.has(a.messageId));
@@ -516,8 +533,10 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
         onPlanChanged?.();
         store.announce('已采纳为今日事项');
       } else {
-        setErrorText('采纳风险事项失败');
+        setBriefingError('采纳风险事项失败');
       }
+    } catch {
+      setBriefingError('采纳风险事项失败');
     } finally {
       setConvertingId(null);
     }
@@ -530,7 +549,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
       data-motion={presence.phase}
       role="dialog"
       aria-modal="true"
-      aria-label="邮件晨报"
+      aria-label="晨报与规划"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -541,7 +560,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             <div>
               <h3 className="fmail-wb-card-title fmail-wb-card-title-row">
                 <IconBriefing size={16} />
-                <span>邮件晨报</span>
+                <span>晨报与规划</span>
               </h3>
               <p className="fmail-wb-item-meta">本地即时汇总，不消耗模型额度 · 自动排除垃圾与未判级邮件</p>
             </div>
@@ -593,7 +612,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   <IconSparkles size={13} />
                   <span>{running ? '生成中…' : '生成新一期晨报'}</span>
                 </button>
-                <button type="button" className="fmail-btn" disabled={!data || data.emptyWindow} onClick={() => void handleSendToChatDraft()}>
+                <button type="button" className="fmail-btn" disabled={!data || (data.emptyWindow && commitments.length === 0)} onClick={() => void handleSendToChatDraft()}>
                   <IconSparkles size={13} />
                   <span>交给小原</span>
                 </button>
@@ -643,7 +662,15 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   {todayLoadCount >= 5 ? '已达建议上限' : `剩余 ${remainingSeats} 席位`}
                 </span>
               </div>
-              <div className="fmail-capacity-meter" data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'}>
+              <div
+                className="fmail-capacity-meter"
+                data-tone={todayLoadCount >= 5 ? 'warn' : 'ok'}
+                role="progressbar"
+                aria-label="今日承载容量"
+                aria-valuemin={0}
+                aria-valuemax={5}
+                aria-valuenow={todayLoadCount}
+              >
                 <span className="fmail-capacity-track" aria-hidden="true" style={{ width: '100%' }}>
                   <span className="fmail-capacity-fill" style={{ width: `${capacityPct}%` }} />
                 </span>
@@ -656,7 +683,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
               ) : null}
             </section>
 
-            {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+            {planError ? <div className="fmail-danger-note" role="alert">{planError}</div> : null}
 
             <section className="fmail-wb-card" aria-label="已选入今天">
               <div className="fmail-wb-card-head">
@@ -784,7 +811,7 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
           </div>
         ) : null}
 
-        {errorText ? <div className="fmail-danger-note" role="alert">{errorText}</div> : null}
+        {briefingError ? <div className="fmail-danger-note" role="alert">{briefingError}</div> : null}
 
         {handoffFeedback ? (
           <div className="fmail-wb-card fmail-briefing-handoff" role="status" aria-live="polite" data-testid="fmail-briefing-handoff-status">
@@ -873,16 +900,26 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
             {(() => {
               const visibleConns = normalizeBriefingConnections(data.connections);
               if (visibleConns.length === 0) return null;
-              const firstAction = data.actions[0];
+              const normalizedGroups = normalizeBriefingGroups(data.groups);
+              const mailByIndex = new Map<number, BriefingGroupMessage>();
+              for (const group of normalizedGroups) {
+                for (const item of group.items) {
+                  if (typeof item.mail_index === 'number' && Number.isSafeInteger(item.mail_index) && item.mail_index >= 0) {
+                    mailByIndex.set(item.mail_index, item);
+                  }
+                }
+              }
+              const firstIdx = visibleConns[0].mail_indices[0];
+              const corrMsg = firstIdx !== undefined ? mailByIndex.get(firstIdx) : undefined;
               return (
                 <div className="fmail-briefing-corr-banner" role="status" data-testid="fmail-briefing-corr-banner">
                   <strong>跨邮件关联（{visibleConns.length}）</strong>
                   <span>{visibleConns.map((c) => c.topic || c.note).filter(Boolean).slice(0, 2).join(' · ')}</span>
-                  {firstAction?.messageId && firstAction?.folderId ? (
+                  {corrMsg?.id && corrMsg?.folderId ? (
                     <button
                       type="button"
                       className="fmail-inline-link"
-                      onClick={() => onOpenMessage(firstAction.folderId, firstAction.messageId)}
+                      onClick={() => onOpenMessage(corrMsg.folderId, corrMsg.id)}
                     >
                       查看关联邮件 →
                     </button>

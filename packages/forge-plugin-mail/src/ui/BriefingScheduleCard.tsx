@@ -76,11 +76,23 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
   const [notice, setNotice] = React.useState('');
   const [noticeTone, setNoticeTone] = React.useState<'idle' | 'ok' | 'error'>('idle');
   const confirmDelete = useInlineConfirm<'delete'>(6000);
+  const mountedRef = React.useRef(true);
+  const reqSeqRef = React.useRef(0);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reqSeqRef.current += 1;
+    };
+  }, []);
 
   React.useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store]);
 
   const access = resolveMailAccess(snap);
-  const supported = access.isConnected && snap.bootstrap?.capabilities?.supportsScheduledBriefing === true;
+  const accountId = access.accountId;
+  const [serverSupported, setServerSupported] = React.useState<boolean | null>(null);
+  const supported = access.isConnected && snap.bootstrap?.capabilities?.supportsScheduledBriefing === true && serverSupported !== false;
 
   const hydrateFromTask = React.useCallback((next: BriefingScheduleTask | null) => {
     setTask(next);
@@ -92,34 +104,59 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
   }, []);
 
   React.useEffect(() => {
-    if (!supported) {
+    if (!access.isConnected || snap.bootstrap?.capabilities?.supportsScheduledBriefing !== true) {
       setTask(null);
+      setServerSupported(null);
       setLoading(false);
       return undefined;
     }
     let cancelled = false;
     setLoading(true);
     void (async () => {
-      const res = await store.apiFetch<BriefingScheduleSnapshot>('/briefing/schedule');
-      if (cancelled) return;
-      if (res.ok) {
-        hydrateFromTask(res.data.task ?? null);
-      } else {
-        setNotice('读取定时晨报计划失败，请稍后重试');
-        setNoticeTone('error');
+      try {
+        const res = await store.apiFetch<BriefingScheduleSnapshot & { supported?: boolean }>('/briefing/schedule');
+        if (cancelled) return;
+        if (res.ok) {
+          if (res.data.supported === false) {
+            setServerSupported(false);
+            setTask(null);
+          } else {
+            setServerSupported(true);
+            hydrateFromTask(res.data.task ?? null);
+          }
+        } else {
+          setNotice('读取定时晨报计划失败，请稍后重试');
+          setNoticeTone('error');
+        }
+      } catch {
+        if (!cancelled) {
+          setNotice('读取定时晨报计划失败，请稍后重试');
+          setNoticeTone('error');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [hydrateFromTask, store, supported]);
+  }, [access.isConnected, accountId, hydrateFromTask, snap.bootstrap?.capabilities?.supportsScheduledBriefing, store]);
 
   if (!supported) {
-    return (
+    const content = (
       <div className="fmail-schedule-guide" role="note" data-testid="fmail-briefing-schedule-guide">
         当前环境未开启自动定时时，仍可在晨报抽屉随时一键手动生成（只读汇总，零自动发信）。
       </div>
+    );
+    if (compact) return content;
+    return (
+      <section className="fmail-settings-card fmail-schedule-card" aria-label="晨报定时设置">
+        <div className="fmail-settings-card-head">
+          <h3 className="fmail-settings-card-title"><IconClock size={15} /><span>晨报定时设置</span></h3>
+          <span className="fmail-badge">未启用</span>
+        </div>
+        {content}
+      </section>
     );
   }
 
@@ -134,6 +171,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
 
   const handleSave = async () => {
     if (busy) return;
+    const seq = ++reqSeqRef.current;
     setBusy(true);
     setNotice('');
     try {
@@ -147,6 +185,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
           timeZone: task?.timeZone || 'Asia/Shanghai',
         }),
       });
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       if (res.ok) {
         hydrateFromTask(res.data.task ?? null);
         setEditing(false);
@@ -157,13 +196,19 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         setNotice('保存定时晨报计划失败，请检查时间格式后重试');
         setNoticeTone('error');
       }
+    } catch {
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setNotice('保存定时晨报计划失败，请稍后重试');
+        setNoticeTone('error');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === reqSeqRef.current) setBusy(false);
     }
   };
 
   const handleRunNow = async () => {
     if (busy || !task) return;
+    const seq = ++reqSeqRef.current;
     setBusy(true);
     setNotice('');
     try {
@@ -171,25 +216,32 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         method: 'POST',
         body: JSON.stringify({}),
       });
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       if (res.ok) {
         setNotice('已触发一次只读晨报汇总');
         setNoticeTone('ok');
         store.announce('已触发定时晨报立即执行');
         const refreshRes = await store.apiFetch<BriefingScheduleSnapshot>('/briefing/schedule');
-        if (refreshRes.ok && refreshRes.data?.task !== undefined) {
-          setTask(refreshRes.data.task);
+        if (mountedRef.current && seq === reqSeqRef.current && refreshRes.ok && refreshRes.data?.task !== undefined) {
+          hydrateFromTask(refreshRes.data.task);
         }
       } else {
         setNotice('立即执行失败，请稍后重试');
         setNoticeTone('error');
       }
+    } catch {
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setNotice('立即执行失败，请稍后重试');
+        setNoticeTone('error');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === reqSeqRef.current) setBusy(false);
     }
   };
 
   const handleToggleActive = async () => {
     if (busy || !task) return;
+    const seq = ++reqSeqRef.current;
     setBusy(true);
     setNotice('');
     try {
@@ -203,6 +255,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
           timeZone: task.timeZone,
         }),
       });
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       if (res.ok) {
         const nextTask = res.data.task ?? { ...task, active: !task.active };
         hydrateFromTask(nextTask);
@@ -213,13 +266,19 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         setNotice('切换定时晨报开关失败，请稍后重试');
         setNoticeTone('error');
       }
+    } catch {
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setNotice('切换定时晨报开关失败，请稍后重试');
+        setNoticeTone('error');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === reqSeqRef.current) setBusy(false);
     }
   };
 
   const handleDelete = async () => {
     if (busy || !task) return;
+    const seq = ++reqSeqRef.current;
     setBusy(true);
     setNotice('');
     try {
@@ -227,6 +286,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         method: 'DELETE',
         body: JSON.stringify({}),
       });
+      if (!mountedRef.current || seq !== reqSeqRef.current) return;
       if (res.ok) {
         setTask(null);
         setEditing(false);
@@ -237,13 +297,22 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
         setNotice('删除定时晨报计划失败，请稍后重试');
         setNoticeTone('error');
       }
+    } catch {
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setNotice('删除定时晨报计划失败，请稍后重试');
+        setNoticeTone('error');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === reqSeqRef.current) setBusy(false);
     }
   };
 
   const handleOpenSchedules = () => {
-    store.openPeerPanel?.('schedules');
+    const ok = store.openPeerPanel?.('schedules');
+    if (ok === false) {
+      setNotice('当前宿主暂不支持直接打开定时任务管理，请从侧边栏手动进入。');
+      setNoticeTone('idle');
+    }
   };
 
   const showEditor = !task || editing;
@@ -256,10 +325,17 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
     >
       <div className="fmail-settings-card-head">
         <div className="fmail-settings-label-col">
-          <h3 className="fmail-settings-card-title">
-            <IconClock size={15} />
-            <span>晨报定时设置（联动系统定时任务）</span>
-          </h3>
+          {compact ? (
+            <h4 className="fmail-settings-card-title">
+              <IconClock size={15} />
+              <span>晨报定时设置（联动系统定时任务）</span>
+            </h4>
+          ) : (
+            <h3 className="fmail-settings-card-title">
+              <IconClock size={15} />
+              <span>晨报定时设置（联动系统定时任务）</span>
+            </h3>
+          )}
           <span className="fmail-settings-hint">按设定时间自动汇总近 24 小时正常来信，生成晨报并投递到指定对话。</span>
         </div>
         <div className="fmail-batch-actions">
@@ -316,7 +392,10 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
                 type="button"
                 className="fmail-btn fmail-btn-compact"
                 disabled={busy}
-                onClick={() => setEditing((prev) => !prev)}
+                onClick={() => {
+                  if (editing && task) hydrateFromTask(task);
+                  setEditing((prev) => !prev);
+                }}
               >
                 {editing ? '收起编辑' : '编辑计划'}
               </button>
@@ -397,7 +476,7 @@ export function BriefingScheduleCard({ store, compact = false }: BriefingSchedul
                     data-variant={active ? 'primary' : undefined}
                     onClick={() => setActive((prev) => !prev)}
                   >
-                    {active ? '已启用' : '已暂停'}
+                    {active ? '已开启' : '已暂停'}
                   </button>
                 </div>
               </div>
