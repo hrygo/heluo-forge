@@ -682,6 +682,6 @@ test('Settings.tsx includes default workspace card, live rename hint, directory 
   assert.match(settingsSrc, /~\/Documents\/xiaoyuan-work\/xiaoyuan-mail-ws/u);
   assert.match(settingsSrc, /打开目录/u);
   assert.match(settingsSrc, /更改目录/u);
-  assert.match(settingsSrc, /点击「交给小原」时在当前页面展开对话栏/u);
+  assert.match(settingsSrc, /点击「小原」时在当前页面展开对话栏/u);
   assert.match(settingsSrc, /重新创建并绑定小原邮件WS/u);
 });

@@ -1366,7 +1366,7 @@ export function Settings({ store }: SettingsProps) {
                       data-testid="fmail-ws-embedded-toggle"
                       onChange={(e) => void toggleEmbeddedChat(e.target.checked)}
                     />
-                    <span>点击「交给小原」时在当前页面展开对话栏</span>
+                    <span>点击「小原」时在当前页面展开对话栏</span>
                   </label>
                 </div>
               </div>

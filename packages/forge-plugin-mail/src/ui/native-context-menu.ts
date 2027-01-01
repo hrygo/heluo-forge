@@ -79,12 +79,12 @@ export function buildMailMessageMenuActions({
   if (isClean) {
     actions.push({
       id: 'handoff_group',
-      label: '交给小原',
+      label: '小原',
       separatorBefore: true,
       children: [
         {
           id: 'handoff_new',
-          label: '在新对话中交给小原',
+          label: '在新对话中问小原',
           badge: '默认',
           run: () => dispatch('handoff_new', item),
         },

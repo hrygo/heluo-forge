@@ -942,10 +942,6 @@
   }
 }
 
-.fmail-root .fmail-reader-ai-short {
-  display: none;
-}
-
 .fmail-root .fmail-thread-strip {
   display: inline-flex;
   align-items: center;
@@ -972,12 +968,6 @@
   .fmail-root .fmail-reader-secondary-btn {
     display: none;
   }
-  .fmail-root .fmail-reader-ai-full {
-    display: none;
-  }
-  .fmail-root .fmail-reader-ai-short {
-    display: inline;
-  }
 }
 
 @container fmail-detail (max-width: 680px) {
@@ -996,12 +986,6 @@
 @container fmail-detail (max-width: 640px) {
   .fmail-root .fmail-reader-secondary-btn {
     display: none;
-  }
-  .fmail-root .fmail-reader-ai-full {
-    display: none;
-  }
-  .fmail-root .fmail-reader-ai-short {
-    display: inline;
   }
   .fmail-root .fmail-reader-actions {
     gap: 2px;

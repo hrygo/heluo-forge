@@ -633,7 +633,7 @@ export function MailEmbeddedChatPane({
             </>
           ) : (
             <div className="fmail-embedded-chat-empty" role="status">
-              <p>点击任意邮件上的「交给小原」或右上角「+」，即可在此直接展开对话。</p>
+              <p>点击任意邮件上的「小原」或右上角「+」，即可在此直接展开对话。</p>
             </div>
           )}
         </div>

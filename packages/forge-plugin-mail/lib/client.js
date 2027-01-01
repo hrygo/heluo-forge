@@ -4192,10 +4192,21 @@ function BriefingDrawer({ open, store, initialMode = "briefing", onClose, onOpen
                 /* @__PURE__ */ jsx(IconSparkles, { size: 13 }),
                 /* @__PURE__ */ jsx("span", { children: running ? "\u751F\u6210\u4E2D\u2026" : "\u751F\u6210\u65B0\u4E00\u671F\u6668\u62A5" })
               ] }),
-              /* @__PURE__ */ jsxs("button", { type: "button", className: "fmail-btn", disabled: !data || data.emptyWindow && commitments.length === 0, onClick: () => void handleSendToChatDraft(), children: [
-                /* @__PURE__ */ jsx(IconSparkles, { size: 13 }),
-                /* @__PURE__ */ jsx("span", { children: "\u4EA4\u7ED9\u5C0F\u539F" })
-              ] })
+              /* @__PURE__ */ jsxs(
+                "button",
+                {
+                  type: "button",
+                  className: "fmail-btn",
+                  "aria-label": "\u95EE\u5C0F\u539F \xB7 \u89E3\u8BFB\u6668\u62A5",
+                  title: "\u95EE\u5C0F\u539F \xB7 \u89E3\u8BFB\u6668\u62A5",
+                  disabled: !data || data.emptyWindow && commitments.length === 0,
+                  onClick: () => void handleSendToChatDraft(),
+                  children: [
+                    /* @__PURE__ */ jsx(IconSparkles, { size: 13 }),
+                    /* @__PURE__ */ jsx("span", { children: "\u5C0F\u539F" })
+                  ]
+                }
+              )
             ] }) : null
           ] }),
           drawerMode === "briefing" ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
@@ -9483,11 +9494,13 @@ function GlobalSearchModal({
                       {
                         type: "button",
                         className: "fmail-btn fmail-btn-compact",
+                        "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+                        title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
                         disabled: handoffBusy,
                         onClick: () => void handleHandoffSelected(activeMail.id),
                         children: [
                           /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                          /* @__PURE__ */ jsx("span", { children: handoffBusy ? "\u68C0\u67E5\u4E2D\u2026" : "\u4EA4\u7ED9\u5C0F\u539F" })
+                          /* @__PURE__ */ jsx("span", { children: handoffBusy ? "\u68C0\u67E5\u4E2D\u2026" : "\u5C0F\u539F" })
                         ]
                       }
                     ) : null
@@ -11634,6 +11647,8 @@ function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, currentM
               {
                 type: "button",
                 className: "fmail-btn fmail-btn-compact",
+                "aria-label": "\u95EE\u5C0F\u539F \xB7 \u5EF6\u4F38\u95EE\u7B54",
+                title: "\u95EE\u5C0F\u539F \xB7 \u5EF6\u4F38\u95EE\u7B54",
                 onClick: () => {
                   const text = `\u8BF7\u7ED3\u5408\u8FD9\u6761\u77E5\u8BC6\u5361\u7247\u534F\u52A9\u6211\u5904\u7406\u540E\u7EED\u5DE5\u4F5C\uFF1A
 \u6807\u9898\uFF1A${selectedCard.title}
@@ -11666,7 +11681,7 @@ function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, currentM
                 },
                 children: [
                   /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                  /* @__PURE__ */ jsx("span", { children: "\u4EA4\u7ED9\u5C0F\u539F" })
+                  /* @__PURE__ */ jsx("span", { children: "\u5C0F\u539F" })
                 ]
               }
             ),
@@ -11860,10 +11875,12 @@ function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, currentM
                 type: "button",
                 className: "fmail-btn fmail-btn-compact",
                 "data-variant": "accent",
+                "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+                title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
                 onClick: () => onHandoffToChat(provenanceState.message),
                 children: [
                   /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                  /* @__PURE__ */ jsx("span", { children: "\u4EA4\u7ED9\u5C0F\u539F" })
+                  /* @__PURE__ */ jsx("span", { children: "\u5C0F\u539F" })
                 ]
               }
             ) }) : null
@@ -12427,7 +12444,7 @@ function MailEmbeddedChatPane({
               onWorkspaceSelected: handleWorkspaceSelected
             }) }) }),
             /* @__PURE__ */ jsx("div", { className: "fmail-embedded-chat-foot-hint", children: "\u4EC5\u751F\u6210\u8349\u7A3F\u5EFA\u8BAE\uFF0C\u53D1\u4FE1\u987B\u7531\u4F60\u786E\u8BA4" })
-          ] }) : /* @__PURE__ */ jsx("div", { className: "fmail-embedded-chat-empty", role: "status", children: /* @__PURE__ */ jsx("p", { children: "\u70B9\u51FB\u4EFB\u610F\u90AE\u4EF6\u4E0A\u7684\u300C\u4EA4\u7ED9\u5C0F\u539F\u300D\u6216\u53F3\u4E0A\u89D2\u300C+\u300D\uFF0C\u5373\u53EF\u5728\u6B64\u76F4\u63A5\u5C55\u5F00\u5BF9\u8BDD\u3002" }) }) })
+          ] }) : /* @__PURE__ */ jsx("div", { className: "fmail-embedded-chat-empty", role: "status", children: /* @__PURE__ */ jsx("p", { children: "\u70B9\u51FB\u4EFB\u610F\u90AE\u4EF6\u4E0A\u7684\u300C\u5C0F\u539F\u300D\u6216\u53F3\u4E0A\u89D2\u300C+\u300D\uFF0C\u5373\u53EF\u5728\u6B64\u76F4\u63A5\u5C55\u5F00\u5BF9\u8BDD\u3002" }) }) })
         ]
       }
     )
@@ -12486,12 +12503,12 @@ function buildMailMessageMenuActions({
   if (isClean) {
     actions.push({
       id: "handoff_group",
-      label: "\u4EA4\u7ED9\u5C0F\u539F",
+      label: "\u5C0F\u539F",
       separatorBefore: true,
       children: [
         {
           id: "handoff_new",
-          label: "\u5728\u65B0\u5BF9\u8BDD\u4E2D\u4EA4\u7ED9\u5C0F\u539F",
+          label: "\u5728\u65B0\u5BF9\u8BDD\u4E2D\u95EE\u5C0F\u539F",
           badge: "\u9ED8\u8BA4",
           run: () => dispatch("handoff_new", item)
         },
@@ -14438,12 +14455,13 @@ function Reader({
               type: "button",
               className: "fmail-btn fmail-btn-compact fmail-btn-toolbar",
               "data-variant": "accent",
+              "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+              title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
               disabled: handoffBusy,
               onClick: () => onHandoffToChat(message),
               children: [
                 /* @__PURE__ */ jsx(IconSparkles, { size: 13 }),
-                /* @__PURE__ */ jsx("span", { className: "fmail-reader-ai-full", children: handoffBusy ? "\u68C0\u67E5\u4E2D\u2026" : "\u4EA4\u7ED9\u5C0F\u539F" }),
-                /* @__PURE__ */ jsx("span", { className: "fmail-reader-ai-short", children: handoffBusy ? "\u68C0\u67E5\u4E2D" : "\u5C0F\u539F" })
+                /* @__PURE__ */ jsx("span", { children: handoffBusy ? "\u68C0\u67E5\u4E2D\u2026" : "\u5C0F\u539F" })
               ]
             }
           ) : null,
@@ -17407,11 +17425,13 @@ function TodayWorkbench({
                   {
                     type: "button",
                     className: "fmail-btn fmail-btn-compact",
+                    "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+                    title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
                     disabled: handoffBusyId === msg.id,
                     onClick: () => void handleHandoffFocusMessage(msg.id),
                     children: [
                       /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                      /* @__PURE__ */ jsx("span", { children: handoffBusyId === msg.id ? "\u68C0\u67E5\u4E2D\u2026" : "\u4EA4\u7ED9\u5C0F\u539F" })
+                      /* @__PURE__ */ jsx("span", { children: handoffBusyId === msg.id ? "\u68C0\u67E5\u4E2D\u2026" : "\u5C0F\u539F" })
                     ]
                   }
                 ) : null
@@ -17508,11 +17528,13 @@ function TodayWorkbench({
                         {
                           type: "button",
                           className: "fmail-btn fmail-btn-compact",
+                          "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+                          title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
                           disabled: handoffBusyId === msg.id,
                           onClick: () => void handleHandoffFocusMessage(msg.id),
                           children: [
                             /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                            /* @__PURE__ */ jsx("span", { children: handoffBusyId === msg.id ? "\u68C0\u67E5\u4E2D\u2026" : "\u4EA4\u7ED9\u5C0F\u539F" })
+                            /* @__PURE__ */ jsx("span", { children: handoffBusyId === msg.id ? "\u68C0\u67E5\u4E2D\u2026" : "\u5C0F\u539F" })
                           ]
                         }
                       ) : null,
@@ -17603,11 +17625,13 @@ function TodayWorkbench({
               {
                 type: "button",
                 className: "fmail-btn fmail-btn-compact",
+                "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+                title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
                 disabled: handoffBusyId === selectedMail.id,
                 onClick: () => void handleHandoffFocusMessage(selectedMail.id),
                 children: [
                   /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                  /* @__PURE__ */ jsx("span", { children: handoffBusyId === selectedMail.id ? "\u68C0\u67E5\u4E2D\u2026" : "\u4EA4\u7ED9\u5C0F\u539F" })
+                  /* @__PURE__ */ jsx("span", { children: handoffBusyId === selectedMail.id ? "\u68C0\u67E5\u4E2D\u2026" : "\u5C0F\u539F" })
                 ]
               }
             ) : null,
@@ -17782,11 +17806,13 @@ function TodayWorkbench({
                 {
                   type: "button",
                   className: "fmail-btn fmail-btn-compact",
+                  "aria-label": "\u95EE\u5C0F\u539F \xB7 \u534F\u52A9\u63A8\u8FDB",
+                  title: "\u95EE\u5C0F\u539F \xB7 \u534F\u52A9\u63A8\u8FDB",
                   disabled: handoffBusyId === selectedTodo.messageId,
                   onClick: () => void handleHandoffFocusMessage(selectedTodo.messageId),
                   children: [
                     /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                    /* @__PURE__ */ jsx("span", { children: "\u4EA4\u7ED9\u5C0F\u539F" })
+                    /* @__PURE__ */ jsx("span", { children: "\u5C0F\u539F" })
                   ]
                 }
               ) : null,
@@ -19105,10 +19131,12 @@ function TodosPanel({ store, focusTodoId = null, syncVersion = 0, onOpenMessage,
                   type: "button",
                   className: "fmail-btn fmail-btn-compact",
                   "data-variant": "accent",
+                  "aria-label": "\u95EE\u5C0F\u539F \xB7 \u534F\u52A9\u63A8\u8FDB",
+                  title: "\u95EE\u5C0F\u539F \xB7 \u534F\u52A9\u63A8\u8FDB",
                   onClick: () => onHandoffToChat(msg),
                   children: [
                     /* @__PURE__ */ jsx(IconSparkles, { size: 12 }),
-                    /* @__PURE__ */ jsx("span", { children: "\u4EA4\u7ED9\u5C0F\u539F" })
+                    /* @__PURE__ */ jsx("span", { children: "\u5C0F\u539F" })
                   ]
                 }
               ) : null
@@ -21252,8 +21280,8 @@ function App({
             className: "fmail-btn fmail-btn-toolbar fmail-topbar-ai-btn",
             "data-active": snap.embeddedChat?.open ? "true" : "false",
             "aria-pressed": Boolean(snap.embeddedChat?.open),
-            "aria-label": "\u5C0F\u539F\u4F34\u8BFB\u5BF9\u8BDD",
-            title: "\u5728\u5F53\u524D\u9875\u9762\u5C55\u5F00\u6216\u6536\u8D77\u5C0F\u539F\u5BF9\u8BDD",
+            "aria-label": snap.embeddedChat?.open ? "\u6536\u8D77\u5C0F\u539F\u5BF9\u8BDD" : "\u5C55\u5F00\u5C0F\u539F\u5BF9\u8BDD",
+            title: snap.embeddedChat?.open ? "\u6536\u8D77\u5C0F\u539F\u5BF9\u8BDD" : "\u5C55\u5F00\u5C0F\u539F\u5BF9\u8BDD",
             "data-testid": "fmail-topbar-embedded-chat-btn",
             onClick: () => {
               const cur = store.getSnapshot().embeddedChat;
@@ -27470,15 +27498,15 @@ function QuickOverlay({ store, viewportHeight }) {
                             {
                               type: "button",
                               className: "fmail-quick-item-handoff",
-                              "aria-label": "\u4EA4\u7ED9\u5C0F\u539F",
-                              title: "\u9644\u5E26\u90AE\u4EF6\u5F15\u7528\u5E76\u4EA4\u7ED9\u5C0F\u539F",
+                              "aria-label": "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
+                              title: "\u95EE\u5C0F\u539F \xB7 \u603B\u7ED3\u6216\u62DF\u7A3F",
                               onClick: (event) => {
                                 event.stopPropagation();
                                 void handoffItem(item);
                               },
                               children: [
                                 /* @__PURE__ */ jsx(IconSparkles, { size: 11 }),
-                                /* @__PURE__ */ jsx("span", { children: "\u7814\u5224" })
+                                /* @__PURE__ */ jsx("span", { children: "\u5C0F\u539F" })
                               ]
                             }
                           ),
@@ -28947,7 +28975,7 @@ function Settings({ store }) {
                       onChange: (e) => void toggleEmbeddedChat(e.target.checked)
                     }
                   ),
-                  /* @__PURE__ */ jsx("span", { children: "\u70B9\u51FB\u300C\u4EA4\u7ED9\u5C0F\u539F\u300D\u65F6\u5728\u5F53\u524D\u9875\u9762\u5C55\u5F00\u5BF9\u8BDD\u680F" })
+                  /* @__PURE__ */ jsx("span", { children: "\u70B9\u51FB\u300C\u5C0F\u539F\u300D\u65F6\u5728\u5F53\u524D\u9875\u9762\u5C55\u5F00\u5BF9\u8BDD\u680F" })
                 ] })
               ] })
             ] }),
@@ -30083,10 +30111,6 @@ var list_reader_default = `.fmail-root .fmail-list-scroll {
   }
 }
 
-.fmail-root .fmail-reader-ai-short {
-  display: none;
-}
-
 .fmail-root .fmail-thread-strip {
   display: inline-flex;
   align-items: center;
@@ -30113,12 +30137,6 @@ var list_reader_default = `.fmail-root .fmail-list-scroll {
   .fmail-root .fmail-reader-secondary-btn {
     display: none;
   }
-  .fmail-root .fmail-reader-ai-full {
-    display: none;
-  }
-  .fmail-root .fmail-reader-ai-short {
-    display: inline;
-  }
 }
 
 @container fmail-detail (max-width: 680px) {
@@ -30137,12 +30155,6 @@ var list_reader_default = `.fmail-root .fmail-list-scroll {
 @container fmail-detail (max-width: 640px) {
   .fmail-root .fmail-reader-secondary-btn {
     display: none;
-  }
-  .fmail-root .fmail-reader-ai-full {
-    display: none;
-  }
-  .fmail-root .fmail-reader-ai-short {
-    display: inline;
   }
   .fmail-root .fmail-reader-actions {
     gap: 2px;

@@ -2515,8 +2515,8 @@ export function App({
               className="fmail-btn fmail-btn-toolbar fmail-topbar-ai-btn"
               data-active={snap.embeddedChat?.open ? 'true' : 'false'}
               aria-pressed={Boolean(snap.embeddedChat?.open)}
-              aria-label="小原伴读对话"
-              title="在当前页面展开或收起小原对话"
+              aria-label={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}
+              title={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}
               data-testid="fmail-topbar-embedded-chat-btn"
               onClick={() => {
                 const cur = store.getSnapshot().embeddedChat;

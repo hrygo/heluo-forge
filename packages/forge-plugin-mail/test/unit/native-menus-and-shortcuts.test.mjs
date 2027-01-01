@@ -201,7 +201,7 @@ test('native shortcuts pass simulated DSH ShortcutRegistry matrix with zero conf
   assert.equal(menuDisposed, true, 'contextMenu provider disposes on teardown');
 });
 
-test('contextMenus filters spam/unknown/readOnly and exposes nested 交给小原 submenu for clean mail', async () => {
+test('contextMenus filters spam/unknown/readOnly and exposes nested 小原 submenu for clean mail', async () => {
   const { react } = fakeReact();
   const mod = loadClient(react);
   let menuProvider = null;
@@ -280,7 +280,8 @@ test('contextMenus filters spam/unknown/readOnly and exposes nested 交给小原
   assert.ok(doneAction);
   assert.equal(doneAction.shortcutHint, undefined, 'toggle_done must omit undefined E keycap');
   const handoffGroup = actionsClean.find((a) => a.id === 'handoff_group');
-  assert.ok(handoffGroup && Array.isArray(handoffGroup.children) && handoffGroup.children.length === 3);
+  assert.ok(handoffGroup && handoffGroup.label === '小原' && Array.isArray(handoffGroup.children) && handoffGroup.children.length === 3);
+  assert.equal(handoffGroup.children[0].label, '在新对话中问小原');
   assert.equal(handoffGroup.children[0].badge, '默认');
   handoffGroup.children[0].run();
   assert.deepEqual(dispatched, [{ action: 'handoff_new', id: 'm-clean' }]);

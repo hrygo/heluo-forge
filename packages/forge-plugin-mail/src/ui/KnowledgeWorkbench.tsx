@@ -992,6 +992,8 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                       <button
                         type="button"
                         className="fmail-btn fmail-btn-compact"
+                        aria-label="问小原 · 延伸问答"
+                        title="问小原 · 延伸问答"
                         onClick={() => {
                           const text = `请结合这条知识卡片协助我处理后续工作：\n标题：${selectedCard.title}\n内容：${selectedCard.summary}`;
                           if (selectedCard.sourceMessageId && typeof store.handoffToSession === 'function') {
@@ -1029,7 +1031,7 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                         }}
                       >
                         <IconSparkles size={12} />
-                        <span>交给小原</span>
+                        <span>小原</span>
                       </button>
                       {selectedCard.status !== 'archived' ? (
                         <button type="button" className="fmail-btn fmail-btn-compact" disabled={busy} onClick={() => beginEdit(selectedCard)}>
@@ -1279,10 +1281,12 @@ export function KnowledgeWorkbench({ store, initialSubTab, focusCardId = null, c
                                 type="button"
                                 className="fmail-btn fmail-btn-compact"
                                 data-variant="accent"
+                                aria-label="问小原 · 总结或拟稿"
+                                title="问小原 · 总结或拟稿"
                                 onClick={() => onHandoffToChat(provenanceState.message!)}
                               >
                                 <IconSparkles size={12} />
-                                <span>交给小原</span>
+                                <span>小原</span>
                               </button>
                             </div>
                           ) : null}

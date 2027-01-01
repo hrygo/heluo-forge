@@ -2395,7 +2395,7 @@ test('issue #1410 A1/A3/A6/A7/A9/A10/A11/A12/A13/A14 UI regressions', async () =
     await settle();
   });
   await act(async () => {
-    await buttonByText(r, '交给小原').props.onClick();
+    await r.root.findByProps({ title: '问小原 · 解读晨报' }).props.onClick();
     await settle();
   });
   assert.ok(r.root.findByProps({ 'data-testid': 'fmail-briefing-handoff-status' }));
@@ -5869,7 +5869,7 @@ test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Kno
     const drawer = renderer.root.findByProps({ 'data-testid': 'fmail-todo-evidence-drawer' });
     assert.ok(treeText(drawer).includes('逾期原信主题'));
     assert.ok(treeText(drawer).includes('原邮件正文依据内容'));
-    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); });
+    await act(async () => { buttonByText(renderer, '小原').props.onClick(); });
     assert.equal(handoffMsg?.id, 'm_src_1');
     await act(async () => { buttonByText(renderer, '完成').props.onClick(); await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-todo-undo-bar' })).includes('撤销（15 秒）'));
@@ -5922,7 +5922,7 @@ test('Wave 2 UX (CORP-DSH-DESIGN-046): Todos time-domain/plan/undo/evidence, Kno
     await act(async () => { buttonByText(renderer, '展开原信溯源').props.onClick(); await settle(); });
     assert.ok(treeText(renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-provenance' })).includes('溯源正文段落'));
     const provAside = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-provenance' });
-    await act(async () => { provAside.findAllByType('button').find((b) => treeText(b).includes('交给小原')).props.onClick(); });
+    await act(async () => { provAside.findAllByType('button').find((b) => treeText(b).includes('小原')).props.onClick(); });
     assert.equal(kbHandoff?.id, 'm_kb_1');
     const rail = renderer.root.findByProps({ 'data-testid': 'fmail-knowledge-kind-rail' });
     await act(async () => { rail.findAllByType('button').find((b) => treeText(b).includes('事实')).props.onClick(); });
@@ -6167,7 +6167,7 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
 
   let renderer;
   try {
-    // 1. Reader: compact 交给小原, unified context strip, safe quick-reply draft bar, hidden on spam/readOnly
+    // 1. Reader: unified 小原 (with Scheme C tooltip), unified context strip, safe quick-reply draft bar, hidden on spam/readOnly
     const quickReplies = [];
     const baseMsg = {
       id: 'm_w3_1', folderId: '1', spamState: 'clean', isRead: false,
@@ -6190,8 +6190,10 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
       ...props,
     }));
     await act(async () => { renderer = renderReader({}); await settle(); });
-    assert.ok(buttonByText(renderer, '交给小原'));
-    assert.equal(treeText(renderer.toJSON()).includes('交给小原分析'), false);
+    const readerAiBtn = buttonByText(renderer, '小原');
+    assert.ok(readerAiBtn);
+    assert.equal(readerAiBtn.props.title, '问小原 · 总结或拟稿');
+    assert.equal(treeText(renderer.toJSON()).includes('交给小原'), false);
     const strip = renderer.root.findByProps({ 'data-testid': 'fmail-reader-context-strip' });
     assert.ok(strip.findByProps({ 'data-testid': 'fmail-reader-insight-card' }));
     assert.ok(strip.findByProps({ 'data-testid': 'fmail-entity-shelf' }));
@@ -6223,7 +6225,7 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     assert.equal(renderer.root.findAllByProps({ 'data-testid': 'fmail-quick-reply-bar' }).length, 0);
     await act(async () => { renderer.unmount(); renderer = null; });
 
-    // 2. GlobalSearchModal: split preview + 交给小原 fetches detail and closes modal
+    // 2. GlobalSearchModal: split preview + 小原 fetches detail and closes modal
     let searchHandoff = null;
     let searchClosed = false;
     const searchStore = {
@@ -6266,7 +6268,7 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     });
     const previewPane = renderer.root.findByProps({ 'data-testid': 'fmail-search-preview' });
     assert.ok(treeText(previewPane).includes('请于今日完成审批'));
-    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
+    await act(async () => { buttonByText(renderer, '小原').props.onClick(); await settle(); });
     assert.equal(searchHandoff?.id, 'm_gs_1');
     assert.equal(searchClosed, true);
     await act(async () => { renderer.unmount(); renderer = null; });
@@ -6306,12 +6308,12 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
       }));
     });
     await act(async () => { await new Promise((r) => setTimeout(r, 260)); });
-    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
+    await act(async () => { buttonByText(renderer, '小原').props.onClick(); await settle(); });
     assert.equal(spamHandoff, null);
     assert.ok(treeText(renderer.root.findByProps({ role: 'alert' })).includes('不可交给小原'));
     await act(async () => { renderer.unmount(); renderer = null; });
 
-    // 3. TodayWorkbench: focus message 交给小原 + collapsible 今日待阅来信
+    // 3. TodayWorkbench: focus message 小原 + collapsible 今日待阅来信
     let todayHandoff = null;
     const todayStore = {
       apiFetch: async (path) => {
@@ -6359,7 +6361,7 @@ test('Wave 3 UX: Reader context strip & quick reply draft, GlobalSearch preview 
     const unreadFallbackEl = renderer.root.findByProps({ 'data-testid': 'fmail-today-fallback-unread' });
     assert.ok(treeText(unreadFallbackEl).includes('收件箱待阅来信（1）'));
     assert.ok(treeText(unreadFallbackEl).includes('待阅周报'));
-    await act(async () => { buttonByText(renderer, '交给小原').props.onClick(); await settle(); });
+    await act(async () => { buttonByText(renderer, '小原').props.onClick(); await settle(); });
     assert.equal(todayHandoff?.id, 'm_foc_1');
     await act(async () => { renderer.unmount(); renderer = null; });
 
@@ -7324,7 +7326,7 @@ test('Commit D regressions: localReadOnly Settings controls, Reader back button 
   await act(async () => r.unmount());
 });
 
-test('Commit F regressions: PriorityRulesPanel string[] protected recipients, Today !data gate & 待确认 copy, Briefing single 交给小原 button, Knowledge Markdown blocks & source meta, Templates currentMailSubject passthrough', async () => {
+test('Commit F regressions: PriorityRulesPanel string[] protected recipients, Today !data gate & 待确认 copy, Briefing single 小原 button, Knowledge Markdown blocks & source meta, Templates currentMailSubject passthrough', async () => {
   const ui = loadUiClient();
   // 1. PriorityRulesPanel (via KnowledgeWorkbench rules subTab) renders real email strings from GET /protected-recipients (not 受保护联系人)
   let r;

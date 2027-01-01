@@ -312,3 +312,30 @@ test('client.ts inserts native ReferenceChipNode via addReferences + concise pro
   assert.equal(calls[1].text, '请总结核心结论。');
   assert.equal(calls.some((c) => c.op === 'persistDraft'), true);
 });
+
+test('all DSH native AI entry points unify label to AI star + 小原 with Scheme C macOS short-verb tooltips', () => {
+  const uiChecks = [
+    ['src/ui/App.tsx', ["aria-label={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}", "title={snap.embeddedChat?.open ? '收起小原对话' : '展开小原对话'}"]],
+    ['src/ui/Reader.tsx', ['title="问小原 · 总结或拟稿"', 'aria-label="问小原 · 总结或拟稿"', "<span>{handoffBusy ? '检查中…' : '小原'}</span>"]],
+    ['src/ui/QuickOverlay.tsx', ['title="问小原 · 总结或拟稿"', 'aria-label="问小原 · 总结或拟稿"', '<span>小原</span>']],
+    ['src/ui/BriefingDrawer.tsx', ['title="问小原 · 解读晨报"', 'aria-label="问小原 · 解读晨报"', '<span>小原</span>']],
+    ['src/ui/TodosPanel.tsx', ['title="问小原 · 协助推进"', 'aria-label="问小原 · 协助推进"', '<span>小原</span>']],
+    ['src/ui/TodayWorkbench.tsx', ['title="问小原 · 总结或拟稿"', 'title="问小原 · 协助推进"']],
+    ['src/ui/GlobalSearchModal.tsx', ['title="问小原 · 总结或拟稿"', "<span>{handoffBusy ? '检查中…' : '小原'}</span>"]],
+    ['src/ui/KnowledgeWorkbench.tsx', ['title="问小原 · 延伸问答"', 'title="问小原 · 总结或拟稿"']],
+    ['src/ui/native-context-menu.ts', ["label: '小原'", "label: '在新对话中问小原'"]],
+    ['src/ui/MailEmbeddedChatPane.tsx', ['点击任意邮件上的「小原」或右上角「+」']],
+    ['src/ui/Settings.tsx', ['点击「小原」时在当前页面展开对话栏']],
+  ];
+  for (const [rel, patterns] of uiChecks) {
+    const src = readFileSync(join(PKG_ROOT, rel), 'utf8');
+    for (const pat of patterns) {
+      assert.equal(src.includes(pat), true, `${rel} must include ${pat}`);
+    }
+    assert.equal(src.includes('<span>交给小原</span>'), false, `${rel} must not use 交给小原 button`);
+    assert.equal(src.includes('<span>研判</span>'), false, `${rel} must not use 研判 button`);
+    assert.equal(src.includes('fmail-reader-ai-'), false, `${rel} must not keep dual AI label spans`);
+  }
+  const listReaderCss = readFileSync(join(PKG_ROOT, 'src/ui/styles/list-reader.css'), 'utf8');
+  assert.equal(listReaderCss.includes('fmail-reader-ai-'), false);
+});

@@ -629,9 +629,16 @@ export function BriefingDrawer({ open, store, initialMode = 'briefing', onClose,
                   <IconSparkles size={13} />
                   <span>{running ? '生成中…' : '生成新一期晨报'}</span>
                 </button>
-                <button type="button" className="fmail-btn" disabled={!data || (data.emptyWindow && commitments.length === 0)} onClick={() => void handleSendToChatDraft()}>
+                <button
+                  type="button"
+                  className="fmail-btn"
+                  aria-label="问小原 · 解读晨报"
+                  title="问小原 · 解读晨报"
+                  disabled={!data || (data.emptyWindow && commitments.length === 0)}
+                  onClick={() => void handleSendToChatDraft()}
+                >
                   <IconSparkles size={13} />
-                  <span>交给小原</span>
+                  <span>小原</span>
                 </button>
               </>
             ) : null}

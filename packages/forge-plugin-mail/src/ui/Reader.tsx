@@ -969,12 +969,13 @@ export function Reader({
                 type="button"
                 className="fmail-btn fmail-btn-compact fmail-btn-toolbar"
                 data-variant="accent"
+                aria-label="问小原 · 总结或拟稿"
+                title="问小原 · 总结或拟稿"
                 disabled={handoffBusy}
                 onClick={() => onHandoffToChat(message)}
               >
                 <IconSparkles size={13} />
-                <span className="fmail-reader-ai-full">{handoffBusy ? '检查中…' : '交给小原'}</span>
-                <span className="fmail-reader-ai-short">{handoffBusy ? '检查中' : '小原'}</span>
+                <span>{handoffBusy ? '检查中…' : '小原'}</span>
               </button>
             ) : null}
             <button

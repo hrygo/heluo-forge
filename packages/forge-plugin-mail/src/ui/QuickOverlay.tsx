@@ -1174,15 +1174,15 @@ export function QuickOverlay({ store, viewportHeight }: QuickOverlayProps) {
                               <button
                                 type="button"
                                 className="fmail-quick-item-handoff"
-                                aria-label="交给小原"
-                                title="附带邮件引用并交给小原"
+                                aria-label="问小原 · 总结或拟稿"
+                                title="问小原 · 总结或拟稿"
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   void handoffItem(item);
                                 }}
                               >
                                 <IconSparkles size={11} />
-                                <span>研判</span>
+                                <span>小原</span>
                               </button>
                               <button
                                 type="button"
