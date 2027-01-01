@@ -14814,8 +14814,9 @@ function Reader({
     const previewInfo = classifyAttachmentPreview(att);
     const isReady = att.cache?.status === "ready";
     const isRemoteDeletedAtt = att.cache?.status === "failed" && att.cache?.errorCode === "NOT_FOUND";
+    const isFailedUnready = att.cache?.status === "failed" && !isReady && !isRemoteDeletedAtt;
     const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
-    return (isReady || supportsAttachmentDownload) && !exceedsLimit && !isRemoteDeletedAtt && previewInfo.previewable;
+    return (isReady || supportsAttachmentDownload) && !exceedsLimit && !isRemoteDeletedAtt && !isFailedUnready && previewInfo.previewable;
   }) ?? null : null;
   const readyAttachmentCount = attachments.filter((att) => att.cache?.status === "ready").length;
   const downloadingAttachmentCount = attachments.filter((att) => att.cache?.status === "downloading").length;
@@ -15640,10 +15641,11 @@ function Reader({
               const isReady = cacheStatus === "ready";
               const isFailed = cacheStatus === "failed";
               const isRemoteDeletedAtt = isFailed && cache?.errorCode === "NOT_FOUND";
+              const isFailedUnready = isFailed && !isReady && !isRemoteDeletedAtt;
               const nativeAvailable = supportsNativeFileActions || cache?.nativeActionsAvailable === true;
               const exceedsLimit = previewInfo.reason === "exceeds_download_limit";
               const canAct = (isReady || supportsAttachmentDownload) && !isSpam && !isUnknown && !exceedsLimit && !isRemoteDeletedAtt;
-              const canPreview = canAct && previewInfo.previewable;
+              const canPreview = canAct && !isFailedUnready && previewInfo.previewable;
               const isBusy = downloadingAttId === att.id;
               const pct = isDownloadingLocal && cache?.totalBytes && cache.totalBytes > 0 ? Math.min(99, Math.max(0, Math.round(cache.receivedBytes / cache.totalBytes * 100))) : null;
               const progressLabel = pct !== null ? `\u4E0B\u8F7D\u4E2D ${pct}%` : cache?.receivedBytes ? `\u4E0B\u8F7D\u4E2D ${formatByteSize(cache.receivedBytes)}` : "\u4E0B\u8F7D\u4E2D\u2026";
@@ -15684,7 +15686,7 @@ function Reader({
                       {
                         className: "fmail-badge fmail-attachment-status",
                         "data-tone": "danger",
-                        title: cache?.errorCode === "INVALID_INPUT" ? "\u6587\u4EF6\u8D85\u51FA\u5355\u6587\u4EF6\u5927\u5C0F\u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236" : "\u4E0B\u8F7D\u6682\u672A\u6210\u529F\uFF0C\u8BF7\u70B9\u51FB\u91CD\u8BD5",
+                        title: cache?.errorCode === "INVALID_INPUT" ? "\u6587\u4EF6\u8D85\u51FA\u5355\u6587\u4EF6\u5927\u5C0F\u4E0A\u9650\u6216\u53D7\u5B89\u5168\u7B56\u7565\u9650\u5236" : cache?.errorCode === "SESSION_EXPIRED" ? "\u90AE\u7BB1\u4F1A\u8BDD\u5DF2\u8FC7\u671F\uFF0C\u91CD\u65B0\u9A8C\u8BC1\u540E\u53EF\u91CD\u8BD5\u4E0B\u8F7D" : "\u4E0B\u8F7D\u6682\u672A\u6210\u529F\uFF0C\u8BF7\u70B9\u51FB\u91CD\u8BD5",
                         children: "\u4E0B\u8F7D\u5931\u8D25"
                       }
                     ) : null,
@@ -15741,7 +15743,7 @@ function Reader({
                         ]
                       }
                     ) : null,
-                    canAct && !isDownloadingLocal && nativeAvailable ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
+                    canAct && !isDownloadingLocal && !isFailedUnready && nativeAvailable ? /* @__PURE__ */ jsxs(import_react.Fragment, { children: [
                       /* @__PURE__ */ jsxs(
                         "button",
                         {
@@ -15811,7 +15813,7 @@ function Reader({
                         }
                       )
                     ] }) : null,
-                    canAct && !isDownloadingLocal ? /* @__PURE__ */ jsxs(
+                    canAct && !isDownloadingLocal && !isFailedUnready ? /* @__PURE__ */ jsxs(
                       "button",
                       {
                         type: "button",
@@ -20311,17 +20313,18 @@ function App({
     };
   }, [isConnected, store, supportsRecall, syncVersion]);
   const refreshActiveJobs = React26.useCallback(async ({ resolvedJobId } = {}) => {
+    if (!isConnected) return false;
     const jRes = await store.apiFetch("/send-jobs?activeOnly=1&limit=5");
     if (jRes.ok) {
       mergeActiveJobsFromServer(jRes.data.items, { resolvedJobId });
       return true;
     }
     return false;
-  }, [mergeActiveJobsFromServer, store]);
+  }, [isConnected, mergeActiveJobsFromServer, store]);
   const loadMailbox = React26.useCallback(async (preserveLoaded = false) => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch("/folders"),
-      store.apiFetch("/send-jobs?activeOnly=1&limit=5")
+      isConnected ? store.apiFetch("/send-jobs?activeOnly=1&limit=5") : Promise.resolve(null)
     ]);
     if (fRes.ok) {
       foldersRef.current = fRes.data.folders;
@@ -20336,12 +20339,12 @@ function App({
       const reloadLimit = preserveLoaded ? Math.min(100, Math.max(50, messagesRef.current.length)) : 50;
       await loadFolderMessages(nextId, null, false, reloadLimit);
       setLastSyncedLabel(formatUpdatedClock(Date.now()));
-      if (jRes.ok) mergeActiveJobsFromServer(jRes.data.items);
+      if (jRes?.ok) mergeActiveJobsFromServer(jRes.data.items);
       return fRes.data.folders.length;
     }
     store.announce("\u6587\u4EF6\u5939\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     return null;
-  }, [loadFolderMessages, mergeActiveJobsFromServer, store]);
+  }, [isConnected, loadFolderMessages, mergeActiveJobsFromServer, store]);
   React26.useEffect(() => {
     if (!canBrowseLocal) {
       autoSyncRef.current = false;
@@ -20792,6 +20795,12 @@ function App({
     }
   }, [store]);
   const refreshDrafts = React26.useCallback(async () => {
+    if (!isConnected) {
+      setDrafts([]);
+      setDraftsError("");
+      setLoadingDrafts(false);
+      return;
+    }
     const seq = ++draftsSeqRef.current;
     setLoadingDrafts(true);
     setDraftsError("");
@@ -20806,7 +20815,7 @@ function App({
       setDraftsError("\u8349\u7A3F\u5217\u8868\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
     }
     setLoadingDrafts(false);
-  }, [store]);
+  }, [isConnected, store]);
   const discardDraftFromPanel = React26.useCallback(async (draft) => {
     if (discardingDraftId) return;
     setDiscardingDraftId(draft.draftId);
@@ -35830,6 +35839,9 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
           }
         });
       } else if (reason === "initial") {
+        if (!snapshot.bootstrap.bound && snapshot.bootstrap.localReadOnly === true) {
+          return;
+        }
         hooks.onResourcesTeardown?.();
         emit({
           ...emptySessionState,
@@ -36195,6 +36207,9 @@ function createMailStore(apiBase = API_PREFIX, hooks = {}) {
         return true;
       }
       if (options?.fallbackToMailPanel === false) {
+        if (sid && typeof hooks.scheduleOpenRightPane === "function" && hooks.scheduleOpenRightPane(target, sid)) {
+          return false;
+        }
         emit({ statusMessage: "\u76EE\u6807\u5BF9\u8BDD\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5207\u6362\u81F3\u5BF9\u5E94\u4F1A\u8BDD\u6216\u6253\u5F00\u201C\u5C0F\u539F\u90AE\u4EF6\u201D\u5DE5\u4F5C\u53F0\u67E5\u770B" });
         return false;
       }
@@ -36645,6 +36660,13 @@ function apply(ctx) {
   let embeddedHostProvidersReady = false;
   let sidebarRightRef = null;
   const openedTabIdBySession = /* @__PURE__ */ new Map();
+  const RIGHT_PANE_OPEN_RETRY_DELAYS_MS = [40, 120, 260, 500, 900];
+  let pendingRightPaneCancel = null;
+  const cancelPendingRightPaneOpen = () => {
+    const cancel = pendingRightPaneCancel;
+    pendingRightPaneCancel = null;
+    cancel?.();
+  };
   let settingsNavigationRef = readOptionalService(ctx, "settingsNavigation");
   const settingsNavListeners = /* @__PURE__ */ new Set();
   const notifySettingsNav = () => {
@@ -36884,6 +36906,7 @@ ${payload}` : payload;
         if (typeof sidebarRightRef.openTabIn !== "function") return false;
         const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
         if (typeof tabId === "string" && tabId) {
+          cancelPendingRightPaneOpen();
           openedTabIdBySession.set(reqSid, tabId);
           store.setRightPaneOpen?.(true, reqSid);
           return true;
@@ -36891,6 +36914,7 @@ ${payload}` : payload;
         return false;
       }
       if (typeof sidebarRightRef.openTab !== "function") return false;
+      cancelPendingRightPaneOpen();
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
       const synced = syncRightPaneMirror(reqSid ?? onScreenSid);
       if (synced === null) {
@@ -36900,6 +36924,96 @@ ${payload}` : payload;
     } catch {
       return false;
     }
+  };
+  const scheduleOpenRightPaneHook = (_target, sessionId) => {
+    cancelPendingRightPaneOpen();
+    const reqSid = normHostSid(sessionId);
+    if (!reqSid || disposed || !mounted || !sidebarRightTabRegistered || !sidebarRightRef) {
+      return false;
+    }
+    let finished = false;
+    let timer = null;
+    let unsubMounted = null;
+    const stop = () => {
+      if (finished) return;
+      finished = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (unsubMounted) {
+        const fn = unsubMounted;
+        unsubMounted = null;
+        try {
+          fn();
+        } catch {
+        }
+      }
+      if (pendingRightPaneCancel === stop) {
+        pendingRightPaneCancel = null;
+      }
+    };
+    const tryOpen = () => {
+      if (finished || disposed || !mounted || !sidebarRightTabRegistered || !sidebarRightRef) {
+        stop();
+        return false;
+      }
+      try {
+        const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+        if (onScreenSid === reqSid && typeof sidebarRightRef.openTab === "function") {
+          sidebarRightRef.openTab(MAIN_PANEL_KEY);
+          const synced = syncRightPaneMirror(reqSid);
+          if (synced === null) {
+            store.setRightPaneOpen?.(true, reqSid);
+          }
+          stop();
+          return true;
+        }
+        if (typeof sidebarRightRef.openTabIn === "function") {
+          const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
+          if (typeof tabId === "string" && tabId) {
+            openedTabIdBySession.set(reqSid, tabId);
+            store.setRightPaneOpen?.(true, reqSid);
+            stop();
+            return true;
+          }
+        }
+      } catch {
+      }
+      return false;
+    };
+    pendingRightPaneCancel = stop;
+    if (typeof sidebarRightRef.mounted?.subscribe === "function") {
+      try {
+        const res = sidebarRightRef.mounted.subscribe(() => {
+          if (finished || disposed || !mounted || !sidebarRightRef) return;
+          const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+          if (onScreenSid === reqSid) {
+            void tryOpen();
+          }
+        });
+        if (typeof res === "function") unsubMounted = res;
+      } catch {
+      }
+    }
+    const scheduleStep = (idx) => {
+      if (finished) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (finished) return;
+        if (tryOpen()) return;
+        if (idx + 1 < RIGHT_PANE_OPEN_RETRY_DELAYS_MS.length) {
+          scheduleStep(idx + 1);
+        } else {
+          stop();
+          if (!disposed && mounted) {
+            store.announce("\u76EE\u6807\u5BF9\u8BDD\u6682\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5207\u6362\u81F3\u5BF9\u5E94\u4F1A\u8BDD\u6216\u6253\u5F00\u201C\u5C0F\u539F\u90AE\u4EF6\u201D\u5DE5\u4F5C\u53F0\u67E5\u770B");
+          }
+        }
+      }, RIGHT_PANE_OPEN_RETRY_DELAYS_MS[idx]);
+    };
+    scheduleStep(0);
+    return true;
   };
   const toggleRightPaneHook = (sessionId) => {
     if (!sidebarRightTabRegistered || !sidebarRightRef) return false;
@@ -37426,6 +37540,7 @@ ${payload}` : payload;
     openChatView,
     openPeerPanel,
     openRightPane: openRightPaneHook,
+    scheduleOpenRightPane: scheduleOpenRightPaneHook,
     toggleRightPane: toggleRightPaneHook,
     getActiveSessionId: () => activeSessionIdFromCapsule ?? (typeof sessionsRef?.getActiveSessionId === "function" ? sessionsRef.getActiveSessionId() : sessionsRef?.activeSessionId) ?? lastCapsuleSessionId ?? null,
     handoffToChatDraft,
@@ -37433,7 +37548,10 @@ ${payload}` : payload;
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
     editMailWorkspaceProject: (workspaceId) => embeddedChatBridge.editWorkspace(workspaceId),
     onEmbeddedChatTeardown: releaseActiveEmbeddedRef,
-    onResourcesTeardown: () => disposeResources(),
+    onResourcesTeardown: () => {
+      cancelPendingRightPaneOpen();
+      disposeResources();
+    },
     onResourcesSync: () => syncResourcesRegistration(),
     onResourcesChanged: () => notifyResourcesChanged(),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
@@ -38603,6 +38721,7 @@ ${payload}` : payload;
     disposeShortcuts();
     disposeActionCard();
     disposeResources();
+    cancelPendingRightPaneOpen();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -38716,6 +38835,7 @@ ${payload}` : payload;
     disposeShortcuts();
     disposeActionCard();
     disposeResources();
+    cancelPendingRightPaneOpen();
     resourceInvalidationListeners.clear();
     contextMenuDispatcher = null;
     currentActivePanelId = null;

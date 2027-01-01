@@ -164,7 +164,7 @@ function fakeReact(effectLog = null) {
   });
 }
 
-function loadMailClient({ effectLog = null } = {}) {
+function loadMailClient({ effectLog = null, fetchImpl = null } = {}) {
   const source = readFileSync(CLIENT_FILE, 'utf8');
   const win = makeWindow();
   const doc = makeDocument();
@@ -192,7 +192,7 @@ function loadMailClient({ effectLog = null } = {}) {
       const timer = timers.find((entry) => entry.id === id);
       if (timer) timer.cleared = true;
     },
-    fetch: async () => ({
+    fetch: fetchImpl ?? (async () => ({
       ok: true,
       status: 200,
       text: async () => JSON.stringify({
@@ -200,7 +200,7 @@ function loadMailClient({ effectLog = null } = {}) {
         reachable: runtime.isAvailable(),
         reason: runtime.isAvailable() ? 'ok' : 'unreachable',
       }),
-    }),
+    })),
   };
   sandbox.window.window = sandbox.window;
   // Event callbacks are driven explicitly from the test via these helpers.
@@ -880,5 +880,169 @@ test('P13 anti-bounce: handoffToSession does not bounce back to mail panel when 
   assert.equal(mailStore.getSnapshot().rightPaneTargetBySession?.['sid-new']?.messageId, 'm_9');
   assert.equal(selectPanelCalls.length, 0, 'handoffToSession must not yank the user back to mail workbench');
 
+  assert.equal(mailStore.openRightPane({ mode: 'read', messageId: 'm_9', folderId: 'inbox' }, 'sid-new', { fallbackToMailPanel: false }), false);
+  assert.equal(mailStore.getSnapshot().statusMessage, '', 'async adoption scheduling must suppress immediate unavailable toast');
+
   for (const cleanup of runtime.effects) cleanup();
+});
+
+test('async right-pane adoption: openRightPane fallbackToMailPanel=false waits for mounted.subscribe and cancels on teardown', async () => {
+  const { exported, runtime } = loadMailClient();
+  let mountedSid = 'sid-old';
+  const mountedListeners = new Set();
+  const openTabCalls = [];
+  const origInject = runtime.ctx.inject;
+  runtime.ctx.inject = (services, cb) => {
+    if (Array.isArray(services) && services.includes('sidebarRight') && services.includes('sidebarRightTabs')) {
+      const cleanup = cb({
+        sidebarRight: {
+          mounted: {
+            getSnapshot: () => mountedSid,
+            subscribe: (fn) => {
+              mountedListeners.add(fn);
+              return () => mountedListeners.delete(fn);
+            },
+          },
+          isExpanded: () => openTabCalls.length > 0,
+          active: () => (openTabCalls.length > 0 ? { id: 'tab-async', kind: 'forge-mail' } : undefined),
+          openTab: (kind) => { openTabCalls.push(kind); },
+          openTabIn: () => undefined,
+        },
+        sidebarRightTabs: { register: () => () => {} },
+        slots: runtime.ctx.slots,
+      });
+      return () => { if (typeof cleanup === 'function') cleanup(); };
+    }
+    return origInject?.(services, cb);
+  };
+
+  exported.apply(runtime.ctx);
+  await flush();
+  for (const slot of ['sidebar.panellist', 'main', 'settings.section', 'shell.overlay', 'sidebar.right.pane.tab']) {
+    runtime.declare(slot);
+  }
+  const mailStore = runtime.registrations.find((e) => e.name === 'shell.overlay').component({}).children[0].props.store;
+
+  const baseSubs = mountedListeners.size;
+  assert.equal(
+    mailStore.openRightPane({ mode: 'read', messageId: 'm_async', folderId: 'inbox' }, 'sid-async', { fallbackToMailPanel: false }),
+    false,
+  );
+  assert.equal(mailStore.getSnapshot().statusMessage, '', 'must not emit unavailable toast while waiting for mount');
+  assert.equal(mountedListeners.size, baseSubs + 1, 'must subscribe to sidebarRight.mounted');
+
+  // Delayed host adoption switches mounted session to sid-async.
+  mountedSid = 'sid-async';
+  for (const fn of [...mountedListeners]) fn();
+  assert.deepEqual(openTabCalls, ['forge-mail']);
+  assert.equal(mailStore.getSnapshot().rightPaneOpenBySession?.['sid-async'], true);
+  assert.equal(mountedListeners.size, baseSubs, 'subscription must detach immediately after adoption');
+
+  // Scheduling another pending open and tearing down cancels subscription & timers cleanly.
+  assert.equal(
+    mailStore.openRightPane({ mode: 'read', messageId: 'm_cancel', folderId: 'inbox' }, 'sid-never', { fallbackToMailPanel: false }),
+    false,
+  );
+  assert.equal(mountedListeners.size, baseSubs + 1);
+  for (const cleanup of runtime.effects) cleanup();
+  assert.equal(mountedListeners.size, 0, 'teardown must unsubscribe pending right-pane listener');
+});
+
+test('MAIL_NOT_BOUND reason=initial keeps localReadOnly active without tearing down resources or looping bootstrap', async () => {
+  const email = ['alice', 'corp.example'].join('@');
+  let mode = 'local-readonly';
+  let bootstrapCalls = 0;
+  let teardownCalls = 0;
+  const { exported } = loadMailClient({
+    fetchImpl: async (url) => {
+      const path = String(url);
+      if (path.endsWith('/bootstrap')) {
+        bootstrapCalls += 1;
+        if (mode === 'local-readonly') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              bound: false,
+              localReadOnly: true,
+              account: { accountId: 'acc_1', email, displayName: 'Alice' },
+              capabilities: {
+                supportsSentLookup: false,
+                supportsOab: false,
+                supportsReadState: false,
+                supportsAttachmentDownload: false,
+                supportsRecall: false,
+              },
+              settings: null,
+              unreadCount: 2,
+              activeDraftCount: 0,
+              auth: { state: 'needs-login', email, reason: 'initial', lastVerifiedAt: null },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            bound: true,
+            localReadOnly: false,
+            account: { accountId: 'acc_1', email, displayName: 'Alice' },
+            capabilities: {
+              supportsSentLookup: true,
+              supportsOab: true,
+              supportsReadState: true,
+              supportsAttachmentDownload: true,
+              supportsRecall: true,
+            },
+            settings: null,
+            unreadCount: 2,
+            activeDraftCount: 0,
+            auth: { state: 'connected', email, reason: null, lastVerifiedAt: '2027-01-01T00:00:00.000Z' },
+          }),
+        };
+      }
+      if (path.endsWith('/send-jobs?activeOnly=1&limit=5')) {
+        return {
+          ok: false,
+          status: 409,
+          text: async () => JSON.stringify({
+            error: { code: 'MAIL_NOT_BOUND', details: { reason: mode === 'mismatch' ? 'account-mismatch' : 'initial' } },
+          }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => '{}' };
+    },
+  });
+  const store = exported.createMailStore('/mail/v1', {
+    onResourcesTeardown: () => { teardownCalls += 1; },
+  });
+  await store.refreshBootstrap();
+  assert.equal(bootstrapCalls, 1);
+  assert.equal(store.getSnapshot().bootstrap?.localReadOnly, true);
+
+  // Receiving MAIL_NOT_BOUND(reason=initial) in localReadOnly must NOT tear down or re-fetch /bootstrap.
+  const r1 = await store.apiFetch('/send-jobs?activeOnly=1&limit=5');
+  assert.equal(r1.ok, false);
+  await flush();
+  assert.equal(store.getSnapshot().bootstrap?.localReadOnly, true);
+  assert.equal(teardownCalls, 0);
+  assert.equal(bootstrapCalls, 1);
+
+  // Hard unavailable (account-mismatch) still tears down cleanly even from localReadOnly.
+  mode = 'mismatch';
+  await store.apiFetch('/send-jobs?activeOnly=1&limit=5');
+  await flush();
+  assert.equal(store.getSnapshot().bootstrap?.localReadOnly, false);
+  assert.equal(store.getSnapshot().bootstrap?.auth?.reason, 'account-mismatch');
+  assert.equal(teardownCalls, 1);
+
+  // Connected account receiving reason=initial still tears down and refreshes /bootstrap.
+  mode = 'bound';
+  await store.refreshBootstrap();
+  assert.equal(store.getSnapshot().bootstrap?.bound, true);
+  const prevBootstraps = bootstrapCalls;
+  await store.apiFetch('/send-jobs?activeOnly=1&limit=5');
+  await flush();
+  assert.equal(teardownCalls, 2);
+  assert.ok(bootstrapCalls > prevBootstraps, 'bound -> initial must refresh /bootstrap');
 });

@@ -4083,6 +4083,13 @@ test('Reader & AttachmentLightbox distinguish cloud-deleted NOT_FOUND from trans
     assert.ok(expandedJson.includes('下载失败'), 'expected transient failure attachment badge');
     const retryButtons = renderer.root.findAllByType('button').filter((b) => buttonText(b.props.children).includes('重试'));
     assert.equal(retryButtons.length, 1, 'only transient failure attachment should render a retry button');
+    const failedChip = renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip' && JSON.stringify(node.props?.title ?? '').includes('netfail.xlsx'))[0];
+    assert.ok(failedChip, 'expected transient failure attachment chip');
+    assert.deepEqual(
+      failedChip.findAllByType('button').map((b) => buttonText(b.props.children).trim()),
+      ['重试'],
+      'transient failure attachment chip must not expose preview/open/reveal/save-as before retry succeeds',
+    );
     const goneChip = renderer.root.findAll((node) => node.type === 'span' && node.props?.className === 'fmail-attachment-chip' && JSON.stringify(node.props?.title ?? '').includes('gone.xlsx'))[0];
     assert.ok(goneChip, 'expected gone.xlsx chip');
     assert.equal(goneChip.findAllByType('button').length, 0, 'cloud-deleted attachment chip must not expose clickable preview/open/save/retry buttons');
@@ -7572,6 +7579,92 @@ test('Reader & MailRightPane attachments default collapsed, show summary badges,
     await act(async () => { rpToggle.props.onClick(); await settle(); });
     assert.equal(r.root.findByProps({ 'data-testid': 'fmail-right-pane-attachments-toggle' }).props['aria-expanded'], true);
     assert.equal(r.root.findAll((n) => n.type === 'button' && n.props?.className === 'fmail-right-pane-attach-chip').length, 1);
+  } finally {
+    if (r) await act(async () => r.unmount());
+  }
+});
+
+test('localReadOnly App loadMailbox skips /send-jobs and /drafts (zero 409 MAIL_NOT_BOUND calls)', async () => {
+  const ui = loadUiClient({
+    hidden: false,
+    body: { appendChild() {} },
+    activeElement: null,
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector() { return null; },
+    createElement() { return { dataset: {}, style: {}, textContent: '', click() {}, remove() {} }; },
+    head: { appendChild() {} },
+  });
+  const requestedPaths = [];
+  const snap = {
+    initialized: true,
+    iamDenied: false,
+    offline: false,
+    syncInFlight: false,
+    statusMessage: '',
+    statusNonce: 0,
+    toastItem: null,
+    quickOverlayOpen: false,
+    pendingNavigation: null,
+    bootstrap: {
+      bound: false,
+      localReadOnly: true,
+      account: { accountId: 'acc_ro', email: addr('alice'), displayName: 'Alice' },
+      capabilities: {
+        supportsSentLookup: false,
+        supportsOab: false,
+        supportsReadState: false,
+        supportsAttachmentDownload: false,
+        supportsRecall: false,
+      },
+      settings: null,
+      unreadCount: 1,
+      activeDraftCount: 0,
+      auth: { state: 'needs-login', email: addr('alice'), reason: 'initial', lastVerifiedAt: null },
+    },
+  };
+  const store = {
+    getSnapshot: () => snap,
+    subscribe: () => () => {},
+    announce() {},
+    showToast() {},
+    setUnreadCount() {},
+    setActiveDraftCount() {},
+    consumeNavigation: () => null,
+    refreshBootstrap: async () => snap.bootstrap,
+    startAuth: async () => {},
+    cancelAuth: async () => {},
+    apiFetch: async (path) => {
+      requestedPaths.push(path);
+      if (path === '/folders') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            folders: [{ id: '1', name: '收件箱', role: 'inbox', unreadCount: 1, totalCount: 1 }],
+            inboxUnreadCount: 1,
+          },
+        };
+      }
+      if (path.startsWith('/messages?')) {
+        return { ok: true, status: 200, data: { items: [], nextCursor: null } };
+      }
+      if (path.startsWith('/send-jobs') || path.startsWith('/drafts')) {
+        return { ok: false, status: 409, code: 'MAIL_NOT_BOUND', details: { reason: 'initial' } };
+      }
+      return { ok: true, status: 200, data: {} };
+    },
+  };
+  let r = null;
+  try {
+    await act(async () => {
+      r = TestRenderer.create(React.createElement(ui.App, { store }));
+      await settle();
+    });
+    assert.ok(requestedPaths.includes('/folders'), 'localReadOnly must still load cached folders');
+    assert.ok(requestedPaths.some((p) => p.startsWith('/messages?')), 'localReadOnly must still load cached messages');
+    assert.equal(requestedPaths.filter((p) => p.startsWith('/send-jobs')).length, 0, 'localReadOnly must not poll /send-jobs');
+    assert.equal(requestedPaths.filter((p) => p.startsWith('/drafts')).length, 0, 'localReadOnly must not fetch /drafts');
   } finally {
     if (r) await act(async () => r.unmount());
   }

@@ -7,6 +7,7 @@
  * - Verifies `%PDF` magic bytes on every converted buffer before returning to the HTTP route.
  * - Sanitizes `missingFonts` to bounded plain strings for user transparency.
  */
+import { createAbortError } from '../tool-schema-validator.mjs';
 import { MailError } from '../transport/error-map.mjs';
 import { sniffBinaryMime } from './attachment-preview.mjs';
 
@@ -32,14 +33,19 @@ function sanitizeMissingFonts(raw) {
   return out;
 }
 
-function mapOfficeKitError(err) {
+function mapOfficeKitError(err, signal) {
   if (err instanceof MailError) return err;
-  if (err?.name === 'AbortError') return err;
+  if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') return err;
+  if (signal?.aborted || (signal && err === signal.reason)) {
+    return createAbortError(signal.reason ?? err);
+  }
   const code = typeof err?.code === 'string' ? err.code.trim().toLowerCase() : '';
   switch (code) {
     case 'input-too-large':
+    case 'output-too-large':
       return new MailError('INVALID_INPUT', { details: { reason: 'too-large-for-preview' } });
     case 'invalid-document':
+    case 'invalid-output':
     case 'unsupported-format':
       return new MailError('INVALID_INPUT', { details: { reason: 'corrupt-document' } });
     case 'timeout':
@@ -72,6 +78,9 @@ export async function renderOfficeAttachmentToPdf({
   if (!OFFICE_KIT_EXTENSIONS.has(normExt)) {
     throw new MailError('INVALID_INPUT', { details: { reason: 'unsupported-preview-type' } });
   }
+  if (signal?.aborted) {
+    throw createAbortError(signal.reason);
+  }
   if (!officeKit || typeof officeKit.convert !== 'function') {
     throw new MailError('TRANSPORT_UNAVAILABLE', { details: { reason: 'office-kit-unavailable' } });
   }
@@ -100,7 +109,7 @@ export async function renderOfficeAttachmentToPdf({
       },
     }, signal);
   } catch (err) {
-    throw mapOfficeKitError(err);
+    throw mapOfficeKitError(err, signal);
   }
 
   const rawPdf = result?.pdf;

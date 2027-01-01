@@ -13,7 +13,7 @@
 | 验证面 | 复跑命令 | 实际结果 | 说明 |
 | --- | --- | --- | --- |
 | 共享 UI 基座单测 | `pnpm --filter @heluo/forge-ui test` | `25/25` 通过（`0` 失败，`0` 跳过，`0.16s`） | 覆盖 `EscapeStack`、`useModalFocus`/`useInlineConfirm` 栈路由、`isImeEvent`、`aria-labelledby` 稳定 ID 与视口单位/双边框/对比度守卫 |
-| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `316/316` 通过（`0` 失败，`0` 跳过，`5.87s`） | 含 F1–F8、附件默认折叠/OOXML 下载修复、`040D-Q2` 不限总缓存配额、`Q6` `dsh-resource://mail/*` 资源协议（`mail-resources.test.mjs`）、`MailEmbeddedChatPane` 窄屏抽屉+`bridge` 单测、F24–F25、F28–F30 及 Stitch 30 屏对齐回归 |
+| 邮件插件全量单测 | `pnpm --filter @heluo/forge-plugin-mail test` | `319/319` 通过（`0` 失败，`0` 跳过，`5.73s`） | 含 F1–F8、附件默认折叠/失败芯片收敛/OOXML 下载修复、`040D-Q2` 不限总缓存配额、`Q6` `dsh-resource://mail/*` 资源协议（`mail-resources.test.mjs`）、`officeKit` 取消/错误码修复、`全屏` 右栏异步挂载竞态修复、`localReadOnly` 零 `409` 振荡修复、`MailEmbeddedChatPane` 窄屏抽屉+`bridge` 单测、F24–F25、F28–F30 及 Stitch 30 屏对齐回归 |
 | 企业底座预设守卫单测 | `pnpm --filter @heluo/forge-enterprise-bundle test` | `105/105` 通过（`0` 失败，`0` 跳过，`0.35s`） | 含 `040G-Q2/Q7` 守卫（禁止在企业基础补丁停用 `action-cards`、`client-ui-action-cards`、`user-questions`、`ui-user-questions`、`tool-ask-user` 与 `resources`） |
 | 桌面壳 Coremail 契约与探针单测 | `node --test services/forge-desktop/test/coremail-*.test.mjs tests/mail-attachment-contract.test.mjs tests/mail-m0b-probe.test.mjs` | `44/44` 通过（`0` 失败，`0` 跳过，`1.13s`） | 历史基线结果（PR #1478，覆盖 `coremail-channel`、`coremail-controller`、`coremail-http-proxy`、`coremail-file-actions`、`coremail-login`、高危扩展名守卫与 M0-B 探针脚本） |
 | 变更日志与 UI 注册表门禁单测 | `node --test tests/changelog.test.mjs tests/pr-ready.test.mjs tests/ui-registry.test.mjs` | `34/34` 通过（`0` 失败，`0` 跳过，`1.56s`） | 覆盖 `resolveDefaultPrBase` 对 `origin/alpha` 派生分支的正反例、`check-pr --worktree` 预检及 `UI_REGISTRY` 全包守卫 |
@@ -21,7 +21,7 @@
 | 跨年硬编码单测修复 | `node --test packages/forge-plugin-experts/test/routes.test.mjs services/forge-desktop/test/shell-first-run.test.mjs` | `66/66` 通过（`0` 失败，`0` 跳过，`0.56s`） | 历史基线结果（PR #1478，消除 `2027-01-01` 跨年导致的 3 例既有硬编码时间戳过期失败） |
 | 常驻上下文 FinOps 门禁 | `pnpm run check:context` | 通过（`office=6189 dev=6189`，`Baseline vs PR Delta: office=0 dev=0`） | `@heluo/forge-plugin-mail` 的 7 个只读工具与 `xiaoyuan-mail` Skill `SKILL.md` frontmatter 零增量漂移（`changed items: 0`） |
 | 前端生成物一致性与类型检查 | `pnpm --filter @heluo/forge-plugin-mail check` | 通过 | `4 generated files match source`，TypeScript 零错误 |
-| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9866/9882` 通过（`0` 失败，`16` 跳过，`133.45s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 `changelog.d/` 碎片）与全量 `test:unit`；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
+| 全仓门禁与全量单测 | `DSH_INSTALL_REHEARSAL=0 pnpm check` | `9881/9897` 通过（`0` 失败，`16` 跳过，`1m59s`） | 含 `check:static`（含 `check:mail`、`check:docs`、`check:repo` 品牌词与路径守卫、`ui-registry`、`check:context`、`check:changelog` 与 `check-pr-local` 识别 `origin/alpha` 基线及本分支 `changelog.d/` 碎片）与全量 `test:unit`（`104.41s`）；本机按 `DSH_INSTALL_REHEARSAL=0` 隔离执行 |
 
 ## 本地模拟与双主题预览证据（非企业实机）
 
@@ -110,7 +110,29 @@
 - **已拍板裁决**：`040D-Q2`（本机附件总缓存默认不限配额 `quotaBytes = 0`，保留单文件 `2 GB` 上限，不另接插件内独立杀毒或二次内容 DLP）、`040G-Q2/Q7`（企业预设保留 `actionCards` 与 `tool-ask-user` 且问答卡严格零授权边界）、`040J-Q2`（定时晨报共用员工既有受管模型配额，不单独划定额度）、`Q1`（`/api/forge-iam/events` 作为仓库内跨插件稳定契约维持）、`Q3`（维持插件内等价参数校验器及内部请求超时/取消，不引入宿主 `defineTool` 运行时 `peerDependencies`，不依赖宿主 `timeoutMs` 超时包装）、`Q8`（不引入 `Typert/Remote` 流式通道）与 `Q9`（OS 桌面通知本期不立项）。
 - **本机附件总缓存默认不限配额**：`src/domain/attachment-store.mjs` 将 `DEFAULT_ACCOUNT_QUOTA_BYTES` 调整为 `0`（显式传入正数仍启用 LRU 淘汰），保留 `MAX_SINGLE_ATTACHMENT_CACHE_BYTES = 2 GB`；`Settings.tsx`「本地附件空间」卡片在 `quotaBytes <= 0` 时展示 `不限配额`（`data-unlimited="true"`）并保留手动清理按钮；`dev/mock-host.ts` 同步默认 `quotaBytes: 0`。
 - **`Q6` `dsh-resource://mail/*` 跨插件只读客户端资源协议**：新增 `src/ui/mail-resources.ts` 并经可选 `ctx.inject(['resources'], ...)` 注册（不写入 `package.json` `dsh.client.inject`），支持 `message`/`thread`/`attachments`/`summary` 四类零 PII URI、纯文本正文与非 `clean` 邮件摘要/正文清空、零 HTML/磁盘路径/附件字节、`AbortSignal` 取消释放及快照去重；IAM 登出、账号切换、`MAIL_NOT_BOUND` 硬不可用与卸载时主动注销 provider 触发宿主 `detach()`，清空消费方快照至 `{ status: 'none', value: undefined }`。
-- **测试补强与验证**：新增 `test/unit/mail-resources.test.mjs`、`040D-Q2` 单测、`Settings` 不限配额渲染断言、`forge-enterprise-bundle` `040G-Q2/Q7` 预设守卫及 `MailEmbeddedChatPane` 窄屏抽屉（`820px <= 920px`）带 mock `bridge` 单测（断言 `data-narrow="true"`、`role="dialog"`、`aria-modal="true"`、`全屏` 与 `收起`）；`pnpm --filter @heluo/forge-plugin-mail build && check` 通过（`4 generated files match source`、`tsc` 零错误），`forge-plugin-mail` `316/316` 通过，`forge-enterprise-bundle` `105/105` 通过。
+- **测试补强与验证**：新增 `test/unit/mail-resources.test.mjs`、`040D-Q2` 单测、`Settings` 不限配额渲染断言、`forge-enterprise-bundle` `040G-Q2/Q7` 预设守卫及 `MailEmbeddedChatPane` 窄屏抽屉（`820px <= 920px`）带 mock `bridge` 单测（断言 `data-narrow="true"`、`role="dialog"`、`aria-modal="true"`、`全屏` 与 `收起`）；详见下节 macOS `officeKit` 与隔离 `0.4.0-rc.2` 活宿主验证及缺陷修复。
+
+## macOS `dsh-office-kit@0.4.0-rc.2` 活探针与 DSH `0.4.0-rc.2` 隔离活宿主验证（2027-01-01）
+
+在临时隔离 `DSH_HOME`（模拟 `iam`/`policy` 与 `FakeTransport`，非真实企业 IAM / Coremail XT5 / 桌面 `.app`；验收结束后已终止服务、确认 `4398` 端口无残留监听并销毁临时沙箱目录）与本机真实 `dsh-office-kit@0.4.0-rc.2` 上执行活体复核，共捕获并就地修复 **4 项真实缺陷**：
+
+1. **真实 macOS `darwin/arm64` `dsh-office-kit@0.4.0-rc.2` 活探针（`5/5` 通过）**：
+   - 捕获并修复 `src/domain/office-kit-preview.mjs`：真实 `dsh-office-kit` 在取消中止时会直接以调用方 `signal.reason` reject（未必为 `AbortError`），且缺 `output-too-large` 与 `invalid-output` 错误映射；现复用 `createAbortError` 前置校验并归一中止错误，映射 `output-too-large` → `too-large-for-preview`、`invalid-output` → `corrupt-document`（新增 4 例单测，`f24-f25-action-cards-officekit.test.mjs`）。
+   - 实测结果：`.docx`（`1052 B` → `%PDF` `28385 B`，`1356.3 ms`，准确检出 `missingFonts: ["HeluoMissingProbeFont"]`）、`.xlsx`（`1579 B` → `%PDF` `20813 B`，`795.8 ms`）、`.pptx`（`4275 B` → `%PDF` `21476 B`，`762.1 ms`）、损坏文档（`INVALID_INPUT` / `corrupt-document`）与预中止请求（`AbortError` / `ABORT_ERR`）全通。
+2. **`全屏` → `openRightPane` 异步挂载竞态修复（已活验）**：
+   - 现象：窄屏嵌入式小原对话点击 `全屏` 切至 `小原邮件WS` 主对话时，因 `uiWorkspace.openSession(sid)` 异步切换、`openTabIn(sid, 'forge-mail')` 在会话未挂载前同步返回 `undefined`，误弹 `"目标对话暂不可用..."` 提示且右侧伴读栏保持收起。
+   - 修复：在 `src/client.ts` 新增 `scheduleOpenRightPane` 钩子（保留 `openRightPane` 同步返回值契约），订阅 `sidebarRight.mounted` 并配 `[40, 120, 260, 500, 900] ms` 有界重试，在成功/断连/卸载/`teardown` 时即时取消；补回归用例（`client-shape.test.mjs`）。
+   - 隔离活验（`http://127.0.0.1:4398`）：点击 `全屏` 后切入 `小原邮件WS`，零错误提示，右侧 `小原邮件` 伴读栏自动展开并显示目标邮件。
+3. **`localReadOnly` 本机只读态 `/send-jobs` `409` 无限振荡修复（P0，已活验）**：
+   - 现象：`emp-a` 在未连接但有本地缓存的 `localReadOnly: true` 态打开工作台时，页面每 `250–500 ms` 在 `ConnectCard` 与工作台间闪烁，`登录企业邮箱` 无法点击且反复销毁 `Q6` 订阅。根因为 `src/ui/App.tsx` 的 `refreshActiveJobs`/`loadMailbox` 在 `!isConnected` 时仍请求 `/send-jobs?activeOnly=1&limit=5`，命中 `local-readonly.mjs` 返回 `409 MAIL_NOT_BOUND(reason=initial)`，进而触发 `src/client.ts` 清退 `localReadOnly: false` 并调用 `refreshBootstrap()` 形成闭环。
+   - 修复：`App.tsx` 的 `refreshActiveJobs`、`loadMailbox`、`refreshDrafts` 统一按 `isConnected` 门控；`client.ts` 在 `!bound && localReadOnly === true` 且收到 `MAIL_NOT_BOUND(reason=initial)` 时保持本机只读态、不销毁资源、不循环刷新 `/bootstrap`（硬不可用 `account-mismatch` 与已连接态仍照常清退）；补 2 项回归用例（`client-shape.test.mjs` 与 `ui-regressions.test.mjs`）。
+   - 隔离活验：连续 6 次采样（`2.4s`）零重挂载振荡、零 `/send-jobs` `409` 请求，`登录企业邮箱` 按钮位置稳定且一次点击成功连接；打开 `2027 季度预算评审与方案确认` 确认附件栏默认折叠（`aria-expanded="false"`）。
+4. **失败附件芯片多余按钮收敛（`Reader.tsx`）**：
+   - 针对未就绪且非云端已删除的 `failed` 附件（`isFailedUnready`），在 `Reader.tsx` 隐藏 `预览`/`打开`/`定位`/`另存为` 并排除出 `firstPreviewableAtt`，仅保留 `下载失败`（含 `SESSION_EXPIRED`/`INVALID_INPUT` 区分提示）与 `重试`；补 `netfail.xlsx` 断言（`ui-regressions.test.mjs`）。（注：附件默认折叠、UTF-8 字节截断与 `mbox-data` → `getMessageData` 回退已于 `#1478` 合入。）
+5. **完整 `Q6` `dsh-resource://mail/*` 隔离活宿主验证（通过，`0` 控制台/页面/网络错误）**：
+   - `dsh-resource://mail/message/<cleanId>`：`status: "live"`，纯文本 `bodyText` 零原始 HTML 标签。
+   - `dsh-resource://mail/message/<spamId>`（独立 UUID）：`status: "live"`、`spamState: "spam"`、`snippet: ""`、`bodyText: ""`（零正文/摘要泄露）。
+   - `dsh-resource://mail/summary`：`status: "live"`（零 PII）；`模拟IAM登出` 后 3 条 URI 全部复位为 `status: "none"` 且无 `value`，界面清屏至登录门禁；切换 `emp-b` 后旧账号 `cleanId` 返回 `NOT_FOUND`（跨账号隔离），`summary` 切换为 `emp-b`（零 `emp-a` 残留），阅读邮件时 `unreadCount` 实时由 `1` 变为 `0`。
 
 ## 未验项（真实企业环境与桌面宿主实机）
 
@@ -124,6 +146,6 @@
 | 目标桌面端 `FTS5` `trigram` 运行态与企业真实大邮箱检索耗时 | `040D-Q1` | 本机参考探针完成（脚本已入库）；企业实测待验 | 在真实企业大邮箱数据量级实测查询耗时 |
 | 真实桌面宿主亮暗双主题、`tool.call.toolview` 7 类卡片、`turnTail` 引导卡、交接接缝与 `dsh-resource://mail/*` 跨插件实机消费核验 | `040E-Q1`、`040G-Q1`、`Q6` | 未测 | 在真实桌面宿主内完整重启后目视验收 9 类宿主槽位、页内 `conversation.content`（`variant: 'embedded'`）伴读对话栏（含拖拽宽度、`<=920px` 抽屉、续聊、删除恢复卡片与 `小原邮件WS` 目录操作）、浮层定位、S2 右侧停靠栏、`composer.dock`、红绿灯避让与跨插件 `useResource<'mail'>` 实时订阅及登出清空 |
 | 企业环境 `devopsWorkbench` / `giteeAdapter` 授权范围与限流 | `040E-Q2` | 未联调 | 联调确认最小授权与限流配额后，再评估开放 DOP 附件受控带入草稿 |
-| 三端 `ctx.officeKit.convert()` 实机探针 | `Q5`（F25） | 未测 | 在 macOS / Windows / 银河麒麟真实桌面端验证 `.doc`/`.xls`/`.ppt` 与 OOXML 高保真转 PDF 渲染、`missingFonts` 与取消中止 |
+| 三端 `ctx.officeKit.convert()` 实机探针 | `Q5`（F25） | macOS `darwin/arm64` `dsh-office-kit@0.4.0-rc.2` 活探针 `5/5` 已通过；Windows / 银河麒麟未测 | 在 Windows / 银河麒麟真实桌面端补齐 `.doc`/`.xls`/`.ppt` 与 OOXML 高保真转 PDF 渲染、`missingFonts` 与取消中止实机取证 |
 | M0-B 定时晨报宿主全回归 | `040J-Q1`（联动 `#1385`） | F4 真实 `0.4.0-rc.2` `ctx.schedule` 适配与隔离活验已完成（`040J-Q2` 已确认共用既有配额） | 在 `alpha` / 最终发版桌面宿主完成定时晨报端到端回归 |
 | 默认启用切换门禁（移出 `deploy/build.json` `disabledExtensions`） | `CORP-DSH-PLAN-051` A5 | 未启动 | 全部内置默认启用红线（`CORP-DSH-ARCH-011 §3` 开箱即用 + UI 零困扰）及上述实机验收闭环后，另开独立 PR 切换 |

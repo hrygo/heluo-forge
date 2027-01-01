@@ -792,18 +792,21 @@ export function App({
   }, [isConnected, store, supportsRecall, syncVersion]);
 
   const refreshActiveJobs = React.useCallback(async ({ resolvedJobId }: { resolvedJobId?: string } = {}): Promise<boolean> => {
+    if (!isConnected) return false;
     const jRes = await store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5');
     if (jRes.ok) {
       mergeActiveJobsFromServer(jRes.data.items, { resolvedJobId });
       return true;
     }
     return false;
-  }, [mergeActiveJobsFromServer, store]);
+  }, [isConnected, mergeActiveJobsFromServer, store]);
 
   const loadMailbox = React.useCallback(async (preserveLoaded = false): Promise<number | null> => {
     const [fRes, jRes] = await Promise.all([
       store.apiFetch<{ folders: MailFolder[]; inboxUnreadCount?: number | null }>('/folders'),
-      store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5'),
+      isConnected
+        ? store.apiFetch<{ items: SendJobSnapshot[] }>('/send-jobs?activeOnly=1&limit=5')
+        : Promise.resolve(null),
     ]);
     if (fRes.ok) {
       foldersRef.current = fRes.data.folders;
@@ -822,12 +825,12 @@ export function App({
       const reloadLimit = preserveLoaded ? Math.min(100, Math.max(50, messagesRef.current.length)) : 50;
       await loadFolderMessages(nextId, null, false, reloadLimit);
       setLastSyncedLabel(formatUpdatedClock(Date.now()));
-      if (jRes.ok) mergeActiveJobsFromServer(jRes.data.items);
+      if (jRes?.ok) mergeActiveJobsFromServer(jRes.data.items);
       return fRes.data.folders.length;
     }
     store.announce('文件夹加载失败，请稍后重试');
     return null;
-  }, [loadFolderMessages, mergeActiveJobsFromServer, store]);
+  }, [isConnected, loadFolderMessages, mergeActiveJobsFromServer, store]);
 
   React.useEffect(() => {
     if (!canBrowseLocal) {
@@ -1342,6 +1345,12 @@ export function App({
   }, [store]);
 
   const refreshDrafts = React.useCallback(async () => {
+    if (!isConnected) {
+      setDrafts([]);
+      setDraftsError('');
+      setLoadingDrafts(false);
+      return;
+    }
     const seq = ++draftsSeqRef.current;
     setLoadingDrafts(true);
     setDraftsError('');
@@ -1356,7 +1365,7 @@ export function App({
       setDraftsError('草稿列表加载失败，请稍后重试');
     }
     setLoadingDrafts(false);
-  }, [store]);
+  }, [isConnected, store]);
 
   const discardDraftFromPanel = React.useCallback(async (draft: DraftListItem) => {
     if (discardingDraftId) return;

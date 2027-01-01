@@ -188,6 +188,7 @@ export function createMailStore(
     openChatView?: () => boolean;
     openPeerPanel?: (panelId: string) => boolean;
     openRightPane?: (target: RightPaneTarget, sessionId?: string | null) => boolean;
+    scheduleOpenRightPane?: (target: RightPaneTarget, sessionId: string) => boolean;
     getActiveSessionId?: () => string | null;
     toggleRightPane?: (sessionId?: string | null) => boolean;
     handoffToChatDraft?: (
@@ -397,6 +398,10 @@ export function createMailStore(
           },
         });
       } else if (reason === 'initial') {
+        if (!snapshot.bootstrap.bound && snapshot.bootstrap.localReadOnly === true) {
+          // Stay in local read-only mode without tearing down resources or looping /bootstrap.
+          return;
+        }
         hooks.onResourcesTeardown?.();
         emit({
           ...emptySessionState,
@@ -778,6 +783,9 @@ export function createMailStore(
         return true;
       }
       if (options?.fallbackToMailPanel === false) {
+        if (sid && typeof hooks.scheduleOpenRightPane === 'function' && hooks.scheduleOpenRightPane(target, sid)) {
+          return false;
+        }
         emit({ statusMessage: '目标对话暂不可用，请切换至对应会话或打开“小原邮件”工作台查看' });
         return false;
       }
@@ -1336,6 +1344,13 @@ export function apply(ctx: SlotContext): void {
     hide?: (tabId: string) => void;
   } | null = null;
   const openedTabIdBySession = new Map<string, string>();
+  const RIGHT_PANE_OPEN_RETRY_DELAYS_MS = [40, 120, 260, 500, 900] as const;
+  let pendingRightPaneCancel: (() => void) | null = null;
+  const cancelPendingRightPaneOpen = (): void => {
+    const cancel = pendingRightPaneCancel;
+    pendingRightPaneCancel = null;
+    cancel?.();
+  };
   let settingsNavigationRef: unknown = readOptionalService(ctx, 'settingsNavigation');
   const settingsNavListeners = new Set<() => void>();
   const notifySettingsNav = () => {
@@ -1647,6 +1662,7 @@ export function apply(ctx: SlotContext): void {
         if (typeof sidebarRightRef.openTabIn !== 'function') return false;
         const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
         if (typeof tabId === 'string' && tabId) {
+          cancelPendingRightPaneOpen();
           openedTabIdBySession.set(reqSid, tabId);
           store.setRightPaneOpen?.(true, reqSid);
           return true;
@@ -1654,6 +1670,7 @@ export function apply(ctx: SlotContext): void {
         return false;
       }
       if (typeof sidebarRightRef.openTab !== 'function') return false;
+      cancelPendingRightPaneOpen();
       sidebarRightRef.openTab(MAIN_PANEL_KEY);
       const synced = syncRightPaneMirror(reqSid ?? onScreenSid);
       if (synced === null) {
@@ -1663,6 +1680,100 @@ export function apply(ctx: SlotContext): void {
     } catch {
       return false;
     }
+  };
+
+  const scheduleOpenRightPaneHook = (_target: RightPaneTarget, sessionId: string): boolean => {
+    cancelPendingRightPaneOpen();
+    const reqSid = normHostSid(sessionId);
+    if (!reqSid || disposed || !mounted || !sidebarRightTabRegistered || !sidebarRightRef) {
+      return false;
+    }
+    let finished = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unsubMounted: (() => void) | null = null;
+    const stop = () => {
+      if (finished) return;
+      finished = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (unsubMounted) {
+        const fn = unsubMounted;
+        unsubMounted = null;
+        try {
+          fn();
+        } catch {
+          // Ignore host subscription teardown errors.
+        }
+      }
+      if (pendingRightPaneCancel === stop) {
+        pendingRightPaneCancel = null;
+      }
+    };
+    const tryOpen = (): boolean => {
+      if (finished || disposed || !mounted || !sidebarRightTabRegistered || !sidebarRightRef) {
+        stop();
+        return false;
+      }
+      try {
+        const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+        if (onScreenSid === reqSid && typeof sidebarRightRef.openTab === 'function') {
+          sidebarRightRef.openTab(MAIN_PANEL_KEY);
+          const synced = syncRightPaneMirror(reqSid);
+          if (synced === null) {
+            store.setRightPaneOpen?.(true, reqSid);
+          }
+          stop();
+          return true;
+        }
+        if (typeof sidebarRightRef.openTabIn === 'function') {
+          const tabId = sidebarRightRef.openTabIn(reqSid, MAIN_PANEL_KEY);
+          if (typeof tabId === 'string' && tabId) {
+            openedTabIdBySession.set(reqSid, tabId);
+            store.setRightPaneOpen?.(true, reqSid);
+            stop();
+            return true;
+          }
+        }
+      } catch {
+        // Keep bounded retry running until deadline expires.
+      }
+      return false;
+    };
+    pendingRightPaneCancel = stop;
+    if (typeof sidebarRightRef.mounted?.subscribe === 'function') {
+      try {
+        const res = sidebarRightRef.mounted.subscribe(() => {
+          if (finished || disposed || !mounted || !sidebarRightRef) return;
+          const onScreenSid = normHostSid(sidebarRightRef.mounted?.getSnapshot?.() ?? null);
+          if (onScreenSid === reqSid) {
+            void tryOpen();
+          }
+        });
+        if (typeof res === 'function') unsubMounted = res;
+      } catch {
+        // Fall back to bounded timer retries below.
+      }
+    }
+    const scheduleStep = (idx: number) => {
+      if (finished) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (finished) return;
+        if (tryOpen()) return;
+        if (idx + 1 < RIGHT_PANE_OPEN_RETRY_DELAYS_MS.length) {
+          scheduleStep(idx + 1);
+        } else {
+          stop();
+          if (!disposed && mounted) {
+            store.announce('目标对话暂不可用，请切换至对应会话或打开“小原邮件”工作台查看');
+          }
+        }
+      }, RIGHT_PANE_OPEN_RETRY_DELAYS_MS[idx]);
+    };
+    scheduleStep(0);
+    return true;
   };
 
   const toggleRightPaneHook = (sessionId?: string | null): boolean => {
@@ -2300,6 +2411,7 @@ export function apply(ctx: SlotContext): void {
     openChatView,
     openPeerPanel,
     openRightPane: openRightPaneHook,
+    scheduleOpenRightPane: scheduleOpenRightPaneHook,
     toggleRightPane: toggleRightPaneHook,
     getActiveSessionId: () => activeSessionIdFromCapsule
       ?? (typeof sessionsRef?.getActiveSessionId === 'function' ? sessionsRef.getActiveSessionId() : sessionsRef?.activeSessionId)
@@ -2310,7 +2422,10 @@ export function apply(ctx: SlotContext): void {
     consumeSessionHandoff: (sid) => sessionHandoffStore.consume(sid),
     editMailWorkspaceProject: (workspaceId) => embeddedChatBridge.editWorkspace(workspaceId),
     onEmbeddedChatTeardown: releaseActiveEmbeddedRef,
-    onResourcesTeardown: () => disposeResources(),
+    onResourcesTeardown: () => {
+      cancelPendingRightPaneOpen();
+      disposeResources();
+    },
     onResourcesSync: () => syncResourcesRegistration(),
     onResourcesChanged: () => notifyResourcesChanged(),
     resolveAssistantTurnText: resolveAssistantTurnTextHook,
@@ -3633,6 +3748,7 @@ export function apply(ctx: SlotContext): void {
     disposeShortcuts();
     disposeActionCard();
     disposeResources();
+    cancelPendingRightPaneOpen();
     unmountRightPaneTab();
     clearBgSync();
     clearToolRefresh();
@@ -3756,6 +3872,7 @@ export function apply(ctx: SlotContext): void {
     disposeShortcuts();
     disposeActionCard();
     disposeResources();
+    cancelPendingRightPaneOpen();
     resourceInvalidationListeners.clear();
     contextMenuDispatcher = null;
     currentActivePanelId = null;

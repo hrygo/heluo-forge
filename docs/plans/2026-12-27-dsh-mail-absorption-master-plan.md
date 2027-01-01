@@ -70,7 +70,7 @@ flowchart TB
   DOM --> DB
 ```
 
-- **状态单一来源**：工作台面、对话轻交互面与设置页共用 `src/client.ts` 中的单一 `MailSharedStore`。登录态变化、未读数刷新、待审确认单/活跃发送作业、IAM 登出或切号（`iam/session-changed`）在三个界面间瞬时同步，消除双份轮询。
+- **状态单一来源**：工作台面、对话轻交互面与设置页共用 `src/client.ts` 中的单一 `MailSharedStore`。登录态变化、未读数刷新、待审确认单/活跃发送作业、IAM 登出或切号（Host `iam.watch(signal)` 与 Client `/api/forge-iam/events` SSE 联动）在三个界面间瞬时同步，消除双份轮询。
 - **原生视图跳转替代 Deep Link（可选降级）**：原 `dsh-mail` 中点击邮件、草稿中继或底部 Dock 触发的 `zy-mail://` Deep Link，重构为通过 `MailSharedStore` 写入目标定位信号（`openMessageId`、`openDraftId`、`activeView`），并在宿主公开提供 `@deepseek-ai/dsh-client-layout`（可选注入）时调用 `layout.selectPanel('forge-mail')`；若宿主未提供 `layout` 服务，则优雅降级为轻提示引导用户点击左侧栏「小原邮件」入口（不强依赖私有 API）。定位信号为**一次性消费**（主面板读取后立即清空），目标对象已删除或转为垃圾邮件时回退至默认列表并轻提示。
 
 ## 3. `dsh-mail` 资产全景处置矩阵
@@ -147,7 +147,7 @@ flowchart TB
 | --- | --- | --- | --- |
 | 冷启动 `/availability` 未通过（`visible !== true \|\| reachable !== true`） | **零挂载、零样式**（严格 fail-closed） | **零挂载** | 按既有 `REACHABILITY_RETRY_DELAYS_MS` 退避重试 |
 | 已挂载但首次 `GET /bootstrap` 尚未返回（`bootstrap === null`） | 返回 `null`（fail-closed，防双胶囊闪现） | 返回 `null` 且不注册快捷键 | `mountSlots()` 成功后立即触发一次 `store.refreshBootstrap()`，待返回确认无冲突后再渲染 |
-| 已挂载后 `IAM_DENIED` / `iam/signed-out` / `iam/session-changed` | 立即清空角标与未读数 | 立即自动关闭 | `AbortController` 取消全部在途请求，停止 `quick-summary` 轮询定时器并复位 `5s` 活跃作业短轮询（仅在重新登录/切号就绪且非 `legacyConflict` 时恢复），清空 `quickSummary`、搜索词 `q`、导航信号与 `relayBanner` |
+| 已挂载后 `IAM_DENIED` / IAM 登出或切号（Host `iam.watch(signal)` + Client `/api/forge-iam/events`） | 立即清空角标与未读数 | 立即自动关闭 | `AbortController` 取消全部在途请求，停止 `quick-summary` 轮询定时器并复位 `5s` 活跃作业短轮询（仅在重新登录/切号就绪且非 `legacyConflict` 时恢复），清空 `quickSummary`、搜索词 `q`、导航信号与 `relayBanner` |
 | `auth.state === 'needs-login'` / `reason === 'session-expired'` | 显示柔和状态点（不显示伪 `0` 未读） | 展示 `authCopyFor()` 诚实提示与「登录 / 重新验证」按钮 | 暂停 `quick-summary` 轮询直至重新连接 |
 | 浏览器 `offline`（已挂载工作台后瞬断） | 保留挂载，显示离线灰点 | 展示只读缓存或离线提示，不卸载工作台 | 暂停轮询；`online` 事件仅在未处于 `IAM_DENIED`、`needs-login` 且 `legacyConflict.detected !== true` 时触发立即刷新 |
 | `legacyConflict.detected === true` | 返回 `null`（不渲染） | 返回 `null` 并注销全局快捷键监听 | 暂停 `POST /mail/v1/quick-summary` 轮询并重置浮窗展开态；主面板与设置页展示可关闭旧版停用引导 |
